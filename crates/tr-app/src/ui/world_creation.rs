@@ -18,6 +18,7 @@
 use anyhow::Context;
 use glam::Vec2;
 use std::path::{Path, PathBuf};
+use tr_core::unified_random::UnifiedRandom;
 use tr_render::SpriteRenderer;
 
 use super::cards::fat_button_style;
@@ -25,7 +26,7 @@ use super::char_creation::lerp_rgb;
 use super::color;
 use super::in_rect;
 use super::panel;
-use super::text::{border_string, hud_text, hud_text_width};
+use super::text::{border_string, hud_text, hud_text_width, large_text_width};
 use super::uistate;
 use crate::assets;
 
@@ -48,11 +49,14 @@ pub const MAX_NAME_LENGTH: usize = 27;
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewWorldDraft {
     /// `_optionwWorldName` — `AssignRandomWorldName` (`:1002-1025`) composes
-    /// one from the `RandomWorldName_*` localization tables; the port has no
-    /// composition tables, so the stand-in is `NewWorldClick`'s
-    /// `Lang.gen[57] + " " + (WorldList.Count + 1)` shape
-    /// (`UIWorldSelect.cs:113`) rendered as `"World {n+1}"` (documented
-    /// deviation).
+    /// one from the `RandomWorldName_Composition/Adjective/Location/Noun`
+    /// localization pools (`Lang.CreateDialogFilter` over the
+    /// `RandomWorldName_*` keys). [`assign_random_world_name`] draws a fresh
+    /// name through the same four `SelectRandom` calls and the 1-in-10000
+    /// `SpecialWorldName.TheConstant` roll; the default at
+    /// `SetDefaultOptions` (`:313-326`) is the same composition.
+    ///
+    /// [`assign_random_world_name`]: NewWorldDraft::assign_random_world_name
     pub name: String,
     /// `_optionSeed` — blank means random (`FinishCreatingWorld`'s
     /// `SetSeedToRandomWithCurrentEvents` branch, `:852-855`).
@@ -97,7 +101,7 @@ impl NewWorldDraft {
     /// `Main.ActivePlayerFileData.Player.difficulty` (`:319`).
     pub fn new(world_count: usize, active_difficulty: u8) -> Self {
         Self {
-            name: Self::stand_in_name(world_count),
+            name: Self::random_name_for_default(world_count),
             seed: String::new(), // `ClearSeed` (`:317`)
             size: 1,             // `WorldSizeId.Medium` (`:318`)
             // `if (Main.ActivePlayerFileData.Player.difficulty == 3)
@@ -264,20 +268,121 @@ impl NewWorldDraft {
         }
     }
 
-    /// The port's `AssignRandomWorldName` stand-in (`:1002-1025`): the
-    /// `RandomWorldName_Composition/Adjective/Location/Noun` tables and the
-    /// 1-in-10000 `SpecialWorldName.TheConstant` roll have no localization
-    /// port, so the name re-derives `NewWorldClick`'s `"World {n+1}"`
-    /// (`UIWorldSelect.cs:113`) — a no-op unless the player renamed it first
-    /// (documented deviation).
-    pub fn assign_random_world_name(&mut self, world_count: usize) {
-        self.name = Self::stand_in_name(world_count);
+    /// The port's `AssignRandomWorldName` (`UIWorldCreation.cs:1002-1022`):
+    /// four `Language.SelectRandom(Lang.CreateDialogFilter(prefix))` draws —
+    /// the composition row plus one adjective/location/noun — formatted into
+    /// the composition's `{Adjective}`/`{Location}`/`{Noun}` placeholders,
+    /// then the `Main.rand.Next(10000) == 0`
+    /// `SpecialWorldName.TheConstant` override, retried while the UTF-16
+    /// length exceeds `MAX_NAME_LENGTH` (`:1021`).
+    ///
+    /// The C# draws from `Main.rand`; the port's `Main.rand` is not available
+    /// to the front-end, so the button uses the same clock-seeded
+    /// `UnifiedRandom` stand-in as `wld::identity_rng` (never a frozen
+    /// worldgen stream). `world_count` stays in the signature for the
+    /// `NewWorldClick` call-site (`UIWorldSelect.cs:113`) and feeds the
+    /// `TR_SHOT`-pinned default seed.
+    pub fn assign_random_world_name(&mut self, _world_count: usize) {
+        let mut rng = tr_core::wld::identity_rng();
+        self.assign_random_world_name_with(&mut rng);
+    }
+
+    /// The renderer-free [`assign_random_world_name`] core: the caller owns
+    /// the stream, so tests and any future shared UI RNG draw the exact
+    /// `SelectRandom` order (`:1006-1016`).
+    ///
+    /// [`assign_random_world_name`]: NewWorldDraft::assign_random_world_name
+    pub fn assign_random_world_name_with(&mut self, rng: &mut UnifiedRandom) {
+        let name = random_world_name(rng);
+        // An empty result means the localization pools are not loaded (the
+        // port's `Lookups::default()` convention): keep the current name.
+        if !name.is_empty() {
+            self.name = name;
+        }
+    }
+
+    /// `SetDefaultOptions`'s `AssignRandomWorldName` (`:316`). A `TR_SHOT`
+    /// capture pins the seed to the world-list count so two identical runs
+    /// stay SHA256-equal; a live session draws from the clock like vanilla.
+    fn random_name_for_default(world_count: usize) -> String {
+        let mut rng = if crate::env::shot_set() {
+            UnifiedRandom::new(world_count as i32 + 1)
+        } else {
+            tr_core::wld::identity_rng()
+        };
+        let name = random_world_name(&mut rng);
+        if name.is_empty() {
+            // Missing `RandomWorldName_*` pools (no localization sources):
+            // the old `NewWorldClick` fallback keeps the plate non-empty.
+            Self::stand_in_name(world_count)
+        } else {
+            name
+        }
     }
 
     /// `Lang.gen[57] + " " + (Main.WorldList.Count + 1)` (`UIWorldSelect.cs:
-    /// 113`) as `"World {n+1}"`.
+    /// 113`) as `"World {n+1}"` — only the no-localization fallback now, not
+    /// the displayed default.
     pub fn stand_in_name(world_count: usize) -> String {
         format!("World {}", world_count + 1)
+    }
+}
+
+/// `Lang.CreateDialogFilter` prefixes for `AssignRandomWorldName`
+/// (`UIWorldCreation.cs:1006-1009`).
+const RANDOM_NAME_COMPOSITION: &str = "RandomWorldName_Composition.";
+const RANDOM_NAME_ADJECTIVE: &str = "RandomWorldName_Adjective.";
+const RANDOM_NAME_LOCATION: &str = "RandomWorldName_Location.";
+const RANDOM_NAME_NOUN: &str = "RandomWorldName_Noun.";
+
+/// `Language.SelectRandom(Lang.CreateDialogFilter(prefix))`
+/// (`LanguageManager.cs:392-411`): one `Main.rand.Next(num)` draw, then the
+/// reverse-index row pick. The composition template is the C#
+/// `checkConditions: false` filter (`UIWorldCreation.cs:1006`) — its
+/// `{Adjective}`/`{Location}`/`{Noun}` placeholders are formatting
+/// substitutions, not dialog conditions — so the port enumerates the prefix
+/// keys directly (`dialog_prefix_keys`, conditions-free) and reads each value
+/// through `lang::text`, which leaves unresolved placeholders intact for
+/// [`format_world_name`]. `next_max(0)` pays the C# `Next(0)` draw on an
+/// empty category.
+fn select_random_text(rng: &mut UnifiedRandom, prefix: &str) -> String {
+    let keys = crate::lang::dialog_prefix_keys(prefix);
+    let index = rng.next_max(keys.len() as i32);
+    // `Language.SelectRandom`'s `--num == index` walk returns the row at the
+    // REVERSE position (`LanguageManager.cs:403-409`).
+    keys.get(keys.len().wrapping_sub(1).wrapping_sub(index as usize))
+        .map(|key| crate::lang::text(key))
+        .unwrap_or_default()
+}
+
+/// `LocalizedText.FormatWith(new { Adjective, Location, Noun })`
+/// (`UIWorldCreation.cs:1010-1015`) over the composition template.
+fn format_world_name(composition: &str, adjective: &str, location: &str, noun: &str) -> String {
+    composition
+        .replace("{Adjective}", adjective)
+        .replace("{Location}", location)
+        .replace("{Noun}", noun)
+}
+
+/// One `AssignRandomWorldName` iteration (`UIWorldCreation.cs:1004-1021`) —
+/// separated so the draw order is testable without the localization manager.
+fn random_world_name(rng: &mut UnifiedRandom) -> String {
+    loop {
+        let composition = select_random_text(rng, RANDOM_NAME_COMPOSITION);
+        let adjective = select_random_text(rng, RANDOM_NAME_ADJECTIVE);
+        let location = select_random_text(rng, RANDOM_NAME_LOCATION);
+        let noun = select_random_text(rng, RANDOM_NAME_NOUN);
+        let mut name = format_world_name(&composition, &adjective, &location, &noun);
+        // `if (Main.rand.Next(10000) == 0)` (`:1016-1019`) — the draw happens
+        // on every iteration, before the override.
+        if rng.next_max(10000) == 0 {
+            name = crate::lang::text("SpecialWorldName.TheConstant");
+        }
+        // `while (this._optionwWorldName.Length > 27)` (`:1021`) — C#
+        // `string.Length` counts UTF-16 code units.
+        if name.encode_utf16().count() <= MAX_NAME_LENGTH {
+            return name;
+        }
     }
 }
 
@@ -1444,6 +1549,41 @@ fn hover_description(l: &Layout, mouse: Vec2) -> String {
     crate::lang::text("UI.WorldDescriptionDefault") // UI.WorldDescriptionDefault
 }
 
+/// `UIText`'s description box (`AddDescriptionPanel`, `UIWorldCreation.cs:
+/// 328-356`): scale 0.82 (`:343`), `PaddingLeft/Right 20` and the
+/// `Top 5 + PaddingTop 6` text origin (`:347-353`). The C# `UIText` leaves
+/// `IsWrapped = false` (`UIText.cs:82-90`), so vanilla relies on the
+/// localized rows fitting the 440 px inner width; the port's longer rows
+/// draw past the sliced panel (bug 13). Wrapping through the faithful
+/// `DynamicSpriteFont.CreateWrappedText` (`text_wrap.rs`, the achievements'
+/// `description_layout` pattern) plus the draw-side scissor keeps every glyph
+/// inside [`Layout::description`].
+pub const DESCRIPTION_TEXT_SCALE: f32 = 0.82;
+
+/// The wrapped description rows that fit the 40 px panel. Width:
+/// `480 - PaddingLeft 20 - PaddingRight 20` (`:351-352`) divided by the
+/// 0.82 scale because `CreateWrappedText` measures unscaled font metrics.
+/// Height: the `Top 5 + PaddingTop 6` origin (`:347-353`, `:349`) leaves
+/// `40 - 11 = 29` px; rows step by `MouseText.LineSpacing * 0.82`
+/// (`UIText.DrawSelf`'s newline advance, `UIText.cs:50-52`).
+pub fn description_lines(lookups: &assets::Lookups, rect: [f32; 4], text: &str) -> Vec<String> {
+    let max_w = rect[2] - 40.0; // `:351-352`
+    let wrap_w = max_w / DESCRIPTION_TEXT_SCALE;
+    let step = super::text::line_height(lookups) * DESCRIPTION_TEXT_SCALE;
+    let max_lines = (((rect[3] - 11.0) / step).floor() as usize).max(1);
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        text,
+        wrap_w,
+        crate::lang::active_culture(),
+    );
+    wrapped
+        .split('\n')
+        .take(max_lines)
+        .map(str::to_string)
+        .collect()
+}
+
 /// The whole screen in the source's z-order (`UIElement.Draw` draws self, then
 /// the children in append order): the panel, the info subtree (the two icon
 /// buttons, the two plates, the preview, the four separators, the three option
@@ -1555,7 +1695,9 @@ pub fn draw(
     // The description panel (`AddDescriptionPanel`, `:328-356`): the
     // `CategoryPanelHighlight` sliced panel at `LightGray * 0.7` with the
     // hovered description at 0.82 (`:343`), the 20 px side padding and
-    // `Top 5 + PaddingTop 6` inside (`:347-353`).
+    // `Top 5 + PaddingTop 6` inside (`:347-353`). The wrapped rows stay inside
+    // the panel's scissor (bug 13) — the C# `UIText` is unwrapped
+    // (`UIText.cs:82-90`), so this is the port's clamp for the longer rows.
     uistate::draw_spliced_panel(
         r,
         lookups,
@@ -1568,18 +1710,28 @@ pub fn draw(
         color::tint(color::mul([211, 211, 211, 255], 0.7)), // `Color.LightGray * 0.7f` (`:341`)
     );
     let desc = hover_description(&l, mouse);
-    hud_text(
-        r,
-        lookups,
-        l.description[0] + 20.0,  // `PaddingLeft = 20` (`:351`)
-        l.description[1] + 11.0,  // `Top 5` (`:349`) + `PaddingTop 6` (`:353`)
-        0.82,                     // the `UIText` scale (`:343`)
-        [1.0; 4],
-        &desc,
-    );
+    let lines = description_lines(lookups, l.description, &desc);
+    let line_step = super::text::line_height(lookups) * DESCRIPTION_TEXT_SCALE;
+    r.push_clip(l.description);
+    for (i, line) in lines.iter().enumerate() {
+        hud_text(
+            r,
+            lookups,
+            l.description[0] + 20.0, // `PaddingLeft = 20` (`:351`)
+            l.description[1] + 11.0 + i as f32 * line_step, // `Top 5` (`:349`) + `PaddingTop 6` (`:353`)
+            DESCRIPTION_TEXT_SCALE,  // the `UIText` scale (`:343`)
+            [1.0; 4],
+            line,
+        );
+    }
+    r.pop_clip();
 
     // Back / Create (`:635-663`): the hover pair swaps inside
-    // `uistate::draw_text_panel` (`FadedMouseOver`, `:676-687`).
+    // `uistate::draw_text_panel` (`FadedMouseOver`, `:676-687`). The panels are
+    // `large: true` at 0.7 (`:637`/`:650`), so `UITextPanel.SetText` measures
+    // `FontAssets.DeathText` (`UITextPanel.cs:126-134`) — using the Mouse-font
+    // width here shifted each centred label right (bug 14). The world-select
+    // twin already passes `large_text_width`.
     let back = back_label();
     uistate::draw_text_panel(
         r,
@@ -1587,7 +1739,7 @@ pub fn draw(
         l.back,
         &fat_button_style(),
         &back,
-        mouse_text_width(r, lookups, &back),
+        large_text_width(r, lookups, &back),
         in_rect(mouse, l.back),
     );
     let create = create_label();
@@ -1597,7 +1749,7 @@ pub fn draw(
         l.create,
         &fat_button_style(),
         &create,
-        mouse_text_width(r, lookups, &create),
+        large_text_width(r, lookups, &create),
         in_rect(mouse, l.create),
     );
 }
@@ -1784,20 +1936,152 @@ mod tests {
         assert_eq!(l.create, [650.0, 509.0, 240.0, 50.0]);
     }
 
+    /// `MakeBackAndCreatebuttons` (`UIWorldCreation.cs:635-662`): each panel is
+    /// `Width (-10, 0.5)` = 240 on the 500 px root, `HAlign 0`/`1` — flush with
+    /// the root's left/right edges, a 20 px gutter between them, `VAlign 1`
+    /// with `Top -45` leaving a 45 px bottom margin.
+    #[test]
+    fn back_and_create_use_the_vanilla_root_anchors() {
+        let l = layout(Vec2::new(1600.0, 900.0), 40.0);
+        assert_eq!(l.back[0], l.root[0]);
+        assert_eq!(l.create[0] + l.create[2], l.root[0] + l.root[2]);
+        assert_eq!(l.back[2], l.create[2]);
+        assert_eq!(l.create[0] - (l.back[0] + l.back[2]), 20.0);
+        assert_eq!(l.root[1] + l.root[3] - (l.back[1] + l.back[3]), 45.0);
+        assert_eq!(l.back[1], l.create[1]);
+    }
+
+    /// A flat 8 px Mouse-text stand-in (the `text_wrap.rs` test font) so the
+    /// description wrap/clamp math is exact without the retail sheet.
+    fn flat_ui_lookups() -> assets::Lookups {
+        let mut glyphs = std::collections::HashMap::new();
+        for c in ' '..='~' {
+            glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad: [0.0, 0.0],
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(assets::UiFont {
+            glyphs,
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+        });
+        lookups
+    }
+
+    /// Bug 13 (`AddDescriptionPanel`, `UIWorldCreation.cs:328-356`): the hover
+    /// rows wrap to the sliced panel's 440 px inner width at 0.82 and clamp to
+    /// the rows that fit the 40 px box — no row reaches past the frame.
+    #[test]
+    fn hover_descriptions_wrap_and_clamp_inside_the_description_rect() {
+        let lookups = flat_ui_lookups();
+        let rect = [560.0, 450.0, 480.0, 40.0]; // the 1600x900 layout (`:328-356`)
+        let long = "Super-sized for long term progression and multiple players. \
+                    Bring a friend and explore the whole world.";
+        let lines = description_lines(&lookups, rect, long);
+        assert!(lines.len() >= 1, "{lines:?}");
+        assert!(lines.len() <= 2, "two 16 px rows fit 29 px: {lines:?}");
+        for line in &lines {
+            let drawn_w = line.chars().count() as f32 * 8.0 * DESCRIPTION_TEXT_SCALE;
+            assert!(
+                drawn_w <= 440.0 + 0.01,
+                "{line:?} draws {drawn_w} px past the 440 px inner width"
+            );
+        }
+        let joined = lines.join(" ");
+        for word in long.split_whitespace() {
+            assert!(joined.contains(word), "clamp dropped {word:?}: {lines:?}");
+        }
+        // Three-plus wrapped rows clamp to the two that fit.
+        let extra = "Bigger and better for prolonged exploration, or bringing a \
+                     friend. Plus one more sentence that cannot fit in the panel at all, \
+                     forcing the vertical clamp to drop it.";
+        assert_eq!(description_lines(&lookups, rect, extra).len(), 2);
+    }
+
     #[test]
     fn draft_defaults_follow_set_default_options() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         // `:313-326` with `WorldList.Count = 0` and a Classic active player.
         let d = NewWorldDraft::new(0, 0);
-        assert_eq!(d.name, "World 1"); // the `AssignRandomWorldName` stand-in
+        // `AssignRandomWorldName` (`:316`, `:1002-1022`): a pool composition,
+        // not the old `"World {n+1}"` stand-in.
+        assert!(!d.name.is_empty());
+        assert_ne!(d.name, "World 1");
+        assert!(
+            d.name.encode_utf16().count() <= MAX_NAME_LENGTH,
+            "27 UTF-16 code units: {:?}",
+            d.name
+        );
+        assert!(!d.name.contains('{'), "placeholders resolved: {:?}", d.name);
         assert_eq!(d.seed, "");        // `ClearSeed` (`:317`)
         assert_eq!(d.size, 1);         // `WorldSizeId.Medium` (`:318`)
         assert_eq!(d.difficulty, 0);   // not Journey -> Normal (`:319-322`)
         assert_eq!(d.evil, 0);         // `WorldEvilId.Random` (`:323`)
         // A Journey active player seeds Creative (`:319-322`).
-        assert_eq!(NewWorldDraft::new(2, 3).difficulty, 3);
-        assert_eq!(NewWorldDraft::new(2, 3).name, "World 3");
-        // `NewWorldClick`'s count rides in (`UIWorldSelect.cs:113`).
+        let journey = NewWorldDraft::new(2, 3);
+        assert_eq!(journey.difficulty, 3);
+        assert_ne!(journey.name, "World 3");
+        assert!(journey.name.encode_utf16().count() <= MAX_NAME_LENGTH);
+        // The no-localization fallback still has the `NewWorldClick` shape
+        // (`UIWorldSelect.cs:113`); it is not the displayed default.
         assert_eq!(NewWorldDraft::stand_in_name(5), "World 6");
+    }
+
+    /// `AssignRandomWorldName` (`UIWorldCreation.cs:1002-1022`): the second
+    /// call draws fresh `SelectRandom` rows, so the button rerolls instead of
+    /// re-deriving the same name. The draw order is the C#'s four pools then
+    /// the 1-in-10000 constant roll.
+    #[test]
+    fn assign_random_world_name_uses_the_vanilla_pools_and_rerolls() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut d = NewWorldDraft::new(0, 0);
+        let mut rng = UnifiedRandom::new(12345);
+        d.assign_random_world_name_with(&mut rng);
+        let first = d.name.clone();
+        assert!(!first.is_empty());
+        assert_ne!(first, "World 1");
+        assert!(first.encode_utf16().count() <= MAX_NAME_LENGTH);
+        assert!(!first.contains('{') && !first.contains('}'), "{first:?}");
+        d.assign_random_world_name_with(&mut rng);
+        assert_ne!(d.name, first, "the second draw rerolls the name");
+        assert!(d.name.encode_utf16().count() <= MAX_NAME_LENGTH);
+        assert!(!d.name.contains('{') && !d.name.contains('}'), "{:?}", d.name);
+    }
+
+    /// The composition template's `LocalizedText.FormatWith` substitution
+    /// (`UIWorldCreation.cs:1010-1015`).
+    #[test]
+    fn random_world_name_format_replaces_the_composition_placeholders() {
+        assert_eq!(
+            format_world_name(
+                "The {Adjective} {Location} of {Noun}",
+                "Ancient",
+                "Acropolis",
+                "Doom"
+            ),
+            "The Ancient Acropolis of Doom"
+        );
+        assert_eq!(
+            format_world_name("{Adjective} {Location}", "Ancient", "Acropolis", "Doom"),
+            "Ancient Acropolis"
+        );
+        // Only the three named placeholders substitute.
+        assert_eq!(
+            format_world_name("{Adjective} of {Noun} {Other}", "A", "L", "N"),
+            "A of N {Other}"
+        );
     }
 
     #[test]

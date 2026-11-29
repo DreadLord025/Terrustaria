@@ -705,6 +705,82 @@ pub(crate) fn titles(available: usize, enabled: usize) -> (String, String) {
     )
 }
 
+// --- Utils.OpenFolder -------------------------------------------------------
+
+/// The OS shell-open invocation for `path` — the `Process.Start(folderPath)`
+/// branch of `Utils.OpenFolder` (`Utils.cs:1160-1179`): Windows opens the
+/// folder with Explorer's shell association, macOS with `open`, Linux with
+/// `xdg-open` (the C# uses the custom `open-folder` helper there; the port's
+/// fallback chain keeps the same "open it in the file manager" behaviour).
+#[cfg(target_os = "windows")]
+pub(crate) fn folder_command(
+    path: &std::path::Path,
+) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    (
+        std::ffi::OsString::from("explorer.exe"),
+        vec![path.as_os_str().to_owned()],
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn folder_command(
+    path: &std::path::Path,
+) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    (
+        std::ffi::OsString::from("open"),
+        vec![path.as_os_str().to_owned()],
+    )
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn folder_command(
+    path: &std::path::Path,
+) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    (
+        std::ffi::OsString::from("xdg-open"),
+        vec![path.as_os_str().to_owned()],
+    )
+}
+
+/// `Utils.OpenFolder` (`Utils.cs:1160-1179`): fire-and-forget the shell open.
+/// `Utils.TryCreatingDirectory` already ran in
+/// [`crate::resource_pack::resource_packs_dir`], so a missing folder cannot
+/// reach here. The port never waits for the child (the C# `Process.Start`
+/// does not either); an unavailable launcher is reported, not fatal.
+pub(crate) fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+    let (program, args) = folder_command(path);
+    match std::process::Command::new(&program).args(&args).spawn() {
+        Ok(_) => Ok(()),
+        Err(primary) => {
+            // Portable fallback: `gio open` on a Linux box without xdg-open.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                if std::process::Command::new("gio")
+                    .arg("open")
+                    .arg(path)
+                    .spawn()
+                    .is_ok()
+                {
+                    return Ok(());
+                }
+            }
+            Err(primary)
+        }
+    }
+}
+
+/// `OpenFoldersClick` (`UIResourcePackSelectionMenu.cs:464-469`):
+/// `GetResourcePacksFolderPathAndConfirmItExists` + `Utils.OpenFolder`.
+pub(crate) fn open_resource_packs_folder() -> std::io::Result<()> {
+    match crate::resource_pack::resource_packs_dir() {
+        Some(dir) => open_folder(&dir),
+        None => Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no save directory for ResourcePacks",
+        )),
+    }
+}
+
 // --- The draw (UIResourcePackSelectionMenu.Draw -> the element tree) --------
 
 /// `Draw` (`:537-541` → `base.Draw`): the panel, the two lists of
@@ -1084,6 +1160,21 @@ mod selection_menu_tests {
             hover_text_key(&l, &avail, &en, 0.0, 0.0, 4.0, centre(eb.order_down.unwrap())),
             Some("UI.OffsetTexturePackPriorityUp")
         );
+    }
+
+    /// `Utils.OpenFolder` (`Utils.cs:1160-1179`): the platform launcher gets
+    /// the folder path as its single argument (Windows: `explorer.exe`).
+    #[test]
+    fn the_open_folder_command_is_the_os_shell() {
+        let path = std::path::Path::new(r"C:\Users\test\Terrustaria\ResourcePacks");
+        let (program, args) = folder_command(path);
+        assert_eq!(args, vec![path.as_os_str().to_owned()]);
+        #[cfg(target_os = "windows")]
+        assert_eq!(program, std::ffi::OsString::from("explorer.exe"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(program, std::ffi::OsString::from("open"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(program, std::ffi::OsString::from("xdg-open"));
     }
 
     /// `UpdateTitles` (`:422-432`): the {Amount} substitution.

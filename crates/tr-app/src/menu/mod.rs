@@ -261,6 +261,15 @@ pub fn volume_percent(v: f32) -> String {
     format!("{:.0}%", product.round_ties_even())
 }
 
+/// `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:51588`): the
+/// menuMode 28 parallax label through the active culture (menu[52] is
+/// "Parallax" / "Смещение" / … — the old literal was English-only).
+fn parallax_label(scroll: u8) -> String {
+    // The port stores `Main.bgScroll` as `Settings::parallax_scroll: u8`
+    // (the C# `int` is 0..=100 here).
+    format!("{}: {}", crate::lang::menu(52), scroll)
+}
+
 /// The volume/parallax label colour (`Main.cs:48253-48254` + `:51515-51525`):
 /// `b = (255 + 2 * tileColor.R) / 3` of the backdrop grey, then the draw-site
 /// `R = (255 + b) / 2`; the final
@@ -408,6 +417,19 @@ pub struct Menu {
     /// port's 1600×900 reference frame (`Main.cs:67078-67079` seeds vanilla's
     /// own 800×600 static before `Initialize` overwrites it).
     pub screen_size: Vec2,
+    /// `Main.PendingResolutionWidth/Height`, `Main.PendingBorderlessState` and
+    /// `graphics.IsFullScreen` (`Main.cs:1901-1905`) — the shared
+    /// `ui::ingame_options::DisplayState` the front-end menuMode 111 rows
+    /// read. The App seeds it from the live window on entering
+    /// [`Page::Resolution`] (`ui::ingame_options::sync_display`) and mirrors
+    /// each row's edit back into it, so the legacy menu and the in-game Video
+    /// page drive one implementation.
+    pub display: crate::ui::ingame_options::DisplayState,
+    /// Whether [`Self::display`] was seeded from the live window on this visit
+    /// to [`Page::Resolution`] (the App's `sync_menu_display` latch: one
+    /// `sync_display` on entry, none between the rows so the pending edit
+    /// survives until Apply/Back).
+    pub display_synced: bool,
     /// "Not ported yet" notice for the vanilla screens we do not have.
     pub hint: Option<String>,
     /// W4-g22 — the per-site cue the last activation/text edit asked for
@@ -423,6 +445,17 @@ pub struct Menu {
     /// THIS queue too — one activation drain; the draw-time chrome ticks
     /// stay on [`Self::pending_ticks`] (see its union-contract note).
     pub pending_cue: Option<&'static str>,
+    /// The credits page's rolling author list (`CreditsRollComposer`'s
+    /// `LocalizedTextSegment`s) — `None` until the first drawn frame on
+    /// [`Page::Credits`]. menuMode 3000's `DrawMenu` arm itself carries only
+    /// the Back row (`Main.cs:49693-49704`); the names are the separate
+    /// `SkyManager.Activate("CreditsRoll")` cinematic, which the port renders
+    /// as this page body.
+    credits: Option<Vec<pages::CreditsLine>>,
+    /// The credits roll's upward scroll in pixels. Vanilla advances the
+    /// segments at 0.75 px/frame (`Segments.cs:50`); the page stops at the
+    /// end of the list.
+    credits_scroll: f32,
     /// Write `config.json` on every toggle (off in unit tests).
     persist: bool,
     time: f32,
@@ -443,6 +476,10 @@ impl Menu {
         // struct (see the field initialisers).
         let seed_binds = settings.keybinds.clone();
         let seed_map_binds = settings.map_binds.clone();
+        // `Main.LoadSettings`'s display block (`Main.cs:4292-4320`) seeds the
+        // pending resolution/borderless state; the App refreshes it from the
+        // live window when `Page::Resolution` opens (`sync_display`).
+        let display = crate::ui::ingame_options::DisplayState::from_settings(&settings);
         let mut me = Self {
             page: Page::Main,
             in_game_keybinds: false,
@@ -483,8 +520,12 @@ impl Menu {
             keybinds: seed_binds,
             map_binds: seed_map_binds,
             screen_size: Vec2::new(1600.0, 900.0),
+            display,
+            display_synced: false,
             hint: None,
             pending_cue: None,
+            credits: None,
+            credits_scroll: 0.0,
             persist: true,
             time: 0.0,
             logo_scale: 0.1,
@@ -738,12 +779,25 @@ impl Menu {
             self.input_frame();
         }
 
-        // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin.
-        if let Some((uv, w, h)) = lookups.logo {
-            let scale = self.logo_scale;
-            let (dw, dh) = (w * scale, h * scale);
-            let pos = [(screen.x - dw) * 0.5, 100.0 - dh * 0.5];
-            r.push_ui_sprite_rot(pos, [dw, dh], uv, [1.0; 4], self.logo_rot);
+        // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin. The
+        // vanilla credits roll has no logo (the sky event replaces the front
+        // end), so `Page::Credits` skips it — otherwise the easing logo grows
+        // over the rolling names.
+        if self.page != Page::Credits {
+            if let Some((uv, w, h)) = lookups.logo {
+                let scale = self.logo_scale;
+                let (dw, dh) = (w * scale, h * scale);
+                let pos = [(screen.x - dw) * 0.5, 100.0 - dh * 0.5];
+                r.push_ui_sprite_rot(pos, [dw, dh], uv, [1.0; 4], self.logo_rot);
+            }
+        }
+
+        // menuMode 3000 (`Main.cs:49693-49704`): `DrawMenu` only draws the
+        // Back row here; the credits themselves are the `CreditsRoll`
+        // cinematic. The port animates the composer's text list in this
+        // page's body (below the logo, above the Back row).
+        if self.page == Page::Credits {
+            self.draw_credits(r, lookups, screen, dt);
         }
 
         let items = self.items();
@@ -913,6 +967,83 @@ impl Menu {
         }
     }
 
+    /// The credits page's body: the vanilla `CreditsRoll` text list
+    /// (`CreditsRollComposer.FillSegments`, `CreditsRollComposer.cs:54-123`)
+    /// rendered as a slow upward roll. Each `LocalizedTextSegment` draws its
+    /// line at the Death font, scale 0.7, white with a chocolate shadow, and
+    /// the roll advances 0.75 px/frame (`Segments.cs:50`); the port keeps the
+    /// same white-on-shadow style at a fitting 0.45 scale and 26 px line pitch
+    /// so all 18 categories fit the 860 px column. The scroll stops at the
+    /// end of the list (vanilla's ending-notes tail).
+    fn draw_credits(
+        &mut self,
+        r: &mut SpriteRenderer,
+        lookups: &assets::Lookups,
+        screen: Vec2,
+        dt: f32,
+    ) {
+        let Some(font) = lookups.death_font.as_ref() else {
+            return;
+        };
+        // Built once per menu instance; the resource rows are static until
+        // `SetLanguage`, and the page is re-entered through a fresh menu.
+        if self.credits.is_none() {
+            self.credits = Some(pages::credits_lines());
+        }
+        // The rolled text column: no logo on this page, so it starts at the
+        // vanilla logo line and stops above the Back row at `num2 = 500`.
+        let view = [screen.x * 0.5 - 430.0, 100.0, 860.0, 370.0];
+        // One line per 26 px keeps the 0.45-scale Death-font rows clear.
+        let step = 26.0;
+        // The first line starts `step / 2` inside the viewport, so the roll's
+        // first frame shows it whole instead of cut by the top clip.
+        let lead = step * 0.5;
+        let total = self.credits.as_ref().map_or(0.0, |l| l.len() as f32 * step);
+        let max_scroll = (total - view[3]).max(0.0);
+        // `PlaySegment_TextRoll` starts each line 55 frames after the previous
+        // one (`CreditsRollComposer.cs:281-285`) and `Segments.cs:50` moves
+        // the roll 0.75 px/frame: one line scrolls past every 55 frames. The
+        // port's 26 px pitch keeps that cadence (`step / 55` px per frame).
+        // The menu clock's dt is the pinned 1/60 under `TR_SHOT`.
+        let px_per_frame = step / 55.0;
+        self.credits_scroll =
+            (self.credits_scroll + px_per_frame * 60.0 * dt).min(max_scroll);
+        let scroll = self.credits_scroll;
+        let Some(lines) = self.credits.as_ref() else {
+            return;
+        };
+
+        r.push_clip(view);
+        for (i, line) in lines.iter().enumerate() {
+            let y = view[1] + lead + i as f32 * step - scroll;
+            if y + step <= view[1] || y >= view[1] + view[3] {
+                continue;
+            }
+            let scale = 0.45;
+            let w = font_width(font, &line.text, scale);
+            let x = view[0] + (view[2] - w) * 0.5;
+            // `ChatManager.DrawColorCodedStringShadow`'s ±2 px black ring.
+            for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                push_font_text(
+                    r,
+                    font,
+                    x + dx,
+                    y + dy,
+                    scale,
+                    [0.0, 0.0, 0.0, 1.0],
+                    &line.text,
+                );
+            }
+            let tint = if line.title {
+                [1.0, 0.95, 0.75, 1.0]
+            } else {
+                [1.0, 1.0, 1.0, 1.0]
+            };
+            push_font_text(r, font, x, y, scale, tint, &line.text);
+        }
+        r.pop_clip();
+    }
+
     /// One drawn frame of the input screens (`Main.cs:50869-50881` for 13,
     /// `:50924-50936` for 131, `:48678-48690` for 30, `:48554-48566` for 31):
     /// the blinker counts up and toggles `textBlinkerState` every 20th frame,
@@ -1009,7 +1140,7 @@ impl Menu {
         // `int num92 = 370 + Main.screenWidth / 2 - 400` (`Main.cs:51586`).
         let label_x = 370.0 + screen.x / 2.0 - 400.0;
         // `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:51588`).
-        let text = format!("Parallax: {}", self.settings.parallax_scroll);
+        let text = parallax_label(self.settings.parallax_scroll);
         let label = color::tint(slider_label_color(255));
         // The manual five-pass shadow (`Main.cs:51589-51631`) is the same
         // four-black-plus-colour pattern as `DrawBorderStringFourWay`.
@@ -1701,6 +1832,20 @@ mod tests {
         assert_eq!(m.page, Page::Video);
     }
 
+    /// F17 — `Main.cs:51588`: the menuMode 28 slider title is
+    /// `Lang.menu[52].Value + ": " + Main.bgScroll`. The old literal
+    /// `"Parallax: N"` stayed English under every culture.
+    #[test]
+    fn the_parallax_label_follows_the_culture() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        crate::lang::set_language(tr_core::localization::GameCulture::Russian);
+        assert_eq!(crate::lang::menu(52), "Смещение");
+        assert_eq!(parallax_label(40), "Смещение: 40");
+        // The manager is process-global: restore English for the suite.
+        crate::lang::set_language(tr_core::localization::GameCulture::English);
+    }
+
     #[test]
     fn volume_and_parallax_rows_navigate_from_their_parents() {
         // The Settings "Volume" row and the Video "Parallax" row open 26 and 28
@@ -2060,17 +2205,19 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         // `Main.cs:50169-50241`: `num2 = 210`, `num4 = 55` (`:50175-50176`),
         // every `array7` 0.85 (`:50170-50174`); `array4 = 100` on Apply
-        // (`:50212`) and Back (`:50230`). The pending resolution mirrors the
-        // current window (`:66399-66400`), so a fresh `Menu` reads the
-        // 1600x900 reference frame.
-        let items = menu(Page::Resolution).items();
+        // (`:50212`) and Back (`:50230`). A fresh `Menu` seeds the pending
+        // display from `Settings` (`Main.LoadSettings`, `:4292-4320`); the
+        // App re-seeds it from the live window on entry.
+        let m = menu(Page::Resolution);
+        let d = m.display;
         let expected = [
-            format!("{}: 1600x900", crate::lang::menu(73)),
-            crate::lang::menu(246),
-            crate::lang::menu(50),
+            format!("{}: {}x{}", crate::lang::menu(73), d.width, d.height),
+            crate::lang::menu(if d.borderless { 245 } else { 246 }),
+            crate::lang::menu(if d.fullscreen { 49 } else { 50 }),
             crate::lang::menu(134),
             crate::lang::menu(5),
         ];
+        let items = m.items();
         let labels: Vec<String> = items.iter().map(|i| i.label.clone()).collect();
         assert_eq!(labels, expected);
         let ys: Vec<f32> = items.iter().map(|i| i.y).collect();
@@ -2083,27 +2230,41 @@ mod tests {
         let draw_y = |i: usize, items: &[Item]| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!(draw_y(3, &items), 475.0);
         assert_eq!(draw_y(4, &items), 530.0);
-        // Rows 0-3 show the not-ported notice (the original cycles display
-        // modes, toggles borderless, goes fullscreen and applies — `Main.cs
-        // :50179-50227`); Back opens 1111 (`:50237`).
+        // Rows 0-3 drive the shared display helpers (`ui/ingame_options.rs`):
+        // cycle resolution (12, `:50181`), toggle borderless (12, `:50201`),
+        // toggle fullscreen (silent, `:66253-66432`), Apply (11, `:50225`).
+        // Apply/Back open 1111 (the Video page); the App applies the pending
+        // mode before the hop.
         let mut m = menu(Page::Resolution);
-        for row in 0..4 {
-            m.activate(row);
-            assert!(m.hint.is_some(), "row {row} is a hint");
-            assert_eq!(m.page, Page::Resolution);
-        }
+        assert!(matches!(m.activate(0), Action::CycleResolution));
+        assert_eq!(m.take_cue(), Some("Menu_Tick"));
+        assert!(matches!(m.activate(1), Action::ToggleBorderless));
+        assert_eq!(m.take_cue(), Some("Menu_Tick"));
+        assert!(matches!(m.activate(2), Action::ToggleFullscreen));
+        assert_eq!(m.take_cue(), None, "SetDisplayMode is silent");
+        assert!(matches!(m.activate(3), Action::ApplyDisplay));
+        assert_eq!(m.take_cue(), Some("Menu_Close"));
+        assert_eq!(m.page, Page::Resolution, "the App applies and opens 1111");
         m.activate(4);
         assert_eq!(m.page, Page::Video);
         assert!(m.hint.is_none());
+        // The labels flip with the shared `DisplayState` (`Main.cs:1901-1905`).
+        let mut m = menu(Page::Resolution);
+        m.display.borderless = true;
+        m.display.fullscreen = true;
+        let items = m.items();
+        assert_eq!(items[1].label, crate::lang::menu(245), "`PendingBorderlessState`");
+        assert_eq!(items[2].label, crate::lang::menu(49), "`IsFullScreen`");
     }
 
     #[test]
-    fn resolution_row_tracks_the_window_size() {
+    fn resolution_row_tracks_the_pending_display_state() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50178` concatenates the pending resolution; the port's
-        // `screen_size` refreshes from the draw target (`:66399-66400`).
+        // `Main.cs:50178` concatenates the pending resolution; the App seeds
+        // `Menu.display` from the live window (`sync_display`).
         let mut m = menu(Page::Resolution);
-        m.screen_size = Vec2::new(1280.0, 720.0);
+        m.display.width = 1280;
+        m.display.height = 720;
         assert_eq!(m.items()[0].label, format!("{}: 1280x720", crate::lang::menu(73)));
     }
 
@@ -2688,10 +2849,11 @@ mod tests {
             (250.0, 330.0, 410.0, 490.0)
         );
         // Row 0 opens the IP screen (vanilla `:50710-50718` routes through the
-        // character select, then `:66241` opens 13), row 1 is the Steam join
-        // interface the port has no session for (`:50726-50730`), row 2 the
-        // host password screen (plan deviation), row 3 the main menu
-        // (`:50731-50734`).
+        // character select, then `:66241` opens 13 — the direct hop is the
+        // port's documented deviation), row 1 is the Steam join interface the
+        // port has no session for (`:50726-50730`), row 2 is the Host & Play
+        // char-select entry (`:50719-50725`; the App starts the chain), row 3
+        // the main menu (`:50731-50734`).
         let mut m = menu(Page::Multiplayer);
         m.activate(0);
         assert_eq!(m.page, Page::JoinIp);
@@ -2700,8 +2862,8 @@ mod tests {
         assert_eq!(m.page, Page::Multiplayer, "the Steam row only reports");
         assert!(m.hint.is_some());
         let mut m = menu(Page::Multiplayer);
-        m.activate(2);
-        assert_eq!(m.page, Page::HostPassword);
+        assert!(matches!(m.activate(2), Action::HostAndPlay));
+        assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
         let mut m = menu(Page::Multiplayer);
         m.activate(3);
         assert_eq!(m.page, Page::Main);
@@ -2724,7 +2886,7 @@ mod tests {
         assert_eq!(labels[9], crate::lang::menu(4));
         assert_eq!(labels[10], crate::lang::menu(5));
         let ys: Vec<f32> = items.iter().map(|i| i.y).collect();
-        assert_eq!(ys, [0.0, 19.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 44.0, 64.0]);
+        assert_eq!(ys, [0.0, 19.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 44.0, 80.0]);
         assert!(items[0].header && items[1].header);
         assert!(items[2..9].iter().all(|i| i.header && i.scale == 0.6));
         assert!(items[9].header && items[9].scale == 1.0, "a blank IP disables Accept (`array2[9] = true`)");
@@ -2736,7 +2898,11 @@ mod tests {
         assert_eq!(draw_y(2), 280.0, "the recent rows run 280..460 step 30");
         assert_eq!(draw_y(8), 460.0);
         assert_eq!(draw_y(9), 494.0);
-        assert_eq!(draw_y(10), 544.0);
+        // The report's width: vanilla's 64 offset put Back's 50 px row flush
+        // against Accept's when focused; 80 keeps the same id/anchor with a
+        // free half-row (the 131/30/31 pair's 60-66 px pitch).
+        assert_eq!(draw_y(10), 560.0);
+        assert_eq!(draw_y(10) - draw_y(9), 66.0);
         // Typing enables Accept (`array2[9] = false`, `:50824-50831`).
         let mut m = menu(Page::JoinIp);
         m.get_ip = "127.0.0.1".into();
@@ -2825,10 +2991,12 @@ mod tests {
         // :2212-2214` for 31, `Main.cs:48797-48799` for 30).
         let mut m = menu(Page::Multiplayer);
         m.server_password = "leak".into();
-        // Row 2 is "Host & Play" (`1 + num41` with `num41 = 1`, `:50704`);
-        // rows 0/1 are the two joins.
-        m.activate(2);
-        assert_eq!(m.page, Page::HostPassword);
+        // Row 2 ("Host & Play", `1 + num41` with `num41 = 1`, `:50704`) now
+        // emits `Action::HostAndPlay` and the App opens the character select;
+        // the password clear is 30's own entry (`:48797-48799`).
+        assert!(matches!(m.activate(2), Action::HostAndPlay));
+        assert_eq!(m.page, Page::Multiplayer, "the App parks page 12");
+        m.nav_to(Page::HostPassword);
         assert!(m.server_password.is_empty());
         let mut m = menu(Page::JoinPort);
         m.join_password = "leak".into();
@@ -2940,11 +3108,17 @@ mod tests {
 
     #[test]
     fn host_and_play_keeps_the_fixed_port() {
-        // `Main.HostAndPlay` fixes the listen port at 7777 (`Main.cs:52011`);
-        // the typed password rides along.
+        // menuMode 12 row 2 (`Main.cs:50719-50725`): Host & Play is a
+        // char-select entry, not a direct menuMode 30 hop. The row's own
+        // `PlaySound(10)` (`:50722`) rides the cue queue.
         let mut m = menu(Page::Multiplayer);
-        m.activate(2); // "Host & Play" (`1 + num41`, `:50704`)
-        assert_eq!(m.page, Page::HostPassword);
+        let action = m.activate(2); // "Host & Play" (`1 + num41`, `:50704`)
+        assert!(matches!(action, Action::HostAndPlay));
+        assert_eq!(m.take_cue(), Some("Menu_Open"), "`Main.cs:50722` plays 10");
+        assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
+        // Once the chain reaches menuMode 30, its Accept still fixes 7777
+        // (`Main.HostAndPlay`, `Main.cs:52011`) and carries the password.
+        m.nav_to(Page::HostPassword);
         m.character('p');
         match m.activate(2) {
             Action::Host { port, password } => {
@@ -3179,6 +3353,57 @@ mod tests {
         let mut m = Menu::open_credits(Settings::default());
         m.activate(0);
         assert_eq!(m.page, Page::Main);
+    }
+
+    /// The credits body (`CreditsRollComposer.cs:75-121`): every
+    /// `CreditsRollCategory_*` row in composer order from the en-US resource,
+    /// then the port's own credit. The captions are the categories' row `1`
+    /// values — not invented labels — and the long tables keep their file
+    /// order (Playtesting's `1..79`, not a lexical sort).
+    #[test]
+    fn the_credits_body_ports_the_roll_text() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        crate::lang::set_language(tr_core::localization::GameCulture::English);
+        let lines = pages::credits_lines();
+        let titles: Vec<&str> = lines.iter().filter(|l| l.title).map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Creator",
+                "Executive Producer",
+                "Designer",
+                "Programming",
+                "Graphics",
+                "Music",
+                "Sound",
+                "Dialog",
+                "Quality Assurance",
+                "Business Development",
+                "Marketing",
+                "Public Relations",
+                "Webmaster",
+                "Playtesting",
+                "Localization",
+                "Special Thanks to",
+                "In memory of Jason Parker (1986-2023)",
+                "Thank you for playing!",
+                // The port's own heading is the last title.
+                "Terrustaria",
+            ]
+        );
+        assert_eq!(lines[0].text, "Creator");
+        assert_eq!(lines[1].text, "Andrew “Redigit” Spinks");
+        assert!(!lines[1].title);
+        // The 18 retail categories alone carry well over a hundred names.
+        assert!(
+            lines.len() > 100,
+            "the vanilla roll has 100+ rows, got {}",
+            lines.len()
+        );
+        // The port author is a distinct row, from README.md's Author section.
+        assert_eq!(lines[lines.len() - 2], pages::CreditsLine { text: "Terrustaria".into(), title: true });
+        assert_eq!(lines[lines.len() - 1], pages::CreditsLine { text: "DreadLord025".into(), title: false });
     }
 
     #[test]
@@ -3650,23 +3875,22 @@ mod tests {
         assert_eq!(m.take_cue(), None);
     }
 
-    /// The not-ported Resolution rows keep their vanilla activation cues
+    /// The wired Resolution rows keep their vanilla activation cues
     /// (`Main.cs:50181` cycle 12, `:50201` borderless 12, `:50225` Apply 11);
     /// the Fullscreen row delegates to `SetDisplayMode`, which is SILENT
     /// (`:66253-66432` — no `PlaySound`).
     #[test]
-    fn w4_g23_union_the_resolution_hint_rows_keep_their_cues() {
+    fn w4_g23_union_the_resolution_rows_keep_their_cues() {
         let mut m = menu(Page::Resolution);
-        m.activate(0); // cycle (`:50181`)
-        assert!(m.hint.is_some());
+        assert!(matches!(m.activate(0), Action::CycleResolution)); // `:50181`
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        m.activate(1); // borderless (`:50201`)
+        assert!(matches!(m.activate(1), Action::ToggleBorderless)); // `:50201`
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        m.activate(2); // fullscreen — SetDisplayMode is silent
+        assert!(matches!(m.activate(2), Action::ToggleFullscreen)); // silent
         assert_eq!(m.take_cue(), None);
-        m.activate(3); // Apply (`:50225`)
+        assert!(matches!(m.activate(3), Action::ApplyDisplay)); // `:50225`
         assert_eq!(m.take_cue(), Some("Menu_Close"));
-        assert_eq!(m.page, Page::Resolution, "the SetResolution body stays unported");
+        assert_eq!(m.page, Page::Resolution, "the App applies and opens 1111");
         m.activate(4); // Back (`:50238`)
         assert_eq!(m.page, Page::Video);
         assert_eq!(m.take_cue(), Some("Menu_Close"));

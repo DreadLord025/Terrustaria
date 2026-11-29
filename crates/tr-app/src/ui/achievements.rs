@@ -590,6 +590,23 @@ fn label_width(lookups: &Lookups, label: &str) -> f32 {
     }
 }
 
+/// The stretched middle splice of `DrawPanelTop` (`UIAchievementListItem.cs:174`):
+/// the source is 2 px wide and `DrawString` scales it by `(width - 4) / 2`, so the
+/// DESTINATION width is `(width - 4) / 2 * 2 = width - 4`. The panel then runs
+/// from `x` to `x + width` (left cap 2 px, middle, right cap 2 px).
+pub fn inner_top_mid_width(width: f32) -> f32 {
+    (width - 4.0).max(0.0)
+}
+
+/// The stretched middle splice of `DrawPanelBottom`
+/// (`UIAchievementListItem.cs:181`): the source is 7 px wide scaled by
+/// `(width - 12) / 7`, so the destination width is `width - 12` (6 px left
+/// cap + middle + 6 px right cap). Passing the raw scale drew only 1/7 of the
+/// panel and clipped every row at the right — the reported bug.
+pub fn inner_bottom_mid_width(width: f32) -> f32 {
+    (width - 12.0).max(0.0)
+}
+
 /// The four `UIToggleImage` filter buttons (`Draw`'s category switch,
 /// `UIAchievementsMenu.cs:93-101`). The ctor's `Point(34*j, 0)` lands in
 /// `onTextureOffset` and `Point(34*j, 34)` in `offTextureOffset`
@@ -674,8 +691,14 @@ fn draw_back(r: &mut SpriteRenderer, lookups: &Lookups, panel: &[f32; 4], mouse:
     let label = lang::text(BACK_KEY);
     let mut style = super::cards::fat_button_style();
     style.bg = super::color::mul([63, 82, 151, 255], 0.8); // `:159`
-    // `SetText` measures through the LARGE (Death) font (`UITextPanel.cs:80-90`).
-    let text_w = text::large_text_width(r, lookups, &label) * style.text_scale;
+    // `SetText` measures through the LARGE (Death) font and stores
+    // `_textSize = MeasureString * textScale` (`UITextPanel.cs:132`);
+    // `TextDrawPosition` then centres that ALREADY-SCALED width
+    // (`:98`). `draw_text_panel` performs the same `text_w * text_scale`
+    // multiply, so the measure handed in must stay unscaled — the old
+    // extra `* style.text_scale` halved it and shifted the Back label
+    // right by ~15 px.
+    let text_w = text::large_text_width(r, lookups, &label);
     // `FadedMouseOver` paints `(73, 94, 171)` with the fat-button hover
     // border; the draw helper's hover flag carries the same pair.
     super::uistate::draw_text_panel(
@@ -913,8 +936,9 @@ fn draw_inner_panel_top(
     let base_y = sheet.y as f32;
     // The left cap.
     splice(r, lookups, sheet.x as f32, base_y, 2.0, h, x, y, 2.0, h, aw, ah, tint);
-    // The stretched middle: `(width - 4) / 2` horizontally.
-    let mid_w = (width - 4.0) / 2.0;
+    // The stretched middle: the 2 px source scaled by `(width - 4) / 2`
+    // (`UIAchievementListItem.cs:174`) — a DESTINATION width of `width - 4`.
+    let mid_w = inner_top_mid_width(width);
     splice(
         r,
         lookups,
@@ -924,7 +948,7 @@ fn draw_inner_panel_top(
         h,
         x + 2.0,
         y,
-        mid_w.max(0.0),
+        mid_w,
         h,
         aw,
         ah,
@@ -981,8 +1005,9 @@ fn draw_inner_panel_bottom(
         ah,
         tint,
     );
-    // Middle: `Rectangle(6, 0, 7, h)` stretched `(width - 12) / 7`.
-    let mid_w = (width - 12.0) / 7.0;
+    // Middle: `Rectangle(6, 0, 7, h)` scaled `(width - 12) / 7`
+    // (`UIAchievementListItem.cs:181`) — a DESTINATION width of `width - 12`.
+    let mid_w = inner_bottom_mid_width(width);
     splice(
         r,
         lookups,
@@ -992,7 +1017,7 @@ fn draw_inner_panel_bottom(
         h,
         x + 6.0,
         y,
-        mid_w.max(0.0),
+        mid_w,
         h,
         aw,
         ah,
@@ -1330,6 +1355,38 @@ mod tests {
             assert_eq!(cats[j][0], p[0] + 12.0 + j as f32 * 36.0 + 8.0);
             assert_eq!(cats[j][1], p[1] + 10.0);
         }
+    }
+
+    /// The two inner splices must fill the whole name/description width:
+    /// `DrawPanelTop` scales a 2 px source by `(width - 4) / 2` and
+    /// `DrawPanelBottom` a 7 px source by `(width - 12) / 7`
+    /// (`UIAchievementListItem.cs:174`, `:181`). The pre-fix port passed the
+    /// RAW scale as the destination width, so the panels ended at
+    /// `2 + (width-4)/2` and `6 + (width-12)/7` — clipped on the right.
+    #[test]
+    fn the_inner_panels_fill_the_row_width() {
+        for width in [100.0f32, 375.0, 747.0] {
+            // Left cap + stretched middle + right cap == the full width.
+            assert_eq!(2.0 + inner_top_mid_width(width) + 2.0, width);
+            assert_eq!(6.0 + inner_bottom_mid_width(width) + 6.0, width);
+        }
+        // Degenerate widths clamp at zero instead of going negative.
+        assert_eq!(inner_top_mid_width(2.0), 0.0);
+        assert_eq!(inner_bottom_mid_width(10.0), 0.0);
+    }
+
+    /// The Back panel is `Width (-10, 0.5)` with `HAlign 0.5` on the outer
+    /// container (`UIAchievementsMenu.cs:64-68`) — its centre is the
+    /// container's centre (which is the screen's centre, `panel_rect`).
+    #[test]
+    fn the_back_button_is_centred_on_the_container() {
+        let p = panel_rect(screen(), true);
+        let back = back_rect(&p);
+        assert_eq!(back[0] + back[2] * 0.5, p[0] + p[2] * 0.5);
+        // The same holds on the in-game arm (Top 120 / Height -120).
+        let p = panel_rect(screen(), false);
+        let back = back_rect(&p);
+        assert_eq!(back[0] + back[2] * 0.5, p[0] + p[2] * 0.5);
     }
 
     #[test]

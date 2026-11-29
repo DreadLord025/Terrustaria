@@ -726,6 +726,20 @@ pub(crate) struct App {
     /// `App::new` (the character-load hydration, research/132 §2c/§4).
     /// `None` keeps the implicit session character (the boot default).
     pub(crate) play_player: Option<PathBuf>,
+    /// `Main.menuServer` (`Main.cs:1959`): the "Host & Play" intent. Vanilla's
+    /// menuMode-12 row 2 sets it beside `menuMultiplayer` before opening the
+    /// character select (`Main.cs:50719-50725`); `SelectPlayer` then skips the
+    /// join-input page and routes to the world select (`:66234-66238`). The
+    /// port's menu row does not set it yet (BUG-07 — the row lives in
+    /// `menu/pages.rs`, owned elsewhere); the flow half below is wired for it.
+    pub(crate) menu_server: bool,
+    /// Port-only carry over [`App::swap_world`]: a Host-&-Play world play
+    /// closes both front-end sides so the selected world loads, then re-opens
+    /// the vanilla `menuMode = 30` password page over the live world
+    /// (`UIWorldListItem.cs:372-375`). Vanilla asks for the password before
+    /// `HostAndPlay` starts the server; the port asks after the load — the
+    /// recorded deviation (ANALYSIS "The front-end boot").
+    pub(crate) host_pending: bool,
     /// `PlayerInput.SettingsForUI.ShowGamepadHints`'s port stand-in: the
     /// keyboard's two-layer gate (`UIVirtualKeyboard.cs:675-678`) — false
     /// without a gamepad, so the desktop `outerLayer2` draws (Review Focus 6);
@@ -4336,12 +4350,18 @@ impl App {
     }
 
     /// `Main.ActivePlayerFileData.Player.difficulty`'s port stand-in
-    /// (`UIWorldSelect.cs:179` / `UIWorldCreation.cs:319`): the session
-    /// character's difficulty. The port loads nothing per-entry on the
-    /// character select (`CharPlay` is routing-only, spec §9.4), so the
-    /// seeded session draft (`session_entry`'s source) is the active player —
-    /// 0 (`Player.cs:1654`) while no character has been created.
+    /// (`UIWorldSelect.cs:179` / `UIWorldCreation.cs:319`): the difficulty of
+    /// the card `CharPlay` selected (`SelectPlayer`'s `data.SetAsActive()`,
+    /// `Main.cs:66208-66216`), else the just-created session draft, else the
+    /// fresh `Player()` default 0 (`Player.cs:1654`). The played card is found
+    /// by its parked `.plr` path (`App::play_player`) so the list's re-sort
+    /// cannot invalidate an index.
     pub(crate) fn active_player_difficulty(&self) -> u8 {
+        if let Some(path) = self.play_player.as_ref() {
+            if let Some(p) = self.players.iter().find(|p| p.path.as_ref() == Some(path)) {
+                return p.difficulty;
+            }
+        }
         self.session_draft.as_ref().map_or(0, |d| d.difficulty)
     }
 
@@ -4367,9 +4387,15 @@ impl App {
                 let fakes = crate::env::fake_count("TR_FAKE_CHARS");
                 // The listing root is `Main.PlayerPath` (`Main.cs:67065-67075`)
                 // — the port's `Terrustaria/Players` (`save.rs`'s mirror).
+                // `Main.LoadPlayers` lists ONLY `*.plr` files (`Main.cs:4001-
+                // 4032`): no implicit session card. The old `session_entry`
+                // ghost drew a character-less row ("this entry has no save
+                // file") on a fresh install and let Create "overwrite" it;
+                // `FinishCreatingCharacter` writes a real `.plr`
+                // (`PlayerFileData.CreateAndSave`, `PlayerFileData.cs:50-63`),
+                // so the reopen's disk scan is the created card.
                 let dir = save::default_players_dir();
-                self.players =
-                    ui::save_list::list_players(dir.as_deref(), Some(self.session_entry()), fakes);
+                self.players = ui::save_list::list_players(dir.as_deref(), None, fakes);
                 ui::char_select::sort_players(&mut self.players);
             }
             FrontScreen::WorldSelect => {
@@ -5057,6 +5083,10 @@ impl App {
         // survives `Main.LoadWorld`): the fresh `App::new` re-reads the
         // parked `.plr` and hydrates the live Player (W4-f44 SEAL).
         let play_player = self.play_player.take();
+        // `UIWorldListItem.PlayGame`'s Host & Play arm (`:372-375`) parks the
+        // password until the selected world is live; the fresh `App::new`
+        // resets the flag, so carry it across the rebuild.
+        let host_pending = self.host_pending;
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
@@ -5157,6 +5187,18 @@ impl App {
                 );
                 self.renderer = Some(renderer);
             }
+        }
+        // `UIWorldListItem.PlayGame`'s Host-&-Play arm (`UIWorldListItem.cs:
+        // 372-375`): with the selected world now live, `menuMode = 30` opens
+        // the password page. Vanilla opens it BEFORE `HostAndPlay` loads the
+        // world (`Main.cs:52018-52028`); the port's loader is synchronous, so
+        // the page follows the load — the recorded deviation (ANALYSIS "The
+        // front-end boot"). Accept runs `Action::Host` (`start_hosting`), which
+        // hosts on this live world.
+        if host_pending {
+            let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
+            m.page = menu::Page::HostPassword;
+            self.menu = Some(m);
         }
         Ok(())
     }
@@ -6551,6 +6593,8 @@ impl App {
             menu: menu_state,
             front: None,
             front_backup: None,
+            menu_server: false,
+            host_pending: false,
             players: Vec::new(),
             worlds: Vec::new(),
             front_hint: None,
@@ -7095,6 +7139,20 @@ impl WorldSections {
 /// App-owned sections ride [`WorldSections`] to `App::new`. The native
 /// `.trwld`'s records ride `sections.native` (`save::WorldSide`).
 pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
+    // BUG-05/07: the front end boots with no world (`Main.ActiveWorldFileData`
+    // is null until `PlayGame`, `Main.cs:1883`). The loaded dims are the
+    // vanilla Small world (`Main.cs:50990`) so the sky/background passes see
+    // the normal surface/parallax geometry; the tile body is all air, which is
+    // what the C# title screen draws anyway (no world tiles — only the sky,
+    // clouds and parallax layers). Nothing here is saved: `world_path` is the
+    // empty sentinel, so every save route fails at `File::create("")` instead
+    // of writing a file.
+    if is_front_end_world_path(world_path) {
+        let mut world = World::new(String::new(), 4200, 1200);
+        world.compute_column_surface();
+        world.compute_chunks();
+        return Ok((world, WorldSections::default()));
+    }
     let t0 = Instant::now();
     let (mut world, sections) = if is_native_trwld(world_path) {
         let (world, native) = save::load(&world_path)?;
@@ -8000,17 +8058,12 @@ pub(crate) fn log_atlas_diagnostics(atlas: &Atlas, lookups: &assets::Lookups) {
     }
 }
 
-/// The production boot world (BUG-05): the player's own most recently
-/// modified `.trwld` in the saves dir — the world the lobby's `WorldPlay`
-/// would open anyway (`UIWorldSelect` lists them, `Main.LoadWorld` boots the
-/// selected one). `None` when the player has no saved world yet, and
-/// [`terrstaria_world`] takes over as the out-of-the-box stand-in.
-///
-/// The vanilla has no boot world at all (`Main.ActiveWorldFileData` is null
-/// until `PlayGame`); the port's `App::new` needs one, so the newest own
-/// world is the closest shape. The pre-baked `Terrustaria` world (seed 1 or
-/// `TR_SEED`) therefore stops being the production path and stays an explicit
-/// debug/demo one, alongside `TR_WORLD`.
+/// The newest own world, when one exists (the BUG-05 lobby shortcut). The
+/// production front-end boots [`terrstaria_world`]'s no-world sentinel when
+/// this answers `None`; the vanilla has no boot world at all
+/// (`Main.ActiveWorldFileData` is null until `PlayGame`, `Main.cs:1883` /
+/// `UIWorldListItem.PlayGame` `:360-384`), so a fresh install must NOT
+/// auto-generate a stand-in — see [`terrstaria_world`].
 pub(crate) fn latest_own_world() -> Option<PathBuf> {
     let dir = save::default_world_dir()?;
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
@@ -8031,7 +8084,33 @@ pub(crate) fn latest_own_world() -> Option<PathBuf> {
     newest.map(|(_, path)| path)
 }
 
+/// The no-world boot sentinel: an empty path [`load_world`] turns into the
+/// front-end's backdrop world. Empty is deliberate: every save route joins it
+/// with `with_extension`, which is a no-op for an empty path, so a title-screen
+/// Quit cannot create a world/`.map` file anywhere (the `File::create("")`
+/// calls fail instead).
+pub(crate) fn front_end_world_path() -> PathBuf {
+    PathBuf::new()
+}
+
+/// True for [`front_end_world_path`] — the front-end boot with no world.
+pub(crate) fn is_front_end_world_path(path: &Path) -> bool {
+    path.as_os_str().is_empty()
+}
+
+/// The first-run/debug stand-in world. Vanilla boots with **no** world
+/// (`Main.ActiveWorldFileData` is null until `PlayGame`, `Main.cs:1883`), so
+/// the production path returns [`front_end_world_path`]: the front end draws
+/// over the animated backdrop and `Main.LoadWorlds`' list (the saves dir) is
+/// whatever the player actually has. Only the explicit debug/demo pins
+/// (`TR_SEED`, `TR_REGEN`) still generate the pre-baked `Terrustaria` world;
+/// `TR_WORLD=<path>` bypasses this function entirely (`main.rs`'s argv path).
 pub(crate) fn terrstaria_world() -> Result<PathBuf> {
+    // BUG-05/07: no auto-generated stand-in on a fresh install. The demo
+    // world stays reachable behind the explicit pins.
+    if crate::env::seed().is_none() && !crate::env::regen() {
+        return Ok(front_end_world_path());
+    }
     let path = save::default_world_path("Terrustaria")
         .context("cannot resolve Documents/My Games/Terrustaria")?;
     let regen = crate::env::regen();
@@ -8118,13 +8197,21 @@ pub(crate) mod tr_hooks {
     /// `TR_TOGGLE`/`TR_TILES` parsers moved into `crate::env` as env-reading
     /// accessors, so these tests drive the same read the load path does
     /// (`ENV_LOCK` above serializes the mutation).
-    fn with_pin<T>(name: &str, value: &str, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn with_pin<T>(name: &str, value: &str, f: impl FnOnce() -> T) -> T {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Restore the previous value instead of always removing it: `USERPROFILE`
+        // is read live by `tr_core::save`'s path builders, so a test that pins it
+        // must not leave the rest of the binary (or a parallel front-end test)
+        // without a home directory.
+        let previous = std::env::var_os(name);
         // Edition 2024: env mutation is `unsafe` (a parallel reader could
         // observe a half-update); the ENV_LOCK above is that serialization.
         unsafe { std::env::set_var(name, value) };
         let out = f();
-        unsafe { std::env::remove_var(name) };
+        match previous {
+            Some(v) => unsafe { std::env::set_var(name, v) },
+            None => unsafe { std::env::remove_var(name) },
+        }
         out
     }
 
@@ -8337,6 +8424,22 @@ pub(crate) mod tr_hooks {
         assert!(with_pin("USERPROFILE", empty.to_str().unwrap(), latest_own_world).is_none());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    /// BUG-05/07: the no-world front end. The production fallback is the empty
+    /// path (vanilla boots with `Main.ActiveWorldFileData == null`,
+    /// `Main.cs:1883`), and `load_world` turns it into the all-air backdrop
+    /// world without reading or writing any file.
+    #[test]
+    fn the_front_end_boot_has_no_world_and_no_generated_save() {
+        assert_eq!(front_end_world_path(), PathBuf::new());
+        assert!(is_front_end_world_path(Path::new("")));
+        assert!(!is_front_end_world_path(Path::new("Worlds/Somewhere.trwld")));
+        let (world, sections) = load_world(&front_end_world_path()).unwrap();
+        assert_eq!((world.width, world.height), (4200, 1200));
+        assert!(world.tiles.iter().all(|t| !t.active()), "all-air backdrop");
+        assert!(world.column_surface.iter().all(|&s| s == world.height));
+        assert!(sections.native.chests.is_empty());
     }
 
     /// The core `edit.rs` doorway fixture: stone floor y = 20, ceiling y = 16

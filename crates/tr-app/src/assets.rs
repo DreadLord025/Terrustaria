@@ -2460,6 +2460,35 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
 
 
 
+/// `PlayerDataInitializer.LoadVariant`'s own-file piece lists, by variant
+/// (`Initializers/PlayerDataInitializer.cs:43-141`). A variant only ships the
+/// pieces that differ from the variant it copies ([`PLAYER_VARIANT_PARENT`]);
+/// the rest resolve through `CopyVariant` (`:35-41`).
+pub(crate) const PLAYER_VARIANT_PIECES: [&[u8]; 12] = [
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15], // 0 StarterMale (`:45-49`)
+    &[4, 6, 8, 11, 12, 13],                               // 1 StickerMale (`:56`)
+    &[4, 6, 8, 11, 12, 13],                               // 2 GangsterMale (`:62`)
+    &[4, 6, 8, 11, 12, 13, 14],                           // 3 CoatMale (`:68`)
+    &[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],               // 4 StarterFemale (`:80-84`)
+    &[4, 6, 8, 11, 12, 13],                               // 5 StickerFemale (`:90`)
+    &[4, 6, 8, 11, 12, 13],                               // 6 GangsterFemale (`:96`)
+    &[4, 6, 8, 11, 12, 13, 14],                           // 7 CoatFemale (`:102`)
+    &[4, 6, 8, 11, 12, 13, 14],                           // 8 DressMale (`:74`)
+    &[4, 6, 8, 11, 12, 13],                               // 9 DressFemale (`:108`)
+    &[0, 2, 3, 5, 7, 9, 10],                              // 10 DisplayDollMale (`:114`)
+    &[3, 5, 7, 9, 10],                                    // 11 DisplayDollFemale (`:130`)
+];
+
+/// `PlayerDataInitializer.CopyVariant(to, from)`'s parent per variant
+/// (`Initializers/PlayerDataInitializer.cs:55-129`). Variant 0 is the root and
+/// owns every piece the character-creation screen reads.
+pub(crate) const PLAYER_VARIANT_PARENT: [u8; 12] = [0, 0, 0, 0, 0, 4, 4, 4, 0, 4, 0, 10];
+
+/// `TextureAssets.PlayerHair.Length` (`GameContent/TextureAssets.cs:693`):
+/// 228 entries, index `i` = `Images/Player_Hair_{i+1}`
+/// (`Initializers/AssetInitializer.cs:155-158`).
+pub(crate) const PLAYER_HAIR_SHEETS: usize = 228;
+
 /// The world-independent half of [`load_world_images`]: the backgrounds, the
 /// player/NPC/armor/mount/projectile sheets, every item icon and the tile-side
 /// overlays. Reused as-is across a world swap (the content dir is fixed for a
@@ -2472,6 +2501,41 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         match load_png(dir, name, SheetLayout::Raw) {
             Ok(img) => images.push(img),
             Err(_) => log::warn!("missing background texture {name}"),
+        }
+    }
+    // `PlayerDataInitializer.Load` (`Initializers/PlayerDataInitializer.cs:10-25`):
+    // every skin variant's own sheets. The C# requests them eagerly
+    // (`AsyncLoad`, `:31`), and the character-creation Style tab draws each
+    // `_validClothStyles` variant, so packing only `Player_0_*` left every
+    // non-base style blank. A missing file is inherited through
+    // `CopyVariant`; the draw resolves the source via
+    // `ui::char_creation::player_texture_source`.
+    for (variant, pieces) in PLAYER_VARIANT_PIECES.iter().enumerate() {
+        for &part in pieces.iter() {
+            let name = format!("Player_{variant}_{part}");
+            // Variant 0's drawn pieces already ride `STATIC_SHEET_NAMES`; the
+            // atlas dedups by name, so skip the duplicate decode.
+            if STATIC_SHEET_NAMES.contains(&name.as_str()) {
+                continue;
+            }
+            if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+                images.push(img);
+            }
+        }
+    }
+    // `TextureAssets.PlayerHair` (`GameContent/TextureAssets.cs:693`,
+    // `Initializers/AssetInitializer.cs:155-158`): the 228 hairstyle strips,
+    // file `index + 1`. The creation hair grid builds one
+    // `UIHairStyleButton` per available style (`UICharacterCreation.cs:291-302`)
+    // and each cell draws `TextureAssets.PlayerHair[HairStyleId]` through
+    // `DrawPlayerHead` -> `DrawPlayer_07_JustHair`
+    // (`DataStructures/PlayerDrawHeadLayers.cs:370-382`). The C# loads a hair
+    // on first draw (`Main.LoadHair`, `Main.cs:59146`); the port's immutable
+    // single-page atlas packs the whole set up front.
+    for i in 1..PLAYER_HAIR_SHEETS {
+        let name = format!("Player_Hair_{}", i + 1);
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
         }
     }
     // W4-g58 retire: the chat-portrait sheets (`NPCID.Sets.NPCPortraits`,

@@ -218,10 +218,11 @@ pub fn achievements_path() -> Option<PathBuf> {
     Some(default_world_dir()?.parent()?.join("achievements.trdat"))
 }
 
-/// `Main.GetPlayerPathFromName` (`Main.cs:4820-4841`): `.` and `*` become
-/// `_`, the Windows invalid-filename set becomes `-`, spaces become `_`,
-/// then `<name>.plr` under [`default_players_dir`].
-pub fn default_player_path(name: &str) -> Option<PathBuf> {
+/// The name → filename half of `Main.GetPlayerPathFromName`
+/// (`Main.cs:4822-4829`): `.` and `*` become `_`, the Windows
+/// invalid-filename set becomes `-`, spaces become `_`. The character-name
+/// validation rules are unchanged — this is the file-name sanitizer only.
+fn player_file_stem(name: &str) -> String {
     const INVALID: &[char] = &['"', '<', '>', '|', ':', '?', '\\', '/', '\u{0}'];
     let mut safe = String::with_capacity(name.len());
     for c in name.chars() {
@@ -235,7 +236,53 @@ pub fn default_player_path(name: &str) -> Option<PathBuf> {
             c
         });
     }
-    Some(default_players_dir()?.join(format!("{safe}.plr")))
+    safe
+}
+
+/// `Main.GetPlayerPathFromName`'s candidate path *before* the existence walk
+/// (`Main.cs:4831`): `<sanitized name>.plr` under [`default_players_dir`],
+/// never suffixed. This is the port's stand-in for the file a character was
+/// bound to when no `PlayerFileData.Path` is parked (`App::play_player`): the
+/// base-name file, exactly the pre-suffix-walk behaviour.
+pub fn player_path_for_name(name: &str) -> Option<PathBuf> {
+    Some(default_players_dir()?.join(format!("{}.plr", player_file_stem(name))))
+}
+
+/// `Main.GetPlayerPathFromName` (`Main.cs:4820-4845`): sanitize the name
+/// (`player_file_stem`, `:4822-4829`), then — if `<name>.plr` already exists
+/// — walk `num = 2, 3, …` until `<name><num>.plr` is free and append the
+/// number *after* the whole stem (`:4835-4843`, the C#'s `text += num`, so
+/// there is no separator: `Zealot` → `Zealot2` → `Zealot3`). The walk reuses
+/// the first gap (a `Zealot.plr` + `Zealot3.plr` directory takes `Zealot2`),
+/// because the C# `while` stops at the first missing number.
+///
+/// The C#'s `\\\\.\\` device-path guard (`:4831-4834`) has no Rust analogue
+/// here: [`default_players_dir`] is always a normal absolute directory. The
+/// existence test is the OS's own (`FileUtilities.Exists` → `File.Exists`),
+/// so duplicate detection keeps the platform's case rules — case-insensitive
+/// on Windows (`Zealot.plr` collides with `zealot`), case-sensitive
+/// elsewhere, exactly like the vanilla on each platform.
+pub fn default_player_path(name: &str) -> Option<PathBuf> {
+    Some(player_path_in_dir(&default_players_dir()?, name))
+}
+
+/// The directory-taking core of [`default_player_path`] — the C#
+/// `GetPlayerPathFromName` body with `text2` passed in, so the suffix walk is
+/// testable without touching `USERPROFILE`.
+fn player_path_in_dir(dir: &Path, name: &str) -> PathBuf {
+    let mut stem = player_file_stem(name);
+    // `FileUtilities.Exists(text2 + sep + text + ".plr")` (`:4835`).
+    if dir.join(format!("{stem}.plr")).exists() {
+        let mut num = 2;
+        // `while (FileUtilities.Exists(... + text + num + ".plr")) num++;`
+        // (`:4837-4841`).
+        while dir.join(format!("{stem}{num}.plr")).exists() {
+            num += 1;
+        }
+        // `text += num` (`:4842`) — the number rides the whole stem.
+        stem.push_str(&num.to_string());
+    }
+    dir.join(format!("{stem}.plr"))
 }
 
 pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
@@ -2754,4 +2801,122 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    // --- `Main.GetPlayerPathFromName`'s duplicate-name walk (`Main.cs:4820-4845`)
+
+    /// A scratch Players dir for the suffix-walk tests. Unique per call (the
+    /// test binary's pid + a counter), so the parallel tests cannot collide.
+    fn player_path_scratch(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tr_save_player_path_{}_{:?}_{tag}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(dir: &Path, file: &str) {
+        std::fs::write(dir.join(file), b"character bytes").unwrap();
+    }
+
+    fn file_name(path: &Path) -> String {
+        path.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// The first character keeps the bare name, and the sanitizer rules are
+    /// unchanged (`:4822-4829`: `.`/`*` → `_`, the invalid set → `-`,
+    /// spaces → `_`).
+    #[test]
+    fn get_player_path_keeps_a_free_name_unchanged() {
+        let dir = player_path_scratch("free");
+        assert_eq!(player_path_in_dir(&dir, "Zealot"), dir.join("Zealot.plr"));
+        assert_eq!(
+            player_path_in_dir(&dir, "Zealot.v1"),
+            dir.join("Zealot_v1.plr")
+        );
+        assert_eq!(player_path_in_dir(&dir, "a*b/c:d"), dir.join("a_b-c-d.plr"));
+        assert_eq!(player_path_in_dir(&dir, "Big Guy"), dir.join("Big_Guy.plr"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A taken name walks `2, 3, 4, …` (`:4835-4843`): the second character
+    /// becomes `Zealot2.plr`, the third `Zealot3.plr`, rather than overwriting.
+    #[test]
+    fn get_player_path_suffixes_duplicates_in_order() {
+        let dir = player_path_scratch("suffix-order");
+        assert_eq!(file_name(&player_path_in_dir(&dir, "Zealot")), "Zealot.plr");
+        touch(&dir, "Zealot.plr");
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "Zealot")),
+            "Zealot2.plr"
+        );
+        touch(&dir, "Zealot2.plr");
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "Zealot")),
+            "Zealot3.plr"
+        );
+        touch(&dir, "Zealot3.plr");
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "Zealot")),
+            "Zealot4.plr"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The `while` stops at the FIRST free number, so a gap is reused
+    /// (`:4837-4841`): `Zealot.plr` + `Zealot3.plr` resolve to `Zealot2.plr`.
+    #[test]
+    fn get_player_path_reuses_the_first_number_gap() {
+        let dir = player_path_scratch("suffix-gap");
+        touch(&dir, "Zealot.plr");
+        touch(&dir, "Zealot3.plr");
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "Zealot")),
+            "Zealot2.plr"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The number is appended to the whole sanitized stem with no separator
+    /// (`text += num`, `:4842`), so the empty-ish names still walk: `""` →
+    /// `.plr` → `2.plr` → `3.plr`, and a dotted name keeps the concatenation
+    /// order (`Zealot_v1` → `Zealot_v12`).
+    #[test]
+    fn get_player_path_suffixes_the_empty_and_dotted_stem_tails() {
+        let dir = player_path_scratch("suffix-empty");
+        assert_eq!(player_path_in_dir(&dir, ""), dir.join(".plr"));
+        assert_eq!(player_path_in_dir(&dir, "  "), dir.join("__.plr"));
+        touch(&dir, ".plr");
+        assert_eq!(file_name(&player_path_in_dir(&dir, "")), "2.plr");
+        touch(&dir, "2.plr");
+        assert_eq!(file_name(&player_path_in_dir(&dir, "")), "3.plr");
+        // `text += num` rides the last character, not a new segment.
+        touch(&dir, "Zealot_v1.plr");
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "Zealot.v1")),
+            "Zealot_v12.plr"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `FileUtilities.Exists` is `File.Exists`: on Windows the duplicate
+    /// check is case-insensitive, so `Zealot.plr` also claims `zealot`.
+    #[cfg(windows)]
+    #[test]
+    fn get_player_path_duplicate_check_follows_the_os_case_rules() {
+        let dir = player_path_scratch("suffix-case");
+        touch(&dir, "Zealot.plr");
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "zealot")),
+            "zealot2.plr"
+        );
+        assert_eq!(
+            file_name(&player_path_in_dir(&dir, "ZEALOT")),
+            "ZEALOT2.plr"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

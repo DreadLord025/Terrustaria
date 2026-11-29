@@ -19,7 +19,7 @@ use crate::item::ItemSlot;
 use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
 use tr_core::TILE_PX;
-use tr_debug::{Event, Layout, Panel, Tab, ICON, PAD, PH, PW, ROW_H};
+use tr_debug::{Event, ICON, Layout, PAD, PH, PW, Panel, ROW_H, Tab};
 use tr_render::SpriteRenderer;
 
 pub use tr_debug::{Panel as DebugPanel, Tab as PanelTab};
@@ -138,6 +138,91 @@ fn txt(r: &mut SpriteRenderer, l: &Lookups, x: f32, y: f32, s: f32, c: [f32; 4],
     crate::ui::text::hud_text(r, l, x, y, s, c, t);
 }
 
+/// The height of one category band.
+const HEADER_H: f32 = 18.0;
+
+/// The category bands of a tab: `(first row, label)`. The band draws *above*
+/// its first row. The Lists/Actions/System sections follow the row order of
+/// [`world_rows`]; the single-tab categories name the list itself.
+fn header_rows(tab: Tab) -> &'static [(usize, &'static str)] {
+    match tab {
+        Tab::Items => &[(0, "ITEMS")],
+        Tab::Npcs => &[(0, "NPCS")],
+        Tab::Bosses => &[(0, "BOSSES")],
+        Tab::Recipes => &[(0, "RECIPES")],
+        Tab::World => &[
+            (0, "WORLD"),
+            (7, "EVENTS"),
+            (12, "MAP"),
+            (14, "WEATHER"),
+            (16, "SYSTEM"),
+        ],
+    }
+}
+
+/// The y of `row` in the list, counting the category bands above it. The list
+/// itself is the caller's viewport rect.
+fn row_y(list: [f32; 4], tab: Tab, row: usize) -> f32 {
+    let bands = header_rows(tab)
+        .iter()
+        .filter(|(first, _)| *first <= row)
+        .count();
+    list[1] + row as f32 * ROW_H + bands as f32 * HEADER_H
+}
+
+/// The scroll offset in px of the first visible row (the bands scrolled past
+/// are consumed, so the first visible row sits on the viewport's top edge).
+fn scroll_offset(list: [f32; 4], tab: Tab, scroll_row: usize) -> f32 {
+    row_y(list, tab, scroll_row) - list[1]
+}
+
+/// Map a viewport y back to the row under it (`None` on a band or past the
+/// last row). Mirrors the draw's geometry, so clicks and pixels agree.
+fn row_at(list: [f32; 4], tab: Tab, first: usize, total: usize, mouse_y: f32) -> Option<usize> {
+    let offset = scroll_offset(list, tab, first);
+    for row in first..total {
+        let y = row_y(list, tab, row) - offset;
+        if y >= list[1] + list[3] {
+            return None;
+        }
+        if mouse_y >= y && mouse_y < y + ROW_H {
+            return Some(row);
+        }
+    }
+    None
+}
+
+/// Keep the panel fully on screen (`Main.screenWidth/Height`). The default
+/// position (900, 60) would run 420 px off a 1280-wide surface.
+pub fn clamp_pos(pos: Vec2, screen: Vec2) -> Vec2 {
+    Vec2::new(
+        pos.x.clamp(0.0, (screen.x - PW).max(0.0)),
+        pos.y.clamp(0.0, (screen.y - PH).max(0.0)),
+    )
+}
+
+/// `Utils.TrimUserString`-style fit: the string, or a ".."-terminated prefix
+/// that measures inside `max_w` (`DrawBorderStringMeasured`'s
+/// `maxCharactersDisplayed` arm, `Utils.cs:2500-2503`).
+fn fit(r: &SpriteRenderer, l: &Lookups, text: &str, max_w: f32, scale: f32) -> String {
+    use crate::ui::text::hud_text_width;
+    if hud_text_width(r, l, text, scale) <= max_w {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut probe = out.clone();
+        probe.push(ch);
+        probe.push_str("..");
+        if hud_text_width(r, l, &probe, scale) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push_str("..");
+    out
+}
+
 /// A flat filled rect (the panel background / the selected row).
 fn fill(r: &mut SpriteRenderer, rect: [f32; 4], c: [f32; 4]) {
     if let Some(uv) = r.uv("Item_1", 0.0, 0.0, 100.0, 100.0) {
@@ -169,93 +254,169 @@ pub fn draw(
     if !panel.open {
         return;
     }
-    let l = panel.layout(screen);
-    fill(r, l.panel, BG);
+    // Keep the workbench on screen: the default (900, 60) would put its right
+    // edge 100 px past a 1280-wide surface.
+    let l = Layout::new(clamp_pos(panel.pos, screen));
+    // A nine-slice backplate when the atlas has it, a flat fill otherwise.
+    crate::ui::tooltip::draw_inv_bg(r, lookups, l.panel, BG);
     fill(r, l.title, SEL);
-
-    // The title bar (the drag handle).
-    txt(r, lookups, l.title[0] + PAD, l.title[1] + 2.0, 0.9, C, "DEBUG [F3]");
+    // The title bar (the drag handle) with its accent rule.
     txt(
         r,
         lookups,
-        l.title[0] + PW - 150.0,
+        l.title[0] + PAD,
+        l.title[1] + 2.0,
+        0.9,
+        C,
+        "DEBUG WORKBENCH",
+    );
+    fill(
+        r,
+        [l.title[0], l.title[1] + l.title[3] - 2.0, l.title[2], 2.0],
+        C,
+    );
+    let total = row_count(panel, panel.tab);
+    let status = fit(
+        r,
+        lookups,
+        &format!(
+            "{}  {}/{}",
+            tab_label(panel.tab),
+            panel.scroll_row() + 1,
+            total
+        ),
+        150.0,
+        0.6,
+    );
+    txt(
+        r,
+        lookups,
+        l.title[0] + PW - 8.0 - crate::ui::text::hud_text_width(r, lookups, &status, 0.6),
         l.title[1] + 3.0,
         0.6,
         GR,
-        &format!("rows {}/{}", panel.scroll_row() + 1, row_count(panel, panel.tab)),
+        &status,
     );
 
     // The tab rail.
     for (i, (label, tab)) in tr_debug::TABS.iter().enumerate() {
         let tr = l.tab(i);
-        if panel.tab == *tab {
+        let active = panel.tab == *tab;
+        if active {
             fill(r, tr, SEL);
+            fill(r, [tr[0], tr[1], 3.0, tr[3]], C);
         }
-        let c = if panel.tab == *tab { G } else { GR };
-        txt(r, lookups, tr[0] + 4.0, tr[1] + 4.0, 0.75, c, label);
+        let c = if active { G } else { GR };
+        let text = fit(r, lookups, label, tr[2] - 8.0, 0.75);
+        txt(r, lookups, tr[0] + 8.0, tr[1] + 4.0, 0.75, c, &text);
     }
 
-    // The filter field.
-    txt(
+    // The filter field, with the search affordance.
+    let filter = fit(
         r,
         lookups,
-        l.filter[0],
-        l.filter[1] + 2.0,
-        0.75,
-        C,
         &format!("Search: {}", panel.filter),
+        l.filter[2] - 4.0,
+        0.75,
     );
+    txt(r, lookups, l.filter[0], l.filter[1] + 2.0, 0.75, C, &filter);
 
-    // The rows.
-    let visible = (l.list[3] / ROW_H) as usize;
-    let scroll_row = panel.scroll_row();
-    match panel.tab {
-        Tab::Items => {
-            let items = filtered_items(&panel.filter);
-            for vi in 0..visible {
-                let idx = scroll_row + vi;
-                let Some((id, name)) = items.get(idx) else {
-                    break;
+    // The visible rows, with the category bands. `UIList`-style clipping keeps
+    // a partly scrolled row from spilling out of the panel.
+    let first = panel.scroll_row();
+    let offset = scroll_offset(l.list, panel.tab, first);
+    let mut rows: Vec<(usize, f32)> = Vec::new();
+    let mut row = first;
+    while row < total {
+        let y = row_y(l.list, panel.tab, row) - offset;
+        if y + ROW_H > l.list[1] + l.list[3] {
+            break;
+        }
+        rows.push((row, y));
+        row += 1;
+    }
+
+    r.push_clip(l.list);
+    // The category bands above their first row.
+    for (first_row, label) in header_rows(panel.tab) {
+        if *first_row < first {
+            continue;
+        }
+        let y = row_y(l.list, panel.tab, *first_row) - offset - HEADER_H;
+        if y < l.list[1] || y + HEADER_H > l.list[1] + l.list[3] {
+            continue;
+        }
+        fill(
+            r,
+            [l.list[0], y, l.list[2], HEADER_H],
+            [0.10, 0.14, 0.20, 0.95],
+        );
+        fill(r, [l.list[0], y, l.list[2], 1.0], C);
+        txt(r, lookups, l.list[0] + 4.0, y + 1.0, 0.65, G, label);
+    }
+
+    let items = if panel.tab == Tab::Items {
+        Some(filtered_items(&panel.filter))
+    } else {
+        None
+    };
+    let entries: Vec<&(NpcKind, &str, &str)> = match panel.tab {
+        Tab::Bosses => BOSS_LIST
+            .iter()
+            .filter(|(_, name, _)| matches(&panel.filter, name))
+            .collect(),
+        Tab::Npcs => NPC_LIST
+            .iter()
+            .filter(|(_, name, _)| matches(&panel.filter, name))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let world_list = if panel.tab == Tab::World {
+        Some(world_rows(
+            world,
+            stepper_paused,
+            god_mode,
+            raining,
+            sandstorm,
+        ))
+    } else {
+        None
+    };
+
+    for (idx, y) in &rows {
+        let idx = *idx;
+        let y = *y;
+        // Alternating stripes + the focused row's accent.
+        if idx % 2 == 1 {
+            fill(r, [l.list[0], y, l.list[2], ROW_H], [1.0, 1.0, 1.0, 0.035]);
+        }
+        if panel.focus == Some(idx) {
+            fill(r, [l.list[0], y, l.list[2], ROW_H], SEL);
+            fill(r, [l.list[0], y, 3.0, ROW_H], C);
+        }
+        match panel.tab {
+            Tab::Items => {
+                let Some((id, name)) = items.as_ref().and_then(|v| v.get(idx)) else {
+                    continue;
                 };
-                row_bg(r, &l, &panel, vi);
-                let y = l.row_y(vi);
-                icon(r, &format!("Item_{}", id), l.list[0], y, ICON);
-                txt(
+                icon(r, &format!("Item_{}", id), l.list[0] + 4.0, y, ICON);
+                let text = fit(
                     r,
                     lookups,
-                    l.list[0] + ICON + 4.0,
-                    y + 2.0,
-                    0.7,
-                    W,
                     &format!("{} [{}]", name, id),
+                    l.list[2] - ICON - 14.0,
+                    0.7,
                 );
+                txt(r, lookups, l.list[0] + ICON + 8.0, y + 2.0, 0.7, W, &text);
             }
-        }
-        Tab::Npcs | Tab::Bosses => {
-            let (list, boss) = match panel.tab {
-                Tab::Bosses => (Some(&BOSS_LIST[..]), true),
-                _ => (None, false),
-            };
-            let entries: Vec<&(NpcKind, &str, &str)> = match list {
-                Some(l) => l
-                    .iter()
-                    .filter(|(_, name, _)| matches(&panel.filter, name))
-                    .collect(),
-                None => NPC_LIST
-                    .iter()
-                    .filter(|(_, name, _)| matches(&panel.filter, name))
-                    .collect(),
-            };
-            for vi in 0..visible {
-                let idx = scroll_row + vi;
+            Tab::Npcs | Tab::Bosses => {
                 let Some((kind, name, tex)) = entries.get(idx) else {
-                    break;
+                    continue;
                 };
-                row_bg(r, &l, &panel, vi);
-                let y = l.row_y(vi);
-                icon(r, tex, l.list[0], y, ICON);
+                icon(r, tex, l.list[0] + 4.0, y, ICON);
                 let alive = npcs.iter().any(|n| n.kind == *kind && n.hp > 0);
                 let count = npcs.iter().filter(|n| n.kind == *kind && n.hp > 0).count();
+                let boss = panel.tab == Tab::Bosses;
                 let (c, suffix) = if boss {
                     if alive {
                         (R, " [LIVE]".to_string())
@@ -267,73 +428,61 @@ pub fn draw(
                 } else {
                     (W, String::new())
                 };
-                txt(
+                let text = fit(
                     r,
                     lookups,
-                    l.list[0] + ICON + 4.0,
-                    y + 2.0,
+                    &format!("{name}{suffix}"),
+                    l.list[2] - ICON - 14.0,
                     0.7,
-                    c,
-                    &format!("{}{}", name, suffix),
                 );
+                txt(r, lookups, l.list[0] + ICON + 8.0, y + 2.0, 0.7, c, &text);
             }
-        }
-        Tab::World => {
-            let rows = world_rows(world, stepper_paused, god_mode, raining, sandstorm);
-            for vi in 0..visible {
-                let idx = scroll_row + vi;
-                let Some((label, c)) = rows.get(idx) else {
-                    break;
+            Tab::World => {
+                let Some((label, c)) = world_list.as_ref().and_then(|v| v.get(idx)) else {
+                    continue;
                 };
-                row_bg(r, &l, &panel, vi);
-                txt(r, lookups, l.list[0], l.row_y(vi) + 2.0, 0.75, *c, label);
+                let text = fit(r, lookups, label, l.list[2] - 8.0, 0.75);
+                txt(r, lookups, l.list[0] + 4.0, y + 2.0, 0.75, *c, &text);
             }
-        }
-        Tab::Recipes => {
-            for vi in 0..visible {
-                let idx = scroll_row + vi;
+            Tab::Recipes => {
                 let Some(recipe) = crate::craft::RECIPES.get(idx) else {
-                    break;
+                    continue;
                 };
                 let (id, count) = recipe.create;
-                row_bg(r, &l, &panel, vi);
-                let y = l.row_y(vi);
-                icon(r, &format!("Item_{}", id), l.list[0], y, ICON);
+                icon(r, &format!("Item_{}", id), l.list[0] + 4.0, y, ICON);
                 let name = crate::itemdata::ITEMS
                     .get(id as usize)
                     .map(|d| d.name)
                     .unwrap_or("?");
-                txt(
+                let text = fit(
                     r,
                     lookups,
-                    l.list[0] + ICON + 4.0,
-                    y + 2.0,
-                    0.7,
-                    W,
                     &format!("{} x{}", name, count),
+                    l.list[2] - ICON - 14.0,
+                    0.7,
                 );
+                txt(r, lookups, l.list[0] + ICON + 8.0, y + 2.0, 0.7, W, &text);
             }
         }
     }
+    r.pop_clip();
 
     // The footer: the selected row's details (the inspector strip).
     let hint = match panel.focus {
-        Some(i) => format!("selected: row {} — Enter to apply", i + 1),
+        Some(i) => format!("row {} — Enter to apply", i + 1),
         None => "wheel: scroll · arrows: focus · Enter: apply · F3: close".to_string(),
     };
+    let hint = fit(r, lookups, &hint, l.footer[2], 0.7);
     txt(r, lookups, l.footer[0], l.footer[1] + 2.0, 0.7, GR, &hint);
 }
 
-/// The keyboard-focused row's highlight.
-fn row_bg(r: &mut SpriteRenderer, l: &Layout, panel: &Panel, vi: usize) {
-    let idx = panel.scroll_row() + vi;
-    if panel.focus == Some(idx) {
-        fill(
-            r,
-            [l.list[0], l.row_y(vi), l.list[2], ROW_H],
-            SEL,
-        );
-    }
+/// The tab's name for the status strip.
+fn tab_label(tab: Tab) -> &'static str {
+    tr_debug::TABS
+        .iter()
+        .find(|(_, t)| *t == tab)
+        .map(|(label, _)| *label)
+        .unwrap_or("?")
 }
 
 /// The World tab's 17 rows. The order is the click dispatch's (`world_click`).
@@ -354,7 +503,10 @@ fn world_rows(
             W,
         ),
         (
-            format!("Blood Moon: {}", if world.blood_moon { "ON" } else { "OFF" }),
+            format!(
+                "Blood Moon: {}",
+                if world.blood_moon { "ON" } else { "OFF" }
+            ),
             if world.blood_moon { R } else { G },
         ),
         ("Set Day".to_string(), W),
@@ -380,7 +532,10 @@ fn world_rows(
             if world.invasion_type > 0 { R } else { Y },
         ),
         (
-            format!("Slime Rain: {}", if world.slime_rain { "ON" } else { "OFF" }),
+            format!(
+                "Slime Rain: {}",
+                if world.slime_rain { "ON" } else { "OFF" }
+            ),
             if world.slime_rain { R } else { G },
         ),
         ("Kill All NPCs".to_string(), R),
@@ -433,14 +588,40 @@ pub fn handle_click(app: &mut App, mouse: Vec2) -> bool {
     if !app.debug_panel.open {
         return false;
     }
-    let rows = row_count(&app.debug_panel, app.debug_panel.tab);
-    let Some(event) = app.debug_panel.click(mouse, rows) else {
-        // A click inside the panel is still consumed (it must not reach the
-        // world behind it); only a click outside falls through.
-        let l = app.debug_panel.layout(Vec2::ZERO);
-        return tr_debug::in_rect(mouse, l.panel);
-    };
-    apply(app, event);
+    let (sw, sh) = app.screen_size();
+    let l = Layout::new(clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh)));
+    if !tr_debug::in_rect(mouse, l.panel) {
+        return false;
+    }
+    // The title bar starts the drag.
+    if tr_debug::in_rect(mouse, l.title) {
+        let off = mouse - app.debug_panel.pos;
+        app.debug_panel.drag_offset = Some(off);
+        return true;
+    }
+    // The tab rail.
+    for (i, (_, tab)) in tr_debug::TABS.iter().enumerate() {
+        if tr_debug::in_rect(mouse, l.tab(i)) {
+            if app.debug_panel.tab != *tab {
+                app.debug_panel.tab = *tab;
+                app.debug_panel.scroll = 0.0;
+                app.debug_panel.focus = None;
+            }
+            apply(app, Event::TabSelected(*tab));
+            return true;
+        }
+    }
+    // The rows — the header-aware mapping keeps clicks on the drawn rows (a
+    // category band swallows its own pixels).
+    let tab = app.debug_panel.tab;
+    let total = row_count(&app.debug_panel, tab);
+    let first = app.debug_panel.scroll_row();
+    if mouse.x >= l.list[0] && mouse.x < l.list[0] + l.list[2] {
+        if let Some(row) = row_at(l.list, tab, first, total, mouse.y) {
+            app.debug_panel.focus = Some(row);
+            apply(app, Event::RowClicked { tab, row });
+        }
+    }
     true
 }
 
@@ -508,15 +689,13 @@ pub fn handle_key(app: &mut App, code: winit::keyboard::KeyCode) -> bool {
         }
         KeyCode::ArrowDown => app.debug_panel.move_focus(1, rows),
         KeyCode::ArrowUp => app.debug_panel.move_focus(-1, rows),
-        KeyCode::Enter | KeyCode::NumpadEnter => {
-            match app.debug_panel.activate(rows) {
-                Some(e) => {
-                    apply(app, e);
-                    true
-                }
-                None => false,
+        KeyCode::Enter | KeyCode::NumpadEnter => match app.debug_panel.activate(rows) {
+            Some(e) => {
+                apply(app, e);
+                true
             }
-        }
+            None => false,
+        },
         _ => false,
     }
 }
@@ -565,10 +744,35 @@ fn key_char(code: winit::keyboard::KeyCode) -> Option<char> {
     }
 }
 
-/// The wheel (the call site is `app/loop.rs`'s `MouseWheel` arm).
+/// The wheel (the call site is `app/loop.rs`'s `MouseWheel` arm). The max
+/// scroll leaves a full page of rows visible with the category bands counted.
 pub fn handle_scroll(app: &mut App, delta: f32) -> bool {
-    let rows = row_count(&app.debug_panel, app.debug_panel.tab);
-    app.debug_panel.scroll_by(delta, rows)
+    if !app.debug_panel.open {
+        return false;
+    }
+    let (sw, sh) = app.screen_size();
+    let l = Layout::new(clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh)));
+    let tab = app.debug_panel.tab;
+    let total = row_count(&app.debug_panel, tab);
+    let first = app.debug_panel.scroll_row();
+    let offset = scroll_offset(l.list, tab, first);
+    let mut visible = 0usize;
+    let mut row = first;
+    while row < total {
+        let y = row_y(l.list, tab, row) - offset;
+        if y + ROW_H > l.list[1] + l.list[3] {
+            break;
+        }
+        visible += 1;
+        row += 1;
+    }
+    let max = total.saturating_sub(visible) as f32;
+    let next = (app.debug_panel.scroll - delta * 3.0).clamp(0.0, max);
+    if next == app.debug_panel.scroll {
+        return false;
+    }
+    app.debug_panel.scroll = next;
+    true
 }
 
 /// The drag move: updates the panel's position while dragging.
@@ -784,10 +988,7 @@ fn world_click(app: &mut App, row: usize) {
             // (`Main.cs:64742-64820`) with their own gates — the duration is
             // the C# `Next(32400, 54000)` draw, never a hardcoded midpoint.
             if app.world.slime_rain {
-                crate::world_sim::weather::stop_slime_rain(
-                    &mut app.world,
-                    app.rngs.global(),
-                );
+                crate::world_sim::weather::stop_slime_rain(&mut app.world, app.rngs.global());
             } else {
                 let raining = app.rain.is_raining();
                 crate::world_sim::weather::start_slime_rain(
@@ -863,7 +1064,8 @@ fn world_click(app: &mut App, row: usize) {
             } else {
                 let remix_world = app.wind.remix_world;
                 let player_luck = app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                app.rain.start_rain(&mut app.world, remix_world, player_luck);
+                app.rain
+                    .start_rain(&mut app.world, remix_world, player_luck);
             }
         }
         15 => {
@@ -905,7 +1107,13 @@ mod tests {
     fn click_world(app: &mut App, row: usize) {
         app.debug_panel.open = true;
         app.debug_panel.tab = Tab::World;
-        apply(app, Event::RowClicked { tab: Tab::World, row });
+        apply(
+            app,
+            Event::RowClicked {
+                tab: Tab::World,
+                row,
+            },
+        );
     }
 
     /// The pause row is `EXACT_EQUIVALENT` to the C# (`WorldUpdateStepper.cs:45-49`)
@@ -950,10 +1158,10 @@ mod tests {
         assert_eq!(row_count(&app.debug_panel, Tab::World), 17);
         click_world(&mut app, 16);
         assert_eq!(app.audio.liquid_ambience_stop_count(), 1, "the :6631 pair");
-        assert!(matches!(
-            app.front,
-            Some(crate::app::flow::FrontScreen::WorldSelect)
-        ), "the world-select hop");
+        assert!(
+            matches!(app.front, Some(crate::app::flow::FrontScreen::WorldSelect)),
+            "the world-select hop"
+        );
         assert!(matches!(app.net, crate::app::NetRole::Off));
     }
 
@@ -1001,7 +1209,10 @@ mod tests {
     #[test]
     fn s1_e_29_the_wheel_scrolls_the_open_panel() {
         let mut app = flow_app();
-        assert!(!handle_scroll(&mut app, -1.0), "a closed panel ignores the wheel");
+        assert!(
+            !handle_scroll(&mut app, -1.0),
+            "a closed panel ignores the wheel"
+        );
         app.debug_panel.open = true;
         app.debug_panel.tab = Tab::Items;
         assert!(handle_scroll(&mut app, -1.0), "the open panel consumes it");
@@ -1031,6 +1242,11 @@ mod tests {
         app.debug_panel.open = true;
         app.debug_panel.tab = Tab::World;
         app.player = Some(crate::player::Player::spawn(&app.world));
+        // `Main.StartSlimeRain`'s `isThereAWorldSurface` gate
+        // (`Main.cs:64744`, `worldSurface > 50.0`) rejects the 8x8 fixture
+        // (whose `World::new` surface is `height * 0.25 = 2`); publish a real
+        // surface so the event rows are reachable.
+        app.world.world_surface = 100.0;
 
         // The 200-life gate: a 100-life character cannot call the army.
         app.player.as_mut().unwrap().max_hp = 100;
@@ -1304,7 +1520,10 @@ mod tests {
             app.world.slime_rain_time, want,
             "the C# Next(32400, 54000) draw, not a hardcoded 43200"
         );
-        assert_ne!(app.world.slime_rain_time, 43200.0, "the old literal is gone");
+        assert_ne!(
+            app.world.slime_rain_time, 43200.0,
+            "the old literal is gone"
+        );
         assert_eq!(app.world.slime_rain_kills, 0, ":64770");
         assert_eq!(app.world.slime_warning_time, 420, ":64776");
         // The stop arm: `StopSlimeRain`'s negative cooldown, not a zeroed
@@ -1337,8 +1556,7 @@ mod tests {
             "Lang.misc[15] broadcast (WorldGen.cs:31711)"
         );
         assert!(
-            app.chat.messages.last().unwrap().text
-                == crate::lang::text("LegacyMisc.15"),
+            app.chat.messages.last().unwrap().text == crate::lang::text("LegacyMisc.15"),
             "the row broadcasts Lang.misc[15] (WorldGen.cs:31711), got {:?}",
             app.chat.messages.last().unwrap().text
         );

@@ -25,6 +25,12 @@ use std::collections::HashMap;
 use tr_core::UnifiedRandom;
 use tr_render::SpriteRenderer;
 
+use crate::render::BgTex;
+use crate::render::entities::PlayerAssets;
+use crate::render::player_layers::{
+    flip_uv, front_arm_cell, hair_uv, player_cell_uv, player_frame_uv,
+};
+
 use super::cards::fat_button_style;
 use super::color;
 use super::in_rect;
@@ -265,6 +271,354 @@ impl From<&NewPlayerDraft> for PreviewColors {
             pants: d.pants_color,
             shoe: d.shoe_color,
         }
+    }
+}
+
+// --- The variant / hairstyle texture seam -------------------------------------
+//
+// Vanilla's creation screen draws the preview from `TextureAssets.Players
+// [skinVariant, part]` and the hair grid from `TextureAssets.PlayerHair[hair]`
+// (`UIHairStyleButton.cs:70-74`, `UICharacter.cs:118`). The port used to pass
+// the single base male set from `PlayerAssets`, so every cloth style and every
+// hairstyle produced the same picture. These helpers resolve a variant's sheet
+// through `PlayerDataInitializer`'s `CopyVariant` chain and address the packed
+// hairstyle sheets by name; `assets::load_static_sheets` packs both families.
+
+/// A packed sheet as the [`BgTex`] handle the layer helpers take, resolved at
+/// draw time from the renderer's sheet table (the draw-time twin of
+/// `make_player_assets`'s `sky_tex`). `None` when the atlas did not pack it —
+/// the same silent no-draw the C# has for a missing asset.
+fn sheet_tex(r: &SpriteRenderer, name: &str) -> Option<BgTex> {
+    let uv = *r.sheets.get(name)?;
+    let (aw, ah) = (r.atlas_size.0 as f32, r.atlas_size.1 as f32);
+    Some(BgTex {
+        uv,
+        w: (uv[2] - uv[0]) * aw,
+        h: (uv[3] - uv[1]) * ah,
+    })
+}
+
+/// `TextureAssets.Players[skinVariant, part]`'s source variant — the
+/// `PlayerDataInitializer.Load` chain: a variant copies a parent
+/// (`CopyVariant`, `Initializers/PlayerDataInitializer.cs:35-41`) and then
+/// replaces only its own pieces (`LoadVariant`, `:27-33`). A part the variant
+/// does not own is the parent's sheet, recursively; variant 0 owns everything
+/// the screen reads. (The display-doll variants 10/11 additionally alias
+/// several parts onto their piece 2, `:115-124`/`:131-140`; those variants are
+/// not in `_validClothStyles`, so the creation screen never reaches them.)
+pub fn player_texture_source(variant: u8, part: u8) -> u8 {
+    let mut v = if (variant as usize) < assets::PLAYER_VARIANT_PARENT.len() {
+        variant
+    } else {
+        0
+    };
+    for _ in 0..assets::PLAYER_VARIANT_PARENT.len() {
+        if assets::PLAYER_VARIANT_PIECES[v as usize].contains(&part) {
+            return v;
+        }
+        let parent = assets::PLAYER_VARIANT_PARENT[v as usize];
+        if parent == v {
+            break;
+        }
+        v = parent;
+    }
+    // No variant lists the part (the count-only pieces 14 etc.); keep the base
+    // sheet instead of aliasing an unrelated variant's file.
+    0
+}
+
+/// `TextureAssets.PlayerHair[hair]`'s atlas name: the array is indexed 0..228
+/// but the files are `Player_Hair_{index + 1}`
+/// (`Initializers/AssetInitializer.cs:155-158`). `None` outside the array (the
+/// C# would index out of bounds).
+pub fn hair_sheet_name(hair: i32) -> Option<String> {
+    if (0..assets::PLAYER_HAIR_SHEETS as i32).contains(&hair) {
+        Some(format!("Player_Hair_{}", hair + 1))
+    } else {
+        None
+    }
+}
+
+/// The [`PlayerAssets`] fields `render::entities::draw_player_preview` reads,
+/// resolved for one skin variant + hairstyle. Every other field stays `None`
+/// (the world draw's armor/accessory seams are not used by the creation
+/// preview).
+fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32) -> PlayerAssets {
+    let v = variant.clamp(0, 11) as u8;
+    let part = |p: u8| {
+        sheet_tex(
+            r,
+            &format!("Player_{}_{}", player_texture_source(v, p), p),
+        )
+    };
+    PlayerAssets {
+        head: part(0),        // `PlayerTextureID.Head`
+        eye_whites: part(1),  // `PlayerTextureID.EyeWhites`
+        eyes: part(2),        // `PlayerTextureID.Eyes`
+        torso: part(3),       // `PlayerTextureID.Torso`
+        undershirt: part(5),  // `PlayerTextureID.Undershirt`
+        shirt: part(6),       // `PlayerTextureID.Shirt`
+        arm: part(7),         // `PlayerTextureID.Arm`
+        under_arm: part(8),   // `PlayerTextureID.UnderArm`
+        legs: part(10),       // `PlayerTextureID.Legs`
+        pants: part(11),      // `PlayerTextureID.Pants`
+        shoes: part(12),      // `PlayerTextureID.Shoes`
+        arm_shirt: part(13),  // `PlayerTextureID.ArmShirt`
+        hair: hair_sheet_name(hair).and_then(|name| sheet_tex(r, &name)),
+        ..Default::default()
+    }
+}
+
+/// `PreparePreview_Main`/`PreparePreview_ClothStyle`'s `TryAutoAssigningHair`
+/// (`UICharacterCreation.cs:615-635`): while the player has not selected a
+/// hairstyle, the current cloth style's default wins
+/// (`_defaultHairstylesForClothStyle`, `:60-72`).
+pub fn preview_hair(draft: &mut NewPlayerDraft, hair_picked: bool) {
+    if !hair_picked {
+        if let Some(hair) = default_hairstyle_for_cloth_style(draft.skin_variant) {
+            draft.hair = hair;
+        }
+    }
+}
+
+/// `PreparePreview_ClothStyle`'s `direction = Male ? 1 : -1`
+/// (`UICharacterCreation.cs:624`) — female-style cells face left, so their
+/// sprite quads mirror (`PlayerDrawHeadSet.cs:143-146`, `SpriteEffects.
+/// FlipHorizontally`).
+pub fn cloth_style_flip(style: i32) -> bool {
+    !is_male(style)
+}
+
+/// The hair a cloth-style cell previews: the style's auto-assigned default
+/// while `_lastSelectedHairstyle` is null (`TryAutoAssigningHair`, `:631-637`),
+/// else the draft's hair. `UIClothStyleButton.Draw` restores the player's hair
+/// after the child draws (`UIClothStyleButton.cs:54,62`), so the draft is never
+/// mutated by a cell.
+pub fn cloth_style_preview_hair(draft_hair: i32, hair_picked: bool, style: i32) -> i32 {
+    if hair_picked {
+        draft_hair
+    } else {
+        default_hairstyle_for_cloth_style(style).unwrap_or(draft_hair)
+    }
+}
+
+/// The 40x56 `DrawPlayerHead` frame's top-left inside a 44x44 hair button.
+/// `UIHairStyleButton.DrawSelf` passes `dimensions.Center() + (-5, -5)`
+/// (`UIHairStyleButton.cs:55,74`); `BoringSetup` then offsets the head position
+/// by `(-6, -4)` plus `player.height - bodyFrame.Height + 4`
+/// (`PlayerDrawHeadSet.cs:150-154`), and the 40x56 frame's origin
+/// (`headVect = (width/2, legFrame.Height*0.4)`, `:147`) lands its top-left at
+/// `anchor + (-16, -14)`. Net: button top-left + (1, 3).
+pub fn hair_head_rect(button: [f32; 4]) -> [f32; 4] {
+    [button[0] + 1.0, button[1] + 3.0, 40.0, 56.0]
+}
+
+/// `Main.PlayerRenderer.DrawPlayer` in UI space for one skin variant — the
+/// variant-aware twin of `render::entities::draw_player_preview`, which reads
+/// the fixed `Player_0_*` set. Same layer order, tints, scale, anchor and
+/// animation row (`UICharacter.cs:97-130`); `flip` applies the
+/// `SpriteEffects.FlipHorizontally` the C# gets from `drawPlayer.direction`
+/// (`PlayerDrawHeadSet.cs:143-146`). Kept here (rather than extending the
+/// shared helper) so `ui/char_select.rs`'s card path is untouched.
+fn draw_character_preview(
+    r: &mut SpriteRenderer,
+    assets: &PlayerAssets,
+    pos: [f32; 2],
+    scale: f32,
+    frame_row: u32,
+    colors: &PreviewColors,
+    flip: bool,
+) -> u32 {
+    let byte = |c: u8| c as f32 / 255.0;
+    let skin = [
+        byte(colors.skin[0]),
+        byte(colors.skin[1]),
+        byte(colors.skin[2]),
+        1.0,
+    ];
+    let eye_white = [1.0, 1.0, 1.0, 1.0];
+    let eye = [
+        byte(colors.eye[0]),
+        byte(colors.eye[1]),
+        byte(colors.eye[2]),
+        1.0,
+    ];
+    let shirt = [
+        byte(colors.shirt[0]),
+        byte(colors.shirt[1]),
+        byte(colors.shirt[2]),
+        1.0,
+    ];
+    let undershirt = [
+        byte(colors.undershirt[0]),
+        byte(colors.undershirt[1]),
+        byte(colors.undershirt[2]),
+        1.0,
+    ];
+    let pants = [
+        byte(colors.pants[0]),
+        byte(colors.pants[1]),
+        byte(colors.pants[2]),
+        1.0,
+    ];
+    let shoes = [
+        byte(colors.shoe[0]),
+        byte(colors.shoe[1]),
+        byte(colors.shoe[2]),
+        1.0,
+    ];
+    let hair = [
+        byte(colors.hair[0]),
+        byte(colors.hair[1]),
+        byte(colors.hair[2]),
+        1.0,
+    ];
+
+    let pos = [pos[0] - 10.0 * scale, pos[1] - 10.0 * scale];
+    let size = [40.0 * scale, 56.0 * scale];
+    let body = frame_row;
+    let mut quads = 0;
+    let (arm_col, arm_row) = front_arm_cell(body);
+    let frame_uv =
+        |t: Option<&BgTex>, row: u32| t.map(|t| flip_uv(player_frame_uv(t, row), flip));
+    let cell_uv = |t: Option<&BgTex>, col: u32, row: u32| {
+        t.map(|t| flip_uv(player_cell_uv(t, col, row), flip))
+    };
+    let mut part = |tex: Option<&BgTex>, uv: Option<[f32; 4]>, color: [f32; 4]| {
+        if tex.is_some() {
+            if let Some(uv) = uv {
+                r.push_ui_sprite(pos, size, uv, color);
+                quads += 1;
+            }
+        }
+    };
+    part(
+        assets.legs.as_ref(),
+        frame_uv(assets.legs.as_ref(), body),
+        skin,
+    );
+    part(
+        assets.pants.as_ref(),
+        frame_uv(assets.pants.as_ref(), body),
+        pants,
+    );
+    part(
+        assets.shoes.as_ref(),
+        frame_uv(assets.shoes.as_ref(), body),
+        shoes,
+    );
+    part(
+        assets.arm.as_ref(),
+        cell_uv(assets.arm.as_ref(), arm_col, (arm_row + 2).min(3)),
+        skin,
+    );
+    part(
+        assets.torso.as_ref(),
+        cell_uv(assets.torso.as_ref(), 0, 0),
+        skin,
+    );
+    part(
+        assets.torso.as_ref(),
+        cell_uv(assets.torso.as_ref(), 0, 0),
+        undershirt,
+    );
+    part(
+        assets.shirt.as_ref(),
+        cell_uv(assets.shirt.as_ref(), 0, 0),
+        shirt,
+    );
+    part(
+        assets.arm.as_ref(),
+        cell_uv(assets.arm.as_ref(), arm_col, arm_row),
+        skin,
+    );
+    part(
+        assets.head.as_ref(),
+        frame_uv(assets.head.as_ref(), body),
+        skin,
+    );
+    part(
+        assets.eye_whites.as_ref(),
+        frame_uv(assets.eye_whites.as_ref(), body),
+        eye_white,
+    );
+    part(
+        assets.eyes.as_ref(),
+        frame_uv(assets.eyes.as_ref(), body),
+        eye,
+    );
+    if let Some(tex) = assets.hair.as_ref() {
+        let uv = flip_uv(hair_uv(tex, body), flip);
+        r.push_ui_sprite(pos, [40.0 * scale, 54.0 * scale], uv, hair);
+        quads += 1;
+    }
+    quads
+}
+
+/// `UIHairStyleButton.DrawSelf`'s head (`UIHairStyleButton.cs:65-77`) over
+/// `Main.PlayerRenderer.DrawPlayerHead` (`LegacyPlayerRenderer.cs:42-63`) with
+/// `head = -1` and `hair = HairStyleId` (`:70-73`): the face-skin trio
+/// (`PlayerDrawHeadLayers.cs:46-59`) and `DrawPlayer_07_JustHair` (`:370-382`).
+/// A fresh player has no face/beard/armor, so every other head layer is
+/// skipped. `hairOffset` is `GetHairDrawOffset`'s only special case
+/// (`Player.cs:4549-4561`: hairstyle 163 lifts 2 px, 164 shifts 2 px left).
+fn draw_hair_button_icon(
+    r: &mut SpriteRenderer,
+    assets: &PlayerAssets,
+    colors: &PreviewColors,
+    button: [f32; 4],
+    hair_id: i32,
+    hair_tex: Option<&BgTex>,
+) {
+    let byte = |c: u8| c as f32 / 255.0;
+    let skin = [
+        byte(colors.skin[0]),
+        byte(colors.skin[1]),
+        byte(colors.skin[2]),
+        1.0,
+    ];
+    let eye = [
+        byte(colors.eye[0]),
+        byte(colors.eye[1]),
+        byte(colors.eye[2]),
+        1.0,
+    ];
+    let hair = [
+        byte(colors.hair[0]),
+        byte(colors.hair[1]),
+        byte(colors.hair[2]),
+        1.0,
+    ];
+    let rect = hair_head_rect(button);
+    let mut part = |tex: Option<&BgTex>, color: [f32; 4]| {
+        if let Some(tex) = tex {
+            r.push_ui_sprite(
+                [rect[0], rect[1]],
+                [40.0, 56.0],
+                player_frame_uv(tex, 0),
+                color,
+            );
+        }
+    };
+    part(assets.head.as_ref(), skin);
+    part(assets.eye_whites.as_ref(), [1.0; 4]);
+    part(assets.eyes.as_ref(), eye);
+    if let Some(tex) = hair_tex {
+        // `HairFrame` = `bodyFrameMemory` with `Height--`
+        // (`PlayerDrawHeadSet.cs:82-90`) and `Y = 0` (`:148-149`).
+        let uv = player_frame_uv(tex, 0);
+        let dv = (uv[3] - uv[1]) * (1.0 / 56.0);
+        let (dx, dy) = match hair_id {
+            163 => (0.0, -2.0), // `GetHairDrawOffset` (`Player.cs:4552-4555`)
+            164 => (-2.0, 0.0), // `:4556-4559`
+            _ => (0.0, 0.0),
+        };
+        r.push_ui_sprite(
+            [rect[0] + dx, rect[1] + dy],
+            [40.0, 55.0],
+            [uv[0], uv[1], uv[2], uv[3] - dv],
+            hair,
+        );
     }
 }
 
@@ -2488,16 +2842,22 @@ fn draw_spliced_base(
     uistate::draw_spliced_panel(r, lookups, sheet, rect, 10.0, 10.0, 10.0, 10.0, tint);
 }
 
-/// `UIHairStyleButton.DrawSelf` (`UIHairStyleButton.cs:32-63`) minus the
-/// `DrawPlayerHead` half: the `CategoryPanel` at the rect, tinted
-/// `Color * (hover ? 1 : 0.4)` (`UIImageButton.cs:51`'s visibility pair), the
-/// selected border centred when the hair matches, the hovered border over it.
+/// `UIHairStyleButton.DrawSelf` (`UIHairStyleButton.cs:32-77`): the
+/// `CategoryPanel` at the rect, tinted `Color * (hover ? 1 : 0.4)`
+/// (`UIImageButton.cs:51`'s visibility pair), the selected border centred when
+/// the hair matches, the hovered border over it, then the per-style head
+/// (`DrawPlayerHead`, `:74` — see [`draw_hair_button_icon`]).
+#[allow(clippy::too_many_arguments)]
 fn draw_hair_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     rect: [f32; 4],
     selected: bool,
     hovered: bool,
+    assets: &PlayerAssets,
+    colors: &PreviewColors,
+    hair_id: i32,
+    hair_tex: Option<&BgTex>,
 ) {
     let base = if hovered { 1.0 } else { 0.4 };
     if let Some(sheet) = lookups.cc_panel {
@@ -2522,10 +2882,8 @@ fn draw_hair_button(
         border(lookups.cc_panel_border); // `:52-55`
     }
     // `Main.PlayerRenderer.DrawPlayerHead` (`:59-61`): the per-style head
-    // previews need the 213 `Player_Hair_*` sheets; the port decodes only
-    // `Player_Hair_1`, so the buttons draw the panel chrome and borders only
-    // (documented deviation — 213 copies of one style would misrepresent every
-    // other cell).
+    // preview, drawn after the chrome like the source's `DrawSelf` tail.
+    draw_hair_button_icon(r, assets, colors, rect, hair_id, hair_tex);
 }
 
 /// The whole screen in the source's z-order (`UIElement.Draw` draws self,
@@ -2546,7 +2904,7 @@ fn draw_hair_button(
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    player_assets: &crate::render::entities::PlayerAssets,
+    _player_assets: &crate::render::entities::PlayerAssets,
     state: &mut CreationState,
     screen: Vec2,
     time: f32,
@@ -2555,7 +2913,10 @@ pub fn draw(
 ) -> (VoicePreviewCues, [bool; 3]) {
     let l = layout(screen, 0.0);
 
-    // The Draw-time dirty check (`:2011-2021`) runs before Back's consult.
+    // `PreparePreview_Main`'s `TryAutoAssigningHair` (`:615-635`) runs every
+    // frame before the preview draws; the Draw-time dirty check (`:2011-2021`)
+    // then sees the auto-assigned template.
+    preview_hair(&mut state.draft, state.hair_picked);
     state.draft.refresh_dirty();
     // The HSL drag pass runs in the draw like the source's `DrawSelf` chain
     // (`UIColoredSlider.cs:47-90`): hit-test -> mutate -> render.
@@ -2580,16 +2941,20 @@ pub fn draw(
     // The preview (`MakeCharPreview`, `:236-252`): 80x80, Top -70, scale 1.5,
     // animated, `hasBackPanel: false` — no `PlayerBackground` (`:100-103`'s
     // guard). `PreparePreview_Main` faces right and auto-assigns the hair
-    // (`:615-621`).
+    // (`:615-621`). The variant-aware assets make the Style/Hair selections
+    // drive the picture (`TextureAssets.Players[skinVariant, part]`,
+    // `TextureAssets.PlayerHair[hair]`).
     let anchor = preview_anchor(l.preview);
     let colors = PreviewColors::from(&state.draft);
-    crate::render::entities::draw_player_preview(
+    let assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
+    draw_character_preview(
         r,
-        player_assets,
+        &assets,
         anchor,
         1.5,
         animated_frame_row(time),
         &colors,
+        false,
     );
 
     // The categories bar (`MakeCategoriesBar`, `:730-768`), in append order —
@@ -2690,7 +3055,7 @@ pub fn draw(
         MiddleMenu::Info => draw_info_menu(r, lookups, state, &l, mouse),
         MiddleMenu::Hsl { color_id } => draw_hsl_menu(r, lookups, state, &l, color_id, mouse),
         MiddleMenu::Hairstyles => draw_hairstyles_menu(r, lookups, state, &l, mouse),
-        MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse),
+        MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse, time),
     }
 
     // Back / Create (`:1177-1203`): the hover pair swaps inside
@@ -3031,9 +3396,24 @@ fn draw_hairstyles_menu(
 ) {
     // `GetClippingRectangle` reads the list's inner dimensions (`:254`).
     r.push_clip(uistate::inner(l.hair_list, HAIR_LIST_PADDING));
+    // The head sheets are variant-dependent (`DrawPlayerHead` reads
+    // `TextureAssets.Players[skinVariant, 0..2]`); resolve them once per menu.
+    let head_assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
+    let colors = PreviewColors::from(&state.draft);
     for (i, hair) in HAIRSTYLES.iter().enumerate() {
         let rect = hair_button(l.hair_grid, i);
-        draw_hair_button(r, lookups, rect, state.draft.hair == *hair, in_rect(mouse, rect));
+        let hair_tex = hair_sheet_name(*hair).and_then(|name| sheet_tex(r, &name));
+        draw_hair_button(
+            r,
+            lookups,
+            rect,
+            state.draft.hair == *hair,
+            in_rect(mouse, rect),
+            &head_assets,
+            &colors,
+            *hair,
+            hair_tex.as_ref(),
+        );
     }
     r.pop_clip();
     // The hair grid has no scroll state yet (a recorded gap), so the handle
@@ -3050,16 +3430,20 @@ fn draw_hairstyles_menu(
 }
 
 /// `MakeClothStylesMenu` (`:311-528`): the ten 44x80 cloth-style buttons, the
-/// separator, the armor/template/voice chrome. The inner `UICharacter` and the
-/// item icons are not drawn — the port decodes no per-variant body or
-/// `Images/Item_*` sheets for them (documented deviation).
+/// separator, the armor/template/voice chrome. Each button's inner
+/// `UICharacter` (`UIClothStyleButton.cs:42-47`) draws the style's body at
+/// 59x58 (`Draw`, `:50-63`), with the auto-assigned hair while none is picked
+/// and the gender-facing direction. The item icons on the armor row stay the
+/// documented no-decode deviation.
 fn draw_cloth_styles_menu(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     state: &CreationState,
     l: &Layout,
     mouse: Vec2,
+    time: f32,
 ) {
+    let colors = PreviewColors::from(&state.draft);
     for (i, style) in VALID_CLOTH_STYLES.iter().enumerate() {
         let rect = l.cloth_buttons[i];
         let hovered = in_rect(mouse, rect);
@@ -3079,6 +3463,23 @@ fn draw_cloth_styles_menu(
         if hovered {
             draw_spliced_base(r, lookups, lookups.cc_panel_border, rect, [1.0; 4]);
         }
+        // `UIClothStyleButton.Draw` (`:50-63`): skinVariant swaps to the style,
+        // `PrepareAction` auto-assigns the hair, the 59x58 `UICharacter` child
+        // draws at `HAlign/VAlign 0.5` (`:42-46`, `UIClothStyleButton.cs`), and
+        // `MouseOver`/`MouseOut` toggle its animation (`:96-108`).
+        let hair = cloth_style_preview_hair(state.draft.hair, state.hair_picked, *style);
+        let assets = variant_player_assets(r, *style, hair);
+        let anchor = preview_anchor(cloth_style_preview_rect(rect));
+        let row = if hovered { animated_frame_row(time) } else { 0 };
+        draw_character_preview(
+            r,
+            &assets,
+            anchor,
+            1.0,
+            row,
+            &colors,
+            cloth_style_flip(*style),
+        );
     }
     // The separator (`:441-449`).
     panel::draw_horizontal_separator(
@@ -4109,6 +4510,116 @@ mod tests {
         // Hover animates the preview, mouse-out freezes it (`:100`, `:107`).
         assert!(cloth_style_preview_animated(true));
         assert!(!cloth_style_preview_animated(false));
+    }
+
+    // --- Bug 15: the Style/Hair icon cells + the variant-aware preview ---------
+    // Hand-derived from `Initializers/PlayerDataInitializer.cs:10-141`,
+    // `Initializers/AssetInitializer.cs:155-158`,
+    // `TextureAssets.cs:693`, `UIHairStyleButton.cs:55-77`,
+    // `PlayerDrawHeadSet.cs:82-155`, `PlayerDrawHeadLayers.cs:46-59,370-382`,
+    // `UICharacterCreation.cs:60-77,615-635`.
+
+    #[test]
+    fn player_texture_source_follows_the_copy_variant_chains() {
+        // Variant 0 owns every piece it lists (`LoadStarterMale`, `:45-49`).
+        for part in 0..=15u8 {
+            assert_eq!(player_texture_source(0, part), 0, "variant 0 part {part}");
+        }
+        // Sticker/Gangster male copy variant 0 and replace only their own
+        // pieces (`:55-63`).
+        for v in [1u8, 2] {
+            for &part in assets::PLAYER_VARIANT_PIECES[v as usize] {
+                assert_eq!(player_texture_source(v, part), v, "v{v} owns {part}");
+            }
+            assert_eq!(player_texture_source(v, 0), 0, "v{v} inherits the head");
+            assert_eq!(player_texture_source(v, 3), 0, "v{v} inherits the torso");
+        }
+        // The female body is variant 4 (`CopyVariant(4,0)` + `LoadVariant`,
+        // `:79-84`); 5/6/7/9 copy 4, so their untouched body parts resolve to
+        // 4 while their own coats resolve to themselves (`:89-108`).
+        assert_eq!(player_texture_source(4, 3), 4);
+        assert_eq!(player_texture_source(4, 10), 4);
+        assert_eq!(player_texture_source(4, 0), 0);
+        for v in [5u8, 6, 7, 9] {
+            for &part in assets::PLAYER_VARIANT_PIECES[v as usize] {
+                assert_eq!(player_texture_source(v, part), v, "v{v} owns {part}");
+            }
+            assert_eq!(player_texture_source(v, 3), 4, "v{v} inherits the torso");
+            assert_eq!(player_texture_source(v, 5), 4, "v{v} inherits the under-skin");
+        }
+        // Coat male (`:68`) and dress male (`:74`) copy the base and own 14.
+        assert_eq!(player_texture_source(3, 14), 3);
+        assert_eq!(player_texture_source(8, 14), 8);
+        assert_eq!(player_texture_source(3, 7), 0);
+        // Every part the creation preview draws resolves to an OWNER so the
+        // chain never asks for an unlisted file.
+        for v in 0..=9u8 {
+            for part in [0u8, 1, 2, 3, 5, 6, 7, 10, 11, 12, 13] {
+                let src = player_texture_source(v, part);
+                assert!(
+                    assets::PLAYER_VARIANT_PIECES[src as usize].contains(&part),
+                    "v{v} part {part} -> v{src} which does not own it"
+                );
+            }
+        }
+        // Out-of-table variants fall back to the base sheet.
+        assert_eq!(player_texture_source(200, 0), 0);
+    }
+
+    #[test]
+    fn hairstyle_sheet_names_map_the_zero_based_index_to_the_file_number() {
+        // `TextureAssets.PlayerHair[i] = Images/Player_Hair_{i+1}`
+        // (`AssetInitializer.cs:155-158`; `Length = 228`, `TextureAssets.cs:693`).
+        assert_eq!(hair_sheet_name(0).as_deref(), Some("Player_Hair_1"));
+        assert_eq!(hair_sheet_name(51).as_deref(), Some("Player_Hair_52"));
+        assert_eq!(hair_sheet_name(163).as_deref(), Some("Player_Hair_164"));
+        assert_eq!(hair_sheet_name(227).as_deref(), Some("Player_Hair_228"));
+        assert_eq!(hair_sheet_name(228), None);
+        assert_eq!(hair_sheet_name(-1), None);
+    }
+
+    #[test]
+    fn hair_button_head_rect_lands_the_draw_player_head_frame() {
+        // `DrawPlayerHead` at the button centre + (-5,-5)
+        // (`UIHairStyleButton.cs:55,74`), BoringSetup's (-6,-4) and the 42-px
+        // player height / 56-px frame / headVect origin
+        // (`PlayerDrawHeadSet.cs:147-155`): top-left = button + (1,3).
+        assert_eq!(
+            hair_head_rect([560.0, 335.0, 44.0, 44.0]),
+            [561.0, 338.0, 40.0, 56.0]
+        );
+        assert_eq!(
+            hair_head_rect([565.0, 340.0, 44.0, 44.0]),
+            [566.0, 343.0, 40.0, 56.0]
+        );
+    }
+
+    #[test]
+    fn cloth_cells_auto_assign_the_default_hair_and_face_the_gender() {
+        // `TryAutoAssigningHair` (`:629-635`): the default only while no hair
+        // was selected; `_lastSelectedHairstyle` (`RecordThatHairWasSelected`,
+        // `:306-309`) closes the gate.
+        assert_eq!(cloth_style_preview_hair(0, false, 3), 2); // style 3 -> hair 2
+        assert_eq!(cloth_style_preview_hair(51, false, 3), 2);
+        assert_eq!(cloth_style_preview_hair(51, true, 3), 51);
+        // The live draft gets the same auto-assignment in the draw
+        // (`PreparePreview_Main`, `:615-621`).
+        let mut d = NewPlayerDraft::new();
+        d.skin_variant = 4; // StarterFemale -> default hair 5 (`:60-72`)
+        preview_hair(&mut d, false);
+        assert_eq!(d.hair, 5);
+        let mut d = NewPlayerDraft::new();
+        d.hair = 12;
+        preview_hair(&mut d, true);
+        assert_eq!(d.hair, 12, "a picked hair is never overridden");
+        // `PreparePreview_ClothStyle`'s direction (`:624`): male styles face
+        // right, female styles mirror.
+        assert!(!cloth_style_flip(0));
+        assert!(!cloth_style_flip(1));
+        assert!(!cloth_style_flip(3));
+        assert!(cloth_style_flip(4));
+        assert!(cloth_style_flip(7));
+        assert!(cloth_style_flip(9));
     }
 
     #[test]

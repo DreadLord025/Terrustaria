@@ -337,6 +337,17 @@ pub(crate) enum FlowClick {
     HubOpenUsePacks,
 }
 
+/// The harness's deterministic world-name composition seed (BUG-12):
+/// `assign_random_world_name_with`'s caller owns the stream, so a `TR_SHOT`
+/// run pins the seed to the world-list count — the same seed the
+/// `ui::world_creation::NewWorldDraft::new` shot path uses. Read raw because
+/// the process-wide `shot_set()` OnceLock caches the first test's answer, and
+/// a flow test's late pin would otherwise be ignored.
+fn pinned_world_name_rng(world_count: usize) -> Option<tr_core::UnifiedRandom> {
+    crate::env::var_raw("TR_SHOT")
+        .map(|_| tr_core::UnifiedRandom::new(world_count as i32 + 1))
+}
+
 /// One hop of the `Main.menuMode` alternation as a pure table — the plan's
 /// `next_state(action) -> (front, menu)` flow-state function, returning
 /// `(front, front_backup, menu)`. The parked backup rides along so the
@@ -374,13 +385,13 @@ pub(crate) fn next_flow_state(
         // `NewWorldClick` (`UIWorldSelect.cs:110-116`): the world creator
         // opens with the stand-in name and the active player's difficulty
         // default (`SetDefaultOptions`, `UIWorldCreation.cs:313-326`).
-        FlowClick::WorldNew(worlds, active) => (
-            Some(FrontScreen::WorldCreation(
-                ui::world_creation::NewWorldDraft::new(worlds, active),
-            )),
-            None,
-            None,
-        ),
+        FlowClick::WorldNew(worlds, active) => {
+            let mut draft = ui::world_creation::NewWorldDraft::new(worlds, active);
+            if let Some(mut rng) = pinned_world_name_rng(worlds) {
+                draft.assign_random_world_name_with(&mut rng);
+            }
+            (Some(FrontScreen::WorldCreation(draft)), None, None)
+        }
         // `GoBack` (`UIWorldCreation.cs:670-674`): `OpenWorldSelectUI` — no
         // discard confirm on this screen (its draft is choice-only).
         FlowClick::WorldCreateBack => (Some(FrontScreen::WorldSelect), None, None),
@@ -1438,7 +1449,10 @@ impl FrontScreenBehaviours for FrontScreen {
                         // name (`:1002-1025`'s composition tables have no
                         // localization port — documented).
                         ui::world_creation::Click::RandomName => {
-                            draft.assign_random_world_name(world_count);
+                            match pinned_world_name_rng(world_count) {
+                                Some(mut rng) => draft.assign_random_world_name_with(&mut rng),
+                                None => draft.assign_random_world_name(world_count),
+                            }
                         }
                         // `ClickSizeOption`/`ClickDifficultyOption`/
                         // `ClickEvilOption` (`:541-575`): the pick lands and
@@ -1558,7 +1572,11 @@ impl FrontScreenBehaviours for FrontScreen {
                     // 319-322`) — the session entry's.
                     Some(ui::world_select::CardAction::New) => Some(FlowClick::WorldNew(
                         app.worlds.len(),
-                        app.session_entry().difficulty,
+                        // `UIWorldCreation.SetDefaultOptions` reads the ACTIVE
+                        // player's difficulty (`UIWorldSelect.cs:179`,
+                        // `UIWorldCreation.cs:319-322`) — the card `CharPlay`
+                        // selected, not a session stand-in.
+                        app.active_player_difficulty(),
                     )),
                     // `PlayGame` (`:360-385`): `_data.IsValid` then
                     // `TryMovingToRejectionMenuIfNeeded` gate the launch. An
@@ -1891,10 +1909,16 @@ impl FrontScreenBehaviours for FrontScreen {
                         Some(FlowClick::PackSelectionBack)
                     }
                     ui::resource_packs::Click::OpenFolder => {
-                        // `OpenFoldersClick` (`:464-469`): sound 12 +
-                        // Utils.OpenFolder — the port has no folder-open
-                        // seam (the capture toolbar's documented no-op).
+                        // `OpenFoldersClick` (`UIResourcePackSelectionMenu.cs:
+                        // 464-469`): sound 12 then `Utils.OpenFolder` on
+                        // `Main.SavePath/ResourcePacks` (`AssetInitializer.cs:
+                        // 58-63`). `open_resource_packs_folder` creates the
+                        // folder (`TryCreatingDirectory`) and fire-and-forgets
+                        // the OS shell open (`Utils.cs:1160-1179`).
                         app.audio.play("Menu_Tick");
+                        if let Err(e) = ui::resource_packs::open_resource_packs_folder() {
+                            log::warn!("opening the resource-pack folder failed: {e}");
+                        }
                         None
                     }
                     ui::resource_packs::Click::Enable(i) | ui::resource_packs::Click::Disable(i) => {
@@ -3111,6 +3135,14 @@ impl App {
         if let FlowClick::WorldPlay(i) = click {
             if let Some(path) = self.worlds.get(i).and_then(|w| w.path.clone()) {
                 self.play_world = Some(path);
+                // `UIWorldListItem.PlayGame` (`:368-375`): Host & Play closes
+                // the front end on the selected world and opens the vanilla
+                // password page (`menuMode = 30`) instead of launching; the
+                // port's synchronous loader re-opens it after `swap_world`
+                // (see `App::host_pending`). Assigned (not only set) so a
+                // failed host load cannot leak the flag into a later
+                // single-player Play.
+                self.host_pending = self.menu_server;
             }
         }
         // `UICharacterListItem.PlayGame` (`:256-261`) → `Main.SelectPlayer`
@@ -3118,8 +3150,9 @@ impl App {
         // active player. The port parks the `.plr` path; the world swap's
         // fresh `App::new` re-reads it and hydrates the live Player
         // (research/132 §2c — character-load FIRST, sidecar second).
-        // A disk-less card (the session stand-in / a fake) parks `None`
-        // and keeps the implicit session character.
+        // A disk-less card (a `TR_FAKE_CHARS` screenshot fake) parks `None`
+        // and keeps the implicit session character; real cards (the only
+        // production entries since BUG-06) always carry a path.
         if let FlowClick::CharPlay(i) = click {
             self.play_player = self.players.get(i).and_then(|p| p.path.clone());
         }
@@ -4931,6 +4964,8 @@ pub(crate) mod front_flow_tests {
             front_scroll_drag_enabled: false,
             session_draft: None,
             play_player: None,
+            menu_server: false,
+            host_pending: false,
             vk_grid: false,
             settings: settings::Settings::default(),
             player_name: "flow".into(),
@@ -5510,15 +5545,24 @@ pub(crate) mod front_flow_tests {
     }
 
     #[test]
-    fn world_new_click_opens_the_creator_with_the_stand_in_name() {
-        // `NewWorldClick` (`UIWorldSelect.cs:110-116`): the stand-in name
-        // reads `WorldList.Count + 1` (`:113`) — two listed worlds name the
-        // draft "World 3".
-        let mut app = flow_app(
-            Some(FrontScreen::WorldSelect),
-            vec![],
-            vec![world_entry("Alpha"), world_entry("Beta")],
-        );
+    fn world_new_click_opens_the_creator_with_the_composed_name() {
+        // `NewWorldClick` (`UIWorldSelect.cs:110-116`) -> `SetDefaultOptions`
+        // (`UIWorldCreation.cs:313-326`): the draft's name is the vanilla
+        // `AssignRandomWorldName` composition (`:1002-1022`), not the old
+        // `World N` stand-in. `TR_SHOT` pins the composition seed to the
+        // world-list count (`pinned_world_name_rng`), so the expectation is
+        // exact; the same public `assign_random_world_name_with` seam supplies
+        // it. The composition pools need the shipped resources loaded.
+        let _lang = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let worlds = vec![world_entry("Alpha"), world_entry("Beta")];
+        let mut expected = ui::world_creation::NewWorldDraft::new(worlds.len(), 0);
+        expected.assign_random_world_name_with(&mut tr_core::UnifiedRandom::new(
+            worlds.len() as i32 + 1,
+        ));
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], worlds);
         let l = ui::char_select::resolved_layout(
             Vec2::new(1280.0, 720.0),
             app.front_header_w(&ui::world_select::select_world()),
@@ -5526,11 +5570,12 @@ pub(crate) mod front_flow_tests {
         );
         let new = l.new;
         app.mouse_pos = Vec2::new(new[0] + new[2] * 0.5, new[1] + new[3] * 0.5);
-        app.handle_front_click();
+        crate::app::tr_hooks::with_pin("TR_SHOT", "1", || app.handle_front_click());
         let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
             panic!("the New click opens the world creator");
         };
-        assert_eq!(draft.name, "World 3");
+        assert_eq!(draft.name, expected.name, "the vanilla composition lands");
+        assert_ne!(draft.name, ui::world_creation::NewWorldDraft::stand_in_name(2));
         // `SetDefaultOptions` (`UIWorldCreation.cs:313-326`): the Classic
         // session player seeds Normal/Medium/Random.
         assert_eq!(draft.size, 1);
@@ -5600,6 +5645,10 @@ pub(crate) mod front_flow_tests {
         // `ClickRandomizeName` (`UIWorldCreation.cs:497-575`): the picks land
         // in the draft; the display order maps Journey/Classic/Expert/Master
         // to the ids 3/0/1/2.
+        let _lang = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = world_creation_app();
         let l = world_creation_layout(&app);
         let centre = |r: [f32; 4]| Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
@@ -5615,13 +5664,21 @@ pub(crate) mod front_flow_tests {
         assert_eq!(draft.difficulty, 1);
         assert_eq!(draft.size, 2);
         assert_eq!(draft.evil, 1);
-        // The randomize stand-in re-derives the name from the list count.
+        // `ClickRandomizeName` (`UIWorldCreation.cs:497-503`) draws a fresh
+        // `AssignRandomWorldName` (`:1002-1022`); `TR_SHOT` pins the
+        // composition seed to the list count (`pinned_world_name_rng`), so the
+        // exact rerolled name is computable through the same public seam.
+        let mut expected: ui::world_creation::NewWorldDraft = (*draft).clone();
+        expected.assign_random_world_name_with(&mut tr_core::UnifiedRandom::new(
+            app.worlds.len() as i32 + 1,
+        ));
         app.mouse_pos = centre(l.random_name_icon);
-        app.handle_front_click();
+        crate::app::tr_hooks::with_pin("TR_SHOT", "1", || app.handle_front_click());
         let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
             panic!("the creator stays live");
         };
-        assert_eq!(draft.name, "World 2"); // `worlds.len() = 1`
+        assert_eq!(draft.name, expected.name, "the randomize icon rerolls the name");
+        assert_ne!(draft.name, ui::world_creation::NewWorldDraft::stand_in_name(1));
     }
 
     #[test]
@@ -6456,54 +6513,173 @@ pub(crate) mod front_flow_tests {
         // `Click_NamingAndCreating`'s empty branch (`:1668-1677`): the
         // keyboard opens WITHOUT `allowEmpty` (the ctor default `false`), and
         // the submit tail finishes the creation (`OnFinishedNamingAnd-
-        // Creating`, `:1696-1702`).
-        let mut app = creation_app(false);
-        let (sw, sh) = app.screen_size();
-        let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
-        click_creation(&mut app, l.create);
-        let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
-            panic!("Create with no name opens the keyboard");
-        };
-        assert!(!session.request.allow_empty);
-        assert_eq!(session.tail, KeyboardTail::NameAndCreate);
-        if let Some(FrontScreen::Keyboard(session)) = app.front.as_mut() {
-            ui::keyboard::write_str(&mut session.state, "Zealot");
-        }
-        app.keyboard_submit();
-        assert_eq!(
-            app.front,
-            Some(FrontScreen::CharSelect),
-            "`menuMode = 1` (`:1710`)"
-        );
-        assert!(app.menu.is_none());
+        // Creating`, `:1696-1702`). The tail writes a real `.plr`
+        // (`PlayerFileData.CreateAndSave`), so pin a scratch profile: an
+        // unpinned run would write `Zealot.plr` into the developer's (or a
+        // parallel test's) Documents folder.
+        let dir = crate::test_world_helpers::test_scratch("charcreate-empty-name");
+        std::fs::create_dir_all(
+            dir.join("Documents/My Games/Terrustaria/Players"),
+        )
+        .unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            let mut app = creation_app(false);
+            let (sw, sh) = app.screen_size();
+            let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+            click_creation(&mut app, l.create);
+            let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
+                panic!("Create with no name opens the keyboard");
+            };
+            assert!(!session.request.allow_empty);
+            assert_eq!(session.tail, KeyboardTail::NameAndCreate);
+            if let Some(FrontScreen::Keyboard(session)) = app.front.as_mut() {
+                ui::keyboard::write_str(&mut session.state, "Zealot");
+            }
+            app.keyboard_submit();
+            assert_eq!(
+                app.front,
+                Some(FrontScreen::CharSelect),
+                "`menuMode = 1` (`:1710`)"
+            );
+            assert!(app.menu.is_none());
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     #[test]
-    fn create_with_a_name_records_the_draft_as_the_session_player() {
-        // `FinishCreatingCharacter` (`:1704-1711`): the draft records (no
-        // `.plr` writer — documented), the session entry carries the name and
-        // difficulty, and the char select re-lists.
-        let mut app = creation_app(false);
-        if let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() {
-            state.draft.name = "Zealot".into();
-            state.draft.difficulty = 2;
-            state.category = 0;
-        }
-        let (sw, sh) = app.screen_size();
-        let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
-        click_creation(&mut app, l.create);
-        assert_eq!(app.front, Some(FrontScreen::CharSelect));
-        assert!(app.front_backup.is_none(), "the backup drops");
-        let Some(draft) = app.session_draft.as_ref() else {
-            panic!("the draft records");
+    fn create_with_a_name_writes_a_real_players_entry() {
+        // BUG-06: `FinishCreatingCharacter` (`:1704-1711`) runs
+        // `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-63`), then
+        // `Main.LoadPlayers` re-lists ONLY `*.plr` files (`Main.cs:4001-4032`).
+        // The old ghost session entry masked a failed/absent write; the list is
+        // now empty until the real file exists, so pin `USERPROFILE` and assert
+        // the created card is disk-backed.
+        let dir = crate::test_world_helpers::test_scratch("charcreate-real-plr");
+        let players = dir.join("Documents/My Games/Terrustaria/Players");
+        std::fs::create_dir_all(&players).unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            let mut app = creation_app(false);
+            if let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() {
+                state.draft.name = "Zealot".into();
+                state.draft.difficulty = 2;
+                state.category = 0;
+            }
+            let (sw, sh) = app.screen_size();
+            let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+            click_creation(&mut app, l.create);
+            assert_eq!(app.front, Some(FrontScreen::CharSelect));
+            assert!(app.front_backup.is_none(), "the backup drops");
+            let Some(draft) = app.session_draft.as_ref() else {
+                panic!("the draft records");
+            };
+            assert_eq!(draft.name, "Zealot");
+            assert_eq!(draft.difficulty, 2);
+            // `Main.LoadPlayers`'s disk scan lists the created real `.plr`.
+            let entry = app
+                .players
+                .iter()
+                .find(|p| p.name == "Zealot")
+                .expect("the created character is a real list entry");
+            assert!(entry.path.is_some(), "the card is disk-backed, not a ghost");
+            assert!(entry.deletable, "a real `.plr` erases through Main.ErasePlayer");
+            assert_eq!(entry.difficulty, 2);
+            assert!(players.join("Zealot.plr").exists(), "CreateAndSave wrote the file");
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    #[test]
+    fn char_select_never_synthesizes_a_ghost_card() {
+        // BUG-06: `Main.LoadPlayers` (`Main.cs:4001-4032`) lists ONLY `*.plr`
+        // files. The removed `session_entry` ghost used to synthesize a row
+        // from the seeded session name (even with a recorded creation draft),
+        // which is the "this entry has no save file" card. The disk scan is
+        // empty here; the integration path must still produce no disk-less
+        // card.
+        let dir = crate::test_world_helpers::test_scratch("charselect-empty");
+        let players = dir.join("Documents/My Games/Terrustaria/Players");
+        std::fs::create_dir_all(&players).unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.session_draft = Some(ui::char_creation::NewPlayerDraft {
+                name: "Ghost".into(),
+                ..Default::default()
+            });
+            app.enter_front(FrontScreen::CharSelect);
+            assert_eq!(app.front, Some(FrontScreen::CharSelect));
+            assert!(
+                ui::save_list::list_players(Some(&players), None, 0).is_empty(),
+                "the pinned Players dir holds no `.plr`"
+            );
+            assert!(
+                app.players.iter().all(|p| p.path.is_some()),
+                "no ghost: every card is disk-backed; got {:?}",
+                app.players
+                    .iter()
+                    .map(|p| (p.name.clone(), p.path.clone()))
+                    .collect::<Vec<_>>()
+            );
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    #[test]
+    fn host_and_play_world_play_parks_the_password_for_the_loaded_world() {
+        // `UIWorldListItem.PlayGame` (`UIWorldListItem.cs:368-375`): with
+        // `menuMultiplayer`/`menuServer` set, the world Play opens
+        // `menuMode = 30` (the password page) instead of launching; the port
+        // loads the selected world and re-opens the page afterwards
+        // (`App::host_pending` / `App::swap_world`).
+        let path = std::path::PathBuf::from("host-world.trwld");
+        let world = ui::save_list::WorldEntry {
+            name: "Host World".into(),
+            difficulty: 0,
+            size_id: 1,
+            is_favorite: false,
+            valid: true,
+            has_been_played: false,
+            path: Some(path.clone()),
         };
-        assert_eq!(draft.name, "Zealot");
-        assert_eq!(draft.difficulty, 2);
-        // `Main.LoadPlayers` re-lists with the created entry first-shaped.
-        let entry = app.session_entry();
-        assert_eq!(entry.name, "Zealot");
-        assert_eq!(entry.difficulty, 2);
-        assert!(app.players.iter().any(|p| p.name == "Zealot"));
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![world]);
+        app.menu_server = true;
+        app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldPlay(0));
+        assert_eq!(app.play_world.as_deref(), Some(path.as_path()));
+        assert!(app.host_pending, "the password page is parked for the load");
+        assert!(app.front.is_none(), "the front end closes so the world swaps");
+
+        // A plain single-player Play parks nothing: the launch branch.
+        let world = ui::save_list::WorldEntry {
+            name: "Solo".into(),
+            difficulty: 0,
+            size_id: 1,
+            is_favorite: false,
+            valid: true,
+            has_been_played: false,
+            path: Some(std::path::PathBuf::from("solo.trwld")),
+        };
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![world]);
+        app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldPlay(0));
+        assert!(!app.host_pending);
+        assert!(app.play_world.is_some());
+    }
+
+    #[test]
+    fn world_new_reads_the_selected_cards_difficulty() {
+        // `UIWorldSelect.cs:179` / `UIWorldCreation.cs:319-322`: the world
+        // creator's default difficulty is `Main.ActivePlayerFileData`'s — the
+        // card `CharPlay` parked, not the pre-BUG-06 session stand-in.
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+        let mut card = entry("Journey", true);
+        card.difficulty = 3;
+        card.path = Some(std::path::PathBuf::from("journey.plr"));
+        app.play_player = card.path.clone();
+        app.players = vec![card];
+        assert_eq!(app.active_player_difficulty(), 3);
+        assert_eq!(
+            app.session_entry().difficulty,
+            0,
+            "the session stand-in is no longer the source"
+        );
     }
 
     // -- M3-REFORGE-1 / S1-P-i45: the reforge action

@@ -24,29 +24,52 @@
 
 #![allow(dead_code)] // wiring deferred — the front-end mount + input_map feed are the follow-up
 
+use glam::Vec2;
+
 use crate::input_profiles::{
-    cycle_control_off_on_click_hold, cycle_dash_control, cycle_glyph_style,
-    handle_slider_horizontal_input, ButtonControlMode, DashPreference, InputMode, ProfileRegistry,
+    ButtonControlMode, DashPreference, InputMode, ProfileRegistry, cycle_control_off_on_click_hold,
+    cycle_dash_control, cycle_glyph_style, handle_slider_horizontal_input,
 };
 use crate::ui::char_creation::lerp_rgb;
 use crate::ui::color;
-use crate::ui::uistate::{self, Style, FANCY_UI_FAT_BUTTON_MOUSE_OVER, OUR_FAVORITE_COLOR};
+use crate::ui::uistate::{self, FANCY_UI_FAT_BUTTON_MOUSE_OVER, OUR_FAVORITE_COLOR, Style};
 use tr_core::scene::get_lerp_value;
-
 /// The 22 special-control row ids (`UIManageControls.SpecialControls`,
 /// `:22-67`) — the `sp1`..`sp22` strings the bind lists carry.
 pub const SPECIAL_CONTROLS: [&str; 22] = [
-    "sp1", "sp2", "sp3", "sp4", "sp5", "sp6", "sp7", "sp8", "sp9", "sp10",
-    "sp11", "sp12", "sp13", "sp14", "sp15", "sp16", "sp17", "sp18", "sp19", "sp20",
-    "sp21", "sp22",
+    "sp1", "sp2", "sp3", "sp4", "sp5", "sp6", "sp7", "sp8", "sp9", "sp10", "sp11", "sp12", "sp13",
+    "sp14", "sp15", "sp16", "sp17", "sp18", "sp19", "sp20", "sp21", "sp22",
 ];
 
 /// `_BindingsFullLine` (static ctor `:1053-1058`) — the rows that take the
 /// whole line even when the pairing pass would halve them.
 pub const BINDINGS_FULL_LINE: [&str; 26] = [
-    "Throw", "Inventory", "RadialHotbar", "RadialQuickbar", "LockOn", "ToggleCreativeMenu", "Loadout1", "Loadout2", "Loadout3", "ToggleCameraMode",
-    "sp3", "sp4", "sp5", "sp6", "sp7", "sp8", "sp18", "sp19", "sp9", "sp10",
-    "sp11", "sp12", "sp13", "ArmorSetAbility", "sp22", "sp21",
+    "Throw",
+    "Inventory",
+    "RadialHotbar",
+    "RadialQuickbar",
+    "LockOn",
+    "ToggleCreativeMenu",
+    "Loadout1",
+    "Loadout2",
+    "Loadout3",
+    "ToggleCameraMode",
+    "sp3",
+    "sp4",
+    "sp5",
+    "sp6",
+    "sp7",
+    "sp8",
+    "sp18",
+    "sp19",
+    "sp9",
+    "sp10",
+    "sp11",
+    "sp12",
+    "sp13",
+    "ArmorSetAbility",
+    "sp22",
+    "sp21",
 ];
 
 /// `_BindingsHalfSingleLine` (`:1059`) — half-width but ALONE on their line
@@ -58,35 +81,106 @@ pub const BINDINGS_HALF_SINGLE_LINE: [&str; 6] = ["sp9", "sp10", "sp11", "sp12",
 /// The keyboard gameplay list (`bindings`, `:271-276`) — also the
 /// keyboard-UI list's source (`:306`).
 pub const GAMEPLAY_BINDS_KEYBOARD: [&str; 30] = [
-    "MouseLeft", "MouseRight", "Up", "Down", "Left", "Right", "Jump", "Grapple", "SmartSelect", "SmartCursor",
-    "QuickMount", "QuickHeal", "QuickMana", "QuickBuff", "Throw", "Inventory", "ToggleCreativeMenu", "ViewZoomIn", "ViewZoomOut", "Loadout1",
-    "Loadout2", "Loadout3", "NextLoadout", "PreviousLoadout", "ToggleCameraMode", "ArmorSetAbility", "Dash", "sp20", "sp21", "sp9",
+    "MouseLeft",
+    "MouseRight",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Jump",
+    "Grapple",
+    "SmartSelect",
+    "SmartCursor",
+    "QuickMount",
+    "QuickHeal",
+    "QuickMana",
+    "QuickBuff",
+    "Throw",
+    "Inventory",
+    "ToggleCreativeMenu",
+    "ViewZoomIn",
+    "ViewZoomOut",
+    "Loadout1",
+    "Loadout2",
+    "Loadout3",
+    "NextLoadout",
+    "PreviousLoadout",
+    "ToggleCameraMode",
+    "ArmorSetAbility",
+    "Dash",
+    "sp20",
+    "sp21",
+    "sp9",
 ];
 
 /// The gamepad gameplay list (`bindings2`, `:277-282`) — LockOn replaces
 /// QuickBuff/Throw's slot order, sp22 replaces sp21.
 pub const GAMEPLAY_BINDS_GAMEPAD: [&str; 28] = [
-    "MouseLeft", "MouseRight", "Up", "Down", "Left", "Right", "Jump", "Grapple", "SmartSelect", "SmartCursor",
-    "QuickMount", "QuickHeal", "QuickMana", "QuickBuff", "LockOn", "Throw", "Inventory", "Loadout1", "Loadout2", "Loadout3",
-    "NextLoadout", "PreviousLoadout", "ToggleCameraMode", "ArmorSetAbility", "Dash", "sp20", "sp22", "sp9",
+    "MouseLeft",
+    "MouseRight",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Jump",
+    "Grapple",
+    "SmartSelect",
+    "SmartCursor",
+    "QuickMount",
+    "QuickHeal",
+    "QuickMana",
+    "QuickBuff",
+    "LockOn",
+    "Throw",
+    "Inventory",
+    "Loadout1",
+    "Loadout2",
+    "Loadout3",
+    "NextLoadout",
+    "PreviousLoadout",
+    "ToggleCameraMode",
+    "ArmorSetAbility",
+    "Dash",
+    "sp20",
+    "sp22",
+    "sp9",
 ];
 
 /// The hotbar list (`bindings3`, `:283-287`).
 pub const HOTBAR_BINDS: [&str; 13] = [
-    "HotbarMinus", "HotbarPlus", "Hotbar1", "Hotbar2", "Hotbar3", "Hotbar4", "Hotbar5", "Hotbar6", "Hotbar7", "Hotbar8",
-    "Hotbar9", "Hotbar10", "sp10",
+    "HotbarMinus",
+    "HotbarPlus",
+    "Hotbar1",
+    "Hotbar2",
+    "Hotbar3",
+    "Hotbar4",
+    "Hotbar5",
+    "Hotbar6",
+    "Hotbar7",
+    "Hotbar8",
+    "Hotbar9",
+    "Hotbar10",
+    "sp10",
 ];
 
 /// The map list (`bindings4`, `:288`).
-pub const MAP_BINDS: [&str; 7] = ["MapZoomIn", "MapZoomOut", "MapAlphaUp", "MapAlphaDown", "MapFull", "MapStyle", "sp11"];
+pub const MAP_BINDS: [&str; 7] = [
+    "MapZoomIn",
+    "MapZoomOut",
+    "MapAlphaUp",
+    "MapAlphaDown",
+    "MapFull",
+    "MapStyle",
+    "sp11",
+];
 
 /// The gamepad radial/dpad list (`bindings5`, `:289`).
 pub const GAMEPAD_BINDS: [&str; 5] = ["sp1", "sp2", "RadialHotbar", "RadialQuickbar", "sp12"];
 
 /// The gamepad advanced list (`bindings6`, `:290-294`).
 pub const GAMEPAD_ADVANCED_BINDS: [&str; 13] = [
-    "sp3", "sp4", "sp5", "sp6", "sp7", "sp8", "sp14", "sp15", "sp16", "sp17",
-    "sp18", "sp19", "sp13",
+    "sp3", "sp4", "sp5", "sp6", "sp7", "sp8", "sp14", "sp15", "sp16", "sp17", "sp18", "sp19",
+    "sp13",
 ];
 
 /// `CreateBindingGroup`'s per-group tint (`:337-354`): the panel colour
@@ -120,7 +214,13 @@ pub fn row_color(element_index: usize) -> [u8; 4] {
 /// (`Lang.menu[164]`) vs menu (`Lang.menu[243]`) by mode; the rest are fixed.
 pub fn group_title_menu_index(element_index: usize, mode: InputMode) -> Option<usize> {
     match element_index {
-        0 => Some(if matches!(mode, InputMode::Keyboard | InputMode::XBoxGamepad) { 164 } else { 243 }),
+        0 => Some(
+            if matches!(mode, InputMode::Keyboard | InputMode::XBoxGamepad) {
+                164
+            } else {
+                243
+            },
+        ),
         1 => Some(165),
         2 => Some(166),
         3 => Some(167),
@@ -152,19 +252,39 @@ pub fn place_rows(bindings: &[&'static str]) -> Vec<PlacedRow> {
     while i < bindings.len() {
         let bind = bindings[i];
         if BINDINGS_HALF_SINGLE_LINE.contains(&bind) {
-            rows.push(PlacedRow { bind, width: Style::new(0.0, 0.5), h_align: 0.5, snap: "Wide" });
+            rows.push(PlacedRow {
+                bind,
+                width: Style::new(0.0, 0.5),
+                h_align: 0.5,
+                snap: "Wide",
+            });
             i += 1;
             continue;
         }
         if BINDINGS_FULL_LINE.contains(&bind) {
-            rows.push(PlacedRow { bind, width: Style::new(0.0, 1.0), h_align: 0.0, snap: "Wide" });
+            rows.push(PlacedRow {
+                bind,
+                width: Style::new(0.0, 1.0),
+                h_align: 0.0,
+                snap: "Wide",
+            });
             i += 1;
             continue;
         }
-        rows.push(PlacedRow { bind, width: Style::new(-5.0, 0.5), h_align: 0.0, snap: "Thin" });
+        rows.push(PlacedRow {
+            bind,
+            width: Style::new(-5.0, 0.5),
+            h_align: 0.0,
+            snap: "Thin",
+        });
         i += 1;
         if i < bindings.len() {
-            rows.push(PlacedRow { bind: bindings[i], width: Style::new(-5.0, 0.5), h_align: 1.0, snap: "Thin" });
+            rows.push(PlacedRow {
+                bind: bindings[i],
+                width: Style::new(-5.0, 0.5),
+                h_align: 1.0,
+                snap: "Thin",
+            });
             i += 1;
         }
     }
@@ -209,13 +329,33 @@ pub fn assemble_groups(mode: InputMode) -> Vec<BindGroup> {
         _ => &GAMEPLAY_BINDS_GAMEPAD,
     };
     let mut groups = vec![
-        BindGroup { element_index: 0, mode, rows: place_rows(gameplay) },
-        BindGroup { element_index: 1, mode, rows: place_rows(&MAP_BINDS) },
-        BindGroup { element_index: 2, mode, rows: place_rows(&HOTBAR_BINDS) },
+        BindGroup {
+            element_index: 0,
+            mode,
+            rows: place_rows(gameplay),
+        },
+        BindGroup {
+            element_index: 1,
+            mode,
+            rows: place_rows(&MAP_BINDS),
+        },
+        BindGroup {
+            element_index: 2,
+            mode,
+            rows: place_rows(&HOTBAR_BINDS),
+        },
     ];
     if mode.is_gamepad() {
-        groups.push(BindGroup { element_index: 3, mode, rows: place_rows(&GAMEPAD_BINDS) });
-        groups.push(BindGroup { element_index: 4, mode, rows: place_rows(&GAMEPAD_ADVANCED_BINDS) });
+        groups.push(BindGroup {
+            element_index: 3,
+            mode,
+            rows: place_rows(&GAMEPAD_BINDS),
+        });
+        groups.push(BindGroup {
+            element_index: 4,
+            mode,
+            rows: place_rows(&GAMEPAD_ADVANCED_BINDS),
+        });
     }
     groups
 }
@@ -241,6 +381,9 @@ pub struct ManageControlsState {
     /// height -220, in-game → top 120 / height -120.
     pub outer_top: Style,
     pub outer_height: Style,
+    /// `_uilist`'s live `UIScrollbar.ViewPosition` in px (`:240-247`): the
+    /// draw lifts the groups by it (the port's direct content offset).
+    pub scroll: f32,
 }
 
 impl Default for ManageControlsState {
@@ -263,6 +406,7 @@ impl ManageControlsState {
             inv_move_option_cd: 0,
             outer_top: Style::px(220.0),
             outer_height: Style::new(-200.0, 1.0),
+            scroll: 0.0,
         }
     }
 
@@ -433,8 +577,12 @@ impl ManageControlsState {
     pub fn click_pan_cycle(&mut self, sp: &str) -> bool {
         let cur = self.registry.current_mut();
         match sp {
-            "sp21" => cur.pan_control_keyboard = cycle_control_off_on_click_hold(cur.pan_control_keyboard),
-            "sp22" => cur.pan_control_gamepad = cycle_control_off_on_click_hold(cur.pan_control_gamepad),
+            "sp21" => {
+                cur.pan_control_keyboard = cycle_control_off_on_click_hold(cur.pan_control_keyboard)
+            }
+            "sp22" => {
+                cur.pan_control_gamepad = cycle_control_off_on_click_hold(cur.pan_control_gamepad)
+            }
             _ => return false,
         }
         true
@@ -473,7 +621,11 @@ impl ManageControlsState {
     /// `InterfaceDeadzoneX`. `stick_x` is the caller's gamepad poll.
     pub fn step_deadzone_slider(&mut self, sp: &str, stick_x: f32) -> bool {
         let cur = self.registry.current_mut();
-        let deadzone = if sp == "sp4" { 0.35 } else { cur.interface_deadzone_x };
+        let deadzone = if sp == "sp4" {
+            0.35
+        } else {
+            cur.interface_deadzone_x
+        };
         let value = match sp {
             "sp3" => cur.triggers_deadzone,
             "sp4" => cur.interface_deadzone_x,
@@ -509,7 +661,14 @@ impl ManageControlsState {
     /// sensitivity = the 0.5 default.
     pub fn step_radial_hold(&mut self, stick_x: f32) {
         let deadzone = self.registry.current().interface_deadzone_x;
-        let f = handle_slider_horizontal_input(self.radial_hold_fraction(), 0.0, 1.0, deadzone, 0.5, stick_x);
+        let f = handle_slider_horizontal_input(
+            self.radial_hold_fraction(),
+            0.0,
+            1.0,
+            deadzone,
+            0.5,
+            stick_x,
+        );
         self.set_radial_hold_fraction(f);
     }
 
@@ -523,7 +682,12 @@ impl ManageControlsState {
 
     /// The sp19 getter fraction (`:619`): `GetLerpValue(4, 12, cd, clamped)`.
     pub fn inventory_move_fraction(&self) -> f32 {
-        get_lerp_value(4.0, 12.0, self.registry.current().inventory_move_cd as f32, true)
+        get_lerp_value(
+            4.0,
+            12.0,
+            self.registry.current().inventory_move_cd as f32,
+            true,
+        )
     }
 
     /// The sp19 gamepad step (`:622-638`): the INV_MOVE_OPTION_CD cooldown
@@ -587,7 +751,8 @@ fn bind_dpad_family(profile: &mut crate::input_profiles::PlayerInputProfile, fam
     for mode in [InputMode::XBoxGamepad, InputMode::XBoxGamepadUi] {
         let slot = mode.slot().expect("gamepad modes have slots");
         for (i, dir) in DPAD_DIRS.iter().enumerate() {
-            profile.input_modes[slot].insert(format!("{family}{}", i + 1), vec![(*dir).to_string()]);
+            profile.input_modes[slot]
+                .insert(format!("{family}{}", i + 1), vec![(*dir).to_string()]);
         }
     }
 }
@@ -606,7 +771,11 @@ pub fn deadzone_label(sp: &str, value: f32) -> Option<String> {
         "sp8" => 204,
         _ => return None,
     };
-    Some(format!("{} ({})", crate::lang::menu(menu), format_percent_p1(value)))
+    Some(format!(
+        "{} ({})",
+        crate::lang::menu(menu),
+        format_percent_p1(value)
+    ))
 }
 
 /// The sp18 label (`:598-601`): -1 → `Lang.menu[228]` (radial off), else
@@ -615,13 +784,21 @@ pub fn radial_hold_label(ticks: i32) -> String {
     if ticks == -1 {
         crate::lang::menu(228)
     } else {
-        format!("{} ({}s)", crate::lang::menu(227), format_fixed_f2(ticks as f32 / 60.0))
+        format!(
+            "{} ({}s)",
+            crate::lang::menu(227),
+            format_fixed_f2(ticks as f32 / 60.0)
+        )
     }
 }
 
 /// The sp19 label (`:619`): `Lang.menu[252] + " (" + (cd/60).ToString("F2") + "s)"`.
 pub fn inventory_move_label(cd: i32) -> String {
-    format!("{} ({}s)", crate::lang::menu(252), format_fixed_f2(cd as f32 / 60.0))
+    format!(
+        "{} ({}s)",
+        crate::lang::menu(252),
+        format_fixed_f2(cd as f32 / 60.0)
+    )
 }
 
 /// .NET's `"P1"` percent format on the deadzone floats: ×100, one decimal,
@@ -647,7 +824,10 @@ pub fn back_button_colors(hover: bool) -> ([u8; 4], [u8; 4]) {
     if hover {
         ([73, 94, 171, 255], FANCY_UI_FAT_BUTTON_MOUSE_OVER)
     } else {
-        (color::mul([63, 82, 151, 255], 0.7), uistate::TEXT_PANEL_BORDER)
+        (
+            color::mul([63, 82, 151, 255], 0.7),
+            uistate::TEXT_PANEL_BORDER,
+        )
     }
 }
 
@@ -655,6 +835,892 @@ pub fn back_button_colors(hover: bool) -> ([u8; 4], [u8; 4]) {
 /// `new Color(73, 94, 171, 255) * 0.9f`.
 pub fn simple_button_color() -> [u8; 4] {
     color::mul([73, 94, 171, 255], 0.9)
+}
+
+// ---------------------------------------------------------------------------
+// The screen's geometry — `UIManageControls.OnInitialize` (`:131-266`)
+// ---------------------------------------------------------------------------
+//
+// The C# appends a UIElement tree; the port resolves the same styles through
+// `uistate::resolve` (`UIElement.cs:306-322`) so the header, list and footer
+// share the source's constants. `UIPanel`'s ctor pads by `_cornerSize = 12`
+// (`UIPanel.cs:29`), the outer list pads 20 between groups (`:236`), each group
+// list 5 between rows (`:334`).
+
+/// `UIPanel`'s `SetPadding(_cornerSize)` (`UIPanel.cs:29`).
+pub const PANEL_PADDING: f32 = 12.0;
+/// The group title plate (`:376-380`, the `Height.Set(totalHeight + 30f + 16f)`
+/// at `:384`).
+pub const GROUP_TITLE_H: f32 = 30.0;
+/// The group panel's bottom inset (`:325`/`:384`).
+pub const GROUP_INSET: f32 = 16.0;
+/// One sortable row (`uISortableElement.Height.Set(30f, 0f)`, `:395`).
+pub const ROW_H: f32 = 30.0;
+/// The group list's `ListPadding` (`:334`).
+pub const ROW_PADDING: f32 = 5.0;
+/// The outer list's `ListPadding` (`:236`).
+pub const GROUP_PADDING: f32 = 20.0;
+/// `_uilist.Width.Set(-25f, 1f)` (`:232`) — the scrollbar gutter.
+pub const LIST_GUTTER: f32 = 25.0;
+/// The row title/value text scale (`Vector2(0.8f)`, `UIKeybindingListItem.cs:57`).
+pub const ROW_TEXT_SCALE: f32 = 0.8;
+
+/// The resolved screen rects (`:131-266`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlsLayout {
+    /// The `_outerContainer` (`:131-137`).
+    pub outer: [f32; 4],
+    /// The `UIPanel` (`:138-142`).
+    pub panel: [f32; 4],
+    /// The `UI.Keybindings` plate (`:248-254`), centred above the panel.
+    pub title: [f32; 4],
+    /// The `UI.Back` plate (`:255-265`), centred below the panel.
+    pub back: [f32; 4],
+    /// The scrolling bind list (`:231-237`), already a scrolling viewport:
+    /// `[x, y, w, h]` where `h` is the list height, not the content.
+    pub list: [f32; 4],
+    /// The scrollbar gutter (`:240-247`).
+    pub scrollbar: [f32; 4],
+    /// The keyboard / gamepad tab cells (`:143-160`).
+    pub keyboard: [f32; 4],
+    pub gamepad: [f32; 4],
+    /// The gameplay / menu tab cells (`:177-194`).
+    pub gameplay: [f32; 4],
+    pub menu: [f32; 4],
+    /// The controller-glyph style button (`:211-220`) and the profile button
+    /// (`:221-230`).
+    pub glyph: [f32; 4],
+    pub profile: [f32; 4],
+    /// The panel's inner rect (the 12 px `UIPanel` padding).
+    pub inner: [f32; 4],
+}
+
+/// The C#'s `_uilist` height is `(container height - 50)` and the scrollbar is
+/// `(container height - 67)` with an 11 px bottom margin (`:233-245`).
+pub fn layout(screen: Vec2, state: &ManageControlsState) -> ControlsLayout {
+    let parent = [0.0, 0.0, screen.x, screen.y];
+    let (width, max_w) = state.outer_width();
+    let outer = uistate::resolve(
+        parent,
+        Style::px(0.0),
+        state.outer_top,
+        width,
+        state.outer_height,
+        0.5, // HAlign = 0.5f (`:136`)
+        0.0,
+        0.0,
+        0.0,
+        max_w, // MaxWidth = (600, 0) (`:133`)
+        [0.0; 4],
+    );
+    let panel = uistate::resolve(
+        outer,
+        Style::px(0.0),
+        Style::px(0.0),
+        Style::pct(1.0),
+        Style::new(-110.0, 1.0), // `Height.Set(-110f, 1f)` (`:140`)
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        outer[2],
+        [0.0; 4],
+    );
+    let inner = uistate::inner(panel, [PANEL_PADDING; 4]);
+    let list_w = (inner[2] - LIST_GUTTER).max(0.0);
+    let list_h = (inner[3] - 50.0).max(0.0);
+    // `_uilist.VAlign = 1f` (`:234`): bottom-anchored inside the panel's inner.
+    let list = [inner[0], inner[1] + inner[3] - list_h, list_w, list_h];
+    let bar_h = (inner[3] - 67.0 - 11.0).max(0.0);
+    let scrollbar = [
+        inner[0] + inner[2] - 20.0,
+        inner[1] + inner[3] - bar_h - 11.0,
+        20.0,
+        bar_h,
+    ];
+    // The tab buttons are the `Settings_Inputs` 48x48 frames (`:143-160`) and
+    // the `Settings_Inputs_2` vs cells (`:177-194`).
+    let tab = |dx: f32, size: f32| [inner[0] + dx, inner[1] + 8.0, size, size];
+    let keyboard = tab(0.0, 48.0);
+    let gamepad = tab(76.0, 48.0);
+    let gameplay = tab(172.0, 40.0);
+    let menu = tab(212.0, 40.0);
+    // HAlign=1 with MarginRight (`:211-230`).
+    let glyph = [
+        inner[0] + inner[2] - 100.0 - 220.0,
+        inner[1] + 8.0,
+        100.0,
+        30.0,
+    ];
+    let profile = [
+        inner[0] + inner[2] - 180.0 - 30.0,
+        inner[1] + 8.0,
+        180.0,
+        30.0,
+    ];
+    // `UITextPanel` title: HAlign 0.5, Top -45, Padding 15 (`:248-254`); the
+    // plate's min size is the large-font text (`UITextPanel.cs:132-134`).
+    let title_h = 32.0 * 0.7 + 30.0;
+    let title_w = 220.0;
+    let title = [
+        outer[0] + outer[2] * 0.5 - title_w * 0.5,
+        outer[1] - 45.0,
+        title_w,
+        title_h,
+    ];
+    // Back: width = half - 10, height 50, VAlign 1, HAlign 0.5, Top -45
+    // (`:255-265`).
+    let back_w = (outer[2] * 0.5 - 10.0).max(0.0);
+    let back = [
+        outer[0] + outer[2] * 0.5 - back_w * 0.5,
+        outer[1] + outer[3] - 50.0 - 45.0,
+        back_w,
+        50.0,
+    ];
+    ControlsLayout {
+        outer,
+        panel,
+        title,
+        back,
+        list,
+        scrollbar,
+        keyboard,
+        gamepad,
+        gameplay,
+        menu,
+        glyph,
+        profile,
+        inner,
+    }
+}
+
+/// One group's resolved geometry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedGroup {
+    pub index: usize,
+    /// The `UIPanel` (`:323-328`, `VAlign = 1f`, height `group - 16`).
+    pub panel: [f32; 4],
+    /// The title plate (`:376-380`), centred at the group's top.
+    pub title: [f32; 4],
+    /// The group's full height (`totalHeight + 30 + 16`, `:384`).
+    pub height: f32,
+}
+
+/// One bind row's resolved geometry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedBindRow {
+    pub group: usize,
+    pub row: usize,
+    pub bind: &'static str,
+    /// The row's `UISortableElement` (`:388-433`): 30 px tall, full / half /
+    /// half-centred by the row's placement.
+    pub rect: [f32; 4],
+    /// `CreateElementGroup`'s group colour (`:355`).
+    pub color: [u8; 4],
+}
+
+/// The list's placed content — the groups + rows at the current scroll.
+#[derive(Clone, Debug, Default)]
+pub struct ControlsContent {
+    pub groups: Vec<PlacedGroup>,
+    pub rows: Vec<PlacedBindRow>,
+    /// `UIList.GetTotalHeight()` of the outer list (the scroll clamp).
+    pub height: f32,
+}
+
+/// `BindGroup::height()` with the C# `totalHeight + 30 + 16` (`:382-384`).
+fn group_height(group: &BindGroup) -> f32 {
+    let lines = group.rows.iter().filter(|r| r.h_align != 1.0).count();
+    let padding = if lines == 1 { 0.0 } else { ROW_PADDING };
+    lines as f32 * (ROW_H + padding) + GROUP_TITLE_H + GROUP_INSET
+}
+
+/// Lay the active mode's groups out inside `list`, scrolled by
+/// `state.scroll`. Mirrors the C#'s `UIList` stacking: groups 20 px apart, rows
+/// 30+5, the row list starting 36 px into each group (title 30 + the panel's
+/// 6 px top inset after its 12 px padding and 8 px list inset).
+pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
+    let mode = state.active_mode();
+    let groups = assemble_groups(mode);
+    // `UIList.RecalculateChildren`'s total: every group plus its 20 px padding.
+    let total_h: f32 = groups.iter().map(|g| group_height(g) + GROUP_PADDING).sum();
+    let scroll = state.scroll.clamp(0.0, (total_h - list[3]).max(0.0));
+    let mut out = ControlsContent::default();
+    let mut cursor = 0.0f32;
+    for group in groups.iter() {
+        let h = group_height(group);
+        let group_top = list[1] + cursor - scroll;
+        out.groups.push(PlacedGroup {
+            index: group.element_index,
+            panel: [
+                list[0],
+                group_top + GROUP_INSET,
+                list[2],
+                (h - GROUP_INSET).max(0.0),
+            ],
+            title: [list[0], group_top, list[2], GROUP_TITLE_H],
+            height: h,
+        });
+        let rows_top = group_top + GROUP_TITLE_H + GROUP_TITLE_H / 5.0;
+        let full_w = list[2];
+        let half_w = ((list[2] - ROW_PADDING) * 0.5).max(0.0);
+        let mut line = 0usize;
+        let mut i = 0usize;
+        while i < group.rows.len() {
+            let placed = group.rows[i];
+            // `CreateElementGroup` puts a thin pair's two rows in ONE
+            // `UISortableElement` (`:417-431`): the `HAlign = 1` partner shares
+            // the previous line's y.
+            let row_line = if placed.h_align == 1.0 {
+                line.saturating_sub(1)
+            } else {
+                line
+            };
+            let y = rows_top + row_line as f32 * (ROW_H + ROW_PADDING);
+            let (x, w) = match (placed.h_align, placed.width.pct) {
+                (1.0, _) => (list[0] + half_w + ROW_PADDING, half_w),
+                (0.5, _) => (list[0] + (full_w - half_w) * 0.5, half_w),
+                _ if (placed.width.pct - 0.5).abs() < 1e-6 => (list[0], half_w),
+                _ => (list[0], full_w),
+            };
+            out.rows.push(PlacedBindRow {
+                group: group.element_index,
+                row: i,
+                bind: placed.bind,
+                rect: [x, y, w, ROW_H],
+                color: group_panel_color(group.element_index),
+            });
+            if placed.h_align != 1.0 {
+                line += 1;
+            }
+            i += 1;
+        }
+        cursor += h + GROUP_PADDING;
+    }
+    out.height = cursor;
+    out
+}
+
+/// The scroll clamp (`UIList.UpdateScrollbar`'s `ViewPosition` range).
+pub fn scroll_max(content: &ControlsContent, list: [f32; 4]) -> f32 {
+    (content.height - list[3]).max(0.0)
+}
+
+/// `UIList.ScrollWheel`'s `ViewPosition` step; `delta` is the wheel's rows.
+pub fn scroll_by(
+    state: &mut ManageControlsState,
+    content: &ControlsContent,
+    list: [f32; 4],
+    delta: f32,
+) {
+    let max = scroll_max(content, list);
+    state.scroll = (state.scroll - delta * 3.0 * ROW_H).clamp(0.0, max);
+}
+
+/// The row text colour pair — `row_base_color` with the shared state colour
+/// (`UIKeybindingListItem.cs:52`).
+fn row_text_color(hovering: bool) -> [f32; 4] {
+    let c = crate::ui::keybinding_rows::row_base_color(hovering, false);
+    crate::ui::color::tint(c)
+}
+
+/// The item-stack font pass without a border (`FontAssets.ItemStack`, the row
+/// titles/values). The port's `draw_border_string` with an empty ring is the
+/// colour pass alone.
+fn item_text(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    text: &str,
+) {
+    crate::ui::text::draw_border_string(
+        r,
+        lookups,
+        crate::ui::text::BorderFont::Item,
+        x,
+        y,
+        scale,
+        &[],
+        color,
+        text,
+    );
+}
+
+/// A row's title and value, from the live profile. The special controls carry
+/// the C# label keys (`CreatePanel`, `:439-692`); the plain binds read
+/// `UIKeybindingListItem.GetFriendlyName` (`UIKeybindingListItem.cs:114-176`).
+pub fn row_text(state: &ManageControlsState, bind: &str, mode: InputMode) -> (String, String) {
+    let k = state.registry.current();
+    let enabled = |on: bool| {
+        crate::lang::text(if on {
+            "GameUI.Enabled"
+        } else {
+            "GameUI.Disabled"
+        })
+    };
+    match bind {
+        "sp1" => (crate::lang::menu(196), enabled(k.using_dpad_movekeys())),
+        "sp2" => (crate::lang::menu(197), enabled(k.using_dpad_hotbar())),
+        "sp3" => (
+            deadzone_label("sp3", k.triggers_deadzone).unwrap_or_default(),
+            String::new(),
+        ),
+        "sp4" => (
+            deadzone_label("sp4", k.interface_deadzone_x).unwrap_or_default(),
+            String::new(),
+        ),
+        "sp5" => (
+            deadzone_label("sp5", k.left_thumbstick_deadzone_x).unwrap_or_default(),
+            String::new(),
+        ),
+        "sp6" => (
+            deadzone_label("sp6", k.left_thumbstick_deadzone_y).unwrap_or_default(),
+            String::new(),
+        ),
+        "sp7" => (
+            deadzone_label("sp7", k.right_thumbstick_deadzone_x).unwrap_or_default(),
+            String::new(),
+        ),
+        "sp8" => (
+            deadzone_label("sp8", k.right_thumbstick_deadzone_y).unwrap_or_default(),
+            String::new(),
+        ),
+        "sp9" | "sp10" | "sp11" | "sp12" | "sp13" => (crate::lang::menu(86), String::new()),
+        "sp14" => (crate::lang::menu(205), enabled(k.left_thumbstick_invert_x)),
+        "sp15" => (crate::lang::menu(206), enabled(k.left_thumbstick_invert_y)),
+        "sp16" => (crate::lang::menu(207), enabled(k.right_thumbstick_invert_x)),
+        "sp17" => (crate::lang::menu(208), enabled(k.right_thumbstick_invert_y)),
+        "sp18" => (
+            radial_hold_label(k.hotbar_radial_hold_time_required),
+            String::new(),
+        ),
+        "sp19" => (inventory_move_label(k.inventory_move_cd), String::new()),
+        "sp20" => (
+            crate::lang::text("UI.DoubleTapDash"),
+            enabled(state.dash_control == DashPreference::AllowDoubleTap),
+        ),
+        "sp21" => (
+            crate::lang::text("UI.PanControlMode"),
+            crate::lang::text(ManageControlsState::pan_label_key(k.pan_control_keyboard)),
+        ),
+        "sp22" => (
+            crate::lang::text("UI.PanControlMode"),
+            crate::lang::text(ManageControlsState::pan_label_key(k.pan_control_gamepad)),
+        ),
+        _ => {
+            let kb_mode = match mode {
+                InputMode::Keyboard => crate::ui::keybinding_rows::InputMode::Keyboard,
+                InputMode::KeyboardUi => crate::ui::keybinding_rows::InputMode::KeyboardUi,
+                InputMode::XBoxGamepad => crate::ui::keybinding_rows::InputMode::XBoxGamepad,
+                InputMode::XBoxGamepadUi => crate::ui::keybinding_rows::InputMode::XBoxGamepadUi,
+                // The mouse slot shares the keyboard table (keys(mode, ..)).
+                InputMode::Mouse => crate::ui::keybinding_rows::InputMode::Keyboard,
+            };
+            let row =
+                crate::ui::keybinding_rows::KeybindingRow::new(bind, kb_mode, [63, 65, 151, 255]);
+            let keys = k.keys(mode, bind);
+            // The port has no glyph sheets: the gamepad pair joins the raw
+            // trigger names instead of `[g:N]` tags (documented deviation).
+            let value = keys.join("/");
+            let _ = row;
+            (row.friendly_name(), value)
+        }
+    }
+}
+
+/// The value fraction a slider row draws (`UIKeybindingSliderItem`'s
+/// `_GetValue`, `:452-618`).
+pub fn row_slider_value(state: &ManageControlsState, bind: &str) -> Option<f32> {
+    let k = state.registry.current();
+    match bind {
+        "sp3" => Some(k.triggers_deadzone.clamp(0.0, 1.0)),
+        "sp4" => Some(k.interface_deadzone_x.clamp(0.0, 1.0)),
+        "sp5" => Some(k.left_thumbstick_deadzone_x.clamp(0.0, 1.0)),
+        "sp6" => Some(k.left_thumbstick_deadzone_y.clamp(0.0, 1.0)),
+        "sp7" => Some(k.right_thumbstick_deadzone_x.clamp(0.0, 1.0)),
+        "sp8" => Some(k.right_thumbstick_deadzone_y.clamp(0.0, 1.0)),
+        "sp18" => Some(state.radial_hold_fraction()),
+        "sp19" => Some(state.inventory_move_fraction()),
+        _ => None,
+    }
+}
+
+/// A toggle row's state (`CreatePanel`'s `Func<bool>` closures, `:439-692`).
+fn row_toggle_on(state: &ManageControlsState, bind: &str) -> bool {
+    let k = state.registry.current();
+    match bind {
+        "sp1" => k.using_dpad_movekeys(),
+        "sp2" => k.using_dpad_hotbar(),
+        "sp14" => k.left_thumbstick_invert_x,
+        "sp15" => k.left_thumbstick_invert_y,
+        "sp16" => k.right_thumbstick_invert_x,
+        "sp17" => k.right_thumbstick_invert_y,
+        "sp20" => state.dash_control == DashPreference::AllowDoubleTap,
+        _ => false,
+    }
+}
+
+/// The bind slot a row edits (`CreatePanel`'s switch, `:435-692` — `None` for
+/// the plain binds, whose rebind needs the unported `PlayerInput.ListenFor`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    Bind,
+    Simple,
+    Toggle,
+    Cycle,
+    Slider,
+}
+
+fn row_action(bind: &str) -> RowAction {
+    match bind {
+        "sp9" | "sp10" | "sp11" | "sp12" | "sp13" => RowAction::Simple,
+        "sp1" | "sp2" | "sp14" | "sp15" | "sp16" | "sp17" | "sp20" => RowAction::Toggle,
+        "sp21" | "sp22" => RowAction::Cycle,
+        "sp3" | "sp4" | "sp5" | "sp6" | "sp7" | "sp8" | "sp18" | "sp19" => RowAction::Slider,
+        _ => RowAction::Bind,
+    }
+}
+
+/// The screen's draw — `UIManageControls`' `UIPanel` + `UITextPanel` chrome and
+/// the `UIKeybinding*ListItem` rows. Text draws ride the item-stack font; the
+/// `Settings_Inputs*` tab icons are absent from `Lookups`, so the cells carry
+/// their labels as text (recorded deviation).
+pub fn draw_screen(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    state: &ManageControlsState,
+    screen: glam::Vec2,
+    mouse: glam::Vec2,
+) {
+    let l = layout(screen, state);
+    let content = place(state, l.list);
+    let scroll = state.scroll.clamp(0.0, scroll_max(&content, l.list));
+
+    // The `UIPanel` 9-slice (`:138-142`): background `(33, 43, 79) * 0.8`, black
+    // border (the `UIPanel` defaults).
+    crate::ui::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_bg,
+        l.panel,
+        crate::ui::color::tint([33, 43, 79, 204]),
+    );
+    crate::ui::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        l.panel,
+        [0.0, 0.0, 0.0, 1.0],
+    );
+
+    // The `UI.Keybindings` title plate (`:248-254`) and `UI.Back` (`:255-265`).
+    let title_style = uistate::TextPanelStyle {
+        text_scale: 0.7,
+        large: true,
+        padding: 15.0,
+        bg: [73, 94, 171, 255],
+        border: [0, 0, 0, 255],
+    };
+    let title = crate::lang::text("UI.Keybindings");
+    let title_w = crate::ui::text::death_font_width(lookups, &title).unwrap_or(120.0);
+    uistate::draw_text_panel(r, lookups, l.title, &title_style, &title, title_w, false);
+    let back_style = uistate::TextPanelStyle {
+        text_scale: 0.7,
+        large: true,
+        padding: 15.0,
+        bg: uistate::TEXT_PANEL_BG,
+        border: uistate::TEXT_PANEL_BORDER,
+    };
+    let back = crate::lang::text("UI.Back");
+    let back_w = crate::ui::text::death_font_width(lookups, &back).unwrap_or(60.0);
+    let back_hover = crate::ui::in_rect(mouse, l.back);
+    uistate::draw_text_panel(r, lookups, l.back, &back_style, &back, back_w, back_hover);
+
+    // The keyboard/gamepad tabs (`:143-160`): the borders carry the selection
+    // (`ManageBorder*`, `:828-850`); the icons are absent, so the cell text is
+    // the label (deviation).
+    let (kb_border, gp_border) = state.keyboard_borders(None);
+    tab_cell(
+        r,
+        lookups,
+        l.keyboard,
+        crate::ui::color::tint(kb_border),
+        "KB",
+    );
+    tab_cell(
+        r,
+        lookups,
+        l.gamepad,
+        crate::ui::color::tint(gp_border),
+        "PAD",
+    );
+    let (gp_border, menu_border) = state.gameplay_borders(None);
+    tab_cell(
+        r,
+        lookups,
+        l.gameplay,
+        crate::ui::color::tint(gp_border),
+        "PLAY",
+    );
+    tab_cell(
+        r,
+        lookups,
+        l.menu,
+        crate::ui::color::tint(menu_border),
+        "MENU",
+    );
+
+    // The glyph-surface + profile buttons (`:211-230`): simple rows.
+    let glyph_label = crate::lang::text(state.glyph_label_key());
+    let gw = crate::ui::text::ui_font_width(lookups, &glyph_label, ROW_TEXT_SCALE).unwrap_or(60.0);
+    uistate::draw_text_panel(
+        r,
+        lookups,
+        l.glyph,
+        &uistate::TextPanelStyle {
+            text_scale: ROW_TEXT_SCALE,
+            large: false,
+            padding: 4.0,
+            bg: simple_button_color(),
+            border: [0, 0, 0, 255],
+        },
+        &glyph_label,
+        gw / ROW_TEXT_SCALE.max(0.1),
+        crate::ui::in_rect(mouse, l.glyph),
+    );
+    let profile_label = state.registry.current().show_name().to_string();
+    let pw =
+        crate::ui::text::ui_font_width(lookups, &profile_label, ROW_TEXT_SCALE).unwrap_or(80.0);
+    uistate::draw_text_panel(
+        r,
+        lookups,
+        l.profile,
+        &uistate::TextPanelStyle {
+            text_scale: ROW_TEXT_SCALE,
+            large: false,
+            padding: 4.0,
+            bg: simple_button_color(),
+            border: [0, 0, 0, 255],
+        },
+        &profile_label,
+        pw / ROW_TEXT_SCALE.max(0.1),
+        crate::ui::in_rect(mouse, l.profile),
+    );
+
+    // The scrolled list is `OverflowHidden = true` (`UIList.cs:59-60`):
+    // `UIElement.Draw`'s scissor (`:222-237`) becomes the port's fragment clip.
+    r.push_clip(l.list);
+
+    // The group panels + title plates.
+    for g in &content.groups {
+        // The group panel's colour is the group tint AFTER the
+        // `MultiplyRGBA(111)` (`:356`) — `row_color`.
+        crate::ui::panel::draw_panel(
+            r,
+            lookups,
+            lookups.ui_panel_bg,
+            [g.panel[0], g.panel[1], g.panel[2], g.panel[3]],
+            crate::ui::color::tint(row_color(g.index)),
+        );
+        let key = group_title_menu_index(g.index, state.active_mode());
+        if let Some(menu) = key {
+            let text = crate::lang::menu(menu);
+            let w = crate::ui::text::ui_font_width(lookups, &text, 0.7).unwrap_or(80.0);
+            let plate = [
+                g.title[0] + g.title[2] * 0.5 - (w + 30.0) * 0.5,
+                g.title[1],
+                w + 30.0,
+                GROUP_TITLE_H,
+            ];
+            uistate::draw_text_panel(
+                r,
+                lookups,
+                plate,
+                &uistate::TextPanelStyle {
+                    text_scale: 0.7,
+                    large: false,
+                    padding: 4.0,
+                    bg: crate::ui::color::mul(row_color(g.index), 0.75),
+                    border: [0, 0, 0, 255],
+                },
+                &text,
+                w / 0.7,
+                false,
+            );
+        }
+    }
+
+    // The rows.
+    for row in &content.rows {
+        if row.rect[1] + row.rect[3] < l.list[1] || row.rect[1] > l.list[1] + l.list[3] {
+            continue;
+        }
+        draw_row(r, lookups, state, row, mouse);
+    }
+
+    r.pop_clip();
+
+    // The scrollbar (`:240-247`), `UIScrollbar` with `View(100, 1000)`.
+    let view = l.list[3].max(1.0);
+    let max_view = content.height.max(view);
+    crate::ui::panel::draw_scrollbar(r, lookups, l.scrollbar, view, max_view, state.scroll, true);
+}
+
+/// One tab cell: a filled panel + its border colour + the label (the
+/// `UIImageFramed` pair's stand-in, `:143-210`).
+fn tab_cell(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    rect: [f32; 4],
+    border: [f32; 4],
+    label: &str,
+) {
+    crate::ui::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_bg,
+        rect,
+        simple_button_color().map(|b| b as f32 / 255.0),
+    );
+    crate::ui::panel::draw_panel(r, lookups, lookups.ui_panel_border, rect, border);
+    let w = crate::ui::text::ui_font_width(lookups, label, 0.6).unwrap_or(20.0);
+    item_text(
+        r,
+        lookups,
+        rect[0] + (rect[2] - w) * 0.5,
+        rect[1] + (rect[3] - crate::ui::text::line_height(lookups) * 0.6) * 0.5,
+        0.6,
+        [1.0; 4],
+        label,
+    );
+}
+
+/// One `UIKeybinding*ListItem` row: the `DrawSettingsPanel` strip
+/// (`Utils.cs:2602-2605`), the title at `(X + 8, Y + 8)` and — by kind — a
+/// right-aligned value, a slider or a toggle box (`UIKeybindingListItem.cs:45-77`,
+/// `UIKeybindingSliderItem.cs:77-90`, `UIKeybindingToggleListItem.cs:40-46`).
+fn draw_row(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    state: &ManageControlsState,
+    row: &PlacedBindRow,
+    mouse: glam::Vec2,
+) {
+    let hovering = crate::ui::in_rect(mouse, row.rect);
+    let rect = [row.rect[0], row.rect[1], row.rect[2] + 1.0, row.rect[3]];
+    let child = crate::ui::color::multiply_rgba(row.color, [180, 180, 180, 255]);
+    let tint = if hovering { row.color } else { child };
+    crate::ui::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_bg,
+        rect,
+        crate::ui::color::tint(tint),
+    );
+
+    let (title, value) = row_text(state, row.bind, state.active_mode());
+    let title_colour = row_text_color(hovering);
+    let kind = row_action(row.bind);
+    if kind != RowAction::Simple {
+        item_text(
+            r,
+            lookups,
+            rect[0] + 8.0,
+            rect[1] + 2.0 + 6.0,
+            ROW_TEXT_SCALE,
+            title_colour,
+            &title,
+        );
+    }
+
+    match kind {
+        RowAction::Simple => {
+            // Centred text (`UIKeybindingSimpleListItem.cs:37`).
+            let w = crate::ui::text::ui_font_width(lookups, &title, ROW_TEXT_SCALE).unwrap_or(40.0);
+            item_text(
+                r,
+                lookups,
+                rect[0] + rect[2] * 0.5 - w * 0.5,
+                rect[1] + 2.0 + 6.0,
+                ROW_TEXT_SCALE,
+                title_colour,
+                &title,
+            );
+        }
+        RowAction::Toggle => {
+            toggle_box(r, lookups, rect, row_toggle_on(state, row.bind));
+        }
+        RowAction::Slider => {
+            if let Some(v) = row_slider_value(state, row.bind) {
+                crate::ui::sliders::draw_value_bar_at(
+                    r,
+                    lookups,
+                    rect[0] + rect[2] - 10.0,
+                    rect[1] + 16.0,
+                    v,
+                    mouse,
+                    1.0,
+                    crate::ui::sliders::color_lerp_black_to_white,
+                );
+            }
+        }
+        RowAction::Cycle | RowAction::Bind => {
+            let w = crate::ui::text::ui_font_width(lookups, &value, ROW_TEXT_SCALE).unwrap_or(0.0);
+            item_text(
+                r,
+                lookups,
+                rect[0] + rect[2] - w - 10.0,
+                rect[1] + 2.0 + 6.0,
+                ROW_TEXT_SCALE,
+                title_colour,
+                &value,
+            );
+        }
+    }
+}
+
+/// The `Settings_Toggle` switch's stand-in: a 14x14 box with a filled/empty
+/// inner square (the sheet is absent from `Lookups`; the state is the same).
+fn toggle_box(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    rect: [f32; 4],
+    on: bool,
+) {
+    let box_rect = [rect[0] + rect[2] - 14.0 - 10.0, rect[1] + 8.0, 14.0, 14.0];
+    crate::ui::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_bg,
+        box_rect,
+        if on {
+            FANCY_UI_FAT_BUTTON_MOUSE_OVER.map(|b| b as f32 / 255.0)
+        } else {
+            [0.1, 0.1, 0.1, 1.0]
+        },
+    );
+    crate::ui::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        box_rect,
+        [0.0, 0.0, 0.0, 1.0],
+    );
+}
+
+/// The screen's click table: the tabs, the style/profile cycle buttons, the
+/// Back plate, the scrollbar and every row's own source action
+/// (`UIManageControls.cs:435-941`). Returns `Some(true)` for Back.
+pub fn click_screen(
+    state: &mut ManageControlsState,
+    screen: glam::Vec2,
+    mouse: glam::Vec2,
+) -> Option<ControlsAction> {
+    let l = layout(screen, state);
+    let content = place(state, l.list);
+    if crate::ui::in_rect(mouse, l.back) {
+        return Some(ControlsAction::Back);
+    }
+    if crate::ui::in_rect(mouse, l.keyboard) {
+        state.click_keyboard_tab();
+        return None;
+    }
+    if crate::ui::in_rect(mouse, l.gamepad) {
+        state.click_gamepad_tab();
+        return None;
+    }
+    if crate::ui::in_rect(mouse, l.gameplay) {
+        state.click_gameplay_tab();
+        return None;
+    }
+    if crate::ui::in_rect(mouse, l.menu) {
+        state.click_menu_tab();
+        return None;
+    }
+    if crate::ui::in_rect(mouse, l.glyph) {
+        state.click_glyph_style();
+        return None;
+    }
+    if crate::ui::in_rect(mouse, l.profile) {
+        state.click_profile();
+        return None;
+    }
+    // The scrollbar's track/handle jump (`UIScrollbar.LeftMouseDown`, `:126-149`).
+    if crate::ui::in_rect(mouse, l.scrollbar) {
+        let view = l.list[3].max(1.0);
+        let max_view = content.height.max(view);
+        let handle =
+            crate::ui::panel::scrollbar_handle_at(l.scrollbar, view, max_view, state.scroll);
+        state.scroll =
+            crate::ui::panel::scrollbar_jump_value(l.scrollbar, view, max_view, handle[3], mouse.y);
+        return None;
+    }
+    for row in &content.rows {
+        // `UIList` clips its children (`OverflowHidden`, `UIList.cs:59-60`):
+        // a row outside the viewport is not hittable.
+        if row.rect[1] + row.rect[3] <= l.list[1] || row.rect[1] >= l.list[1] + l.list[3] {
+            continue;
+        }
+        if !crate::ui::in_rect(mouse, row.rect) {
+            continue;
+        }
+        let mode = state.active_mode();
+        match row_action(row.bind) {
+            RowAction::Simple => {
+                state.click_reset_row(row.bind, mode);
+            }
+            RowAction::Toggle => match row.bind {
+                "sp1" => {
+                    state.click_snap_toggle();
+                }
+                "sp2" => {
+                    state.click_radial_toggle();
+                }
+                "sp20" => state.click_dash_toggle(),
+                sp => {
+                    state.click_invert_toggle(sp);
+                }
+            },
+            RowAction::Cycle => {
+                state.click_pan_cycle(row.bind);
+            }
+            RowAction::Slider => {
+                let value = crate::ui::sliders::value_bar_value(
+                    [
+                        row.rect[0] + row.rect[2] - 10.0 - crate::ui::sliders::BAR_W,
+                        row.rect[1] + 10.0,
+                        crate::ui::sliders::BAR_W,
+                        crate::ui::sliders::BAR_H,
+                    ],
+                    mouse.x,
+                );
+                match row.bind {
+                    "sp18" => state.set_radial_hold_fraction(value),
+                    "sp19" => state.set_inventory_move_fraction(value),
+                    sp => {
+                        state.set_deadzone_slider(sp, value);
+                    }
+                }
+            }
+            // `UIKeybindingListItem.OnClickMethod` arms `PlayerInput.ListenFor`,
+            // which the port's input capture does not model (ANALYSIS, the
+            // manage-controls row): the click is consumed, the bind stays.
+            RowAction::Bind => {}
+        }
+        return None;
+    }
+    None
+}
+
+/// What the host must do after a click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlsAction {
+    /// `GoBackClick` (`:937-941`): `IngameFancyUI.Close()` — the caller returns
+    /// to gameplay.
+    Back,
 }
 
 #[cfg(test)]
@@ -669,7 +1735,14 @@ mod tests {
         let kb = assemble_groups(InputMode::Keyboard);
         assert_eq!(kb.len(), 3);
         assert_eq!(kb[0].rows.iter().filter(|r| r.bind == "LockOn").count(), 0);
-        assert_eq!(kb[0].rows.iter().filter(|r| r.bind == "ToggleCreativeMenu").count(), 1);
+        assert_eq!(
+            kb[0]
+                .rows
+                .iter()
+                .filter(|r| r.bind == "ToggleCreativeMenu")
+                .count(),
+            1
+        );
         let gp = assemble_groups(InputMode::XBoxGamepad);
         assert_eq!(gp.len(), 5);
         assert_eq!(gp[0].rows.iter().filter(|r| r.bind == "LockOn").count(), 1);
@@ -701,7 +1774,11 @@ mod tests {
         let dash = gp.iter().position(|r| r.bind == "Dash").unwrap();
         assert_eq!(gp[dash].snap, "Thin");
         assert_eq!(gp[dash + 1].bind, "sp20");
-        assert_eq!(gp[dash + 1].snap, "Thin", "the pair arm does not re-check the lists");
+        assert_eq!(
+            gp[dash + 1].snap,
+            "Thin",
+            "the pair arm does not re-check the lists"
+        );
         assert_eq!(gp[dash + 1].h_align, 1.0);
         let sp21 = gp.iter().find(|r| r.bind == "sp21").unwrap();
         assert_eq!(sp21.width, Style::new(0.0, 1.0));
@@ -758,7 +1835,10 @@ mod tests {
         let silver = [192, 192, 192, 255];
         let black = [0, 0, 0, 255];
         assert_eq!(s.keyboard_borders(None), (silver, black));
-        assert_eq!(s.keyboard_borders(Some(false)), (silver, OUR_FAVORITE_COLOR));
+        assert_eq!(
+            s.keyboard_borders(Some(false)),
+            (silver, OUR_FAVORITE_COLOR)
+        );
         s.click_gamepad_tab();
         assert_eq!(s.keyboard_borders(None), (black, silver));
         assert_eq!(s.keyboard_borders(Some(true)), (OUR_FAVORITE_COLOR, silver));
@@ -774,10 +1854,20 @@ mod tests {
         assert!(s.registry.current().using_dpad_movekeys());
         assert!(s.click_snap_toggle()); // sound 12
         assert!(!s.registry.current().using_dpad_movekeys());
-        assert!(s.registry.current().keys(InputMode::XBoxGamepad, "DpadSnap1").is_empty());
+        assert!(
+            s.registry
+                .current()
+                .keys(InputMode::XBoxGamepad, "DpadSnap1")
+                .is_empty()
+        );
         assert!(s.click_radial_toggle());
         assert!(s.registry.current().using_dpad_hotbar());
-        assert_eq!(s.registry.current().keys(InputMode::XBoxGamepadUi, "DpadRadial2"), ["DPadRight"]);
+        assert_eq!(
+            s.registry
+                .current()
+                .keys(InputMode::XBoxGamepadUi, "DpadRadial2"),
+            ["DPadRight"]
+        );
         // sp2 again clears the radial family.
         assert!(s.click_radial_toggle());
         assert!(!s.registry.current().using_dpad_hotbar());
@@ -857,22 +1947,37 @@ mod tests {
     #[test]
     fn the_reset_and_toggle_rows_keep_their_gates() {
         let mut s = ManageControlsState::new();
-        s.registry.current_mut().input_modes[0].get_mut("Jump").unwrap().clear();
+        s.registry.current_mut().input_modes[0]
+            .get_mut("Jump")
+            .unwrap()
+            .clear();
         assert!(s.click_reset_row("sp9", InputMode::Keyboard));
-        assert_eq!(s.registry.current().keys(InputMode::Keyboard, "Jump"), ["Space"]);
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "Jump"),
+            ["Space"]
+        );
         assert!(!s.click_reset_row("sp1", InputMode::Keyboard));
         assert!(s.click_invert_toggle("sp14"));
         assert!(s.registry.current().left_thumbstick_invert_x);
         s.registry.current_mut().allow_editing = false;
         assert!(!s.click_invert_toggle("sp14"));
-        assert!(s.registry.current().left_thumbstick_invert_x, "the gate blocked the flip");
+        assert!(
+            s.registry.current().left_thumbstick_invert_x,
+            "the gate blocked the flip"
+        );
         // sp20 has no gate; sp21/sp22 cycle the pan rings.
         s.click_dash_toggle();
         assert_eq!(s.dash_control, DashPreference::OnlyThroughHotkeys);
         assert!(s.click_pan_cycle("sp21"));
-        assert_eq!(s.registry.current().pan_control_keyboard, ButtonControlMode::Click);
+        assert_eq!(
+            s.registry.current().pan_control_keyboard,
+            ButtonControlMode::Click
+        );
         assert!(s.click_pan_cycle("sp22"));
-        assert_eq!(s.registry.current().pan_control_gamepad, ButtonControlMode::OffAlways);
+        assert_eq!(
+            s.registry.current().pan_control_gamepad,
+            ButtonControlMode::OffAlways
+        );
     }
 
     /// `OnActivate` (`:694-705`), the glyph cycle (`:903-910`), the profile
@@ -908,9 +2013,18 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         assert_eq!(radial_hold_label(-1), crate::lang::menu(228));
-        assert_eq!(radial_hold_label(16), format!("{} (0.27s)", crate::lang::menu(227)));
-        assert_eq!(inventory_move_label(6), format!("{} (0.10s)", crate::lang::menu(252)));
-        assert_eq!(deadzone_label("sp3", 0.3), Some(format!("{} (30.0%)", crate::lang::menu(199))));
+        assert_eq!(
+            radial_hold_label(16),
+            format!("{} (0.27s)", crate::lang::menu(227))
+        );
+        assert_eq!(
+            inventory_move_label(6),
+            format!("{} (0.10s)", crate::lang::menu(252))
+        );
+        assert_eq!(
+            deadzone_label("sp3", 0.3),
+            Some(format!("{} (30.0%)", crate::lang::menu(199)))
+        );
         assert_eq!(deadzone_label("sp9", 0.3), None);
     }
 
@@ -925,5 +2039,196 @@ mod tests {
         assert_eq!(bg, [44, 57, 105, 178]);
         assert_eq!(border, [0, 0, 0, 255]);
         assert_eq!(simple_button_color(), [65, 84, 153, 229]);
+    }
+
+    // -----------------------------------------------------------------------
+    // The resolved screen (`OnInitialize`, `:131-266`) and the list pass
+    // -----------------------------------------------------------------------
+
+    /// The container styles (`:131-137`): 80% wide capped at 600, HAlign 0.5,
+    /// top 120 in-game / 220 in the menu (`:694-705`), the panel `-110` tall
+    /// (`:140`), Back half-minus-10 at the bottom (`:255-265`).
+    #[test]
+    fn the_screen_resolves_the_c_sharp_container() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        let l = layout(Vec2::new(1920.0, 1080.0), &s);
+        // 0.8 * 1920 = 1536 capped at 600, centred: (1920 - 600) / 2 = 660.
+        assert_eq!(l.outer, [660.0, 120.0, 600.0, 960.0]);
+        assert_eq!(l.panel[3], 850.0, "`Height.Set(-110f, 1f)`");
+        assert_eq!(
+            l.inner,
+            [672.0, 132.0, 576.0, 826.0],
+            "the 12 px UIPanel padding"
+        );
+        // Back: 290 wide (half - 10), 50 tall, centred, 45 above the bottom.
+        assert_eq!(l.back, [660.0 + 300.0 - 145.0, 985.0, 290.0, 50.0]);
+        // The title plate sits 45 px above the container (`Top.Set(-45f)`).
+        assert_eq!(l.title[1], 75.0);
+        // The list is the panel inner minus the 25 px gutter, bottom-anchored.
+        assert_eq!(l.list[2], 576.0 - LIST_GUTTER);
+        assert_eq!(l.list[1] + l.list[3], l.inner[1] + l.inner[3]);
+        // The menu container moves the panel down (`:694-705`).
+        s.on_activate(true);
+        let l = layout(Vec2::new(1920.0, 1080.0), &s);
+        assert_eq!(l.outer[1], 220.0);
+        assert_eq!(l.outer[3], 860.0);
+    }
+
+    /// `CreateElementGroup`'s row pairing at the resolved widths (`:388-433`):
+    /// the first line is the MouseLeft/MouseRight thin pair, the second row
+    /// right-halved with the 5 px gap. The rows start 36 px into the group
+    /// (title 30 + the panel/list insets).
+    #[test]
+    fn the_list_places_the_vanilla_groups_and_rows() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, &s);
+        let c = place(&s, l.list);
+        assert_eq!(c.groups.len(), 3, "keyboard gameplay + map + hotbar");
+        assert_eq!(c.groups[0].index, 0);
+        assert_eq!(c.rows[0].bind, "MouseLeft");
+        assert_eq!(c.rows[1].bind, "MouseRight");
+        let half = (l.list[2] - ROW_PADDING) * 0.5;
+        assert_eq!(c.rows[0].rect, [l.list[0], l.list[1] + 36.0, half, ROW_H]);
+        assert_eq!(
+            c.rows[1].rect,
+            [
+                l.list[0] + half + ROW_PADDING,
+                l.list[1] + 36.0,
+                half,
+                ROW_H
+            ]
+        );
+        // The group pitch is its height + the outer list's 20 px padding.
+        assert!(
+            (c.groups[1].title[1] - (l.list[1] + c.groups[0].height + GROUP_PADDING)).abs() < 1e-4
+        );
+        // The content is taller than the viewport, so the list scrolls.
+        assert!(scroll_max(&c, l.list) > 0.0);
+    }
+
+    /// The wheel/Page keys move the view and clamp to the last page
+    /// (`UIList.ScrollWheel`, `UIList.cs:107-114`).
+    #[test]
+    fn the_list_scrolls_and_clamps() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, &s);
+        let c = place(&s, l.list);
+        let max = scroll_max(&c, l.list);
+        scroll_by(&mut s, &c, l.list, -1.0);
+        assert!(
+            (s.scroll - 3.0 * ROW_H).abs() < 1e-4,
+            "one notch = three rows"
+        );
+        for _ in 0..100 {
+            scroll_by(&mut s, &c, l.list, -100.0);
+        }
+        assert_eq!(s.scroll, max, "clamped at the last page");
+        scroll_by(&mut s, &c, l.list, 100.0);
+        assert_eq!(s.scroll, 0.0);
+    }
+
+    /// The click table: the tabs switch the list, a toggle row runs its own
+    /// source action (`sp20` = `click_dash_toggle`, `:640-655`) and Back
+    /// reports `GoBackClick` (`:937-941`).
+    #[test]
+    fn the_click_table_routes_the_tabs_rows_and_back() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, &s);
+        // Gamepad tab -> the gamepad gameplay list.
+        let p = Vec2::new(l.gamepad[0] + 4.0, l.gamepad[1] + 4.0);
+        assert_eq!(click_screen(&mut s, screen, p), None);
+        assert_eq!(s.active_mode(), InputMode::XBoxGamepad);
+        // Back to keyboard, then scroll to the bottom and click the sp20 toggle
+        // (Dash's partner — the special rows close the gameplay list).
+        let p = Vec2::new(l.keyboard[0] + 4.0, l.keyboard[1] + 4.0);
+        click_screen(&mut s, screen, p);
+        assert_eq!(s.active_mode(), InputMode::Keyboard);
+        let c = place(&s, l.list);
+        let max_scroll = scroll_max(&c, l.list);
+        let sp20_y = c
+            .rows
+            .iter()
+            .find(|r| r.bind == "sp20")
+            .expect("the dash toggle row")
+            .rect[1];
+        s.scroll = (sp20_y - l.list[1] - 100.0).clamp(0.0, max_scroll);
+        let c = place(&s, l.list);
+        let row = c
+            .rows
+            .iter()
+            .find(|r| r.bind == "sp20")
+            .expect("the dash toggle row");
+        assert!(
+            row.rect[1] >= l.list[1] && row.rect[1] < l.list[1] + l.list[3],
+            "the scrolled row is inside the viewport: {row:?}"
+        );
+        let centre = Vec2::new(
+            row.rect[0] + row.rect[2] * 0.5,
+            row.rect[1] + row.rect[3] * 0.5,
+        );
+        let before = s.dash_control;
+        assert_eq!(click_screen(&mut s, screen, centre), None);
+        assert_ne!(s.dash_control, before, "`DashControl` flips");
+        // The Back plate.
+        let p = Vec2::new(l.back[0] + l.back[2] * 0.5, l.back[1] + l.back[3] * 0.5);
+        assert_eq!(click_screen(&mut s, screen, p), Some(ControlsAction::Back));
+    }
+
+    /// The row label table (`CreatePanel`, `:435-692`): the special rows carry
+    /// their `Lang.menu`/`UI.*` keys, the plain binds the friendly-name table.
+    #[test]
+    fn the_row_text_table_reads_the_source_keys() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let s = ManageControlsState::new();
+        assert_eq!(
+            row_text(&s, "sp1", InputMode::Keyboard).0,
+            crate::lang::menu(196)
+        );
+        assert_eq!(
+            row_text(&s, "sp2", InputMode::Keyboard).0,
+            crate::lang::menu(197)
+        );
+        assert_eq!(
+            row_text(&s, "sp9", InputMode::Keyboard).0,
+            crate::lang::menu(86)
+        );
+        assert_eq!(
+            row_text(&s, "sp14", InputMode::Keyboard).0,
+            crate::lang::menu(205)
+        );
+        assert_eq!(
+            row_text(&s, "sp20", InputMode::Keyboard).0,
+            crate::lang::text("UI.DoubleTapDash")
+        );
+        assert_eq!(
+            row_text(&s, "sp21", InputMode::Keyboard).0,
+            crate::lang::text("UI.PanControlMode")
+        );
+        // A plain bind's value is its key list; "Jump" defaults to Space.
+        let (title, value) = row_text(&s, "Jump", InputMode::Keyboard);
+        assert_eq!(value, "Space");
+        assert!(!title.is_empty());
+        // The sliders report their fraction.
+        assert!(row_slider_value(&s, "sp3").is_some());
+        assert!(row_slider_value(&s, "sp20").is_none());
+        // The toggle states read the same profile flags the click arms flip.
+        assert!(row_toggle_on(&s, "sp1"), "the seed profile binds Snap");
+        let mut flipped = s.clone();
+        flipped.click_snap_toggle();
+        assert!(!row_toggle_on(&flipped, "sp1"));
+        assert_eq!(
+            row_toggle_on(&flipped, "sp20"),
+            flipped.dash_control == DashPreference::AllowDoubleTap
+        );
     }
 }

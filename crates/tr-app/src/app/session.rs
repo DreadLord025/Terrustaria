@@ -33,7 +33,12 @@ impl App {
         // The live `favorite_slots` ride the new `.plr` bitfield
         // (`Player.cs:54820-54824`) so a re-loaded character keeps its stars
         // (BUG-03).
-        save_created_character(&draft, self.favorite_bits());
+        // The resolved path is the port's `PlayerFileData.Path` binding: the
+        // duplicate-name walk may land on `Zealot2.plr`, and the in-world
+        // re-save (`save_player_plr`) and the hardcore erase
+        // (`kill_me_for_good`) must target that same file, not re-resolve
+        // from the name.
+        self.play_player = save_created_character(&draft, self.favorite_bits());
         self.session_draft = Some(draft);
         self.front_backup = None;
         self.front = None;
@@ -348,9 +353,15 @@ impl App {
 
 /// `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-63`) — the finished
 /// draft saves under `Main.PlayerPath` via `Main.GetPlayerPathFromName`
-/// (`Main.cs:4820`). The session inventory stays as the port runs it; the
-/// file records the vanilla fresh defaults.
-fn save_created_character(draft: &ui::char_creation::NewPlayerDraft, favorites: u64) {
+/// (`Main.cs:4820`), which suffixes a taken name (`Zealot2.plr`, `Zealot3.plr`,
+/// …) instead of overwriting the earlier character. Returns the resolved path
+/// — the port's `PlayerFileData.Path` — so the session can re-save into the
+/// same file. The session inventory stays as the port runs it; the file
+/// records the vanilla fresh defaults.
+fn save_created_character(
+    draft: &ui::char_creation::NewPlayerDraft,
+    favorites: u64,
+) -> Option<std::path::PathBuf> {
     let mut inventory = [(0i32, 0i32, 0u8); 58];
     inventory[0] = (3507, 1, 0); // Copper Shortsword (`Player.cs:54356`)
     inventory[1] = (3509, 1, 0); // Copper Axe (`:54358`)
@@ -403,9 +414,14 @@ fn save_created_character(draft: &ui::char_creation::NewPlayerDraft, favorites: 
         Some(path) => {
             if let Err(e) = crate::player_file::write_player_file(&path, &file) {
                 log::warn!("character save failed: {e}");
+                return None;
             }
+            Some(path)
         }
-        None => log::warn!("no players dir; '{}' not saved", draft.name),
+        None => {
+            log::warn!("no players dir; '{}' not saved", draft.name);
+            None
+        }
     }
 }
 
@@ -455,5 +471,36 @@ mod tests {
             // The worlds dir cannot resolve — no job, no cue.
             assert_eq!(app.audio.played_count(), before);
         }
+    }
+
+    /// The duplicate-name walk reaches the creation path
+    /// (`Main.GetPlayerPathFromName`, `Main.cs:4835-4843`): a second character
+    /// with the same name writes `Zealot2.plr` (and the third `Zealot3.plr`)
+    /// instead of overwriting the first file.
+    #[test]
+    fn a_second_same_named_character_does_not_overwrite_the_first() {
+        let dir = crate::test_world_helpers::test_scratch("dup-name-create");
+        let players = dir.join("Documents/My Games/Terrustaria/Players");
+        std::fs::create_dir_all(&players).unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            let draft = ui::char_creation::NewPlayerDraft {
+                name: "Zealot".into(),
+                ..Default::default()
+            };
+            let first = save_created_character(&draft, 0).expect("the first character writes");
+            let first_bytes = std::fs::read(&first).unwrap();
+            let second = save_created_character(&draft, 0).expect("the second character writes");
+            let third = save_created_character(&draft, 0).expect("the third character writes");
+            assert_eq!(first.file_name().unwrap(), "Zealot.plr");
+            assert_eq!(second.file_name().unwrap(), "Zealot2.plr");
+            assert_eq!(third.file_name().unwrap(), "Zealot3.plr");
+            assert!(second.exists() && third.exists(), "every duplicate lands");
+            assert_eq!(
+                std::fs::read(&first).unwrap(),
+                first_bytes,
+                "the first character's bytes survive the later creations"
+            );
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }

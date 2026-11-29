@@ -18,10 +18,11 @@
 //! per-category `num4/num5/num6` (`:333-390`), with the locale shrink the vanilla
 //! applies for the long translated labels (`:105-120`, `:345-357`).
 //!
-//! The port mounts every row whose setting exists in [`crate::settings::Settings`];
-//! the rows whose state the port does not model yet (window mode / resolution, the
-//! colour pickers, the door-opening preference, auto-reuse) are drawn as the
-//! vanilla's disabled-until-implemented rows and listed in
+//! The port mounts every row whose setting exists in [`crate::settings::Settings`].
+//! The Video page's two display rows are live too: they drive the winit window
+//! through [`DisplayState`] (the C# `Main.PendingResolutionWidth/Height` +
+//! `Main.ToggleFullScreen`/`Main.SetResolution`, `:876-908`). Rows the port does
+//! not model are the vanilla's disabled-until-implemented rows and are listed in
 //! `docs/ANALYSIS.md` "The in-game options window (M7-UI-4)".
 
 use crate::assets::Lookups;
@@ -77,14 +78,46 @@ pub const LEFT_SCALE_SPEED: f32 = 0.01;
 /// `[66]` Controls→keybinds, `[131]` Achievements, `[118]` Close Menu,
 /// `Lang.inter[35]` Save & Exit.
 pub const LEFT_ROWS: [LeftRow; 8] = [
-    LeftRow { menu: Some(114), inter: None, action: LeftAction::Category(0) },
-    LeftRow { menu: Some(210), inter: None, action: LeftAction::Category(1) },
-    LeftRow { menu: Some(63), inter: None, action: LeftAction::Category(2) },
-    LeftRow { menu: Some(218), inter: None, action: LeftAction::Category(3) },
-    LeftRow { menu: Some(66), inter: None, action: LeftAction::Keybinds },
-    LeftRow { menu: Some(131), inter: None, action: LeftAction::Achievements },
-    LeftRow { menu: Some(118), inter: None, action: LeftAction::Close },
-    LeftRow { menu: None, inter: Some(35), action: LeftAction::SaveAndExit },
+    LeftRow {
+        menu: Some(114),
+        inter: None,
+        action: LeftAction::Category(0),
+    },
+    LeftRow {
+        menu: Some(210),
+        inter: None,
+        action: LeftAction::Category(1),
+    },
+    LeftRow {
+        menu: Some(63),
+        inter: None,
+        action: LeftAction::Category(2),
+    },
+    LeftRow {
+        menu: Some(218),
+        inter: None,
+        action: LeftAction::Category(3),
+    },
+    LeftRow {
+        menu: Some(66),
+        inter: None,
+        action: LeftAction::Keybinds,
+    },
+    LeftRow {
+        menu: Some(131),
+        inter: None,
+        action: LeftAction::Achievements,
+    },
+    LeftRow {
+        menu: Some(118),
+        inter: None,
+        action: LeftAction::Close,
+    },
+    LeftRow {
+        menu: None,
+        inter: Some(35),
+        action: LeftAction::SaveAndExit,
+    },
 ];
 
 /// One left-column navigation row (`IngameOptions.DrawLeftSide`'s caller args,
@@ -149,8 +182,26 @@ pub enum RowAct {
     Toggle(Toggle),
     /// A multi-state row (`Lang.menu[247 + mode]`, `Lang.menu[59 + qaStyle]`, …).
     Cycle(Cycle),
-    /// A vanilla row the port does not model yet — drawn dimmed, inert.
-    Parked,
+    /// A live display-mode row (`IngameOptions.cs:876-908`): the window-mode
+    /// switch and the resolution cycle.
+    Display(DisplayRow),
+}
+
+/// The Video page's live display rows (`IngameOptions.cs:876-908`; the
+/// borderless row is the later Settings menu's, `Main.cs:50196-50204`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayRow {
+    /// `Main.graphics.IsFullScreen ? Lang.menu[49] : Lang.menu[50]` →
+    /// `Main.ToggleFullScreen()` (`:876-883`, `Main.cs:66253-66261`).
+    Fullscreen,
+    /// `Lang.menu[51] + ": " + Main.PendingResolutionWidth + "x" +
+    /// Main.PendingResolutionHeight` → the `Main.displayWidth/Height` cycle +
+    /// `Main.SetResolution` (`:885-908`, `:66263-66360`).
+    Resolution,
+    /// `Main.PendingBorderlessState` toggle + `Main.screenBorderless` apply
+    /// (`Main.cs:50198-50224`). 1.4.5.8's in-game page has no such row; the
+    /// shared backend carries it for [`crate::menu::Page::Resolution`].
+    Borderless,
 }
 
 /// The value bars (`DrawValueBar`, `:1537-1603`).
@@ -309,80 +360,167 @@ pub fn page(category: u8) -> &'static [Row] {
 /// The `General` page (`:400-689`, `num11 = 17`).
 static GENERAL: &[Row] = &[
     // 0 `Lang.menu[65]` "Volume" (`:403`).
-    Row { label: Label::Menu(65), act: RowAct::Header },
+    Row {
+        label: Label::Menu(65),
+        act: RowAct::Header,
+    },
     // 1 `Lang.menu[99]` music bar (`:407`).
-    Row { label: Label::Menu(99), act: RowAct::Bar(Bar::Music) },
+    Row {
+        label: Label::Menu(99),
+        act: RowAct::Bar(Bar::Music),
+    },
     // 2 `Lang.menu[98]` sound bar (`:440`).
-    Row { label: Label::Menu(98), act: RowAct::Bar(Bar::Sound) },
+    Row {
+        label: Label::Menu(98),
+        act: RowAct::Bar(Bar::Sound),
+    },
     // 3 `Lang.menu[119]` ambient bar (`:473`).
-    Row { label: Label::Menu(119), act: RowAct::Bar(Bar::Ambient) },
+    Row {
+        label: Label::Menu(119),
+        act: RowAct::Bar(Bar::Ambient),
+    },
     // 4 `""` spacer (`:507`).
-    Row { label: Label::Blank, act: RowAct::Header },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Header,
+    },
     // 5 `GameUI.ZoomCategory` (`:510`).
-    Row { label: Label::Text("GameUI.ZoomCategory"), act: RowAct::Header },
+    Row {
+        label: Label::Text("GameUI.ZoomCategory"),
+        act: RowAct::Header,
+    },
     // 6 `GameUI.GameZoom` bar (`:519`).
-    Row { label: Label::Text("GameUI.GameZoom"), act: RowAct::Bar(Bar::Zoom) },
+    Row {
+        label: Label::Text("GameUI.GameZoom"),
+        act: RowAct::Bar(Bar::Zoom),
+    },
     // 7 `GameUI.UIScale` bar (`:561`).
-    Row { label: Label::Text("GameUI.UIScale"), act: RowAct::Bar(Bar::UiScale) },
+    Row {
+        label: Label::Text("GameUI.UIScale"),
+        act: RowAct::Bar(Bar::UiScale),
+    },
     // 8 `""` spacer (`:602`).
-    Row { label: Label::Blank, act: RowAct::Header },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Header,
+    },
     // 9 `GameUI.Gameplay` (`:605`).
-    Row { label: Label::Text("GameUI.Gameplay"), act: RowAct::Header },
+    Row {
+        label: Label::Text("GameUI.Gameplay"),
+        act: RowAct::Header,
+    },
     // 10 autosave (`:608`).
-    Row { label: Label::Menu(67), act: RowAct::Toggle(Toggle::AutoSave) },
+    Row {
+        label: Label::Menu(67),
+        act: RowAct::Toggle(Toggle::AutoSave),
+    },
     // 11 autopause (`:617`).
-    Row { label: Label::Menu(69), act: RowAct::Toggle(Toggle::AutoPause) },
+    Row {
+        label: Label::Menu(69),
+        act: RowAct::Toggle(Toggle::AutoPause),
+    },
     // 12 play-when-unfocused (`:626`).
     Row {
         label: Label::Text("UI.PlayWhenUnfocusedOn"),
         act: RowAct::Toggle(Toggle::PlayWhenUnfocused),
     },
     // 13 set-bonus direction (`:635`).
-    Row { label: Label::Menu(220), act: RowAct::Toggle(Toggle::ReversedArmorBonuses) },
+    Row {
+        label: Label::Menu(220),
+        act: RowAct::Toggle(Toggle::ReversedArmorBonuses),
+    },
     // 14 the door-opening preference (`:644-657`) — a cycle over
     // `DoorAutoOpeningMode`.
-    Row { label: Label::Blank, act: RowAct::Cycle(Cycle::SmartDoors) },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Cycle(Cycle::SmartDoors),
+    },
     // 15 hover control (`:659-675`).
-    Row { label: Label::Blank, act: RowAct::Cycle(Cycle::HoverControl) },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Cycle(Cycle::HoverControl),
+    },
     // 16 autofire-all (`:677-684`).
-    Row { label: Label::Blank, act: RowAct::Toggle(Toggle::AutoReuseAll) },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Toggle(Toggle::AutoReuseAll),
+    },
     // 16 `""` spacer (`:686`).
-    Row { label: Label::Blank, act: RowAct::Header },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Header,
+    },
 ];
 
 /// The `Interface` page (`:690-872`, `num11 = 14`).
 static INTERFACE: &[Row] = &[
     // 0 pickup text (`:693`).
-    Row { label: Label::Menu(71), act: RowAct::Toggle(Toggle::PickupText) },
+    Row {
+        label: Label::Menu(71),
+        act: RowAct::Toggle(Toggle::PickupText),
+    },
     // 1 event progress bar (`:702`) — the three-state `invasionProgressMode`
     // cycle, `Lang.menu[123] + " " + Lang.menu[124 + mode]`.
-    Row { label: Label::Menu(123), act: RowAct::Cycle(Cycle::EventProgress) },
+    Row {
+        label: Label::Menu(123),
+        act: RowAct::Cycle(Cycle::EventProgress),
+    },
     // 2 placement preview (`:715`).
-    Row { label: Label::Menu(128), act: RowAct::Toggle(Toggle::PlacementPreview) },
+    Row {
+        label: Label::Menu(128),
+        act: RowAct::Toggle(Toggle::PlacementPreview),
+    },
     // 3 highlight new items (`:724`).
-    Row { label: Label::Inter(117), act: RowAct::Toggle(Toggle::HighlightNewItems) },
+    Row {
+        label: Label::Inter(117),
+        act: RowAct::Toggle(Toggle::HighlightNewItems),
+    },
     // 4 tile grid (`:733`).
-    Row { label: Label::Menu(229), act: RowAct::Toggle(Toggle::TileGrid) },
+    Row {
+        label: Label::Menu(229),
+        act: RowAct::Toggle(Toggle::TileGrid),
+    },
     // 5 gamepad instructions (`:742`).
-    Row { label: Label::Menu(241), act: RowAct::Toggle(Toggle::GamepadInstructions) },
+    Row {
+        label: Label::Menu(241),
+        act: RowAct::Toggle(Toggle::GamepadInstructions),
+    },
     // 6 `UI.SelectMapBorder` — the map-frame cycle (`:751-758`).
-    Row { label: Label::Text("UI.SelectMapBorder"), act: RowAct::Cycle(Cycle::MinimapFrame) },
+    Row {
+        label: Label::Text("UI.SelectMapBorder"),
+        act: RowAct::Cycle(Cycle::MinimapFrame),
+    },
     // 7 `GameUI.MapScale` — the map-scale bar (`:761-796`), drawn with the
     // `vector6.X -= num` shift like every other bar row.
-    Row { label: Label::Text("GameUI.MapScale"), act: RowAct::Bar(Bar::MapScale) },
+    Row {
+        label: Label::Text("GameUI.MapScale"),
+        act: RowAct::Bar(Bar::MapScale),
+    },
     // 8 `UI.SelectHealthStyle` (`:799-806`).
-    Row { label: Label::Text("UI.SelectHealthStyle"), act: RowAct::Cycle(Cycle::ResourceSets) },
+    Row {
+        label: Label::Text("UI.SelectHealthStyle"),
+        act: RowAct::Cycle(Cycle::ResourceSets),
+    },
     // 9 the dialogue-portrait preference (`:808-821`).
-    Row { label: Label::Text("UI.PortraitPreference"), act: RowAct::Cycle(Cycle::PortraitPreference) },
+    Row {
+        label: Label::Text("UI.PortraitPreference"),
+        act: RowAct::Cycle(Cycle::PortraitPreference),
+    },
     // 10 the big progress-bar text (`:823-831`).
-    Row { label: Label::Text("UI.ShowBossLifeTextOn"), act: RowAct::Toggle(Toggle::BossBarText) },
+    Row {
+        label: Label::Text("UI.ShowBossLifeTextOn"),
+        act: RowAct::Toggle(Toggle::BossBarText),
+    },
     // 11 the opaque tooltip box (`:832-840`).
     Row {
         label: Label::Text("GameUI.HoverTextBoxesOn"),
         act: RowAct::Toggle(Toggle::OpaqueTooltipBox),
     },
     // 12 the quick-trash key (`:841-862`).
-    Row { label: Label::Menu(253), act: RowAct::Cycle(Cycle::QuickTrash) },
+    Row {
+        label: Label::Menu(253),
+        act: RowAct::Cycle(Cycle::QuickTrash),
+    },
     // 13 flashy interface effects (`:863-871`).
     Row {
         label: Label::Text("UI.FlashyEffectsInterfaceOn"),
@@ -393,37 +531,84 @@ static INTERFACE: &[Row] = &[
 /// The `Video` page (`:873-1064`, `num11 = 14` and 15 drawn rows — the vanilla's
 /// own `vector7.Y -= 2f` compensation at `:362-365`).
 static VIDEO: &[Row] = &[
-    // 0 windowed/fullscreen (`:876-884`) — the port has no display-mode switch.
-    Row { label: Label::Menu(49), act: RowAct::Parked },
-    // 1 resolution (`:885-910`) — no port field.
-    Row { label: Label::Menu(51), act: RowAct::Parked },
+    // 0 windowed/fullscreen (`:876-884`): `Main.ToggleFullScreen()`, the label
+    // flips between `Lang.menu[49]` and `[50]` on the live window state.
+    Row {
+        label: Label::Menu(50),
+        act: RowAct::Display(DisplayRow::Fullscreen),
+    },
+    // 1 resolution (`:885-910`): `Lang.menu[51] + ": WxH"`, the click cycles
+    // `Main.displayWidth/Height` and calls `Main.SetResolution`.
+    Row {
+        label: Label::Menu(51),
+        act: RowAct::Display(DisplayRow::Resolution),
+    },
     // 2 parallax (`:911-945`).
-    Row { label: Label::Menu(52), act: RowAct::Bar(Bar::Parallax) },
+    Row {
+        label: Label::Menu(52),
+        act: RowAct::Bar(Bar::Parallax),
+    },
     // 3 frame skip (`:946-954`).
-    Row { label: Label::Menu(247), act: RowAct::Cycle(Cycle::FrameSkip) },
+    Row {
+        label: Label::Menu(247),
+        act: RowAct::Cycle(Cycle::FrameSkip),
+    },
     // 4 lighting mode (`:955-963`) — `"UI.LightMode_" + Lighting.Mode`, the
     // enum *name* (Color/White/Retro/Trippy), not an ordinal.
-    Row { label: Label::Text("UI.LightMode_Color"), act: RowAct::Cycle(Cycle::LightMode) },
+    Row {
+        label: Label::Text("UI.LightMode_Color"),
+        act: RowAct::Cycle(Cycle::LightMode),
+    },
     // 5 quality (`:964-976`).
-    Row { label: Label::Menu(59), act: RowAct::Cycle(Cycle::Quality) },
+    Row {
+        label: Label::Menu(59),
+        act: RowAct::Cycle(Cycle::Quality),
+    },
     // 6 background (`:977-985`).
-    Row { label: Label::Menu(100), act: RowAct::Toggle(Toggle::Background) },
+    Row {
+        label: Label::Menu(100),
+        act: RowAct::Toggle(Toggle::Background),
+    },
     // 7 blood and gore (`:986-994`).
-    Row { label: Label::Menu(132), act: RowAct::Toggle(Toggle::Blood) },
+    Row {
+        label: Label::Menu(132),
+        act: RowAct::Toggle(Toggle::Blood),
+    },
     // 8 foreground sunlight (`:995-1003`).
-    Row { label: Label::Text("GameUI.ForegroundSunlightEffects"), act: RowAct::Toggle(Toggle::ForegroundSunlight) },
+    Row {
+        label: Label::Text("GameUI.ForegroundSunlightEffects"),
+        act: RowAct::Toggle(Toggle::ForegroundSunlight),
+    },
     // 9 heat distortion (`:1004-1012`).
-    Row { label: Label::Text("GameUI.HeatDistortion"), act: RowAct::Toggle(Toggle::HeatDistortion) },
+    Row {
+        label: Label::Text("GameUI.HeatDistortion"),
+        act: RowAct::Toggle(Toggle::HeatDistortion),
+    },
     // 10 storm effects (`:1013-1021`).
-    Row { label: Label::Text("GameUI.StormEffects"), act: RowAct::Toggle(Toggle::StormEffects) },
+    Row {
+        label: Label::Text("GameUI.StormEffects"),
+        act: RowAct::Toggle(Toggle::StormEffects),
+    },
     // 11 wave quality (`:1022-1036`).
-    Row { label: Label::Text("GameUI.WaveQuality"), act: RowAct::Cycle(Cycle::WaveQuality) },
+    Row {
+        label: Label::Text("GameUI.WaveQuality"),
+        act: RowAct::Cycle(Cycle::WaveQuality),
+    },
     // 12 tiles sway in wind (`:1037-1045`).
-    Row { label: Label::Text("UI.TilesSwayInWindOn"), act: RowAct::Toggle(Toggle::TilesSway) },
+    Row {
+        label: Label::Text("UI.TilesSwayInWindOn"),
+        act: RowAct::Toggle(Toggle::TilesSway),
+    },
     // 13 screen shake (`:1046-1054`).
-    Row { label: Label::Text("GameUI.ScreenShake"), act: RowAct::Toggle(Toggle::ScreenShake) },
+    Row {
+        label: Label::Text("GameUI.ScreenShake"),
+        act: RowAct::Toggle(Toggle::ScreenShake),
+    },
     // 14 flashy world effects (`:1055-1063`).
-    Row { label: Label::Text("UI.FlashyEffectsWorldOn"), act: RowAct::Toggle(Toggle::FlashyEffectsWorld) },
+    Row {
+        label: Label::Text("UI.FlashyEffectsWorldOn"),
+        act: RowAct::Toggle(Toggle::FlashyEffectsWorld),
+    },
 ];
 
 /// The `Controls` page (`:1065-1441`, `num11 = 15`): the cursor-colour block
@@ -433,29 +618,74 @@ static VIDEO: &[Row] = &[
 /// captions are `Lang.menu[64]`/`[217]`.
 static CONTROLS: &[Row] = &[
     // 0 `Lang.menu[64]` "Cursor Color" (`:1075`).
-    Row { label: Label::Menu(64), act: RowAct::Header },
+    Row {
+        label: Label::Menu(64),
+        act: RowAct::Header,
+    },
     // 1-3 the cursor-colour H/S/L bars (`:1079-1186`) — the C# has no alpha
     // bar for the cursor colour (vanilla persists R/G/B only).
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::MouseHue) },
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::MouseSat) },
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::MouseLum) },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::MouseHue),
+    },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::MouseSat),
+    },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::MouseLum),
+    },
     // 4 `""` spacer (`:1195`).
-    Row { label: Label::Blank, act: RowAct::Header },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Header,
+    },
     // 5 `Lang.menu[217]` "Border Color" (`:1203`).
-    Row { label: Label::Menu(217), act: RowAct::Header },
+    Row {
+        label: Label::Menu(217),
+        act: RowAct::Header,
+    },
     // 6-9 the border-colour H/S/L/A bars (`:1207-1350`).
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::BorderHue) },
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::BorderSat) },
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::BorderLum) },
-    Row { label: Label::Blank, act: RowAct::ColorBar(ColorBar::BorderAlpha) },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::BorderHue),
+    },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::BorderSat),
+    },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::BorderLum),
+    },
+    Row {
+        label: Label::Blank,
+        act: RowAct::ColorBar(ColorBar::BorderAlpha),
+    },
     // 10 `""` spacer (`:1356`).
-    Row { label: Label::Blank, act: RowAct::Header },
+    Row {
+        label: Label::Blank,
+        act: RowAct::Header,
+    },
     // 11 the lock-on priority (`:1359-1379`).
-    Row { label: Label::Menu(232), act: RowAct::Cycle(Cycle::LockOnPriority) },
+    Row {
+        label: Label::Menu(232),
+        act: RowAct::Cycle(Cycle::LockOnPriority),
+    },
     // 12-14 the smart-cursor block (`:1381-1407`).
-    Row { label: Label::Menu(215), act: RowAct::Cycle(Cycle::SmartBlocks) },
-    Row { label: Label::Menu(121), act: RowAct::Cycle(Cycle::SmartCursorMode) },
-    Row { label: Label::Menu(214), act: RowAct::Cycle(Cycle::SmartCursorPriority) },
+    Row {
+        label: Label::Menu(215),
+        act: RowAct::Cycle(Cycle::SmartBlocks),
+    },
+    Row {
+        label: Label::Menu(121),
+        act: RowAct::Cycle(Cycle::SmartCursorMode),
+    },
+    Row {
+        label: Label::Menu(214),
+        act: RowAct::Cycle(Cycle::SmartCursorPriority),
+    },
 ];
 
 /// `SoundEngine.PlaySound` ids the window emits (`:421-436`).
@@ -503,6 +733,17 @@ pub struct IngameOptions {
     /// The button geometry [`refresh_button`] measured this frame — the draw and
     /// the click hit test both read it, so neither can drift from the other.
     pub button_layout: ButtonLayout,
+    /// The live window mode/resolution the Video page's display rows edit
+    /// (`Main.PendingResolutionWidth/Height` + `PendingBorderlessState` +
+    /// `graphics.IsFullScreen`, `Main.cs:1657`/`:1901-1905`).
+    pub display: DisplayState,
+    /// `Main.inFancyUI` + `Main.InGameUI.ManageControlsMenu`
+    /// (`IngameFancyUI.cs:56-60` → `UIManageControls`): the Keybinds row's real
+    /// settings panel. The port has no retained `UIState` stack, so the panel
+    /// is hosted by the options window (documented deviation).
+    pub controls_open: bool,
+    /// The keybinds panel's state (`UIManageControls`' instance fields).
+    pub controls: crate::ui::manage_controls::ManageControlsState,
     old_left_hover: i32,
     old_right_hover: i32,
 }
@@ -531,6 +772,9 @@ impl Default for IngameOptions {
                 word_scale: 1.0,
                 pushed_to_side: false,
             },
+            display: DisplayState::default(),
+            controls_open: false,
+            controls: crate::ui::manage_controls::ManageControlsState::new(),
             old_left_hover: -1,
             old_right_hover: -1,
         }
@@ -555,6 +799,239 @@ impl IngameOptions {
         self.open = false;
         self.right_lock = -1;
         self.pending = None;
+        self.controls_open = false;
+    }
+}
+
+/// The `Main.PendingResolutionWidth/Height` (`Main.cs:1901-1903`),
+/// `Main.PendingBorderlessState` (`:1905`) and `Main.graphics.IsFullScreen`
+/// state the Video page's display rows read and write (`:876-908`).
+///
+/// `width`/`height` are the *pending windowed* resolution, exactly like the
+/// C# statics: entering fullscreen does not overwrite them, so leaving it
+/// restores the same window (`Main.ToggleFullScreen`, `:66253-66261`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayState {
+    pub fullscreen: bool,
+    pub borderless: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Default for DisplayState {
+    fn default() -> Self {
+        // The persisted display block (`Main.cs:4111-4129`): a fresh config's
+        // `startFullscreen` is false and the pending size is the boot
+        // backbuffer (1600x900 in `app/loop.rs`).
+        Self::from_settings(&Settings::default())
+    }
+}
+
+impl DisplayState {
+    /// `Main.LoadSettings`'s display block (`Main.cs:4292-4320`):
+    /// `startFullscreen`, `PendingBorderlessState` (from `screenBorderless`)
+    /// and `LastLoadedResolution` (from `DisplayWidth`/`DisplayHeight`).
+    pub fn from_settings(settings: &Settings) -> Self {
+        Self {
+            fullscreen: settings.fullscreen,
+            borderless: settings.window_borderless,
+            // The C# seeds the locals from the live backbuffer, so a zero in
+            // the file still ends up at a usable size; keep the same floor.
+            width: settings.display_width.max(1) as u32,
+            height: settings.display_height.max(1) as u32,
+        }
+    }
+
+    /// `Main.SaveSettings`'s display block (`Main.cs:4111-4129`): `Fullscreen`,
+    /// `WindowBorderless`, `DisplayWidth`, `DisplayHeight`. (`WindowMaximized`
+    /// is not part of this snapshot — see [`sync_display`].)
+    pub fn write_to(&self, settings: &mut Settings) {
+        settings.fullscreen = self.fullscreen;
+        settings.window_borderless = self.borderless;
+        settings.display_width = self.width as i32;
+        settings.display_height = self.height as i32;
+    }
+}
+
+/// `Main.IsBorderlessDisplayAvailable()` (`Main.cs:52305-52312`): the vanilla
+/// gate is `Platform.IsWindows`. The in-game page has no borderless row in
+/// 1.4.5.8; `menu::Page::Resolution`'s three rows consume this pair (the
+/// front-end settings page — see the report's hand-off note).
+#[allow(dead_code)]
+pub fn borderless_available() -> bool {
+    cfg!(windows)
+}
+
+/// Refresh the cached [`DisplayState`] from the live window and write it back
+/// into [`Settings`] — `Main.SaveSettings` reads `graphics.IsFullScreen`,
+/// `screenBorderless` and `PreferredBackBufferWidth/Height` (`Main.cs:4111-4129`),
+/// so any later `settings.save()` persists the live mode.
+///
+/// Headless (tests, `TR_SHOT` without a window) the cached state mirrors the
+/// persisted settings instead.
+pub fn sync_display(app: &mut crate::app::App) {
+    let Some(window) = app.window.as_ref() else {
+        app.ingame_options.display = DisplayState::from_settings(&app.settings);
+        return;
+    };
+    let size = window.inner_size();
+    let fullscreen = window.fullscreen();
+    let maximized = window.is_maximized();
+    let d = &mut app.ingame_options.display;
+    d.fullscreen = fullscreen.is_some();
+    d.borderless = matches!(fullscreen, Some(winit::window::Fullscreen::Borderless(_)));
+    // The pending resolution only tracks the *windowed* size (the C# keeps
+    // `PendingResolutionWidth/Height` while fullscreen).
+    if fullscreen.is_none() && size.width > 0 && size.height > 0 {
+        d.width = size.width;
+        d.height = size.height;
+    }
+    let snapshot = *d;
+    snapshot.write_to(&mut app.settings);
+    // `Main.screenMaximized` (`Main.cs:4112`): a windowed, non-borderless
+    // maximised window persists the flag.
+    app.settings.window_maximized = maximized;
+}
+
+/// The monitor's usable modes, ascending by area — the port's stand-in for the
+/// C#'s `GraphicsAdapter.DefaultAdapter.SupportedDisplayModes` list
+/// (`Main.cs:10675-10710` fills `Main.displayWidth/Height` from it on resize).
+fn display_modes(window: &winit::window::Window) -> Vec<(u32, u32)> {
+    let mut modes: Vec<(u32, u32)> = Vec::new();
+    if let Some(monitor) = window.current_monitor() {
+        let size = monitor.size();
+        modes.push((size.width, size.height));
+        for mode in monitor.video_modes() {
+            let size = mode.size();
+            modes.push((size.width, size.height));
+        }
+    }
+    // The common 16:9 ladder XNA's adapter reports; only modes the monitor can
+    // show. `Main.displayWidth/Height` is a sorted adapter table in the C#.
+    for (w, h) in [
+        (1280, 720),
+        (1366, 768),
+        (1600, 900),
+        (1920, 1080),
+        (2560, 1440),
+        (3840, 2160),
+    ] {
+        if modes.is_empty() || (w <= modes[0].0 && h <= modes[0].1) {
+            modes.push((w, h));
+        }
+    }
+    modes.sort_by_key(|(w, h)| (*w as u64 * *h as u64, *w));
+    modes.dedup();
+    modes
+}
+
+/// `Main.SetResolution(width, height)` (`Main.cs:66263-66360`) for the port's
+/// windowed presentation: the pending size is always recorded (and persisted —
+/// `Main.SaveSettings` writes `PreferredBackBufferWidth/Height`, `:4115-4129`),
+/// and the window follows when it is not fullscreen.
+pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
+    {
+        let d = &mut app.ingame_options.display;
+        d.width = width;
+        d.height = height;
+    }
+    let snapshot = app.ingame_options.display;
+    snapshot.write_to(&mut app.settings);
+    if let Some(window) = app.window.as_ref() {
+        if window.fullscreen().is_none() {
+            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
+        }
+    }
+}
+
+/// `Main.ToggleFullScreen()` (`Main.cs:66253-66261`): flip `IsFullScreen`; the
+/// fullscreen arm takes the monitor (`Fullscreen::Borderless(None)` is winit's
+/// desktop-fullscreen), the windowed arm restores the pending resolution. Both
+/// arms persist through [`DisplayState::write_to`] (`"Fullscreen"`,
+/// `Main.cs:4111`).
+pub fn toggle_fullscreen(app: &mut crate::app::App) {
+    let Some(window) = app.window.as_ref() else {
+        // Headless: the visible state still flips so a test/screenshot can
+        // exercise the label + the row machinery.
+        app.ingame_options.display.fullscreen = !app.ingame_options.display.fullscreen;
+        let snapshot = app.ingame_options.display;
+        snapshot.write_to(&mut app.settings);
+        return;
+    };
+    if window.fullscreen().is_some() {
+        window.set_fullscreen(None);
+        let (w, h) = (
+            app.ingame_options.display.width,
+            app.ingame_options.display.height,
+        );
+        let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
+    } else {
+        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+    }
+    let now_fullscreen = window.fullscreen().is_some();
+    app.ingame_options.display.fullscreen = now_fullscreen;
+    let snapshot = app.ingame_options.display;
+    snapshot.write_to(&mut app.settings);
+}
+
+/// The resolution row's click (`IngameOptions.cs:890-907`): find the current
+/// pending mode in `Main.displayWidth/Height`, advance one and
+/// `Main.SetResolution`.
+pub fn cycle_resolution(app: &mut crate::app::App) {
+    let Some(window) = app.window.as_ref() else {
+        // Headless: walk the vanilla ladder so the label still changes.
+        let ladder = [(1280u32, 720u32), (1600, 900), (1920, 1080), (2560, 1440)];
+        let cur = (
+            app.ingame_options.display.width,
+            app.ingame_options.display.height,
+        );
+        let idx = ladder.iter().position(|m| *m == cur).unwrap_or(0);
+        let next = ladder[(idx + 1) % ladder.len()];
+        set_resolution(app, next.0, next.1);
+        return;
+    };
+    let modes = display_modes(window);
+    if modes.is_empty() {
+        return;
+    }
+    let cur = (
+        app.ingame_options.display.width,
+        app.ingame_options.display.height,
+    );
+    let idx = modes.iter().position(|m| *m == cur).unwrap_or(0);
+    let next = modes[(idx + 1) % modes.len()];
+    set_resolution(app, next.0, next.1);
+}
+
+/// `Main.PendingBorderlessState = !PendingBorderlessState`
+/// (`Main.cs:50202`) — the later Settings menu's borderless row; the apply
+/// persists it as `"WindowBorderless"` (`:4113`).
+pub fn toggle_borderless(app: &mut crate::app::App) {
+    app.ingame_options.display.borderless = !app.ingame_options.display.borderless;
+    let snapshot = app.ingame_options.display;
+    snapshot.write_to(&mut app.settings);
+}
+
+/// `Main.SetResolution` applied with the pending borderless flag
+/// (`Main.cs:50216-50224`): borderless windowed at the pending size, an
+/// undecorated window at the pending size, or the normal decorated window.
+/// The in-game page has no borderless row in 1.4.5.8; this is the shared
+/// backend the front-end `menu::Page::Resolution` applies (`Main.cs:50218-50223`).
+#[allow(dead_code)]
+pub fn apply_display(app: &mut crate::app::App) {
+    let d = app.ingame_options.display;
+    // `Main.screenBorderless = Main.PendingBorderlessState` (`Main.cs:50220`)
+    // then `SetResolution` (`:50222`); persist the applied state.
+    d.write_to(&mut app.settings);
+    let Some(window) = app.window.as_ref() else {
+        return;
+    };
+    if d.fullscreen {
+        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+    } else {
+        window.set_fullscreen(None);
+        window.set_decorations(!d.borderless);
+        let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(d.width, d.height));
     }
 }
 
@@ -562,10 +1039,7 @@ impl IngameOptions {
 fn long_label_culture() -> bool {
     matches!(
         crate::lang::active_culture(),
-        GameCulture::Russian
-            | GameCulture::Portuguese
-            | GameCulture::Polish
-            | GameCulture::French
+        GameCulture::Russian | GameCulture::Portuguese | GameCulture::Polish | GameCulture::French
     )
 }
 
@@ -718,11 +1192,7 @@ pub fn right_anchor(screen: Vec2, category: u8) -> [f32; 2] {
 /// page's own `Y -= 2f` (`:362-365`).
 pub fn right_pitch(category: u8) -> f32 {
     let p = (PANEL_H - PAD * 3.0) / (right_slots(category) as f32 + 1.0);
-    if category == 2 {
-        p - 2.0
-    } else {
-        p
-    }
+    if category == 2 { p - 2.0 } else { p }
 }
 
 /// Row `i`'s label anchor in the right column — `anchor + offset * (1 + i)`
@@ -742,10 +1212,7 @@ pub fn right_row_anchor(screen: Vec2, category: u8, i: usize) -> [f32; 2] {
     } else {
         0.0
     };
-    [
-        a[0] - shift,
-        a[1] + right_pitch(category) * (1 + i) as f32,
-    ]
+    [a[0] - shift, a[1] + right_pitch(category) * (1 + i) as f32]
 }
 
 /// `Color.Lerp(Color.Gray, Color.White, t)` (`:1465`, `:1485`).
@@ -761,6 +1228,13 @@ const GOLD: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
 /// `Utils.DrawBorderStringMeasured`'s centred anchor (`origin 0.5, 0.5`,
 /// `:1490`): the MouseText label with `ChatManager`'s four-way black shadow at
 /// `spread = 1.5f` (`Utils.cs:2506`, `ChatManager.cs:333-344`).
+///
+/// The long cultures' three scale rows are wrapped to `maxWidth`
+/// (`IngameOptions.cs:515-518`, `:557-560`, `:762-765`), so the label can carry
+/// `'\n'` rows: the block is measured as a whole (max line width × row count,
+/// `DynamicSpriteFont.MeasureString`, `DynamicSpriteFont.cs:272-318`) and every
+/// row draws from the block's left edge — XNA's `origin.X = 0.5 * maxWidth`
+/// shifts the block, it does not centre each row (`Utils.cs:2505-2506`).
 fn centred_text(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -769,19 +1243,24 @@ fn centred_text(
     colour: [f32; 4],
     label: &str,
 ) {
-    let w = text::hud_text_width(r, lookups, label, scale);
-    let h = text::line_height(lookups) * scale;
-    text::draw_border_string(
-        r,
-        lookups,
-        text::BorderFont::Ui,
-        anchor[0] - w * 0.5,
-        anchor[1] - h * 0.5,
-        scale,
-        &[[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]],
-        colour,
-        label,
-    );
+    let (w, h) = crate::ui::text_wrap::measure_string(lookups.ui_font.as_ref(), label);
+    let (w, h) = (w * scale, h * scale);
+    let step = text::line_height(lookups) * scale;
+    let mut y = anchor[1] - h * 0.5;
+    for line in label.split('\n') {
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            anchor[0] - w * 0.5,
+            y,
+            scale,
+            &[[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]],
+            colour,
+            line,
+        );
+        y += step;
+    }
 }
 
 /// `Utils.DrawBorderStringBig`'s centred anchor (`origin 0.5, 0.5`, `:1469`):
@@ -822,17 +1301,20 @@ pub fn right_row_rect(
     screen: Vec2,
     lookups: &Lookups,
     settings: &Settings,
+    display: DisplayState,
     category: u8,
     i: usize,
     scale: f32,
 ) -> [f32; 4] {
     let a = right_anchor(screen, category);
     let row = &page(category)[i];
-    let label = row_label(row, settings);
+    let label = row_label(row, settings, display, lookups);
     let draw_scale = scale * row_draw_scale(category, i);
-    let w = text::ui_font_width(lookups, &label, draw_scale)
-        .unwrap_or(7.0 * label.chars().count() as f32 * draw_scale);
-    let h = text::line_height(lookups) * draw_scale;
+    // `Utils.DrawBorderStringMeasured` measures the whole block
+    // (`DynamicSpriteFont.MeasureString`, `DynamicSpriteFont.cs:272-318`), so a
+    // wrapped label's box is max-line-width x row-count.
+    let (w, h) = crate::ui::text_wrap::measure_string(lookups.ui_font.as_ref(), &label);
+    let (w, h) = (w * draw_scale, h * draw_scale);
     [
         (a[0] - w * 0.5) as i32 as f32,
         (a[1] + right_pitch(category) * (1 + i) as f32 - h * 0.5) as i32 as f32,
@@ -964,8 +1446,15 @@ pub fn color_bar_value(settings: &Settings, bar: ColorBar) -> f32 {
 /// alpha 255 (vanilla persists R/G/B only, `Main.cs:4164-4176`); the border
 /// colour's alpha rides its own bar (`ColorSlidersSet.cs:33`).
 pub fn set_color_bar_value(settings: &mut Settings, bar: ColorBar, v: f32) {
-    let is_mouse = matches!(bar, ColorBar::MouseHue | ColorBar::MouseSat | ColorBar::MouseLum);
-    let rgb = if is_mouse { settings.mouse_color } else { settings.mouse_border_color };
+    let is_mouse = matches!(
+        bar,
+        ColorBar::MouseHue | ColorBar::MouseSat | ColorBar::MouseLum
+    );
+    let rgb = if is_mouse {
+        settings.mouse_color
+    } else {
+        settings.mouse_border_color
+    };
     let (mut h, mut s, mut l) = crate::ui::color::rgb_to_hsl(rgb);
     match bar {
         ColorBar::MouseHue | ColorBar::BorderHue => h = v as f64,
@@ -1066,9 +1555,7 @@ pub fn toggle_label(settings: &Settings, t: Toggle) -> String {
         Toggle::ReversedArmorBonuses => crate::lang::menu(if on { 220 } else { 221 }),
         Toggle::PickupText => crate::lang::menu(if on { 71 } else { 72 }),
         Toggle::PlacementPreview => crate::lang::menu(if on { 128 } else { 129 }),
-        Toggle::HighlightNewItems => {
-            crate::lang::inter(if on { 117 } else { 116 })
-        }
+        Toggle::HighlightNewItems => crate::lang::inter(if on { 117 } else { 116 }),
         Toggle::TileGrid => crate::lang::menu(if on { 229 } else { 230 }),
         // `Lang.menu[242]` "Gamepad Instructions On" / `[241]` "… Off".
         Toggle::GamepadInstructions => crate::lang::menu(if on { 242 } else { 241 }),
@@ -1087,26 +1574,20 @@ pub fn toggle_label(settings: &Settings, t: Toggle) -> String {
         }),
         Toggle::Background => crate::lang::menu(if on { 100 } else { 101 }),
         Toggle::Blood => crate::lang::menu(if on { 132 } else { 133 }),
-        Toggle::ForegroundSunlight => crate::lang::text_args(
-            "GameUI.ForegroundSunlightEffects",
-            &[enabled_word(on)],
-        ),
-        Toggle::HeatDistortion => crate::lang::text_args(
-            "GameUI.HeatDistortion",
-            &[enabled_word(on)],
-        ),
-        Toggle::StormEffects => {
-            crate::lang::text_args("GameUI.StormEffects", &[enabled_word(on)])
+        Toggle::ForegroundSunlight => {
+            crate::lang::text_args("GameUI.ForegroundSunlightEffects", &[enabled_word(on)])
         }
+        Toggle::HeatDistortion => {
+            crate::lang::text_args("GameUI.HeatDistortion", &[enabled_word(on)])
+        }
+        Toggle::StormEffects => crate::lang::text_args("GameUI.StormEffects", &[enabled_word(on)]),
         // `"UI.TilesSwayInWind" + (On ? "On" : "Off")` (`:1037`).
         Toggle::TilesSway => crate::lang::text(if on {
             "UI.TilesSwayInWindOn"
         } else {
             "UI.TilesSwayInWindOff"
         }),
-        Toggle::ScreenShake => {
-            crate::lang::text_args("GameUI.ScreenShake", &[enabled_word(on)])
-        }
+        Toggle::ScreenShake => crate::lang::text_args("GameUI.ScreenShake", &[enabled_word(on)]),
         // `UI.FlashyEffectsWorldOn/Off` (`:1055`).
         Toggle::FlashyEffectsWorld => crate::lang::text(if on {
             "UI.FlashyEffectsWorldOn"
@@ -1176,9 +1657,11 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
         // `Lang.menu[215]` To Cursor / `[216]` Disabled (`:1381-1389`).
         Cycle::SmartBlocks => crate::lang::menu(if settings.smart_blocks { 215 } else { 216 }),
         // `Lang.menu[121]` Toggle / `[122]` Hold (`:1390-1398`).
-        Cycle::SmartCursorMode => {
-            crate::lang::menu(if settings.smart_cursor_toggle { 121 } else { 122 })
-        }
+        Cycle::SmartCursorMode => crate::lang::menu(if settings.smart_cursor_toggle {
+            121
+        } else {
+            122
+        }),
         // `Lang.menu[214]` Axe to Pickaxe / `[213]` Pickaxe to Axe (`:1399-1440`).
         Cycle::SmartCursorPriority => {
             crate::lang::menu(if settings.smart_axe_first { 214 } else { 213 })
@@ -1201,7 +1684,8 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
         // (`:751`); an unknown key normalizes to the first option
         // (`SelectionHolder.cs:67-78`).
         Cycle::MinimapFrame => {
-            let key = if crate::menu::MINIMAP_FRAME_KEYS.contains(&settings.minimap_frame.as_str()) {
+            let key = if crate::menu::MINIMAP_FRAME_KEYS.contains(&settings.minimap_frame.as_str())
+            {
                 settings.minimap_frame.as_str()
             } else {
                 crate::menu::MINIMAP_FRAME_KEYS[0]
@@ -1281,18 +1765,24 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
         }
         // `Player.Settings.CycleHoverControl` (`Player.cs:379-383`) — the row
         // only distinguishes Hold from everything else (`IngameOptions.cs:660`).
-        Cycle::HoverControl => settings.hover_control = if settings.hover_control == 0 { 1 } else { 0 },
+        Cycle::HoverControl => {
+            settings.hover_control = if settings.hover_control == 0 { 1 } else { 0 }
+        }
         // `MinimapFrameManagerInstance.CycleSelection()` (`:756`) — the
         // backwards `SelectionHolder` walk (`SelectionHolder.cs:44-58`).
         Cycle::MinimapFrame => {
-            settings.minimap_frame =
-                crate::menu::cycle_previous(&crate::menu::MINIMAP_FRAME_KEYS, &settings.minimap_frame)
+            settings.minimap_frame = crate::menu::cycle_previous(
+                &crate::menu::MINIMAP_FRAME_KEYS,
+                &settings.minimap_frame,
+            )
         }
         // `ResourceSetsManager.CycleResourceSet()` (`:804`) — the same walk
         // (`PlayerResourceSetsManager.cs:84-101`).
         Cycle::ResourceSets => {
-            settings.resource_sets =
-                crate::menu::cycle_previous(&crate::menu::RESOURCE_SET_KEYS, &settings.resource_sets)
+            settings.resource_sets = crate::menu::cycle_previous(
+                &crate::menu::RESOURCE_SET_KEYS,
+                &settings.resource_sets,
+            )
         }
         // `Main.CycleNPCPortraitMode()` (`:819`, `Main.cs:40297-40315`):
         // Detailed -> CloseUp -> FullBodyRetro -> Disabled -> Detailed.
@@ -1315,13 +1805,25 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
 /// A right row's drawn label, with the bar percentage the C# concatenates
 /// (`Lang.menu[99].Value + " " + Math.Round(Main.musicVolume * 100f) + "%"`,
 /// `:407`). `Math.Round` is banker's rounding (`round_ties_even`).
-pub fn row_label(row: &Row, settings: &Settings) -> String {
+///
+/// The three scale rows wrap under the long-label cultures —
+/// `FontAssets.ItemStack.CreateWrappedText(text, maxWidth, culture)`
+/// (`IngameOptions.cs:515-518` zoom, `:557-560` UI scale, `:762-765` map scale)
+/// with `maxWidth = 300f` and `200f` for Polish (`:118-126`). Without the wrap
+/// the Russian labels ("Масштаб пользовательского интерфейса") run out of the
+/// 670 px panel.
+pub fn row_label(
+    row: &Row,
+    settings: &Settings,
+    display: DisplayState,
+    lookups: &Lookups,
+) -> String {
     match row.act {
-        RowAct::Toggle(t) => toggle_label(settings, t),
-        RowAct::Cycle(c) => cycle_label(settings, c),
+        RowAct::Toggle(t) => return toggle_label(settings, t),
+        RowAct::Cycle(c) => return cycle_label(settings, c),
         RowAct::Bar(bar) => {
             let pct = (bar_value(settings, bar) * 100.0).round_ties_even();
-            match bar {
+            let text = match bar {
                 // `GameUI.GameZoom` takes the **target zoom in percent**, not the
                 // bar's fraction (`:514`:
                 // `Language.GetTextValue("GameUI.GameZoom",
@@ -1344,10 +1846,7 @@ pub fn row_label(row: &Row, settings: &Settings) -> String {
                 // the zoom row makes above.
                 Bar::UiScale => {
                     let pct = (settings.ui_scale * 100.0).round_ties_even();
-                    crate::lang::text_args(
-                        "GameUI.UIScale",
-                        &[format!("{pct}"), format!("{pct}")],
-                    )
+                    crate::lang::text_args("GameUI.UIScale", &[format!("{pct}"), format!("{pct}")])
                 }
                 // `GameUI.MapScale` with `Math.Round(Main.MapScale * 100f)`
                 // (`:761`) — the scale in percent, not the bar fraction.
@@ -1362,12 +1861,43 @@ pub fn row_label(row: &Row, settings: &Settings) -> String {
                     format!("{}: {}%", label_text(row.label), settings.parallax_scroll)
                 }
                 _ => format!("{} {pct}%", label_text(row.label)),
+            };
+            // `if (flag3) text = CreateWrappedText(text, maxWidth, culture)`
+            // (`:515-518`, `:557-560`, `:762-765`).
+            if long_label_culture() && matches!(bar, Bar::Zoom | Bar::UiScale | Bar::MapScale) {
+                let max_width = if crate::lang::active_culture() == GameCulture::Polish {
+                    200.0
+                } else {
+                    300.0
+                };
+                return crate::ui::text_wrap::create_wrapped_text(
+                    lookups.item_font.as_ref(),
+                    &text,
+                    max_width,
+                    crate::lang::active_culture(),
+                );
             }
+            return text;
         }
         // The colour bars draw blank labels — the bars carry the meaning
         // (`DrawRightSide(sb, "", ...)`, `:1079` etc.).
-        RowAct::ColorBar(_) => String::new(),
-        RowAct::Header | RowAct::Parked => label_text(row.label),
+        RowAct::ColorBar(_) => return String::new(),
+        // The live display rows (`:876-908`).
+        RowAct::Display(DisplayRow::Fullscreen) => {
+            return crate::lang::menu(if display.fullscreen { 49 } else { 50 });
+        }
+        RowAct::Display(DisplayRow::Resolution) => {
+            return format!(
+                "{}: {}x{}",
+                crate::lang::menu(51),
+                display.width,
+                display.height
+            );
+        }
+        RowAct::Display(DisplayRow::Borderless) => {
+            return crate::lang::menu(if display.borderless { 245 } else { 246 });
+        }
+        RowAct::Header => label_text(row.label),
     }
 }
 
@@ -1391,6 +1921,7 @@ pub fn tick_hover(
     if !state.open {
         return None;
     }
+    let display = state.display;
     let mut cue = None;
     // `:163-170`: the tick cues fire off the previous frame's hover change.
     if state.old_left_hover != state.left_hover && state.left_hover != -1 {
@@ -1406,7 +1937,8 @@ pub fn tick_hover(
     // at the plateau even without the mouse.
     let (lmin, lmax, lspeed) = left_scale_band();
     for i in 0..LEFT_SLOTS {
-        let selected = matches!(LEFT_ROWS[i].action, LeftAction::Category(c) if c == state.category);
+        let selected =
+            matches!(LEFT_ROWS[i].action, LeftAction::Category(c) if c == state.category);
         let target = state.left_hover == i as i32 || selected;
         let s = &mut state.left_scale[i];
         *s += if target { lspeed } else { -lspeed };
@@ -1415,7 +1947,12 @@ pub fn tick_hover(
     // `leftHover = -1` then the per-row hit test (`:211-306`); the first row
     // under the mouse wins (`_canConsumeHover`, `:1471-1479`).
     state.left_hover = (0..LEFT_SLOTS)
-        .find(|i| contains(mouse, left_row_rect(screen, lookups, *i, state.left_scale[*i])))
+        .find(|i| {
+            contains(
+                mouse,
+                left_row_rect(screen, lookups, *i, state.left_scale[*i]),
+            )
+        })
         .map_or(-1, |i| i as i32);
 
     // The right column's scale steps (`:371-389`).
@@ -1448,15 +1985,16 @@ pub fn tick_hover(
     for (i, row) in page.iter().enumerate() {
         let scale = state.right_scale[i];
         if !consumed
-            && contains(mouse, right_row_rect(screen, lookups, settings, category, i, scale))
+            && contains(
+                mouse,
+                right_row_rect(screen, lookups, settings, display, category, i, scale),
+            )
         {
             consumed = true;
             hover = i as i32;
             // A bar row's label hover arms `notBar` while no grab is held
             // (`:409-412`): the label must not drag the bar.
-            if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_))
-                && state.right_lock == -1
-            {
+            if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)) && state.right_lock == -1 {
                 state.not_bar = true;
             }
         }
@@ -1502,6 +2040,45 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     if !app.ingame_options.open {
         return None;
     }
+    // The keybinds panel is a full-screen fancy UI (`IngameFancyUI.cs:56-60`):
+    // it owns the frame while up. The port's in-game options host has no wheel
+    // hook of its own (`app/loop.rs`'s wheel chain hands the notch to the
+    // inventory), so the list scrolls with PageUp/PageDown and the scrollbar
+    // click (`UIManageControls`' `UIList`, `:231-247`).
+    if app.ingame_options.controls_open {
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let l = crate::ui::manage_controls::layout(screen, &app.ingame_options.controls);
+        let content = crate::ui::manage_controls::place(&app.ingame_options.controls, l.list);
+        use winit::keyboard::KeyCode;
+        let mut delta = 0.0;
+        if app.keys.contains(&KeyCode::PageDown) {
+            delta = -1.0;
+        }
+        if app.keys.contains(&KeyCode::PageUp) {
+            delta = 1.0;
+        }
+        if app.keys.contains(&KeyCode::Home) {
+            app.ingame_options.controls.scroll = 0.0;
+        }
+        if app.keys.contains(&KeyCode::End) {
+            app.ingame_options.controls.scroll =
+                crate::ui::manage_controls::scroll_max(&content, l.list);
+        }
+        if delta != 0.0 {
+            crate::ui::manage_controls::scroll_by(
+                &mut app.ingame_options.controls,
+                &content,
+                l.list,
+                delta * 5.0,
+            );
+        }
+        return None;
+    }
+    // `Main.PendingResolutionWidth = Main.graphics.PreferredBackBufferWidth`
+    // (`Main.cs:50234-50236` / `:66399-66400`): the display rows read the live
+    // window each frame.
+    sync_display(app);
     let (sw, sh) = app.screen_size();
     let screen = Vec2::new(sw, sh);
     let mouse = app.mouse_pos;
@@ -1558,6 +2135,21 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     if !app.ingame_options.open {
         return false;
     }
+    // `UIManageControls` is the live screen while the Keybinds row's panel is up
+    // (`IngameFancyUI.cs:56-60`): it owns every click, and its Back
+    // (`GoBackClick`, `:937-941`) runs `IngameFancyUI.Close()`.
+    if app.ingame_options.controls_open {
+        if crate::ui::manage_controls::click_screen(&mut app.ingame_options.controls, screen, mouse)
+            == Some(crate::ui::manage_controls::ControlsAction::Back)
+        {
+            app.ingame_options.close();
+            // `IngameFancyUI`'s close cue (the legacy menu's Back `:50552`).
+            app.audio.play_menu("Menu_Close");
+        }
+        return true;
+    }
+    // The display rows measure/read the live window (`Main.cs:50234-50236`).
+    sync_display(app);
     // The left column.
     let row_hit = (0..LEFT_SLOTS).find(|i| {
         contains(
@@ -1591,21 +2183,17 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         app.achievements_open = true;
                     }
                     // `:252-256`: `Close()` + `IngameFancyUI.OpenKeybinds()`
-                    // (`IngameFancyUI.cs:59-62` → `ManageControlsMenu`). The
-                    // port's keybinding screen is the legacy menuMode 27 page
-                    // (`menu::Page::Keybindings`), so the row opens it over
-                    // the world — the same settings-clone handoff the menu
-                    // openers use; `close_menu` copies the edits back.
+                    // (`IngameFancyUI.cs:56-60` → `ManageControlsMenu`, the
+                    // `UIManageControls` panel of `ui/manage_controls.rs`).
+                    // The port hosts that screen in this window (no retained
+                    // `UIState` stack): `on_activate(false)` is the in-game
+                    // container (`UIManageControls.cs:694-705`).
                     LeftAction::Keybinds => {
-                        app.ingame_options.close();
                         app.audio.play_menu("Menu_Close");
-                        let mut m = crate::menu::Menu::new(
-                            app.settings.clone(),
-                            app.player_name.clone(),
-                        );
-                        m.page = crate::menu::Page::Keybindings;
-                        m.in_game_keybinds = true;
-                        app.menu = Some(m);
+                        app.ingame_options.pending = None;
+                        app.ingame_options.controls.on_activate(false);
+                        app.ingame_options.controls.scroll = 0.0;
+                        app.ingame_options.controls_open = true;
                     }
                     // `IngameOptions.cs:296-305`: Close() + menuMode 10 +
                     // gameMenu = true + `WorldGen.SaveAndQuit()` — the save
@@ -1622,6 +2210,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     }
     // The right column.
     let category = app.ingame_options.category;
+    let display = app.ingame_options.display;
     let page = page(category);
     for (i, row) in page.iter().enumerate() {
         let scale = app.ingame_options.right_scale[i];
@@ -1632,8 +2221,11 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 } else {
                     color_bar_right_x(screen)
                 };
-                let (_rect, hit) =
-                    sliders::value_bar_rects_at(right_x, bar_center_y(screen, category, i), BAR_SCALE);
+                let (_rect, hit) = sliders::value_bar_rects_at(
+                    right_x,
+                    bar_center_y(screen, category, i),
+                    BAR_SCALE,
+                );
                 if contains(mouse, hit) {
                     // The grab only — the value follows in `update` while the
                     // button is held (`:422-425`).
@@ -1645,7 +2237,15 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
             RowAct::Toggle(t) => {
                 if contains(
                     mouse,
-                    right_row_rect(screen, &app.lookups, &app.settings, category, i, scale),
+                    right_row_rect(
+                        screen,
+                        &app.lookups,
+                        &app.settings,
+                        display,
+                        category,
+                        i,
+                        scale,
+                    ),
                 ) {
                     flip_toggle(&mut app.settings, t);
                     app.apply_settings();
@@ -1657,7 +2257,15 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
             RowAct::Cycle(c) => {
                 if contains(
                     mouse,
-                    right_row_rect(screen, &app.lookups, &app.settings, category, i, scale),
+                    right_row_rect(
+                        screen,
+                        &app.lookups,
+                        &app.settings,
+                        display,
+                        category,
+                        i,
+                        scale,
+                    ),
                 ) {
                     advance_cycle(&mut app.settings, c);
                     app.apply_settings();
@@ -1665,7 +2273,30 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     return true;
                 }
             }
-            RowAct::Header | RowAct::Parked => {}
+            RowAct::Display(d) => {
+                if contains(
+                    mouse,
+                    right_row_rect(
+                        screen,
+                        &app.lookups,
+                        &app.settings,
+                        display,
+                        category,
+                        i,
+                        scale,
+                    ),
+                ) {
+                    // `IngameOptions.cs:876-908` has no `SoundEngine.PlaySound`:
+                    // both display rows are silent in the vanilla.
+                    match d {
+                        DisplayRow::Fullscreen => toggle_fullscreen(app),
+                        DisplayRow::Resolution => cycle_resolution(app),
+                        DisplayRow::Borderless => toggle_borderless(app),
+                    }
+                    return true;
+                }
+            }
+            RowAct::Header => {}
         }
     }
     // Anywhere else on the panel is swallowed (the vanilla's `mouseInterface`
@@ -1887,12 +2518,7 @@ pub fn draw_settings_button(
         x,
         y,
         s,
-        &[
-            [-2.0, 0.0],
-            [2.0, 0.0],
-            [0.0, -2.0],
-            [0.0, 2.0],
-        ],
+        &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
         [1.0; 4],
         &label,
     );
@@ -1909,6 +2535,14 @@ pub fn draw_options(
     mouse: Vec2,
 ) {
     if !options.open {
+        return;
+    }
+    // `Close()` + `IngameFancyUI.OpenKeybinds()` (`IngameOptions.cs:252-256` →
+    // `IngameFancyUI.cs:56-60`): the port hosts the `UIManageControls` panel in
+    // the options window (no retained `UIState` stack). The C# opens it as a
+    // full-screen fancy UI, so it replaces the options panel here too.
+    if options.controls_open {
+        crate::ui::manage_controls::draw_screen(r, lookups, &options.controls, screen, mouse);
         return;
     }
     let origin = panel_origin(screen);
@@ -1951,16 +2585,16 @@ pub fn draw_options(
     let top = origin[1] + PAD * 5.0 / 2.0;
     let h = PANEL_H - PAD * 3.0;
     let column_tint = [63.0 / 255.0, 65.0 / 255.0, 151.0 / 255.0, 0.785];
-    crate::ui::tooltip::draw_inv_bg(r, lookups, [origin[0] + PAD * 0.5, top, left_w, h], column_tint);
     crate::ui::tooltip::draw_inv_bg(
         r,
         lookups,
-        [
-            right_x,
-            top,
-            origin[0] + PANEL_W - right_x - PAD * 0.5,
-            h,
-        ],
+        [origin[0] + PAD * 0.5, top, left_w, h],
+        column_tint,
+    );
+    crate::ui::tooltip::draw_inv_bg(
+        r,
+        lookups,
+        [right_x, top, origin[0] + PANEL_W - right_x - PAD * 0.5, h],
         column_tint,
     );
     // The left column (`:214-330`): `DrawLeftSide` draws each label through
@@ -1992,17 +2626,19 @@ pub fn draw_options(
     for (i, row) in page(category).iter().enumerate() {
         let a = right_row_anchor(screen, category, i);
         let scale = options.right_scale[i];
-        let label = row_label(row, settings);
-        let dim = matches!(row.act, RowAct::Parked);
-        let colour = if dim {
-            [0.45, 0.45, 0.45, 1.0]
-        } else {
-            gray_to_white((scale - rmin) / (rmax - rmin))
-        };
+        let label = row_label(row, settings, options.display, lookups);
+        let colour = gray_to_white((scale - rmin) / (rmax - rmin));
         // The bar rows carry their track on the panel's right edge
         // (`valuePosition.X = ...`, `:416`), the label centred as usual at
         // its own draw scale.
-        centred_text(r, lookups, a, scale * row_draw_scale(category, i), colour, &label);
+        centred_text(
+            r,
+            lookups,
+            a,
+            scale * row_draw_scale(category, i),
+            colour,
+            &label,
+        );
         let cy = bar_center_y(screen, category, i);
         match row.act {
             RowAct::Bar(bar) => {
@@ -2084,7 +2720,8 @@ mod tests {
     /// with no collision at 1600x900 (`posY - 28 = 852` clears `num2 = 554`).
     #[test]
     fn the_button_sits_at_the_vanillas_bottom_right() {
-        let (pos, pushed) = settings_button_pos(Vec2::new(1600.0, 900.0), 0.0, false, false, 0, false);
+        let (pos, pushed) =
+            settings_button_pos(Vec2::new(1600.0, 900.0), 0.0, false, false, 0, false);
         assert_eq!(pos, [1490.0, 880.0]);
         assert!(!pushed);
         // A taller screen moves it with the edge, not to a fixed spot.
@@ -2101,11 +2738,13 @@ mod tests {
     /// which pushes.
     #[test]
     fn the_button_is_pushed_beside_the_accessory_column_when_it_would_collide() {
-        let (pos, pushed) = settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, false, 0, false);
+        let (pos, pushed) =
+            settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, false, 0, false);
         assert!(pushed, "`_settingsButtonIsPushedToSide` (`:45520`)");
         assert_eq!(pos, [1490.0 - 140.0, 754.0 - 47.0 + 30.0]);
         // With the options window open the branch is skipped (`:45507`).
-        let (pos, pushed) = settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, true, 0, false);
+        let (pos, pushed) =
+            settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, true, 0, false);
         assert!(!pushed);
         assert_eq!(pos, [1490.0, 780.0]);
     }
@@ -2114,7 +2753,8 @@ mod tests {
     /// column arithmetic entirely.
     #[test]
     fn a_dead_players_button_moves_right() {
-        let (pos, pushed) = settings_button_pos(Vec2::new(1600.0, 900.0), 300.0, true, false, 0, false);
+        let (pos, pushed) =
+            settings_button_pos(Vec2::new(1600.0, 900.0), 300.0, true, false, 0, false);
         assert_eq!(pos, [1530.0, 880.0]);
         assert!(!pushed);
     }
@@ -2154,13 +2794,22 @@ mod tests {
             pushed_to_side: false,
         };
         assert!(l.hit(Vec2::new(1490.0, 875.0)), "inside");
-        assert!(!l.hit(Vec2::new(1490.0, 880.0 - 8.5)), "the top edge is exclusive");
-        assert!(!l.hit(Vec2::new(1460.0, 875.0)), "the left edge is exclusive");
+        assert!(
+            !l.hit(Vec2::new(1490.0, 880.0 - 8.5)),
+            "the top edge is exclusive"
+        );
+        assert!(
+            !l.hit(Vec2::new(1460.0, 875.0)),
+            "the left edge is exclusive"
+        );
         // The bottom edge is `posY + h/2 - 10 = 878.5`, so the lower third of
         // the drawn word is not clickable — exactly the C# rule.
         assert!(l.hit(Vec2::new(1490.0, 878.0)));
         assert!(!l.hit(Vec2::new(1490.0, 878.5)));
-        assert!(!l.hit(Vec2::new(1490.0, 884.0)), "the drawn descender is dead");
+        assert!(
+            !l.hit(Vec2::new(1490.0, 884.0)),
+            "the drawn descender is dead"
+        );
     }
 
     /// `vector.X / vector2.X` (`:45538`) normalises the death-font label to the
@@ -2178,7 +2827,15 @@ mod tests {
         );
         assert_eq!(l.word_scale, 0.5);
         // A zero measure must not divide by zero.
-        let l = button_layout(Vec2::new(1600.0, 900.0), 0.0, false, false, 0, false, (0.0, 0.0, 0.0));
+        let l = button_layout(
+            Vec2::new(1600.0, 900.0),
+            0.0,
+            false,
+            false,
+            0,
+            false,
+            (0.0, 0.0, 0.0),
+        );
         assert_eq!(l.word_scale, 1.0);
     }
 
@@ -2197,20 +2854,62 @@ mod tests {
         let screen = Vec2::new(1600.0, 900.0);
         // Frame 1: the cursor is on the label; the scale steps from the *old*
         // hover (false), so it stays at 0.8 and the latch turns on.
-        let l = refresh_button(&mut st, &lookups, screen, 0.0, false, Vec2::new(1490.0, 875.0), 0, false);
-        assert_eq!(st.button_scale, BUTTON_SCALE_MIN, "`mouseExit` was false on entry");
+        let l = refresh_button(
+            &mut st,
+            &lookups,
+            screen,
+            0.0,
+            false,
+            Vec2::new(1490.0, 875.0),
+            0,
+            false,
+        );
+        assert_eq!(
+            st.button_scale, BUTTON_SCALE_MIN,
+            "`mouseExit` was false on entry"
+        );
         assert!(st.button_mouse_over);
         assert_eq!(st.button_layout, l, "the click reads the draw's geometry");
         // Frame 2 now steps up.
-        refresh_button(&mut st, &lookups, screen, 0.0, false, Vec2::new(1490.0, 875.0), 0, false);
+        refresh_button(
+            &mut st,
+            &lookups,
+            screen,
+            0.0,
+            false,
+            Vec2::new(1490.0, 875.0),
+            0,
+            false,
+        );
         assert_eq!(st.button_scale, 0.82);
         // Off the label the scale steps *up* one more frame (the latch still
         // read `true` on entry — the C# has the same one-frame lag) and then
         // ramps back down.
-        refresh_button(&mut st, &lookups, screen, 0.0, false, Vec2::new(400.0, 400.0), 0, false);
-        assert_eq!(st.button_scale, 0.84, "one frame of lag, like `Main.exitScale`");
+        refresh_button(
+            &mut st,
+            &lookups,
+            screen,
+            0.0,
+            false,
+            Vec2::new(400.0, 400.0),
+            0,
+            false,
+        );
+        assert_eq!(
+            st.button_scale, 0.84,
+            "one frame of lag, like `Main.exitScale`"
+        );
         for _ in 0..10 {
-            refresh_button(&mut st, &lookups, screen, 0.0, false, Vec2::new(400.0, 400.0), 0, false);
+            refresh_button(
+                &mut st,
+                &lookups,
+                screen,
+                0.0,
+                false,
+                Vec2::new(400.0, 400.0),
+                0,
+                false,
+            );
         }
         assert_eq!(st.button_scale, BUTTON_SCALE_MIN);
         assert!(!st.button_mouse_over);
@@ -2290,7 +2989,11 @@ mod tests {
             assert_eq!(page(cat).len(), right_slots(cat), "category {cat}");
         }
         assert_eq!(page(2).len(), right_slots(2) + 1, "the video quirk");
-        assert_eq!(page(0).len(), right_slots(0) + 1, "General's trailing spacer");
+        assert_eq!(
+            page(0).len(),
+            right_slots(0) + 1,
+            "General's trailing spacer"
+        );
     }
 
     /// The left column's labels and actions are the C#'s (`:214-330`): the four
@@ -2329,8 +3032,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(GameCulture::English);
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        let dir = std::env::temp_dir()
-            .join(format!("tr-save-and-exit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tr-save-and-exit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let path = dir.join("exit.trwld");
         let _ = std::fs::remove_file(&path);
@@ -2346,7 +3048,10 @@ mod tests {
         assert!(click(&mut app, screen, mouse), "the row consumes the click");
         assert!(!app.ingame_options.open, "`IngameOptions.Close()` (`:301`)");
         assert!(path.exists(), "`WorldFile.SaveWorld` (`WorldGen.cs:6675`)");
-        assert!(app.menu.is_some(), "`Main.menuMode = 0` (`WorldGen.cs:6682`)");
+        assert!(
+            app.menu.is_some(),
+            "`Main.menuMode = 0` (`WorldGen.cs:6682`)"
+        );
         assert_eq!(app.invasion_progress, -1, "`WorldGen.cs:6705`");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2425,7 +3130,14 @@ mod tests {
         let mut st = IngameOptions::new();
         st.open = true;
         assert_eq!(
-            tick_hover(&mut st, &lookups, &settings, screen, Vec2::new(0.0, 0.0), false),
+            tick_hover(
+                &mut st,
+                &lookups,
+                &settings,
+                screen,
+                Vec2::new(0.0, 0.0),
+                false
+            ),
             None
         );
         let a = left_row_anchor(screen, 1);
@@ -2440,7 +3152,10 @@ mod tests {
         // Row 0 is the selected category — it grows too (`(leftHover == j) |
         // flag6`, `:194`); the unselected, unhovered rows stay at the floor.
         assert!(st.left_scale[0] > LEFT_SCALE_MIN, "the selected row grows");
-        assert!((st.left_scale[2] - LEFT_SCALE_MIN).abs() < 1e-6, "and the others stay");
+        assert!(
+            (st.left_scale[2] - LEFT_SCALE_MIN).abs() < 1e-6,
+            "and the others stay"
+        );
     }
 
     /// The right scale band clamps at its plateau and never overshoots
@@ -2461,13 +3176,30 @@ mod tests {
         st.open = true;
         let a = right_row_anchor(screen, 0, 10);
         for _ in 0..50 {
-            tick_hover(&mut st, &lookups, &settings, screen, Vec2::new(a[0] + 5.0, a[1]), true);
+            tick_hover(
+                &mut st,
+                &lookups,
+                &settings,
+                screen,
+                Vec2::new(a[0] + 5.0, a[1]),
+                true,
+            );
         }
         let (_, rmax, _) = right_scale_band(0);
         assert!(st.right_scale[10] <= rmax + 1e-6);
-        assert!(st.right_scale[10] > 1.0, "the hovered row rose above the floor");
+        assert!(
+            st.right_scale[10] > 1.0,
+            "the hovered row rose above the floor"
+        );
         for _ in 0..50 {
-            tick_hover(&mut st, &lookups, &settings, screen, Vec2::new(0.0, 0.0), false);
+            tick_hover(
+                &mut st,
+                &lookups,
+                &settings,
+                screen,
+                Vec2::new(0.0, 0.0),
+                false,
+            );
         }
         let (rmin, _, _) = right_scale_band(0);
         assert!((st.right_scale[10] - rmin).abs() < 1e-6, "and decays back");
@@ -2488,7 +3220,10 @@ mod tests {
             assert!((bar_value(&s, bar) - v).abs() < 0.01, "{bar:?}");
         }
         set_bar_value(&mut s, Bar::Zoom, 0.5);
-        assert!((s.zoom - 1.5).abs() < 1e-6, "the zoom bar is the 1.0..2.0 range");
+        assert!(
+            (s.zoom - 1.5).abs() < 1e-6,
+            "the zoom bar is the 1.0..2.0 range"
+        );
         assert!((bar_value(&s, Bar::Zoom) - 0.5).abs() < 1e-6);
         // S1-H-3: the UI-scale row rides the C# slider's 0.5..2.0 range
         // (`Main.temporaryGUIScaleSlider = num14 * 1.5f + 0.5f`, `:577`; the
@@ -2498,7 +3233,10 @@ mod tests {
             let frac = (want - 0.5) / 1.5;
             set_bar_value(&mut s, Bar::UiScale, frac);
             assert!((s.ui_scale - want).abs() < 1e-6, "the bar sets {want}");
-            assert!((bar_value(&s, Bar::UiScale) - frac).abs() < 1e-6, "and reads it back");
+            assert!(
+                (bar_value(&s, Bar::UiScale) - frac).abs() < 1e-6,
+                "and reads it back"
+            );
         }
     }
 
@@ -2545,9 +3283,15 @@ mod tests {
         s.quick_trash = false;
         s.disable_left_shift_trash = false;
         advance_cycle(&mut s, Cycle::QuickTrash);
-        assert!(s.quick_trash && s.disable_left_shift_trash, "Disabled -> Left Control");
+        assert!(
+            s.quick_trash && s.disable_left_shift_trash,
+            "Disabled -> Left Control"
+        );
         advance_cycle(&mut s, Cycle::QuickTrash);
-        assert!(s.quick_trash && !s.disable_left_shift_trash, "-> Left Shift");
+        assert!(
+            s.quick_trash && !s.disable_left_shift_trash,
+            "-> Left Shift"
+        );
         advance_cycle(&mut s, Cycle::QuickTrash);
         assert!(!s.quick_trash, "-> Disabled");
 
@@ -2599,11 +3343,17 @@ mod tests {
         let mut s = Settings::default();
         for mode in 0..3u8 {
             s.frame_skip = mode;
-            assert_eq!(cycle_label(&s, Cycle::FrameSkip), crate::lang::menu(247 + mode as usize));
+            assert_eq!(
+                cycle_label(&s, Cycle::FrameSkip),
+                crate::lang::menu(247 + mode as usize)
+            );
         }
         for qa in 0..4u8 {
             s.quality = qa;
-            assert_eq!(cycle_label(&s, Cycle::Quality), crate::lang::menu(59 + qa as usize));
+            assert_eq!(
+                cycle_label(&s, Cycle::Quality),
+                crate::lang::menu(59 + qa as usize)
+            );
         }
         for mode in 0..4u8 {
             s.light_mode = mode;
@@ -2625,13 +3375,25 @@ mod tests {
         /// accessor so the test stays a black box.
         fn smart_axes_labels(&mut self) {
             self.smart_blocks = true;
-            assert_eq!(cycle_label(self, Cycle::SmartBlocks), crate::lang::menu(215));
+            assert_eq!(
+                cycle_label(self, Cycle::SmartBlocks),
+                crate::lang::menu(215)
+            );
             self.smart_blocks = false;
-            assert_eq!(cycle_label(self, Cycle::SmartBlocks), crate::lang::menu(216));
+            assert_eq!(
+                cycle_label(self, Cycle::SmartBlocks),
+                crate::lang::menu(216)
+            );
             self.smart_cursor_toggle = true;
-            assert_eq!(cycle_label(self, Cycle::SmartCursorMode), crate::lang::menu(121));
+            assert_eq!(
+                cycle_label(self, Cycle::SmartCursorMode),
+                crate::lang::menu(121)
+            );
             self.smart_cursor_toggle = false;
-            assert_eq!(cycle_label(self, Cycle::SmartCursorMode), crate::lang::menu(122));
+            assert_eq!(
+                cycle_label(self, Cycle::SmartCursorMode),
+                crate::lang::menu(122)
+            );
             self.smart_axe_first = false;
             assert_eq!(
                 cycle_label(self, Cycle::SmartCursorPriority),
@@ -2656,7 +3418,7 @@ mod tests {
         s.music_volume = 0.42;
         let row = &page(0)[1];
         assert_eq!(row.act, RowAct::Bar(Bar::Music));
-        let label = row_label(row, &s);
+        let label = row_label(row, &s, DisplayState::default(), &Lookups::default());
         assert!(label.ends_with(" 42%"), "{label}");
         assert!(label.starts_with(&crate::lang::menu(99)));
         // The zoom row is the `GameUI.GameZoom` template with its two args —
@@ -2664,7 +3426,7 @@ mod tests {
         s.zoom = 1.5;
         let zoom = &page(0)[6];
         assert_eq!(zoom.act, RowAct::Bar(Bar::Zoom));
-        let label = row_label(zoom, &s);
+        let label = row_label(zoom, &s, DisplayState::default(), &Lookups::default());
         assert!(
             label.contains("150") && !label.contains(" 50%"),
             "the zoom label is `round(zoom * 100)`, not `round((zoom - 1) * 100)`: {label}"
@@ -2729,9 +3491,8 @@ mod tests {
         let s = Settings::default();
         for cat in 0..4u8 {
             for (i, row) in page(cat).iter().enumerate() {
-                let label = row_label(row, &s);
-                let spacer = row.label == Label::Blank
-                    && matches!(row.act, RowAct::Header | RowAct::Parked);
+                let label = row_label(row, &s, DisplayState::default(), &Lookups::default());
+                let spacer = row.label == Label::Blank && matches!(row.act, RowAct::Header);
                 let color_bar = matches!(row.act, RowAct::ColorBar(_));
                 if spacer || color_bar {
                     assert!(label.is_empty(), "cat {cat} row {i} is a spacer/colour bar");
@@ -2759,46 +3520,46 @@ mod tests {
         let rows = page(0);
         // `:644-657`: the doors row cycles Disabled -> Everything -> Gamepad.
         assert_eq!(
-            row_label(&rows[14], &s),
+            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsDisabled")
         );
         advance_cycle(&mut s, Cycle::SmartDoors);
         assert_eq!(s.smart_doors, 2);
         assert_eq!(
-            row_label(&rows[14], &s),
+            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsEnabled")
         );
         advance_cycle(&mut s, Cycle::SmartDoors);
         assert_eq!(s.smart_doors, 1, "EnabledForGamepadOnly");
         assert_eq!(
-            row_label(&rows[14], &s),
+            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsGamepad")
         );
         advance_cycle(&mut s, Cycle::SmartDoors);
         assert_eq!(s.smart_doors, 0, "back to Disabled");
         // `:659-675`: Hold <-> Click.
         assert_eq!(
-            row_label(&rows[15], &s),
+            row_label(&rows[15], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.HoverControlSettingIsHold")
         );
         advance_cycle(&mut s, Cycle::HoverControl);
         assert_eq!(
-            row_label(&rows[15], &s),
+            row_label(&rows[15], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.HoverControlSettingIsClick")
         );
         // `:677-684`: the autofire toggle.
         assert_eq!(
-            row_label(&rows[16], &s),
+            row_label(&rows[16], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.AutoReuseAllOff")
         );
         flip_toggle(&mut s, Toggle::AutoReuseAll);
         assert_eq!(
-            row_label(&rows[16], &s),
+            row_label(&rows[16], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.AutoReuseAllOn")
         );
         // None of the three is a raw, unresolvable key.
         for i in [14usize, 15, 16] {
-            let l = row_label(&rows[i], &s);
+            let l = row_label(&rows[i], &s, DisplayState::default(), &Lookups::default());
             assert!(!l.starts_with("UI."), "row {i} still draws a bare key: {l}");
         }
     }
@@ -2962,16 +3723,9 @@ mod tests {
         assert_eq!(rows[9].act, RowAct::ColorBar(ColorBar::BorderAlpha));
         assert_eq!(rows[11].act, RowAct::Cycle(Cycle::LockOnPriority));
         assert_eq!(rows[12].act, RowAct::Cycle(Cycle::SmartBlocks));
-        // No page draws a Parked row any more except the video page's
-        // window-mode/resolution pair (the unported display backend).
-        for cat in 0..4u8 {
-            for (i, row) in page(cat).iter().enumerate() {
-                if matches!(row.act, RowAct::Parked) {
-                    assert_eq!(cat, 2, "only the video display rows stay parked");
-                    assert!(i < 2, "cat {cat} row {i}");
-                }
-            }
-        }
+        // The video page's window-mode/resolution pair is live now (`:876-908`).
+        assert_eq!(page(2)[0].act, RowAct::Display(DisplayRow::Fullscreen));
+        assert_eq!(page(2)[1].act, RowAct::Display(DisplayRow::Resolution));
     }
 
     /// The map-scale bar rides the C# slider's 0.5..1.0 range
@@ -3025,7 +3779,10 @@ mod tests {
         s.mouse_color = [128, 128, 128, 255];
         set_color_bar_value(&mut s, ColorBar::MouseLum, 0.0);
         assert!(color_bar_value(&s, ColorBar::MouseLum) < 0.01);
-        assert!(s.mouse_color.iter().take(3).all(|&c| c == 38), "L = 0.15 -> grey 38");
+        assert!(
+            s.mouse_color.iter().take(3).all(|&c| c == 38),
+            "L = 0.15 -> grey 38"
+        );
         // The border alpha truncates `(byte)(x * 255f)`.
         set_color_bar_value(&mut s, ColorBar::BorderAlpha, 0.5);
         assert_eq!(s.mouse_border_color[3], 127);
@@ -3041,7 +3798,10 @@ mod tests {
         let mut s = Settings::default();
         s.minimap_frame = "Default".into();
         advance_cycle(&mut s, Cycle::MinimapFrame);
-        assert_eq!(s.minimap_frame, "Valkyrie", "the first option wraps to the last");
+        assert_eq!(
+            s.minimap_frame, "Valkyrie",
+            "the first option wraps to the last"
+        );
         advance_cycle(&mut s, Cycle::MinimapFrame);
         assert_eq!(s.minimap_frame, "Retro");
         s.resource_sets = "Default".into();
@@ -3052,18 +3812,23 @@ mod tests {
         assert_eq!(s.portrait_preference, 0, "Disabled -> Detailed");
         s.lock_on_priority = 2;
         advance_cycle(&mut s, Cycle::LockOnPriority);
-        assert_eq!(s.lock_on_priority, 1, "ThreeDS -> TargetClosest, not FocusTarget");
+        assert_eq!(
+            s.lock_on_priority, 1,
+            "ThreeDS -> TargetClosest, not FocusTarget"
+        );
         s.lock_on_priority = 0;
         advance_cycle(&mut s, Cycle::LockOnPriority);
         assert_eq!(s.lock_on_priority, 1);
     }
 
-    /// The Keybinds row opens the port's keybinding screen over the world
+    /// The Keybinds row opens the real `UIManageControls` panel
     /// (`IngameOptions.cs:252-256` → `IngameFancyUI.OpenKeybinds` →
-    /// `ManageControlsMenu`): the window closes and the legacy menuMode 27
-    /// page comes up flagged in-game, so its Back returns to gameplay.
+    /// `ManageControlsMenu`): the options window keeps hosting the panel (the
+    /// port has no retained `UIState` stack), the in-game container style is
+    /// selected (`:694-705`) and the panel's Back (`GoBackClick`, `:937-941`)
+    /// returns to gameplay.
     #[test]
-    fn the_keybinds_row_opens_the_in_game_keybinding_screen() {
+    fn the_keybinds_row_opens_the_manage_controls_panel() {
         // `left_row_rect` measures the localized label — hold the lang test
         // lock (once) and pin English.
         let _guard = crate::lang::test_lock()
@@ -3076,10 +3841,26 @@ mod tests {
         let r = left_row_rect(screen, &app.lookups, 4, LEFT_SCALE_MIN);
         let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
         assert!(click(&mut app, screen, mouse));
+        assert!(app.ingame_options.open, "the panel stays hosted");
+        assert!(
+            app.ingame_options.controls_open,
+            "`IngameFancyUI.OpenKeybinds()`"
+        );
+        assert!(
+            app.menu.is_none(),
+            "the legacy menuMode 27 page is not used"
+        );
+        // `OnActivate(false)` = the in-game container (`:694-705`).
+        assert_eq!(
+            app.ingame_options.controls.outer_top,
+            crate::ui::uistate::Style::px(120.0)
+        );
+        // The panel's Back closes the fancy UI (`GoBackClick`, `:937-941`).
+        let l = crate::ui::manage_controls::layout(screen, &app.ingame_options.controls);
+        let mouse = Vec2::new(l.back[0] + l.back[2] / 2.0, l.back[1] + l.back[3] / 2.0);
+        assert!(click(&mut app, screen, mouse));
         assert!(!app.ingame_options.open);
-        let m = app.menu.as_ref().expect("the keybinding screen opened");
-        assert_eq!(m.page, crate::menu::Page::Keybindings);
-        assert!(m.in_game_keybinds, "Back returns to gameplay, not the front end");
+        assert!(!app.ingame_options.controls_open);
     }
 
     /// A toggle click flips the setting **and** applies it — the renderer
@@ -3101,14 +3882,296 @@ mod tests {
         // measured box is deterministic.
         app.ingame_options.right_scale = [1.0; 20];
         let before = app.settings.light_mode;
-        let r = right_row_rect(screen, &app.lookups, &app.settings, 2, 4, 1.0);
+        let r = right_row_rect(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            2,
+            4,
+            1.0,
+        );
         let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
-        assert!(click(&mut app, screen, mouse), "the lighting row takes the click");
+        assert!(
+            click(&mut app, screen, mouse),
+            "the lighting row takes the click"
+        );
         assert_eq!(app.settings.light_mode, (before + 1) % 4);
         assert_eq!(
             app.light_mode,
             tr_core::lighting::LightMode::ALL[app.settings.light_mode as usize],
             "apply_settings ran — the live light mode follows"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // The Video page's live display rows (F16) + the long-culture wrap (F19)
+    // -----------------------------------------------------------------------
+
+    /// `IngameOptions.cs:876-884`: the fullscreen row is
+    /// `Main.graphics.IsFullScreen ? Lang.menu[49] : Lang.menu[50]`, and the
+    /// resolution row is `Lang.menu[51] + ": " + PendingResolutionWidth + "x" +
+    /// PendingResolutionHeight` (`:885`).
+    #[test]
+    fn the_video_display_rows_name_the_live_window() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let lookups = Lookups::default();
+        let s = Settings::default();
+        let mut d = DisplayState::default();
+        assert!(!d.fullscreen);
+        assert_eq!(
+            row_label(&page(2)[0], &s, d, &lookups),
+            crate::lang::menu(50),
+            "windowed reads `Go Fullscreen`"
+        );
+        d.fullscreen = true;
+        assert_eq!(
+            row_label(&page(2)[0], &s, d, &lookups),
+            crate::lang::menu(49),
+            "fullscreen reads `Go Windowed`"
+        );
+        d.width = 1920;
+        d.height = 1080;
+        assert_eq!(
+            row_label(&page(2)[1], &s, d, &lookups),
+            format!("{}: 1920x1080", crate::lang::menu(51))
+        );
+        // The borderless backend reads the later Settings menu's keys
+        // (`Main.cs:50198`): `Lang.menu[245]` on, `[246]` off.
+        d.borderless = false;
+        assert_eq!(
+            row_label(
+                &Row {
+                    label: Label::Blank,
+                    act: RowAct::Display(DisplayRow::Borderless)
+                },
+                &s,
+                d,
+                &lookups
+            ),
+            crate::lang::menu(246)
+        );
+        d.borderless = true;
+        assert_eq!(
+            row_label(
+                &Row {
+                    label: Label::Blank,
+                    act: RowAct::Display(DisplayRow::Borderless)
+                },
+                &s,
+                d,
+                &lookups
+            ),
+            crate::lang::menu(245)
+        );
+    }
+
+    /// The display rows' clicks run the window backend: `Main.ToggleFullScreen`
+    /// (`:881` → `Main.cs:66253-66261`) and the
+    /// `Main.displayWidth/Height` cycle + `Main.SetResolution` (`:890-906`).
+    /// Headless (`window == None`) the cached state still changes, so the rows
+    /// stay testable.
+    #[test]
+    fn the_display_clicks_run_the_window_backend() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.open = true;
+        app.ingame_options.category = 2; // Video
+        app.ingame_options.right_scale = [1.0; 20];
+        let screen = Vec2::new(1600.0, 900.0);
+        assert!(!app.ingame_options.display.fullscreen);
+        let r = right_row_rect(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            2,
+            0,
+            1.0,
+        );
+        let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        assert!(
+            click(&mut app, screen, mouse),
+            "the fullscreen row takes the click"
+        );
+        assert!(
+            app.ingame_options.display.fullscreen,
+            "`Main.ToggleFullScreen()`"
+        );
+        // The label follows the flip.
+        assert_eq!(
+            row_label(
+                &page(2)[0],
+                &app.settings,
+                app.ingame_options.display,
+                &app.lookups
+            ),
+            crate::lang::menu(49)
+        );
+        // The resolution row advances the pending mode (`:890-906`).
+        let (w0, h0) = (
+            app.ingame_options.display.width,
+            app.ingame_options.display.height,
+        );
+        let r = right_row_rect(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            2,
+            1,
+            1.0,
+        );
+        let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        assert!(
+            click(&mut app, screen, mouse),
+            "the resolution row takes the click"
+        );
+        assert_ne!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (w0, h0),
+            "the pending resolution advanced"
+        );
+        // Toggling back returns to the windowed label.
+        let r = right_row_rect(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            2,
+            0,
+            1.0,
+        );
+        let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        assert!(click(&mut app, screen, mouse));
+        assert!(!app.ingame_options.display.fullscreen);
+    }
+
+    /// The long-label cultures wrap the three scale rows with
+    /// `FontAssets.ItemStack.CreateWrappedText(text, maxWidth, culture)`
+    /// (`IngameOptions.cs:515-518` zoom, `:557-560` UI scale, `:762-765` map
+    /// scale; `maxWidth = 300`, 200 Polish — `:118-126`). English is unwrapped
+    /// because `flag3` is false.
+    #[test]
+    fn the_scale_rows_wrap_in_the_long_cultures() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lookups = Lookups::default();
+        let s = Settings::default();
+        let display = DisplayState::default();
+        crate::lang::init(GameCulture::English);
+        for (cat, i) in [(0u8, 6usize), (0, 7), (1, 7)] {
+            let l = row_label(&page(cat)[i], &s, display, &lookups);
+            assert!(
+                !l.contains('\n'),
+                "cat {cat} row {i} stays one line in English: {l}"
+            );
+        }
+        crate::lang::init(GameCulture::Russian);
+        let ui = row_label(&page(0)[7], &s, display, &lookups);
+        assert!(
+            ui.contains('\n'),
+            "the Russian UI-scale label wraps to `maxWidth` (300 px): {ui}"
+        );
+        // No line of any scale row may run past the C# wrap width: a row wider
+        // than 300 px must be broken, a shorter one may stay one line
+        // ("Масштаб карты: 100%" is only 22 characters).
+        for (cat, i) in [(0u8, 6usize), (0, 7), (1, 7)] {
+            let l = row_label(&page(cat)[i], &s, display, &lookups);
+            for line in l.split('\n') {
+                let w = crate::ui::text_wrap::measure_string(None, line).0;
+                assert!(w <= 300.0, "cat {cat} row {i} line {line:?} is {w} px wide");
+            }
+            let unwrapped = crate::ui::text_wrap::measure_string(None, &l.replace('\n', " ")).0;
+            if unwrapped > 300.0 {
+                assert!(
+                    l.contains('\n'),
+                    "cat {cat} row {i} is {unwrapped} px and must wrap"
+                );
+            }
+        }
+        crate::lang::init(GameCulture::English);
+    }
+
+    /// `IngameOptions.cs:911`: the parallax label is `Lang.menu[52].Value`, i.e.
+    /// the active culture's `LegacyMenu.52` — never a hardcoded English word.
+    #[test]
+    fn the_parallax_label_follows_the_culture() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lookups = Lookups::default();
+        let mut s = Settings::default();
+        s.parallax_scroll = 37;
+        let display = DisplayState::default();
+        crate::lang::init(GameCulture::Russian);
+        let ru = row_label(&page(2)[2], &s, display, &lookups);
+        assert_eq!(ru, format!("{}: 37%", crate::lang::menu(52)));
+        assert!(!ru.starts_with("Parallax"), "the label is localized: {ru}");
+        assert_eq!(crate::lang::menu(52), "Смещение");
+        crate::lang::init(GameCulture::English);
+        let en = row_label(&page(2)[2], &s, display, &lookups);
+        assert_eq!(en, format!("{}: 37%", crate::lang::menu(52)));
+        assert!(en.starts_with("Parallax"), "English still reads `Parallax`");
+    }
+
+    /// The display helpers persist the vanilla block (`Main.cs:4111-4129`):
+    /// every toggle/write updates `Settings`, `DisplayState::from_settings`
+    /// reads it back, and the config JSON round-trips it.
+    #[test]
+    fn the_display_helpers_persist_the_vanilla_block() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        // A fresh config: `startFullscreen` false, borderless true
+        // (`Main.cs:2149`/`:67005`), the boot backbuffer.
+        assert!(!app.settings.fullscreen);
+        assert!(app.settings.window_borderless);
+        assert_eq!(
+            (app.settings.display_width, app.settings.display_height),
+            (1600, 900)
+        );
+        // The headless toggle flips the cached state AND the settings.
+        toggle_fullscreen(&mut app);
+        assert!(app.ingame_options.display.fullscreen);
+        assert!(app.settings.fullscreen, "`Fullscreen` (`Main.cs:4111`)");
+        // The resolution cycle writes `DisplayWidth/Height` (`:4128-4129`).
+        let before = (app.settings.display_width, app.settings.display_height);
+        cycle_resolution(&mut app);
+        let after = (app.settings.display_width, app.settings.display_height);
+        assert_ne!(after, before, "the pending mode advanced");
+        assert_eq!(
+            after,
+            (
+                app.ingame_options.display.width as i32,
+                app.ingame_options.display.height as i32
+            )
+        );
+        // The borderless toggle writes `WindowBorderless` (`:4113`).
+        toggle_borderless(&mut app);
+        assert!(!app.settings.window_borderless);
+        // `DisplayState::from_settings` is the inverse of `write_to`.
+        assert_eq!(
+            DisplayState::from_settings(&app.settings),
+            app.ingame_options.display
+        );
+        // `apply_display` (`Main.cs:50218-50223`) persists the applied pair.
+        app.ingame_options.display.borderless = true;
+        apply_display(&mut app);
+        assert!(app.settings.window_borderless);
+        // The config JSON carries the block through a full parse.
+        let back = Settings::parse(&app.settings.to_json());
+        assert_eq!(back.fullscreen, app.settings.fullscreen);
+        assert_eq!(back.window_borderless, app.settings.window_borderless);
+        assert_eq!(back.display_width, app.settings.display_width);
+        assert_eq!(back.display_height, app.settings.display_height);
     }
 }

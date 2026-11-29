@@ -438,9 +438,11 @@ pub fn hardcore_death_penalty(app: &mut App) -> (bool, bool) {
 /// `Player.KillMeForGood` (`Player.cs:38789-38805`): the character file and
 /// its `.bak` delete (`Main.ActivePlayerFileData.ServerSideCharacter` is
 /// false in the port's single-player / host sessions), then the active
-/// player data resets. The port resolves the file from the session
-/// character's name (`tr_core::save::default_player_path`, the
-/// `save_created_character` writer's path) and drops the session draft —
+/// player data resets. The port resolves the file the same way the vanilla
+/// does — `Main.ActivePlayerFileData.Path`, the parked `App::play_player`
+/// (a created character's suffixed `Zealot2.plr` included); a session
+/// stand-in with no parked file falls back to the unsuffixed name path
+/// (`save_created_character`'s base-name arm) — and drops the session draft,
 /// the `new PlayerFileData()` stand-in. The ghost flag itself is set by
 /// `UpdateDead`'s hardcore gate (`Player.cs:17053`) on the timer expiry.
 pub fn kill_me_for_good(app: &mut App) {
@@ -455,7 +457,15 @@ pub fn kill_me_for_good(app: &mut App) {
             .as_ref()
             .map(|d| d.name.clone())
             .unwrap_or_else(|| app.player_name.clone());
-        if let Some(path) = tr_core::save::default_player_path(&name) {
+        // `Main.ActivePlayerFileData.Path` first (`:38795`); only a session
+        // with no bound file re-resolves the base-name path. A fresh
+        // `GetPlayerPathFromName` walk must not run here: it would land on
+        // a *free* number (`Zealot2`) and delete the wrong character.
+        let path = app
+            .play_player
+            .clone()
+            .or_else(|| tr_core::save::player_path_for_name(&name));
+        if let Some(path) = path {
             // `FileUtilities.Exists` + `Delete` (`:38795-38802`) — the port's
             // erase helper deletes the `.plr`, the `.bak` and the folder side
             // (`Main.ErasePlayer`'s shape, a superset of the two files the C#
@@ -466,8 +476,10 @@ pub fn kill_me_for_good(app: &mut App) {
         }
     }
     // `:38803` — `Main.ActivePlayerFileData = new PlayerFileData()`: the
-    // session draft (the port's active-player stand-in) resets.
+    // session draft (the port's active-player stand-in) resets, and with it
+    // the bound `.plr` path (`App::play_player`, the erased character's file).
     app.session_draft = None;
+    app.play_player = None;
 }
 
 /// `Lang.cs:1045-1127` `CreateDeathMessage`'s `other` switch — the

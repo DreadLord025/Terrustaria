@@ -5124,8 +5124,50 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   (`session.rs::save_created_character`), and the card renames
   read-modify-write it (W4-f22, research/19 M1 —
   `rename_player_file`/`rename_world`, the keyboard tails; see "The card
-  renames" below). The session stand-in plus optional `TR_FAKE_CHARS`
-  fakes remain alongside the disk cards.
+  renames" below). Optional `TR_FAKE_CHARS` fakes remain alongside the disk
+  cards.
+* **No ghost session card (BUG-06).** `Main.LoadPlayers` lists only
+  `*.plr` files (`Main.cs:4001-4032`); the old implicit `session_entry` row
+  drew a character-less card ("this entry has no save file") on a fresh
+  install and Create appeared to "overwrite" it. `enter_front(CharSelect)`
+  now passes no session coin: the list is exactly the disk scan, and
+  `FinishCreatingCharacter`'s real `PlayerFileData.CreateAndSave`
+  (`PlayerFileData.cs:50-63`) supplies the card the reopen lists. The
+  duplicate-name walk is live: the second same-named character writes
+  `Zealot2.plr` (then `Zealot3.plr`, the C#'s `text += num`, `Main.cs:4835-4843`)
+  instead of overwriting the first, and the resolved path is parked as
+  `App::play_player` (`Main.ActivePlayerFileData.Path`) so the in-world
+  re-save and the hardcore erase target that same file. The
+  world-creation default difficulty reads that selected card's
+  `Player.difficulty` (`App::active_player_difficulty`), the
+  `Main.ActivePlayerFileData.Player.difficulty` stand-in
+  (`UIWorldSelect.cs:179`).
+* **The front-end boot has no world (BUG-05/07).** Vanilla's
+  `Main.ActiveWorldFileData` is null until `PlayGame`
+  (`Main.cs:1883`, `UIWorldListItem.cs:360-384`), so a fresh install must
+  not auto-generate `Terrustaria`. `terrstaria_world()` now returns
+  `front_end_world_path()` (the empty path) unless the explicit debug pins
+  `TR_SEED`/`TR_REGEN` are set, and `load_world("")` builds the in-memory
+  all-air Small-world backdrop (4200x1200, `Main.cs:50990`) that the title
+  screen draws over: sky/clouds/parallax, no tiles, no file. Every save
+  route's `with_extension` on the empty path stays empty, so a title-screen
+  Quit cannot write a world or a `.map`. `TR_WORLD=<path>`/a positional
+  path remain the explicit world loads. Deviation: when the saves dir DOES
+  hold a `.trwld`, `main.rs` still boots the newest one as the backdrop
+  (the BUG-05 lobby shortcut); vanilla always starts on the world-less
+  title screen.
+* **Host & Play's page chain (BUG-07).** Vanilla is character select ->
+  world select -> host password (`Main.cs:50719-50725` ->
+  `:66234-66238` -> `UIWorldListItem.cs:368-375` -> `menuMode 30`).
+  `App.menu_server` carries the intent; `WorldPlay` parks
+  `App.host_pending` and `swap_world` re-opens the `HostPassword` page over
+  the selected live world, so Accept's `Action::Host` hosts that world.
+  Deviation: the port loads before asking for the password (its loader is
+  synchronous), not after `HostAndPlay` (`Main.cs:52018-52028`). The
+  menuMode-12 "Host & Play" ROW currently still opens page 30 directly —
+  the root is `menu/pages.rs` (`Act::Nav(Page::HostPassword)`), which this
+  task's ownership excluded; wiring the row to set `App.menu_server` and
+  open the character select is the remaining half.
 * **World metadata stand-ins.** Favourites are a `<world>.trfav` marker file
   (`Main.LocalFavoriteData` has no port); creation time is the file's mtime;
   the world writer stores no `GameMode`, so every real entry reads Classic
@@ -22073,9 +22115,11 @@ was already ported).
 pair unless FTW; the two flags co-occur via the advanced seed toggles or a
 combined seed, the zenith world carries both plus FTW so it permadeaths),
 the `statLifeMax-60` clamp + 35 while positive, `kill_me_for_good`
-(`:38789-38805`) at 0 or on a non-surviving world. The erase resolves the
-`.plr` from the session character's name (`tr_core::save::default_player_path`,
-the creation writer's path) and rides `save_list::erase_player` (the
+(`:38789-38805`) at 0 or on a non-surviving world. The erase targets the
+bound `.plr` — the parked `App::play_player` (`Main.ActivePlayerFileData.Path`,
+so a created duplicate-name character's `Zealot2.plr` is the one removed),
+falling back to the unsuffixed name path (`save::player_path_for_name`) for a
+disk-less stand-in — and rides `save_list::erase_player` (the
 `Main.ErasePlayer` shape — a superset of the two files the C# removes: the
 folder side is the map sidecar dir); the session draft resets (the
 `new PlayerFileData()` stand-in). The erase is `cfg(not(test))` — the
@@ -77769,10 +77813,16 @@ respawn-family FINAL census"); this section records the deviations.
   `Main.playerPathName` (`Main.cs:2857` = `ActivePlayerFileData.Path`) then
   `path + ".bak"` (`Player.cs:38795-38802`). `backup_path` is the STRING
   CONCAT (`Belsin.plr.bak`), not a `with_extension` swap — the C# uses the
-  concat at `:54732`/`:38799`/`:55873`. The path resolves through
-  `save::default_player_path(session_draft.name)` — the same path
-  `save_created_character` writes. A disk-less session stand-in resolves a
-  non-existent path, so the `Exists` guard deletes nothing (the C# shape).
+  concat at `:54732`/`:38799`/`:55873`. The path is the bound file:
+  `App::play_player` (`Main.ActivePlayerFileData.Path`) first — the created
+  character's `CreateAndSave` path, which `Main.GetPlayerPathFromName`
+  (`Main.cs:4835-4843`) may have suffixed (`Zealot2.plr`) — with
+  `save::player_path_for_name(session_draft.name)` (the unsuffixed base name)
+  as the disk-less stand-in fallback. A fresh `GetPlayerPathFromName` walk
+  must NOT run here: with the bound file present it would resolve the next
+  free number and delete a different character. A disk-less session stand-in
+  resolves a non-existent path, so the `Exists` guard deletes nothing (the
+  C# shape).
 **Deviation 1 — the recycle bin.** `FileUtilities.Delete` without
 `forceDeleteFile` routes to `IPathService.MoveToRecycleBin`
 (`FileUtilities.cs:23-37`); the port deletes outright. The same deviation
@@ -93758,3 +93808,44 @@ justHit clear, find_frame, contact; covers the spider's 240-tick
 self-destruct, the Horseman's 481st-tick lob, the floater's 480-tick
 teleport), the style-95 zero-draw census through the transform, and the
 ten-arm retirement guard (`catch_unwind`, "rides the style axis").
+
+## The in-game manage-controls panel (F18, 2026-11-29)
+
+The in-game options window's `Keybinds` row now opens the real
+`UIManageControls` screen (`IngameOptions.cs:252-256` → `Close()` +
+`IngameFancyUI.OpenKeybinds()`, `IngameFancyUI.cs:56-60`), drawn and clicked by
+`crates/tr-app/src/ui/manage_controls.rs::draw_screen` / `click_screen` from the
+styles and row tables of `UIManageControls.OnInitialize` (`:131-266`),
+`AssembleBindPanels` (`:269-315`) and `CreateElementGroup` (`:388-433`). Five
+deliberate deviations:
+
+1. **Hosting.** The C# opens a full-screen fancy `UIState`; the port has no
+   retained `UIState` stack, so the panel is hosted inside `IngameOptions`
+   (`controls_open`). `Back` (`GoBackClick`, `:937-941`) closes the options
+   window too, returning straight to gameplay as `IngameFancyUI.Close()` does.
+2. **Scroll input.** `app/loop.rs`'s wheel chain has no generic UI hook and is
+   another lane's file, so the bind list scrolls with PageUp/PageDown, Home/End
+   and a scrollbar-track click. The mouse wheel is not wired to the panel.
+3. **Chrome sheets.** `Settings_Inputs`, `Settings_Inputs_2` and
+   `Settings_Toggle` are not in `assets::Lookups`; the keyboard/gamepad and
+   gameplay/menu cells draw their labels as text, and the toggle row draws a box
+   instead of the two-frame switch sheet.
+4. **Glyph tags.** The port has no controller-glyph font pages, so gamepad
+   values join the raw trigger names (`A`/`B`/…) rather than the C#'s `[g:N]`
+   glyph tags (`GlyphTagHandler.cs:169-182`).
+5. **Rebind capture.** `PlayerInput.ListenFor` is unported; a plain bind row's
+   click is consumed (as `UIKeybindingListItem.OnClickMethod` consumes it) but
+   the bind does not enter the listening state, so values cannot be changed yet.
+
+The display block is now persisted in the vanilla shape — `Fullscreen`,
+`WindowMaximized`, `WindowBorderless`, `DisplayWidth`, `DisplayHeight`
+(`Main.cs:4111-4129` / `:4292-4320`, `Settings::{fullscreen, window_maximized,
+window_borderless, display_width, display_height}`). The in-game helpers write
+them on every toggle (`ui/ingame_options.rs::{toggle_fullscreen,
+cycle_resolution, toggle_borderless, apply_display, sync_display}`), and the
+first `settings.save()` after a click persists them. `DisplayState` keeps the
+*pending windowed* resolution across a fullscreen excursion, exactly like
+`Main.PendingResolutionWidth/Height`. The boot application (creating the window
+fullscreen/borderless/at the persisted size) lives in `app/loop.rs::resumed`
+and is a hand-off to that file's owner.
+

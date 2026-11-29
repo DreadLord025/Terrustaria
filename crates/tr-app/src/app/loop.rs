@@ -14,7 +14,7 @@ use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::app::flow::FrontScreenBehaviours;
 use crate::app::App;
@@ -29,15 +29,166 @@ use crate::ui::pointer::PointerEvent;
 /// **that** an element is under the pointer, not which one.
 const SCROLL_UI: u32 = 0;
 
+/// The fixed title used only when the `GameTitle` localization category is
+/// absent (no `Terraria.Localization.Content.*.json` resources registered —
+/// the offline/portable launch).
+fn fallback_window_title() -> String {
+    format!("Terraria {} (Rust port)", crate::GAME_VERSION)
+}
+
+/// `Lang.GetRandomGameTitle` (`Lang.cs:295-297`):
+/// `Language.RandomFromCategory("GameTitle").Value` — one entry of the hidden
+/// title table (`decompiled/Terraria.Localization.Content.<culture>.json`,
+/// `"GameTitle"`), picked with `LanguageManager.RandomFromCategory`'s
+/// `random.Next(value.Count)` (`LanguageManager.cs:413-420`).
+///
+/// The C# stream is the bare `Main.rand`; when it is null the engine seeds it
+/// from the wall clock (`Main.cs:6461-6463`,
+/// `Main.rand = new UnifiedRandom((int)DateTime.Now.Ticks)`), so the title
+/// differs every launch. The port mirrors that seed here instead of advancing
+/// the deterministic world-seeded `NamedRngs::global()` stream: the title is
+/// load-time presentation, and shifting the world stream would break the
+/// deterministic world/screenshot invariants for no visible gain.
+fn window_title() -> String {
+    const CATEGORY: &str = "GameTitle";
+    let count = crate::lang::category_size(CATEGORY);
+    if count == 0 {
+        return fallback_window_title();
+    }
+    let ticks = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i32);
+    let mut rng = tr_core::UnifiedRandom::new(ticks);
+    let index = rng.next_max(count as i32) as usize;
+    let title = crate::lang::random_from_category(CATEGORY, index);
+    if title.is_empty() {
+        fallback_window_title()
+    } else {
+        title
+    }
+}
+
+/// `TR_SHOT`/`TR_BENCH` (and the `TR_WINDOWED=1` dev escape hatch) keep the
+/// legacy 1600×900 windowed start so the deterministic capture baselines and
+/// benchmark numbers stay resolution-stable.
+fn deterministic_windowed() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        crate::env::shot_set()
+            || crate::env::bench_frames().is_some()
+            || std::env::var_os("TR_WINDOWED").is_some()
+    })
+}
+
+/// The boot window state `resumed` derives from the persisted display block
+/// (`Main.LoadSettings`, `Main.cs:4291-4327`) before any window exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BootWindowMode {
+    /// `TR_SHOT`/`TR_BENCH`/`TR_WINDOWED=1`: 1600×900, decorated, no override.
+    DeterministicWindowed,
+    /// `Main.startFullscreen` (`Main.cs:4292`, applied by `FullscreenStartup`,
+    /// `:66439-66447`): the fullscreen arm of `SetDisplayMode` (`:66268-66390`).
+    Fullscreen,
+    /// `screenBorderless && screenMaximized` — vanilla's first-run default
+    /// (`Main.cs:67004-67005`), which `SetDisplayModeAsBorderless`
+    /// (`:52315-52338`) sizes to the monitor: borderless on the whole screen.
+    BorderlessFullscreen,
+    /// `screenBorderless` at the saved `DisplayWidth/DisplayHeight`
+    /// (`Main.cs:4316-4327`).
+    BorderlessWindow { width: u32, height: u32 },
+    /// `WindowMaximized` on a decorated form (`Main.cs:4293`, `:4305-4309`).
+    MaximizedWindow { width: u32, height: u32 },
+    /// The plain decorated window at the saved size (`Main.cs:4310-4313`).
+    Windowed { width: u32, height: u32 },
+}
+
+/// Resolve the boot window mode from the persisted display block.
+///
+/// Order follows `LoadSettings` (`Main.cs:4291-4327`): the deterministic
+/// harness override first, then `startFullscreen`, then the borderless form
+/// style (`screenBorderless` wins over `screenMaximized`, `:4301-4309`), then
+/// the saved `DisplayWidth/DisplayHeight`. `window_maximized` is not part of
+/// `DisplayState` (it is not a pending pair, see
+/// `ui::ingame_options::DisplayState::write_to`), so it is passed separately.
+fn boot_window_mode(
+    display: &crate::ui::ingame_options::DisplayState,
+    maximized: bool,
+    deterministic: bool,
+) -> BootWindowMode {
+    if deterministic {
+        return BootWindowMode::DeterministicWindowed;
+    }
+    if display.fullscreen {
+        return BootWindowMode::Fullscreen;
+    }
+    let width = display.width.max(1);
+    let height = display.height.max(1);
+    if display.borderless {
+        if maximized {
+            // `screenBorderless` + `screenMaximized`: the borderless form is
+            // styled first and fills the monitor (`:4301-4304`,
+            // `SetDisplayModeAsBorderless` `:52315-52338`).
+            BootWindowMode::BorderlessFullscreen
+        } else {
+            BootWindowMode::BorderlessWindow { width, height }
+        }
+    } else if maximized {
+        BootWindowMode::MaximizedWindow { width, height }
+    } else {
+        BootWindowMode::Windowed { width, height }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
 
-        let mut attrs = Window::default_attributes()
-            .with_title(format!("Terraria {} (Rust port)", crate::GAME_VERSION))
-            .with_inner_size(PhysicalSize::new(1600, 900));
+        // `Main.LoadSettings`' display block (`Main.cs:4291-4327`): the saved
+        // `Fullscreen` / `WindowMaximized` / `WindowBorderless` / `DisplayWidth`
+        // / `DisplayHeight` decide the boot window. Vanilla's first-run default
+        // is `borderless && maximized`, which its `SetBorderlessFormStyle` +
+        // `SetDisplayModeAsBorderless` arms turn into a borderless window
+        // covering the whole monitor (`Main.cs:67004-67005`, `:4301-4304`,
+        // `:52315-52338`). The fullscreen arm follows the landed runtime
+        // toggle (`ui::ingame_options::apply_display`), so a settings change
+        // and a relaunch land in the same window state.
+        let display = crate::ui::ingame_options::DisplayState::from_settings(&self.settings);
+        let mode = boot_window_mode(
+            &display,
+            self.settings.window_maximized,
+            deterministic_windowed(),
+        );
+        // `Main.SetTitle` (`Main.cs:6382-6399`, deferred to the menu by
+        // `Main.changeTheTitle` at `:16896-16900`) replaces the sprite-batch
+        // splash title with `Lang.GetRandomGameTitle()`; the port has no
+        // authored splash window, so the one title it ever shows is the
+        // randomized one (the fixed fallback survives only for a launch with
+        // no localization resources).
+        let mut attrs = Window::default_attributes().with_title(window_title());
+        attrs = match mode {
+            BootWindowMode::DeterministicWindowed => {
+                attrs.with_inner_size(PhysicalSize::new(1600, 900))
+            }
+            BootWindowMode::Fullscreen | BootWindowMode::BorderlessFullscreen => {
+                // winit's borderless arm is the same window state as vanilla's
+                // borderless form and still delivers `Resized` when the monitor
+                // layout changes. `fullscreen=true` uses the same arm as the
+                // settings page's `apply_display` (`:50218-50223`); the saved
+                // windowed size stays the restore size in `DisplayState`.
+                attrs.with_fullscreen(Some(Fullscreen::Borderless(event_loop.primary_monitor())))
+            }
+            BootWindowMode::BorderlessWindow { width, height } => attrs
+                .with_decorations(false)
+                .with_inner_size(PhysicalSize::new(width, height)),
+            BootWindowMode::MaximizedWindow { width, height } => attrs
+                .with_inner_size(PhysicalSize::new(width, height))
+                .with_maximized(true),
+            BootWindowMode::Windowed { width, height } => {
+                attrs.with_inner_size(PhysicalSize::new(width, height))
+            }
+        };
         // Window/taskbar icon, extracted from the repo-root `app.ico` by `build.rs`.
         if let Ok(img) =
             image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")))
@@ -138,6 +289,14 @@ impl ApplicationHandler for App {
                     gpu.resize(size);
                 }
             }
+            // `Main.SetResolution` keeps `Main.screenWidth/Height` in step with
+            // the backbuffer (`Main.cs:66388-66391`); the port's equivalent is
+            // `Gpu.config`. A DPI/monitor change can arrive as
+            // `ScaleFactorChanged` without a matching `Resized`, so re-read the
+            // live client rect here as well.
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.sync_surface_size();
+            }
             // `FocusHelper.IsSelectedApplication = Main.instance.IsActive`
             // (`FocusHelper.cs:135-136`, the Windows form refinement aside):
             // the window's focus is the pause source's input. `frame()`'s
@@ -147,6 +306,15 @@ impl ApplicationHandler for App {
                 self.window_focused = focused;
             }
             WindowEvent::RedrawRequested => {
+                // Re-anchor before the frame: the whole immediate-mode UI root
+                // (`ui::state_root::root_rect([0, 0, screen])`) and every
+                // per-screen `uistate::resolve` derive from
+                // `App::screen_size()` = `Gpu.config`. A stale config lays the
+                // front end out for the OLD height on the NEW surface, which
+                // anchors it high in the window — the maximize/restore shift.
+                // `Resized` covers the normal path; this guard closes the
+                // `ScaleFactorChanged`/missed-event paths.
+                self.sync_surface_size();
                 self.frame();
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -989,6 +1157,29 @@ impl App {
         self.map_binds[action.index()].as_str() == crate::input_map::key_name(code)
     }
 
+    /// Re-anchor the swapchain to the window's live client rect. The front-end
+    /// layout root is `ui::state_root::root_rect([0, 0, screen])` with
+    /// `screen = App::screen_size()` = `Gpu.config` (`world_sim::camera`),
+    /// mirroring `UserInterface.GetDimensions()`'s
+    /// `PlayerInput.OriginalScreenSize` (`UserInterface.cs:332-336`) and
+    /// `Main.SetResolution`'s `screenWidth/Height` write
+    /// (`Main.cs:66388-66391`). `WindowEvent::Resized` normally feeds
+    /// `Gpu::resize`; this guard also covers `ScaleFactorChanged` (maximize on a
+    /// scaled display, monitor moves) so the layout never resolves against a
+    /// stale height.
+    pub(crate) fn sync_surface_size(&mut self) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        let size = window.inner_size();
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        if size.width != gpu.config.width || size.height != gpu.config.height {
+            gpu.resize(size);
+        }
+    }
+
     /// S1-P-i54 + W4-g53 doc-sweep — the hotbar wheel arm's gate:
     /// `Player.cs:25203-25212` routes the wheel to `HandleHotbarControls`
     /// only with the inventory closed (and no map/capture/hair window — the
@@ -1329,7 +1520,6 @@ impl App {
                 }
             }
             KeyCode::F1 => self.debug = !self.debug,
-            KeyCode::F4 => self.debug_overlay = !self.debug_overlay,
             KeyCode::F3 => {
                 #[cfg(feature = "debug")]
                 crate::debug_panel::handle_key(self, KeyCode::F3);
@@ -2001,6 +2191,107 @@ mod tests {
         app.diag_key(KeyCode::F11, true);
         assert!(app.hide_ui, "F11 has no chat gate");
         assert_eq!(app.audio.played_count(), before + 1);
+    }
+
+    /// Item A2 — the port's F4 debug window is retired. F4 must leave the
+    /// legacy `debug_overlay` latch untouched; F1 (the remaining debug
+    /// overlay, another lane's restyle) still toggles `debug`.
+    #[test]
+    fn f4_is_no_longer_a_debug_window_binding() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(!app.debug_overlay);
+        app.world_key(KeyCode::F4);
+        assert!(!app.debug_overlay, "F4 must not open a debug window");
+        app.debug = false;
+        app.world_key(KeyCode::F1);
+        assert!(app.debug, "F1 remains the debug overlay");
+    }
+
+    /// Item A3 — `Lang.GetRandomGameTitle` (`Lang.cs:295-297`) →
+    /// `Language.RandomFromCategory("GameTitle")` (`LanguageManager.cs:413-420`):
+    /// the title is one of the shipped rows; the fixed fallback is only the
+    /// no-category arm (a launch with no localization resources).
+    #[test]
+    fn the_window_title_reads_the_game_title_category() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let fallback = format!("Terraria {} (Rust port)", crate::GAME_VERSION);
+        let title = window_title();
+        let size = crate::lang::category_size("GameTitle");
+        if size == 0 {
+            assert_eq!(title, fallback, "no resources: the fixed fallback");
+        } else {
+            // Every shipped `GameTitle` row starts with `Terraria`; the fixed
+            // fallback also does, so the `ne` is what proves the random row
+            // came from the category rather than the fallback arm.
+            assert!(title.starts_with("Terraria"), "got {title:?}");
+            assert!(!title.is_empty());
+            assert_ne!(title, fallback, "the category replaces the fixed title");
+            assert!(
+                crate::lang::random_from_category("GameTitle", 0).starts_with("Terraria"),
+                "the category resolves through the manager"
+            );
+        }
+    }
+
+    /// Item A1b — the boot window derives from the persisted display block
+    /// (`Main.cs:4291-4327`): vanilla's `borderless && maximized` default fills
+    /// the monitor, `fullscreen` takes the fullscreen arm, a borderless window
+    /// without maximize uses the saved size, and the harness override wins.
+    #[test]
+    fn boot_window_mode_reads_the_persisted_display_block() {
+        let mut d = crate::ui::ingame_options::DisplayState::from_settings(
+            &crate::settings::Settings::default(),
+        );
+        // Vanilla's first-run defaults (`Main.cs:67004-67005`).
+        assert!(!d.fullscreen && d.borderless);
+        assert_eq!(
+            boot_window_mode(&d, true, false),
+            BootWindowMode::BorderlessFullscreen,
+            "borderless + maximized fills the monitor"
+        );
+        // A borderless window without maximize uses the saved display size.
+        d.width = 1920;
+        d.height = 1080;
+        assert_eq!(
+            boot_window_mode(&d, false, false),
+            BootWindowMode::BorderlessWindow {
+                width: 1920,
+                height: 1080
+            }
+        );
+        // `startFullscreen` takes the fullscreen arm regardless of maximize.
+        d.fullscreen = true;
+        assert_eq!(
+            boot_window_mode(&d, true, false),
+            BootWindowMode::Fullscreen
+        );
+        // Decorated: the plain and maximized arms (`Main.cs:4305-4313`).
+        d.fullscreen = false;
+        d.borderless = false;
+        assert_eq!(
+            boot_window_mode(&d, false, false),
+            BootWindowMode::Windowed {
+                width: 1920,
+                height: 1080
+            }
+        );
+        assert_eq!(
+            boot_window_mode(&d, true, false),
+            BootWindowMode::MaximizedWindow {
+                width: 1920,
+                height: 1080
+            }
+        );
+        // The deterministic harness override wins over every persisted state.
+        d.fullscreen = true;
+        d.borderless = true;
+        assert_eq!(
+            boot_window_mode(&d, true, true),
+            BootWindowMode::DeterministicWindowed
+        );
     }
 }
 

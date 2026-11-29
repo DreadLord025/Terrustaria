@@ -18,6 +18,31 @@ pub struct Settings {
     pub auto_save: bool,
     /// `Main.autoPause`.
     pub auto_pause: bool,
+    /// `Main.graphics.IsFullScreen`, persisted as `"Fullscreen"` (`Put`
+    /// `Main.cs:4111`) and read back into `Main.startFullscreen` (`Get`
+    /// `:4292`) — the boot `Main.FullscreenStartup()` arm (`:66439-66447`).
+    /// The static default is **false** (`Main.cs:2149`, a plain static bool).
+    pub fullscreen: bool,
+    /// `Main.screenMaximized`, persisted as `"WindowMaximized"` (`Put`
+    /// `Main.cs:4112`, `Get` `:4293`). Static default **true**
+    /// (`Main.cs:67004`); applied only when neither borderless nor fullscreen
+    /// (`:4305-4309`).
+    pub window_maximized: bool,
+    /// `Main.screenBorderless`, persisted as `"WindowBorderless"` (`Put`
+    /// `Main.cs:4113`, `Get` `:4294`, mirrored into
+    /// `Main.PendingBorderlessState` at `:4296`). Static default **true**
+    /// (`Main.cs:67005`): vanilla's first run is a borderless window covering
+    /// the monitor (`SetDisplayModeAsBorderless`, `:52315-52338`).
+    pub window_borderless: bool,
+    /// `Main.graphics.PreferredBackBufferWidth`, persisted as `"DisplayWidth"`
+    /// (`Put` `Main.cs:4115/4128`, `Get` `:4316-4318` into
+    /// `Main.LastLoadedResolution`). The C# seeds the local from the live
+    /// backbuffer before the `Get`, so a missing key keeps the window size; the
+    /// port's boot window is 1600x900 (`app/loop.rs`).
+    pub display_width: i32,
+    /// `Main.graphics.PreferredBackBufferHeight` — `"DisplayHeight"` (`Put`
+    /// `Main.cs:4129`, `Get` `:4317-4319`).
+    pub display_height: i32,
     /// `Main.mapEnabled`.
     pub map_enabled: bool,
     /// `Main.HidePassword`. Vanilla persists it under `"HidePasswords"` — plural
@@ -294,6 +319,16 @@ impl Default for Settings {
             language: "en-US".to_string(),
             auto_save: true,
             auto_pause: false,
+            // The display statics: `Main.startFullscreen` is a plain bool
+            // (default false, `Main.cs:2149`), `screenMaximized`/`screenBorderless`
+            // are true (`Main.cs:67004-67005`); the pending resolution is the
+            // live backbuffer at `LoadSettings` time — the port's boot window is
+            // 1600x900 (`app/loop.rs`).
+            fullscreen: false,
+            window_maximized: true,
+            window_borderless: true,
+            display_width: 1600,
+            display_height: 900,
             map_enabled: true,
             hide_password: false,
             // `Main.SettingPlayWhenUnfocused = false` (`Main.cs:66512`).
@@ -370,16 +405,16 @@ impl Settings {
     /// `Documents/My Games/Terrustaria/config.json` — the game root, not `Worlds/`,
     /// matching `Main.SaveSettings`' location in the original.
     pub fn path() -> Option<PathBuf> {
-        tr_core::save::default_world_dir().and_then(|d| {
-            d.parent().map(|root| root.join("config.json"))
-        })
+        tr_core::save::default_world_dir()
+            .and_then(|d| d.parent().map(|root| root.join("config.json")))
     }
 
     /// `Main.UIScale`'s *used* value: the setter clamps the wanted value down to
     /// `UIScaleMax` and never below it (`Main.cs:2563-2572`). See
     /// [`ui_scale_max`].
     pub fn applied_ui_scale(&self, real_screen_w: f32, real_screen_h: f32) -> f32 {
-        self.ui_scale.min(ui_scale_max(real_screen_w, real_screen_h))
+        self.ui_scale
+            .min(ui_scale_max(real_screen_w, real_screen_h))
     }
 
     /// The vanilla launch-argument arms this port consumes
@@ -452,6 +487,23 @@ impl Settings {
             match key {
                 "AutoSave" => me.auto_save = boolean(value),
                 "AutoPause" => me.auto_pause = boolean(value),
+                // `Main.cs:4111-4129` (`SaveSettings`) / `:4292-4319`
+                // (`LoadSettings`): the display block is three bools + two ints.
+                // The ints are `Preferences.Get`'s `Convert.ChangeType` parse; a
+                // malformed token keeps the default (the `Get` failure arm).
+                "Fullscreen" => me.fullscreen = boolean(value),
+                "WindowMaximized" => me.window_maximized = boolean(value),
+                "WindowBorderless" => me.window_borderless = boolean(value),
+                "DisplayWidth" => {
+                    if let Ok(v) = value.trim_matches(',').parse::<i32>() {
+                        me.display_width = v;
+                    }
+                }
+                "DisplayHeight" => {
+                    if let Ok(v) = value.trim_matches(',').parse::<i32>() {
+                        me.display_height = v;
+                    }
+                }
                 // `configuration.Put("Language", Language.ActiveCulture.Name)`
                 // (`Main.cs:4099`) writes a quoted string.
                 "Language" => {
@@ -505,8 +557,7 @@ impl Settings {
                 // `configuration.Get("BackgroundParallax", ref Main.bgScroll)`
                 // (`Main.cs:4407`); the slider only writes 0..=100 (`:51642`).
                 "BackgroundParallax" => {
-                    me.parallax_scroll =
-                        value.parse().unwrap_or(me.parallax_scroll).min(100)
+                    me.parallax_scroll = value.parse().unwrap_or(me.parallax_scroll).min(100)
                 }
                 "FrameSkipMode" => me.frame_skip = value.parse().unwrap_or(me.frame_skip).min(2),
                 // `LoadSettings` casts the stored int to the enum unchecked —
@@ -541,9 +592,7 @@ impl Settings {
                 // back at `:4543`; the port's old key was `"TilesSwayInWind"`.
                 "SettingsEnabled_TilesSwayInWind" => me.tiles_sway = boolean(value),
                 "TilesSwayInWind" => me.tiles_sway = boolean(value),
-                "Zoom" => {
-                    me.zoom = value.parse::<f32>().unwrap_or(me.zoom).clamp(1.0, 2.0)
-                }
+                "Zoom" => me.zoom = value.parse::<f32>().unwrap_or(me.zoom).clamp(1.0, 2.0),
                 // `configuration.Put("UIScale", Main._uiScaleWanted)`
                 // (`Main.cs:4201`), read back by `Main.UIScale =
                 // configuration.Get("UIScale", GetScaling())` (`:4487`). The
@@ -561,9 +610,7 @@ impl Settings {
                 "AmbientVolume" => me.ambient_volume = value.parse().unwrap_or(me.ambient_volume),
                 "VolumeMusic" => me.music_volume = value.parse().unwrap_or(me.music_volume),
                 "MusicVolume" => me.music_volume = value.parse().unwrap_or(me.music_volume),
-                "MapScale" => {
-                    me.map_scale = value.parse::<f32>().unwrap_or(1.0).clamp(0.5, 1.0)
-                }
+                "MapScale" => me.map_scale = value.parse::<f32>().unwrap_or(1.0).clamp(0.5, 1.0),
                 "MinimapFrame" => {
                     // `Preferences.Put` writes `"MinimapFrame": "Default"`
                     // (`MinimapFrameManager.cs:18`); the string runs between
@@ -713,8 +760,7 @@ impl Settings {
                 // at `:4551`); the byte clamps to the four enum values, whose
                 // `_` arms render anything above as Detailed anyway.
                 "PortraitPreference" => {
-                    me.portrait_preference =
-                        value.parse().unwrap_or(me.portrait_preference).min(3)
+                    me.portrait_preference = value.parse().unwrap_or(me.portrait_preference).min(3)
                 }
                 // `BigProgressBarSystem.Configuration_Save` writes
                 // `"ShowBossBarHealthText"` (`BigProgressBarSystem.cs:231`),
@@ -727,9 +773,7 @@ impl Settings {
                 "FlashyEffectsInterface" => me.flashy_effects_interface = boolean(value),
                 // `configuration.Put("SettingsEnabled_OpaqueBoxBehindTooltips",
                 // ...)` (`Main.cs:4155`, read back at `:4542`).
-                "SettingsEnabled_OpaqueBoxBehindTooltips" => {
-                    me.opaque_tooltip_box = boolean(value)
-                }
+                "SettingsEnabled_OpaqueBoxBehindTooltips" => me.opaque_tooltip_box = boolean(value),
                 // `configuration.Get("ShowLoadoutShareHint", ref
                 // Player.Settings.ShowLoadoutShareHint)` (`Main.cs:4553`);
                 // the static-ctor default true (`Player.cs:412`) survives a
@@ -739,10 +783,11 @@ impl Settings {
                 // binds (`:4596-4600`). A name the reader does not know keeps
                 // the row's default, like the vanilla `Get` leaving the field
                 // untouched when the key is absent.
-                "KeyUp" | "KeyLeft" | "KeyDown" | "KeyRight" | "KeyJump"
-                | "KeyThrowItem" | "KeyQuickHeal" | "KeyQuickMana" | "KeyQuickBuff"
-                | "KeyUseHook" | "KeyAutoSelect" | "KeyInventory" | "KeySmartCursor"
-                | "KeyMount" => me.set_keybind(key, json_bare_string(value)),
+                "KeyUp" | "KeyLeft" | "KeyDown" | "KeyRight" | "KeyJump" | "KeyThrowItem"
+                | "KeyQuickHeal" | "KeyQuickMana" | "KeyQuickBuff" | "KeyUseHook"
+                | "KeyAutoSelect" | "KeyInventory" | "KeySmartCursor" | "KeyMount" => {
+                    me.set_keybind(key, json_bare_string(value))
+                }
                 "KeyMapStyle" | "KeyFullscreenMap" | "KeyMapZoomIn" | "KeyMapZoomOut"
                 | "KeyMapAlphaUp" | "KeyMapAlphaDown" => {
                     me.set_map_bind(key, json_bare_string(value))
@@ -772,6 +817,8 @@ impl Settings {
     pub fn to_json(&self) -> String {
         format!(
             "{{\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"Language\": \"{}\",\n  \
+             \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
+             \"WindowBorderless\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
              \"MapEnabled\": {},\n  \
              \"HidePasswords\": {},\n  \"PlayWhenUnfocused\": {},\n  \"ShowItemText\": {},\n  \
              \"InvasionBarMode\": {},\n  \"PlacementPreview\": {},\n  \
@@ -805,6 +852,11 @@ impl Settings {
             self.auto_save,
             self.auto_pause,
             self.language,
+            self.fullscreen,
+            self.window_maximized,
+            self.window_borderless,
+            self.display_width,
+            self.display_height,
             self.map_enabled,
             self.hide_password,
             self.play_when_unfocused,
@@ -1106,11 +1158,67 @@ mod tests {
         assert!(!back.reduced_max_liquids, "launch-only, never persisted");
     }
 
+    /// `Main.SaveSettings`'s display block (`Main.cs:4111-4113`, `:4128-4129`) and
+    /// `LoadSettings`'s read-back (`:4292-4320`): the vanilla key names, the
+    /// static defaults and `Preferences.Get`'s keep-the-default parse failure.
+    #[test]
+    fn the_display_block_reads_the_vanilla_keys() {
+        // `screenMaximized`/`screenBorderless` are true (`Main.cs:67004-67005`),
+        // `startFullscreen` is a plain false bool (`:2149`); the pending size is
+        // the boot backbuffer (the port's 1600x900, `app/loop.rs`).
+        let d = Settings::default();
+        assert!(!d.fullscreen);
+        assert!(d.window_maximized);
+        assert!(d.window_borderless);
+        assert_eq!((d.display_width, d.display_height), (1600, 900));
+        // The vanilla names.
+        let s = Settings::parse(
+            "{\n  \"Fullscreen\": true,\n  \"WindowMaximized\": false,\n  \
+             \"WindowBorderless\": false,\n  \"DisplayWidth\": 1920,\n  \
+             \"DisplayHeight\": 1080\n}\n",
+        );
+        assert!(s.fullscreen);
+        assert!(!s.window_maximized);
+        assert!(!s.window_borderless);
+        assert_eq!((s.display_width, s.display_height), (1920, 1080));
+        // A malformed int keeps the default (the `Get` Convert.ChangeType arm).
+        let bad = Settings::parse("\"DisplayWidth\": NULL,\n\"DisplayHeight\": 9.5\n");
+        assert_eq!((bad.display_width, bad.display_height), (1600, 900));
+        // The writer emits each vanilla key exactly once.
+        let json = s.to_json();
+        for key in [
+            "Fullscreen",
+            "WindowMaximized",
+            "WindowBorderless",
+            "DisplayWidth",
+            "DisplayHeight",
+        ] {
+            assert_eq!(
+                json.matches(&format!("\"{key}\"")).count(),
+                1,
+                "`{key}` is written once"
+            );
+        }
+        // ... and round-trips through the whole-file parse.
+        let back = Settings::parse(&json);
+        assert_eq!(back.fullscreen, s.fullscreen);
+        assert_eq!(back.window_maximized, s.window_maximized);
+        assert_eq!(back.window_borderless, s.window_borderless);
+        assert_eq!(back.display_width, s.display_width);
+        assert_eq!(back.display_height, s.display_height);
+    }
+
     #[test]
     fn json_round_trips() {
         let mut s = Settings::default();
         s.auto_save = false;
         s.auto_pause = true;
+        // `Main.cs:4111-4129`: the display block.
+        s.fullscreen = true;
+        s.window_maximized = false;
+        s.window_borderless = false;
+        s.display_width = 1280;
+        s.display_height = 720;
         s.map_enabled = false;
         s.hide_password = true;
         s.event_progress = 2;
@@ -1154,6 +1262,12 @@ mod tests {
         let back = Settings::parse(&s.to_json());
         assert_eq!(back.auto_save, s.auto_save);
         assert_eq!(back.auto_pause, s.auto_pause);
+        // `Main.cs:4111-4129`: the display block round-trips.
+        assert_eq!(back.fullscreen, s.fullscreen);
+        assert_eq!(back.window_maximized, s.window_maximized);
+        assert_eq!(back.window_borderless, s.window_borderless);
+        assert_eq!(back.display_width, s.display_width);
+        assert_eq!(back.display_height, s.display_height);
         assert_eq!(back.map_enabled, s.map_enabled);
         assert_eq!(back.hide_password, s.hide_password);
         assert_eq!(back.event_progress, s.event_progress);
@@ -1223,8 +1337,7 @@ mod tests {
         }
         assert_eq!(back.resource_packs, s.resource_packs);
         // A non-array value keeps the `new JArray()` default (`:6525`).
-        let v: serde_json::Value =
-            serde_json::from_str("{\"ResourcePacks\": 7}").unwrap();
+        let v: serde_json::Value = serde_json::from_str("{\"ResourcePacks\": 7}").unwrap();
         assert!(!v["ResourcePacks"].is_array());
     }
 
@@ -1257,7 +1370,8 @@ mod tests {
 
     #[test]
     fn unknown_keys_and_garbage_are_ignored() {
-        let s = Settings::parse("{\n \"Nope\": true,\n \"AutoSave\": false,\n \"LightingMode\": 9\n}");
+        let s =
+            Settings::parse("{\n \"Nope\": true,\n \"AutoSave\": false,\n \"LightingMode\": 9\n}");
         assert!(!s.auto_save);
         // Vanilla would cast 9 to an undefined mode (`Main.cs:4403`); the port
         // keeps the default instead (see the `"LightingMode"` arm).
@@ -1311,7 +1425,10 @@ mod tests {
         // `configuration.Put("CraftFromNearbyChests",
         // Player.Settings.CraftFromNearbyChests)` (`Main.cs:4213`) — the field
         // existed with no key, so it never survived a config round-trip.
-        assert!(Settings::default().craft_from_nearby_chests, "Player.cs:406");
+        assert!(
+            Settings::default().craft_from_nearby_chests,
+            "Player.cs:406"
+        );
         for stored in [true, false] {
             let text = format!("{{\n \"CraftFromNearbyChests\": {stored}\n}}");
             let s = Settings::parse(&text);
@@ -1344,7 +1461,10 @@ mod tests {
             assert!(s.craft_from_nearby_chests, "{good} is truthy");
         }
         // A key absent from the file leaves the default alone.
-        assert!(Settings::parse("{}").craft_from_nearby_chests, "Player.cs:406");
+        assert!(
+            Settings::parse("{}").craft_from_nearby_chests,
+            "Player.cs:406"
+        );
     }
 
     #[test]
@@ -1583,9 +1703,15 @@ mod tests {
         // singular before the parity pass, so both spellings load.
         for spelling in ["HidePasswords", "HidePassword"] {
             let text = format!("{{\n  \"{spelling}\": true\n}}");
-            assert!(Settings::parse(&text).hide_password, "{spelling}: true reads");
+            assert!(
+                Settings::parse(&text).hide_password,
+                "{spelling}: true reads"
+            );
             let text = format!("{{\n  \"{spelling}\": false\n}}");
-            assert!(!Settings::parse(&text).hide_password, "{spelling}: false reads");
+            assert!(
+                !Settings::parse(&text).hide_password,
+                "{spelling}: false reads"
+            );
         }
     }
 
@@ -1644,10 +1770,15 @@ mod tests {
             "an absent row keeps the default"
         );
         // An unreadable name keeps the default rather than going dead.
-        let back = Settings::parse("{
+        let back = Settings::parse(
+            "{
   \"KeyJump\": \"NotAKey\"
-}");
-        assert_eq!(back.keybinds[crate::input_map::Action::Jump.index()], "Space");
+}",
+        );
+        assert_eq!(
+            back.keybinds[crate::input_map::Action::Jump.index()],
+            "Space"
+        );
     }
 
     /// W4-f28 salvage (research/128 §5-e16.4, e16
@@ -1806,8 +1937,14 @@ mod tests {
         // port's own (documented, not a vanilla `Get`), and they must survive
         // the rename unchanged for both spellings.
         for key in ["GraphicsQuality", "Quality"] {
-            assert_eq!(Settings::parse(&format!("{{\n \"{key}\": 9\n}}")).quality, 3);
-            assert_eq!(Settings::parse(&format!("{{\n \"{key}\": 255\n}}")).quality, 3);
+            assert_eq!(
+                Settings::parse(&format!("{{\n \"{key}\": 9\n}}")).quality,
+                3
+            );
+            assert_eq!(
+                Settings::parse(&format!("{{\n \"{key}\": 255\n}}")).quality,
+                3
+            );
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": \"x\"\n}}")).quality,
                 0,
@@ -1815,7 +1952,10 @@ mod tests {
             );
         }
         for key in ["InvasionBarMode", "InvasionProgressMode"] {
-            assert_eq!(Settings::parse(&format!("{{\n \"{key}\": 3\n}}")).event_progress, 2);
+            assert_eq!(
+                Settings::parse(&format!("{{\n \"{key}\": 3\n}}")).event_progress,
+                2
+            );
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": \"x\"\n}}")).event_progress,
                 2,
@@ -1825,9 +1965,13 @@ mod tests {
         for key in ["VolumeMusic", "MusicVolume"] {
             // Garbage falls back to the previous/default value, as before.
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": \"loud\"\n}}")).music_volume, 1.0
+                Settings::parse(&format!("{{\n \"{key}\": \"loud\"\n}}")).music_volume,
+                1.0
             );
-            assert_eq!(Settings::parse(&format!("{{\n \"{key}\": 0\n}}")).music_volume, 0.0);
+            assert_eq!(
+                Settings::parse(&format!("{{\n \"{key}\": 0\n}}")).music_volume,
+                0.0
+            );
         }
         // The boolean arms coerce any non-"true" token to false (the port-wide,
         // pre-existing semantics this phase deliberately does not change).
@@ -1838,7 +1982,10 @@ mod tests {
         // A key absent from the file keeps the default.
         assert!(Settings::parse("{}").blood);
         assert!(Settings::parse("{}").pickup_text);
-        assert!(!Settings::parse("{}").hide_password, "`Main.HidePassword` default");
+        assert!(
+            !Settings::parse("{}").hide_password,
+            "`Main.HidePassword` default"
+        );
     }
 
     #[test]
@@ -1847,7 +1994,15 @@ mod tests {
         // file, a file of only braces and a file of unknown keys all yield the
         // defaults (a missing key never moves a field).
         let d = Settings::default();
-        for text in ["", "\n\n", "{}", "{ }", "{\n}", "garbage", "{\n \"Nope\": 1\n}"] {
+        for text in [
+            "",
+            "\n\n",
+            "{}",
+            "{ }",
+            "{\n}",
+            "garbage",
+            "{\n \"Nope\": 1\n}",
+        ] {
             let s = Settings::parse(text);
             assert_eq!(s.auto_save, d.auto_save, "{text:?}");
             assert_eq!(s.auto_pause, d.auto_pause, "{text:?}");
@@ -1871,7 +2026,10 @@ mod tests {
     #[test]
     fn ui_scale_max_and_the_applied_clamp_match_the_c_sharp() {
         // `Math.Max(1f, Math.Min(h / 600f, w / 800f))`, `Main.cs:2581`.
-        assert!((ui_scale_max(800.0, 600.0) - 1.0).abs() < 1e-6, "600/600 = 800/800 = 1");
+        assert!(
+            (ui_scale_max(800.0, 600.0) - 1.0).abs() < 1e-6,
+            "600/600 = 800/800 = 1"
+        );
         assert!(
             (ui_scale_max(1280.0, 720.0) - 1.2).abs() < 1e-6,
             "min(1.2, 1.6) = 1.2"
@@ -1881,7 +2039,10 @@ mod tests {
             "min(1.8, 2.4) = 1.8"
         );
         // The `1f` floor: a tiny screen cannot push the max below 1.
-        assert!((ui_scale_max(640.0, 480.0) - 1.0).abs() < 1e-6, "the 1f floor wins");
+        assert!(
+            (ui_scale_max(640.0, 480.0) - 1.0).abs() < 1e-6,
+            "the 1f floor wins"
+        );
 
         // `Main.UIScale = value` clamps `value > UIScaleMax` down, but never up
         // (`:2566-2571`). On the 1280x720 max of 1.2 the three probe values pass
@@ -1889,10 +2050,16 @@ mod tests {
         let mut s = Settings::default();
         for v in [0.8f32, 1.0, 1.2] {
             s.ui_scale = v;
-            assert!((s.applied_ui_scale(1280.0, 720.0) - v).abs() < 1e-6, "{v} <= 1.2");
+            assert!(
+                (s.applied_ui_scale(1280.0, 720.0) - v).abs() < 1e-6,
+                "{v} <= 1.2"
+            );
         }
         s.ui_scale = 1.2;
-        assert!((s.applied_ui_scale(800.0, 600.0) - 1.0).abs() < 1e-6, "1.2 clamps to 1.0");
+        assert!(
+            (s.applied_ui_scale(800.0, 600.0) - 1.0).abs() < 1e-6,
+            "1.2 clamps to 1.0"
+        );
         // The wanted value is what persists, unclamped (`Main.cs:4201`).
         assert!((s.ui_scale - 1.2).abs() < 1e-6);
     }

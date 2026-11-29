@@ -157,6 +157,68 @@ fn on_off(b: bool, on: &str, off: &str) -> String {
     if b { on.to_string() } else { off.to_string() }
 }
 
+/// One line of the credits page's author list — the `LocalizedTextSegment`s
+/// the vanilla credits roll scrolls (`CreditsRollComposer.cs:278-291`), plus
+/// the port's own credit. `title` marks a category row (`…_Creator.1`), which
+/// is the category name itself in the resource files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CreditsLine {
+    pub text: String,
+    pub title: bool,
+}
+
+/// The `CreditsRollCategory_*` keys in `CreditsRollComposer.FillSegments`
+/// order (`CreditsRollComposer.cs:75-121`). Each category's `Language.FindAll`
+/// filter is `key + "."` (`:282`); row `1` is the category caption and the
+/// rest are the names. `Dialog`/`Playtesting`/`Localization` are the long
+/// tables, so the page scrolls them like the original roll.
+pub(super) const CREDITS_CATEGORY_KEYS: [&str; 18] = [
+    "CreditsRollCategory_Creator",                 // `:75`
+    "CreditsRollCategory_ExecutiveProducer",       // `:78`
+    "CreditsRollCategory_Designer",                // `:81`
+    "CreditsRollCategory_Programming",             // `:84`
+    "CreditsRollCategory_Graphics",                // `:87`
+    "CreditsRollCategory_Music",                   // `:91`
+    "CreditsRollCategory_Sound",                   // `:94`
+    "CreditsRollCategory_Dialog",                  // `:97`
+    "CreditsRollCategory_QualityAssurance",        // `:100`
+    "CreditsRollCategory_BusinessDevelopment",     // `:104`
+    "CreditsRollCategory_Marketing",               // `:107`
+    "CreditsRollCategory_PublicRelations",         // `:110`
+    "CreditsRollCategory_Webmaster",               // `:113`
+    "CreditsRollCategory_Playtesting",             // `:115`
+    "CreditsRollCategory_Localization",            // `:117`
+    "CreditsRollCategory_SpecialThanksto",         // `:118`
+    "CreditsRollCategory_Dedication",              // `:119`
+    "CreditsRollCategory_EndingNotes",             // `:121`
+];
+
+/// The credits page's body rows: every `CreditsRollCategory_*` line in the
+/// composer's order (`CreditsRollComposer.cs:75-121`), then the port's own
+/// credit as a distinct pair of rows. The retail rows come straight from the
+/// active culture's resource file through `Language.FindAll` semantics —
+/// `dialog_row` preserves the file's insertion order, so `Playtesting` stays
+/// 1, 2, … 79 instead of a lexical mis-sort. No name is invented here.
+pub(super) fn credits_lines() -> Vec<CreditsLine> {
+    let mut lines = Vec::new();
+    for key in CREDITS_CATEGORY_KEYS {
+        let prefix = format!("{key}.");
+        let count = crate::lang::dialog_count(&prefix);
+        for i in 0..count {
+            let text = crate::lang::dialog_row(&prefix, i);
+            if text.is_empty() {
+                continue;
+            }
+            lines.push(CreditsLine { text, title: i == 0 });
+        }
+    }
+    // The Rust port's own credit — the owner, from README.md's Author
+    // section. Kept visibly separate from the retail roll.
+    lines.push(CreditsLine { text: "Terrustaria".to_string(), title: true });
+    lines.push(CreditsLine { text: "DreadLord025".to_string(), title: false });
+    lines
+}
+
 impl Menu {
     /// The rows of the current screen, in `Main.DrawMenu` order.
     pub(super) fn items(&self) -> Vec<Item> {
@@ -415,9 +477,15 @@ impl Menu {
             // `SocialAPI.Friends.OpenJoinInterface()` (`:50726-50730`).
             Item::new(crate::lang::menu(145), Act::Hint("Steam join is not ported yet")),
             // Row 2 (`:50704`, the `1 + num41` write): `Lang.menu[88]`
-            // "Host & Play" — vanilla opens the character select with
-            // `menuServer` (`:50719-50725`), the port goes to 30.
-            Item::new(crate::lang::menu(88), Act::Nav(Page::HostPassword)),
+            // "Host & Play" — `Main.LoadPlayers`, `menuMultiplayer = true`,
+            // `menuServer = true`, `menuMode = 1` (the character select,
+            // `:50719-50725`). The App handler (`Action::HostAndPlay`) sets
+            // the host intent and opens `FrontScreen::CharSelect`; `CharPlay`
+            // then opens the world select (`SelectPlayer`'s `menuServer` arm,
+            // `:66234-66238`) and `WorldPlay` parks the password page
+            // (`app/flow.rs`). Jumping straight to 30 would host whatever
+            // boot world is live and skip both selections.
+            Item::new(crate::lang::menu(88), Act::Out(Action::HostAndPlay)),
             // Row 3 (`:50705`, the `2 + num41` Back): `Lang.menu[5]`
             // returns to menuMode 0 (`:50731-50734`).
             Item::new(crate::lang::menu(5), Act::Nav(Page::Main)),
@@ -462,11 +530,16 @@ impl Menu {
                 } else {
                     Item::new(crate::lang::menu(4), Act::None).at(44.0).heading()
                 },
-                // Row 10 (`:50832-50833`): `array4[10] = 64`; vanilla
-                // returns to the character select (`:50859-50864`), the
-                // port returns to the multiplayer menu (documented
+                // Row 10 (`:50832-50833`): vanilla's `array4[10] = 64` puts
+                // Back only 50 px below Accept, so at the focused 1.0 text
+                // scale the two 50 px rows touch. The owner asked for the
+                // vanilla action spacing — one free half-row — so Back keeps
+                // its `Lang.menu[5]` id/anchor and moves to `array4[10] = 80`
+                // (row y 560, a 66 px Accept→Back pitch, the same 60-66 px
+                // gap the 131/30/31 Accept/Back pairs use). Back still
+                // returns to the multiplayer menu (the documented plan
                 // deviation, pinned by the escape test).
-                Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(64.0),
+                Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(80.0),
             ]
     }
 
@@ -581,48 +654,57 @@ impl Menu {
         ]
     }
 
-    // menuMode 2008 (`Main.cs:50097-50168`): `num2 = 210`, `num4 = 28`,
-    // `num5 = 9` with `array4[num5 - 1] = 24` (`:50099-50102`) — but
-    // `array9[8]` is never assigned, and the item loop skips null
-    // labels (`:51659-51662`), so the screen has eight visible rows and
-    // Back sits at `210 + 28 * 7` = 406 (Review Focus 3; porting "9
-    // rows" would draw a phantom duplicate).
+    // menuMode 111 (`Main.cs:50169-50241`): `num2 = 210`, `num4 = 55`
+    // (`:50175-50176`), every `array7` 0.85 (`:50170-50174`), `array4 = 100`
+    // on Apply (`:50212`) and Back (`:50230`). The rows read the shared
+    // `ui::ingame_options::DisplayState` (`Main.PendingResolutionWidth/Height`
+    // + `PendingBorderlessState` + `graphics.IsFullScreen`, `Main.cs:1901-1905`)
+    // and emit display actions the App forwards to the in-game page's helpers,
+    // so both screens drive one implementation.
     fn resolution_items(&self) -> Vec<Item> {
         vec![
-            // Row 0 (`Main.cs:50178`): `Lang.menu[73] + ": " +
+            // Row 0 (`Main.cs:50177-50195`): `Lang.menu[73] + ": " +
             // PendingResolutionWidth + "x" + PendingResolutionHeight`; the
-            // pending size mirrors the live window (`:66399-66400`).
+            // click cycles the display modes (`Main.SetResolution` via the
+            // shared `cycle_resolution`) and plays 12 (`:50181`).
             Item::new(
                 format!(
                     "{}: {}x{}",
                     crate::lang::menu(73),
-                    self.screen_size.x as u32,
-                    self.screen_size.y as u32
+                    self.display.width,
+                    self.display.height
                 ),
-                Act::Hint("Window resolution is not ported yet"),
+                Act::Out(Action::CycleResolution),
             )
             .scaled(0.85),
-            // Row 1 (`Main.cs:50196-50205`): `Lang.menu[246]` while
-            // `PendingBorderlessState` is false (a plain static, default
-            // false, `Main.cs:1905`; `LoadSettings` re-syncs it from
-            // `screenBorderless`, `:4296`); the row always shows —
-            // `IsBorderlessDisplayAvailable` is `Platform.IsWindows`
-            // (`Main.cs:52305-52312`).
+            // Row 1 (`Main.cs:50196-50205`): `Lang.menu[245]` while
+            // `PendingBorderlessState`, else `[246]`; the click toggles it
+            // and plays 12 (`:50201`). `IsBorderlessDisplayAvailable` is
+            // `Platform.IsWindows` (`:52305-52312`); the port's presentation
+            // targets Windows, so the row stays (the plan's documented note).
             Item::new(
-                crate::lang::menu(246),
-                Act::Hint("Borderless windows are not ported yet"),
+                crate::lang::menu(if self.display.borderless { 245 } else { 246 }),
+                Act::Out(Action::ToggleBorderless),
             )
             .scaled(0.85),
-            // Row 2 (`Main.cs:50206-50210`): `Lang.menu[50]` while
-            // windowed; the port always runs windowed.
-            Item::new(crate::lang::menu(50), Act::Hint("Fullscreen is not ported yet")).scaled(0.85),
+            // Row 2 (`Main.cs:50206-50210`): `Lang.menu[49]` while
+            // fullscreen, else `[50]`; the click calls `ToggleFullScreen` ->
+            // `SetDisplayMode`, which has NO `PlaySound`.
+            Item::new(
+                crate::lang::menu(if self.display.fullscreen { 49 } else { 50 }),
+                Act::Out(Action::ToggleFullscreen),
+            )
+            .scaled(0.85),
             // Row 3 (`Main.cs:50212-50227`): `array4 = 100`, label
-            // `Lang.menu[134]`.
-            Item::new(crate::lang::menu(134), Act::Hint("Resolution switching is not ported yet"))
+            // `Lang.menu[134]` "Apply"; applies the pending mode
+            // (`Main.SetResolution` with `PendingBorderlessState`,
+            // `:50216-50224`), plays 11 (`:50225`) and opens 1111.
+            Item::new(crate::lang::menu(134), Act::Out(Action::ApplyDisplay))
                 .scaled(0.85)
                 .at(100.0),
             // Row 4 (`Main.cs:50229-50239`): `array4 = 100`; Back resets
-            // the pending state and opens 1111 (`:50237`).
+            // the pending state to the live window and opens 1111 (`:50237`),
+            // playing 11 (`:50238`).
             Item::new(crate::lang::menu(5), Act::Nav(Page::Video)).scaled(0.85).at(100.0),
         ]
     }
@@ -1075,6 +1157,10 @@ impl Menu {
     // menuMode 3000 (`Main.cs:49693-49704`): `num5 = 1`, `num2 = 500`,
     // `array7[0] = 0.9f`, `array9[0] = Lang.menu[5]` "Back" — the
     // click (or `flag5`) returns to menuMode 0 (`:49700-49703`).
+    // The author roll is NOT a `DrawMenu` row: vanilla runs it as the
+    // `SkyManager` "CreditsRoll" event (`:48967-48969`), so the port draws
+    // [`credits_lines`] as the page body in [`Menu::draw_credits`] and keeps
+    // this table at the single vanilla Back row.
     fn credits_items(&self) -> Vec<Item> {
         vec![Item::new(crate::lang::menu(5), Act::Nav(Page::Main)).scaled(0.9)]
     }

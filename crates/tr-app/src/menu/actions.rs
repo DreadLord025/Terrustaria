@@ -31,6 +31,31 @@ pub enum Action {
     /// `UI.ResourcePacks` → `Main.OpenResourcePacksMenu(null)` — the port
     /// opens `FrontScreen::ResourcePackSelection` (W4-d84 row 5).
     ResourcePacks,
+    /// menuMode 12 row 2 (`Main.cs:50704`, the `1 + num41` "Host & Play"
+    /// write): `Main.LoadPlayers()` + `menuMultiplayer = true` +
+    /// `menuServer = true` + `menuMode = 1` (`:50719-50725`). The App handler
+    /// (`clicks.rs::begin_host_and_play`) opens `FrontScreen::CharSelect`;
+    /// the rest of the chain is `SelectPlayer`'s `menuServer` arm to the
+    /// world select (`:66234-66238`) and `UIWorldListItem.PlayGame`'s
+    /// password park (`UIWorldListItem.cs:368-375`).
+    HostAndPlay,
+    /// menuMode 111 row 0 (`Main.cs:50177-50195`): the resolution row's
+    /// click. The App calls the shared
+    /// `ui::ingame_options::cycle_resolution` (the in-game Video row's own
+    /// helper) and plays 12 (`:50181`).
+    CycleResolution,
+    /// menuMode 111 row 1 (`Main.cs:50196-50205`): toggles
+    /// `Main.PendingBorderlessState` through
+    /// `ui::ingame_options::toggle_borderless` (sound 12, `:50201`).
+    ToggleBorderless,
+    /// menuMode 111 row 2 (`Main.cs:50206-50210`): `Main.ToggleFullScreen`
+    /// through `ui::ingame_options::toggle_fullscreen`; `SetDisplayMode`
+    /// has NO `PlaySound` (`:66253-66432`).
+    ToggleFullscreen,
+    /// menuMode 111 row 3 (`Main.cs:50212-50227`): Apply — the App calls
+    /// `ui::ingame_options::apply_display` (`Main.SetResolution` with the
+    /// pending borderless flag), plays 11 (`:50225`) and opens 1111.
+    ApplyDisplay,
     /// The in-world keybinds screen's Back/Escape (`IngameFancyUI.Close`,
     /// `IngameFancyUI.cs:162-188`): the menu closes and gameplay resumes —
     /// only reachable on the menu the options window's Keybinds row opened
@@ -312,6 +337,31 @@ impl Menu {
                     self.pending_cue = Some("Menu_Open"); // `:48954`
                     Action::ResourcePacks
                 }
+                // menuMode 12 row 2 (`Main.cs:50719-50725`): the row plays 10
+                // before `menuMode = 1`; the App sets `menuServer` and opens
+                // the character select. The menu itself stays on page 12 and
+                // is parked by `enter_front`.
+                Action::HostAndPlay => {
+                    self.pending_cue = Some("Menu_Open"); // `:50722`
+                    Action::HostAndPlay
+                }
+                // menuMode 111's display rows (`Main.cs:50177-50239`): the
+                // two pending edits play 12 (`:50181`/`:50201`), the
+                // fullscreen toggle is silent (`SetDisplayMode`, `:66253-
+                // 66432`), and Apply plays 11 (`:50225`).
+                Action::CycleResolution => {
+                    self.pending_cue = Some("Menu_Tick"); // `:50181`
+                    Action::CycleResolution
+                }
+                Action::ToggleBorderless => {
+                    self.pending_cue = Some("Menu_Tick"); // `:50201`
+                    Action::ToggleBorderless
+                }
+                Action::ToggleFullscreen => Action::ToggleFullscreen,
+                Action::ApplyDisplay => {
+                    self.pending_cue = Some("Menu_Close"); // `:50225`
+                    Action::ApplyDisplay
+                }
                 // No row carries it — only the in-game keybinds' Back/Escape
                 // arms produce it. W4-g22 — `IngameFancyUI.Close`'s loud arm
                 // plays 11 (`IngameFancyUI.cs:167`).
@@ -435,6 +485,11 @@ impl Menu {
     pub(super) fn nav_to(&mut self, page: Page) {
         self.page = page;
         self.selected = 0;
+        // menuMode 3000's credits roll starts at the top on every entry
+        // (`Main.cs:48967-48969` re-activates the sky event).
+        if page == Page::Credits {
+            self.credits_scroll = 0.0;
+        }
         // Vanilla clears the password on every entry to the password screens:
         // 31 is entered only through the demand, which resets
         // `Netplay.ServerPassword` first (`MessageBuffer.cs:2212-2214`), and 30

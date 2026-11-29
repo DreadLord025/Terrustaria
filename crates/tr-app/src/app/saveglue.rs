@@ -424,20 +424,28 @@ impl App {
     }
 
     /// `Player.SavePlayer` (`Player.cs:54700-54742`) — the active character's
-    /// `.plr` write. The Journey research pairs (`research::save_pairs`, the
+    /// `.plr` write. The journey research pairs (`research::save_pairs`, the
     /// `ItemsSacrificedUnlocksTracker.Save` shape) and the per-player powers
     /// (the `CreativePowersSave` shape) ride the W4-f44 seam's
-    /// `PlayerFileWrite`. The session character's path is the
-    /// `default_player_path` (`Main.GetPlayerPathFromName`, `Main.cs:4820`);
-    /// a disk-backed card re-saves under its own path. The inventory/stats
-    /// halves stay the session's (the port's `.plr` writer is the
-    /// created-character one — the full live-state write is the W4-f44
-    /// lane's; this seam owns the research/powers fields).
+    /// `PlayerFileWrite`. The target is the bound file — the port's
+    /// `Main.ActivePlayerFileData.Path` (`App::play_player`): the created
+    /// character's `CreateAndSave` path (the duplicate-name walk may have
+    /// resolved `Zealot2.plr`) or the card `CharPlay` parked. Re-resolving
+    /// from the name would re-run `GetPlayerPathFromName`'s existence walk
+    /// and could jump onto a *different* same-named character. A session
+    /// stand-in with no parked file falls back to the unsuffixed name path.
+    /// The inventory/stats halves stay the session's (the port's `.plr`
+    /// writer is the created-character one — the full live-state write is the
+    /// W4-f44 lane's; this seam owns the research/powers fields).
     fn save_player_plr(&self) {
         let Some(draft) = self.session_draft.as_ref() else {
             return; // no session character — nothing to save
         };
-        let Some(path) = tr_core::save::default_player_path(&draft.name) else {
+        let Some(path) = self
+            .play_player
+            .clone()
+            .or_else(|| tr_core::save::player_path_for_name(&draft.name))
+        else {
             return;
         };
         // The existing file's stats/inventory halves are preserved (the
@@ -2550,5 +2558,41 @@ mod chest_save_tests {
         assert_eq!(app.world.tiles, tiles_before, "the dry settle mutated no tile");
         assert_eq!(app.liquids.active_len(), 0, "nothing woke");
         assert!(!app.liquids.quick_settle());
+    }
+
+    /// `Player.SavePlayer` writes `Main.ActivePlayerFileData.Path`, not a
+    /// fresh `GetPlayerPathFromName` resolution: a character created as
+    /// `Zealot2.plr` (the duplicate-name walk) re-saves into that file and
+    /// never onto `Zealot.plr` — a new walk would skip to `Zealot3.plr` once
+    /// the bound file exists, or overwrite the first character.
+    #[test]
+    fn the_session_resave_targets_the_bound_plr_not_a_fresh_name_walk() {
+        let dir = scratch("resave-bound-path");
+        let bound = dir.join("Zealot2.plr");
+        let file = crate::player_file::PlayerFileWrite {
+            name: "Zealot".into(),
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &file).expect("the bound .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
+            name: "Zealot".into(),
+            ..Default::default()
+        });
+        app.save_player_plr();
+        assert!(bound.exists(), "the bound file is the re-save target");
+        assert!(
+            !dir.join("Zealot.plr").exists(),
+            "no fresh name resolution wrote a second same-named file"
+        );
+        let back =
+            crate::player_file::read_player_file(&bound).expect("the bound file still reads");
+        assert_eq!(back.name, "Zealot");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }

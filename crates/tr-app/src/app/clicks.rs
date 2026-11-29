@@ -5036,9 +5036,75 @@ impl App {
         self.send_chest_item(chest_idx as i32, abs);
     }
 
+    /// menuMode 12 row 2's Host & Play entry (`Main.cs:50719-50725`):
+    /// `Main.LoadPlayers()` + `menuMultiplayer = true` + `menuServer = true`
+    /// + `menuMode = 1`. `enter_front(CharSelect)` re-lists `Players/`
+    /// (`Main.LoadPlayers`, `:4001-4032`) and parks the legacy menu. From
+    /// there `CharPlay` opens the world select (`SelectPlayer`'s
+    /// `menuServer` arm, `:66234-66238`) and `WorldPlay` parks
+    /// `host_pending` (`app/flow.rs`) for `swap_world`'s menuMode 30.
+    pub(crate) fn begin_host_and_play(&mut self) {
+        // Assigned (not only set): a stale pending flag from a failed load
+        // must not turn a later Play into a host.
+        self.menu_server = true;
+        self.host_pending = false;
+        self.enter_front(FrontScreen::CharSelect);
+    }
+
+    /// menuMode 0's tree (`Main.cs:48903-48907`): the title screen clears
+    /// `menuMultiplayer`/`menuServer` before the Single Player row opens the
+    /// character select (`:48912-48919`). The port's `menu_server` is the
+    /// only live read of that pair, so it must not leak into this Play.
+    pub(crate) fn begin_singleplayer(&mut self) {
+        self.menu_server = false;
+        self.host_pending = false;
+        self.enter_front(FrontScreen::CharSelect);
+    }
+
+    /// The front-end `menuMode 111` rows read the same
+    /// `ui::ingame_options::DisplayState` as the in-game Video page
+    /// (`Main.PendingResolutionWidth/Height`, `PendingBorderlessState`,
+    /// `graphics.IsFullScreen`, `Main.cs:1901-1905`). Seed the menu's snapshot
+    /// from the live window on entering `Page::Resolution`
+    /// (`sync_display`) and leave it alone between the rows, so a pending
+    /// edit survives until Apply; leaving the page (Back, `:50229-50239`)
+    /// discards the pending edit back to the live window.
+    fn sync_menu_display(&mut self) {
+        let Some((page, synced)) = self.menu.as_ref().map(|m| (m.page, m.display_synced)) else {
+            return;
+        };
+        if page == menu::Page::Resolution {
+            if !synced {
+                crate::ui::ingame_options::sync_display(self);
+                self.copy_display_to_menu();
+                if let Some(m) = self.menu.as_mut() {
+                    m.display_synced = true;
+                }
+            }
+        } else if synced {
+            crate::ui::ingame_options::sync_display(self);
+            self.copy_display_to_menu();
+            if let Some(m) = self.menu.as_mut() {
+                m.display_synced = false;
+            }
+        }
+    }
+
+    /// Mirrors `app.ingame_options.display` into the live legacy menu (the
+    /// menuMode 111 labels' snapshot).
+    fn copy_display_to_menu(&mut self) {
+        let display = self.ingame_options.display;
+        if let Some(m) = self.menu.as_mut() {
+            m.display = display;
+        }
+    }
+
     /// Applies a menu action (start singleplayer, host on a port, join a server).
     pub(crate) fn apply_menu_action(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         use menu::Action;
+        // The display rows' pending snapshot is refreshed on page entry (the
+        // `Action::None` of the nav click carries no page change of its own).
+        self.sync_menu_display();
         match action {
             Action::None => {}
             Action::Quit => {
@@ -5074,11 +5140,51 @@ impl App {
                     m.load_failed_path = None;
                 }
             }
-            Action::Singleplayer => {
-                // `Main.cs:48981-48987`: menuMode 1 -> `OpenCharacterSelectUI`
-                // (888) — the real screen flow replaces the old "Single
-                // Player closes the menu" shortcut.
-                self.enter_front(FrontScreen::CharSelect);
+            // `Main.cs:48903-48919`: the title tree clears the multiplayer
+            // flags, then Single Player opens the character select
+            // (`menuMode = 1`, `OpenCharacterSelectUI` at 888).
+            Action::Singleplayer => self.begin_singleplayer(),
+            // menuMode 12 row 2 (`Main.cs:50719-50725`): set `menuServer` and
+            // open the character select for the Host & Play chain.
+            Action::HostAndPlay => self.begin_host_and_play(),
+            // menuMode 111 (`Main.cs:50177-50239`): the front-end display rows
+            // drive the SAME helpers as the in-game Video page
+            // (`ui/ingame_options.rs`), so the two screens share one
+            // implementation. `cycle_resolution`/`toggle_fullscreen` apply to
+            // the live window; `toggle_borderless` stages the flag for Apply's
+            // `apply_display`. The menu's `DisplayState` snapshot mirrors the
+            // result for the row labels.
+            Action::CycleResolution => {
+                crate::ui::ingame_options::cycle_resolution(self);
+                self.copy_display_to_menu();
+            }
+            Action::ToggleBorderless => {
+                crate::ui::ingame_options::toggle_borderless(self);
+                self.copy_display_to_menu();
+            }
+            Action::ToggleFullscreen => {
+                crate::ui::ingame_options::toggle_fullscreen(self);
+                // With a live window the helper flips the window only; read
+                // `IsFullScreen` back (the in-game page relies on
+                // `sync_display` for this). Copy just the bit so a pending
+                // borderless edit survives.
+                if let Some(window) = self.window.as_ref() {
+                    self.ingame_options.display.fullscreen = window.fullscreen().is_some();
+                }
+                self.copy_display_to_menu();
+            }
+            Action::ApplyDisplay => {
+                // `Main.cs:50216-50227`: `SetResolution(pending)` with the
+                // pending borderless flag, `PlaySound(11)` (`:50225`, queued
+                // by the row), `menuMode = 1111` (the Video page).
+                crate::ui::ingame_options::apply_display(self);
+                self.copy_display_to_menu();
+                if let Some(m) = self.menu.as_mut() {
+                    m.page = menu::Page::Video;
+                    m.selected = 0;
+                    m.display_synced = false;
+                    m.hint = None;
+                }
             }
             // The confirm pages (`Main.cs:49420-49439`, `:49674-49692`,
             // `:49440-49467`): the resolution runs the erase on Yes, then
@@ -5719,6 +5825,67 @@ mod tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::chest::{DEFAULT_MAX_ITEMS, WorldChest};
     use tr_core::World;
+
+    /// menuMode 12 row 2 → `Main.SelectPlayer` (`Main.cs:50719-50725`,
+    /// `:66234-66238`): Host & Play sets `menuServer`, clears a stale
+    /// `host_pending`, and opens the character select. The title tree's
+    /// Single Player row clears the pair first (`:48903-48919`).
+    #[test]
+    fn host_and_play_starts_at_the_character_select_with_the_server_intent() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu_server = false;
+        app.host_pending = true; // a stale failed-load park
+        app.begin_host_and_play();
+        assert!(app.menu_server, "`Main.menuServer = true` (`:50724`)");
+        assert!(!app.host_pending, "the stale park is cleared");
+        assert!(
+            matches!(app.front, Some(FrontScreen::CharSelect)),
+            "`menuMode = 1` (`:50723`)"
+        );
+        assert!(app.menu.is_none(), "the title menu is parked");
+
+        app.begin_singleplayer();
+        assert!(!app.menu_server, "`Main.menuServer = false` (`:48906`)");
+        assert!(!app.host_pending);
+        assert!(matches!(app.front, Some(FrontScreen::CharSelect)));
+    }
+
+    /// menuMode 111 reads the shared in-game `DisplayState`
+    /// (`Main.PendingResolution*`/`PendingBorderlessState`, `Main.cs:
+    /// 1901-1905`): the page's snapshot is seeded from
+    /// `ingame_options.display` on entry and the latch drops when the page
+    /// changes (Back discards the pending edit, `:50229-50239`).
+    #[test]
+    fn the_resolution_page_shares_the_in_game_display_state() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu = Some(menu::Menu::new(app.settings.clone(), "host".into()));
+        if let Some(m) = app.menu.as_mut() {
+            m.page = menu::Page::Resolution;
+        }
+        // Headless `sync_display` mirrors the persisted display settings
+        // (`ui/ingame_options.rs`); the menu snapshot must be overwritten by
+        // them, proving the copy rather than its own ctor default.
+        app.settings.display_width = 1280;
+        app.settings.display_height = 720;
+        app.settings.window_borderless = false;
+        app.settings.fullscreen = false;
+        if let Some(m) = app.menu.as_mut() {
+            m.display.width = 5;
+            m.display.height = 5;
+        }
+        app.sync_menu_display();
+        {
+            let m = app.menu.as_ref().unwrap();
+            assert!(m.display_synced, "the entry sync latched");
+            assert_eq!((m.display.width, m.display.height), (1280, 720));
+            assert!(!m.display.borderless);
+        }
+        if let Some(m) = app.menu.as_mut() {
+            m.page = menu::Page::Video;
+        }
+        app.sync_menu_display();
+        assert!(!app.menu.as_ref().unwrap().display_synced, "leaving unlatches");
+    }
 
     /// W4-g24 — `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6921`): the
     /// successful Host start plays the Menu_Open (10) once — the port hosts
