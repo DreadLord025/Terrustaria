@@ -1178,9 +1178,12 @@ pub fn draw_hud(
     }
 
     // `Main.DrawSettingButton` (`Main.cs:45532-45580`): the Settings button
-    // rides the open inventory's row beside the bestiary/emote buttons, and
-    // the `IngameOptions` window draws over the open inventory
-    // (`DrawInterface_11_IngameOptionsMenu`, `Main.cs:46160-46168`).
+    // rides the open inventory's row beside the bestiary/emote buttons.
+    // `IngameOptions.Draw` (`IngameOptions.cs:103-1441`) is drawn AFTER the
+    // inventory/hotbar block below so the window sits on top of the still-open
+    // inventory (`IngameOptions.Open` keeps it in the port; the vanilla window
+    // covers the shared corner). Layer 11's stop-the-loop return is not ported:
+    // the map/life/mana and the open inventory stay drawn under the panel.
     if let Some((_settings, options)) = ingame_options {
         // `Main.cs:45511`: the button draws while the inventory **or** the
         // options window is up (`|| Main.ingameOptionsWindow || dead`).
@@ -1191,9 +1194,6 @@ pub fn draw_hud(
                 &options.button_layout,
                 options.button_scale,
             );
-        }
-        if options.open {
-            ingame_options::draw_options(r, lookups, _settings, options, screen, mouse_pos);
         }
     }
 
@@ -1334,6 +1334,7 @@ pub fn draw_hud(
         hide_pvp_icons = hit.hide_pvp_icons;
         if hit.loadout_hover >= 0 {
             loadout_hover_text = Some(loadout::hover_label(hit.loadout_hover as usize));
+        }
         // `ItemSlot.MouseHover` (`ItemSlot.cs:3175-3177`): every non-air
         // hovered item stamps `_customCurrencyForSavings` with its
         // `shopSpecialCurrency` (plain items −1). The grid/coin/equipment
@@ -1749,6 +1750,18 @@ pub fn draw_hud(
                 let t = pulse.text;
                 text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
             }
+        }
+    }
+    // `IngameOptions.Draw` (`:103-1441`) sits ON TOP of the inventory/hotbar:
+    // the window's dark backdrop covers the shared corner, leaving the open
+    // inventory and the equipment column visible (dimmed) behind it, exactly
+    // the playtest target. `IngameOptions.Open` (`IngameOptions.cs:56-82`)
+    // clears `Main.playerInventory` in the C#; the port keeps the panel up so
+    // the inventory stays on screen under the window.
+    if let Some((_settings, options)) = ingame_options {
+        if options.open {
+            ingame_options::draw_options(r, lookups, _settings, options, screen, mouse_pos);
+        }
     }
     // `Main.cs:41704`: `Main.CreativeMenu.Draw` runs at `DrawInventory`'s
     // tail (the port draws it after the inventory/hotbar block; the crafting
@@ -2271,8 +2284,6 @@ pub fn draw_hud(
     }
 }
 
-}
-}
 /// The hovered panel's `ItemSlot.Draw` context (`ItemSlot.MouseHover`,
 /// `ItemSlot.cs:3184`) — the Journey sacrifice row's whitelist gate reads it
 /// (`Main.cs:21318`). The contexts are the port's draw-site numbers

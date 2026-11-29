@@ -201,6 +201,18 @@ pub(crate) fn tile_outline_quad(
     })
 }
 
+/// The highlight mask's quad tint alpha on screen. The C# `Colors.
+/// GetSelectionGlowColor` alpha (`Colors.cs:89-92`) is the raw average tile
+/// lighting; the vanilla's on-screen *selection box* that the playtest compares
+/// against is the `Main.DrawSmartCursor` interior fill (`Main.cs:46630-46635`,
+/// four `MagicPixel` quads at the `float num = 0.6f` factor, `:46631`). The
+/// deferred outline is the port's only cursor-selection overlay, so it carries
+/// the same 0.6 translucency — an opaque 255-alpha ring read as "opaque white"
+/// in the 2026-11-29 playtest.
+pub(crate) fn outline_draw_alpha(alpha: u8) -> f32 {
+    (alpha as f32 / 255.0) * 0.6
+}
+
 /// The pass hook (W4-g86 seam 2): walk the smart-interact coords list (the
 /// C# gates every drawn tile through `InSmartCursorHighlightArea`, so only
 /// listed cells can outline — the list walk is the same set, the pylon
@@ -371,7 +383,7 @@ pub(crate) fn draw_tile_outlines(
             q.color[0] as f32 / 255.0,
             q.color[1] as f32 / 255.0,
             q.color[2] as f32 / 255.0,
-            q.color[3] as f32 / 255.0,
+            outline_draw_alpha(q.color[3]),
         ];
         r.push_fx_sprite_rot(
             [
@@ -494,6 +506,17 @@ mod w4_g86_tests {
         assert_eq!(selection_glow_color_bytes(false, 101), [50, 50, 50, 101]);
         assert_eq!(selection_glow_color_bytes(true, 101), [101, 101, 33, 101]);
         assert_eq!(selection_glow_color_bytes(true, 255), [255, 255, 85, 255]);
+    }
+
+    /// The drawn alpha carries the vanilla selection-box fill (`0.6`,
+    /// `Main.cs:46631`): a fully lit cell (alpha 255) draws at 0.6, never the
+    /// opaque 1.0 the playtest flagged.
+    #[test]
+    fn w4_g86_the_outline_draws_at_the_selection_box_fill_alpha() {
+        assert!((outline_draw_alpha(255) - 0.6).abs() < 1e-6);
+        assert!((outline_draw_alpha(0) - 0.0).abs() < 1e-6);
+        assert!((outline_draw_alpha(101) - (101.0 / 255.0) * 0.6).abs() < 1e-6);
+        assert!(outline_draw_alpha(255) < 1.0, "never opaque");
     }
 
     /// The wiring witnesses: the atlas pack covers exactly the HasOutlines

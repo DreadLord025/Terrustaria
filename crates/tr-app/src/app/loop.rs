@@ -1465,11 +1465,17 @@ impl App {
                 // toggle, so the vanilla close order is map → inventory →
                 // pause. The world is saved on window close and with F9.
                 if self.ingame_options.open {
-                    // BUG-11: `IngameOptions.Close` (`IngameOptions.cs:84`):
-                    // the window shuts and persists its settings
-                    // (`Main.SaveSettings`), the vanilla's first close arm.
+                    // BUG-11 + HUD #26: `IngameOptions.Close`
+                    // (`IngameOptions.cs:89-101`) is the vanilla's first close
+                    // arm: `ingameOptionsWindow = false`, sound 11 (the
+                    // non-quiet default), **`Main.playerInventory = true`
+                    // (`:98`)**, then `Main.SaveSettings()`. The inventory —
+                    // and the equipment column it gates — must come back, not
+                    // disappear with the panel.
                     self.ingame_options.close();
-                    let _ = self.settings.save();
+                    self.audio.play("Menu_Close"); // `:96` PlaySound(11)
+                    self.inventory_open = true; // `:98`
+                    let _ = self.settings.save(); // `:99`
                 } else if self.bestiary_open {
                     self.bestiary_open = false;
                     self.bestiary_selected = None;
@@ -1730,15 +1736,18 @@ mod tests {
 
     #[test]
     fn escape_closes_the_ingame_options_window_first() {
-        // BUG-11: `IngameOptions.Close` (`IngameOptions.cs:84`) is the
-        // vanilla close chain's first arm — the options window shuts and the
-        // inventory does NOT toggle open on the same press.
+        // BUG-11 + HUD #26: `IngameOptions.Close` (`IngameOptions.cs:89-101`)
+        // is the vanilla close chain's first arm — the options window shuts,
+        // sound 11 plays, and `Main.playerInventory = true` (`:98`) re-opens
+        // the inventory instead of leaving the player with a blank HUD.
         let mut app = flow_app(None, vec![], vec![]);
         app.ingame_options.open = true;
         app.inventory_open = false;
+        let before = app.audio.played_count();
         app.world_key(KeyCode::Escape);
         assert!(!app.ingame_options.open, "Escape closes the options window");
-        assert!(!app.inventory_open, "the press is consumed");
+        assert!(app.inventory_open, "`Main.playerInventory = true` (`:98`)");
+        assert_eq!(app.audio.played_count(), before + 1, "`Close()` plays 11");
     }
 
     #[test]

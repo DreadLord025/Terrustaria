@@ -48,12 +48,14 @@ pub(crate) struct PlayerAssets {
     /// 2104-2109`, before the normal-hat crop).
     pub(crate) hair_alt: Option<BgTex>,
     /// Armor sheets by vanilla armor slot (`TextureAssets.ArmorHead[n]` etc.,
-    /// `AssetInitializer.cs:165-185`): index 0 is the empty slot, 1..4 the
-    /// copper/iron/silver/gold sets. The body entry is the 9x4 composite
-    /// `Armor/Armor_{n}` (torso + shoulders + arms, `PlayerDrawSet.cs:2241`).
-    pub(crate) armor_head: [Option<BgTex>; 5],
-    pub(crate) armor_body: [Option<BgTex>; 5],
-    pub(crate) armor_legs: [Option<BgTex>; 5],
+    /// `AssetInitializer.cs:163-186`): index == the `ArmorIDs.Head/Body/Legs`
+    /// slot, the full `Head.Count` / `Body.Count` / `Legs.Count` arrays. The
+    /// body entry is the 9x4 composite `Armor/Armor_{n}` (torso + shoulders +
+    /// arms, `PlayerDrawSet.cs:2241`). A `None` slot (no retail file, or a
+    /// fixture-built asset set) skips its draw layer.
+    pub(crate) armor_head: Vec<Option<BgTex>>,
+    pub(crate) armor_body: Vec<Option<BgTex>>,
+    pub(crate) armor_legs: Vec<Option<BgTex>>,
     /// W4-d6 residual 6 — the Spectre head vanity pair beyond the packed
     /// 1..4 slots: `TextureAssets.ArmorHead[101]` (the Hood, item 1503)
     /// and `[156]` (the Mask, item 2189) — `ArmorIDs.Head.SpectreHood/
@@ -108,9 +110,9 @@ impl Default for PlayerAssets {
             shoes: None,
             hair: None,
             hair_alt: None,
-            armor_head: [None; 5],
-            armor_body: [None; 5],
-            armor_legs: [None; 5],
+            armor_head: Vec::new(),
+            armor_body: Vec::new(),
+            armor_legs: Vec::new(),
             armor_head_spectre_hood: None,
             armor_head_spectre_mask: None,
             armor_head_party_hat: None,
@@ -128,15 +130,19 @@ impl Default for PlayerAssets {
 pub(crate) type ArmorKinds = [u16; 3];
 
 pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
-    // `AssetInitializer.cs:165-185`: the slot number is the file number.
-    let armor_sheets = |prefix: &str| {
-        std::array::from_fn(|slot| {
-            if slot == 0 {
-                None
-            } else {
-                sky_tex(atlas, &format!("{prefix}_{slot}"), None)
-            }
-        })
+    // `AssetInitializer.cs:163-186`: the texture arrays are indexed by the
+    // armor slot and the slot is the file number. Slot 0 has no retail file
+    // (the Familiar set's slot-0 pieces stay the null asset, like the C#).
+    let armor_sheets = |prefix: &str, count: i32| -> Vec<Option<BgTex>> {
+        (0..count)
+            .map(|slot| {
+                if slot == 0 {
+                    None
+                } else {
+                    sky_tex(atlas, &format!("{prefix}_{slot}"), None)
+                }
+            })
+            .collect()
     };
     PlayerAssets {
         head: sky_tex(atlas, "Player_0_0", None),
@@ -160,22 +166,16 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         shoes: sky_tex(atlas, "Player_0_12", None),
         hair: sky_tex(atlas, "Player_Hair_1", None),
         hair_alt: sky_tex(atlas, "Player_HairAlt_1", None),
-        armor_head: armor_sheets("Armor_Head"),
+        armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
-        // 165-185` indexes by the armor slot: file number == slot).
+        // 163-186` indexes by the armor slot: file number == slot).
         armor_head_spectre_hood: sky_tex(atlas, "Armor_Head_101", None),
         armor_head_spectre_mask: sky_tex(atlas, "Armor_Head_156", None),
         // W4-f41 - the Party Hat vanity (head slot 195, item 3732): the
-        // `ArmorHead[195]` file (`AssetInitializer.cs:164-166`).
+        // `ArmorHead[195]` file (`AssetInitializer.cs:163-166`).
         armor_head_party_hat: sky_tex(atlas, "Armor_Head_195", None),
-        armor_body: {
-            let mut body: [Option<BgTex>; 5] = [None; 5];
-            for (slot, tex) in body.iter_mut().enumerate().skip(1) {
-                *tex = sky_tex(atlas, &format!("Armor/Armor_{slot}"), None);
-            }
-            body
-        },
-        armor_legs: armor_sheets("Armor_Legs"),
+        armor_body: armor_sheets("Armor/Armor", crate::id_tables::ARMOR_BODY_COUNT),
+        armor_legs: armor_sheets("Armor_Legs", crate::id_tables::ARMOR_LEGS_COUNT),
         // W4-d115 wiring round — the Acc_Neck strips (`AssetInitializer.cs:
         // 223-226`): the file number is the neck slot, 1..14 (index 0 has
         // no file — the empty slot). A missing file stays `None` and the

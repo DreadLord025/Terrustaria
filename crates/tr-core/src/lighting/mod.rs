@@ -428,7 +428,9 @@ impl LightMap {
         // The surface cutoff of a column is the top of its terrain *or* its topmost
         // liquid. A lakebed is under water, so it must not receive a direct sky
         // seed; light reaches it through the water with the water decay instead.
-        let cutoffs: Vec<i32> = (rx0..=rx1).map(|x| surface_cutoff(world, x)).collect();
+        let cutoffs: Vec<i32> = (rx0..=rx1)
+            .map(|x| surface_cutoff(world, x, params.draw_invisible_walls))
+            .collect();
 
         // C1/C3: seeding goes to Rayon's persistent global pool once the rect is
         // large enough to amortise task dispatch; see `PAR_LIGHT_MIN_CELLS`.
@@ -658,6 +660,61 @@ mod tests {
         assert!(
             below[0] < above[0] * 0.5,
             "below ground {below:?} vs {above:?}"
+        );
+    }
+
+    /// BUG-28 witness — a Cloud block (189) is solid but
+    /// `Main.tileBlockLight[189] == false` (`Main.cs:8403` clears the
+    /// no-sun bit), so `TileLightScanner.LightIsBlocked` never cuts the
+    /// column at it. `surface_cutoff` now continues past a non-blocking
+    /// solid to the first blocking tile; the sky seed reaches the ground
+    /// under the cloud instead of dying in the air gap (the pre-fix cutoff
+    /// was the cloud row, so the surface below rendered black). The stone
+    /// control keeps the old shadow (a *blocking* solid still cuts).
+    #[test]
+    fn b28_cloud_does_not_cut_the_sun_column() {
+        let mut cloud = World::new("t".into(), 64, 400);
+        cloud.world_surface = 10.0;
+        for x in 0..64 {
+            set(&mut cloud, x, 4, 189); // Cloud
+            for y in 10..14 {
+                set(&mut cloud, x, y, 0); // Dirt
+            }
+        }
+        cloud.compute_column_surface();
+        // The cloud is the first solid tile — that is the buggy cutoff.
+        assert_eq!(cloud.column_surface[25], 4);
+        let lm = LightMap::compute(&cloud, 20, 2, 44, 18, &LightParams::default());
+        let gap = lm.get(25, 7);
+        let surface = lm.get(25, 9);
+        assert!(gap[0] > 0.9, "air under the cloud stays sunlit, got {gap:?}");
+        assert!(
+            surface[0] > 0.9,
+            "the world surface under a cloud stays lit, got {surface:?}"
+        );
+
+        // Control: the same column with stone (1) at the cloud row truly
+        // blocks the sun — the surface below must stay dark.
+        let mut stone = World::new("t".into(), 64, 400);
+        stone.world_surface = 10.0;
+        for x in 0..64 {
+            set(&mut stone, x, 4, 1);
+            for y in 10..14 {
+                set(&mut stone, x, y, 0);
+            }
+        }
+        stone.compute_column_surface();
+        let lm = LightMap::compute(&stone, 20, 2, 44, 18, &LightParams::default());
+        let shadowed = lm.get(25, 9);
+        assert!(
+            shadowed[0] < 0.5,
+            "a blocking solid still shadows the surface, got {shadowed:?}"
+        );
+        assert!(
+            surface[0] > shadowed[0] * 2.0,
+            "cloud {:?} vs stone {:?}",
+            surface,
+            shadowed
         );
     }
 

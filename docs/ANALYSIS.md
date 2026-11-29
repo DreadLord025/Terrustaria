@@ -22134,18 +22134,23 @@ headless rigs never touch the real Players dir.
 
 ### The gravestone kills (W4-f30, system 1, progression 36)
 
-The falling tombstone becomes the REAL aiStyle-17 projectile beside the
-existing `TombFall` visual (which keeps falling — the classic stone is
-inert, damage 0). `projectile/data.rs` carries the family row
-(43/201-205/527-531, 24x24, penetrate -1; `Projectile.cs:1258-1270` /
-`:2872-2937` / `:5971-5983`). `ai_gravestone` ports `:25316-25366`: the
-grounded friction, the spin, the 0.2 gravity, the FTW rest kill, the
-owner-gated landing scan (the style off the type); the placement rides the
-`wants_gravestone_place` intent (the pass owns the mutable world) —
-`place_item_tile(85, style)` + the epitaph sign (`Sign.ReadSign/TextSign`)
-+ the Dig cue + the Kill. The movement zeroes the blocked axis (the stone
-rests; the C# `TileCollision`), the per-axis destination probe standing in
-for the swept collision (the `kill_step` precedent's approximation).
+The falling tombstone is the REAL aiStyle-17 projectile (43/201-205/527-531,
+24x24, penetrate -1; `Projectile.cs:1258-1270` / `:2872-2937` / `:5971-5983`)
+— there is no separate `TombFall` visual: the old free-falling stand-in
+(`tick_tomb_falls`) was never called, wrote pixel coordinates as tile
+coordinates, and is now removed. `projectile_ai_tombstone::tombstone_step`
+(the live `ai_gravestone` arm, `:25316-25366`) ports the grounded friction,
+the spin, the 0.2 gravity, the FTW rest kill, the owner-gated landing scan
+(the style off the type) and the placement: the probe cell
+`((center.X)/16, (Bottom.Y-4)/16)` goes through the ONE shared
+`edit::place_item_tile(85, style)` seam (the same `TileObject.CanPlace/Place`
+route the Tombstone item uses), so the grave is tile 85 at the
+`TileObjectData` 2×2 `Style2x2` anchor (origin (0,1),
+`TileObjectData.cs:3942-3947`) — never a sprite. The epitaph sign
+(`Sign.ReadSign/TextSign`) + the Dig cue + the Kill follow. The movement
+zeroes the blocked axis (the stone rests; the C# `TileCollision`), the
+per-axis destination probe standing in for the swept collision (the
+`kill_step` precedent's approximation).
 
 `DropTombstone` (`Player.cs:39108-39137`) adds the launch draws
 (`Next(10,30)`/`Next(-40,-20)`, FTW x1.5 both) after the existing scatter/
@@ -22239,8 +22244,11 @@ its §6). The deviations that CHANGE at merge:
   f30's scan keeps the C# invisible-wall/block terms (the port HAS the bits).
   d70's lens-flare/HeatDistortion feeds survive on the ONE kept counter field.
 - **Gravestone (36):** f30's "the TombFall visual keeps falling" double-visual
-  deviation retires — d2's spawn replaces the stand-in (the flight rides the
-  pool; `tick_tomb_falls` is dead code, zero callers). d2's date-drop
+  deviation retires — d2's spawn replaces the stand-in, and the stand-in
+  itself is now removed (`tick_tomb_falls` was dead code, zero callers; it
+  wrote pixel coordinates as tile coordinates). The flight rides the pool and
+  the landing writes tile 85 through the shared `place_item_tile` seam (the
+  duplicate `wants_gravestone_place` intent is retired too). d2's date-drop
   deviation is REVERSED: f30's `tombstone_date()` line survives the compose
   (the C# writes it; the wall-clock read is display-only, never feeds
   RNG/sim — the same class as the save timestamps). d2's friendly-only FTW
@@ -93848,4 +93856,14 @@ first `settings.save()` after a click persists them. `DisplayState` keeps the
 `Main.PendingResolutionWidth/Height`. The boot application (creating the window
 fullscreen/borderless/at the persisted size) lives in `app/loop.rs::resumed`
 and is a hand-off to that file's owner.
+
+### The full armor family and the single-page atlas (2026-11-29)
+
+The armor draw fix packs the complete `ArmorHead`/`ArmorBodyComposite`/`ArmorLeg`
+families (293/262/254 slots, `AssetInitializer.cs:163-186`), so an equipped set
+other than slots 1-4 no longer suppresses the skin layers while drawing nothing.
+The single atlas grows to 16384x12092 (~792 MB); the old 8192 fit guard no longer
+strips biome backgrounds to slot 0 (that was a pure visual loss) and wgpu reports
+`max_texture_dimension_2d` well above 16384 on the target GPUs. A multi-page atlas
+(research/113) remains the long-term form and is tracked as debt.
 

@@ -12,7 +12,6 @@ use glam::Vec2;
 
 use crate::app::{App, RngKey};
 use crate::regen::DotDeath;
-use tr_core::TILE_PX;
 
 /// `Player.TryDroppingSingleItem` (`Player.cs:54364-54380`): one death drop
 /// through `Item.NewItem(velocity: new Vector2(Main.rand.Next(-20, 21) *
@@ -358,47 +357,6 @@ pub fn roll_tombstone(rng: &mut tr_core::UnifiedRandom, coins_owned: u64) -> Tom
     }
 }
 
-/// One fixed 60 Hz step for every falling tombstone: gravity like the
-/// tombstone projectile's (`Projectile.ai[1]`-driven fall), landing when the
-/// tile below is solid — then the Tombstones tile is placed through
-/// `TileObjectData` and the epitaph recorded for the render.
-pub fn tick_tomb_falls(app: &mut App, dt: f32) {
-    let gravity = 0.3;
-    for tomb in app.tomb_falls.iter_mut() {
-        if !tomb.alive {
-            continue;
-        }
-        tomb.vel.y = (tomb.vel.y + gravity * dt * 60.0).min(10.0);
-        let nx = tomb.pos.x + tomb.vel.x * dt * 60.0;
-        let ny = tomb.pos.y + tomb.vel.y * dt * 60.0;
-        tomb.pos = Vec2::new(nx, ny);
-        let tx = (nx / TILE_PX).floor() as i32;
-        let ty = (ny / TILE_PX + 2.0).floor() as i32; // the 2-tall tile's base
-        let solid_below = app
-            .world
-            .tile(tx, ty)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
-        if solid_below && tomb.vel.y > 0.0 {
-            tomb.alive = false;
-            // The tombstone rests 1 tile above the solid base; the style is
-            // the projectile's index in the tile's style row.
-            let style: i32 = match tomb.kind {
-                43 => 0,
-                201..=205 => (tomb.kind - 200) as i32,
-                527..=531 => (tomb.kind - 527) as i32 + 6,
-                _ => 0,
-            };
-            let px = tomb.pos.x as i32;
-            let py = tomb.pos.y as i32;
-            if tr_core::edit::place_item_tile(&mut app.world, px, py, 85, style, 1) {
-                app.tomb_texts.push((px, py, tomb.text.clone()));
-                app.world_key = None;
-            }
-        }
-    }
-    app.tomb_falls.retain(|t| t.alive);
-}
-
 /// `Main.surviveHardcoreDeath` (`Main.cs:2638-2648`): a world with BOTH the
 /// Don't Starve (the constant) and the 10th Anniversary (celebrationmk10)
 /// flags survives hardcore death unless it is also For The Worthy. Every
@@ -642,7 +600,9 @@ pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
     // knockback 10 on FTW else 0/0, and `ai[0] = whoAmI` (the dead player's
     // index — the `ByProjectile` death-attribution key, `Projectile.cs:14637`).
     // The `friendly && hostile` pair is FTW-only (`Projectile.cs:1266-1269`);
-    // a classic stone is inert (the `tomb_falls` visual above keeps falling).
+    // a classic stone is inert. The landing places the real tile 85 through
+    // the aiStyle-17 arm (`projectile_ai_tombstone::tombstone_step`) — there
+    // is no separate non-tile grave object.
     let get_good = app.world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let hit_direction = 1i32; // the port's death path carries no hitDirection; the C# default arm
     let (vx, vy, damage, kb) = {
@@ -1210,6 +1170,8 @@ mod revenge_tests {
         unsafe { std::env::remove_var("USERPROFILE") };
         unsafe { std::env::remove_var("TR_TEST_PLR_ERASE") };
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
     /// W4-g55 loadout-rest — the mediumcore loadout sweep
     /// (`Player.cs:54351-54355`, `EquipmentLoadout.TryDroppingItems`
     /// `EquipmentLoadout.cs:82-92`): every stored set's Armor then Dye drops
@@ -1256,6 +1218,10 @@ mod revenge_tests {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
         }
         expect.next_max(6);
+        // W4-f30 — `DropTombstone`'s launch draws (`Player.cs:39127`):
+        // `Next(10, 30)` then `Next(-40, -20)`, after the scatter/kind roll.
+        expect.next_range(10, 30);
+        expect.next_range(-40, -20);
         on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
         // The three stored items dropped in set order: 90, 1007, 954.
         let kinds: Vec<u16> = app.items.iter().map(|d| d.kind).collect();
@@ -1352,11 +1318,88 @@ mod revenge_tests {
         assert!(!row.completed, "softcore never fires 35");
     }
 
+    /// W4-f30 — `Player.DropTombstone` (`Player.cs:39108-39137`) end to end:
+    /// the death spawns the aiStyle-17 projectile and, on landing, the pass
+    /// writes the REAL tombstone tile — tile 85 at the `TileObjectData`
+    /// anchor (2×2 `Style2x2`, origin (0,1), `TileObjectData.cs:3942-3947`),
+    /// not a free sprite. The tall grass in the landing cells is cut by
+    /// `TileObject.Place` (`TileObject.cs:79-93`), the epitaph lands through
+    /// `Sign.TextSign`, and the projectile is killed (`:25364`).
+    #[test]
+    fn f30_the_death_grave_lands_as_a_real_tile() {
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = tr_core::World::new("t".into(), 200, 200);
+        for x in 0..w.width {
+            for y in 120..w.height {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: if y == 120 { 2 } else { 1 },
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        // Tall grass (tileCut 3, `Main.cs:7777`) in every landing cell.
+        for x in 0..w.width {
+            let i = w.index(x, 119);
+            w.tiles[i] = Tile { kind: 3, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        app.world = w;
+        app.local_id = 0;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 320.0;
+        p.y = 120.0 * 16.0 - crate::player::HEIGHT;
+        app.player = Some(p);
+        app.coins = 0;
+        let death_y = 120.0 * 16.0 - crate::player::HEIGHT;
+        on_player_death(&mut app, 320.0, death_y, "Tester was slain...");
+        // The aiStyle-17 stone falls; the world-sim pass runs the placement.
+        for _ in 0..900 {
+            crate::world_sim::projectiles::update_projectiles(&mut app, 1.0 / 60.0);
+        }
+        let tomb = |k: u16| k == 43 || (201..=205).contains(&k) || (527..=531).contains(&k);
+        assert!(
+            !app.projectiles.slots().iter().any(|p| p.active && tomb(p.kind)),
+            "the landing places the tile and kills the projectile (`:25364`)"
+        );
+        let mut cells = Vec::new();
+        for x in 0..app.world.width {
+            for y in 0..app.world.height {
+                if app.world.tile(x, y).is_some_and(|t| t.active() && t.kind == 85) {
+                    cells.push((x, y));
+                }
+            }
+        }
+        assert_eq!(cells.len(), 4, "tile 85 is the 2×2 TileObjectData object");
+        let bottom_y = cells.iter().map(|c| c.1).max().unwrap();
+        let bottom: Vec<i32> = cells.iter().filter(|c| c.1 == bottom_y).map(|c| c.0).collect();
+        assert_eq!(bottom.len(), 2, "the 2-wide bottom row");
+        for &x in &bottom {
+            assert!(
+                app.world
+                    .tile(x, bottom_y + 1)
+                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)),
+                "the grave is anchored on the solid ground (origin (0,1)), not floating"
+            );
+        }
+        // The epitaph goes through `Sign.ReadSign`/`TextSign`
+        // (`:25358-25361`) with the projectile's `miscText`.
+        assert!(
+            app.world
+                .signs
+                .iter()
+                .any(|s| s.text.starts_with("Tester was slain...\n")),
+            "the epitaph landed on the tombstone's sign record"
+        );
+    }
+
     /// W4-f30 — `Player.DropTombstone` (`Player.cs:39108-39137`): the death
     /// spawns the real aiStyle-17 gravestone projectile. A classic world's
     /// stone is inert (friendly/hostile false, damage 0); a For The Worthy
     /// world's stone is friendly + hostile with damage 70 / knockback 10.
-    /// The epitaph carries the death text + the date line. WRITTEN NOT RUN.
+    /// The epitaph carries the death text + the date line.
     #[test]
     fn f30_the_death_spawns_the_gravestone_projectile() {
         use tr_core::seeds::SeedFlags as S;
@@ -1396,4 +1439,3 @@ mod revenge_tests {
     }
 }
 
-}

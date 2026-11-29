@@ -1899,7 +1899,17 @@ impl App {
             let screen = Vec2::new(sw, sh);
             if ui::ingame_options::click(self, screen, self.mouse_pos) {
                 self.ui_left_press = false;
-                self.inventory_open = false;
+                // HUD #26 — `IngameOptions.Close` (`IngameOptions.cs:89-101`)
+                // sets `Main.playerInventory = true` (`:98`) unconditionally,
+                // so closing the panel brings the inventory/equipment UI back.
+                // The hand-off rows (`IngameFancyUI.OpenAchievements` →
+                // `IngameUIWindows.CloseAll`) end with the inventory closed
+                // (`IngameUIWindows.cs:58-60`), so mirror that arm too. Clicks
+                // that keep the window open (categories, rows, keybinds) leave
+                // `playerInventory` untouched.
+                if !self.ingame_options.open {
+                    self.inventory_open = !self.achievements_open;
+                }
                 let _ = self.settings.save();
                 return;
             }
@@ -10445,6 +10455,59 @@ mod w4_g21_sound_site_tests {
         assert!(!app.inventory_open, "the inventory closed");
         assert_eq!(app.audio.played_count(), before + 1, "the `:42458` tick");
         assert!(!app.ui_left_press, "the press was consumed");
+    }
+
+    /// Press the centre of `LEFT_ROWS[i]` in the open in-game options window
+    /// (the same rect `ui::ingame_options::click` hit-tests).
+    fn click_options_left_row(app: &mut App, i: usize) {
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let rect = ui::ingame_options::left_row_rect(
+            screen,
+            &app.lookups,
+            i,
+            app.ingame_options.left_scale[i],
+        );
+        app.mouse_pos = Vec2::new(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+    }
+
+    /// HUD bug #26 — the Settings window's Close row runs
+    /// `IngameOptions.Close` (`IngameOptions.cs:89-101`): the window shuts,
+    /// sound 11 plays (`:96`) and **`Main.playerInventory = true` (`:98`)**
+    /// re-opens the inventory/equipment UI instead of blanking the HUD.
+    /// `LEFT_ROWS[6]` is the Close row.
+    #[test]
+    fn w4_hud26_the_settings_close_row_reopens_the_inventory() {
+        let mut app = inv_app();
+        app.ingame_options.open = true;
+        // Vanilla sets the flag unconditionally, so start from the worst case.
+        app.inventory_open = false;
+        let before = app.audio.played_count();
+        click_options_left_row(&mut app, 6);
+        assert!(!app.ingame_options.open, "the Close row shuts the window");
+        assert!(app.inventory_open, "`Main.playerInventory = true` (`:98`)");
+        assert_eq!(app.audio.played_count(), before + 1, "Close() plays 11 (`:96`)");
+        assert!(!app.ui_left_press, "the press was consumed");
+    }
+
+    /// The Achievements row hands off through `IngameFancyUI.OpenUIState` →
+    /// `IngameUIWindows.CloseAll`, whose tail closes the inventory again
+    /// (`IngameUIWindows.cs:58-60`), so the hand-off must not leave it open
+    /// behind the overlay.
+    #[test]
+    fn w4_hud26_the_settings_achievements_row_leaves_the_inventory_closed() {
+        let mut app = inv_app();
+        app.ingame_options.open = true;
+        assert!(app.inventory_open);
+        click_options_left_row(&mut app, 5);
+        assert!(app.achievements_open, "the overlay opened");
+        assert!(!app.ingame_options.open);
+        assert!(
+            !app.inventory_open,
+            "CloseAll's tail (`IngameUIWindows.cs:58-60`)"
+        );
     }
 
     // ---- W4-g21 batch 5 (hosts 71/72/73) — WRITTEN NOT RUN (code-only) ----

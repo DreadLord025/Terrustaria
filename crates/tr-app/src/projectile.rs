@@ -838,13 +838,6 @@ pub struct Projectile {
     /// epitaph (`DropTombstone` writes it, `Player.cs:39135`; the aiStyle-17
     /// landing copies it to the sign, `Projectile.cs:25361`). W4-f30.
     pub misc_text: String,
-    /// W4-f30 — the aiStyle-17 gravestone's landing request: the
-    /// `(tileX, tileY, style, epitaph)` the C# places inline
-    /// (`Projectile.cs:25333-25364`); the world_sim's projectile pass resolves
-    /// it into the world (the `wants_mark_spawn` intent pattern — the AI arm
-    /// cannot borrow the world mutably mid-dispatch). `None` for every slot
-    /// that did not land this tick.
-    pub(crate) wants_gravestone_place: Option<(i32, i32, i32, String)>,
     /// W4-f30 — `Player.OnKillNPC`'s GRAVE_MISTAKE latch
     /// (`Player.cs:20471-20474`): this gravestone's strike killed a town NPC
     /// this tick. The world_sim pass fires progression 36 and clears it.
@@ -1359,7 +1352,6 @@ impl Default for Projectile {
             friendly: true,
             hostile: false,
             misc_text: String::new(),
-            wants_gravestone_place: None,
             grave_mistake_kill: false,
             time_left: TIME_LEFT_DEFAULT,
             max_penetrate: 1,
@@ -16737,72 +16729,25 @@ impl Projectile {
         self.pos += self.vel;
     }
 
-    /// W4-f30 — `AI()`'s aiStyle-17 arm (`Projectile.cs:25316-25366`): the
-    /// falling gravestone (43 / 201-205 / 527-531). The grounded X friction
-    /// (`velocity.Y == 0 → velocity.X *= 0.98`), the spin
-    /// (`rotation += velocity.X * 0.1`), the 0.2 gravity, the FTW rest kill
-    /// (`|vx|+|vy| < 1 → damage/knockBack 0`), then the owner-gated landing
-    /// scan: the tile at `(center.X/16, (Bottom.Y-4)/16)`, the style off the
-    /// type (201-205 → 1-5, 527-531 → 6-10), `TileObject.CanPlace/Place(85,
-    /// style)`. The placement rides the `wants_gravestone_place` intent (the
-    /// world_sim pass owns the mutable world); the epitaph sign + the Dig
-    /// sound ride the same drain. The generic `kill_step` integrates the
-    /// position (the C#'s `HandleMovement` default, the aiStyle-18 precedent).
-    fn ai_gravestone(&mut self, world: &World, local_owner: u8) {
-        // `:25318-25321` — the grounded friction + the spin.
-        if self.vel.y == 0.0 {
-            self.vel.x *= 0.98;
-        }
-        self.rot += self.vel.x * 0.1;
-        // `:25323` — the gravity.
-        self.vel.y += 0.2;
-        // `:25324-25328` — the FTW rest: a nearly-still stone deals nothing.
-        let get_good = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-        if get_good && self.vel.x.abs() + self.vel.y.abs() < 1.0 {
-            self.damage = 0;
-            self.knock_back = 0.0;
-        }
-        // `:25329-25332` — only the owner's machine places the tile.
-        if self.owner == local_owner {
-            // `:25333-25334` — the landing cell.
-            let num146 = ((self.pos.x + self.w / 2.0) / 16.0) as i32;
-            let num147 = ((self.pos.y + self.h - 4.0) / 16.0) as i32;
-            let target = world.tile(num146, num147);
-            let below = world.tile(num146, num147 + 1);
-            // `:25335-25353` — `Main.tile[x,y] == null` refuses, then
-            // `TileObject.CanPlace(85, style)` decides. The free-cell +
-            // solid-base read is the port's stand-in (the tombstone module's
-            // `can_place` owns the full footprint + Place).
-            if target.is_some_and(|t| !t.active()) && below.is_some_and(|t| t.active()) {
-                // `:25339-25347` — the style off the type.
-                let style = if (201..=205).contains(&self.kind) {
-                    (self.kind - 200) as i32
-                } else if (527..=531).contains(&self.kind) {
-                    (self.kind - 527) as i32 + 6
-                } else {
-                    0
-                };
-                // `:25348-25364` — CanPlace/Place + the sign + the Kill ride
-                // the intent (the pass resolves them with the mutable world).
-                self.wants_gravestone_place =
-                    Some((num146, num147, style, self.misc_text.clone()));
-            }
-        }
-        // The movement: `HandleMovement`'s `TileCollision` zeroes the blocked
-        // axis (the stone rests on the ground, `Collision.cs:299-330`) — the
-        // gravestone does NOT die on contact (the aiStyle-17 row keeps
-        // `tileCollide` for the rest, the landing scan above places the tile).
-        // The port's per-axis destination probe stands in for the swept
-        // collision (the `kill_step` precedent's recorded approximation).
-        let nx = self.pos.x + self.vel.x;
-        let ny = self.pos.y + self.vel.y;
-        if crate::player::collides_rect(world, nx, self.pos.y, self.w, self.h) {
-            self.vel.x = 0.0;
-        }
-        if crate::player::collides_rect(world, self.pos.x, ny, self.w, self.h) {
-            self.vel.y = 0.0;
-        }
-        self.pos += self.vel;
+    /// `AI()`'s aiStyle-17 arm (`Projectile.cs:25316-25366`) — the falling
+    /// gravestone (43 / 201-205 / 527-531): the grounded X friction, the spin,
+    /// the 0.2 gravity, the For-The-Worthy rest disarm, the local-owner
+    /// tile-85 landing (`TileObject.CanPlace`/`Place` through the shared
+    /// `edit::place_item_tile` seam; tile 85 is the 2×2 `Style2x2` with origin
+    /// (0,1), `TileObjectData.cs:3942-3947`), the epitaph sign + the Dig cue +
+    /// `Kill()`, then the ×−0.75/×−0.7 bounce and integration. The canonical
+    /// body lives in `projectile_ai_tombstone::tombstone_step`; this method is
+    /// the live aiStyle-17 dispatch seam (the module keeps its witnesses).
+    fn ai_gravestone(
+        &mut self,
+        world: &mut World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        local_owner: u8,
+        get_good: bool,
+    ) {
+        crate::projectile_ai_tombstone::tombstone_step(
+            self, world, rng, local_owner, get_good,
+        );
     }
 
     /// `AI()`'s aiStyle-52 block (`Projectile.cs:28504-28559`) — the heal
@@ -30980,22 +30925,6 @@ impl ProjectilePool {
         any
     }
 
-    /// W4-f30 — the aiStyle-17 gravestone's landing placements
-    /// (`Projectile.cs:25348-25364`): the `(tileX, tileY, style, epitaph)`
-    /// the world_sim pass resolves into the world (`place_item_tile(85,
-    /// style)` + the sign text + the Dig sound). On a successful placement
-    /// the C# `Kill()`s the projectile (`:25364`) — the pass calls
-    /// [`Self::kill_gravestone`] with the slot index after the place lands.
-    pub fn drain_gravestone_places(&mut self) -> Vec<(usize, i32, i32, i32, String)> {
-        let mut out = Vec::new();
-        for (i, p) in self.slots.iter_mut().enumerate() {
-            if let Some((x, y, style, text)) = p.wants_gravestone_place.take() {
-                out.push((i, x, y, style, text));
-            }
-        }
-        out
-    }
-
     /// W4-d6 residual 8 — the gun streams' Kill-splash snapshot drain
     /// (`Projectile.cs:74029-74147`): the world sim feeds each to
     /// `projectile_gun_splash::drain` on the live dust pool + stream.
@@ -31960,15 +31889,6 @@ impl ProjectilePool {
                 p.net_update = true;
                 p.ai[1] += 1.0;
             }
-
-    /// W4-f30 — the gravestone's post-placement `Kill()` (`Projectile.cs:25364`):
-    /// the slot dies once its tile landed. A refused placement keeps the
-    /// stone falling (the C# `flag7` false arm — no Kill).
-    pub fn kill_gravestone(&mut self, slot: usize) {
-        self.slots[slot].kill_time_left = self.slots[slot].time_left;
-        self.slots[slot].active = false;
-        self.slots[slot].time_left = 0;
-    }
 
     /// W4-g1 lane a — the functional `Kill()` hooks this lane owns after
     /// the d78 FINAL dedupe (census
@@ -34759,12 +34679,11 @@ impl ProjectilePool {
                             if crate::projectile_ai_tombstone::TOMB_KINDS
                                 .contains(&self.slots[i].kind)
                             {
-                                crate::projectile_ai_tombstone::tombstone_step(
-                                    &mut self.slots[i],
-                                    world,
-                                    rng,
-                                    local_owner,
-                                    world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                                let get_good = world
+                                    .seeds
+                                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                                self.slots[i].ai_gravestone(
+                                    world, rng, local_owner, get_good,
                                 );
                             }
                         }
@@ -45835,83 +45754,6 @@ mod tests {
             !pool.slots()[slot].active,
             "extraUpdates = 2 with timeLeft = 11 must die on frame 4"
         );
-    }
-
-// ===== grafted tests for mod tests =====
-    /// `Projectile.cs:25324-25328` — the FTW rest: a nearly-still stone on a
-    /// For The Worthy world deals nothing (damage/knockBack 0).
-    #[test]
-    fn f30_the_ftw_rest_zeroes_the_damage() {
-        let mut w = ground();
-        w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-        let mut p = Projectile {
-            active: true,
-            kind: 43,
-            owner: 0,
-            pos: Vec2::new(20.0 * 16.0, 28.0 * 16.0),
-            vel: Vec2::new(0.3, 0.0), // |vx|+|vy| = 0.3 < 1 after the +0.2 gravity → 0.5
-            w: 24.0,
-            h: 24.0,
-            damage: 70,
-            knock_back: 10.0,
-            ..Default::default()
-        };
-        p.ai_gravestone(&w, 0);
-        assert_eq!(p.damage, 0, "the FTW rest zeroes the damage");
-        assert_eq!(p.knock_back, 0.0, "the FTW rest zeroes the knockback");
-        // A classic world keeps the damage.
-        let classic = ground();
-        let mut q = p.clone();
-        q.damage = 70;
-        q.knock_back = 10.0;
-        q.vel = Vec2::new(0.3, 0.0);
-        q.ai_gravestone(&classic, 0);
-        assert_eq!(q.damage, 70, "the classic stone keeps its damage");
-    }
-
-    /// `Projectile.cs:25316-25366` — the aiStyle-17 arm: the 0.2 gravity, the
-    /// spin, the grounded friction, the FTW rest kill, and the owner-gated
-    /// landing scan (the style off the type). WRITTEN NOT RUN (code-only).
-    #[test]
-    fn f30_the_gravestone_falls_spins_and_scans_the_landing() {
-        let w = ground();
-        let mut p = Projectile {
-            active: true,
-            kind: 203, // grave marker, style 3
-            owner: 0,
-            pos: Vec2::new(20.0 * 16.0, 10.0 * 16.0),
-            vel: Vec2::new(2.0, 0.0),
-            w: 24.0,
-            h: 24.0,
-            damage: 70,
-            knock_back: 10.0,
-            ..Default::default()
-        };
-        p.ai_gravestone(&w, 0);
-        // `:25318-25322` — the friction runs FIRST (vy == 0 at the head), so
-        // the spin reads the damped 1.96: rot += 1.96·0.1 = 0.196.
-        assert!((p.vel.y - 0.2).abs() < 1e-5, "vy += 0.2: {}", p.vel.y);
-        assert!((p.rot - 0.196).abs() < 1e-5, "rot += 0.98vx*0.1: {}", p.rot);
-        // The landing cell is in the air (row 10) — no placement intent yet.
-        assert!(p.wants_gravestone_place.is_none());
-        // Drop it to the ground row (the ground() surface is row 30): the
-        // landing cell `(center.X/16, (Bottom.Y-4)/16)` reaches the solid.
-        p.pos = Vec2::new(20.0 * 16.0, 28.0 * 16.0);
-        p.vel = Vec2::new(0.0, 0.0);
-        p.ai_gravestone(&w, 0);
-        // `:25318-25320` — the grounded friction (vy == 0 at the arm head).
-        // The placement intent carries the style 3 (203 - 200).
-        // The clone must happen BEFORE the `expect` moves the field out.
-        let mut q = p.clone();
-        let (tx, ty, style, _) = p.wants_gravestone_place.expect("the landing scan");
-        assert_eq!(style, 3, "203 → style 3");
-        assert_eq!(tx, 20, "center.X/16");
-        assert_eq!(ty, ((28.0 * 16.0 + 24.0 - 4.0) / 16.0) as i32);
-        // A non-owner never places (`:25329-25332`).
-        q.wants_gravestone_place = None;
-        q.owner = 1;
-        q.ai_gravestone(&w, 0);
-        assert!(q.wants_gravestone_place.is_none(), "the owner gate");
     }
 
     // ---- W4-f30: the gravestone (aiStyle 17) + GRAVE_MISTAKE (36) ----------

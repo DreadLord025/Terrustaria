@@ -151,7 +151,7 @@ fn draw_life(
     let num3 = hearts.min(10) as usize;
 
     // Lines 60-65: the text is measured as "Life <max>/<max>" regardless of current hp.
-    let label = "Life"; // Lang.inter[0]
+    let label = crate::lang::inter(0); // `Lang.inter[0]` — "Life"
     let value = format!("{}/{}", p.hp, life_max);
     let measured = format!("{label} {life_max}/{life_max}");
     let total_text_w = hud_text_width(r, lookups, &measured, 1.0);
@@ -163,7 +163,7 @@ fn draw_life(
         label_pos[1],
         1.0,
         color,
-        label,
+        &label,
     );
     let value_w = hud_text_width(r, lookups, &value, 1.0);
     hud_text(
@@ -364,9 +364,9 @@ fn draw_mana(
     let color = [t, t, t, t];
 
     // Lines 136-142.
-    let label = "Mana"; // Lang.inter[2]
-    let label_w = hud_text_width(r, lookups, label, 1.0);
-    hud_text(r, lookups, mana_label_x(label_w, screen.x), 6.0, 1.0, color, label);
+    let label = crate::lang::inter(2); // `Lang.inter[2]` — "Mana"
+    let label_w = hud_text_width(r, lookups, &label, 1.0);
+    hud_text(r, lookups, mana_label_x(label_w, screen.x), 6.0, 1.0, color, &label);
 
     // Lines 143-179.
     let stars = mana_star_count(mana_max);

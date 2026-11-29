@@ -2566,9 +2566,9 @@ mod tests {
             shoes: Some(sheet()),
             hair: Some(sheet()),
             hair_alt: Some(sheet()),
-            armor_head: [None; 5],
-            armor_body: [None; 5],
-            armor_legs: [None; 5],
+            armor_head: Vec::new(),
+            armor_body: Vec::new(),
+            armor_legs: Vec::new(),
             armor_head_spectre_hood: None,
             armor_head_spectre_mask: None,
             armor_head_party_hat: Some(sheet()),
@@ -2634,15 +2634,34 @@ mod tests {
         }
     }
 
+    /// Bug 29 — the armor item ids resolve to the vanilla sheet slots. The
+    /// Ebonwood trio (730/731/732, `itemdata.rs`) maps to head 53 / body 33 /
+    /// legs 32, i.e. `Armor_Head_53` / `Armor/Armor_33` / `Armor_Legs_32`
+    /// (`AssetInitializer.cs:163-186`, file number == slot). The draw then
+    /// indexes `PlayerAssets::armor_*` by those slots
+    /// (`body_layers`/`arm_stack`); before the fix the arrays only had slots
+    /// 1..4, so the clothing was suppressed with no sheet to draw.
+    #[test]
+    fn bug29_armor_item_ids_resolve_to_the_sheet_slots() {
+        assert_eq!(crate::registry::get(730).unwrap().head_slot, 53);
+        assert_eq!(crate::registry::get(731).unwrap().body_slot, 33);
+        assert_eq!(crate::registry::get(732).unwrap().leg_slot, 32);
+        // And the copper/iron/silver/gold family keeps its 1..4 slots.
+        assert_eq!(crate::registry::get(89).unwrap().head_slot, 1);
+        assert_eq!(crate::registry::get(92).unwrap().head_slot, 4);
+    }
+
     /// The same fixture with a full armor set in slot 1 (copper).
     fn armored() -> (PlayerAssets, PlayerCompositeState) {
         let tex = || Some(sheet());
-        let armor = [None, tex(), None, None, None];
+        // Slot 1 = the copper/iron/silver/gold family (the only slots the
+        // armor tests need); the production asset set covers every slot.
+        let armor = || vec![None, tex()];
         (
             PlayerAssets {
-                armor_head: armor,
-                armor_body: armor,
-                armor_legs: armor,
+                armor_head: armor(),
+                armor_body: armor(),
+                armor_legs: armor(),
                 ..fixture()
             },
             PlayerCompositeState {
@@ -2723,7 +2742,7 @@ mod tests {
         assert_eq!(body[hair.unwrap()].size, [40.0, 54.0]);
         assert_eq!(body[helmet.unwrap()].size, [40.0, 52.0]);
         // The hat's UV comes from the party_hat sheet, not armor_head[195]
-        // (out of the 5-slot slice's bounds — the dedicated field).
+        // (the fixture's armor vec is empty — the dedicated field).
         assert!(a.armor_head.get(195).is_none());
         // Invisibility drops the hair, keeps the hat (`:2104`'s !invis).
         s.invis = true;
@@ -3119,11 +3138,11 @@ mod tests {
         // cLegs and the mount strips cMount; skin/shirt/held-item pieces stay
         // plain (the C# skin passes `shader = 0`, `PlayerDrawLayers.cs:1504`).
         let tex = || Some(sheet());
-        let armor = [None, tex(), None, None, None];
+        let armor = || vec![None, tex()];
         let a = PlayerAssets {
-            armor_head: armor,
-            armor_body: armor,
-            armor_legs: armor,
+            armor_head: armor(),
+            armor_body: armor(),
+            armor_legs: armor(),
             ..fixture()
         };
         let mut s = state();
@@ -3681,9 +3700,9 @@ mod player_draw_tests {
             shoes: dummy(40.0, 1120.0),
             hair: dummy(40.0, 784.0),
             hair_alt: dummy(40.0, 784.0),
-            armor_head: [None; 5],
-            armor_body: [None; 5],
-            armor_legs: [None; 5],
+            armor_head: Vec::new(),
+            armor_body: Vec::new(),
+            armor_legs: Vec::new(),
             armor_head_spectre_hood: None,
             armor_head_spectre_mask: None,
             armor_head_party_hat: dummy(40.0, 1120.0),

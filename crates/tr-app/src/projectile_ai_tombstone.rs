@@ -126,31 +126,21 @@ pub(crate) fn tombstone_step(
         // out-of-world cell; the port's `tile()` None).
         if world.tile(tx, ty).is_some() {
             let style = tomb_style(p.kind);
-            // `:25348-25353` — TileObject.CanPlace + Place. The tile-85
-            // def carries no random styles, so `can_place` draws ZERO
-            // (the place_rng stream is taken/restored untouched — the
-            // edit::place_item_tile convention).
-            let placed = if let Some(def) = tr_core::tileobject::def_for_tile(85) {
-                let mut rand = std::mem::take(&mut world.place_rng);
-                let instance = tr_core::tileobject::can_place(
-                    world,
-                    tx,
-                    ty,
-                    def,
-                    style,
-                    p.direction,
-                    None,
-                    &mut rand,
-                    world.tile_object_random_cache,
-                );
-                world.place_rng = rand;
-                match instance {
-                    Some(inst) => tr_core::tileobject::place(world, &inst),
-                    None => false,
-                }
-            } else {
-                false
-            };
+            // `:25348-25353` — `TileObject.CanPlace(85, style, direction)` +
+            // `Place`, through the SAME `edit::place_item_tile` seam the
+            // Tombstone item (`Item.cs:5186-5195`) and `WorldGen.PlaceTile`
+            // use. Tile 85 is the `TileObjectData` 2×2 `Style2x2` with
+            // origin (0,1) (`TileObjectData.cs:3942-3947`), so the anchor
+            // cell `ty` lands the object's bottom row on the ground and the
+            // tile is written with `frameX = 36·style + 18·col`, `frameY =
+            // 18·row` — the exact frames the tile pass already draws for
+            // item-placed graves (`TileObject.cs:60-109`). Routing the death
+            // drop through this one seam (instead of a second inline
+            // `can_place`/`place`) is what keeps the grave a real tile
+            // instead of a free sprite; it draws ZERO `place_rng` (tile 85
+            // carries no random styles).
+            let placed =
+                tr_core::edit::place_item_tile(world, tx, ty, 85, style, p.direction);
             if placed {
                 // `:25356-25357` — the SendObjectPlacement wire is the
                 // SP no-op; the Dig thud plays at the TILE corner.

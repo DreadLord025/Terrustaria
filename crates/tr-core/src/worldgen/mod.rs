@@ -554,7 +554,10 @@ mod tests {
             seed: 7,
             ..Default::default()
         });
-        for kind in [27u16, 28, 78, 82, 83, 84, 185, 186, 187, 380] {
+        for kind in [
+        27u16, 28, 78, 82, 83, 84, 185, 186, 187, 380, 24, 61, 71, 73, 74, 110, 113, 201, 637,
+        703,
+    ] {
             assert!(
                 world.frame_important[kind as usize],
                 "frame_important[{kind}] must be set in a generated world"

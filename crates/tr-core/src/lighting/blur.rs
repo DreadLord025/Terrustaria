@@ -217,10 +217,22 @@ fn blur_line_h(
     }
 }
 
-/// Top of the column's medium: the first solid tile or the first liquid cell,
-/// whichever is higher. Seeding stops there, so a lakebed under water is lit by
-/// the attenuated light coming through the water instead of a direct sky seed.
-pub(super) fn surface_cutoff(world: &World, x: i32) -> i32 {
+/// Top of the column's medium: the first liquid cell or the first
+/// light-blocking tile, whichever is higher. Seeding stops there, so a lakebed
+/// under water is lit by the attenuated light coming through the water instead
+/// of a direct sky seed.
+///
+/// BUG-28: the cutoff must be the first **light-blocking** tile, not the first
+/// *solid* one (`column_surface`). `TileLightScanner.LightIsBlocked` +
+/// `GetTileMask` (`TileLightScanner.cs:66-85`, `:151-162`) treat a solid tile
+/// whose `Main.tileBlockLight` bit is clear as air, and `ApplySurfaceLight`
+/// (`:3131-3168`) seeds the sun on every tile above it. Cloud blocks (189) and
+/// glass (54) are solid but non-blocking (`Main.cs:8403` clears
+/// `tileNoSunLight[189]`), so cutting the column at their row made everything
+/// below a sky island / cloud bank black. The `column_surface` fast path is
+/// kept for the normal case — only a non-blocking solid continues the walk, so
+/// ordinary scenes keep the exact same cutoff (and light bytes).
+pub(super) fn surface_cutoff(world: &World, x: i32, draw_invisible: bool) -> i32 {
     if x < 0 || x >= world.width {
         return 0;
     }
@@ -229,10 +241,28 @@ pub(super) fn surface_cutoff(world: &World, x: i32) -> i32 {
         .get(x as usize)
         .copied()
         .unwrap_or(world.world_surface as i32);
-    for y in 0..first_solid.max(0) {
+    let first_solid = first_solid.max(0);
+    for y in 0..first_solid {
         if world.tile(x, y).is_some_and(|t| t.liquid > 0) {
             return y;
         }
+    }
+    // The first solid may be a non-blocking one (cloud 189 / glass 54); the
+    // sun only stops at the first tile the mask classifies Solid.
+    let mut y = first_solid;
+    while y < world.height {
+        let Some(t) = world.tile(x, y) else {
+            break;
+        };
+        if t.active()
+            && light_blocked(t, world.invisible_block(x, y), draw_invisible)
+            && t.kind != 131
+            && !t.inactive()
+            && t.slope() == 0
+        {
+            return y;
+        }
+        y += 1;
     }
     first_solid
 }

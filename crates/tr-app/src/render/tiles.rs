@@ -173,6 +173,54 @@ fn merge_dark_row(
     emitted
 }
 
+/// The `DrawGrass` one-row plant family (`TileDrawing.cs:8326-8375`): the
+/// kinds `TileID.Sets.SwaysInWindBasic` (`TileID.cs:549`) plus the still
+/// one-row herb 82. Every one of these is **frame-important** in C#
+/// (`Main.cs:7380/7633/7660/7675-7687/7710-7711`), so its stored `frameY`
+/// is always 0 on the single-row sheet — `GetTileDrawData` only raises the
+/// height (20 for 3/24/61/71/82-84/110/113/201/637/703, 32 for 73/74/113).
+#[inline]
+fn is_draw_grass_plant(kind: u16) -> bool {
+    matches!(
+        kind,
+        3 | 24 | 61 | 71 | 73 | 74 | 82 | 83 | 84 | 110 | 113 | 201 | 637 | 703
+    )
+}
+
+/// BUG-27 recovery: a save written while the plant kinds were missing their
+/// `Main.tileFrameImportant` boot bits (`worldgen::pipeline::boot_statics`)
+/// carries block-autotile frames in a plant cell — `frameY` 54/72/90 reads
+/// past the one-row sheet into the atlas (the black/white glitched sprites),
+/// and a wide `frameX` can overrun the narrow sheets (113/637). C# never
+/// produces such a frame; snap it back onto the sheet: row 0 (the only row)
+/// and the last whole 18 px column. A valid C# frame passes through
+/// unchanged, so normal scenes keep their exact source rects.
+#[inline]
+fn fit_plant_frame(
+    fx: i16,
+    fy: i16,
+    w: u32,
+    h: u32,
+    sheet_w: u32,
+    sheet_h: u32,
+) -> (i16, i16) {
+    let fy = if fy < 0 || (fy as u32).saturating_add(h) > sheet_h {
+        0
+    } else {
+        fy
+    };
+    let fx = if fx < 0 || (fx as u32).saturating_add(w) > sheet_w {
+        if sheet_w >= w {
+            (((sheet_w - w) / 18) * 18) as i16
+        } else {
+            0
+        }
+    } else {
+        fx
+    };
+    (fx, fy)
+}
+
 /// The drawn frame of one world cell — `TileDrawing`'s source-rect resolution
 /// (`TileDrawing.cs:1007`): `GetTileDrawData`'s sizes/strides feed the sheet
 /// lookup, tree trunks ride the 20x20 trunk grid, and plain 16x16 cells hit the
@@ -211,18 +259,44 @@ pub(crate) fn resolve_tile_frame(
     // the source rectangle is built from it (`TileDrawing.cs:1007`).
     let fx = dd.frame_x_override.unwrap_or(frame_x);
     let fy = dd.frame_y_override.unwrap_or(frame_y);
+    let mut src_fx = fx + dd.add_fr_x;
+    let mut src_fy = fy + dd.add_fr_y;
+    // BUG-27: keep the one-row plant family inside its sheet (see
+    // `fit_plant_frame`; the stored frame can be a block-autotile one when a
+    // save predates the frame-important boot bits).
+    if is_draw_grass_plant(kind) {
+        let sheet = lookups
+            .tiles
+            .get(kind as usize)
+            .and_then(|t| t.as_ref())
+            .and_then(|tt| {
+                atlas.and_then(|a| a.sheet(&tt.sheet).map(|r| (r.width, r.height)))
+            });
+        if let Some((sheet_w, sheet_h)) = sheet {
+            let (nfx, nfy) = fit_plant_frame(
+                src_fx,
+                src_fy,
+                dd.width as u32,
+                dd.height as u32,
+                sheet_w,
+                sheet_h,
+            );
+            src_fx = nfx;
+            src_fy = nfy;
+        }
+    }
     let frame = atlas.and_then(|a| {
         if dd.width != 16 || dd.height != 16 || dd.add_fr_x != 0 || dd.add_fr_y != 0 {
             lookups.rect_uv(
                 a,
                 kind,
-                fx + dd.add_fr_x,
-                fy + dd.add_fr_y,
+                src_fx,
+                src_fy,
                 dd.width as u32,
                 dd.height as u32,
             )
         } else {
-            lookups.frame_tex(a, kind, fx, fy)
+            lookups.frame_tex(a, kind, src_fx, src_fy)
         }
     });
     frame.or_else(|| lookups.plain_tex(kind))
@@ -3341,6 +3415,38 @@ fn draw_tile_flames(
 mod tests {
     use super::*;
     use tr_core::wind::Wind;
+
+    /// BUG-27 witness — the `DrawGrass` plant family is frame-important in
+    /// C#, so its stored frame is always row 0 on a one-row sheet. A save
+    /// written before those boot bits landed stores block-autotile frames
+    /// instead: (162,54)/(108,72) on Tiles_61 (414x22) sampled past the sheet
+    /// and drew the black/white glitch; 113 (144x34) can also overrun in X.
+    /// `fit_plant_frame` snaps them onto the only valid row / last whole
+    /// column while a valid frame passes through unchanged.
+    #[test]
+    fn bug27_plant_frames_recover_from_block_autotile_frames() {
+        // Tiles_61 = 414x22, 16x20 source: the block-autotile rows snap to 0.
+        assert_eq!(fit_plant_frame(162, 54, 16, 20, 414, 22), (162, 0));
+        assert_eq!(fit_plant_frame(108, 72, 16, 20, 414, 22), (108, 0));
+        assert_eq!(fit_plant_frame(0, 72, 16, 20, 414, 22), (0, 0));
+        // A real C# frame (frameY 0, in range) passes through unchanged.
+        assert_eq!(fit_plant_frame(0, 0, 16, 20, 810, 22), (0, 0));
+        assert_eq!(fit_plant_frame(162, 0, 16, 20, 414, 22), (162, 0));
+        assert_eq!(fit_plant_frame(396, 0, 16, 20, 414, 22), (396, 0));
+        // Tiles_113 is 144x34: frameX 162/180 is past the sheet, so the
+        // last whole 18 px column is 126 (126 + 16 <= 144).
+        assert_eq!(fit_plant_frame(162, 0, 16, 32, 144, 34), (126, 0));
+        assert_eq!(fit_plant_frame(180, 54, 16, 32, 144, 34), (126, 0));
+        // A 32 px plant's second 18 px row would run off the 34 px sheet.
+        assert_eq!(fit_plant_frame(0, 18, 16, 32, 810, 34), (0, 0));
+        // The guard is scoped to the one-row plant family only.
+        for kind in [3u16, 24, 61, 71, 73, 74, 82, 83, 84, 110, 113, 201, 637, 703] {
+            assert!(is_draw_grass_plant(kind), "plant kind {kind}");
+        }
+        for kind in [5u16, 27, 233, 236, 238, 702] {
+            assert!(!is_draw_grass_plant(kind), "non-DrawGrass kind {kind}");
+        }
+    }
 
     /// W4-g68 wiring-3: the site-1 leaf cadence
     /// (`TileDrawing.cs:965-968` → `:6848-6855`). The C# gates the WHOLE

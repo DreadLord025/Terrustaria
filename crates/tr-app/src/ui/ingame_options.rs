@@ -2397,8 +2397,9 @@ pub struct ButtonLayout {
     pub w: f32,
     /// ... and height.
     pub h: f32,
-    /// `vector.X / vector2.X` (`:45538`): the death-font scale that makes the
-    /// label as wide as the mouse-font "Settings" matcher.
+    /// `vector.X / vector2.X` (`:45543-45546`): the `MouseText` width of
+    /// "Settings" over the `MouseText` width of the localized label — the
+    /// multiplier in `(scale - 0.2) * num` (`:45584`).
     pub word_scale: f32,
     /// `Main._settingsButtonIsPushedToSide` (`:45520`).
     pub pushed_to_side: bool,
@@ -2433,12 +2434,8 @@ pub fn button_layout(
         extra_accessory,
         push_equipment_up,
     );
-    let (w, h, word_w) = measure;
-    let word_scale = if w > 0.0 && word_w > 0.0 {
-        word_w / w
-    } else {
-        1.0
-    };
+    let (w, h, word_scale) = measure;
+    let word_scale = if word_scale > 0.0 { word_scale } else { 1.0 };
     ButtonLayout {
         pos,
         w,
@@ -2451,12 +2448,22 @@ pub fn button_layout(
 /// `vector3`/`vector`/`vector2` (`:45535-45537`) from the loaded fonts. The
 /// bitmap fallbacks keep the button usable in the PNG-only runs; the estimate is
 /// `Mouse_Text`'s 7 px advance at scale 1 (`text::font_width`'s average).
+///
+/// Returns `(death_w, death_h, num)` where `num` is the C# `vector.X /
+/// vector2.X` (`:45543-45546`) — **both** measured in `MouseText`, the
+/// text-size matcher "Settings" over the localized label. The death-font
+/// width is only the hit rect (`vector3`, `:45595`), never `num`.
 pub fn measure_button(lookups: &Lookups) -> (f32, f32, f32) {
     let label = crate::lang::inter(62);
     let w = text::death_font_width(lookups, &label).unwrap_or(7.0 * label.chars().count() as f32);
     let h = lookups.death_font.as_ref().map_or(17.0, |f| f.line_spacing);
-    let word = text::ui_font_width(lookups, "Settings", 1.0).unwrap_or(7.0 * 8.0);
-    (w, h, word)
+    // `:45543-45544` — `FontAssets.MouseText.MeasureString("Settings")` and
+    // `…MeasureString(Lang.inter[62])`.
+    let matcher = text::ui_font_width(lookups, "Settings", 1.0).unwrap_or(7.0 * 8.0);
+    let label_mouse = text::ui_font_width(lookups, &label, 1.0)
+        .unwrap_or(7.0 * label.chars().count() as f32);
+    let num = if label_mouse > 0.0 { matcher / label_mouse } else { 1.0 };
+    (w, h, num)
 }
 
 /// The per-frame half of `Main.DrawInterface_29_SettingsButton`
@@ -2812,8 +2819,8 @@ mod tests {
         );
     }
 
-    /// `vector.X / vector2.X` (`:45538`) normalises the death-font label to the
-    /// mouse-font "Settings" width.
+    /// `vector.X / vector2.X` (`:45538`) normalises the mouse-font label to the
+    /// "Settings" matcher width — `button_layout` copies the measured ratio.
     #[test]
     fn the_button_normalises_the_label_to_the_settings_matcher() {
         let l = button_layout(
@@ -2823,7 +2830,7 @@ mod tests {
             false,
             0,
             false,
-            (120.0, 34.0, 60.0),
+            (120.0, 34.0, 0.5),
         );
         assert_eq!(l.word_scale, 0.5);
         // A zero measure must not divide by zero.

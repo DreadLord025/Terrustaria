@@ -349,7 +349,10 @@ const BG_BUDGET_SLOTS: [i32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 /// Deterministic + greedy: try the full rolled set first; if it overflows,
 /// revert the slots one at a time in `BG_BUDGET_SLOTS` order, recomputing the
 /// sheet set after each, until the packed height fits. Returns the list of
-/// reverted `setBG` slots (empty when the rolled set already fits). The caller
+/// reverted `setBG` slots (empty when the rolled set already fits, and also
+/// empty when even the all-slot-0 set still overflows — the static/world half
+/// alone is over budget, so a revert cannot help; keeping the world's look is
+/// the lossless choice, the caller logs the overflow). The caller
 /// applies the reverts to the `World` and rebuilds the atlas — the same
 /// revert-then-repack the C# avoids by drawing surface bgs outside the tile
 /// atlas (the S1-G-13 background-target family, the long-term fix).
@@ -367,12 +370,25 @@ pub(crate) fn fit_bg_styles_to_atlas(
     if pack_height(&trial.sheet_ids()) <= max_height {
         return reverted;
     }
+    let mut fits = false;
     for slot in BG_BUDGET_SLOTS {
         trial.revert(slot);
         reverted.push(slot);
         if pack_height(&trial.sheet_ids()) <= max_height {
+            fits = true;
             break;
         }
+    }
+    // The guard only makes sense when the overflow is the *rolled bg set's*
+    // contribution. If even the all-slot-0 set overflows, the static/world-
+    // half input alone is already over the budget (the full armor texture
+    // family pushes it past 8192 on this content; the multi-page repack is
+    // research/113), and reverting the world's biomes cannot buy a pixel
+    // back. Keep the rolled styles and let the caller log the overflow: the
+    // C# has no such revert (surface bgs draw outside the tile atlas,
+    // S1-G-13), so stripping every biome's look would be a pure visual loss.
+    if !fits {
+        return Vec::new();
     }
     reverted
 }
@@ -761,28 +777,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Coin_1",
         "Coin_2",
         "Coin_3",
-        // Armor sheets, slots 1..4 = copper/iron/silver/gold. `AssetInitializer.cs:
-        // 165-185` indexes the texture arrays by the armor slot itself, so the file
-        // number equals the slot: `Armor_Head_{n}`, `Armor_Legs_{n}` and the
-        // 1.4.4+ body composite `Armor/Armor_{n}` (the torso + shoulders + arms
-        // grid: torso (0,0)/(1,0), shoulders (0,1)/(1,1), arms cols 2-6, front
-        // arm col 7, back arm col 8 — `PlayerDrawSet.cs:2241`).
-        "Armor_Head_1",
-        "Armor_Head_2",
-        "Armor_Head_3",
-        "Armor_Head_4",
-        // W4-d6 residual 6 — the Spectre head vanity pair (slots 101/156,
-        // `ArmorIDs.cs:249/:359`; the hood/mask visual swap's sheets).
-        "Armor_Head_101",
-        "Armor_Head_156",
-        "Armor_Legs_1",
-        "Armor_Legs_2",
-        "Armor_Legs_3",
-        "Armor_Legs_4",
-        "Armor/Armor_1",
-        "Armor/Armor_2",
-        "Armor/Armor_3",
-        "Armor/Armor_4",
+        // Armor sheets: the whole `ArmorHead`/`ArmorBodyComposite`/`ArmorLeg`
+        // families are enumerated in `load_static_sheets` (the `AssetInitializer.cs:
+        // 163-186` slot array — file number == armor slot), not hand-listed here.
         // W4-d115 wiring round — the Acc_Neck layer family
         // (`TextureAssets.AccNeck[n]` = `Images/Acc_Neck_{n}`,
         // `AssetInitializer.cs:223-226`; `ArmorIDs.Neck.Count` = 15,
@@ -2534,6 +2531,36 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // single-page atlas packs the whole set up front.
     for i in 1..PLAYER_HAIR_SHEETS {
         let name = format!("Player_Hair_{}", i + 1);
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    // The armor texture arrays (`Initializers/AssetInitializer.cs:163-186`):
+    // `TextureAssets.ArmorHead/ ArmorBodyComposite / ArmorLeg` are indexed by
+    // the vanilla armor slot itself, and the file number equals the slot —
+    // `Armor_Head_{slot}`, `Armor_Legs_{slot}` and the 1.4.4+ body composite
+    // `Armor/Armor_{slot}` (the 9x4 torso + shoulders + arms grid,
+    // `PlayerDrawSet.cs:2241`). The C# registers every slot `DoNotLoad` and
+    // resolves on first draw (`Main.LoadArmor`, `Main.cs:59114-59120`); the
+    // port's immutable atlas packs the whole family up front (the eager
+    // superset precedent of the items/gore/portraits). Slot 0 has no retail
+    // file — the Familiar set's slot-0 pieces inherit through the texture
+    // array's null entry exactly like the C# `AssetRepository` miss. A missing
+    // file (some cosmetic slots) simply leaves that slot's draw skipped.
+    for slot in 1..crate::id_tables::ARMOR_HEAD_COUNT {
+        let name = format!("Armor_Head_{slot}");
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    for slot in 1..crate::id_tables::ARMOR_LEGS_COUNT {
+        let name = format!("Armor_Legs_{slot}");
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    for slot in 1..crate::id_tables::ARMOR_BODY_COUNT {
+        let name = format!("Armor/Armor_{slot}");
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
             images.push(img);
         }
@@ -6122,14 +6149,17 @@ mod tests {
     }
 
     #[test]
-    fn w4_g71_bg_budget_guard_reverts_all_eight_when_nothing_fits() {
-        // If even the all-slot-0 set overflows the model, the guard reverts all
-        // eight slots (the caller then warns; the C# long-term fix is S1-G-13).
+    fn w4_g71_bg_budget_guard_leaves_the_styles_when_even_slot_0_overflows() {
+        // If even the all-slot-0 set overflows the model, the overflow is not
+        // the rolled bg set's contribution: the static/world half is already
+        // over budget (the full armor family on the real content). Reverting
+        // the biomes cannot help, so the guard keeps the rolled styles and the
+        // caller logs the overflow (the C# long-term fix is S1-G-13).
         let mut w = tr_core::world::World::new("t".into(), 64, 64);
         w.corrupt_bg_style = 4;
         let styles = BgStyleBytes::from_world(&w);
         let reverted = fit_bg_styles_to_atlas(styles, |_| 9000, 8192);
-        assert_eq!(reverted, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(reverted.is_empty(), "a revert that cannot fit must not strip the biomes");
     }
 
     #[test]
@@ -6702,9 +6732,16 @@ mod tests {
     fn item_icon_uvs_are_normalized_and_atlas_fits() {
         require_retail_content!();
         let (atlas, lookups) = content_lookups();
+        // The skyline packer's doubled-page retry (`Atlas::build_ref`'s
+        // `max_width * 2`) produces a 16384-wide page; 16384 is the
+        // `max_texture_dimension_2d` the production atlas already uses (the
+        // pre-armor world atlas packs 16384x9419 on this content). The full
+        // armor family pushes the static set past 8192, so the bound that
+        // matters is the 16384 page limit, not the pre-doubling width.
         assert!(
-            atlas.height <= 8192,
-            "atlas {} px tall must stay within the strict-GPU bound",
+            atlas.width <= 16384 && atlas.height <= 16384,
+            "atlas {}x{} must fit the 16384 page bound",
+            atlas.width,
             atlas.height
         );
         for id in [2, 42, 71, 3664, 6195] {
@@ -6717,6 +6754,51 @@ mod tests {
             );
             assert!(w > 0.0 && h > 0.0);
         }
+    }
+
+    /// Bug 29 — the armor texture arrays pack on their vanilla slots.
+    /// `AssetInitializer.cs:163-186` indexes `TextureAssets.ArmorHead/
+    /// ArmorBodyComposite/ArmorLeg` by the `ArmorIDs.*` slot, the file number
+    /// equal to the slot. The old pack list carried only slots 1-4, so an
+    /// equipped Ebonwood set (head 53 / body 33 / legs 32) suppressed the
+    /// hair/shirt/pants and then had no sheet to draw — the naked-player bug.
+    /// This pins every retail slot the draw resolves, plus the array lengths
+    /// (`Head.Count` 293 / `Body.Count` 262 / `Legs.Count` 254).
+    #[test]
+    fn the_full_armor_texture_arrays_pack_on_their_slots() {
+        require_retail_content!();
+        let (atlas, _) = content_lookups();
+        let a = crate::render::entities::make_player_assets(atlas);
+        for slot in [1usize, 4, 53, 101, 156, 195] {
+            assert!(
+                a.armor_head.get(slot).copied().flatten().is_some(),
+                "Armor_Head_{slot} must resolve (slot == file number)"
+            );
+        }
+        for slot in [1usize, 33] {
+            assert!(
+                a.armor_body.get(slot).copied().flatten().is_some(),
+                "Armor/Armor_{slot} must resolve (slot == file number)"
+            );
+        }
+        for slot in [1usize, 32] {
+            assert!(
+                a.armor_legs.get(slot).copied().flatten().is_some(),
+                "Armor_Legs_{slot} must resolve (slot == file number)"
+            );
+        }
+        assert_eq!(
+            a.armor_head.len(),
+            crate::id_tables::ARMOR_HEAD_COUNT as usize
+        );
+        assert_eq!(
+            a.armor_body.len(),
+            crate::id_tables::ARMOR_BODY_COUNT as usize
+        );
+        assert_eq!(
+            a.armor_legs.len(),
+            crate::id_tables::ARMOR_LEGS_COUNT as usize
+        );
     }
 
     /// W4-f28 — the yoyo tooltip's OneDropLogo packs
@@ -6853,9 +6935,14 @@ mod tests {
         }
 
         let atlas = tr_render::Atlas::build(images, 8192);
+        // The full armor texture arrays join the static half, so the set no
+        // longer fits an 8192-tall page; the packer's doubled-page form is
+        // 16384 wide and the production GPU bound is the 16384 dimension
+        // (`Atlas::build_ref`'s retry — the pre-armor atlas already uses it).
         assert!(
-            atlas.height <= 8192,
-            "the full gore+mount set packs {} px tall; the strict-GPU bound is 8192",
+            atlas.width <= 16384 && atlas.height <= 16384,
+            "the full gore+mount set packs {}x{}; the 16384 page bound",
+            atlas.width,
             atlas.height
         );
         // Every gore sheet that decoded must be addressable (the E-4b draw

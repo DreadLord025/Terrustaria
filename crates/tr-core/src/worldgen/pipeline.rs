@@ -5358,6 +5358,15 @@ pub(crate) fn boot_statics(world: &mut World) {
     world.frame_important[82] = true;
     world.frame_important[83] = true;
     world.frame_important[84] = true;
+    // The surface plants (`Main.cs:7380/7633/7660/7675-7687/7710-7711`):
+    // grass/flowers 24, flower 61, mushroom 71, jungle plants 73/74, the
+    // herb/plant kinds 110/113/201/637/703 are frame-important in the C#.
+    // Without the bits the load-time framer rewrites their stored one-row
+    // frames as block autotile frames (`frameY` past the single-row sheet),
+    // which is the corrupt plant-sprite / save-data bug.
+    for kind in [24u16, 61, 71, 73, 74, 110, 113, 201, 637, 703] {
+        world.frame_important[kind as usize] = true;
+    }
     // The dye plant 227 (`Main.cs:7394`), the glow tulip 656 (`:7748`) and
     // the chillet egg 752 (`:9810`) — W4-d105 lane 5's Dye Plants pass
     // writes their style frames; the framer keeps them.
