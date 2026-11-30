@@ -26,6 +26,29 @@ fn draw_phase(#[cfg_attr(not(test), allow(unused_variables))] name: &'static str
     draw_phase_trace::record(name);
 }
 
+/// Whether the live front screen draws its own pointer, so the OS pointer
+/// must be hidden (`Main.instance.IsMouseVisible = false`,
+/// `FocusHelper.cs:160-163`'s focused arm).
+///
+/// Only the world-load screen draws the game's pointer today: the gamepad
+/// link cursor (`Main.DrawMenu`'s `Main.DrawCursor` tail, `Main.cs:51887`;
+/// the gamepad branch `Main.cs:48039-48041`) at the position the
+/// `UsedMovementKey` chase holds (`ui::world_load::draw_cursor`, drawn only
+/// while `cursor_active`). The other front screens are mouse-driven and keep
+/// the OS pointer. The F5 debug overlay suppresses the cursor draw
+/// (`UIWorldLoad.cs:50-53` swaps the state in the C#), so the OS pointer
+/// returns while it is open.
+pub(crate) fn front_draws_own_cursor(
+    front: Option<&crate::app::flow::FrontScreen>,
+    worldgen_debug_open: bool,
+) -> bool {
+    matches!(
+        front,
+        Some(crate::app::flow::FrontScreen::WorldLoad(state))
+            if state.cursor_active && !worldgen_debug_open
+    )
+}
+
 impl App {
     /// Records one world-branch phase for the order-pinning test below
     /// (`S1-B-1`). A no-op outside `cfg(test)` — the phase names exist to make
@@ -303,9 +326,13 @@ impl App {
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
         // The vanilla cursor draws with the in-world HUD AND over the fullscreen
         // map (`Main.cs:56037-56040`, W4-e18 first-half) — the same
-        // `map_enabled && map.open` gate the draw branch reads; the OS pointer
-        // stays visible in the menus and the front screens only.
-        let vanilla_cursor = self.menu.is_none()
+        // `map_enabled && map.open` gate the draw branch reads. On the front
+        // screens only the loading screen draws the game's own pointer (the
+        // gamepad link cursor, `Main.cs:51887` / `:48039-48041`), so the OS
+        // pointer is hidden exactly while that draw runs and restored on the
+        // mouse-driven screens; the C# read of `Main.instance.IsMouseVisible`
+        // itself is focus-only (`FocusHelper.cs:160-163`), not fullscreen-only.
+        let in_world_cursor = self.menu.is_none()
             && self.front.is_none()
             && !crate::env::no_hud()
             && (!self.map.as_ref().is_some_and(|m| m.open) || self.settings.map_enabled)
@@ -314,6 +341,13 @@ impl App {
             // (`FocusHelper.cs:160-163`), so the screenshot has no cursor.
             && !self.hide_ui
             && !(self.settings.map_enabled && self.map.as_ref().is_some_and(|m| m.open));
+        // `FocusHelper.UpdateFocus` hides the OS pointer only while the window
+        // is the selected application (`:152-163`); unfocused it comes back
+        // (`:156`). The front arm keeps that focus gate (the in-world arm's
+        // existing convention stays as it was).
+        let vanilla_cursor = in_world_cursor
+            || (self.window_focused
+                && front_draws_own_cursor(self.front.as_ref(), self.worldgen_debug_open));
         if self.os_cursor_hidden != Some(vanilla_cursor) {
             if let Some(w) = &self.window {
                 w.set_cursor_visible(!vanilla_cursor);
@@ -729,6 +763,32 @@ mod tests {
     use crate::app::flow::FrontScreen;
     use glam::Vec2;
     use winit::keyboard::KeyCode;
+
+    /// The OS pointer is hidden exactly while the loading screen draws its own
+    /// gamepad link cursor (`Main.cs:51887` / `:48039-48041`); the F5 overlay
+    /// suppresses that draw (`UIWorldLoad.cs:50-53`), so the OS pointer
+    /// returns. Every other front screen is mouse-driven.
+    #[test]
+    fn the_os_pointer_hides_only_while_the_front_draws_its_own_cursor() {
+        assert!(!super::front_draws_own_cursor(None, false));
+        let mut state = crate::ui::world_load::WorldLoadState::new();
+        let front = FrontScreen::WorldLoad(Box::new(state.clone()));
+        assert!(
+            !super::front_draws_own_cursor(Some(&front), false),
+            "not armed by a movement key yet"
+        );
+        state.cursor_active = true;
+        let front = FrontScreen::WorldLoad(Box::new(state));
+        assert!(super::front_draws_own_cursor(Some(&front), false));
+        assert!(
+            !super::front_draws_own_cursor(Some(&front), true),
+            "the F5 overlay suppresses the cursor draw"
+        );
+        assert!(!super::front_draws_own_cursor(
+            Some(&FrontScreen::CharSelect),
+            false
+        ));
+    }
 
     /// The world-branch sequence, transcribed from the C#:
     ///

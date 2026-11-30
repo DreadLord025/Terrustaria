@@ -248,6 +248,95 @@ pub fn draw_with_bonus(
     );
 }
 
+/// `TextureAssets.Cursors[15]` — the gamepad cursor sheet
+/// (`Main.DrawCursor`, `Main.cs:48039-48041`; `DrawThickCursor`,
+/// `Main.cs:48111-48129`).
+pub(crate) fn gamepad_cursor_rect(lookups: &assets::Lookups) -> Option<tr_render::SheetRect> {
+    lookups.cursor_gamepad
+}
+
+/// The gamepad cursor's two geometry pieces, all top-left positions for the
+/// renderer's no-origin sprite API:
+///
+/// * `ring` — the four `DrawThickCursor` copies at `mouse + Vector2.One`
+///   (`Main.cs:48124-48129`: `vector = Vector2.One`, origin
+///   `Cursors[15].Size()/2`, scale `cursorScale * 1.1`).
+/// * `main` — the `DrawCursor` sprite at `mouse + bonus` where the thick pass
+///   returns `(2, 2)` (`Main.cs:48131`, consumed at `:48041`), origin
+///   `Size()/2`, scale `cursorScale`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GamepadCursorGeometry {
+    pub ring: [f32; 2],
+    pub main: [f32; 2],
+    pub size: [f32; 2],
+}
+
+/// `Main.DrawCursor`'s gamepad branch (`Main.cs:48039-48041`) plus the
+/// gamepad `DrawThickCursor` ring (`Main.cs:48111-48129`): four `Cursors[15]`
+/// copies at `mouse + (1, 1)` tinted `Main.MouseBorderColor`
+/// (`:48126-48129`), then the white main cursor at `mouse + (2, 2)`.
+pub fn draw_gamepad(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    pos: Vec2,
+    scale: f32,
+    border_color: [u8; 4],
+) -> bool {
+    let Some(rect) = gamepad_cursor_rect(lookups) else {
+        return false;
+    };
+    let Some(uv) = lookups.hud_uv(Some(&rect)) else {
+        return false;
+    };
+    let geometry = gamepad_cursor_geometry([pos.x, pos.y], [rect.width as f32, rect.height as f32], scale);
+    let ring_scale = scale * 1.1;
+    let ring_size = [
+        geometry.size[0] * ring_scale,
+        geometry.size[1] * ring_scale,
+    ];
+    let ring_tint = [
+        border_color[0] as f32 / 255.0,
+        border_color[1] as f32 / 255.0,
+        border_color[2] as f32 / 255.0,
+        border_color[3] as f32 / 255.0,
+    ];
+    // `Main.cs:48111-48129`: four identical copies in gamepad non-smart mode.
+    for _ in 0..4 {
+        r.push_ui_sprite(geometry.ring, ring_size, uv, ring_tint);
+    }
+    // `Main.cs:48039-48041`: white, centre origin, `cursorScale`.
+    r.push_ui_sprite(
+        geometry.main,
+        [
+            geometry.size[0] * scale,
+            geometry.size[1] * scale,
+        ],
+        uv,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    true
+}
+
+/// The ring/main top-left positions after the centre origin
+/// (`Main.cs:48041`/`:48126`): `pos - size*scale/2`.
+pub(crate) fn gamepad_cursor_geometry(
+    pos: [f32; 2],
+    size: [f32; 2],
+    scale: f32,
+) -> GamepadCursorGeometry {
+    let centre = |p: [f32; 2], s: f32| {
+        [
+            p[0] - size[0] * s / 2.0,
+            p[1] - size[1] * s / 2.0,
+        ]
+    };
+    GamepadCursorGeometry {
+        ring: centre([pos[0] + 1.0, pos[1] + 1.0], scale * 1.1),
+        main: centre([pos[0] + 2.0, pos[1] + 2.0], scale),
+        size,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +461,53 @@ mod tests {
         // A single non-zero byte keeps ThickMouse true (XNA packed compare).
         assert_eq!(thick_cursor_bonus([0, 0, 0, 1]), Vec2::new(2.0, 2.0));
         assert_eq!(thick_cursor_bonus([1, 0, 0, 0]), Vec2::new(2.0, 2.0));
+    }
+
+    /// `TextureAssets.Cursors[15]` + `Main.cs:48041`/`:48126`: the gamepad
+    /// cursor comes from the `UI/Cursor_15` slot, the ring sits at
+    /// `mouse + (1,1)` scaled `cursorScale * 1.1`, and the main cursor at
+    /// `mouse + (2,2)` scaled `cursorScale`, both with the sheet's centre as
+    /// origin (`pos - size*scale/2`).
+    #[test]
+    fn the_gamepad_cursor_uses_cursor_15_centred_and_scaled() {
+        let rect = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 10,
+            plain_frame: (0, 0),
+        };
+        // The sheet slot is `cursor_gamepad` (`UI/Cursor_15`); a default
+        // Lookups has none.
+        assert!(gamepad_cursor_rect(&assets::Lookups::default()).is_none());
+        let mut lk = assets::Lookups::default();
+        lk.cursor_gamepad = Some(rect);
+        let got = gamepad_cursor_rect(&lk).expect("the gamepad sheet resolves");
+        assert_eq!(
+            (got.x, got.y, got.width, got.height),
+            (0, 0, 20, 10)
+        );
+        // scale 2: ring = 2.2, main = 2.0, both centred on the 20x10 sheet.
+        assert_eq!(
+            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 2.0),
+            GamepadCursorGeometry {
+                // (101, 51) - (20*2.2/2, 10*2.2/2) = (79, 40).
+                ring: [79.0, 40.0],
+                // (102, 52) - (20*2.0/2, 10*2.0/2) = (82, 42).
+                main: [82.0, 42.0],
+                size: [20.0, 10.0],
+            }
+        );
+        // scale 1: ring = 1.1, main = 1.0.
+        assert_eq!(
+            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 1.0),
+            GamepadCursorGeometry {
+                // (101, 51) - (11, 5.5) = (90, 45.5).
+                ring: [90.0, 45.5],
+                // (102, 52) - (10, 5) = (92, 47).
+                main: [92.0, 47.0],
+                size: [20.0, 10.0],
+            }
+        );
     }
 }

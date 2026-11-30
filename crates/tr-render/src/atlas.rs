@@ -8,6 +8,144 @@ use font8x8::UnicodeFonts;
 /// we also use nearest filtering, but padding keeps UV math forgiving).
 const PAD: u32 = 2;
 
+/// The page bound the atlas actually packs at. Resolution order:
+///
+/// 1. `TR_ATLAS_MAX_WIDTH` (harness pin; also the fix13 A/B: `16384` forces
+///    the pre-paging single-page layout, `8192` forces the multi-page one);
+/// 2. the adapter's `max_texture_dimension_2d` (capped at the port's 16384),
+///    probed once in **release** builds — the boot atlas is built before the
+///    wgpu device exists (`main.rs` builds it, `Gpu::new` runs inside the
+///    event loop), so the only way to pack at the device's real page size on
+///    the boot path is to ask the adapter directly;
+/// 3. the caller's `max_width` (the safe 8192 fallback).
+///
+/// The device limit is only ever *raised* above the caller's bound, never
+/// lowered: `max_width` is already the strict-GPU floor, and a device below it
+/// cannot draw the retail sheets at all.
+fn effective_max_width(max_width: u32) -> u32 {
+    // Only the production 8192 floor is device-sized; a smaller `max_width` is
+    // an explicit test/debug page bound and stays exactly as asked (the atlas
+    // unit witnesses pack 100..1024 px pages regardless of the host GPU).
+    if max_width < 8192 {
+        return max_width;
+    }
+    match page_limit() {
+        Some(limit) => limit.max(max_width).min(16384),
+        None => max_width,
+    }
+}
+
+/// The page limit reported by the live wgpu device (`Gpu::new` stores it).
+/// `0` = unknown. This is the authoritative value for every atlas built after
+/// the device exists; the pre-GPU boot atlas uses [`page_limit`]'s adapter
+/// probe instead.
+static PAGE_LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Records the GPU's real `max_texture_dimension_2d` (capped at the port's
+/// 16384). Called by `Gpu::new`; later atlas builds pack at this page bound, so
+/// the entered-world atlas matches the device exactly. The boot atlas was
+/// already built from the adapter probe, which resolves to the same value on
+/// the production path — this is the safety net for a failed/ambiguous probe.
+pub fn set_page_limit(limit: u32) {
+    let limit = limit.min(16384);
+    if limit >= 64 {
+        PAGE_LIMIT.store(limit, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The cached page-size override (see [`effective_max_width`]). Tests never
+/// probe the adapter: the debug/test profile returns `None`, so unit and
+/// content tests stay on the caller's deterministic `max_width` (and never
+/// spin up a Vulkan instance).
+fn page_limit() -> Option<u32> {
+    use std::sync::OnceLock;
+    static ENV: OnceLock<Option<u32>> = OnceLock::new();
+    if let Some(v) = *ENV.get_or_init(|| {
+        std::env::var("TR_ATLAS_MAX_WIDTH")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| *v >= 64)
+    }) {
+        return Some(v);
+    }
+    let device = PAGE_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
+    if device != 0 {
+        return Some(device);
+    }
+    static PROBED: OnceLock<Option<u32>> = OnceLock::new();
+    let probed = *PROBED.get_or_init(probe_adapter_page_limit);
+    if let Some(v) = probed {
+        let _ = PAGE_LIMIT.compare_exchange(
+            0,
+            v,
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    probed
+}
+
+#[cfg(not(debug_assertions))]
+fn probe_adapter_page_limit() -> Option<u32> {
+    use wgpu::Backends;
+    let backends = match std::env::var("TR_BACKEND").as_deref() {
+        Ok("dx12") => Backends::DX12,
+        Ok("gl") => Backends::GL,
+        _ => Backends::VULKAN,
+    };
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = backends;
+    let instance = wgpu::Instance::new(desc);
+    let adapters = block_on(instance.enumerate_adapters(backends));
+    // Crash-safe page bound: the boot atlas is built before `request_adapter`,
+    // so we must never pick a page larger than ANY adapter the surface might
+    // resolve to — the minimum across the real GPU adapters, not the discrete
+    // one's maximum. (On a single-GPU desktop this is simply its limit; on a
+    // hybrid laptop where one adapter is 8k, the atlas pages at 8k and the
+    // 16k adapter just gets a multi-page layout instead of a validation crash.)
+    // CPU/software adapters are excluded: they are never the game's renderer
+    // and their limits would drag the page size down arbitrarily.
+    adapters
+        .iter()
+        .filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu)
+        .map(|a| a.limits().max_texture_dimension_2d)
+        .min()
+        .map(|limit| limit.min(16384))
+}
+
+/// A minimal `pollster`-style executor for the one async adapter query above.
+/// `pollster` is only a dev-dependency of this crate, so the release-only probe
+/// carries its own park/unpark loop (no unsafe, no extra dependency).
+#[cfg(not(debug_assertions))]
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, Wake, Waker};
+    struct ThreadWaker(std::thread::Thread);
+    impl Wake for ThreadWaker {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+        fn wake_by_ref(self: &std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(std::sync::Arc::new(ThreadWaker(
+        std::thread::current(),
+    )));
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = std::pin::pin!(future);
+    loop {
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(value) => return value,
+            Poll::Pending => std::thread::park(),
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn probe_adapter_page_limit() -> Option<u32> {
+    None
+}
+
 /// How a sheet lays out its 16x16 frames.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SheetLayout {
@@ -45,7 +183,11 @@ pub struct AtlasImage {
 
 #[derive(Clone, Copy, Debug)]
 pub struct SheetRect {
-    /// Position inside the atlas in pixels.
+    /// Position inside the *virtual* atlas in pixels: `x` is
+    /// `page_column * page_width + local_x`, `y` is
+    /// `page_row * page_height + local_y`. The page itself is recovered by
+    /// the renderer's uv decode (`sprite.rs::atlas_sample`) — the sheet never
+    /// straddles a page edge, so the whole rect lives on one layer.
     pub x: u32,
     pub y: u32,
     pub width: u32,
@@ -54,11 +196,38 @@ pub struct SheetRect {
     pub plain_frame: (i16, i16),
 }
 
+/// A multi-page atlas: the retail sheets are packed into square-ish pages of
+/// `page_width x page_height` so every page fits even an 8192-limited GPU,
+/// then arranged in a `page_cols x page_rows` grid. The public `width`/
+/// `height` are the *virtual* grid dimensions (the UV denominator), while
+/// `pixels` is the concatenation of the layer buffers in page order — i.e.
+/// exactly the `LayerMajor` upload `SpriteRenderer::new` feeds the
+/// `texture_2d_array`.
+///
+/// Why pages: the C# has one `Texture2D` per `TextureAssets` sheet, so every
+/// sheet is always drawable. The port's single-sheet atlas optimization grew
+/// past 8192 after the full armor family (16384x12092), which an 8k GPU cannot
+/// upload at all. Paging keeps the optimization while restoring the source's
+/// "no sheet is ever cut off" guarantee.
 pub struct Atlas {
+    /// Virtual grid width (`page_cols * page_width`) — the uv denominator.
     pub width: u32,
+    /// Virtual grid height (`page_rows * page_height`) — the uv denominator.
     pub height: u32,
+    /// All layer pixels, page-major (page 0 first), each `page_width *
+    /// page_height * 4` bytes RGBA8. The GPU upload consumes this verbatim as
+    /// a `LayerMajor` texture array.
     pub pixels: Vec<u8>,
     pub sheets: HashMap<String, SheetRect>,
+    /// One page/layer's pixel dimensions (all pages share them).
+    pub page_width: u32,
+    pub page_height: u32,
+    /// The virtual grid the pages are laid out on.
+    pub page_cols: u32,
+    pub page_rows: u32,
+    /// Number of allocated pages/layers (`page_cols * page_rows` may be
+    /// larger; empty grid cells are never addressed).
+    pub page_count: u32,
 }
 
 impl Atlas {
@@ -82,6 +251,7 @@ impl Atlas {
     /// atlas without a second decode (the layout is identical to `build`'s —
     /// the same dedup, sort and skyline pass over the same input).
     pub fn build_ref(images: &[AtlasImage], max_width: u32) -> Self {
+        let max_width = effective_max_width(max_width);
         // Name dedup (S1-G-12b): the enumeration decodes some sheets twice
         // (41 of the 48 `Projectile_*` names in `STATIC_SHEET_NAMES` are also
         // packed by the `proj_data` loop), but the `sheets` HashMap keeps one
@@ -109,54 +279,47 @@ impl Atlas {
         // ties by input order, so the layout is a pure function of the list.
         order.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
 
-        // Skyline bottom-left packing (S1-G-12b, replacing the best-fit
-        // decreasing-height shelves of S1-F-13c slice B): the shelf pass
-        // strands every row's width tail, and the ~1400 gore sheets of
-        // S1-E-4b pushed it past the 8192 strict-GPU bound (8493 px with
-        // gore, 8664 px with gore + the S1-L-8b mount sheets). The skyline
-        // backfills those tails with the short sheets — the same full set
-        // packs in 7932 px (measured by tools/atlas_sim.js over the real
-        // content dims). Deterministic: the same sort + the same fixed
-        // tie-break scan over the same input; every consumer reads its UVs
-        // through `sheets`.
+        // Skyline bottom-left packing (S1-G-12b), now page-bounded: the
+        // tallest-first pass fills each `max_width`-square page until the next
+        // sheet would cross the page's bottom edge, then opens a fresh page.
+        // The page size is the caller's `max_width` in BOTH axes, so every
+        // page fits even an 8192-limited GPU; the pages are then arranged in
+        // a small grid whose virtual dimensions are the uv denominator.
+        // Deterministic: the same sort + the same fixed tie-break scan over
+        // the same input; every consumer reads its UVs through `sheets`.
         let rects: Vec<(u32, u32)> = order.iter().map(|i| (i.width + PAD, i.height + PAD)).collect();
-        let (mut positions, mut used_height) = skyline_pack(&rects, max_width - PAD);
-        let mut width = max_width;
-        // Content sets larger than one 8192-wide page (the full item + gore
-        // + mount union) cannot fit the strict-GPU HEIGHT bound at that
-        // width even though their area does: retry on a doubled page and
-        // keep whichever pack is shorter. The bound that matters to every
-        // consumer is the height (`Atlas::height <= 8192`); 16384-wide
-        // textures are within the same GPU family's limit.
-        if used_height + PAD > max_width {
-            let wide = max_width.saturating_mul(2);
-            let (p2, h2) = skyline_pack(&rects, wide - PAD);
-            if h2 + PAD < used_height + PAD {
-                positions = p2;
-                used_height = h2;
-                width = wide;
-            }
-        }
-        let height = used_height + PAD;
+        let plan = plan_pages(&rects, max_width);
+        let (width, height) = (plan.cols * plan.page_width, plan.rows * plan.page_height);
 
-        let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
+        let page_stride = (plan.page_width as usize) * (plan.page_height as usize) * 4;
+        let mut pixels = vec![0u8; page_stride * plan.count as usize];
         let mut sheets = HashMap::with_capacity(order.len());
 
-        for (img, &(px, py)) in order.iter().zip(&positions) {
+        for (idx, img) in order.iter().enumerate() {
+            let (page, bx, by) = plan.placements[idx];
+            let col = page % plan.cols;
+            let row = page / plan.cols;
             // skyline_pack works in the PAD-inset bin; shift back out.
-            let (px, py) = (px + PAD, py + PAD);
+            let local_x = bx + PAD;
+            let local_y = by + PAD;
+            let px = col * plan.page_width + local_x;
+            let py = row * plan.page_height + local_y;
             let plain = pick_plain_frame(&img.name, &img.rgba, img.width, img.height, img.layout);
             log::debug!(
-                "sheet {} {}x{} {:?} plain {:?}",
+                "sheet {} {}x{} {:?} plain {:?} page {}",
                 img.name,
                 img.width,
                 img.height,
                 img.layout,
-                plain
+                plain,
+                page
             );
-            for row in 0..img.height as usize {
-                let src = row * img.width as usize * 4;
-                let dst = ((py as usize + row) * width as usize + px as usize) * 4;
+            let page_base = page as usize * page_stride;
+            for row_px in 0..img.height as usize {
+                let src = row_px * img.width as usize * 4;
+                let dst = page_base
+                    + ((local_y as usize + row_px) * plan.page_width as usize + local_x as usize)
+                        * 4;
                 pixels[dst..dst + img.width as usize * 4]
                     .copy_from_slice(&img.rgba[src..src + img.width as usize * 4]);
             }
@@ -172,11 +335,26 @@ impl Atlas {
             );
         }
 
+        log::info!(
+            "atlas pages: {} layer(s) of {}x{}, grid {}x{} (virtual {}x{})",
+            plan.count,
+            plan.page_width,
+            plan.page_height,
+            plan.cols,
+            plan.rows,
+            width,
+            height
+        );
         Self {
             width,
             height,
             pixels,
             sheets,
+            page_width: plan.page_width,
+            page_height: plan.page_height,
+            page_cols: plan.cols,
+            page_rows: plan.rows,
+            page_count: plan.count,
         }
     }
 
@@ -184,13 +362,15 @@ impl Atlas {
         self.sheets.get(name)
     }
 
-    /// The packed height [`build_ref`] would produce for `images`, WITHOUT
-    /// copying any pixels — the same name-dedup, tallest-first stable sort and
-    /// skyline pass, returning only `used_height + PAD`. The atlas budget guard
-    /// (`assets::fit_bg_styles_to_atlas`) trials candidate background-sheet sets
-    /// through this so it can measure overflow cheaply (the full `build_ref`
-    /// allocates the whole atlas pixel buffer per trial).
+    /// The packed virtual height [`build_ref`] would produce for `images`,
+    /// WITHOUT copying any pixels — the same name-dedup, tallest-first stable
+    /// sort and page-bounded skyline pass, returning only
+    /// `page_rows * page_height` (the uv denominator). The atlas budget guard
+    /// (`assets::fit_bg_styles_to_atlas`) trials candidate background-sheet
+    /// sets through this so it can measure overflow cheaply (the full
+    /// `build_ref` allocates the whole atlas pixel buffer per trial).
     pub fn packed_height(images: &[AtlasImage], max_width: u32) -> u32 {
+        let max_width = effective_max_width(max_width);
         let mut seen = std::collections::HashSet::with_capacity(images.len());
         let mut order: Vec<&AtlasImage> = images
             .iter()
@@ -209,16 +389,8 @@ impl Atlas {
         }
         order.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
         let rects: Vec<(u32, u32)> = order.iter().map(|i| (i.width + PAD, i.height + PAD)).collect();
-        let (_, used_height) = skyline_pack(&rects, max_width - PAD);
-        let mut height = used_height + PAD;
-        // Mirror `build_ref`'s doubled-page retry so the cheap probe equals
-        // the built atlas height (the bg budget guard's contract).
-        if height > max_width {
-            let wide = max_width.saturating_mul(2);
-            let (_, h2) = skyline_pack(&rects, wide - PAD);
-            height = height.min(h2 + PAD);
-        }
-        height
+        let plan = plan_pages(&rects, max_width);
+        plan.rows * plan.page_height
     }
 
     pub fn memory_bytes(&self) -> usize {
@@ -240,8 +412,8 @@ impl Atlas {
         if fx + w > sheet.width || fy + h > sheet.height {
             return false;
         }
-        let stride = self.width as usize * 4;
-        let mut i = ((sheet.y + fy) as usize) * stride + ((sheet.x + fx) as usize) * 4 + 3;
+        let stride = self.page_width as usize * 4;
+        let mut i = self.sample_offset(sheet, fx, fy) + 3;
         for _ in 0..h {
             for x in 0..w {
                 if self.pixels[i + x as usize * 4] != 255 {
@@ -252,124 +424,244 @@ impl Atlas {
         }
         true
     }
+
+    /// The RGBA byte offset of `(fx, fy)` inside `sheet`'s page — the page
+    /// decode the opaque checks (and the tests) share. The sheet never
+    /// straddles a page edge, so `sheet.width`/`height` stay inside one page.
+    fn sample_offset(&self, sheet: &SheetRect, fx: u32, fy: u32) -> usize {
+        let pw = self.page_width.max(1);
+        let ph = self.page_height.max(1);
+        let col = sheet.x / pw;
+        let row = sheet.y / ph;
+        let page = row * self.page_cols + col;
+        let local_x = sheet.x - col * pw;
+        let local_y = sheet.y - row * ph;
+        (page as usize * pw as usize * ph as usize
+            + (local_y + fy) as usize * pw as usize
+            + (local_x + fx) as usize)
+            * 4
+    }
 }
 
-/// Skyline bottom-left rectangle packing (S1-G-12b).
+/// The page plan for one pack: where every rect landed, how tall each page's
+/// skyline grew, and the page grid the layers upload as.
+struct PagePlan {
+    /// Per input rect: `(page index, x, y)` in PAD-inset bin coordinates.
+    placements: Vec<(u32, u32, u32)>,
+    page_width: u32,
+    /// Uniform page layer height (`max(page_used) + PAD`) — every page is
+    /// padded to it so the grid decode is a pure row/column split.
+    page_height: u32,
+    cols: u32,
+    rows: u32,
+    /// Allocated layers. The grid may be larger (`cols * rows`); empty cells
+    /// are never addressed because no sheet is placed there.
+    count: u32,
+}
+
+/// Page-bounded skyline packing: the same bottom-left scan the single-page
+/// packer used, but the bin also has a `bin_capacity` height and a rect that
+/// would cross it opens a new page. `page_width` is the caller's `max_width`
+/// in BOTH axes, so each layer fits an 8192-limited GPU; the pages are then
+/// arranged in the smallest grid that keeps the virtual atlas inside the
+/// port's 16384 texture bound.
 ///
-/// `rects` are the PAD-inflated sheet sizes `(w + PAD, h + PAD)`, already in
-/// placement order (tallest first, stable); the bin is `bin_width` wide and
-/// unbounded in height. Returns each rect's top-left position inside the bin
-/// and the used height. The caller offsets everything by `PAD` so the atlas
-/// keeps its `PAD` border on every side and at least `PAD` between sheets.
+/// Deterministic: the same tallest-first order, the same fixed tie-break
+/// scan and the same page-flush rule, so the layout is a pure function of the
+/// input (the world-swap `build_ref` contract). Mirrored by
+/// `tools/atlas_sim.js` for the measured-height evidence in ANALYSIS "The
+/// atlas skyline packer".
+fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
+    let page_width = max_width.max(1);
+    let bin_width = (page_width - PAD).max(1);
+    // A single sheet taller than the page still needs one page of its own
+    // (retail sheets are all far under 8192; this keeps small test bins sane).
+    let tallest = rects.iter().map(|r| r.1).max().unwrap_or(0);
+    let bin_capacity = (page_width - PAD).max(tallest).max(1);
+
+    let mut placements: Vec<(u32, u32, u32)> = Vec::with_capacity(rects.len());
+    let mut page_used: Vec<u32> = Vec::new();
+    let mut next = 0usize;
+    while next < rects.len() {
+        let page = page_used.len() as u32;
+        let (positions, used, placed) = skyline_pack(&rects[next..], bin_width, bin_capacity);
+        for (x, y) in positions {
+            placements.push((page, x, y));
+        }
+        if placed == 0 {
+            // Unreachable for retail sheets (`w <= bin_width` holds: the
+            // pre-paging packer asserted the same bound). Register the sheet
+            // anyway so no name ever disappears from the atlas.
+            let (_w, h) = rects[next];
+            placements.push((page, 0, 0));
+            page_used.push(h);
+            next += 1;
+        } else {
+            page_used.push(used);
+            next += placed;
+        }
+    }
+    if page_used.is_empty() {
+        page_used.push(0);
+    }
+    let count = page_used.len() as u32;
+    let page_height = (page_used.iter().copied().max().unwrap_or(0) + PAD).max(1);
+
+    // Keep the virtual grid inside the port's 16384 texture bound (the same
+    // cap `gpu.rs` requests). With `max_width = 8192` this allows two columns
+    // and up to two rows (four 8192-page layers) before the bound — the full
+    // retail set currently needs three.
+    let max_cols = (16384 / page_width).max(1);
+    let cols = if count <= 1 {
+        1
+    } else {
+        let sqrt = (count as f64).sqrt().ceil() as u32;
+        sqrt.clamp(1, max_cols).min(count)
+    };
+    let rows = count.div_ceil(cols).max(1);
+
+    PagePlan {
+        placements,
+        page_width,
+        page_height,
+        cols,
+        rows,
+        count,
+    }
+}
+
+/// Skyline bottom-left packing for ONE page: places rects (already in
+/// tallest-first order) until the next one would cross `bin_capacity`, and
+/// returns `(positions, used_height, placed_count)` in PAD-inset bin
+/// coordinates. The first rect of a page is always placed — a sheet taller
+/// than the page owns its layer (retail sheets are all far under 8192).
 ///
-/// The skyline is a list of `(x, y, width)` nodes sorted by `x`, covering
-/// `[0, bin_width)` with no gaps; `y` is the height of the packed column
-/// below the node. Each rect tries every node's left edge: the placement `y`
-/// is the max skyline height over the span the rect covers, and the winner
-/// minimises `(y, waste, x)` — bottom-left first, then the least area buried
-/// under the rect (the skyline's valleys it fills), then leftmost. All three
-/// keys are integers and the scan order is fixed, so the layout is a pure
-/// function of the input (the world-swap `build_ref` contract).
-///
-/// After placement the covered nodes are trimmed/split around the new node
-/// `(x, y + h, w)` and adjacent equal-height nodes merge, keeping the node
-/// count near the number of distinct column heights.
-///
-/// Port-infrastructure, not game logic: the C# draws per texture
-/// (`TileBatch.cs:485-536`) and has no atlas; the packing algorithm is the
-/// port's own (research/41 D-3). Mirrored by `tools/atlas_sim.js` for the
-/// measured-height evidence in ANALYSIS "The atlas skyline packer".
-fn skyline_pack(rects: &[(u32, u32)], bin_width: u32) -> (Vec<(u32, u32)>, u32) {
+/// The scan is exactly the pre-paging single-page packer's: each rect tries
+/// every skyline node's left edge, the placement `y` is the max skyline
+/// height over the span, and the winner minimises `(y, waste, x)` — bottom
+/// left first, then the least area buried under the rect, then leftmost. All
+/// keys are integers and the node order is fixed, so the layout is a pure
+/// function of the input.
+fn skyline_pack(
+    rects: &[(u32, u32)],
+    bin_width: u32,
+    bin_capacity: u32,
+) -> (Vec<(u32, u32)>, u32, usize) {
     // (x, y, width), sorted by x, covering [0, bin_width).
     let mut nodes: Vec<(u32, u32, u32)> = vec![(0, 0, bin_width)];
-    let mut positions = Vec::with_capacity(rects.len());
+    let mut positions: Vec<(u32, u32)> = Vec::new();
+    let mut used = 0u32;
     for &(w, h) in rects {
-        assert!(w <= bin_width, "sheet wider than the atlas: {w} > {bin_width}");
-        let mut best: Option<(u32, u32, u64)> = None; // (x, y, waste)
-        for i in 0..nodes.len() {
-            let x = nodes[i].0;
-            if x + w > bin_width {
-                continue;
-            }
-            // y = max skyline height over [x, x + w); waste = the area
-            // between that height and the skyline under the span.
-            let mut y = 0u32;
-            let mut waste = 0u64;
-            let mut acc = 0u32;
-            let mut j = i;
-            while acc < w && j < nodes.len() {
-                let (_, ny, nw) = nodes[j];
-                y = y.max(ny);
-                let seg = nw.min(w - acc);
-                // second pass below needs y final; accumulate heights here
-                acc += seg;
-                j += 1;
-            }
-            if acc < w {
-                continue; // the span runs off the bin's right edge
-            }
-            acc = 0;
-            for k in i..j {
-                let (_, ny, nw) = nodes[k];
-                let seg = nw.min(w - acc);
-                waste += seg as u64 * (y - ny) as u64;
-                acc += seg;
-            }
-            let better = match best {
-                None => true,
-                Some((bx, by, bw)) => {
-                    y < by || (y == by && (waste < bw || (waste == bw && x < bx)))
-                }
-            };
-            if better {
-                best = Some((x, y, waste));
-            }
+        let Some((x, y, _)) = skyline_best(&nodes, w, bin_width) else {
+            break; // wider than the page: defensive fallback in `plan_pages`
+        };
+        // Flush the page before a rect would cross its bottom edge.
+        if !positions.is_empty() && y.saturating_add(h) > bin_capacity {
+            break;
         }
-        let (x, y, _) = best.expect("a rect that fits the bin width always finds a skyline slot");
+        skyline_place(&mut nodes, x, y, w, h);
         positions.push((x, y));
-        // Insert (x, y + h, w), trimming the nodes the rect covers.
-        let mut next: Vec<(u32, u32, u32)> = Vec::with_capacity(nodes.len() + 1);
-        let mut inserted = false;
-        for &(nx, ny, nw) in &nodes {
-            let nend = nx + nw;
-            if nend <= x || nx >= x + w {
-                // untouched; keep x order when splicing the new node in
-                if !inserted && nx > x {
-                    next.push((x, y + h, w));
-                    inserted = true;
-                }
-                next.push((nx, ny, nw));
-                continue;
+        used = used.max(y + h);
+        if y + h > bin_capacity {
+            break; // forced oversize placement owns this page alone
+        }
+    }
+    let placed = positions.len();
+    (positions, used, placed)
+}
+
+/// The bottom-left skyline scan for one rect against a node list: returns
+/// `(x, y, waste)` of the winning slot, or `None` when the rect is wider than
+/// the bin. Portion of the original `skyline_pack` split out so `plan_pages`
+/// can flush a page between placements without reimplementing the scan.
+fn skyline_best(nodes: &[(u32, u32, u32)], w: u32, bin_width: u32) -> Option<(u32, u32, u64)> {
+    if w > bin_width {
+        return None;
+    }
+    let mut best: Option<(u32, u32, u64)> = None; // (x, y, waste)
+    for i in 0..nodes.len() {
+        let x = nodes[i].0;
+        if x + w > bin_width {
+            continue;
+        }
+        // y = max skyline height over [x, x + w); waste = the area between
+        // that height and the skyline under the span.
+        let mut y = 0u32;
+        let mut waste = 0u64;
+        let mut acc = 0u32;
+        let mut j = i;
+        while acc < w && j < nodes.len() {
+            let (_, ny, nw) = nodes[j];
+            y = y.max(ny);
+            let seg = nw.min(w - acc);
+            acc += seg;
+            j += 1;
+        }
+        if acc < w {
+            continue; // the span runs off the bin's right edge
+        }
+        acc = 0;
+        for k in i..j {
+            let (_, ny, nw) = nodes[k];
+            let seg = nw.min(w - acc);
+            waste += seg as u64 * (y - ny) as u64;
+            acc += seg;
+        }
+        let better = match best {
+            None => true,
+            Some((bx, by, bw)) => {
+                y < by || (y == by && (waste < bw || (waste == bw && x < bx)))
             }
-            if !inserted {
-                if nx < x {
-                    next.push((nx, ny, x - nx));
-                }
+        };
+        if better {
+            best = Some((x, y, waste));
+        }
+    }
+    best
+}
+
+/// Insert the placed rect `(x, y + h, w)` into the node list, trimming/splitting
+/// the covered nodes and merging adjacent equal-height ones.
+fn skyline_place(nodes: &mut Vec<(u32, u32, u32)>, x: u32, y: u32, w: u32, h: u32) {
+    let mut next: Vec<(u32, u32, u32)> = Vec::with_capacity(nodes.len() + 1);
+    let mut inserted = false;
+    for &(nx, ny, nw) in nodes.iter() {
+        let nend = nx + nw;
+        if nend <= x || nx >= x + w {
+            // untouched; keep x order when splicing the new node in
+            if !inserted && nx > x {
                 next.push((x, y + h, w));
                 inserted = true;
             }
-            if nend > x + w {
-                next.push((x + w, ny, nend - (x + w)));
-            }
+            next.push((nx, ny, nw));
+            continue;
         }
         if !inserted {
-            next.push((x, y + h, w));
-        }
-        // Merge adjacent equal-height nodes.
-        let mut merged: Vec<(u32, u32, u32)> = Vec::with_capacity(next.len());
-        for n in next {
-            if let Some(last) = merged.last_mut() {
-                if last.1 == n.1 && last.0 + last.2 == n.0 {
-                    last.2 += n.2;
-                    continue;
-                }
+            if nx < x {
+                next.push((nx, ny, x - nx));
             }
-            merged.push(n);
+            next.push((x, y + h, w));
+            inserted = true;
         }
-        nodes = merged;
+        if nend > x + w {
+            next.push((x + w, ny, nend - (x + w)));
+        }
     }
-    let height = nodes.iter().map(|n| n.1).max().unwrap_or(0);
-    (positions, height)
+    if !inserted {
+        next.push((x, y + h, w));
+    }
+    // Merge adjacent equal-height nodes.
+    let mut merged: Vec<(u32, u32, u32)> = Vec::with_capacity(next.len());
+    for n in next {
+        if let Some(last) = merged.last_mut() {
+            if last.1 == n.1 && last.0 + last.2 == n.0 {
+                last.2 += n.2;
+                continue;
+            }
+        }
+        merged.push(n);
+    }
+    *nodes = merged;
 }
 
 /// Chooses a "plain" (fully interior) 16x16 frame from a tileset sheet.
@@ -580,7 +872,7 @@ mod tests {
             assert!(rect.y + rect.height <= atlas.height - PAD, "{} height", img.name);
             for row in 0..img.height as usize {
                 let src = row * img.width as usize * 4;
-                let dst = ((rect.y as usize + row) * atlas.width as usize + rect.x as usize) * 4;
+                let dst = atlas.sample_offset(rect, 0, row as u32);
                 assert_eq!(
                     &atlas.pixels[dst..dst + img.width as usize * 4],
                     &img.rgba[src..src + img.width as usize * 4],
@@ -680,7 +972,7 @@ mod tests {
         let first = &images[0];
         for row in 0..first.height as usize {
             let src = row * first.width as usize * 4;
-            let dst = ((rect.y as usize + row) * atlas.width as usize + rect.x as usize) * 4;
+            let dst = atlas.sample_offset(rect, 0, row as u32);
             assert_eq!(
                 &atlas.pixels[dst..dst + first.width as usize * 4],
                 &first.rgba[src..src + first.width as usize * 4],
@@ -712,5 +1004,136 @@ mod tests {
             atlas.height
         );
         assert_eq!(atlas.sheets.len(), images.len() + 1, "+ __white");
+    }
+
+    // ---- Multi-page atlas (fix13): every page fits an 8k GPU, no sheet is
+    // ever split across layers, and the virtual grid stays addressable. ----
+
+    /// A content set taller than one page must open new layers; every sheet
+    /// lands wholly on exactly one page (no uv cross a layer boundary) and
+    /// its pixels copy to the decoded page offset.
+    #[test]
+    fn multi_page_splits_and_keeps_every_sheet_on_one_page() {
+        let images: Vec<AtlasImage> = (0..40u32)
+            .map(|i| sheet(&format!("P_{i}"), 60, 60, i as u8))
+            .collect();
+        let atlas = Atlas::build_ref(&images, 128);
+        assert!(
+            atlas.page_count > 1,
+            "40 60x60 sheets cannot fit one 128 page (got {})",
+            atlas.page_count
+        );
+        assert!(atlas.page_cols * atlas.page_rows >= atlas.page_count);
+        assert_eq!(atlas.width, atlas.page_cols * atlas.page_width);
+        assert_eq!(atlas.height, atlas.page_rows * atlas.page_height);
+        for img in &images {
+            let r = atlas.sheet(&img.name).expect("sheet registered");
+            let lx = r.x % atlas.page_width;
+            let ly = r.y % atlas.page_height;
+            assert!(lx >= PAD && ly >= PAD, "{} keeps the page border", img.name);
+            assert!(
+                lx + r.width <= atlas.page_width - PAD,
+                "{} right edge stays inside its page",
+                img.name
+            );
+            assert!(
+                ly + r.height <= atlas.page_height - PAD,
+                "{} bottom edge stays inside its page",
+                img.name
+            );
+            for row in 0..img.height as usize {
+                let src = row * img.width as usize * 4;
+                let dst = atlas.sample_offset(r, 0, row as u32);
+                assert_eq!(
+                    &atlas.pixels[dst..dst + img.width as usize * 4],
+                    &img.rgba[src..src + img.width as usize * 4],
+                    "{} row {row} landed on its page",
+                    img.name
+                );
+            }
+        }
+    }
+
+    /// The cheap height probe must equal the built virtual height across page
+    /// counts (the bg-budget guard's contract).
+    #[test]
+    fn multi_page_packed_height_matches_the_built_atlas() {
+        let images: Vec<AtlasImage> = (0..30u32)
+            .map(|i| sheet(&format!("Q_{i}"), 50, 40 + i * 3, i as u8))
+            .collect();
+        let atlas = Atlas::build_ref(&images, 128);
+        assert!(atlas.page_count > 1);
+        assert_eq!(Atlas::packed_height(&images, 128), atlas.height);
+    }
+
+    /// When the whole set fits one page, the page plan must be exactly the
+    /// pre-paging unbounded skyline: same positions, same used height. This is
+    /// the layout-equivalence proof for the target GPU (a 16384 page).
+    #[test]
+    fn single_page_plan_matches_the_unbounded_skyline() {
+        let rects: Vec<(u32, u32)> = (0..400u32)
+            .map(|i| {
+                let w = 8 + (i * 37) % 900;
+                let h = 8 + (i * 53) % 1400;
+                (w + PAD, h + PAD)
+            })
+            .collect();
+        let bin = 16384 - PAD;
+        let (positions, used, placed) = skyline_pack(&rects, bin, bin);
+        assert_eq!(placed, rects.len());
+        let plan = plan_pages(&rects, 16384);
+        assert_eq!(plan.count, 1, "one 16384 page");
+        assert_eq!(plan.cols, 1);
+        assert_eq!(plan.rows, 1);
+        assert_eq!(plan.page_width, 16384);
+        assert_eq!(plan.page_height, used + PAD);
+        for (i, &(x, y)) in positions.iter().enumerate() {
+            let (page, px, py) = plan.placements[i];
+            assert_eq!(page, 0);
+            assert_eq!((px, py), (x, y), "rect {i} placement");
+        }
+    }
+
+    /// The upload buffer is exactly the page-major concatenation the GPU's
+    /// `LayerMajor` texture array expects, and the grid keeps the port's
+    /// 16384 texture bound at the production width.
+    #[test]
+    fn page_layers_are_the_upload_concatenation() {
+        let images: Vec<AtlasImage> = (0..20u32)
+            .map(|i| sheet(&format!("R_{i}"), 70, 50, i as u8))
+            .collect();
+        let atlas = Atlas::build_ref(&images, 128);
+        let stride = (atlas.page_width * atlas.page_height * 4) as usize;
+        assert_eq!(atlas.pixels.len(), stride * atlas.page_count as usize);
+        assert!(atlas.page_count > 1);
+        assert!(atlas.width <= 16384 && atlas.height <= 16384);
+    }
+
+    /// The production page width (8192) keeps every page uploadable on an
+    /// 8192-limited GPU even when the full set spans several layers. Exercised
+    /// through the plan (no pixel buffers) so the shape, not memory, is what
+    /// the test spends.
+    #[test]
+    fn production_page_plan_never_exceeds_8192() {
+        let mut rects = Vec::new();
+        for _ in 0..40 {
+            rects.push((2002u32, 2002u32)); // ~4x4 per page -> several pages
+        }
+        for i in 0..2000u32 {
+            rects.push((18 + i % 8, 18 + (i / 8) % 8));
+        }
+        let plan = plan_pages(&rects, 8192);
+        assert!(plan.count > 1, "the set spans pages");
+        assert!(
+            plan.page_width <= 8192 && plan.page_height <= 8192,
+            "every layer fits an 8k GPU: {}x{}",
+            plan.page_width,
+            plan.page_height
+        );
+        assert_eq!(plan.placements.len(), rects.len(), "every rect placed");
+        // No rect crosses its page's bottom edge (the skyline flushed first).
+        for (&(_, h), &(_, _, y)) in rects.iter().zip(&plan.placements) {
+            assert!(y + h <= plan.page_height, "rect crosses a page edge");
+        }
     }
 }

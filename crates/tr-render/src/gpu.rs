@@ -52,11 +52,17 @@ impl Gpu {
             info.driver
         );
 
+        // `MapRenderer.CheckMapTargets` (`MapRenderer.cs:357-378`) sizes the map
+        // texture to the world (up to 8400 px for a large world). 8192 truncates
+        // it, so take the adapter's real limit capped at the vanilla max.
+        let max_texture = adapter.limits().max_texture_dimension_2d.min(16384);
+        // The multi-page atlas packs at the device's real page bound. The boot
+        // atlas is built before this device exists (it uses the adapter probe
+        // in `atlas.rs`); every atlas rebuilt after boot — the world swaps —
+        // picks up this authoritative value.
+        crate::atlas::set_page_limit(max_texture);
         let limits = wgpu::Limits {
-            // `MapRenderer.CheckMapTargets` (`MapRenderer.cs:357-378`) sizes the map
-            // texture to the world (up to 8400 px for a large world). 8192 truncates
-            // it, so take the adapter's real limit capped at the vanilla max.
-            max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d.min(16384),
+            max_texture_dimension_2d: max_texture,
             ..wgpu::Limits::default()
         };
 

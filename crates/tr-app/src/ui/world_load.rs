@@ -62,6 +62,54 @@ pub(crate) struct GenProgressBar {
 pub(crate) const SMALL_BAR_WIDTH: i32 = 508;
 pub(crate) const LONG_BAR_WIDTH: i32 = 570;
 
+/// The gamepad cursor's lemniscate under the progress bar —
+/// `UIWorldLoad.UpdateGamepadSquiggle` (`UIWorldLoad.cs:122-127`):
+/// `new Vector2(cos(GlobalTimeWrappedHourly * 2π),
+/// sin(GlobalTimeWrappedHourly * 2π * 2)) * new Vector2(30, 15) +
+/// Vector2.UnitY * 20`.
+///
+/// The same expression is the fallback menu-cursor path when a page has no
+/// interactive items (`Main.cs:51837-51841`) and the title screen's cursor
+/// when `GamepadMainMenuHandler.CanRun` is still false
+/// (`GamepadMainMenuHandler.cs:22-28`). `x = cos t`, `y = sin 2t` is the
+/// lemniscate of Gerono, the infinity/figure-eight the owner saw.
+pub(crate) fn squiggle_offset(global_time_wrapped_hourly: f32) -> [f32; 2] {
+    let phase = global_time_wrapped_hourly * std::f32::consts::TAU;
+    [phase.cos() * 30.0, (phase * 2.0).sin() * 15.0 + 20.0]
+}
+
+/// The link point the squiggle drives — `UIWorldLoad.cs:126`:
+/// `new Vector2(Main.screenWidth, Main.screenHeight) / 2f + vector`.
+pub(crate) fn squiggle_point(global_time_wrapped_hourly: f32, screen: [f32; 2]) -> [f32; 2] {
+    let offset = squiggle_offset(global_time_wrapped_hourly);
+    [screen[0] / 2.0 + offset[0], screen[1] / 2.0 + offset[1]]
+}
+
+/// `UILinkPointNavigator.Update`'s cursor chase (`UILinkPointNavigator.cs:
+/// 423-446`), reached whenever a movement key is used:
+/// `amount = 0.3f` (the port has no `InvisibleGamepadInMenus` arm — no
+/// gamepad surface), `Vector2.Lerp(mouse, point, amount)`, then in the menu
+/// (`Main.gameMenu`) each axis within 5 px snaps onto the point, and the
+/// result is stored through the `(int)` truncation into `PlayerInput.MouseX/
+/// MouseY` (`PlayerInput.cs:915-916` copies those into `Main.mouseX/Y`).
+///
+/// The first step seeds the cursor at the mouse, mirroring
+/// `PlayerInput.MouseX/Y`'s last mouse-mode position before the gamepad
+/// cursor takes over.
+pub(crate) fn chase_cursor(cursor: [f32; 2], target: [f32; 2]) -> [f32; 2] {
+    let mut next = [
+        cursor[0] + (target[0] - cursor[0]) * 0.3,
+        cursor[1] + (target[1] - cursor[1]) * 0.3,
+    ];
+    if (next[0] - target[0]).abs() <= 5.0 {
+        next[0] = target[0];
+    }
+    if (next[1] - target[1]).abs() <= 5.0 {
+        next[1] = target[1];
+    }
+    [next[0] as i32 as f32, next[1] as i32 as f32]
+}
+
 /// The per-frame geometry `UIGenProgressBar.DrawSelf` computes
 /// (`UIGenProgressBar.cs:68-80`) — the inputs the deferred sprite draw will
 /// consume at the S1-G-13 seam.
@@ -175,6 +223,22 @@ pub(crate) struct WorldLoadState {
     pub evil_crimson: bool,
     /// `WorldGen.generatingRandomEvil` (`UIGenProgressBar.cs:62`).
     pub random_evil: bool,
+    /// The gamepad cursor's position (`PlayerInput.MouseX/MouseY`, copied to
+    /// `Main.mouseX/mouseY` at `PlayerInput.cs:915-916` and drawn by
+    /// `Main.DrawCursor`, `Main.cs:48039-48041`). The lemniscate link point
+    /// chases it every frame while `cursor_active`
+    /// (`UILinkPointNavigator.cs:423-446`).
+    pub cursor: [f32; 2],
+    /// A movement key has set `UsedMovementKey` (`KeyConfiguration.cs:41-44`),
+    /// so the cursor follows the link point. The key arm only arms this; the
+    /// per-frame [`WorldLoadState::tick_cursor`] runs the lerp/chase.
+    pub cursor_active: bool,
+    /// `Main.cursorScale` (`Main.cs:52491`) captured from `App.cursor` when the
+    /// cursor is armed; the gamepad draw uses it (`Main.cs:48041`).
+    pub cursor_scale: f32,
+    /// `Main.MouseBorderColor` (`Main.cs:66514`, default `(64,64,64,64)`):
+    /// the gamepad `DrawThickCursor` ring tint (`Main.cs:48126-48129`).
+    pub mouse_border_color: [u8; 4],
 }
 
 /// The secret-seed message overrides `DrawSelf` reads (`UIWorldLoad.cs:93`,
@@ -202,8 +266,48 @@ impl WorldLoadState {
         Self {
             bar_top: 270.0,
             message_top: 200.0,
+            // `Main.cursorScale` at the source's post-first-`CursorColor`
+            // 0.6 alpha floor: `0.6 * 0.3 + 0.7 + 0.1` (`Main.cs:52487`,
+            // `:52491`). Replaced with the live `App.cursor.scale()` when the
+            // cursor is armed.
+            cursor_scale: 0.98,
+            // `Main.MouseBorderColor` default (`Main.cs:66514`).
+            mouse_border_color: [64, 64, 64, 64],
             ..Self::default()
         }
+    }
+
+    /// The key arm's half — `KeyConfiguration.cs:41-44` sets
+    /// `UsedMovementKey`, and `PlayerInput.MouseX/Y` seeds at the mouse's last
+    /// position (`UILinkPointNavigator.cs:426`). Only arms the cursor; the
+    /// per-frame [`Self::tick_cursor`] owns the chase.
+    pub(crate) fn activate_cursor(
+        &mut self,
+        mouse: [f32; 2],
+        scale: f32,
+        mouse_border_color: [u8; 4],
+    ) {
+        if !self.cursor_active {
+            self.cursor = [mouse[0] as i32 as f32, mouse[1] as i32 as f32];
+            self.cursor_active = true;
+        }
+        self.cursor_scale = scale;
+        self.mouse_border_color = mouse_border_color;
+    }
+
+    /// The per-frame chase — `UILinkPointNavigator.Update`
+    /// (`UILinkPointNavigator.cs:423-446`) toward the link point
+    /// `UIWorldLoad.UpdateGamepadSquiggle` sets (`UIWorldLoad.cs:122-127`).
+    /// Runs every frame while armed (the C# chases on every tick whose
+    /// `UsedMovementKey` is set; the window/key seam re-arms it).
+    pub(crate) fn tick_cursor(&mut self, global_time_wrapped_hourly: f32, screen: [f32; 2]) {
+        if !self.cursor_active {
+            return;
+        }
+        self.cursor = chase_cursor(
+            self.cursor,
+            squiggle_point(global_time_wrapped_hourly, screen),
+        );
     }
 
     /// `Update`'s screen-height lerp (`UIWorldLoad.cs:60-61`):
@@ -526,6 +630,28 @@ fn draw_header(
     push(r, x, y, top);
 }
 
+/// `Main.DrawMenu`'s cursor tail (`Main.cs:51887`) for the loading screen: the
+/// gamepad cursor (`Main.DrawCursor`'s gamepad branch, `Main.cs:48039-48041`)
+/// at the position the lemniscate chase holds in the state. Drawn only after
+/// a movement key has armed it, matching `PlayerInput.MouseX/Y` staying at the
+/// mouse until then.
+pub(crate) fn draw_cursor(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &WorldLoadState,
+) {
+    if !state.cursor_active {
+        return;
+    }
+    super::cursor::draw_gamepad(
+        r,
+        lookups,
+        glam::Vec2::new(state.cursor[0], state.cursor[1]),
+        state.cursor_scale,
+        state.mouse_border_color,
+    );
+}
+
 /// XNA `Color.PackedValue` is ABGR (`0xAABBGGRR`); the renderer tint wants
 /// RGBA bytes. Unpack the four bytes in order.
 fn packed_rgba(packed: u32) -> [u8; 4] {
@@ -747,5 +873,96 @@ mod tests {
         // rounds half-away-from-zero ("6.3%"); Rust's {:.1} half-to-even
         // would print "6.2%" — the shared tr_core formatter must win.
         assert_eq!(format_percent_tenth(0.0625), "6.3%");
+    }
+
+    fn close(a: [f32; 2], b: [f32; 2]) {
+        assert!((a[0] - b[0]).abs() < 1e-3, "{a:?} != {b:?}");
+        assert!((a[1] - b[1]).abs() < 1e-3, "{a:?} != {b:?}");
+    }
+
+    /// The path is the lemniscate of Gerono from `UIWorldLoad.cs:124`:
+    /// `(cos(t*2π) * 30, sin(t*2π*2) * 15 + 20)`. t=0 and t=0.5 are the two
+    /// x extremes on the same y line; t=0.25/0.75 cross the centre column at
+    /// a single point. The y lobe peak is at t=0.125.
+    #[test]
+    fn the_progress_cursor_path_is_the_lemniscate_of_gerono() {
+        close(squiggle_offset(0.0), [30.0, 20.0]);
+        close(squiggle_offset(0.5), [-30.0, 20.0]);
+        close(squiggle_offset(0.25), [0.0, 20.0]);
+        close(squiggle_offset(0.75), [0.0, 20.0]);
+        close(squiggle_offset(0.125), [21.213_203, 35.0]);
+        // The link point rides the screen centre (`UIWorldLoad.cs:126`).
+        close(squiggle_point(0.0, [800.0, 600.0]), [430.0, 320.0]);
+    }
+
+    /// `UILinkPointNavigator.cs:423-446`: the 0.3 lerp, the 5 px snap, and the
+    /// `(int)` truncation into `PlayerInput.MouseX/Y`.
+    #[test]
+    fn the_cursor_chases_the_link_point_with_the_vanilla_lerp_and_snap() {
+        // Untouched: the point is (430, 320); from the mouse at 0,0 the first
+        // step is exactly (129, 96).
+        assert_eq!(chase_cursor([0.0, 0.0], [430.0, 320.0]), [129.0, 96.0]);
+        // Inside 5 px on both axes: the step snaps onto the point.
+        assert_eq!(chase_cursor([426.0, 318.0], [430.0, 320.0]), [430.0, 320.0]);
+        // Only the near axis snaps; the far one keeps the raw lerp.
+        assert_eq!(chase_cursor([426.0, 0.0], [430.0, 320.0]), [430.0, 96.0]);
+        // `(int)` truncates toward zero (the C# cast): 21.36 -> 21, 25.5 -> 25.
+        assert_eq!(
+            chase_cursor([0.0, 0.0], squiggle_point(0.125, [100.0, 100.0])),
+            [21.0, 25.0]
+        );
+    }
+
+    /// `activate_cursor` seeds `PlayerInput.MouseX/Y` at the mouse but does not
+    /// move (`KeyConfiguration.cs:41-44` sets the flag; the chase is the next
+    /// tick's `UILinkPointNavigator.Update`).
+    #[test]
+    fn arming_the_cursor_seeds_at_the_mouse_without_moving_it() {
+        let mut state = WorldLoadState::new();
+        assert!(!state.cursor_active);
+        state.activate_cursor([400.0, 300.0], 1.0, [64, 64, 64, 64]);
+        assert!(state.cursor_active);
+        assert_eq!(state.cursor, [400.0, 300.0], "the key arm only seeds");
+        assert_eq!(state.cursor_scale, 1.0);
+        assert_eq!(state.mouse_border_color, [64, 64, 64, 64]);
+        // Re-arming (another press) must not teleport back to the mouse.
+        state.cursor = [100.0, 100.0];
+        state.activate_cursor([700.0, 500.0], 1.1, [1, 2, 3, 4]);
+        assert_eq!(state.cursor, [100.0, 100.0]);
+        assert_eq!(state.cursor_scale, 1.1);
+    }
+
+    /// The per-frame chase (`UILinkPointNavigator.cs:423-446`): consecutive
+    /// ticks with no new input keep lerping at 0.3 toward the last link point,
+    /// then the 5 px snap lands on it.
+    #[test]
+    fn consecutive_frames_keep_chasing_without_new_input() {
+        let mut state = WorldLoadState::new();
+        // No arming -> no tick movement.
+        state.tick_cursor(0.0, [800.0, 600.0]);
+        assert_eq!(state.cursor, [0.0, 0.0]);
+        state.activate_cursor([0.0, 0.0], 1.0, [64, 64, 64, 64]);
+        // t=0 point is (430, 320) for an 800x600 screen.
+        state.tick_cursor(0.0, [800.0, 600.0]);
+        assert_eq!(state.cursor, [129.0, 96.0]);
+        // Frame 2, same time and no key event: chase continues.
+        state.tick_cursor(0.0, [800.0, 600.0]);
+        assert_eq!(
+            state.cursor,
+            chase_cursor([129.0, 96.0], [430.0, 320.0])
+        );
+        assert_ne!(state.cursor, [129.0, 96.0], "kept moving without input");
+        // Enough frames converge into the 5 px window and snap exactly.
+        for _ in 0..40 {
+            state.tick_cursor(0.0, [800.0, 600.0]);
+        }
+        assert_eq!(state.cursor, [430.0, 320.0]);
+        // While the point moves with GlobalTimeWrappedHourly, the per-frame
+        // chase follows the new target (not a frozen first-frame target).
+        state.tick_cursor(0.5, [800.0, 600.0]);
+        assert_eq!(
+            state.cursor,
+            chase_cursor([430.0, 320.0], squiggle_point(0.5, [800.0, 600.0]))
+        );
     }
 }

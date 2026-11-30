@@ -201,16 +201,52 @@ pub(crate) fn tile_outline_quad(
     })
 }
 
-/// The highlight mask's quad tint alpha on screen. The C# `Colors.
-/// GetSelectionGlowColor` alpha (`Colors.cs:89-92`) is the raw average tile
-/// lighting; the vanilla's on-screen *selection box* that the playtest compares
-/// against is the `Main.DrawSmartCursor` interior fill (`Main.cs:46630-46635`,
-/// four `MagicPixel` quads at the `float num = 0.6f` factor, `:46631`). The
-/// deferred outline is the port's only cursor-selection overlay, so it carries
-/// the same 0.6 translucency — an opaque 255-alpha ring read as "opaque white"
-/// in the 2026-11-29 playtest.
-pub(crate) fn outline_draw_alpha(alpha: u8) -> f32 {
-    (alpha as f32 / 255.0) * 0.6
+/// `Main.buffColor` (`Main.cs:38069-38076`): each channel is multiplied by the
+/// float and truncated back to a byte (`(byte)((float)(int)channel * factor)`).
+pub(crate) fn buff_color_bytes(c: [u8; 3], r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
+    [
+        (c[0] as f32 * r) as u8,
+        (c[1] as f32 * g) as u8,
+        (c[2] as f32 * b) as u8,
+        (255.0 * a) as u8,
+    ]
+}
+
+/// XNA's `Color * float` operator (every channel, alpha included, truncated by
+/// the `int` cast then clamped by the `Color(int,int,int,int)` ctor).
+pub(crate) fn scale_rgba(c: [u8; 4], scale: f32) -> [u8; 4] {
+    [
+        (c[0] as f32 * scale) as u8,
+        (c[1] as f32 * scale) as u8,
+        (c[2] as f32 * scale) as u8,
+        (c[3] as f32 * scale) as u8,
+    ]
+}
+
+/// `Main.DrawSmartCursor`'s eight `MagicPixel` quads (`Main.cs:46632-46642`)
+/// at the smart-cursor cell's top-left, in world pixels:
+///
+/// * four 8x8 fill quads at `(0,0)`, `(8,0)`, `(0,8)`, `(8,8)`, colour
+///   `buffColor(light, 1, 0.9, 0.1, 1) * 0.6f` (`:46627-46635`) — the
+///   translucent yellow fill (alpha 153);
+/// * four border strips `(-2,0)`/`(16,0)` 2x16 and `(0,-2)`/`(0,16)` 16x2,
+///   colour `buffColor(light, 1, 0.95, 0.3, 1)` (`:46636-46642`) — opaque
+///   cyan-ish border (alpha 255).
+///
+/// `light` is `Lighting.GetColor(smartX, smartY)` (`:46625`) as XNA bytes.
+pub(crate) fn smart_cursor_box_quads(light: [u8; 3]) -> [([f32; 2], [f32; 2], [u8; 4]); 8] {
+    let fill = scale_rgba(buff_color_bytes(light, 1.0, 0.9, 0.1, 1.0), 0.6);
+    let border = buff_color_bytes(light, 1.0, 0.95, 0.3, 1.0);
+    [
+        ([0.0, 0.0], [8.0, 8.0], fill),
+        ([8.0, 0.0], [8.0, 8.0], fill),
+        ([0.0, 8.0], [8.0, 8.0], fill),
+        ([8.0, 8.0], [8.0, 8.0], fill),
+        ([-2.0, 0.0], [2.0, 16.0], border),
+        ([16.0, 0.0], [2.0, 16.0], border),
+        ([0.0, -2.0], [16.0, 2.0], border),
+        ([0.0, 16.0], [16.0, 2.0], border),
+    ]
 }
 
 /// The pass hook (W4-g86 seam 2): walk the smart-interact coords list (the
@@ -243,9 +279,63 @@ pub(crate) fn draw_tile_outlines(
     // The `GetTileDrawData` world corrections' weather inputs (the same
     // `WeatherCtx` the fused tile pass builds from `Main.raining`/cloudAlpha).
     weather: &tr_core::growth::WeatherCtx,
+    // `Main.player[Main.myPlayer].dead` — the `DrawSmartCursor` refusal
+    // (`Main.cs:46611`).
+    player_dead: bool,
 ) -> u32 {
+    // `Main.DrawSmartCursor` (`Main.cs:46609-46658`, layer 2
+    // `DrawInterface_2_SmartCursorTargets` `:46450-46453`): the vanilla
+    // translucent selection box at `Main.SmartCursorX/Y` (`:2017-2019`). The
+    // gate is `Main.SmartCursorShowing` (`:2015`, written by
+    // `SmartCursorHelper.cs:161`) and `!player.dead` (`:46611`).
+    //
+    // The box draws BEFORE the outline (it is a separate, always-on overlay;
+    // the smart-interact ring only exists when a coords list is filled).
+    let mut quads = 0u32;
+    if state.smart_cursor_showing && !player_dead {
+        let tx = state.smart_cursor_x;
+        let ty = state.smart_cursor_y;
+        // `Lighting.GetColor(Main.SmartCursorX, Main.SmartCursorY)` (`:46625`)
+        // as XNA bytes — the tile pass's `cell_bytes` convention.
+        let cell = light.get(tx, ty);
+        let cell_bytes = [
+            (cell[0] * 255.0).min(255.0) as u8,
+            (cell[1] * 255.0).min(255.0) as u8,
+            (cell[2] * 255.0).min(255.0) as u8,
+        ];
+        // `TextureAssets.MagicPixel` is a 1x1 white texture (`:46626`'s
+        // `Rectangle(0, 0, 1, 1)`); the renderer's `white_uv()` is its
+        // untextured-quad stand-in.
+        let white_uv = r.white_uv();
+        for (off, size, color) in smart_cursor_box_quads(cell_bytes) {
+            // `:46617-46620`: `vector = new Vector2(SmartCursorX,
+            // SmartCursorY) * 16 - Main.screenPosition` in the
+            // `GameViewMatrix.ZoomMatrix` transform, then the quad offsets.
+            // The port's world→screen map is the tile pass's
+            // `(world - camera) * zoom + screen/2`.
+            // `:46621-46624`: the `gravDir == -1` Y flip is unreachable — the
+            // port's gravDir is always 1 (`player.rs:729`).
+            let pos = [
+                (tx as f32 * tr_core::TILE_PX + off[0] - camera.x) * zoom + screen.x * 0.5,
+                (ty as f32 * tr_core::TILE_PX + off[1] - camera.y) * zoom + screen.y * 0.5,
+            ];
+            r.push_fx_sprite_rot(
+                pos,
+                [size[0] * zoom, size[1] * zoom],
+                white_uv,
+                [
+                    color[0] as f32 / 255.0,
+                    color[1] as f32 / 255.0,
+                    color[2] as f32 / 255.0,
+                    color[3] as f32 / 255.0,
+                ],
+                0.0,
+            );
+            quads += 1;
+        }
+    }
     if state.coords.is_empty() {
-        return 0;
+        return quads;
     }
     let area = HighlightArea {
         coords: &state.coords,
@@ -269,7 +359,6 @@ pub(crate) fn draw_tile_outlines(
             global_time_wrapped_hourly: global_time,
         },
     };
-    let mut quads = 0u32;
     for &(x, y) in &state.coords {
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() || !td::SET_HAS_OUTLINES.has(tile.kind) {
@@ -383,7 +472,7 @@ pub(crate) fn draw_tile_outlines(
             q.color[0] as f32 / 255.0,
             q.color[1] as f32 / 255.0,
             q.color[2] as f32 / 255.0,
-            outline_draw_alpha(q.color[3]),
+            q.color[3] as f32 / 255.0,
         ];
         r.push_fx_sprite_rot(
             [
@@ -508,15 +597,81 @@ mod w4_g86_tests {
         assert_eq!(selection_glow_color_bytes(true, 255), [255, 255, 85, 255]);
     }
 
-    /// The drawn alpha carries the vanilla selection-box fill (`0.6`,
-    /// `Main.cs:46631`): a fully lit cell (alpha 255) draws at 0.6, never the
-    /// opaque 1.0 the playtest flagged.
+    /// `Main.DrawSmartCursor`'s eight quads (`Main.cs:46632-46642`): four 8x8
+    /// fill tiles in the 16x16 cell, four 2-px border strips flanking it.
     #[test]
-    fn w4_g86_the_outline_draws_at_the_selection_box_fill_alpha() {
-        assert!((outline_draw_alpha(255) - 0.6).abs() < 1e-6);
-        assert!((outline_draw_alpha(0) - 0.0).abs() < 1e-6);
-        assert!((outline_draw_alpha(101) - (101.0 / 255.0) * 0.6).abs() < 1e-6);
-        assert!(outline_draw_alpha(255) < 1.0, "never opaque");
+    fn w4_g86_the_smart_cursor_box_geometry_matches_the_csharp() {
+        let q = smart_cursor_box_quads([255, 255, 255]);
+        // Fill: the four 8x8 quads at (0,0), (8,0), (0,8), (8,8).
+        assert_eq!(q[0].0, [0.0, 0.0]);
+        assert_eq!(q[1].0, [8.0, 0.0]);
+        assert_eq!(q[2].0, [0.0, 8.0]);
+        assert_eq!(q[3].0, [8.0, 8.0]);
+        for i in 0..4 {
+            assert_eq!(q[i].1, [8.0, 8.0], "the fill quad {i} is 8x8");
+        }
+        // Border: (-2,0)/(16,0) 2x16, (0,-2)/(0,16) 16x2.
+        assert_eq!(q[4].0, [-2.0, 0.0]);
+        assert_eq!(q[4].1, [2.0, 16.0]);
+        assert_eq!(q[5].0, [16.0, 0.0]);
+        assert_eq!(q[5].1, [2.0, 16.0]);
+        assert_eq!(q[6].0, [0.0, -2.0]);
+        assert_eq!(q[6].1, [16.0, 2.0]);
+        assert_eq!(q[7].0, [0.0, 16.0]);
+        assert_eq!(q[7].1, [16.0, 2.0]);
+    }
+
+    /// The two box colours: the fill is `buffColor(light, 1, 0.9, 0.1, 1) *
+    /// 0.6f` (translucent yellow, alpha 153); the border is
+    /// `buffColor(light, 1, 0.95, 0.3, 1)` (opaque cyan-ish, alpha 255).
+    /// At full white light the C# byte chain is
+    /// `(255*1)*0.6=153`, `(255*0.9)*0.6=137`, `(255*0.1)*0.6=15` and
+    /// `255*0.95=242`, `255*0.3=76`.
+    #[test]
+    fn w4_g86_the_smart_cursor_box_colours_use_the_fill_and_border_alphas() {
+        let q = smart_cursor_box_quads([255, 255, 255]);
+        for i in 0..4 {
+            assert_eq!(q[i].2, [153, 137, 15, 153], "fill quad {i}");
+        }
+        for i in 4..8 {
+            assert_eq!(q[i].2, [255, 242, 76, 255], "border quad {i}");
+        }
+        assert_eq!(q[0].2[3], 153, "the fill is the 0.6 alpha");
+        assert_eq!(q[4].2[3], 255, "the border is the opaque 1.0 alpha");
+        // `buffColor` truncates each channel (`Main.cs:38069-38076`).
+        assert_eq!(
+            buff_color_bytes([255, 255, 255], 1.0, 0.9, 0.1, 1.0),
+            [255, 229, 25, 255]
+        );
+        // A black cell keeps the same alphas (the light only scales RGB).
+        let black = smart_cursor_box_quads([0, 0, 0]);
+        assert_eq!(black[0].2, [0, 0, 0, 153]);
+        assert_eq!(black[4].2, [0, 0, 0, 255]);
+    }
+
+    /// The ring's own alpha stays the raw `GetSelectionGlowColor` byte
+    /// (`Colors.cs:89-92`) — the box translucency belongs to `DrawSmartCursor`
+    /// only, never to the `HighlightMask` overlay.
+    #[test]
+    fn w4_g86_the_outline_ring_keeps_the_raw_light_alpha() {
+        assert_eq!(selection_glow_color_bytes(true, 255), [255, 255, 85, 255]);
+        assert_eq!(selection_glow_color_bytes(false, 101), [50, 50, 50, 101]);
+        // The quad tint conversion is exactly `byte / 255` (no 0.6 factor).
+        let q = tile_outline_quad(
+            26,
+            0,
+            0,
+            0,
+            0,
+            16,
+            18,
+            [255, 255, 255],
+            &area(&[(5, 5)], &[(5, 5)]),
+            5,
+            5,
+        )
+        .expect("26 outlines");
+        assert_eq!(q.color[3], 255);
     }
 
     /// The wiring witnesses: the atlas pack covers exactly the HasOutlines

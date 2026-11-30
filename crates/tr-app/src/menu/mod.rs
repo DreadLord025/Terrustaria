@@ -2886,7 +2886,7 @@ mod tests {
         assert_eq!(labels[9], crate::lang::menu(4));
         assert_eq!(labels[10], crate::lang::menu(5));
         let ys: Vec<f32> = items.iter().map(|i| i.y).collect();
-        assert_eq!(ys, [0.0, 19.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 44.0, 80.0]);
+        assert_eq!(ys, [0.0, 19.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 44.0, 64.0]);
         assert!(items[0].header && items[1].header);
         assert!(items[2..9].iter().all(|i| i.header && i.scale == 0.6));
         assert!(items[9].header && items[9].scale == 1.0, "a blank IP disables Accept (`array2[9] = true`)");
@@ -2898,11 +2898,11 @@ mod tests {
         assert_eq!(draw_y(2), 280.0, "the recent rows run 280..460 step 30");
         assert_eq!(draw_y(8), 460.0);
         assert_eq!(draw_y(9), 494.0);
-        // The report's width: vanilla's 64 offset put Back's 50 px row flush
-        // against Accept's when focused; 80 keeps the same id/anchor with a
-        // free half-row (the 131/30/31 pair's 60-66 px pitch).
-        assert_eq!(draw_y(10), 560.0);
-        assert_eq!(draw_y(10) - draw_y(9), 66.0);
+        // Strict 1:1: vanilla's `array4[10] = 64` puts Back 50 px below
+        // Accept (the focused text scale makes the rows tight; that is the
+        // original layout, not a deviation).
+        assert_eq!(draw_y(10), 544.0);
+        assert_eq!(draw_y(10) - draw_y(9), 50.0);
         // Typing enables Accept (`array2[9] = false`, `:50824-50831`).
         let mut m = menu(Page::JoinIp);
         m.get_ip = "127.0.0.1".into();

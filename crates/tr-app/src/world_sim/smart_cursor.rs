@@ -66,6 +66,9 @@ fn tile_boost(app: &App) -> i32 {
 /// `screen_target` is the un-re-pointed cursor tile and `mouse` the mouse
 /// world position.
 pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Option<(i32, i32)> {
+    // `SmartCursorHelper.cs:63` — `Main.SmartCursorShowing = false` runs at
+    // the head of every `SmartCursorLookup`, before the early returns.
+    app.smart_interact.smart_cursor_showing = false;
     if !enabled(app) {
         return None;
     }
@@ -166,7 +169,15 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         player_width: crate::player::WIDTH as i32,
         player_height: player.height as i32,
     };
-    smart_cursor::smart_cursor_lookup(&app.world, &lookup, -1, -1, &mut app.smart_cursor)
+    let found = smart_cursor::smart_cursor_lookup(&app.world, &lookup, -1, -1, &mut app.smart_cursor);
+    // `SmartCursorHelper.cs:159-161` — a claimed cell writes
+    // `Main.SmartCursorX/Y` and raises `Main.SmartCursorShowing`.
+    if let Some((x, y)) = found {
+        app.smart_interact.smart_cursor_x = x;
+        app.smart_interact.smart_cursor_y = y;
+        app.smart_interact.smart_cursor_showing = true;
+    }
+    found
 }
 
 #[cfg(test)]

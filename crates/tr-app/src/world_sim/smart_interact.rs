@@ -120,6 +120,16 @@ pub(crate) struct SmartInteractState {
     /// `Main.SmartInteractPotionOfReturn` (`Main.cs:2033`,
     /// `PotionOfReturnSmartInteractCandidateProvider.cs:13`).
     pub potion_of_return: bool,
+    /// `Main.SmartCursorShowing` (`Main.cs:2015`): set true by
+    /// `SmartCursorHelper.SmartCursorLookup` when a tool step claims a cell
+    /// (`SmartCursorHelper.cs:161`), cleared at the lookup's head (`:63`).
+    /// The tool-target feed for `Main.DrawSmartCursor`.
+    pub smart_cursor_showing: bool,
+    /// `Main.SmartCursorX/Y` (`Main.cs:2017-2019`): the lookup's claimed cell
+    /// (`SmartCursorHelper.cs:159-160`), valid while
+    /// [`Self::smart_cursor_showing`].
+    pub smart_cursor_x: i32,
+    pub smart_cursor_y: i32,
 }
 
 impl SmartInteractState {

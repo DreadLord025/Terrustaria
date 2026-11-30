@@ -2501,6 +2501,9 @@ impl App {
                         anim_time % 3600.0,
                         self.tile_anim.weather_vane_bobframe,
                         &outline_wx,
+                        // `Main.DrawSmartCursor`'s `player.dead` refusal
+                        // (`Main.cs:46611`).
+                        player.as_ref().is_some_and(|p| p.dead),
                     );
                     // W4-g68 wiring: `TileDrawing.EmitLiquidDrops`
                     // (`TileDrawing.cs:7594-7674`, the `Draw` switch arm

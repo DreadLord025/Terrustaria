@@ -139,6 +139,23 @@ fn boot_window_mode(
     }
 }
 
+/// `KeyConfiguration.Processkey`'s `UsedMovementKey` gate
+/// (`KeyConfiguration.cs:41-44`): the arrows plus the live
+/// `Up`/`Down`/`Left`/`Right` binds mark a movement key. This is the key-up
+/// twin of the private `world_load_movement_key` predicate in `app/flow.rs`
+/// (kept identical: arrows + the four binds); it exists here because the
+/// release seam lives in this file.
+fn front_movement_key(app: &App, code: KeyCode) -> bool {
+    use crate::input_map::Action;
+    matches!(
+        code,
+        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
+    ) || app.is_bound(Action::Up, code)
+        || app.is_bound(Action::Down, code)
+        || app.is_bound(Action::Left, code)
+        || app.is_bound(Action::Right, code)
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -560,6 +577,29 @@ impl ApplicationHandler for App {
                         self.world_key(code);
                     } else {
                         self.keys.remove(&code);
+                        // The key-up half of the vanilla input pass:
+                        // `PlayerInput.Update` rebuilds `TriggersSet` from the
+                        // keyboard state every frame (`PlayerInput.cs:915-916`
+                        // copies `MouseX/Y`), so held front-end state clears on
+                        // release. Only the loading screen carries such state —
+                        // `UsedMovementKey` (`KeyConfiguration.cs:41-44`)
+                        // gates the link-point cursor chase
+                        // (`UILinkPointNavigator.cs:423-446`) — so forward
+                        // movement-key releases through the screen seam and
+                        // clear the hold once none remains down. The text and
+                        // Escape front screens are press edges; forwarding
+                        // their releases would re-run the press arms.
+                        if front_movement_key(self, code)
+                            && matches!(
+                                self.front.as_ref(),
+                                Some(crate::app::flow::FrontScreen::WorldLoad(_))
+                            )
+                        {
+                            if let Some(front) = self.front.clone() {
+                                front.key(self, &event);
+                            }
+                        }
+                        self.front_release_key(code);
                         // The F-key diagnostic toggles' release latches
                         // (`DoUpdate_F7/F8/F10/F11`, `Main.cs:18402-18514`):
                         // the else-arm re-arms the release flag on key-up.
@@ -1155,6 +1195,26 @@ impl App {
     /// `Main.cMapAlphaDown`, `Main.cs:67190-67195`)?
     pub(crate) fn is_map_bound(&self, action: crate::input_map::MapAction, code: KeyCode) -> bool {
         self.map_binds[action.index()].as_str() == crate::input_map::key_name(code)
+    }
+
+    /// The front-end key-up half (`PlayerInput.Update`'s per-frame trigger
+    /// rebuild, `PlayerInput.cs:915-916`): a movement-key release clears the
+    /// loading screen's held cursor chase once no movement key remains down.
+    /// `self.keys` has already dropped the released code, so the remaining
+    /// entries are the still-held keys. Only the `WorldLoad` screen carries
+    /// this state (`UsedMovementKey`, `KeyConfiguration.cs:41-44` →
+    /// `UILinkPointNavigator.cs:423-446`); the other front screens are
+    /// press-edge mouse/text screens.
+    pub(crate) fn front_release_key(&mut self, code: KeyCode) {
+        if !front_movement_key(self, code) {
+            return;
+        }
+        if self.keys.iter().any(|&held| front_movement_key(self, held)) {
+            return; // another movement key is still down
+        }
+        if let Some(crate::app::flow::FrontScreen::WorldLoad(state)) = self.front.as_mut() {
+            state.cursor_active = false;
+        }
     }
 
     /// Re-anchor the swapchain to the window's live client rect. The front-end
@@ -2301,6 +2361,53 @@ mod tests {
             boot_window_mode(&d, true, true),
             BootWindowMode::DeterministicWindowed
         );
+    }
+
+    /// The front-end key-up half: `UsedMovementKey`
+    /// (`KeyConfiguration.cs:41-44`) is a per-frame poll in the C#, so the
+    /// loading screen's cursor chase must stop when the last movement key is
+    /// released — and only then.
+    #[test]
+    fn front_movement_release_clears_the_world_load_cursor_hold() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.enter_front(crate::app::flow::FrontScreen::WorldLoad(Box::new(
+            crate::ui::world_load::WorldLoadState::new(),
+        )));
+        let set_active = |app: &mut App, active: bool| {
+            if let Some(crate::app::flow::FrontScreen::WorldLoad(state)) = app.front.as_mut() {
+                state.cursor_active = active;
+            }
+        };
+        let active = |app: &App| {
+            matches!(
+                app.front.as_ref(),
+                Some(crate::app::flow::FrontScreen::WorldLoad(state)) if state.cursor_active
+            )
+        };
+        // Two movement keys held: releasing one keeps the chase armed.
+        app.keys.insert(KeyCode::ArrowUp);
+        app.keys.insert(KeyCode::ArrowDown);
+        set_active(&mut app, true);
+        app.keys.remove(&KeyCode::ArrowUp);
+        app.front_release_key(KeyCode::ArrowUp);
+        assert!(active(&app), "ArrowDown is still held");
+        // Releasing the last movement key clears it.
+        app.keys.remove(&KeyCode::ArrowDown);
+        app.front_release_key(KeyCode::ArrowDown);
+        assert!(!active(&app), "no movement key left: the chase stops");
+        // The live `W/S/A/D` binds are movement keys too; an unrelated key
+        // neither is nor clears the hold.
+        assert!(front_movement_key(&app, KeyCode::KeyW));
+        assert!(front_movement_key(&app, KeyCode::KeyA));
+        assert!(!front_movement_key(&app, KeyCode::KeyP));
+        app.keys.insert(KeyCode::KeyW);
+        set_active(&mut app, true);
+        app.keys.remove(&KeyCode::KeyW);
+        app.front_release_key(KeyCode::KeyW);
+        assert!(!active(&app));
+        set_active(&mut app, true);
+        app.front_release_key(KeyCode::KeyP);
+        assert!(active(&app), "a non-movement release leaves the hold alone");
     }
 }
 

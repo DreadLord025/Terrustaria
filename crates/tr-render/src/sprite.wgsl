@@ -13,8 +13,16 @@ struct Globals {
 @group(0) @binding(2) var atlas_sampler: sampler;
 @group(0) @binding(3) var<uniform> dyes: array<DyeParam, 48>;
 /// The retail font glyph pages (`Fonts/*.xnb`, shipped DXT3 = BC2) packed into
-/// 8192x8192 layers; instances pick a layer with `layer` > 0.
+/// 8192x8192 layers; instances pick a layer with `layer`'s `FONT_LAYER` bit set.
 @group(0) @binding(4) var fonts: texture_2d_array<f32>;
+/// The multi-page RGBA atlas (`fix13`): one array layer per packed page. Page 0
+/// stays on `atlas` (binding 1); pages 1..n are sampled through this array with
+/// the instance's page index.
+@group(0) @binding(5) var atlas_pages: texture_2d_array<f32>;
+
+/// Bit 31 of `Instance.layer` (`sprite.rs::FONT_LAYER`): the instance samples
+/// the font array instead of the main atlas pages.
+const FONT_LAYER: u32 = 0x80000000u;
 
 /// One dye row (`sprite.rs`'s `DyeParam`): the pass mode plus the two colors
 /// — the CPU constants `DyeInitializer` bakes at `BindShader` time
@@ -41,8 +49,10 @@ struct Instance {
     /// the per-instance channel for `DrawData.shader`
     /// (`PlayerDrawHelper.SetShaderForData`, `PlayerDrawHelper.cs:29-60`).
     @location(7) dye: u32,
-    /// Which texture to sample: 0 = the main atlas, otherwise the 1-based
-    /// layer into the font texture array (`fonts`).
+    /// Which texture/page to sample: 0 = the main atlas page 0 (binding 1),
+    /// 1..n = a multi-page atlas layer (binding 5), or `FONT_LAYER | k` = font
+    /// array layer k. Map/target composites also ride 0 (their bind group
+    /// substitutes its own `texture_2d` for binding 1).
     @location(8) layer: u32,
     /// The UI scissor rect `[x, y, w, h]` in framebuffer pixels at push time
     /// (`UIElement.cs:222-237`'s `OverflowHidden`); `clip.rs::NO_CLIP` leaves
@@ -107,9 +117,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     // land exactly on a pixel centre, and nearest sampling of uv = 1.0 would
     // pick the transparent padding texel outside the source rect (visible as
     // 1 px holes between tiles). Sampling the texel centres avoids that.
+    // `globals.texel` is the packed page's texel size (not the virtual grid),
+    // so every atlas page — and the layer-0 D2 path — insets by half a texel.
     // Font glyphs bake the inset at build time (their layers carry their own
-    // 8192 px texel grid), so only the main-atlas path insets here.
-    if (inst.layer == 0u) {
+    // 8192 px texel grid), so the font path skips it.
+    if ((inst.layer & FONT_LAYER) == 0u) {
         let half_texel = globals.texel * 0.5;
         out.uv = mix(inst.uv0 + half_texel, inst.uv1 - half_texel, c);
     } else {
@@ -249,15 +261,20 @@ fn dye_recolor(tex: vec4<f32>, dye: u32, grad_v: f32) -> vec4<f32> {
     return tex;
 }
 
-/// One sample helper for both textures: the main atlas is D2, the font pages a
-/// D2 array. `textureSampleLevel` (explicit LOD 0) is legal in non-uniform
-/// control flow, unlike `textureSample`; the textures have no mips, so the
-/// result is identical.
+/// One sample helper for all three paths: page 0 rides the single-layer D2
+/// binding (which the map / render-target composites also use with their own
+/// view), pages 1.. are the multi-page atlas array, and the font pages are a
+/// separate array under the `FONT_LAYER` tag. `textureSampleLevel` (explicit
+/// LOD 0) is legal in non-uniform control flow, unlike `textureSample`; the
+/// textures have no mips, so the result is identical.
 fn sample_tex(uv: vec2<f32>, layer: u32) -> vec4<f32> {
+    if ((layer & FONT_LAYER) != 0u) {
+        return textureSampleLevel(fonts, atlas_sampler, uv, i32(layer & 0x7fffffffu), 0.0);
+    }
     if (layer == 0u) {
         return textureSampleLevel(atlas, atlas_sampler, uv, 0.0);
     }
-    return textureSampleLevel(fonts, atlas_sampler, uv, i32(layer - 1u), 0.0);
+    return textureSampleLevel(atlas_pages, atlas_sampler, uv, i32(layer), 0.0);
 }
 
 @fragment

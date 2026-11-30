@@ -1302,6 +1302,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`Main.DrawThickCursor`, `Main.cs:48087,48129`;
         // `AssetInitializer.cs:498-500`).
         "UI/Cursor_11",
+        // `TextureAssets.Cursors[15]` - the gamepad link-point cursor the
+        // world-load screen chases along the lemniscate (`UIWorldLoad.cs:122-127`,
+        // drawn `Main.cs:48039-48041`).
+        "UI/Cursor_15",
         "Mana",
         "Inventory_Back13",
         // P2 inventory panels: coins/ammo/misc/trash backgrounds, page tabs and
@@ -3871,6 +3875,10 @@ pub struct Lookups {
     /// `Images/UI/Cursor_11` (`TextureAssets.Cursors[11]`): the thick-cursor
     /// border ring (`Main.DrawThickCursor`, `Main.cs:48087,48129`).
     pub cursor_thick: Option<tr_render::SheetRect>,
+    /// `Images/UI/Cursor_15` (`TextureAssets.Cursors[15]`): the gamepad
+    /// link-point cursor (`Main.DrawCursor`, `Main.cs:48039-48041`) and the
+    /// gamepad `DrawThickCursor` ring (`:48111-48129`).
+    pub cursor_gamepad: Option<tr_render::SheetRect>,
     /// `Images/Mana`: the mana stars (`ClassicPlayerResourcesDisplaySet.DrawMana`).
     pub ui_mana: Option<tr_render::SheetRect>,
     /// `Inventory_Back13`: the tooltip panel 9-slice (`Utils.DrawInvBG`).
@@ -4504,6 +4512,7 @@ impl Lookups {
             wire_ui: std::array::from_fn(|i| atlas.sheet(&format!("UI/Wires_{i}")).copied()),
             builder_acc: atlas.sheet("UI/BuilderIcons").copied(),
             cursor_thick: atlas.sheet("UI/Cursor_11").copied(),
+            cursor_gamepad: atlas.sheet("UI/Cursor_15").copied(),
             ui_mana: atlas.sheet("Mana").copied(),
             ui_inv_bg13: atlas.sheet("Inventory_Back13").copied(),
             one_drop_logo: atlas.sheet("OneDropLogo").copied(),

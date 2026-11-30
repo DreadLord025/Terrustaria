@@ -530,16 +530,12 @@ impl Menu {
                 } else {
                     Item::new(crate::lang::menu(4), Act::None).at(44.0).heading()
                 },
-                // Row 10 (`:50832-50833`): vanilla's `array4[10] = 64` puts
-                // Back only 50 px below Accept, so at the focused 1.0 text
-                // scale the two 50 px rows touch. The owner asked for the
-                // vanilla action spacing — one free half-row — so Back keeps
-                // its `Lang.menu[5]` id/anchor and moves to `array4[10] = 80`
-                // (row y 560, a 66 px Accept→Back pitch, the same 60-66 px
-                // gap the 131/30/31 Accept/Back pairs use). Back still
-                // returns to the multiplayer menu (the documented plan
-                // deviation, pinned by the escape test).
-                Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(80.0),
+                // Row 10 (`:50832-50833`): vanilla's `array4[10] = 64` (row y
+                // 544, a 50 px Accept -> Back pitch). Strict 1:1: keep the
+                // vanilla anchor even though the focused text scale makes the
+                // two 50 px rows tight. Back returns to the multiplayer menu
+                // (the same plan deviation, pinned by the escape test).
+                Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(64.0),
             ]
     }
 

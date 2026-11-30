@@ -41,9 +41,15 @@ pub struct SpriteInstance {
     /// port's `DrawData.shader` (`PlayerDrawHelper.cs:29-60` unpacks the C#
     /// side per draw entry).
     pub dye: u32,
-    /// Which texture the instance samples: 0 = the main RGBA atlas, otherwise
-    /// 1-based layer into the BC2 font array (`font_atlas::FontAtlas`) — the
-    /// retail `DynamicSpriteFont` glyph pages (`Fonts/*.xnb`).
+    /// Which texture/page the instance samples.
+    ///
+    /// * `0` — the main atlas page 0, through the single-layer `texture_2d`
+    ///   binding. (Map and render-target composites also ride `0`: their bind
+    ///   groups substitute their own view for that binding.)
+    /// * `1..atlas.page_count` — a main atlas page, through the
+    ///   `texture_2d_array` binding (the multi-page atlas, fix13).
+    /// * [`FONT_LAYER`]` | n` — font array layer `n` (the retail
+    ///   `DynamicSpriteFont` glyph pages, `font_atlas::FontAtlas`).
     pub layer: u32,
     /// The scissor rect in force when the instance was pushed, as
     /// `[x, y, w, h]` in framebuffer pixels ([`crate::clip::NO_CLIP`] when
@@ -158,6 +164,12 @@ pub struct DyeParam {
 /// array bound; the vanilla registry's 36 deduped slots fit with headroom).
 pub const DYE_TABLE_LEN: usize = 48;
 
+/// Bit 31 of [`SpriteInstance::layer`]: the instance samples the BC2 font
+/// texture array instead of the multi-page RGBA atlas. The retail font layers
+/// are 1-based in `font_atlas::PageRect`; [`SpriteRenderer::push_font_glyph`]
+/// maps `n` to `FONT_LAYER | (n - 1)` (0-based array index).
+pub const FONT_LAYER: u32 = 0x8000_0000;
+
 #[derive(Default, Clone, Copy, Debug)]
 pub struct RenderStats {
     pub instances: u32,
@@ -250,7 +262,12 @@ pub struct SpriteRenderer {
     /// `_layeredSortingEnabled` latch, `:246-253`); [`Self::end_tile_batch`]
     /// resets it (`End`/`FlushLayered`, `:717-724`).
     world_cursor: Option<crate::batch::BatchCursor>,
+    /// The virtual atlas size (grid dimensions = the uv denominator).
     pub atlas_size: (u32, u32),
+    /// One uploaded page's pixel size (all layers share it).
+    page_size: (u32, u32),
+    /// The page grid (columns, rows) the virtual uv decodes into.
+    page_grid: (u32, u32),
     pub font_glyph_px: f32,
     /// RGB split applied to the world pass (light mode "Trippy"); 0 disables it.
     pub aberration: f32,
@@ -296,14 +313,21 @@ impl SpriteRenderer {
     /// feature, handled by the caller) falls back to the built-in bitmap font.
     pub fn new(gpu: &Gpu, atlas: &Atlas, font_glyph_px: u32, font: Option<&FontAtlas>) -> Self {
         let device = &gpu.device;
+        // Multi-page atlas (fix13): one `texture_2d_array` layer per packed
+        // page. `atlas.pixels` is the page-major concatenation, exactly the
+        // `LayerMajor` upload order. Page 0 also gets a single-layer `texture_2d`
+        // view — layer 0 stays on the original D2 binding so the map/render
+        // target composite bind groups (which substitute their own view there)
+        // keep their D2 textures unchanged.
+        let atlas_layers = atlas.page_count.max(1);
         let atlas_tex = device.create_texture_with_data(
             &gpu.queue,
             &wgpu::TextureDescriptor {
                 label: Some("atlas"),
                 size: wgpu::Extent3d {
-                    width: atlas.width,
-                    height: atlas.height,
-                    depth_or_array_layers: 1,
+                    width: atlas.page_width,
+                    height: atlas.page_height,
+                    depth_or_array_layers: atlas_layers,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
@@ -315,7 +339,22 @@ impl SpriteRenderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             &atlas.pixels,
         );
-        let view = atlas_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        // Explicit `D2Array`: a 1-layer texture's default view is `D2`, but
+        // binding 5 is declared `D2Array` and a single-page atlas must take the
+        // same path as a multi-page one (the pre-fix13 one-page layout is a
+        // legitimate upload too).
+        let view = atlas_tex.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("atlas-array"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let page0_view = atlas_tex.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("atlas-page0"),
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: 0,
+            array_layer_count: Some(1),
+            ..Default::default()
+        });
 
         // The font texture array: the shipped BC2/DXT3 pages packed per layer,
         // or an empty RGBA stand-in when the retail fonts are unavailable (the
@@ -416,27 +455,40 @@ impl SpriteRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    // The multi-page atlas (`fix13`): page layers 1..n-1.
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
-        let bind_world = Self::mk_bind(
+        let bind_world = Self::mk_bind_atlas(
             device,
             &layout,
             &sampler,
             &globals_world,
-            &view,
+            &page0_view,
             &dye_table,
             &font_view,
+            &view,
             "bg-world",
         );
-        let bind_ui = Self::mk_bind(
+        let bind_ui = Self::mk_bind_atlas(
             device,
             &layout,
             &sampler,
             &globals_ui,
-            &view,
+            &page0_view,
             &dye_table,
             &font_view,
+            &view,
             "bg-ui",
         );
 
@@ -595,6 +647,8 @@ impl SpriteRenderer {
             last_sheet: None,
             world_cursor: None,
             atlas_size: (atlas.width, atlas.height),
+            page_size: (atlas.page_width, atlas.page_height),
+            page_grid: (atlas.page_cols.max(1), atlas.page_rows.max(1)),
             font_glyph_px: font_glyph_px as f32,
             aberration: 0.0,
             clip: ClipStack::new(),
@@ -694,6 +748,61 @@ impl SpriteRenderer {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(font_tex),
                 },
+                // The multi-page atlas binding is unused by the map / target
+                // composite draws (they sample layer 0 through binding 1), but
+                // the layout still requires it: reuse the font array (a valid
+                // `D2Array` view) as the placeholder.
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(font_tex),
+                },
+            ],
+        })
+    }
+
+    /// Builds the sprite bind group over the multi-page atlas: binding 1 is
+    /// the page-0 `texture_2d` view (layer 0 keeps the pre-fix13 D2 path) and
+    /// binding 5 is the full `texture_2d_array` (pages 1..n-1).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn mk_bind_atlas(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        buf: &wgpu::Buffer,
+        page0: &wgpu::TextureView,
+        dye: &wgpu::Buffer,
+        font_tex: &wgpu::TextureView,
+        pages: &wgpu::TextureView,
+        label: &str,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(page0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: dye.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(font_tex),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(pages),
+                },
             ],
         })
     }
@@ -785,6 +894,17 @@ impl SpriteRenderer {
         ])
     }
 
+    /// Decodes a virtual uv rect into `(layer, local uv0, local uv1)`.
+    ///
+    /// The multi-page atlas's virtual uv lives on the `page_cols x page_rows`
+    /// grid (`Atlas::width/height`); a packed sheet never straddles a page
+    /// edge, so the page comes from the rect's origin and the local uv is the
+    /// fractional grid coordinate. With a single page this is the identity —
+    /// the pre-fix13 uv reaches the texture unchanged.
+    fn atlas_sample(&self, uv: [f32; 4]) -> (u32, [f32; 2], [f32; 2]) {
+        decode_page_uv(uv, self.page_grid, self.atlas_size, self.page_size)
+    }
+
     /// S1-G-11: the stable texture id of a sheet for the `TileBatch` sort.
     /// The vanilla id is the texture's first-use ordinal within the pass
     /// (`TileBatch.cs:513-521`); the port assigns lexicographic 1-based ids
@@ -856,16 +976,17 @@ impl SpriteRenderer {
     pub fn push_sprite(&mut self, pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
         probe(pos, size, uv, color);
         let sort = self.world_sort(uv);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort,
@@ -881,16 +1002,17 @@ impl SpriteRenderer {
         color: [f32; 4],
     ) {
         probe(pos, size, uv, color);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.back.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -907,16 +1029,17 @@ impl SpriteRenderer {
         color: [f32; 4],
         rot: f32,
     ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.back.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -947,16 +1070,17 @@ impl SpriteRenderer {
             pos[0] + origin[0] - (origin[0] * c - origin[1] * s),
             pos[1] + origin[1] - (origin[0] * s + origin[1] * c),
         ];
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.back.push(SpriteInstance {
             pos: tl,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: blend as u32,
             sort: [0, 0],
@@ -975,16 +1099,17 @@ impl SpriteRenderer {
         paint: u8,
     ) {
         let sort = self.world_sort(uv);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: paint as f32,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort,
@@ -1006,16 +1131,17 @@ impl SpriteRenderer {
         dye: u32,
     ) {
         let sort = self.world_sort(uv);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort,
@@ -1050,16 +1176,17 @@ impl SpriteRenderer {
             pos[0] + origin[0] - (origin[0] * c - origin[1] * s),
             pos[1] + origin[1] - (origin[0] * s + origin[1] * c),
         ];
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.ui.push(SpriteInstance {
             pos: tl,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: blend as u32,
             sort: [0, 0],
@@ -1088,16 +1215,17 @@ impl SpriteRenderer {
         rot: f32,
     ) {
         let sort = self.world_sort(uv);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort,
@@ -1159,16 +1287,17 @@ impl SpriteRenderer {
         color: [f32; 4],
         rot: f32,
     ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.ui.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1185,16 +1314,17 @@ impl SpriteRenderer {
         color: [f32; 4],
         rot: f32,
     ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.fx.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1227,16 +1357,17 @@ impl SpriteRenderer {
 
     /// Solid-colour rectangle in the world-effect range (the rain flash).
     pub fn push_fx_rect(&mut self, pos: [f32; 2], size: [f32; 2], color: [f32; 4]) {
+        let (layer, uv0, uv1) = self.atlas_sample(self.white_uv);
         self.fx.push(SpriteInstance {
             pos,
             size,
-            uv0: [self.white_uv[0], self.white_uv[1]],
-            uv1: [self.white_uv[2], self.white_uv[3]],
+            uv0,
+            uv1,
             color,
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1245,16 +1376,17 @@ impl SpriteRenderer {
 
     /// Solid-colour rectangle in screen space (debug UI).
     pub fn push_ui_rect(&mut self, pos: [f32; 2], size: [f32; 2], color: [f32; 4]) {
+        let (layer, uv0, uv1) = self.atlas_sample(self.white_uv);
         self.ui.push(SpriteInstance {
             pos,
             size,
-            uv0: [self.white_uv[0], self.white_uv[1]],
-            uv1: [self.white_uv[2], self.white_uv[3]],
+            uv0,
+            uv1,
             color,
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1263,16 +1395,17 @@ impl SpriteRenderer {
 
     /// Textured sprite in screen space (hotbar icons).
     pub fn push_ui_sprite(&mut self, pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.ui.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1282,7 +1415,9 @@ impl SpriteRenderer {
     /// One `DynamicSpriteFont` glyph in screen space: `uv` addresses the packed
     /// page inside the font texture array (`font_atlas::PageRect.layer`),
     /// already inset by the half texel the main-atlas path applies in the
-    /// shader. The layer value is the 1-based instance layer (0 = main atlas).
+    /// shader. `layer` is the 1-based font page; it is tagged with
+    /// [`FONT_LAYER`] so the multi-page atlas's page indices (which start at
+    /// 0) can never collide with a font layer.
     pub fn push_font_glyph(
         &mut self,
         pos: [f32; 2],
@@ -1300,7 +1435,7 @@ impl SpriteRenderer {
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer,
+            layer: FONT_LAYER | layer.saturating_sub(1),
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1316,16 +1451,17 @@ impl SpriteRenderer {
         uv: [f32; 4],
         color: [f32; 4],
     ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.map_back.push(SpriteInstance {
             pos,
             size,
-            uv0: [uv[0], uv[1]],
-            uv1: [uv[2], uv[3]],
+            uv0,
+            uv1,
             color,
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer: 0,
+            layer,
             clip: self.clip.current(),
             blend: 0,
             sort: [0, 0],
@@ -1367,16 +1503,20 @@ impl SpriteRenderer {
                 let idx = (code - 32) as f32;
                 let u0 = self.font_uv0[0] + du * idx;
                 let u1 = u0 + du;
+                // The built-in bitmap font rides the main multi-page atlas
+                // (`__font` sheet), so decode its page like any other sheet.
+                let (layer, uv0, uv1) =
+                    self.atlas_sample([u0, self.font_uv0[1], u1, self.font_uv1[1]]);
                 self.ui.push(SpriteInstance {
                     pos: [cx, y],
                     size: [gw * scale, 8.0 * scale],
-                    uv0: [u0, self.font_uv0[1]],
-                    uv1: [u1, self.font_uv1[1]],
+                    uv0,
+                    uv1,
                     color,
                     rot: 0.0,
                     paint: 0.0,
                     dye: 0,
-                    layer: 0,
+                    layer,
                     clip: self.clip.current(),
                     blend: 0,
                     sort: [0, 0],
@@ -1658,9 +1798,11 @@ impl SpriteRenderer {
                 time,
                 aberration: self.aberration,
                 _pad: 0.0,
+                // Half-texel inset / aberration offset are measured in the
+                // sampled page's texels, not the virtual grid.
                 texel: [
-                    1.0 / self.atlas_size.0 as f32,
-                    1.0 / self.atlas_size.1 as f32,
+                    1.0 / self.page_size.0.max(1) as f32,
+                    1.0 / self.page_size.1.max(1) as f32,
                 ],
             }),
         );
@@ -1675,8 +1817,8 @@ impl SpriteRenderer {
                 aberration: 0.0,
                 _pad: 0.0,
                 texel: [
-                    1.0 / self.atlas_size.0 as f32,
-                    1.0 / self.atlas_size.1 as f32,
+                    1.0 / self.page_size.0.max(1) as f32,
+                    1.0 / self.page_size.1.max(1) as f32,
                 ],
             }),
         );
@@ -1859,6 +2001,52 @@ impl SpriteRenderer {
         gpu.queue.submit(Some(encoder.finish()));
         stats
     }
+}
+
+/// Decode a virtual (grid) uv rect into `(layer, local uv0, local uv1)` for a
+/// `cols x rows` page grid. Pure so the multi-page mapping is unit-testable
+/// without a GPU.
+///
+/// A single-page grid is the **exact identity** (the pre-fix13 uv reaches the
+/// texture untouched). For a multi-page grid the local uv is derived from the
+/// *pixel* coordinate — `u * virtual_width` recovers the exact packed pixel
+/// (the virtual width is a multiple of the page width and, in production, a
+/// power of two, so the f32 round-trip is lossless), then the page origin is
+/// subtracted and divided back by the page width. Doing the decode in pixel
+/// space (not `u * cols - col`) keeps the result texel-exact: the previous
+/// form rounded by ~1e-7, which flipped nearest sampling at a handful of
+/// pixel-aligned edges (34 px in the fix13 A/B).
+fn decode_page_uv(
+    uv: [f32; 4],
+    grid: (u32, u32),
+    atlas_size: (u32, u32),
+    page_size: (u32, u32),
+) -> (u32, [f32; 2], [f32; 2]) {
+    let cols = grid.0.max(1);
+    let rows = grid.1.max(1);
+    if cols == 1 && rows == 1 {
+        return (0, [uv[0], uv[1]], [uv[2], uv[3]]);
+    }
+    let cf = cols as f32;
+    let rf = rows as f32;
+    // A packed origin is at least `atlas::PAD` px inside its page, so the
+    // floor never lands on a grid boundary by float error.
+    let col = ((uv[0].clamp(0.0, 1.0) * cf).floor() as u32).min(cols - 1);
+    let row = ((uv[1].clamp(0.0, 1.0) * rf).floor() as u32).min(rows - 1);
+    let layer = row * cols + col;
+    let aw = atlas_size.0.max(1) as f32;
+    let ah = atlas_size.1.max(1) as f32;
+    let pw = page_size.0.max(1) as f32;
+    let ph = page_size.1.max(1) as f32;
+    let origin_x = col as f32 * pw;
+    let origin_y = row as f32 * ph;
+    let local = |u: f32, v: f32| {
+        [
+            ((u * aw - origin_x) / pw).clamp(0.0, 1.0),
+            ((v * ah - origin_y) / ph).clamp(0.0, 1.0),
+        ]
+    };
+    (layer, local(uv[0], uv[1]), local(uv[2], uv[3]))
 }
 
 /// One `pass.draw` per contiguous same-[`BlendMode`] run of a range (S1-G-3):
@@ -2099,6 +2287,54 @@ mod tests {
         // shader's `Instance` struct and the CPU struct cannot drift apart
         // without this failing first.
         assert_eq!(stride, 92, "the fields documented above add up to 92 bytes");
+    }
+
+    /// The multi-page uv decode: a single-page grid is the exact identity
+    /// (the pre-fix13 path), and a `cols x rows` grid selects the page from
+    /// the rect origin while keeping the local uv fractional — so a sheet
+    /// never samples across a page edge and a page's texels are unchanged.
+    #[test]
+    fn page_uv_decode_is_identity_for_one_page_and_splits_the_grid_otherwise() {
+        let uv = [0.25, 0.5, 0.5, 0.75];
+        let (layer, uv0, uv1) = decode_page_uv(uv, (1, 1), (16384, 9745), (16384, 9745));
+        assert_eq!(layer, 0);
+        assert_eq!(uv0, [0.25, 0.5], "single page is the exact identity");
+        assert_eq!(uv1, [0.5, 0.75]);
+
+        // 2x2 grid: the second column, first row page is layer 1; a rect
+        // wholly inside it decodes to its local quarter coordinates.
+        let (layer, uv0, uv1) =
+            decode_page_uv([0.51, 0.01, 0.74, 0.24], (2, 2), (16384, 16384), (8192, 8192));
+        assert_eq!(layer, 1, "col 1, row 0");
+        assert!((uv0[0] - 0.02).abs() < 1e-6 && (uv0[1] - 0.02).abs() < 1e-6);
+        assert!((uv1[0] - 0.48).abs() < 1e-6 && (uv1[1] - 0.48).abs() < 1e-6);
+
+        // Bottom-left grid cell: layer = row * cols + col = 2.
+        let (layer, uv0, _) =
+            decode_page_uv([0.01, 0.51, 0.24, 0.74], (2, 2), (16384, 16384), (8192, 8192));
+        assert_eq!(layer, 2);
+        assert!((uv0[0] - 0.02).abs() < 1e-6 && (uv0[1] - 0.02).abs() < 1e-6);
+
+        // A 3-wide grid: columns 0,1,2 map to layers 0,1,2 on row 0.
+        for col in 0..3u32 {
+            let u = (col as f32 + 0.02) / 3.0;
+            let v = (col as f32 + 0.24) / 3.0;
+            let (layer, uv0, uv1) =
+                decode_page_uv([u, 0.02, v, 0.24], (3, 1), (24576, 8192), (8192, 8192));
+            assert_eq!(layer, col, "column {col}");
+            assert!((uv0[0] - 0.02).abs() < 1e-6);
+            assert!((uv1[0] - 0.24).abs() < 1e-6);
+        }
+
+        // Exactness: a packed sheet's origin at an integer page pixel must
+        // round-trip to the byte-exact local uv (the fix13 34-px regression).
+        let page = 8192.0f32;
+        for (col, local_x) in [(0u32, 2.0f32), (1, 2.0), (1, 8189.0)] {
+            let u = (col as f32 * page + local_x) / (2.0 * page);
+            let (_, uv0, _) =
+                decode_page_uv([u, 0.01, u, 0.02], (2, 2), (16384, 16384), (8192, 8192));
+            assert_eq!(uv0[0] * page, local_x, "col {col} local {local_x} is exact");
+        }
     }
 
     #[test]

@@ -745,6 +745,52 @@ pub(crate) trait FrontScreenBehaviours {
     fn key(&self, _app: &mut App, _event: &KeyEvent) {}
 }
 
+/// `KeyConfiguration.Processkey`'s `UsedMovementKey` gate
+/// (`KeyConfiguration.cs:41-44`): a movement key press counts. The port's
+/// arrow keys are the movement conveniences the in-world controls accept
+/// beside the rebindable rows (`world_sim/player.rs`'s `held`), so the
+/// loading screen takes both — the default rows are `W/S/A/D`
+/// (`Main.cs:67163-67166`).
+fn world_load_movement_key(app: &App, code: KeyCode) -> bool {
+    use crate::input_map::Action;
+    matches!(
+        code,
+        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
+    ) || app.is_bound(Action::Up, code)
+        || app.is_bound(Action::Down, code)
+        || app.is_bound(Action::Left, code)
+        || app.is_bound(Action::Right, code)
+}
+
+/// The key arm's half (`KeyConfiguration.cs:41-44` -> `UsedMovementKey`):
+/// arm the loading-screen cursor and seed `PlayerInput.MouseX/Y` at the mouse.
+/// It captures `Main.cursorScale` (`Main.cs:52491`) and
+/// `Main.MouseBorderColor` (`Main.cs:66514`) for the gamepad draw
+/// (`Main.cs:48039-48041`). The per-frame chase is
+/// [`FrontScreen::WorldLoad`]'s draw arm calling
+/// [`ui::world_load::WorldLoadState::tick_cursor`].
+fn world_load_cursor_activate(app: &mut App) {
+    let mouse = app.mouse_pos;
+    let scale = app.cursor.scale();
+    let border = app.settings.mouse_border_color;
+    if let Some(FrontScreen::WorldLoad(state)) = app.front.as_mut() {
+        state.activate_cursor([mouse.x, mouse.y], scale, border);
+    }
+}
+
+/// The per-frame seam: `UIWorldLoad.UpdateGamepadSquiggle` moves the link
+/// point (`UIWorldLoad.cs:122-127`) and `UILinkPointNavigator.Update` lerps the
+/// cursor 0.3 toward it every tick (`UILinkPointNavigator.cs:423-446`). Runs
+/// from the loading screen's draw arm, so consecutive frames chase without a
+/// new key event.
+fn world_load_tick_cursor(app: &mut App) {
+    let (sw, sh) = app.screen_size();
+    let time = app.anim_time;
+    if let Some(FrontScreen::WorldLoad(state)) = app.front.as_mut() {
+        state.tick_cursor(time, [sw, sh]);
+    }
+}
+
 /// `UIWorldListItem.PlayGame`'s gate (`UIWorldListItem.cs:360-385`): a Play
 /// click (button press or `OnLeftDoubleClick`) enters only for a valid world
 /// that passes `TryMovingToRejectionMenuIfNeeded`. An invalid world's click is
@@ -945,6 +991,17 @@ impl FrontScreenBehaviours for FrontScreen {
                             d.mouse,
                         );
                     }
+                } else {
+                    // The cursor's per-frame chase, before its draw:
+                    // `UIWorldLoad.UpdateGamepadSquiggle` (`UIWorldLoad.cs:122-127`)
+                    // feeds the link point and `UILinkPointNavigator.Update`
+                    // (`:423-446`) lerps 0.3 toward it every tick. F5 swaps to
+                    // `UIWorldGenDebug` in the C# (`UIWorldLoad.cs:50-53`), so
+                    // the overlay suppresses both the tick and the cursor.
+                    state.tick_cursor(d.anim_time, [d.screen.x, d.screen.y]);
+                    // `Main.DrawMenu`'s cursor tail (`Main.cs:51887`): the
+                    // gamepad cursor on the squiggle link point.
+                    ui::world_load::draw_cursor(d.renderer, d.lookups, state);
                 }
             }
             FrontScreen::ResourcePackInfo(state) => {
@@ -2198,6 +2255,14 @@ impl FrontScreenBehaviours for FrontScreen {
                         app.worldgen_debug_toggle();
                     } else if app.is_bound(crate::input_map::Action::Inventory, code) {
                         app.world_load_queue_abort();
+                    } else if world_load_movement_key(app, code) {
+                        // `UILinkPointNavigator.Update` (`:423-446`) runs while
+                        // `PlayerInput.Triggers.Current.UsedMovementKey` — set
+                        // by a movement key (`KeyConfiguration.cs:41-44`). The
+                        // link point is the `UpdateGamepadSquiggle` lemniscate
+                        // (`UIWorldLoad.cs:122-127`), so the cursor chases the
+                        // infinity under the progress bar.
+                        world_load_cursor_activate(app);
                     }
                 }
             }
@@ -6117,6 +6182,75 @@ pub(crate) mod front_flow_tests {
         assert_eq!(p.total_progress, 0.425);
         assert_eq!(p.value, 0.6);
         assert!(app.menu.is_none(), "the invariant holds");
+    }
+
+    /// The world-creation progress screen's gamepad-cursor easter egg:
+    /// movement keys set `UsedMovementKey` (`KeyConfiguration.cs:41-44`) and
+    /// the cursor chases the lemniscate link point
+    /// (`UILinkPointNavigator.cs:423-446` + `UIWorldLoad.cs:122-127`).
+    #[test]
+    fn the_arrow_keys_chase_the_progress_lemniscate_with_the_gamepad_cursor() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.enter_front(FrontScreen::WorldLoad(Box::new(
+            ui::world_load::WorldLoadState::new(),
+        )));
+        app.anim_time = 0.0;
+        app.mouse_pos = Vec2::new(400.0, 300.0);
+        let (sw, sh) = app.screen_size();
+        // The path point at t=0: centre + (cos0*30, sin0*15 + 20).
+        let target = ui::world_load::squiggle_point(0.0, [sw, sh]);
+        assert_eq!(target, [sw / 2.0 + 30.0, sh / 2.0 + 20.0]);
+        // Arrow keys and the default `W/S/A/D` rows are the movement keys;
+        // an unrelated key is not (`KeyConfiguration.cs:41-44`).
+        assert!(world_load_movement_key(&app, KeyCode::ArrowUp));
+        assert!(world_load_movement_key(&app, KeyCode::ArrowLeft));
+        assert!(world_load_movement_key(&app, KeyCode::KeyW));
+        assert!(world_load_movement_key(&app, KeyCode::KeyS));
+        assert!(!world_load_movement_key(&app, KeyCode::KeyP));
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen is live");
+        };
+        assert!(!state.cursor_active, "no cursor before a movement key");
+        // The key arm only arms + seeds (`KeyConfiguration.cs:41-44`); it does
+        // not move the cursor itself.
+        world_load_cursor_activate(&mut app);
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen is live");
+        };
+        assert!(state.cursor_active);
+        assert_eq!(state.cursor, [400.0, 300.0], "armed at the mouse");
+        // Per-frame seam: two ticks with no new input keep chasing at 0.3.
+        world_load_tick_cursor(&mut app);
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen is live");
+        };
+        let first = ui::world_load::chase_cursor([400.0, 300.0], target);
+        assert_eq!(state.cursor, first);
+        world_load_tick_cursor(&mut app);
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen is live");
+        };
+        assert_eq!(
+            state.cursor,
+            ui::world_load::chase_cursor(first, target),
+            "frame 2 chased without a new key event"
+        );
+        assert_ne!(state.cursor, first);
+        // The link point keeps moving with GlobalTimeWrappedHourly, so the
+        // next frame chases the new point, not the stale one.
+        app.anim_time = 0.5;
+        let next_target = ui::world_load::squiggle_point(0.5, [sw, sh]);
+        world_load_tick_cursor(&mut app);
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen is live");
+        };
+        assert_eq!(
+            state.cursor,
+            ui::world_load::chase_cursor(
+                ui::world_load::chase_cursor(first, target),
+                next_target
+            )
+        );
     }
 
     // --- Task 6: the keyboard's flow hops ------------------------------------

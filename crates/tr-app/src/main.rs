@@ -964,10 +964,11 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     // `TR_WORLD=<path>` is the explicit debug/test path, and a positional
     // argument still loads a `.wld` from the original game or a saved `.trwld`.
-    // The production path has neither: it boots the player's own newest world
-    // (`UIWorldSelect`'s list is what `WorldPlay` opens, BUG-05) and falls back
-    // to the pre-baked `Terrustaria` stand-in only when the saves dir holds no
-    // `.trwld` at all.
+    // The production path always boots the LOBBY: the player's worlds are
+    // listed from disk and chosen in the UI, never pre-loaded at launch
+    // (vanilla `Main.ActiveWorldFileData` is null until `PlayGame`). The
+    // no-world sentinel makes `load_world("")` build the in-memory backdrop
+    // the front end draws over; a saved world is entered only by the player.
     let world_path = if let Some(p) = crate::env::world_path() {
         p
     } else {
@@ -975,7 +976,7 @@ fn main() -> Result<()> {
         // never world paths — skip them when picking the positional path.
         match args.iter().skip(1).find(|a| !a.contains('=')) {
             Some(p) => PathBuf::from(p),
-            None => app::latest_own_world().unwrap_or(app::terrstaria_world()?),
+            None => app::terrstaria_world()?,
         }
     };
 
