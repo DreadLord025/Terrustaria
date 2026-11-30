@@ -211,18 +211,22 @@ impl Default for UiPulse {
 /// `BigProgressBarSystem.ShowText` (`BigProgressBarSystem.cs:231`/`:236`), the
 /// gate on the boss bar's numbers (`BigProgressBarHelper.cs:53-55`).
 #[allow(clippy::too_many_arguments)]
-/// `Utils.Remap` (`Utils.cs`) — the skip prompt's two ramps.
+/// `Utils.Remap` (`Utils.cs:345-348`) — `MathHelper.Lerp(toMin, toMax,
+/// Utils.GetLerpValue(fromMin, fromMax, v, clamped))` with the C# default
+/// `clamped: true`, so the normalised `t` is clamped to `0..=1` before the
+/// lerp. (The `clamped: false` overload is not used by `DrawInterface_35_YouDied`.)
 fn remap(v: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
-    to_min + (v - from_min) / (from_max - from_min) * (to_max - to_min)
+    let t = ((v - from_min) / (from_max - from_min)).clamp(0.0, 1.0);
+    to_min + (to_max - to_min) * t
 }
 
-/// `Main.DrawDeathText`'s skip-prompt ramps (`Main.cs:45350-45358`):
+/// `Main.DrawDeathText`'s skip-prompt ramps (`Main.cs:45351-45353`):
 /// `num4 = Remap(frames, 0, 60, 0, 1)` (the alpha and the 70 → 20 px slide) and
-/// `num5 = Remap(frames, 0, 30, 0.5, 0)^2` (the scale pulse). Both come from
-/// the vanilla's **unclamped** `Utils.Remap`, ported verbatim: past frame 60
-/// `num4 > 1` and past 30 `num5` breathes back up, which the real game only
-/// sees if the gate stays open that long (a danger NPC usually resets the
-/// counter first). Returns `(num4, num5)`.
+/// `num5 = Remap(frames, 0, 30, 0.5, 0)^2` (the scale pulse). `Utils.Remap`
+/// defaults to `clamped: true` (`Utils.cs:345`), so `num4` caps at `1` past
+/// frame 60 and `num5` floors at `0` past frame 30: the prompt stops sliding,
+/// stays fully faded in and settles at its `0.7` scale instead of growing
+/// without bound (BUG-35). Returns `(num4, num5)`.
 pub(crate) fn respawn_skip_ramp(frames: i32) -> (f32, f32) {
     let frames = frames as f32;
     let num4 = remap(frames, 0.0, 60.0, 0.0, 1.0);
@@ -2479,6 +2483,8 @@ mod tests {
         grid[25] = ItemSlot { kind: 905, name: "", count: 1, prefix: 0 };
         assert!(has_coin_gun(&grid, &equip));
         assert_eq!(crate::inv::INV_SLOTS, 58);
+    }
+
     /// W4-g86 research/244 phase 1 — the layer-40 override precedence
     /// (`Main.cs:45057-45092`): a lit `cursorItemIconID` REPLACES the held
     /// kind even with an empty held slot; ID 0 falls back to the held kind
@@ -2690,8 +2696,10 @@ mod tests {
         assert_eq!(l.prompt_y, Some(mid - 40.0));
         assert_eq!(l.countdown_y, Some(mid + 30.0));
         assert_eq!(l.prompt_alpha, 1.0);
-        // The unclamped pulse: `num5 = 0.25` at frame 60, so `(1 + 0.25) * 0.7`.
-        assert_eq!(l.prompt_scale, 0.875);
+        // BUG-35: `num5 = Remap(frames, 0, 30, 0.5, 0)^2` is clamped past
+        // frame 30, so the prompt settles at `(1 + 0) * 0.7` — it does not
+        // keep growing (`Main.cs:45352`, `Utils.cs:345`).
+        assert_eq!(l.prompt_scale, 0.7);
         assert_eq!(death_layout(900.0, 0, 600, 30).prompt_scale, 0.7);
         // The spent timer draws no countdown at all.
         assert_eq!(death_layout(900.0, 0, 1, 0).countdown_y, None);
@@ -2707,9 +2715,9 @@ mod tests {
         // 0.5, 0)^2` — the alpha reaches 1 at frame 60, the pulse dies at 30.
         assert_eq!(respawn_skip_ramp(0), (0.0, 0.25));
         assert_eq!(respawn_skip_ramp(30), (0.5, 0.0));
-        assert_eq!(respawn_skip_ramp(60), (1.0, 0.25));
-        // `Utils.Remap` is unclamped in the C#, so the ramp keeps going.
-        assert_eq!(respawn_skip_ramp(120), (2.0, 2.25));
+        // `Utils.Remap` defaults to `clamped: true` (`Utils.cs:345`), so frame
+        // 60 is the cap: `num4` stays 1 and `num5` stays 0 from there on.
+        assert_eq!(respawn_skip_ramp(60), (1.0, 0.0));
         let (alpha_mid, pulse_mid) = respawn_skip_ramp(15);
         assert!((alpha_mid - 0.25).abs() < 1e-6);
         assert!((pulse_mid - 0.0625).abs() < 1e-6, "0.25^2 at the midpoint");
@@ -2724,6 +2732,52 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         assert_eq!(respawn_skip_text(), "Space to skip");
+    }
+
+    /// BUG-35: the death screen's text must not grow without bound. The skip
+    /// prompt's two ramps are `Utils.Remap` calls with the C# default
+    /// `clamped: true` (`Utils.cs:345-348`), so both saturate: `num4` at 1 past
+    /// frame 60 (alpha and the 70 → 20 px slide stop) and `num5` at 0 past
+    /// frame 30 (the pulse settles at the base scale). Witnesses the vanilla
+    /// curve at 0 / 60 / 600 / 100000 frames — the pre-fix unclamped port let
+    /// the scale and the row keep moving forever.
+    #[test]
+    fn bug_35_the_death_text_scale_is_clamped() {
+        let mid = 450.0;
+        // Frame 0: the counter has not been incremented yet (the C# does
+        // `_framesWithRespawnSkipAvailable++` before the Remap), so no prompt
+        // row exists; only the broadcast and countdown are laid out.
+        let l = death_layout(900.0, 0, 600, 0);
+        assert_eq!(l.prompt_y, None);
+        assert_eq!(l.prompt_alpha, 0.0);
+        assert_eq!(l.countdown_y, Some(mid + 10.0));
+        // Frame 1, the first drawn prompt: the pulse starts at ~1.25x (from
+        // `num5 = 0.5`), so the scale rides just under 0.875.
+        let first = death_layout(900.0, 0, 600, 1);
+        assert!(
+            (first.prompt_scale - 0.863_528).abs() < 1e-3,
+            "frame-1 pulse: {}",
+            first.prompt_scale
+        );
+        // Frame 60: fully faded in, pulse gone, row slid to its 20 px stop.
+        let l = death_layout(900.0, 0, 600, 60);
+        assert_eq!(l.prompt_alpha, 1.0);
+        assert_eq!(l.prompt_scale, 0.7);
+        assert_eq!(l.prompt_y, Some(mid - 40.0));
+        assert_eq!(l.countdown_y, Some(mid + 30.0));
+        // Frames 600 / 100000: exactly the frame-60 values — no scale growth
+        // and no vertical drift.
+        for frames in [600, 100_000] {
+            let l = death_layout(900.0, 0, 600, frames);
+            assert_eq!(l.prompt_alpha, 1.0, "alpha at {frames}");
+            assert_eq!(l.prompt_scale, 0.7, "scale at {frames}");
+            assert_eq!(l.prompt_y, Some(mid - 40.0), "prompt y at {frames}");
+            assert_eq!(l.countdown_y, Some(mid + 30.0), "countdown y at {frames}");
+        }
+        // The saturation lives in the ramp itself (the `Utils.Remap` clamp),
+        // not in a post-hoc min inside the draw.
+        assert_eq!(respawn_skip_ramp(600), (1.0, 0.0));
+        assert_eq!(respawn_skip_ramp(100_000), (1.0, 0.0));
     }
 
     /// BUG-08: the `Main.invasionProgressIcon` dispatch (`Main.cs:47734-47780`)
@@ -2792,7 +2846,6 @@ mod tests {
         assert_eq!(invasion_bar_alpha(50, 0.4), Some(0.4));
         assert_eq!(invasion_bar_alpha(0, 1.0), Some(1.0), "a zero-point bar still draws");
     }
-}
 }
 
 /// `RemadeChatMonitor.DrawChat`'s row anchor (`RemadeChatMonitor.cs:83`):

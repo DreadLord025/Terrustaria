@@ -16578,26 +16578,36 @@ impl Npc {
                 self.frame = 0;
             }
             NpcKind::QueenBee => {
-                // `case 222` (`NPC.cs`): NPC_222's strip is TWELVE rows
-                // (`Main.npcFrameCount[222]` = 12, `Main.cs:67082` — the
-                // v1 claimed 2 and ran an 8-tick strip over both), laid
-                // out as the charging rows 0..3 and the flight rows
-                // 4..11. The 5-tick cadence rides both halves; the
-                // `localAI[0] == 1` gate that selects the charging half is
-                // an angle slot in the C# (the queen's orbit rotation),
-                // which the port does not model — so the flight rows
-                // 4..11 always ride, exactly as they do in the vanilla
-                // where the angle is never exactly 1.
+                // `case 222` (`NPC.cs:73054-73082`): NPC_222's strip is
+                // TWELVE rows (`Main.npcFrameCount[222]` = 12,
+                // `Main.cs:67082`), laid out as the charging rows 0..3 and
+                // the flight rows 4..11. `localAI[0] == 1` is the charge
+                // latch (`NPC.cs:30327-30364`, set by the dash states and
+                // cleared by the hover; the port's
+                // `npc_ai_style43::queen_bee_ai` writes it every tick) and
+                // selects the charging quarter — the v1 dropped that gate
+                // and drew the flight rows through the whole dash (the
+                // owner's "no sprite change during the charge").
                 self.frame_counter += 1.0;
-                if self.frame_counter > 4.0 {
-                    self.frame_counter = 0.0;
-                    self.frame += 1;
-                }
-                if self.frame < 4 {
-                    self.frame = 4;
-                }
-                if self.frame >= 12 {
-                    self.frame = 4;
+                if self.local_ai[0] == 1.0 {
+                    if self.frame_counter > 4.0 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                    }
+                    if self.frame >= 4 {
+                        self.frame = 0;
+                    }
+                } else {
+                    if self.frame_counter > 4.0 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                    }
+                    if self.frame < 4 {
+                        self.frame = 4;
+                    }
+                    if self.frame >= 12 {
+                        self.frame = 4;
+                    }
                 }
             }
             NpcKind::EyeOfCthulhu => {
@@ -53083,6 +53093,123 @@ impl Npc {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod batch3_boss_state_tests {
+    //! Batch 3 (owner playtest 2026-11-29) — the AI-side state the draw
+    //! agent consumes: the Eye of Cthulhu's target-tracked rotation
+    //! (`NPC.cs:19982-20060`) and the Queen Bee's charge-row gate
+    //! (`NPC.cs:73054-73082`, `localAI[0] == 1`).
+    use super::*;
+
+    fn air() -> World {
+        let mut w = World::new("batch3".into(), 200, 120);
+        w.day_time = false;
+        w
+    }
+
+    fn ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// `NPC.cs:19982` + `:20198` — the Eye of Cthulhu's rotation is the
+    /// `Atan2` aim at the player's centre, snapped on the dash wind-up
+    /// (`ai[1] == 1`). The sprite's 0 angle is the DOWN orientation, so a
+    /// player directly BELOW keeps ~0 (the old fixed-down bug looked like
+    /// this); a player to the RIGHT must turn the head to ~4.7 rad.
+    #[test]
+    fn batch3_the_eye_of_cthulhu_rotation_tracks_the_player() {
+        let w = air();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = ctx(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut rng = UnifiedRandom::new(7);
+
+        let aim_for = |n: &Npc, p: &Player| {
+            let (ww, hh) = n.size();
+            let (pcx, pcy) = p.center();
+            let mut aim = (n.y + hh - 59.0 - pcy).atan2(n.x + ww * 0.5 - pcx) + 1.57;
+            if aim < 0.0 {
+                aim += 6.283;
+            } else if aim > 6.283 {
+                aim -= 6.283;
+            }
+            aim
+        };
+
+        // Player to the RIGHT: the head turns to the aim (not down).
+        let mut n = Npc::new(NpcKind::EyeOfCthulhu, 950.0, 1000.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[1] = 1.0; // the wind-up snap (`:20198`)
+        let mut p = Player::spawn(&w);
+        p.x = 2000.0;
+        p.y = 1000.0;
+        let expect_right = aim_for(&n, &p);
+        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &c, &mut gore);
+        assert_eq!(n.rotation, expect_right, "the head aims at the target");
+        assert!(
+            (expect_right - std::f32::consts::FRAC_PI_2).abs() > 2.0,
+            "the right-side aim is NOT the fixed down angle (got {expect_right})"
+        );
+
+        // Player directly BELOW: the aim is the sprite's down orientation
+        // (approx. 2*PI == 0) - distinct from the right-side answer.
+        let mut b = Npc::new(NpcKind::EyeOfCthulhu, 950.0, 1000.0, 1, 0.0);
+        b.hp = b.max_hp;
+        b.ai[1] = 1.0;
+        let mut pb = Player::spawn(&w);
+        pb.x = 990.0;
+        pb.y = 1500.0;
+        let expect_down = aim_for(&b, &pb);
+        b.update_eye_of_cthulhu(&w, &pb, &mut rng, &mut dust, &c, &mut gore);
+        assert_eq!(b.rotation, expect_down);
+        assert!(
+            (expect_down - 0.0).abs() < 0.01
+                || (expect_down - std::f32::consts::TAU).abs() < 0.01,
+            "a player directly below sits on the down orientation (got {expect_down})"
+        );
+        assert_ne!(n.rotation, b.rotation, "the two target vectors differ");
+    }
+
+    /// `NPC.cs:73054-73082` - `localAI[0] == 1` (the charge latch) selects
+    /// the charging rows 0..3; otherwise the flight rows 4..11 ride.
+    #[test]
+    fn batch3_the_queen_bee_charge_switches_the_sprite_rows() {
+        let mut q = Npc::new(NpcKind::QueenBee, 100.0, 100.0, 1, 0.0);
+        // Charge: row 0 -> 1 on the 5th tick, wrapping 3 -> 0.
+        q.local_ai[0] = 1.0;
+        q.frame = 0;
+        q.frame_counter = 4.0;
+        q.find_frame();
+        assert_eq!(q.frame, 1, "the charge strip advances");
+        assert_eq!(q.frame_counter, 0.0);
+        q.frame = 3;
+        q.frame_counter = 4.0;
+        q.find_frame();
+        assert_eq!(q.frame, 0, "the charging rows wrap 0..3");
+        // Hover: any low row clamps into the flight strip 4..11.
+        q.local_ai[0] = 0.0;
+        q.frame = 3;
+        q.frame_counter = 4.0;
+        q.find_frame();
+        assert_eq!(q.frame, 4, "the flight strip clamps up to row 4");
+        q.frame = 11;
+        q.frame_counter = 4.0;
+        q.find_frame();
+        assert_eq!(q.frame, 4, "the flight strip wraps at 12");
+        q.frame = 7;
+        q.frame_counter = 4.0;
+        q.find_frame();
+        assert_eq!(q.frame, 8, "the flight strip advances");
     }
 }
 

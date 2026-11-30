@@ -2974,13 +2974,50 @@ impl App {
                         self.house_banners.clear();
                     }
 
-                    let boss = npcs
-                        .iter()
-                        .find(|n| {
-                            (n.kind == NpcKind::KingSlime || n.kind == NpcKind::EyeOfCthulhu)
-                                && n.hp > 0
-                        })
-                        .map(|n| (n.hp, n.max_hp));
+                    // The vanilla boss bar (`Main.BossBar` / the
+                    // `BigProgressBarSystem` selection): the nearest active
+                    // boss inside the screen rect inflated by 5000, validated
+                    // by its per-boss bar (`BigProgressBarSystem.cs:180-227`).
+                    // Every boss with a `BossHeadTextures` row reaches a bar,
+                    // not just the two the old stand-in listed.
+                    let boss_bar = player.as_ref().and_then(|p| {
+                        // `Main.screenPosition` = the camera centre minus half
+                        // the view (`camera` is the port's view centre).
+                        let half = [
+                            screen.x / (2.0 * *zoom),
+                            screen.y / (2.0 * *zoom),
+                        ];
+                        let shield_max = crate::world_sim::npcs::tower_shield_max(world);
+                        // `Main.getGoodWorld` — the FOR THE WORTHY seed.
+                        let get_good_world = world
+                            .seeds
+                            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                        let env = ui::bars::BossBarEnv {
+                            // `Main.expertMode` (`Main.cs:2700`): `Difficulty
+                            // >= Expert (2)`, where `Difficulty` is 2/3 for
+                            // Expert/Master (`Main.cs:2713-2720`) and is
+                            // bumped +1 by `getGoodWorld` (`:2721-2723`).
+                            expert: matches!(world.game_mode, 1 | 2) || get_good_world,
+                            get_good_world,
+                            tower_shields: [
+                                (world.tower_shield_solar, shield_max),
+                                (world.tower_shield_vortex, shield_max),
+                                (world.tower_shield_nebula, shield_max),
+                                (world.tower_shield_stardust, shield_max),
+                            ],
+                        };
+                        ui::bars::select_boss(
+                            npcs,
+                            p.center(),
+                            [camera.x - half[0], camera.y - half[1]],
+                            [screen.x, screen.y],
+                            &env,
+                        )
+                    });
+                    // The `ui::draw_hud` seam only carries `(hp, max_hp)`; the
+                    // head index / shield pair ride the parked selection.
+                    ui::bars::set_selected(boss_bar);
+                    let boss = boss_bar.map(|bar| (bar.life_current, bar.life_max));
                     // `Main.cs:62147-62181`: while the fullscreen map is open `Main.Draw`
                     // returns early after `DrawMap`, before `DrawInterface` (`62432`), so
                     // the HUD (hotbar, life, inventory) is not drawn over the map.

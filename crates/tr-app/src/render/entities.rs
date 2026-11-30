@@ -305,6 +305,16 @@ pub(crate) struct NpcAssets {
     pub(crate) prime_saw: Option<BgTex>,
     pub(crate) prime_vice: Option<BgTex>,
     pub(crate) prime_laser: Option<BgTex>,
+    /// fix12-boss-draw — `Images/Arm_Bone_2` (`TextureAssets.BoneArm2`,
+    /// 26x98): the Prime limbs' arm bones. The C# draws two full-sheet
+    /// quads per `aiStyle 33..36` limb from the limb toward the head
+    /// (`Main.cs:22786-22824`), each rotated `atan2(dy, dx) − 1.57`.
+    pub(crate) prime_arm: Option<BgTex>,
+    /// fix12-boss-draw — `Images/Chain26` (24x16) / `Images/Chain27`
+    /// (16x16): the Plantera hook (263) and tentacle (264) links
+    /// (`Main.cs:22383-22443`).
+    pub(crate) plantera_chain: Option<BgTex>,
+    pub(crate) plantera_tentacle_chain: Option<BgTex>,
     /// `Images/Bone_Eyes` — the Prime head's glow mask (`Main.cs:25634`,
     /// 140x470: its rows ride the head's 156-px grid) and
     /// `Images/Bone_Laser` — the laser limb's glow (`Main.cs:25641`,
@@ -597,6 +607,27 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             // `:22508`/`:22559` — B-1 H8, the prime-limb v2
             // precedent).
             | NpcKind::SkeletronHand
+            // fix12-boss-draw (#40) — the Plantera head's aim roll:
+            // `npc_ai_plantera` writes `rotation = atan2(dy, dx)` every
+            // tick (`NPC.cs:31864-31865`), and the C#'s generic draw
+            // rotates every NPC (`Main.cs:26632`). The hook/tentacle
+            // aim writes ride the same generic draw (`NPC.cs:32238`
+            // /`:32359`); Phase 3 `update_eye_of_cthulhu` and the two
+            // mechanical eyes' shortest-path aim (`:19982`/`:26412`/
+            // `:27022`) were likewise being ignored.
+            | NpcKind::Plantera
+            | NpcKind::PlanterasHook
+            | NpcKind::PlanterasTentacle
+            | NpcKind::EyeOfCthulhu
+            | NpcKind::ServantOfCthulhu
+            | NpcKind::Retinazer
+            | NpcKind::Spazmatism
+            // fix12-boss-draw (#38) — the Skeletron head's hover/spin
+            // roll: `update_skeletron` writes `rotation = vx / 15`
+            // (`NPC.cs:22051`) and `rotation += facing * 0.3` in the
+            // charge/enraged states (`:22178`/`:22265`); the C#'s
+            // generic draw rotates every NPC (`Main.cs:26632`).
+            | NpcKind::SkeletronHead
             // Betsy's body roll (`AI_110_Betsy`'s `AngleTowards`
             // tail, `NPC.cs:62256-62301`) — the C#'s generic draw
             // rotates every NPC by `npc.rotation` (`Main.cs:26632`).
@@ -897,6 +928,9 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         prime_saw: npc_tex(atlas, "NPC_129"),
         prime_vice: npc_tex(atlas, "NPC_130"),
         prime_laser: npc_tex(atlas, "NPC_131"),
+        prime_arm: npc_tex(atlas, "Arm_Bone_2"),
+        plantera_chain: npc_tex(atlas, "Chain26"),
+        plantera_tentacle_chain: npc_tex(atlas, "Chain27"),
         npc_sheets: PILLAR_SHEETS
             .iter()
             .chain(PUMPKIN_SHEETS)
@@ -1074,6 +1108,23 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         servant_of_cthulhu: npc_tex(atlas, "NPC_5"),
         hungry: npc_tex(atlas, "NPC_115"),
         leech: npc_tex(atlas, "NPC_117"),
+    }
+}
+
+/// `FindFrame` case 222 (`NPC.cs:73054-73082`): the Queen Bee's charge
+/// half is gated on `localAI[0] == 1` and walks rows 0..3; every other
+/// tick walks the flight rows 4..11. `npc.rs`'s `find_frame` arm
+/// (`NpcKind::QueenBee`) always advances the flight rows, so remap the
+/// flight counter's 5-tick cadence onto the charge rows when the AI's
+/// charge flag is set (`npc_ai_style43.rs`'s `local_ai[0] = 1.0`,
+/// `NPC.cs:30329`). A future `find_frame` fix that writes 0..3 directly
+/// passes through unchanged.
+fn npc_draw_frame(n: &Npc) -> u32 {
+    let f = n.frame();
+    if n.kind == NpcKind::QueenBee && n.local_ai[0] == 1.0 && f >= 4 {
+        (f - 4) % 4
+    } else {
+        f
     }
 }
 
@@ -2209,6 +2260,89 @@ fn pumpking_blade_chain(n: &Npc, carrier: Option<(f32, f32)>) -> [(f32, f32, f32
             // origin ends 1.5× the 92-step from the start).
             vx += dx * scale / 2.0;
             vy += dy * scale / 2.0;
+        }
+    }
+    out
+}
+
+/// fix12-boss-draw (#39) — the Skeletron Prime limbs' two-bone arm chain
+/// (`Main.cs:22786-22824`, the `aiStyle 33..36` block). Returns the two
+/// quads' (centre X, centre Y, rotation): from
+/// `(position.X + width/2 − 5·ai[0], position.Y + 20)` toward the head's
+/// centre, link 0 steps 92 px along `(dx − 200·ai[0], dy + 130)` and
+/// advances a further half-step before link 1, which steps 60 px along
+/// `(dx − 50·ai[0], dy + 80)`. `head` is `Main.npc[ai[1]]`'s centre —
+/// `None` keeps the C#'s empty-slot (0, 0) read (the source has no
+/// active gate on the index).
+fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
+    let (w, _h) = n.size();
+    let (hx, hy) = head.unwrap_or((0.0, 0.0));
+    let mut vx = n.x + w * 0.5 - 5.0 * n.ai[0];
+    let mut vy = n.y + 20.0;
+    let mut out = [(0.0f32, 0.0f32, 0.0f32); 2];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let (side, down, len) = if i == 0 {
+            (200.0, 130.0, 92.0)
+        } else {
+            (50.0, 80.0, 60.0)
+        };
+        // `:22791-22798` — the head deltas, then the segment bent by the
+        // seat side before the length scale.
+        let dx = hx - vx - side * n.ai[0];
+        let dy = hy - vy + down;
+        let scale = len / (dx * dx + dy * dy).sqrt();
+        vx += dx * scale;
+        vy += dy * scale;
+        *slot = (vx, vy, dy.atan2(dx) - 1.57);
+        if i == 0 {
+            // `:22736-22738` — the half-step advance before link 1.
+            vx += dx * scale / 2.0;
+            vy += dy * scale / 2.0;
+        }
+    }
+    out
+}
+
+/// fix12-boss-draw (#40) — the C# chain walk shared by the Plantera hook
+/// (263, `Chain26`, `Main.cs:22383-22409`) and tentacle (264, `Chain27`,
+/// `:22411-22442`). Returns one (centre X, centre Y, rotation, source
+/// height) per link: the 16-px leading height, the 32-px approach band
+/// shrinking the final link to the remainder, the FIRST-vector
+/// `atan2(dy, dx) − 1.57` rotation (the C# never re-aims inside the
+/// loop). The caller samples the light where each link is drawn.
+fn plantera_chain_links(from: (f32, f32), to: (f32, f32)) -> Vec<(f32, f32, f32, f32)> {
+    let (mut x, mut y) = from;
+    let mut dx = to.0 - x;
+    let mut dy = to.1 - y;
+    let rot = dy.atan2(dx) - 1.57;
+    let mut out = Vec::new();
+    let mut more = true;
+    while more {
+        // `:22392-22398` — num9 = 16, num10 = 32; the short tail shrinks
+        // to `(int)num11 − 32 + 16`.
+        let mut h = 16.0f32;
+        let mut dist = (dx * dx + dy * dy).sqrt();
+        if dist < 32.0 {
+            h = (dist as i32) as f32 - 32.0 + 16.0;
+            more = false;
+        }
+        if dist <= 0.0 || h <= 0.0 {
+            // The C# divides by zero into NaN / draws a non-positive
+            // source height; the port drops the degenerate final link
+            // (only reachable when the hook overlaps the body).
+            break;
+        }
+        let k = h / dist;
+        dx *= k;
+        dy *= k;
+        x += dx;
+        y += dy;
+        out.push((x, y, rot, h));
+        dx = to.0 - x;
+        dy = to.1 - y;
+        dist = (dx * dx + dy * dy).sqrt();
+        if dist <= 0.0 {
+            break;
         }
     }
     out
@@ -6925,8 +7059,130 @@ pub(crate) fn draw_npcs(
             // (the frame index the FindFrame case wrote).
             flip_uv(balloon_frame_uv(tex, n.frame()), flip_dir > 0)
         } else {
-            flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir > 0)
+            flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir > 0)
         };
+        // fix12-boss-draw — the C# `DrawNPCDirect` extras drawn AHEAD of the
+        // body quad. The Skeletron Prime limbs' two arm bones
+        // (`Main.cs:22786-22824`, the `aiStyle 33..36` block): each limb
+        // carries `Arm_Bone_2` links from its centre toward the head, so
+        // the hand sprites no longer float free.
+        if matches!(
+            n.kind,
+            NpcKind::PrimeCannon
+                | NpcKind::PrimeSaw
+                | NpcKind::PrimeVice
+                | NpcKind::PrimeLaser
+        ) {
+            if let Some(arm) = assets.prime_arm.as_ref() {
+                // `Main.npc[(int)ai[1]]` is the head. The sim's limb spawn
+                // has not written that slot yet (its write-through rides
+                // the `World` statics), so fall back to the live head.
+                let head_npc = if n.ai[1] >= 0.0 {
+                    npcs.get(n.ai[1] as usize)
+                        .filter(|c| c.kind == NpcKind::SkeletronPrime && c.hp > 0)
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    npcs.iter()
+                        .find(|c| c.kind == NpcKind::SkeletronPrime && c.hp > 0)
+                });
+                let head = head_npc.map(|c| {
+                    let (cw, ch) = c.size();
+                    // `position + (float)(width / 2)` — INTEGER halves
+                    // (`:22791-22792`).
+                    (
+                        c.x + (cw as i32 / 2) as f32,
+                        c.y + (ch as i32 / 2) as f32,
+                    )
+                });
+                for (bx, by, rot) in prime_limb_bones(n, head) {
+                    let atx = (bx / TILE_PX) as i32;
+                    let aty = (by / TILE_PX) as i32;
+                    let ac = style.shade(light.get(atx, aty), atx, aty, anim_time);
+                    let (hw, hh) = (arm.w * 0.5, arm.h * 0.5);
+                    let (s, co) = rot.sin_cos();
+                    let top_left = [bx - hw * co + hh * s, by - hw * s - hh * co];
+                    r.push_sprite_rot(
+                        snap_to_screen(top_left, camera, zoom, screen),
+                        [arm.w, arm.h],
+                        arm.uv,
+                        [ac[0], ac[1], ac[2], 1.0],
+                        rot,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+        // fix12-boss-draw (#40) — the Plantera hook (263, `Chain26`) and
+        // tentacle (264, `Chain27`) links from the minion's centre to the
+        // body (`Main.cs:22383-22443`), also ahead of the body quad.
+        if matches!(
+            n.kind,
+            NpcKind::PlanterasHook | NpcKind::PlanterasTentacle
+        ) {
+            let chain = if n.kind == NpcKind::PlanterasHook {
+                assets.plantera_chain.as_ref()
+            } else {
+                assets.plantera_tentacle_chain.as_ref()
+            };
+            if let Some(chain) = chain {
+                // `Main.cs:22383-22408` / `:22411-22442` — the stable
+                // body link the AI lane stamps at spawn (`carrier_uid`,
+                // the `Npc::uid` of the Plantera). Fall back to the
+                // single live body when a debug spawn never allocated a
+                // uid (the TR_NPC fixture), and skip when no live
+                // Plantera exists (the C# `NPC.plantBoss < 0`).
+                let body = if n.carrier_uid != 0 {
+                    npcs.iter().find(|c| {
+                        c.uid != 0
+                            && c.uid == n.carrier_uid
+                            && c.hp > 0
+                            && c.kind == NpcKind::Plantera
+                    })
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    npcs.iter()
+                        .find(|c| c.kind == NpcKind::Plantera && c.hp > 0)
+                });
+                if let Some(body) = body {
+                    // The C# start is the minion's `Entity.Center`
+                    // (`:22385`/`:22418`); the end is
+                    // `Main.npc[plantBoss].Center + netOffset`
+                    // (`:22405-22406`/`:22438-22439`).
+                    let from = n.center();
+                    let (bcx, bcy) = body.center();
+                    let to = (bcx + body.net_offset.x, bcy + body.net_offset.y);
+                    for (lx, ly, rot, h) in plantera_chain_links(from, to) {
+                        let atx = (lx / TILE_PX) as i32;
+                        let aty = (ly / TILE_PX) as i32;
+                        let ac = style.shade(light.get(atx, aty), atx, aty, anim_time);
+                        // `Rectangle(0, 0, W, num9)` — the top `h` px of
+                        // the link strip; the XNA origin is the FULL
+                        // texture centre (`:22408`/`:22441`).
+                        let dv = (chain.uv[3] - chain.uv[1]) * (h / chain.h);
+                        let luv =
+                            [chain.uv[0], chain.uv[1], chain.uv[2], chain.uv[1] + dv];
+                        let (s, co) = rot.sin_cos();
+                        let pivot = [chain.w * 0.5, chain.h * 0.5];
+                        let top_left = [
+                            lx - (pivot[0] * co - pivot[1] * s),
+                            ly - (pivot[0] * s + pivot[1] * co),
+                        ];
+                        r.push_sprite_rot(
+                            snap_to_screen(top_left, camera, zoom, screen),
+                            [chain.w, h],
+                            luv,
+                            [ac[0], ac[1], ac[2], 1.0],
+                            rot,
+                        );
+                        quads += 1;
+                    }
+                }
+            }
+        }
         // MERGE-SIDE (367 §1 wave-1 step 4): d40's inline whitelist is folded
         // into the d38-extracted `npc_rotation_allowed` gate (its 21 rotation
         // kinds ride the fn's W4-d40 block; the CrimsonGoldfish 465 row is
@@ -7057,6 +7313,26 @@ pub(crate) fn draw_npcs(
                     // `:22508`/`:22559` — B-1 H8, the prime-limb v2
                     // precedent).
                     | NpcKind::SkeletronHand
+                    // fix12-boss-draw (#38) — the Skeletron head's
+                    // hover/spin roll (`update_skeletron`'s
+                    // `rotation = vx / 15` / `+= facing * 0.3`) and the
+                    // Dungeon Guardian, which rides the same machine
+                    // (`NPC.cs:21919-22299`). The gate already admitted
+                    // the guardian; the body draw was missing both.
+                    | NpcKind::SkeletronHead
+                    | NpcKind::DungeonGuardian
+                    // fix12-boss-draw (#40) — the Plantera head's aim
+                    // roll (`npc_ai_plantera`'s atan2 write,
+                    // `NPC.cs:31864-31865`), the hook/tentacle aim
+                    // (`:32238`/`:32359`), and the eye trio's target
+                    // aim (`:19982`/`:26412`/`:27022`).
+                    | NpcKind::Plantera
+                    | NpcKind::PlanterasHook
+                    | NpcKind::PlanterasTentacle
+                    | NpcKind::EyeOfCthulhu
+                    | NpcKind::ServantOfCthulhu
+                    | NpcKind::Retinazer
+                    | NpcKind::Spazmatism
                     // Betsy's body roll (`AI_110_Betsy`'s `AngleTowards`
                     // tail, `NPC.cs:62256-62301`) — the C#'s generic draw
                     // rotates every NPC by `npc.rotation` (`Main.cs:26632`).
@@ -7560,6 +7836,109 @@ mod anchor_tests {
         ] {
             assert!(!npc_rotation_allowed(kind), "{kind:?}: OUT");
         }
+    }
+
+    /// fix12-boss-draw (#38) — the Skeletron head's `update_skeletron`
+    /// writes `rotation` in every live state (hover `vx / 15`,
+    /// `NPC.cs:22051`; spin/enraged `+= facing * 0.3`, `:22178`/`:22265`),
+    /// so the draw gate must admit it (and the Dungeon Guardian, which
+    /// rides the same aiStyle-10 machine).
+    #[test]
+    fn fix12_the_skeletron_head_rotates() {
+        for kind in [
+            NpcKind::SkeletronHead,
+            NpcKind::DungeonGuardian,
+            NpcKind::Plantera,
+            NpcKind::PlanterasHook,
+            NpcKind::PlanterasTentacle,
+            NpcKind::EyeOfCthulhu,
+            NpcKind::ServantOfCthulhu,
+            NpcKind::Retinazer,
+            NpcKind::Spazmatism,
+        ] {
+            assert!(npc_rotation_allowed(kind), "{kind:?}: the head rotates");
+            let mut n = bare(kind);
+            n.rotation = 0.4;
+            assert!(
+                n.rotation != 0.0 && npc_rotation_allowed(n.kind),
+                "{kind:?}: takes the rotated body path"
+            );
+        }
+    }
+
+    /// fix12-boss-draw (#37) — `FindFrame` case 222 (`NPC.cs:73054-73068`):
+    /// `localAI[0] == 1` selects the charge rows 0..3, the other ticks the
+    /// flight rows 4..11. The port's `find_frame` still walks 4..11, so the
+    /// draw remaps that counter; a future 0..3 writer passes through.
+    #[test]
+    fn fix12_the_queen_bee_charge_uses_rows_0_to_3() {
+        let mut n = bare(NpcKind::QueenBee);
+        n.frame = 7;
+        n.local_ai[0] = 0.0;
+        assert_eq!(npc_draw_frame(&n), 7, "the flight half is unchanged");
+        n.local_ai[0] = 1.0;
+        assert_eq!(npc_draw_frame(&n), 3, "7 → the charge half's row 3");
+        n.frame = 4;
+        assert_eq!(npc_draw_frame(&n), 0, "4 → the charge half's row 0");
+        n.frame = 2;
+        assert_eq!(npc_draw_frame(&n), 2, "an already-charge row passes");
+        // The remap is Queen Bee-only.
+        n.kind = NpcKind::SkeletronHead;
+        n.frame = 7;
+        assert_eq!(npc_draw_frame(&n), 7);
+    }
+
+    /// fix12-boss-draw (#39) — the Prime limbs' two-bone chain
+    /// (`Main.cs:22786-22824`): link 0's 92-step along
+    /// `(dx − 200·ai[0], dy + 130)`, the half-step advance, link 1's
+    /// 60-step along `(dx − 50·ai[0], dy + 80)`, and the
+    /// `atan2 − 1.57f` rotations.
+    #[test]
+    fn fix12_the_prime_limb_bones_step_92_then_60() {
+        let mut n = bare(NpcKind::PrimeSaw);
+        n.ai[0] = 1.0;
+        // NPC_129's box is 52x52: start = (100 + 26 − 5, 100 + 20).
+        let links = prime_limb_bones(&n, Some((545.0, 250.0)));
+        let (sx, sy) = (121.0f32, 120.0f32);
+        let dx0 = 545.0 - sx - 200.0;
+        let dy0 = 250.0 - sy + 130.0;
+        let s0 = 92.0 / (dx0 * dx0 + dy0 * dy0).sqrt();
+        let (x0, y0) = (sx + dx0 * s0, sy + dy0 * s0);
+        assert!((links[0].0 - x0).abs() < 1e-3, "x0 {}", links[0].0);
+        assert!((links[0].1 - y0).abs() < 1e-3, "y0 {}", links[0].1);
+        assert!((links[0].2 - (dy0.atan2(dx0) - 1.57)).abs() < 1e-6);
+        let (ax, ay) = (x0 + dx0 * s0 / 2.0, y0 + dy0 * s0 / 2.0);
+        let dx1 = 545.0 - ax - 50.0;
+        let dy1 = 250.0 - ay + 80.0;
+        let s1 = 60.0 / (dx1 * dx1 + dy1 * dy1).sqrt();
+        assert!((links[1].0 - (ax + dx1 * s1)).abs() < 1e-3);
+        assert!((links[1].1 - (ay + dy1 * s1)).abs() < 1e-3);
+        assert!((links[1].2 - (dy1.atan2(dx1) - 1.57)).abs() < 1e-6);
+        // A missing head keeps the C#'s empty-slot (0, 0) read (no NaN).
+        let empty = prime_limb_bones(&n, None);
+        assert!(empty.iter().all(|l| l.0.is_finite() && l.1.is_finite()));
+    }
+
+    /// fix12-boss-draw (#40) — the Plantera chain walk
+    /// (`Main.cs:22383-22409`): 16-px links, the `< 32` tail shrinking to
+    /// `(int)remaining − 32 + 16`, and the rotation fixed from the FIRST
+    /// vector (the C# never re-aims inside the loop).
+    #[test]
+    fn fix12_the_plantera_chain_walks_16px_links() {
+        let links = plantera_chain_links((100.0, 100.0), (100.0, 200.0));
+        assert_eq!(links.len(), 6, "five 16-px links plus the 4-px tail");
+        for (i, l) in links.iter().take(5).enumerate() {
+            assert!((l.0 - 100.0).abs() < 1e-4, "link {i} x");
+            assert!((l.1 - (116.0 + 16.0 * i as f32)).abs() < 1e-4, "link {i} y");
+            assert!((l.3 - 16.0).abs() < 1e-4, "link {i} height");
+        }
+        let tail = links[5];
+        assert!((tail.1 - 184.0).abs() < 1e-4, "the 20-px tail is (int)20−32+16 = 4");
+        assert!((tail.3 - 4.0).abs() < 1e-4);
+        let want = 100.0f32.atan2(0.0) - 1.57;
+        assert!(links.iter().all(|l| (l.2 - want).abs() < 1e-6));
+        // A degenerate overlap draws nothing (the C# NaN divide).
+        assert!(plantera_chain_links((5.0, 5.0), (5.0, 5.0)).is_empty());
     }
 
     /// fix/player-motion-blur — the entity-snapping invariant: an unrotated

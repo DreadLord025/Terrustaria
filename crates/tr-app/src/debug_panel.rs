@@ -88,21 +88,59 @@ const NPC_LIST: [(NpcKind, &str, &str); 35] = [
     (NpcKind::Princess, "Princess", "NPC_663"),
 ];
 
-const BOSS_LIST: [(NpcKind, &str, &str); 13] = [
+/// Every boss row. The tuple is `(spawn root kind, display name, atlas sheet)`.
+/// The first field is **the kind the row spawns** — [`spawn_boss`] drives the
+/// spawn straight from this table, so a row can never spawn a different boss
+/// (the old King-Slime/Eye swap). The third field is the vanilla
+/// `TextureAssets.Npc[type]` sheet (the `NPCID` id in the name); the
+/// multi-part bosses list their *root* part and [`spawn_boss`] adds the rest.
+///
+/// C# sources: the per-kind `SetDefaults` ids in `NPCID.cs` and the boss
+/// roster itself — the progression bosses (`Main.cs:64992` Moon Lord = type
+/// 398, `NPC.cs:80475+` `SpawnOnPlayer`) plus the event/invasion bosses
+/// (`NPCID.cs` 315/325/327/344/345/346/491/551/565/577/618).
+const BOSS_LIST: &[(NpcKind, &str, &str)] = &[
+    // Pre-hardmode.
     (NpcKind::KingSlime, "King Slime", "NPC_50"),
     (NpcKind::EyeOfCthulhu, "Eye of Cthulhu", "NPC_4"),
     (NpcKind::BrainOfCthulhu, "Brain of Cthulhu", "NPC_266"),
     (NpcKind::EaterOfWorldsHead, "Eater of Worlds", "NPC_13"),
     (NpcKind::QueenBee, "Queen Bee", "NPC_222"),
     (NpcKind::SkeletronHead, "Skeletron", "NPC_35"),
+    (NpcKind::Deerclops, "Deerclops", "NPC_668"),
     (NpcKind::WallOfFlesh, "Wall of Flesh", "NPC_113"),
+    // Hardmode.
+    (NpcKind::QueenSlimeBoss, "Queen Slime", "NPC_657"),
     (NpcKind::TheDestroyer, "The Destroyer", "NPC_134"),
     (NpcKind::Retinazer, "Retinazer", "NPC_125"),
     (NpcKind::Spazmatism, "Spazmatism", "NPC_126"),
     (NpcKind::SkeletronPrime, "Skeletron Prime", "NPC_127"),
     (NpcKind::Plantera, "Plantera", "NPC_262"),
-    // S1-D-3 W-9 fishron wiring.
+    (NpcKind::Golem, "Golem", "NPC_245"),
     (NpcKind::DukeFishron, "Duke Fishron", "NPC_370"),
+    // `NPCID.CultistBoss` is 439; the port ships no NPC_439 sheet, so the icon
+    // stands on the documented NPC_422 stand-in (the draw's own arm).
+    (NpcKind::AncientCultist, "Lunatic Cultist", "NPC_422"),
+    (NpcKind::EmpressOfLight, "Empress of Light", "NPC_636"),
+    // `Main.cs:64992`'s `SpawnOnPlayer(…, 398)` — the core spawns the head and
+    // the two hands on its own first ticks.
+    (NpcKind::MoonLordCore, "Moon Lord", "NPC_398"),
+    // Event bosses (Pumpkin Moon / Frost Moon / Halloween).
+    (NpcKind::MourningWood, "Mourning Wood", "NPC_325"),
+    (NpcKind::Pumpking, "Pumpking", "NPC_327"),
+    (NpcKind::Everscream, "Everscream", "NPC_344"),
+    (NpcKind::IceQueen, "Ice Queen", "NPC_345"),
+    (NpcKind::SantaNK1, "Santa-NK1", "NPC_346"),
+    (NpcKind::HeadlessHorseman, "Headless Horseman", "NPC_315"),
+    // Invasion bosses.
+    (NpcKind::FlyingDutchman, "Flying Dutchman", "NPC_491"),
+    (NpcKind::MartianSaucer, "Martian Saucer", "NPC_392"),
+    (NpcKind::DD2Betsy, "Betsy", "NPC_551"),
+    (NpcKind::DD2OgreT3, "Ogre", "NPC_577"),
+    (NpcKind::DD2DarkMageT3, "Dark Mage", "NPC_565"),
+    // Blood Moon fishing boss (`NPCID.BloodNautilus`, 618). The sheet is not
+    // packed yet (the draw falls through to no-art), so the row draws no icon.
+    (NpcKind::BloodNautilus, "Dreadnautilus", "NPC_618"),
 ];
 
 /// The row count of a tab, after the filter. `World` is a fixed menu; `Recipes`
@@ -223,11 +261,13 @@ fn fit(r: &SpriteRenderer, l: &Lookups, text: &str, max_w: f32, scale: f32) -> S
     out
 }
 
-/// A flat filled rect (the panel background / the selected row).
+/// A flat filled rect (the panel background / the selected row). `white_uv`
+/// is the atlas' known-white pixel, so the fill no longer depends on an item
+/// sheet being packed — the old `Item_1` lookup silently drew nothing when it
+/// was not (`ui_inv_bg13` is absent too, which is why the panel had no fill).
 fn fill(r: &mut SpriteRenderer, rect: [f32; 4], c: [f32; 4]) {
-    if let Some(uv) = r.uv("Item_1", 0.0, 0.0, 100.0, 100.0) {
-        r.push_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, c);
-    }
+    let uv = r.white_uv();
+    r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, c);
 }
 
 /// Draws the item/NPC icon from the atlas (the 18x18 thumbnail).
@@ -257,7 +297,10 @@ pub fn draw(
     // Keep the workbench on screen: the default (900, 60) would put its right
     // edge 100 px past a 1280-wide surface.
     let l = Layout::new(clamp_pos(panel.pos, screen));
-    // A nine-slice backplate when the atlas has it, a flat fill otherwise.
+    // The solid backplate first (the nine-slice is absent from the packed
+    // atlas, so the old `draw_inv_bg`-only path left the panel transparent),
+    // then the nine-slice on top when the atlas does carry it.
+    fill(r, l.panel, BG);
     crate::ui::tooltip::draw_inv_bg(r, lookups, l.panel, BG);
     fill(r, l.title, SEL);
     // The title bar (the drag handle) with its accent rule.
@@ -846,6 +889,10 @@ fn spawn_npc(app: &mut App, kind: NpcKind) {
     }
 }
 
+/// Spawns the boss a [`BOSS_LIST`] row names. Every row goes through this one
+/// function, and the fall-through arm builds the row's *own* kind — there is no
+/// aliasing arm that can spawn a different boss (the old King-Slime row reused
+/// the surface scan, which silently refused and left the row dead/eyed).
 fn spawn_boss(app: &mut App, kind: NpcKind) {
     let x = app
         .player
@@ -859,32 +906,48 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
         .unwrap_or(60);
     let x_px = x as f32 * TILE_PX;
     let y_px = y as f32 * TILE_PX;
-    let boss = match kind {
-        NpcKind::KingSlime => Npc::spawn_king_slime(&app.world, x),
-        NpcKind::EyeOfCthulhu
-        | NpcKind::BrainOfCthulhu
-        | NpcKind::QueenBee
-        | NpcKind::SkeletronHead
-        | NpcKind::WallOfFlesh
-        | NpcKind::Retinazer
-        | NpcKind::Spazmatism
-        | NpcKind::SkeletronPrime
-        | NpcKind::Plantera
-        // S1-D-3 W-9 fishron wiring.
-        | NpcKind::DukeFishron => {
-            let mut b = Npc::new(kind, x_px, y_px, 1, 0.0);
-            b.hp = b.max_hp;
-            Some(b)
+    let mut spawned: Vec<Npc> = Vec::new();
+    match kind {
+        NpcKind::KingSlime => {
+            // `NPC.SpawnOnPlayer(plr, NPCID.KingSlime)` (`NPC.cs:80475-80633`)
+            // — the faithful 500x50 player-area scan. That scan (rightly)
+            // refuses an all-air/indoor spot, so the debug row falls back to
+            // the same bottom-centre placement the generic arm uses; the row
+            // must always produce the boss it names.
+            let placed = match app.player.as_ref() {
+                Some(p) => {
+                    let pos = (p.x, p.y);
+                    let center = p.center();
+                    crate::spawner::spawn_king_slime_on_player(
+                        &app.world,
+                        pos,
+                        center,
+                        app.rngs.global(),
+                    )
+                }
+                None => None,
+            };
+            let mut king = placed.unwrap_or_else(|| Npc::new(kind, x_px, y_px, 1, 0.0));
+            king.hp = king.max_hp;
+            spawned.push(king);
         }
         NpcKind::EaterOfWorldsHead => {
             let mut h = Npc::spawn_worm_head(&app.world, x, y, kind);
             h.hp = h.max_hp;
             h.worm_left = 65;
-            Some(h)
+            spawned.push(h);
+        }
+        NpcKind::TheDestroyer => {
+            // S1-D-3-wire-destroyer: the head alone — the sim's
+            // `update_destroyers` pass spawns the 81-link chain on its first
+            // tick (`AI_037`, `NPC.cs:49833-49855`).
+            let mut h = Npc::spawn_worm_head(&app.world, x, y, kind);
+            h.hp = h.max_hp;
+            spawned.push(h);
         }
         NpcKind::Golem => {
-            // The 4-piece set (`AI_045`'s init shape): the body at the
-            // click, the head locked above, the fists flanking.
+            // The 4-piece set (`AI_045`'s init shape): the body at the spawn
+            // point, the head locked above, the fists flanking.
             let mut body = Npc::new(NpcKind::Golem, x_px, y_px, 1, 0.0);
             body.hp = body.max_hp;
             let mut head = Npc::new(
@@ -899,24 +962,23 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             fl.hp = fl.max_hp;
             let mut fr = Npc::new(NpcKind::GolemFistRight, x_px + 180.0, y_px + 40.0, 1, 0.0);
             fr.hp = fr.max_hp;
-            app.npcs.push(head);
-            app.npcs.push(fl);
-            app.npcs.push(fr);
-            Some(body)
+            spawned.push(body);
+            spawned.push(head);
+            spawned.push(fl);
+            spawned.push(fr);
         }
-        NpcKind::TheDestroyer => {
-            // S1-D-3-wire-destroyer: the head alone — the sim's
-            // `update_destroyers` pass spawns the 81-link chain on its
-            // first tick (`AI_037`, `NPC.cs:49833-49855`).
-            let mut h = Npc::spawn_worm_head(&app.world, x, y, kind);
-            h.hp = h.max_hp;
-            Some(h)
+        _ => {
+            // Every other row (the progression bosses, the event and invasion
+            // bosses, the Blood Moon boss) is a single NPC of its own kind;
+            // `Npc::new` carries the `SetDefaults` row (`boss` flag, HP,
+            // box) and the AI spawns any parts itself (Moon Lord core →
+            // head/hands, Moon Lord = `Main.cs:64992`'s type-398 spawn).
+            let mut b = Npc::new(kind, x_px, y_px, 1, 0.0);
+            b.hp = b.max_hp;
+            spawned.push(b);
         }
-        _ => None,
-    };
-    if let Some(b) = boss {
-        app.npcs.push(b);
     }
+    app.npcs.extend(spawned);
 }
 
 fn world_click(app: &mut App, row: usize) {
@@ -1198,8 +1260,8 @@ mod tests {
         );
         assert_eq!(
             row_count(&app.debug_panel, Tab::Bosses),
-            1,
-            "only King Slime matches"
+            2,
+            "King Slime + Queen Slime match"
         );
         app.debug_panel.filter = "zzz".to_string();
         assert_eq!(row_count(&app.debug_panel, Tab::Npcs), 0);
@@ -1587,6 +1649,103 @@ mod tests {
         // Off is the dawn clear (`:65387`).
         click_world(&mut app, 2);
         assert!(!app.world.blood_moon);
+    }
+
+    /// Task 31 — the boss tab's row→kind contract. Table-driven: every
+    /// [`BOSS_LIST`] row goes through the real dispatch ([`apply`], the exact
+    /// path a click/Enter reaches), and the NPCs it adds must include **that
+    /// row's own kind** and no other row's root kind. This is the regression
+    /// witness for the King-Slime/Eye swap: the old match ran a positional
+    /// spawner, so the row could produce a different boss than it named.
+    #[test]
+    fn every_boss_row_spawns_its_own_root_kind() {
+        for (row, (kind, name, _sheet)) in BOSS_LIST.iter().enumerate() {
+            let mut app = flow_app();
+            app.debug_panel.open = true;
+            app.debug_panel.tab = Tab::Bosses;
+            app.player = Some(crate::player::Player::spawn(&app.world));
+            let before = app.npcs.len();
+            apply(&mut app, Event::RowClicked { tab: Tab::Bosses, row });
+            let spawned: Vec<NpcKind> = app.npcs[before..].iter().map(|n| n.kind).collect();
+            assert!(
+                spawned.contains(kind),
+                "row {row} ({name}) must spawn {kind:?}, spawned {spawned:?}"
+            );
+            assert_eq!(
+                spawned.iter().filter(|k| *k == kind).count(),
+                1,
+                "row {row} ({name}) must spawn exactly one root {kind:?}, spawned {spawned:?}"
+            );
+            // No other row's kind leaked in — the old bug was exactly this
+            // (the King Slime row producing the Eye of Cthulhu).
+            for (other, (other_kind, other_name, _)) in BOSS_LIST.iter().enumerate() {
+                if other == row {
+                    continue;
+                }
+                assert!(
+                    !spawned.contains(other_kind),
+                    "row {row} ({name}) spawned another row's boss {other_kind:?} ({other_name})"
+                );
+            }
+            assert!(
+                app.npcs[before..].iter().all(|n| n.hp > 0),
+                "row {row} ({name}) spawned a corpse: {spawned:?}"
+            );
+        }
+    }
+
+    /// Task 31 — the boss roster is complete: the progression bosses the tab
+    /// used to omit (Moon Lord, Empress of Light, Queen Slime, Golem, the
+    /// Lunatic Cultist) plus the event/invasion/Blood-Moon bosses are rows.
+    #[test]
+    fn the_boss_list_covers_every_boss() {
+        for kind in [
+            NpcKind::KingSlime,
+            NpcKind::EyeOfCthulhu,
+            NpcKind::BrainOfCthulhu,
+            NpcKind::EaterOfWorldsHead,
+            NpcKind::QueenBee,
+            NpcKind::SkeletronHead,
+            NpcKind::Deerclops,
+            NpcKind::WallOfFlesh,
+            NpcKind::QueenSlimeBoss,
+            NpcKind::TheDestroyer,
+            NpcKind::Retinazer,
+            NpcKind::Spazmatism,
+            NpcKind::SkeletronPrime,
+            NpcKind::Plantera,
+            NpcKind::Golem,
+            NpcKind::DukeFishron,
+            NpcKind::AncientCultist,
+            NpcKind::EmpressOfLight,
+            NpcKind::MoonLordCore,
+            NpcKind::MourningWood,
+            NpcKind::Pumpking,
+            NpcKind::Everscream,
+            NpcKind::IceQueen,
+            NpcKind::SantaNK1,
+            NpcKind::HeadlessHorseman,
+            NpcKind::FlyingDutchman,
+            NpcKind::MartianSaucer,
+            NpcKind::DD2Betsy,
+            NpcKind::DD2OgreT3,
+            NpcKind::DD2DarkMageT3,
+            NpcKind::BloodNautilus,
+        ] {
+            assert!(
+                BOSS_LIST.iter().any(|(k, _, _)| *k == kind),
+                "{kind:?} is missing from BOSS_LIST"
+            );
+        }
+        // Every row carries a vanilla `NPC_<id>` sheet (the icon lookup).
+        for (kind, name, sheet) in BOSS_LIST {
+            assert!(
+                sheet.strip_prefix("NPC_").is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+                }),
+                "{name} ({kind:?}) has a bad atlas sheet {sheet:?}"
+            );
+        }
     }
 
     /// S1-E-37: the goblin row's label names whichever army is live — the C#

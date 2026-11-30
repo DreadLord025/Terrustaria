@@ -1875,19 +1875,88 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     true
 }
 
-/// The Brain of Cthulhu's per-tick state pass — the World anchor write,
-/// the swarm init, the shield, and the brainless despawn (see the block
-/// comment inside).
+/// The Brain of Cthulhu's PRE-AI state pass (`AI_054`'s live reads,
+/// `NPC.cs:32370-32656`): the World anchor (`NPC.crimsonBoss`), the swarm
+/// init (`localAI[0]` 0 -> 1, `:32374-32385`), the LIVE Creeper count
+/// (`num818`, `:32557-32564`) and the `dontTakeDamage` shield.
+///
+/// The count and the swarm MUST land before the per-NPC AI loop: `AI_054`
+/// reads the count inside the Brain's own tick and latches the retreat
+/// (`ai[0] = -1`, `:32565-32570`) when it is 0. The v1 wrote them from the
+/// end-of-tick `update_brain_state`, so the Brain's FIRST live tick saw the
+/// default 0 and burrowed immediately (the owner's "the brain burrows while
+/// its servants freeze"); the Creepers then chase a brain that never leaves
+/// the retreat state. The post-AI anchor refinement + the brainless despawn
+/// stay in [`update_brain_state`].
+pub(crate) fn brain_swarm_prepass(app: &mut App) {
+    let brain = app
+        .npcs
+        .iter()
+        .find(|n| n.kind == NpcKind::BrainOfCthulhu && n.hp > 0)
+        .cloned();
+    let Some(brain) = brain else {
+        return;
+    };
+    let (bw, bh) = brain.size();
+    app.world.brain_present = true;
+    app.world.brain_x = brain.x + bw * 0.5;
+    app.world.brain_y = brain.y + bh * 0.5;
+    if !brain.swarm_done {
+        let (cw, ch) = NpcKind::Creeper.size();
+        let mut swarm = Vec::new();
+        // The port's scatter stand-in (the C# creepers spawn at the
+        // brain's centre, `:32374-32385`) — the pass's `UpdateNPCs`
+        // stream.
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        for _ in 0..20 {
+            let sx = brain.x + bw * 0.5 + (rng.next_float() * 2.0 - 1.0) * bw as f32;
+            let sy = brain.y + bh * 0.5 + (rng.next_float() * 2.0 - 1.0) * bh as f32;
+            let svx = (rng.next_float() * 61.0 - 30.0) * 0.1;
+            let svy = (rng.next_float() * 61.0 - 30.0) * 0.1;
+            let mut c = Npc::new(NpcKind::Creeper, sx - cw * 0.5, sy - ch * 0.5, 1, 0.0);
+            c.hp = c.max_hp;
+            c.vx = svx;
+            c.vy = svy;
+            swarm.push(c);
+        }
+        app.npcs.append(&mut swarm);
+        if let Some(b) = app
+            .npcs
+            .iter_mut()
+            .find(|n| n.kind == NpcKind::BrainOfCthulhu && n.hp > 0)
+        {
+            b.swarm_done = true;
+        }
+    }
+    // The live Creeper count (`num818`, `NPC.cs:32557-32564`) — read by
+    // the Brain's own AI this tick, so it must be the CURRENT roster.
+    let creeper_count = app
+        .npcs
+        .iter()
+        .filter(|n| n.kind == NpcKind::Creeper && n.hp > 0)
+        .count() as f32;
+    if let Some(b) = app
+        .npcs
+        .iter_mut()
+        .find(|n| n.kind == NpcKind::BrainOfCthulhu && n.hp > 0)
+    {
+        b.brain_local[2] = creeper_count;
+        // `SetDefaults`' `dontTakeDamage = true` holds while the swarm
+        // lives (`NPC.cs:12440`); the retreat clears it (`:32420`).
+        b.dont_take_damage = creeper_count > 0.0;
+    }
+}
+
+/// The Brain of Cthulhu's post-AI state pass — the World anchor refinement
+/// (the Brain integrated its position after the pre-pass) and the brainless
+/// despawn (`NPC.crimsonBoss < 0` -> `active = false`, `:32659-32664`).
+/// The swarm/shield/count live in [`brain_swarm_prepass`] (pre-AI); this
+/// wrapper also re-runs it so the standalone callers keep the old
+/// `update_brain_state` contract (the drain-first live sim already ran the
+/// pre-pass, and the second run is idempotent: `swarm_done` short-circuits
+/// the spawn and the count re-reads the same roster).
 pub(crate) fn update_brain_state(app: &mut App) {
-    // The Brain of Cthulhu state (`AI_054` + AI_055's `crimsonBoss`
-    // reads): the World carries the brain's centre anchor for the
-    // Creepers' orbit (the WoF's write-through shape); the shield = the
-    // Creepers alive (`SetDefaults`' `dontTakeDamage = true` holds until
-    // the dash arm clears it — the dash only begins after the Creepers
-    // die, so the roster check is the operative gate); the swarm init
-    // (`localAI[0]` 0 -> 1, `:32374-32385`) spawns the 20 Creepers once,
-    // at the brain's centre plus the body scatter; the brainless
-    // Creepers deactivate (`NPC.crimsonBoss < 0` -> `active = false`).
+    brain_swarm_prepass(app);
     let brain = app
         .npcs
         .iter()
@@ -1898,48 +1967,6 @@ pub(crate) fn update_brain_state(app: &mut App) {
         app.world.brain_present = true;
         app.world.brain_x = brain.x + bw * 0.5;
         app.world.brain_y = brain.y + bh * 0.5;
-        if !brain.swarm_done {
-            let (cw, ch) = NpcKind::Creeper.size();
-            let mut swarm = Vec::new();
-            // The port's scatter stand-in (the C# creepers spawn at the
-            // brain's centre, `:32374-32385`) — the pass's `UpdateNPCs`
-            // stream.
-            let rng = app.rngs.stream(RngKey::UpdateNpcs);
-            for _ in 0..20 {
-                let sx = brain.x + bw * 0.5 + (rng.next_float() * 2.0 - 1.0) * bw as f32;
-                let sy = brain.y + bh * 0.5 + (rng.next_float() * 2.0 - 1.0) * bh as f32;
-                let svx = (rng.next_float() * 61.0 - 30.0) * 0.1;
-                let svy = (rng.next_float() * 61.0 - 30.0) * 0.1;
-                let mut c = Npc::new(NpcKind::Creeper, sx - cw * 0.5, sy - ch * 0.5, 1, 0.0);
-                c.hp = c.max_hp;
-                c.vx = svx;
-                c.vy = svy;
-                swarm.push(c);
-            }
-            app.npcs.append(&mut swarm);
-            if let Some(b) = app
-                .npcs
-                .iter_mut()
-                .find(|n| n.kind == NpcKind::BrainOfCthulhu && n.hp > 0)
-            {
-                b.swarm_done = true;
-            }
-        }
-        // The Creeper count: the C#'s `num818` (`NPC.cs:32534-32538`) — the
-        // Brain retreats when the swarm is gone, so the arm reads the count.
-        let creeper_count = app
-            .npcs
-            .iter()
-            .filter(|n| n.kind == NpcKind::Creeper && n.hp > 0)
-            .count() as f32;
-        if let Some(b) = app
-            .npcs
-            .iter_mut()
-            .find(|n| n.kind == NpcKind::BrainOfCthulhu && n.hp > 0)
-        {
-            b.brain_local[2] = creeper_count;
-            b.dont_take_damage = creeper_count > 0.0;
-        }
     } else {
         app.world.brain_present = false;
         app.npcs.retain(|n| n.kind != NpcKind::Creeper);
@@ -6377,6 +6404,18 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
     ));
 }
 
+/// `Projectile.NewProjectile` stores its `(X, Y)` arguments as the new
+/// projectile's **centre** (`Projectile.cs:10876-10877`:
+/// `position.X = X - width * 0.5f`, `position.Y = Y - height * 0.5f`); every
+/// NPC arm passes its muzzle/centre. The port's `spawn_hostile*` takes the
+/// top-left, so the shot drains convert through this one helper.
+pub(crate) fn new_projectile_pos(kind: u16, x: f32, y: f32) -> (f32, f32) {
+    match crate::projectile::proj_data(kind) {
+        Some(d) => (x - d.w * 0.5, y - d.h * 0.5),
+        None => (x, y),
+    }
+}
+
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // W4-c8 sweep — `Main.BestiaryTracker.Sights.ScanWorldForFinds()`
     // (`Main.cs:17912-17915`, under `netMode != 1` — the port folds
@@ -6890,6 +6929,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // the SAME real `DustPool::new_dust` on the `UpdateNPCs` stream
     // (`Dust.cs:97-101`'s screenPosition/width/height cull) — one shared ctx.
     let dust_spawn_ctx = app.spawn_ctx();
+    // The Brain of Cthulhu's PRE-AI state pass (the batch-3 fix, S1-D-3e):
+    // `AI_054` reads the LIVE Creeper count inside the Brain's own tick
+    // (`NPC.cs:32557-32564`) and the Creepers' aiStyle-55 orbit reads
+    // `NPC.crimsonBoss` (`:32659-32669`), so the swarm spawn, the count and
+    // the shield are written BEFORE the per-NPC loop. The v1 ran the
+    // whole block at the end of the tick, so the Brain's first tick saw the
+    // default count 0 and latched the retreat (`ai[0] = -1`, `:32565-32570`)
+    // — the owner's "brain burrows while its Creepers freeze". It must run
+    // before the `npcs_rng` borrow (it opens the same stream itself).
+    brain_swarm_prepass(app);
     // The AI group's stream: `Main.SwapRandom("UpdateNPCs")` wraps
     // `NPC.UpdateNPC` (`Main.cs:17767-17769`) — the AI draws ride it in
     // slot order, one shared stream across the tick closure (the
@@ -10123,6 +10172,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (w, h) = NpcKind::PlanterasHook.size();
             let mut hook = Npc::new(NpcKind::PlanterasHook, cx - w * 0.5, cy - h, 1, 0.0);
             hook.despawn_timer = 937;
+            // The C# chain draw reads `NPC.plantBoss` (`Main.cs:22383-22408`)
+            // and the hook's own rotation faces the body (`NPC.cs:32238-32239`);
+            // the stable body link rides `carrier_uid` (the Moon Lord parts'
+            // convention) so the render side can walk the Chain26 rope.
+            hook.carrier_uid = n.uid;
             plantera_spawns.push(hook);
         }
         let tentacles = std::mem::take(&mut n.wants_plantera_tentacles);
@@ -10131,6 +10185,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let mut tentacle =
                 Npc::new(NpcKind::PlanterasTentacle, cx - w * 0.5, cy - h, 1, 0.0);
             tentacle.despawn_timer = 937;
+            // Classic: `ai[3] == 0` anchors the Chain27 on `NPC.plantBoss`
+            // (`Main.cs:22411-22442`, `NPC.cs:32260-32264`).
+            tentacle.carrier_uid = n.uid;
             plantera_spawns.push(tentacle);
         }
         if let Some((vx, vy)) = n.wants_plantera_spore.take() {
@@ -10578,6 +10635,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     }
     for (owner_slot, banner, (kind, sx, sy, svx, svy, dmg)) in shots {
         let _ = owner_slot;
+        // `Projectile.NewProjectile` stores the passed point as the
+        // projectile's CENTRE (`Projectile.cs:10876-10877`:
+        // `position.X = X - width * 0.5f`, `position.Y = Y - height * 0.5f`);
+        // every NPC arm passes its muzzle/centre. The port's
+        // `spawn_hostile*` takes the TOP-LEFT, so convert here. The v1
+        // passed the centre straight through, so every NPC shot spawned
+        // half a box off — the Retinazer laser's "fires from an offset".
+        let (sx, sy) = new_projectile_pos(kind, sx, sy);
         // The `timeLeft = 300` overrides: the AI_037 arm's laser
         // (`NPC.cs:49891`), the Frost Legion throws'
         // (`NPC.cs:29022`/`:29084`), the Golem family's eye beams
@@ -10639,17 +10704,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // W4-d14 — Betsy's breath + the Dark Mage markers are also queued
         // through the plain six-field seam (the Dark Mage's 674 marker at
         // `NPC.cs:65862-65865`): they still spawn with
-        // `Owner: Main.myPlayer` and the CENTRE
-        // (`Projectile.cs:10876-10877`).
+        // `Owner: Main.myPlayer` (the centre conversion rode the loop head).
         let owned_plain = kind == crate::projectile::BETSY_BREATH
             || kind == crate::projectile::DARK_MAGE_MARKER
             || kind == crate::projectile::DARK_MAGE_HEAL;
         let spawned = if owned_plain {
-            let d = crate::projectile::proj_data(kind).expect("the rowed marker");
             app.projectiles.spawn_hostile_ai_owned(
                 kind,
                 app.local_id as u8,
-                Vec2::new(sx - d.w * 0.5, sy - d.h * 0.5),
+                Vec2::new(sx, sy),
                 Vec2::new(svx, svy),
                 dmg,
                 0.0,
@@ -10681,18 +10744,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // slot + 1, the missile's 20-tick arming delay, the Deerclops' ice
     // spike's scale factor and the Insanity Shadow's variation age + angle.
     for (banner, shot) in ai_shots {
-        // Keep-one merge of the union's copies: the scythe centring, the Djinn
-        // knockback, the Betsy/Dark Mage owner, the ice-mist and the
-        // 526/empress owned arms all ride this single per-shot pass.
-        let (sx, sy) = if shot.kind == crate::projectile::FLAMING_SCYTHE {
-            let d = crate::projectile::proj_data(shot.kind);
-            (
-                shot.x - d.map_or(0.0, |d| d.w) * 0.5,
-                shot.y - d.map_or(0.0, |d| d.h) * 0.5,
-            )
-        } else {
-            (shot.x, shot.y)
-        };
+        // The C# `NewProjectile` stores the passed point as the
+        // projectile's CENTRE (`Projectile.cs:10876-10877`), and every
+        // NPC arm passes a centre/muzzle; the port's `spawn_hostile*`
+        // takes the top-left. One conversion for every kind (the v1 only
+        // converted the scythe/ice-mist/owned rows, leaving the rest half
+        // a box off).
+        let (sx, sy) = new_projectile_pos(shot.kind, shot.x, shot.y);
         // W4-f42 \u2014 the Djinn curse passes KnockBack 1f (`NPC.cs:21155`).
         let kb = if shot.kind == crate::projectile::DESERT_DJINN_CURSE {
             1.0
@@ -10704,12 +10762,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let owned_owner = shot.kind == 526
             || crate::projectile_ai_empress::handles(shot.kind);
         let slot = if shot.kind == crate::projectile::CULTIST_BOSS_ICE_MIST {
-            let row = crate::projectile::proj_data(shot.kind);
-            let (hw, hh) = row.map_or((30.0, 30.0), |d| (d.w * 0.5, d.h * 0.5));
             app.projectiles.spawn_hostile_ai_owned(
                 shot.kind,
                 app.local_id as u8,
-                Vec2::new(shot.x - hw, shot.y - hh),
+                Vec2::new(sx, sy),
                 Vec2::new(shot.vx, shot.vy),
                 shot.damage,
                 kb,
@@ -10721,12 +10777,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             || shot.kind == crate::projectile::DARK_MAGE_HEAL
         {
             // W4-d14 \u2014 Betsy's breath + the Dark Mage markers pass
-            // `Owner: Main.myPlayer` and the CENTRE (`Projectile.cs:10876-10877`).
-            let d = crate::projectile::proj_data(shot.kind).expect("the rowed marker");
+            // `Owner: Main.myPlayer` (the centre conversion rode the loop head).
             app.projectiles.spawn_hostile_ai_owned(
                 shot.kind,
                 app.local_id as u8,
-                Vec2::new(shot.x - d.w * 0.5, shot.y - d.h * 0.5),
+                Vec2::new(sx, sy),
                 Vec2::new(shot.vx, shot.vy),
                 shot.damage,
                 kb,
@@ -32657,9 +32712,163 @@ mod w4_e24_banner_wiring_tests {
             assert_eq!(
                 a.rngs.stream(key),
                 b.rngs.stream(key),
-                "{} byte-equal — the banner chain drew nothing",
+                "{} byte-equal - the banner chain drew nothing",
                 key.name()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch3_brain_prepass_tests {
+    //! Batch 3 (owner playtest 2026-11-29) — the Brain of Cthulhu's
+    //! `NPC.crimsonBoss` state must be live BEFORE the per-NPC AI loop
+    //! (`NPC.cs:32372`, `:32557-32570`); the v1 wrote it at the end of the
+    //! tick, so the Brain's first tick latched the retreat while its
+    //! Creepers froze.
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn app_arena() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 200, 120);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 1500.0;
+        p.y = 1000.0;
+        p.zones.crimson = true;
+        app.player = Some(p);
+        app
+    }
+
+    fn brain(x: f32, y: f32) -> Npc {
+        let mut b = Npc::new(NpcKind::BrainOfCthulhu, x, y, 1, 0.0);
+        b.hp = b.max_hp;
+        b.target = 0;
+        b
+    }
+
+    /// The pre-pass spawns the 20 Creepers, publishes the live count and
+    /// raises the shield before the first AI tick; the Brain therefore
+    /// stays in the orbit phase (`ai[0] >= 0`) instead of latching the
+    /// retreat on the default 0 count.
+    #[test]
+    fn batch3_the_brain_does_not_retreat_on_its_first_tick() {
+        let mut app = app_arena();
+        app.npcs.push(brain(1000.0, 1000.0));
+        update_npcs(&mut app, 1.0 / 60.0);
+        let b = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::BrainOfCthulhu)
+            .expect("the brain lives");
+        assert!(
+            b.ai[0] >= 0.0,
+            "the orbit phase holds while the swarm lives (got ai[0] = {})",
+            b.ai[0]
+        );
+        assert!(b.brain_local[2] > 0.0, "the live count is published pre-AI");
+        assert!(b.dont_take_damage, "the shield is up with the swarm");
+        let creepers = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Creeper && n.hp > 0)
+            .count();
+        assert_eq!(creepers, 20, "the swarm spawned once");
+    }
+
+    /// The brain-gone path (`NPC.crimsonBoss < 0`, `NPC.cs:32659-32664`):
+    /// the Creepers disappear with the Brain rather than staying frozen.
+    #[test]
+    fn batch3_the_creepers_disappear_with_the_brain() {
+        let mut app = app_arena();
+        app.npcs.push(brain(1000.0, 1000.0));
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(app.npcs.iter().any(|n| n.kind == NpcKind::Creeper));
+        for n in app.npcs.iter_mut() {
+            if n.kind == NpcKind::BrainOfCthulhu {
+                n.hp = 0;
+            }
+        }
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::Creeper),
+            "no brain -> the Creepers deactivate"
+        );
+        assert!(!app.world.brain_present, "crimsonBoss cleared");
+    }
+
+    /// The Brain's teleport (`ai[0] == 1`, `NPC.cs:32581-32591`) keeps the
+    /// swarm anchored/following: `brain_present` stays true and the
+    /// Creepers' centre tracks the published anchor after the pass.
+    #[test]
+    fn batch3_the_creepers_follow_the_blinking_brain() {
+        let mut app = app_arena();
+        let mut b = brain(1000.0, 1000.0);
+        b.ai[0] = 1.0;
+        b.ai[1] = 80.0; // the teleport tile x
+        b.ai[2] = 70.0; // the teleport tile y
+        app.npcs.push(b);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(app.world.brain_present, "the anchor survives the blink");
+        // The post-AI pass re-publishes the integrated centre.
+        let b = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::BrainOfCthulhu)
+            .unwrap();
+        let (cx, cy) = b.center();
+        assert_eq!((app.world.brain_x, app.world.brain_y), (cx, cy));
+    }
+
+    /// `Projectile.cs:10876-10877` — `NewProjectile` stores its arguments
+    /// as the projectile CENTRE, so the Retinazer's laser (4x4) spawns at
+    /// `muzzle - (2, 2)` in the port's top-left space. Before the fix the
+    /// drain passed the raw centre, the owner's "fires from an offset".
+    #[test]
+    fn batch3_the_retinazer_laser_origin_is_the_new_projectile_centre() {
+        assert_eq!(
+            new_projectile_pos(crate::projectile::EYE_LASER, 100.0, 200.0),
+            (98.0, 198.0),
+            "the 4x4 EyeLaser: position = muzzle - half the box"
+        );
+        assert_eq!(
+            new_projectile_pos(crate::projectile::DESTROYER_LASER, 100.0, 200.0),
+            (98.0, 198.0),
+            "the 4x4 DeathLaser shares the centring"
+        );
+        assert_eq!(
+            new_projectile_pos(crate::projectile::BOMB_SKELETRON, 100.0, 200.0).0,
+            100.0 - crate::projectile::proj_data(crate::projectile::BOMB_SKELETRON)
+                .expect("the row")
+                .w
+                * 0.5
+        );
+    }
+
+    /// The Plantera chain state (`Main.cs:22383-22408`): every hook/tentacle
+    /// links to the body through `carrier_uid`, so the draw agent can walk
+    /// the Chain26/27 rope from the minion to `Main.npc[NPC.plantBoss]`.
+    #[test]
+    fn batch3_plantera_hooks_carry_the_body_uid() {
+        let mut app = app_arena();
+        let mut p = Npc::new(NpcKind::Plantera, 1000.0, 900.0, 1, 0.0);
+        p.hp = p.max_hp;
+        p.target = 0;
+        app.npcs.push(p);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let body = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Plantera)
+            .expect("the body lives");
+        let hooks: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::PlanterasHook)
+            .collect();
+        assert_eq!(hooks.len(), 3, "the first tick spawns the three hooks");
+        for h in hooks {
+            assert_eq!(h.carrier_uid, body.uid, "the chain links to the body");
         }
     }
 }

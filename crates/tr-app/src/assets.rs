@@ -866,6 +866,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "WallOfFlesh",
         "Chain12",
         "Chain4",
+        // fix12-boss-draw: the Plantera hook/tentacle chains
+        // (`TextureAssets.Chain26`/`Chain27`, `Main.cs:22408`/`:22441`)
+        // — 24x16 and 16x16 link strips.
+        "Chain26",
+        "Chain27",
         // The Destroyer's segments + the Probe (S1-D-3-wire-destroyer).
         "NPC_135",
         "NPC_136",
@@ -999,6 +1004,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // alongside NPC_127/131.
         "Bone_Eyes",
         "Bone_Laser",
+        // fix12-boss-draw: the Prime limbs' arm bones
+        // (`TextureAssets.BoneArm2` = `Images/Arm_Bone_2`, the
+        // `aiStyle 33..36` chain draw, `Main.cs:22810`) — 26x98.
+        "Arm_Bone_2",
         // W4-c6 style-59 — the Pumpking blade's two-link arm chain
         // (`TextureAssets.PumpkingArm`, `Main.cs:22693`): drawn from the
         // blade toward its carrier, one full-sheet quad per link.
