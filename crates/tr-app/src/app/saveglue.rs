@@ -434,17 +434,27 @@ impl App {
     /// from the name would re-run `GetPlayerPathFromName`'s existence walk
     /// and could jump onto a *different* same-named character. A session
     /// stand-in with no parked file falls back to the unsuffixed name path.
-    /// The inventory/stats halves stay the session's (the port's `.plr`
-    /// writer is the created-character one — the full live-state write is the
-    /// W4-f44 lane's; this seam owns the research/powers fields).
+    /// The live inventory is written back too: `App::new` now reads the
+    /// character file as the inventory/look source (the world `.trplayer`
+    /// mirror is no longer authoritative), so the grid + coin/ammo slots and
+    /// the favourite bits must ride this save or session pickups would be
+    /// lost on the next Play (`Player.SavePlayer`, `Player.cs:54700-54742`).
     fn save_player_plr(&self) {
-        let Some(draft) = self.session_draft.as_ref() else {
-            return; // no session character — nothing to save
-        };
+        // No active character (the boot backdrop, a front screen between
+        // selections) — nothing to write. A disk-backed card has no
+        // `session_draft`; it still saves under its bound `.plr` so the file
+        // stays the character's live inventory source.
+        if self.play_player.is_none() && self.session_draft.is_none() {
+            return;
+        }
+        let name = self.session_draft.as_ref().map_or_else(
+            || self.player_name.clone(),
+            |d| d.name.clone(),
+        );
         let Some(path) = self
             .play_player
             .clone()
-            .or_else(|| tr_core::save::player_path_for_name(&draft.name))
+            .or_else(|| tr_core::save::player_path_for_name(&name))
         else {
             return;
         };
@@ -530,14 +540,46 @@ impl App {
                 dialogues: f.dialogues,
             })
             .unwrap_or_default();
-        file.name = draft.name.clone();
-        file.difficulty = draft.difficulty;
+        file.name = name;
+        file.difficulty = self
+            .session_draft
+            .as_ref()
+            .map_or(file.difficulty, |d| d.difficulty);
         file.research = self.research.save_pairs();
         file.powers = crate::player_file::CreativePowersSave {
             godmode: self.creative_powers.god_mode(),
             far_placement: self.creative_powers.far_placement_range(),
             spawn_rate: self.creative_powers.slider(crate::creative::PowerId::SpawnRate),
         };
+        // `Player.SavePlayer`'s 58-slot walk (`Player.cs:55340-55362`'s
+        // read twin; the write order is `Serialize:54812-54833`): the live
+        // grid is `App.inventory` (50) and the port keeps coin/ammo slots in
+        // `EquipSlots`, matching the vanilla indices 50..54 / 54..58.
+        let mut live_inventory = [(0i32, 0i32, 0u8); 58];
+        for (i, slot) in self.inventory.iter().enumerate().take(crate::item::INV) {
+            if slot.kind != 0 && slot.count > 0 {
+                live_inventory[i] =
+                    (slot.kind as i32, slot.count as i32, slot.prefix as u8);
+            }
+        }
+        for (k, slot) in self.equip.coins.iter().enumerate() {
+            let i = crate::item::INV + k;
+            if slot.kind != 0 && slot.count > 0 {
+                live_inventory[i] =
+                    (slot.kind as i32, slot.count as i32, slot.prefix as u8);
+            }
+        }
+        for (k, slot) in self.equip.ammo.iter().enumerate() {
+            let i = crate::item::INV + crate::inv::COINS + k;
+            if slot.kind != 0 && slot.count > 0 {
+                live_inventory[i] =
+                    (slot.kind as i32, slot.count as i32, slot.prefix as u8);
+            }
+        }
+        file.inventory = live_inventory;
+        // `Item.favorited`'s bitfield (`Player.cs:54820-54824`): the live
+        // `favorite_slots` (grid + coins + ammo numbering) is the source.
+        file.inv_favorites = self.favorite_bits();
         if let Err(e) = crate::player_file::write_player_file(&path, &file) {
             log::warn!("player save failed: {e}");
         }

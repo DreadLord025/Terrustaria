@@ -2611,7 +2611,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         && app.place_down
         && !app.mine_down
         && app.mine_released
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && app.alt_function_use == 0
     {
         app.alt_function_use = 1;
@@ -2700,7 +2700,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         let holding_channel_item = registry::get(held.kind).is_some_and(|d| d.channel)
             && held.count > 0;
         let use_suppressed = !app.mine_down
-            || app.inventory_open
+            || app.mouse_interface_now()
             || app.map.as_ref().is_some_and(|m| m.open)
             || app.minimap_hover.is_some();
         // W4-d16 — the kite override (`Player.cs:42792-42794`): while the
@@ -2900,7 +2900,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // swing. A REFUSED summon (day gate, living boss) keeps re-checking each
     // action tick — the C# gate never consumes the tick on a refusal — so the
     // early return only covers the "not an action tick yet" wait.
-    if app.mine_down && !app.inventory_open {
+    if app.mine_down && !app.mouse_interface_now() {
         let held = app.inventory[app.selected];
         let is_summon = matches!(
             held.kind,
@@ -3291,7 +3291,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // lock never blocks the dismount itself — it runs BEFORE the use-start
     // refusal below, exactly like the C# order.
     let trying_to_use_item = app.mine_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && held.count > 0
         && crate::item::use_style(held.kind) != 0
         && (app.swing > 0.0 || app.mine_released);
@@ -3434,7 +3434,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `Player.ItemCheck`'s consumable arms: the food (buff 26/206/207,
     // gated by `CanUseItem`'s wellFed check `:14353`) and the drink family
     // (the healing/mana/buff potions — `potions.rs`, S1-P-i37).
-    if use_press_edge && held.count > 0 && !app.inventory_open {
+    if use_press_edge && held.count > 0 && !app.mouse_interface_now() {
         let def = registry::get(held.kind);
         if def.is_some_and(|d| d.consumable && matches!(d.buff_type, 26 | 206 | 207)) {
             let Some(def) = def else { unreachable!() };
@@ -3598,10 +3598,11 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         // switch lands). The i23 latch survives the aim refresh — only
         // the buffered-switch term drops it here (the release/CC/switch
         // clears run at the hoisted tick-head gate + the else-if below).
+        let mouse_interface = app.mouse_interface_now();
         let holding = holding_channel_item
             && app.mine_down
             && held_weapon
-            && !app.inventory_open
+            && !mouse_interface
             && !app.selection.has_buffered_change();
         if let Some(p) = app.player.as_mut() {
             if p.channel
@@ -3620,7 +3621,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // own kind — not the item id (S1-P-i20).
                 p.channel_shoot = registry::projectile(held.kind).unwrap_or(0);
                 p.channel_target = target;
-            } else if !p.channel && holding_channel_item && !held_weapon && app.mine_down && !app.inventory_open {
+            } else if !p.channel && holding_channel_item && !held_weapon && app.mine_down && !mouse_interface {
                 // The projectile-less channel items (the mounts'
                 // `StartChanneling()` `Player.cs:52941`, the parameterless
                 // overload — no cancel key; the fairy bell): the port's use
@@ -3653,7 +3654,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // only when no bobber is out. The pulley gate (`:52055-52058`) blocks
     // the whole use while roped.
     let held_pole = registry::get(held.kind).map_or(0, |d| d.fishing_pole);
-    if held_pole > 0 && app.mine_down && !app.inventory_open {
+    if held_pole > 0 && app.mine_down && !app.mouse_interface_now() {
         let pulley = app.player.as_ref().is_some_and(|p| p.pulley);
         if !pulley && fishing_use(app, held, world_pos, prev_mine_released && !prev_mine_down) {
             return;
@@ -3672,7 +3673,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         && app.mine_down
         && prev_mine_released
         && !prev_mine_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
     {
@@ -3695,7 +3696,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `Player.cs:43537-43541`) and otherwise falls through to the anchor
     // placement below. `CheckUsability` (`Projectile.cs:53468-53471`)
     // refuses EVERY new use while a kite lives — the launch gate reads it.
-    if held.count > 0 && kites::is_kite(held.kind) && !app.inventory_open {
+    if held.count > 0 && kites::is_kite(held.kind) && !app.mouse_interface_now() {
         let hold_out = kites::kite_hold_out(app, held);
         // The RMB channel arm — the port's alt-2 stand-in is the right
         // press edge (the M4-PROJ-8 convention); the latch then holds via
@@ -3723,7 +3724,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             return;
         }
     }
-    if app.mine_down && held_weapon && !app.inventory_open {
+    if app.mine_down && held_weapon && !app.mouse_interface_now() {
         // Weapons use LMB toward the cursor instead of mining. The shuriken
         // is not `autoReuse` (`Item.cs:1869-1885`): one throw per press edge
         // (`Player.cs:42733` `controlUseItem && releaseUseItem && itemAnimation == 0`).
@@ -4528,6 +4529,14 @@ fn fire_non_ammo_shot(
     } else {
         Vec2::new(pcx, pcy) + dir * 10.0
     };
+    // `Player.ItemCheck_Shoot`'s grappling-hook arm spawns at
+    // `RotatedRelativePoint(MountedCenter)` — the exact centre, with NO +10
+    // aim shift (`Player.cs:47196`/`:47229+`). The port's generic `+ dir*10`
+    // is the recorded boomerang-family deviation; the hook claw must not
+    // inherit it (the reported wrong-place spawn).
+    if crate::projectile::proj_data(proj).is_some_and(|d| d.ai_style == 7) {
+        spawn = Vec2::new(pcx, pcy);
+    }
     // S1-P-i28 — `if (sItem.type == 3094 || sItem.type == 3378 ||
     // sItem.type == 3543) pointPosition.Y = position.Y + height / 3`
     // (`Player.cs:47225-47228`): the two javelins throw from the upper third
@@ -6879,7 +6888,7 @@ fn melee_swing_tick(
     if app.mine_down
         && reuse_ready
         && !cursor_blocked
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && app.swing <= 0.0
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
@@ -7134,7 +7143,7 @@ fn item_use_arms(
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
         && app.mine_released
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && (held_weapon || !cursor_cell_is_tile_target(app, world_pos))
     {
         let ax = world_pos.x;
@@ -7237,7 +7246,7 @@ fn item_use_arms(
     // ignoreCursed = false, S1-P-i41) rides the same probe.
     if app.mine_down
         && held.count > 0
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
         && app.mine_released
@@ -7287,7 +7296,7 @@ fn item_use_arms(
     // projectile on the press edge and latches the channel. The projectile's
     // aiStyle-20 machine holds the animation (`SetDummyItemTime(2)`,
     // `Projectile.cs:25563`) and kills itself on the release (`:25549`).
-    if app.mine_down && !app.inventory_open && is_mining_tool {
+    if app.mine_down && !app.mouse_interface_now() && is_mining_tool {
         let _ = drill_channel_start(app, held, world_pos);
     }
     // The drill channel hold: while the drill projectile lives, the item
@@ -7296,12 +7305,12 @@ fn item_use_arms(
     // `itemAnimationMax = 3`, `Player.cs:4432-4441`). The port keeps the
     // swing alive at the same 2-tick value so the `toolTime == 0 &&
     // itemAnimation > 0` mining gate keeps firing every `useTime` ticks.
-    let drill_holding = drill_live(app, held) && app.mine_down && !app.inventory_open;
+    let drill_holding = drill_live(app, held) && app.mine_down && !app.mouse_interface_now();
     if drill_holding {
         app.swing = 2.0 * ONE_TICK_SECS;
         app.swing_max = 3.0 * ONE_TICK_SECS;
     }
-    if !app.inventory_open && is_mining_tool {
+    if !app.mouse_interface_now() && is_mining_tool {
         // S1-P-i31 — the hammer interaction (`ItemCheck_UseMiningTools`,
         // `Player.cs:45584-45644`). The C# order: the `poundRelease` clear
         // (`:45608-45615`, BEFORE the reach return), the mining action
@@ -7429,7 +7438,7 @@ fn item_use_arms(
     // through the same-NPC re-click (`talkNPC == i` declines the talk).
     if app.place_down
         && !prev_place_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && crate::chest::try_open_chest_at_cursor(app, world_pos)
     {
         return;
@@ -7439,12 +7448,12 @@ fn item_use_arms(
     // dispatch (the dresser has no `interact_at` interaction of its own).
     if app.place_down
         && !prev_place_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && crate::chest::try_open_dresser_at_cursor(app, world_pos)
     {
         return;
     }
-    if app.place_down && !prev_place_down && !app.inventory_open && interact_tile(app, tx, ty) {
+    if app.place_down && !prev_place_down && !app.mouse_interface_now() && interact_tile(app, tx, ty) {
         return;
     }
     // W4-d21 fold 2 — the pet right-click (`Main.TryPetting`,
@@ -7464,7 +7473,7 @@ fn item_use_arms(
     {
         let block = app.block_interaction_with_projectiles;
         let mut consumed = false;
-        if !app.inventory_open {
+        if !app.mouse_interface_now() {
             for i in 0..app.projectiles.slots().len() {
                 let press_edge = app.place_down && app.ui_right_release_latch;
                 if try_petting(app, i, world_pos, press_edge, block) {
@@ -7494,7 +7503,7 @@ fn item_use_arms(
     }
     if app.place_down
         && !prev_place_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && !shop_panel_hover
         && crate::world_sim::npcs::try_open_shop_at_cursor(app, world_pos)
     {
@@ -8154,7 +8163,7 @@ fn item_use_arms(
     if held_weapon
         && held.kind == 1156
         && app.mine_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && app.player.as_ref().is_some_and(|pl| pl.channel)
     {
         let in_flight = app
@@ -8183,7 +8192,7 @@ fn item_use_arms(
     // place route below must not run under it).
     if use_paint_tool(app, tx, ty, starting, inside_swing) {
         // The paint arm owns the timers; nothing below re-arms them.
-    } else if app.place_down && !app.inventory_open && (starting || inside_swing) {
+    } else if app.place_down && !app.mouse_interface_now() && (starting || inside_swing) {
     // W4-a8 — the placement arm takes the reach gate HERE (the C#
     // `PlaceThing_Tiles` `Player.cs:39721` / `PlaceThing_Walls` `:39602` /
     // `ItemCheck_UseWiringTools` `:46752` each open with
@@ -8191,7 +8200,7 @@ fn item_use_arms(
     // Simple-rectangle gate inside (`extract.rs`, `:41669`). The use-start
     // arms above (weapons/summons/sentries/potions) are NOT reach-gated —
     // the C# `:42733` start has no reach term.
-    if app.place_down && player_in_reach && !app.inventory_open && (starting || inside_swing) {
+    if app.place_down && player_in_reach && !app.mouse_interface_now() && (starting || inside_swing) {
         // The extractinator arm first (`PlaceThing`'s order, `Player.cs:39586-39597`:
         // `PlaceThing_ItemInExtractinator` runs before the tile/wall routes). It
         // consumes the tick on its own terms — `ApplyItemTime` makes the swing
@@ -8854,9 +8863,11 @@ fn item_use_visuals_tick(app: &mut App) {
         .map_or((def.width as f32, def.height as f32), |(_, w, h)| (w, h));
     // The rect: useStyle 1 through the swing placement + hitbox ports,
     // useStyle 3 through the thrust pair. The other styles park.
+    let mut item_location = [p.x, p.y];
+    let mut item_rotation = 0.0f32;
     let rect: Option<(i32, i32, i32, i32)> = match def.use_style {
         1 => {
-            let (loc, _) = crate::melee_swing::swing_item_placement(
+            let (loc, rot) = crate::melee_swing::swing_item_placement(
                 i32::from(held.kind),
                 anim,
                 anim_max,
@@ -8869,6 +8880,8 @@ fn item_use_visuals_tick(app: &mut App) {
                 frame_h,
                 0.0,
             );
+            item_location = loc;
+            item_rotation = rot;
             let r = crate::melee_swing::melee_hitbox(
                 i32::from(held.kind),
                 anim,
@@ -8945,6 +8958,35 @@ fn item_use_visuals_tick(app: &mut App) {
                 vx: p.vx,
                 vy: p.vy,
             };
+            // `player_dust_use` is the same `ItemCheck_EmitUseVisuals`
+            // snapshot for the dust-only arms (`Player.cs:44754-45046`).
+            let dust_state = crate::player_dust_use::ItemUseDustState {
+                rect_x: rx as f32,
+                rect_y: ry as f32,
+                rect_w: rw,
+                rect_h: rh,
+                direction: p.facing,
+                vx: p.vx,
+                vy: p.vy,
+                item_rotation,
+                item_location,
+                item_scale: scale,
+                grav_dir: 1.0,
+                melee_enchant: p.melee_enchant,
+                frost_burn: p.frost_burn,
+                magma_stone: p.magma_stone,
+                melee: def.melee,
+            };
+            // `:44756-44795` — the dust-only PRE arms, before the gore lane's
+            // 65/3065 arms (the module doc's source order).
+            crate::player_dust_use::item_use_dust_pre(
+                held.kind,
+                &dust_state,
+                &mut app.dust,
+                &spawn_ctx,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &app.world,
+            );
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             match held.kind {
                 65 => crate::player_gore_d::item65_use_gore(
@@ -8953,15 +8995,18 @@ fn item_use_visuals_tick(app: &mut App) {
                 3065 => crate::player_gore_d::item3065_use_gore(
                     &state, &mut app.gore, &mut app.dust, &spawn_ctx, rng, &app.world,
                 ),
-                1304 => crate::player_gore_d::item1304_use_gore(
-                    &state,
-                    &mut app.gore,
-                    rng,
-                    &app.world,
-                    gore_disabled,
-                ),
                 _ => {}
             }
+            // `:44818-44987` — the dust-only POST arms (after 65/3065, before
+            // the enchant-7 and 1304 gore arms).
+            crate::player_dust_use::item_use_dust_post(
+                held.kind,
+                &dust_state,
+                &mut app.dust,
+                &spawn_ctx,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &app.world,
+            );
             // `:44901-45008` — the meleeEnchant ladder's 7 arm (the
             // Confetti Flask): `melee && !noMelee && !noUseGraphic &&
             // meleeEnchant == 7`. The other enchant rows are dust-only
@@ -8975,6 +9020,25 @@ fn item_use_visuals_tick(app: &mut App) {
                     &spawn_ctx,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     &app.world,
+                );
+            }
+            // `:45009-45023` — the dust-only TAIL (enchant 8 + magmaStone),
+            // after the enchant-7 arm and before the 1304 gore arm.
+            crate::player_dust_use::item_use_dust_tail(
+                &dust_state,
+                &mut app.dust,
+                &spawn_ctx,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &app.world,
+            );
+            // `:45024+` — the 1304 gore arm (the gore lane's last arm).
+            if held.kind == 1304 {
+                crate::player_gore_d::item1304_use_gore(
+                    &state,
+                    &mut app.gore,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &app.world,
+                    gore_disabled,
                 );
             }
         }
@@ -19341,18 +19405,26 @@ mod tests {
         assert_eq!(app.mine_timer, 0.0);
     }
 
-    /// DW-1.5: opening the inventory mid-accumulation interrupts the same way.
+    /// Item 11 (`TriggersSet.cs:837-843`): the open inventory alone does NOT
+    /// interrupt the mining channel — only a pointer over the UI
+    /// (`mouseInterface`) does. The old test encoded the `Main.playerInventory`
+    /// gate that vanilla never applies to `controlUseItem`.
     #[test]
-    fn test_DW_1_5_opening_the_inventory_resets_the_mine_state() {
+    fn test_DW_1_5_opening_the_inventory_keeps_the_mine_state() {
         let w = object_world();
         let mut app = mining_app(w, 20, 20);
         mine_frames(&mut app, 10);
         assert_eq!(app.mine_target, Some((20, 20)));
         app.inventory_open = true;
+        assert!(!app.mouse_interface_now(), "the pointer is over the world");
         mine_frames(&mut app, 1);
         assert!(app.world.tile(20, 20).unwrap().active(), "tile intact");
-        assert_eq!(app.mine_target, None);
-        assert_eq!(app.mine_timer, 0.0);
+        assert_eq!(
+            app.mine_target,
+            Some((20, 20)),
+            "the grid being open does not clear the use input"
+        );
+        assert!(app.mine_timer > 0.0, "the dig keeps accumulating");
     }
 
     /// W4-g77 — the crack draw reads the LIVE i29 book, not the mining

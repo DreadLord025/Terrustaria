@@ -821,6 +821,18 @@ pub(crate) fn armor_set() -> Option<[u16; 3]> {
     })
 }
 
+/// `TR_SOCIAL_ARMOR=<set>` (app/mod.rs: the `equip.armor[10..12]` fill):
+/// the vanity/social armor column for the BUG-18 screenshot. Same four
+/// early-metal triples as `TR_ARMOR`; the draw override it exercises is
+/// `Player.cs:35765-35767`.
+pub(crate) fn social_armor_set() -> Option<[u16; 3]> {
+    static V: OnceLock<Option<[u16; 3]>> = OnceLock::new();
+    *V.get_or_init(|| {
+        let v = std::env::var("TR_SOCIAL_ARMOR").ok()?;
+        parse_armor_set(&v)
+    })
+}
+
 /// `TR_DYE=k1,k2,...`: the dye slots filled positionally (garbage and 0 leave
 /// the slot empty).
 pub(crate) fn dye_kinds() -> [u16; 10] {
@@ -1068,14 +1080,17 @@ pub(crate) fn hold_input() -> (bool, bool) {
     })
 }
 
-/// `TR_HOOK=<ProjectileID>`: the pinned grappling-hook type (default 13).
-pub(crate) fn hook_type() -> i32 {
-    static V: OnceLock<i32> = OnceLock::new();
+/// `TR_HOOK=<ProjectileID>`: an explicit screenshot/test pin for the
+/// grappling-hook projectile type. `None` (the default) means no hook is
+/// granted out of thin air — `QuickGrapple` must find an equipped hook item
+/// (`Player.QuickGrapple_GetItemToUse`, `Player.cs:6481-6500`), exactly like
+/// the source's null-item return (`:6320-6323`).
+pub(crate) fn hook_type() -> Option<i32> {
+    static V: OnceLock<Option<i32>> = OnceLock::new();
     *V.get_or_init(|| {
         std::env::var("TR_HOOK")
             .ok()
             .and_then(|v| v.parse::<i32>().ok())
-            .unwrap_or(13)
     })
 }
 

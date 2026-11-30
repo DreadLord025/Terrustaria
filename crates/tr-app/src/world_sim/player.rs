@@ -843,6 +843,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     let mut progression_events: Vec<u32> = Vec::new();
     let mut npc_buff_drain = false;
     let (scr_w, scr_h) = app.screen_size();
+    // `TriggersSet.cs:837-843` — snapshot `p.mouseInterface` BEFORE the
+    // `app.player.as_mut()` borrow; the quick-mount use gate reads it below
+    // (and the parry tail reads the same predicate, `:3739`).
+    let mouse_interface = app.mouse_interface_now();
     if let Some(p) = app.player.as_mut() {
         // `Player.cs:18802-18804`: `ResetEffects` clears the Actuation Rod's
         // lock ONLY while `releaseUseItem` rides. `releaseUseItem` is
@@ -1191,14 +1195,20 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `Player.QuickGrapple_GetItemToUse` (`Player.cs:6481-6500`): the
             // grapple slot (the misc-equip 4) first, then the inventory — the
             // first item whose `shoot` is a grappling hook. The C# returns
-            // when no hook item is held (`:6320-6323`); the port keeps the
-            // `TR_HOOK` pin as the stand-in for the granting items (M3-EQUIP-3),
-            // so the fire still happens without one.
+            // when no hook item is held (`:6320-6323`); `TR_HOOK` is only an
+            // explicit screenshot/test pin, never a default grant.
             let item_hook = crate::grapple::quick_grapple_item_kind(
                 &app.equip.misc_equips,
                 &app.inventory,
             );
-            let mut kind = item_hook.map(|(_, shoot)| shoot).unwrap_or(hook_type as u16);
+            if item_hook.is_none() && hook_type.is_none() {
+                // `:6320-6323` — no hook item: `QuickGrapple` returns before
+                // the budgets, the sound and the spawn.
+            } else {
+            let mut kind = item_hook
+                .map(|(_, shoot)| shoot)
+                .or_else(|| hook_type.map(|h| h as u16))
+                .unwrap_or(crate::projectile::HOOK);
             // `:6342-6398` — the budgets read the ORIGINAL `item.shoot` (`num`),
             // before the kind cycles rewrite it.
             let original_shoot = kind;
@@ -1306,6 +1316,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 p.facing,
             );
             } // the `:6399` fire gate — a refused budget skips the fire tail only
+            } // the no-hook-item early return (`:6320-6323`)
         }
         // The quick-mount key: the `controlMount` press edge (the menu's
         // "Mount R" row, `Main.cMount` default "R") fires `QuickMount`
@@ -1334,8 +1345,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `mouseInterface`/release/can-use halves fold into the editing
             // gate; the QuickMount dismounts-on-item-use refusal reads it).
             let held = app.inventory[app.selected];
+            // `TriggersSet.cs:837-843`: `controlUseItem` arms only when
+            // `!Main.blockMouse && !p.mouseInterface`. The inventory agent's
+            // `mouse_interface_now` is the port's `p.mouseInterface`
+            // (grid/chest/shop/crafting/hover surfaces), not the whole open
+            // inventory — items stay usable while the grid is open.
             let trying_to_use_item = app.mine_down
-                && !app.inventory_open
+                && !mouse_interface
                 && held.count > 0
                 && crate::item::use_style(held.kind) != 0;
             if let Some(kind) =
@@ -3736,7 +3752,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             && app.place_down
             && app.mine_released
             && !app.mine_down
-            && !app.inventory_open;
+            // `TriggersSet.cs:837-843` — `!p.mouseInterface`, the same
+            // predicate the use path reads; the open grid alone no longer
+            // blocks (only its hover surfaces / blockMouse do).
+            && !app.mouse_interface_now();
         // `shouldGuard` (`:31714-31718`): the general check AND the held
         // Brand of the Inferno (3823) / Bouncing Shield (4760), a
         // raisable shield, no mount, and (idle OR the right press).
@@ -5105,13 +5124,21 @@ mod tests {
         let mid = app.audio.played_count();
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.audio.played_count(), mid, "no re-fire while held");
-        // No granting item: the pin fires the hook but plays nothing.
+        // No granting item: `QuickGrapple_GetItemToUse` answers null and the
+        // C# returns (`:6320-6323`) — no hook, no sound.
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
         app.keys.insert(KeyCode::KeyG);
         let before = app.audio.played_count();
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.audio.played_count(), before, "no item, no UseSound");
+        assert!(
+            !app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.owner == app.local_id as u8),
+            "no item, no hook spawn"
+        );
     }
 
     /// W4-c14 - the petrify-transition Dig-0 (`Player.cs:25219-25235`):
@@ -5203,6 +5230,14 @@ mod tests {
     fn the_quick_grapple_keeps_a_mount_inside_can_use_hooks() {
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
+        // The C# needs an equipped hook item; TR_HOOK is no longer a
+        // default grant (`QuickGrapple_GetItemToUse`).
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 84,
+            name: "Grappling Hook",
+            count: 1,
+            prefix: 0,
+        };
         // The row 54 is in the set.
         app.player.as_mut().unwrap().set_mount(54, false);
         app.keys.insert(KeyCode::KeyG);
@@ -5219,6 +5254,12 @@ mod tests {
     fn the_quick_grapple_dismounts_a_mount_outside_can_use_hooks() {
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 84,
+            name: "Grappling Hook",
+            count: 1,
+            prefix: 0,
+        };
         // The Unicorn (10) is not in the set.
         app.player.as_mut().unwrap().set_mount(10, false);
         app.keys.insert(KeyCode::KeyG);

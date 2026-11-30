@@ -754,8 +754,12 @@ pub fn draw(
         .unwrap_or(SLOT_FALLBACK_PX);
     let mut hit = InventoryHit::default();
 
-    // `Main.cs:41016`: "Inventory" (`Lang.inter[4]`) at (40, 0), scale 1.
-    text::hud_text(r, lookups, 40.0, 0.0, 1.0, LABEL_COLOR, "Inventory");
+    // `Main.cs:41016`: `Lang.inter[4].Value` ("Inventory" in en-US,
+    // "Инвентарь" in ru-RU) at (40, 0), scale 1. The C# reads the active
+    // culture's `LegacyInterface.4` row; the port resolves it through the
+    // `LanguageManager` (`lang::inter`, `Lang.cs:485`).
+    let inventory_label = crate::lang::inter(4);
+    text::hud_text(r, lookups, 40.0, 0.0, 1.0, LABEL_COLOR, &inventory_label);
 
     // `Main.cs:41022-41039`: the 10x5 grid, context 0, index = slot.
     for i in 0..GRID_COLS {
@@ -812,8 +816,10 @@ pub fn draw(
         }
     }
 
-    // `Main.cs:41748-41751`: "Coins" (`Lang.inter[26]`) at (496, 84), scale 0.75.
-    text::hud_text(r, lookups, 496.0, 84.0, 0.75, LABEL_COLOR, "Coins");
+    // `Main.cs:41748-41751`: `Lang.inter[26].Value` ("Coins" / "Монеты") at
+    // (496, 84), scale 0.75.
+    let coins_label = crate::lang::inter(26);
+    text::hud_text(r, lookups, 496.0, 84.0, 0.75, LABEL_COLOR, &coins_label);
     // `Main.cs:41752-41764`: coins at x 497, context 1, scale 0.6, index -1.
     for k in 0..crate::inv::COINS {
         let y = coin_ammo_y(k, COIN_SCALE);
@@ -844,8 +850,10 @@ pub fn draw(
         }
     }
 
-    // `Main.cs:41766-41769`: "Ammo" (`Lang.inter[27]`) at (532, 84), scale 0.75.
-    text::hud_text(r, lookups, 532.0, 84.0, 0.75, LABEL_COLOR, "Ammo");
+    // `Main.cs:41766-41769`: `Lang.inter[27].Value` ("Ammo" / "Снаряды") at
+    // (532, 84), scale 0.75.
+    let ammo_label = crate::lang::inter(27);
+    text::hud_text(r, lookups, 532.0, 84.0, 0.75, LABEL_COLOR, &ammo_label);
     // `Main.cs:41770-41782`: ammo at x 534, context 2, scale 0.6, index -1.
     for k in 0..crate::inv::AMMO {
         let y = coin_ammo_y(k, AMMO_SCALE);
@@ -1261,33 +1269,39 @@ pub fn draw(
     // (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`) and the favorited arm
     // swaps to `Inventory_Back19` (`:2155-2158`).
     if let Some((slots, chest)) = bank {
+        // `ChestUI.cs:143-158`: the Piggy Bank / Safe rows are `Lang.inter[32]`
+        // / `Lang.inter[33]`; the Defender's Forge (3813) and Void Vault
+        // (4076) read `Lang.GetItemNameValue` (`lang::item_name`).
         let title = match chest {
-            -2 => "Piggy Bank",
-            -3 => "Safe",
-            -4 => "Defender's Forge",
-            _ => "Void Vault",
+            -2 => crate::lang::inter(32),
+            -3 => crate::lang::inter(33),
+            -4 => crate::lang::item_name(3813),
+            _ => crate::lang::item_name(4076),
         };
         let context = if chest == -5 { 32 } else { 4 };
-        text::hud_text(r, lookups, 40.0, BANK_PIVOT_Y + m_h - 14.0, 0.85, LABEL_COLOR, title);
+        text::hud_text(r, lookups, 40.0, BANK_PIVOT_Y + m_h - 14.0, 0.85, LABEL_COLOR, &title);
         // The transfer button row (`ChestUI.DrawButton`, `ChestUI.cs:187-228`):
         // the labels stacked top-to-bottom, 26 px apart — the vanilla sits at
         // x 506 right of the columns; the port's panel-fidelity parks the row
         // under the title. RenameChest (5) is bank-hidden (:198 — `chest <
         // -1`); the port's no-world-chest UI shows 0-3 + Sort (4, W4-g56 —
         // `ItemSorting.SortChest` covers every container kind,
-        // `ItemSorting.cs:1629-1653`).
-        for (id, label) in [
-            (0u8, "Loot All"),
-            (1, "Deposit All"),
-            (2, "Quick Stack"),
-            (3, "Restock"),
-            (4, "Sort"),
+        // `ItemSorting.cs:1629-1653`). `ChestUI.cs:208-228`: 0 `Lang.inter[29]`
+        // Loot All, 1 `[30]` Deposit All, 2 `[31]` Quick Stack, 3 `[82]`
+        // Restock, 4 `[122]` Sort.
+        for (id, key) in [
+            (0u8, 29usize),
+            (1, 30),
+            (2, 31),
+            (3, 82),
+            (4, 122),
         ] {
+            let label = crate::lang::inter(key);
             let p = bank_button_pos(id);
             let ready = hit.hovered.is_none()
                 && hit_test(mouse, p.x, p.y + m_h, 1.0, BANK_BUTTON_HIT[0]);
             let tint = if ready { [1.0; 4] } else { [0.85; 4] };
-            text::hud_text(r, lookups, p.x, p.y + m_h, 0.85, tint, label);
+            text::hud_text(r, lookups, p.x, p.y + m_h, 0.85, tint, &label);
             if ready {
                 hit.hovered = Some(HoverRef::BankButton(id));
             }

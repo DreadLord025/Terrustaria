@@ -51,6 +51,34 @@ fn xna_clamp(value: f32, min: f32, max: f32) -> f32 {
     value.min(max).max(min)
 }
 
+/// `Main.PreDrawMenu`'s `num` (`Main.cs:52283-52294`): the menu's UI scale is
+/// `screenHeight / 900f`, floored at 1 (`SettingDontScaleMainMenuUp` is a
+/// setting the port does not expose; vanilla's default is false). The C# then
+/// writes `Main.UIScale = num` and runs `PlayerInput.SetZoom_UI()`, which sets
+/// `Main.screenWidth/Height` to the *logical* size
+/// (`PlayerInput.cs:2502-2505`, `:2544-2552`). The menu's y anchors (`num2`,
+/// the logo's 100 px, `array4` rows) are logical pixels, exactly like the
+/// source.
+pub fn menu_ui_scale(screen_h: f32) -> f32 {
+    (screen_h / 900.0).max(1.0)
+}
+
+/// `PlayerInput.SetZoom_UI`'s pointer half (`PlayerInput.cs:2544-2552`):
+/// `Main.mouseX/Y = (int)(original * (1 / UIScale))`. The legacy menu hit
+/// tests run against its logical boxes, so the physical winit pointer divides
+/// by [`menu_ui_scale`] before [`crate::menu::Menu::update_hover`].
+pub fn menu_pointer(pos: glam::Vec2, screen_h: f32) -> glam::Vec2 {
+    pos / menu_ui_scale(screen_h)
+}
+
+/// The front-end grid (`Main.screenWidth/Height` after
+/// `PlayerInput.SetZoom_UI`, `PlayerInput.cs:2544-2552`): the real backbuffer
+/// divided by [`menu_ui_scale`]. Returns `(logical_w, logical_h, scale)`.
+pub fn front_grid(real_w: f32, real_h: f32) -> (f32, f32, f32) {
+    let scale = menu_ui_scale(real_h);
+    (real_w / scale, real_h / scale, scale)
+}
+
 /// The resolved box of one element — `UIElement.GetDimensionsBasedOnParentDimensions`
 /// (`UIElement.cs:306-323`) at **zero margins** (every P6 element leaves them 0).
 /// The full margin maths (`:317-318` inflate before the align shift, `Recalculate`
@@ -1192,5 +1220,32 @@ mod tests {
         assert!(l.wc_preview_size.iter().all(|s| s.is_none()));
         assert!(l.vk_shift.is_none());
         assert!(l.vk_backspace.is_none());
+    }
+
+    /// `Main.PreDrawMenu` (`Main.cs:52283-52294`): `num = screenHeight/900f`,
+    /// floored at 1; `PlayerInput.SetZoom_UI` (`PlayerInput.cs:2502-2505`,
+    /// `:2544-2552`) divides the physical pointer by it.
+    #[test]
+    fn the_menu_ui_scale_is_the_csharp_height_over_900() {
+        assert_eq!(menu_ui_scale(900.0), 1.0);
+        assert_eq!(menu_ui_scale(720.0), 1.0, "the < 1 floor");
+        assert_eq!(menu_ui_scale(1080.0), 1.2);
+        assert_eq!(menu_ui_scale(1440.0), 1.6);
+        assert_eq!(menu_pointer(glam::Vec2::new(800.0, 450.0), 1440.0), glam::Vec2::new(500.0, 281.25));
+        assert_eq!(
+            menu_pointer(glam::Vec2::new(800.0, 450.0), 900.0),
+            glam::Vec2::new(800.0, 450.0),
+            "scale 1 is the identity"
+        );
+        // 16:10 monitor at 2560x1600: UIScale 1600/900 = 1.777..., logical
+        // 1440x900; the centre maps to the centre.
+        let (w, h, s) = front_grid(2560.0, 1600.0);
+        assert!((s - 1600.0 / 900.0).abs() < 1e-6);
+        assert!((w - 1440.0).abs() < 1e-4);
+        assert!((h - 900.0).abs() < 1e-4);
+        assert_eq!(
+            menu_pointer(glam::Vec2::new(1280.0, 800.0), 1600.0),
+            glam::Vec2::new(720.0, 450.0)
+        );
     }
 }

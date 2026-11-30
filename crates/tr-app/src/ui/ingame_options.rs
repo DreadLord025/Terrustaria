@@ -877,9 +877,30 @@ pub fn sync_display(app: &mut crate::app::App) {
     let size = window.inner_size();
     let fullscreen = window.fullscreen();
     let maximized = window.is_maximized();
+    let persisted = (
+        app.settings.display_width.max(1) as u32,
+        app.settings.display_height.max(1) as u32,
+    );
+    let persisted_borderless = app.settings.window_borderless;
     let d = &mut app.ingame_options.display;
     d.fullscreen = fullscreen.is_some();
-    d.borderless = matches!(fullscreen, Some(winit::window::Fullscreen::Borderless(_)));
+    if fullscreen.is_some() {
+        // `PendingResolutionWidth/Height` outlive a world load; the port's
+        // `ingame_options` is rebuilt by `App::new`, so the persisted block is
+        // the surviving source while fullscreen.
+        d.width = persisted.0;
+        d.height = persisted.1;
+        d.borderless = persisted_borderless;
+    }
+    // `Main.screenBorderless` is a separate persisted flag (`Main.cs:4113`),
+    // not derivable from `IsFullScreen`: XNA's fullscreen is exclusive and the
+    // borderless form is a windowed decoration mode. While fullscreen the live
+    // pending bit is kept (entering/leaving fullscreen must not rewrite the
+    // windowed borderless preference); windowed reads the real form style
+    // (`FormBorderStyle.None`, `Main.cs:66281`/`:66404-66412`).
+    if fullscreen.is_none() {
+        d.borderless = live_borderless(false, window.is_decorated(), d.borderless);
+    }
     // The pending resolution only tracks the *windowed* size (the C# keeps
     // `PendingResolutionWidth/Height` while fullscreen).
     if fullscreen.is_none() && size.width > 0 && size.height > 0 {
@@ -891,6 +912,16 @@ pub fn sync_display(app: &mut crate::app::App) {
     // `Main.screenMaximized` (`Main.cs:4112`): a windowed, non-borderless
     // maximised window persists the flag.
     app.settings.window_maximized = maximized;
+}
+
+/// The live `Main.screenBorderless` readback: fullscreen (XNA exclusive in
+/// the C#, winit `Fullscreen` here) keeps the pending windowed preference
+/// untouched, while a windowed frame reads the form style
+/// (`FormBorderStyle.None`, `Main.cs:66281`/`:66404-66412`). Used by
+/// [`sync_display`] so re-entering the resolution page shows the retained
+/// borderless toggle instead of snapping it off.
+pub fn live_borderless(fullscreen: bool, decorated: bool, pending: bool) -> bool {
+    if fullscreen { pending } else { !decorated }
 }
 
 /// The monitor's usable modes, ascending by area — the port's stand-in for the
@@ -960,6 +991,9 @@ pub fn toggle_fullscreen(app: &mut crate::app::App) {
     };
     if window.fullscreen().is_some() {
         window.set_fullscreen(None);
+        // Back to the pending windowed form (`SetDisplayMode`'s
+        // `FormBorderStyle.Sizable` / `None` arms, `Main.cs:66404-66412`).
+        window.set_decorations(!app.ingame_options.display.borderless);
         let (w, h) = (
             app.ingame_options.display.width,
             app.ingame_options.display.height,
@@ -4180,5 +4214,19 @@ mod tests {
         assert_eq!(back.window_borderless, app.settings.window_borderless);
         assert_eq!(back.display_width, app.settings.display_width);
         assert_eq!(back.display_height, app.settings.display_height);
+    }
+
+    /// `Main.screenBorderless` is a separate persisted flag
+    /// (`Main.cs:4113`), not `IsFullScreen`: fullscreen keeps the pending
+    /// windowed preference, and a windowed frame reads the live form style.
+    #[test]
+    fn borderless_readback_keeps_the_live_windowed_preference() {
+        // Fullscreen: the pending bit survives (the bug: the page used to
+        // show it off after returning from fullscreen).
+        assert!(live_borderless(true, true, true));
+        assert!(!live_borderless(true, false, false));
+        // Windowed: the form style is the truth.
+        assert!(live_borderless(false, false, false));
+        assert!(!live_borderless(false, true, true));
     }
 }

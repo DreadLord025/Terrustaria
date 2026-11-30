@@ -490,11 +490,34 @@ impl App {
         if !self.inventory_open {
             return self.slot_at_mouse().is_some();
         }
+        // `Main.DrawInventory` (`Main.cs:41018-41020`): the whole grid
+        // bounding rect — not only the individual cells — sets
+        // `Main.player[Main.myPlayer].mouseInterface`. Every cell hit test
+        // still runs below (the per-cell `:41030-41037` arm).
+        let (sw, sh) = self.screen_size();
+        let _ = sh;
+        let grid_rect = [20.0, 20.0, 20.0 + 560.0 * 0.85, 20.0 + 280.0 * 0.85];
+        if crate::ui::in_rect(self.mouse_pos, grid_rect) {
+            return true;
+        }
         if self.slot_at_mouse().is_some()
             || self.coin_ammo_at_mouse().is_some()
             || self.shop_slot_at_mouse().is_some()
         {
             return true;
+        }
+        // `NewCraftingUI.Draw` (`NewCraftingUI.cs:395-400`): the whole
+        // `NewCraftingUI` state rect sets `Main.LocalPlayer.mouseInterface`
+        // while the modern panel is open (`base.IsMouseHovering`).
+        if self.crafting_open {
+            let l = crate::ui::crafting::layout(
+                Vec2::new(sw, sh),
+                crate::ui::crafting::title_width_for(&self.lookups),
+                false,
+            );
+            if crate::ui::in_rect(self.mouse_pos, l.state) {
+                return true;
+            }
         }
         let m_h = (self.screen_size().1 as f32 - 600.0) / 2.0;
         let chest_or_shop = self.open_container() >= 0 || self.shop_npc.is_some();
@@ -1243,9 +1266,71 @@ impl App {
         if !self.crafting_open {
             return false;
         }
-        // `:42301-42305`: the buttons releasing reset the focus click's
-        // lock and the held-repeat's recipe pin — `flag2 = Main.mouseLeft
-        // || Main.mouseRight` (`:42255`), so EITHER held button keeps them.
+        let (sw, sh) = self.screen_size();
+        let screen = Vec2::new(sw, sh);
+        // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
+        // the magnifier and the box panel toggle text input (`Click_SearchArea`
+        // `:222-228`), the cancel clears it (`:153-164`), and a press outside
+        // the search elements ends the input (`:239-245`). The headless keyboard
+        // seam (`app/loop.rs`, `UISearchBar.DrawSelf` `:145-167`) writes the
+        // typed characters into `journey.search` — the port's live text buffer —
+        // so the panel mirrors it into `crafting`'s singleton search store.
+        let over_search = ui::crafting::search_button_hit(screen, &self.lookups, self.mouse_pos)
+            || ui::crafting::search_box_hit(screen, &self.lookups, self.mouse_pos)
+            || ui::crafting::search_cancel_hit(screen, &self.lookups, self.mouse_pos);
+        if self.ui_left_press || self.ui_right_press {
+            if ui::crafting::search_cancel_hit(screen, &self.lookups, self.mouse_pos) {
+                // `:155-163`: non-empty clears + sound 11, empty is sound 12.
+                let had = !ui::crafting::search_text().is_empty();
+                ui::crafting::clear_search();
+                self.journey.search.clear();
+                self.audio.play(if had { "Menu_Close" } else { "Menu_Tick" });
+                self.journey.search_writing = false;
+                ui::crafting::set_search_focused(false);
+                self.ui_left_press = false;
+                self.ui_right_press = false;
+                return true;
+            }
+            if ui::crafting::search_button_hit(screen, &self.lookups, self.mouse_pos)
+                || ui::crafting::search_box_hit(screen, &self.lookups, self.mouse_pos)
+            {
+                // `:222-237`: a click on the magnifier/box toggles the input;
+                // the box's right click also clears (`SearchBox_OnRightClick`
+                // `:230-237`).
+                if self.ui_right_press
+                    && ui::crafting::search_box_hit(screen, &self.lookups, self.mouse_pos)
+                {
+                    ui::crafting::clear_search();
+                    self.journey.search.clear();
+                }
+                let now = !self.journey.search_writing;
+                if now {
+                    self.journey.search = ui::crafting::search_text();
+                }
+                self.journey.search_writing = now;
+                ui::crafting::set_search_focused(now);
+                self.ui_left_press = false;
+                self.ui_right_press = false;
+                return true;
+            }
+            if self.journey.search_writing && !over_search {
+                // `:242-245`: a press on no element ends the input.
+                self.journey.search_writing = false;
+                ui::crafting::set_search_focused(false);
+            }
+        }
+        if self.journey.search_writing {
+            // `UISearchBar.DrawSelf`'s `GetInputText` result (`:155-165`) —
+            // the keyboard seam appends into `journey.search`; mirror it.
+            ui::crafting::set_search_text(&self.journey.search);
+        } else if ui::crafting::search_focused() {
+            // `UISearchBar.DrawSelf`'s Enter/Escape arm (`:156-164`) stops the
+            // input in the keyboard seam; mirror the end-of-input here.
+            ui::crafting::set_search_focused(false);
+        }
+        // `Main.HoverOverCraftingItemButton` runs every held frame
+        // (`Main.cs:42252-42305`): the click edge selects the recipe, the
+        // held frames craft through the stack-split pacing.
         let held = self.mine_down || self.place_down;
         if !held {
             self.prevent_craft_click = false;
@@ -1338,26 +1423,56 @@ impl App {
             None,
             &gates,
         );
-        let available = self.craft_filters.shown(raw_available.clone());
-        let Some(idx) = ui::crafting::hit_test(
-            screen,
-            &self.lookups,
-            self.mouse_pos,
-            &available,
-            self.craft_scroll,
-        )
-        else {
-            return false;
+        // `NewCraftingUI.UpdateContents`'s `_filteredRecipes` (`:604-607`): the
+        // `EntryFilterer` applies the active tab AND the search query
+        // (`ItemFilters.BySearch`, `ItemFilters.cs:399-415`).
+        let tabbed = self.craft_filters.shown(raw_available.clone());
+        let available = ui::crafting::search_shown(&tabbed, &ui::crafting::search_text());
+        // `DrawChildren`'s craft slot (`NewCraftingUI.cs:456-459`): a click inside
+        // `DrawRecipeSlot(..., recipe.createItem, 42, vector, ...)`'s 52x52 hit
+        // rect runs `HandleCraftSlot(recipeEntry, 42)`. The entry is the selected
+        // recipe (`recipeEntry = _hoveredEntry ?? SelectedEntry`, `:448`), so the
+        // craft slot crafts the focused row; with no selection it is inert
+        // (`:449` skips the whole block).
+        let detail_click = ui::crafting::detail_slot_hit(screen, &self.lookups, self.mouse_pos);
+        let (idx, available_index) = if detail_click {
+            let Some(focus) = (self.focus_recipe >= 0).then_some(self.focus_recipe as usize)
+            else {
+                return true;
+            };
+            let Some(&raw_idx) = raw_available.get(focus) else {
+                return true;
+            };
+            // `UpdateContents` `:612-619` clears the selection once the focused
+            // recipe leaves the (tab/search) shown list — the slot then draws no
+            // recipe and the click is inert.
+            if !available.contains(&raw_idx) {
+                return true;
+            }
+            (raw_idx, focus as i32)
+        } else {
+            let Some(idx) = ui::crafting::hit_test(
+                screen,
+                &self.lookups,
+                self.mouse_pos,
+                &available,
+                self.craft_scroll,
+            )
+            else {
+                // `NewCraftingUI.Draw`'s `mouseInterface` (`:395-400`): a press
+                // on the panel that hit no recipe cell is swallowed, never the
+                // world's.
+                return ui::crafting::panel_hit(screen, &self.lookups, self.mouse_pos);
+            };
+            // `HandleCraftSlot` (`NewCraftingUI.cs:499-528`): the click on an
+            // unfocused cell selects it — `_selectedRecipeIndex = entry.index`
+            // (`:507`) and `Main.focusRecipe = entry.availableIndex` (`:510`),
+            // the RAW `availableRecipe` position (`UpdateContents` `:610`), NOT
+            // the recipe-table index (the W4-f23 index-space fix: with a filter
+            // active the shown position and the raw position diverge).
+            (idx, ui::crafting_grid::available_position(&raw_available, idx))
         };
         let recipe = &craft::RECIPES[idx];
-        // `HandleCraftSlot` (`NewCraftingUI.cs:499-528`): the click on an
-        // unfocused cell selects it — `_selectedRecipeIndex = entry.index`
-        // (`:507`) and `Main.focusRecipe = entry.availableIndex` (`:510`),
-        // the RAW `availableRecipe` position (`UpdateContents` `:610`), NOT
-        // the recipe-table index (the W4-f23 index-space fix: with a filter
-        // active the shown position and the raw position diverge).
-        let available_index =
-            ui::crafting_grid::available_position(&raw_available, idx);
         // `Main.cs:42256-42262` + `:42295-42299`: the first click on an
         // unfocused row selects it (`stackSplit = 15`, the click-consumed
         // lock, the MenuTick sound); the craft runs only on the focused row.
@@ -1524,7 +1639,10 @@ impl App {
             None,
             &gates,
         );
-        self.craft_filters.shown(raw)
+        // `UpdateContents` `:604-607`: the shown list is the tab narrowing THEN
+        // the search query (`ItemFilters.BySearch`).
+        let tabbed = self.craft_filters.shown(raw);
+        ui::crafting::search_shown(&tabbed, &ui::crafting::search_text())
     }
 
     /// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the craft grid:
@@ -2407,10 +2525,10 @@ impl App {
             return;
         }
         if self.achievements_open {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.front_screen_size();
             let screen = Vec2::new(sw, sh);
             // `OnActivate`'s `Main.gameMenu` arm decides the container's Top.
-            let game_menu = self.menu.is_some();
+            let game_menu = (self.menu.is_some() || self.front.is_some());
             let panel = ui::achievements::panel_rect(screen, game_menu);
             // `UIScrollbar.LeftMouseDown` — the handle grab or track jump.
             let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
@@ -2418,7 +2536,7 @@ impl App {
                 &panel,
                 rows.len(),
                 self.achievements_scroll,
-                self.mouse_pos,
+                self.front_pointer(),
             ) {
                 self.achievements_scroll = pos;
                 self.achievements_scroll_drag = drag;
@@ -2426,7 +2544,7 @@ impl App {
                 return;
             }
             // The Back panel closes the state (`GoBackClick` -> `IngameFancyUI.Close()`).
-            if ui::achievements::back_hit(&panel, self.mouse_pos) {
+            if ui::achievements::back_hit(&panel, self.front_pointer()) {
                 self.achievements_open = false;
                 self.achievements_categories = [true; 4];
                 self.achievements_scroll = 0.0;
@@ -2436,7 +2554,7 @@ impl App {
                 return;
             }
             // `FilterList` — a toggle flips and the list rebuilds (`:163-175`).
-            if let Some(j) = ui::achievements::category_at(&panel, self.mouse_pos) {
+            if let Some(j) = ui::achievements::category_at(&panel, self.front_pointer()) {
                 self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:165`)
                 self.achievements_categories[j] = !self.achievements_categories[j];
                 // `FilterList` does NOT reset the scroll — `Recalculate`'s
@@ -2461,11 +2579,11 @@ impl App {
         let Some(offset) = self.achievements_scroll_drag else {
             return;
         };
-        let (sw, sh) = self.screen_size();
-        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), self.menu.is_some());
+        let (sw, sh) = self.front_screen_size();
+        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
         let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
         self.achievements_scroll =
-            ui::achievements::scrollbar_drag(&panel, rows.len(), offset, self.mouse_pos.y);
+            ui::achievements::scrollbar_drag(&panel, rows.len(), offset, self.front_pointer().y);
     }
 
     /// The achievements overlay's hover edge (`FadedMouseOver`,
@@ -2481,9 +2599,9 @@ impl App {
             self.achievements_handle_hover = false;
             return;
         }
-        let (sw, sh) = self.screen_size();
-        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), self.menu.is_some());
-        let hovered = ui::achievements::back_hit(&panel, self.mouse_pos);
+        let (sw, sh) = self.front_screen_size();
+        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
+        let hovered = ui::achievements::back_hit(&panel, self.front_pointer());
         if ui::elements::GroupOptionButtonState::hover_sound_tick(
             hovered,
             &mut self.achievements_back_sounded,
@@ -2497,7 +2615,7 @@ impl App {
             ui::achievements::list_rect(&panel)[3],
             ui::achievements::list_content_height(rows.len()),
             self.achievements_scroll,
-            self.mouse_pos,
+            self.front_pointer(),
             self.achievements_handle_hover,
         );
         self.achievements_handle_hover = hover;
@@ -2523,8 +2641,8 @@ impl App {
             .iter()
             .position(|&i| self.achievements.list[i].name == name)
             .unwrap_or(0);
-        let (sw, sh) = self.screen_size();
-        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), self.menu.is_some());
+        let (sw, sh) = self.front_screen_size();
+        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
         let list = ui::achievements::list_rect(&panel);
         // `Goto`'s `ViewPosition = _items[i].Top.Pixels` — the row's top in
         // the inner list (`row_rect`'s lattice), clamped to the scroll range.
@@ -2543,16 +2661,16 @@ impl App {
         if !self.achievements_open {
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let game_menu = self.menu.is_some();
+        let game_menu = self.menu.is_some() || self.front.is_some();
         let panel = ui::achievements::panel_rect(screen, game_menu);
         let list = ui::achievements::list_rect(&panel);
         // `UserInterface.Update` dispatches the wheel to `GetElementAt`
         // (`UserInterface.cs:219-221`): only a point over the inner list
         // reaches `UIList.ScrollWheel` (`UIList.cs:107-114`); a wheel over
         // the panel or the bar bubbles past the list - no scroll.
-        if !ui::achievements::wheel_target(&panel, self.mouse_pos) {
+        if !ui::achievements::wheel_target(&panel, self.front_pointer()) {
             return;
         }
         let rows = self
@@ -5051,13 +5169,15 @@ impl App {
     /// + `menuMode = 1`. `enter_front(CharSelect)` re-lists `Players/`
     /// (`Main.LoadPlayers`, `:4001-4032`) and parks the legacy menu. From
     /// there `CharPlay` opens the world select (`SelectPlayer`'s
-    /// `menuServer` arm, `:66234-66238`) and `WorldPlay` parks
-    /// `host_pending` (`app/flow.rs`) for `swap_world`'s menuMode 30.
+    /// `menuServer` arm, `:66234-66238`) and `WorldPlay` parks the selected
+    /// file on `host_world` and opens `menuMode = 30` (`app/flow.rs`); the
+    /// password submit (`Main.HostAndPlay`) is the load/enter.
     pub(crate) fn begin_host_and_play(&mut self) {
         // Assigned (not only set): a stale pending flag from a failed load
         // must not turn a later Play into a host.
         self.menu_server = true;
         self.host_pending = false;
+        self.host_world = None;
         self.enter_front(FrontScreen::CharSelect);
     }
 
@@ -5068,6 +5188,7 @@ impl App {
     pub(crate) fn begin_singleplayer(&mut self) {
         self.menu_server = false;
         self.host_pending = false;
+        self.host_world = None;
         self.enter_front(FrontScreen::CharSelect);
     }
 
@@ -5366,6 +5487,37 @@ impl App {
     /// NOTHING (`LegacySoundPlayer.cs:750-758`); the failure arm keeps the
     /// menu with its error and plays nothing.
     pub(crate) fn start_hosting(&mut self, port: u16, password: String) {
+        // `Main.HostAndPlay` (`Main.cs:51972-52018`): the selected world is
+        // loaded HERE, after the password submit — `UIWorldListItem.PlayGame`
+        // only opened `menuMode = 30` (`UIWorldListItem.cs:368-375`). Vanilla
+        // runs `WorldGen.serverLoadWorld` then `Netplay.StartServer`; the
+        // port's synchronous swap stands in for the load ladder, so the
+        // server starts on the live world.
+        if self.host_pending {
+            if let Some(path) = self.host_world.clone() {
+                // The swap must not re-open the password page; the submit is
+                // consuming the park (the fresh `App::new` defaults both).
+                self.host_pending = false;
+                if let Err(e) = self.swap_world(&path) {
+                    log::warn!("host world load failed: {e:#}");
+                    // Keep the park so a retry loads the same world.
+                    self.host_pending = true;
+                    if let Some(m) = self.menu.as_mut() {
+                        m.connecting = false;
+                        m.error = Some(format!("world load failed: {e:#}"));
+                    }
+                    return;
+                }
+            } else {
+                // The park half is missing (no path) — consume the flag so a
+                // later host cannot see a stale password intent.
+                self.host_pending = false;
+            }
+        } else {
+            // A stale park from a password Back must not leak into a direct
+            // host of the live/boot world.
+            self.host_world = None;
+        }
         match net::Server::start(port, password) {
             Ok(server) => {
                 log::info!("hosting on {}", server.addr());
@@ -8786,6 +8938,94 @@ mod s1_h_7_tests {
             .find(|s| s.kind == 8)
             .expect("the focused click crafted");
         assert_eq!(torches.count, 3, "one craft = three torches");
+    }
+
+    /// Task 10 — the crafting search is live: the magnifier/box toggles
+    /// `UISearchBar.IsWritingText`, the keyboard seam's characters
+    /// (`GetInputText`, `UISearchBar.cs:155-165`) narrow the shown grid through
+    /// `ItemFilters.BySearch`, and a click on the detail craft slot
+    /// (`NewCraftingUI.cs:456-459`) crafts the selected recipe.
+    #[test]
+    fn the_crafting_search_and_detail_slot_are_live() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+        app.journey.search.clear();
+        app.journey.search_writing = false;
+        let (sw, sh) = app.screen_size();
+        let l = ui::crafting::layout(
+            Vec2::new(sw, sh),
+            ui::crafting::title_width_for(&app.lookups),
+            false,
+        );
+        // The magnifier button (`UIWrappedSearchBar.cs:102-109`) toggles the
+        // input (`Click_SearchArea` `:222-228`).
+        app.mouse_pos = Vec2::new(l.search_button[0] + 2.0, l.search_button[1] + 2.0);
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks(), "the magnifier click is consumed");
+        assert!(app.journey.search_writing, "the magnifier focused the box");
+        assert!(ui::crafting::search_focused());
+        // The keyboard seam appends into `journey.search`; the panel mirrors
+        // it into its own `actualContents`.
+        let torch_name = crate::lang::item_name(8);
+        app.journey.search = torch_name.chars().take(4).collect();
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        assert_eq!(ui::crafting::search_text(), app.journey.search);
+        // The query narrows `_filteredRecipes` to the torch.
+        let visible = app.craft_shown_list();
+        assert!(
+            visible.iter().any(|&r| craft::RECIPES[r].create.0 == 8),
+            "the torch product survives its own name search"
+        );
+        // Focus the torch and click the 52x52 craft slot (`:456`): the
+        // `HandleCraftSlot(recipeEntry, 42)` arm crafts the focused row.
+        let adj = craft::scan_adjacent(&app.world, app.player.as_ref().unwrap(), (5, 3));
+        let in_range = craft::chests_in_range(
+            &app.world,
+            app.player.as_ref().unwrap(),
+            &app.world_chests,
+            false,
+        );
+        let raw = craft::available(
+            &app.inventory,
+            &app.equip,
+            &app.world_chests,
+            &in_range,
+            &adj,
+            &craft::Zones::default(),
+            None,
+            None,
+        );
+        app.focus_recipe = raw.iter().position(|&r| craft::RECIPES[r].create.0 == 8).unwrap() as i32;
+        app.mouse_pos = Vec2::new(l.detail[0] + 20.0, l.detail[1] + 20.0);
+        app.stack_split = 0;
+        app.prevent_craft_click = false;
+        app.current_recipe_being_crafted = -1;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks(), "the craft slot click is consumed");
+        assert!(
+            app.inventory.iter().any(|s| s.kind == 8),
+            "the craft slot crafted the focused torch"
+        );
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+        app.journey.search.clear();
+        app.journey.search_writing = false;
     }
 
     #[test]

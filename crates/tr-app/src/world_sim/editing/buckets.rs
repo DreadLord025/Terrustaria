@@ -106,7 +106,7 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
     // UseSound, so the start is silent). `item_time` is left alone — the C#
     // cadence is purely itemTime-driven across swing boundaries.
     if app.mine_down
-        && !app.inventory_open
+        && !app.mouse_interface_now()
         && app.swing <= 0.0
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
@@ -137,7 +137,7 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
     if super::ticks_of(app.item_time) > 0
         || app.swing <= 0.0
         || !app.mine_down
-        || app.inventory_open
+        || app.mouse_interface_now()
     {
         return true;
     }

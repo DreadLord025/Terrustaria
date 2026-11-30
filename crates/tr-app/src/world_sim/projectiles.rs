@@ -308,7 +308,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`MinimapFrame.cs:164`) all clear the use input, so the channel
     // drops behind them exactly like `update_editing`'s own gates
     // (S1-P-i09 — the old snapshot ignored them).
-    let use_input_live = !app.inventory_open
+    let use_input_live = !app.mouse_interface_now()
         && !app.map.as_ref().is_some_and(|m| m.open)
         && app.minimap_hover.is_none();
     let inputs = YoyoInputs {
@@ -3427,12 +3427,34 @@ mod s1_p_i09_yoyo_snapshot_tests {
         assert!(app.projectiles.slots()[0].ai[0] >= 0.0, "the hold keeps the flight");
     }
 
+    /// Item 11 — `TriggersSet.cs:837-843`: the open inventory alone never
+    /// clears `controlUseItem`; only `mouseInterface` (the pointer over the
+    /// UI) does. The old test encoded the pre-fix `Main.playerInventory`
+    /// gate.
     #[test]
-    fn s1_p_i09_the_open_inventory_releases_the_yoyo() {
+    fn s1_p_i09_the_open_inventory_keeps_the_yoyo_when_the_pointer_is_off_the_ui() {
         let mut app = yoyo_channel_app();
         app.inventory_open = true;
         update_projectiles(&mut app, 1.0 / 60.0);
-        assert_eq!(app.projectiles.slots()[0].ai[0], -1.0, "the inventory clears the use input");
+        assert!(
+            app.projectiles.slots()[0].ai[0] >= 0.0,
+            "the open inventory with the pointer over the world keeps the use input"
+        );
+    }
+
+    /// Item 11 — the pointer over the inventory grid sets `mouseInterface`,
+    /// so the channel DOES release (`TriggersSet.cs:837-843`).
+    #[test]
+    fn s1_p_i09_the_inventory_panel_hover_releases_the_yoyo() {
+        let mut app = yoyo_channel_app();
+        app.inventory_open = true;
+        app.mouse_pos = Vec2::new(30.0, 30.0); // inside the grid rect
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.projectiles.slots()[0].ai[0],
+            -1.0,
+            "the UI hover clears the use input"
+        );
         assert_eq!(app.projectiles.slots()[0].ai[1], 0.0);
     }
 

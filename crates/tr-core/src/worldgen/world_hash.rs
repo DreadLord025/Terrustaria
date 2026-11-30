@@ -1038,7 +1038,10 @@ mod tests {
     // (`pipeline::boot_statics`, Main.cs:7380/7633/7660/7675-7687/7710-7711)
     // keep the worldgen plant frames instead of the load-time block reframe,
     // so the stored frame fields (and this tripwire) move by design.
-    const SEED42_512: u32 = 1439021427;
+    // Re-pinned 2026-11-30: the Spreading Grass + Planting Trees water gates
+    // (underwater surface dirt stays dirt, no underwater tree) move the
+    // generated tile stream by design.
+    const SEED42_512: u32 = 1332016755;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1702,7 +1705,7 @@ mod tests {
     // Re-pinned 2026-11-29 for the same plant frame-important fix (see the
     // SEED42_512 note above): the generated plant frame fields are now the
     // C#-faithful ones, so this generator-output tripwire moves by design.
-    const DEFAULT_WORLD: u32 = 4135155558;
+    const DEFAULT_WORLD: u32 = 1812501322;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

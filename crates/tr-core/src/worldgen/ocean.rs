@@ -2437,6 +2437,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = TILE_CACTUS;
+            // `WorldGen.SquareTileFrame(num, num2 - 1)` (`WorldGen.cs:56665`).
+            crate::edit::square_tile_frame_gen_legacy(world, i, j - 1);
         }
     } else {
         // The cactus arm (`:56669-56813`): the walk up the column, the
@@ -2502,6 +2504,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                     let t = &mut world.tiles[idx];
                     t.flags |= FLAG_ACTIVE;
                     t.kind = TILE_CACTUS;
+                    // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56710`).
+                    crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
                 }
                 return;
             }
@@ -2531,11 +2535,15 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
+                // `WorldGen.SquareTileFrame(num - 1, num2)` (`:56752`).
+                crate::edit::square_tile_frame_gen_legacy(world, num - 1, num2);
             } else if num12 == 1 && flag2 {
                 let idx = world.index(num + 1, num2);
                 let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
+                // `WorldGen.SquareTileFrame(num + 1, num2)` (`:56762`).
+                crate::edit::square_tile_frame_gen_legacy(world, num + 1, num2);
             } else if num6 < rng.range(2, 8) {
                 let l = world.index(num - 1, num2 - 1);
                 let r = world.index(num + 1, num2 - 1);
@@ -2546,6 +2554,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                     let t = &mut world.tiles[up];
                     t.flags |= FLAG_ACTIVE;
                     t.kind = TILE_CACTUS;
+                    // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56772`).
+                    crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
                 }
             }
         } else {
@@ -2562,6 +2572,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[up];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
+                // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56789`).
+                crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
             }
         }
     }

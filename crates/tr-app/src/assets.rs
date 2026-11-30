@@ -866,6 +866,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "WallOfFlesh",
         "Chain12",
         "Chain4",
+        // `TextureAssets.Chain` (`Images/Chain`): the grappling hooks'
+        // aiStyle-7 chain link (`Main.DrawProj`, `Main.cs:29200-29229`).
+        "Chain",
         // fix12-boss-draw: the Plantera hook/tentacle chains
         // (`TextureAssets.Chain26`/`Chain27`, `Main.cs:22408`/`:22441`)
         // — 24x16 and 16x16 link strips.

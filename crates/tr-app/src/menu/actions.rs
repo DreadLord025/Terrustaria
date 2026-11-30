@@ -484,7 +484,7 @@ impl Menu {
     /// Shared body of [`Act::Nav`] / [`Act::PickColor`].
     pub(super) fn nav_to(&mut self, page: Page) {
         self.page = page;
-        self.selected = 0;
+        self.selected = self.first_selectable();
         // menuMode 3000's credits roll starts at the top on every entry
         // (`Main.cs:48967-48969` re-activates the sky event).
         if page == Page::Credits {
@@ -654,14 +654,14 @@ impl Menu {
         match code {
             K::ArrowUp | K::KeyW => {
                 if count > 0 {
-                    self.selected = (self.selected + count - 1) % count;
+                    self.selected = self.next_selectable(self.selected, -1);
                     self.focus_keyboard = true;
                 }
                 return Action::None;
             }
             K::ArrowDown | K::KeyS => {
                 if count > 0 {
-                    self.selected = (self.selected + 1) % count;
+                    self.selected = self.next_selectable(self.selected, 1);
                     self.focus_keyboard = true;
                 }
                 return Action::None;

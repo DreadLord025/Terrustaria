@@ -1,4 +1,4 @@
-//! The character creation screen (`Main.menuMode == 888`'s
+﻿//! The character creation screen (`Main.menuMode == 888`'s
 //! `UICharacterCreation`): the 500x384 root, the animated 80x80 player
 //! preview, the ten-slot categories bar, the Info / HSL / Hairstyles /
 //! Cloth-styles middle menus and the Back/Create pair — a faithful immediate
@@ -28,7 +28,8 @@ use tr_render::SpriteRenderer;
 use crate::render::BgTex;
 use crate::render::entities::PlayerAssets;
 use crate::render::player_layers::{
-    flip_uv, front_arm_cell, hair_uv, player_cell_uv, player_frame_uv,
+    flip_uv, front_arm_cell, hair_uv, headgear_composite_shift, player_cell_uv,
+    player_frame_uv,
 };
 
 use super::cards::fat_button_style;
@@ -217,6 +218,25 @@ pub struct CreationState {
     /// W4-g22 DOC-SWEEP — `UIColoredSlider._soundedUsage` (`:83-92`): the
     /// per-bar drag latch, 12 once per held-drag spell (`:85`).
     pub hsl_sounded: [bool; 3],
+    /// `UIScrollbar._viewPosition` (`UIScrollbar.cs:22`) for the hairstyle
+    /// list's bar (`MakeHairstylesMenu`, `UICharacterCreation.cs:274-282`).
+    /// The grid rows ride `-hair_scroll` exactly like `UIList.DrawSelf` moves
+    /// `_innerList.Top` (`UIList.cs:181`). The C# stores it on the
+    /// `UIScrollbar` element, which rides the screen state here.
+    pub hair_scroll: f32,
+    /// `UIScrollbar._isDragging` (`UIScrollbar.cs:24`): the handle-grab
+    /// latch; `LeftMouseDown` sets it, `LeftMouseUp` clears it (`:126-143`).
+    pub hair_drag: bool,
+    /// `UIScrollbar._dragYOffset` (`UIScrollbar.cs:25`): the pointer offset
+    /// inside the handle when the grab began (`:134-135`).
+    pub hair_drag_offset: f32,
+    /// `UIScrollbar._isHoveringOverHandle` (`UIScrollbar.cs:26`): the handle
+    /// hover latch, 12 on the false→true edge (`:117-119`).
+    pub hair_hover: bool,
+    /// The previous frame's `Main.mouseLeft` — the press edge that starts the
+    /// drag/jump, since the immediate-mode draw only sees the held state
+    /// (`UIScrollbar.LeftMouseDown` is a press event).
+    pub hair_mouse_was_down: bool,
 }
 
 impl CreationState {
@@ -237,6 +257,11 @@ impl CreationState {
             pitch_already_hovered: false,
             hsl_hovered: [false; 3],
             hsl_sounded: [false; 3],
+            hair_scroll: 0.0,
+            hair_drag: false,
+            hair_drag_offset: 0.0,
+            hair_hover: false,
+            hair_mouse_was_down: false,
         }
     }
 }
@@ -339,31 +364,39 @@ pub fn hair_sheet_name(hair: i32) -> Option<String> {
     }
 }
 
+/// One `TextureAssets.Players[variant, part]` sheet via the
+/// `CopyVariant` chain ([`player_texture_source`]) — the draw-time name
+/// lookup [`variant_player_assets`] and the composite torso's true
+/// `Undershirt` piece (part 4, which [`PlayerAssets`] has no field for) share.
+fn player_part_sheet(r: &SpriteRenderer, variant: i32, part: u8) -> Option<BgTex> {
+    let v = variant.clamp(0, 11) as u8;
+    sheet_tex(
+        r,
+        &format!("Player_{}_{}", player_texture_source(v, part), part),
+    )
+}
+
 /// The [`PlayerAssets`] fields `render::entities::draw_player_preview` reads,
 /// resolved for one skin variant + hairstyle. Every other field stays `None`
 /// (the world draw's armor/accessory seams are not used by the creation
 /// preview).
 fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32) -> PlayerAssets {
-    let v = variant.clamp(0, 11) as u8;
-    let part = |p: u8| {
-        sheet_tex(
-            r,
-            &format!("Player_{}_{}", player_texture_source(v, p), p),
-        )
-    };
     PlayerAssets {
-        head: part(0),        // `PlayerTextureID.Head`
-        eye_whites: part(1),  // `PlayerTextureID.EyeWhites`
-        eyes: part(2),        // `PlayerTextureID.Eyes`
-        torso: part(3),       // `PlayerTextureID.Torso`
-        undershirt: part(5),  // `PlayerTextureID.Undershirt`
-        shirt: part(6),       // `PlayerTextureID.Shirt`
-        arm: part(7),         // `PlayerTextureID.Arm`
-        under_arm: part(8),   // `PlayerTextureID.UnderArm`
-        legs: part(10),       // `PlayerTextureID.Legs`
-        pants: part(11),      // `PlayerTextureID.Pants`
-        shoes: part(12),      // `PlayerTextureID.Shoes`
-        arm_shirt: part(13),  // `PlayerTextureID.ArmShirt`
+        head: player_part_sheet(r, variant, 0),       // `PlayerTextureID.Head`
+        eye_whites: player_part_sheet(r, variant, 1), // `PlayerTextureID.EyeWhites`
+        eyes: player_part_sheet(r, variant, 2),       // `PlayerTextureID.Eyes`
+        torso: player_part_sheet(r, variant, 3),      // `PlayerTextureID.TorsoSkin`
+        // Part 5 is `PlayerTextureID.Hands`, the under-skin layer drawn behind
+        // both arm stacks (`PlayerDrawLayers.cs:1297,1350`). The `Undershirt`
+        // torso piece is part 4, resolved separately in the composite draw.
+        undershirt: player_part_sheet(r, variant, 5),
+        shirt: player_part_sheet(r, variant, 6), // `PlayerTextureID.Shirt`
+        arm: player_part_sheet(r, variant, 7),   // `PlayerTextureID.ArmSkin`
+        under_arm: player_part_sheet(r, variant, 8), // `PlayerTextureID.ArmUndershirt`
+        legs: player_part_sheet(r, variant, 10), // `PlayerTextureID.LegSkin`
+        pants: player_part_sheet(r, variant, 11), // `PlayerTextureID.Pants`
+        shoes: player_part_sheet(r, variant, 12), // `PlayerTextureID.Shoes`
+        arm_shirt: player_part_sheet(r, variant, 13), // `PlayerTextureID.ArmShirt`
         hair: hair_sheet_name(hair).and_then(|name| sheet_tex(r, &name)),
         ..Default::default()
     }
@@ -402,6 +435,26 @@ pub fn cloth_style_preview_hair(draft_hair: i32, hair_picked: bool, style: i32) 
     }
 }
 
+/// The composite cells a fresh player's preview reads (`PlayerDrawSet.cs:
+/// 1937-2047`): `(torso, front shoulder, back shoulder, front arm, back arm)`.
+/// `pt3 = (0,0)`, `pt2 = (0,1)`, `pt = (1,1)`; a female shifts those three by
+/// two rows (`:2040-2042`), while the arm cells come from
+/// [`front_arm_cell`]`(body)` and its `+2` back-arm twin (`:2034`).
+pub fn composite_preview_cells(
+    female: bool,
+    body: u32,
+) -> ((u32, u32), (u32, u32), (u32, u32), (u32, u32), (u32, u32)) {
+    let shift = if female { 2 } else { 0 };
+    let (arm_col, arm_row) = front_arm_cell(body);
+    (
+        (0, shift),
+        (0, 1 + shift),
+        (1, 1 + shift),
+        (arm_col, arm_row),
+        (arm_col, arm_row + 2),
+    )
+}
+
 /// The 40x56 `DrawPlayerHead` frame's top-left inside a 44x44 hair button.
 /// `UIHairStyleButton.DrawSelf` passes `dimensions.Center() + (-5, -5)`
 /// (`UIHairStyleButton.cs:55,74`); `BoringSetup` then offsets the head position
@@ -418,16 +471,20 @@ pub fn hair_head_rect(button: [f32; 4]) -> [f32; 4] {
 /// the fixed `Player_0_*` set. Same layer order, tints, scale, anchor and
 /// animation row (`UICharacter.cs:97-130`); `flip` applies the
 /// `SpriteEffects.FlipHorizontally` the C# gets from `drawPlayer.direction`
-/// (`PlayerDrawHeadSet.cs:143-146`). Kept here (rather than extending the
-/// shared helper) so `ui/char_select.rs`'s card path is untouched.
+/// (`PlayerDrawHeadSet.cs:143-146`). `female` is `!Male`: the composite
+/// torso/shoulder cells sit two rows lower (`PlayerDrawSet.cs:2040-2042`).
+/// Kept here (rather than extending the shared helper) so
+/// `ui/char_select.rs`'s card path is untouched.
 fn draw_character_preview(
     r: &mut SpriteRenderer,
     assets: &PlayerAssets,
+    variant: i32,
     pos: [f32; 2],
     scale: f32,
     frame_row: u32,
     colors: &PreviewColors,
     flip: bool,
+    female: bool,
 ) -> u32 {
     let byte = |c: u8| c as f32 / 255.0;
     let skin = [
@@ -474,84 +531,261 @@ fn draw_character_preview(
         1.0,
     ];
 
-    let pos = [pos[0] - 10.0 * scale, pos[1] - 10.0 * scale];
+    // The fresh player has `body = 0`, and `PlayerDrawSet.CreateCompositeData`
+    // forces `usesCompositeTorso = true` for it (`PlayerDrawSet.cs:1937-1944`):
+    // the torso is a 9x4 composite sheet, not the bodyFrame strip.
+    let (torso_cell, front_shoulder_cell, back_shoulder_cell, front_arm_cell, back_arm_cell) =
+        composite_preview_cells(female, frame_row);
+    // The true `Undershirt` torso piece is part 4 (`PlayerTextureID.
+    // Undershirt`); `PlayerAssets::undershirt` is `Hands` (part 5), the arm
+    // under-skin layer.
+    let torso_undershirt = player_part_sheet(r, variant, 4);
+
+    let body_pos = [pos[0] - 10.0 * scale, pos[1] - 10.0 * scale];
     let size = [40.0 * scale, 56.0 * scale];
     let body = frame_row;
+    // `DrawPlayer_12_Skin_Composite`'s `OffsetsPlayerHeadgear - 2` shift
+    // (`PlayerDrawLayers.cs:1217-1219`) rides the torso and both arm stacks;
+    // legs and head do not.
+    let shift = headgear_composite_shift(body) * scale;
+    let torso_pos = [body_pos[0], body_pos[1] + shift];
+    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0), the
+    // X sign following `FlipHorizontally` (`PlayerDrawLayers.cs:4082-4090`).
+    let direction = if flip { -1.0 } else { 1.0 };
+    let back_pos = [
+        torso_pos[0] + 6.0 * direction * scale,
+        torso_pos[1] + 2.0 * scale,
+    ];
+    let front_pos = [torso_pos[0] - 5.0 * direction * scale, torso_pos[1]];
     let mut quads = 0;
-    let (arm_col, arm_row) = front_arm_cell(body);
     let frame_uv =
         |t: Option<&BgTex>, row: u32| t.map(|t| flip_uv(player_frame_uv(t, row), flip));
-    let cell_uv = |t: Option<&BgTex>, col: u32, row: u32| {
-        t.map(|t| flip_uv(player_cell_uv(t, col, row), flip))
+    let cell_uv = |t: Option<&BgTex>, cell: (u32, u32)| {
+        t.map(|t| flip_uv(player_cell_uv(t, cell.0, cell.1), flip))
     };
-    let mut part = |tex: Option<&BgTex>, uv: Option<[f32; 4]>, color: [f32; 4]| {
+    // The closure takes the renderer and counter by argument: the hair push
+    // below needs `r` directly, and a capturing closure would keep it
+    // borrowed until the last front-arm call.
+    let part = |r: &mut SpriteRenderer,
+                quads: &mut u32,
+                tex: Option<&BgTex>,
+                uv: Option<[f32; 4]>,
+                color: [f32; 4],
+                at: [f32; 2]| {
         if tex.is_some() {
             if let Some(uv) = uv {
-                r.push_ui_sprite(pos, size, uv, color);
-                quads += 1;
+                r.push_ui_sprite(at, size, uv, color);
+                *quads += 1;
             }
         }
     };
+
+    // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1211-1257`): the
+    // torso skin first, then the leg skin, then the back-arm stack
+    // (`DrawPlayer_12_SkinComposite_BackArmShirt`, `:1260-1393`).
     part(
+        r,
+        &mut quads,
+        assets.torso.as_ref(),
+        cell_uv(assets.torso.as_ref(), torso_cell),
+        skin,
+        torso_pos,
+    );
+    part(
+        r,
+        &mut quads,
         assets.legs.as_ref(),
         frame_uv(assets.legs.as_ref(), body),
         skin,
+        body_pos,
     );
     part(
+        r,
+        &mut quads,
+        assets.arm.as_ref(),
+        cell_uv(assets.arm.as_ref(), back_arm_cell),
+        skin,
+        back_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.undershirt.as_ref(),
+        cell_uv(assets.undershirt.as_ref(), back_arm_cell),
+        skin,
+        back_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.under_arm.as_ref(),
+        cell_uv(assets.under_arm.as_ref(), back_arm_cell),
+        undershirt,
+        back_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.arm_shirt.as_ref(),
+        cell_uv(assets.arm_shirt.as_ref(), back_arm_cell),
+        shirt,
+        back_pos,
+    );
+    // `DrawPlayer_13_Leggings` / `14_Shoes` (`:1412`, `:1709`): the legFrame
+    // strips, no composite shift.
+    part(
+        r,
+        &mut quads,
         assets.pants.as_ref(),
         frame_uv(assets.pants.as_ref(), body),
         pants,
+        body_pos,
     );
     part(
+        r,
+        &mut quads,
         assets.shoes.as_ref(),
         frame_uv(assets.shoes.as_ref(), body),
         shoes,
+        body_pos,
     );
+    // `DrawPlayer_17_TorsoComposite` (`:1937-1989`): with no chest armor the
+    // shirt sandwich is part 4 (undershirt) + part 6 (shirt) at the back
+    // shoulder cell and again at the torso cell. This is the chest garment.
     part(
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), arm_col, (arm_row + 2).min(3)),
-        skin,
-    );
-    part(
-        assets.torso.as_ref(),
-        cell_uv(assets.torso.as_ref(), 0, 0),
-        skin,
-    );
-    part(
-        assets.torso.as_ref(),
-        cell_uv(assets.torso.as_ref(), 0, 0),
+        r,
+        &mut quads,
+        torso_undershirt.as_ref(),
+        torso_undershirt
+            .as_ref()
+            .and_then(|t| cell_uv(Some(t), back_shoulder_cell)),
         undershirt,
+        torso_pos,
     );
     part(
+        r,
+        &mut quads,
         assets.shirt.as_ref(),
-        cell_uv(assets.shirt.as_ref(), 0, 0),
+        cell_uv(assets.shirt.as_ref(), back_shoulder_cell),
         shirt,
+        torso_pos,
     );
     part(
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), arm_col, arm_row),
-        skin,
+        r,
+        &mut quads,
+        torso_undershirt.as_ref(),
+        torso_undershirt
+            .as_ref()
+            .and_then(|t| cell_uv(Some(t), torso_cell)),
+        undershirt,
+        torso_pos,
     );
     part(
+        r,
+        &mut quads,
+        assets.shirt.as_ref(),
+        cell_uv(assets.shirt.as_ref(), torso_cell),
+        shirt,
+        torso_pos,
+    );
+    // `DrawPlayer_21_Head` (`:2036-2475`): head, eye whites, eyes, hair — the
+    // torso sandwich's `torsoOffset` is 0 for the standing preview.
+    part(
+        r,
+        &mut quads,
         assets.head.as_ref(),
         frame_uv(assets.head.as_ref(), body),
         skin,
+        body_pos,
     );
     part(
+        r,
+        &mut quads,
         assets.eye_whites.as_ref(),
         frame_uv(assets.eye_whites.as_ref(), body),
         eye_white,
+        body_pos,
     );
     part(
+        r,
+        &mut quads,
         assets.eyes.as_ref(),
         frame_uv(assets.eyes.as_ref(), body),
         eye,
+        body_pos,
     );
     if let Some(tex) = assets.hair.as_ref() {
         let uv = flip_uv(hair_uv(tex, body), flip);
-        r.push_ui_sprite(pos, [40.0 * scale, 54.0 * scale], uv, hair);
+        r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
         quads += 1;
     }
+    // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with no armor the
+    // front shoulder stack (skin + sleeves) draws at the body anchor, then the
+    // front arm stack at the composite front-arm offset.
+    part(
+        r,
+        &mut quads,
+        assets.arm.as_ref(),
+        cell_uv(assets.arm.as_ref(), front_shoulder_cell),
+        skin,
+        torso_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.under_arm.as_ref(),
+        cell_uv(assets.under_arm.as_ref(), front_shoulder_cell),
+        undershirt,
+        torso_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.arm_shirt.as_ref(),
+        cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell),
+        shirt,
+        torso_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.shirt.as_ref(),
+        cell_uv(assets.shirt.as_ref(), front_shoulder_cell),
+        shirt,
+        torso_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.arm.as_ref(),
+        cell_uv(assets.arm.as_ref(), front_arm_cell),
+        skin,
+        front_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.under_arm.as_ref(),
+        cell_uv(assets.under_arm.as_ref(), front_arm_cell),
+        undershirt,
+        front_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.arm_shirt.as_ref(),
+        cell_uv(assets.arm_shirt.as_ref(), front_arm_cell),
+        shirt,
+        front_pos,
+    );
+    part(
+        r,
+        &mut quads,
+        assets.shirt.as_ref(),
+        cell_uv(assets.shirt.as_ref(), front_arm_cell),
+        shirt,
+        front_pos,
+    );
     quads
 }
 
@@ -649,6 +883,15 @@ pub const VOICE_ICON_COLORS: [[u8; 4]; 4] = [
     [255, 105, 180, 255],
     [50, 205, 50, 255],
 ];
+
+/// `MakeClothStylesMenu`'s five preview-armor buttons (`:348-390`), in build
+/// order: the item texture each `UIColoredImageButton` carries
+/// (`Images/Item_271/5660/91/239/237`). Handler order is
+/// `EquipArmorNone/Hallowed/Silver/Formal/Swimming`; only the first sets a
+/// tint (`SetColor(this._player.hairColor)`, `:355`). The item sheets are
+/// already in the atlas (`assets::Lookups::item_icons`), so no asset change
+/// was needed.
+pub const ARMOR_BUTTON_ITEM_IDS: [u16; 5] = [271, 5660, 91, 239, 237];
 
 /// W4-e10 — `Main.CycleVoiceStyle` (`Main.cs:52377-52395`): find the variant's
 /// index in `VariantOrder` (0 when absent), add `offset`, wrap modulo 3 with
@@ -863,6 +1106,22 @@ pub fn difficulty_titles(k: usize) -> String {
     }
 }
 
+/// The wrapped description's max width — `UIText.InternalSetText` wraps at
+/// `GetInnerDimensions().Width` (`UIText.cs:178`), the highlight slice minus
+/// its `PaddingLeft = 20` / `PaddingRight = 20`
+/// (`UICharacterCreation.cs:906-922`). This is the `CreateWrappedText`
+/// width the source hands the description.
+pub fn difficulty_wrap_width(l: &Layout) -> f32 {
+    l.info_highlight[2] - 40.0
+}
+
+/// The description pen's Y — the `UIText` is `Top 15`, `Height 100%`,
+/// `VAlign 0.5` inside the highlight (so its top is `highlight.Y + 15`) and
+/// `DrawSelf` lifts the pen `2f * scale` (`UIText.cs:138`).
+pub fn difficulty_text_y(l: &Layout) -> f32 {
+    l.info_highlight[1] + 13.0
+}
+
 /// The difficulty row colours (`:889-910`): `Color.Cyan`, `Main.mcColor`,
 /// `Main.hcColor`, `Main.creativeModeColor`.
 pub const DIFFICULTY_COLORS: [[u8; 4]; 4] = [
@@ -994,6 +1253,121 @@ pub fn hair_button(grid: [f32; 4], i: usize) -> [f32; 4] {
         44.0,
         44.0,
     ]
+}
+
+/// The hair `UIList`'s live `UIScrollbar._viewSize` (`UIScrollbar.cs:43-47`):
+/// `UIList.UpdateScrollbar` passes `GetInnerDimensions().Height`
+/// (`UIList.cs:129-136`), i.e. the list rect minus its 4 px padding
+/// (`MakeHairstylesMenu`, `UICharacterCreation.cs:271-273`).
+pub fn hair_scroll_view(l: &Layout) -> f32 {
+    uistate::inner(l.hair_list, HAIR_LIST_PADDING)[3]
+}
+
+/// The hair `UIList`'s `_maxViewSize` (`UIScrollbar.cs:43-47`): the content
+/// element's pixel height, `48 * ceil(213/10)` (`UICharacterCreation.cs:284-
+/// 289`), which is exactly [`Layout::hair_grid`]'s height.
+pub fn hair_scroll_max(l: &Layout) -> f32 {
+    l.hair_grid[3]
+}
+
+/// The live hairstyle grid rect — [`Layout::hair_grid`] lifted by
+/// `UIScrollbar.GetValue` the way `UIList.DrawSelf` sets
+/// `_innerList.Top = -_scrollbar.GetValue()` (`UIList.cs:181`).
+pub fn hair_scrolled_grid(l: &Layout, scroll: f32) -> [f32; 4] {
+    [l.hair_grid[0], l.hair_grid[1] - scroll, l.hair_grid[2], l.hair_grid[3]]
+}
+
+/// One hair button under the live scroll position — the grid rect a click
+/// hits (the same rect [`draw_hairstyles_menu`] paints).
+pub fn hair_button_scrolled(l: &Layout, scroll: f32, i: usize) -> [f32; 4] {
+    hair_button(hair_scrolled_grid(l, scroll), i)
+}
+
+/// The C# `UIScrollbar` interaction (`UIScrollbar.cs:109-143`) for the
+/// hairstyle bar: drag while held, click-to-jump on a track press, hover-edge
+/// cue on the handle. Runs in the draw pass like the HSL/pitch bars (the
+/// screen's immediate-mode update). Returns whether the handle's false→true
+/// hover edge fired its `PlaySound(12)` (`:117-119`).
+pub fn hair_scroll_update(
+    state: &mut CreationState,
+    l: &Layout,
+    mouse: Vec2,
+    mouse_down: bool,
+) -> bool {
+    let view = hair_scroll_view(l);
+    let max = hair_scroll_max(l);
+    // `ViewPosition`'s clamp (`UIScrollbar.cs:34-38`).
+    state.hair_scroll = state.hair_scroll.clamp(0.0, (max - view).max(0.0));
+
+    // `LeftMouseDown` (`:126-143`) is a press event; the immediate draw only
+    // sees `Main.mouseLeft`, so the previous frame supplies the edge.
+    let pressed = mouse_down && !state.hair_mouse_was_down;
+    state.hair_mouse_was_down = mouse_down;
+    if !mouse_down {
+        // `LeftMouseUp` (`:145-149`).
+        state.hair_drag = false;
+    }
+    if pressed && in_rect(mouse, l.hair_scrollbar) {
+        let handle = panel::scrollbar_handle_at(l.hair_scrollbar, view, max, state.hair_scroll);
+        if in_rect(mouse, handle) {
+            // `_isDragging = true; _dragYOffset = mouse.Y - handle.Y` (`:134-135`).
+            state.hair_drag = true;
+            state.hair_drag_offset = mouse.y - handle[1];
+        } else {
+            // `:137-141` — the track press centres the handle under the pointer.
+            state.hair_scroll = panel::scrollbar_jump_value(
+                l.hair_scrollbar,
+                view,
+                max,
+                handle[3],
+                mouse.y,
+            );
+        }
+    }
+    if state.hair_drag && mouse_down {
+        // `DrawSelf`'s drag arm (`:109-112`).
+        state.hair_scroll = panel::scrollbar_drag_value(
+            l.hair_scrollbar,
+            view,
+            max,
+            state.hair_drag_offset,
+            mouse.y,
+        );
+    }
+
+    // `_isHoveringOverHandle` (`:114-120`): the handle hover latch and the
+    // 12 on the false→true edge.
+    let (hovering, edge) = panel::scrollbar_hover_tick(
+        l.hair_scrollbar,
+        view,
+        max,
+        state.hair_scroll,
+        mouse,
+        state.hair_hover,
+    );
+    state.hair_hover = hovering;
+    edge
+}
+
+/// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the hair grid:
+/// `_scrollbar.ViewPosition -= evt.ScrollWheelValue`, clamped by
+/// `UIScrollbar.ViewPosition` (`UIScrollbar.cs:34-38`). The list answers
+/// `ContainsPoint` with `true` (`UIList.cs:16-19`); the attached bar is an
+/// accepted wheel target like the other list screens
+/// (`char_select::wheel_target`). `delta` is the notch count the App's wheel
+/// arm carries (`char_select::WHEEL_STEP` px per notch). Returns whether the
+/// notch was the hair list's.
+pub fn hair_wheel(state: &mut CreationState, l: &Layout, mouse: Vec2, delta: i32) -> bool {
+    if middle_for(state.category) != MiddleMenu::Hairstyles {
+        return false;
+    }
+    let view = hair_scroll_view(l);
+    let max = hair_scroll_max(l);
+    if !in_rect(mouse, l.hair_list) && !in_rect(mouse, l.hair_scrollbar) {
+        return false;
+    }
+    state.hair_scroll = super::char_select::scroll_wheel(state.hair_scroll, delta, view, max);
+    true
 }
 
 /// `MakeCharPreview`'s `UICharacter.GetPlayerPosition` (`UICharacter.cs:122-130`):
@@ -2607,6 +2981,19 @@ pub fn click_cue(click: Click) -> Option<u32> {
 /// enter; `None` over anything silent (the plates' name button latches too
 /// — `UICharacterNameButton.cs:69` — id 100).
 pub fn hover_element(l: &Layout, category: usize, mouse: Vec2) -> Option<u32> {
+    hover_element_scrolled(l, category, mouse, 0.0)
+}
+
+/// [`hover_element`] at the live `UIScrollbar.ViewPosition` — the hair grid's
+/// rects ride `-scroll` (`UIScrollbar.cs:93`, `UIList.cs:181`), so the hover
+/// target and the painted row stay one rect once the list scrolls. The App's
+/// hover probe should pass `CreationState.hair_scroll`.
+pub fn hover_element_scrolled(
+    l: &Layout,
+    category: usize,
+    mouse: Vec2,
+    hair_scroll: f32,
+) -> Option<u32> {
     for id in CATEGORY_IDS {
         if in_rect(mouse, l.categories[id]) {
             return Some(id as u32); // `UIColoredImageButton.cs:95`
@@ -2636,7 +3023,7 @@ pub fn hover_element(l: &Layout, category: usize, mouse: Vec2) -> Option<u32> {
             let view = uistate::inner(l.hair_list, HAIR_LIST_PADDING);
             if in_rect(mouse, view) {
                 for (i, _) in HAIRSTYLES.iter().enumerate() {
-                    if in_rect(mouse, hair_button(l.hair_grid, i)) {
+                    if in_rect(mouse, hair_button_scrolled(l, hair_scroll, i)) {
                         return Some(20 + i as u32); // `UIHairStyleButton.cs:47`
                     }
                 }
@@ -2679,6 +3066,19 @@ pub fn hover_element(l: &Layout, category: usize, mouse: Vec2) -> Option<u32> {
 /// [`super::clipboard`] and the pure transforms in [`paste_hex`] /
 /// [`player_template`] / [`apply_player_template`] / [`randomize_player`].
 pub fn click_at(l: &Layout, category: usize, mouse: Vec2) -> Click {
+    click_at_scrolled(l, category, mouse, 0.0)
+}
+
+/// [`click_at`] at the live `UIScrollbar.ViewPosition` — the hair grid's
+/// buttons ride `-scroll` (`UIScrollbar.cs:93`, `UIList.cs:181`). The App's
+/// click handler should pass `CreationState.hair_scroll` so the clicked row is
+/// the painted row.
+pub fn click_at_scrolled(
+    l: &Layout,
+    category: usize,
+    mouse: Vec2,
+    hair_scroll: f32,
+) -> Click {
     // The categories bar (`MakeCategoriesBar`, `:730-768`).
     for id in CATEGORY_IDS {
         if in_rect(mouse, l.categories[id]) {
@@ -2705,7 +3105,7 @@ pub fn click_at(l: &Layout, category: usize, mouse: Vec2) -> Click {
         }
         MiddleMenu::Hairstyles => {
             for (i, hair) in HAIRSTYLES.iter().enumerate() {
-                if in_rect(mouse, hair_button(l.hair_grid, i)) {
+                if in_rect(mouse, hair_button_scrolled(l, hair_scroll, i)) {
                     return Click::Hair(*hair); // `UIHairStyleButton.cs:66-70`
                 }
             }
@@ -2924,7 +3324,7 @@ pub fn draw(
     // W4-e10 — the pitch bar's drag + the preview debounce (the same
     // `DrawSelf`/`OnUpdate` chain, `UIColoredSlider.cs:46-102` +
     // `PitchSliderUpdate` `:649-656`). Clears the per-frame preview latch.
-    let voice_cues = voice_pitch_update(&l, state, mouse, mouse_down);
+    let mut voice_cues = voice_pitch_update(&l, state, mouse, mouse_down);
 
     // The creation panel: bg `(33, 43, 79) * 0.8` (`:201`), border the
     // `UIPanel` default black (`UIPanel.cs:18`).
@@ -2950,11 +3350,13 @@ pub fn draw(
     draw_character_preview(
         r,
         &assets,
+        state.draft.skin_variant,
         anchor,
         1.5,
         animated_frame_row(time),
         &colors,
         false,
+        !is_male(state.draft.skin_variant),
     );
 
     // The categories bar (`MakeCategoriesBar`, `:730-768`), in append order —
@@ -3051,11 +3453,21 @@ pub fn draw(
     );
 
     // The one active middle menu (`Click_CharInfo`'s seed, `:233`).
-    match middle_for(state.category) {
-        MiddleMenu::Info => draw_info_menu(r, lookups, state, &l, mouse),
-        MiddleMenu::Hsl { color_id } => draw_hsl_menu(r, lookups, state, &l, color_id, mouse),
-        MiddleMenu::Hairstyles => draw_hairstyles_menu(r, lookups, state, &l, mouse),
-        MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse, time),
+    let middle = middle_for(state.category);
+    if middle == MiddleMenu::Hairstyles {
+        // The hair bar's `LeftMouseDown`/`DrawSelf` interaction
+        // (`UIScrollbar.cs:109-143`); its hover-edge cue folds into the same
+        // `Menu_Tick` seam the pitch bar uses.
+        if draw_hairstyles_menu(r, lookups, state, &l, mouse, mouse_down) {
+            voice_cues.menu_tick = true;
+        }
+    } else {
+        match middle {
+            MiddleMenu::Info => draw_info_menu(r, lookups, state, &l, mouse),
+            MiddleMenu::Hsl { color_id } => draw_hsl_menu(r, lookups, state, &l, color_id, mouse),
+            MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse, time),
+            MiddleMenu::Hairstyles => {}
+        }
     }
 
     // Back / Create (`:1177-1203`): the hover pair swaps inside
@@ -3242,14 +3654,28 @@ fn draw_info_menu(
         color::tint(color::mul([211, 211, 211, 255], 0.7)),
     );
     let desc = difficulty_descriptions((state.draft.difficulty % 4) as usize);
+    // `UIText` with `IsWrapped = true` (`UICharacterCreation.cs:906-918`):
+    // `InternalSetText` wraps at `GetInnerDimensions().Width` (`UIText.cs:
+    // 178`), i.e. the highlight's width minus the 20 px left/right
+    // `PaddingLeft/PaddingRight` (`:921-922`), through
+    // `DynamicSpriteFont.CreateWrappedText` (`Utils.cs:860-867`). The element
+    // is `Top 15` with `Height 100%` and `VAlign 0.5` (so its top is the
+    // parent's top + 15), and `UIText.DrawSelf` lifts the pen `2f * scale`
+    // (`UIText.cs:138`) — net `highlight.Y + 13`.
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        &desc,
+        difficulty_wrap_width(l),
+        crate::lang::active_culture(),
+    );
     hud_text(
         r,
         lookups,
         l.info_highlight[0] + 20.0,
-        l.info_highlight[1] + (l.info_highlight[3] - 14.0) * 0.5,
+        difficulty_text_y(l),
         1.0,
         [1.0; 4],
-        &desc,
+        &wrapped,
     );
 }
 
@@ -3390,18 +3816,24 @@ fn draw_hsl_menu(
 fn draw_hairstyles_menu(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    state: &CreationState,
+    state: &mut CreationState,
     l: &Layout,
     mouse: Vec2,
-) {
+    mouse_down: bool,
+) -> bool {
+    // The scrollbar's own update (`UIScrollbar.DrawSelf` drag + hover,
+    // `UIScrollbar.cs:103-124`) runs before the grid paints, so the handle
+    // and rows are the same position in this frame.
+    let hover_edge = hair_scroll_update(state, l, mouse, mouse_down);
     // `GetClippingRectangle` reads the list's inner dimensions (`:254`).
     r.push_clip(uistate::inner(l.hair_list, HAIR_LIST_PADDING));
     // The head sheets are variant-dependent (`DrawPlayerHead` reads
     // `TextureAssets.Players[skinVariant, 0..2]`); resolve them once per menu.
     let head_assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
     let colors = PreviewColors::from(&state.draft);
+    let grid = hair_scrolled_grid(l, state.hair_scroll);
     for (i, hair) in HAIRSTYLES.iter().enumerate() {
-        let rect = hair_button(l.hair_grid, i);
+        let rect = hair_button(grid, i);
         let hair_tex = hair_sheet_name(*hair).and_then(|name| sheet_tex(r, &name));
         draw_hair_button(
             r,
@@ -3416,17 +3848,26 @@ fn draw_hairstyles_menu(
         );
     }
     r.pop_clip();
-    // The hair grid has no scroll state yet (a recorded gap), so the handle
-    // sits at the top: `pos` 0 is `_viewPosition == 0` (`UIScrollbar.cs:93`).
-    panel::draw_scrollbar(
+    // `_viewSize` is `UIList.UpdateScrollbar`'s inner height (`UIList.cs:129-
+    // 136`), `_maxViewSize` the 48-row content height (`:284-289`). The
+    // handle tint is `White * ((_isDragging || _isHoveringOverHandle) ? 1 :
+    // 0.85)` (`UIScrollbar.cs:122`).
+    let alpha = if state.hair_drag || state.hair_hover {
+        1.0
+    } else {
+        0.85
+    };
+    panel::draw_scrollbar_handle_alpha(
         r,
         lookups,
         l.hair_scrollbar,
-        l.hair_menu[3],
-        l.hair_grid[3],
-        0.0,
+        hair_scroll_view(l),
+        hair_scroll_max(l),
+        state.hair_scroll,
         false,
+        alpha,
     );
+    hover_edge
 }
 
 /// `MakeClothStylesMenu` (`:311-528`): the ten 44x80 cloth-style buttons, the
@@ -3474,11 +3915,13 @@ fn draw_cloth_styles_menu(
         draw_character_preview(
             r,
             &assets,
+            *style,
             anchor,
             1.0,
             row,
             &colors,
             cloth_style_flip(*style),
+            !is_male(*style),
         );
     }
     // The separator (`:441-449`).
@@ -3490,20 +3933,39 @@ fn draw_cloth_styles_menu(
         l.cloth_separator[2],
         color::tint(uistate::CREATION_SEPARATOR_COLOR),
     );
-    // The armor row (`:348-390`): SmallPanel-backed buttons, no item icons
-    // (`Images/Item_271/5660/91/239/237` are not decoded).
-    for rect in l.armor_buttons {
+    // The armor row (`:348-390`): SmallPanel-backed `UIColoredImageButton`s
+    // whose `_texture` is the item icon drawn centred at its natural size
+    // (`UIColoredImageButton.cs:75-78`). Item 271 is tinted by
+    // `SetColor(this._player.hairColor)` (`:355`); the rest stay White.
+    for (k, rect) in l.armor_buttons.iter().enumerate() {
         uistate::draw_colored_image_button(
             r,
             lookups,
             true,
-            rect,
+            *rect,
             None,
             None,
             [255; 4],
             false,
-            in_rect(mouse, rect),
+            in_rect(mouse, *rect),
         );
+        let id = ARMOR_BUTTON_ITEM_IDS[k];
+        if let Some((uv, iw, ih)) = lookups.item_icon(id) {
+            let tint = if k == 0 {
+                color::tint(state.draft.hair_color)
+            } else {
+                [1.0; 4]
+            };
+            r.push_ui_sprite(
+                [
+                    rect[0] + (rect[2] - iw) * 0.5,
+                    rect[1] + (rect[3] - ih) * 0.5,
+                ],
+                [iw, ih],
+                uv,
+                tint,
+            );
+        }
     }
     // The template row (`:396-430`): Copy/Paste/Randomize.
     for k in 0..3 {
@@ -3864,6 +4326,145 @@ mod tests {
         assert_eq!(hair_button(l.hair_grid, 10), [565.0, 340.0 + 48.0, 44.0, 44.0]);
         // The scrollbar: HAlign 1, Top 10, H 127 (`:274-280`).
         assert_eq!(l.hair_scrollbar, [1025.0, 345.0, 20.0, 127.0]);
+    }
+
+    #[test]
+    fn hair_scrollbar_view_and_content_match_the_ui_list() {
+        let l = layout(SCREEN, 40.0);
+        // `UIList.UpdateScrollbar` passes `GetInnerDimensions().Height`
+        // (`UIList.cs:129-136`) — the 151 px list minus the 4 px padding pair.
+        assert_eq!(hair_scroll_view(&l), 143.0);
+        // `_maxViewSize` = the 48-row content element (`:284-289`).
+        assert_eq!(hair_scroll_max(&l), 48.0 * 22.0);
+        assert_eq!(
+            hair_scroll_max(&l) - hair_scroll_view(&l),
+            1056.0 - 143.0,
+            "ViewPosition clamps at max - view (`UIScrollbar.cs:34-38`)"
+        );
+        // `UIList.DrawSelf` sets `_innerList.Top = -ViewPosition`
+        // (`UIList.cs:181`): row 0's Y is the grid top minus the scroll.
+        assert_eq!(hair_scrolled_grid(&l, 0.0), l.hair_grid);
+        assert_eq!(hair_button_scrolled(&l, 48.0, 0)[1], 340.0 - 48.0);
+        assert_eq!(hair_button_scrolled(&l, 48.0, 10)[1], 388.0 - 48.0);
+    }
+
+    #[test]
+    fn preview_composite_cells_take_the_gender_shift_and_arm_rows() {
+        // `PlayerDrawSet.CreateCompositeData` (`PlayerDrawSet.cs:1937-2047`):
+        // body 0 still uses the 9x4 composite sheets; male torso/shoulders sit
+        // on rows 0/1, female on rows 2/3; the arms are `front_arm_cell` and
+        // its `+2` back twin, never gender-shifted.
+        assert_eq!(
+            composite_preview_cells(false, 0),
+            ((0, 0), (0, 1), (1, 1), (2, 0), (2, 2))
+        );
+        assert_eq!(
+            composite_preview_cells(true, 0),
+            ((0, 2), (0, 3), (1, 3), (2, 0), (2, 2))
+        );
+        // Row 5 (falling pose) picks front-arm cell (2,1) and back (2,3).
+        assert_eq!(
+            composite_preview_cells(false, 5),
+            ((0, 0), (0, 1), (1, 1), (2, 1), (2, 3))
+        );
+        // The female torso/shirt sheets are exactly the cells this selects:
+        // `Player_4_3`/`Player_4_6` hold their chest art in columns 0/1 of
+        // rows 2/3, while rows 0/1 are the male layout.
+        assert_eq!(composite_preview_cells(true, 0).0, (0, 2));
+    }
+
+    #[test]
+    fn armor_preview_icons_are_the_five_source_item_textures() {
+        // `MakeClothStylesMenu` (`UICharacterCreation.cs:348-390`).
+        assert_eq!(ARMOR_BUTTON_ITEM_IDS, [271, 5660, 91, 239, 237]);
+    }
+
+    #[test]
+    fn difficulty_description_wraps_at_the_uit_ext_inner_width() {
+        // `UIText.InternalSetText` wraps at the highlight's inner width
+        // (`UIText.cs:178`) after the 20 px side paddings.
+        let l = layout(SCREEN, 40.0);
+        assert_eq!(l.info_highlight, [756.0, 379.0, 280.0, 107.0]);
+        assert_eq!(difficulty_wrap_width(&l), 240.0);
+        // `Top 15` on a 100%-height VAlign 0.5 element, then the 2 px pen
+        // lift (`UIText.cs:138`).
+        assert_eq!(difficulty_text_y(&l), 392.0);
+    }
+
+    #[test]
+    fn scrolled_hair_hits_follow_the_painted_rows() {
+        // The grid rides `-ViewPosition` (`UIList.cs:181`), so the click and
+        // hover rects must move with the painted button
+        // (`PlayerDrawLayers`-style one-rect invariant).
+        let l = layout(SCREEN, 40.0);
+        let centre = |r: [f32; 4]| Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        let scroll = 48.0;
+        let row = hair_button_scrolled(&l, scroll, 10);
+        assert_eq!(click_at_scrolled(&l, 2, centre(row), scroll), Click::Hair(HAIRSTYLES[10]));
+        assert_eq!(
+            hover_element_scrolled(&l, 2, centre(row), scroll),
+            Some(30)
+        );
+        // The unscrolled hit table still reads the unscrolled grid: the same
+        // point is row 0 there.
+        assert_eq!(click_at(&l, 2, centre(row)), Click::Hair(HAIRSTYLES[0]));
+    }
+
+    #[test]
+    fn hair_scrollbar_drags_jumps_and_wheels_like_the_source() {
+        // `UIScrollbar.cs:109-143` + `UIList.ScrollWheel` (`UIList.cs:107-114`).
+        let l = layout(SCREEN, 40.0);
+        let view = hair_scroll_view(&l);
+        let max = hair_scroll_max(&l);
+        let bar = l.hair_scrollbar;
+        let handle = panel::scrollbar_handle_at(bar, view, max, 0.0);
+        let mut s = CreationState::new();
+        s.category = 2;
+
+        // Press the handle: `_isDragging = true`, `_dragYOffset = mouse.Y -
+        // handle.Y` (`:134-135`); the first hover also fires the 12 edge
+        // (`:117-119`).
+        let grab = Vec2::new(handle[0] + 5.0, handle[1] + 5.0);
+        assert!(hair_scroll_update(&mut s, &l, grab, true), "hover edge");
+        assert!(s.hair_drag);
+        assert_eq!(s.hair_scroll, 0.0);
+        // Hold near the bar's bottom: `DrawSelf`'s drag derives
+        // `(mouseY - inner.Y - dragYOffset) / inner.Height * maxViewSize`
+        // (`:109-112`).
+        let low = Vec2::new(grab.x, bar[1] + bar[3] - 8.0);
+        assert!(!hair_scroll_update(&mut s, &l, low, true));
+        assert!(s.hair_scroll > 0.0, "the handle followed the pointer");
+        assert!(s.hair_scroll <= max - view + 1e-4);
+        // Release (`:145-149`).
+        assert!(!hair_scroll_update(&mut s, &l, low, false));
+        assert!(!s.hair_drag);
+        let dragged = s.hair_scroll;
+
+        // A track press jumps (`:137-141`). Start from a released top view so
+        // the fixed grab point is distinguishable from the scroll the drag
+        // just reached (a grab at the bottom is already at the clamp).
+        s.hair_scroll = 0.0;
+        s.hair_drag = false;
+        s.hair_mouse_was_down = false;
+        let track = Vec2::new(bar[0] + 5.0, bar[1] + bar[3] - 15.0);
+        assert!(!hair_scroll_update(&mut s, &l, track, true));
+        assert!(s.hair_scroll > 0.0, "click-to-jump moved the view");
+        assert!(dragged > 0.0, "the drag moved the view too");
+        assert!(!s.hair_drag, "a track press is not a handle grab");
+
+        // `ViewPosition -= ScrollWheelValue` over the list, one notch = 120 px
+        // (`char_select::WHEEL_STEP`); the bar is an accepted target too.
+        let mut w = CreationState::new();
+        w.category = 2;
+        let list_mid = Vec2::new(l.hair_list[0] + 20.0, l.hair_list[1] + 20.0);
+        assert!(hair_wheel(&mut w, &l, list_mid, -1));
+        assert_eq!(w.hair_scroll, 120.0);
+        assert!(hair_wheel(&mut w, &l, Vec2::new(bar[0] + 5.0, bar[1] + 20.0), -1));
+        assert_eq!(w.hair_scroll, 240.0);
+        assert!(!hair_wheel(&mut w, &l, Vec2::new(0.0, 0.0), -1));
+        // Clamp at the bottom (`UIScrollbar.cs:34-38`).
+        assert!(hair_wheel(&mut w, &l, list_mid, -1000));
+        assert_eq!(w.hair_scroll, max - view);
     }
 
     #[test]

@@ -28,6 +28,34 @@ pub(crate) const HAIR: [f32; 3] = [215.0 / 255.0, 90.0 / 255.0, 55.0 / 255.0];
 pub(crate) const EYE_WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 pub(crate) const EYES: [f32; 3] = [105.0 / 255.0, 90.0 / 255.0, 75.0 / 255.0];
 
+/// `PlayerFrame`'s effective armor trio (`Player.cs:35765-35767`):
+/// `head = (GetEffectiveArmor(10).headSlot >= 0) ? slot 10 : slot 0`, and
+/// likewise body 11/1 and legs 12/2. The social/vanity column therefore
+/// overrides the VISUAL layer per body part, while the functional set in
+/// slots 0..2 keeps granting its stats (`UpdateEquips`, `:12892-13015`).
+///
+/// `live` is the caller's `Player.armor[0..3]` kind trio; the social kinds
+/// come from the live `Player.equipped[10..12]` snapshot the sim syncs from
+/// `App.equip.armor` every tick (`world_sim/player.rs:1387-1392`). A social
+/// slot holding a non-armor item (slot id `-1`) falls back like the C#
+/// (`>= 0` test), so the character is never stripped by an empty vanity
+/// piece.
+pub(crate) fn visible_armor_kinds(
+    player: &crate::player::Player,
+    live: [u16; 3],
+) -> [u16; 3] {
+    let social = [
+        crate::registry::get(player.equipped[10]).map_or(-1, |d| d.head_slot),
+        crate::registry::get(player.equipped[11]).map_or(-1, |d| d.body_slot),
+        crate::registry::get(player.equipped[12]).map_or(-1, |d| d.leg_slot),
+    ];
+    [
+        if social[0] >= 0 { player.equipped[10] } else { live[0] },
+        if social[1] >= 0 { player.equipped[11] } else { live[1] },
+        if social[2] >= 0 { player.equipped[12] } else { live[2] },
+    ]
+}
+
 /// Which player part a sprite belongs to — the test seam for layer order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlayerPart {
@@ -268,6 +296,24 @@ pub(crate) struct PlayerCompositeState {
     /// (`Main.cs:44091-44092`), the default (215, 90, 55) reproduces the
     /// former [`HAIR`] constant bit-for-bit.
     pub(crate) hair_color: [f32; 3],
+    /// `Player.hair` (`Player.cs:2568`): the hairstyle index the draw reads
+    /// for `TextureAssets.PlayerHair[hair]` (the file is `Player_Hair_{i+1}`,
+    /// `AssetInitializer.cs:155-158`).
+    pub(crate) hair_style: i32,
+    /// `Player.skinColor` (`Player.cs:2556`) as the 0..1 `colorBodySkin`
+    /// tint (`PlayerDrawLayers.cs:798/1088`).
+    pub(crate) skin_color: [f32; 3],
+    /// `Player.shirtColor` (`Player.cs:2560`), `colorShirt` (`:870/1164`).
+    pub(crate) shirt_color: [f32; 3],
+    /// `Player.underShirtColor` (`Player.cs:2562`), `colorUnderShirt`
+    /// (`:861/1155`).
+    pub(crate) under_shirt_color: [f32; 3],
+    /// `Player.pantsColor` (`Player.cs:2564`), `colorPants` (`:914`).
+    pub(crate) pants_color: [f32; 3],
+    /// `Player.shoeColor` (`Player.cs:2566`), `colorShoes` (`:934/944`).
+    pub(crate) shoe_color: [f32; 3],
+    /// `Player.eyeColor` (`Player.cs:2558`), `colorEye` (`:1031`).
+    pub(crate) eye_color: [f32; 3],
     /// W4-f50 deviation 3 — `DrawPlayer_37_BeetleBuff`
     /// (`PlayerDrawLayers.cs:4007-4031`): the live orb count, the 3-frame
     /// wing cycle and the per-orb orbit position/velocity. The layer draws
@@ -393,6 +439,30 @@ pub(crate) fn headgear_offset(frame: u32) -> f32 {
 /// torso 2 px on those rows and opening a background band under the chin.
 pub(crate) fn headgear_composite_shift(frame: u32) -> f32 {
     headgear_offset(frame) - 2.0
+}
+
+/// The composite cells a preview reads (`PlayerDrawSet.cs:1937-2047`):
+/// `(torso, front shoulder, back shoulder, front arm, back arm)`.
+/// `pt3 = (0,0)`, `pt2 = (0,1)`, `pt = (1,1)`; a female preview shifts the
+/// torso/shoulder cells two rows down (`:2040-2042`), while the arms come
+/// from [`front_arm_cell`]`(body)` and its `+2` back-arm twin (`:2034`).
+///
+/// Shared by the UI previews (`render::entities::draw_player_preview`) and
+/// the creation screen so the chest garment is never sampled from the wrong
+/// row (BUG-15).
+pub(crate) fn composite_preview_cells(
+    female: bool,
+    body: u32,
+) -> ((u32, u32), (u32, u32), (u32, u32), (u32, u32), (u32, u32)) {
+    let shift = if female { 2 } else { 0 };
+    let (arm_col, arm_row) = front_arm_cell(body);
+    (
+        (0, shift),
+        (0, 1 + shift),
+        (1, 1 + shift),
+        (arm_col, arm_row),
+        (arm_col, arm_row + 2),
+    )
 }
 
 /// The held-item slot for the starter player: `weaponDrawOrder` defaults to
@@ -743,7 +813,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         },
         part_pos(s, shift, [0.0, 0.0], 0.0),
         0.0,
-        tint(s.light, SKIN),
+        tint(s.light, s.skin_color),
     );
     // `DrawPlayer_12_Skin`'s bottom-skin block (`PlayerDrawLayers.cs:1150-1157`):
     // seated the leg-skin piece goes through `DrawSittingLegs`.
@@ -753,7 +823,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             PlayerPart::LegsSkin,
             a.legs,
             s,
-            tint(s.light, SKIN),
+            tint(s.light, s.skin_color),
         );
     } else {
         push_part(
@@ -763,7 +833,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
             part_pos(s, 0.0, [0.0, 0.0], 0.0),
             0.0,
-            tint(s.light, SKIN),
+            tint(s.light, s.skin_color),
         );
     }
     // `UpdateCompositeArm` (`PlayerDrawSet.cs:2246`): the back arm switches to
@@ -777,7 +847,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, SKIN),
+        tint(s.light, s.skin_color),
     );
     // The under-skin layer (`Players[skinVar, 5]`, body-skin tint) rides on
     // BOTH armor paths, right behind the arm skin: with a chest armor the
@@ -793,7 +863,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, SKIN),
+        tint(s.light, s.skin_color),
     );
     // The under-shirt sleeve (`Players[8]`, `colorUnderShirt`) and the shirt
     // sleeve (`Players[13]`) live in the `!flag3` block
@@ -806,7 +876,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, UNDER_SHIRT),
+        tint(s.light, s.under_shirt_color),
     );
     push_part(
         &mut out,
@@ -815,7 +885,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, SHIRT),
+        tint(s.light, s.shirt_color),
     );
     // The armor pieces close the back-arm stack: the back shoulder at the
     // body anchor and the back arm over the skin arm
@@ -859,7 +929,14 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     } else {
         a.pants
     };
-    let legs_tint = tint(s.light, if s.leg_armor >= 0 { ARMOR_WHITE } else { PANTS });
+    let legs_tint = tint(
+        s.light,
+        if s.leg_armor >= 0 {
+            ARMOR_WHITE
+        } else {
+            s.pants_color
+        },
+    );
     if s.sitting {
         push_sitting_legs(&mut out, PlayerPart::Pants, legs_tex, s, legs_tint);
     } else {
@@ -879,7 +956,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             PlayerPart::Shoes,
             a.shoes,
             s,
-            tint(s.light, SHOES),
+            tint(s.light, s.shoe_color),
         );
     } else {
         push_part(
@@ -889,7 +966,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
             part_pos(s, 0.0, [0.0, 0.0], 0.0),
             0.0,
-            tint(s.light, SHOES),
+            tint(s.light, s.shoe_color),
         );
     }
     // 17_TorsoComposite: the shirt over the (already drawn) skin torso, or the
@@ -920,7 +997,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             if s.body_armor >= 0 {
                 ARMOR_WHITE
             } else {
-                SHIRT
+                s.shirt_color
             },
         ),
     );
@@ -958,7 +1035,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, [0.0, 0.0], 0.0),
         0.0,
-        tint(s.light, SKIN),
+        tint(s.light, s.skin_color),
     );
     push_part(
         &mut out,
@@ -976,7 +1053,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, [0.0, 0.0], 0.0),
         0.0,
-        tint(s.light, EYES),
+        tint(s.light, s.eye_color),
     );
     // 21_Head: head, eye whites, eyes, hair. The hair rides its own trimmed
     // frame (`hairFrontFrame`, `PlayerDrawSet.cs:1766-1786`); the helmet the
@@ -990,6 +1067,15 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // (`PlayerDrawLayers.cs:2104-2109`, `!invis`), then the hat's normal-hat
     // 52-px crop over it (`:2254-2281`).
     let hat_hair = s.head_armor == 195;
+    // `TextureAssets.PlayerHair[hair]` (`AssetInitializer.cs:155-158`): the
+    // live hair style selects the strip; `a.hair` is the style-0 fallback
+    // (and the fixture stand-in).
+    let hair_tex = a
+        .hair_styles
+        .get(s.hair_style.max(0) as usize)
+        .copied()
+        .flatten()
+        .or(a.hair);
     push_part_h(
         &mut out,
         PlayerPart::Hair,
@@ -998,7 +1084,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         } else if s.head_armor >= 0 {
             None
         } else {
-            a.hair
+            hair_tex
         },
         |t| flip_uv(hair_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, [0.0, 0.0], 0.0),
@@ -1076,7 +1162,7 @@ fn arm_stack(
             } else {
                 a.arm
             },
-            tint(s.light, SKIN),
+            tint(s.light, s.skin_color),
         ),
         (
             if shoulder {
@@ -1100,7 +1186,7 @@ fn arm_stack(
                 PlayerPart::FrontArmUnder
             },
             if s.body_armor >= 0 { None } else { a.under_arm },
-            tint(s.light, UNDER_SHIRT),
+            tint(s.light, s.under_shirt_color),
         ),
         (
             if shoulder {
@@ -1109,7 +1195,7 @@ fn arm_stack(
                 PlayerPart::FrontSleeve
             },
             if s.body_armor >= 0 { None } else { a.arm_shirt },
-            tint(s.light, SHIRT),
+            tint(s.light, s.shirt_color),
         ),
         (
             if shoulder {
@@ -1118,7 +1204,7 @@ fn arm_stack(
                 PlayerPart::FrontShirt
             },
             if s.body_armor >= 0 { None } else { a.shirt },
-            tint(s.light, SHIRT),
+            tint(s.light, s.shirt_color),
         ),
     ] {
         let Some(tex) = tex else { continue };
@@ -2349,6 +2435,25 @@ mod tests {
         assert_eq!(headgear_composite_shift(0), 0.0);
     }
 
+    /// BUG-15/18 shared preview cells (`PlayerDrawSet.cs:1937-2047`): the
+    /// fresh player's torso/shoulders are composite cells, female styles
+    /// shift them +2 rows, and the arms come from `front_arm_cell` (`+2` for
+    /// the back arm). The old preview sampled (0,0) for both torso layers,
+    /// which is why the chest garment could land on the wrong row.
+    #[test]
+    fn preview_composite_cells_are_the_fresh_player_cells() {
+        // Male: torso (0,0), front shoulder (0,1), back shoulder (1,1).
+        assert_eq!(composite_preview_cells(false, 0), ((0, 0), (0, 1), (1, 1), (2, 0), (2, 2)));
+        // Female: the torso + both shoulder cells sit two rows lower
+        // (`:2040-2042`); the arm cells do not shift.
+        assert_eq!(composite_preview_cells(true, 0), ((0, 2), (0, 3), (1, 3), (2, 0), (2, 2)));
+        // Walking rows keep the `front_arm_cell` table (`:2034`) and its +2
+        // back-arm twin.
+        let (arm_col, arm_row) = front_arm_cell(5);
+        let cells = composite_preview_cells(false, 5);
+        assert_eq!((cells.3, cells.4), ((arm_col, arm_row), (arm_col, arm_row + 2)));
+    }
+
     #[test]
     fn test_dw_1_4_shoulder_order_and_weapon_slot() {
         // Rows 1, 2, 5 clear the flag; 3, 4 set it; the rest default true.
@@ -2556,6 +2661,7 @@ mod tests {
             eye_whites: Some(sheet()),
             eyes: Some(sheet()),
             torso: Some(sheet()),
+            torso_undershirt: Some(sheet()),
             shirt: Some(sheet()),
             arm: Some(sheet()),
             undershirt: Some(sheet()),
@@ -2565,6 +2671,7 @@ mod tests {
             pants: Some(sheet()),
             shoes: Some(sheet()),
             hair: Some(sheet()),
+            hair_styles: Vec::new(),
             hair_alt: Some(sheet()),
             armor_head: Vec::new(),
             armor_body: Vec::new(),
@@ -2619,6 +2726,13 @@ mod tests {
             sleeping: false,
             full_rotation: 0.0,
             hair_color: HAIR,
+            hair_style: 0,
+            skin_color: SKIN,
+            shirt_color: SHIRT,
+            under_shirt_color: UNDER_SHIRT,
+            pants_color: PANTS,
+            shoe_color: SHOES,
+            eye_color: EYES,
             beetle_orbs: 0,
             beetle_frame: 0,
             beetle_pos: [[0.0; 2]; 3],
@@ -2649,6 +2763,47 @@ mod tests {
         // And the copper/iron/silver/gold family keeps its 1..4 slots.
         assert_eq!(crate::registry::get(89).unwrap().head_slot, 1);
         assert_eq!(crate::registry::get(92).unwrap().head_slot, 4);
+    }
+
+    /// BUG-18 — the vanity/social armor column (slots 10/11/12) overrides
+    /// the drawn trio per body part (`PlayerFrame`, `Player.cs:35765-35767`):
+    /// `Player.head = GetEffectiveArmor(10).headSlot >= 0 ? 10 : 0`, etc.
+    /// Equipping only the social set must still draw a fully clothed player
+    /// (the pre-fix path read slots 0..2 alone and drew the naked skin).
+    #[test]
+    fn bug18_the_vanity_armor_column_overrides_the_drawn_set() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        // Functional copper set: items 89/80/76 → sheet slots 1/1/1.
+        p.equipped[0] = 89;
+        p.equipped[1] = 80;
+        p.equipped[2] = 76;
+        assert_eq!(visible_armor_kinds(&p, [89, 80, 76]), [89, 80, 76]);
+        // Social Ebonwood set: 730/731/732 → head 53 / body 33 / legs 32.
+        p.equipped[10] = 730;
+        p.equipped[11] = 731;
+        p.equipped[12] = 732;
+        assert_eq!(
+            visible_armor_kinds(&p, [89, 80, 76]),
+            [730, 731, 732],
+            "the cosmetic column wins the visual layers"
+        );
+        // Strip the functional set: the social set still clothes the player.
+        p.equipped[0] = 0;
+        p.equipped[1] = 0;
+        p.equipped[2] = 0;
+        assert_eq!(
+            visible_armor_kinds(&p, [0, 0, 0]),
+            [730, 731, 732],
+            "an empty main set must not draw the character naked"
+        );
+        // Per-part fallback: an empty social head keeps the functional head.
+        p.equipped[10] = 0;
+        p.equipped[0] = 89;
+        assert_eq!(visible_armor_kinds(&p, [89, 0, 0]), [89, 731, 732]);
+        // A non-armor item in a social slot has slot id -1 → fallback too.
+        p.equipped[11] = 2; // Dirt Block: bodySlot -1
+        assert_eq!(visible_armor_kinds(&p, [89, 80, 0]), [89, 80, 732]);
     }
 
     /// The same fixture with a full armor set in slot 1 (copper).
@@ -2717,6 +2872,65 @@ mod tests {
         assert!(parts(&plain).contains(&PlayerPart::Shirt));
         assert!(parts(&plain).contains(&PlayerPart::Hair));
         assert!(!parts(&plain).contains(&PlayerPart::Helmet));
+    }
+
+    /// BUG-8 look lane — the `.plr` appearance colours (`Player.cs:2554-2566`)
+    /// now ride the composite/legacy builders: `colorBodySkin`/`colorShirt`/
+    /// `colorUnderShirt`/`colorPants`/`colorShoes`/`colorEye` are the live
+    /// fields, not the old fixed SKIN/SHIRT/... palette. With full-white
+    /// light the sprite colour IS the state tint (`tint` is the multiply).
+    #[test]
+    fn the_layer_tints_follow_the_player_colors() {
+        let mut s = state();
+        s.skin_color = [0.11, 0.22, 0.33];
+        s.shirt_color = [0.44, 0.55, 0.66];
+        s.under_shirt_color = [0.21, 0.31, 0.41];
+        s.pants_color = [0.77, 0.88, 0.99];
+        s.shoe_color = [0.12, 0.23, 0.34];
+        s.eye_color = [0.45, 0.56, 0.67];
+        let body = body_layers(&s, &fixture());
+        let color = |p: PlayerPart| body.iter().find(|l| l.part == p).unwrap().color;
+        let close = |a: [f32; 4], b: [f32; 3]| {
+            (a[0] - b[0]).abs() < 1e-6
+                && (a[1] - b[1]).abs() < 1e-6
+                && (a[2] - b[2]).abs() < 1e-6
+                && (a[3] - 1.0).abs() < 1e-6
+        };
+        assert!(close(color(PlayerPart::TorsoSkin), s.skin_color));
+        assert!(close(color(PlayerPart::LegsSkin), s.skin_color));
+        assert!(close(color(PlayerPart::Head), s.skin_color));
+        assert!(close(color(PlayerPart::Shirt), s.shirt_color));
+        assert!(close(color(PlayerPart::Pants), s.pants_color));
+        assert!(close(color(PlayerPart::Shoes), s.shoe_color));
+        assert!(close(color(PlayerPart::Eyes), s.eye_color));
+        assert!(close(color(PlayerPart::BackUnderArm), s.under_shirt_color));
+    }
+
+    /// `Player.hair` selects `TextureAssets.PlayerHair[hair]`
+    /// (`AssetInitializer.cs:155-158`, file `Player_Hair_{hair+1}`): a live
+    /// hairstyle index chooses that strip; an empty slot falls back to the
+    /// style-0/default `a.hair`.
+    #[test]
+    fn the_hair_layer_uses_the_live_hair_style() {
+        let mut a = fixture();
+        let style7 = BgTex {
+            uv: [0.5, 0.0, 0.6, 1.0],
+            w: 40.0,
+            h: 784.0,
+        };
+        a.hair_styles = vec![None; 8];
+        a.hair_styles[7] = Some(style7);
+        let mut s = state();
+        s.hair_style = 7;
+        let body = body_layers(&s, &a);
+        let hair = body.iter().find(|l| l.part == PlayerPart::Hair).unwrap();
+        assert_eq!(hair.uv, hair_uv(&style7, s.body_frame));
+        // No sheet at the requested index → the default `a.hair` strip.
+        s.hair_style = 3;
+        let body = body_layers(&s, &a);
+        let hair = body.iter().find(|l| l.part == PlayerPart::Hair).unwrap();
+        let default = a.hair.as_ref().unwrap();
+        assert_eq!(hair.uv, hair_uv(default, s.body_frame));
     }
 
     /// W4-f41 final sweep — the player-worn Party Hat (head 195, item 3732
@@ -3690,6 +3904,7 @@ mod player_draw_tests {
             eye_whites: dummy(40.0, 1120.0),
             eyes: dummy(40.0, 1120.0),
             torso: dummy(80.0, 224.0),
+            torso_undershirt: dummy(360.0, 224.0),
             shirt: dummy(80.0, 224.0),
             arm: dummy(360.0, 224.0),
             undershirt: dummy(80.0, 224.0),
@@ -3699,6 +3914,7 @@ mod player_draw_tests {
             pants: dummy(40.0, 1120.0),
             shoes: dummy(40.0, 1120.0),
             hair: dummy(40.0, 784.0),
+            hair_styles: Vec::new(),
             hair_alt: dummy(40.0, 784.0),
             armor_head: Vec::new(),
             armor_body: Vec::new(),
@@ -3751,6 +3967,13 @@ mod player_draw_tests {
             sleeping: false,
             full_rotation: 0.0,
             hair_color: HAIR,
+            hair_style: 0,
+            skin_color: SKIN,
+            shirt_color: SHIRT,
+            under_shirt_color: UNDER_SHIRT,
+            pants_color: PANTS,
+            shoe_color: SHOES,
+            eye_color: EYES,
             beetle_orbs: 0,
             beetle_frame: 0,
             beetle_pos: [[0.0; 2]; 3],

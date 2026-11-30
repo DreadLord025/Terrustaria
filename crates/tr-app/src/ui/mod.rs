@@ -1363,9 +1363,13 @@ pub fn draw_hud(
         if let Some((dx, dy)) = hit.defense_anchor {
             chrome::draw_defense_counter(r, lookups, dx, dy, 0, 0.85);
         }
-        // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`); the guide
-        // slot cannot be opened in the port yet, so the empty label is drawn.
-        chrome::draw_guide_text(r, lookups, 73.0, 331.0 + (screen.y - 600.0) / 2.0, None);
+        // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`) is drawn
+        // only inside `Main.InGuideCraftMenu && !NewCraftingUI.Visible`
+        // (`:41682-41702`). The guide slot cannot be opened in the port yet, so
+        // that arm never runs; the old unconditional call left the English
+        // "Place a material here" floating beside the inventory (bug
+        // 2026-11-30 §C-10). The modern panel's own guide branch draws the
+        // localized label inside the slot (`ui::crafting::draw_detail_area`).
         // The shop row (`Main.DrawInventory`'s shop block,
         // `Main.cs:41788-41818`): the 10×4 context-15 slot grid at
         // (73, invBottom=258), scale 0.755 — the same layout the chest
@@ -1633,13 +1637,19 @@ pub fn draw_hud(
         // stays off, and a fresh character has neither expert mode nor the
         // creative inventory unblocked.
         if crafting_open {
+            // `NewCraftingUI.UpdateContents` (`:604-607`) narrows the shown
+            // grid through the `EntryFilterer` — the tab set AND the search
+            // query (`ItemFilters.BySearch`). `crafting::draw` applies the same
+            // filter internally; the hover tooltip hits the same survivors.
+            let search = crafting::search_text();
+            let craft_shown_filtered = crafting::search_shown(craft_shown, &search);
             crafting::draw(
                 r,
                 lookups,
                 screen,
                 mouse_pos,
                 craft_raw,
-                craft_shown,
+                &craft_shown_filtered,
                 false,
                 false,
                 craft_filter_flags,
@@ -1667,7 +1677,13 @@ pub fn draw_hud(
             }
             // Hovering a recipe shows the crafted item's tooltip
             // (`Main.HoverOverCraftingItemButton`, `Main.cs:42250`).
-            if let Some(idx) = crafting::hit_test(screen, lookups, mouse_pos, craft_shown, craft_scroll) {
+            if let Some(idx) = crafting::hit_test(
+                screen,
+                lookups,
+                mouse_pos,
+                &craft_shown_filtered,
+                craft_scroll,
+            ) {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
                 let hover = crate::item::ItemSlot {
                     kind,

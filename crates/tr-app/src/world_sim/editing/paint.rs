@@ -539,7 +539,7 @@ pub(super) fn use_paint_tool(
     // right-button `place_down` (the `update_editing` place-route
     // convention, `Player.cs:39580`'s `PlaceThing` runs under the use
     // button in the source).
-    if held.count == 0 || app.inventory_open || !app.place_down {
+    if held.count == 0 || app.mouse_interface_now() || !app.place_down {
         return true;
     }
     // `:41810`/`:41893`/`:41911` — the reach gate answers before anything

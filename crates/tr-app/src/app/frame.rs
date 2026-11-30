@@ -968,16 +968,20 @@ mod tests {
             app.world.time
         );
 
-        // A front-end frame: no world branch, no clock.
+        // A front-end frame: the world BRANCH does not run, but the menu
+        // clock still advances `Main.time` at the fast rate
+        // (`Main.UpdateMenu`, Main.cs:19963-19993) - the animated menu
+        // background's day/night cycle. The world branch stays off.
         phase_trace::take(); // drain the in-world frame's trace
         app.front = Some(FrontScreen::CharSelect);
         let frozen = app.world.time;
         for _ in 0..3 {
             app.frame();
         }
-        assert_eq!(
-            app.world.time, frozen,
-            "a front-end screen must not age the world clock"
+        let delta = app.world.time - frozen;
+        assert!(
+            (delta - 3.0 * super::draw::MENU_DAY_RATE).abs() < 1e-6 || delta < 0.0,
+            "the menu clock advances at the fast rate, not the world branch ({delta})"
         );
         assert!(
             phase_trace::take().is_empty(),

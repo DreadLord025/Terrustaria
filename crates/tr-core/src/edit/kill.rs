@@ -669,9 +669,18 @@ fn square_tile_frame(
             .get(cell.kind as usize)
             .copied()
             .unwrap_or(false);
+        // The 11 `PlantCheck` kinds (`WorldGen.cs:85229-85237`) are
+        // frame-important in `Main.tileFrameImportant`, but a fixture world
+        // may carry an empty flag table - admit the set explicitly so the
+        // cascade still runs (the 549 precedent below).
+        let plant = matches!(
+            cell.kind,
+            3 | 24 | 61 | 71 | 73 | 74 | 110 | 113 | 201 | 637 | 703
+        );
         if !cell.active()
             || (crate::tileobject::def_for_tile(cell.kind).is_none()
                 && !important
+                && !plant
                 // The cactus rides `TileFrame`'s non-solid arm, not the
                 // frame-important dispatch (`WorldGen.cs:81361-81374`).
                 && cell.kind != 80
@@ -748,12 +757,27 @@ fn square_tile_frame(
             check_long_moss(world, cx, cy, no_item, destroy_object, kill, rng);
             continue;
         }
+        // `TileFrameImportant`'s surface-plant arm (`WorldGen.cs:85229-85237`):
+        // `case 3: case 24: case 61: case 71: case 73: case 74: case 110:
+        // case 113: case 201: case 637: case 703: PlantCheck(i, j)`. The
+        // routine kills (or re-flavours) a plant whose ground no longer
+        // matches, so breaking the dirt under a tuft/grass/flower takes the
+        // plant with it — the reported floating-plant fix.
+        if matches!(cell.kind, 3 | 24 | 61 | 71 | 73 | 74 | 110 | 113 | 201 | 637 | 703) {
+            check_plant(world, cx, cy, no_item, destroy_object, kill, rng);
+            continue;
+        }
         // `TileFrame`'s non-solid arm (`WorldGen.cs:81361-81374`): the cactus
         // 80 is NOT frame-important, but its `CheckCactus` runs before the
         // cosmetic framing — a cactus that lost its sand dies (and the kill
         // ring reaches its neighbours, so the whole plant collapses).
         if cell.kind == 80 {
-            check_cactus(world, cx, cy, no_item, destroy_object, kill, rng);
+            if !check_cactus(world, cx, cy, no_item, destroy_object, kill, rng) {
+                // `TileFrameCosmetic`'s `case 80` (`WorldGen.cs:81403-81405`)
+                // -> `CactusFrame` (`:56345-56570`): the middle/connection
+                // sprite pieces the single-tile draw was missing.
+                cactus_frame(world, cx, cy);
+            }
             continue;
         }
         // W4-g83: `TileFrame`'s non-solid `IsVine` arm
@@ -1074,6 +1098,12 @@ fn check_object(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         10 => check_door_closed(world, x, y),
         11 => check_door_open(world, x, y),
         13 | 33 | 49 | 78 => check_on_table_1x1(world, x, y),
+        // `TileFrameImportant`'s sign group (`WorldGen.cs:85762-85772`):
+        // `case 55/85/395/425/510/511/573: CheckSign(i, j, type)`. The 395
+        // item frame is the only arm that also needs a tile entity; it is
+        // outside this task's grave scope (the 2x2 sign machinery below is
+        // the shared body). Tombstones (85) are the reported 2x2 object.
+        55 | 85 | 425 | 510 | 511 | 573 => check_sign(world, x, y),
         29 => check_piggy(world, x, y),
         // `WorldGen.cs:85248-85252`'s TileFrameImportant arm: 12 (the
         // Heart / Life Crystal object), 31 (Shadow Orb — the crimson
@@ -1658,6 +1688,568 @@ fn check_cactus(
         }
     }
     false
+}
+
+/// `WorldGen.PlantCheck` (`WorldGen.cs:80541-80607`) — the surface-plant
+/// support check (`TileFrameImportant`'s `case 3/24/61/71/73/74/110/113/
+/// 201/637/703` arm, `:85229-85237`). The plant under a broken support
+/// block re-flavours to the plant that matches its new ground, or dies when
+/// no conversion applies. The `destroyObject` guard and the save/restore
+/// around the inner `KillTile` are the C#'s own (`:80543-80546`,
+/// `:80559-80568`).
+fn check_plant(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    if *destroy_object {
+        return;
+    }
+    let x = x.clamp(1, world.width - 2);
+    let y = y.clamp(1, world.height - 2);
+    let Some(cell) = world.tile(x, y).copied() else {
+        return;
+    };
+    let kind = i32::from(cell.kind);
+    // `:80556-80566` — `down` reads the cell below only when it is nactive,
+    // non-half-brick and slopeless; the bottom edge falls back to the plant's
+    // own type.
+    let down = if y + 1 >= world.height {
+        kind
+    } else {
+        match world.tile(x, y + 1) {
+            Some(t) if t.active() && !t.half_brick() && t.slope() == 0 => i32::from(t.kind),
+            _ => -1,
+        }
+    };
+    // `:80567-80573` — the ash-vine 703 is its own ground test.
+    if kind == 703 {
+        if !solid_tile_allow_bottom_slope(world, x, y + 1) {
+            *destroy_object = true;
+            kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+            *destroy_object = false;
+        }
+        return;
+    }
+    // `:80574-80577` — a matching plant keeps standing.
+    if !plant_check_is_bad_type_match(down, kind) {
+        return;
+    }
+    let mut frame_x = i32::from(cell.frame_x);
+    let mut type2 = kind;
+    let mut mushroom_or_spore = false;
+    plant_check_try_get_new_type(down, &mut type2, &mut frame_x, &mut mushroom_or_spore);
+    // `:80579-80591` — a real re-flavour writes the new type/frame; a
+    // same-type result has no matching ground and the plant dies.
+    if type2 != kind {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = type2 as u16;
+            t.frame_x = frame_x as i16;
+            if mushroom_or_spore {
+                t.frame_x = 144;
+                if type2 == 201 {
+                    t.frame_x = 270;
+                }
+            }
+        }
+    } else {
+        *destroy_object = true;
+        kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+        *destroy_object = false;
+    }
+}
+
+/// `PlantCheck_IsBadTypeMatch` (`WorldGen.cs:80680-80694`), verbatim: `true`
+/// means the plant does NOT match the ground under it.
+fn plant_check_is_bad_type_match(down: i32, kind: i32) -> bool {
+    if (kind != 3 || down == 2 || down == 477 || down == 78 || down == 380 || down == 579)
+        && (kind != 73 || down == 2 || down == 477 || down == 78 || down == 380 || down == 579)
+        && (kind != 24 || down == 23 || down == 661)
+        && (kind != 61 || down == 60 || down == 226)
+        && (kind != 74 || down == 60 || down == 226)
+        && (kind != 71 || down == 70)
+        && (kind != 110 || down == 109 || down == 492)
+        && (kind != 113 || down == 109 || down == 492)
+        && (kind != 201 || down == 199 || down == 662)
+    {
+        if kind == 637 {
+            return down != 633;
+        }
+        return false;
+    }
+    true
+}
+
+/// `PlantCheck_TryGetNewType` (`WorldGen.cs:80609-80678`), verbatim: the
+/// plant species that matches `down`, plus the mushroom/spore frame override
+/// flag.
+fn plant_check_try_get_new_type(
+    down: i32,
+    kind: &mut i32,
+    frame_x: &mut i32,
+    mushroom_or_spore: &mut bool,
+) {
+    *mushroom_or_spore = false;
+    if matches!(*kind, 3 | 61 | 110 | 24) {
+        *mushroom_or_spore = *frame_x == 144;
+    }
+    if *kind == 201 {
+        *mushroom_or_spore = *frame_x == 270;
+    }
+    if (*kind == 3 || *kind == 73) && down != 2 && down != 477 && *frame_x >= 162 {
+        *frame_x = 126;
+    }
+    if *kind == 74 && down != 60 && down != 226 && *frame_x >= 162 {
+        *frame_x = 126;
+    }
+    match down {
+        23 | 661 => {
+            *kind = 24;
+            if *frame_x >= 162 {
+                *frame_x = 126;
+            }
+        }
+        199 | 662 => *kind = 201,
+        2 | 477 => {
+            if *kind == 113 {
+                *kind = 73;
+            } else {
+                *kind = 3;
+            }
+        }
+        109 | 492 => {
+            if *kind == 73 {
+                *kind = 113;
+            } else {
+                *kind = 110;
+            }
+        }
+        60 | 226 => {
+            *kind = 61;
+            while *frame_x > 126 {
+                *frame_x -= 126;
+            }
+        }
+        70 => {
+            *kind = 71;
+            while *frame_x > 72 {
+                *frame_x -= 72;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `WorldGen.CheckSign` (`WorldGen.cs:43548-43773`) — the 2x2 sign/grave
+/// object check (`TileFrameImportant`'s `case 55/85/395/425/510/511/573`).
+/// The integrity scan pins the frame-decoded origin; a broken/detached sign
+/// kills the whole 2x2, removes the `Sign` record and spawns its one object
+/// item. The tombstone arm (`case 85`) is the reported one-hit grave fix.
+/// The ghost roll (`:43711-43742`, NPC 316) is a core-NPC seam the app owns;
+/// the port records the drop only (ANALYSIS).
+fn check_sign(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let kind = world.tile(x, y)?.kind;
+    if !matches!(kind, 55 | 85 | 425 | 510 | 511 | 573) {
+        return None;
+    }
+    if x < 2 || x + 3 > world.width || y < 2 || y + 3 > world.height {
+        return None;
+    }
+    let here = *world.tile(x, y)?;
+    let fx = i32::from(here.frame_x) / 18;
+    let fy = i32::from(here.frame_y) / 18;
+    let origin_x = x - fx % 2;
+    let origin_y = y - fy % 2;
+    let origin = *world.tile(origin_x, origin_y)?;
+    let base_x = i32::from(origin.frame_x) / 18 / 2;
+    let base_y = i32::from(origin.frame_y) / 18 / 2;
+    // `:43585-43591` — the style index `num12` (the `while (num11 > 1)`
+    // loop is integer division by two).
+    let num12 = fx / 2;
+
+    // `:43592-43609` — the 2x2 integrity scan.
+    let mut flag = false;
+    let mut col = 0;
+    for k in origin_x..origin_x + 2 {
+        let mut row = 0;
+        for l in origin_y..origin_y + 2 {
+            let Some(t) = world.tile(k, l) else {
+                flag = true;
+                break;
+            };
+            if !t.active() || t.kind != kind {
+                flag = true;
+                break;
+            }
+            if i32::from(t.frame_x) / 18 != col + base_x * 2
+                || i32::from(t.frame_y) / 18 != row + base_y * 2
+            {
+                flag = true;
+                break;
+            }
+            row += 1;
+        }
+        if flag {
+            break;
+        }
+        col += 1;
+    }
+
+    let mut style_x = base_x;
+    if !flag {
+        if kind == 85 {
+            // `:43611-43624` — the tombstone needs solid ground under both
+            // bottom cells.
+            if solid_tile_allow_bottom_slope(world, origin_x, origin_y + 2)
+                && solid_tile_allow_bottom_slope(world, origin_x + 1, origin_y + 2)
+            {
+                style_x = num12;
+            } else {
+                flag = true;
+            }
+        } else {
+            // `:43625-43670` — the attachment-style edge test: the current
+            // style's edge must still be attachable, else the first edge
+            // that is picks the new style, else the sign breaks.
+            let attached = match num12 {
+                0 => {
+                    sign_top_edge(world, origin_x, origin_y + 2)
+                        && sign_top_edge(world, origin_x + 1, origin_y + 2)
+                }
+                1 => {
+                    sign_bottom_edge(world, origin_x, origin_y - 1)
+                        && sign_bottom_edge(world, origin_x + 1, origin_y - 1)
+                }
+                2 => {
+                    sign_right_edge(world, origin_x - 1, origin_y)
+                        && sign_right_edge(world, origin_x - 1, origin_y + 1)
+                }
+                3 => {
+                    sign_left_edge(world, origin_x + 2, origin_y)
+                        && sign_left_edge(world, origin_x + 2, origin_y + 1)
+                }
+                4 => {
+                    world.tile(origin_x, origin_y).is_some_and(|t| t.wall > 0)
+                        && world.tile(origin_x + 1, origin_y).is_some_and(|t| t.wall > 0)
+                        && world.tile(origin_x, origin_y + 1).is_some_and(|t| t.wall > 0)
+                        && world.tile(origin_x + 1, origin_y + 1).is_some_and(|t| t.wall > 0)
+                }
+                _ => false,
+            };
+            if !attached {
+                if sign_top_edge(world, origin_x, origin_y + 2)
+                    && sign_top_edge(world, origin_x + 1, origin_y + 2)
+                {
+                    style_x = 0;
+                } else if sign_bottom_edge(world, origin_x, origin_y - 1)
+                    && sign_bottom_edge(world, origin_x + 1, origin_y - 1)
+                {
+                    style_x = 1;
+                } else if sign_right_edge(world, origin_x - 1, origin_y)
+                    && sign_right_edge(world, origin_x - 1, origin_y + 1)
+                {
+                    style_x = 2;
+                } else if sign_left_edge(world, origin_x + 2, origin_y)
+                    && sign_left_edge(world, origin_x + 2, origin_y + 1)
+                {
+                    style_x = 3;
+                } else if world.tile(origin_x, origin_y).is_some_and(|t| t.wall > 0)
+                    && world.tile(origin_x + 1, origin_y).is_some_and(|t| t.wall > 0)
+                    && world.tile(origin_x, origin_y + 1).is_some_and(|t| t.wall > 0)
+                    && world.tile(origin_x + 1, origin_y + 1).is_some_and(|t| t.wall > 0)
+                {
+                    style_x = 4;
+                } else {
+                    flag = true;
+                }
+            }
+        }
+    }
+
+    if flag {
+        // `:43671-43689` — destroy every cell of the object's type.
+        let mut cells = Vec::with_capacity(4);
+        for m in origin_x..origin_x + 2 {
+            for n in origin_y..origin_y + 2 {
+                if world.tile(m, n).is_some_and(|t| t.active() && t.kind == kind) {
+                    cells.push((m, n));
+                }
+            }
+        }
+        // `:43686-43688` — `Sign.KillSign(num7, num8)`.
+        world.signs.retain(|s| !(s.x == origin_x && s.y == origin_y));
+        // `:43690-43763` — the drop switch. Tombstones pick their style item
+        // from `num12`, the other sign kinds drop their own item; the drop is
+        // the shared 32x32 item rect (the object centre conversion runs at
+        // the app seam).
+        let (drop_x, drop_y, item) = match kind {
+            85 => {
+                let item = if (6..=10).contains(&num12) {
+                    3229 + num12 - 6
+                } else if (1..=5).contains(&num12) {
+                    1173 + num12 - 1
+                } else {
+                    321
+                };
+                // `:43701` — the C# spawns the tombstone at the CHECK cell.
+                (x, y, item)
+            }
+            425 => (origin_x, origin_y, 3617),
+            573 => (origin_x, origin_y, 4710),
+            511 => (origin_x, origin_y, 4320),
+            510 => (origin_x, origin_y, 4319),
+            _ => (x, y, 171), // `case 55` falls to the default Sign item.
+        };
+        return Some(CheckPlan {
+            drop: Some(ObjectDrop {
+                tile_kind: kind,
+                x: drop_x,
+                y: drop_y,
+                item: Some(item),
+            }),
+            cells,
+            pot_event: None,
+            herb_event: None,
+            pile_event: None,
+            pigronata_event: None,
+            bulb_summon: None,
+            ring: None,
+            sound: None,
+            cues: Vec::new(),
+        });
+    }
+
+    // `:43764-43775` — the intact/re-attached sign rewrites its 2x2 frames.
+    let base = 36 * style_x;
+    for col in 0..2 {
+        for row in 0..2 {
+            if let Some(t) = world.tile_mut(origin_x + col, origin_y + row) {
+                t.flags |= crate::tile::FLAG_ACTIVE;
+                t.kind = kind;
+                t.frame_x = (base + 18 * col) as i16;
+                t.frame_y = (18 * row + base_y * 36) as i16;
+            }
+        }
+    }
+    None
+}
+
+/// `WorldGen.TopEdgeCanBeAttachedTo` (`WorldGen.cs:70380-70398`).
+fn sign_top_edge(world: &World, x: i32, y: i32) -> bool {
+    match world.tile(x, y) {
+        None => true,
+        Some(t) => {
+            t.active()
+                && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
+                && (!t.top_slope()
+                    || (td::SET_PLATFORMS.has(t.kind)
+                        && crate::torch::platform_proper_top_frame(t.frame_x)))
+                && !t.half_brick()
+                && !t.inactive()
+        }
+    }
+}
+
+/// `WorldGen.RightEdgeCanBeAttachedTo` (`:70400-70418`).
+fn sign_right_edge(world: &World, x: i32, y: i32) -> bool {
+    match world.tile(x, y) {
+        None => true,
+        Some(t) => {
+            t.active()
+                && td::TILE_SOLID.has(t.kind)
+                && !td::TILE_SOLID_TOP.has(t.kind)
+                && !t.right_slope()
+                && !t.half_brick()
+                && !t.inactive()
+                && !crate::torch::NO_ATTACH.contains(&t.kind)
+        }
+    }
+}
+
+/// `WorldGen.LeftEdgeCanBeAttachedTo` (`:70420-70438`).
+fn sign_left_edge(world: &World, x: i32, y: i32) -> bool {
+    match world.tile(x, y) {
+        None => true,
+        Some(t) => {
+            t.active()
+                && td::TILE_SOLID.has(t.kind)
+                && !td::TILE_SOLID_TOP.has(t.kind)
+                && !t.left_slope()
+                && !t.half_brick()
+                && !t.inactive()
+                && !crate::torch::NO_ATTACH.contains(&t.kind)
+        }
+    }
+}
+
+/// `WorldGen.BottomEdgeCanBeAttachedTo` (`:70440-70457`).
+fn sign_bottom_edge(world: &World, x: i32, y: i32) -> bool {
+    match world.tile(x, y) {
+        None => true,
+        Some(t) => {
+            t.active()
+                && td::TILE_SOLID.has(t.kind)
+                && !td::TILE_SOLID_TOP.has(t.kind)
+                && !t.bottom_slope()
+                && !t.inactive()
+                && !crate::torch::NO_ATTACH.contains(&t.kind)
+        }
+    }
+}
+
+/// `WorldGen.CactusFrame` (`WorldGen.cs:56345-56570`), verbatim: the top
+/// column walk (the lean corrections), the three arm cases (0 / -1 / 1) and
+/// the neighbour-driven `frameX`/`frameY` combos. The caller has already run
+/// `CheckCactus` (the C# `CactusFrame` re-runs it and returns on a kill; the
+/// square walk keeps one call). The C# tail's `TileFrameCosmetic` on the four
+/// neighbours is covered by the enclosing `square_tile_frame` 3x3 walk.
+fn cactus_frame(world: &mut World, i: i32, j: i32) {
+    let start = match world.tile(i, j) {
+        Some(t) if t.active() && t.kind == 80 => *t,
+        _ => return,
+    };
+    let is_cactus = |w: &World, x: i32, y: i32| {
+        w.tile(x, y).is_some_and(|t| t.active() && t.kind == 80)
+    };
+    let mut num = j;
+    let mut num2 = i;
+    while is_cactus(world, num2, num) {
+        num += 1;
+        if world.tile(num2, num).is_none() {
+            return;
+        }
+        if !is_cactus(world, num2, num) {
+            if is_cactus(world, num2 - 1, num)
+                && is_cactus(world, num2 - 1, num - 1)
+                && num2 >= i
+            {
+                num2 -= 1;
+            }
+            if is_cactus(world, num2 + 1, num)
+                && is_cactus(world, num2 + 1, num - 1)
+                && num2 <= i
+            {
+                num2 += 1;
+            }
+        }
+    }
+    num -= 1;
+    // `num3 = i - num2`: 0 = straight column, -1 = top leans left/right.
+    let num3 = i - num2;
+    let t = |w: &World, x: i32, y: i32| -> i32 {
+        match w.tile(x, y) {
+            Some(t) if t.active() => {
+                if t.kind == 227 {
+                    80
+                } else {
+                    i32::from(t.kind)
+                }
+            }
+            _ => -1,
+        }
+    };
+    // `:56408` — the C# `num7` maps the dye plant 227 to cactus.
+    let num4 = t(world, i - 2, j);
+    let num5 = t(world, i - 1, j);
+    let num6 = t(world, i + 1, j);
+    let num7 = t(world, i, j - 1);
+    let num8 = t(world, i, j + 1);
+    let num9 = t(world, i - 1, j + 1);
+    let num10 = t(world, i + 1, j + 1);
+
+    let mut num11 = start.frame_x;
+    let mut num12 = start.frame_y;
+    match num3 {
+        0 => {
+            if num7 != 80 {
+                if num5 == 80 && num6 == 80 && num9 != 80 && num10 != 80 && num4 != 80 {
+                    num11 = 90;
+                    num12 = 0;
+                } else if num5 == 80 && num9 != 80 && num4 != 80 {
+                    num11 = 72;
+                    num12 = 0;
+                } else if num6 == 80 && num10 != 80 {
+                    num11 = 18;
+                    num12 = 0;
+                } else {
+                    num11 = 0;
+                    num12 = 0;
+                }
+            } else if num5 == 80 && num6 == 80 && num9 != 80 && num10 != 80 && num4 != 80 {
+                num11 = 90;
+                num12 = 36;
+            } else if num5 == 80 && num9 != 80 && num4 != 80 {
+                num11 = 72;
+                num12 = 36;
+            } else if num6 == 80 && num10 != 80 {
+                num11 = 18;
+                num12 = 36;
+            } else if num8 >= 0 && td::TILE_SOLID.has(num8 as u16) {
+                num11 = 0;
+                num12 = 36;
+            } else {
+                num11 = 0;
+                num12 = 18;
+            }
+        }
+        -1 => {
+            if num6 == 80 {
+                if num7 != 80 && num8 != 80 {
+                    num11 = 108;
+                    num12 = 36;
+                } else if num8 != 80 {
+                    num11 = 54;
+                    num12 = 36;
+                } else if num7 != 80 {
+                    num11 = 54;
+                    num12 = 0;
+                } else {
+                    num11 = 54;
+                    num12 = 18;
+                }
+            } else if num7 != 80 {
+                num11 = 54;
+                num12 = 0;
+            } else {
+                num11 = 54;
+                num12 = 18;
+            }
+        }
+        1 => {
+            if num5 == 80 {
+                if num7 != 80 && num8 != 80 {
+                    num11 = 108;
+                    num12 = 18;
+                } else if num8 != 80 {
+                    num11 = 36;
+                    num12 = 36;
+                } else if num7 != 80 {
+                    num11 = 36;
+                    num12 = 0;
+                } else {
+                    num11 = 36;
+                    num12 = 18;
+                }
+            } else if num7 != 80 {
+                num11 = 36;
+                num12 = 0;
+            } else {
+                num11 = 36;
+                num12 = 18;
+            }
+        }
+        _ => {}
+    }
+    if num11 != start.frame_x || num12 != start.frame_y {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.frame_x = num11;
+            t.frame_y = num12;
+        }
+    }
 }
 
 /// `WorldGen.CheckOrb` (`WorldGen.cs:54169-54344`) — the 2x2 object arm
@@ -7921,5 +8513,130 @@ mod tests {
         let _ = super::kill_tile(&mut w, 139, 99, false, &mut rng()).expect("the orb break");
         assert!(!w.orb_smash_crimson, "the orb smash is the EoW half");
         assert_eq!(w.shadow_orb_count, 2, "both 31 breaks counted");
+    }
+
+    /// Bug 21 — `PlantCheck` (`WorldGen.cs:80541-80607`): breaking the dirt
+    /// under a surface plant takes the plant with it instead of leaving it
+    /// floating. The dirt cell dies first, then `SquareTileFrame`'s plant arm
+    /// sees the missing support and kills the tuft.
+    #[test]
+    fn bug21_the_dirt_break_takes_the_surface_plant() {
+        let mut w = ground_world();
+        set_active(&mut w, 10, 20, 0); // dirt
+        set_active(&mut w, 10, 19, 3); // short grass plant
+        let kill = kill_tile_rng(&mut w, 10, 20, false).expect("the dirt break");
+        assert_eq!(kill.kind, 0);
+        assert!(
+            !w.tile(10, 19).is_some_and(|t| t.active()),
+            "the plant above broke with the dirt"
+        );
+    }
+
+    /// Bug 21 — a plant whose ground merely changed flavour (dirt -> jungle
+    /// mud) re-flavours instead of dying (`PlantCheck_TryGetNewType`).
+    #[test]
+    fn bug21_the_plant_refits_a_changed_ground() {
+        let mut w = ground_world();
+        set_active(&mut w, 10, 20, 60); // jungle grass
+        set_active(&mut w, 10, 19, 3); // forest grass plant
+        let _ = kill_tile_rng(&mut w, 11, 20, false).expect("a neighbouring break");
+        let plant = w.tile(10, 19).copied().expect("the plant cell");
+        assert!(plant.active(), "the plant survives");
+        assert_eq!(plant.kind, 61, "forest grass re-flavours to jungle grass 61");
+    }
+
+    /// Bug 22 — `CheckSign` (`WorldGen.cs:43548-43773`): one hit on a 2x2
+    /// tombstone kills all four cells, removes its `Sign` record and records
+    /// exactly one tombstone item drop.
+    #[test]
+    fn bug22_the_grave_breaks_as_one_2x2_and_drops_one_item() {
+        let mut w = object_world();
+        for x in [10, 11] {
+            for y in [18, 19] {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 85,
+                    frame_x: if x == 10 { 0 } else { 18 },
+                    frame_y: if y == 18 { 0 } else { 18 },
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.signs.push(crate::wld::sections::WldSign {
+            text: "Tester was slain...".into(),
+            x: 10,
+            y: 18,
+        });
+        let kill = kill_tile_rng(&mut w, 11, 19, false).expect("the grave break");
+        for x in [10, 11] {
+            for y in [18, 19] {
+                assert!(
+                    !w.tile(x, y).is_some_and(|t| t.active()),
+                    "the whole 2x2 is gone at ({x},{y})"
+                );
+            }
+        }
+        assert!(w.signs.is_empty(), "Sign.KillSign removed the epitaph record");
+        let drops: Vec<_> = kill
+            .object_drops
+            .iter()
+            .filter(|d| d.tile_kind == 85)
+            .collect();
+        assert_eq!(drops.len(), 1, "one object drop for the whole grave");
+        assert_eq!(drops[0].item, Some(321), "style-0 tombstone item");
+    }
+
+    /// Bug 22 — the style-6+ rich gravestone drops its own item id pair.
+    #[test]
+    fn bug22_the_rich_grave_picks_its_style_item() {
+        let mut w = object_world();
+        for x in [10, 11] {
+            for y in [18, 19] {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 85,
+                    frame_x: (if x == 10 { 0 } else { 18 }) + 6 * 36,
+                    frame_y: if y == 18 { 0 } else { 18 },
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let kill = kill_tile_rng(&mut w, 10, 18, false).expect("the rich grave break");
+        assert_eq!(
+            kill.object_drops
+                .iter()
+                .find(|d| d.tile_kind == 85)
+                .and_then(|d| d.item),
+            Some(3229),
+            "style 6 -> Rich Gravestone 3229"
+        );
+    }
+
+    /// Bug 23 — `CactusFrame` (`WorldGen.cs:56345-56570`): the middle cell of
+    /// a two-armed cactus column gets the connection sprite (90/36), not the
+    /// single-tile 0/0.
+    #[test]
+    fn bug23_the_cactus_middle_cell_gets_the_connection_frames() {
+        let mut w = ground_world();
+        w.frame_important[80] = true;
+        // A 5-tall cactus column at x=15, plus both side arms at mid height.
+        for y in 10..=14 {
+            set_active(&mut w, 15, y, 80);
+        }
+        set_active(&mut w, 15, 15, 53); // the sand base
+        set_active(&mut w, 14, 12, 80);
+        set_active(&mut w, 16, 12, 80);
+        let _ = square_tile_frame_default(&mut w, 15, 12, &mut rng());
+        let mid = w.tile(15, 12).copied().expect("the middle cell");
+        assert_eq!(
+            (mid.frame_x, mid.frame_y),
+            (90, 36),
+            "both arms + trunk below selects the connection piece"
+        );
+        // The bare top cell keeps the single-tile 0/0 start.
+        let top = w.tile(15, 10).copied().expect("the top cell");
+        assert_eq!((top.frame_x, top.frame_y), (0, 0));
     }
 }

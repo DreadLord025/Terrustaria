@@ -32,6 +32,162 @@ use crate::ui::text::{border_string, hud_text, hud_text_width};
 
 use super::draw_phase;
 
+/// `Main.UpdateMenu`'s fast menu clock (`Main.cs:19963-19993`, the
+/// `netMode == 0 && gameMenu` arm): one drawn menu frame advances the title
+/// world's clock by `33.88235294117647` (day) / `30.857142857142858` (night)
+/// instead of the normal 1-per-tick rate, wrapping at 54000/32400 and
+/// stepping `Main.moonPhase` on each night→day wrap.
+pub(super) const MENU_DAY_RATE: f64 = 33.88235294117647;
+const MENU_NIGHT_RATE: f64 = 30.857142857142858;
+
+/// The two `Main.menuBGChangedDay/Night` statics (`Main.cs:1865-1867`) plus the
+/// one-shot boot clock seed (`Main.cs:66823-66824`: `dayTime = true`,
+/// `time = 13500`). The C# keeps these process-global; the port keeps them in
+/// a thread-local because the live menu background outlives the parked legacy
+/// `Menu` while a 888 screen is up.
+#[derive(Default)]
+struct MenuCycle {
+    started: bool,
+    changed_day: bool,
+    changed_night: bool,
+}
+
+thread_local! {
+    static MENU_CYCLE: std::cell::RefCell<MenuCycle> =
+        std::cell::RefCell::new(MenuCycle::default());
+}
+
+/// `WorldGen.RandomizeBackgrounds`'s `setBG` write half: the C# interleaves
+/// pure table expansions into the roll (`WorldGen.cs:7965-8011`); the port's
+/// `bg_rolls::randomize_backgrounds` returns the style bytes and its caller
+/// writes every slot.
+fn apply_menu_background_styles(
+    world: &mut tr_core::World,
+    styles: &tr_core::worldgen::bg_rolls::BackgroundStyles,
+) {
+    for (slot, style) in [
+        (0, styles.forest[0]),
+        (10, styles.forest[1]),
+        (11, styles.forest[2]),
+        (12, styles.forest[3]),
+        (1, styles.corrupt),
+        (2, styles.jungle),
+        (3, styles.snow),
+        (4, styles.hallow),
+        (5, styles.crimson),
+        (6, styles.desert),
+        (7, styles.ocean),
+        (8, styles.mushroom),
+        (9, styles.underworld),
+    ] {
+        world.set_surface_bg_style(slot, style);
+    }
+}
+
+/// `Main.UpdateMenu`'s menu arm (`Main.cs:19873-19993`): the pre-advance
+/// `menuBGChangedDay/Night` rerolls, then the fast clock tick. The rerolls read
+/// the time BEFORE the tick (the C# order: the background block at `:19873`
+/// precedes `Main.time +=` at `:19963`).
+fn menu_clock_tick(
+    world: &mut tr_core::World,
+    cycle: &mut MenuCycle,
+    rng: &mut tr_core::UnifiedRandom,
+) {
+    if !cycle.started {
+        cycle.started = true;
+        // `Main.cs:66823-66824`: the process starts on a day at 13500 ticks.
+        // The port's sentinel world is built by `World::new` (time 0), so this
+        // is the menu's first-frame equivalent of the C# initializer.
+        if world.time == 0.0 && world.day_time {
+            world.time = 13500.0;
+        }
+    }
+    // `Main.cs:19894-19902`: the day-side reroll keeps the live corrupt style
+    // and retries twice when the rolled forest set's first tree id is 173.
+    if world.day_time {
+        cycle.changed_day = false;
+    } else if !cycle.changed_day && world.time >= 16200.0 {
+        cycle.changed_day = true;
+        let corrupt_style = world.corrupt_bg_style as i32;
+        let mut styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
+        let mut tries = 0;
+        while tries < 2 && tr_core::World::forest_bg_set(styles.forest[0]).1[0] == 173 {
+            styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
+            tries += 1;
+        }
+        apply_menu_background_styles(world, &styles);
+        world.set_surface_bg_style(1, corrupt_style);
+    }
+    // `Main.cs:19904-19915`: the night-side reroll picks the new moon type,
+    // rerolls everything and restores the night's first forest set.
+    if !world.day_time {
+        cycle.changed_night = false;
+    } else if !cycle.changed_night && world.time >= 27000.0 {
+        cycle.changed_night = true;
+        world.moon_type = rng.next_max(9) as u8;
+        let tree_bg = world.forest_bg_styles[0] as i32;
+        let styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
+        apply_menu_background_styles(world, &styles);
+        world.set_surface_bg_style(0, tree_bg);
+    }
+    // `Main.cs:19963-19993`: the fast day/night tick and its wraps.
+    if world.day_time {
+        world.time += MENU_DAY_RATE;
+    } else {
+        world.time += MENU_NIGHT_RATE;
+    }
+    if !world.day_time {
+        if world.time > 32400.0 {
+            world.blood_moon = false;
+            world.time = 0.0;
+            world.day_time = true;
+            world.moon_phase = (world.moon_phase + 1) % 8;
+        }
+    } else if world.time > 54000.0 {
+        world.time = 0.0;
+        world.day_time = false;
+    }
+}
+
+/// `Main.DrawMenu`'s anchor (`Main.cs:48230-48248`) + `PostDrawMenu`
+/// (`:52273-52278`): the menu renders the surface at the BOTTOM of the
+/// backbuffer (`screenPosition.Y = worldSurface*16 - screenHeight`, so the
+/// view centre is `worldSurface*16 - screenHeight/2`), and `MenuXMovement = 4`
+/// scrolls X one tick per drawn frame, wrapping to 0 past the int rail.
+fn menu_camera_anchor(camera: &mut Vec2, world_surface: f64, screen: Vec2) {
+    camera.y = world_surface as f32 * TILE_PX - screen.y * 0.5;
+    camera.x += 4.0;
+    if camera.x > 2_147_483_500.0 {
+        camera.x = 0.0;
+    } else if camera.x < -2_147_483_500.0 {
+        camera.x = 0.0;
+    }
+}
+
+impl App {
+    /// The menu/888 loop's `Main.UpdateMenu` + `Main.DrawMenu` head: the fast
+    /// title clock, the dawn/dusk background rerolls and the surface-bottom
+    /// camera anchor. Runs once per drawn frame while the front end is live
+    /// (the C# `gameMenu` region), before the sky/world passes read the clock
+    /// and camera.
+    fn menu_background_update(&mut self, screen: Vec2) {
+        if self.menu.is_none() && self.front.is_none() {
+            return;
+        }
+        let Self {
+            world,
+            rngs,
+            camera,
+            ..
+        } = self;
+        MENU_CYCLE.with(|cycle| {
+            let mut cycle = cycle.borrow_mut();
+            menu_clock_tick(world, &mut cycle, rngs.global());
+        });
+        menu_camera_anchor(camera, world.world_surface, screen);
+    }
+}
+
 /// `Main.DoUpdate_AnimateCursorColors`' masterColor / `DoUpdate_AnimateTileGlows`'
 /// martianLight + demonTorch bounce (`Main.cs:18225-18235`/`:18240-18261`):
 /// `value += dir * step`, clamped to `[0, 1]` with the direction flipping at
@@ -102,6 +258,22 @@ impl App {
         screen: Vec2,
         m_h: f32,
     ) -> Option<(tr_render::sprite::RenderStats, TileDrawStats)> {
+            // `Main.UpdateMenu`'s clock/background rerolls + `Main.DrawMenu`'s
+            // surface-bottom camera anchor (`Main.cs:19873-19993`,
+            // `:48230-48248`): the title world advances on the fast menu clock
+            // and the horizon sits at the backbuffer bottom, exactly like the
+            // C# front end. Must run before any sky/background read of
+            // `world.time` or `camera`.
+            self.menu_background_update(screen);
+            // `Main.PreDrawMenu` / `PlayerInput.SetZoom_UI`
+            // (`Main.cs:52283-52296`, `PlayerInput.cs:2502-2505`): the whole
+            // `gameMenu` UI — the legacy lobby **and** the 888 `ui` screens —
+            // lays out on the logical grid, and the physical pointer divides
+            // back into it. `screen` here is the renderer's logical backbuffer
+            // (already the chosen internal resolution while fullscreen).
+            let ui_scale = self.front_ui_scale();
+            let ui_screen = screen / ui_scale;
+            let ui_mouse = self.front_pointer();
             // S1-G-13: `Main.Draw`'s `EnsureRenderTargetContent` head call
             // (`Main.cs:61644`, `:58152-58158`) — allocate/refresh the
             // render-target family (`Main.InitTargets`, `:58160-58216`)
@@ -400,6 +572,8 @@ impl App {
                 } = self;
 
                 if let (Some(gpu), Some(renderer)) = (gpu.as_ref(), renderer.as_mut()) {
+                    // `Main.PreDrawMenu`'s logical grid was computed before the
+                    // field destructure (`ui_screen` / `ui_scale`).
                     // `TR_DAY` overrides the time of day (0 = midnight, 1 = noon) so a
                     // screenshot can be compared against the original at a fixed time.
                     // The override only sets the clock — the sky/tile colour comes from
@@ -3676,13 +3850,13 @@ impl App {
                         let mut d = FrontDraw {
                             renderer: &mut *renderer,
                             lookups: &*lookups,
-                            screen,
+                            screen: ui_screen,
                             players: &self.players,
                             worlds: &self.worlds,
                             active_difficulty,
                             player_assets: &*player_assets,
                             anim_time,
-                            mouse: self.mouse_pos,
+                            mouse: ui_mouse,
                             front_mouse_down: self.front_mouse_down,
                             scroll: self.front_scroll,
                             vk_grid: self.vk_grid,
@@ -3706,7 +3880,7 @@ impl App {
                             ui::npc_chat::draw_panel(
                                 renderer,
                                 lookups,
-                                screen,
+                                ui_screen,
                                 &self.npc_chat_text,
                                 // A sign edit has no Happiness / Dryad-Joja
                                 // rows: the union's single `draw_panel` takes
@@ -3722,7 +3896,7 @@ impl App {
                                     disco: self.disco,
                                     global_time: anim_time % 3600.0,
                                 },
-                                self.mouse_pos,
+                                ui_mouse,
                                 sign_open,
                                 true,
                                 &mut self.sign_text_blinker,
@@ -3736,8 +3910,8 @@ impl App {
                             hud_text(
                                 renderer,
                                 lookups,
-                                (screen.x - w) * 0.5,
-                                screen.y - 64.0,
+                                (ui_screen.x - w) * 0.5,
+                                ui_screen.y - 64.0,
                                 0.8,
                                 [1.0, 0.8, 0.45, 1.0],
                                 hint,
@@ -4543,7 +4717,7 @@ impl App {
                             );
                         }
                     } else if let Some(menu) = menu.as_mut() {
-                        menu.draw(renderer, lookups, screen, dt);
+                        menu.draw(renderer, lookups, ui_screen, dt);
                         // W4-g23 — the chrome-pass cue drain: `DrawMenu`'s
                         // draw-time slider-block `PlaySound`s (the colour-
                         // focus tick `Main.cs:51276`, the volume-bar hover
@@ -4573,12 +4747,12 @@ impl App {
                         ui::achievements::draw_screen(
                             renderer,
                             lookups,
-                            screen,
+                            ui_screen,
                             &self.achievements,
                             self.achievements_scroll,
                             &self.achievements_categories,
-                            self.mouse_pos,
-                            menu.is_some(),
+                            ui_mouse,
+                            menu.is_some() || front.is_some(),
                             self.mouse_text_color,
                             self.achievements_scroll_drag.is_some(),
                         );
@@ -4591,10 +4765,10 @@ impl App {
                         ui::debug_commands::draw_screen(
                             renderer,
                             lookups,
-                            screen,
+                            ui_screen,
                             &self.debug_commands_search,
                             self.debug_commands_scroll,
-                            self.mouse_pos,
+                            ui_mouse,
                             is_client,
                         );
                     }
@@ -4603,11 +4777,11 @@ impl App {
                         ui::debug_loadouts::draw_screen(
                             renderer,
                             lookups,
-                            screen,
+                            ui_screen,
                             &self.debug_loadouts,
                             &self.debug_loadouts_search,
                             self.debug_loadouts_scroll,
-                            self.mouse_pos,
+                            ui_mouse,
                         );
                     }
                     // `Main.IssueReporterIndicator.Draw` (`Main.cs:51886`,
@@ -4624,9 +4798,9 @@ impl App {
                         ui::reports::draw_indicator(
                             renderer,
                             lookups,
-                            screen,
+                            ui_screen,
                             issue_indicator.display_up_percent,
-                            self.mouse_pos,
+                            ui_mouse,
                             ui::UiPulse {
                                 text: self.mouse_text_color as f32 / 255.0,
                                 cursor_scale: self.cursor.scale(),
@@ -5134,7 +5308,7 @@ impl App {
                             renderer,
                             lookups,
                             4.0,
-                            screen.y - 24.0,
+                            ui_screen.y - 24.0,
                             1.0,
                             [c, c, c, c],
                             &text,
@@ -5144,7 +5318,7 @@ impl App {
                     if *debug {
                         draw_debug(
                             renderer,
-                            screen,
+                            ui_screen,
                             tile_stats,
                             frame_history,
                             *camera,
@@ -5198,8 +5372,8 @@ impl App {
                         border_string(
                             renderer,
                             lookups,
-                            screen.x - 5.0 - w,
-                            screen.y - 22.0,
+                            ui_screen.x - 5.0 - w,
+                            ui_screen.y - 22.0,
                             [1.0, 1.0, 1.0, 1.0],
                             &text,
                         );
@@ -5397,9 +5571,16 @@ impl App {
                             // The map batches + the interface over the
                             // composited world (the fx range holds the
                             // rain/gore/projectile passes pushed above).
+                            if menu.is_some() || front.is_some() {
+                                renderer.set_screen_override(Some([
+                                    ui_screen.x,
+                                    ui_screen.y,
+                                ]));
+                            }
                             let ui_stats = renderer.render_map_ui(
                                 gpu, &view, draw_cam.to_array(), *zoom, now_secs,
                             );
+                            renderer.set_screen_override(None);
                             stats.instances += ui_stats.instances;
                             stats.draw_calls += ui_stats.draw_calls;
                             stats.uploaded_bytes += ui_stats.uploaded_bytes;
@@ -5464,8 +5645,44 @@ impl App {
                                 water_mask: water_mask.as_ref().and_then(|m| m.texture()),
                             },
                         );
+                        if menu.is_some() || front.is_some() {
+                            renderer.set_screen_override(Some([ui_screen.x, ui_screen.y]));
+                        }
                         let ui_stats =
                             renderer.render_map_ui(gpu, &view, draw_cam.to_array(), *zoom, now_secs);
+                        renderer.set_screen_override(None);
+                        stats.instances += ui_stats.instances;
+                        stats.draw_calls += ui_stats.draw_calls;
+                        stats.uploaded_bytes += ui_stats.uploaded_bytes;
+                    } else if menu.is_some() || front.is_some() {
+                        // `Main.PreDrawMenu`'s `UIScaleMatrix`: the menu's
+                        // interface half renders at the logical grid and the
+                        // viewport override stretches it to the backbuffer.
+                        // `render` splits into the same two calls so only the
+                        // UI range sees the override (the world range already
+                        // rendered at the physical size).
+                        stats = renderer.render_world_fx(
+                            gpu,
+                            &view,
+                            draw_cam.to_array(),
+                            world_zoom,
+                            now.elapsed().as_secs_f32(),
+                            wgpu::Color {
+                                r: 0.045,
+                                g: 0.055,
+                                b: 0.085,
+                                a: 1.0,
+                            },
+                        );
+                        renderer.set_screen_override(Some([ui_screen.x, ui_screen.y]));
+                        let ui_stats = renderer.render_map_ui(
+                            gpu,
+                            &view,
+                            draw_cam.to_array(),
+                            *zoom,
+                            now.elapsed().as_secs_f32(),
+                        );
+                        renderer.set_screen_override(None);
                         stats.instances += ui_stats.instances;
                         stats.draw_calls += ui_stats.draw_calls;
                         stats.uploaded_bytes += ui_stats.uploaded_bytes;
@@ -5933,5 +6150,94 @@ mod w4_e18_fullmap_draw_head_tests {
         app.close_dialog_behind_fullmap();
         assert_eq!(app.talk_npc, Some(0), "the map-shut head is a no-op");
         assert!(app.inventory_open);
+    }
+}
+
+#[cfg(test)]
+mod menu_background_tests {
+    use super::*;
+
+    fn title_world() -> tr_core::World {
+        tr_core::World::new(String::new(), 4200, 1200)
+    }
+
+    /// `Main.cs:66823-66824` + `:19963-19993`: the first menu frame seeds the
+    /// C# initializer clock (day, 13500) and then advances by the fast day
+    /// rate; a night tick wraps to day and steps `moonPhase`.
+    #[test]
+    fn the_menu_clock_cycles_day_and_night_at_the_fast_rate() {
+        let mut world = title_world();
+        let mut cycle = MenuCycle::default();
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        menu_clock_tick(&mut world, &mut cycle, &mut rng);
+        assert!(world.day_time);
+        assert!((world.time - (13500.0 + MENU_DAY_RATE)).abs() < 1e-9);
+
+        // Day wraps to night at 54000 (`:19989-19993`).
+        world.time = 53990.0;
+        world.day_time = true;
+        menu_clock_tick(&mut world, &mut cycle, &mut rng);
+        assert!(!world.day_time);
+        assert_eq!(world.time, 0.0);
+
+        // Night wraps to day at 32400 (`:19973-19987`) and steps the moon
+        // phase 0 -> 1.
+        world.time = 32390.0;
+        world.day_time = false;
+        world.moon_phase = 0;
+        menu_clock_tick(&mut world, &mut cycle, &mut rng);
+        assert!(world.day_time);
+        assert_eq!(world.time, 0.0);
+        assert_eq!(world.moon_phase, 1);
+        // The rate constants are the C# literals verbatim.
+        assert_eq!(MENU_DAY_RATE, 33.88235294117647);
+        assert_eq!(MENU_NIGHT_RATE, 30.857142857142858);
+    }
+
+    /// `Main.cs:19889-19902`: at night past 16200 the day-side background set
+    /// rerolls and the live corrupt style is preserved (the C# caches
+    /// `WorldGen.corruptBG` across `RandomizeBackgrounds` then restores it).
+    #[test]
+    fn the_day_reroll_keeps_the_corrupt_style() {
+        let mut world = title_world();
+        world.day_time = false;
+        world.time = 17000.0;
+        world.corrupt_bg_style = 5;
+        let mut cycle = MenuCycle::default();
+        cycle.started = true;
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        menu_clock_tick(&mut world, &mut cycle, &mut rng);
+        assert!(cycle.changed_day);
+        assert_eq!(world.corrupt_bg_style, 5, "corrupt style restored");
+        assert!(!world.day_time, "still night");
+    }
+
+    /// `Main.cs:19908-19915`: during the day past 27000 the night set rerolls
+    /// (with the moon type) and the first forest set is restored.
+    #[test]
+    fn the_night_reroll_keeps_the_first_forest_set() {
+        let mut world = title_world();
+        world.day_time = true;
+        world.time = 27500.0;
+        world.forest_bg_styles = [3, 4, 5, 6];
+        let mut cycle = MenuCycle::default();
+        cycle.started = true;
+        let mut rng = tr_core::UnifiedRandom::new(9);
+        menu_clock_tick(&mut world, &mut cycle, &mut rng);
+        assert!(cycle.changed_night);
+        assert_eq!(world.forest_bg_styles[0], 3, "first forest set restored");
+    }
+
+    /// `Main.DrawMenu` + `PostDrawMenu`: the surface sits at the backbuffer
+    /// bottom (`screenPosition.Y = worldSurface*16 - screenHeight`, so the
+    /// centre is `- screenHeight/2`) and X scrolls 4 px per drawn frame.
+    #[test]
+    fn the_menu_camera_anchors_the_surface_to_the_backbuffer_bottom() {
+        let mut camera = Vec2::new(100.0, 0.0);
+        menu_camera_anchor(&mut camera, 300.0, Vec2::new(1600.0, 900.0));
+        assert_eq!(camera.y, 300.0 * TILE_PX - 450.0);
+        assert_eq!(camera.x, 104.0, "MenuXMovement = 4");
+        menu_camera_anchor(&mut camera, 300.0, Vec2::new(2560.0, 1440.0));
+        assert_eq!(camera.y, 300.0 * TILE_PX - 720.0);
     }
 }

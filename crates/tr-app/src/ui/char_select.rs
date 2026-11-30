@@ -942,6 +942,13 @@ fn draw_card(
         1.0,
         0,
         &entry.appearance.preview_colors(),
+        // The card's shared `PlayerAssets` is the `Player_0_*` (variant 0,
+        // male) set; a female row shift needs per-variant sheets, still the
+        // documented preview deviation. The composite cells/layer order are
+        // otherwise the same as the creation screen.
+        false,
+        // `Player.hair` selects `TextureAssets.PlayerHair[hair]`.
+        entry.appearance.hair,
     );
     // The buttons (`:71-121`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.

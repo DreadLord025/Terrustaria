@@ -940,12 +940,8 @@ impl Menu {
             rows
     }
 
-    // menuMode 30 (`Main.cs:48660-48725`): the host password screen —
-    // `num5 = 4` over the 250/80 defaults, the `Lang.menu[7]` header
-    // (`:48677`), the masked input (`:48691-48707`), "Accept"
-    // (`:48712-48713`) and "Back" (`:48714`). Accept runs
-    // `HostAndPlay` (`:48721-48724`), whose listen port is fixed at
-    // 7777 (`Main.cs:52011`) — the plan's `Action::Host { port: 7777 }`.
+    // menuMode 131 (`Main.cs:50887-50959`): the join port screen —
+    // `Lang.menu[90]` header, the port input, "Accept" and "Back".
     fn join_port_items(&self) -> Vec<Item> {
             // `array2[2]` disables Accept unless the text parses to a port
             // in 1..=65535 (`:50904-50923`).
@@ -973,17 +969,15 @@ impl Menu {
             ]
     }
 
-    // menuMode 31 (`Main.cs:48536-48601`): the join twin — the
-    // `Lang.menu[3]` header (`:48553`), the masked input
-    // (`:48567-48583`), "Accept" (`:48587-48589`) and "Back"
-    // (`:48590`). Accept answers the demand (`:48597-48600`,
-    // `OnSubmitServerPasswordFromRequest` `:51944-51948`); vanilla
-    // reaches the screen when a server demands a password
-    // (`MessageBuffer.cs:2214`), the port always shows it after the
-    // port screen (plan deviation).
+    // menuMode 30 (`Main.cs:48660-48725`): the host password screen —
+    // `num5 = 4` over the 250/80 defaults, the `Lang.menu[7]` header
+    // (`:48677`), the masked input (`:48691-48707`), "Accept"
+    // (`:48712-48713`) and "Back" (`:48714`). Accept runs
+    // `HostAndPlay` (`:48721-48724`), whose listen port is fixed at
+    // 7777 (`Main.cs:52011`) — the plan's `Action::Host { port: 7777 }`.
     fn host_password_items(&self) -> Vec<Item> {
         vec![
-            Item::new(crate::lang::menu(91), Act::None).heading(),
+            Item::new(crate::lang::menu(7), Act::None).heading(),
             // `array9[1] = Netplay.ServerPassword`, `*`-masked while
             // `Main.HidePassword` is set (`:48691-48707`).
             if self.blink_on {
@@ -1009,13 +1003,14 @@ impl Menu {
         ]
     }
 
-    // menuMode 889 (`Main.cs:48726-48809`): `num2 = 200`, `num4 = 60`
-    // (`:48728-48729`), `array4 = [_, 30, 30, 30, 70, 70]`
-    // (`:48730-48734`). The `Lang.menu[135]` header (`:48736`,
-    // `array[0] = true` at `:48739`), the Lobby toggle row
-    // (`:48745`/`:48751`), two blank rows without Steam
-    // (`:48743-48747`), `Lang.menu[144]` "Start" (`:48737`) and
-    // "Back" (`:48738`).
+    // menuMode 31 (`Main.cs:48536-48601`): the join twin — the
+    // `Lang.menu[3]` header (`:48553`), the masked input
+    // (`:48567-48583`), "Accept" (`:48587-48589`) and "Back"
+    // (`:48590`). Accept answers the demand (`:48597-48600`,
+    // `OnSubmitServerPasswordFromRequest` `:51944-51948`); vanilla
+    // reaches the screen when a server demands a password
+    // (`MessageBuffer.cs:2214`), the port always shows it after the
+    // port screen (plan deviation).
     fn join_password_items(&self) -> Vec<Item> {
         vec![
             Item::new(crate::lang::menu(3), Act::None).heading(),
@@ -1045,11 +1040,13 @@ impl Menu {
         ]
     }
 
-    // menuMode 5 (`Main.cs:49420-49439`): `array9[0] = Lang.menu[46] +
-    // " " + Main.PlayerList[Main.selectedPlayer].Player.name + "?"`
-    // with `array[0] = true` (`:49421-49422`), rows 1-2
-    // `Lang.menu[104]` "Yes" (`:49423`) and `Lang.menu[105]` "No"
-    // (`:49424`), `num5 = 3` — the vanilla 250/80 defaults.
+    // menuMode 889 (`Main.cs:48726-48809`): `num2 = 200`, `num4 = 60`
+    // (`:48728-48729`), `array4 = [_, 30, 30, 30, 70, 70]`
+    // (`:48730-48734`). The `Lang.menu[135]` header (`:48736`,
+    // `array[0] = true` at `:48739`), the Lobby toggle row
+    // (`:48745`/`:48751`), two blank rows without Steam
+    // (`:48743-48747`), `Lang.menu[144]` "Start" (`:48737`) and
+    // "Back" (`:48738`).
     fn server_settings_items(&self) -> Vec<Item> {
         vec![
             Item::new(crate::lang::menu(135), Act::None).heading(),

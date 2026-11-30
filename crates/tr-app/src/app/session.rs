@@ -151,6 +151,14 @@ impl App {
     /// `.plr`-backed load rides the f44 save lane
     /// (`PlayerFile.eye_color` etc.).
     pub(crate) fn apply_session_appearance(&mut self) {
+        // A played `.plr` is the look's source: `App::new` hydrated its
+        // `hair`/`hairColor`/`skinVariant`/`eyeColor`/`underShirtColor` from
+        // the file (`Player.cs:55158`/`:55213`/`:55279-55285`). The session draft is only the
+        // stand-in for a file-less character (a debug/fake card, the boot
+        // backdrop), which is why it may not overwrite a real card's colours.
+        if self.play_player.is_some() {
+            return;
+        }
         let Some(d) = self.session_draft.as_ref() else {
             return;
         };
@@ -362,10 +370,15 @@ fn save_created_character(
     draft: &ui::char_creation::NewPlayerDraft,
     favorites: u64,
 ) -> Option<std::path::PathBuf> {
+    // `Player.cs:54356-54361`: the fresh ctor's ONLY starter items — the
+    // copper shortsword / axe / pickaxe, no blocks or throwing weapons. The
+    // file is the character's inventory source (`Player.LoadPlayer` reads all
+    // 58 slots, `:55340-55362`), so a created character spawns in the world
+    // with exactly these three tools.
     let mut inventory = [(0i32, 0i32, 0u8); 58];
-    inventory[0] = (3507, 1, 0); // Copper Shortsword (`Player.cs:54356`)
-    inventory[1] = (3509, 1, 0); // Copper Axe (`:54358`)
-    inventory[2] = (3506, 1, 0); // Copper Pickaxe (`:54360`)
+    inventory[0] = (3507, 1, 0); // Copper Shortsword (`Player.cs:54356-54357`)
+    inventory[1] = (3509, 1, 0); // Copper Pickaxe (`:54358-54359`)
+    inventory[2] = (3506, 1, 0); // Copper Axe (`:54360-54361`)
     let file = crate::player_file::PlayerFileWrite {
         name: draft.name.clone(),
         difficulty: draft.difficulty,

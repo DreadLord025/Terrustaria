@@ -730,16 +730,24 @@ pub(crate) struct App {
     /// menuMode-12 row 2 sets it beside `menuMultiplayer` before opening the
     /// character select (`Main.cs:50719-50725`); `SelectPlayer` then skips the
     /// join-input page and routes to the world select (`:66234-66238`). The
-    /// port's menu row does not set it yet (BUG-07 — the row lives in
-    /// `menu/pages.rs`, owned elsewhere); the flow half below is wired for it.
+    /// port's row (`Action::HostAndPlay` → `begin_host_and_play`) sets it, so
+    /// `WorldPlay` opens the password page instead of launching directly.
     pub(crate) menu_server: bool,
-    /// Port-only carry over [`App::swap_world`]: a Host-&-Play world play
-    /// closes both front-end sides so the selected world loads, then re-opens
-    /// the vanilla `menuMode = 30` password page over the live world
-    /// (`UIWorldListItem.cs:372-375`). Vanilla asks for the password before
-    /// `HostAndPlay` starts the server; the port asks after the load — the
-    /// recorded deviation (ANALYSIS "The front-end boot").
+    /// Port-only selector for the Host-&-Play deferral: the world play parks
+    /// the selected file on [`App::host_world`] and opens the vanilla
+    /// `menuMode = 30` password page (`UIWorldListItem.cs:368-375`) WITHOUT
+    /// calling `WorldGen.playWorld`. The submit (`Main.HostAndPlay`,
+    /// `Main.cs:51972-52018`) is where the port loads the world and starts the
+    /// server, so the selection pages never swap the background or spawn a
+    /// character before the password stage.
     pub(crate) host_pending: bool,
+    /// The world selected by the Host-&-Play world play, parked until the
+    /// password submit (`Action::Host` → [`App::start_hosting`]) loads and
+    /// hosts it (`UIWorldListItem.cs:368-375`: `_data.SetAsActive()` +
+    /// `menuMode = 30`, no `playWorld`; `Main.cs:51972-52018`'s
+    /// `serverLoadWorld` then `Netplay.StartServer`). `None` for a direct
+    /// host (the boot world) and for single-player.
+    pub(crate) host_world: Option<PathBuf>,
     /// `PlayerInput.SettingsForUI.ShowGamepadHints`'s port stand-in: the
     /// keyboard's two-layer gate (`UIVirtualKeyboard.cs:675-678`) — false
     /// without a gamepad, so the desktop `outerLayer2` draws (Review Focus 6);
@@ -2460,6 +2468,30 @@ fn starter_npc_name(net_id: u16, roll: u32) -> String {
         return String::new();
     }
     crate::lang::random_from_category(category, (roll % size as u32) as usize)
+}
+
+/// One `Player.inventory` record from the `.plr` (`Player.cs:55340-55362`):
+/// `(type, stack, prefix)`, where a non-positive type is the C#
+/// `netDefaults(0)` air arm. The port's `App.inventory` is the 10x5 grid, so
+/// only the file's first 50 records land here (coins/ammo live in
+/// `inv::EquipSlots`).
+fn plr_inventory_slot(kind: i32, stack: i32, prefix: u8) -> ItemSlot {
+    if kind <= 0 || stack <= 0 {
+        return EMPTY_SLOT;
+    }
+    let kind = kind as u16;
+    ItemSlot {
+        kind,
+        name: registry::name(kind),
+        count: stack as u32,
+        prefix: prefix as u16,
+    }
+}
+
+/// `Player.cs:55279-55285`'s `ReadRGB()` colour into the live `[u8; 4]`
+/// fields (XNA `Color` alpha 255).
+fn rgba_from_rgb(rgb: [u8; 3]) -> [u8; 4] {
+    [rgb[0], rgb[1], rgb[2], 255]
 }
 
 impl App {
@@ -5083,10 +5115,6 @@ impl App {
         // survives `Main.LoadWorld`): the fresh `App::new` re-reads the
         // parked `.plr` and hydrates the live Player (W4-f44 SEAL).
         let play_player = self.play_player.take();
-        // `UIWorldListItem.PlayGame`'s Host & Play arm (`:372-375`) parks the
-        // password until the selected world is live; the fresh `App::new`
-        // resets the flag, so carry it across the rebuild.
-        let host_pending = self.host_pending;
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
@@ -5188,18 +5216,6 @@ impl App {
                 self.renderer = Some(renderer);
             }
         }
-        // `UIWorldListItem.PlayGame`'s Host-&-Play arm (`UIWorldListItem.cs:
-        // 372-375`): with the selected world now live, `menuMode = 30` opens
-        // the password page. Vanilla opens it BEFORE `HostAndPlay` loads the
-        // world (`Main.cs:52018-52028`); the port's loader is synchronous, so
-        // the page follows the load — the recorded deviation (ANALYSIS "The
-        // front-end boot"). Accept runs `Action::Host` (`start_hosting`), which
-        // hosts on this live world.
-        if host_pending {
-            let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
-            m.page = menu::Page::HostPassword;
-            self.menu = Some(m);
-        }
         Ok(())
     }
 }
@@ -5253,6 +5269,16 @@ impl App {
             match crate::player_file::read_player_file(path) {
                 Ok(file) => {
                     p.hydrate_from_file(&file);
+                    // The `.plr` LOOK (`Player.cs:55158` hair, `:55213`
+                    // skinVariant, `:55279-55285` the seven RGB colours).
+                    // `hydrate_from_file` keeps the stat block
+                    // only, so the appearance lands here — the live Player is
+                    // the played character, not the fresh spawn's default.
+                    p.hair = file.hair;
+                    p.hair_color = file.hair_color;
+                    p.skin_variant = file.skin_variant;
+                    p.eye_color = rgba_from_rgb(file.eye_color);
+                    p.under_shirt_color = rgba_from_rgb(file.undershirt_color);
                     loaded_character = Some(file);
                 }
                 Err(e) => log::warn!("character load failed: {e}"),
@@ -5304,66 +5330,20 @@ impl App {
         // The live equip set's share word (sidecar v7); older sidecars load 0.
         // The stored sets + index ride the Player directly in the restore below.
         let mut loaded_share_flags = 0u32;
-        let mut inventory: [ItemSlot; INV] = std::array::from_fn(|i| match i {
-            0 => ItemSlot {
-                kind: 2, // ItemID.DirtBlock
-                name: registry::name(2),
-                count: 50,
-                prefix: 0,
-            },
-            1 => ItemSlot {
-                kind: 3, // ItemID.StoneBlock
-                name: registry::name(3),
-                count: 50,
-                prefix: 0,
-            },
-            2 => ItemSlot {
-                kind: 8, // ItemID.Torch
-                name: registry::name(8),
-                count: 99,
-                prefix: 0,
-            },
-            3 => ItemSlot {
-                kind: 42, // ItemID.Shuriken
-                name: registry::name(42),
-                count: 99,
-                prefix: 0,
-            },
-            // The vanilla starter tools (`Player.cs:54356-54360`'s copper
-            // trio) plus the copper hammer — the port has no shop yet, so
-            // the hammer ships in the kit (the deviation keeps the wall
-            // mining reachable; the vanilla starter omits it).
-            4 => ItemSlot {
-                kind: 3509, // ItemID.CopperPickaxe
-                name: registry::name(3509),
-                count: 1,
-                prefix: 0,
-            },
-            5 => ItemSlot {
-                kind: 3506, // ItemID.CopperAxe
-                name: registry::name(3506),
-                count: 1,
-                prefix: 0,
-            },
-            6 => ItemSlot {
-                kind: 3505, // ItemID.CopperHammer
-                name: registry::name(3505),
-                count: 1,
-                prefix: 0,
-            },
-            7 => ItemSlot {
-                kind: 3507, // ItemID.CopperShortsword
-                name: registry::name(3507),
-                count: 1,
-                prefix: 0,
-            },
-            _ => ItemSlot {
-                kind: 0,
-                name: "",
-                count: 0,
-                prefix: 0,
-            },
-        });
+        // `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
+        // (`UICharacterCreation.cs:1749-1754`) — the canonical fresh kit lives
+        // on `Player::starter_inventory` (the copper trio only; BUG-8).
+        let mut inventory: [ItemSlot; INV] = crate::player::Player::starter_inventory();
+        // The played card's `.plr` IS the character's inventory
+        // (`Player.LoadPlayer`'s 58-slot walk, `Player.cs:55340-55362`; the
+        // port keeps the 10x5 grid here and coins/ammo in `EquipSlots`). A
+        // `.plr`-backed session never keeps the boot kit — no dirt/stone/
+        // torch/shuriken beside the created character's tools.
+        if let Some(file) = loaded_character.as_ref() {
+            for (slot, &(kind, stack, prefix)) in inventory.iter_mut().zip(file.inventory.iter()) {
+                *slot = plr_inventory_slot(kind, stack, prefix);
+            }
+        }
         if world_path.extension().is_some_and(|e| e == "trwld") {
             if let Some(saved) = persist::load(&world_path) {
                 if let Some(p) = player.as_mut() {
@@ -5491,13 +5471,21 @@ impl App {
                     p.loadouts = saved.loadouts;
                     p.current_loadout_index = saved.current_loadout_index;
                     loaded_share_flags = saved.equip_share_flags;
-                    for (i, (kind, count)) in saved.inventory.iter().enumerate().take(INV) {
-                        inventory[i] = ItemSlot {
-                            kind: *kind,
-                            name: registry::name(*kind),
-                            count: *count,
-                            prefix: 0, // the M6-SAVE sidecar carries (kind, count)
-                        };
+                    // The `.trplayer` inventory is the port's session MIRROR
+                    // of `Player.inventory`; vanilla keeps the items on the
+                    // character file, so a played `.plr` is authoritative
+                    // (`Player.cs:55340-55362` — the 58-slot load already ran
+                    // above). Only a file-less session (a debug/fake card)
+                    // restores the world-side mirror.
+                    if loaded_character.is_none() {
+                        for (i, (kind, count)) in saved.inventory.iter().enumerate().take(INV) {
+                            inventory[i] = ItemSlot {
+                                kind: *kind,
+                                name: registry::name(*kind),
+                                count: *count,
+                                prefix: 0, // the M6-SAVE sidecar carries (kind, count)
+                            };
+                        }
                     }
                     // W4-f44 SEAL — the played character's `.plr` owns the
                     // PERMANENT half (research/132 §2c: "the `.plr` owns the
@@ -5507,9 +5495,9 @@ impl App {
                     // was loaded, re-apply the file's permanent state so the
                     // stale sidecar values cannot overwrite it. The sidecar
                     // still supplies the session hp, clamped to the `.plr`
-                    // max. `.plr` hydration touches no inventory/coins/armor
-                    // (see `Player::hydrate_from_file`), so the sidecar's
-                    // session half stands.
+                    // max. The inventory/look halves are the `.plr`'s (the
+                    // hydration above), so the sidecar's session mirror no
+                    // longer replaces them.
                     if let Some(file) = loaded_character.as_ref() {
                         p.hydrate_from_file(file);
                         p.hp = saved.hp.clamp(1, p.max_hp);
@@ -6410,7 +6398,23 @@ impl App {
                         }
                     }
                 }
-                // `TR_DYE=1007,1015,...`: fill the dye slots positionally — the
+                // `TR_SOCIAL_ARMOR=copper|iron|silver|gold`: fill the
+                // vanity/social column (`Player.armor[10..12]`) so BUG-18's
+                // draw override (`Player.cs:35765-35767`) is screenshotable
+                // without the drag-and-drop flow.
+                if let Some(ids) = crate::env::social_armor_set() {
+                    for (slot, kind) in equip.armor.iter_mut().skip(10).take(3).zip(ids) {
+                        if kind != 0 {
+                            *slot = ItemSlot {
+                                kind,
+                                name: registry::name(kind),
+                                count: 1,
+                                prefix: 0,
+                            };
+                        }
+                    }
+                }
+                // `TR_DYE=1007,1015,...`: fill the dye slots positionally - the
                 // vanilla equips dyes through the `ItemSlot` swap paths
                 // (deferred to the inventory-interaction task), so the plumbing
                 // stays screenshotable through the pin.
@@ -6595,6 +6599,7 @@ impl App {
             front_backup: None,
             menu_server: false,
             host_pending: false,
+            host_world: None,
             players: Vec::new(),
             worlds: Vec::new(),
             front_hint: None,
@@ -7770,6 +7775,18 @@ fn build_atlas_inner(
         // multiply the boot cost). Missing sheets decode to `None` and drop.
         let mut bg_decode_cache: std::collections::HashMap<i32, Option<tr_render::atlas::AtlasImage>> =
             std::collections::HashMap::new();
+        // `packed_height` only reads a sheet's name/size/layout; the RGBA is
+        // never touched. Clone the trial entries WITHOUT their pixel buffers —
+        // the old `.cloned()` copied the whole ~500 MB static set once per
+        // revert trial (up to nine times), which dominated the world-swap
+        // build (`test_the_second_atlas_build_reuses_the_static_half`).
+        let dims_only = |img: &tr_render::atlas::AtlasImage| tr_render::atlas::AtlasImage {
+            name: img.name.clone(),
+            width: img.width,
+            height: img.height,
+            rgba: Vec::new(),
+            layout: img.layout,
+        };
         let reverted = assets::fit_bg_styles_to_atlas(
             assets::BgStyleBytes::from_world(world),
             |bg_ids| {
@@ -7784,11 +7801,11 @@ fn build_atlas_inner(
                         .ok()
                     });
                     if let Some(img) = entry {
-                        trial.push(img.clone());
+                        trial.push(dims_only(img));
                     }
                 }
-                trial.extend(static_sheets.iter().cloned());
-                trial.push(font_img.0.clone());
+                trial.extend(static_sheets.iter().map(dims_only));
+                trial.push(dims_only(&font_img.0));
                 Atlas::packed_height(&trial, 8192)
             },
             8192,
@@ -8213,6 +8230,68 @@ pub(crate) mod tr_hooks {
             None => unsafe { std::env::remove_var(name) },
         }
         out
+    }
+
+    /// The played `.plr` IS the character: `App::new` hydrates its look
+    /// (`Player.cs:55158`/`:55213`/`:55279-55285`) and inventory
+    /// (`:55340-55362`) onto the spawned player, instead of keeping the fresh
+    /// spawn's default look and the boot kit (dirt/stone/torch/shuriken). A
+    /// created character's file carries only the three copper tools.
+    #[test]
+    fn the_played_plr_supplies_the_inventory_and_look() {
+        let dir = crate::test_world_helpers::test_scratch("plr-hydration");
+        std::fs::create_dir_all(&dir).unwrap();
+        let plr = dir.join("Hero.plr");
+        let mut file = crate::player_file::PlayerFileWrite {
+            name: "Hero".into(),
+            hair: 42,
+            hair_color: [11, 22, 33],
+            skin_variant: 4,
+            eye_color: [44, 55, 66],
+            undershirt_color: [77, 88, 99],
+            ..Default::default()
+        };
+        // `Player.cs:54356-54361`: the fresh ctor's only starter items.
+        file.inventory[0] = (3507, 1, 0); // Copper Shortsword
+        file.inventory[1] = (3509, 1, 0); // Copper Pickaxe
+        file.inventory[2] = (3506, 1, 0); // Copper Axe
+        crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+
+        let mut world = World::new("plr".into(), 200, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        let app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            dir.join("Hero.trwld"),
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            Some(plr.clone()),
+        );
+        let p = app.player.as_ref().expect("the player spawns");
+        // The look (the four fields the live struct models).
+        assert_eq!(p.hair, 42, "`Player.hair` (`:55158`)");
+        assert_eq!(p.hair_color, [11, 22, 33], "`hairColor` (`:55279`)");
+        assert_eq!(p.skin_variant, 4, "`skinVariant` (`:55213`)");
+        assert_eq!(p.eye_color, [44, 55, 66, 255], "`eyeColor` (`:55281`)");
+        assert_eq!(
+            p.under_shirt_color,
+            [77, 88, 99, 255],
+            "`underShirtColor` (`:55283`)"
+        );
+        // The inventory is the `.plr`'s three tools, not the boot kit.
+        assert_eq!(app.inventory[0].kind, 3507);
+        assert_eq!(app.inventory[1].kind, 3509);
+        assert_eq!(app.inventory[2].kind, 3506);
+        assert_eq!(app.inventory[0].count, 1);
+        assert_eq!(app.inventory[3].kind, 0, "no dirt/stone/torch/shuriken");
+        assert!(app.inventory[4..].iter().all(|s| s.kind == 0));
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// BUG-21 end to end: the select-world Play enters the world (the lobby does

@@ -667,6 +667,36 @@ impl Menu {
         self.pending_cue = Some("Menu_Tick");
     }
 
+    /// The first focusable row — headers are drawn only (`array[i] = true`,
+    /// `Main.cs:51790-51796`) and the C# navigator never lands on them
+    /// (`GamepadMainMenuHandler.MenuItemPositions` skips `array`/`array2`,
+    /// `:51776-51779`). A page whose row 0 is a title (`Page::Effects`) opens
+    /// on its first toggle instead of highlighting the header.
+    pub(super) fn first_selectable(&self) -> usize {
+        self.items()
+            .iter()
+            .position(|item| !item.header)
+            .unwrap_or(0)
+    }
+
+    /// The next focusable row in `delta` direction (wrapping), skipping
+    /// headers like the C# navigator.
+    pub(super) fn next_selectable(&self, from: usize, delta: i32) -> usize {
+        let items = self.items();
+        let count = items.len();
+        if count == 0 {
+            return from;
+        }
+        let mut i = from;
+        for _ in 0..count {
+            i = ((i as i32 + delta).rem_euclid(count as i32)) as usize;
+            if !items[i].header {
+                return i;
+            }
+        }
+        from
+    }
+
     /// Hit-tests the boxes recorded by the last [`Menu::draw`]. The position is
     /// also what the value bars read at draw time (`Main.mouseX/mouseY`).
     pub fn update_hover(&mut self, pos: Vec2) {
@@ -808,7 +838,7 @@ impl Menu {
         let focus = self
             .hover
             .or(if self.focus_keyboard { Some(self.selected) } else { None })
-            .filter(|i| *i < items.len());
+            .filter(|i| items.get(*i).is_some_and(|item| !item.header));
 
         // `menuItemScale`: +0.02 per frame toward 1.0 for the focused row, -0.02 back.
         for (i, scale) in self.item_scale.iter_mut().enumerate() {
@@ -2970,7 +3000,7 @@ mod tests {
         // `array4[1] = -20`, Accept at `array4[2] = 20`, Back — `num5 = 4`
         // over the 250/80 defaults.
         for (page, header) in [
-            (Page::HostPassword, crate::lang::menu(91)),
+            (Page::HostPassword, crate::lang::menu(7)),
             (Page::JoinPassword, crate::lang::menu(3)),
         ] {
             let m = menu(page);
@@ -3939,5 +3969,29 @@ mod tests {
         m.drag_volume_screen(1600.0);
         assert_eq!(m.take_pending_ticks(), vec![12]);
         assert_eq!(m.take_cue(), None, "no activation leak");
+    }
+}
+
+#[cfg(test)]
+mod menu_header_focus_tests {
+    use super::*;
+
+    /// The Video→Effects page's row 0 is the `UI.Effects` title
+    /// (`array[0] = true`, `Main.cs:50108-50111`); the vanilla navigator only
+    /// adds clickable rows to `GamepadMainMenuHandler.MenuItemPositions`
+    /// (`:51776-51779`), so the title never highlights or opens the page
+    /// focused on itself.
+    #[test]
+    fn the_effects_header_is_skipped_by_focus_and_navigation() {
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Effects;
+        let items = m.items();
+        assert!(items[0].header, "the Effects row is a heading");
+        assert_eq!(m.first_selectable(), 1, "opens on the first toggle");
+        m.selected = 0;
+        assert_eq!(m.next_selectable(0, 1), 1, "Down skips the header");
+        m.selected = 1;
+        assert_eq!(m.next_selectable(1, -1), items.len() - 1, "Up wraps to Back, not the header");
+        assert_ne!(m.next_selectable(1, -1), 0);
     }
 }

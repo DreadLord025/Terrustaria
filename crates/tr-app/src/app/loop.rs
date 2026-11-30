@@ -68,6 +68,34 @@ fn window_title() -> String {
     }
 }
 
+/// `TR_WINDOW_SIZE=WxH`: the deterministic capture's client size. The legacy
+/// baseline is 1600x900; the pin lets a QA run exercise the same lobby at a
+/// larger (monitor-like) client rect without touching `config.json`.
+fn window_size_pin() -> Option<PhysicalSize<u32>> {
+    let raw = std::env::var("TR_WINDOW_SIZE").ok()?;
+    let (w, h) = raw.split_once(['x', 'X'])?;
+    Some(PhysicalSize::new(
+        w.trim().parse().ok()?,
+        h.trim().parse().ok()?,
+    ))
+}
+
+/// The swapchain extent for the live window: fullscreen renders the chosen
+/// internal resolution and lets presentation stretch it
+/// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
+/// `Main.cs:66374-66392`); windowed is the client rect.
+fn surface_size_for(
+    fullscreen: bool,
+    internal: (u32, u32),
+    client: PhysicalSize<u32>,
+) -> PhysicalSize<u32> {
+    if fullscreen {
+        PhysicalSize::new(internal.0.max(1), internal.1.max(1))
+    } else {
+        client
+    }
+}
+
 /// `TR_SHOT`/`TR_BENCH` (and the `TR_WINDOWED=1` dev escape hatch) keep the
 /// legacy 1600×900 windowed start so the deterministic capture baselines and
 /// benchmark numbers stay resolution-stable.
@@ -115,6 +143,12 @@ fn boot_window_mode(
     maximized: bool,
     deterministic: bool,
 ) -> BootWindowMode {
+    // QA harness: `TR_FORCE_FULLSCREEN=1` takes the fullscreen arm even under
+    // `TR_SHOT`, so the internal-resolution stretch can be captured
+    // deterministically (the display block supplies the chosen backbuffer).
+    if std::env::var("TR_FORCE_FULLSCREEN").as_deref() == Ok("1") {
+        return BootWindowMode::Fullscreen;
+    }
     if deterministic {
         return BootWindowMode::DeterministicWindowed;
     }
@@ -177,6 +211,12 @@ impl ApplicationHandler for App {
             self.settings.window_maximized,
             deterministic_windowed(),
         );
+        // `Main.LoadSettings` seeds the pending display block
+        // (`Main.cs:4292-4320`): the chosen internal resolution must be live
+        // before the first `sync_surface_size`, or a fullscreen boot would
+        // render at `DisplayState::default` instead of the saved
+        // `DisplayWidth/Height`.
+        self.ingame_options.display = display;
         // `Main.SetTitle` (`Main.cs:6382-6399`, deferred to the menu by
         // `Main.changeTheTitle` at `:16896-16900`) replaces the sprite-batch
         // splash title with `Lang.GetRandomGameTitle()`; the port has no
@@ -185,9 +225,8 @@ impl ApplicationHandler for App {
         // no localization resources).
         let mut attrs = Window::default_attributes().with_title(window_title());
         attrs = match mode {
-            BootWindowMode::DeterministicWindowed => {
-                attrs.with_inner_size(PhysicalSize::new(1600, 900))
-            }
+            BootWindowMode::DeterministicWindowed => attrs
+                .with_inner_size(window_size_pin().unwrap_or(PhysicalSize::new(1600, 900))),
             BootWindowMode::Fullscreen | BootWindowMode::BorderlessFullscreen => {
                 // winit's borderless arm is the same window state as vanilla's
                 // borderless form and still delivers `Resized` when the monitor
@@ -301,10 +340,13 @@ impl ApplicationHandler for App {
                 self.save_world();
                 event_loop.exit();
             }
-            WindowEvent::Resized(size) => {
-                if let Some(gpu) = self.gpu.as_mut() {
-                    gpu.resize(size);
-                }
+            WindowEvent::Resized(_size) => {
+                // The surface size is not always the client rect: while the
+                // window is fullscreen the vanilla backbuffer is the chosen
+                // internal resolution (`Main.SetResolution`,
+                // `Main.cs:66388-66392`), which `sync_surface_size` applies
+                // below. Re-read the live window instead of the event payload.
+                self.sync_surface_size();
             }
             // `Main.SetResolution` keeps `Main.screenWidth/Height` in step with
             // the backbuffer (`Main.cs:66388-66391`); the port's equivalent is
@@ -875,9 +917,10 @@ impl ApplicationHandler for App {
                                 if pressed && self.issue_indicator_click() {
                                     return;
                                 }
+                                let menu_pointer = self.menu_pointer();
                                 let action = {
                                     let m = self.menu.as_mut().unwrap();
-                                    m.update_hover(self.mouse_pos);
+                                    m.update_hover(menu_pointer);
                                     m.click()
                                 };
                                 // W4-g22 — the per-site cue the activation
@@ -1051,7 +1094,18 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let p = Vec2::new(position.x as f32, position.y as f32);
+                // `PlayerInput.RawMouseScale = width / ClientBounds.Width`
+                // (`Main.cs:66323`): with a fullscreen internal backbuffer the
+                // OS pointer is in window pixels, while every game/UI read is
+                // in backbuffer pixels. Windowed (and scale 1) is the identity.
+                let mut p = Vec2::new(position.x as f32, position.y as f32);
+                if let (Some(gpu), Some(window)) = (self.gpu.as_ref(), self.window.as_ref()) {
+                    let client = window.inner_size();
+                    if client.width > 0 && client.height > 0 {
+                        p.x *= gpu.config.width as f32 / client.width as f32;
+                        p.y *= gpu.config.height as f32 / client.height as f32;
+                    }
+                }
                 // The debug panel's drag (the title-bar drag moves the
                 // panel).
                 #[cfg(feature = "debug")]
@@ -1068,9 +1122,10 @@ impl ApplicationHandler for App {
                 // The menu reads the pinned pointer when `TR_MOUSE` is set, so
                 // its hover and value-bar drags stay deterministic.
                 let pointer = self.mouse_pos;
+                let menu_pointer = self.menu_pointer();
                 if let Some(m) = self.menu.as_mut() {
                     let before = m.hover;
-                    m.update_hover(pointer);
+                    m.update_hover(menu_pointer);
                     // Bug 17: the legacy menu's hover tick (`DoStatefulTickSound`).
                     if m.hover != before && m.hover.is_some() {
                         self.audio.play_menu("Menu_Tick");
@@ -1217,27 +1272,94 @@ impl App {
         }
     }
 
+    /// The legacy menu's logical pointer: `PlayerInput.SetZoom_UI`
+    /// (`PlayerInput.cs:2544-2552`) divides the physical mouse by the menu's
+    /// `UIScale` (`Main.PreDrawMenu`, `Main.cs:52283-52294`). The rows' hit
+    /// boxes are logical (`ui::uistate::menu_ui_scale`).
+    /// `Main.PreDrawMenu`'s logical grid for the whole front end, the legacy
+    /// menu **and** the 888 `ui` screens (`Main.cs:52283-52296`): every
+    /// `gameMenu` draw runs through `Main.UIScaleMatrix` and `SetZoom_UI`.
+    pub(crate) fn front_ui_scale(&self) -> f32 {
+        if self.menu.is_some() || self.front.is_some() {
+            let (w, h) = self.screen_size();
+            crate::ui::uistate::front_grid(w, h).2
+        } else {
+            1.0
+        }
+    }
+
+    /// The logical front-end screen (`Main.screenWidth/Height` after
+    /// `PlayerInput.SetZoom_UI`).
+    pub(crate) fn front_screen_size(&self) -> (f32, f32) {
+        if !(self.menu.is_some() || self.front.is_some()) {
+            return self.screen_size();
+        }
+        let (w, h) = self.screen_size();
+        let (lw, lh, _) = crate::ui::uistate::front_grid(w, h);
+        (lw, lh)
+    }
+
+    /// The logical front-end pointer (`PlayerInput.SetZoom_UI`'s
+    /// `_originalMouse * (1 / UIScale)`).
+    pub(crate) fn front_pointer(&self) -> Vec2 {
+        // `TR_MOUSE` is documented as the logical pointer pin.
+        if crate::env::mouse_pin().is_some() {
+            self.mouse_pos
+        } else {
+            self.mouse_pos / self.front_ui_scale()
+        }
+    }
+
+    pub(crate) fn menu_pointer(&self) -> Vec2 {
+        self.front_pointer()
+    }
+
     /// Re-anchor the swapchain to the window's live client rect. The front-end
     /// layout root is `ui::state_root::root_rect([0, 0, screen])` with
     /// `screen = App::screen_size()` = `Gpu.config` (`world_sim::camera`),
     /// mirroring `UserInterface.GetDimensions()`'s
     /// `PlayerInput.OriginalScreenSize` (`UserInterface.cs:332-336`) and
     /// `Main.SetResolution`'s `screenWidth/Height` write
-    /// (`Main.cs:66388-66391`). `WindowEvent::Resized` normally feeds
-    /// `Gpu::resize`; this guard also covers `ScaleFactorChanged` (maximize on a
-    /// scaled display, monitor moves) so the layout never resolves against a
-    /// stale height.
+    /// (`Main.cs:66388-66391`). `WindowEvent::Resized` and
+    /// `ScaleFactorChanged` both route here so the layout never resolves
+    /// against a stale height.
+    ///
+    /// Fullscreen follows the vanilla internal-resolution rule
+    /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`
+    /// with `IsFullScreen` unchanged, `Main.cs:66374-66392`): the renderer's
+    /// logical screen is the chosen `DisplayWidth/Height` while the swapchain
+    /// stays at the client extent, so the sprite shader's NDC maps the internal
+    /// grid onto the monitor (the presentation stretch). Windowed keeps the live
+    /// client rect (the window itself is resized by `set_resolution`).
     pub(crate) fn sync_surface_size(&mut self) {
         let Some(window) = self.window.as_ref() else {
             return;
         };
         let size = window.inner_size();
+        let fullscreen = window.fullscreen().is_some();
+        // The pending resolution is the persisted `DisplayWidth/Height`
+        // (`Main.SetResolution`, `Main.cs:66388-66392`), which survives the
+        // `App::new` reset a world swap performs — unlike the menu-local
+        // `DisplayState` snapshot.
+        let internal = (
+            self.settings.display_width.max(1) as u32,
+            self.settings.display_height.max(1) as u32,
+        );
+        let target = surface_size_for(fullscreen, internal, size);
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        if size.width != gpu.config.width || size.height != gpu.config.height {
+        // The swapchain itself is always the window client rect; the renderer's
+        // logical screen (`Gpu.config`, every layout and the sprite shader's
+        // `Globals::screen`) is the chosen internal resolution while
+        // fullscreen. NDC maps that grid onto the full viewport, which is the
+        // vanilla `PreferredBackBufferWidth/Height` stretch. Decoupling the two
+        // keeps the Vulkan swapchain on its required currentExtent.
+        if gpu.size != size {
             gpu.resize(size);
         }
+        gpu.config.width = target.width;
+        gpu.config.height = target.height;
     }
 
     /// S1-P-i54 + W4-g53 doc-sweep — the hotbar wheel arm's gate:
@@ -2420,4 +2542,34 @@ fn app_has_eow(app: &App) -> bool {
             .npcs
             .iter()
             .any(|n| n.kind == NpcKind::EaterOfWorldsHead && n.hp > 0)
+}
+
+#[cfg(test)]
+mod display_surface_tests {
+    use super::*;
+    use crate::ui::ingame_options::DisplayState;
+
+    /// `Main.SetDisplayMode` (`Main.cs:66374-66392`): fullscreen keeps the
+    /// chosen internal backbuffer; windowed follows the client rect.
+    #[test]
+    fn fullscreen_uses_the_chosen_internal_resolution() {
+        let mut d = DisplayState::default();
+        d.width = 1920;
+        d.height = 1080;
+        assert_eq!(
+            surface_size_for(true, (d.width, d.height), PhysicalSize::new(2560, 1440)),
+            PhysicalSize::new(1920, 1080)
+        );
+        assert_eq!(
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(1600, 900)),
+            PhysicalSize::new(1600, 900)
+        );
+        // A zero pending size is floored, like the C# locals.
+        d.width = 0;
+        d.height = 0;
+        assert_eq!(
+            surface_size_for(true, (d.width, d.height), PhysicalSize::new(800, 600)),
+            PhysicalSize::new(1, 1)
+        );
+    }
 }

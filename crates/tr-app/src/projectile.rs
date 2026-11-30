@@ -12390,6 +12390,24 @@ impl Projectile {
         for q in self.trail_quads(camera, zoom, screen, global_time) {
             r.push_ui_sprite_rot(q.tl, q.size, white, q.tint, q.rot);
         }
+        // `Main.DrawProj`'s aiStyle-7 arm (`Main.cs:29200-29229`): the
+        // grappling hook's chain from the hook centre to the owner's
+        // `MountedCenter` (the `owner_hand` stand-in), drawn BEFORE the
+        // generic claw sprite (the C# chain-then-emit order).
+        if proj_data(self.kind).is_some_and(|d| d.ai_style == 7) {
+            if let Some((hx, hy)) = owner_hand {
+                let (cx, cy) = self.center();
+                crate::render::ropes::draw_hook_chain(
+                    r,
+                    light,
+                    camera,
+                    zoom,
+                    screen,
+                    Vec2::new(cx, cy),
+                    Vec2::new(hx, hy),
+                );
+            }
+        }
         // `Main.DrawProj`'s sprite: the kind's own sheet at
         // `Frame(1, projFrames[type], 0, frame)` (`Main.cs:27929-27943`), or the
         // shuriken stand-in when the sheet is not packed.

@@ -472,8 +472,13 @@ pub(crate) fn draw_debug_window(r: &mut SpriteRenderer, i: &DebugWindowInput) {
 }
 
 pub(crate) fn capture_frame(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) {
-    let w = gpu.config.width;
-    let h = gpu.config.height;
+    // The surface texture is the real presented extent. Under the fullscreen
+    // internal-resolution rule (`Main.SetDisplayMode`) `Gpu.config` is the
+    // smaller logical backbuffer while the swapchain stays at the monitor
+    // size, so read the texture's own size — the client-rect screenshot.
+    let size = texture.size();
+    let w = size.width;
+    let h = size.height;
     let bpr = (w * 4).div_ceil(256) * 256;
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("screenshot"),

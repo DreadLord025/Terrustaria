@@ -176,7 +176,7 @@ fn permanent_upgrade_item_check(
         return false;
     }
     // The press edge (`:42733`): useStyle 4 (HoldUp) ≠ 0, autoReuse false.
-    if app.mine_down && !app.inventory_open && press_edge {
+    if app.mine_down && !app.mouse_interface_now() && press_edge {
         // `ItemCheck_TryStartUse` (`:52021-52023`) → CheckCanUse_Inner
         // (`:52051-52054`): the used/non-expert Demon Heart refuses the
         // START — no swing, no sound (the a6 fold-input delta).
@@ -446,7 +446,7 @@ pub(crate) fn pet_license_item_check(app: &mut App, press_edge: bool) -> bool {
         try_use_pet_license(app, held, npc_type, key);
         return false;
     }
-    if app.mine_down && !app.inventory_open && press_edge {
+    if app.mine_down && !app.mouse_interface_now() && press_edge {
         app.swing_max = crate::item::use_animation_secs_of(kind, held.prefix);
         app.swing = app.swing_max;
         start_swing_extras(app, kind);

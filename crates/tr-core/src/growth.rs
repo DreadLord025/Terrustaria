@@ -387,6 +387,8 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
                 flags: FLAG_ACTIVE,
                 ..Default::default()
             };
+            // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56789-56791`).
+            crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
         }
         return;
     }
@@ -400,6 +402,8 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
                 flags: FLAG_ACTIVE,
                 ..Default::default()
             };
+            // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56710-56712`).
+            crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
         }
         return;
     }
@@ -437,6 +441,8 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        // `WorldGen.SquareTileFrame(num - 1, num2)` (`:56752-56754`).
+        crate::edit::square_tile_frame_gen_legacy(world, num - 1, num2);
     } else if num12 == 1 && flag2 {
         let idx = world.index(num + 1, num2);
         world.tiles[idx] = crate::tile::Tile {
@@ -446,6 +452,8 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        // `WorldGen.SquareTileFrame(num + 1, num2)` (`:56762-56764`).
+        crate::edit::square_tile_frame_gen_legacy(world, num + 1, num2);
     } else if num6 < rng.next_range(2, 8)
         && world
             .tile(num - 1, num2 - 1)
@@ -463,6 +471,8 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56772-56774`).
+        crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
     }
 }
 

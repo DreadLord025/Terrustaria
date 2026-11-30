@@ -3,7 +3,8 @@
 //! head icon and the UI-space character preview.
 use super::BgTex;
 use super::player_layers::{
-    LayerSprite, PlayerCompositeState, assemble_layers, front_arm_cell, hair_uv,
+    LayerSprite, PlayerCompositeState, assemble_layers, composite_preview_cells, front_arm_cell,
+    hair_uv, headgear_composite_shift,
 };
 use super::sky::sky_tex;
 use crate::assets;
@@ -26,6 +27,11 @@ pub(crate) struct PlayerAssets {
     pub(crate) eye_whites: Option<BgTex>,
     pub(crate) eyes: Option<BgTex>,
     pub(crate) torso: Option<BgTex>,
+    /// `Player_0_4`: `PlayerTextureID.Undershirt` — the composite 9x4 torso
+    /// undershirt piece (`PlayerDrawLayers.cs:1940-1958`'s part 4). NOTE:
+    /// [`Self::undershirt`] below is `PlayerTextureID.Hands` (part 5), the
+    /// arm under-skin layer; the C# names are kept distinct.
+    pub(crate) torso_undershirt: Option<BgTex>,
     pub(crate) shirt: Option<BgTex>,
     /// Back-arm skin frame from `Player_0_7` (composite arm frame 1).
     pub(crate) arm: Option<BgTex>,
@@ -43,6 +49,10 @@ pub(crate) struct PlayerAssets {
     pub(crate) pants: Option<BgTex>,
     pub(crate) shoes: Option<BgTex>,
     pub(crate) hair: Option<BgTex>,
+    /// `TextureAssets.PlayerHair[style]` (`AssetInitializer.cs:155-158`: the
+    /// array is 0..228 and the file is `Player_Hair_{style + 1}`). `hair`
+    /// above is the style-0/default fallback (and the fixture stand-in).
+    pub(crate) hair_styles: Vec<Option<BgTex>>,
     /// `TextureAssets.PlayerHairAlt` (`Player_HairAlt_1`): the alternate
     /// hair strip the hat-over-hair layer draws (`PlayerDrawLayers.cs:
     /// 2104-2109`, before the normal-hat crop).
@@ -100,6 +110,7 @@ impl Default for PlayerAssets {
             eye_whites: None,
             eyes: None,
             torso: None,
+            torso_undershirt: None,
             shirt: None,
             arm: None,
             undershirt: None,
@@ -109,6 +120,7 @@ impl Default for PlayerAssets {
             pants: None,
             shoes: None,
             hair: None,
+            hair_styles: Vec::new(),
             hair_alt: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
@@ -156,6 +168,10 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         // 80-px crop clamped the arm cell back onto torso column 1 and drew
         // chest art over the arm.
         torso: sky_tex(atlas, "Player_0_3", Some((0, 0, 80, 224))),
+        // `PlayerTextureID.Undershirt` (`ID/PlayerTextureID.cs`): part 4 is
+        // the torso composite's undershirt row (`Player_0_4`). `undershirt`
+        // below stays part 5 (`Hands`), the arm under-skin.
+        torso_undershirt: sky_tex(atlas, "Player_0_4", None),
         shirt: sky_tex(atlas, "Player_0_6", None),
         arm: sky_tex(atlas, "Player_0_7", None),
         undershirt: sky_tex(atlas, "Player_0_5", None),
@@ -165,6 +181,12 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         pants: sky_tex(atlas, "Player_0_11", None),
         shoes: sky_tex(atlas, "Player_0_12", None),
         hair: sky_tex(atlas, "Player_Hair_1", None),
+        // Every hairstyle strip (`Player.hair` indexes it; the file is
+        // `Player_Hair_{hair + 1}`). Cheap UV handles — the atlas already
+        // owns the pixels.
+        hair_styles: (0..crate::assets::PLAYER_HAIR_SHEETS)
+            .map(|i| sky_tex(atlas, &format!("Player_Hair_{}", i + 1), None))
+            .collect(),
         hair_alt: sky_tex(atlas, "Player_HairAlt_1", None),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
@@ -3356,7 +3378,13 @@ pub(crate) fn player_draw_layers(
     // registry item → slot resolution the C# `Item.equipSlot` fields do at
     // `SetDefaults`. The generated slots are i16 with −1 = none
     // (`Item.cs:48998-49000`); slot 0 is REAL (the Familiar set, ids 269-271).
-    let [head_kind, body_kind, legs_kind] = armor;
+    // `Player.cs:35765-35767` — the social/vanity armors (slots 10..12)
+    // override the visual trio per part; an empty social slot keeps the
+    // functional set (slots 0..2), whose stats still apply. Fixes BUG-18:
+    // the vanity column used to be invisible and an empty main set drew the
+    // character naked even when a cosmetic set was worn.
+    let [head_kind, body_kind, legs_kind] =
+        super::player_layers::visible_armor_kinds(player, armor);
     let head_armor = registry::get(head_kind).map_or(-1, |d| d.head_slot);
     let body_armor = registry::get(body_kind).map_or(-1, |d| d.body_slot);
     let leg_armor = registry::get(legs_kind).map_or(-1, |d| d.leg_slot);
@@ -3381,6 +3409,9 @@ pub(crate) fn player_draw_layers(
     } else {
         ([0.0, 0.0], 0.0)
     };
+    // The `.plr` colour triplet → the 0..1 tint the layer builders read.
+    let rgb3 = |c: [u8; 3]| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
+    let rgb4 = |c: [u8; 4]| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
     let state = PlayerCompositeState {
         origin: [
             player.x - 10.0 + seat_pos_offset[0] + sleep_pos_offset[0],
@@ -3471,14 +3502,18 @@ pub(crate) fn player_draw_layers(
         seat_y_offset,
         sleeping: player.sleeping,
         full_rotation,
-        // W4-f37: the live hair tint (`Player.hairColor`, `Player.cs:2554`)
-        // — the hair window's sliders write it; the default reproduces the
-        // former HAIR constant.
-        hair_color: [
-            player.hair_color[0] as f32 / 255.0,
-            player.hair_color[1] as f32 / 255.0,
-            player.hair_color[2] as f32 / 255.0,
-        ],
+        // The `.plr` appearance colours (`Player.cs:2554-2566`) as the
+        // 0..1 tints the layer builders multiply (`colorBodySkin`/
+        // `colorShirt`/`colorUnderShirt`/`colorPants`/`colorShoes`/
+        // `colorEye`).
+        hair_color: rgb3(player.hair_color),
+        hair_style: player.hair,
+        skin_color: rgb3(player.skin_color),
+        shirt_color: rgb3(player.shirt_color),
+        under_shirt_color: rgb4(player.under_shirt_color),
+        pants_color: rgb3(player.pants_color),
+        shoe_color: rgb3(player.shoe_color),
+        eye_color: rgb4(player.eye_color),
         // W4-f50 deviation 3 — the Beetle orb draw inputs.
         beetle_orbs: player.beetle_orbs,
         beetle_frame: player.beetle_frame,
@@ -3694,8 +3729,12 @@ pub(crate) fn draw_ghost(
 /// `PreparePreview_Main`'s `direction = 1` (`UICharacterCreation.cs:616`).
 ///
 /// The port decodes only the base body sheets (no per-variant sets), so every
-/// `skinVariant`/`hair` id renders the base male frame — the documented
-/// preview deviation that mirrors the char-select card's.
+/// `skinVariant` renders the base male frame — the documented preview
+/// deviation that mirrors the char-select card's. `hair_style` selects the
+/// `Player_Hair_{hair+1}` strip. `female` selects
+/// the +2 composite row (`PlayerDrawSet.cs:2040-2042`) for a caller that does
+/// hold a female sheet; the base `Player_0_*` set is variant 0 (male), so the
+/// char-select card passes `false`.
 pub(crate) fn draw_player_preview(
     r: &mut SpriteRenderer,
     assets: &PlayerAssets,
@@ -3703,6 +3742,8 @@ pub(crate) fn draw_player_preview(
     scale: f32,
     frame_row: u32,
     colors: &ui::char_creation::PreviewColors,
+    female: bool,
+    hair_style: i32,
 ) -> u32 {
     let byte = |c: u8| c as f32 / 255.0;
     let skin = [
@@ -3749,91 +3790,118 @@ pub(crate) fn draw_player_preview(
         1.0,
     ];
 
-    let pos = [pos[0] - 10.0 * scale, pos[1] - 10.0 * scale];
+    let body_pos = [pos[0] - 10.0 * scale, pos[1] - 10.0 * scale];
     let size = [40.0 * scale, 56.0 * scale];
     let body = frame_row;
+    // `PlayerDrawSet.CreateCompositeData` forces `usesCompositeTorso = true`
+    // for the fresh player (`PlayerDrawSet.cs:1937-1944`, `body = 0`): the
+    // torso is a 9x4 composite sheet, not the bodyFrame strip. Sampling cell
+    // (0,0) twice for the torso/undershirt (the old path) put the chest
+    // garment on the wrong layer (BUG-15).
+    let (torso_cell, front_shoulder_cell, back_shoulder_cell, front_arm, back_arm) =
+        composite_preview_cells(female, body);
+    // `DrawPlayer_12_Skin_Composite`'s `OffsetsPlayerHeadgear - 2` shift
+    // (`PlayerDrawLayers.cs:1217-1219`, `:1263-1265`, `:1940-1942`): the
+    // torso and both arm stacks move; legs and head do not.
+    let shift = headgear_composite_shift(body) * scale;
+    let torso_pos = [body_pos[0], body_pos[1] + shift];
+    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0)
+    // (`PlayerDrawLayers.cs:4082-4090`), un-flipped (the preview faces right,
+    // `PreparePreview_Main`'s `direction = 1`, `UICharacterCreation.cs:616`).
+    let back_pos = [
+        torso_pos[0] + 6.0 * scale,
+        torso_pos[1] + 2.0 * scale,
+    ];
+    let front_pos = [torso_pos[0] - 5.0 * scale, torso_pos[1]];
     let mut quads = 0;
-    let (arm_col, arm_row) = front_arm_cell(body);
     let frame_uv = |t: Option<&BgTex>, row: u32| t.map(|t| player_frame_uv(t, row));
-    let cell_uv = |t: Option<&BgTex>, col: u32, row: u32| t.map(|t| player_cell_uv(t, col, row));
-    let mut part = |tex: Option<&BgTex>, uv: Option<[f32; 4]>, color: [f32; 4]| {
+    let cell_uv = |t: Option<&BgTex>, cell: (u32, u32)| {
+        t.map(|t| player_cell_uv(t, cell.0, cell.1))
+    };
+    // Takes the renderer and counter as arguments: the hair push below needs
+    // `r` directly, and a capturing closure would keep it borrowed.
+    let part = |r: &mut SpriteRenderer,
+                quads: &mut u32,
+                tex: Option<&BgTex>,
+                uv: Option<[f32; 4]>,
+                color: [f32; 4],
+                at: [f32; 2]| {
         if tex.is_some() {
             if let Some(uv) = uv {
-                r.push_ui_sprite(pos, size, uv, color);
-                quads += 1;
+                r.push_ui_sprite(at, size, uv, color);
+                *quads += 1;
             }
         }
     };
-    // `PlayerFrame`: the legs animate on `legFrame`, the body/arms/head on
-    // `bodyFrame` (`UICharacter.UpdateAnim` writes all three, `:92-93`).
+
+    // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1211-1257`): torso
+    // skin, then the leg skin, then the back-arm stack
+    // (`_BackArmShirt`, `:1260-1393`). `assets.undershirt` is part 5
+    // (`Hands`, the arm under-skin, skin-tinted); the under-shirt SLEEVE is
+    // part 8 (`under_arm`) and the shirt sleeve part 13 (`arm_shirt`).
+    part(r, &mut quads, assets.torso.as_ref(), cell_uv(assets.torso.as_ref(), torso_cell), skin, torso_pos);
+    part(r, &mut quads, assets.legs.as_ref(), frame_uv(assets.legs.as_ref(), body), skin, body_pos);
+    part(r, &mut quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), back_arm), skin, back_pos);
+    part(r, &mut quads, assets.undershirt.as_ref(), cell_uv(assets.undershirt.as_ref(), back_arm), skin, back_pos);
+    part(r, &mut quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), back_arm), undershirt, back_pos);
+    part(r, &mut quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), back_arm), shirt, back_pos);
+    // `DrawPlayer_13_Leggings` / `14_Shoes` (`:1412`, `:1709`): legFrame
+    // strips, no composite shift.
+    part(r, &mut quads, assets.pants.as_ref(), frame_uv(assets.pants.as_ref(), body), pants, body_pos);
+    part(r, &mut quads, assets.shoes.as_ref(), frame_uv(assets.shoes.as_ref(), body), shoes, body_pos);
+    // `DrawPlayer_17_TorsoComposite` (`:1937-1989`): with no chest armor the
+    // shirt sandwich is part 4 (`PlayerTextureID.Undershirt`, `Player_0_4`)
+    // plus part 6 (`Shirt`, `Player_0_6`) at the back-shoulder cell and again
+    // at the torso cell. THIS is the chest garment, drawn AFTER the legs.
     part(
-        assets.legs.as_ref(),
-        frame_uv(assets.legs.as_ref(), body),
-        skin,
-    );
-    part(
-        assets.pants.as_ref(),
-        frame_uv(assets.pants.as_ref(), body),
-        pants,
-    );
-    part(
-        assets.shoes.as_ref(),
-        frame_uv(assets.shoes.as_ref(), body),
-        shoes,
-    );
-    // Back arm behind the torso, front arm in front of the shirt (composite
-    // layers), the under-shirt between the torso and the shirt.
-    part(
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), arm_col, (arm_row + 2).min(3)),
-        skin,
-    );
-    part(
-        assets.torso.as_ref(),
-        cell_uv(assets.torso.as_ref(), 0, 0),
-        skin,
-    );
-    part(
-        assets.torso.as_ref(),
-        cell_uv(assets.torso.as_ref(), 0, 0),
+        r,
+        &mut quads,
+        assets.torso_undershirt.as_ref(),
+        cell_uv(assets.torso_undershirt.as_ref(), back_shoulder_cell),
         undershirt,
+        torso_pos,
     );
+    part(r, &mut quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), back_shoulder_cell), shirt, torso_pos);
     part(
-        assets.shirt.as_ref(),
-        cell_uv(assets.shirt.as_ref(), 0, 0),
-        shirt,
+        r,
+        &mut quads,
+        assets.torso_undershirt.as_ref(),
+        cell_uv(assets.torso_undershirt.as_ref(), torso_cell),
+        undershirt,
+        torso_pos,
     );
-    // Same `CreateCompositeData` table for the preview's front arm — column 8
-    // is the composite back-arm use column, not a walking pose.
-    part(
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), arm_col, arm_row),
-        skin,
-    );
-    part(
-        assets.head.as_ref(),
-        frame_uv(assets.head.as_ref(), body),
-        skin,
-    );
-    part(
-        assets.eye_whites.as_ref(),
-        frame_uv(assets.eye_whites.as_ref(), body),
-        eye_white,
-    );
-    part(
-        assets.eyes.as_ref(),
-        frame_uv(assets.eyes.as_ref(), body),
-        eye,
-    );
+    part(r, &mut quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), torso_cell), shirt, torso_pos);
+    // `DrawPlayer_21_Head` (`:2036-2475`): head, eye whites, eyes, hair. The
+    // torso sandwich's `torsoOffset` is 0 for the standing preview.
+    part(r, &mut quads, assets.head.as_ref(), frame_uv(assets.head.as_ref(), body), skin, body_pos);
+    part(r, &mut quads, assets.eye_whites.as_ref(), frame_uv(assets.eye_whites.as_ref(), body), eye_white, body_pos);
+    part(r, &mut quads, assets.eyes.as_ref(), frame_uv(assets.eyes.as_ref(), body), eye, body_pos);
     // The hair rides its own trimmed frame (`PlayerDrawSet.cs:1770-1786`:
     // `Height -= 2`, `Y -= 336` = six body rows up) — the preview animates rows
     // 6..19 (`ui::char_creation::animated_frame_row`), which the body row would
     // map straight past `Player_Hair_*`'s 14 rows.
-    if let Some(tex) = assets.hair.as_ref() {
+    let preview_hair = assets
+        .hair_styles
+        .get(hair_style.max(0) as usize)
+        .copied()
+        .flatten()
+        .or(assets.hair);
+    if let Some(tex) = preview_hair.as_ref() {
         let uv = flip_uv(hair_uv(tex, body), false);
-        r.push_ui_sprite(pos, [40.0 * scale, 54.0 * scale], uv, hair);
+        r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
         quads += 1;
     }
+    // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with no armor the
+    // front-shoulder stack (skin + under-sleeve + shirt sleeve + shirt) draws
+    // at the torso anchor, then the front-arm stack at the composite offset.
+    part(r, &mut quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), front_shoulder_cell), skin, torso_pos);
+    part(r, &mut quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), front_shoulder_cell), undershirt, torso_pos);
+    part(r, &mut quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell), shirt, torso_pos);
+    part(r, &mut quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), front_shoulder_cell), shirt, torso_pos);
+    part(r, &mut quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), front_arm), skin, front_pos);
+    part(r, &mut quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), front_arm), undershirt, front_pos);
+    part(r, &mut quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), front_arm), shirt, front_pos);
+    part(r, &mut quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), front_arm), shirt, front_pos);
     quads
 }
 
@@ -3880,11 +3948,18 @@ pub(crate) fn draw_player_map_icon(
     // `PlayerDrawHeadSet.cs:148-149`: the neutral frame row (`bodyFrameMemory` with
     // `Y = 0`). `HairFrame` shortens this by 1px (`:82-90`), ignored.
     let frame = 0u32;
+    // `TextureAssets.PlayerHair[hair]`; `assets.hair` is the style-0 fallback.
+    let hair_tex = assets
+        .hair_styles
+        .get(player.hair.max(0) as usize)
+        .copied()
+        .flatten()
+        .or(assets.hair);
     let parts: [(Option<&BgTex>, [f32; 4]); 4] = [
         (assets.head.as_ref(), skin),
         (assets.eye_whites.as_ref(), eye_white),
         (assets.eyes.as_ref(), eye),
-        (assets.hair.as_ref(), hair),
+        (hair_tex.as_ref(), hair),
     ];
     let size = [40.0 * scale, 56.0 * scale];
     let base = [pos[0] - 16.0 * scale, pos[1] - 14.0 * scale];

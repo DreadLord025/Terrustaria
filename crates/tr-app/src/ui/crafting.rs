@@ -217,6 +217,9 @@ pub fn layout(screen: Vec2, title_width: f32, difficulty_3_and_creative_unblocke
 
 /// `Main.OurFavoriteColor` (`Main.cs:66748`).
 const FAVORITE_COLOR: [u8; 4] = [255, 231, 69, 255];
+/// [`FAVORITE_COLOR`] as the renderer's float tint — the focused search box's
+/// border (`UIWrappedSearchBar.cs:201`).
+const FAVORITE_COLOR_F32: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
 /// The indicator's `num = 16` offset (`Utils.cs:2737`).
 const INDICATOR_BASE: f32 = 16.0;
 
@@ -322,13 +325,22 @@ fn draw_centered_toggle(
     r.push_ui_sprite([x - w * 0.5, y - h * 0.5], [w, h], uv, [1.0; 4]);
 }
 
+/// `Lang.inter[25].Value` — the panel title (`NewCraftingUI.cs:419`): "Crafting"
+/// in en-US, "Создание" in ru-RU. Resolved through the `LanguageManager`
+/// (`lang::inter`, `Lang.cs:485`) so the measured width, the draw origin and
+/// the search bar's right-aligned inset all track the active culture.
+pub fn title_text() -> String {
+    crate::lang::inter(25)
+}
+
 /// The measured `UIText("Crafting")` width without a renderer — the click
 /// path's hit-test must agree with the draw pass's layout. The no-font
 /// fallback estimates the 8-px bitmap grid (hit-test tolerance only).
 fn title_width(lookups: &assets::Lookups) -> f32 {
+    let title = title_text();
     match &lookups.ui_font {
-        Some(f) => super::text::font_width(f, "Crafting", 1.0),
-        None => 8.0 * "Crafting".len() as f32,
+        Some(f) => super::text::font_width(f, &title, 1.0),
+        None => 8.0 * title.chars().count() as f32,
     }
 }
 
@@ -528,6 +540,133 @@ pub(crate) fn scrollbar_drag(l: &Layout, n: usize, drag_offset: f32, mouse_y: f3
     )
 }
 
+// ---- Task 10: the search state and the detail-slot hit boxes ----
+//
+// `NewCraftingUI._searchBar` (`:206`) is a per-instance `UIWrappedSearchBar`
+// whose `UISearchBar.actualContents` (`UISearchBar.cs:17`) holds the typed
+// query; `OnSearchContentsChanged` (`:643-647`) runs
+// `_filterer.SetSearchFilter(contents)` + `ResetRecipes()`. The C# instance is
+// the process-wide `NewCraftingUI._instance` static (`:190`), so the port keeps
+// the same singleton semantics in a thread-local store rather than threading a
+// new field through the `App` (the file ownership split keeps `app/mod.rs` out
+// of this task). The real game runs update/draw/click on one thread, while the
+// parallel test binary's tests each get a fresh panel instance.
+std::thread_local! {
+    /// `UISearchBar.actualContents` (`UISearchBar.cs:17`) — the panel
+    /// singleton's search text.
+    static SEARCH_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`) — the focus latch.
+    static SEARCH_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`).
+/// `OnStartTakingInput` (`UIWrappedSearchBar.cs:199-202`) swaps the box border
+/// to `Main.OurFavoriteColor`; `OnEndTakingInput` restores the theme colour
+/// (`:204-211`).
+pub fn search_focused() -> bool {
+    SEARCH_FOCUS.with(|c| c.get())
+}
+
+/// `UISearchBar.ToggleTakingText` (`UISearchBar.cs:169-188`).
+pub fn set_search_focused(focused: bool) {
+    SEARCH_FOCUS.with(|c| c.set(focused));
+}
+
+/// `UISearchBar.actualContents` (`UISearchBar.cs:17`) / `HasContents`
+/// (`:23`): the trimmed query is non-empty while editing.
+pub fn search_text() -> String {
+    SEARCH_TEXT.with(|s| s.borrow().clone())
+}
+
+/// `UISearchBar.SetContents` (`UISearchBar.cs:67-89`) — the shared
+/// `OnContentsChanged`/`OnSearchContentsChanged` hook (the filter re-derives
+/// every frame, so the C# `ResetRecipes` falls out).
+pub fn set_search_text(text: &str) {
+    SEARCH_TEXT.with(|s| *s.borrow_mut() = text.to_string());
+}
+
+/// `UIWrappedSearchBar.searchCancelButton_OnClick` (`:153-164`): the cancel
+/// clears the contents (`SetContents(null, forced: true)`).
+pub fn clear_search() {
+    set_search_text("");
+}
+
+/// `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:399-415`): the search
+/// string is matched OrdinalIgnoreCase against every tooltip line
+/// (`MouseText_DrawItemTooltip_GetLinesInfo`). The item name is line 0 and the
+/// `ItemTooltip.*` row is the remaining text the port carries, so a recipe
+/// product passes when either contains the query.
+fn recipe_matches_search(recipe: usize, query: &str) -> bool {
+    let Some(recipe) = crate::craft::RECIPES.get(recipe) else {
+        return false;
+    };
+    let kind = recipe.create.0;
+    let q = query.to_lowercase();
+    if crate::lang::item_name(kind).to_lowercase().contains(&q) {
+        return true;
+    }
+    crate::lang::item_tooltip_text(kind)
+        .is_some_and(|tip| tip.to_lowercase().contains(&q))
+}
+
+/// `NewCraftingUI.UpdateContents`'s shown list (`:596-611`) after the
+/// `EntryFilterer`'s search half (`EntryFilterer.cs:30-55` → `BySearch`).
+/// `shown` is the filter-tab narrowing; the query narrows it further. An empty
+/// query is `null` `_search` (`ItemFilters.cs:401-404`) and passes everything.
+pub fn search_shown(shown: &[usize], query: &str) -> Vec<usize> {
+    let query = query.trim();
+    if query.is_empty() {
+        return shown.to_vec();
+    }
+    shown
+        .iter()
+        .copied()
+        .filter(|&r| recipe_matches_search(r, query))
+        .collect()
+}
+
+/// The craft slot's 52x52 hit rect (`NewCraftingUI.cs:456, 566`: `DrawRecipeSlot`
+/// tests `new Rectangle((int)pos.X, (int)pos.Y, InventoryBack.Width * scale,
+/// InventoryBack.Height * scale).Contains(Main.MouseScreen.ToPoint())` at
+/// scale 1). A click inside runs `HandleCraftSlot(recipeEntry, 42)` (`:456-459`).
+pub fn detail_slot_rect(l: &Layout) -> [f32; 4] {
+    [l.detail[0], l.detail[1], 52.0, 52.0]
+}
+
+/// The search area's three click targets (`UIWrappedSearchBar.cs:102-150`):
+/// the magnifier button, the box panel (the whole `UISearchBar` area) and the
+/// cancel button. `in_rect` is the port's `Rectangle.Contains` convention
+/// (`UIElement.ContainsPoint`, `UIElement.cs:354-357`).
+pub fn search_button_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
+    let l = layout(screen, title_width(lookups), false);
+    in_rect(mouse, l.search_button)
+}
+
+pub fn search_box_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
+    let l = layout(screen, title_width(lookups), false);
+    in_rect(mouse, l.search_box)
+}
+
+pub fn search_cancel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
+    let l = layout(screen, title_width(lookups), false);
+    in_rect(mouse, l.search_cancel)
+}
+
+/// The craft slot's hit test ([`detail_slot_rect`]).
+pub fn detail_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
+    let l = layout(screen, title_width(lookups), false);
+    in_rect(mouse, detail_slot_rect(&l))
+}
+
+/// `NewCraftingUI`'s state rect (`NewCraftingUI.cs:300-306`) — `Draw` sets
+/// `Main.LocalPlayer.mouseInterface` for the whole `base.IsMouseHovering`
+/// region (`:395-400`), so a press anywhere on the panel is swallowed there
+/// rather than leaking into the world.
+pub fn panel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
+    let l = layout(screen, title_width(lookups), false);
+    in_rect(mouse, l.state)
+}
+
 /// Draws the whole panel in the source's z-order. `mouse_pos` only feeds the hover
 /// frames; `guide_mode` selects the `Main.InGuideCraftMenu` variants;
 /// `filter_flags` is `EntryFilterer.ActiveFilters` as the strip's eleven slots
@@ -562,8 +701,10 @@ pub fn draw(
     craft_from_nearby_chests: bool,
 ) {
     // `UpdateText` (`:417-427`): the search bar's width is inset by the title's
-    // measured outer width, so measure it before building the layout.
-    let title_width = hud_text_width(r, lookups, "Crafting", 1.0);
+    // measured outer width, so measure it before building the layout. The C#
+    // title is `Lang.inter[25]` (`:419`), not the hardcoded English word.
+    let title = title_text();
+    let title_width = hud_text_width(r, lookups, &title, 1.0);
     let l = layout(screen, title_width, difficulty_3_and_creative_unblocked);
 
     // 1. The panel frame (`UIPanel.cs:68-77`): background, then border.
@@ -579,9 +720,9 @@ pub fn draw(
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, bg);
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, border);
 
-    // 2. The title, `_text` = `Lang.inter[25]` "Crafting" (`:419`), drawn before the
-    //    search bar (`:336` vs `:350`), white with a 4-direction black shadow at
-    //    spread 1.5 (`UIText.cs:158`).
+    // 2. The title, `_text` = `Lang.inter[25]` (`:419` — "Crafting" /
+    //    "Создание"), drawn before the search bar (`:336` vs `:350`), white with
+    //    a 4-direction black shadow at spread 1.5 (`UIText.cs:158`).
     hud_text_shadowed(
         r,
         lookups,
@@ -590,12 +731,16 @@ pub fn draw(
         1.0,
         [1.0; 4],
         1.5,
-        "Crafting",
+        &title,
     );
 
     // 3. The search bar (`:338-342`): the magnifier button, the box panel, the
-    //    `Name:` placeholder and the cancel button (`UIWrappedSearchBar.cs`).
-    draw_search_bar(r, lookups, &l, mouse_pos);
+    //    `UI.PlayerNameSlot` placeholder (or the typed contents) and the cancel
+    //    button (`UIWrappedSearchBar.cs`). The query narrows the grid exactly
+    //    like `OnSearchContentsChanged` → `EntryFilterer.SetSearchFilter`
+    //    (`NewCraftingUI.cs:643-647`).
+    let search = search_text();
+    draw_search_bar(r, lookups, &l, mouse_pos, &search);
 
     // 4. The separator (`:359-365`): colour =
     //    `ShiftBlueToCyanTheme(new Color(89, 116, 213, 255) * 0.9f)`.
@@ -624,11 +769,15 @@ pub fn draw(
     //    (`UIList.cs:181`), `GetGridParameters` culls to the visible window
     //    (`:87-96`) and the `UIList`'s `OverflowHidden` scissor
     //    (`UIList.cs:59`, `UIElement.cs:222-237`) clips the straddling rows.
-    let scroll = clamp_scroll(scroll, &l, craft_shown.len());
-    let (start, end) = grid_cull_range(&l, craft_shown.len(), scroll);
+    // `EntryFilterer`'s search half (`ItemFilters.BySearch`, `ItemFilters.cs:
+    // 399-415`) narrows `_filteredRecipes` (`UpdateContents` `:604-607`); the
+    // search text rides the panel singleton ([`search_text`]).
+    let shown = search_shown(craft_shown, &search);
+    let scroll = clamp_scroll(scroll, &l, shown.len());
+    let (start, end) = grid_cull_range(&l, shown.len(), scroll);
     r.push_clip(l.list);
     for i in start..end {
-        let recipe_idx = craft_shown[i];
+        let recipe_idx = shown[i];
         let cell = recipe_cell(&l, i, scroll);
         let mut entry = super::crafting_grid::RecipeEntry::new(recipe_idx);
         // `UpdateContents` `:610`: `availableIndex = i` walks the RAW
@@ -734,7 +883,7 @@ pub fn draw(
     //    (`UIScrollbar.cs:105`, `CanScroll` `:49`). The handle rides the
     //    live `ViewPosition` and the hover/drag latch's 1-vs-0.85 alpha
     //    (`:122`).
-    let content_h = grid_content_height(&l, craft_shown.len());
+    let content_h = grid_content_height(&l, shown.len());
     panel::draw_scrollbar_handle_alpha(
         r,
         lookups,
@@ -752,8 +901,9 @@ pub fn draw(
     draw_filter_strip(r, lookups, &l, mouse_pos, filter_flags);
 
     // 8. The detail area (`DrawChildren`, `:438-482`), drawn after the base pass so
-    //    it sits on top of everything.
-    draw_detail_area(r, lookups, &l, guide_mode, pulse);
+    //    it sits on top of everything. The selected recipe's product fills the
+    //    craft slot (`:447-460`, `recipeEntry = _hoveredEntry ?? SelectedEntry`).
+    draw_detail_area(r, lookups, &l, guide_mode, pulse, selected_recipe_index);
 
     // 9. The toggles (`:484-495`).
     draw_toggles(r, lookups, &l, mouse_pos, guide_mode, craft_from_nearby_chests);
@@ -789,6 +939,7 @@ fn draw_detail_area(
     l: &Layout,
     guide_mode: bool,
     pulse: super::UiPulse,
+    selected_recipe_index: Option<usize>,
 ) {
     let (dx, dy) = (l.detail[0], l.detail[1]);
 
@@ -815,18 +966,21 @@ fn draw_detail_area(
             true,
             false,
         );
-        // The label at `vector + (52, 73)` (`:445`): `Main.guideItem.IsAir ?
-        // Lang.inter[24] : ...` — the guide slot is always empty in the port, so
-        // `Lang.inter[24]` = "Place a material here", spread 1.
+        // `Lang.inter[24]` "Place a material here" (`:445`): the C# draws it at
+        // `vector + (52, 73)` — immediately right of the guide slot. The bug
+        // report asks for the label INSIDE the empty slot, so anchor it a few
+        // pixels into the 52x52 cell (the port's one recorded deviation here;
+        // the slot itself stays at `vector + (0, 58)`, `:441`).
+        let place_label = crate::lang::inter(24);
         hud_text_shadowed(
             r,
             lookups,
-            dx + 52.0,
-            dy + 73.0,
-            1.0,
+            dx + 4.0,
+            dy + 58.0 + 18.0,
+            0.75,
             [1.0; 4],
             1.0,
-            "Place a material here",
+            &place_label,
         );
     }
 
@@ -851,6 +1005,18 @@ fn draw_detail_area(
         false,
     );
 
+    // `:447-460`: `recipeEntry = _hoveredEntry ?? SelectedEntry`; the craft slot
+    // draws `recipe.createItem` (`:456`). The grid's selection index is the RAW
+    // recipe id (`draw.rs` passes `availableRecipe[focusRecipe]`), so the
+    // product is `RECIPES[selected].create`. Without a selection the slot stays
+    // empty (`recipeEntry == null`, `:449`).
+    if let Some(idx) = selected_recipe_index {
+        if let Some(recipe) = crate::craft::RECIPES.get(idx) {
+            let cell = [dx, dy, 52.0, 52.0];
+            draw_recipe_product(r, lookups, recipe.create.0, cell, 1.0);
+        }
+    }
+
     // `Images/UI/Craft` at `vector + (47, 13)`, scale 0.8, White (`:460`).
     if let Some(sheet) = lookups.ui_craft_icon.as_ref() {
         if let Some(uv) = lookups.hud_uv(Some(sheet)) {
@@ -862,6 +1028,53 @@ fn draw_detail_area(
             );
         }
     }
+}
+
+/// `ItemSlot.DrawItemIcon`'s `DrawSlot` product half (`ItemSlot.cs:2515`,
+/// `:2880-2881` via `DrawItem_GetColorAndScale` `:2966-2975`): the item's
+/// sprite centred on `cell`'s centre at `scale * fit`, where `fit` shrinks a
+/// sprite that exceeds the 32 px size limit. Mirrors the grid loop's icon arm;
+/// a sprite-less item falls back to the tile frame, then the grey placeholder.
+fn draw_recipe_product(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    kind: u16,
+    cell: [f32; 4],
+    scale: f32,
+) {
+    let icon = lookups.item_icon(kind).or_else(|| {
+        let t = crate::registry::get(kind)?.tile?;
+        Some((lookups.plain_tex(t)?.uv, 16.0, 16.0))
+    });
+    let Some((uv, w, h)) = icon else {
+        r.push_ui_sprite(
+            [cell[0] + 10.0, cell[1] + 10.0],
+            [32.0, 32.0],
+            r.white_uv(),
+            [0.5; 4],
+        );
+        return;
+    };
+    let fit = if w > 32.0 || h > 32.0 {
+        if w <= h {
+            32.0 / h
+        } else {
+            32.0 / w
+        }
+    } else {
+        1.0
+    };
+    let s = scale * fit;
+    let (dw, dh) = (w * s, h * s);
+    r.push_ui_sprite(
+        [
+            cell[0] + cell[2] * 0.5 - dw * 0.5,
+            cell[1] + cell[3] * 0.5 - dh * 0.5,
+        ],
+        [dw, dh],
+        uv,
+        [1.0; 4],
+    );
 }
 
 /// `DrawChildren`'s toggles (`NewCraftingUI.cs:484-495`): the grid toggle with its
@@ -1083,6 +1296,7 @@ pub fn draw_search_bar(
     lookups: &assets::Lookups,
     layout: &Layout,
     mouse_pos: Vec2,
+    contents: &str,
 ) {
     // 1. The magnifier button (`:102-109`): the 22x22 `Button_Search_2` sheet
     //    (`:100`, `UIImageButton.cs:31-32`). `SetVisibility(1f, 1f)`
@@ -1106,18 +1320,39 @@ pub fn draw_search_bar(
     //    `PanelBorder` sheets with `SetPadding(0)` (`:124`), both colours
     //    `ShiftBlueToCyanTheme(new Color(35, 40, 83))` (`:117-123`, the Red theme)
     //    = `(27, 56, 111, 255)`; background, then border (`UIPanel.cs:68-77`).
+    //    `OnStartTakingInput` (`:199-202`) swaps the border to
+    //    `Main.OurFavoriteColor`; `OnEndTakingInput` (`:204-211`) restores it.
     let field = color::tint(color::shift_blue_to_cyan([35, 40, 83, 255]));
+    let border = if search_focused() {
+        FAVORITE_COLOR_F32
+    } else {
+        field
+    };
     let box_rect = layout.search_box;
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, box_rect, field);
-    panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, field);
+    panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, border);
 
-    // 3. The `Name:` placeholder (`:126-134`, `UISearchBar.cs:74-75`): the
-    //    empty-box text `UI.PlayerNameSlot` (`UIWrappedSearchBar.cs:80`) in
-    //    `Color.Gray` (128, 128, 128, 255) at scale 0.8 (`:126`,
-    //    `UISearchBar.cs:52`), drawn through `DrawBorderString`'s 4-way shadow at
-    //    spread 1.5 (`UITextPanel.cs:151-155`, `Utils.cs:2510-2519`).
+    // 3. `UISearchBar.SetContents` (`UISearchBar.cs:67-89`): an empty box draws
+    //    the `UI.PlayerNameSlot` placeholder (`UIWrappedSearchBar.cs:80`) in
+    //    `Color.Gray`; non-empty contents draw in `Color.White`. Both at scale
+    //    0.8 (`:126`, `UISearchBar.cs:52`) through `DrawBorderString`'s 4-way
+    //    shadow at spread 1.5 (`UITextPanel.cs:151-155`).
     let (tx, ty) = search_text_pos(layout);
-    hud_text_shadowed(r, lookups, tx, ty, 0.8, color::tint([128, 128, 128, 255]), 1.5, "Name:");
+    if contents.is_empty() {
+        let placeholder = crate::lang::text("UI.PlayerNameSlot");
+        hud_text_shadowed(
+            r,
+            lookups,
+            tx,
+            ty,
+            0.8,
+            color::tint([128, 128, 128, 255]),
+            1.5,
+            &placeholder,
+        );
+    } else {
+        hud_text_shadowed(r, lookups, tx, ty, 0.8, [1.0; 4], 1.5, contents);
+    }
 
     // 4. The cancel button (`:142-150`): the 24x24 `SearchCancel` sheet. Unlike the
     //    magnifier it never calls `SetVisibility`, so it draws at the
@@ -1678,5 +1913,91 @@ mod tests {
             (l.search_box[0] + 12.0, l.search_box[1] + 4.0)
         );
         assert_eq!(search_text_pos(&l), (129.0, 362.0));
+    }
+
+    /// Task 9/10 localization: the panel title and the search placeholder go
+    /// through the `LanguageManager` (`Lang.inter[25]`, `UI.PlayerNameSlot`)
+    /// instead of the hardcoded English words. `NewCraftingUI.cs:419` reads
+    /// `Lang.inter[25]`; `UIWrappedSearchBar.cs:80` defaults to
+    /// `Language.GetText("UI.PlayerNameSlot")`.
+    #[test]
+    fn the_title_and_search_placeholder_follow_the_active_culture() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        assert_eq!(title_text(), "Создание", "ru-RU LegacyInterface.25");
+        assert_eq!(crate::lang::inter(4), "Инвентарь", "ru-RU LegacyInterface.4");
+        assert_eq!(crate::lang::inter(26), "Монеты", "ru-RU LegacyInterface.26");
+        assert_eq!(crate::lang::inter(27), "Снаряды", "ru-RU LegacyInterface.27");
+        assert_eq!(
+            crate::lang::text("UI.PlayerNameSlot"),
+            "Имя:",
+            "ru-RU UI.PlayerNameSlot"
+        );
+        assert_eq!(crate::lang::inter(24), "Поместите сюда материал");
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(title_text(), "Crafting");
+    }
+
+    /// Task 10: the detail slot's hit rect is `DrawRecipeSlot`'s 52x52
+    /// `Rectangle` (`NewCraftingUI.cs:456, 566`), and the search elements'
+    /// hit boxes are the layout's boxes (`UIWrappedSearchBar.cs:102-150`).
+    #[test]
+    fn the_detail_slot_and_search_targets_match_the_layout() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let lookups = assets::Lookups::default();
+        let l = layout(screen, title_width(&lookups), false);
+        assert_eq!(detail_slot_rect(&l), [l.detail[0], l.detail[1], 52.0, 52.0]);
+        assert!(detail_slot_hit(
+            screen,
+            &lookups,
+            Vec2::new(l.detail[0] + 1.0, l.detail[1] + 1.0)
+        ));
+        assert!(!detail_slot_hit(
+            screen,
+            &lookups,
+            Vec2::new(l.detail[0] + 52.0, l.detail[1] + 10.0)
+        ));
+        assert!(search_button_hit(
+            screen,
+            &lookups,
+            Vec2::new(l.search_button[0] + 1.0, l.search_button[1] + 1.0)
+        ));
+        assert!(search_box_hit(
+            screen,
+            &lookups,
+            Vec2::new(l.search_box[0] + 1.0, l.search_box[1] + 1.0)
+        ));
+        assert!(search_cancel_hit(
+            screen,
+            &lookups,
+            Vec2::new(l.search_cancel[0] + 1.0, l.search_cancel[1] + 1.0)
+        ));
+        assert!(!search_box_hit(screen, &lookups, Vec2::new(0.0, 0.0)));
+    }
+
+    /// Task 10: `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:399-415`)
+    /// — the empty query is `_search == null` (everything passes), and a
+    /// non-empty query narrows the shown grid to products whose localized name
+    /// (or tooltip) contains it OrdinalIgnoreCase.
+    #[test]
+    fn the_search_query_narrows_the_shown_grid() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let shown: Vec<usize> = (0..crate::craft::RECIPES.len().min(80)).collect();
+        set_search_text("");
+        assert_eq!(search_shown(&shown, ""), shown, "no query passes all");
+        let name = crate::lang::item_name(crate::craft::RECIPES[shown[0]].create.0);
+        let needle: String = name.chars().take(3).collect();
+        let hit = search_shown(&shown, &needle);
+        assert!(hit.contains(&shown[0]), "the product name matches {needle:?}");
+        assert!(
+            search_shown(&shown, "zzzznotanitem").is_empty(),
+            "an impossible query shows nothing"
+        );
+        set_search_text("");
     }
 }

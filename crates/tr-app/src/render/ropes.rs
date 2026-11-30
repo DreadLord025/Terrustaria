@@ -31,7 +31,8 @@
 //! state (already covered by the G6 key's `world_revision`).
 use crate::assets;
 use crate::render::entities::flip_uv;
-use tr_core::lighting::LightStyle;
+use glam::Vec2;
+use tr_core::lighting::{LightMap, LightStyle};
 use tr_core::tiledata as td;
 use tr_core::{TILE_PX, World};
 use tr_render::{Atlas, SpriteRenderer};
@@ -204,6 +205,80 @@ pub(crate) fn draw_back_rope(
         draw.paint,
     );
     1
+}
+
+/// The `Main.DrawProj` aiStyle-7 arm (`Main.cs:29200-29229`): the grappling
+/// hook's chain links. Starting at the hook CENTER, the walk steps 12 px
+/// toward `mounted_center` (the player's `MountedCenter`, `Main.cs:27936`)
+/// until the remaining distance drops below 25 px, drawing one `Chain` sheet
+/// copy per step at the stepped centre, rotated `atan2(dy, dx) - 1.57` and
+/// tinted `Lighting.GetColor((int)v.X / 16, (int)(v.Y / 16))`.
+///
+/// `camera`/`zoom`/`screen` are the projectile draw pass's world-to-screen
+/// projection (the same one `Projectile::draw_with_hand` uses); the chain
+/// quads push before the generic claw sprite, matching the C#'s chain-then-
+/// emit order. Returns the number of links pushed.
+pub(crate) fn draw_hook_chain(
+    r: &mut SpriteRenderer,
+    light: &LightMap,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    hook_center: Vec2,
+    mounted_center: Vec2,
+) -> u32 {
+    let Some(uv) = r.sheets.get("Chain").copied() else {
+        return 0;
+    };
+    let sheet = [
+        ((uv[2] - uv[0]) * r.atlas_size.0 as f32).round(),
+        ((uv[3] - uv[1]) * r.atlas_size.1 as f32).round(),
+    ];
+    let to_screen = |v: Vec2| {
+        [
+            (v.x - camera.x) * zoom + screen.x * 0.5,
+            (v.y - camera.y) * zoom + screen.y * 0.5,
+        ]
+    };
+    let mut v = hook_center;
+    let mut dx = mounted_center.x - v.x;
+    let mut dy = mounted_center.y - v.y;
+    let rot = dy.atan2(dx) - 1.57;
+    let mut pushed = 0;
+    loop {
+        let mut len = (dx * dx + dy * dy).sqrt();
+        // `:29207-29215` — the < 25 px end and the NaN guard.
+        if len < 25.0 || len.is_nan() {
+            break;
+        }
+        len = 12.0 / len;
+        dx *= len;
+        dy *= len;
+        v.x += dx;
+        v.y += dy;
+        dx = mounted_center.x - v.x;
+        dy = mounted_center.y - v.y;
+        let tx = (v.x / TILE_PX) as i32;
+        let ty = (v.y / TILE_PX) as i32;
+        let c = if light.w > 0 && light.h > 0 {
+            light.get(
+                tx.clamp(light.x0, light.x0 + light.w - 1),
+                ty.clamp(light.y0, light.y0 + light.h - 1),
+            )
+        } else {
+            [1.0; 3]
+        };
+        let p = to_screen(v);
+        r.push_ui_sprite_rot(
+            [p[0] - sheet[0] * 0.5, p[1] - sheet[1] * 0.5],
+            [sheet[0], sheet[1]],
+            uv,
+            [c[0], c[1], c[2], 1.0],
+            rot,
+        );
+        pushed += 1;
+    }
+    pushed
 }
 
 // ---------------------------------------------------------------- W4-g82

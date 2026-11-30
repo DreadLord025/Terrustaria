@@ -770,7 +770,7 @@ fn world_load_movement_key(app: &App, code: KeyCode) -> bool {
 /// [`FrontScreen::WorldLoad`]'s draw arm calling
 /// [`ui::world_load::WorldLoadState::tick_cursor`].
 fn world_load_cursor_activate(app: &mut App) {
-    let mouse = app.mouse_pos;
+    let mouse = app.front_pointer();
     let scale = app.cursor.scale();
     let border = app.settings.mouse_border_color;
     if let Some(FrontScreen::WorldLoad(state)) = app.front.as_mut() {
@@ -784,7 +784,7 @@ fn world_load_cursor_activate(app: &mut App) {
 /// from the loading screen's draw arm, so consecutive frames chase without a
 /// new key event.
 fn world_load_tick_cursor(app: &mut App) {
-    let (sw, sh) = app.screen_size();
+    let (sw, sh) = app.front_screen_size();
     let time = app.anim_time;
     if let Some(FrontScreen::WorldLoad(state)) = app.front.as_mut() {
         state.tick_cursor(time, [sw, sh]);
@@ -1244,11 +1244,22 @@ impl FrontScreenBehaviours for FrontScreen {
                 // variant play 12 before their state write. The click
                 // resolves against the live category first; the play runs
                 // before the borrow block (the audio seam needs the App).
-                let category = match app.front.as_ref() {
-                    Some(FrontScreen::CharCreation(state)) => state.category,
+                let (category, hair_scroll) = match app.front.as_ref() {
+                    Some(FrontScreen::CharCreation(state)) => {
+                        (state.category, state.hair_scroll)
+                    }
                     _ => return None,
                 };
-                let click = ui::char_creation::click_at(&l, category, mouse);
+                // W4-f37 — the hair tab's `UIList` is scrolled by
+                // `_scrollbar.ViewPosition`; the click must resolve against
+                // the PAINTED rows (`UIList.cs:181`), so the scrolled hit
+                // test replaces the unscrolled one (`UIScrollbar.cs:75`).
+                let click = ui::char_creation::click_at_scrolled(
+                    &l,
+                    category,
+                    mouse,
+                    hair_scroll,
+                );
                 if let Some(id) = ui::char_creation::click_cue(click) {
                     crate::chest::play_menu_sound(app, id);
                 }
@@ -2325,7 +2336,7 @@ impl App {
         let back_front = self.front.clone();
         let back_page = self.menu.as_ref().map(|m| m.page);
         let reports = ui::reports::merged_reports(self.issue_reporter.get_reports(), None);
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         let container = ui::reports::container_rect(screen);
         let panel = ui::reports::panel_rect(&container);
@@ -2362,9 +2373,9 @@ impl App {
         if !matches!(self.front, Some(FrontScreen::SecretSeedsList(_))) {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() else {
             return false;
         };
@@ -2406,14 +2417,14 @@ impl App {
         {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         let center = ui::reports::indicator_center(screen, self.issue_indicator.display_up_percent);
         let Some(sheet) = self.lookups.ui_issue_button else {
             return false;
         };
         let size = Vec2::new(sheet.width as f32, sheet.height as f32);
-        if !ui::reports::indicator_hit(center, size, self.mouse_pos) {
+        if !ui::reports::indicator_hit(center, size, self.front_pointer()) {
             return false;
         }
         self.open_reports();
@@ -2430,9 +2441,9 @@ impl App {
         if !matches!(self.front, Some(FrontScreen::Reports(_))) {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         let container = ui::reports::container_rect(screen);
         let panel = ui::reports::panel_rect(&container);
         let log = ui::reports::log_rect(&panel);
@@ -2500,10 +2511,10 @@ impl App {
         // ScrollWheel` (`UIList.cs:107-114`), clamped by `SetView`.
         if self.worldgen_debug_open {
             if let Some(feed) = self.worldgen_debug_feed() {
-                let (sw, sh) = self.screen_size();
+                let (sw, sh) = self.front_screen_size();
                 let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
                 let content_h = ui::worldgen_debug::content_height(feed.steps.len());
-                if ui::in_rect(self.mouse_pos, l.list) {
+                if ui::in_rect(self.front_pointer(), l.list) {
                     self.front_scroll = ui::char_select::scroll_wheel(
                         self.front_scroll,
                         delta,
@@ -2514,15 +2525,28 @@ impl App {
                 return true;
             }
         }
+        // W4-f37 — the character creator's hair tab is a `UIList` with its
+        // own `UIScrollbar` (`UICharacterCreation.cs:1249-1260`); the wheel
+        // over the list/bar scrolls it (`UIList.ScrollWheel`,
+        // `UIList.cs:107-114`) before the select-screen fallback below.
+        // (Screen/mouse reads first: `state` borrows `self.front` mutably.)
+        let (sw, sh) = self.front_screen_size();
+        let mouse = self.front_pointer();
+        if let Some(FrontScreen::CharCreation(state)) = self.front.as_mut() {
+            let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+            if ui::char_creation::hair_wheel(state, &l, mouse, delta) {
+                return true;
+            }
+        }
         let Some((cards, header)) = self.front_list() else {
             return false;
         };
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let l = self.select_layout(Vec2::new(sw, sh), &header, cards);
         // The `UIList`'s inner list answers `ContainsPoint` with `true`
         // (`UIList.cs:16-19`), so the whole list rect scrolls; the attached
         // scrollbar is its own target.
-        if ui::char_select::wheel_target(&l, cards, self.mouse_pos) {
+        if ui::char_select::wheel_target(&l, cards, self.front_pointer()) {
             self.front_scroll = ui::char_select::scroll_wheel(
                 l.scroll,
                 delta,
@@ -2541,9 +2565,9 @@ impl App {
         if self.front_workshop_wheel(delta) {
             return true;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         let header_w = self.front_header_w(&crate::lang::text("UI.ResourcePacks"));
         let info = match self.front.as_ref() {
             Some(FrontScreen::ResourcePackInfo(state)) => state.pack.as_ref().map(|pack| {
@@ -2645,9 +2669,9 @@ impl App {
         let Some((cards, header)) = self.front_list() else {
             return false;
         };
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let l = self.select_layout(Vec2::new(sw, sh), &header, cards);
-        let Some((scroll, drag)) = ui::char_select::scrollbar_press(&l, cards, self.mouse_pos)
+        let Some((scroll, drag)) = ui::char_select::scrollbar_press(&l, cards, self.front_pointer())
         else {
             return false;
         };
@@ -2662,9 +2686,9 @@ impl App {
     /// The drag latch records which list it belongs to
     /// (`front_scroll_drag_enabled`).
     fn front_pack_scrollbar_press(&mut self) -> bool {
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         // The bar press maths (`UIScrollbar.cs:126-143`) over one bar rect:
         // the handle grab keeps the pointer offset, the track press jumps.
         let bar_press = |bar: [f32; 4], view_h: f32, content_h: f32, scroll: f32|
@@ -2749,17 +2773,17 @@ impl App {
         let Some((cards, header)) = self.front_list() else {
             return;
         };
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let l = self.select_layout(Vec2::new(sw, sh), &header, cards);
-        self.front_scroll = ui::char_select::scrollbar_drag(&l, cards, offset, self.mouse_pos.y);
+        self.front_scroll = ui::char_select::scrollbar_drag(&l, cards, offset, self.front_pointer().y);
     }
 
     /// The drag frame for the pack screens' latched bar
     /// (`UIScrollbar.DrawSelf`'s `_isDragging` arm, `:109-112`).
     fn front_pack_scrollbar_drag(&mut self, offset: f32) -> bool {
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse_y = self.mouse_pos.y;
+        let mouse_y = self.front_pointer().y;
         let enabled = self.front_scroll_drag_enabled;
         let header_w = self.front_header_w(&crate::lang::text("UI.ResourcePacks"));
         let info = match self.front.as_ref() {
@@ -2807,9 +2831,9 @@ impl App {
     /// `UIList.cs:16-19`), the attached bar is its own target. Returns
     /// whether a workshop list screen was live.
     fn front_workshop_wheel(&mut self, delta: i32) -> bool {
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         let wheel = |l: &ui::workshop_publish::ListLayout, rows: usize, row_h: f32, scroll: &mut f32| {
             let content = ui::workshop_publish::content_height(rows, row_h);
             if crate::ui::in_rect(mouse, l.list)
@@ -2846,9 +2870,9 @@ impl App {
     /// pointer offset, the track press jumps. The drag latch records no
     /// list flag (these screens have one list).
     fn front_workshop_scrollbar_press(&mut self) -> bool {
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         let bar_press = |bar: [f32; 4], view_h: f32, content_h: f32, scroll: f32|
             -> Option<(f32, Option<f32>)> {
             if !crate::ui::in_rect(mouse, bar) {
@@ -2920,9 +2944,9 @@ impl App {
     /// The drag frame for the workshop list screens' latched bar
     /// (`UIScrollbar.DrawSelf`'s `_isDragging` arm, `:109-112`).
     fn front_workshop_scrollbar_drag(&mut self, offset: f32) -> bool {
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse_y = self.mouse_pos.y;
+        let mouse_y = self.front_pointer().y;
         match self.front.as_mut() {
             Some(FrontScreen::WorkshopPublishPacks(state)) => {
                 let rows = state.rows().len();
@@ -2969,7 +2993,7 @@ impl App {
     /// DOC-SWEEP). `None` when no front screen is live.
     pub(crate) fn front_hit(&self) -> Option<u32> {
         let front = self.front.as_ref()?;
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         match front {
             FrontScreen::CharSelect => {
@@ -2978,13 +3002,13 @@ impl App {
                 // rows the draw paints are the rows this hit-test addresses.
                 let l = self.select_layout(screen, &header, self.players.len());
                 let favorites: Vec<bool> = self.players.iter().map(|p| p.is_favorite).collect();
-                ui::char_select::hit_element(&l, &favorites, self.mouse_pos)
+                ui::char_select::hit_element(&l, &favorites, self.front_pointer())
             }
             FrontScreen::WorldSelect => {
                 let header = front.header();
                 let l = self.select_layout(screen, &header, self.worlds.len());
                 let favorites: Vec<bool> = self.worlds.iter().map(|w| w.is_favorite).collect();
-                ui::world_select::hit_element(&l, &favorites, self.mouse_pos)
+                ui::world_select::hit_element(&l, &favorites, self.front_pointer())
             }
             // W4-g22 DOC-SWEEP — the creator's hover-sounding elements
             // (`hover_element`'s census: the DrawSelf-latched buttons +
@@ -2994,22 +3018,29 @@ impl App {
             // same element. The loop's Bug-17 edge plays the 12.
             FrontScreen::CharCreation(state) => {
                 let l = ui::char_creation::layout(screen, 0.0);
-                ui::char_creation::hover_element(&l, state.category, self.mouse_pos)
-                    .map(|id| id + 1000)
+                // W4-f37 — the hair grid's hover must follow the painted rows
+                // after a scroll (`UIList.cs:181`), same as the click.
+                ui::char_creation::hover_element_scrolled(
+                    &l,
+                    state.category,
+                    self.front_pointer(),
+                    state.hair_scroll,
+                )
+                .map(|id| id + 1000)
             }
             // W4-g22 DOC-SWEEP — the world creator's hover census (the
             // GroupOptionButton/plate DrawSelf latches + FadedMouseOver).
             // The +2000 base keeps the ids off both other screens' ranges.
             FrontScreen::WorldCreation(_) => {
                 let l = ui::world_creation::layout(screen, 0.0);
-                ui::world_creation::hover_element(&l, self.mouse_pos).map(|id| id + 2000)
+                ui::world_creation::hover_element(&l, self.front_pointer()).map(|id| id + 2000)
             }
             // W4-g22 DOC-SWEEP — the keyboard's hover census: ONLY the
             // Submit/Cancel pair sounds (`FadedMouseOver`); the grid keys
             // are colour-only. The +3000 base keeps the ids separate.
             FrontScreen::Keyboard(session) => {
                 let l = ui::keyboard::layout(screen, self.vk_grid, session.request.context);
-                ui::keyboard::hover_element(&l, self.mouse_pos).map(|id| id + 3000)
+                ui::keyboard::hover_element(&l, self.front_pointer()).map(|id| id + 3000)
             }
             FrontScreen::WorkshopPublishPacks(state) => {
                 // The publish rows' double-click identity
@@ -3019,7 +3050,7 @@ impl App {
                 ui::workshop_publish::hit_element(
                     &l, rows, 82.0, state.scroll,
                     |rr, i| ui::workshop_publish::pack_action_rect(&self.lookups, rr, i),
-                    self.mouse_pos,
+                    self.front_pointer(),
                 )
             }
             FrontScreen::WorkshopPublishWorlds(state) => {
@@ -3030,7 +3061,7 @@ impl App {
                 ui::workshop_publish::hit_element(
                     &l, rows, 82.0, state.scroll,
                     |rr, i| ui::workshop_publish::world_action_rect(&self.lookups, rr, i),
-                    self.mouse_pos,
+                    self.front_pointer(),
                 )
             }
             FrontScreen::WorkshopImportWorlds(state) => {
@@ -3041,7 +3072,7 @@ impl App {
                 ui::workshop_publish::hit_element(
                     &l, rows, 96.0, state.scroll,
                     |rr, i| ui::workshop_publish::import_action_rect(&self.lookups, rr, i),
-                    self.mouse_pos,
+                    self.front_pointer(),
                 )
             }
             FrontScreen::WorkshopHub(_) => {
@@ -3051,7 +3082,7 @@ impl App {
                 let title_w = self.front_header_w(&title);
                 let sep_h = self.lookups.ui_separator.map_or(2.0, |s| s.height as f32);
                 let l = ui::workshop_hub::layout(screen, title_w, sep_h);
-                ui::workshop_hub::hit_element(&l, self.mouse_pos)
+                ui::workshop_hub::hit_element(&l, self.front_pointer())
             }
             _ => None,
         }
@@ -3106,9 +3137,9 @@ impl App {
         };
         // A click clears the notice, like `Menu::activate`'s `hint = None`.
         self.front_hint = None;
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
-        let mouse = self.mouse_pos;
+        let mouse = self.front_pointer();
         // The `UIState` dispatch: the live screen owns its `Click_*` table.
         let click = front.click(self, screen, mouse, double_click);
         if let Some(click) = click {
@@ -3193,21 +3224,26 @@ impl App {
                 }
             }
         }
-        // `UIWorldListItem.PlayGame` (`:360-374`) → `Main.LoadWorld`: the
-        // card's file is parked on the App, and the flow's launch arm closes
-        // both screens. The frame loop performs the swap at the next boundary
-        // (BUG-04) — the vanilla enters its loading flow here.
+        // `UIWorldListItem.PlayGame` (`:360-375`): the single-player arm calls
+        // `WorldGen.playWorld()` immediately; the Host-&-Play arm opens
+        // `menuMode = 30` (the password page) and does NOT load yet. The
+        // port mirrors that split exactly — a selecting page must never swap
+        // the background or spawn the character before the password submit.
         if let FlowClick::WorldPlay(i) = click {
             if let Some(path) = self.worlds.get(i).and_then(|w| w.path.clone()) {
-                self.play_world = Some(path);
-                // `UIWorldListItem.PlayGame` (`:368-375`): Host & Play closes
-                // the front end on the selected world and opens the vanilla
-                // password page (`menuMode = 30`) instead of launching; the
-                // port's synchronous loader re-opens it after `swap_world`
-                // (see `App::host_pending`). Assigned (not only set) so a
-                // failed host load cannot leak the flag into a later
-                // single-player Play.
-                self.host_pending = self.menu_server;
+                if self.menu_server {
+                    // `:368-375`: only `_data.SetAsActive()` + `menuMode = 30`;
+                    // `Main.HostAndPlay` (`Main.cs:51972-52018`) is the load.
+                    self.host_world = Some(path);
+                    self.host_pending = true;
+                    self.play_world = None;
+                } else {
+                    // `:376-381`: the single-player launch loads here (the
+                    // frame-boundary swap, BUG-04).
+                    self.host_world = None;
+                    self.host_pending = false;
+                    self.play_world = Some(path);
+                }
             }
         }
         // `UICharacterListItem.PlayGame` (`:256-261`) → `Main.SelectPlayer`
@@ -3273,6 +3309,16 @@ impl App {
                     self.park_menu();
                 }
             },
+        }
+        // `UIWorldListItem.PlayGame`'s Host-&-Play arm (`UIWorldListItem.cs:
+        // 368-375`): `menuMode = 30` opens HERE, over the selection screen's
+        // backdrops, before any `WorldGen.playWorld`/`Main.LoadWorld`. The
+        // selected world waits on `App::host_world`; the password submit
+        // (`Main.HostAndPlay`, `Main.cs:51972-52018`) is the load/enter.
+        if self.host_pending && self.host_world.is_some() && self.menu.is_none() {
+            let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
+            m.page = menu::Page::HostPassword;
+            self.menu = Some(m);
         }
     }
 }
@@ -5031,6 +5077,7 @@ pub(crate) mod front_flow_tests {
             play_player: None,
             menu_server: false,
             host_pending: false,
+            host_world: None,
             vk_grid: false,
             settings: settings::Settings::default(),
             player_name: "flow".into(),
@@ -6758,12 +6805,13 @@ pub(crate) mod front_flow_tests {
     }
 
     #[test]
-    fn host_and_play_world_play_parks_the_password_for_the_loaded_world() {
+    fn host_and_play_world_play_parks_the_password_before_any_load() {
         // `UIWorldListItem.PlayGame` (`UIWorldListItem.cs:368-375`): with
-        // `menuMultiplayer`/`menuServer` set, the world Play opens
-        // `menuMode = 30` (the password page) instead of launching; the port
-        // loads the selected world and re-opens the page afterwards
-        // (`App::host_pending` / `App::swap_world`).
+        // `menuMultiplayer`/`menuServer` set the world Play only sets the
+        // active data + `menuMode = 30`; it does NOT call `WorldGen.playWorld`.
+        // The load is `Main.HostAndPlay` (`Main.cs:51972-52018`) — after the
+        // password submit. Strict order: character -> world -> password ->
+        // load/enter.
         let path = std::path::PathBuf::from("host-world.trwld");
         let world = ui::save_list::WorldEntry {
             name: "Host World".into(),
@@ -6777,11 +6825,28 @@ pub(crate) mod front_flow_tests {
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![world]);
         app.menu_server = true;
         app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldPlay(0));
-        assert_eq!(app.play_world.as_deref(), Some(path.as_path()));
-        assert!(app.host_pending, "the password page is parked for the load");
-        assert!(app.front.is_none(), "the front end closes so the world swaps");
+        assert!(
+            app.play_world.is_none(),
+            "the selection page must not load the world before the password (`:368-375` has no playWorld)"
+        );
+        assert_eq!(
+            app.host_world.as_deref(),
+            Some(path.as_path()),
+            "the selected world waits for the password submit"
+        );
+        assert!(app.host_pending, "the password stage is live");
+        assert!(
+            app.front.is_none(),
+            "the world select closes onto the password page"
+        );
+        assert_eq!(
+            app.menu.as_ref().map(|m| m.page),
+            Some(menu::Page::HostPassword),
+            "`menuMode = 30` (`UIWorldListItem.cs:372`)"
+        );
 
-        // A plain single-player Play parks nothing: the launch branch.
+        // A plain single-player Play keeps the immediate launch arm
+        // (`:376-381`): `WorldGen.playWorld()`, no password page, no park.
         let world = ui::save_list::WorldEntry {
             name: "Solo".into(),
             difficulty: 0,
@@ -6794,7 +6859,9 @@ pub(crate) mod front_flow_tests {
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![world]);
         app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldPlay(0));
         assert!(!app.host_pending);
+        assert!(app.host_world.is_none());
         assert!(app.play_world.is_some());
+        assert!(app.menu.is_none(), "single-player has no password stage");
     }
 
     #[test]

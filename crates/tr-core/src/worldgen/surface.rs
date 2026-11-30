@@ -85,6 +85,25 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
         {
             continue;
         }
+        // `WorldGen.GrowTreeWithSettings`' liquid gate (`WorldGen.cs:29797-
+        // 29801`): no tree grows when the three cells above the ground hold
+        // liquid (the reported underwater-tree fix); `notTheBees` skips it,
+        // exactly like the source.
+        if !world
+            .seeds
+            .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        {
+            let mut wet = false;
+            for dx in [-1i32, 0, 1] {
+                if world.tile(x + dx, top - 1).is_some_and(|t| t.liquid > 0) {
+                    wet = true;
+                    break;
+                }
+            }
+            if wet {
+                continue;
+            }
+        }
         // Require adjacent ground too (vanilla's IsTileTypeFitForTree checks).
         let flat = surface[(x - 1) as usize] - top <= 1 && surface[(x + 1) as usize] - top <= 1;
         if !flat {
@@ -397,7 +416,10 @@ pub(crate) fn pass_spreading_grass(
                     // The jungle-grass spread (`:18249-18265`).
                     for k in (i - 1)..=(i + 1) {
                         for l in (j - 1)..=(j + 1) {
-                            if world.tile(k, l).is_some_and(|t| t.active() && t.kind == 0) {
+                            if world
+                                .tile(k, l)
+                                .is_some_and(|t| t.active() && t.kind == 0 && t.liquid == 0)
+                            {
                                 let covered = world.tile(k, l - 1).is_some_and(|t| t.active());
                                 if let Some(t) = world.tile_mut(k, l) {
                                     t.kind = if covered { 59 } else { 60 };
@@ -443,7 +465,11 @@ pub(crate) fn pass_spreading_grass(
                             _ => {}
                         }
                         if let Some(t) = world.tile_mut(i, j) {
-                            t.kind = num2;
+                            // Underwater surface cells stay dirt (the reported
+                            // lake/ocean-floor grass fix).
+                            if t.liquid == 0 {
+                                t.kind = num2;
+                            }
                         }
                     }
                 }
@@ -457,7 +483,9 @@ pub(crate) fn pass_spreading_grass(
         let mut num4 = 0;
         while (num4 as f64) < world_surface - 1.0 {
             if world.tile(num3, num4).is_some_and(|t| t.active()) {
-                if flag2 && world.tile(num3, num4).is_some_and(|t| t.kind == 0) {
+                if flag2
+                    && world.tile(num3, num4).is_some_and(|t| t.kind == 0 && t.liquid == 0)
+                {
                     // The LIVE call `grassSpread = 0; SpreadGrass(num3,
                     // num4)` (`:18333-18334`) тАФ the default `repeat: true`
                     // (`:75146`); the `repeat: false` at `:18339` is the

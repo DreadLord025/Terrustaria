@@ -99,7 +99,7 @@ pub(super) fn kite_channel_release(app: &App, held: ItemSlot) -> bool {
     is_kite(held.kind)
         && held.count > 0
         && (!app.place_down
-            || app.inventory_open
+            || app.mouse_interface_now()
             || app.map.as_ref().is_some_and(|m| m.open)
             || app.minimap_hover.is_some()
             // `:42800-42803` — the buffered switch forces flag5 false for
@@ -116,7 +116,7 @@ pub(super) fn kite_channel_arm(app: &mut App, held: ItemSlot, hold_out: bool) ->
     if !is_kite(held.kind) || held.count == 0 || !hold_out {
         return false;
     }
-    if !app.place_down || app.inventory_open {
+    if !app.place_down || app.mouse_interface_now() {
         return false;
     }
     let Some(p) = app.player.as_mut() else {

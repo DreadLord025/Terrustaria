@@ -1281,18 +1281,31 @@ impl WingFrameDust {
 pub struct Player {
     /// `Player.hair` (`Player.cs:2568`, default 0): the hairstyle index the
     /// hair window picks (`Main.DrawHairWindow`, `Main.cs:44117`) and the
-    /// `Player_Hair_*` sheet draw reads. W4-f37: the field lands with the
-    /// hair-window state machine; the world draw still renders the one
-    /// decoded `Player_Hair_1` strip (the 213-sheet decode is the
-    /// char-creation lane's, `ui/char_creation.rs:1701`), so the index is
-    /// state-only until the sheets land. The `.trplayer` sidecar carries
-    /// no hair row (the recorded M6-SAVE deviation) — a bought style does
-    /// not survive a world swap.
+    /// draw's `TextureAssets.PlayerHair[hair]` reads (file
+    /// `Player_Hair_{hair + 1}`, `AssetInitializer.cs:155-158`; the atlas
+    /// handles live on `PlayerAssets::hair_styles`). Hydrated from the
+    /// `.plr` (`:55158`). The `.trplayer` sidecar carries no hair row
+    /// (recorded M6-SAVE deviation) — a bought style does not survive a
+    /// world swap.
     pub hair: i32,
     /// `Player.hairColor` (`Player.cs:2554`, `new Color(215, 90, 55)`):
     /// the hair tint the window's HSL sliders write (`Main.cs:44091-44092`)
     /// and the hair layer reads. RGB bytes, XNA `Color` order.
     pub hair_color: [u8; 3],
+    /// `Player.skinColor` (`Player.cs:2556`, `new Color(255, 125, 90)`):
+    /// the body/legs/head skin tint (`colorBodySkin`/`colorArmSkin`,
+    /// `PlayerDrawLayers.cs:798/1088`). RGB, XNA `Color` order.
+    pub skin_color: [u8; 3],
+    /// `Player.shirtColor` (`Player.cs:2560`, `new Color(175, 165, 140)`):
+    /// the shirt/arm-sleeve tint (`colorShirt`, `PlayerDrawLayers.cs:870/
+    /// 1164/1174`). RGB, XNA `Color` order.
+    pub shirt_color: [u8; 3],
+    /// `Player.pantsColor` (`Player.cs:2564`, `new Color(255, 230, 175)`):
+    /// the pants tint (`colorPants`, `PlayerDrawLayers.cs:914`).
+    pub pants_color: [u8; 3],
+    /// `Player.shoeColor` (`Player.cs:2566`, `new Color(160, 105, 60)`):
+    /// the shoes tint (`colorShoes`, `PlayerDrawLayers.cs:934/944`).
+    pub shoe_color: [u8; 3],
     /// `Player.chatOverhead` (`Player.cs:798`) — the overhead chat text
     /// (`Main.DrawPlayerChatBubbles`, `Main.cs:63248-63263`).
     pub chat_overhead: OverheadMessage,
@@ -4796,6 +4809,21 @@ impl Player {
     /// (the sidecar's lossy projection today; the full `.plr` inventory
     /// restore is the exit-save lane's remainder).
     pub fn hydrate_from_file(&mut self, file: &crate::player_file::PlayerFile) {
+        // `Player.Deserialize`'s appearance block — the played `.plr`'s look
+        // reaches the live Player so the draw layers' tints follow:
+        // `:55158` hair, `:55190` skinVariant, `:55279-55285` the seven
+        // colour triplets in their XNA field order. The `[u8; 3]` file rows
+        // become the live `[u8; 4]` colours with alpha 255.
+        let rgba = |c: [u8; 3]| [c[0], c[1], c[2], 255];
+        self.hair = file.hair;
+        self.skin_variant = file.skin_variant;
+        self.hair_color = file.hair_color;
+        self.skin_color = file.skin_color;
+        self.eye_color = rgba(file.eye_color);
+        self.shirt_color = file.shirt_color;
+        self.under_shirt_color = rgba(file.undershirt_color);
+        self.pants_color = file.pants_color;
+        self.shoe_color = file.shoe_color;
         // The stats (`Deserialize:55216-55234` — the reader already
         // applied the 500/200/400 clamps).
         self.max_hp = file.life_max;
@@ -4841,6 +4869,37 @@ impl Player {
         self.team = file.team as i32;
     }
 
+    /// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
+    /// (`UICharacterCreation.cs:1749-1754`): the fresh non-Journey starting
+    /// inventory is EXACTLY the copper trio, in this slot order — Copper
+    /// Shortsword (3507), Copper Pickaxe (3509), Copper Axe (3506). No
+    /// blocks, torches, shurikens or hammer (the port's old seed invented
+    /// those; BUG-8). The collector's-edition row (`:1756-1759`, item 603)
+    /// needs `Main.runningCollectorsEdition`, which this port does not model
+    /// and the retail build leaves off.
+    pub fn starter_inventory() -> [ItemSlot; INV] {
+        let mut inv = [crate::item::EMPTY_SLOT; INV];
+        inv[0] = ItemSlot {
+            kind: 3507, // ItemID.CopperShortsword
+            name: crate::registry::name(3507),
+            count: 1,
+            prefix: 0,
+        };
+        inv[1] = ItemSlot {
+            kind: 3509, // ItemID.CopperPickaxe
+            name: crate::registry::name(3509),
+            count: 1,
+            prefix: 0,
+        };
+        inv[2] = ItemSlot {
+            kind: 3506, // ItemID.CopperAxe
+            name: crate::registry::name(3506),
+            count: 1,
+            prefix: 0,
+        };
+        inv
+    }
+
     pub fn spawn(world: &World) -> Self {
         // `FindSpawn` (`Player.cs:54592-54609`): the bed spawn — the port's
         // `World::bed_spawn` — overrides the world spawn when it validates
@@ -4867,10 +4926,16 @@ impl Player {
             // struct — `timeLeft` 0, no text).
             chat_overhead: OverheadMessage::default(),
             dead: false,
-            // `Player.cs:2568`/`:2554` — the hairstyle index 0 and the
-            // default hair tint (215, 90, 55).
+            // `Player.cs:2568`/`:2554-2566` — the ctor appearance: hair 0,
+            // hair (215, 90, 55), skin (255, 125, 90), shirt (175, 165, 140),
+            // pants (255, 230, 175), shoes (160, 105, 60). The eye and
+            // under-shirt colours are seeded in their own blocks below.
             hair: 0,
             hair_color: [215, 90, 55],
+            skin_color: [255, 125, 90],
+            shirt_color: [175, 165, 140],
+            pants_color: [255, 230, 175],
+            shoe_color: [160, 105, 60],
             difficulty: 0,
             ghost: false,
             ghost_frame: 0,
@@ -23756,6 +23821,102 @@ mod tests {
         assert!((p.melee_damage - 1.29).abs() < 1e-4);
     }
 
+    /// BUG-19 witness — the equipped set's `GrantArmorBenefits` defense row
+    /// (`Player.cs:13121`, `statDefense += armorPiece.defense`) plus the
+    /// completed set's bonus (`ArmorSetBonuses.MetalTier1`, `:365-368`,
+    /// registered for 89/80/76 and 90/81/77 at `:403-406`): the copper trio
+    /// moves `statDefense` from
+    /// 0 to 6 (1+2+1 pieces + 2), the iron trio to 9 (2+3+2 + 2), and taking
+    /// the set off returns to 0 on the next tick (`ResetEffects`, `:18327`).
+    #[test]
+    fn bug19_equipping_a_known_set_moves_the_defense_row() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 0, "nothing equipped (`:18327`)");
+        // Copper Helmet 89 / Chainmail 80 / Greaves 76: Item.defense 1+2+1.
+        p.equipped[0] = 89;
+        p.equipped[1] = 80;
+        p.equipped[2] = 76;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 6, "1+2+1 + MetalTier1's +2");
+        // Iron Helmet 90 / Chainmail 81 / Greaves 77: 2+3+2 + the same +2.
+        p.equipped[0] = 90;
+        p.equipped[1] = 81;
+        p.equipped[2] = 77;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 9, "2+3+2 + 2; the copper rows did not stick");
+        // Unequip: the per-tick reset drops every armor row.
+        p.equipped[0] = 0;
+        p.equipped[1] = 0;
+        p.equipped[2] = 0;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 0, "the stat re-derives every tick");
+    }
+
+    /// BUG-19 witness — the functional accessory pass (`UpdateEquips`
+    /// `Player.cs:12946-12952` → `ApplyEquipFunctional`): the live slot 3
+    /// item changes the derived stats. The Shackle (216) adds its
+    /// `Item.defense` 1; the Warrior Emblem (490) adds +15% melee damage via
+    /// `accessory_combat::apply_combat_accessory` and brings no defense.
+    /// Removing it clears both on the next tick.
+    #[test]
+    fn bug19_the_functional_accessory_moves_defense_and_damage() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 0);
+        assert!((p.melee_damage - 1.0).abs() < 1e-6);
+        p.equipped[3] = 216; // Shackle (`GrantArmorBenefits` defense row)
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 1, "the Shackle's +1 defense");
+        assert!((p.melee_damage - 1.0).abs() < 1e-6, "no damage row");
+        p.equipped[3] = 490; // Warrior Emblem (`:15432-15435` +0.15 melee)
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 0, "the Shackle's defense cleared");
+        assert!(
+            (p.melee_damage - 1.15).abs() < 1e-4,
+            "the emblem's +15% melee, got {}",
+            p.melee_damage
+        );
+        p.equipped[3] = 0;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.stat_defense, 0);
+        assert!((p.melee_damage - 1.0).abs() < 1e-6, "removal re-derives");
+    }
+
+    /// BUG-8 — `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
+    /// (`UICharacterCreation.cs:1749-1754`): the fresh non-Journey kit is
+    /// exactly the copper trio in slots 0..2, with no 50-dirt/50-stone/
+    /// 99-torch/99-shuriken rows and no Copper Hammer. Slots 3+ are empty.
+    #[test]
+    fn bug8_the_fresh_starter_inventory_is_the_copper_trio() {
+        let inv = Player::starter_inventory();
+        assert_eq!(
+            (inv[0].kind, inv[0].count),
+            (3507, 1),
+            "slot 0 = Copper Shortsword (`:1749`)"
+        );
+        assert_eq!(
+            (inv[1].kind, inv[1].count),
+            (3509, 1),
+            "slot 1 = Copper Pickaxe (`:1751`)"
+        );
+        assert_eq!(
+            (inv[2].kind, inv[2].count),
+            (3506, 1),
+            "slot 2 = Copper Axe (`:1753`)"
+        );
+        assert!(
+            inv[3..].iter().all(|s| s.count == 0 && s.kind == 0),
+            "the vanilla starter has no extra blocks/consumables"
+        );
+        assert!(
+            inv.iter().all(|s| !matches!(s.kind, 2 | 3 | 8 | 42 | 3505)),
+            "no dirt, stone, torch, shuriken or hammer (`:1749-1754`)"
+        );
+    }
+
     /// W4-g90 lane 7 — `UpdatePermanentBoosters`' Ambrosia row
     /// (`Player.cs:12861-12866`): the permanent +0.05 pick/tile/wall bonus
     /// triple, re-added EVERY tick after `ResetEffects` resets the speeds
@@ -25848,6 +26009,17 @@ mod tests {
         let path = dir.join("Hydra.plr");
         let file = crate::player_file::PlayerFileWrite {
             name: "Hydra".into(),
+            // The `.plr` appearance block (`Player.cs:55158` hair,
+            // `:55190` skinVariant, `:55279-55285` the seven colours).
+            hair: 42,
+            skin_variant: 4,
+            hair_color: [1, 2, 3],
+            skin_color: [4, 5, 6],
+            eye_color: [7, 8, 9],
+            shirt_color: [10, 11, 12],
+            undershirt_color: [13, 14, 15],
+            pants_color: [16, 17, 18],
+            shoe_color: [19, 20, 21],
             life: 240,
             life_max: 300,
             mana: 60,
@@ -25896,6 +26068,19 @@ mod tests {
         assert_eq!(p.golfer_score, 45);
         assert_eq!((p.deaths_pve, p.deaths_pvp), (7, 2));
         assert_eq!(p.team, 3);
+        // The look reaches the live Player (`hydrate_from_file`'s appearance
+        // block) so the draw layers' tints can follow: hair style, skin
+        // variant, and the seven colours (the three `[u8;3]` file rows that
+        // are live `[u8;4]` colours get alpha 255).
+        assert_eq!(p.hair, 42, "`Player.cs:55158`");
+        assert_eq!(p.skin_variant, 4, "`Player.cs:55190`");
+        assert_eq!(p.hair_color, [1, 2, 3]);
+        assert_eq!(p.skin_color, [4, 5, 6]);
+        assert_eq!(p.eye_color, [7, 8, 9, 255]);
+        assert_eq!(p.shirt_color, [10, 11, 12]);
+        assert_eq!(p.under_shirt_color, [13, 14, 15, 255]);
+        assert_eq!(p.pants_color, [16, 17, 18]);
+        assert_eq!(p.shoe_color, [19, 20, 21]);
         // The setter-alone arm: a file whose builder array keeps slot 11
         // at 0 with the using-true byte hydrates the toggle ON.
         let on = crate::player_file::PlayerFileWrite {
