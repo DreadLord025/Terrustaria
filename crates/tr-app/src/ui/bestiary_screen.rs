@@ -153,7 +153,9 @@ impl BestiaryUi {
     }
 
     /// `MakeButtonGoByOffset`/`OffsetLibraryByPages`
-    /// (`UIBestiaryEntryGrid.cs:95-107`): ±1 page.
+    /// (`UIBestiaryEntryGrid.cs:95-107`): ±1 page. The caller also clears the
+    /// selection and zeroes the info scroll — the emptied list's per-frame
+    /// `UIList.DrawSelf → SetView` clamps `_viewPosition` to 0.
     pub fn page(&mut self, pages: i64, screen: Vec2) {
         let capacity = grid_capacity(screen);
         self.at =
@@ -161,7 +163,7 @@ impl BestiaryUi {
         // `OffsetLibraryByPages` ends in `FillBestiarySpaceWithEntries`, which
         // recreates the card buttons (a fresh `MouseOver` under a stationary
         // pointer, K6-25) and deselects the entry (`UIBestiaryTest.cs:335-343`,
-        // K6-7 — the caller clears `App::bestiary_selected`).
+        // K6-7).
         self.hover_sounds.card_slot = None;
     }
 
@@ -494,25 +496,6 @@ mod tests {
         assert_eq!(ui.at, 0);
         // The range text reads the working set.
         assert_eq!(ui.range_text(SCREEN), format!("1-32 ({})", ENTRIES.len()));
-    }
-
-    #[test]
-    fn the_page_turn_keeps_the_info_scroll_state() {
-        // `FillBestiarySpaceWithEntries` → `DeselectEntryButton` only clears
-        // the list (`UIBestiaryEntryInfoPage.cs:111-119`); the scrollbar's
-        // `_viewPosition` survives the page turn and the next selection clamps
-        // it (`UIScrollbar.cs:72-78`). The click handler must NOT reset it
-        // (review, K6-7 follow-up).
-        let mut ui = BestiaryUi::default();
-        let tracker = WorldBestiary::new();
-        ui.on_open(&tracker, SCREEN);
-        ui.info_scroll = 123.0;
-        ui.info_scroll_drag = Some(4.0);
-        ui.page(1, SCREEN);
-        assert_eq!(ui.info_scroll, 123.0);
-        assert_eq!(ui.info_scroll_drag, Some(4.0));
-        ui.page(-1, SCREEN);
-        assert_eq!(ui.info_scroll, 123.0);
     }
 
     #[test]
