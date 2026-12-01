@@ -1456,27 +1456,122 @@ pub(crate) fn draw_tiles(
                         &dd,
                     );
                 }
-                // W4-g85 — the spelunker sparkle (`TileDrawing.cs:930-936`),
-                // drawn BEFORE the emit battery (the C# arm order: :920
-                // precedes :965). The `_rand.Next(60)` rides `leaf_rng` and
-                // is NOT gated by the entry quarter-roll; a paused frame
-                // draws nothing (`_isActiveAndNotPaused`). The light lift
-                // above already ran (it is draw-free and unconditional on
-                // the roll). Keep-one: d60's whole-prologue port owns the
-                // dangerSense `:911` / biomeSight `:955` siblings — the
-                // family kinds fail both sets (census §6/§7), so this slice
-                // draws nothing extra for them.
-                if spelunk && !game_paused {
-                    crate::render::orb_draw::spelunker_dust(
-                        &mut crate::render::orb_draw::GateRand(&mut leaf_rng),
+                // J1-4 — `DrawSingleTile`'s vision-changer chain
+                // (`TileDrawing.cs:897-963`): Danger Sense (buff 111) lifts a
+                // dangerous cell to R>=255 / G,B>=50 + the `Next(30)` dust 60;
+                // Biome Sight (buff 343) lifts the sight colour + `Next(480)`
+                // dust 267. The Spelunker floor above is the third arm of the
+                // same chain (`:920-937`). The floors are per-channel maxima,
+                // so the earlier Spelunker pre-lift composes exactly; the dust
+                // rolls run in C# order (danger :911 → spelunker :930 → biome
+                // :955) on the shared `leaf_rng` (`TileDrawing._rand`).
+                let remix_world = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+                let danger = active
+                    && player.is_some_and(|p| p.danger_sense)
+                    && tr_render::animated_tiles::is_tile_dangerous(
+                        tile.kind,
+                        tile.frame_x,
+                        tile.slope(),
+                        inactive,
+                        player.is_some_and(|p| p.ice_skates()),
+                        player.is_some_and(|p| p.fire_walk),
+                        world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                        world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                    );
+                let sight_color = if active && player.is_some_and(|p| p.biome_sight) {
+                    tr_render::animated_tiles::is_tile_biome_sightable(tile.kind, remix_world)
+                } else {
+                    None
+                };
+                let active_and_not_paused = !game_paused;
+                let danger_hit = danger
+                    && active_and_not_paused
+                    && leaf_rng.next(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
+                let spelunker_hit = spelunk
+                    && active_and_not_paused
+                    && leaf_rng.next(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
+                let biome_hit = sight_color.is_some()
+                    && active_and_not_paused
+                    && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
+                let vision = tr_render::animated_tiles::vision_changer_light(
+                    [
+                        (tile_light[0] * 255.0).min(255.0) as u8,
+                        (tile_light[1] * 255.0).min(255.0) as u8,
+                        (tile_light[2] * 255.0).min(255.0) as u8,
+                        255,
+                    ],
+                    danger,
+                    spelunk,
+                    sight_color,
+                    active_and_not_paused,
+                    true,
+                    danger_hit,
+                    spelunker_hit,
+                    biome_hit,
+                );
+                let tile_light = [
+                    vision.light[0] as f32 / 255.0,
+                    vision.light[1] as f32 / 255.0,
+                    vision.light[2] as f32 / 255.0,
+                ];
+                // The `Dust.NewDust` requests (`:913`/`:932`/`:957`), in the
+                // chain's source order, on `Main.rand` (`orb_main_rand`).
+                for d in vision.dust.into_iter().flatten() {
+                    let pos = Vec2::new((tx * 16) as f32, (ty * 16) as f32);
+                    let color = match d.color {
+                        Some(c) => tr_core::particles::Color::new(c[0], c[1], c[2], 255),
+                        None => tr_core::particles::Color::default(),
+                    };
+                    let n = dust.new_dust(
                         orb_main_rand,
-                        dust,
                         orb_ctx,
                         world,
-                        tx,
-                        ty,
+                        pos,
+                        16,
+                        16,
+                        d.dust_type,
+                        0.0,
+                        0.0,
+                        d.alpha,
+                        color,
+                        d.scale,
                     );
+                    let slot = dust.slot_mut(n);
+                    slot.fade_in = 1.0;
+                    slot.velocity *= d.velocity_scale;
+                    slot.no_light = d.no_light;
+                    slot.no_gravity = d.no_gravity;
+                    slot.no_light_emittance = d.no_light_emittance;
                 }
+                // J1-3 — `DrawTiles_GetLightOverride` (`TileDrawing.cs:969`,
+                // `:6624-6686`): the type rewrites AFTER the vision floors and
+                // BEFORE the `flag` test. `fullbrightBlock()` (Illuminant
+                // coating) / 541 / 631 / the 19 row-48 platform draw White;
+                // the herb and cracked-brick pulses ride the UI text clock.
+                let eff_frame_x = dd.frame_x_override.unwrap_or(tile.frame_x);
+                let eff_frame_y = dd.frame_y_override.unwrap_or(tile.frame_y);
+                let herb_harvestable = tile.kind == 83
+                    && tr_core::growth::is_alchemy_plant_harvestable(
+                        world,
+                        eff_frame_x as i32 / 18,
+                        ty,
+                        &tr_core::growth::WeatherCtx {
+                            raining: params.raining,
+                            cloud_alpha: rain_cloud_alpha,
+                            remix_world,
+                        },
+                    );
+                let (override_bytes, l) = cell_light(
+                    tile.kind,
+                    eff_frame_x,
+                    eff_frame_y,
+                    tile.fullbright_block(),
+                    vision.light,
+                    params.mouse_text_color,
+                    params.global_time,
+                    herb_harvestable,
+                    inactive,
+                );
                 // W4-g85 — `DrawSingleTile`'s `DrawTiles_EmitParticles` entry
                 // (`TileDrawing.cs:965-968`), the orb-family slice only. The
                 // C# slot is BEFORE the visibility/black gates (`:975-991`):
@@ -1576,51 +1671,39 @@ pub(crate) fn draw_tiles(
                 // the C# `!flag` return (`:1014-1017`) precedes the switch,
                 // so a dark 160 cell draws black in the C# too — the port's
                 // merge is faithful there.
-                let glow_mask_tile = active && tile.kind == 692;
-                // must keep their own quad. TILE-DRAW-2: a `glowTexture`
-                // record sets the same `flag` (`TileDrawing.cs:971`), so a
-                // glow-carrying cell (e.g. the 711 boulder) never merges.
-                let flame_tile = active
-                    && (tr_core::flame::tile_flame(tile.kind)
-                        || tr_core::flame::has_glow_branch(tile.kind));
-                // W4-g78: a shown echo wall (318) draws WHITE
-                // (`WallDrawing.cs:100-103`, `Main.wallLight[318] = true`
-                // `Main.cs:10580` takes the flat-colour arm) — its dark cell
-                // is NOT black coverage, so the merge must not claim it.
-                let echo_wall_lit = tile.wall == WALL_ECHO && show_invisible_blocks;
-                // W4-g78: hidden Echo-coated cells paint NO black coverage —
-                // `DrawSingleTile`'s `DrawBlack` needs `flag2` (`:988`, the
-                // IsVisible veto) and `Main.DrawBlackTiles`' block/wall arms
-                // both carry `(!invisible… || flag)` (`Main.cs:58006-58007`).
-                // The port's merged rectangle is the fold of both passes, so
-                // the coverage test rides the same sight gates (the parallax
-                // shows through a hidden echo block in a dark cave, exactly
-                // like the C#).
-                let block_covers = active
-                    && tr_core::scene::tile_is_visible(
-                        tile.kind,
-                        tile.frame_y,
-                        world.invisible_block(tx, ty),
+                // J1-1: the gate is the SHARED `tile_draw_gate` predicate
+                // (`tr-render::animated_tiles`, the verbatim `DrawSingleTile`
+                // flag test `TileDrawing.cs:970-991` + `IsVisible`). It lifts
+                // the flame types, the `glowTexture` records, every
+                // `Main.tileGlowMask[type] != -1` row (37 kinds), the
+                // `TileID.Sets.IgnoreDrawLightConditions` set
+                // {144,300,303,306} and a cell on the echo (318) or a
+                // fullbright wall. The old hand-rolled test missed all four
+                // sets (and the dead `keep_quad` above it was never read).
+                let glow_mask_id = crate::render::tile_glow_mask::glow_mask_id(tile.kind);
+                let gate = tr_render::animated_tiles::tile_draw_gate(
+                    tile.kind,
+                    tile.frame_y,
+                    tile.wall,
+                    override_bytes,
+                    glow.is_some(),
+                    glow_mask_id,
+                    world.fullbright_wall(tx, ty),
+                    world.invisible_block(tx, ty),
+                    show_invisible_blocks,
+                    true,
+                );
+                // The wall half of the C# coverage (`WallDrawing.cs:104-115`):
+                // a visible wall on a dark cell paints black. The tile half is
+                // `gate.draw_black` (the `DrawSingleTile` arm), and a hidden
+                // Echo-coated block paints neither (the `IsVisible` veto).
+                let wall_black = crate::env::walls_enabled()
+                    && wall_visible(
+                        tile.wall,
+                        world.invisible_wall(tx, ty),
                         show_invisible_blocks,
                     );
-                let wall_covers = crate::env::walls_enabled()
-                    && tile.wall != 0
-                    && (!world.invisible_wall(tx, ty) || show_invisible_blocks)
-                    && (tile.wall != WALL_ECHO || show_invisible_blocks);
-                let keep_quad = (light_is_zero(l) && !flame_tile && !echo_wall_lit && (block_covers || wall_covers)
-                        || tr_core::flame::has_glow_branch(tile.kind)
-                        || glow_mask_tile
-                        || glow.is_some());
-                if light_is_zero(l)
-                    && !flame_tile
-                    && (active
-                        || (crate::env::walls_enabled()
-                            && wall_visible(
-                                tile.wall,
-                                world.invisible_wall(tx, ty),
-                                show_invisible_blocks,
-                            )))
-                {
+                if !gate.draw && ((gate.draw_black && active) || wall_black) {
                     // S1-G-13 consumers: under a split half the black coverage
                     // belongs to the wallTarget callback (`RenderBlacks`,
                     // `Main.cs:58069-58075` — `DrawBlack(intoRenderTargets:
@@ -2233,6 +2316,68 @@ pub(crate) fn draw_tiles(
                     stats.quads +=
                         draw_tile_flames(r, lookups, world, tile, &dd, tx, ty, params, anim_time);
                 }
+                // J1-2 — the `Main.tileGlowMask` draw block
+                // (`TileDrawing.cs:1178-1340`): the 37-row mask table's
+                // self-lit overlay draws AFTER `DrawBasicTile` (whose tail is
+                // the flames hook, `:1723`) and BEFORE the second switch's
+                // `glowTexture` bind (`:1343`). The mask's pixels are NOT
+                // light-tinted (the arms pass `color2` directly).
+                let glow_anchor = {
+                    let num5 = if dd.no_width_adjust {
+                        0.0
+                    } else {
+                        (dd.width as f32 - 16.0) * 0.5
+                    };
+                    let half = if tile.half_brick() { 8.0 } else { 0.0 };
+                    [pos[0] - num5, pos[1] + dd.top as f32 + half]
+                };
+                if active && tr_core::glowmask::tile_glow_mask(tile.kind) != -1 {
+                    let (raw_frame_x, raw_frame_y) =
+                        crate::render::tile_glow_mask::effective_frame(&dd, tile);
+                    let final_color = crate::render::tile_glow_mask::final_color_for(
+                        tile.kind,
+                        raw_frame_x,
+                        raw_frame_y,
+                        override_bytes,
+                        tile.fullbright_block(),
+                        inactive,
+                        params.mouse_text_color,
+                    );
+                    // `WorldGen.SolidTile(tileX, tileY - 1)` — the 717 arm.
+                    let solid_above = world.tile(tx, ty - 1).is_some_and(|t| {
+                        t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
+                    });
+                    let plan = crate::render::tile_glow_mask::glow_mask_plan(
+                        &crate::render::tile_glow_mask::GlowMaskInput {
+                            kind: tile.kind,
+                            tile_x: tx,
+                            tile_y: ty,
+                            frame_x: raw_frame_x,
+                            frame_y: raw_frame_y,
+                            width: dd.width,
+                            height: dd.height,
+                            add_fr_x: dd.add_fr_x,
+                            add_fr_y: dd.add_fr_y,
+                            slope: tile.slope(),
+                            half_brick: tile.half_brick(),
+                            flip: dd.flip,
+                            final_color,
+                            disco: params.disco,
+                            time_for_visual_effects: params.time_for_visuals,
+                            global_time: params.global_time,
+                            solid_above,
+                        },
+                    );
+                    stats.quads += crate::render::tile_glow_mask::draw_glow_mask(
+                        r,
+                        lookups,
+                        atlas,
+                        tile.kind,
+                        &plan,
+                        glow_anchor,
+                        tile.paint(),
+                    );
+                }
                 // TILE-DRAW-2 glow bind (`TileDrawing.cs:1343-1403`): the
                 // second switch's glow record draws AFTER `DrawBasicTile`
                 // (whose tail is the flames hook, `:1723`) and BEFORE the
@@ -2241,13 +2386,7 @@ pub(crate) fn draw_tiles(
                 // tileTop + halfBrickHeight), every other kind re-derives
                 // the plain centred anchor (`:1360`).
                 if let Some(g) = glow {
-                    let num5 = if dd.no_width_adjust {
-                        0.0
-                    } else {
-                        (dd.width as f32 - 16.0) * 0.5
-                    };
-                    let half = if tile.half_brick() { 8.0 } else { 0.0 };
-                    let vector = [pos[0] - num5, pos[1] + dd.top as f32 + half];
+                    let vector = glow_anchor;
                     stats.quads += crate::render::tile_glow::draw_tile_glow(
                         r,
                         lookups,
@@ -2830,6 +2969,48 @@ fn disco_final_color(disco: [u8; 3], inactive: bool) -> [f32; 4] {
         c[2] as f32 / 255.0,
         c[3] as f32 / 255.0,
     ]
+}
+
+/// The per-cell draw light: `DrawTiles_GetLightOverride`
+/// (`TileDrawing.cs:969`, `:6624-6686`) on the vision-floored bytes, then
+/// `GetFinalLight`'s actuation ghost (`:4380`, `Tile.actColor` 0.4). Every
+/// `DrawBasicTile` arm (plain / slope / half / platform) tints from this
+/// `[f32;3]`, so the Illuminant-coated / 541 / 631 / 19-row-48 white rewrite
+/// and the herb / cracked-brick pulses reach all of them. Returns the override
+/// bytes too (the draw gate + the 129 glow tests read the byte form).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cell_light(
+    kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    fullbright_block: bool,
+    light: [u8; 4],
+    mouse_text_color: u8,
+    global_time: f32,
+    herb_harvestable: bool,
+    inactive: bool,
+) -> ([u8; 4], [f32; 3]) {
+    let bytes = tr_render::animated_tiles::light_override(
+        kind,
+        frame_x,
+        frame_y,
+        fullbright_block,
+        light,
+        mouse_text_color,
+        global_time,
+        herb_harvestable,
+    );
+    let c = [
+        bytes[0] as f32 / 255.0,
+        bytes[1] as f32 / 255.0,
+        bytes[2] as f32 / 255.0,
+    ];
+    let l = if inactive {
+        [c[0] * 0.4, c[1] * 0.4, c[2] * 0.4]
+    } else {
+        c
+    };
+    (bytes, l)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3748,8 +3929,9 @@ mod tests {
         let call = &body[glow..glow + 700];
         assert!(call.contains("tile_anim.animation_row(412)"));
         assert!(call.contains("show_invisible_blocks,"));
-        // The dark-merge gate counts the glow record (:971 flag).
-        assert!(body.contains("|| glow.is_some()"));
+        // The dark-merge gate counts the glow record (:971 flag) — the
+        // shared `tile_draw_gate` receives `glow.is_some()` (J1-1).
+        assert!(body.contains("glow.is_some(),"));
     }
 
     /// S1-G-1f draw-feed witness: the animator's rows/counters feed the
@@ -3828,11 +4010,15 @@ mod tests {
         assert!(body.contains(
             "wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible_blocks)"
         ));
-        // The per-cell gate: the shared IsVisible port, sight-fed.
-        assert_eq!(body.matches("tr_core::scene::tile_is_visible").count(), 2,
-            "the dark-coverage arm + the per-cell IsVisible gate");
-        assert!(body.contains("world.invisible_block(tx, ty),\n                        show_invisible_blocks,")
-            || body.contains("show_invisible_blocks,\n                ) {"));
+        // The per-cell gate: the shared `tile_draw_gate` (which owns the
+        // `IsVisible` veto internally) — one remaining direct
+        // `tile_is_visible` call, the row-48/541/631 overrides ride the gate.
+        assert_eq!(body.matches("tr_core::scene::tile_is_visible").count(), 1,
+            "the per-cell IsVisible call");
+        assert!(body.contains("world.invisible_block(tx, ty),"),
+            "the gate receives the Echo-coating bit");
+        assert!(body.contains("tr_render::animated_tiles::tile_draw_gate("),
+            "the merge rides the shared flag predicate (J1-1)");
         // No bare-coating `continue` survives (the pre-wave gate).
         assert!(!body.contains("if world.invisible_block(tx, ty) {"));
         assert!(!body.contains("if world.invisible_wall(tx, ty) {"));
@@ -3847,7 +4033,8 @@ mod tests {
     /// the white flag as `fullbright || kind == WALL_ECHO`.
     #[test]
     fn w4_g78_the_shown_echo_wall_feeds_white() {
-        let src = include_str!("tiles.rs");
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
         assert!(
@@ -3855,8 +4042,8 @@ mod tests {
             "the echo wall rides the white-light flag (WallDrawing.cs:100-103)"
         );
         assert!(
-            body.contains("let echo_wall_lit = tile.wall == WALL_ECHO && show_invisible_blocks;"),
-            "a shown echo wall is never dark coverage"
+            body.contains("glow_mask_id,\n                    world.fullbright_wall(tx, ty),"),
+            "a shown echo wall (318) / a fullbright wall lifts the shared flag (J1-1)"
         );
     }
     /// W4-g34 union draw-feed witness (WRITTEN NOT RUN — code-only mode):
@@ -4715,19 +4902,137 @@ mod tests {
         assert!(src.contains("!td::SET_DONT_DRAW_TILE_SLICED.has(tile.kind)"));
     }
 
-    /// W4-g80 witness — the dark-cell merge exempts 692: its GlowMask 341
-    /// (`Main.cs:10043`) sets the C# draw `flag` (`TileDrawing.cs:971`)
-    /// regardless of light, so the cell keeps its own quad (the disco
-    /// sprite draws over the black). 160 has no mask/flame row — the C#
-    /// `!flag` return (`:1014-1017`) precedes the positional switch, so a
-    /// dark 160 cell draws black in the C# too; the merge stays faithful.
+    /// W4-g80 / J1-1 witness — the dark-cell merge rides the SHARED
+    /// `tile_draw_gate` (`TileDrawing.cs:970-991`), not the old hand-rolled
+    /// light test. A dark cell keeps its own quad for every 37-row
+    /// `Main.tileGlowMask` kind (692 included, Mask 341), for the flame set,
+    /// for the `IgnoreDrawLightConditions` set and for a cell on the echo
+    /// (318) / a fullbright wall; a dark 160 (no mask/flame row) still merges
+    /// (the C# `!flag` return `:1014-1017`).
     #[test]
     fn w4_g80_the_glow_mask_kind_escapes_the_dark_merge() {
         let src = include_str!("tiles.rs");
-        let gate = &src[src.find("let glow_mask_tile").unwrap()..];
-        let gate = &gate[..gate.find("if light_is_zero").unwrap()];
-        assert!(gate.contains("tile.kind == 692"));
-        assert!(gate.contains("|| glow_mask_tile"));
+        assert!(src.contains("tr_render::animated_tiles::tile_draw_gate("));
+        assert!(src.contains("tr_core::glowmask::tile_glow_mask(tile.kind)"));
+        let dark = [0u8, 0, 0, 255];
+        // Every record row escapes the dark merge (`flag` = glow-mask != -1).
+        for &(kind, _) in tr_core::glowmask::TILE_GLOW_RECORDS {
+            let g = tr_render::animated_tiles::tile_draw_gate(
+                kind, 0, 0, dark, false, tr_core::glowmask::tile_glow_mask(kind),
+                false, false, false, true,
+            );
+            assert!(g.draw && !g.draw_black, "kind {kind} keeps its quad");
+        }
+        // 160 / a plain dirt block have no mask row and merge.
+        for kind in [160u16, 0, 1] {
+            let g = tr_render::animated_tiles::tile_draw_gate(
+                kind, 0, 0, dark, false, -1, false, false, false, true,
+            );
+            assert!(!g.draw && g.draw_black, "kind {kind} merges to black");
+        }
+    }
+
+    // ---- J1-3 / J1-4: the light override + vision-changers wiring ---------
+
+    /// J1-3 witness — `DrawTiles_GetLightOverride` (`TileDrawing.cs:969`,
+    /// `:6624-6686`) feeds the SHARED per-cell `l` every `DrawBasicTile` arm
+    /// tints from (plain / slope / half / platform): the Illuminant coating
+    /// (`fullbrightBlock`) and 541/631/19-row-48 draw White, the herb and
+    /// cracked-brick pulses rewrite the bytes, and the actuation ghost rides
+    /// on top.
+    #[test]
+    fn j1_3_the_light_override_reaches_the_plain_slope_and_half_arms() {
+        // `fullbrightBlock()` (Illuminant coating) → White.
+        let (_, l) = cell_light(1, 0, 0, true, [10, 20, 30, 255], 225, 0.0, false, false);
+        assert_eq!(l, [1.0, 1.0, 1.0]);
+        // `541 | 631` and the martian-conduit platform row 48.
+        for kind in [541u16, 631] {
+            let (_, l) = cell_light(kind, 0, 0, false, [10, 20, 30, 255], 225, 0.0, false, false);
+            assert_eq!(l, [1.0; 3], "kind {kind} draws White");
+        }
+        let (_, l) = cell_light(19, 0, 48 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false);
+        assert_eq!(l, [1.0; 3], "19 row 48 draws White");
+        let (_, l) = cell_light(19, 0, 47 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false);
+        assert_eq!(l, [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0], "row 47 passes through");
+        // The cracked-brick breathe: the byte rewrite (`:6674-6683`), then the
+        // `GetFinalLight` actuation ghost (`:4380`).
+        let (bytes, l) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, false);
+        assert_eq!(bytes, [115, 230, 31, 255]);
+        assert_eq!(l, [115.0 / 255.0, 230.0 / 255.0, 31.0 / 255.0]);
+        let (_, ghost) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true);
+        assert!((ghost[0] - 115.0 / 255.0 * 0.4).abs() < 1e-6);
+        // The three sprite arms consume the shared `l`.
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("let (override_bytes, l) = cell_light("));
+        assert!(body.contains("push_slope(r, pos, tf.uv, l,"));
+        assert!(body.contains("push_half(r, pos, tf.uv, l,"));
+        assert!(body.contains("flat_uv,\n                        l,"), "the plain arm tints with `l`");
+    }
+
+    /// J1-4 witness — the Danger Sense / Biome Sight floors
+    /// (`TileDrawing.cs:897-963`) hit the right type sets and reach the pass.
+    #[test]
+    fn j1_4_danger_and_biome_sight_are_wired() {
+        // Explosives 135 / boulders are dangerous; plain dirt is not.
+        assert!(tr_render::animated_tiles::is_tile_dangerous(
+            135, 0, 0, false, false, false, false, false
+        ));
+        assert!(!tr_render::animated_tiles::is_tile_dangerous(
+            1, 0, 0, false, false, false, false, false
+        ));
+        // Corrupt 23 / crimson 199 / hallow 109, with the sight colours.
+        assert_eq!(
+            tr_render::animated_tiles::is_tile_biome_sightable(23, false),
+            Some([200, 100, 240])
+        );
+        assert_eq!(
+            tr_render::animated_tiles::is_tile_biome_sightable(199, false),
+            Some([255, 100, 100])
+        );
+        assert_eq!(
+            tr_render::animated_tiles::is_tile_biome_sightable(109, false),
+            Some([255, 160, 240])
+        );
+        assert_eq!(
+            tr_render::animated_tiles::is_tile_biome_sightable(1, false),
+            None
+        );
+        // The combined floors are per-channel maxima (danger 255/50/50 then
+        // the hallow sight colour).
+        let v = tr_render::animated_tiles::vision_changer_light(
+            [0, 0, 0, 255],
+            true,
+            false,
+            Some([255, 160, 240]),
+            true,
+            true,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(v.light, [255, 160, 240, 255]);
+        // The pass reads both buff flags and both predicates, and runs the
+        // dust rolls in C# order before the emit battery.
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        for needle in [
+            "p.danger_sense",
+            "p.biome_sight",
+            "is_tile_dangerous(",
+            "is_tile_biome_sightable(",
+            "vision_changer_light(",
+        ] {
+            assert!(body.contains(needle), "missing {needle}");
+        }
+        let danger = body.find("DANGER_DUST_GATE").unwrap();
+        let spelunker = body.find("SPELUNKER_DUST_GATE").unwrap();
+        let biome = body.find("BIOME_DUST_GATE").unwrap();
+        assert!(danger < spelunker && spelunker < biome, "the :911 → :930 → :955 order");
     }
 
     // ---- W4-d59: the DrawBasicTile slope family wiring --------------------

@@ -3308,6 +3308,44 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_315",
     "Glow_329",
     "Glow_330",
+    // J1-2: the `Main.tileGlowMask` draw block's sheets (`TileDrawing.cs:
+    // 1178-1340`). Every id the 37-row table (`tr_core::glowmask`) can pick
+    // is loaded here; before this block the whole draw arm had no sheet bound.
+    "Glow_94",  // 350 MartianConduitPlating
+    "Glow_111", // 370 MeteoriteBrick
+    "Glow_126", // 381 LavaMoss
+    "Glow_130", // 390 LavaLamp
+    "Glow_201", // 410 LunarMonolith
+    "Glow_214", // 429 WireBulb / 445 PixelBox (painted swap)
+    "Glow_215", // 209 Cannon portal
+    "Glow_258", // 517 LavaMossBrick
+    "Glow_336", // 687 LavaMossBlock
+    "Glow_259", // 534 KryptonMoss
+    "Glow_260", // 535 KryptonMossBrick
+    "Glow_338", // 689 KryptonMossBlock
+    "Glow_261", // 536 XenonMoss
+    "Glow_262", // 537 XenonMossBrick
+    "Glow_339", // 690 XenonMossBlock
+    "Glow_263", // 539 ArgonMoss
+    "Glow_264", // 540 ArgonMossBrick
+    "Glow_337", // 688 ArgonMossBlock
+    "Glow_311", // 625 VioletMoss
+    "Glow_312", // 626 VioletMossBrick
+    "Glow_340", // 691 VioletMossBlock
+    "Glow_313", // 627 RainbowMoss (disco)
+    "Glow_314", // 628 RainbowMossBrick (disco)
+    "Glow_341", // 692 RainbowMossBlock (disco)
+    "Glow_326", // 633 AshGrass
+    "Glow_348", // 659 ShimmerBlock
+    "Glow_349", // 667 ShimmerBrick
+    "Glow_359", // 708 Shimmerfall
+    "Glow_353", // 699 DeadCellsPotionStation
+    "Glow_362", // 717 LavaCloud
+    "Glow_265", // 509 VoidMonolith
+    "Glow_333", // 658 ShimmerMonolith
+    "Glow_368", // 720 CRTMonolith
+    "Glow_369", // 721 RetroMonolith
+    "Glow_371", // 725 NoirMonolith
     // The named single-sheet textures.
     "GlowSnail",
     "FireflyJar",

@@ -66281,9 +66281,16 @@ W4-f15's TILE-DRAW-2 binding added **45** `Glow_{id}` sheets to
   (the shimmer-vine sheet, S1-G-1); f15's 45 + 327 = the switch's full
   46-mask census.
 - The `tileGlowMask` table pass itself (`:1178-1339` — texture swap, the
-  per-type colour switch, the slope/half-brick draw ladder) remains
-  UNPORTED on both branches; f15's task doc names it "a separate wide
-  task, explicitly out of scope". Its 35 sheets are still unbound.
+  per-type colour switch, the slope/half-brick draw ladder) is now PORTED
+  and WIRED by J1-2 (`render/tile_glow_mask.rs`, called from
+  `render/tiles.rs` right after the `DrawBasicTile` tail / the flames hook
+  and before the second switch's `glowTexture` bind). The 35 sheets above
+  are bound in `GLOW_SHEET_NAMES`; the draw ladder + colour arms are
+  unit-tested (`tile_glow_mask::tests`). The one recorded deviation: the
+  725 Noir arm still draws nothing (the Noir overlay is `Filters.Scene
+  ["Noir"].Opacity`-gated; the port's monolith never activates —
+  `scene::noir_intensity` exists but the tile pass carries no filter
+  opacity), which matches the C# `flag3 = true` skip of the *normal* glow.
 - **Glow_24 residual (verify round)**: the interrupted dispatch's +1
   `GLOW_SHEET_NAMES` row binds the BrainScrambler 381 rider-frame glow
   (`Main.cs:25855`, census `npc_glow.rs:119` masks [24]) — re-verified
