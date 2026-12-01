@@ -718,16 +718,30 @@ mod tests {
     }
 
     /// The `Extra_188` halo origin (J4-4): `halfSize` is the NPC frame half
-    /// (`Main.cs:22994`), `(83, 88) * npc.scale` for the 166x176 636 frame,
-    /// NOT the halo sheet's `(83, 87)`.
+    /// (`Main.cs:22994`) — for `NPC_636` that is `(83, 88) * npc.scale`,
+    /// NOT the halo sheet's own `(83, 87)`. The frame height comes from the
+    /// live `npc_rows(636)` so a frame-count change is caught here too.
     #[test]
     fn the_halo_origin_is_the_npc_frame_half() {
-        assert_eq!(empress_half_size(166.0, 176.0, 1.0), [83.0, 88.0]);
-        assert_eq!(empress_half_size(166.0, 176.0, 0.5), [41.5, 44.0]);
-        // The halo sheet's own half differs by 1 px in Y at scale 1 (the
-        // reason the old `halo.h * 0.5` origin shifted the ring).
-        let halo_own = [166.0 * 0.5, 174.0 * 0.5];
-        assert_ne!(halo_own[1], empress_half_size(166.0, 176.0, 1.0)[1]);
+        use crate::npc::NpcKind;
+        use crate::render::entities::{npc_rows, texture_net_id};
+        // NPC_636 is 166x352 with `Main.npcFrameCount[636] = 2`
+        // (`Main.cs:67147`).
+        let net = texture_net_id(NpcKind::EmpressOfLight);
+        assert_eq!(net, 636);
+        let rows = npc_rows(net);
+        assert_eq!(rows, 2, "636's row count");
+        let tex_w = 166.0f32;
+        let frame_h = 352.0 / rows as f32;
+        assert_eq!(empress_half_size(tex_w, frame_h, 1.0), [83.0, 88.0]);
+        assert_eq!(empress_half_size(tex_w, frame_h, 0.5), [41.5, 44.0]);
+        // The 166x174 halo sheet's own half differs by 1 px in Y at scale 1
+        // (the reason the old `halo.h * 0.5` origin shifted the ring).
+        let halo_sheet_h = 174.0f32;
+        assert_ne!(
+            halo_sheet_h * 0.5,
+            empress_half_size(tex_w, frame_h, 1.0)[1]
+        );
     }
 
     /// The wing frame counters (`:26478`/`:26625`): /4 then %11 / %8.
@@ -821,11 +835,16 @@ mod tests {
     }
 
     /// The two-step byte truncations J4-11: the dash tint scales by 0.8
-    /// first, then num8 (the fused multiply differs by 1).
+    /// first, then num8. Only the R channel discriminates — at A=255 the
+    /// per-step and fused products coincide, so the old test could not
+    /// catch a regression to `hsl * (0.8*num8)`.
     #[test]
     fn the_ghost_tints_truncate_per_step() {
-        // Exact per-step values for a couple of num8s.
+        // Dash i=1: hue 0.6, l=0.9167 → hsl (R,G,B) = (212,230,255).
+        // Per step: 212*0.8 = 169.6 → 169; 169*0.49 = 82.81 → 82.
+        // Fused:    212*(0.8*0.49) = 212*0.392 = 83.10 → 83.
         let (c, _) = hallow_boss_dash_ghost(1, 15.0, 60.0, 1.0, 0.49);
+        assert_eq!(c[0], 82, "per-step R (the fused multiply gives 83)");
         // hsl A=255 -> *0.8 = 204 -> *0.49 = 99.96 -> 99 -> /3 = 33.
         assert_eq!(c[3], 33);
         let (c, _) = hallow_boss_dash_ghost(1, 15.0, 60.0, 1.0, 1.0);

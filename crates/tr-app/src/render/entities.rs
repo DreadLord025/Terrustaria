@@ -1948,6 +1948,11 @@ fn draw_empress(
             flip_uv(npc_frame_uv(w, fh, wing_row), n.sprite_dir > 0),
         )
     });
+    // `:26482`/`:26575`/`:26602-26604` — the `Extra_157` shader body copy
+    // is drawn with `rectangle` from `Extra_159` (both 195x1221, 11 rows),
+    // so it reuses the `wings` size/origin. Latent coupling: both sheets pack
+    // together; if `Extra_159` ever drops, this gating would drop the copy
+    // too (C# would NRE on the same missing texture, so the gate is safe).
     let shader_body = assets.empress_body_shader.as_ref().map(|b| {
         let fh = b.h / 11.0;
         flip_uv(npc_frame_uv(b, fh, wing_row), n.sprite_dir > 0)
