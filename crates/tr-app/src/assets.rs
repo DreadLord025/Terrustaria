@@ -213,6 +213,58 @@ pub fn load_world_sheets(
         }
     }
 
+    // J5-13: the hell parallax stack's five sheets for this world's rolled
+    // `setBG(9)` style (`WorldGen.cs:7609-7635`). They live under
+    // `Images/Backgrounds/Underworld <id>`; the style maps to the five ids.
+    // The sheets are large (style 1's pair is 2048-wide) but the multi-page
+    // atlas packs them; `make_sky_assets` resolves the same five names.
+    let underworld_ids =
+        crate::render::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32);
+    let underworld_images: Vec<Result<AtlasImage>> = underworld_ids
+        .par_iter()
+        .map(|&id| {
+            load_png(
+                dir,
+                &format!("Backgrounds/Underworld {id}"),
+                SheetLayout::Raw,
+            )
+        })
+        .collect();
+    for (id, result) in underworld_ids.iter().zip(underworld_images) {
+        match result {
+            Ok(img) => images.push(img),
+            Err(_) => log::warn!("missing underworld background texture {id}"),
+        }
+    }
+
+    // J5-3/J5-4: the horizon / fog sheets `NextHorizonRenderer.LoadTextures`
+    // (`:55-68`) and the fog tile (`Main.cs:59615`) read. They ride the WORLD
+    // half (not `STATIC_SHEET_NAMES`) so the 8192-px bg budget guard's
+    // `bg ++ static ++ font` trial baseline is unchanged.
+    const HORIZON_SHEET_NAMES: &[&str] = &[
+        "Misc/Sunrise/Sunrise_Blue",
+        "Misc/Sunrise/Sunrise_Violet",
+        "Misc/Sunrise/Sunrise_Yellow",
+        "Misc/Sunrise/Sunrise_Aluminum",
+        "Misc/Sunset/Sunset_Blue",
+        "Misc/Sunset/Sunset_Dark",
+        "Misc/Sunset/Sunset_Pink",
+        "Misc/Sunset/Sunset_Red",
+        "Misc/Sunflare/colorgradient",
+        "Misc/Sunflare/colorgradientdither",
+        "Background_49",
+    ];
+    let horizon_images: Vec<Result<AtlasImage>> = HORIZON_SHEET_NAMES
+        .par_iter()
+        .map(|name| load_png(dir, name, SheetLayout::Raw))
+        .collect();
+    for (name, result) in HORIZON_SHEET_NAMES.iter().zip(horizon_images) {
+        match result {
+            Ok(img) => images.push(img),
+            Err(_) => log::warn!("missing horizon/fog sheet {name}"),
+        }
+    }
+
     // Fallback sheet so unknown ids still render something instead of vanishing.
     if !images.iter().any(|i| i.name == "Tiles_0") {
         if let Ok(img) = load_png(dir, "Tiles_0", SheetLayout::Tile) {

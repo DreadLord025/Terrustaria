@@ -408,6 +408,33 @@ mod underworld_bg_tests {
     }
 
     #[test]
+    fn the_wired_plan_emits_on_screen_tiles() {
+        // J5-13: the wiring consumes the loop `first_index - 2 ..= last_index`
+        // (`Main.cs:52786-52794`) and every step adds `tile_w`. The floor
+        // camera must produce at least one tile whose rect overlaps the screen
+        // (non-empty points), and the loop must span the whole width.
+        let (so, sp, sc) = scene();
+        let plan = underworld_layer_plan(0, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
+        let count = plan.last_index - (plan.first_index - 2) + 1;
+        assert!(count >= 7, "the -2/+4 loop is at least 7 tiles: {count}");
+        let mut x = plan.position[0];
+        let mut overlapping = 0;
+        for _ in 0..count {
+            if x + plan.tile_w > 0.0 && x < sc[0] {
+                overlapping += 1;
+            }
+            x += plan.tile_w;
+        }
+        assert!(
+            overlapping >= 2,
+            "the tiled strip covers the screen: {overlapping} tiles"
+        );
+        // Layer 0's black fill is non-empty at the floor camera.
+        let fill = plan.black_fill.expect("layer 0 fills");
+        assert!(fill[2] > 0, "black fill has a width");
+    }
+
+    #[test]
     fn the_frame_cycle_wraps_every_half_second() {
         // Main.cs:52704: (int)(GlobalTimeWrappedHourly * 8f) % 4 — one frame
         // per 0.125 s, wrapping at 4 (0.5 s).

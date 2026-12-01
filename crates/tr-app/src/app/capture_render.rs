@@ -482,6 +482,17 @@ fn render_capture_layer(
                     &*cw.lookups,
                     &amb_ctx,
                     &mut amb_last,
+                    // J5-13 inputs: capture renders at zoom 1; the horizon
+                    // visibilities need a clock, and the capture has no
+                    // `Main.time` — dawn (`time = 0`, `day = true`) makes the
+                    // sunrise/sunset strengths 0, so no horizon sheet draws.
+                    1.0,
+                    0.0,
+                    true,
+                    0.0,
+                    0.0,
+                    false,
+                    0.0,
                 );
                 // `DrawBackground()` (`Main.cs:56924`): the underground
                 // backdrop under the surface chains.

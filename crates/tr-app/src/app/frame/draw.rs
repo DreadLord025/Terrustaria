@@ -2232,6 +2232,8 @@ impl App {
                         renderer,
                         draw_cam,
                         bg_zoom,
+                        // `Main.GameZoomTarget` — the hell stack's push-up.
+                        *zoom,
                         screen,
                         world,
                         cloud_field,

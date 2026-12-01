@@ -5,7 +5,7 @@ use super::BgTex;
 use super::bg::{
     FrontLayer, bg_scale_adjust, draw_background, draw_bg_layer, draw_front_trees,
     forest_173_frame_id, forest_layers, front_layers, layer_y_offset, mushroom_tint,
-    push_screen_rot,
+    push_screen, push_screen_rot,
 };
 use crate::app::next_rand;
 use crate::assets;
@@ -168,6 +168,22 @@ mod sun_gradients {
         [173.0, 93.0, 145.0],  // _Sunset_Pink[7]
         [64.0, 32.0, 45.0],    // _Sunset_Red[7]
     ];
+
+    /// `gradient[0]` — the dark end `DrawSurfaceLayer(3)` tints its
+    /// `colorgradient` wash with (`NextHorizonRenderer.cs:141-146`), in the
+    /// same table order.
+    pub const SUNRISES_FIRST: [Gradient; 4] = [
+        [17.0, 35.0, 67.0],   // _Sunrise_Blue[0]
+        [37.0, 42.0, 58.0],   // _Sunrise_Violet[0]
+        [15.0, 18.0, 28.0],   // _Sunrise_Yellow[0]
+        [42.0, 85.0, 135.0],  // _Sunrise_Aluminum[0]
+    ];
+    pub const SUNSETS_FIRST: [Gradient; 4] = [
+        [67.0, 80.0, 117.0], // _Sunset_Blue[0]
+        [16.0, 15.0, 33.0],  // _Sunset_Dark[0]
+        [72.0, 48.0, 93.0],  // _Sunset_Pink[0]
+        [27.0, 24.0, 39.0],  // _Sunset_Red[0]
+    ];
 }
 
 /// `Main.HorizonPhase` (`Main.cs:2792-2805`): the moon phase, decremented
@@ -271,6 +287,356 @@ pub(crate) fn modify_horizon_light(
     };
     blend(color, sun_gradients::SUNSETS[idx], sunset);
     blend(color, sun_gradients::SUNRISES[idx], sunrise);
+}
+
+/// `Utils.GetLerpValue(from, to, t)` (`Utils.cs`): clamp `t` into `[from, to]`
+/// and remap to `0..1`.
+fn lerp_value(from: f32, to: f32, t: f32) -> f32 {
+    ((t - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// `NextHorizonRenderer.GetGradientRect` (`NextHorizonRenderer.cs:72-77`): the
+/// screen-space rect stretched over the sunrise/sunset sheets and the layer-3
+/// colorgradient wash. `view_top` is `Main.screenPosition.Y`.
+fn horizon_gradient_rect(view_top: f32, world_surface: f64, screen: Vec2) -> [f32; 4] {
+    let lerp = lerp_value(40.0, world_surface as f32, view_top / 16.0);
+    let top = (((1.0 - lerp) * 400.0) as i32).max(0) - 400;
+    [0.0, top as f32, screen.x, screen.y + 400.0]
+}
+
+/// `BackgroundGradientDrawer.GetGradientRect` (`BackgroundGradientDrawer.cs:51-56`):
+/// the dither overlay's own rect (a slower vertical slide than the horizon).
+fn drawer_gradient_rect(view_top: f32, world_surface: f64, screen: Vec2) -> [f32; 4] {
+    // The C# literal is `0.10000000149011612` (the f32 0.1 promoted to double).
+    let val =
+        ((world_surface * 16.0 - view_top as f64 - 2400.0) * 0.1f32 as f64) as i32;
+    let top = val.max(0) - 400;
+    [0.0, top as f32, screen.x, screen.y + 400.0]
+}
+
+/// `Color * float` (`Color.cs`): each channel truncates, alpha included. The
+/// port's tint space is the byte value `/ 255`.
+fn mul_byte(c: [u8; 4], scale: f32) -> [u8; 4] {
+    [
+        (c[0] as f32 * scale) as i32 as u8,
+        (c[1] as f32 * scale) as i32 as u8,
+        (c[2] as f32 * scale) as i32 as u8,
+        (c[3] as f32 * scale) as i32 as u8,
+    ]
+}
+
+fn to_tint(c: [u8; 4]) -> [f32; 4] {
+    [
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0,
+        c[3] as f32 / 255.0,
+    ]
+}
+
+/// The 13 `SunGradients.BackgroundDrawers` (`SunGradients.cs:159-196`): a dither
+/// wash over the horizon when one of the biome's own sheet ids is active
+/// (`BackgroundGradientDrawer.cs:58-78`). Rows are `(colour, alpha slot, ids)`.
+fn background_gradient_drawers(world: &World) -> [([u8; 3], usize, [i32; 3]); 13] {
+    let f1 = world.forest_bg(0).1;
+    let f2 = world.forest_bg(1).1;
+    let f3 = world.forest_bg(2).1;
+    let f4 = world.forest_bg(3).1;
+    let desert = world.desert_bg_set()[0];
+    let snow = world.snow_bg();
+    let jungle = world.jungle_bg();
+    [
+        ([116, 191, 255], 0, f1),  // forest set 1, 176
+        ([157, 192, 255], 0, f1),  // forest set 1, 179
+        ([116, 191, 255], 10, f2), // forest set 2, 176
+        ([157, 192, 255], 10, f2), // forest set 2, 179
+        ([116, 191, 255], 11, f3), // forest set 3, 176
+        ([157, 192, 255], 11, f3), // forest set 3, 179
+        ([116, 191, 255], 12, f4), // forest set 4, 176
+        ([157, 192, 255], 12, f4), // forest set 4, 179
+        ([184, 211, 245], 2, desert), // desert Pure, 248
+        ([169, 241, 255], 7, snow),   // snowBG, 263/268/269
+        ([220, 255, 109], 3, jungle), // jungleBG, 59
+        ([141, 232, 131], 3, jungle), // jungleBG, 284
+        ([157, 192, 255], 4, [world.ocean_bg(), -1, -1]), // oceanBG, 283
+    ]
+}
+
+/// `BackgroundGradientDrawer.ShouldDrawForTextures` (`BackgroundGradientDrawer.cs:58-78`):
+/// true when any of the style's sheet ids is in the drawer's check list.
+fn drawer_hits(ids: &[i32], check: &[i32]) -> bool {
+    ids.iter().any(|id| check.contains(id))
+}
+
+/// `Main.DrawSurfaceBG_GetFogPower` (`Main.cs:59720-59723`).
+fn fog_power(cloud_alpha: f32, graveyard: f32) -> f32 {
+    cloud_alpha.max(graveyard * 0.92)
+}
+
+/// `Background_0`'s sheet height (`Main.cs:62057`'s `Background` asset).
+const SKY_SHEET_H: f32 = 1400.0;
+
+/// `Main.cs:62057-62070`: the whole sheet hangs from `bgTopY` at its natural
+/// height, stretched only on a screen taller than the sheet. Returns the
+/// screen-space top and height.
+pub(crate) fn sky_sheet_dest(bg_top_y: f32, virtual_screen_h: f32) -> (f32, f32) {
+    (bg_top_y, virtual_screen_h.max(SKY_SHEET_H))
+}
+
+/// The ids each drawer row checks for (`SunGradients.cs:159-196`); `None` means
+/// the row's own `[a, b, c]` list IS the check set (the forest/desert rows).
+fn drawer_check_ids(row: usize) -> &'static [i32] {
+    match row {
+        0 | 2 | 4 | 6 => &[176],
+        1 | 3 | 5 | 7 => &[179],
+        8 => &[248],
+        9 => &[263, 268, 269],
+        10 => &[59],
+        11 => &[284],
+        _ => &[283],
+    }
+}
+
+/// `NextHorizonRenderer.DrawHorizon` (`NextHorizonRenderer.cs:79-104`): the
+/// sunrise/sunset sheet pair over the sky gradient, after the 13 dither
+/// overlays. `ShouldDrawSurfaceBackground` is the caller's gate.
+#[allow(clippy::too_many_arguments)]
+fn draw_horizon(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    world: &World,
+    sky: &SkyAssets,
+    view_top: f32,
+    tint: [f32; 3],
+    background_enabled: bool,
+    bg_alpha_front: &[f32; 16],
+    time: f64,
+    day: bool,
+    atmo: f32,
+    cloud_alpha: f32,
+    mushroom: f32,
+    eclipse: bool,
+) {
+    let idx = horizon_phase(world.moon_phase, day, time) % 4;
+    let (sunset, sunrise) =
+        horizon_visibilities(time, day, atmo, cloud_alpha, mushroom, eclipse);
+    let rect = horizon_gradient_rect(view_top, world.world_surface, screen);
+    let rect_size = [rect[2], rect[3]];
+
+    // `:93-96`: `foreach (BackgroundGradientDrawer drawer in SunGradients.BackgroundDrawers) drawer.Draw();`
+    if background_enabled {
+        if let Some(dither) = sky.colorgradient_dither {
+            let draw_rect = drawer_gradient_rect(view_top, world.world_surface, screen);
+            for (row, (color, slot, ids)) in background_gradient_drawers(world).iter().enumerate() {
+                let weight = bg_alpha_front[*slot];
+                if weight <= 0.0 {
+                    continue;
+                }
+                if !drawer_hits(ids, drawer_check_ids(row)) {
+                    continue;
+                }
+                let mut c = [0u8; 4];
+                for ch in 0..3 {
+                    let base = ((*color)[ch] as f32 * tint[ch]) as i32 as u8;
+                    c[ch] = (base as f32 * weight) as i32 as u8;
+                }
+                c[3] = (255.0 * weight) as i32 as u8;
+                if c[3] == 0 {
+                    continue;
+                }
+                push_screen(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    [draw_rect[0], draw_rect[1]],
+                    [draw_rect[2], draw_rect[3]],
+                    dither.uv,
+                    to_tint(c),
+                );
+            }
+        }
+    }
+
+    // `:97-102`: `Color.White * visibility` (all four channels scale).
+    if sunrise != 0.0 {
+        if let Some(t) = sky.sunrise[idx] {
+            push_screen(
+                r,
+                camera,
+                zoom,
+                screen,
+                [rect[0], rect[1]],
+                rect_size,
+                t.uv,
+                [sunrise, sunrise, sunrise, sunrise],
+            );
+        }
+    }
+    if sunset != 0.0 {
+        if let Some(t) = sky.sunset[idx] {
+            push_screen(
+                r,
+                camera,
+                zoom,
+                screen,
+                [rect[0], rect[1]],
+                rect_size,
+                t.uv,
+                [sunset, sunset, sunset, sunset],
+            );
+        }
+    }
+}
+
+/// `NextHorizonRenderer.DrawSurfaceLayer(layerIndex)` (`:108-151`). Only layer 3
+/// draws: the `colorgradient` wash, flipped for the sunrise half and normal for
+/// the sunset half. Layers 0..2 compute the visibilities and emit nothing.
+#[allow(clippy::too_many_arguments)]
+fn draw_surface_layer(
+    layer_index: usize,
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    world: &World,
+    sky: &SkyAssets,
+    view_top: f32,
+    time: f64,
+    day: bool,
+    atmo: f32,
+    cloud_alpha: f32,
+    mushroom: f32,
+    eclipse: bool,
+) {
+    if layer_index != 3 {
+        return; // `:130-141`: `num` is computed but never drawn for 0..2
+    }
+    let Some(tex) = sky.colorgradient else {
+        return;
+    };
+    let idx = horizon_phase(world.moon_phase, day, time) % 4;
+    let (sunset, sunrise) =
+        horizon_visibilities(time, day, atmo, cloud_alpha, mushroom, eclipse);
+    let rect = horizon_gradient_rect(view_top, world.world_surface, screen);
+    let size = [rect[2], rect[3]];
+    // `:143-146`: `array[0] * num * visibility * 0.6f`, num = 1 at layer 3.
+    let sunrise_first = sun_gradients::SUNRISES_FIRST[idx];
+    let sunset_first = sun_gradients::SUNSETS_FIRST[idx];
+    let sunrise_c = [
+        sunrise_first[0] as u8,
+        sunrise_first[1] as u8,
+        sunrise_first[2] as u8,
+        255,
+    ];
+    let sunset_c = [
+        sunset_first[0] as u8,
+        sunset_first[1] as u8,
+        sunset_first[2] as u8,
+        255,
+    ];
+    let sunrise_t = mul_byte(mul_byte(sunrise_c, sunrise), 0.6);
+    let sunset_t = mul_byte(mul_byte(sunset_c, sunset), 0.6);
+    // The sunrise pass is `SpriteEffects.FlipHorizontally` (`:143`).
+    let flipped = [tex.uv[2], tex.uv[1], tex.uv[0], tex.uv[3]];
+    if sunrise_t[3] != 0 {
+        push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [rect[0], rect[1]],
+            size,
+            flipped,
+            to_tint(sunrise_t),
+        );
+    }
+    if sunset_t[3] != 0 {
+        push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [rect[0], rect[1]],
+            size,
+            tex.uv,
+            to_tint(sunset_t),
+        );
+    }
+}
+
+/// `Main.DrawUnderworldBackground` (`Main.cs:52665-52681`): the hell parallax
+/// stack. `Main.DrawBG` calls it right after `DrawSurfaceBG` and before
+/// `DoDraw`'s `DrawBackground`, only while `Main.BackgroundEnabled`. The layers
+/// draw far→near (4..0); the geometry comes from
+/// [`super::underworld_bg::underworld_layer_plan`] (witnessed line-for-line) and
+/// the tiling loop from [`super::bg_target::push_underworld_layer`].
+#[allow(clippy::too_many_arguments)]
+fn draw_underworld_background(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    game_zoom: f32,
+    screen: Vec2,
+    world: &World,
+    sky: &SkyAssets,
+    global_time: f32,
+    background_enabled: bool,
+) {
+    if !background_enabled {
+        return; // `Main.cs:64050`
+    }
+    // `Main.cs:52669`: `screenOffset = screenPosition + (screenWidth>>1,
+    // screenHeight>>1)`; `screenPosition` is the unzoomed view top-left.
+    let screen_pos = [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5];
+    // `Main.cs:52667`: the stack runs only when the view bottom reaches
+    // `(maxTilesY - 220) * 16`.
+    if !super::underworld_bg::underworld_pass_visible(screen_pos[1], screen.y, world.height) {
+        return;
+    }
+    // `Main.cs:52670`: `(GameZoomTarget - 1) * 0.5 * 200`.
+    let push_up = super::underworld_bg::underworld_push_up(game_zoom);
+    let screen_offset = [
+        screen_pos[0] + (screen.x as i32 >> 1) as f32,
+        screen_pos[1] + (screen.y as i32 >> 1) as f32,
+    ];
+    // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
+    let underworld_layer = world.height - 200;
+    let ids = super::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32);
+    let black_uv = sky.black_tile.map_or([0.0; 4], |t| t.uv);
+    // `Main.cs:52672-52676`: `for (num = 4; num >= 0; num--)` — far to near.
+    for layer in (0..5).rev() {
+        let Some(tex) = sky.underworld[layer] else {
+            continue; // the sheet for this style/id did not decode
+        };
+        let plan = super::underworld_bg::underworld_layer_plan(
+            layer as i32,
+            ids[layer],
+            tex.w as i32,
+            tex.h as i32,
+            screen_offset,
+            screen_pos,
+            [screen.x, screen.y],
+            push_up,
+            global_time,
+            underworld_layer,
+        );
+        super::bg_target::push_underworld_layer(
+            r,
+            camera,
+            zoom,
+            screen,
+            &plan,
+            Some(&tex),
+            black_uv,
+        );
+    }
+    // The C# `SkyManager.ResetDepthTracker`/`DrawToDepth` boundaries and the
+    // `DrawSurfaceBG_DrawChangeOverlay(12)` flash draw nothing here: the surface
+    // pass already flushed every sky entity, and the port has no area-12 flash
+    // cache (documented deviation).
 }
 
 /// `[lo, hi)` draw from the splitmix stream — the shape of `Random.Next(lo, hi)`.
@@ -394,6 +760,26 @@ pub(crate) struct SkyAssets {
     /// W4-f39: `Images/Misc/Sky_Slime_1..4` — the SlimeSky's falling-slime
     /// sheets (`SlimeSky.cs:79-83`), each a 4-row animation strip.
     pub(crate) slime_sky: [Option<BgTex>; 4],
+    /// `NextHorizonRenderer._sunriseTextures` (`NextHorizonRenderer.cs:55-61`):
+    /// `Misc/Sunrise/Sunrise_{Blue,Violet,Yellow,Aluminum}`, indexed by
+    /// `Main.HorizonPhase % 4` (`DrawHorizon`, `:99-101`).
+    pub(crate) sunrise: [Option<BgTex>; 4],
+    /// `NextHorizonRenderer._sunsetTextures` (`:62-68`):
+    /// `Misc/Sunset/Sunset_{Blue,Dark,Pink,Red}`.
+    pub(crate) sunset: [Option<BgTex>; 4],
+    /// `NextHorizonRenderer._sunflareGradientTexture` (`:69`):
+    /// `Misc/Sunflare/colorgradient`, the `DrawSurfaceLayer(3)` wash.
+    pub(crate) colorgradient: Option<BgTex>,
+    /// `BackgroundGradientDrawer._sunflareGradientDitherTexture`:
+    /// `Misc/Sunflare/colorgradientdither`, the 13 `BackgroundDrawers`.
+    pub(crate) colorgradient_dither: Option<BgTex>,
+    /// `TextureAssets.Background[49]` (`Main.cs:59616`): the rain/graveyard
+    /// fog sheet `DrawSurfaceBG` tiles over the horizon.
+    pub(crate) fog: Option<BgTex>,
+    /// `TextureAssets.Underworld[Main.underworldBG[0..5]]`
+    /// (`DrawUnderworldBackgroundLayer`, `Main.cs:52700`): the five hell
+    /// parallax sheets of this world's rolled `setBG(9)` style.
+    pub(crate) underworld: [Option<BgTex>; 5],
 }
 
 /// The live star pool's element is [`crate::star_field::Star`] (W4-g70
@@ -501,6 +887,20 @@ pub(crate) fn make_sky_assets(atlas: &Atlas, world: &World) -> SkyAssets {
             .map(|i| sky_tex(atlas, &format!("Star_{i}"), None))
             .collect(),
         slime_sky: std::array::from_fn(|i| sky_tex(atlas, &format!("Misc/Sky_Slime_{}", i + 1), None)),
+        // `NextHorizonRenderer.LoadTextures` (`:55-68`): the four sunrise and
+        // four sunset sheets, in the vanilla list order.
+        sunrise: ["Blue", "Violet", "Yellow", "Aluminum"]
+            .map(|n| sky_tex(atlas, &format!("Misc/Sunrise/Sunrise_{n}"), None)),
+        sunset: ["Blue", "Dark", "Pink", "Red"]
+            .map(|n| sky_tex(atlas, &format!("Misc/Sunset/Sunset_{n}"), None)),
+        colorgradient: sky_tex(atlas, "Misc/Sunflare/colorgradient", None),
+        colorgradient_dither: sky_tex(atlas, "Misc/Sunflare/colorgradientdither", None),
+        // `TextureAssets.Background[49]` (48x1300): the fog sheet.
+        fog: sky_tex(atlas, "Background_49", None),
+        // `WorldGen.setBG` case 9's five `Underworld` ids (`WorldGen.cs:7609-7635`);
+        // the sheets live under `Images/Backgrounds/Underworld <id>`.
+        underworld: super::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32)
+            .map(|id| sky_tex(atlas, &format!("Backgrounds/Underworld {id}"), None)),
     }
 }
 
@@ -788,6 +1188,10 @@ pub(crate) fn draw_sky(
     r: &mut SpriteRenderer,
     camera: Vec2,
     zoom: f32,
+    // `Main.GameZoomTarget` (`Clamp(1, 2)`) — `GameViewMatrix.Zoom /
+    // BackgroundViewMatrix.Zoom`; the hell stack's `pushUp`
+    // (`DrawUnderworldBackground`, `Main.cs:52670`) reads it.
+    game_zoom: f32,
     screen: Vec2,
     world: &World,
     cloud_field: &crate::cloud::CloudField,
@@ -902,60 +1306,40 @@ pub(crate) fn draw_sky(
     // `Main.GlobalTimeWrappedHourly` — the lantern glow's hourly bob.
     global_time: f32,
 ) {
-    // `Background_0.png` is the game's own 48x1400 sky gradient: deep blue at the top,
-    // pale near the horizon. It is anchored to `Main.worldSurface`.
-    const SKY_H: f32 = 1400.0;
+    // `Background_0` is the game's own 48x1400 sky sheet: deep blue at the top,
+    // pale near the horizon. `Main.cs:62036-62079` draws the WHOLE sheet at
+    // `(bgStartX, bgTopY)` with height `max(screenHeight, sheetHeight)` — it is
+    // NOT anchored to the world-space surface line; the sheet slides with
+    // `bgTopY` (≈ -200 px at the surface), so the blue upper half is on screen.
     let half = screen * 0.5 / zoom;
     let origin = camera - half;
-    let bottom = camera.y + half.y;
     let white = r.white_uv();
     let width = screen.x / zoom;
 
-    let sky_top = surface_px - SKY_H;
+    // The vertical anchor of the sky/star/sun plane (`Main.cs:62040-62041`):
+    // `bgTopY = (-screenPosition.Y) / (worldSurface*16 - 600) * 200`. It slides
+    // the whole sky up as the camera descends. `Main.screenPosition` is the
+    // *unzoomed* view top-left, so the surface background is laid out in that
+    // space (`DrawSurfaceBG` uses `screenPosition` directly).
+    let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
+    let view_top = camera.y - screen.y * 0.5;
+    let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
+    // `Main.cs:62045-62051`: the gradient + horizon run only while the view is
+    // at/above the surface (`screenPosition.Y < worldSurface*16 + 16`) and not
+    // on the fullscreen map.
+    let sky_pass = !map_fullscreen && view_top < world_surface_px + TILE_PX;
+
     if let Some(uv) = sky_uv {
-        let y0 = origin.y.max(sky_top);
-        let y1 = bottom.min(surface_px);
-        if y1 > y0 {
-            let dv = uv[3] - uv[1];
-            let v0 = ((y0 - sky_top) / SKY_H).clamp(0.0, 1.0);
-            let v1 = ((y1 - sky_top) / SKY_H).clamp(0.0, 1.0);
-            let sub = [uv[0], uv[1] + dv * v0, uv[2], uv[1] + dv * v1];
+        if sky_pass {
+            // `:62057-62070`: destination `(bgStartX, bgTopY, width,
+            // max(screenHeight, sheetHeight))`. The sheet is stretched only on
+            // a screen taller than 1400 px (the `max` arm), exactly like C#.
+            let (top_off, dest_h) = sky_sheet_dest(bg_top_y, screen.y / zoom);
             r.push_back_sprite(
-                [origin.x, y0],
-                [width, y1 - y0],
-                sub,
+                [origin.x, origin.y + top_off],
+                [width, dest_h],
+                uv,
                 [tint[0], tint[1], tint[2], 1.0],
-            );
-        }
-        // Above the gradient's top edge the sky is a flat zenith blue.
-        if y0 > origin.y {
-            let zenith = [53.0 / 255.0, 43.0 / 255.0, 243.0 / 255.0];
-            r.push_back_sprite(
-                [origin.x, origin.y],
-                [width, y0 - origin.y],
-                white,
-                [
-                    zenith[0] * tint[0],
-                    zenith[1] * tint[1],
-                    zenith[2] * tint[2],
-                    1.0,
-                ],
-            );
-        }
-        // Below the average surface level keep the horizon colour; valleys would
-        // otherwise show the clear colour under the gradient's bottom edge.
-        if bottom > surface_px {
-            let horizon = [132.0 / 255.0, 170.0 / 255.0, 248.0 / 255.0];
-            r.push_back_sprite(
-                [origin.x, surface_px.max(origin.y)],
-                [width, bottom - surface_px.max(origin.y)],
-                white,
-                [
-                    horizon[0] * tint[0],
-                    horizon[1] * tint[1],
-                    horizon[2] * tint[2],
-                    1.0,
-                ],
             );
         }
     } else {
@@ -966,18 +1350,31 @@ pub(crate) fn draw_sky(
             [tint[0], tint[1], tint[2], 1.0],
         );
     }
+    if sky_pass {
+        // `:62080`: `HorizonRenderer.DrawHorizon()` right after the sheet (it
+        // draws its own sheets, so it does not depend on `Background_0`).
+        draw_horizon(
+            r,
+            camera,
+            zoom,
+            screen,
+            world,
+            sky,
+            view_top,
+            tint,
+            background_enabled,
+            bg_alpha_front,
+            clock_time,
+            is_day,
+            atmo,
+            cloud_alpha,
+            mushroom_influence,
+            eclipse,
+        );
+    }
 
     // Celestial bodies, stars and the parallax surface background. These are drawn
     // in screen space (compensated for zoom) like `DrawSunAndMoon`/`DrawSurfaceBG`.
-
-    // The vertical anchor of the star/sun plane (`Main.cs:62040`): it slides the
-    // whole sky up as the camera descends. `Main.screenPosition` is the
-    // *unzoomed* view top-left: the surface background is laid out in that space
-    // (`DrawSurfaceBG` uses `screenPosition` directly), so changing
-    // `GameZoomTarget` must not move or resize it.
-    let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
-    let view_top = camera.y - screen.y * 0.5;
-    let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
 
     // `DrawStarsInBackground` (`Main.cs:63030-63058`) + `DrawStar`
     // (`:63060-63173`), W4-g70 lane 8: the LIVE pool (`crate::star_field`)
@@ -1378,12 +1775,33 @@ pub(crate) fn draw_sky(
         lookups,
         &amb_ctx,
         &mut amb_last,
+        game_zoom,
+        clock_time,
+        is_day,
+        cloud_alpha,
+        mushroom_influence,
+        eclipse,
+        graveyard,
     );
 
     // `Main.cs:59626` `DrawRemainingDepth`: the shallowest entities (below the
     // last front-row boundary) draw after every surface layer, before the
     // underground backdrop.
     crate::ambience::draw_range_remaining(r, ambience, lookups, &amb_ctx, &mut amb_last);
+    // `Main.DrawBG` (`Main.cs:64049-64053`): after `DrawSurfaceBG` returns,
+    // `if (Main.BackgroundEnabled) DrawUnderworldBackground(GameZoomTarget)` —
+    // the hell parallax stack, drawn BEFORE `DoDraw`'s `DrawBackground`.
+    draw_underworld_background(
+        r,
+        camera,
+        zoom,
+        game_zoom,
+        screen,
+        world,
+        sky,
+        global_time,
+        background_enabled,
+    );
     // `Main.DrawBackground_SurfaceTransitionBackground`,
     // `Main.DrawBackground_DirtBackground`, `DrawBackground_DrawUnderworldBlackBox`,
     // `DrawBackground_DrawRockLayer` and `DrawBackground_DrawMagmaLayer`: the textured
@@ -1442,12 +1860,17 @@ pub(crate) fn draw_surface_bg(
     forest_flash: [f32; 4],
     sandstorm_sky: Option<&crate::render::sandstorm_sky::SandstormSky>,
     sandstorm_severity: f32,
-    light: &LightMap,
-    cave_parallax: f32,
-    hell_black_box_bottom: &mut f32,
-    metrics: &tr_core::scene::SceneMetrics,
-    ug_back: &mut super::bg_styles::UgBackState,
-    shimmer_alpha: f32,
+    // The underground-backdrop inputs (`light`/`cave_parallax`/`metrics`/
+    // `ug_back`/`shimmer_alpha`/`hell_black_box_bottom`) moved to the callers:
+    // `draw_surface_bg` no longer draws `draw_background` (J5-1 — the C#
+    // `DrawSurfaceBG` never did; `DoDraw` calls `DrawBackground` once). Kept in
+    // the signature so the capture path's positional call stays stable.
+    _light: &LightMap,
+    _cave_parallax: f32,
+    _hell_black_box_bottom: &mut f32,
+    _metrics: &tr_core::scene::SceneMetrics,
+    _ug_back: &mut super::bg_styles::UgBackState,
+    _shimmer_alpha: f32,
     lantern_sky: &crate::render::lantern_sky::LanternSky,
     global_time: f32,
     bg_alpha_front: &[f32; 16],
@@ -1455,13 +1878,25 @@ pub(crate) fn draw_surface_bg(
     tint: [f32; 3],
     storm: f32,
     background_enabled: bool,
-    anim_time: f32,
+    // Formerly fed the removed `draw_background` tail (J5-1); kept for the
+    // capture path's positional call.
+    _anim_time: f32,
     counter: u32,
     mouse_text_color: u8,
     ambience: &[crate::ambience::SkyEntity],
     lookups: &crate::assets::Lookups,
     amb_ctx: &crate::ambience::SkyDrawCtx<'_>,
     amb_last: &mut f32,
+    // `Main.GameZoomTarget` (the hell stack's `pushUp`).
+    game_zoom: f32,
+    // `NextHorizonRenderer`'s visibility inputs (`DrawSurfaceLayer`/`DrawHorizon`).
+    clock_time: f64,
+    is_day: bool,
+    cloud_alpha: f32,
+    mushroom_influence: f32,
+    eclipse: bool,
+    // `Main.GraveyardVisualIntensity` — the `DrawSurfaceBG_GetFogPower` term.
+    graveyard: f32,
 ) {
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5;
@@ -1564,6 +1999,32 @@ pub(crate) fn draw_surface_bg(
         && !world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
         && bg_block
         && view_top < world_surface_px + TILE_PX;
+    // `Main.cs:59332-59335`: the `HorizonRenderer.DrawSurfaceLayer(0..3)` calls
+    // interleave the sunrise/sunset washes with the cloud passes. Only layer 3
+    // paints (the colorgradient); the C# calls all four unconditionally and lets
+    // each check `ShouldDrawSurfaceBackground`.
+    let horizon_layer = |r: &mut SpriteRenderer, idx: usize| {
+        if !should_draw_surface {
+            return;
+        }
+        draw_surface_layer(
+            idx,
+            r,
+            camera,
+            zoom,
+            screen,
+            world,
+            sky,
+            view_top,
+            clock_time,
+            is_day,
+            atmo,
+            cloud_alpha,
+            mushroom_influence,
+            eclipse,
+        );
+    };
+    horizon_layer(r, 0); // `:59332` — before `DrawClouds_Distant`
     if should_draw_surface && view_top < world_surface_px + TILE_PX {
         // `DrawClouds_Distant` (`Main.cs:59682-59703`): unscaled Y, hack 0.
         draw_cloud_pass(
@@ -1580,6 +2041,7 @@ pub(crate) fn draw_surface_bg(
             global_cloud_alpha,
         );
     }
+    horizon_layer(r, 1); // `:59335` — after `DrawClouds_Distant`
     // `DrawSurfaceBG` positions every layer from `screenPosition.Y` alone; anchoring
     // them to the surface of the camera's own column made the whole skyline jump
     // whenever the camera crossed a hill, so the horizon follows the world's average
@@ -1912,6 +2374,7 @@ pub(crate) fn draw_surface_bg(
             global_cloud_alpha,
         );
     }
+    horizon_layer(r, 2); // `:59522` — after `DrawClouds_Closest`
 
     // Front layer loop (`Main.DrawSurfaceBG` 59529): forest (0), desert (2), snow (7).
     // Each layer draws with `ColorOfSurfaceBackgroundsBase * bgAlphaFrontLayer[i]`.
@@ -2336,6 +2799,41 @@ pub(crate) fn draw_surface_bg(
             draw_change_overlay(r, camera, zoom, screen, forest_flash[n]);
         }
     }
+    horizon_layer(r, 3); // `:59601` — after the front-layer loop
+
+    // `Main.cs:59606-59623`: `DrawSurfaceBG_GetFogPower()` = `max(cloudAlpha,
+    // GraveyardVisualIntensity * 0.92)`. When it is positive and the view is
+    // near the surface, `TextureAssets.Background[49]` tiles over the horizon
+    // with `ColorOfTheSkies * power * atmo`.
+    let fog_power = fog_power(cloud_alpha, graveyard);
+    if should_draw_surface && fog_power > 0.0 && view_top < world_surface_px + TILE_PX {
+        if let Some(fog) = sky.fog {
+            let height = (screen.y + 210.0).max(fog.h);
+            // `:59614`: the fog re-derives the same `bgTopY` as the head.
+            let fog_top = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
+            let sky_bytes = [
+                (tint[0] * 255.0) as i32 as u8,
+                (tint[1] * 255.0) as i32 as u8,
+                (tint[2] * 255.0) as i32 as u8,
+                255,
+            ];
+            let fog_tint = to_tint(mul_byte(mul_byte(sky_bytes, fog_power), atmo));
+            let loops = (screen.x / fog.w.max(1.0)) as i32 + 2;
+            for m in 0..loops {
+                let x = fog.w * m as f32;
+                push_screen(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    [x, fog_top],
+                    [fog.w, height],
+                    fog.uv,
+                    fog_tint,
+                );
+            }
+        }
+    }
 
     // `Main.cs:59626` `DrawRemainingDepth`: the shallowest entities (below the
     // last front-row boundary) draw after every surface layer, before the
@@ -2386,34 +2884,10 @@ pub(crate) fn draw_surface_bg(
     // W4-f40: the lantern sky's remainder (the shallowest lanterns, below
     // the last front-row boundary) flush here too (`Main.cs:59626`).
     draw_lantern_band(r, f32::NEG_INFINITY, &mut lantern_last);
-    // `Main.DrawBackground_SurfaceTransitionBackground`,
-    // `Main.DrawBackground_DirtBackground`, `DrawBackground_DrawUnderworldBlackBox`,
-    // `DrawBackground_DrawRockLayer` and `DrawBackground_DrawMagmaLayer`: the textured
-    // underground backdrop, anchored to `worldSurface` across the whole screen, with
-    // the rock bands, the animated magma and the underworld black box below it. (A
-    // per-column gradient used to hang a dark "wall" underneath every player-placed
-    // row of blocks.)
-    if !crate::env::no_bg() {
-        draw_background(
-            r,
-            camera,
-            zoom,
-            screen,
-            world,
-            sky,
-            light,
-            cave_parallax,
-            anim_time,
-            hell_black_box_bottom,
-            // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023`): the port
-            // has no Echo Monolith / see-invisible accessory, so the wall-parallax
-            // gate rides the `TR_SHOW_INVISIBLE` A/B pin (false in normal play).
-            crate::env::show_invisible(),
-            metrics,
-            ug_back,
-            shimmer_alpha,
-        );
-    }
+    // J5-1: `Main.DrawSurfaceBG` ends here. `DrawBackground` is a SEPARATE
+    // `DoDraw` call (`Main.cs:62207-62209`) and stays with the callers
+    // (`draw_sky` / `capture_render`), so the underground backdrop is submitted
+    // exactly once per frame.
 }
 
 #[cfg(test)]
@@ -3092,5 +3566,111 @@ mod cloud_star_tests {
         // Without the blood moon the forest ramps are untouched.
         let forest = color_of_the_skies(16200.0, false, 4, false);
         assert!((forest[0] * 255.0 - 11.0).abs() < 1e-4);
+    }
+}
+
+/// J5-1..4/13 witnesses: the double-submit guard, the bgTopY-anchored sheet,
+/// the fog power, the horizon-drawer table and the missing-sheet fallback.
+#[cfg(test)]
+mod j5_sky_fix_tests {
+    use super::*;
+
+    /// J5-2: the 1400 px `Background_0` sheet hangs from `bgTopY` at natural
+    /// height (`Main.cs:62036-62079`), so the WHOLE sheet is visible from a
+    /// normal surface camera — not just the pale bottom band anchored to the
+    /// world-surface line.
+    #[test]
+    fn the_sky_sheet_covers_the_whole_screen_from_bg_top_y() {
+        // A normal 1920x1080 surface camera on a 300-tile-surface world.
+        let world_surface = 300.0f64;
+        let surface_px = world_surface as f32 * 16.0;
+        let screen_h = 1080.0f32;
+        let view_top = surface_px - screen_h * 0.5;
+        let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world_surface) as f32;
+        let (top, height) = sky_sheet_dest(bg_top_y, screen_h);
+        // The sheet is anchored to bgTopY (≈ -200), NOT to worldSurface.
+        assert!((top - bg_top_y).abs() < 1e-6, "anchored to bgTopY");
+        assert!(top <= 0.0 && top > -400.0, "sheet top ≈ -200: {top}");
+        assert!(top + height >= screen_h, "sheet covers the screen bottom");
+        assert_eq!(height, 1400.0, "natural 1400 px height covers 1080");
+        // The upper (deep blue) half is on screen: the visible bottom band is
+        // no longer the only part drawn (the pre-fix v0 ≈ 0.65 crop).
+        assert!(screen_h - top > 1000.0, "more than a bottom band is visible");
+        // A 4K-tall screen stretches the sheet to the screen height, exactly
+        // like the C# `max(screenHeight, asset.Height())`.
+        assert_eq!(sky_sheet_dest(bg_top_y, 2160.0).1, 2160.0);
+    }
+
+    /// J5-4: `DrawSurfaceBG_GetFogPower` = `max(cloudAlpha, graveyard*0.92)`.
+    #[test]
+    fn fog_power_matches_the_max_of_rain_and_graveyard() {
+        assert_eq!(fog_power(0.0, 0.0), 0.0);
+        assert_eq!(fog_power(0.5, 0.0), 0.5);
+        assert!((fog_power(0.0, 0.5) - 0.46).abs() < 1e-6);
+        assert_eq!(fog_power(0.3, 0.9), 0.9 * 0.92);
+        assert_eq!(fog_power(0.95, 0.9), 0.95);
+    }
+
+    /// J5-3: the 13 `SunGradients.BackgroundDrawers` and their sheet-id checks.
+    #[test]
+    fn the_horizon_drawers_are_the_vanilla_thirteen() {
+        let w = World::new("t".into(), 80, 80);
+        let drawers = background_gradient_drawers(&w);
+        assert_eq!(drawers.len(), 13);
+        // Every row has a distinct check list; the forest/desert rows carry
+        // their own sheet triple, the rest use the fixed vanilla ids.
+        assert_eq!(drawer_check_ids(0), &[176][..]);
+        assert_eq!(drawer_check_ids(1), &[179][..]);
+        assert_eq!(drawer_check_ids(9), &[263, 268, 269][..]);
+        assert_eq!(drawer_check_ids(12), &[283][..]);
+        assert!(drawer_hits(&[176, 10, 11], &[176]));
+        assert!(!drawer_hits(&[50, 51, 52], &[176]));
+        assert!(drawer_hits(&[268, 1, 2], &[263, 268, 269]));
+        // Only layer 3 of `DrawSurfaceLayer` paints (`:143-146`).
+        assert_eq!(drawers[0].1, 0);
+        assert_eq!(drawers[7].1, 12);
+        assert_eq!(drawers[12].1, 4);
+    }
+
+    /// The honest fallback: with none of the new sheets packed, every optional
+    /// handle is `None`, so `draw_horizon`/`draw_surface_layer`/`fog`/the hell
+    /// stack draw nothing instead of inventing a texture.
+    #[test]
+    fn missing_sky_sheets_degrade_to_none() {
+        let atlas = Atlas::build_ref(&[], 1024);
+        let w = World::new("t".into(), 80, 80);
+        let sky = make_sky_assets(&atlas, &w);
+        assert!(sky.fog.is_none(), "no Background_49 -> no fog");
+        assert!(sky.colorgradient.is_none());
+        assert!(sky.colorgradient_dither.is_none());
+        assert!(sky.sunrise.iter().all(Option::is_none));
+        assert!(sky.sunset.iter().all(Option::is_none));
+        assert!(sky.underworld.iter().all(Option::is_none));
+    }
+
+    /// J5-1: `Main.DrawSurfaceBG` never draws the underground backdrop (the C#
+    /// `DoDraw` calls `DrawBackground()` exactly once, `Main.cs:62207-62209`).
+    /// `draw_sky` submits it once; the capture path owns its own call.
+    #[test]
+    fn the_underground_backdrop_is_submitted_once_per_frame() {
+        // Normalise the checkout's CRLF so the function-end search is portable.
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let body_of = |name: &str| {
+            let start = src.find(name).expect("function present");
+            let rest = &src[start..];
+            let end = rest.find("\n}\n").expect("function end");
+            &rest[..end]
+        };
+        let surface_bg = body_of("pub(crate) fn draw_surface_bg(");
+        assert!(
+            !surface_bg.contains("draw_background("),
+            "J5-1: draw_surface_bg must not submit the underground backdrop"
+        );
+        let sky = body_of("pub(crate) fn draw_sky(");
+        assert_eq!(
+            sky.matches("draw_background(").count(),
+            1,
+            "J5-1: draw_sky submits the underground backdrop exactly once"
+        );
     }
 }

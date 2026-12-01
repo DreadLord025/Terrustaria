@@ -838,10 +838,13 @@ Remaining lighting gaps:
   until instances carry a per-sprite flag: shifting full-screen sky quads samples past
   their atlas sheet.
 - The real parallax, cloud and underground background layers are ported (see
-  "Surface backgrounds" and "Sky and daylight"): the game's own `Background_0.png`
-  gradient anchored to `Main.worldSurface`, the `DrawSurfaceBG` layer stack for the four
-  generated biomes with its cross-fade, drifting `Cloud_*` sprites, the `Background_1/2`
-  underground backdrop, and sun/moon/stars on `DrawSunAndMoon`'s screen-space arc.
+  "Surface backgrounds" and "Sky and daylight"): the game's own `Background_0` sheet hung
+  from `bgTopY` at its natural 1400 px height (the whole blue→pale gradient, J5-2), the
+  `DrawSurfaceBG` layer stack for the four generated biomes with its cross-fade, drifting
+  `Cloud_*` sprites, the four sunrise/sunset horizon sheets + the 13 `BackgroundDrawers`
+  dither washes (J5-3), the `Background_49` rain/graveyard fog (J5-4), the `Background_1/2`
+  underground backdrop once per frame (J5-1), the hell parallax stack (J5-13) and
+  sun/moon/stars on `DrawSunAndMoon`'s screen-space arc.
 - `TileDrawingBase.DrawOwnBlacks`: an exactly-zero-light cell paints opaque black before
   its sprite/wall. Vanilla emits that quad from `TileDrawing.DrawSingleTile` for every
   active tile and from `WallDrawing.DrawWalls` for every walled cell that is not a
@@ -2641,6 +2644,20 @@ underworld `screenTarget` routing, the `ugBackTransition` byte-truncate cross-fa
 `underworld_layer_plan` → sprite adapter (`:52786-52795`, `None`-safe without the atlas-blocked
 sheets). UNWIRED: the frame-path composition is d69's in-flight consumers lane and the sheet
 sources still overflow the atlas; 10 witnesses WRITTEN NOT RUN. No atlas sheet added.
+
+**J5 wiring (c3-sky, on the multi-page atlas).** The stack is LIVE now: the five
+`Backgrounds/Underworld <id>` sheets of the world's rolled `setBG(9)` style are packed in the
+WORLD atlas half (`assets::load_world_sheets`, after the surface-bg rows) and
+`render/sky.rs::draw_underworld_background` runs right after `draw_surface_bg`, before
+`DrawBackground` — the `DrawBG` order (`Main.cs:64049-64053`), gated on `BackgroundEnabled`,
+the `(maxTilesY-220)*16` view-bottom gate and the `(GameZoomTarget-1)*0.5*200` push-up. The
+tile loop and the layer-0 `(11,3,7)` fill come from `bg_target::push_underworld_layer`.
+Deviations: (1) the C# `SkyManager.ResetDepthTracker`/`DrawToDepth` boundaries paint nothing
+here — the surface pass' `DrawRemainingDepth` already flushed every sky entity; (2) the area-12
+`DrawSurfaceBG_DrawChangeOverlay` flash has no port cache; (3) the sheets ride the atlas (the
+d35 render-to-texture escape is still the lower-memory shape), so a second atlas page (or a
+taller page on a 16k GPU) is allocated for them — measured cost +~1900 px of page height for
+the 2048x1900 style-0 sheet.
 
 **The cave-style rolls are unowned (W4-g72 lane 3 phase 6, `docs/research/64`).**
 `WorldGen.RandomizeCaveBackgrounds` (`WorldGen.cs:8192-8249`) draws `caveBackX[0..3]` +
