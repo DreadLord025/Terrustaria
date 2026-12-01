@@ -5331,9 +5331,13 @@ impl App {
         // The stored sets + index ride the Player directly in the restore below.
         let mut loaded_share_flags = 0u32;
         // `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
-        // (`UICharacterCreation.cs:1749-1754`) — the canonical fresh kit lives
-        // on `Player::starter_inventory` (the copper trio only; BUG-8).
-        let mut inventory: [ItemSlot; INV] = crate::player::Player::starter_inventory();
+        // (`UICharacterCreation.cs:1713-1762`) — the canonical fresh kit lives
+        // on `Player::starter_inventory` and is difficulty-aware (a4 review
+        // P2 #3). The hydrated Player's difficulty is the best-known fallback
+        // for a file-less session; a readable `.plr` overwrites this below.
+        let fallback_difficulty = player.as_ref().map_or(0, |p| p.difficulty);
+        let mut inventory: [ItemSlot; INV] =
+            crate::player::Player::starter_inventory(fallback_difficulty);
         // The played card's `.plr` IS the character's inventory
         // (`Player.LoadPlayer`'s 58-slot walk, `Player.cs:55340-55362`; the
         // port keeps the 10x5 grid here and coins/ammo in `EquipSlots`). A
@@ -6407,6 +6411,29 @@ impl App {
                         };
                     }
                 }
+                // a4 review P2 #2 — the played `.plr`'s accessory row
+                // (`Player.armor[3..10]`, `Serialize:54812-54817`) reaches
+                // the live equip set. The `.trplayer` sidecar mirrors only
+                // the three armor pieces, so without this the Journey kit's
+                // Creative Wings (`armor[3] = 4978`) never equip after a
+                // reload — and `hydrate_from_file`'s `LoadPlayer_LastMinuteFixes`
+                // derivation needs the live carrier to survive the first
+                // tick's `UpdateEquips`. `miscEquips[3]` (the mount slot)
+                // rides the same file. A non-positive type is the C#
+                // `netDefaults(0)` air arm (`plr_inventory_slot`).
+                if let Some(file) = loaded_character.as_ref() {
+                    for (slot, &(kind, prefix, _)) in equip
+                        .armor
+                        .iter_mut()
+                        .skip(3)
+                        .take(7)
+                        .zip(file.armor.iter().skip(3))
+                    {
+                        *slot = plr_inventory_slot(kind, 1, prefix);
+                    }
+                    let (kind, prefix, _, _) = file.misc[3];
+                    equip.misc_equips[3] = plr_inventory_slot(kind, 1, prefix);
+                }
                 // The saved character's dye slots (sidecar v6; each restores as
                 // a single stack — the vanilla keeps dyes at stack 1 in
                 // `Player.dye`, `ItemSlot.cs:1182-1187`).
@@ -7045,6 +7072,18 @@ impl App {
             let mut rng = tr_core::UnifiedRandom::new(world_seed as i32);
             tr_core::worldgen::cave_bg::randomize_cave_backgrounds(&mut rng, 0, [0; 4])
         };
+        // a4 review P2 #1 — the native `.trwld` writer carries the clock and
+        // the seed masks but no scheduler block (`tr-core/save.rs`), so a
+        // reloaded world would otherwise keep `WorldEvents::default()` (0):
+        // the anniversary party and `cultist_delay = 86400` the creation ran
+        // before the first save would be dead. Re-derive exactly the
+        // `ResetTempsToDayTime` scheduler table from the stored seeds; a
+        // `.wld` carries its own flags block (the `from_wld` restore below),
+        // so it is left untouched there. Runs before the sandstorm/live sync
+        // so both formats read the same `World` payload.
+        if !from_wld {
+            app.world.reset_event_schedulers();
+        }
         // `SetOngoingToTemps:169-172`: the sandstorm snapshot the load read out
         // of the flags block (`_tempSandstorm*`, `LoadWorldFlags:2277-2283`)
         // restores the event's live state, exactly as the rain triple above
@@ -7088,30 +7127,32 @@ impl App {
         }
         // W4-f45 — `SetOngoingToTemps:163-176`: the cultist delay, the party
         // quad + celebrant list and the lantern quad restore the schedulers'
-        // live state from the flags block (the save snapshots them in
+        // live state from the world payload (the save snapshots them in
         // `saveglue.rs::save_world`). The celebrant slots come back as the
         // file's `Main.npc` indices (the compacted-vec deviation recorded in
-        // `world_events.rs`). Only a `.wld` load carries these — a `.trwld`'s
-        // World keeps the `World::new` zeros, so its schedulers keep their
-        // own defaults.
+        // `world_events.rs`). Both formats run this: a `.wld` carries the
+        // flags block, while a `.trwld` gets the re-derived creation values
+        // from the `reset_event_schedulers` call above (a4 review P2 #1).
+        app.world_events.cultist_delay = app.world.cultist_delay;
+        app.world_events.manual_party = app.world.party_manual;
+        app.world_events.genuine_party = app.world.party_genuine;
+        app.world_events.party_days_on_cooldown = app.world.party_cooldown;
+        app.world_events.celebrating_npcs = app
+            .world
+            .party_celebrants
+            .iter()
+            .map(|&i| i.max(0) as usize)
+            .collect();
+        app.world_events.lantern_nights_on_cooldown = app.world.lantern_night_cooldown;
+        app.world_events.genuine_lanterns = app.world.lantern_night_genuine;
+        app.world_events.manual_lanterns = app.world.lantern_night_manual;
+        app.world_events.next_night_is_lantern_night =
+            app.world.lantern_night_next_night_is_genuine;
+        // `LoadWorldFlags:2146-2147`: the wind target restores BOTH the
+        // target and the current (`Main.windSpeedCurrent = windSpeedTarget`).
+        // The native `.trwld` stores no wind target, so this half stays the
+        // `.wld` flags block's.
         if from_wld {
-            app.world_events.cultist_delay = app.world.cultist_delay;
-            app.world_events.manual_party = app.world.party_manual;
-            app.world_events.genuine_party = app.world.party_genuine;
-            app.world_events.party_days_on_cooldown = app.world.party_cooldown;
-            app.world_events.celebrating_npcs = app
-                .world
-                .party_celebrants
-                .iter()
-                .map(|&i| i.max(0) as usize)
-                .collect();
-            app.world_events.lantern_nights_on_cooldown = app.world.lantern_night_cooldown;
-            app.world_events.genuine_lanterns = app.world.lantern_night_genuine;
-            app.world_events.manual_lanterns = app.world.lantern_night_manual;
-            app.world_events.next_night_is_lantern_night =
-                app.world.lantern_night_next_night_is_genuine;
-            // `LoadWorldFlags:2146-2147`: the wind target restores BOTH the
-            // target and the current (`Main.windSpeedCurrent = windSpeedTarget`).
             app.wind.speed_target = app.world.wind_speed_target;
             app.wind.speed_current = app.world.wind_speed_target;
         }

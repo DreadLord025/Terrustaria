@@ -4889,6 +4889,46 @@ impl Player {
             self.buffs.buff_type[slot] = kind;
             self.buffs.buff_time[slot] = time;
         }
+        // a4 review P2 #2 — `LoadPlayer_LastMinuteFixes` (`Player.cs:55828-
+        // 55860`): the loaded `.plr`'s accessory row (`armor[3..10]`) is the
+        // only carrier of the permanent equip state at character select, and
+        // `ResetEffects`/`UpdateEquips` would wipe it on the first tick
+        // without the live `EquipSlots`. Derive the same per-type grants the
+        // C# does (`GetEffectiveArmor` collapses to `armor[i]` for a freshly
+        // loaded player; the loadout sharing needs the sidecar's sets).
+        // The C# runs this ONCE; the port hydrates twice (character select
+        // `mod.rs:5271` then the sidecar's re-apply `mod.rs:5506`), so reset
+        // `lava_max` to the fresh-spawn 0 (the file does not deserialize it)
+        // first — otherwise the second pass would double every `+= 420` to
+        // 840. The other grants are already idempotent (the `wings_logic == 0`
+        // guard, the bool sets).
+        self.lava_max = 0;
+        for i in 3..10 {
+            let kind = file.armor[i].0;
+            // `:55836-55843`: the lava-immunity accessories — the two `if`
+            // arms in the C# are disjoint, kept as one matches.
+            if matches!(kind, 908 | 5000 | 906 | 4038 | 3999 | 4003) {
+                self.lava_max += 420;
+            }
+            // `:55844-55848`: the first wing accessory arms the flight; the
+            // C# `wingSlot >= 0` is the port's `wing_slot > 0` (0 = none).
+            let wing = Self::wing_slot(kind);
+            if self.wings_logic == 0 && wing > 0 {
+                self.wings_logic = wing;
+                self.has_wings = true;
+            }
+            // `:55849-55852`: the fall-damage immunities (Lucky/Obsidian
+            // Horseshoe family + the three cloud balloons).
+            if matches!(kind, 158 | 396 | 1250 | 1251 | 1252) {
+                self.no_fall_dmg = true;
+            }
+            // `:55853-55856`: the Philosopher's Stone / Charm of Myths.
+            if matches!(kind, 860 | 535) {
+                self.p_stone = true;
+            }
+            // `:55857`: the lava budget refills to the derived max.
+            self.lava_time = self.lava_max;
+        }
     }
 
     /// `Player.Spawn(PlayerSpawnContext.SpawningIntoWorld)`'s load tail
@@ -4977,33 +5017,47 @@ impl Player {
     }
 
     /// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
-    /// (`UICharacterCreation.cs:1749-1754`): the fresh non-Journey starting
-    /// inventory is EXACTLY the copper trio, in this slot order — Copper
-    /// Shortsword (3507), Copper Pickaxe (3509), Copper Axe (3506). No
+    /// (`UICharacterCreation.cs:1713-1762`): the fresh starting inventory is
+    /// difficulty-aware — a Journey character (`difficulty == 3`) gets the
+    /// iron kit in slots 0..8 (`:1722-1737`: Iron Shortsword/Pickaxe/Axe/
+    /// Hammer, Baby Bird Staff, 100 torches, 100 rope, Magic Mirror, Grappling
+    /// Hook), every other difficulty gets EXACTLY the copper trio — Copper
+    /// Shortsword (3507), Copper Pickaxe (3509), Copper Axe (3506) — with no
     /// blocks, torches, shurikens or hammer (the port's old seed invented
-    /// those; BUG-8). The collector's-edition row (`:1756-1759`, item 603)
-    /// needs `Main.runningCollectorsEdition`, which this port does not model
-    /// and the retail build leaves off.
-    pub fn starter_inventory() -> [ItemSlot; INV] {
+    /// those; BUG-8). This is the same table the created `.plr` uses (a4
+    /// review P2 #3 shared source). The collector's-edition row
+    /// (`:1756-1759`, item 603) needs `Main.runningCollectorsEdition`, which
+    /// this port does not model and the retail build leaves off.
+    pub fn starter_inventory(difficulty: u8) -> [ItemSlot; INV] {
         let mut inv = [crate::item::EMPTY_SLOT; INV];
-        inv[0] = ItemSlot {
-            kind: 3507, // ItemID.CopperShortsword
-            name: crate::registry::name(3507),
-            count: 1,
-            prefix: 0,
+        // `:1722-1737` (Journey) / `:1749-1754` (classic), in slot order.
+        let kit: &[(usize, u16, u32)] = if difficulty == 3 {
+            &[
+                (0, 6, 1),     // IronShortsword (`:1722-1723`)
+                (1, 1, 1),     // IronPickaxe (`:1724-1725`)
+                (2, 10, 1),    // IronAxe (`:1726-1727`)
+                (3, 7, 1),     // IronHammer (`:1728-1729`)
+                (4, 4281, 1),  // BabyBirdStaff (`:1730-1731`)
+                (5, 8, 100),   // Torch ×100 (`:1732-1733`)
+                (6, 965, 100), // Rope ×100 (`:1734-1735`)
+                (7, 50, 1),    // MagicMirror (`:1736`)
+                (8, 84, 1),    // GrapplingHook (`:1737`)
+            ]
+        } else {
+            &[
+                (0, 3507, 1), // CopperShortsword (`:1749`)
+                (1, 3509, 1), // CopperPickaxe (`:1751`)
+                (2, 3506, 1), // CopperAxe (`:1753`)
+            ]
         };
-        inv[1] = ItemSlot {
-            kind: 3509, // ItemID.CopperPickaxe
-            name: crate::registry::name(3509),
-            count: 1,
-            prefix: 0,
-        };
-        inv[2] = ItemSlot {
-            kind: 3506, // ItemID.CopperAxe
-            name: crate::registry::name(3506),
-            count: 1,
-            prefix: 0,
-        };
+        for &(slot, kind, stack) in kit {
+            inv[slot] = ItemSlot {
+                kind,
+                name: crate::registry::name(kind),
+                count: stack,
+                prefix: 0,
+            };
+        }
         inv
     }
 
@@ -23998,7 +24052,7 @@ mod tests {
     /// 99-torch/99-shuriken rows and no Copper Hammer. Slots 3+ are empty.
     #[test]
     fn bug8_the_fresh_starter_inventory_is_the_copper_trio() {
-        let inv = Player::starter_inventory();
+        let inv = Player::starter_inventory(0);
         assert_eq!(
             (inv[0].kind, inv[0].count),
             (3507, 1),
@@ -24022,6 +24076,60 @@ mod tests {
             inv.iter().all(|s| !matches!(s.kind, 2 | 3 | 8 | 42 | 3505)),
             "no dirt, stone, torch, shuriken or hammer (`:1749-1754`)"
         );
+        // a4 review P2 #3 — the live fallback follows the same difficulty
+        // table as the created `.plr` (`UICharacterCreation.cs:1722-1737`).
+        let journey = Player::starter_inventory(3);
+        assert_eq!(
+            journey.iter().take(9).map(|s| (s.kind, s.count)).collect::<Vec<_>>(),
+            vec![
+                (6, 1),
+                (1, 1),
+                (10, 1),
+                (7, 1),
+                (4281, 1),
+                (8, 100),
+                (965, 100),
+                (50, 1),
+                (84, 1),
+            ],
+            "the Journey iron kit reaches the live fallback (P2 #3)"
+        );
+    }
+
+    /// a4 review P2 #2 — `LoadPlayer_LastMinuteFixes` (`Player.cs:55832-
+    /// 55858`): a loaded `.plr`'s accessory row (`armor[3..10]`) derives the
+    /// live flight/lava/fall grants. Without it the L6-3 Creative Wings
+    /// (item 4978, `wingSlot` 46) never give flight. Also pins idempotency
+    /// across the port's double hydrate (character select then the sidecar
+    /// re-apply, both `hydrate_from_file` in `App::new`).
+    #[test]
+    fn a4_p2_hydrate_derives_the_live_equips_from_the_plr_accessory_row() {
+        let dir = crate::test_world_helpers::test_scratch("a4-p2-hydrate-equips");
+        let path = dir.join("Wings.plr");
+        let mut file = crate::player_file::PlayerFileWrite {
+            name: "Wings".into(),
+            difficulty: 3,
+            ..Default::default()
+        };
+        file.armor[3] = (4978, 0, false); // Creative Wings (`wingSlot` 46)
+        file.armor[4] = (908, 0, false); // Lava Charm (+420 lava time)
+        file.armor[5] = (396, 0, false); // Obsidian Horseshoe (no fall dmg)
+        file.armor[6] = (860, 0, false); // Philosopher's Stone
+        crate::player_file::write_player_file(&path, &file).expect("the .plr writes");
+        let read = crate::player_file::read_player_file(&path).expect("the .plr reads");
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.hydrate_from_file(&read);
+        assert!(p.has_wings, "the Creative Wings arm the flight (P2 #2)");
+        assert_eq!(p.wings_logic, 46, "wing_slot(4978) = 46");
+        assert_eq!(p.lava_max, 420, "one lava accessory = +420 (`:55836-55843`)");
+        assert_eq!(p.lava_time, p.lava_max, "the budget refills (`:55857`)");
+        assert!(p.no_fall_dmg, "the horseshoe family (`:55849-55852`)");
+        assert!(p.p_stone, "the Philosopher's Stone (`:55853-55856`)");
+        // The port hydrates twice; the lava reset keeps it from doubling.
+        p.hydrate_from_file(&read);
+        assert_eq!(p.lava_max, 420, "idempotent across the double hydrate");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// W4-g90 lane 7 — `UpdatePermanentBoosters`' Ambrosia row

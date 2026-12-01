@@ -376,27 +376,20 @@ fn starter_kit(
     [(i32, u8, i32, u8); 5],
     Vec<(i32, i32)>,
 ) {
+    // The inventory table is `Player::starter_inventory`'s (the same
+    // difficulty split, a4 review P2 #3): widen the live 50-slot grid to the
+    // 58-slot `.plr` array (a fresh character's coin/ammo rows stay empty).
+    let live_inventory = crate::player::Player::starter_inventory(difficulty);
     let mut inventory = [(0i32, 0i32, 0u8); 58];
+    for (i, slot) in live_inventory.iter().enumerate() {
+        if slot.kind != 0 && slot.count > 0 {
+            inventory[i] = (i32::from(slot.kind), slot.count as i32, slot.prefix as u8);
+        }
+    }
     let mut armor = [(0i32, 0u8, false); 20];
     let mut misc = [(0i32, 0u8, 0i32, 0u8); 5];
     let mut buffs: Vec<(i32, i32)> = Vec::new();
     if difficulty == 3 {
-        // `:1722-1737`: iron shortsword/pickaxe/axe/hammer, the Baby Bird
-        // Staff, 100 torches, 100 rope, a magic mirror and a grappling hook.
-        let kit: [(usize, i32, i32); 9] = [
-            (0, 6, 1),     // IronShortsword (`:1722-1723`)
-            (1, 1, 1),     // IronPickaxe (`:1724-1725`)
-            (2, 10, 1),    // IronAxe (`:1726-1727`)
-            (3, 7, 1),     // IronHammer (`:1728-1729`)
-            (4, 4281, 1),  // BabyBirdStaff (`:1730-1731`)
-            (5, 8, 100),   // Torch ×100 (`:1732-1733`)
-            (6, 965, 100), // Rope ×100 (`:1734-1735`)
-            (7, 50, 1),    // MagicMirror (`:1736`)
-            (8, 84, 1),    // GrapplingHook (`:1737`)
-        ];
-        for (slot, kind, stack) in kit {
-            inventory[slot] = (kind, stack, 0);
-        }
         // `:1738-1739`: the Creative Wings in the first accessory slot.
         armor[3] = (4978, 0, false);
         // `:1740-1744`: the wolf-pet name easter egg — the wolf mount item.
@@ -406,12 +399,6 @@ fn starter_kit(
         }
         // `:1745`: the 1-hour Creative buff (216, 3600).
         buffs.push((216, 3600));
-    } else {
-        // `:1749-1754`: the Classic copper trio — Copper Shortsword (3507),
-        // Copper Pickaxe (3509), Copper Axe (3506), no blocks/torches.
-        inventory[0] = (3507, 1, 0);
-        inventory[1] = (3509, 1, 0);
-        inventory[2] = (3506, 1, 0);
     }
     (inventory, armor, misc, buffs)
 }

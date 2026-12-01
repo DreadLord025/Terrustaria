@@ -1429,13 +1429,17 @@ impl World {
     /// tenth anniversary's genuine party survives except on skyblock
     /// (`:1022-1025`). The rain snapshot is deliberately NOT reset — C#'s
     /// `SetTempToOngoing` supplies it (`:1057-1059`).
+    ///
+    /// The scheduler half is split out into [`Self::reset_event_schedulers`]
+    /// because the native `.trwld` stores the clock and the seed masks but
+    /// no scheduler block (`tr-core/save.rs`); the load re-derives those
+    /// values with the same table (a4 review P2 #1).
     pub fn reset_temps_to_day_time(&mut self) {
         self.day_time = true;
         self.time = 13500.0;
         self.moon_phase = 0;
         self.blood_moon = false;
         self.eclipse = false;
-        self.cultist_delay = 86400;
         if self
             .micro_seeds
             .contains(crate::seeds::MicroSeedFlags::GRAVEYARD_BLOODMOON_START)
@@ -1444,6 +1448,20 @@ impl World {
             self.blood_moon = true;
             self.time = 1.0;
         }
+        self.reset_event_schedulers();
+    }
+
+    /// The scheduler half of `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:
+    /// 1013-1037`): the 86400-tick cultist delay, the party quad, the
+    /// sandstorm quad, the lantern quad and the meteor/coin-rain residue.
+    ///
+    /// The tenth anniversary keeps the genuine party except on skyblock
+    /// (`:1022-1025`). The native `.trwld` writer stores the clock and the
+    /// seed masks only, so [`crate::save`] cannot carry these fields; the load
+    /// calls this alone to re-derive the creation-time scheduler state from
+    /// the stored seeds (the `.wld` flags block carries its own copy).
+    pub fn reset_event_schedulers(&mut self) {
+        self.cultist_delay = 86400;
         self.party_manual = false;
         self.party_genuine = self
             .seeds
