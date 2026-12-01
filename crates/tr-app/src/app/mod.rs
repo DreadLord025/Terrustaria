@@ -7867,6 +7867,19 @@ fn build_atlas_inner(
             rgba: Vec::new(),
             layout: img.layout,
         };
+        // J5 (c3-sky review F9) + N1: the trial must see the WHOLE world half
+        // the loader actually packs, not just `bg ++ static ++ font` — but the
+        // ROLLED `Background_<id>` style sheets must be excluded, because the
+        // per-trial `bg_ids` supplies them. Including them made the trial
+        // `rolled ∪ reverted`; `packed_height` keeps the first (rolled) copy,
+        // so the revert could never shrink the pack and the revert branch was
+        // dead. `bg_guard_fixed_sheets` drops exactly the rolled names.
+        let rolled_bg_ids = assets::world_bg_sheet_ids(world);
+        let world_fixed_dims: Vec<tr_render::atlas::AtlasImage> =
+            assets::bg_guard_fixed_sheets(&images[..world_len], &rolled_bg_ids)
+                .into_iter()
+                .map(dims_only)
+                .collect();
         let reverted = assets::fit_bg_styles_to_atlas(
             assets::BgStyleBytes::from_world(world),
             |bg_ids| {
@@ -7884,6 +7897,7 @@ fn build_atlas_inner(
                         trial.push(dims_only(img));
                     }
                 }
+                trial.extend(world_fixed_dims.iter().cloned());
                 trial.extend(static_sheets.iter().map(dims_only));
                 trial.push(dims_only(&font_img.0));
                 Atlas::packed_height(&trial, 8192)

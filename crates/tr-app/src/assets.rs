@@ -213,6 +213,58 @@ pub fn load_world_sheets(
         }
     }
 
+    // J5-13: the hell parallax stack's five sheets for this world's rolled
+    // `setBG(9)` style (`WorldGen.cs:7609-7635`). They live under
+    // `Images/Backgrounds/Underworld <id>`; the style maps to the five ids.
+    // The sheets are large (style 1's pair is 2048-wide) but the multi-page
+    // atlas packs them; `make_sky_assets` resolves the same five names.
+    let underworld_ids =
+        crate::render::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32);
+    let underworld_images: Vec<Result<AtlasImage>> = underworld_ids
+        .par_iter()
+        .map(|&id| {
+            load_png(
+                dir,
+                &format!("Backgrounds/Underworld {id}"),
+                SheetLayout::Raw,
+            )
+        })
+        .collect();
+    for (id, result) in underworld_ids.iter().zip(underworld_images) {
+        match result {
+            Ok(img) => images.push(img),
+            Err(_) => log::warn!("missing underworld background texture {id}"),
+        }
+    }
+
+    // J5-3/J5-4: the horizon / fog sheets `NextHorizonRenderer.LoadTextures`
+    // (`:55-68`) and the fog tile (`Main.cs:59615`) read. They ride the WORLD
+    // half (not `STATIC_SHEET_NAMES`) so the 8192-px bg budget guard's
+    // `bg ++ static ++ font` trial baseline is unchanged.
+    const HORIZON_SHEET_NAMES: &[&str] = &[
+        "Misc/Sunrise/Sunrise_Blue",
+        "Misc/Sunrise/Sunrise_Violet",
+        "Misc/Sunrise/Sunrise_Yellow",
+        "Misc/Sunrise/Sunrise_Aluminum",
+        "Misc/Sunset/Sunset_Blue",
+        "Misc/Sunset/Sunset_Dark",
+        "Misc/Sunset/Sunset_Pink",
+        "Misc/Sunset/Sunset_Red",
+        "Misc/Sunflare/colorgradient",
+        "Misc/Sunflare/colorgradientdither",
+        "Background_49",
+    ];
+    let horizon_images: Vec<Result<AtlasImage>> = HORIZON_SHEET_NAMES
+        .par_iter()
+        .map(|name| load_png(dir, name, SheetLayout::Raw))
+        .collect();
+    for (name, result) in HORIZON_SHEET_NAMES.iter().zip(horizon_images) {
+        match result {
+            Ok(img) => images.push(img),
+            Err(_) => log::warn!("missing horizon/fog sheet {name}"),
+        }
+    }
+
     // Fallback sheet so unknown ids still render something instead of vanishing.
     if !images.iter().any(|i| i.name == "Tiles_0") {
         if let Ok(img) = load_png(dir, "Tiles_0", SheetLayout::Tile) {
@@ -391,6 +443,30 @@ pub(crate) fn fit_bg_styles_to_atlas(
         return Vec::new();
     }
     reverted
+}
+
+/// Review N1: the budget guard's FIXED world-half sheet set — every world
+/// sheet EXCEPT the rolled `Background_<id>` style sheets. Those are supplied
+/// per trial by [`fit_bg_styles_to_atlas`]'s `bg_ids`, so excluding the rolled
+/// copies lets a revert actually SHRINK the pack. (Keeping them made the trial
+/// `rolled ∪ reverted`; `packed_height` dedups by name and keeps the first
+/// occurrence, so the removed sheets still counted and `fits` was never true.)
+///
+/// The new J5 horizon/fog (`Misc/...`, `Background_49`) and the
+/// `Backgrounds/Underworld <id>` sheets stay fixed — they are not part of the
+/// revert set.
+pub(crate) fn bg_guard_fixed_sheets<'a>(
+    world_half: &'a [AtlasImage],
+    rolled_bg_ids: &[i32],
+) -> Vec<&'a AtlasImage> {
+    let rolled: std::collections::HashSet<String> = rolled_bg_ids
+        .iter()
+        .map(|id| format!("Background_{id}"))
+        .collect();
+    world_half
+        .iter()
+        .filter(|img| !rolled.contains(&img.name))
+        .collect()
 }
 
 /// `Images/Misc/MoonExplosion/*` sheet names, in the order
@@ -6246,6 +6322,52 @@ mod tests {
         let from_world = world_bg_sheet_ids(&w);
         let from_bytes = BgStyleBytes::from_world(&w).sheet_ids();
         assert_eq!(from_world, from_bytes);
+    }
+
+    /// Review N1: the budget guard's trial must not union the rolled bg set
+    /// with the reverted one (dedupe keeps the rolled copy, so the height would
+    /// never drop and the revert branch would be dead). Dropping the rolled
+    /// names from the fixed world half lets a revert shrink the pack.
+    #[test]
+    fn n1_the_guard_trial_shrinks_after_a_revert() {
+        let world_half = vec![
+            // The rolled pair is TALLER than every fixed sheet, so its removal
+            // lowers the skyline height (a 8192-wide page packs them side by
+            // side, only height matters).
+            raw_image("Background_8", 256, 2000),
+            raw_image("Background_35", 256, 1900),
+            raw_image("Background_50", 256, 200), // forest set: fixed
+            raw_image("Background_49", 48, 1300), // fog: fixed
+            raw_image("Misc/Sunrise/Sunrise_Blue", 256, 1024),
+            raw_image("Tiles_0", 288, 270),
+        ];
+        let rolled = vec![8, 35];
+        let fixed = bg_guard_fixed_sheets(&world_half, &rolled);
+        let names: Vec<&str> = fixed.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names.len(), 4, "only the non-rolled world sheets stay: {names:?}");
+        assert!(!names.contains(&"Background_8"));
+        assert!(!names.contains(&"Background_35"));
+        assert!(names.contains(&"Background_50"));
+        assert!(names.contains(&"Background_49"));
+        assert!(names.contains(&"Misc/Sunrise/Sunrise_Blue"));
+
+        let with = |extra: Vec<tr_render::AtlasImage>| {
+            let mut trial: Vec<tr_render::AtlasImage> =
+                fixed.iter().map(|i| (*i).clone()).collect();
+            trial.extend(extra);
+            trial
+        };
+        let rolled_trial = with(vec![
+            raw_image("Background_8", 256, 2000),
+            raw_image("Background_35", 256, 1900),
+        ]);
+        let reverted_trial = with(vec![raw_image("Background_7", 128, 96)]);
+        let h_rolled = tr_render::Atlas::packed_height(&rolled_trial, 8192);
+        let h_reverted = tr_render::Atlas::packed_height(&reverted_trial, 8192);
+        assert!(
+            h_reverted < h_rolled,
+            "a revert must shrink the pack: {h_rolled} -> {h_reverted}"
+        );
     }
 
     #[test]

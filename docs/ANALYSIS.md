@@ -843,10 +843,14 @@ Remaining lighting gaps:
   until instances carry a per-sprite flag: shifting full-screen sky quads samples past
   their atlas sheet.
 - The real parallax, cloud and underground background layers are ported (see
-  "Surface backgrounds" and "Sky and daylight"): the game's own `Background_0.png`
-  gradient anchored to `Main.worldSurface`, the `DrawSurfaceBG` layer stack for the four
-  generated biomes with its cross-fade, drifting `Cloud_*` sprites, the `Background_1/2`
-  underground backdrop, and sun/moon/stars on `DrawSunAndMoon`'s screen-space arc.
+  "Surface backgrounds" and "Sky and daylight"): the game's own `Background_0` sheet hung
+  from `bgTopY` at its natural 1400 px height with the bottom clamped to y=1400
+  (`Main.cs:62059-62068`, the whole blue→pale gradient, J5-2), the
+  `DrawSurfaceBG` layer stack for the four generated biomes with its cross-fade, drifting
+  `Cloud_*` sprites, the four sunrise/sunset horizon sheets + the 13 `BackgroundDrawers`
+  dither washes (J5-3), the `Background_49` rain/graveyard fog (J5-4), the `Background_1/2`
+  underground backdrop once per frame (J5-1), the hell parallax stack (J5-13) and
+  sun/moon/stars on `DrawSunAndMoon`'s screen-space arc.
 - `TileDrawingBase.DrawOwnBlacks`: an exactly-zero-light cell paints opaque black before
   its sprite/wall. Vanilla emits that quad from `TileDrawing.DrawSingleTile` for every
   active tile and from `WallDrawing.DrawWalls` for every walled cell that is not a
@@ -2646,6 +2650,43 @@ underworld `screenTarget` routing, the `ugBackTransition` byte-truncate cross-fa
 `underworld_layer_plan` → sprite adapter (`:52786-52795`, `None`-safe without the atlas-blocked
 sheets). UNWIRED: the frame-path composition is d69's in-flight consumers lane and the sheet
 sources still overflow the atlas; 10 witnesses WRITTEN NOT RUN. No atlas sheet added.
+
+**J5 wiring (c3-sky, on the multi-page atlas).** The stack is LIVE now: the five
+`Backgrounds/Underworld <id>` sheets of the world's rolled `setBG(9)` style are packed in the
+WORLD atlas half (`assets::load_world_sheets`, after the surface-bg rows) and
+`render/sky.rs::draw_underworld_background` runs right after `draw_surface_bg`, before
+`DrawBackground` — the `DrawBG` order (`Main.cs:64049-64053`), gated on `BackgroundEnabled`,
+the `(maxTilesY-220)*16` view-bottom gate and the `(GameZoomTarget-1)*0.5*200` push-up. The
+tile loop and the layer-0 `(11,3,7)` fill come from `bg_target::push_underworld_layer`.
+`DrawCapture` calls the same function right after its `DrawSurfaceBG` (`Main.cs:56840`, the
+`settings.CameraSpaceEffects` arm). Deviations: (1) the C# `SkyManager.ResetDepthTracker`/
+`DrawToDepth` boundaries paint nothing here — the surface pass' `DrawRemainingDepth` already
+flushed every sky entity; (2) the area-12 `DrawSurfaceBG_DrawChangeOverlay` flash has no port
+cache; (3) the sheets ride the atlas (the d35 render-to-texture escape is still the
+lower-memory shape), so an extra page row (or a taller page on a 16k GPU) is allocated for
+them.
+
+**J5 sheet-cost note (review F9).** The same world-half load also packs the J5-3 horizon set
+(8 × `Misc/Sunrise|Sunset/*` + `Misc/Sunflare/colorgradient` + `colorgradientdither`, all
+1024² = 10.49 Mpx ≈ 42 MB) and the J5-4 `Background_49` (48×1300). At an 8192 page width the
+ten 1024² sheets add two skyline rows (≈ +2050 px) and the underworld set another ≈ +1900 px;
+`plan_pages` uses one `page_height` for every page, so the memory is
+`count × page_width × page_height × 4`, not the added sheet area (an extra near-full 8192
+page is ≈ 256 MB). The 8192-budget guard now measures `world half + bg trial + static + font`
+(not just `bg ++ static ++ font`), so its revert/warn decision sees the real atlas. The
+trial's fixed world half EXCLUDES the rolled `Background_<id>` names
+(`assets::bg_guard_fixed_sheets`): those come only from the per-trial bg set, so a revert
+really shrinks the pack (including them made the trial `rolled ∪ reverted`, and
+`packed_height`'s name dedup kept the rolled copy — the revert branch was dead).
+
+**Separate task: surface-bg zoom-space (review F2/F6).** `draw_sky`/`draw_surface_bg` derive
+`view_top = camera - screen*0.5` and the underworld/fog `screen_pos` in PHYSICAL pixels while
+`push_screen`/the layer widths work in `screen/zoom` (the C# `PlayerInput.SetZoom_Background`
+logical space). At `bg_zoom == 1` these agree; at `ForcedMinimumZoom > 1` (e.g. 2560×1440 →
+1.33) they diverge by `screen*(1-1/zoom)/2`. This is a pre-existing convention across the
+whole surface-bg layer (and the new fog/horizon/underworld code inherits it); fixing it
+touches every `DrawSurfaceBG`/`DrawBackground` call, so it is tracked as its own task rather
+than patched here.
 
 **The cave-style rolls are unowned (W4-g72 lane 3 phase 6, `docs/research/64`).**
 `WorldGen.RandomizeCaveBackgrounds` (`WorldGen.cs:8192-8249`) draws `caveBackX[0..3]` +

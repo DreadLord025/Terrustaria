@@ -41,6 +41,12 @@ pub(crate) struct CaptureWorld<'a> {
     pub style: &'a LightStyle,
     pub entity_lights: &'a crate::entity_lights::EntityLights,
     pub anim_time: f32,
+    /// `Main.GameZoomTarget` — the LIVE game zoom clamp. The chunk itself
+    /// renders at zoom 1, but `DrawCapture`'s
+    /// `DrawUnderworldBackground(Main.GameZoomTarget)` (`Main.cs:56840`) feeds
+    /// it to the hell stack's `(zoom - 1)*0.5*200` push-up, so the stack must
+    /// still lift at 1.5/2.0.
+    pub game_zoom: f32,
     pub waterfall: &'a mut tr_core::waterfall::WaterfallManager,
     pub wind: &'a tr_core::wind::Wind,
     pub grass_wind_counter: f32,
@@ -482,6 +488,36 @@ fn render_capture_layer(
                     &*cw.lookups,
                     &amb_ctx,
                     &mut amb_last,
+                    // J5-13 inputs: capture renders at zoom 1; the horizon
+                    // visibilities need a clock, and the capture has no
+                    // `Main.time` — dawn (`time = 0`, `day = true`) makes the
+                    // sunrise/sunset strengths 0, so no horizon sheet draws.
+                    1.0,
+                    0.0,
+                    true,
+                    0.0,
+                    0.0,
+                    false,
+                    0.0,
+                );
+                // `Main.cs:56840`: `DrawCapture` runs the hell parallax stack
+                // right after `DrawSurfaceBG` (the `settings.CameraSpaceEffects`
+                // arm), BEFORE the `captureBackground` pass' `DrawBackground`
+                // (`:56924`). After J5-1 `draw_surface_bg` no longer submits it,
+                // so the capture must call it explicitly.
+                crate::render::sky::draw_underworld_background(
+                    renderer,
+                    layer_cam,
+                    // The background pass renders at zoom 1 ...
+                    1.0,
+                    // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
+                    // the hell stack's push-up (`Main.cs:56840`).
+                    cw.game_zoom,
+                    layer_screen,
+                    cw.world,
+                    cw.sky,
+                    cw.anim_time % 3600.0,
+                    true,
                 );
                 // `DrawBackground()` (`Main.cs:56924`): the underground
                 // backdrop under the surface chains.
