@@ -615,8 +615,9 @@ fn sphere_dust_loop(
         } else if npc_type == 112 || npc_type == 666 {
             // `:21553-21558` — the Vile Spits' type-18 dust: alpha 80,
             // scale 1.3, velocity *= 0.3, noGravity. Type 18 carries no
-            // per-type tweak draw (`Dust.cs:617-625`'s chain excludes it),
-            // so the stream stays exact (vs the else arm's type-6, which
+            // per-type tweak draw (`Dust.cs:214-252`'s chain excludes it;
+            // the Rust chain is `particles.rs:617-625`), so the stream stays
+            // exact (vs the else arm's type-6, which
             // adds `Next(-10, 6)`).
             let idx = dust.new_dust(
                 rng,

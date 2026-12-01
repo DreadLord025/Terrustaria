@@ -21367,6 +21367,14 @@ impl Npc {
         if self.local_ai[0] < 120.0 {
             return;
         }
+        // `:50885` — `targetData.Type != None`: with no live target (the
+        // 255 sentinel) `GetTargetData` reports `None`, the inner gate
+        // falls through and the refusal sets `localAI[0] = 50` (no bolt,
+        // no shot). The solo port's only valid target is the player slot.
+        if self.target > 254 {
+            self.local_ai[0] = 50.0;
+            return;
+        }
         let (w, h) = self.size();
         let (cx, cy) = self.center();
         // `:50885` — `(targetData.Type != None) & flag2` + `CanHit`. The
@@ -21414,9 +21422,10 @@ impl Npc {
         } else {
             (0.0, 0.0)
         };
-        // `ProjectileID.BloodShot` 811, dmg 35, kb 1 (the `HostileShotAi`
-        // seam carries the damage; the pool's 811 data row is the projectile
-        // wave's remainder).
+        // `ProjectileID.BloodShot` 811, dmg 35, kb 1 (`NPC.cs:50892`). The
+        // `HostileShotAi` seam carries the damage; the `kb = 1f` rides the
+        // sim drain's 811 special case (the Djinn-curse precedent) and the
+        // 811 data row is the `SetDefaults` arm (`Projectile.cs:7925-7938`).
         self.wants_hostile_shot_ai.push(HostileShotAi {
             kind: crate::projectile::BLOOD_SHOT,
             x: cx,
@@ -37966,6 +37975,47 @@ mod tests {
             let expected_bob = if kind == NpcKind::Parrot { 0.0 } else { 5.0 };
             assert_eq!(npc.ai[0], expected_bob, "{kind:?} drift row");
         }
+    }
+
+    /// I2-2 re-review — the BloodSquid's `localAI` volley
+    /// (`NPC.cs:50876-50904`): the `targetData.Type != None` gate refuses
+    /// with `localAI[0] = 50` when there is no live target (the 255
+    /// sentinel), and a valid target at `localAI[0] >= 120` fires the 811
+    /// BloodShot (dmg 35, the `KnockBack: 1f` rides the sim drain).
+    #[test]
+    fn i2_2_blood_squid_attack_needs_a_live_target_and_fires_811() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        player.hp = 100;
+        let mut npc = Npc::new(
+            NpcKind::BloodSquid,
+            100.0 * TILE_PX,
+            100.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        npc.hp = npc.max_hp;
+        let mut rng = UnifiedRandom::new(5);
+        // No target: the `:50885` gate refuses (no bolt, no shot).
+        npc.target = 255;
+        npc.local_ai[0] = 119.0;
+        npc.blood_squid_attack(&w, &player, &mut rng);
+        assert_eq!(npc.local_ai[0], 50.0, "no target -> localAI 50 (`:50885`)");
+        assert!(
+            npc.wants_hostile_shot_ai.is_empty(),
+            "no target must not fire"
+        );
+        // A live target at the 120 threshold fires the volley.
+        npc.target = 0;
+        npc.local_ai[0] = 119.0;
+        npc.blood_squid_attack(&w, &player, &mut rng);
+        assert_eq!(npc.local_ai[0], 0.0, "fired -> `localAI[0] = 0` (`:50891`)");
+        assert_eq!(npc.wants_hostile_shot_ai.len(), 1, "the 811 volley");
+        let shot = npc.wants_hostile_shot_ai[0];
+        assert_eq!(shot.kind, crate::projectile::BLOOD_SHOT, "ProjectileID 811");
+        assert_eq!(shot.damage, 35, "`Damage: 35` (`:50892`)");
+        // The bolt-away: the squid reverses its velocity (`:50889`).
+        assert!(npc.vx != 0.0 || npc.vy != 0.0, "the `-DirectionTo * 5` bolt");
     }
 
     /// I2-3 — every aiStyle-22 kind that previously hit the axis

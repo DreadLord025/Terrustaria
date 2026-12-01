@@ -6771,12 +6771,26 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `flag3 = false` flight-counter list (`:55954`), so it flies
             // dead straight (no gravity) — the `ai_hornet_stinger` arm.
             HORNET_STINGER => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // I2-2 review — `ProjectileID.BloodShot` (811): the BloodSquid's
-            // volley (`NPC.cs:50892`). The C# `SetDefaults` has no 811 arm,
-            // so the stock reset stands: 0x0 Entity box, aiStyle 0,
-            // penetrate 1, tileCollide, 3600. The 811 AI/draw arms
-            // (`Projectile.cs:56360`/`:72705`) remain unported.
-            BLOOD_SHOT => (0.0, 0.0, 0, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // I2-2 re-review — `ProjectileID.BloodShot` (811): the BloodSquid's
+            // volley (`NPC.cs:50892`). `SetDefaults` (`Projectile.cs:7925-7938`)
+            // writes 10x10, aiStyle 1, alpha 255, penetrate -1 and
+            // hostile=true / friendly=false; `tileCollide` stays true (only
+            // the 814 sibling clears it, `:7933-7935`) and the stock 3600
+            // life stands. The 811 AI/draw arms (`Projectile.cs:56360-56387`
+            // fade + `:72705` draw) are the projectile wave's remainder —
+            // recorded in ANALYSIS as the stand-in for this row.
+            BLOOD_SHOT => (
+                10.0,
+                10.0,
+                1,
+                -1,
+                TIME_LEFT_DEFAULT,
+                0,
+                true,
+                false,
+                false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             // `Projectile.cs:1375-1383` — the Hornet family's Stinger (55):
             // 10x10, hostile, `penetrate = -1`, aiStyle 1, `tileCollide =
             // true`; the stock 3600 life (the aiStyle-5 volley overrides to
@@ -9466,6 +9480,33 @@ pub const fn proj_pet(kind: u16) -> bool {
             | 1118
             | 1119
     )
+}
+
+#[cfg(test)]
+mod blood_shot_811_tests {
+    use super::*;
+
+    /// I2-2 re-review — the `ProjectileID.BloodShot` (811) `SetDefaults` arm
+    /// (`Projectile.cs:7925-7938`): 10x10, aiStyle 1, alpha 255,
+    /// `penetrate = -1`, hostile (the `friendly=false`/`hostile=true` pair);
+    /// `tileCollide` stays true (only the 814 sibling clears it) and the
+    /// stock 3600 life / scale 1 stand. The 811 AI/draw arms
+    /// (`:56360-56387`/`:72705`) are the projectile wave's remainder
+    /// (ANALYSIS stand-in).
+    #[test]
+    fn i2_2_the_blood_shot_811_row_matches_set_defaults() {
+        assert_eq!(BLOOD_SHOT, 811, "ProjectileID.BloodShot");
+        let d = proj_data(BLOOD_SHOT).expect("the 811 row");
+        assert_eq!((d.w, d.h), (10.0, 10.0), "(:7927-7928)");
+        assert_eq!(d.ai_style, 1, "(:7929)");
+        assert_eq!(d.alpha, 255, "(:7930)");
+        assert_eq!(d.penetrate, -1, "(:7931)");
+        assert!(d.tile_collide, "814-only (:7933-7935); 811 keeps the stock true");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :787 life");
+        assert_eq!(d.scale, 1.0, "the stock :785");
+        assert_eq!(d.extra_updates, 0, "no AI-arm bonus update");
+        assert!(!d.arrow && !d.trap, "no arrow/trap override");
+    }
 }
 
 #[cfg(test)]
