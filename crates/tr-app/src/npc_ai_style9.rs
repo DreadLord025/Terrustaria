@@ -6,11 +6,10 @@
 //! identical stats), the Vile Spits 112/666 (`:10326-10341`,
 //! `:17418-17433`) and the Solar Flare 516 (`:15394-15408`).
 //!
-//! The ported kinds are the three spheres (25/30+665/33). The Vile Spits
-//! and the Solar Flare have no `NpcKind` yet; their per-type branches are
-//! ported here as pure helpers (`vile_spit_counter_tick`,
-//! `solar_flare_launch_velocity`, `solar_flare_steer`) so the maths and the
-//! RNG order are pinned before the kinds land.
+//! The ported kinds are the three spheres (25/30+665/33), the Solar Flare
+//! 516 and the Vile Spits 112/666 (I2-1 wiring; the per-type branches are
+//! the pure helpers `vile_spit_counter_tick` / `vile_spit_queue_cry`, the
+//! `solar_flare_launch_velocity` / `solar_flare_steer` pair for 516).
 //!
 //! ## RNG order (by construction)
 //!
@@ -24,12 +23,12 @@
 //!    per-type `NewDust` rolls; type 33 adds `Main.rand.Next(5)` AFTER its
 //!    3 `NewDust` calls (`:21545`) and a conditional 4th `NewDust`.
 //!
-//! The dust bursts are WIRED (W4-d52) through the live `DustPool` on the
-//! caller's `UpdateNPCs` stream: the 112/666 `ai[0] == 2` burst stays an
-//! unported-kind skip, the two-iteration dust loop emits for the ported
-//! sphere kinds (30/665 type 27, 33 type 172 + the Next(5) gate, 25 the
-//! else group's type 6). The 516 helper keeps the exact 3-draw order for
-//! its future wiring (witnessed by
+//! The dust emissions are WIRED (W4-d52, I2-1) through the live `DustPool`
+//! on the caller's `UpdateNPCs` stream: the two-iteration dust loop emits for
+//! the ported kinds (30/665 type 27, 33 type 172 + the Next(5) gate, 112/666
+//! type 18 alpha 80, 25 the else group's type 6). The 112/666
+//! `ai[0] == 2` 20-dust burst stays the documented skip (the sound cue is
+//! wired); the 516 helper keeps the exact 3-draw launch order (witnessed by
 //! `solar_flare_launch_draws_two_doubles_then_a_float`).
 
 use crate::npc::{Npc, NpcKind};
@@ -139,7 +138,6 @@ pub fn vile_spit_counter_tick(ai0: f32) -> (f32, bool) {
 /// (`:21481-21487`) stays the documented skip. RNG-free (the push draws
 /// nothing). The 112/666 kinds' wiring calls this on the counter's
 /// double-move tick ([`vile_spit_counter_tick`]'s `true`).
-#[allow(dead_code)] // the 112/666 kinds' wiring consumes the cry
 pub fn vile_spit_queue_cry(npc: &mut Npc) {
     let (sx, sy) = (npc.x, npc.y);
     npc.wants_sound.push(crate::npc::NpcSoundRequest {
@@ -344,10 +342,13 @@ pub fn sphere_family_step(
         return;
     }
     // The C# arm keys on the VANILLA type (`this.type`, NPCID: BurningSphere
-    // 25 / ChaosBall 30 / WaterSphere 33) - `net_id()` carries it; `to_u16`
-    // is the port's INTERNAL protocol space (data.rs:1006-1009) and would
-    // mis-route the speed ladder (MERGER-L7 first-run fix).
-    let npc_type = npc.kind.net_id();
+    // 25 / ChaosBall 30 / WaterSphere 33). `cs_id()` carries it — the
+    // Hide=true variants (VileSpit 112) FOLD onto their visible twin in the
+    // bestiary, so `net_id()` would mis-read 94; `cs_id` keeps the real
+    // `NPC.type` (the VileSpit hand row, `data.rs`'s "the AI/type gates read
+    // `cs_id`" note). `to_u16` is the port's INTERNAL protocol space and
+    // would mis-route the speed ladder too (MERGER-L7 first-run fix).
+    let npc_type = npc.kind.cs_id() as i32;
     // `:21380-21406` — the Solar Flare's fade-in, one-shot launch and the
     // collision/proximity death. The launch's three draws (NextDouble /
     // NextDouble / NextFloat) ride the caller's stream even though the
@@ -429,14 +430,18 @@ pub fn sphere_family_step(
     // defDamage; 666 → `GetAttackDamage_CappedAtMaster(32f)`, the classic
     // endpoint 32 — the difficulty scale is unported), the `ai[0]` ++/clamp
     // and the `ai[0] == 2` double-move (`position += velocity` ahead of the
-    // generic integration). The 20-dust burst + the sound 4 style 9 are the
-    // documented skips (the module header's rand order).
+    // generic integration) + the wired `PlaySound(4, x, y, 9)` cry. Only
+    // the 20-dust burst stays the documented skip (the module header's
+    // rand order).
     if npc_type == 112 || npc_type == 666 {
         let (counter, extra_move) = vile_spit_counter_tick(npc.ai[0]);
         npc.ai[0] = counter;
         if extra_move {
             npc.x += npc.vx;
             npc.y += npc.vy;
+            // `:21478-21480` — the `ai[0] == 2` tick's
+            // `PlaySound(4, x, y, 9)` at the MOVED position.
+            vile_spit_queue_cry(npc);
         }
     }
     // `:21490-21495` — a Vile Spit inside a solid tile dies
@@ -505,7 +510,7 @@ pub fn sphere_family_step(
     // visual lane's cited skip — `npc_lights` covers only the aiStyle-8
     // tail, and the light draws no RNG). The netOffset add/subtract pair
     // (`:21516`/`:21569`) nets to zero single-player.
-    sphere_dust_loop(npc, rng, dust, dust_ctx, world);
+    sphere_dust_loop(npc, npc_type, rng, dust, dust_ctx, world);
     // `:21568` — the spin rides `base.direction` (the facing the
     // TargetClosest launch wrote; the C# never re-faces afterwards).
     npc.rotation += 0.4 * npc.facing as f32;
@@ -525,10 +530,14 @@ pub fn sphere_family_step(
 /// (33) spawns 3 type-172 dusts with the velocity/3 × iteration position
 /// offset, then the `Next(5)==0` gate opens a 4th (`:21531-21551`, site
 /// 21538); the else group (25) spawns one type-6 dust (`:21559-21566`;
-/// the `:21561` centre light is the visual lane's cited skip, zero RNG).
-/// The 112/666 arm (`:21553-21558`) is an unported-kind skip.
+/// the `:21561` centre light is the visual lane's cited skip, zero RNG);
+/// the 112/666 arm (`:21553-21558`) spawns one type-18 dust (alpha 80,
+/// scale 1.3, ×0.3, noGravity — no tweak draw). Dispatch is by the vanilla
+/// `npc_type`, so the folded kinds (VileSpitEoW/EaterOfWorlds → 666,
+/// ChaosBallTim → 665) hit their C# rows.
 fn sphere_dust_loop(
     npc: &mut Npc,
+    npc_type: i32,
     rng: &mut UnifiedRandom,
     dust: &mut tr_core::particles::DustPool,
     ctx: &tr_core::particles::SpawnCtx,
@@ -539,7 +548,7 @@ fn sphere_dust_loop(
     let (wi, hi) = (w as i32, h as i32);
     let pos = glam::Vec2::new(npc.x, npc.y + 2.0);
     for num128 in 0..2 {
-        if npc.kind == NpcKind::ChaosBall {
+        if npc_type == 30 || npc_type == 665 {
             // `:21519-21521` — alpha = 255 (idempotent across iterations).
             npc.alpha = 255;
             // `:21522-21529` — the two type-27 dusts.
@@ -554,7 +563,7 @@ fn sphere_dust_loop(
                 d.velocity.x -= npc.vx * 0.2;
                 d.velocity.y -= npc.vy * 0.2;
             }
-        } else if npc.kind == NpcKind::WaterSphere {
+        } else if npc_type == 33 {
             // `:21533-21544` — the three type-172 dusts with the
             // velocity/3 × iteration position offset.
             for _num131 in 0..3 {
@@ -603,6 +612,30 @@ fn sphere_dust_loop(
                 d.velocity *= 0.25;
                 d.velocity += glam::Vec2::new(npc.vx * 0.5, npc.vy * 0.5);
             }
+        } else if npc_type == 112 || npc_type == 666 {
+            // `:21553-21558` — the Vile Spits' type-18 dust: alpha 80,
+            // scale 1.3, velocity *= 0.3, noGravity. Type 18 carries no
+            // per-type tweak draw (`Dust.cs:214-252`'s chain excludes it;
+            // the Rust chain is `particles.rs:617-625`), so the stream stays
+            // exact (vs the else arm's type-6, which
+            // adds `Next(-10, 6)`).
+            let idx = dust.new_dust(
+                rng,
+                ctx,
+                world,
+                pos,
+                wi,
+                hi,
+                18,
+                npc.vx * 0.1,
+                npc.vy * 0.1,
+                80,
+                Color::default(),
+                1.3,
+            );
+            let d = dust.slot_mut(idx);
+            d.velocity *= 0.3;
+            d.no_gravity = true;
         } else {
             // `:21559-21566` — the else group (25): the `:21561` centre
             // AddLight is the visual lane's cited skip (npc_lights covers

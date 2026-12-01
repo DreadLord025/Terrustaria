@@ -164,9 +164,11 @@ e2 research/64's "other-lane" table):**
   the hover lane's (d22/f4-b5 family) when the kind lands.
 - `50692` — the hover gate's **619 unconditional arm** (1×5, vx*0.2/
   vy*0.2, alpha 100, velocity*=0.5 post, NO Next(20) gate — the C#
-  `:50690-50694` splits BEFORE the gate). f4 b5's `hover_dust_gate`
-  models the bounced/excluded arms only; 619 has no kind, so the arm
-  is dormant — cited for the kind wave, not a live gap.
+  `:50690-50694` splits BEFORE the gate). f4 b5's gate now lives inline
+  in `npc_ai.rs::hover_dust_wet` (the `params.dust` row: `None` = the
+  exclusion list; the old dead `hover_dust_gate` helper was removed in
+  the I2-2 re-review). 619 is ported (the `HoverParams::BLOOD_SQUID`
+  row), so this arm is now live.
 - `49801` Destroyer fade — f4 b3 wired (`0b7b14e29`), AI_037 not
   AI_006 (`is_worm()` excludes the family).
 - `52496/52713` — AI_002 FloatingEye dust (the eye lane's `EyeDust`

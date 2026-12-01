@@ -5970,6 +5970,102 @@ fn attack_damage_lerp_skeletron(difficulty: f32, normal: f32, expert: f32) -> i3
     (normal + (expert - normal) * t) as i32
 }
 
+/// The aiStyle-5 kind table (I2-2). The C#'s `AI_005_EaterOfSouls`
+/// (`NPC.cs:50244-50916`) is ONE body with per-type rows; every kind that
+/// carries aiStyle 5 routes through it. The `DataOnly` arm is the W4-d35
+/// Corruptor (94): its 94 branch (`:50318-50322`, `:50446-50478`,
+/// `:50860-50875`) is the unported AI wave's, so the no-op stands.
+/// `Unhandled` exists only so the coverage test
+/// (`the_style_axis_family_guards_cover_every_kind`) can pin every future
+/// style-5 kind — the dispatch routes it to a no-op instead of panicking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Style5Arm {
+    Servant,
+    Hover,
+    Bee,
+    Probe,
+    DataOnly,
+    Unhandled,
+}
+
+/// Map every aiStyle-5 kind to its arm. The coverage test asserts no
+/// style-5 kind returns `Unhandled` (the I2-2 regression).
+fn style5_arm(kind: NpcKind) -> Style5Arm {
+    match kind {
+        NpcKind::ServantOfCthulhu => Style5Arm::Servant,
+        NpcKind::EaterOfSouls
+        | NpcKind::Hornet
+        | NpcKind::MeteorHead
+        | NpcKind::BloodSquid
+        | NpcKind::Parrot
+        | NpcKind::HornetFatty
+        | NpcKind::HornetHoney
+        | NpcKind::HornetLeafy
+        | NpcKind::HornetSpikey
+        | NpcKind::HornetStingy
+        | NpcKind::Crimera
+        | NpcKind::MossHornet
+        | NpcKind::Moth => Style5Arm::Hover,
+        NpcKind::Bee | NpcKind::BeeSmall => Style5Arm::Bee,
+        NpcKind::Probe => Style5Arm::Probe,
+        NpcKind::Corruptor => Style5Arm::DataOnly,
+        _ => Style5Arm::Unhandled,
+    }
+}
+
+/// The `Hover` arm's `HoverParams` row (`npc_ai.rs`'s per-type presets).
+fn style5_hover_params(kind: NpcKind) -> HoverParams {
+    match kind {
+        NpcKind::EaterOfSouls => HoverParams::EATER_OF_SOULS,
+        NpcKind::Hornet => HoverParams::HORNET,
+        NpcKind::MeteorHead => HoverParams::METEOR_HEAD,
+        NpcKind::BloodSquid => HoverParams::BLOOD_SQUID,
+        NpcKind::Parrot => HoverParams::PARROT,
+        NpcKind::HornetFatty => HoverParams::HORNET_FATTY,
+        NpcKind::HornetHoney
+        | NpcKind::HornetLeafy
+        | NpcKind::HornetSpikey
+        | NpcKind::HornetStingy => HoverParams::HORNET_VARIANT,
+        NpcKind::Crimera => HoverParams::CRIMERA,
+        NpcKind::MossHornet => HoverParams::MOSS_HORNET,
+        NpcKind::Moth => HoverParams::MOTH,
+        // The `Hover` arm only ever receives the kinds above.
+        _ => HoverParams::EATER_OF_SOULS,
+    }
+}
+
+/// The aiStyle-22 kind table (I2-3). `NPC.cs:24666-25234` is ONE body with
+/// the per-type rows; the EIGHT kinds the module `npc_ai_style22.rs` ports
+/// (Pixie/Wraith/Gastropod/IceElemental/FloatyGross/Reaper/IchorSticker +
+/// Ghost) all reach it. Ghost rides its dedicated `npc_ai_ghost` machine
+/// (the 316 rows only); the other seven ride `ai_022_arm` verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Style22Arm {
+    Poltergeist,
+    Drippler,
+    Ghost,
+    Eight(i32),
+    Unhandled,
+}
+
+/// Map every aiStyle-22 kind to its arm. The coverage test asserts no
+/// style-22 kind returns `Unhandled` (the I2-3 regression).
+fn style22_arm(kind: NpcKind) -> Style22Arm {
+    match kind {
+        NpcKind::Poltergeist => Style22Arm::Poltergeist,
+        NpcKind::Drippler => Style22Arm::Drippler,
+        NpcKind::Ghost => Style22Arm::Ghost,
+        NpcKind::Pixie => Style22Arm::Eight(75),
+        NpcKind::Wraith => Style22Arm::Eight(82),
+        NpcKind::Gastropod => Style22Arm::Eight(122),
+        NpcKind::IceElemental => Style22Arm::Eight(169),
+        NpcKind::FloatyGross => Style22Arm::Eight(182),
+        NpcKind::Reaper => Style22Arm::Eight(253),
+        NpcKind::IchorSticker => Style22Arm::Eight(268),
+        _ => Style22Arm::Unhandled,
+    }
+}
+
 impl Npc {
     /// `NPC.EncourageDespawn` (`NPC.cs:7249-7256`): only ever LOWERS the
     /// `timeLeft` window — a later arm cannot extend it.
@@ -7232,10 +7328,13 @@ impl Npc {
             // (`Next(5,20)` + the В±20 jitter pair, `:50761`/`:50784-50785`)
             // were SKIPPED by the kind-arm entry (no rng), desyncing the
             // UpdateNPCs stream every tick.
-            5 if !matches!(self.kind, NpcKind::Corruptor) => {
-                // W4-d35 (C): the data-only Corruptor skips the aiStyle-5
-                // family (it would run AI); it falls through to
-                // `update_kind_ai`'s `_ => {}` no-op until the AI wave.
+            5 => {
+                // I2-2: the guard passes EVERY aiStyle-5 kind (the C# has
+                // one body with per-type rows); the kind table `style5_arm`
+                // sends Corruptor to its data-only no-op and every other
+                // kind to its machine. A future kind returns Unhandled and
+                // no-ops (never the old `unreachable!` panic); the coverage
+                // test pins the table.
                 self.ai_005_hover_family(world, player, rng, dust, dust_ctx)
             }
             // `if (this.aiStyle == 15) { this.AI_015_KingSlime(); return; }`
@@ -7312,20 +7411,34 @@ impl Npc {
             }
             7 => self.ai_007_town_family(world, player, rng),
             // `else if (this.aiStyle == 22)` (`NPC.cs:24666-25234`) вЂ” the
-            // ghost/hover family (TEN vanilla members). W4-d24 census:
-            // the TWO ported kinds ride their landed machines here
-            // (verify-only вЂ” the S1-F-13b2 slice C / S1-D-3z machines
-            // are unchanged); the EIGHT unported members' verbatim arm
-            // lives in `npc_ai_style22.rs` (UNWIRED until their kinds
-            // land). The kind arms below become unreachable markers.
-            22 => match self.kind {
-                NpcKind::Poltergeist => {
+            // ghost/hover family (TEN vanilla members). The TWO landed
+            // machines (Poltergeist/Drippler) ride their modules; I2-3 wires
+            // the remaining eight: Ghost through its dedicated
+            // `npc_ai_ghost` machine, the seven others through the verbatim
+            // `npc_ai_style22::ai_022_arm`. The route table (`style22_arm`)
+            // is total over the style's kinds — a future kind no-ops rather
+            // than hitting the old `unreachable!` (the coverage test pins
+            // it).
+            22 => match style22_arm(self.kind) {
+                Style22Arm::Poltergeist => {
                     crate::npc_ai_poltergeist::poltergeist_ai(self, world, player, rng)
                 }
-                NpcKind::Drippler => {
+                Style22Arm::Drippler => {
                     crate::npc_ai_drippler::drippler_ai(self, world, player, rng)
                 }
-                _ => unreachable!("only the ported aiStyle-22 kinds reach the axis arm"),
+                // I2-3: the 316 rows have their own faithful machine.
+                Style22Arm::Ghost => self.update_ghost(world, player, rng),
+                // I2-3: the seven remaining vanilla aiStyle-22 kinds
+                // `npc_ai_style22.rs` ports (Pixie/Wraith/Gastropod/
+                // IceElemental/FloatyGross/Reaper/IchorSticker).
+                Style22Arm::Eight(ty) => {
+                    self.ai_022_eight(ty, world, player, rng, dust, dust_ctx)
+                }
+                // A future aiStyle-22 kind: no-op in release, a debug-test
+                // canary; the coverage test pins the table.
+                Style22Arm::Unhandled => {
+                    debug_assert!(false, "{:?} has no aiStyle-22 family arm", self.kind);
+                }
             },
             // `if (this.aiStyle == 9) { ... }` (`NPC.cs:21377-21571`) -
             // S1-D-3: the caster-sphere family (25/30+665/33) rides the
@@ -7336,10 +7449,13 @@ impl Npc {
             // the ftw tables, EncourageDespawn(100), the alpha/spin
             // writes); the census fix is the ctor's SetDefaults alpha
             // rows (25/30/665 в†’ 100, 33 в†’ 255), not the arm.
-            9 if !matches!(self.kind, NpcKind::VileSpit) => {
-                // W4-d35 (F): the data-only VileSpit skips the aiStyle-9
-                // family (it would run AI); it falls through to
-                // `update_kind_ai`'s `_ => {}` no-op until the AI wave.
+            9 => {
+                // I2-1: the guard passes EVERY aiStyle-9 kind. The C# body
+                // (`NPC.cs:21377-21571`) has the Vile Spit (112/666) rows
+                // inline; `sphere_family_step` already ports them (the
+                // `vile_spit_counter_tick` + the solid-tile death), so the
+                // old `!VileSpit` exclusion only produced the
+                // `update_kind_ai` `unreachable!` panic.
                 self.ai_009_sphere_family(world, player, rng, dust, dust_ctx)
             }
             // `else if (this.aiStyle == 10)` (`NPC.cs:21572-21918`) — the
@@ -11670,34 +11786,40 @@ impl Npc {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        match self.kind {
+        match style5_arm(self.kind) {
             // The type-5 branch (`NPC.cs:50379-50383` + `:50418-50916`):
             // the servant's snapped-aim machine (S1-D-3k) + the `:50708`
             // Next(40) dust gate and the dawn flee (W4-d22).
-            NpcKind::ServantOfCthulhu => {
+            Style5Arm::Servant => {
                 self.update_servant_of_cthulhu(world, player, rng, dust, dust_ctx)
             }
-            NpcKind::EaterOfSouls => {
-                self.update_hover(world, player, HoverParams::EATER_OF_SOULS, rng, dust, dust_ctx)
-            }
-            NpcKind::Hornet => {
-                self.update_hover(world, player, HoverParams::HORNET, rng, dust, dust_ctx)
-            }
-            NpcKind::MeteorHead => {
-                self.update_hover(world, player, HoverParams::METEOR_HEAD, rng, dust, dust_ctx)
+            // The shared hover body with the kind's `HoverParams` row: the
+            // Eater (6), the Hornet (42), the Meteor Head (23), the
+            // BloodSquid (619), the Parrot (252), the Hornet variants
+            // (231-235), the Crimera (173), the Moss Hornet (176) and the
+            // Moth (205).
+            Style5Arm::Hover => {
+                let params = style5_hover_params(self.kind);
+                self.update_hover(world, player, params, rng, dust, dust_ctx)
             }
             // The Queen Bee's volley bees вЂ” `AI_005_EaterOfSouls`'s
             // type-210/211 branch (`NPC.cs:50384-50413`): num 5, num2
             // 0.1В·num3 with the (ai[1]-60)/60 ramp and the В±6 clamps.
-            NpcKind::Bee | NpcKind::BeeSmall => {
-                self.update_bee_hover(world, player, rng, dust, dust_ctx)
-            }
+            Style5Arm::Bee => self.update_bee_hover(world, player, rng, dust, dust_ctx),
             // The Probe (139): its laser/rotation arm runs in the sim's
             // `update_destroyers` pass (`npc_ai_style37::probe_step` вЂ” the
             // shot needs the hostile-shot seam); the per-NPC step is the
             // family no-op (the Destroyer precedent).
-            NpcKind::Probe => {}
-            _ => unreachable!("only aiStyle-5 kinds reach the family arm"),
+            Style5Arm::Probe => {}
+            // The W4-d35 data-only Corruptor (94): the C# 94 rows are the
+            // unported AI wave's, so it keeps the no-op.
+            Style5Arm::DataOnly => {}
+            // A future aiStyle-5 kind: no-op in release, a debug-test canary
+            // (the old `unreachable!`'s role); the coverage test pins the
+            // table.
+            Style5Arm::Unhandled => {
+                debug_assert!(false, "{:?} has no aiStyle-5 family arm", self.kind);
+            }
         }
     }
 
@@ -21065,6 +21187,69 @@ impl Npc {
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
         let (w, h) = self.size();
+        // I2-2 (review P1) вЂ” `AI_005_EaterOfSouls`'s BloodSquid head block
+        // (`NPC.cs:50254-50292`): the daytime rise + `EncourageDespawn(60)`,
+        // the alpha-255 first-tick launch with its 35-dust burst, the -15
+        // fade and the 2-dust trail while `alpha != 0`. Each dust is a
+        // `NewDustDirect` (`Dust.cs:65-73` = `NewDust` + the NaN guard): the
+        // pool rolls the 6 stock draws and the C# then adds the two
+        // `NextFloat` scale/fadeIn draws (`:50270-50271`/`:50286-50287`).
+        if self.kind == NpcKind::BloodSquid {
+            if world.day_time {
+                self.vy -= 0.3;
+                self.encourage_despawn(60);
+            }
+            if self.alpha == 255 {
+                self.sprite_dir = self.facing;
+                self.vy = -6.0;
+                // `:50266-50273` вЂ” the 35-dust launch burst.
+                for _ in 0..35 {
+                    let idx = dust.new_dust_direct(
+                        rng,
+                        dust_ctx,
+                        world,
+                        Vec2::new(self.x, self.y),
+                        w as i32,
+                        h as i32,
+                        5,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let d = dust.slot_mut(idx);
+                    d.scale = 1.0 + rng.next_float() * 0.5;
+                    d.fade_in = 1.5 + rng.next_float() * 0.5;
+                    d.velocity += Vec2::new(self.vx, self.vy) * 0.5;
+                }
+            }
+            // `:50275-50279` вЂ” the -15 fade (u8 saturating form).
+            self.alpha = self.alpha.saturating_sub(15);
+            if self.alpha != 0 {
+                // `:50280-50290` вЂ” the 2-dust trail while fading.
+                for _ in 0..2 {
+                    let idx = dust.new_dust_direct(
+                        rng,
+                        dust_ctx,
+                        world,
+                        Vec2::new(self.x, self.y),
+                        w as i32,
+                        h as i32,
+                        5,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let d = dust.slot_mut(idx);
+                    d.scale = 1.0 + rng.next_float() * 0.5;
+                    d.fade_in = 1.5 + rng.next_float() * 0.5;
+                    d.velocity += Vec2::new(self.vx, self.vy) * 0.3;
+                }
+            }
+        }
         // This tick's `Entity.wet` (the `is_wet` pass, the `update_cave_bat`
         // convention вЂ” the C# latches it in UpdateCollision, a tick later;
         // the documented stand-in granularity, ANALYSIS "The bat/fish
@@ -21092,6 +21277,58 @@ impl Npc {
                 crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
             }
             self.hornet_stinger_ladder(world, player, target, rng);
+        } else if matches!(
+            self.kind,
+            // I2-2: the remaining `:50726-50812` tail arms — the Moth's own
+            // wet buoyancy (`:50726-50738`) and the Hornet variants' wet +
+            // stinger volley (`:50739-50812`). The base Hornet above keeps
+            // its landed `hornet_stinger_ladder`; these kinds previously hit
+            // the family `unreachable!`.
+            NpcKind::Moth
+                | NpcKind::MossHornet
+                | NpcKind::HornetFatty
+                | NpcKind::HornetHoney
+                | NpcKind::HornetLeafy
+                | NpcKind::HornetSpikey
+                | NpcKind::HornetStingy
+        ) {
+            let env = crate::npc_ai_style5::Style5TailEnv {
+                world,
+                players: &[cand],
+                ticker: 0,
+                get_good_world: world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                target_is_player: true,
+                target_center: (pcx, pcy),
+                target_stealth: player.stealth,
+                target_item_animation: player.frame_inputs.swing_anim as i32,
+                net_mode: 0,
+            };
+            let out = crate::npc_ai_style5::style5_tail(self, &env, rng);
+            if let Some(s) = out.shot {
+                self.wants_hostile_shot.push((
+                    crate::projectile::STINGER,
+                    s.x,
+                    s.y,
+                    s.vx,
+                    s.vy,
+                    s.damage,
+                ));
+            }
+            for (_style, x, y) in out.sounds {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::Item17,
+                    x,
+                    y,
+                });
+            }
+        }
+        // `:50876-50904` вЂ” the BloodSquid's localAI volley (inside the C#'s
+        // `Main.netMode != 1`, after the stinger block and before the dawn
+        // flee).
+        if self.kind == NpcKind::BloodSquid {
+            self.blood_squid_attack(world, player, rng);
         }
         crate::npc_ai::hover_flee(self, world, target, params);
         // `NPC.cs:90490-90498` вЂ” the integration tail.
@@ -21100,6 +21337,106 @@ impl Npc {
         } else {
             self.integrate_flyer_collision(world);
         }
+    }
+
+    /// `AI_005_EaterOfSouls`'s BloodSquid localAI volley
+    /// (`NPC.cs:50876-50904`): `localAI[0]` (a `justHit` adds +10), `++` per
+    /// tick; at `>= 120` with `targetData.Type != None`, the firing-distance
+    /// rect and `Collision.CanHit` passing, a target within 400 px makes the
+    /// squid bolt away (`velocity = -DirectionTo(target.Center.X,
+    /// target.Position.Y) * 5`) and fires the 811 BloodShot (`DirectionTo` of
+    /// the jittered `target.Center.X + Next(-100,101)`,
+    /// `target.Position.Y + Next(-100,101)`, ×15, dmg 35, kb 1); every
+    /// refusal sets `localAI[0] = 50`. The two `Next(-100,101)` draws ride
+    /// the NPC stream here, exactly the C# order (X then Y).
+    fn blood_squid_attack(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+    ) {
+        // `!flag` — the C# `flag` is `player.dead`.
+        if player.hp <= 0 {
+            return;
+        }
+        // `:50878-50882` — the justHit +10 and the per-tick counter.
+        if self.just_hit {
+            self.local_ai[0] += 10.0;
+        }
+        self.local_ai[0] += 1.0;
+        if self.local_ai[0] < 120.0 {
+            return;
+        }
+        // `:50885` — `targetData.Type != None`: with no live target (the
+        // 255 sentinel) `GetTargetData` reports `None`, the inner gate
+        // falls through and the refusal sets `localAI[0] = 50` (no bolt,
+        // no shot). The solo port's only valid target is the player slot.
+        if self.target > 254 {
+            self.local_ai[0] = 50.0;
+            return;
+        }
+        let (w, h) = self.size();
+        let (cx, cy) = self.center();
+        // `:50885` — `(targetData.Type != None) & flag2` + `CanHit`. The
+        // solo target is always the player slot; `flag2` is
+        // `AI_GlobalFiringDistanceCheck(Center, player.Center)`.
+        let flag2 = crate::npc_ai_bat::global_firing_distance_check(
+            (cx, cy),
+            player.center(),
+        );
+        let can_hit = crate::projectile::can_hit(
+            world,
+            self.x,
+            self.y,
+            w,
+            h,
+            player.x,
+            player.y,
+            crate::player::WIDTH,
+            crate::player::HEIGHT,
+        );
+        let (pcx, pcy) = player.center();
+        let in_range = (cx - pcx).hypot(cy - pcy) < 400.0;
+        if !(flag2 && can_hit && in_range) {
+            self.local_ai[0] = 50.0;
+            return;
+        }
+        // `:50889` — the bolt-away: `-DirectionTo(Center.X, Position.Y) * 5`.
+        let (tx, ty) = (pcx, player.y);
+        let (dx, dy) = (tx - cx, ty - cy);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len > 0.0 {
+            self.vx = -(dx / len) * 5.0;
+            self.vy = -(dy / len) * 5.0;
+        }
+        self.net_update = true;
+        self.local_ai[0] = 0.0;
+        // `:50892` — the 811 BloodShot aim jitter (X then Y draws) and the
+        // ×15 normalize from the squid's centre.
+        let jx = pcx + rng.next_range(-100, 101) as f32;
+        let jy = player.y + rng.next_range(-100, 101) as f32;
+        let (pdx, pdy) = (jx - cx, jy - cy);
+        let plen = (pdx * pdx + pdy * pdy).sqrt();
+        let (pvx, pvy) = if plen > 0.0 {
+            (pdx / plen * 15.0, pdy / plen * 15.0)
+        } else {
+            (0.0, 0.0)
+        };
+        // `ProjectileID.BloodShot` 811, dmg 35, kb 1 (`NPC.cs:50892`). The
+        // `HostileShotAi` seam carries the damage; the `kb = 1f` rides the
+        // sim drain's 811 special case (the Djinn-curse precedent) and the
+        // 811 data row is the `SetDefaults` arm (`Projectile.cs:7925-7938`).
+        self.wants_hostile_shot_ai.push(HostileShotAi {
+            kind: crate::projectile::BLOOD_SHOT,
+            x: cx,
+            y: cy,
+            vx: pvx,
+            vy: pvy,
+            damage: 35,
+            ai0: 0.0,
+            ai1: 0.0,
+            scale: None,
+        });
     }
 
     /// Goblin Summoner (471). C# `NPC.cs:15728` SetDefaults aiStyle 3 and the
@@ -22152,6 +22489,80 @@ impl Npc {
     /// noTileCollide integration; the flee drift draws one Next(-1, 2).
     fn update_ghost(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         crate::npc_ai_ghost::ghost_ai(self, world, player, rng);
+    }
+
+    /// I2-3 — the SEVEN remaining vanilla aiStyle-22 kinds the
+    /// `npc_ai_style22.rs` module ports (Pixie 75, Wraith 82, Gastropod 122,
+    /// IceElemental 169, FloatyGross 182, Reaper 253, IchorSticker 268).
+    /// The module is the verbatim `NPC.cs:24666-25234` machine with the
+    /// per-type rows; it does NOT integrate, so this seam owns the C#'
+    /// `UpdateCollision` tail (`NPC.cs:90490-90498`, the `update_hover`
+    /// convention): the three noTileCollide kinds (82/182/253) fly raw, the
+    /// four colliders ride `integrate_flyer_collision`. The effect queues
+    /// drain onto the port seams: shots → `wants_hostile_shot_ai`, the
+    /// Ghost's NPCDeath55 + the Pixie's case-27 chirp → `wants_sound`,
+    /// lights → `wants_ai_light`, `EncourageDespawn(10)` → the timer, the
+    /// Ghost deactivation → the hp-0 fold.
+    fn ai_022_eight(
+        &mut self,
+        ty: i32,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        let ctx = crate::npc_ai_style22::Ai22Ctx {
+            players: &[cand],
+            just_hit: self.just_hit,
+            // `NPC.confused` — the 268 Ichor shot gate (`:24930`); the port
+            // folds the Confused (31) buff (the Gangsta/Goblin Summoner
+            // convention).
+            confused: self.buffs.find_buff_index(31).is_some(),
+            // `Main.EverLastingTicker` is not plumbed into `Npc::update`
+            // (the zombie convention).
+            ticker: 0,
+        };
+        let (w, h) = self.size();
+        self.wet = is_wet(world, self.x, self.y, w, h);
+        // The module carries the Ghost's opacity through this seam; the seven
+        // kinds here never touch it, but the signature needs a slot.
+        let mut opacity = 1.0f32;
+        let fx = crate::npc_ai_style22::ai_022_arm(
+            ty, self, world, &ctx, rng, dust, dust_ctx, &mut opacity,
+        );
+        self.wants_hostile_shot_ai.extend(fx.shots);
+        for (style, x, y) in fx.sounds {
+            let cue = match style {
+                // `:24693` — the Ghost's NPCDeath55.
+                55 => Some(NpcSoundCue::NpcDeath55),
+                // `:24853-24856` — the Pixie's case-27 wing-hum chirp.
+                27 => Some(NpcSoundCue::PixieChirp),
+                _ => None,
+            };
+            if let Some(cue) = cue {
+                self.wants_sound.push(NpcSoundRequest { cue, x, y });
+            }
+        }
+        self.wants_ai_light.extend(fx.lights);
+        if let Some(ticks) = fx.encourage_despawn {
+            self.encourage_despawn(ticks);
+        }
+        if fx.deactivate {
+            self.hp = 0;
+        }
+        // `NPC.cs:90490-90498` — the integration tail. The noTileCollide
+        // kinds (82/182/253/316; now in the data table) take the raw move;
+        // the rest collide.
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        if self.kind.no_tile_collide() {
+            self.x += self.vx;
+            self.y += self.vy;
+        } else {
+            self.integrate_flyer_collision(world);
+        }
     }
 
     /// W4-d38 — the Raven (301) through the aiStyle-17 arm
@@ -37404,7 +37815,267 @@ mod tests {
         NpcKind::MagmaSnail,
     ];
 
+    /// I2-1 / I2-2 / I2-3 — the aiStyle family-arm coverage regression.
+    /// Iterates the FULL 688-kind `from_u16` roster (not just the 512-kind
+    /// `ALL_KINDS` spine — `Crimera`/`MossHornet`/`Moth`/`SolarFlare`/
+    /// `VileSpitEoW`/`ChaosBallTim`/`VileSpitEaterOfWorlds`/`FloatyGross`/
+    /// `IceElemental` live outside it), computes `ai_style()` and asserts the
+    /// three family guards route EVERY kind with that style to a real arm.
+    /// Before the fix the style-5 guard excluded only Corruptor
+    /// (BloodSquid/Parrot/Hornets/Crimera/MossHornet/Moth hit the family
+    /// `unreachable!`), style-9 excluded VileSpit (the `update_kind_ai`
+    /// `unreachable!`), and style-22 accepted only Poltergeist/Drippler
+    /// (Ghost/Reaper/IchorSticker + the five other vanilla members panicked).
+    #[test]
+    fn i2_style_axis_family_guards_cover_every_kind() {
+        let mut roster: Vec<NpcKind> = (0..=u16::MAX)
+            .filter_map(NpcKind::from_u16)
+            .collect();
+        roster.sort_by_key(|k| k.to_u16());
+        roster.dedup();
+        assert_eq!(roster.len(), 688, "the full from_u16 roster");
+        let mut gaps = Vec::new();
+        for kind in roster {
+            match kind.ai_style() {
+                // I2-2: every aiStyle-5 kind has an arm (Corruptor is the
+                // explicit data-only no-op, not Unhandled).
+                5 if style5_arm(kind) == Style5Arm::Unhandled => gaps.push((kind, 5u8)),
+                // I2-1: style 9 is unguarded — the family body owns the
+                // Vile Spits (112/666) inline.
+                9 => {}
+                // I2-3: every aiStyle-22 kind has an arm.
+                22 if style22_arm(kind) == Style22Arm::Unhandled => gaps.push((kind, 22u8)),
+                _ => {}
+            }
+        }
+        assert!(
+            gaps.is_empty(),
+            "style-axis family arms missing (the old unreachable! panics): {gaps:?}"
+        );
+    }
 
+    /// I2-1 — VileSpit (112) now rides the aiStyle-9 arm instead of the
+    /// `update_kind_ai` `unreachable!`. Pins the counter tick, the type-18
+    /// dust (`:21553-21558` — the wrong else-25 type-6 arm would add a
+    /// `Next(-10, 6)` draw per spawn) and the exact `UpdateNPCs` stream via a
+    /// witness replay.
+    #[test]
+    fn i2_1_vile_spit_rides_the_style9_arm() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        let start = (100.0 * TILE_PX, 100.0 * TILE_PX);
+        let mut npc = Npc::new(NpcKind::VileSpit, start.0, start.1, 1, 0.0);
+        npc.target = 255;
+        npc.hp = npc.max_hp;
+        let (nw, nh) = npc.size();
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        assert_eq!(npc.ai[0], 0.0);
+        npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(npc.ai[0], 1.0, "the 112 counter tick (`NPC.cs:21472`)");
+        let mut types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        types.sort_unstable();
+        assert_eq!(types, vec![18, 18], "the 112 dust arm (`:21555`)");
+        // The witness: the only AI-stream draws are the two type-18 NewDust
+        // rolls (6 each at an empty pool). The type-6 arm's tweak draw adds
+        // one per spawn and would desync.
+        let mut witness = UnifiedRandom::new(7);
+        let mut wp = tr_core::particles::DustPool::new();
+        for _ in 0..2 {
+            wp.new_dust(
+                &mut witness,
+                &ctx,
+                &w,
+                glam::Vec2::new(start.0, start.1 + 2.0),
+                nw as i32,
+                nh as i32,
+                18,
+                npc.vx * 0.1,
+                npc.vy * 0.1,
+                80,
+                tr_core::particles::Color::default(),
+                1.3,
+            );
+        }
+        assert_eq!(rng.peek(), witness.peek(), "the dust draws stay exact");
+    }
+
+    /// I2-1 — the `ai[0] == 2` tick queues the `PlaySound(4, x, y, 9)` cry
+    /// (`NPC.cs:21478-21480`) at the moved position (the old dead helper).
+    #[test]
+    fn i2_1_vile_spit_cry_queues_on_the_second_tick() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        let mut npc = Npc::new(NpcKind::VileSpit, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        npc.target = 255;
+        npc.hp = npc.max_hp;
+        let mut rng = UnifiedRandom::new(9);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        // Tick 1: ai[0] 0->1 (no cry).
+        npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert!(!npc
+            .wants_sound
+            .iter()
+            .any(|r| r.cue == NpcSoundCue::NpcDeath(9)));
+        // Tick 2: ai[0] 1->2 — the double move + cry.
+        let before = (npc.x, npc.y);
+        npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(npc.ai[0], 2.0);
+        assert!(
+            npc.wants_sound
+                .iter()
+                .any(|r| r.cue == NpcSoundCue::NpcDeath(9)),
+            "the 112 cry queues at `:21480`"
+        );
+        assert!(
+            npc.x != before.0 || npc.y != before.1,
+            "the double move (`:21479`)"
+        );
+    }
+
+    /// I2-2 — every aiStyle-5 kind that previously hit the family
+    /// `unreachable!` now runs its machine. The `ai[0]` bob pins the drift
+    /// table: flag4 (176/231-235 + 619/42) every tick, num8 (205/173) past
+    /// 100 px, the Parrot (252) never.
+    #[test]
+    fn i2_2_style5_family_updates_every_hover_kind() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        for kind in [
+            NpcKind::BloodSquid,
+            NpcKind::Parrot,
+            NpcKind::Hornet,
+            NpcKind::HornetFatty,
+            NpcKind::HornetHoney,
+            NpcKind::HornetLeafy,
+            NpcKind::HornetSpikey,
+            NpcKind::HornetStingy,
+            NpcKind::Crimera,
+            NpcKind::MossHornet,
+            NpcKind::Moth,
+        ] {
+            let start = (100.0 * TILE_PX, 100.0 * TILE_PX);
+            let mut npc = Npc::new(kind, start.0, start.1, 1, 0.0);
+            npc.target = 255;
+            npc.hp = npc.max_hp;
+            let mut rng = UnifiedRandom::new(11);
+            for _ in 0..5 {
+                npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            }
+            assert!(
+                npc.x != start.0 || npc.y != start.1,
+                "{kind:?} (aiStyle 5) never moved"
+            );
+            // The player sits 16 tiles below: num7 > 100 for the num8 kinds.
+            let expected_bob = if kind == NpcKind::Parrot { 0.0 } else { 5.0 };
+            assert_eq!(npc.ai[0], expected_bob, "{kind:?} drift row");
+        }
+    }
+
+    /// I2-2 re-review — the BloodSquid's `localAI` volley
+    /// (`NPC.cs:50876-50904`): the `targetData.Type != None` gate refuses
+    /// with `localAI[0] = 50` when there is no live target (the 255
+    /// sentinel), and a valid target at `localAI[0] >= 120` fires the 811
+    /// BloodShot (dmg 35, the `KnockBack: 1f` rides the sim drain).
+    #[test]
+    fn i2_2_blood_squid_attack_needs_a_live_target_and_fires_811() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        player.hp = 100;
+        let mut npc = Npc::new(
+            NpcKind::BloodSquid,
+            100.0 * TILE_PX,
+            100.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        npc.hp = npc.max_hp;
+        let mut rng = UnifiedRandom::new(5);
+        // No target: the `:50885` gate refuses (no bolt, no shot).
+        npc.target = 255;
+        npc.local_ai[0] = 119.0;
+        npc.blood_squid_attack(&w, &player, &mut rng);
+        assert_eq!(npc.local_ai[0], 50.0, "no target -> localAI 50 (`:50885`)");
+        assert!(
+            npc.wants_hostile_shot_ai.is_empty(),
+            "no target must not fire"
+        );
+        // A live target at the 120 threshold fires the volley.
+        npc.target = 0;
+        npc.local_ai[0] = 119.0;
+        npc.blood_squid_attack(&w, &player, &mut rng);
+        assert_eq!(npc.local_ai[0], 0.0, "fired -> `localAI[0] = 0` (`:50891`)");
+        assert_eq!(npc.wants_hostile_shot_ai.len(), 1, "the 811 volley");
+        let shot = npc.wants_hostile_shot_ai[0];
+        assert_eq!(shot.kind, crate::projectile::BLOOD_SHOT, "ProjectileID 811");
+        assert_eq!(shot.damage, 35, "`Damage: 35` (`:50892`)");
+        // The bolt-away: the squid reverses its velocity (`:50889`).
+        assert!(npc.vx != 0.0 || npc.vy != 0.0, "the `-DirectionTo * 5` bolt");
+    }
+
+    /// I2-3 — every aiStyle-22 kind that previously hit the axis
+    /// `unreachable!` now runs its machine. The pins: the Ichor Sticker's
+    /// period counter, the Ice Elemental's alpha row, the Ghost's dwell
+    /// counter.
+    #[test]
+    fn i2_3_style22_family_updates_every_ghost_kind() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        for kind in [
+            NpcKind::Ghost,
+            NpcKind::Reaper,
+            NpcKind::IchorSticker,
+            NpcKind::Pixie,
+            NpcKind::Wraith,
+            NpcKind::Gastropod,
+            NpcKind::IceElemental,
+            NpcKind::FloatyGross,
+        ] {
+            let start = (100.0 * TILE_PX, 100.0 * TILE_PX);
+            let mut npc = Npc::new(kind, start.0, start.1, 1, 0.0);
+            npc.target = 255;
+            npc.hp = npc.max_hp;
+            let mut rng = UnifiedRandom::new(13);
+            for _ in 0..5 {
+                npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            }
+            assert!(
+                npc.x != start.0 || npc.y != start.1,
+                "{kind:?} (aiStyle 22) never moved"
+            );
+            match kind {
+                // `:24932` — `ai[3]++` every non-confused tick.
+                NpcKind::IchorSticker => assert_eq!(npc.ai[3], 5.0, "the 268 period"),
+                // `:24863` — the 169 alpha row.
+                NpcKind::IceElemental => assert_eq!(npc.alpha, 30, "the 169 alpha=30"),
+                // `:24747-24762` — the dwell counter climbs past the first
+                // anchor re-latch.
+                NpcKind::Ghost => assert!(npc.ai[2] >= 1.0, "the 316 dwell counter"),
+                _ => {}
+            }
+        }
+    }
+
+    /// I2-3 / flag30 — the Ghost's far-target arm
+    /// (`NPC.cs:24703-24710`) sets `EncourageDespawn(10)` (and force-fall);
+    /// the old machine dropped it.
+    #[test]
+    fn i2_3_ghost_far_target_encourages_despawn() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        player.x = 100.0 * TILE_PX + 4000.0;
+        let mut npc = Npc::new(NpcKind::Ghost, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        npc.target = 255;
+        npc.hp = npc.max_hp;
+        let mut rng = UnifiedRandom::new(17);
+        npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(npc.despawn_timer, 10, "the 316 far-arm despawn (`:24708`)");
+    }
 
     #[test]
     fn the_protocol_id_space_round_trips_every_kind() {

@@ -10776,7 +10776,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // a box off).
         let (sx, sy) = new_projectile_pos(shot.kind, shot.x, shot.y);
         // W4-f42 \u2014 the Djinn curse passes KnockBack 1f (`NPC.cs:21155`).
-        let kb = if shot.kind == crate::projectile::DESERT_DJINN_CURSE {
+        // I2-2 re-review: the BloodSquid's 811 volley also passes
+        // `KnockBack: 1f` (`NPC.cs:50892`).
+        let kb = if shot.kind == crate::projectile::DESERT_DJINN_CURSE
+            || shot.kind == crate::projectile::BLOOD_SHOT
+        {
             1.0
         } else {
             0.0

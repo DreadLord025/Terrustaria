@@ -584,15 +584,23 @@ pub struct HoverParams {
 /// `ai[0]` counter's ±0.023 nudges on the velocity, ahead of the approach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoverDrift {
-    /// Outside both sets — no drift (the servant, the Meteor Head).
+    /// Outside both sets — no drift (the servant, the Meteor Head, the
+    /// Parrot).
     None,
-    /// `num8` (the Eater of Souls, 6): the arm runs only when the raw aim
-    /// distance `num7 > 100` (`:50450`), and the near pass (`num7 < 150`,
-    /// `:50474-50478`) blends the velocity toward the aim by ×0.007.
+    /// `num8` (the Eater of Souls 6, the Crimera 173): the arm runs only
+    /// when the raw aim distance `num7 > 100` (`:50450`), and the near pass
+    /// (`num7 < 150`, `:50474-50478`) blends the velocity toward the aim by
+    /// ×0.007 (both are in the `:50474` list).
     EaterOfSouls,
-    /// `flag4` (the Hornet 42, the bees 210/211): the arm runs every tick
-    /// (`(num7 > 100) | flag4` is unconditionally true); no near pass (the
-    /// `:50474` type list holds only 6/94/173/619).
+    /// `num8` WITHOUT the near pass (the Moth 205 — in `num8` but not in
+    /// the `:50474` `{6, 94, 173, 619}` list): the arm runs only when
+    /// `num7 > 100`, no close blend.
+    Num8,
+    /// `flag4` (the Hornet 42, the bees 210/211, the BloodSquid 619's
+    /// `bob_drift` block, the Hornet variants 231-235, the Moss Hornet
+    /// 176): the arm runs every tick (`(num7 > 100) | flag4` is
+    /// unconditionally true); no near pass (the `:50474` type list holds
+    /// only 6/94/173/619).
     Flag4,
 }
 
@@ -729,10 +737,22 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        drift: HoverDrift::None,
-        wet: HoverWet::None,
-        dust: None,
-        dawn_exempt: false,
+        // I2-2 review: the Crimera (173) is in `num8` (`:50445`) — the bob
+        // runs at `num7 > 100` and the near blend at `num7 < 150` (the
+        // `{6,94,173,619}` `:50474` list).
+        drift: HoverDrift::EaterOfSouls,
+        // 173 IS in the `:50714` wet row (the Eater of Souls' −0.3 lift).
+        wet: HoverWet::EaterOfSouls,
+        // I2-2 census: 173 is NOT on the `:50695` exclusion list, so it
+        // rolls the per-tick `Next(20)` gate; the `:50698` override makes
+        // its dust type 5 (`num16 = 5`).
+        dust: Some(HoverDust {
+            gate: 20,
+            dust_type: 5,
+            use_npc_scale: true,
+        }),
+        // 173 IS on the `:50906` dawn-flee exemption list.
+        dawn_exempt: true,
     };
     /// W4-d36 — the Moss Hornet (176, `NPC.cs:50369-50372`: num 4 / num2
     /// 0.017): flag5 TRUE — FIX vs the in-flight stash, which carried
@@ -751,10 +771,14 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        drift: HoverDrift::None,
+        // I2-2 review: 176 is in `flag4` (`:50446`) — the bob runs EVERY
+        // tick. The wet lift is the `:50739-50751` Hornet-family row, owned
+        // by `style5_tail` (not `params.wet`).
+        drift: HoverDrift::Flag4,
         wet: HoverWet::None,
         dust: None,
-        dawn_exempt: false,
+        // 176 IS on the `:50906` dawn-flee exemption list.
+        dawn_exempt: true,
     };
     /// W4-d36 — the Moth (205, `NPC.cs:50364-50367`: num 3.25 / num2
     /// 0.018): flag5 true (outside the `:50447` exclusion set), the ×0.7
@@ -771,10 +795,15 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        drift: HoverDrift::None,
+        // I2-2 review: 205 is in `num8` (`:50445`) — the bob runs at
+        // `num7 > 100`; 205 is NOT in the `:50474` near-blend list, so no
+        // close blend. The wet lift is `:50726-50738`, owned by
+        // `style5_tail`.
+        drift: HoverDrift::Num8,
         wet: HoverWet::None,
         dust: None,
-        dawn_exempt: false,
+        // 205 IS on the `:50906` dawn-flee exemption list.
+        dawn_exempt: true,
     };
     /// The Meteor Head (type 23; `NPC.cs:50374-50377`: num 1, num2 0.03).
     /// `flag5` is true for it, it flies through the tiles (`SetDefaults`
@@ -821,8 +850,11 @@ impl HoverParams {
         bob_drift: true,
         close_boost: true,
         hover_rise: true,
+        // 619's bob is `flag4` (`:50446`) and carries the <150 near blend
+        // (`:50474`); the legacy `bob_drift` block above models that pair.
         drift: HoverDrift::None,
-        wet: HoverWet::None,
+        // I2-2 review: 619 IS in the `:50714` wet row (the −0.3 lift).
+        wet: HoverWet::EaterOfSouls,
         dust: None,
         dawn_exempt: true,
     };
@@ -844,7 +876,10 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        drift: HoverDrift::None,
+        // I2-2 review: 231 is in `flag4` (`:50446`) — the bob runs every
+        // tick. The wet lift is the `:50739-50751` family row
+        // (`style5_tail`).
+        drift: HoverDrift::Flag4,
         wet: HoverWet::None,
         dust: None,
         dawn_exempt: true,
@@ -863,7 +898,10 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        drift: HoverDrift::None,
+        // I2-2 review: 232-235 are in `flag4` (`:50446`) — the bob runs
+        // every tick. The wet lift is the `:50739-50751` family row
+        // (`style5_tail`).
+        drift: HoverDrift::Flag4,
         wet: HoverWet::None,
         dust: None,
         dawn_exempt: true,
@@ -886,17 +924,13 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // W4-d22: type 23 is in neither drift set nor any wet row; it IS
-        // on the `:50656` bounce list, so the `:50695` Next(20) gate
-        // spawns type-18 dust at `this.color`/`this.scale`; type 23 is on
-        // the dawn-flee exemption list (`:50906`).
+        // I2-2 census: type 252 is NOT on the `:50656` bounce list and is
+        // explicitly excluded from both dust arms (`:50695`'s list and
+        // `:50708`'s `type != 252` gate) — no dust, no draw. 252 IS on the
+        // dawn-flee exemption list (`:50906`).
         drift: HoverDrift::None,
         wet: HoverWet::None,
-        dust: Some(HoverDust {
-            gate: 20,
-            dust_type: 18,
-            use_npc_scale: true,
-        }),
+        dust: None,
         dawn_exempt: true,
     };
 }
@@ -923,6 +957,33 @@ pub struct HoverTarget {
 /// `(int)(value / 8f) * 8`.
 pub(crate) fn snap8(value: f32) -> f32 {
     ((value / 8.0) as i32 * 8) as f32
+}
+
+/// `:50656`'s bounce-list membership: 6/619/23/42/94/139/173/176/205/
+/// 210/211/231-235. The Parrot (252) is NOT in it — the C# never enters
+/// the bounce block (and its dust arm is excluded at `:50695`/`:50708`),
+/// so it must not reflect off tiles. The noTileCollide entries (6/23) never
+/// latch `collideX/Y`, so the gate is inert for them (the C# shape).
+fn hover_in_bounce_list(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::EaterOfSouls
+            | NpcKind::BloodSquid
+            | NpcKind::MeteorHead
+            | NpcKind::Hornet
+            | NpcKind::Corruptor
+            | NpcKind::Probe
+            | NpcKind::Crimera
+            | NpcKind::MossHornet
+            | NpcKind::Moth
+            | NpcKind::Bee
+            | NpcKind::BeeSmall
+            | NpcKind::HornetFatty
+            | NpcKind::HornetHoney
+            | NpcKind::HornetLeafy
+            | NpcKind::HornetSpikey
+            | NpcKind::HornetStingy
+    )
 }
 
 /// `AI_005_EaterOfSouls`'s fly core (`NPC.cs:50418-50914`) — the AI-only
@@ -1035,6 +1096,7 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     let drift_runs = match params.drift {
         HoverDrift::None => false,
         HoverDrift::EaterOfSouls => num7 > 100.0,
+        HoverDrift::Num8 => num7 > 100.0,
         HoverDrift::Flag4 => true,
     };
     if params.drift != HoverDrift::None {
@@ -1120,7 +1182,7 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // precedent. `num14` = 0.4 for the types 6/173, 0.7 for the rest.
     // The noTileCollide kinds (6/23) never latch, so the arm is inert for
     // them — the C# shape kept verbatim.
-    if npc.collide_x {
+    if hover_in_bounce_list(npc.kind) && npc.collide_x {
         npc.net_update = true;
         npc.vx = npc.old_vx * -params.bounce;
         if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 2.0 {
@@ -1130,7 +1192,7 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
             npc.vx = -2.0;
         }
     }
-    if npc.collide_y {
+    if hover_in_bounce_list(npc.kind) && npc.collide_y {
         npc.net_update = true;
         npc.vy = npc.old_vy * -params.bounce;
         if npc.vy > 0.0 && npc.vy < 1.5 {
@@ -1156,6 +1218,30 @@ pub fn hover_dust_wet(
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
+    // `:50690-50693` — the BloodSquid (619) per-tick type-5 trail:
+    // `Dust.NewDust(position, width, height, 5, velocity.X*0.2f,
+    // velocity.Y*0.2f, 100)` then `velocity *= 0.5f`. It sits at the C# bounce
+    // block's tail (after the approach; before the wet lift), so it runs here
+    // ahead of the general dust gate.
+    if npc.kind == NpcKind::BloodSquid {
+        let idx = dust.new_dust(
+            rng,
+            dust_ctx,
+            world,
+            glam::Vec2::new(npc.x, npc.y),
+            w as i32,
+            h as i32,
+            5,
+            npc.vx * 0.2,
+            npc.vy * 0.2,
+            100,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        if idx != tr_core::particles::DUST_SENTINEL {
+            dust.slot_mut(idx).velocity *= 0.5;
+        }
+    }
     // `:50690-50713` — the per-tick dust gate. The bounce-list kinds
     // (6/23) roll `Next(20)`, the else arm (the servant) `Next(40)`; on 0
     // a dust spawns at (x, y + h*0.25) over width × (int)(h*0.5) at the
@@ -1249,84 +1335,18 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     }
 }
 
-/// W4-f4 — `AI_005_EaterOfSouls`'s dust gate (`NPC.cs:50656-50713`,
-/// sites 50702/50710). The `:50656` kind list splits the arms:
-///
-/// * the bounce-list kinds (6/619/23/42/94/139/173/176/205/210/211/
-///   231-235) roll `Next(20) == 0` (`:50695`) UNLESS the type is in the
-///   exclusion list 42/139/176/205/210/211/252/231-235 — of the ported
-///   kinds the Eater of Souls (6) and the Meteor Head (23) draw, the
-///   Hornet (42), the Probe (139) and the volley bees (210/211) draw
-///   NOTHING (the `&&` short-circuits before `Main.rand`). On 0 a dust
-///   spawns at `(x, y + h*0.25)` over `width × (int)(h*0.5)`, type 18
-///   (the `num16` default; the 173→5 override has no ported kind), the
-///   NPC's `velocity.X` and the literal 2f, alpha 75, `this.color`,
-///   `this.scale` (site 50702);
-/// * the else arm (the servant 5 — outside the `:50656` list) rolls
-///   `Next(40) == 0` (`:50708`, gated `type != 252`): type 5, the same
-///   box/velocity pair, the DEFAULT alpha 0 / colour / scale 1f (site
-///   50710 — the 7-arg overload, `Dust.cs:75`).
-///
-/// Both arms post `velocity.X *= 0.5` / `velocity.Y *= 0.1`. The colour
-/// census: NO hover kind ever writes `NPC.color` (the `SetDefaults`
-/// colour rows are the slimes -3..-10/1/16/537 and the rainbow slime's
-/// `AI_001_SetRainbowSlimeColor` only, `NPC.cs:7685-7753`/`:8583`/
-/// `:8975`/`:15869`/`:61727`) — `this.color` reads `default(Color)`
-/// (`:8526`), so the port passes `Color::default()` and models no
-/// colour field (the d22 census, cross-noted).
-///
-/// The gate draw rides the caller's `UpdateNPCs` stream EVERY tick the
-/// kind qualifies; the pool internals roll inside `new_dust` (types
-/// 18/5 hit no per-type tweak, `Dust.cs:214-252`). `bounced` = the
-/// `:50656` list membership; `excluded` = the `:50695` exclusion (only
-/// meaningful when `bounced`). The netOffset round trip
-/// (`:50689`/`:50706`) is zero single-player — dropped. The C# runs the
-/// gate AFTER the bounce and BEFORE the integration (`:90498`); the
-/// port's `hover_step` integrates inside, so the gate reads the
-/// post-move box (a one-tick position deviation of the stand-in; the
-/// velocity is the fresh post-approach value — exact). The d22
-/// fidelity wave owns the AI/integration split (ANALYSIS).
-pub fn hover_dust_gate(
-    npc: &Npc,
-    world: &World,
-    bounced: bool,
-    excluded: bool,
-    rng: &mut UnifiedRandom,
-    dust: &mut tr_core::particles::DustPool,
-    dust_ctx: &tr_core::particles::SpawnCtx,
-) {
-    let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    let pos = glam::Vec2::new(npc.x, npc.y + h * 0.25);
-    let (bw, bh) = (w as i32, (h * 0.5) as i32);
-    let idx = if bounced {
-        if excluded {
-            return; // `:50695`'s exclusion list — the gate never draws
-        }
-        // `:50695-50705` — the Next(20) gate, site 50702.
-        if rng.next_max(20) != 0 {
-            return;
-        }
-        dust.new_dust(
-            rng, dust_ctx, world, pos, bw, bh, 18,
-            npc.vx, 2.0, 75,
-            tr_core::particles::Color::default(), npc.scale,
-        )
-    } else {
-        // `:50708-50712` — the Next(40) gate, site 50710 (the 7-arg
-        // overload: alpha 0, default colour, scale 1f).
-        if rng.next_max(40) != 0 {
-            return;
-        }
-        dust.new_dust(
-            rng, dust_ctx, world, pos, bw, bh, 5,
-            npc.vx, 2.0, 0,
-            tr_core::particles::Color::default(), 1.0,
-        )
-    };
-    let dd = dust.slot_mut(idx);
-    dd.velocity.x *= 0.5;
-    dd.velocity.y *= 0.1;
-}
+// W4-f4 — `AI_005_EaterOfSouls`'s dust gate (`NPC.cs:50656-50713`, sites
+// 50702/50710) lives INLINE in [`hover_dust_wet`]: `params.dust` carries
+// the arm split (`HoverDust { gate, dust_type, use_npc_scale }` — the
+// bounce arm 18/Next(20)/`this.scale`, the servant else arm
+// 5/Next(40)/stock, and `None` for the `:50695` exclusion list). The old
+// `hover_dust_gate` helper was a dead duplicate (only the tests called
+// it); the I2-2 re-review removed it and retargeted the witnesses at the
+// live path. The colour census: no hover kind writes `NPC.color`
+// (`this.color` reads `default(Color)`, `:8526`), so the live path passes
+// `Color::default()`. The gate rides the caller's `UpdateNPCs` stream;
+// `new_dust`'s internals roll inside (types 18/5 hit no per-type tweak,
+// `Dust.cs:214-252`).
 
 // S1-D-3: the aiStyle-8 caster family (`CasterParams`/`CasterPhase`/
 // `caster_cycle`/`find_teleport_spot`) moved to `npc_ai_bat.rs` —
@@ -2095,6 +2115,8 @@ mod tests {
         }
         let p = HoverParams::BLOOD_SQUID;
         assert!(p.bob_drift && p.close_boost && p.hover_rise);
+    }
+
     /// W4-d22: the per-kind drift / wet / dust-gate / dawn-exemption rows
     /// re-read from `NPC.cs:50445-50447` (the num8/flag4 sets),
     /// `:50695-50712` (the dust gate), `:50714-50753` (the wet rows) and
@@ -2178,7 +2200,14 @@ mod tests {
                 dd.velocity.y *= 0.1;
                 fired += 1;
             }
-            hover_dust_gate(&npc, &w, true, false, &mut rng, &mut dust, &dctx);
+            hover_dust_wet(
+                &mut npc,
+                &w,
+                HoverParams::EATER_OF_SOULS,
+                &mut rng,
+                &mut dust,
+                &dctx,
+            );
             assert_eq!(rng, witness, "the gate ledger tick-by-tick");
         }
         assert!(fired > 0, "seed 42 fires the Next(20) gate within 60 ticks");
@@ -2227,7 +2256,14 @@ mod tests {
                 dd.velocity.y *= 0.1;
                 fired += 1;
             }
-            hover_dust_gate(&npc, &w, false, false, &mut rng, &mut dust, &dctx);
+            hover_dust_wet(
+                &mut npc,
+                &w,
+                HoverParams::SERVANT_OF_CTHULHU,
+                &mut rng,
+                &mut dust,
+                &dctx,
+            );
             assert_eq!(rng, witness, "the else-arm ledger tick-by-tick");
         }
         assert!(fired > 0, "seed 9 fires the Next(40) gate within 120 ticks");
@@ -2246,29 +2282,149 @@ mod tests {
         }
     }
 
-    /// W4-f4 — the `:50695` exclusion census: the Hornet (42), the Probe
-    /// (139) and the volley bees (210/211) are in the bounce list but
-    /// EXCLUDED — the gate draws NOTHING (the `&&` short-circuits before
-    /// Main.rand). The colour census: no hover kind writes NPC.color.
+    /// W4-f4 — the `:50695` exclusion census, on the LIVE path
+    /// ([`hover_dust_wet`]): the Hornet (42) is in the bounce list but
+    /// EXCLUDED — its `params.dust` is `None`, so the gate draws NOTHING
+    /// (the `&&` short-circuits before `Main.rand`). The Probe (139) and
+    /// the volley bees (210/211) never reach the hover body at all. The
+    /// non-excluded Eater of Souls is the positive control.
     #[test]
     fn w4_f4_the_excluded_hover_kinds_draw_nothing() {
         let w = ground();
         let dctx = crate::npc::permissive_dust_ctx(&w);
-        for kind in [NpcKind::Hornet, NpcKind::Probe, NpcKind::Bee, NpcKind::BeeSmall] {
-            let npc = Npc::new(kind, 100.0, 100.0, 1, 0.0);
-            let mut rng = UnifiedRandom::new(42);
-            let before = rng.peek();
-            let mut dust = tr_core::particles::DustPool::new();
-            for _ in 0..200 {
-                hover_dust_gate(&npc, &w, true, true, &mut rng, &mut dust, &dctx);
-            }
-            assert_eq!(rng.peek(), before, "{kind:?}: the exclusion draws nothing");
-            assert!((0..6000).all(|i| !dust.slot(i).active), "{kind:?}: no dust");
+        assert!(HoverParams::HORNET.dust.is_none(), "42 excluded (`:50695`)");
+        assert!(
+            HoverParams::EATER_OF_SOULS.dust.is_some(),
+            "6 draws the `:50695` arm"
+        );
+        let mut rng = UnifiedRandom::new(42);
+        let before = rng.peek();
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut hornet = Npc::new(NpcKind::Hornet, 100.0, 100.0, 1, 0.0);
+        for _ in 0..200 {
+            hover_dust_wet(
+                &mut hornet,
+                &w,
+                HoverParams::HORNET,
+                &mut rng,
+                &mut dust,
+                &dctx,
+            );
         }
+        assert_eq!(rng.peek(), before, "the Hornet exclusion draws nothing");
+        assert!((0..6000).all(|i| !dust.slot(i).active), "the Hornet: no dust");
+        // The positive control: the same seed/stream DOES fire the 6 arm.
+        let mut eos = Npc::new(NpcKind::EaterOfSouls, 100.0, 100.0, 1, 0.0);
+        for _ in 0..200 {
+            hover_dust_wet(
+                &mut eos,
+                &w,
+                HoverParams::EATER_OF_SOULS,
+                &mut rng,
+                &mut dust,
+                &dctx,
+            );
+        }
+        assert!(
+            (0..6000).any(|i| dust.slot(i).active),
+            "the Eater of Souls (`:50695` arm) draws"
+        );
     }
-}
 
+    /// I2-2 review — the drift rows: `flag4` (176/231-235) and `num8`
+    /// (205/173) must advance `ai[0]` on the C#'s gates; the Parrot (252,
+    /// in neither set) never drifts.
+    #[test]
+    fn i2_2_the_review_hover_kinds_run_the_csharp_drift() {
+        let w = ground();
+        let far = |npc: &Npc| HoverTarget {
+            center_x: npc.x + 400.0,
+            center_y: npc.y + 400.0,
+            top_y: npc.y + 400.0,
+            dead: false,
+        };
+        // flag4: every tick.
+        for (kind, params) in [
+            (NpcKind::HornetFatty, HoverParams::HORNET_FATTY),
+            (NpcKind::HornetHoney, HoverParams::HORNET_VARIANT),
+            (NpcKind::HornetStingy, HoverParams::HORNET_VARIANT),
+            (NpcKind::MossHornet, HoverParams::MOSS_HORNET),
+        ] {
+            let mut npc = Npc::new(kind, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            let target = far(&npc);
+            hover_step(&mut npc, &w, target, params);
+            assert_eq!(npc.ai[0], 1.0, "{kind:?} flag4 bob runs every tick");
+        }
+        // num8: >100 px only (205 and 173), no near-blend for 205.
+        for (kind, params) in [
+            (NpcKind::Moth, HoverParams::MOTH),
+            (NpcKind::Crimera, HoverParams::CRIMERA),
+        ] {
+            let mut far_npc = Npc::new(kind, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            let target = far(&far_npc);
+            hover_step(&mut far_npc, &w, target, params);
+            assert_eq!(far_npc.ai[0], 1.0, "{kind:?} num8 bob past 100 px");
+            let mut near_npc = Npc::new(kind, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            let (cx, cy) = near_npc.center();
+            let near = HoverTarget {
+                center_x: cx,
+                center_y: cy,
+                top_y: near_npc.y,
+                dead: false,
+            };
+            hover_step(&mut near_npc, &w, near, params);
+            assert_eq!(near_npc.ai[0], 0.0, "{kind:?} num8 bob gated at <100 px");
+        }
+        // The Parrot is in neither set.
+        let mut parrot = Npc::new(NpcKind::Parrot, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        let target = far(&parrot);
+        hover_step(&mut parrot, &w, target, HoverParams::PARROT);
+        assert_eq!(parrot.ai[0], 0.0, "the Parrot (252) never drifts");
+    }
 
+    /// I2-2 review — the `:50714` wet row (6/94/173/619) applies to the
+    /// Crimera and the BloodSquid, and the Parrot (252, absent from
+    /// `:50656`) never takes the tile bounce.
+    #[test]
+    fn i2_2_the_review_wet_rows_and_parrot_bounce() {
+        let w = ground();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        for (kind, params) in [
+            (NpcKind::Crimera, HoverParams::CRIMERA),
+            (NpcKind::BloodSquid, HoverParams::BLOOD_SQUID),
+        ] {
+            let mut npc = Npc::new(kind, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            npc.wet = true;
+            npc.vy = 5.0;
+            let mut rng = UnifiedRandom::new(3);
+            let mut dust = tr_core::particles::DustPool::new();
+            hover_dust_wet(&mut npc, &w, params, &mut rng, &mut dust, &dctx);
+            assert!(
+                (npc.vy - (5.0 * 0.95 - 0.3)).abs() < 1e-4,
+                "{kind:?} wet lift (got {})",
+                npc.vy
+            );
+        }
+        // The bounce gate: Hornet (42) reflects, Parrot (252) does not.
+        let bounce = |kind: NpcKind, params: HoverParams| {
+            let mut npc = Npc::new(kind, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            npc.vx = 10.0;
+            npc.old_vx = 10.0;
+            npc.collide_x = true;
+            npc.facing = 1;
+            let (cx, cy) = npc.center();
+            let target = HoverTarget {
+                center_x: cx,
+                center_y: cy,
+                top_y: npc.y,
+                dead: false,
+            };
+            hover_step(&mut npc, &w, target, params);
+            npc.vx
+        };
+        assert!(bounce(NpcKind::Hornet, HoverParams::HORNET) < 0.0, "42 bounces");
+        assert!(bounce(NpcKind::Parrot, HoverParams::PARROT) > 0.0, "252 does not bounce");
+    }
 }
 
 /// `AI_007_TownEntities`'s melee weapon presets (`NPC.cs:55004-55054`).
