@@ -47,8 +47,8 @@ pub use replace::{
 mod kill;
 pub use kill::{
     actuation_square_frame, actuation_square_frame_legacy, can_kill_tile, check_alch,
-    check_lily_pad, kill_tile, kill_tile_legacy, kill_tile_sound, kill_tile_with_chests,
-    pot_break_sound, solid_tile,
+    check_lily_pad, item_drop_chests, kill_tile, kill_tile_legacy, kill_tile_sound,
+    kill_tile_with_chests, pot_break_sound, solid_tile,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
     BulbSummonEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent, SoundCue,
     TileKill, TreeDropEvent,

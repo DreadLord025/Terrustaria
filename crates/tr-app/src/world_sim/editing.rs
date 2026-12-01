@@ -2330,6 +2330,12 @@ fn sync_mine_crack_state(app: &mut App, tx: i32, ty: i32) {
 }
 
 pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
+    // Rebuild the `Chest.CanDestroyChest` snapshot (the fixed-step head built
+    // one before the world phases; this covers the direct-call test rigs and
+    // the net replay's late chest edits) so `check_chest` / `can_kill_tile`
+    // see the live store on every path (`World::stocked_chests`; the player
+    // break also injects the closure directly).
+    sync_stocked_chests(app);
     // (Batch-H keep-one: the g79 `MouseOversClear` head-clear moved to the
     // ONE site at the `DoUpdateInWorld` head (`app/frame.rs`, the g81
     // position — `Main.cs:17035` runs before the whole player pass); the
@@ -8616,6 +8622,26 @@ pub(crate) fn chest_holds_items(app: &App) -> impl Fn(i32, i32) -> bool + '_ {
     }
 }
 
+/// `Chest.CanDestroyChest`'s occupied-anchor set, rebuilt from the live
+/// `world_chests` store into [`tr_core::World::stocked_chests`]. It is called
+/// at the fixed-step head (`world_step_head`, so the NPC/bomb/wiring/liquid
+/// phases of this tick see the store as of this frame's click cluster) and
+/// again at the head of [`update_editing`] (the direct-call test rigs and the
+/// net replay). That snapshot is what lets a destruction source with no `App`
+/// (a bomb's `explode_tiles`, a liquid spread, an NPC, wiring) honour both
+/// `CheckChest`'s support gate (`WorldGen.cs:57960`) and `CanKillTile`'s
+/// direct-break refusal (`:62313`) — the player break additionally injects
+/// the closure directly. The C# store is always live; the port's worst case
+/// is a store edit that bypasses both hooks, and no live path does that.
+pub(crate) fn sync_stocked_chests(app: &mut App) {
+    app.world.stocked_chests.clear();
+    for chest in &app.world_chests {
+        if chest.slots.iter().any(|s| s.count > 0) {
+            app.world.stocked_chests.insert(chest.tile);
+        }
+    }
+}
+
 /// Map one legacy `(sound id, style)` cue to the port's pinned asset + volume
 /// scale (`LegacySoundPlayer.PlaySound`, `LegacySoundPlayer.cs:360-1100`):
 /// the per-case asset family and the style's volume multiplier. The port pins
@@ -9088,21 +9114,15 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     if !edit::can_kill_tile(&app.world, tx, ty, chest_holds_items(app)) {
         return;
     }
-    // `AchievementsHelper.NotifyTileDestroyed` + the CustomInt "Pick"
-    // counter (BULLDOZER) — the destroyed tile feeds both rows.
+    // The destroyed tile's kind feeds `AchievementsHelper.NotifyTileDestroyed`
+    // + the CustomInt "Pick" counter (BULLDOZER), but the C# calls them
+    // AFTER the cell clear (`WorldGen.cs:63881-63884`), i.e. a survived TE
+    // break must not fire them — the notify is deferred past the kill below.
     let kind = app
         .world
         .tile(tx, ty)
         .filter(|t| t.active())
         .map(|t| t.kind);
-    if let Some(kind) = kind {
-        let _ = app
-            .achievements
-            .notify(achievements::CondKind::TileDestroyed(kind));
-        let _ = app
-            .achievements
-            .notify(achievements::CondKind::CustomInt("Pick", 10000));
-    }
     // The hit cell's frames — the C# `tileCache` of `KillTile_GetItemDrops`
     // (`WorldGen.cs:63964`): the per-cell drops read them after the tile is
     // already cleared (the planter-box style `frameY / 18`, the herb style
@@ -9162,13 +9182,30 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     let Some(kill) = kill else {
         return;
     };
+    // `AchievementsHelper.NotifyTileDestroyed` + the CustomInt "Pick" counter
+    // (BULLDOZER) — after the clear in C# (`:63881-63884`), so a survived TE
+    // break (the cell still stands) fires neither.
+    if !kill.survived {
+        if let Some(kind) = kind {
+            let _ = app
+                .achievements
+                .notify(achievements::CondKind::TileDestroyed(kind));
+            let _ = app
+                .achievements
+                .notify(achievements::CondKind::CustomInt("Pick", 10000));
+        }
+    }
     // The lazy kill-on-break sign record sweep (`WorldGen.CheckSign`'s
     // destroy tail, `WorldGen.cs:43686-43689` — W4-f22): a broken sign
     // tile loses its record at the frame-decoded origin; the open/hover
     // indices remap through the dense-store splice, and the lazy
     // `sign_tick` closes the dialog + editor when the open record died.
-    if let Some(hit) = &hit {
-        crate::signs::kill_broken_sign_record(app, hit.kind, hit.x, hit.y, hit.frame_x, hit.frame_y);
+    // A survived TE hit never reached the destroy tail (the `:63655-63690`
+    // arm returns first), so the 395 item frame keeps its record.
+    if !kill.survived {
+        if let Some(hit) = &hit {
+            crate::signs::kill_broken_sign_record(app, hit.kind, hit.x, hit.y, hit.frame_x, hit.frame_y);
+        }
     }
     // W4-g85 wiring round 2 — `WorldGen.CheckOrb`'s achievement tail
     // (`WorldGen.cs:54331`): a completed case-31 orb/heart smash fires
@@ -9318,7 +9355,13 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     };
     // `noItem: true` (`WorldGen.cs:63860`) suppresses the loot — the
     // fossil-shatter kills drop nothing.
-    for (id, count, x, y) in drops.into_iter().filter(|_| !no_item) {
+    // `noItem` gates only the hit cell's `KillTile_DropItems` (`:63860`); the
+    // TE arms' `DropItem` (`:63655-63690`) is NOT gated, so a survived break's
+    // contained item always spawns even on a `no_item` call.
+    for (id, count, x, y) in drops
+        .into_iter()
+        .filter(|_| !no_item || kill.survived)
+    {
         // The tile-break drops draw the same `UpdatePlayers` stream the
         // break rolls used (`Main.rand` = the active swap, `Main.cs:17754`).
         // No per-drop cue: the C# plays the break sound once, from
@@ -9618,8 +9661,10 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
         }
     }
     // A survived break leaves the cell standing — no reframe rolls, liquid
-    // wake or falling check (`WorldGen.cs:63655-63698`).
+    // wake or falling check (`WorldGen.cs:63655-63698`). The TE slot change
+    // still bumped the world state, so invalidate the reader's cache key.
     if kill.survived {
+        app.world_key = None;
         return;
     }
     for (px, py) in &kill.palm_frame_rolls {
@@ -9836,11 +9881,16 @@ pub(crate) fn break_drop_events(
     let cell_px = |x: i32, y: i32| (x as f32 * TILE_PX, y as f32 * TILE_PX);
     // The hit cell's per-cell drop (`KillTile_DropItems` for the dying cell —
     // the C# `tileCache` carries the frames; captured pre-kill in
-    // [`break_tile`]).
-    if let Some(hit) = &hit {
-        for (id, count, x, y) in cell_drops(hit, staff_of_regrowth, main_rng, ctx) {
-            let (px, py) = cell_px(x, y);
-            events.push((id, count, px, py));
+    // [`break_tile`]). A survived break returned BEFORE that call in C#
+    // (`WorldGen.cs:63682-63690`), so the tile is still standing and has no
+    // per-cell drop: skipping it is what stops the 520 platter's food item
+    // being paired with a free Food Platter 4326 (`by_tile(520)`).
+    if !kill.survived {
+        if let Some(hit) = &hit {
+            for (id, count, x, y) in cell_drops(hit, staff_of_regrowth, main_rng, ctx) {
+                let (px, py) = cell_px(x, y);
+                events.push((id, count, px, py));
+            }
         }
     }
     // The cascade's `Check*` records: the check's own `Item.NewItem` (the
@@ -30629,5 +30679,69 @@ mod extractinator_use_gate_tests {
         assert!(app.swing > 0.0, "the swing started over the extractinator");
         assert_eq!(app.inventory[app.selected].count, 4, "one traded");
         assert!(app.items.iter().any(|d| d.kind == 1329), "the Tissue Sample dropped");
+    }
+
+    /// B3-2 review P1 — a survived platter hit (`WorldGen.cs:63682-63690`)
+    /// returns BEFORE `KillTile_DropItems`, so the app must not pair the
+    /// contained food with a free Food Platter 4326 (`by_tile(520)`). The
+    /// only drop is the stored food; the platter tile (and its emptied TE)
+    /// stay.
+    #[test]
+    fn b3_2_platter_survived_break_has_no_per_cell_duplicate() {
+        let mut w = tr_core::World::new("b3-platter".into(), 40, 40);
+        for x in 0..40 {
+            let i = w.index(x, 20);
+            w.tiles[i] = tr_core::tile::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let i = w.index(10, 19);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 520,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        if w.frame_important.len() <= 520 {
+            w.frame_important
+                .resize(tr_core::tiledata::TILE_COUNT, false);
+        }
+        w.frame_important[520] = true;
+        let id = w
+            .tile_entities
+            .place_unchecked(tr_core::tile_entities::TeKind::FoodPlatter, 10, 19);
+        w.tile_entities.by_id_mut(id).unwrap().data =
+            tr_core::tile_entities::TeData::Item(Some(tr_core::tile_entities::TeItem {
+                kind: 504,
+                prefix: 0,
+                stack: 1,
+            }));
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        super::break_tile_inner(&mut app, 10, 19, false);
+        assert!(
+            app.world
+                .tile(10, 19)
+                .is_some_and(|t| t.active() && t.kind == 520),
+            "the platter survives the stored-item hit"
+        );
+        assert!(
+            app.world
+                .tile_entities
+                .get_at(10, 19)
+                .is_some_and(|e| matches!(&e.data, tr_core::tile_entities::TeData::Item(None))),
+            "the TE stays with an empty slot"
+        );
+        assert_eq!(
+            app.items.iter().filter(|d| d.kind == 504).count(),
+            1,
+            "the food drops exactly once"
+        );
+        assert!(
+            !app.items.iter().any(|d| d.kind == 4326),
+            "no free Food Platter from the stayed tile"
+        );
     }
 }

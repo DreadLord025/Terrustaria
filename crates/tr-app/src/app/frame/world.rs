@@ -243,8 +243,15 @@ impl App {
     // `Main.UpdateWorld_Players` (`Main.cs:17825-17859`): the player
     // pass. The sleeping counts it exports (`:17844-17859`) gate the
     // clock's rate, so they land right after it.
+    // The `Chest.CanDestroyChest` snapshot (`World::stocked_chests`) must be
+    // as fresh as this tick's store, and it is read by the phases below
+    // (NPCs, projectiles/bombs, wiring, liquids) — long before
+    // `update_editing` runs. Rebuilding it at the step head, after this
+    // frame's click cluster applied the chest UI edits, closes the one-frame
+    // window; `update_editing` keeps its own rebuild for the direct-call
+    // test rigs and the net replay.
+    crate::world_sim::editing::sync_stocked_chests(self);
     }
-
     /// `Main.UpdateWorld_Players` (`Main.cs:17825-17859`) + the fused
     /// `DecideOnNewMusic`/boss-scan block (`Main.cs:12224-12430`) the port
     /// runs in the players→NPCs gap.

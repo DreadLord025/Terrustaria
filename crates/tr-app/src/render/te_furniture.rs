@@ -85,6 +85,18 @@ pub(crate) fn te_anchor(
         470 => Some((TeKind::DisplayDoll, x - fx % 36 / 18, y - fy % 54 / 18)),
         // TileDrawing.cs:4234-4247 — the 3x4 hat rack, 54x72 grid.
         475 => Some((TeKind::HatRack, x - fx % 54 / 18, y - fy % 72 / 18)),
+        // TileDrawing.cs:4174-4183 — the 1x2 Dead-Cells display jar: the
+        // special point steps back when `frameX % 18` / `frameY % 36` are
+        // non-zero. The `KillTile` decoder (`te_break_origin`,
+        // `WorldGen.cs:63664`) reads `% 18 / 18` / `% 32 / 18`; both land on
+        // the same anchor for the valid 0/18 frames of the 1x2 grid (before
+        // this arm the draw side returned `None` and the jar never got a
+        // special legacy point).
+        698 => Some((
+            TeKind::DeadCellsDisplayJar,
+            x - i32::from(fx % 18 != 0),
+            y - i32::from(fy % 36 != 0),
+        )),
         _ => None,
     }
 }
@@ -1680,6 +1692,20 @@ mod tests {
         // TileDrawing.cs:4237-4238: X % 54 / 18, Y % 72 / 18.
         assert_eq!(te_anchor(475, 12, 23, 36, 54), Some((TeKind::HatRack, 10, 20)));
         assert_eq!(te_anchor(475, 10, 20, 0, 0), Some((TeKind::HatRack, 10, 20)));
+    }
+
+    #[test]
+    fn dead_cells_jar_anchor_is_the_1x2_grid() {
+        // TileDrawing.cs:4174-4183: the `frameY % 36` cell (18) steps up, the
+        // top-left stays; `frameX % 18` never fires for a 0/18 column.
+        assert_eq!(
+            te_anchor(698, 10, 20, 0, 0),
+            Some((TeKind::DeadCellsDisplayJar, 10, 20))
+        );
+        assert_eq!(
+            te_anchor(698, 10, 21, 0, 18),
+            Some((TeKind::DeadCellsDisplayJar, 10, 20))
+        );
     }
 
     #[test]

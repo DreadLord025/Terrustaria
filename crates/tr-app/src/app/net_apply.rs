@@ -856,7 +856,7 @@ pub(crate) fn host_chest_updates(app: &mut App, server: &net::Server, id: u32, u
             let drop = if action == 2 {
                 crate::chest::item_drop_dressers(style)
             } else {
-                crate::chest::item_drop_chests(style, action == 4)
+                crate::chest::get_item_drop_chests(style, action == 4)
             };
             if drop > 0 {
                 let rng = app.rngs.global();
@@ -1172,7 +1172,7 @@ fn replace_tile_apply(
         // `break_drop_events` hit-cell path the break uses (no held item:
         // no staff/axe).
         let large: Option<u16> = match old.kind {
-            21 | 467 => Some(crate::chest::item_drop_chests(
+            21 | 467 => Some(crate::chest::get_item_drop_chests(
                 i32::from(old.frame_x) / 36,
                 old.kind == 467,
             )),

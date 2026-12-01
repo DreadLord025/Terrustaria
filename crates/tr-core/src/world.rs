@@ -908,6 +908,15 @@ pub struct World {
     /// empty list simply means "no chest placed yet". The App's runtime
     /// store materialises from these at `enter_loaded_world`.
     pub chests: Vec<crate::save::ChestRecord>,
+    /// The live `Chest.CanDestroyChest` occupancy snapshot (`Chest.cs:609-623`):
+    /// the top-left anchors of the chests (21/467) holding at least one real
+    /// stack. The app rebuilds it from its runtime `world_chests` store at the
+    /// top of every fixed edit tick (`sync_stocked_chests`), so every
+    /// destruction source — the pickaxe break, the `KillTile` cascade, a bomb,
+    /// liquid, an NPC or wiring — can consult the gate through `check_chest`
+    /// without threading the store through `kill_tile`. Runtime-only (never
+    /// serialized; the `.wld` `ChestRecord` list above is the persisted form).
+    pub stocked_chests: std::collections::HashSet<(i32, i32)>,
     /// The gen-time starter town NPCs (`GenPassNameID.SpawnStarterNPCs`,
     /// `WorldGen.cs:19685-19897`) — W4-g38 C5. The vanilla spawns the Guide
     /// (or the seed's substitute) into `Main.npc` at the spawn point during
@@ -1065,6 +1074,7 @@ impl World {
             // overwrites it with the drawn `GenVars.lavaLine`.
             lava_line: (height as f64 * 0.45 + height as f64) as i32 / 2 + 65,
             chests: Vec::new(),
+            stocked_chests: std::collections::HashSet::new(),
             gen_npcs: Vec::new(),
             // batch-B's starter-NPC ledger (the gen-time save records) starts
             // empty; the worldgen job/clone paths fill it (W4-d105/g38 seam).
