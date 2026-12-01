@@ -11268,6 +11268,49 @@ impl NpcKind {
     }
 }
 
+/// The inverse of [`NpcKind::cs_id`]: the C# `NPC.netID`/`NPC.type` a `23`
+/// body carries back to the port kind (`MessageBuffer.cs:1563-1575`'s
+/// `SetDefaults(netID)`). `None` for the `u16::MAX` sentinel and for ids the
+/// port does not model.
+pub fn kind_from_cs_id(cs_id: u16) -> Option<NpcKind> {
+    if cs_id == u16::MAX {
+        return None;
+    }
+    // The C# types whose bestiary CREDIT folds onto the freed/twin kind
+    // (`Bound*`/`Sleeping*`/`Webbed*` townsfolk, the Flying Snake's
+    // ForceBubble, the Horseman's BlazingWheel, the Hemogoblin Shark's
+    // GoldfishWalker/Crawlers): `cs_id` has the explicit hand row but no
+    // ENTRIES row keyed on the kind, so the reverse needs the arm.
+    let hand = match cs_id {
+        105 => Some(NpcKind::BoundGoblin),
+        106 => Some(NpcKind::BoundWizard),
+        123 => Some(NpcKind::BoundMechanic),
+        354 => Some(NpcKind::WebbedStylist),
+        376 => Some(NpcKind::SleepingAngler),
+        384 => Some(NpcKind::ForceBubble),
+        589 => Some(NpcKind::SleepingGolfer),
+        72 => Some(NpcKind::BlazingWheel),
+        230 => Some(NpcKind::GoldfishWalker),
+        236 => Some(NpcKind::JungleCreeper),
+        239 => Some(NpcKind::BloodCrawler),
+        _ => None,
+    };
+    hand.or_else(|| {
+        // The bestiary rows are the broad table `cs_id` itself falls back to;
+        // require the kind to map back so a shared net id cannot resolve to a
+        // sibling (661 keeps the explicit `kind_from_net_id` pick).
+        kind_from_net_id(i32::from(cs_id))
+            .map(|(kind, _)| kind)
+            .filter(|kind| kind.cs_id() == cs_id)
+            .or_else(|| {
+                crate::bestiary::ENTRIES
+                    .iter()
+                    .map(|e| e.kind)
+                    .find(|kind| kind.cs_id() == cs_id)
+            })
+    })
+}
+
 /// `NPC.SetDefaults(int netID)`'s resolution of a modern record
 /// (`LoadNPCs:2896`): the vanilla net id maps to the kind through the same
 /// table the bestiary credits from. `None` for an id the port does not model.
@@ -11397,5 +11440,32 @@ mod w4_f2_lava_immune_tests {
         ] {
             assert!(!kind.lava_immune(), "{kind:?}: no SetDefaults row");
         }
+    }
+}
+
+#[cfg(test)]
+mod l7_cs_id_tests {
+    use super::*;
+
+    /// L7-2: every curated kind's C# `netID` (`cs_id`) decodes back to a kind
+    /// with that same type, so the `23 SyncNPC` body can carry the C# id on
+    /// the wire without dropping NPCs on the port's own client.
+    #[test]
+    fn kind_from_cs_id_round_trips_every_curated_kind() {
+        let mut checked = 0;
+        let mut missing = Vec::new();
+        for &kind in crate::npc::tests::ALL_KINDS.iter() {
+            let cs = kind.cs_id();
+            if cs == u16::MAX {
+                continue;
+            }
+            match kind_from_cs_id(cs) {
+                Some(back) => assert_eq!(back.cs_id(), cs, "{kind:?} cs {cs} decoded to {back:?}"),
+                None => missing.push((kind, cs)),
+            }
+            checked += 1;
+        }
+        assert!(missing.is_empty(), "unmapped cs ids: {missing:?}");
+        assert!(checked > 300, "checked only {checked} kinds");
     }
 }

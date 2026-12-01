@@ -4920,7 +4920,7 @@ impl App {
             if npc.hp <= 0 {
                 continue; // `Main.npc[i].active`
             }
-            let kind = npc.kind.to_u16() as i16;
+            let kind = npc.kind.cs_id() as i16;
             let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
                 Some((k, g)) if *k == kind => (false, *g),
                 _ => {
@@ -5435,11 +5435,11 @@ impl App {
                 // The slot's generation rides back on this client's strikes.
                 self.net_npc_gen
                     .insert(slot, (info.kind, info.generation as u32));
-                let kind = crate::npc::NpcKind::from_u16(info.kind.max(0) as u16);
+                let kind = crate::npc::kind_from_cs_id(info.kind.max(0) as u16);
                 let recreate = !self.net_npcs.contains_key(&slot)
                     || info.spawn
                     || kind
-                        .map(|k| self.net_npcs[&slot].kind.to_u16() != k.to_u16())
+                        .map(|k| self.net_npcs[&slot].kind.cs_id() != k.cs_id())
                         .unwrap_or(true);
                 let mut npc = if recreate {
                     match npc_from_net(&self.world, info.as_ref()) {
@@ -7246,7 +7246,7 @@ impl App {
         w.set_surface_bg_style(8, info.backgrounds[10] as i32);
         w.invasion_type = info.invasion_type as i32;
         w.invasion_goblins = w.invasion_type == 1;
-        // The 14 flag groups (`NetMessage.cs:285-389` write order): the
+        // The 11 flag groups (`NetMessage.cs:285-389` write order): the
         // downed/event bits with World fields; the pet/seed/holiday bits
         // are constants-off or generation-time (never rewritten mid-run).
         let f = &info.world_flags;
@@ -7508,7 +7508,7 @@ impl App {
         if info.rock_layer > 0 {
             world.rock_layer = info.rock_layer as f64;
         }
-        // The 14 flag groups' world-field homes (`NetMessage.cs:285-389`),
+        // The 11 flag groups' world-field homes (`NetMessage.cs:285-389`),
         // applied on the install exactly as the in-world re-push does
         // (`apply_world_info_repush`) — the C# reader writes them at every
         // state (`MessageBuffer.cs:655-659`).
@@ -7629,11 +7629,11 @@ impl App {
     /// (ANALYSIS "7 WorldInfo fields without a port home").
     fn world_info(&self) -> net::WorldInfo {
         let w = &self.world;
-        // The 14 flag groups, `NetMessage.cs:285-389`'s write order — the
+        // The 11 flag groups, `NetMessage.cs:285-389`'s write order — the
         // bits with a World field; the pet/holiday/secret-seed bits the
         // port pins at generation stay 0 mid-run (the seed groups ride
         // `w.seeds` where the flag exists).
-        let mut f = [net::BitsByte::new(); 14];
+        let mut f = [net::BitsByte::new(); 11];
         f[0].set(0, w.shadow_orb_smashed);
         f[0].set(1, w.downed_eoc);
         f[0].set(2, w.downed_eow);
@@ -7825,7 +7825,7 @@ impl App {
             slot: slot as u8,
             generation: generation as u8,
             spawn,
-            kind: npc.kind.to_u16() as i16,
+            kind: npc.kind.cs_id() as i16,
             x: npc.x,
             y: npc.y,
             vx: npc.vx,
@@ -8001,7 +8001,7 @@ impl App {
             // The generation bump the old broadcast did: a kind change (or a
             // fresh slot) raises the generation + the spawn flag so the client
             // recreates the slot (`MessageBuffer.cs:1602-1613`).
-            let kind = npc.kind.to_u16() as i16;
+            let kind = npc.kind.cs_id() as i16;
             let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
                 Some((k, g)) if *k == kind => (false, *g),
                 _ => {
@@ -10654,7 +10654,7 @@ fn spawn_player_amount_text(app: &mut App, slot: u32, color: [u8; 4], amount: i3
 }
 
 fn npc_from_net(world: &World, n: &net::NpcInfo) -> Option<crate::npc::Npc> {
-    let kind = crate::npc::NpcKind::from_u16(n.kind.max(0) as u16)?;
+    let kind = crate::npc::kind_from_cs_id(n.kind.max(0) as u16)?;
     let tx = (n.x / TILE_PX) as i32;
     let mut npc = npc_seed(world, kind, tx, n.x, n.y).unwrap_or_else(|| {
         // The world-probing ctors failed (no column surface at the slot on a
@@ -13048,19 +13048,18 @@ mod handshake_tests {
 
 #[cfg(test)]
 mod npc_kind_wire_tests {
-    //! The `23` NPC body's protocol id round-trip (`S1-F-1`): the host writes
-    //! `NpcKind::to_u16()` into the i16 `kind` field (`netglue.rs:385`,
-    //! `:1517`) and the client reads it back with `from_u16(kind.max(0))`
-    //! (`:1044`, `:2060`). Seven kinds once shared ids `78..84`, so a
-    //! Deerclops arrived as a Skeletron Prime part, ids `85..88` had no decode
-    //! arm at all, and the pirates are now the contiguous `182..188` band.
+    //! The `23` NPC body's C# type round-trip (`S1-F-1`, L7-2): the host
+    //! writes `NpcKind::cs_id()` into the i16 `kind` field
+    //! (`NetMessage.cs:699`'s `(short)npc.netID`) and the client reads it
+    //! back with `kind_from_cs_id`. The port's protocol ids (`to_u16`) no
+    //! longer ride this wire.
 
     use super::*;
 
     /// Pushes one kind through the exact wire path of a `23` body: the i16
-    /// field carries the host's encode, `npc_from_net` decodes it.
+    /// field carries the host's `cs_id`, `npc_from_net` decodes it.
     fn wire_round_trip(kind: crate::npc::NpcKind) -> crate::npc::NpcKind {
-        let kind_id = kind.to_u16() as i16;
+        let kind_id = kind.cs_id() as i16;
         let info = net::NpcInfo {
             slot: 0,
             generation: 1,
@@ -13113,8 +13112,8 @@ mod npc_kind_wire_tests {
             assert_eq!(
                 wire_round_trip(kind),
                 kind,
-                "{kind:?} (id {}) must not arrive as another npc",
-                kind.to_u16()
+                "{kind:?} (cs id {}) must not arrive as another npc",
+                kind.cs_id()
             );
         }
     }
@@ -13131,6 +13130,21 @@ mod npc_kind_wire_tests {
         ] {
             assert_eq!(wire_round_trip(kind), kind);
         }
+    }
+
+    /// L7-2: the `23` body carries `(short)npc.netID` (`NetMessage.cs:699`),
+    /// i.e. `NpcKind::cs_id()`, NOT the port's `to_u16` protocol id.
+    #[test]
+    fn the_23_body_carries_the_cs_id_not_the_protocol_id() {
+        let guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 0.0, 0.0, 1, 0.0);
+        assert_eq!(crate::npc::NpcKind::Guide.cs_id(), 22);
+        assert_ne!(
+            crate::npc::NpcKind::Guide.to_u16(),
+            22,
+            "the protocol id differs from the C# netID"
+        );
+        let info = App::npc_info_of(0, &guide, false, 1);
+        assert_eq!(info.kind, 22, "the wire carries the C# type");
     }
 
 }
@@ -13520,7 +13534,7 @@ mod message_family_tests {
             slot: 0,
             generation: client_gen,
             spawn: false,
-            kind: crate::npc::NpcKind::Slime.to_u16() as i16,
+            kind: crate::npc::NpcKind::Slime.cs_id() as i16,
             x: 100.0,
             y: 100.0,
             vx: 0.0,
@@ -17452,7 +17466,7 @@ mod message_family_tests {
         slime.hp = slime.max_hp;
         host_app.npcs.clear();
         host_app.npcs.push(slime);
-        host_app.net_npc_gen.insert(0, (0, 1));
+        host_app.net_npc_gen.insert(0, (1, 1));
         pump(&mut host_app, &mut client_app, 20);
         let frame = S2c::NpcHouse(net::NpcHouse {
             npc: 0,

@@ -3712,8 +3712,8 @@ impl NpcKind {
 // re-exports keep every `crate::npc::*` path unchanged.
 mod data;
 pub use data::{
-    EntryStats, FrostDefaults, PumpkinDefaults, SlimeStats, SlimeVariant, kind_from_legacy_name,
-    kind_from_net_id,
+    EntryStats, FrostDefaults, PumpkinDefaults, SlimeStats, SlimeVariant, kind_from_cs_id,
+    kind_from_legacy_name, kind_from_net_id,
 };
 pub(crate) use data::entry_stats;
 
