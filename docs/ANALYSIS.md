@@ -208,8 +208,13 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
 - **Wires are written** since S1-J-1 (the four bits ride the tile headers through
   `World.wires`; see "The tile section's four wire bits" above).
 - **GUID and worldId are 0** вЂ” the port keeps neither (the footer's worldId likewise).
-- **Seed text**: the port's `u64` seed is persisted as its decimal text; a non-numeric
-  seed reads as 0 (`SeedText` is `WorldFileData.cs:355`'s own convention).
+- **Seed text** (D1-2): the `.wld` header's seed text is stored verbatim on
+  `World.seed_text` (`WorldFile.cs:1224` write / `:1958-1960` read) and written
+  back unchanged on a re-save; `World.seed` derives through
+  `WorldFileData.TranslateSeed` (`WorldFileData.cs:386-397`: `int.TryParse` +
+  `Math.Abs`, else CRC-32), so text seeds (`getfixedboi`) and numeric texts
+  survive and an out-of-i32 decimal is CRC-32 like C#. The native `.trwld`
+  still stores only the derived u64 (its v19 header adds `GameMode`, K5-1).
 - **Non-important tiles and kind 144**: a non-important kind reads back with
   `frameX/frameY = -1` (`LoadWorldTiles:2605`) and kind 144's `frameY` is forced to 0 on
   write (`SaveWorldTiles`) вЂ” an asymmetry preserved verbatim.
@@ -23896,7 +23901,10 @@ raw seed text verbatim on `World.seed_text` and writes it back on a `.wld`
 re-save (`WorldFile.cs:1224`/`:1958-1960`), so `getfixedboi`/`12345` survive;
 the native `.trwld` still stores only the derived u64. The port
 cannot reproduce `GetFullSeedText`'s `size.difficulty.evil.sum.` prefix
-form (no seed text is persisted) вЂ” recorded as the one deviation.
+form (`full_seed_text` is parked) вЂ” recorded as the one deviation. The
+v18->v19 `.trwld` bump adds `GameMode` to the fixed header (K5-1): a pre-v19
+file still loads as Classic, but an older build refuses a v19 file
+(one-way migration - reopen from a `.bak`/backup to go back).
 
 `InitializeSecretSeeds` (`WorldGen.cs:553-587`) maps eight of the 37 onto
 `Main.*` statics (vampirism в†’ `vampireSeed`, endlessHalloween в†’

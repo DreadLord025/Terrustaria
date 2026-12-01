@@ -229,9 +229,17 @@ pub struct World {
     /// so a text seed (a secret-seed spelling like `getfixedboi`) survives a
     /// re-save instead of being replaced by its derived number. [`World::seed`]
     /// is derived from it through `WorldFileData.TranslateSeed`
-    /// (`WorldFileData.cs:380-397`). Empty for a world that never came from a
-    /// `.wld` header; the writer then falls back to `seed.to_string()`.
+    /// (`WorldFileData.cs:380-397`). Empty with `seed_text_known == false`
+    /// for a world that never came from a `.wld` header; the writer then
+    /// falls back to `seed.to_string()`. `seed_text_known == true` with an
+    /// empty string is a real `.wld` text (`SetSeedToEmpty`, or a pre-179
+    /// file where `LoadHeader` calls `SetSeedToEmpty`) and must be written
+    /// back verbatim (`WorldFile.cs:1224`).
     pub seed_text: String,
+    /// Whether [`World::seed_text`] is authoritative (true for a `.wld` load
+    /// and for the explicit setters) rather than the "no text" default of a
+    /// generated world.
+    pub seed_text_known: bool,
     /// `Main.GameMode` (`WorldFile.cs:1240` write / `:1985` read): the world's
     /// difficulty — 0 Classic / 1 Expert / 2 Master / 3 Journey
     /// (`GameModeID.cs:15-22`, `Main.IsJourneyMode` `:2634`). The expert/master
@@ -1045,6 +1053,15 @@ pub struct World {
 }
 
 impl World {
+    /// Records the `.wld` seed text (`WorldFileData.SetSeed`): the text is
+    /// authoritative and is written back verbatim (`WorldFile.cs:1224`), even
+    /// when it is empty (`SetSeedToEmpty`, or a pre-179 header's
+    /// `SetSeedToEmpty` at `WorldFile.cs:219-224`).
+    pub fn set_seed_text(&mut self, text: impl Into<String>) {
+        self.seed_text = text.into();
+        self.seed_text_known = true;
+    }
+
     pub fn new(name: String, width: i32, height: i32) -> Self {
         Self {
             name,
@@ -1207,6 +1224,7 @@ impl World {
             chunk_has: Vec::new(),
             seed: 0,
             seed_text: String::new(),
+            seed_text_known: false,
             // `Main.GameMode`'s classic default (`WorldFile.cs:2035`'s pre-112
             // arm, `GameModeID.Normal`).
             game_mode: 0,

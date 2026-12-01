@@ -8149,9 +8149,10 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
         return Ok(front_end_world_path());
     }
     // The fixed debug/demo pin is an *existing-world lookup*, not a new-world
-    // creation: `default_world_path` runs `GetWorldPathFromName`'s duplicate
-    // walk (K5-2), which would mint a fresh `Terrustaria2.trwld` on every run
-    // once the base file exists. The literal name needs no sanitizer.
+    // creation: `save::world_path_in_dir` runs `GetWorldPathFromName`'s
+    // duplicate walk (K5-2), so using it here would mint a fresh
+    // `Terrustaria2.trwld` on every run once the base file exists. The literal
+    // name needs no sanitizer.
     let path = save::default_world_dir()
         .context("cannot resolve Documents/My Games/Terrustaria")?
         .join("Terrustaria.trwld");

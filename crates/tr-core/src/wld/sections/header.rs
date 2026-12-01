@@ -53,15 +53,15 @@ pub fn write_world_head(w: &mut Writer, world: &World) {
     // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:1224`): the text is
     // written verbatim (`SetSeed` stores `_seedText` unchanged,
     // `WorldFileData.cs:384-388`) so a text seed (`getfixedboi`, `12345`)
-    // round-trips through a re-save unchanged. A world that never came from a
-    // `.wld` header carries an empty text; its u64 seed's decimal form stands
-    // in (the pre-D1-2 behaviour).
-    let seed_text = if world.seed_text.is_empty() {
-        world.seed.to_string()
+    // round-trips through a re-save unchanged — including an empty text
+    // (`SetSeedToEmpty`, and the pre-179 load arm, `WorldFile.cs:219-224`).
+    // A world that never came from a `.wld` header has no text
+    // (`seed_text_known == false`); its u64 seed's decimal form stands in.
+    if world.seed_text_known {
+        w.cs_string(&world.seed_text);
     } else {
-        world.seed_text.clone()
-    };
-    w.cs_string(&seed_text);
+        w.cs_string(&world.seed.to_string());
+    }
     // `Main.ActiveWorldFileData.WorldGeneratorVersion` (`WorldFile.cs:1225`).
     w.u64(world.generator_version);
     // `Main.ActiveWorldFileData.UniqueId.ToByteArray()` (`WorldFile.cs:1226`).

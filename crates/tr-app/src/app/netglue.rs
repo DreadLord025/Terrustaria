@@ -7220,6 +7220,10 @@ impl App {
     /// restore; `windSpeedCurrent` is NOT touched outside the State-3 gate.
     fn apply_world_info_repush(&mut self, info: &net::WorldInfo) {
         let w = &mut self.world;
+        // `MessageBuffer.cs:490` reads `Main.GameMode` from the world-info byte
+        // before the flags block (`WorldInfo` writer `NetMessage.cs:241`); the
+        // re-push must keep the client's world in sync (K5-1).
+        w.game_mode = info.game_mode as i32;
         w.time = info.time as f64;
         w.day_time = info.day_time;
         w.blood_moon = info.blood_moon;
@@ -7463,6 +7467,9 @@ impl App {
         );
         world.spawn_x = info.spawn_tile_x as i32;
         world.spawn_y = info.spawn_tile_y as i32;
+        // `MessageBuffer.cs:490`: the world-info header carries `Main.GameMode`
+        // (a byte; `NetMessage.cs:241`). The install applies it (K5-1).
+        world.game_mode = info.game_mode as i32;
         world.time = info.time as f64;
         world.day_time = info.day_time;
         world.moon_phase = info.moon_phase;

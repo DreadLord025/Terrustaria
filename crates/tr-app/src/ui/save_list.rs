@@ -677,15 +677,12 @@ mod tests {
         assert!(crate::ui::world_select::joinable(3, journey_card.difficulty));
         assert!(!crate::ui::world_select::joinable(3, expert_card.difficulty));
 
-        // A pre-v19 payload (the writer's stream with the version patched and
-        // the 4-byte GameMode field removed from the header) reads Classic.
+        // A pre-v19 payload (the writer's stream with the GameMode field
+        // removed and the version patched) reads Classic.
         let separate = temp_dir("tr-savelist-gamemode-old");
         let bytes = std::fs::read(dir.join("expert.trwld")).unwrap();
-        let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
-        let at = 24 + name_len + 8;
         let mut old = bytes.clone();
-        old.drain(at..at + 4);
-        old[8..12].copy_from_slice(&18u32.to_le_bytes());
+        crate::test_world_helpers::downgrade_trwld_to(&mut old, 18);
         std::fs::write(separate.join("old.trwld"), old).unwrap();
         let old_card = &list_worlds(&separate, 0)[0];
         assert!(old_card.valid);

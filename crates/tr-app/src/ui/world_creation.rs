@@ -1152,11 +1152,11 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // D1-2: keep the entered text so a `.wld` write carries it verbatim; the
     // native `.trwld` stores only the derived u64 (a blank seed falls back to
     // the numeric form).
-    world.seed_text = if seed_text.is_empty() {
+    world.set_seed_text(if seed_text.is_empty() {
         seed.to_string()
     } else {
         seed_text.clone()
-    };
+    });
     // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the created world
     // owns its identity — CreationTime (Utc stand-in), the generator-version
     // literal, the GUID. The WorldId roll is the `genRand.Next(int.MaxValue)`
@@ -2331,10 +2331,11 @@ mod tests {
         tr_core::save::save(&p2, &expert, &tr_core::save::WorldSide::default()).unwrap();
         assert!(p1.exists() && p2.exists(), "the first world is not overwritten");
 
-        // Illegal filename chars (`:`/`*`) sanitize; the header keeps the
-        // display name.
+        // Illegal filename chars (`:`/`*`) sanitize (`*` is in Windows'
+        // `Path.GetInvalidFileNameChars`, so it takes `-`); the header keeps
+        // the display name.
         let p3 = tr_core::save::world_path_in_dir(&dir, "A:B*C");
-        assert_eq!(p3, dir.join("A-B_C.trwld"), "invalid chars sanitized");
+        assert_eq!(p3, dir.join("A-B-C.trwld"), "invalid chars sanitized");
         let mut illegal = tr_core::World::new("A:B*C".into(), 64, 48);
         illegal.game_mode = 1;
         tr_core::save::save(&p3, &illegal, &tr_core::save::WorldSide::default()).unwrap();

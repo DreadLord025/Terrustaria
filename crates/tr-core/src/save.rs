@@ -205,20 +205,19 @@ pub fn default_world_dir() -> Option<PathBuf> {
     )
 }
 
-pub fn default_world_path(name: &str) -> Option<PathBuf> {
-    Some(world_path_in_dir(&default_world_dir()?, name))
-}
-
 /// The world-name → filename half of `Main.GetWorldPathFromName`
-/// (`Main.cs:4847-4856`): invalid filename characters (including the
-/// `\u{1}`-`\u{1f}` control range on Windows' `Path.GetInvalidFileNameChars`)
-/// become `-`, spaces become `_`, and only then `.`/`*` become `_` (the C#
-/// substitutes the invalid/space set first, then runs the two `Replace`s).
+/// (`Main.cs:4847-4856`): invalid filename characters become `-`, spaces
+/// become `_`, and only then `.` becomes `_`. `Path.GetInvalidFileNameChars()`
+/// on the shipped Windows target includes `*`, so the C# loop maps it to `-`
+/// before the later `Replace("*","_")` (which is consequently dead on Windows;
+/// it only fires on Unix, where `*` is a legal filename character).
 fn world_file_stem(name: &str) -> String {
     let mut stem = String::with_capacity(name.len());
     for c in name.chars() {
-        let invalid = matches!(c, '"' | '<' | '>' | '|' | ':' | '?' | '\\' | '/' | '\0')
-            || (c as u32) < 0x20;
+        let invalid = matches!(
+            c,
+            '"' | '<' | '>' | '|' | ':' | '*' | '?' | '\\' | '/' | '\0'
+        ) || (c as u32) < 0x20;
         stem.push(if invalid {
             '-'
         } else if c == ' ' {
@@ -227,20 +226,40 @@ fn world_file_stem(name: &str) -> String {
             c
         });
     }
-    stem.replace('.', "_").replace('*', "_")
+    stem.replace('.', "_")
+}
+
+/// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`,
+/// `LPT1`..`LPT9`). `Main.GetWorldPathFromName`'s `\\.\` guard
+/// (`Main.cs:4853-4856`) is about the file *name*: `Path.GetFullPath` resolves
+/// `CON`/`NUL`/… to a device path starting `\\.\`, and the C# then appends `_`
+/// to the stem. Without it `CON.trwld` is the console device on Windows.
+fn is_reserved_device_name(stem: &str) -> bool {
+    let upper = stem.trim_end().to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let bytes = upper.as_bytes();
+    bytes.len() == 4
+        && (bytes.starts_with(b"COM") || bytes.starts_with(b"LPT"))
+        && bytes[3].is_ascii_digit()
+        && bytes[3] != b'0'
 }
 
 /// `Main.GetWorldPathFromName` (`Main.cs:4847-4871`): sanitize the display
-/// name into a file stem ([`world_file_stem`]), then — when `<stem>.trwld`
-/// already exists — walk `num = 2, 3, …` until `<stem><num>.trwld` is free and
-/// append the number after the whole stem (`text += num`, so `World` →
-/// `World2` → `World3`, with no separator). The port's worlds live in the
-/// native `.trwld` container, so the existence test is over that extension
-/// (the C# checks `.wld`). The walk reuses the first gap exactly like the C#.
-/// The `\\\\.\\` device-path guard (`:4853-4856`) has no Rust analogue here:
-/// the callers always pass a normal absolute directory.
+/// name into a file stem ([`world_file_stem`]), append `_` when the stem is a
+/// reserved Windows device name (the C# `\\.\` guard), then — when
+/// `<stem>.trwld` already exists — walk `num = 2, 3, …` until
+/// `<stem><num>.trwld` is free and append the number after the whole stem
+/// (`text += num`, so `World` → `World2` → `World3`, with no separator). The
+/// port's worlds live in the native `.trwld` container, so the existence test
+/// is over that extension (the C# checks `.wld`). The walk reuses the first
+/// gap exactly like the C#.
 pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
     let mut stem = world_file_stem(name);
+    if is_reserved_device_name(&stem) {
+        stem.push('_');
+    }
     if dir.join(format!("{stem}.trwld")).exists() {
         let mut num = 2;
         while dir.join(format!("{stem}{num}.trwld")).exists() {
@@ -249,6 +268,23 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
         stem.push_str(&num.to_string());
     }
     dir.join(format!("{stem}.trwld"))
+}
+
+/// The one implementation of the back-compat header re-encoding: takes a
+/// `.trwld` buffer written by the current writer (v19) and rewrites its header
+/// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
+/// `24 + name_len + 8`, right after the size block) and patches the version
+/// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
+/// `#[doc(hidden)]` because this is a test seam, not a save API.
+#[doc(hidden)]
+pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
+    let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    if current >= 19 {
+        let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+        let at = 24 + name_len + 8;
+        bytes.drain(at..at + 4);
+    }
+    bytes[8..12].copy_from_slice(&version.to_le_bytes());
 }
 
 /// `Main.PlayerPath` (`Main.cs:67065-67075`): `SavePath/Players` — the
@@ -876,6 +912,9 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     }
     let mut world = World::new(name, width, height);
     world.seed = seed;
+    // The native `.trwld` stores only the derived u64; the decimal text is the
+    // `.wld` writer's representation if this world is ever exported.
+    world.set_seed_text(seed.to_string());
     // v19: the world's `Main.GameMode` (the header field's read); a pre-v19
     // file keeps `World::new`'s Classic 0 (K5-1).
     if version >= 19 {
@@ -1327,18 +1366,11 @@ mod tests {
     use super::*;
 
     /// Rewrites a buffer written by the current writer (v19) as a pre-v19
-    /// file: removes the v19 header's `GameMode` i32 (which sits at
-    /// `24 + name_len + 8`, right after the size block) and sets the version
-    /// field to `version`. The older-tail tests below pin the byte layout, so
-    /// the reader must not mistake the GameMode bytes for `spawn_x`.
+    /// file through the shared [`super::downgrade_trwld_header`] helper. The
+    /// older-tail tests below pin the byte layout, so the reader must not
+    /// mistake the GameMode bytes for `spawn_x`.
     fn downgrade(buf: &mut Vec<u8>, version: u32) {
-        let current = u32::from_le_bytes(buf[8..12].try_into().unwrap());
-        if current >= 19 {
-            let name_len = u32::from_le_bytes(buf[20..24].try_into().unwrap()) as usize;
-            let at = 24 + name_len + 8;
-            buf.drain(at..at + 4);
-        }
-        buf[8..12].copy_from_slice(&version.to_le_bytes());
+        super::downgrade_trwld_header(buf, version);
     }
     use crate::tile::FLAG_ACTIVE;
     use crate::tile_entities::{TeData, TeItem, TeKind};
@@ -2995,16 +3027,45 @@ mod tests {
     // --- K5-2 / D1-1: `Main.GetWorldPathFromName` (`Main.cs:4847-4871`) ------
 
     /// The world-name sanitizer: invalid filename chars → `-`, spaces → `_`,
-    /// then `.`/`*` → `_` (`:4851-4855`) — the same two-step order as the
-    /// player path (`Main.cs:4822-4829`), applied to the `.trwld` stem.
+    /// then `.` → `_` (`Main.cs:4851-4855`). On Windows `*` is in
+    /// `Path.GetInvalidFileNameChars()`, so it takes the `-` arm (the C#
+    /// `Replace("*","_")` only fires on Unix); `A:B*C` → `A-B-C`.
     #[test]
     fn get_world_path_sanitizes_illegal_characters() {
         let dir = player_path_scratch("world-sanitize");
         assert_eq!(world_path_in_dir(&dir, "My World"), dir.join("My_World.trwld"));
-        assert_eq!(world_path_in_dir(&dir, "A:B*C. D"), dir.join("A-B_C__D.trwld"));
-        assert_eq!(world_path_in_dir(&dir, "a*b/c:d"), dir.join("a_b-c-d.trwld"));
+        assert_eq!(world_path_in_dir(&dir, "A:B*C. D"), dir.join("A-B-C__D.trwld"));
+        assert_eq!(world_path_in_dir(&dir, "a*b/c:d"), dir.join("a-b-c-d.trwld"));
         // A name made entirely of illegal characters still yields a path.
         assert_eq!(world_path_in_dir(&dir, "::"), dir.join("--.trwld"));
+        // A dot is a legal filename char, then the C# `Replace` runs.
+        assert_eq!(world_path_in_dir(&dir, "A.B"), dir.join("A_B.trwld"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `Main.GetWorldPathFromName`'s `\\.\` guard (`Main.cs:4853-4856`): a
+    /// reserved Windows device name gets `_` appended, so `CON` is not the
+    /// console device. Case-insensitive, `CON.txt` already lost its dot.
+    #[test]
+    fn get_world_path_escapes_reserved_device_names() {
+        let dir = player_path_scratch("world-device");
+        for (name, expected) in [
+            ("CON", "CON_.trwld"),
+            ("nul", "nul_.trwld"),
+            ("AUX", "AUX_.trwld"),
+            ("PRN", "PRN_.trwld"),
+            ("COM1", "COM1_.trwld"),
+            ("lpt9", "lpt9_.trwld"),
+            // Not reserved: COM0, COM10, Console, a non-device suffix.
+            ("COM0", "COM0.trwld"),
+            ("COM10", "COM10.trwld"),
+            ("Console", "Console.trwld"),
+        ] {
+            assert_eq!(file_name(&world_path_in_dir(&dir, name)), expected, "{name}");
+        }
+        // The suffix walk still applies after the guard.
+        touch(&dir, "CON_.trwld");
+        assert_eq!(file_name(&world_path_in_dir(&dir, "CON")), "CON_2.trwld");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

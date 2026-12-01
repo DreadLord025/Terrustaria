@@ -25,19 +25,12 @@ pub fn remove_scratch(dir: &std::path::Path) {
 }
 
 /// Rewrites a `.trwld` payload written by the current writer (v19) as a
-/// pre-v19 file: removes the v19 header's `GameMode` i32 (which sits at
-/// `24 + name_len + 8`, right after the size block — `tr_core::save::write_world`'s
-/// order) and sets the version field. The back-compat tests patch an older
-/// version onto a current payload; without the removal the reader would take
-/// the GameMode bytes as `spawn_x`.
+/// pre-v19 file through the shared `tr_core::save::downgrade_trwld_header`
+/// (one implementation of the `24 + name_len + 8` offset). The back-compat
+/// tests patch an older version onto a current payload; without the removal
+/// the reader would take the GameMode bytes as `spawn_x`.
 pub fn downgrade_trwld_to(bytes: &mut Vec<u8>, version: u32) {
-    let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
-    if current >= 19 {
-        let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
-        let at = 24 + name_len + 8;
-        bytes.drain(at..at + 4);
-    }
-    bytes[8..12].copy_from_slice(&version.to_le_bytes());
+    tr_core::save::downgrade_trwld_header(bytes, version);
 }
 
 /// A 200x200 world with the dirt ground at y=120.
