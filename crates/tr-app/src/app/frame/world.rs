@@ -416,11 +416,14 @@ impl App {
         dungeon: self.scene_metrics.zone_dungeon,
         // `Main.cs:12698`: `(bgStyle == 9 && surface band) ||
         // undergroundBackground == 2` — `ug_back.style` is the live
-        // `Main.undergroundBackground` (2 = glowing mushroom).
-        mushroom_bg: (self.bg_style == 9
-            && self.camera.y
-                < self.world.world_surface as f32 * TILE_PX + screen.y * 0.5)
-            || self.ug_back.style == 2,
+        // `Main.undergroundBackground` (2 = glowing mushroom). The shared
+        // helper keeps the expression and its unit witness in one place.
+        mushroom_bg: audio::mushroom_background(
+            self.bg_style,
+            self.camera.y,
+            self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
+            self.ug_back.style,
+        ),
         corrupt: self.scene_metrics.zone_corrupt,
         crimson: self.scene_metrics.zone_crimson,
         blood_leads_evil: self.scene_metrics.blood_tile_count

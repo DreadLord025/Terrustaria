@@ -1131,6 +1131,24 @@ mod tests {
         let metrics = scan_scene(&world, &player, true, false);
         assert!(!metrics.zone_sandstorm);
         assert!(metrics.zone_rain);
+
+        // `SceneMetrics.cs:699` reads all three terms: `Sandstorm.Happening`
+        // alone is not enough. Happening while NOT in the desert → no zone.
+        let player = player_at(&world, 100, 50);
+        let metrics = scan_scene(&world, &player, true, true);
+        assert!(metrics.surface_atmospherics);
+        assert!(!metrics.zone_desert);
+        assert!(!metrics.zone_sandstorm);
+
+        // Happening + a desert below the surface (`SurfaceAtmospherics`
+        // false) → no zone either.
+        let mut world = fixture_world();
+        fill(&mut world, 460, 80, 540, 160, 53);
+        let player = player_at(&world, 500, 130);
+        let metrics = scan_scene(&world, &player, true, true);
+        assert!(metrics.zone_desert);
+        assert!(!metrics.surface_atmospherics);
+        assert!(!metrics.zone_sandstorm);
     }
 
     #[test]

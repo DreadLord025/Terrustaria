@@ -5036,6 +5036,19 @@ fn shimmer_ocean_generation(flags: tr_core::seeds::SeedFlags) -> bool {
         && !flags.contains(SeedFlags::NOT_THE_BEES)
 }
 
+/// `Main.cs:12698` / `:11975` — the mushroom-background music gate, shared by
+/// both ladders: `(bgStyle == 9 && Center.Y < worldSurface*16 +
+/// screenHeight/2) || undergroundBackground == 2`. The second term is the
+/// live `App::ug_back.style` latch (`Main.cs:54090-54093`, glowshroom → 2).
+pub(crate) fn mushroom_background(
+    bg_style: i32,
+    center_y: f32,
+    surface_band_px: f32,
+    underground_background: i32,
+) -> bool {
+    (bg_style == 9 && center_y < surface_band_px) || underground_background == 2
+}
+
 /// MS-ADPCM music player using the XACT wave bank.
 ///
 /// This ports the XACT track lifecycle: `AudioTracks[i]` are the rodio [`Sink`]s,
@@ -5115,6 +5128,16 @@ impl MusicSystem {
     fn decide_ladder(&mut self, env: MusicEnv, rand: &mut tr_core::UnifiedRandom) {
         if !env.menu && env.drunk && !env.remix_world && !env.get_good {
             self.decide_tow_music(env);
+            // `Main.cs:12165-12172`: both moon-event overrides stand OUTSIDE
+            // the TOW else-if chain, so they overrun whichever arm returned
+            // (both pick OtherworldInvasion 82). Applying them here mirrors
+            // the normal ladder's wrapper tail (`:12982-12989`).
+            if (env.moon_tail_band || env.remix_world) && env.pumpkin_moon {
+                self.new_music = 82;
+            }
+            if (env.moon_tail_band || env.remix_world) && env.snow_moon {
+                self.new_music = 82;
+            }
         } else {
             self.decide_new_music_rng(env, rand);
         }
@@ -5484,15 +5507,10 @@ impl MusicSystem {
             self.new_music = if env.rain { 62 } else { 63 };
             return;
         }
-        // `:12150-12164` — night: blood 79, rain/clear 64.
+        // `:12150-12164` — night: blood 79, rain/clear 64. The moon tail
+        // (`:12165-12172`, both 82) is applied by the `decide_ladder` wrapper
+        // so it stays reachable over every early return.
         self.new_music = if env.blood_moon { 79 } else { 64 };
-        // `:12165-12172` — the moon-event tail (both pick 82 here).
-        if (env.moon_tail_band || env.remix_world) && env.pumpkin_moon {
-            self.new_music = 82;
-        }
-        if (env.moon_tail_band || env.remix_world) && env.snow_moon {
-            self.new_music = 82;
-        }
     }
 
     /// The world half of the ladder (`:12533-12980`) — every arm returns,
@@ -6825,9 +6843,11 @@ mod tests {
     #[test]
     fn the_music_box_overrides_the_whole_ladder() {
         // `Main.cs:11076+`: the box chain sits behind `DecideOnNewMusic`,
-        // so a playing box beats the boss/eclipse/biome arms; the silent
-        // box cuts the music to 0; the box id 85 → the credits track 89
-        // (`SceneMetrics.cs:349`'s CanPlayCreditsRoll trigger).
+        // so a playing box beats the boss/eclipse/biome arms. A silent box
+        // does NOT zero the pick here — it only starts the 240-frame
+        // `_musicSilencerCounter` ramp in `update` (L9-1). The box id 85 →
+        // the credits track 89 (`SceneMetrics.cs:349`'s CanPlayCreditsRoll
+        // trigger).
         let mut m = system();
         let mut e = env(true);
         e.boss_music = Some(93);
@@ -6966,6 +6986,46 @@ mod tests {
         assert!(matches!(m.new_music, 1 | 18), "getGoodWorld = normal ladder");
     }
 
+    /// Review P2 — `Main.cs:12165-12172`: in the TOW ladder both moon-event
+    /// overrides stand OUTSIDE the else-if chain, so a Pumpkin/Frost Moon
+    /// overruns every arm (ocean/snow/jungle/underground/dungeon…). The
+    /// pre-review code left the tail after a chain of early `return`s, so it
+    /// was unreachable.
+    #[test]
+    fn review_p2_the_tow_moon_tail_overruns_every_arm() {
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut m = system();
+        // Control: a drunk night in the ocean plays Otherworld Ocean (67).
+        let mut e = env(false);
+        e.drunk = true;
+        e.ocean = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 67);
+        // Pumpkin Moon overrides it to OtherworldInvasion (82).
+        let mut e = env(false);
+        e.drunk = true;
+        e.ocean = true;
+        e.moon_tail_band = true;
+        e.pumpkin_moon = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 82, "pumpkin moon overruns the TOW ocean arm");
+        // Frost Moon too, over an underground pick (65).
+        let mut e = env(false);
+        e.drunk = true;
+        e.underground = true;
+        e.moon_tail_band = true;
+        e.snow_moon = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 82, "frost moon overruns the TOW underground arm");
+        // The band gate still applies: no moon-tail band → no override.
+        let mut e = env(false);
+        e.drunk = true;
+        e.ocean = true;
+        e.pumpkin_moon = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 67, "the tail needs moon_tail_band");
+    }
+
     /// L9-4 — `Main.cs:12815`: the underground arm requires
     /// `remixWorld || !oceanDepths(...)`. An ocean view below the surface line
     /// falls through to the ocean/hallow/storm arms instead of playing 4/31.
@@ -6998,6 +7058,22 @@ mod tests {
         e.mushroom_bg = true;
         m.decide_new_music(e);
         assert_eq!(m.new_music, 29);
+    }
+
+    /// L9-6 producer — `mushroom_background` is the exact
+    /// `Main.cs:12698` expression the `world.rs` wiring reads:
+    /// `(bgStyle == 9 && surface band) || undergroundBackground == 2`.
+    #[test]
+    fn l9_6_producer_reads_the_underground_background_style() {
+        // bgStyle 9 on the surface band (`center_y < surface_band_px`).
+        assert!(mushroom_background(9, 900.0, 1000.0, 0));
+        // bgStyle 9 below the band does NOT use the surface term.
+        assert!(!mushroom_background(9, 1000.0, 1000.0, 0));
+        assert!(!mushroom_background(9, 2000.0, 1000.0, 0));
+        // `undergroundBackground == 2` (glowing mushroom) works at any depth.
+        assert!(mushroom_background(0, 2000.0, 1000.0, 2));
+        assert!(mushroom_background(9, 2000.0, 1000.0, 2));
+        assert!(!mushroom_background(0, 2000.0, 1000.0, 1));
     }
 
     /// L9-11 — `Main.cs:12844` / `:12951`: the 4/31 and 1/18 alternates draw

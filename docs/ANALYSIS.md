@@ -18078,6 +18078,18 @@ field. Census (code-only, witnesses WRITTEN NOT RUN):
   (`Main.cs:11055-11074`) landed with the P2 audio sweep: a drunk, non-remix,
   non-For-the-Worthy world runs `decide_tow_music` (`audio.rs`), whose
   shimmer arm picks 72.
+- **TOW-ladder approximations (P2 audio sweep)** — `UpdateAudio_DecideOnTOWMusic`
+  (`Main.cs:11633-12173`) is ported arm-for-arm except for states the port has
+  no data for. The boss scan's per-type slot table collapses to the generic
+  `num2 == 1 → 81` arm: 84/83/85/80/87 are only reachable for NPC types the
+  port does not have (and King Slime 50 already falls into the generic boss
+  slot → 81). CreditsRoll 89 (`:11859`) is not ported (no `CreditsRollEvent`
+  state). `Main.swapMusic` (`:11056-11065`, a debug toggle flipped at
+  `:40049`) is not ported, so the port always takes the C# default path
+  (`!gameMenu && flag → TOW`). `Main.TOWMusicUnlocked` (`:11047-11050`,
+  persisted as the `UnlockMusicSwap` config key) is only a menu-unlock side
+  effect and is not carried. `Main.showSplash` (which gates the boss scan)
+  never holds in-game.
 - **The bg arm** (`Main.cs:52800-52805`): `shimmerAlpha == 1` skips the whole
   underground backdrop; `> 0` zeroes `ugBackTransition`. PORTED here (the
   unclaimed small): `draw_background` takes the live `scene_state.shimmer_alpha`
