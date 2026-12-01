@@ -146,16 +146,13 @@ fn kill_step(p: &mut Projectile, world: &World) {
 /// `AI()`'s aiStyle-68 arm (`Projectile.cs:30166-30239`) for the molotov
 /// cocktail (399) AND the Ale (669, W4-d7 F4), then the `HandleMovement`-68
 /// collision (`:19780-19786`). The two kinds share the spin/fade/gravity/prime
-/// flight; only the `alpha == 0` dust window differs: the 399's single fire
-/// dust (`flag34`, `:30191-30207`) draws NOTHING at the call site (skipped
-/// whole), while the 669's `flag35` branch (`:30209-30220`) draws THREE per
-/// dust × 2 dusts — the `NextFloat` lerp, the `NextFloat` scale and the
-/// `SelectRandom` colour pick (`Next(2)`) — kept on the stream (the bodies
-/// skipped). The wet prime (`:30235-30238`) folds dry (no liquid-wet flag).
-/// cocktail (399), then the `HandleMovement`-68 collision
-/// (`:19780-19786`). The 669 Ale-Throwing-Glove dust branch (`flag35`) is a
-/// different kind and stays out. Zero RNG (the `alpha==0` dust `:30191-30207`
-/// is skipped whole, its draws with it).
+/// flight; only the `alpha == 0` dust window differs, and both arms are wired
+/// on the live pool: the 399's single fire dust (`flag34`, `:30191-30207`)
+/// rides `projectile_trail_dust::molotov_fire_dust` (ONE type-6 NewDust = 6
+/// internals + the type-6 tweak = 7 draws), and the 669's `flag35` branch
+/// (`:30209-30220`) rides `proj_trail_dust::trail_669` (2 dusts x (offset
+/// NextFloat + 6 NewDust internals + scale NextFloat + colour Next(2)) = 18
+/// draws). The wet prime (`:30235-30238`) folds dry (no liquid-wet flag).
 pub(crate) fn molotov_step(
     p: &mut Projectile,
     world: &World,
@@ -1460,38 +1457,54 @@ mod tests {
         assert!(crate::projectile_ai_thrown::covers_ai001(507));
     }
 
-    /// W4-d7 F4 — the Ale's `flag35` dust window draws THREE per dust × 2
-    /// dusts when `alpha == 0` (`Projectile.cs:30209-30220`): the NextFloat
-    /// lerp, the NextFloat scale, the SelectRandom Next(2). The 399 draws
-    /// nothing there.
+    /// W4-d7 F4 — the two `alpha == 0` dust windows are now live emitters.
+    /// The Ale (669) `flag35` branch (`Projectile.cs:30209-30220`) spawns two
+    /// dusts × (offset NextFloat + 6 NewDust internals + scale NextFloat +
+    /// colour Next(2)) = **18** draws; the cocktail (399) `flag34` branch
+    /// (`:30191-30207`) spawns ONE type-6 dust = 6 internals + the type-6
+    /// tweak = **7** draws. A counting rng pins both censuses (the old
+    /// `next_range(0,1)` probe was vacuously 0).
     #[test]
-    fn w4_d7_f4_ale_dust_window_draws_six() {
+    fn w4_d7_f4_ale_and_molotov_dust_window_census() {
         let w = empty_world();
         let mut p = proj(ALE);
         p.pos = Vec2::new(500.0, 500.0);
         p.alpha = 0; // the dust window is open
         p.ai[0] = 20.0; // past the fade, no further alpha change
         let (mut dust, dctx) = scratch_dust(&w);
-        let mut rng = tr_core::UnifiedRandom::new(669);
-        let mut oracle = tr_core::UnifiedRandom::new(669);
+        let mut rng = census();
         molotov_step(&mut p, &w, &mut rng, &mut dust, &dctx);
-        // Two dusts × (NextFloat, NextFloat, Next(2)).
-        for _ in 0..2 {
-            let _ = oracle.next_float();
-            let _ = oracle.next_float();
-            let _ = oracle.next_range(0, 2);
-        }
-        assert_eq!(rng.next_range(0, 1), oracle.next_range(0, 1), "exactly six draws");
-        // The 399 draws nothing in the same window.
+        // 2 dusts × (7 ints: 6 NewDust + the Next(2) colour; 2 floats: the
+        // offset + the scale).
+        assert_eq!(
+            (rng.ints, rng.floats, rng.doubles),
+            (14, 4, 0),
+            "the 669 ember pair is 18 draws"
+        );
+        let types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        assert_eq!(types, vec![4, 4], "the two type-4 embers");
+        // The 399's fire dust: ONE type-6 NewDust (6 internals) + the type-6
+        // per-type tweak (`Next(-10, 6)`) = 7 draws, no floats.
         let mut m = proj(MOLOTOV_COCKTAIL);
         m.pos = Vec2::new(500.0, 500.0);
         m.alpha = 0;
         m.ai[0] = 20.0;
         let (mut dust2, dctx2) = scratch_dust(&w);
-        let mut rng2 = tr_core::UnifiedRandom::new(1);
-        let mut control = tr_core::UnifiedRandom::new(1);
+        let mut rng2 = census();
         molotov_step(&mut m, &w, &mut rng2, &mut dust2, &dctx2);
-        assert_eq!(rng2.next_range(0, 1), control.next_range(0, 1), "399 zero draws");
+        assert_eq!(
+            (rng2.ints, rng2.floats, rng2.doubles),
+            (7, 0, 0),
+            "the 399 fire dust is 7 draws"
+        );
+        let types2: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust2.slot(i).active)
+            .map(|i| dust2.slot(i).dust_type)
+            .collect();
+        assert_eq!(types2, vec![6], "the single type-6 fire dust");
     }
 
     /// W4-d7 F4 — the Ale's Tipsy roll: Next(20) gate FIRST, then 60*Next(2,6)

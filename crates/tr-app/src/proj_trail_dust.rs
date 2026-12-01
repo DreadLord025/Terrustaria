@@ -4,6 +4,8 @@
 //! Batch 3: 574 / 578 / 579 / 596 / 618 / 642 / 656 / 659 / 669 / 723.
 //! Batch 4: 732 / 895 / 898 / 907 / 967 / 1026 / 1048 / 1053 / 1092 / 1114.
 //! Batch 5: 1133.
+//! Companion (c5 review): 94 - the aiStyle-24 Crystal Storm shard (kind <=400,
+//! kept here because it shares the AI arm with 1114; `trail_94`).
 //!
 //! Scope (docs/research/196-proj-trail-dust-claims-g64.md): the REPEATING in-flight
 //! dust sites inside `AI()`'s per-kind arms — the dust a kind sheds while it
@@ -2061,7 +2063,31 @@ pub fn trail_1092(
     }
 }
 
-/// Kind 1114 — the Crystal Storm's hostile shard trail (`AI()` aiStyle 24,
+/// Kind 94 — the Crystal Storm's shard sparkle (`AI()` aiStyle 24,
+/// `Projectile.cs:25956-25975`): the `Next(4) == 0` gate draws every tick
+/// (1 draw even on a miss). ONE type-70 dust at the box, noGravity,
+/// velocity ×0.5, scale ×0.9; the `×0.985` drag and the `ai[1] > 130`
+/// fade below it are the caller's (the same values the generic tail uses).
+pub fn trail_94(
+    pos: Vec2,
+    w: i32,
+    h: i32,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    if rng.next_range(0, 4) == 0 {
+        // `:25958-25968`
+        let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 70, 0.0, 0.0, 0, Color::default(), 1.0);
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity *= 0.5;
+        d.scale *= 0.9;
+    }
+}
+
+/// Kind 1114 — the Daybloom Staff's shard trail (`AI()` aiStyle 24,
 /// `Projectile.cs:25977-25991`): the `wet` kill above is caller state; the
 /// `Next(4) == 0` gate draws every tick. ONE type-57 dust, noGravity,
 /// velocity ×0.5, scale ×0.9, noLight AND noLightEmittance.

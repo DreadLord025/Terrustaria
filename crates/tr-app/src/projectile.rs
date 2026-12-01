@@ -4844,12 +4844,14 @@ impl Projectile {
                     flag40 = true;
                 }
                 if flag40 {
-                    num731 += 1;
+                    // `:32124` - `if (num731++ >= 100)`: the PRE-increment
+                    // value is tested (give up on the 101st failure).
                     if num731 >= 100 {
                         self.vel = Vec2::ZERO;
                         self.local_ai[1] = 1.0;
                         break;
                     }
+                    num731 += 1;
                     continue;
                 }
                 spinningpoint3 = vector96;
@@ -9623,7 +9625,9 @@ impl Projectile {
     /// `+= velocity.X * 0.2f`, the counter `ai[1]++`, the CrystalStorm 94's
     /// Г—0.985 drag and its fade from `ai[1] > 130f` (`scale -= 0.05f`, the
     /// kill at 0.2) вЂ” the generic kinds take Г—0.96 and fade from 15. The
-    /// per-type dust is SKIPPED.
+    /// per-type dust: the 94 Crystal Storm's `Next(4)` type-70 spark
+    /// (`:25956-25975`), the 1114 Daybloom shard's `Next(4)` type-57 spark
+    /// (`:25977-25991`), and none for the generic kinds.
     fn ai_crystal_storm_dust(
         &mut self,
         world: &World,
@@ -9637,7 +9641,9 @@ impl Projectile {
         // explicit Style 0, volumeScale 0.35, `LegacySoundPlayer.cs:783-792`:
         // NO draws) gated on `ai[0] == 0f` — the Chik's four `ai0 = 1`
         // followers latch silently, only the lead shard shatters. The 6×
-        // dust 70 burst stays skipped with its (draw-free) spawns.
+        // dust 70 burst stays SKIPPED: its six `Dust.NewDust(...,70)` calls
+        // would draw 36 samples (6 per dust), so the first tick's stream
+        // gap remains a documented deviation (not this round's site).
         if self.kind == CRYSTAL_SHARD_MELEE && self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
             if self.ai[0] == 0.0 {
@@ -9649,9 +9655,20 @@ impl Projectile {
         self.light = self.scale * 0.5;
         self.rot += self.vel.x * 0.2;
         self.ai[1] += 1.0;
-        // `:25944-25966` (the 94 shard) and `:25967-26013` (the generic; the
-        // 1114 branch differs only by the wet kill, which no ported row
-        // reaches).
+        // `:25956-25975` — the 94 Crystal Storm's `Next(4)` type-70 spark
+        // (F8-1): the gate draws every tick (1 on a miss, 7 on a hit). The
+        // branch `return`s in C#, so it never reaches the 1114 arm below.
+        if self.kind == CRYSTAL_STORM {
+            crate::proj_trail_dust::trail_94(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
         // `:25967-25991` — the 1114 Daybloom shard's `Next(4)` type-57 spark
         // (F8-1). The `wet` Kill above it is caller state (the port's wet
         // probe is the npc lane's); the dust gate runs unconditionally.
@@ -12177,7 +12194,6 @@ impl Projectile {
         // `:31640-31659` — the 642 tip dust: two type-229 puffs spun off the
         // heading + the `Next(5)` type-31 side puff (F8-1). The emitters own
         // the C# argument order (the type-229 body only spawns for 642).
-        let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
         crate::proj_trail_dust::trail_642(
             center,
             self.vel,
@@ -55754,7 +55770,7 @@ mod ritual_projectile_tests {
         let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
         assert_eq!(&rng.ranges[..2], &[(0, 4), (0, 4)], ":33762/:33772");
-        assert!(rng.floats >= 3, "the opacity gate + the circular pair");
+        assert_eq!(rng.floats, 3, "the opacity gate + the circular pair");
         // The stock alpha-255 wind-up: the gate fails, one float only.
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
@@ -74903,16 +74919,36 @@ mod w4_g64_wiring_tests_extra {
         assert_eq!(gates.len(), 1, "the full charge's single if/else roll");
         // Dissolve tick (ai[0] = 120 → 121): two Next(3) switch rolls. F8-1
         // re-armed the g64 `trail_813_dissolve` (the rings spawn on the live
-        // pool), so the switch gates are interleaved with the pool's
-        // `new_dust` internals — the AI leads with the first switch gate.
+        // pool), but case 2 still draws nothing and a float of 1.0 fails the
+        // opacity tail, so the two picks are the ONLY `(0, 3)` draws — an
+        // exact census, not a `>=` bound.
+        struct DissolveRng {
+            ranges: Vec<(i32, i32)>,
+            floats: usize,
+        }
+        impl DropRng for DissolveRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                if (min, max) == (0, 3) {
+                    2 // the `case 2` arm: nothing further
+                } else {
+                    min
+                }
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                1.0 // fails the `NextFloat < Opacity` tail gate
+            }
+        }
         let mut p = mk();
         p.ai[0] = 120.0;
-        let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
+        let mut rng = DissolveRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((1100.0, 1100.0), &mut rng);
         let gates: Vec<(i32, i32)> = rng.ranges.iter().copied()
             .filter(|&r| r == (0, 3)).collect();
-        assert!(gates.len() >= 2, "the dissolve's two switch gates (wired)");
-        assert_eq!(rng.ranges[0], (0, 3), "the first switch gate leads");
+        assert_eq!(gates.len(), 2, "the dissolve's two switch gates");
+        assert_eq!(&rng.ranges[..2], &[(0, 3), (0, 3)], "the two picks lead");
+        assert_eq!(rng.ranges.len(), 2, "case 2 draws no pool internals");
     }
 
     /// W4-g64 remainder 2 — the 813's 90th-tick BloodSquid spawn rides the
@@ -81730,15 +81766,77 @@ mod f8_1_trail_lane_wiring_tests {
         assert_eq!(types, vec![57], "the single type-57 shard spark");
     }
 
+    /// The miss stream: every gate fails (`Next(n) != 0`), floats are 0.
+    struct MissRng {
+        draws: usize,
+    }
+    impl DropRng for MissRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws += 1;
+            if max > min {
+                min + 1
+            } else {
+                min
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws += 1;
+            0.0
+        }
+    }
+
     #[test]
-    fn f8_1_a_trail_less_kind_does_not_call_the_lane() {
-        // The 94 Crystal Storm shares aiStyle 24 but the C# `type == 1114`
-        // arm is the only dust half; it must draw nothing.
-        let world = World::new("f81_none".into(), 200, 200);
+    fn f8_1_the_94_crystal_storm_arm_calls_the_spark_with_the_csharp_draws() {
+        // `Projectile.cs:25956-25975`: the 94's `Next(4)` gate runs every
+        // tick; the taken branch adds ONE type-70 NewDust (6 internals).
+        let world = World::new("f81_94".into(), 200, 200);
         let (mut dust, ctx) = scratch(&world);
         let mut p = Projectile {
             active: true,
             kind: CRYSTAL_STORM,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = PassRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.draws, 7, "the 94 arm's C# draw census (hit)");
+        let types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        assert_eq!(types, vec![70], "the single type-70 shard spark");
+        // The miss tick draws the unconditional Next(4) only (`:25958`).
+        let (mut dust2, ctx2) = scratch(&world);
+        let mut p2 = Projectile {
+            active: true,
+            kind: CRYSTAL_STORM,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut miss = MissRng { draws: 0 };
+        p2.ai_crystal_storm_dust(&world, &mut miss, &mut dust2, &ctx2);
+        assert_eq!(miss.draws, 1, "the 94 gate always draws Next(4)");
+        assert!(
+            (0..tr_core::particles::DUST_SENTINEL).all(|i| !dust2.slot(i).active),
+            "a missed gate spawns nothing"
+        );
+    }
+
+    #[test]
+    fn f8_1_a_trail_less_kind_does_not_call_the_lane() {
+        // The 90 CrystalShard shares aiStyle 24 (rowed, generic branch): the
+        // C# draws no dust there, so the lane must stay silent.
+        let world = World::new("f81_none".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: CRYSTAL_SHARD,
             pos: Vec2::new(1000.0, 1000.0),
             w: 8.0,
             h: 8.0,
