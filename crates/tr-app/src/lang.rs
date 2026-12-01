@@ -897,10 +897,20 @@ pub fn prefixed_item_name(id: u16, prefix: u16) -> String {
     if prefix == 0 {
         return item_name(id);
     }
-    let prefix_name = prefix_name(prefix as i32);
-    if prefix_name.is_empty() {
+    let base_prefix_name = prefix_name(prefix as i32);
+    if base_prefix_name.is_empty() {
         return item_name(id);
     }
+    // `Lang.cs:230-233`: `Language.TryGetVariation(itemName.Key, "Gender")`
+    // then `TryGetVariation(prefix.Key, genderVariant)` picks the gendered
+    // prefix row. The base row is the fallback.
+    let prefix_name = item_const_name(id)
+        .and_then(|name| variation(&format!("ItemName.{name}"), "Gender"))
+        .and_then(|gender| {
+            prefix_const_name(prefix as i32)
+                .and_then(|name| variation(&format!("Prefix.{name}"), &gender))
+        })
+        .unwrap_or(base_prefix_name);
     let format = text("CombineFormat.Prefix");
     if format == "CombineFormat.Prefix" {
         return format!("{prefix_name} {}", item_name(id));
@@ -1255,14 +1265,36 @@ pub fn emoji_name(id: i32) -> String {
 
 /// `Lang.prefix[id]` (`Lang.cs:474`): `Prefix.{const name}`.
 pub fn prefix_name(id: i32) -> String {
-    match crate::prefix_id::PREFIX_ID
-        .iter()
-        .find(|(n, _)| *n as i32 == id)
-        .map(|(_, name)| *name)
-    {
+    match prefix_const_name(id) {
         Some(name) => text(&format!("Prefix.{name}")),
         None => String::new(),
     }
+}
+
+/// The `PrefixID` constant name for a prefix id (the `Prefix.{const name}`
+/// localization key stem).
+fn prefix_const_name(id: i32) -> Option<&'static str> {
+    crate::prefix_id::PREFIX_ID
+        .iter()
+        .find(|(n, _)| *n as i32 == id)
+        .map(|(_, name)| *name)
+}
+
+/// The `ItemID` constant name for an item id (the `ItemName.{const name}` key
+/// stem the `$Gender` variation hangs off).
+fn item_const_name(id: u16) -> Option<&'static str> {
+    crate::itemdata::NAMES.get(id as usize).copied()
+}
+
+/// `Language.TryGetVariation(key, variant)` — the `$variant` row (the gender
+/// rows of the item/prefix name caches). `None` when the culture ships no
+/// such variation.
+fn variation(key: &str, variant: &str) -> Option<String> {
+    manager()
+        .lock()
+        .unwrap()
+        .try_get_variation(key, variant)
+        .map(|value| value.to_string())
 }
 
 /// `Lang.GetProjectileName(type)` (`Lang.cs:441-448`):
@@ -1308,6 +1340,7 @@ pub fn map_object_name(lookup_id: usize) -> String {
     match row {
         MapLegendRow::Key(key) => text(key),
         MapLegendRow::Item(item) => item_name(item),
+        MapLegendRow::Npc(npc) => npc_name(npc),
     }
 }
 
@@ -1319,11 +1352,13 @@ pub fn map_object_name_for_tile(tile: u16, option: u8) -> String {
     map_object_name(lookup)
 }
 
-/// One map legend row: a `MapObject.*` key or an item-name row.
+/// One map legend row: a `MapObject.*` key, an item-name row, or an
+/// NPC-name row (`Lang.cs:799`, the Skeleton trophy).
 #[derive(Clone, Copy)]
 enum MapLegendRow {
     Key(&'static str),
     Item(u16),
+    Npc(i32),
 }
 
 /// The map legend cache — `Lang.BuildMapAtlas` (`Lang.cs:554-...`): the
@@ -1358,6 +1393,10 @@ fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
                 put(*tile, *option, MapLegendRow::Item(value.parse().unwrap_or(0)));
             }
         }
+        // `Lang.cs:799`: `_mapLegendCache[TileToLookup(240, 2)] =
+        // _npcNameCache[21]` — the trophy's Skeleton row, which the generated
+        // item/`MapObject` table cannot represent.
+        put(240, 2, MapLegendRow::Npc(21));
         rows
     })
 }
@@ -1466,6 +1505,61 @@ mod tests {
         assert_eq!(mp(0), "Receive:");
         assert_eq!(chest_type(0), "Chest");
         assert_eq!(dresser_type(0), "Dresser");
+    }
+
+    /// L9-7 — `Lang.GetPrefixedItemName` (`Lang.cs:225-239`): the item's
+    /// `$Gender` variation selects the gendered prefix row before the
+    /// `CombineFormat.Prefix` format runs. Spanish ships both directions:
+    /// `TheBreaker` is feminine, `IronPickaxe` masculine.
+    #[test]
+    fn l9_7_prefixed_item_names_use_the_gender_variation() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        init(GameCulture::English);
+        set_language(GameCulture::Spanish);
+        let id_of = |name: &str| {
+            crate::itemdata::NAMES
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or_else(|| panic!("missing item const {name}")) as u16
+        };
+        // PrefixID.Legendary = 81 (`Prefix.Legendary$FeminineSingular` =
+        // "Legendaria", the base row is "Legendario").
+        let feminine = prefixed_item_name(id_of("TheBreaker"), 81);
+        assert!(
+            feminine.contains("Legendaria"),
+            "the feminine prefix row must win: {feminine}"
+        );
+        assert!(
+            !feminine.contains("Legendario"),
+            "the base (masculine) row must not be used: {feminine}"
+        );
+        let masculine = prefixed_item_name(id_of("IronPickaxe"), 81);
+        assert!(
+            masculine.contains("Legendario"),
+            "a masculine item keeps the base row: {masculine}"
+        );
+        set_language(GameCulture::English);
+    }
+
+    /// L9-8 — `Lang.cs:799`:
+    /// `_mapLegendCache[TileToLookup(240, 2)] = _npcNameCache[21]`. The
+    /// generated `MAP_LEGEND` table only carries `(240, 0/1/3/4)`, so the
+    /// NPC-name row is added by `map_legend_rows` directly.
+    #[test]
+    fn l9_8_the_map_legend_has_the_skeleton_trophy_row() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        init(GameCulture::English);
+        assert_eq!(npc_name(21), "Skeleton");
+        assert_eq!(
+            map_object_name_for_tile(240, 2),
+            npc_name(21),
+            "the trophy's (240, 2) row is the Skeleton NPC name"
+        );
+        // The neighbouring explicit rows still resolve.
+        assert_eq!(
+            map_object_name_for_tile(240, 0),
+            crate::lang::text("MapObject.Trophy")
+        );
     }
 
     /// S1-L-12 — the same keys answer in the selected culture: the names
