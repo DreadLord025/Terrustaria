@@ -1934,19 +1934,17 @@ impl App {
             if crate::ui::in_rect(mouse, back) {
                 self.bestiary_ui.page(-1, screen);
                 // `FillBestiarySpaceWithEntries` deselects on every page turn
-                // (`UIBestiaryTest.cs:335-343`) — K6-7. The emptied list clamps
-                // the scrollbar to 0 (`UIScrollbar.SetView`).
+                // (`UIBestiaryTest.cs:335-343`) — K6-7. `FillInfoForEntry(null)`
+                // only clears the list (`UIBestiaryEntryInfoPage.cs:111-119`);
+                // the scrollbar position survives (K6-8), the next selection
+                // clamps it (`UIScrollbar.SetView`).
                 self.bestiary_selected = None;
-                self.bestiary_ui.info_scroll = 0.0;
-                self.bestiary_ui.info_scroll_drag = None;
                 self.ui_left_press = false;
                 return;
             }
             if crate::ui::in_rect(mouse, forward) {
                 self.bestiary_ui.page(1, screen);
                 self.bestiary_selected = None;
-                self.bestiary_ui.info_scroll = 0.0;
-                self.bestiary_ui.info_scroll_drag = None;
                 self.ui_left_press = false;
                 return;
             }

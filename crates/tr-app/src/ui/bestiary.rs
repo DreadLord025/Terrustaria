@@ -18,7 +18,7 @@ use super::push_whole;
 use super::text;
 use super::uistate::{self, Style};
 use crate::assets::Lookups;
-use crate::npc::{NpcKind, SlimeVariant};
+use crate::npc::NpcKind;
 
 /// `UIBestiaryEntryButton`'s 72 px cell (`:27-28`).
 pub const CELL: f32 = 72.0;
@@ -1542,10 +1542,10 @@ fn draw_portrait(
     // comes from the frame height `portrait_data` reports.
     let frames_y = portrait_frames_y(sheet.height, frame_h);
     let mut uv = sheet_frame_uv(&sheet, lookups.atlas_size, 1, frames_y, frame);
-    // `UnlockableNPCEntryIcon.Update` sets `spriteDirection` from the
-    // `SpriteDirection`/`Direction` row (`:92-96`); `DrawNPCDirect` flips the
-    // sprite when it is 1 (`Main.cs:23124-23128`, K6-23).
-    if mods.is_some_and(|m| m.sprite_direction == Some(1)) {
+    // `UnlockableNPCEntryIcon.Update` sets `spriteDirection = SpriteDirection ??
+    // Direction ?? -1` (`:92-96`); `DrawNPCDirect` flips the sprite when it is
+    // 1 (`Main.cs:23124-23128`, K6-23).
+    if portrait_flip(entry.net_id) {
         uv = crate::render::entities::flip_uv(uv, true);
     }
     let rotation = mods.map(|m| m.rotation).unwrap_or(0.0);
@@ -1565,6 +1565,15 @@ fn draw_portrait(
         ];
         r.push_ui_sprite_rot(tl, [dw, dh], uv, tint, rotation);
     }
+}
+
+/// The icon's horizontal flip — `UnlockableNPCEntryIcon.Update` writes
+/// `direction = spriteDirection = Direction ?? -1` then lets `SpriteDirection`
+/// override (`:92-96`), and `DrawNPCDirect` mirrors when the final value is 1
+/// (`Main.cs:23124-23128`). K6-23.
+fn portrait_flip(net_id: i32) -> bool {
+    super::bestiary_draw_offsets::get(net_id)
+        .is_some_and(|m| m.sprite_direction.or(m.direction) == Some(1))
 }
 
 /// The sheet's vertical frame count for a portrait: `sheet.height /
@@ -3653,8 +3662,7 @@ fn build_info_rows(
     // 24-31`) and `OrderByDescending(priority)` is stable over equal priority
     // 0 (`UIBestiaryEntryInfoPage.cs:142`, `:165-172`). K6-5.
     if state.known() {
-        let stats =
-            crate::npc::entry_stats(entry.kind, entry.variant.unwrap_or(SlimeVariant::Blue));
+        let stats = crate::bestiary::bestiary_stats(entry);
         let mut g = Vec::new();
         let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
         if let Some(count) = kill_counter_text(kills) {
@@ -3957,12 +3965,12 @@ fn draw_info_row(
             }
         }
         InfoRow::Stats => {
-            let stats =
-                crate::npc::entry_stats(entry.kind, entry.variant.unwrap_or(SlimeVariant::Blue));
+            let stats = crate::bestiary::bestiary_stats(entry);
             // `NPCStatsReportInfoElement.cs:124-128`: at/above tier 2 the real
-            // values, below it (or with `HideStats`) "???". The Torch God 664
-            // gets `HideStats = true` (`BestiaryDatabaseNPCsPopulator.cs:643-675`).
-            let known = state >= UnlockState::CanShowStats && entry.net_id != 664;
+            // values, below it "???". (The Torch God 664's `HideStats` is not
+            // reachable: 664 is not in `ENTRIES` — the port ships no Torch God
+            // kind. Re-add the mask with its entry.)
+            let known = state >= UnlockState::CanShowStats;
             draw_stats_block(r, lookups, [tx, ty], content[2], &stats, known, screen, mouse);
         }
         InfoRow::KillCounter(count) => {
@@ -4047,12 +4055,14 @@ fn draw_info_row(
         InfoRow::Separator => {
             // `UIHorizontalSeparator`, `(89, 116, 213) * 0.9` (`:153-157`):
             // the `Separator1` 9-slice line through `Utils.DrawPanel(tex, 2, 0)`
-            // (`:31-35`). K6-14.
+            // (`:31-35`). `DrawSelf` floors `dimensions.Position()`
+            // (`UIHorizontalSeparator.cs:34`), so a fractional row top (the
+            // flavor's 12.8 px lines) snaps down. K6-14.
             super::panel::draw_horizontal_separator(
                 r,
                 lookups,
-                content[0],
-                ty,
+                content[0].floor(),
+                ty.floor(),
                 content[2],
                 super::color::tint(super::color::mul([89, 116, 213, 255], 0.9)),
             );
@@ -4935,6 +4945,26 @@ mod tests {
         // A row outside the list is untouched (the Blue Slime's frame 0).
         let (_, _, f) = portrait_layout(1, false, 32.0, 26.0, iconbox, true);
         assert_eq!(f, 0);
+    }
+
+    #[test]
+    fn the_portrait_flip_follows_the_direction_chain() {
+        // `SpriteDirection ?? Direction ?? -1 == 1` (`UnlockableNPCEntryIcon.cs:
+        // 92-96`, `Main.cs:23124-23128`): the direction-only rows mirror too
+        // (K6-23 review) — Duke Fishron 370, Cursed Skull 34/289, Drone 388,
+        // Floater 420, Tumbleweed 546, the fairies 583-585, Dandelion 628.
+        for net in [34, 289, 370, 388, 420, 546, 583, 584, 585, 628] {
+            assert!(portrait_flip(net), "net {net} must flip");
+        }
+        // `SpriteDirection = -1` cancels even when a Direction row exists.
+        for net in [472, 521] {
+            assert!(!portrait_flip(net), "net {net} must not flip");
+        }
+        // No row / a plain row / SpriteDirection 1 rows.
+        assert!(!portrait_flip(1));
+        assert!(!portrait_flip(4));
+        assert!(portrait_flip(390)); // sprite_direction: Some(1)
+        assert!(portrait_flip(678));
     }
 
     #[test]

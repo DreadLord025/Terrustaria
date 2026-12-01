@@ -5426,6 +5426,21 @@ and a third was the click gate the geometry feeds):
   (`600 + Utils.ToInt(true) * 100`). The container is now `uistate::resolve`'d
   verbatim; the old numbers stayed because nothing pinned the absolute bottom in
   a test.
+* **Bestiary P2 sweep (p2-k6-bestiary, 2026-12-02) — two documented residuals.**
+  (a) K6-13: the stat card now applies the populator's `OnRefreshStats`
+  adjustments (`BestiaryDatabaseNPCsPopulator.cs:654-667`, `:757-771`) — EoW
+  13 HP × 65 segments, Flying Dutchman 491 = 4 × the cannon's HP — through a
+  bestiary-only `bestiary_stats` (the NPC world-stat source keeps the raw
+  values). The port's UI state carries no `Main.expertMode` (the world tracker
+  stores kills/sights/chats only), so expert worlds read the normal-mode 65×;
+  changing that needs the difficulty plumbed into `WorldBestiary`/`BestiaryUi`.
+  The Torch God 664 (`HideStats` + its `NPCKillCounterInfoElement` removal,
+  `:643-675`) is not in `ENTRIES` (no ported kind) — re-add both with its entry.
+  (b) K6-23 `IsWet`: not modelled. `DrawNPCDirect` reads `wet` only for 626/627
+  (`Main.cs:23060-23070`) and 692 (`:23072-23073`), none of which are in the
+  port roster; the other `is_wet: true` rows' draws do not depend on it.
+  Revisit when those net ids land. The sprite-direction flip follows the full
+  `SpriteDirection ?? Direction ?? -1` chain (`UnlockableNPCEntryIcon.cs:92-96`).
 * **The emotes wheel borrowed the bestiary panel.** `ui/emotes.rs` reused
   `bestiary::panel_rect` and a 44 px / 8-column grid, while `UIEmotesMenu.cs`
   has its own 590-wide container (`Top 120 / Height в€’120` in game,

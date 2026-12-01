@@ -497,6 +497,25 @@ mod tests {
     }
 
     #[test]
+    fn the_page_turn_keeps_the_info_scroll_state() {
+        // `FillBestiarySpaceWithEntries` → `DeselectEntryButton` only clears
+        // the list (`UIBestiaryEntryInfoPage.cs:111-119`); the scrollbar's
+        // `_viewPosition` survives the page turn and the next selection clamps
+        // it (`UIScrollbar.cs:72-78`). The click handler must NOT reset it
+        // (review, K6-7 follow-up).
+        let mut ui = BestiaryUi::default();
+        let tracker = WorldBestiary::new();
+        ui.on_open(&tracker, SCREEN);
+        ui.info_scroll = 123.0;
+        ui.info_scroll_drag = Some(4.0);
+        ui.page(1, SCREEN);
+        assert_eq!(ui.info_scroll, 123.0);
+        assert_eq!(ui.info_scroll_drag, Some(4.0));
+        ui.page(-1, SCREEN);
+        assert_eq!(ui.info_scroll, 123.0);
+    }
+
+    #[test]
     fn the_resize_reclamps_the_page_and_only_once() {
         // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries` →
         // `FixBestiaryRange(0, capacity)` on every layout change (K6-19).

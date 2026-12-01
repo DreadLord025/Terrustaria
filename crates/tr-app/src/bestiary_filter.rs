@@ -27,7 +27,6 @@ use tr_core::bestiary::{UnlockState, WorldBestiary};
 
 use crate::bestiary::{BestiaryEntryDef, ENTRIES};
 use crate::bestiary_tags as tags;
-use crate::npc::SlimeVariant;
 
 // --- Filters (Filters.cs) -----------------------------------------------------
 
@@ -323,7 +322,7 @@ pub struct SortKey<'a> {
 /// Build the snapshot for one entry.
 pub fn sort_key<'a>(entry: &'a BestiaryEntryDef, tracker: &WorldBestiary) -> SortKey<'a> {
     let unlock = crate::bestiary::unlock_state_gate(entry, tracker);
-    let stats = crate::npc::entry_stats(entry.kind, entry.variant.unwrap_or(SlimeVariant::Blue));
+    let stats = crate::bestiary::bestiary_stats(entry);
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
