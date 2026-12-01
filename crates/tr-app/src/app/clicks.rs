@@ -1891,6 +1891,15 @@ impl App {
                         self.ui_left_press = false;
                         return;
                     }
+                    // A press on the container's padding targets the container
+                    // (no handler): nothing happens, and the card underneath is
+                    // unreachable (K6-6).
+                    if ui::bestiary_screen::options_container_hit(screen, mouse, self.bestiary_ui.options) {
+                        self.ui_left_press = false;
+                        return;
+                    }
+                    // Anywhere else in the bestiary space (a card included)
+                    // targets the full-space grid panel → close.
                     if ui::bestiary_screen::options_panel_hit(screen, mouse, self.bestiary_ui.options) {
                         self.bestiary_ui.close_options_on_panel_click(&self.bestiary, screen);
                         self.bestiary_selected = None;
@@ -1903,6 +1912,10 @@ impl App {
                         self.audio.play("Menu_Tick");
                         self.bestiary_ui.click_filter_option(i, &self.bestiary, screen);
                         self.bestiary_selected = None;
+                        self.ui_left_press = false;
+                        return;
+                    }
+                    if ui::bestiary_screen::options_container_hit(screen, mouse, self.bestiary_ui.options) {
                         self.ui_left_press = false;
                         return;
                     }
@@ -1920,11 +1933,20 @@ impl App {
             let (back, forward) = ui::bestiary_screen::page_buttons_rects(screen);
             if crate::ui::in_rect(mouse, back) {
                 self.bestiary_ui.page(-1, screen);
+                // `FillBestiarySpaceWithEntries` deselects on every page turn
+                // (`UIBestiaryTest.cs:335-343`) — K6-7. The emptied list clamps
+                // the scrollbar to 0 (`UIScrollbar.SetView`).
+                self.bestiary_selected = None;
+                self.bestiary_ui.info_scroll = 0.0;
+                self.bestiary_ui.info_scroll_drag = None;
                 self.ui_left_press = false;
                 return;
             }
             if crate::ui::in_rect(mouse, forward) {
                 self.bestiary_ui.page(1, screen);
+                self.bestiary_selected = None;
+                self.bestiary_ui.info_scroll = 0.0;
+                self.bestiary_ui.info_scroll_drag = None;
                 self.ui_left_press = false;
                 return;
             }
@@ -1974,13 +1996,18 @@ impl App {
             if let Some(idx) = ui::bestiary::grid_slot_at(screen, mouse)
                 .and_then(|slot| self.bestiary_ui.entry_at_slot(slot))
             {
-                // `FillInfoForEntry` clears the list (`:113`) — the new
-                // entry's page starts unscrolled.
-                if self.bestiary_selected != Some(idx) {
-                    self.bestiary_ui.info_scroll = 0.0;
-                    self.bestiary_ui.info_scroll_drag = None;
-                }
+                // `FillInfoForEntry` clears/refills the list and `Recalculate`
+                // only CLAMPS the existing `_viewPosition` (`UIBestiaryEntryInfoPage.
+                // cs:111-119`, `UIScrollbar.cs:72-78`): the scroll survives a
+                // selection change (K6-8). Clamp the stored value the way
+                // `SetView` writes it back.
                 self.bestiary_selected = Some(idx);
+                let content_h = self.bestiary_info_content_height(screen);
+                let page = ui::bestiary::info_page_rect(&ui::bestiary::panel_rect(screen));
+                let view_h = ui::bestiary::info_page_view_height(page);
+                let (_, clamped) =
+                    ui::bestiary::info_page_set_view(view_h, content_h, self.bestiary_ui.info_scroll);
+                self.bestiary_ui.info_scroll = clamped;
                 self.ui_left_press = false;
                 return;
             }
@@ -2461,7 +2488,7 @@ impl App {
     /// the scrollbar's `maxViewSize` (`UIList.GetTotalHeight`,
     /// `UIList.cs:63-66`). Needs the renderer's font metrics for the
     /// wrapped flavor row; a headless frame (no renderer yet) reads 0.
-    fn bestiary_info_content_height(&self, screen: Vec2) -> f32 {
+    pub(crate) fn bestiary_info_content_height(&self, screen: Vec2) -> f32 {
         let Some(r) = self.renderer.as_ref() else {
             return 0.0;
         };

@@ -4385,6 +4385,15 @@ fn is_critter_entry(entry: &BestiaryEntryDef) -> bool {
     entry.kind != NpcKind::DD2LanePortal && counts_as_a_critter(entry.kind)
 }
 
+/// `BestiaryEntry.Enemy` adds an `NPCStatsReportInfoElement` (`BestiaryEntry.cs:
+/// 24-31`); the `TownNPC` and `Critter` factories never do (`:59-103`). The
+/// `ByStat` sorts push the null-card entries after the ones that have a card
+/// (`SortingSteps.cs:149-166`) — K6-12. The Torch God 664 keeps its card (it
+/// still sorts by the real values); `HideStats` only masks the display.
+pub fn entry_has_stats(entry: &BestiaryEntryDef) -> bool {
+    !entry.kind.is_town_npc_like() && !is_critter_entry(entry)
+}
+
 /// W4-c8 sweep — `CritterUICollectionInfoProvider.GetEntryUICollectionInfo`
 /// (`CritterUICollectionInfoProvider.cs:14-20`): the critter entry is
 /// tier 4 (`CanShowDropsWithDropRates_4`) once the player has been NEAR

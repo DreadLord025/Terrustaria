@@ -58,6 +58,11 @@ pub struct BestiaryHoverSounds {
     /// The search cancel button's hovered-last-frame
     /// (`searchCancelButton_OnMouseOver:166-169`).
     pub search_cancel: bool,
+    /// The info-page scrollbar handle's `_isHoveringOverHandle`
+    /// (`UIScrollbar.cs:115-120`: the handle mouse-over plays sound 12 on the
+    /// rising edge). The handle rect needs the list metrics, so the caller
+    /// resolves the hover and passes it to [`tick`] (K6-20).
+    pub info_scrollbar: bool,
     /// The hovered grid card's working-set slot last frame
     /// (`UIBestiaryEntryButton.MouseOver:150-152` sounds on entry; moving
     /// to a different card is a fresh MouseOver). `None` = no card hovered.
@@ -92,6 +97,7 @@ impl BestiaryHoverSounds {
         self.filter_toggle = false;
         self.search_button = false;
         self.search_cancel = false;
+        self.info_scrollbar = false;
         self.card_slot = None;
     }
 }
@@ -123,6 +129,7 @@ pub fn tick(
     tracker: &WorldBestiary,
     working: &[usize],
     at: usize,
+    info_handle_hovered: bool,
 ) -> bool {
     sounds.ensure_sizes();
     let mut play = false;
@@ -190,6 +197,10 @@ pub fn tick(
     if mouse_over_edge(crate::ui::in_rect(mouse, cancel), &mut sounds.search_cancel) {
         play = true;
     }
+    // The info-page scrollbar handle (`UIScrollbar.cs:115-120`).
+    if mouse_over_edge(info_handle_hovered, &mut sounds.info_scrollbar) {
+        play = true;
+    }
 
     // The grid card (`UIBestiaryEntryButton.MouseOver:150-152`): sound when
     // the hovered card changes (a fresh MouseOver). The slot maps through
@@ -250,14 +261,14 @@ mod tests {
         let c0 = Vec2::new(space[0] + layout::CELL * 0.5, space[1] + layout::CELL * 0.5);
         let c1 = Vec2::new(space[0] + layout::CELL * 1.5, space[1] + layout::CELL * 0.5);
         // Enter card 0: sounds.
-        assert!(tick(&mut sounds, SCREEN, c0, OptionsGrid::None, &tracker, &working, 0));
+        assert!(tick(&mut sounds, SCREEN, c0, OptionsGrid::None, &tracker, &working, 0, false));
         // Stay on card 0: silent.
-        assert!(!tick(&mut sounds, SCREEN, c0, OptionsGrid::None, &tracker, &working, 0));
+        assert!(!tick(&mut sounds, SCREEN, c0, OptionsGrid::None, &tracker, &working, 0, false));
         // Move to card 1: sounds.
-        assert!(tick(&mut sounds, SCREEN, c1, OptionsGrid::None, &tracker, &working, 0));
+        assert!(tick(&mut sounds, SCREEN, c1, OptionsGrid::None, &tracker, &working, 0, false));
         // Off the grid: silent, and re-entering card 1 sounds again.
         let off = Vec2::new(space[0] - 10.0, space[1] - 10.0);
-        assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0));
-        assert!(tick(&mut sounds, SCREEN, c1, OptionsGrid::None, &tracker, &working, 0));
+        assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(tick(&mut sounds, SCREEN, c1, OptionsGrid::None, &tracker, &working, 0, false));
     }
 }

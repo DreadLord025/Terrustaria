@@ -41,11 +41,6 @@ pub fn emote_button_hit(mouse: Vec2) -> bool {
 /// constants resolved (`Main.cs:42438-42442`: num=498, num2=244+30+4=278).
 pub const BUTTON_RECT: [f32; 4] = [498.0, 278.0, 30.0, 30.0];
 
-/// The dark backdrop behind the panel (`UIBestiaryTest`'s state draw scales
-/// the game down behind `Main.DrawBackground`; the port dims instead — the
-/// shared overlay treatment of the other full-screen UI).
-const BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 0.5];
-
 /// `BuildPage`'s outer container (`UIBestiaryTest.cs:71-79`), resolved through
 /// the layout pass (`UIElement.cs:306-322`) instead of by hand:
 ///
@@ -76,11 +71,11 @@ pub fn panel_rect(screen: Vec2) -> [f32; 4] {
 }
 
 /// The `Back` panel — `MakeExitButton` (`:364-380`): 50 px tall, bottom
-/// -25, centred, half the container's width (-10).
+/// -25, centred, `Width (-10, 0.5)` — `-10 + 0.5*panelW` (K6-18).
 pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
-    let w = (panel[2] - 10.0) * 0.5;
+    let w = panel[2] * 0.5 - 10.0;
     [
-        panel[0] + panel[2] * 0.5 - w * 0.5,
+        panel[0] + (panel[2] - w) * 0.5,
         panel[1] + panel[3] - 25.0 - 50.0,
         w,
         50.0,
@@ -1178,9 +1173,9 @@ pub fn draw_screen(
     selected: Option<usize>,
     mouse: Vec2,
 ) {
-    // The state's background — the game keeps rendering behind
-    // (`IngameFancyUI`), dimmed the way the port's other overlays are.
-    r.push_ui_sprite([0.0, 0.0], [screen.x, screen.y], r.white_uv(), BACKDROP);
+    // `UIBestiaryTest.Draw` (`:515-519`) only draws the state; `IngameFancyUI.
+    // Draw` hides the HUD and leaves the world at full brightness — there is
+    // NO backdrop (K6-17).
     draw_panel_chrome(r, lookups, screen);
 
     // The grid and the info page draw SIDE BY SIDE (`BuildPage:132-146`):
@@ -1188,7 +1183,7 @@ pub fn draw_screen(
     // whether or not an entry is selected (`FillInfoForEntry(null)` empties
     // the list, `:492-495`).
     draw_grid(r, lookups, screen, tracker, ui, mouse);
-    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll);
+    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll, ui.info_scroll_drag.is_some());
     super::bestiary_screen_draw::draw_top_strip(r, lookups, screen, ui, mouse);
     // The option grid overlays the bestiary space (`:401-415`).
     super::bestiary_screen_draw::draw_option_grid(r, lookups, screen, tracker, ui, mouse);
@@ -1203,13 +1198,33 @@ pub fn draw_screen(
     // of the 20 px bottom strip (`:167-175`), FilledColor (51, 137, 255),
     // EmptyColor (35, 43, 81); the percent label rides the hover
     // (`ShowStats_Completion` -> `MouseText`, `:181-188`).
+    // `DrawValueBarDynamicWidth` (`:20-37`): the `Images/UI/ColorBar` spliced
+    // panel (frame 5/4/4/4) over the whole 15 px rect, then the inset rect
+    // (x+5, w-4, y+4, h-4) filled Empty/Filled.
     let panel = panel_rect(screen);
     let pct = crate::bestiary::completion_percent_world(tracker);
     let bar = progress_bar_rect(&panel);
-    r.push_ui_sprite([bar[0], bar[1]], [bar[2], bar[3]], r.white_uv(), super::color::tint([35, 43, 81, 255]));
+    super::uistate::draw_spliced_panel(
+        r,
+        lookups,
+        lookups.ui_color_bar,
+        bar,
+        5.0,
+        4.0,
+        4.0,
+        4.0,
+        [1.0; 4],
+    );
+    let inset = [bar[0] + 5.0, bar[1] + 4.0, bar[2] - 4.0, bar[3] - 4.0];
     r.push_ui_sprite(
-        [bar[0], bar[1]],
-        [bar[2] * pct.clamp(0.0, 1.0), bar[3]],
+        [inset[0], inset[1]],
+        [inset[2], inset[3]],
+        r.white_uv(),
+        super::color::tint([35, 43, 81, 255]),
+    );
+    r.push_ui_sprite(
+        [inset[0], inset[1]],
+        [inset[2] * pct.clamp(0.0, 1.0), inset[3]],
         r.white_uv(),
         super::color::tint([51, 137, 255, 255]),
     );
@@ -1369,12 +1384,13 @@ fn draw_card(
         }
     }
     // The display index (`:58-70` — `TryGettingDisplayIndex` →
-    // `NPCNetIdBestiaryInfoElement.BestiaryDisplayIndex`).
+    // `NPCNetIdBestiaryInfoElement.BestiaryDisplayIndex`). `UIText.DrawSelf`
+    // lifts by `2*textScale` (`UIText.cs:126-139`, K6-16).
     text::hud_text(
         r,
         lookups,
         cell[0] + 10.0,
-        cell[1] + 10.0,
+        cell[1] + 10.0 - 2.0 * 0.9,
         0.9,
         [1.0; 4],
         &format!("{}", crate::bestiary_filter::sorting_id(entry.net_id)),
@@ -1463,8 +1479,13 @@ fn portrait_layout(
     };
     // `:100-109`: without a `Frame` override the icon rests on the
     // `FindFrame` result (frame 0 at rest, velocity 0); with one,
-    // `frame.Y = frame.Height * num`.
-    let frame = frame_override.filter(|f| *f >= 0).unwrap_or(0) as usize;
+    // `frame.Y = frame.Height * num`. `AdjustSpecialSpawnRulesForVisuals`
+    // (`:149-163`) then bumps a handful of portraits from row 0 to row 1
+    // (K6-23).
+    let mut frame = frame_override.filter(|f| *f >= 0).unwrap_or(0) as usize;
+    if is_portrait && frame == 0 && matches!(net_id, 299 | 538 | 539 | 639 | 640 | 641 | 642 | 643 | 644 | 645) {
+        frame = 1;
+    }
     ([x.floor(), y.floor()], scale, frame)
 }
 
@@ -1520,7 +1541,13 @@ fn draw_portrait(
     // icon rests on frame 0 (`Update`, `:100-109`). The sheet's row count
     // comes from the frame height `portrait_data` reports.
     let frames_y = portrait_frames_y(sheet.height, frame_h);
-    let uv = sheet_frame_uv(&sheet, lookups.atlas_size, 1, frames_y, frame);
+    let mut uv = sheet_frame_uv(&sheet, lookups.atlas_size, 1, frames_y, frame);
+    // `UnlockableNPCEntryIcon.Update` sets `spriteDirection` from the
+    // `SpriteDirection`/`Direction` row (`:92-96`); `DrawNPCDirect` flips the
+    // sprite when it is 1 (`Main.cs:23124-23128`, K6-23).
+    if mods.is_some_and(|m| m.sprite_direction == Some(1)) {
+        uv = crate::render::entities::flip_uv(uv, true);
+    }
     let rotation = mods.map(|m| m.rotation).unwrap_or(0.0);
     if rotation == 0.0 {
         r.push_ui_sprite([x, y], [dw, dh], uv, tint);
@@ -3580,18 +3607,22 @@ enum InfoRow {
     Separator,
 }
 
-/// The separator row's height — the port's 2 px convention (the C# uses
-/// the `Separator1` sheet's 4 px; the info page keeps the pre-existing
-/// flat-quad separator, a documented row convention).
-const INFO_SEPARATOR_H: f32 = 2.0;
-
 /// The flavor panel's wrapped height (`FlavorTextBestiaryInfoElement`'s
-/// `AddDynamicResize`, `:47-53`): the port's wrapped-lines convention —
-/// `lines * line_h + 8` (the C# adds `WrappedTextBottomPadding 20 * scale`
-/// instead; the port's tighter panel is the pre-existing convention).
+/// `AddDynamicResize`, `:47-53`): the C# sets the panel's height to the
+/// `UIText.MinHeight` = wrapped text height + `WrappedTextBottomPadding 20 *
+/// 0.8` = +16 (`UIText.cs:182-189`). K6-15.
 fn flavor_row_height(r: &SpriteRenderer, lookups: &Lookups, flavor: &str, panel_w: f32) -> f32 {
     let lines = wrap_text(r, lookups, flavor, 0.8, panel_w - 8.0);
-    lines.len() as f32 * (text::line_height(lookups) * 0.8) + 8.0
+    lines.len() as f32 * (text::line_height(lookups) * 0.8) + 16.0
+}
+
+/// `UIHorizontalSeparator`'s row height — the `Separator1` sheet's height
+/// (`UIHorizontalSeparator.cs:27-28`), 4 px. K6-14.
+fn info_separator_height(lookups: &Lookups) -> f32 {
+    lookups
+        .ui_separator
+        .map(|s| s.height as f32)
+        .unwrap_or(4.0)
 }
 
 /// `AddInfoToList`'s row build (`UIBestiaryEntryInfoPage.cs:128-163`):
@@ -3617,15 +3648,19 @@ fn build_info_rows(
         let h = flavor_row_height(r, lookups, &flavor, content_w - 11.0);
         groups.push(vec![(InfoRow::Flavor(flavor), h)]);
     }
-    // 4. Stats — the block from tier 1, the kill counter when kills >= 1.
+    // 4. Stats — the group's element order is KillCounter THEN StatsReport:
+    // `BestiaryEntry.Enemy` lists the kill counter first (`BestiaryEntry.cs:
+    // 24-31`) and `OrderByDescending(priority)` is stable over equal priority
+    // 0 (`UIBestiaryEntryInfoPage.cs:142`, `:165-172`). K6-5.
     if state.known() {
         let stats =
             crate::npc::entry_stats(entry.kind, entry.variant.unwrap_or(SlimeVariant::Blue));
-        let mut g = vec![(InfoRow::Stats, stats_block_height(stats.value > 0.0))];
+        let mut g = Vec::new();
         let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
         if let Some(count) = kill_counter_text(kills) {
             g.push((InfoRow::KillCounter(count), 30.0));
         }
+        g.push((InfoRow::Stats, stats_block_height(stats.value > 0.0)));
         groups.push(g);
     }
     // 5. ItemsFromDrops — tier 2+ (`ItemDropBestiaryInfoElement.cs:20-23`).
@@ -3689,7 +3724,7 @@ fn build_info_rows(
     for (i, g) in groups.into_iter().enumerate() {
         out.extend(g);
         if i + 1 < n {
-            out.push((InfoRow::Separator, INFO_SEPARATOR_H));
+            out.push((InfoRow::Separator, info_separator_height(lookups)));
         }
     }
     out
@@ -3720,15 +3755,17 @@ pub fn info_page_content_height(
 /// The info page (`UIBestiaryEntryInfoPage`) — the 230 px panel beside the
 /// grid (`info_page_rect`), border `(89, 116, 213)` / bg `(73, 94, 171)`
 /// (`:33-34`). `FillInfoForEntry(null)` empties the list (`:111-119`), so
-/// `None` draws just the panel chrome. The rows follow `AddInfoToList`'s
-/// category order (`:128-163`): Nameplate → Portrait → FlavorText → Stats →
+/// `None` draws just the panel chrome and the always-attached scrollbar
+/// (`CheckScrollBar` forces `canScroll = true`, `:90-109`; `AutoHide` stays
+/// false, `UIScrollbar.cs:105`). The rows follow `AddInfoToList`'s category
+/// order (`:128-163`): Nameplate → Portrait → FlavorText → Stats →
 /// ItemsFromDrops, a separator between groups (`:151-160`). The list's
-/// `(2, 4, 2, 4)` padding + `ListPadding 4` (`:40-45`) and the always-
-/// attached scrollbar's `-20` width (`CheckScrollBar:90-109`, the forced
-/// `canScroll = true`) set the content box. `scroll` is the scrollbar's
+/// `(2, 4, 2, 4)` padding + `ListPadding 4` (`:40-45`) and the scrollbar's
+/// `-20` width set the content box. `scroll` is the scrollbar's
 /// `ViewPosition` — the rows ride `-_viewPosition` (`UIList.DrawSelf:181`)
 /// inside the list's `OverflowHidden` clip, and the thumb draws over the
-/// reserved 20 px column (W4-e23 remainder, the g53 scrollbar pattern).
+/// reserved 20 px column. `dragging` is `_isDragging` (the handle alpha,
+/// `UIScrollbar.cs:122`, K6-20).
 fn draw_info_page(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -3737,14 +3774,44 @@ fn draw_info_page(
     selected: Option<usize>,
     mouse: Vec2,
     scroll: f32,
+    dragging: bool,
 ) {
     let page = info_page_rect(&panel_rect(screen));
     // The panel body + border (`UIPanel.DrawSelf`, the ctor colours).
     let (border, bg) = info_page_colors();
     r.push_ui_sprite([page[0], page[1]], [page[2], page[3]], r.white_uv(), super::color::tint(bg));
     super::panel::draw_panel(r, lookups, lookups.ui_panel_border, page, super::color::tint(border));
+    // The scrollbar box and its live handle alpha. The bestiary's
+    // `UIScrollbar` is the default Blue theme (`UIBestiaryEntryInfoPage.cs:47`
+    // — `new UIScrollbar()`), so the track is `Images/UI/Scrollbar`.
+    let bar = info_page_scrollbar_rect(page, 20.0);
+    let view_h = info_page_view_height(page);
+    let alpha_for = |view: f32, total: f32, pos: f32| {
+        let handle = super::panel::scrollbar_handle_at(bar, view, total, pos);
+        if dragging || super::in_rect(mouse, handle) {
+            1.0
+        } else {
+            0.85
+        }
+    };
     let Some(idx) = selected else {
-        return; // `FillInfoForEntry(null)` — the empty list.
+        // Empty list: `UIList.SetView` clamps the view size to the 0 max, and
+        // `UIScrollbar.GetHandleRectangle`'s (0,0) special case draws a
+        // full-height handle (`UIScrollbar.cs:88-93`). K6-9.
+        let (view, pos) = info_page_set_view(view_h, 0.0, scroll);
+        let alpha = alpha_for(view, 0.0, pos);
+        super::panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            bar,
+            view,
+            0.0,
+            pos,
+            false,
+            lookups.ui_scrollbar_blue,
+            alpha,
+        );
+        return;
     };
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_world(entry, tracker);
@@ -3753,7 +3820,6 @@ fn draw_info_page(
     let rows = build_info_rows(r, lookups, entry, state, tracker, content[2]);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
-    let view_h = info_page_view_height(page);
     let (view, pos) = info_page_set_view(view_h, total_h, scroll);
     // The list's `OverflowHidden` scissor (`UIList.cs:59`) — the rows clip
     // to the content box while they ride `-_viewPosition`.
@@ -3764,11 +3830,19 @@ fn draw_info_page(
     }
     r.pop_clip();
     // The scrollbar thumb (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`)
-    // over the reserved column — the shared g53 pattern. The bestiary's
-    // `UIScrollbar` is the default Blue theme (`UIBestiaryEntryInfoPage.cs:47`
-    // — `new UIScrollbar()`), so the track is `Images/UI/Scrollbar`.
-    let bar = info_page_scrollbar_rect(page, 20.0);
-    super::panel::draw_scrollbar_themed(r, lookups, bar, view, total_h, pos, false, lookups.ui_scrollbar_blue);
+    // over the reserved column — the shared g53 pattern.
+    let alpha = alpha_for(view, total_h, pos);
+    super::panel::draw_scrollbar_themed(
+        r,
+        lookups,
+        bar,
+        view,
+        total_h,
+        pos,
+        false,
+        lookups.ui_scrollbar_blue,
+        alpha,
+    );
 }
 
 
@@ -3797,7 +3871,7 @@ fn draw_info_row(
                 r,
                 lookups,
                 content[0] + (content[2] - nw) * 0.5,
-                ty + 2.0 + (24.0 - text::line_height(lookups)) * 0.5,
+                ty + 2.0 + (24.0 - text::line_height(lookups)) * 0.5 - 2.0, // `UIText.DrawSelf` (`:138`, K6-16)
                 1.0,
                 [1.0; 4],
                 &shown_name,
@@ -3814,7 +3888,10 @@ fn draw_info_row(
             }
             // The biome backdrop (`UIBestiaryNPCEntryPortrait.cs:30-41`):
             // the preference-picked provider's image, `ScaleToFit` over the
-            // inner box, tinted by the portrait color. W4-e23 remainder.
+            // inner box, tinted by the portrait color. `UIImage.ScaleToFit`
+            // draws the texture into the element's FULL rect (`UIImage.cs:
+            // 82-85`), so `push_whole` is the faithful form (K6-24's
+            // "uniform scale" reading does not hold against the source).
             let portrait_color = portrait_backdrop(entry.net_id)
                 .map(|(_, tint)| tint)
                 .unwrap_or([255, 255, 255, 255]);
@@ -3856,21 +3933,36 @@ fn draw_info_row(
             }
         }
         InfoRow::Flavor(flavor) => {
-            // `FlavorTextBestiaryInfoElement.cs:20-53`: the wrapped 0.8 row
-            // in the (43, 56, 101) panel, `Width (-11, 1)`.
+            // `FlavorTextBestiaryInfoElement.cs:20-53`: the (43, 56, 101)
+            // panel at `Left 3`, `Width (-11, 1)`, 12 px top/bottom + 4 px
+            // left/right padding; the wrapped text's `UIText.DrawSelf` sits at
+            // panel + 4 x, panel.y + 12 − 2*0.8 y; the panel height is the
+            // text's MinHeight (wrapped height + 16). K6-15.
             let panel_w = content[2] - 11.0;
+            let px = content[0] + 3.0;
             let lines = wrap_text(r, lookups, flavor, 0.8, panel_w - 8.0);
             let line_h = text::line_height(lookups) * 0.8;
-            let h = lines.len() as f32 * line_h + 8.0;
-            r.push_ui_sprite([content[0], ty], [panel_w, h], r.white_uv(), super::color::tint([43, 56, 101, 255]));
+            let h = lines.len() as f32 * line_h + 16.0;
+            r.push_ui_sprite([px, ty], [panel_w, h], r.white_uv(), super::color::tint([43, 56, 101, 255]));
             for (i, line) in lines.iter().enumerate() {
-                text::hud_text(r, lookups, content[0] + 4.0, ty + 4.0 + i as f32 * line_h, 0.8, [1.0; 4], line);
+                text::hud_text(
+                    r,
+                    lookups,
+                    px + 4.0,
+                    ty + 12.0 + i as f32 * line_h - 2.0 * 0.8,
+                    0.8,
+                    [1.0; 4],
+                    line,
+                );
             }
         }
         InfoRow::Stats => {
             let stats =
                 crate::npc::entry_stats(entry.kind, entry.variant.unwrap_or(SlimeVariant::Blue));
-            let known = state >= UnlockState::CanShowStats;
+            // `NPCStatsReportInfoElement.cs:124-128`: at/above tier 2 the real
+            // values, below it (or with `HideStats`) "???". The Torch God 664
+            // gets `HideStats = true` (`BestiaryDatabaseNPCsPopulator.cs:643-675`).
+            let known = state >= UnlockState::CanShowStats && entry.net_id != 664;
             draw_stats_block(r, lookups, [tx, ty], content[2], &stats, known, screen, mouse);
         }
         InfoRow::KillCounter(count) => {
@@ -3939,17 +4031,29 @@ fn draw_info_row(
             let w = text::hud_text_width(r, lookups, &label, 0.8);
             let scale = if w > avail { 0.8 * avail / w } else { 0.8 };
             let lh = text::line_height(lookups) * scale;
-            text::hud_text(r, lookups, panel[0] + 38.0, ty + (34.0 - lh) * 0.5, scale, [1.0; 4], &label);
+            text::hud_text(
+                r,
+                lookups,
+                panel[0] + 38.0,
+                ty + (34.0 - lh) * 0.5 - 2.0 * scale, // `UIText.DrawSelf` (`:138`, K6-16)
+                scale,
+                [1.0; 4],
+                &label,
+            );
             if super::in_rect(mouse, panel) {
                 super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, super::UiPulse::default());
             }
         }
         InfoRow::Separator => {
-            // `UIHorizontalSeparator`, `(89, 116, 213) * 0.9` (`:153-157`).
-            r.push_ui_sprite(
-                [content[0], ty],
-                [content[2], INFO_SEPARATOR_H],
-                r.white_uv(),
+            // `UIHorizontalSeparator`, `(89, 116, 213) * 0.9` (`:153-157`):
+            // the `Separator1` 9-slice line through `Utils.DrawPanel(tex, 2, 0)`
+            // (`:31-35`). K6-14.
+            super::panel::draw_horizontal_separator(
+                r,
+                lookups,
+                content[0],
+                ty,
+                content[2],
                 super::color::tint(super::color::mul([89, 116, 213, 255], 0.9)),
             );
         }
@@ -4513,6 +4617,19 @@ mod tests {
     }
 
     #[test]
+    fn the_back_panel_is_half_the_container_minus_ten() {
+        // `Width = FromPixelsAndPercent(-10, 0.5)` with `HAlign 0.5`
+        // (`UIBestiaryTest.cs:364-373`) — K6-18. At a 900 px panel: 440 wide,
+        // x = 190 + (900 - 440) / 2 = 420 (the port used to be 445 at 417.5).
+        let panel = [190.0, 180.0, 900.0, 500.0];
+        let back = back_rect(&panel);
+        assert_eq!(back, [420.0, 605.0, 440.0, 50.0]);
+        // A narrow 700 px panel: 340 wide, x = 0 + (700 - 340) / 2 = 180.
+        let back = back_rect(&[0.0, 0.0, 700.0, 480.0]);
+        assert_eq!([back[0], back[2]], [180.0, 340.0]);
+    }
+
+    #[test]
     fn every_bestiary_sheet_slot_opens_its_page_without_panicking() {
         // §15: the 174-entry loop over `BESTIARY_NPC_SHEET_IDS` — one open
         // page per row of the runtime table. The Solar Selenian arm used to
@@ -4801,6 +4918,23 @@ mod tests {
         let ([x, y], s, f) = portrait_layout(1, false, 32.0, 26.0, iconbox, false);
         assert_eq!((s, f), (1.0, 0));
         assert_eq!([x, y], [18.0, 34.0]); // 34-16, 68-26-8
+    }
+
+    #[test]
+    fn the_portrait_rows_bump_their_first_frame_only_in_portrait_mode() {
+        // `AdjustSpecialSpawnRulesForVisuals` (`UnlockableNPCEntryIcon.cs:149-163`):
+        // these ids draw row 1 for the portrait when `frame.Y == 0`; the grid
+        // icon keeps row 0 (K6-23).
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        for net in [299, 538, 539, 639, 640, 641, 642, 643, 644, 645] {
+            let (_, _, grid_frame) = portrait_layout(net, false, 32.0, 26.0, iconbox, false);
+            assert_eq!(grid_frame, 0, "net {net} grid frame");
+            let (_, _, portrait_frame) = portrait_layout(net, false, 32.0, 26.0, iconbox, true);
+            assert_eq!(portrait_frame, 1, "net {net} portrait frame");
+        }
+        // A row outside the list is untouched (the Blue Slime's frame 0).
+        let (_, _, f) = portrait_layout(1, false, 32.0, 26.0, iconbox, true);
+        assert_eq!(f, 0);
     }
 
     #[test]

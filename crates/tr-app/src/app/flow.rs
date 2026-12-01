@@ -4903,6 +4903,7 @@ pub(crate) mod front_flow_tests {
             bestiary_open: false,
             bestiary_selected: None,
             bestiary_ui: crate::ui::bestiary_screen::BestiaryUi::default(),
+            bestiary_button_mouse_over: false,
             chat: crate::chat::ChatMonitor::default(),
             achievements: crate::achievements::AchievementManager::registry(),
             achievements_open: crate::env::achievements_open(),

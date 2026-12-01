@@ -306,6 +306,10 @@ pub struct SortKey<'a> {
     /// `Icon.GetUnlockState` — the known bool, not the tier
     /// (`SortingSteps.cs:44-49`).
     pub known: bool,
+    /// `entry.Info` carries an `NPCStatsReportInfoElement` (`BestiaryEntry.cs:
+    /// 24-31`; town/critter entries do not). The `ByStat` null arm
+    /// (`SortingSteps.cs:153-163`) sorts these after the card entries — K6-12.
+    pub has_stats: bool,
     /// The localized name (`Language.GetTextValue(TypeName)`, `:136`).
     pub name: String,
     pub sorting_id: i32,
@@ -323,6 +327,7 @@ pub fn sort_key<'a>(entry: &'a BestiaryEntryDef, tracker: &WorldBestiary) -> Sor
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
+        has_stats: crate::bestiary::entry_has_stats(entry),
         // `Alphabetical` compares the localized TypeName with NO unlock
         // gate (`SortingSteps.cs:136`) — unlike the hover text's "???".
         name: {
@@ -343,19 +348,27 @@ pub fn sort_key<'a>(entry: &'a BestiaryEntryDef, tracker: &WorldBestiary) -> Sor
 }
 
 /// One step's `Compare` (`SortingSteps.cs`). Every roster entry carries the
-/// net-id/stats elements, so the null-element arms (`:19-30` etc.) never
-/// fire — the port compares the values directly.
+/// net-id/name elements, so only the `ByStat` null arm fires: town/critter
+/// entries have no `NPCStatsReportInfoElement` and sort after the card
+/// entries (`:149-166`, K6-12).
 pub fn compare_step(step: SortStep, x: &SortKey, y: &SortKey) -> Ordering {
+    // `SortingSteps.ByStat.Compare`'s null arms (`:153-163`).
+    let by_stat = |f: fn(&SortKey, &SortKey) -> Ordering| match (x.has_stats, y.has_stats) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => Ordering::Equal,
+        (true, true) => f(x, y),
+    };
     match step {
         // `y.GetUnlockState().CompareTo(x...)` — known first (`:48`).
         SortStep::UnlockState => y.known.cmp(&x.known),
         SortStep::BestiarySortingId => x.sorting_id.cmp(&y.sorting_id), // `:77`
         SortStep::Alphabetical => x.name.cmp(&y.name),                  // `:136`
         SortStep::NetId => x.entry.net_id.cmp(&y.entry.net_id),         // `:31`
-        SortStep::Attack => y.damage.cmp(&x.damage),                    // `:186`
-        SortStep::Defense => y.defense.cmp(&x.defense),                 // `:199`
-        SortStep::Coins => y.value.total_cmp(&x.value),                 // `:212`
-        SortStep::Hp => y.hp.cmp(&x.hp),                                // `:225`
+        SortStep::Attack => by_stat(|x, y| y.damage.cmp(&x.damage)),    // `:186`
+        SortStep::Defense => by_stat(|x, y| y.defense.cmp(&x.defense)), // `:199`
+        SortStep::Coins => by_stat(|x, y| y.value.total_cmp(&x.value)), // `:212`
+        SortStep::Hp => by_stat(|x, y| y.hp.cmp(&x.hp)),                // `:225`
         SortStep::BestiaryRarity => y.stars.cmp(&x.stars),              // `:107`
     }
 }
@@ -575,6 +588,30 @@ mod tests {
         a.damage = 10;
         b.damage = 20;
         assert_eq!(s.compare(&a, &b), Ordering::Greater);
+    }
+
+    #[test]
+    fn the_stat_sorts_push_the_no_card_entries_last() {
+        // `SortingSteps.ByStat.Compare` returns 1/-1 when one side has no
+        // `NPCStatsReportInfoElement` (`:149-166`): town NPCs (Santa 142) and
+        // critters have no stat card, so they sort after the enemies (K6-12).
+        let _guard = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let tracker = WorldBestiary::new();
+        let town = sort_key(entry(142), &tracker); // Santa Claus
+        let enemy = sort_key(entry(3), &tracker); // Zombie
+        assert!(!town.has_stats);
+        assert!(enemy.has_stats);
+        for step in [SortStep::Attack, SortStep::Defense, SortStep::Coins, SortStep::Hp] {
+            assert_eq!(compare_step(step, &town, &enemy), Ordering::Greater, "{step:?} town last");
+            assert_eq!(compare_step(step, &enemy, &town), Ordering::Less, "{step:?} enemy first");
+        }
+        // Two card entries still compare by the value (HP descending here).
+        let mut hi = sort_key(entry(3), &tracker);
+        let mut lo = sort_key(entry(4), &tracker);
+        hi.hp = 500;
+        lo.hp = 50;
+        assert_eq!(compare_step(SortStep::Hp, &hi, &lo), Ordering::Less);
     }
 
     #[test]

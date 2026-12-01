@@ -2166,6 +2166,20 @@ pub fn draw_hud(
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
 
+    // `DrawBestiaryIcon` (`Main.cs:42473-42476`): `MouseTextNoOverride(
+    // "GameUI.Bestiary")` while the inventory's bestiary button is hovered
+    // (K6-22). The hover tick lives in the update pass (`world.rs`).
+    if inventory_open && bestiary::button_hit(mouse_pos) {
+        tooltip::draw_mouse_text(
+            r,
+            lookups,
+            mouse_pos,
+            &crate::lang::text("GameUI.Bestiary"),
+            screen,
+            pulse,
+        );
+    }
+
     // `DrawInterface_39_MouseOver` → `Main.DrawMouseOver`
     // (`Main.cs:44904-44908`, `:42871-42988`): the in-world hover texts —
     // the dropped item's affix name + stack (`:42884-42913`) and the NPC's

@@ -482,6 +482,9 @@ pub(crate) struct App {
     /// (`ui::bestiary_screen::BestiaryUi`). Rebuilt on open
     /// (`OnOpenPage:63-66`) and on every contents change.
     pub(crate) bestiary_ui: crate::ui::bestiary_screen::BestiaryUi,
+    /// `Main.bestiaryMouseOver` (`Main.cs:1301`) — the inventory bestiary
+    /// button's hover latch for `Main.DoStatefulTickSound` (`:42463`, K6-22).
+    pub(crate) bestiary_button_mouse_over: bool,
     /// `Main.chatMonitor` + `Main.drawingPlayerChat`/`Main.chatText` — the
     /// chat state (M6-CHAT-1).
     pub(crate) chat: chat::ChatMonitor,
@@ -6504,6 +6507,7 @@ impl App {
                 }
             }),
             bestiary_ui: crate::ui::bestiary_screen::BestiaryUi::default(),
+            bestiary_button_mouse_over: false,
             chat: {
                 // `TR_CHAT` opens the chat for the screenshot runs
                 // (the vanilla state opens on Enter only).

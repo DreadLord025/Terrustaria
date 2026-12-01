@@ -310,7 +310,7 @@ pub fn draw_scrollbar(
     pos: f32,
     auto_hide: bool,
 ) {
-    draw_scrollbar_themed(r, lookups, rect, view, max_view, pos, auto_hide, lookups.ui_scrollbar);
+    draw_scrollbar_themed(r, lookups, rect, view, max_view, pos, auto_hide, lookups.ui_scrollbar, 0.85);
 }
 
 /// [`draw_scrollbar`] with an explicit track sheet — the `UIScrollbar`
@@ -328,6 +328,7 @@ pub fn draw_scrollbar_themed(
     pos: f32,
     auto_hide: bool,
     track: Option<SheetRect>,
+    handle_alpha: f32,
 ) {
     if auto_hide && !scrollbar_can_scroll(view, max_view) {
         return;
@@ -337,8 +338,9 @@ pub fn draw_scrollbar_themed(
         draw_scrollbar_bar(r, lookups, &sheet, bar, [1.0; 4]);
     }
     if let Some(sheet) = lookups.ui_scrollbar_inner {
-        // `Color.White * 0.85f` when not dragging/hovering (`UIScrollbar.cs:122`).
-        let c = color::tint(color::mul([255, 255, 255, 255], 0.85));
+        // `Color.White * ((_isDragging || _isHoveringOverHandle) ? 1 : 0.85)`
+        // (`UIScrollbar.cs:122`).
+        let c = color::tint(color::mul([255, 255, 255, 255], handle_alpha));
         draw_scrollbar_bar(r, lookups, &sheet, handle, c);
     }
 }
