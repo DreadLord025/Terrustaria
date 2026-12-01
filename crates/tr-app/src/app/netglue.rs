@@ -7721,8 +7721,10 @@ impl App {
             rock_layer: w.rock_layer as i16,
             world_id: w.world_id,
             world_name: w.name.clone(),
-            // `Main.GameMode` — the port has no mode byte yet; classic is 0.
-            game_mode: 0,
+            // `Main.GameMode` — the world's difficulty byte (K5-1: persisted in
+            // the v19 `.trwld` header; the multiplayer world-info packet carries
+            // it unchanged, `NetMessage.cs`'s `WorldInfo`).
+            game_mode: w.game_mode.clamp(0, u8::MAX as i32) as u8,
             unique_id: w.unique_id,
             // `Main.ActiveWorldFileData.WorldGeneratorVersion` — the port's
             // generator version lives in the world seed's place; the save

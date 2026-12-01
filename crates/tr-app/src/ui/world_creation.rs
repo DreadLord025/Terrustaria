@@ -1101,8 +1101,11 @@ pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::se
 /// `FinishCreatingWorld` (`UIWorldCreation.cs:845-863`) through the port's
 /// pipeline: the trimmed name, the size row's tile counts, the seed, then
 /// `worldgen::generate` + `tr_core::save::save` into `worlds_dir`. The world's
-/// evil/difficulty have no `.trwld` fields in the port's header — documented
-/// deviation (the listing reads GameMode as Classic, `save_list.rs`). The
+/// difficulty now rides the v19 `.trwld` header (`World.game_mode`, K5-1); the
+/// evil choice stays a generation-time input (the C# also stores no evil byte —
+/// it is re-derived from the tiles). The file name goes through
+/// `Main.GetWorldPathFromName`'s sanitizer + duplicate walk
+/// (`tr_core::save::world_path_in_dir`, K5-2/D1-1). The
 /// seed text: vanilla truncates it first with `Utils.TrimUserString(
 /// this._optionSeed, 40)` (`UIWorldCreation.cs:828`;
 /// `WorldFileData.MAX_USER_SEED_TEXT_LENGTH = 40`, `WorldFileData.cs:481`) —
@@ -1146,6 +1149,14 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // `generate` seeds its noise/RNG but leaves `World::new`'s `seed: 0` —
     // the header records the draft's (`save.rs:61`'s `world.seed` write).
     world.seed = seed;
+    // D1-2: keep the entered text so a `.wld` write carries it verbatim; the
+    // native `.trwld` stores only the derived u64 (a blank seed falls back to
+    // the numeric form).
+    world.seed_text = if seed_text.is_empty() {
+        seed.to_string()
+    } else {
+        seed_text.clone()
+    };
     // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the created world
     // owns its identity — CreationTime (Utc stand-in), the generator-version
     // literal, the GUID. The WorldId roll is the `genRand.Next(int.MaxValue)`
@@ -1154,7 +1165,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     let mut identity = tr_core::wld::identity_rng();
     tr_core::wld::stamp_created_identity(&mut world, &mut identity);
     world.world_id = identity.next_max(i32::MAX);
-    let path = worlds_dir.join(format!("{name}.trwld"));
+    let path = tr_core::save::world_path_in_dir(worlds_dir, name);
     // `SaveChests`'s v7 section carries the gen-time loot (S1-A-4) — a load
     // reads it as the store, nothing re-rolls.
     let side = tr_core::save::WorldSide {
@@ -2236,8 +2247,11 @@ mod tests {
         draft.name = "Port Test".into();
         draft.size = 0; // Small -> 4200x1200 (`Main.cs:50990-50991`)
         draft.seed = "12345".into();
+        draft.difficulty = 1; // Expert (K5-1: Main.GameMode)
         let path = create_world_in(&dir, &draft).expect("the world saves");
-        assert_eq!(path, dir.join("Port Test.trwld"));
+        // K5-2/D1-1: `Main.GetWorldPathFromName` turns the space into `_`
+        // (`Main.cs:4851-4855`); the header keeps the display name.
+        assert_eq!(path, dir.join("Port_Test.trwld"));
         assert!(path.exists());
         // The re-list parses it: the name/width round-trip through the
         // `tr_core::save` header (`save_list::list_worlds`).
@@ -2256,6 +2270,7 @@ mod tests {
         // carries it through the save.
         let (world, _) = tr_core::save::load(&path).unwrap();
         assert_eq!(world.generator_version, tr_core::wld::WORLD_GENERATOR_VERSION);
+        assert_eq!(world.game_mode, 1, "the Expert difficulty rides the v19 header");
         assert_ne!(world.unique_id, [0u8; 16]);
         assert_eq!(world.unique_id[7] & 0xF0, 0x40, "v4 GUID");
         assert!(world.world_id >= 0);
@@ -2293,6 +2308,61 @@ mod tests {
         let (seed_b, tiles_b) = digest("B");
         assert_ne!(seed_a, seed_b, "the two seed texts hash differently");
         assert_ne!(tiles_a, tiles_b, "and generate two different worlds");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// K5-1 + K5-2/D1-1 through the Create path's own pieces (the full
+    /// `create_world_in` also runs worldgen, which the sibling tests cover):
+    /// `world_path_in_dir` is what `create_world_in`/`WorldGenJob::start`
+    /// call, so a duplicate display name gets `Name2` instead of overwriting
+    /// and illegal characters are sanitized. The v19 save then carries
+    /// GameMode to the card.
+    #[test]
+    fn k5_world_path_duplicates_and_game_mode_cards() {
+        let dir = crate::test_world_helpers::test_scratch("worldcreate-identity");
+        // (b) the shared name → path helper, the one the Create tail calls.
+        let p1 = tr_core::save::world_path_in_dir(&dir, "Diff Expert");
+        assert_eq!(p1, dir.join("Diff_Expert.trwld"), "space -> `_` (K5-2)");
+        let mut expert = tr_core::World::new("Diff Expert".into(), 64, 48);
+        expert.game_mode = 1; // Expert
+        tr_core::save::save(&p1, &expert, &tr_core::save::WorldSide::default()).unwrap();
+        let p2 = tr_core::save::world_path_in_dir(&dir, "Diff Expert");
+        assert_eq!(p2, dir.join("Diff_Expert2.trwld"), "duplicate -> `2`");
+        tr_core::save::save(&p2, &expert, &tr_core::save::WorldSide::default()).unwrap();
+        assert!(p1.exists() && p2.exists(), "the first world is not overwritten");
+
+        // Illegal filename chars (`:`/`*`) sanitize; the header keeps the
+        // display name.
+        let p3 = tr_core::save::world_path_in_dir(&dir, "A:B*C");
+        assert_eq!(p3, dir.join("A-B_C.trwld"), "invalid chars sanitized");
+        let mut illegal = tr_core::World::new("A:B*C".into(), 64, 48);
+        illegal.game_mode = 1;
+        tr_core::save::save(&p3, &illegal, &tr_core::save::WorldSide::default()).unwrap();
+
+        let mut journey = tr_core::World::new("Diff Journey".into(), 64, 48);
+        journey.game_mode = 3; // Journey
+        let p4 = dir.join("Diff_Journey.trwld");
+        tr_core::save::save(&p4, &journey, &tr_core::save::WorldSide::default()).unwrap();
+
+        // (a) the cards read the persisted GameMode, not Classic.
+        let listed = super::super::save_list::list_worlds(&dir, 0);
+        let card = |path: &std::path::Path| {
+            listed
+                .iter()
+                .find(|w| w.path.as_deref() == Some(path))
+                .unwrap_or_else(|| panic!("card for {}", path.display()))
+        };
+        assert!(card(&p1).valid && card(&p2).valid && card(&p4).valid);
+        assert_eq!(card(&p1).difficulty, 1, "Expert persists (K5-1)");
+        assert_eq!(card(&p2).difficulty, 1, "the duplicate is Expert too");
+        assert_eq!(card(&p3).difficulty, 1, "the sanitized world is Expert");
+        assert_eq!(card(&p3).name, "A:B*C", "the header keeps the display name");
+        assert_eq!(card(&p4).difficulty, 3, "Journey persists (K5-1)");
+        // The Journey join gate now sees the Journey world
+        // (`UIWorldSelect.cs:177-180`).
+        assert!(super::super::world_select::joinable(3, card(&p4).difficulty));
+        assert!(!super::super::world_select::joinable(0, card(&p4).difficulty));
+        assert!(!super::super::world_select::joinable(3, card(&p1).difficulty));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

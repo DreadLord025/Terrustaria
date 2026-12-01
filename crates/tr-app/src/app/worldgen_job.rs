@@ -191,7 +191,13 @@ impl WorldGenJob {
         // `generatingRandomEvil` (`WorldGen.cs:11305-11316`): true only
         // for the Random evil choice (the draft's 0).
         let random_evil = draft.evil == 0;
-        Some(Self::spawn(opts, dir.join(format!("{name}.trwld")), load_flags, crimson, random_evil))
+        Some(Self::spawn(
+            opts,
+            tr_core::save::world_path_in_dir(&dir, &name),
+            load_flags,
+            crimson,
+            random_evil,
+        ))
     }
 
     /// The task body — `Task.Factory.StartNew(() => worldGenCallback(...))`
@@ -256,6 +262,9 @@ impl WorldGenJob {
                     // The header records the draft's seed (`create_world_in`'s
                     // `world.seed = seed`, the `save.rs` header write).
                     world.seed = seed;
+                    // D1-2: the native `.trwld` stores only the derived u64;
+                    // the numeric form is the `.wld` writer's fallback.
+                    world.seed_text = seed.to_string();
                     // `WorldFile.CreateMetadata:600-604` + the WorldId roll
                     // (`WorldGen.cs:11337`) — the same identity stamp the
                     // synchronous `create_world_in` tail runs.

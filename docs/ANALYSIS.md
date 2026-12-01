@@ -5170,9 +5170,10 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   open the character select is the remaining half.
 * **World metadata stand-ins.** Favourites are a `<world>.trfav` marker file
   (`Main.LocalFavoriteData` has no port); creation time is the file's mtime;
-  the world writer stores no `GameMode`, so every real entry reads Classic
-  (`WorldEntry::difficulty`), which is why the Journey rejection (S1-H-10) can
-  only fire for a Journey session player today;
+  the world's `GameMode` is persisted in the v19 `.trwld` header
+  (`World.game_mode`, K5-1) and read into `WorldEntry::difficulty`, so the
+  card/sort/Journey rejection (S1-H-10) match vanilla for port-created worlds
+  (a pre-v19 file still reads Classic);
   the world card icon is a fixed `IconCrimson` (no evil data to pick the
   sprite); the playtime panel is a fixed `00:00:00` (no play-time tracking).
   Invalid worlds bucket to Small (vanilla shows Unknown вЂ” no Unknown
@@ -23890,7 +23891,10 @@ appended after the v6 u16; a v6 file loads as a classic world) and the
 `.wld` seed text вЂ” the C# writes **no** micro-seed bytes at all
 (`SaveWorldFlags`, `WorldFile.cs:1238-1250`), and recovers them from the
 text at load (`WorldFileData.SetSeed` + `CheckInputForSecretSeed`), which
-is what `wld.rs` now does instead of discarding the string. The port
+is what `wld.rs` now does instead of discarding the string. D1-2 keeps the
+raw seed text verbatim on `World.seed_text` and writes it back on a `.wld`
+re-save (`WorldFile.cs:1224`/`:1958-1960`), so `getfixedboi`/`12345` survive;
+the native `.trwld` still stores only the derived u64. The port
 cannot reproduce `GetFullSeedText`'s `size.difficulty.evil.sum.` prefix
 form (no seed text is persisted) вЂ” recorded as the one deviation.
 

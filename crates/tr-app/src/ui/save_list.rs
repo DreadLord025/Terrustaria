@@ -115,8 +115,9 @@ pub struct WorldEntry {
     /// `WorldFileData.Name` (`WorldFile.cs:207` reads it after the metadata
     /// block; the port's `tr_core::save` header keeps it after the seed).
     pub name: String,
-    /// `WorldFileData.GameMode` (`WorldFileData.cs:53`); the port's writer
-    /// stores none, so every entry is 0 (Classic) — documented deviation.
+    /// `WorldFileData.GameMode` (`WorldFileData.cs:53`) — the v19 `.trwld`
+    /// header carries it (`save.rs`'s writer after the size block); a pre-v19
+    /// file reads 0 (Classic), which was the old hard-code.
     pub difficulty: u8,
     /// 0/1/2 from the header width (`size_bucket`; `Main.cs:50990-51000`'s
     /// 4200/6400/8400 buckets).
@@ -213,9 +214,10 @@ fn world_entry(path: &Path) -> WorldEntry {
         // A parsed name wins; otherwise the stem, like `FromInvalidWorld`'s
         // `GetFileName(path, includeExtension: false)` (`WorldFileData.cs:360`).
         name: header.name.unwrap_or(stem),
-        // The port's writer stores no GameMode -> 0 (Classic); invalid entries
-        // are 0 too, like `FromInvalidWorld` (`WorldFileData.cs:352`).
-        difficulty: 0,
+        // The port's own header carries `GameMode` since v19; older files and
+        // the invalid entries read 0 (Classic), like `FromInvalidWorld`
+        // (`WorldFileData.cs:352`).
+        difficulty: header.game_mode,
         // `FromInvalidWorld` reports the size of a 1x1 world
         // (`WorldFileData.cs:357`), which buckets to 0.
         size_id: if header.valid { size_bucket(header.width) } else { 0 },
@@ -241,7 +243,7 @@ fn read_header(path: &Path) -> tr_core::binio::TrwldHeader {
         std::fs::File::open(path).and_then(|f| f.take(HEADER_READ_CAP).read_to_end(&mut raw));
     if read.is_err() {
         // An unreadable file is `FromInvalidWorld` (`WorldFileData.cs:352-360`).
-        return tr_core::binio::TrwldHeader { name: None, width: 1, valid: false };
+        return tr_core::binio::TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
     }
     tr_core::binio::read_trwld_header(&raw, tr_core::save::VERSION)
 }
@@ -644,12 +646,52 @@ mod tests {
             alpha.path.as_deref(),
             Some(dir.join("alpha.trwld").as_path())
         );
-        assert_eq!(alpha.difficulty, 0, "the port writes no GameMode");
+        assert_eq!(alpha.difficulty, 0, "a fresh World::new is Classic");
         let beta = &worlds[1];
         assert!(!beta.valid, "garbage fails the header reader");
         assert_eq!(beta.name, "Beta", "the stem stands in for the name");
         assert_eq!(beta.size_id, 0, "FromInvalidWorld's 1x1 size buckets to 0");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn list_worlds_reads_the_persisted_game_mode() {
+        // K5-1: the v19 `.trwld` stores `Main.GameMode`, so an Expert world's
+        // card is Expert (not Classic) after a save/re-list.
+        let dir = temp_dir("tr-savelist-gamemode");
+        let mut expert = World::new("Expert".into(), 64, 48);
+        expert.game_mode = 1;
+        tr_core::save::save(&dir.join("expert.trwld"), &expert, &tr_core::save::WorldSide::default())
+            .unwrap();
+        let mut journey = World::new("Journey".into(), 64, 48);
+        journey.game_mode = 3;
+        tr_core::save::save(&dir.join("journey.trwld"), &journey, &tr_core::save::WorldSide::default())
+            .unwrap();
+        let worlds = list_worlds(&dir, 0);
+        let expert_card = worlds.iter().find(|w| w.name == "Expert").expect("expert");
+        let journey_card = worlds.iter().find(|w| w.name == "Journey").expect("journey");
+        assert!(expert_card.valid && journey_card.valid);
+        assert_eq!(expert_card.difficulty, 1, "the Expert card is Expert");
+        assert_eq!(journey_card.difficulty, 3, "the Journey card is Journey");
+        // The Journey join gate sees a Journey world (`UIWorldSelect.cs:177-180`).
+        assert!(crate::ui::world_select::joinable(3, journey_card.difficulty));
+        assert!(!crate::ui::world_select::joinable(3, expert_card.difficulty));
+
+        // A pre-v19 payload (the writer's stream with the version patched and
+        // the 4-byte GameMode field removed from the header) reads Classic.
+        let separate = temp_dir("tr-savelist-gamemode-old");
+        let bytes = std::fs::read(dir.join("expert.trwld")).unwrap();
+        let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+        let at = 24 + name_len + 8;
+        let mut old = bytes.clone();
+        old.drain(at..at + 4);
+        old[8..12].copy_from_slice(&18u32.to_le_bytes());
+        std::fs::write(separate.join("old.trwld"), old).unwrap();
+        let old_card = &list_worlds(&separate, 0)[0];
+        assert!(old_card.valid);
+        assert_eq!(old_card.difficulty, 0, "a pre-v19 file loads Classic");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&separate).unwrap();
     }
 
     #[test]

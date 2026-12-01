@@ -224,6 +224,14 @@ pub struct World {
     pub chunk_has: Vec<bool>,
     /// Generation seed (`0` for worlds loaded from the original `.wld` format).
     pub seed: u64,
+    /// The seed *text* (`Main.ActiveWorldFileData.SeedText`, the `.wld`
+    /// header's `WorldFile.cs:1224` write / `:1958-1960` read) kept verbatim,
+    /// so a text seed (a secret-seed spelling like `getfixedboi`) survives a
+    /// re-save instead of being replaced by its derived number. [`World::seed`]
+    /// is derived from it through `WorldFileData.TranslateSeed`
+    /// (`WorldFileData.cs:380-397`). Empty for a world that never came from a
+    /// `.wld` header; the writer then falls back to `seed.to_string()`.
+    pub seed_text: String,
     /// `Main.GameMode` (`WorldFile.cs:1240` write / `:1985` read): the world's
     /// difficulty — 0 Classic / 1 Expert / 2 Master / 3 Journey
     /// (`GameModeID.cs:15-22`, `Main.IsJourneyMode` `:2634`). The expert/master
@@ -1198,6 +1206,7 @@ impl World {
             chunks_y: 0,
             chunk_has: Vec::new(),
             seed: 0,
+            seed_text: String::new(),
             // `Main.GameMode`'s classic default (`WorldFile.cs:2035`'s pre-112
             // arm, `GameModeID.Normal`).
             game_mode: 0,

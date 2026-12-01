@@ -50,11 +50,18 @@ pub fn write_bitmap(w: &mut Writer, world: &World) {
 /// the world bounds and dimensions (`WorldFile.cs:1221-1233`).
 pub fn write_world_head(w: &mut Writer, world: &World) {
     w.cs_string(&world.name);
-    // `Main.ActiveWorldFileData.SeedText` — the port's seed is a u64 whose
-    // canonical text form is its decimal digits (the port parses the text back
-    // with `parse::<u64>`; see `super::flags::read`). Deviation: a non-numeric
-    // seed text cannot be represented, and lands as 0 on read.
-    w.cs_string(&world.seed.to_string());
+    // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:1224`): the text is
+    // written verbatim (`SetSeed` stores `_seedText` unchanged,
+    // `WorldFileData.cs:384-388`) so a text seed (`getfixedboi`, `12345`)
+    // round-trips through a re-save unchanged. A world that never came from a
+    // `.wld` header carries an empty text; its u64 seed's decimal form stands
+    // in (the pre-D1-2 behaviour).
+    let seed_text = if world.seed_text.is_empty() {
+        world.seed.to_string()
+    } else {
+        world.seed_text.clone()
+    };
+    w.cs_string(&seed_text);
     // `Main.ActiveWorldFileData.WorldGeneratorVersion` (`WorldFile.cs:1225`).
     w.u64(world.generator_version);
     // `Main.ActiveWorldFileData.UniqueId.ToByteArray()` (`WorldFile.cs:1226`).

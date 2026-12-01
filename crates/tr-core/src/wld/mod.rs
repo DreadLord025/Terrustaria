@@ -284,7 +284,16 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
         } else {
             r.string()?
         };
-        seed = seed_text.parse().unwrap_or(0);
+        // D1-2: `WorldFileData.SetSeed`/`TranslateSeed` (`WorldFileData.cs:
+        // 380-397`) — a decimal text keeps its value (the port's `World.seed`
+        // is a u64, so a value that fits preserves the pre-D1-2 round trip of
+        // `world.seed.to_string()`), while a negative decimal (`"-123" -> 123`)
+        // or a name (`"getfixedboi"`) is `int.TryParse ? |v| : Crc32(text)`.
+        // The raw text stays verbatim on `World.seed_text` (assigned below).
+        seed = match seed_text.parse::<u64>() {
+            Ok(v) => v,
+            Err(_) => crate::seeds::translate_seed(&seed_text) as u32 as u64,
+        };
         generator_version = r.u64()?;
     }
     if version >= 181 {
@@ -305,6 +314,9 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
 
     let mut world = World::new(name, width, height);
     world.seed = seed;
+    // D1-2: the seed text rides the header verbatim, so a text seed survives a
+    // `.wld` re-save (`WorldFile.cs:1224` writes it back unchanged).
+    world.seed_text = seed_text.clone();
     world.generator_version = generator_version;
     world.unique_id = unique_id;
     world.world_id = world_id;
@@ -3577,6 +3589,44 @@ mod tests {
         assert!(back.spawn_meteor);
         assert_eq!(back.altars_smashed, world.altars_smashed);
         assert_eq!(back.shadow_orb_smashed, world.shadow_orb_smashed);
+    }
+
+    /// D1-2: the header's seed text (`WorldFile.cs:1224` write / `:1958-1960`
+    /// read) is stored verbatim and `World.seed` derives from it the C# way
+    /// (`WorldFileData.SetSeed`/`TranslateSeed`, `WorldFileData.cs:384-397`):
+    /// `getfixedboi` hashes through CRC-32, `12345` is its number and `-123`
+    /// takes the `Math.Abs` arm. A re-save must keep the text — the old port
+    /// wrote `"0"` for every non-decimal text and destroyed the secret seed.
+    #[test]
+    fn d1_2_text_and_numeric_seed_texts_survive_a_wld_roundtrip() {
+        for text in ["getfixedboi", "12345", "-123", "pumpkinseason|42"] {
+            let mut world = World::new("Seed".into(), 8, 6);
+            world.seed_text = text.to_string();
+            world.seed = crate::seeds::translate_seed(text) as u32 as u64;
+            let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+            let back = parse(&buf).expect("parses");
+            assert_eq!(back.seed_text, text, "the seed text stays verbatim");
+            assert_eq!(back.seed, world.seed, "the derived seed matches C#");
+            // A second save keeps the text too (the loss the audit found was on
+            // the re-save of an already-loaded world).
+            let again = to_bytes(&back, &SectionData::default(), 2).expect("re-writes");
+            let third = parse(&again).expect("re-parses");
+            assert_eq!(third.seed_text, text, "the re-save keeps the text");
+            assert_eq!(third.seed, world.seed, "the derived seed is stable");
+        }
+        // The text arm is a real hash, not 0: `getfixedboi`'s seed.
+        let mut world = World::new("Secret".into(), 8, 6);
+        world.seed_text = "getfixedboi".into();
+        world.seed = crate::seeds::translate_seed("getfixedboi") as u32 as u64;
+        assert_ne!(world.seed, 0, "the secret seed is not the old 0");
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        assert_eq!(parse(&buf).unwrap().seed_text, "getfixedboi");
+        // A world that never came from a `.wld` header (empty text) still
+        // writes its u64 seed's decimal form — the pre-D1-2 behaviour.
+        let mut numeric = World::new("Numeric".into(), 8, 6);
+        numeric.seed = 424242;
+        let buf = to_bytes(&numeric, &SectionData::default(), 1).expect("writes");
+        assert_eq!(parse(&buf).unwrap().seed_text, "424242");
     }
 
     /// Every one of the eight sections past the tiles, filled with records the
