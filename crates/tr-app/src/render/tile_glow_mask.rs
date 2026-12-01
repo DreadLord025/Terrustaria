@@ -576,6 +576,14 @@ pub(crate) fn draw_glow_mask(
 
 /// The `GetFinalLight` colour the 633 arm reads (`TileDrawing.cs:1019`). Only
 /// 633 consumes it; every other arm keeps the white default.
+///
+/// `shimmer_alpha` is the caller's `LightParams::shimmer_alpha` — the
+/// `Main.liquidAlpha[13]` census field (the scanner's blue-boost feed), which
+/// is 0 in every production `LightParams`. It is NOT `Main.shimmerAlpha`
+/// (`TileDrawing.cs:4406`, the `SceneState::shimmer_alpha` ramp), which the
+/// tile pass does not carry: 633 therefore cannot take the shimmer-shine
+/// branch yet (recorded deviation, ANALYSIS "The J1 wire-up").
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn final_color_for(
     kind: u16,
     frame_x: i16,

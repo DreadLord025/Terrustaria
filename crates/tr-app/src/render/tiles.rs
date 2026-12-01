@@ -2376,6 +2376,15 @@ pub(crate) fn draw_tiles(
                 if active && tr_core::glowmask::tile_glow_mask(tile.kind) != -1 {
                     let (eff_frame_x, eff_frame_y) =
                         crate::render::tile_glow_mask::effective_frame(&dd, tile);
+                    // J1 deviation: `Main.shimmerAlpha` (`:4406`, the
+                    // `SceneState::shimmer_alpha` ramp) is NOT threaded here.
+                    // `LightParams::shimmer_alpha` is the `Main.liquidAlpha[13]`
+                    // census field (`tile_light/mod.rs:171-173`), 0 in every
+                    // production `LightParams` (`app/frame/draw.rs`), so 633
+                    // still cannot take the shimmer shine branch. Feeding the
+                    // scene ramp needs a new tile-pass argument (the layer/
+                    // capture frames carry no SceneState) — recorded deviation
+                    // (ANALYSIS "The J1 wire-up").
                     let final_color = crate::render::tile_glow_mask::final_color_for(
                         tile.kind,
                         eff_frame_x,
@@ -5086,16 +5095,21 @@ mod tests {
         assert!(danger < spelunker && spelunker < biome, "the :911 → :930 → :955 order");
     }
 
-    /// J1-4 (review P1) witness — the Spelunker arm covers the FULL
-    /// `Main.IsTileSpelunkable` set (the 49-id `tileSpelunker` table plus the
-    /// 185/186 frame windows), not the W4-g85 orb-family slice: every
-    /// admitted cell consumes `_rand.Next(60)` (`TileDrawing.cs:920-937`),
+    /// J1-4 (review P1) **source-guard** witness — the Spelunker arm covers
+    /// the FULL `Main.IsTileSpelunkable` set (the 49-id `tileSpelunker` table
+    /// plus the 185/186 frame windows), not the W4-g85 orb-family slice: every
+    /// admitted cell must consume `_rand.Next(60)` (`TileDrawing.cs:920-937`),
     /// so the old 12/639-only gate desynchronised `leaf_rng` for the other
     /// 47 ids (ores, chests, …) and left them unhighlighted.
+    ///
+    /// `draw_tiles` needs a live `SpriteRenderer`, so the pass cannot be
+    /// driven in a unit test; this pins the predicate census + the source
+    /// wiring (the absent `orb_draw::spelunker_family` call and the canonical
+    /// predicate preceding the `SPELUNKER_DUST_GATE` roll). The byte maths of
+    /// the roll/dust is covered by `animated_tiles`' own tests.
     #[test]
-    fn j1_4_the_spelunker_arm_covers_the_full_tile_spelunker_set() {
+    fn j1_4_the_spelunker_arm_uses_the_full_tile_spelunker_set() {
         use crate::render::orb_draw::spelunker_family;
-        use tr_core::tile_light::FastRandom;
         use tr_render::animated_tiles::is_tile_spelunkable;
 
         let ids: Vec<u16> = (0..=752u16)
@@ -5110,21 +5124,6 @@ mod tests {
             .filter(|&k| !spelunker_family(k))
             .collect();
         assert_eq!(widened.len(), 47, "only 12/639 are the orb family");
-        for &kind in &widened {
-            let mut old_rng = FastRandom::new(0x00C0_FFEE);
-            let mut new_rng = FastRandom::new(0x00C0_FFEE);
-            if spelunker_family(kind) {
-                old_rng.next(60);
-            }
-            if is_tile_spelunkable(kind, 0, 0) {
-                new_rng.next(60);
-            }
-            assert_ne!(
-                old_rng.next(1_000_000),
-                new_rng.next(1_000_000),
-                "kind {kind} must consume Next(60)"
-            );
-        }
         // The 185/186 frame-window arms are admitted too.
         assert!(is_tile_spelunkable(185, 576, 18));
         assert!(is_tile_spelunkable(186, 864, 0));

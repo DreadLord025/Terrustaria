@@ -66306,14 +66306,16 @@ Audit `audit_J1.md` findings J1-1..4, now WIRED in `render/tiles.rs`:
   `Main.tileGlowMask` rows, `Main.tileFlame`, `TileID.Sets.
   IgnoreDrawLightConditions` {144,300,303,306} and a cell on the echo (318)
   or a fullbright wall keep their own quad; a hidden Echo-coated cell paints
-  no black. The old hand-rolled `light_is_zero`/`flame_tile` merge (and its
-  dead `keep_quad`) is gone.
+  no black. In the fused `All` arm the old hand-rolled
+  `light_is_zero`/`flame_tile` merge (and its dead `keep_quad`) is gone; the
+  `TileFilter::Wall` black half still carries it (see the deviation below).
 - **J1-2** — the `Main.tileGlowMask` draw block (`:1178-1340`) is
   `render/tile_glow_mask.rs`, drawn after `DrawBasicTile` (the flames tail)
   and before the second switch's `glowTexture` bind: colour arms (disco
   627/628/692, 429/445 tile-sheet swap, 129 ring, 717 `LavaLightA`, 350
-  cosine, moss/meteor/shimmer/monolith), the full/half/slope ladder. The 35
-  masks are packed; `GlowMask` sheets are never paint-tinted (only the
+  cosine, moss/meteor/shimmer/monolith), the full/half/slope ladder. 34 of
+  the 35 masks are packed (mask 214 is never sampled — 429/445 swap back to
+  the tile sheet); `GlowMask` sheets are never paint-tinted (only the
   `-2`/129/429/445 tile-sheet arms carry paint); the ladder uses
   `tileSpriteEffect` (`dd.flip`, `None` for terrain, `:4535`).
 - **J1-3** — `cell_light` = `DrawTiles_GetLightOverride` (`:6624-6686`) +
@@ -66349,7 +66351,11 @@ Recorded deviations / limits:
 - `active_and_not_paused = !game_paused` still ignores
   `Main.instance.IsActive` (window focus; pre-existing).
 - 725's Noir overlay still draws nothing (filter-opacity-gated, the monolith
-  never activates); 633's `final_light` now gets the real `shimmer_alpha`;
+  never activates); 633's `final_light` receives
+  `LightParams::shimmer_alpha` — the `Main.liquidAlpha[13]` census field that
+  is 0 in every production `LightParams` — NOT `Main.shimmerAlpha`
+  (`SceneState::shimmer_alpha`), so 633 still cannot shimmer; the tile pass
+  has no SceneState argument (recorded deviation).
   `Glow_214` is not packed (429/445 keep the tile sheet); 209 reads the RAW
   `tileCache.frameX` (`:1251`); the slope ladder's zero-height quads are
   skipped (pixel-equivalent); the `Glow_{mask}` name is built once per plan.
