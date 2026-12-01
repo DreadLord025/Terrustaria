@@ -51,6 +51,18 @@ impl App {
         let screen = Vec2::new(sw, sh);
         let options = self.bestiary_ui.options;
         let at = self.bestiary_ui.at;
+        // The info-page scrollbar handle's `_isHoveringOverHandle` edge
+        // (`UIScrollbar.cs:115-120`, K6-20). The handle rect needs the list's
+        // content height (the wrapped flavor row), so resolve it here where
+        // the renderer is available.
+        let content_h = self.bestiary_info_content_height(screen);
+        let page = ui::bestiary::info_page_rect(&ui::bestiary::panel_rect(screen));
+        let view_h = ui::bestiary::info_page_view_height(page);
+        let (view, pos) =
+            ui::bestiary::info_page_set_view(view_h, content_h, self.bestiary_ui.info_scroll);
+        let bar = ui::bestiary::info_page_scrollbar_rect(page, 20.0);
+        let handle = ui::panel::scrollbar_handle_at(bar, view, content_h, pos);
+        let info_handle_hovered = crate::ui::in_rect(self.mouse_pos, handle);
         let fired = crate::ui::bestiary_hover::tick(
             &mut self.bestiary_ui.hover_sounds,
             screen,
@@ -59,12 +71,24 @@ impl App {
             &self.bestiary,
             &self.bestiary_ui.working,
             at,
+            info_handle_hovered,
         );
         if fired {
             self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
         }
     } else {
         self.bestiary_ui.hover_sounds.reset();
+    }
+    // `DrawBestiaryIcon`'s `Main.DoStatefulTickSound(ref Main.bestiaryMouseOver,
+    // flag)` (`Main.cs:42463`, K6-22): the inventory button's rising-edge cue.
+    if self.inventory_open {
+        let hovered = ui::bestiary::button_hit(self.mouse_pos);
+        if hovered && !self.bestiary_button_mouse_over {
+            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+        }
+        self.bestiary_button_mouse_over = hovered;
+    } else {
+        self.bestiary_button_mouse_over = false;
     }
     // The achievements overlay's clicks (`UIAchievementsMenu` rides
     // `IngameFancyUI`): the scrollbar/Back/toggles consume the press

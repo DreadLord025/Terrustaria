@@ -1894,6 +1894,15 @@ impl App {
                         self.ui_left_press = false;
                         return;
                     }
+                    // A press on the container's padding targets the container
+                    // (no handler): nothing happens, and the card underneath is
+                    // unreachable (K6-6).
+                    if ui::bestiary_screen::options_container_hit(screen, mouse, self.bestiary_ui.options) {
+                        self.ui_left_press = false;
+                        return;
+                    }
+                    // Anywhere else in the bestiary space (a card included)
+                    // targets the full-space grid panel → close.
                     if ui::bestiary_screen::options_panel_hit(screen, mouse, self.bestiary_ui.options) {
                         self.bestiary_ui.close_options_on_panel_click(&self.bestiary, screen);
                         self.bestiary_selected = None;
@@ -1906,6 +1915,10 @@ impl App {
                         self.audio.play("Menu_Tick");
                         self.bestiary_ui.click_filter_option(i, &self.bestiary, screen);
                         self.bestiary_selected = None;
+                        self.ui_left_press = false;
+                        return;
+                    }
+                    if ui::bestiary_screen::options_container_hit(screen, mouse, self.bestiary_ui.options) {
                         self.ui_left_press = false;
                         return;
                     }
@@ -1923,11 +1936,25 @@ impl App {
             let (back, forward) = ui::bestiary_screen::page_buttons_rects(screen);
             if crate::ui::in_rect(mouse, back) {
                 self.bestiary_ui.page(-1, screen);
+                // `FillBestiarySpaceWithEntries` deselects on every page turn
+                // (`UIBestiaryTest.cs:335-343`) — K6-7. `FillInfoForEntry(null)`
+                // only clears the list (`UIBestiaryEntryInfoPage.cs:111-119`);
+                // `UIList.DrawSelf` then re-runs `Recalculate → UpdateScrollbar →
+                // SetView` every frame (`UIList.cs:177-184`, `:130-137`), and the
+                // empty list (`_innerListHeight = 0`) clamps `_viewPosition` to 0
+                // (`UIScrollbar.cs:72-78`) on the first draw — reset it here so
+                // the next selection does not clamp from a stale position.
+                self.bestiary_selected = None;
+                self.bestiary_ui.info_scroll = 0.0;
+                self.bestiary_ui.info_scroll_drag = None;
                 self.ui_left_press = false;
                 return;
             }
             if crate::ui::in_rect(mouse, forward) {
                 self.bestiary_ui.page(1, screen);
+                self.bestiary_selected = None;
+                self.bestiary_ui.info_scroll = 0.0;
+                self.bestiary_ui.info_scroll_drag = None;
                 self.ui_left_press = false;
                 return;
             }
@@ -1977,13 +2004,18 @@ impl App {
             if let Some(idx) = ui::bestiary::grid_slot_at(screen, mouse)
                 .and_then(|slot| self.bestiary_ui.entry_at_slot(slot))
             {
-                // `FillInfoForEntry` clears the list (`:113`) — the new
-                // entry's page starts unscrolled.
-                if self.bestiary_selected != Some(idx) {
-                    self.bestiary_ui.info_scroll = 0.0;
-                    self.bestiary_ui.info_scroll_drag = None;
-                }
+                // `FillInfoForEntry` clears/refills the list and `Recalculate`
+                // only CLAMPS the existing `_viewPosition` (`UIBestiaryEntryInfoPage.
+                // cs:111-119`, `UIScrollbar.cs:72-78`): the scroll survives a
+                // selection change (K6-8). Clamp the stored value the way
+                // `SetView` writes it back.
                 self.bestiary_selected = Some(idx);
+                let content_h = self.bestiary_info_content_height(screen);
+                let page = ui::bestiary::info_page_rect(&ui::bestiary::panel_rect(screen));
+                let view_h = ui::bestiary::info_page_view_height(page);
+                let (_, clamped) =
+                    ui::bestiary::info_page_set_view(view_h, content_h, self.bestiary_ui.info_scroll);
+                self.bestiary_ui.info_scroll = clamped;
                 self.ui_left_press = false;
                 return;
             }
@@ -2472,7 +2504,7 @@ impl App {
     /// the scrollbar's `maxViewSize` (`UIList.GetTotalHeight`,
     /// `UIList.cs:63-66`). Needs the renderer's font metrics for the
     /// wrapped flavor row; a headless frame (no renderer yet) reads 0.
-    fn bestiary_info_content_height(&self, screen: Vec2) -> f32 {
+    pub(crate) fn bestiary_info_content_height(&self, screen: Vec2) -> f32 {
         let Some(r) = self.renderer.as_ref() else {
             return 0.0;
         };
@@ -5999,6 +6031,42 @@ mod tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::chest::{DEFAULT_MAX_ITEMS, WorldChest};
     use tr_core::World;
+
+    #[test]
+    fn the_bestiary_page_buttons_reset_the_info_scroll() {
+        // `FillBestiarySpaceWithEntries` deselects on a page turn
+        // (`UIBestiaryTest.cs:335-343`); `FillInfoForEntry(null)` only clears
+        // the list (`UIBestiaryEntryInfoPage.cs:111-119`), and `UIList.DrawSelf`
+        // re-runs `Recalculate → UpdateScrollbar → SetView` every frame
+        // (`UIList.cs:177-184`, `:130-137`), so the empty list clamps
+        // `_viewPosition` to 0 (`UIScrollbar.cs:72-78`) on the first draw. The
+        // click handler mirrors that immediately (K6-7).
+        let mut app = flow_app(None, vec![], vec![]);
+        let screen = Vec2::new(1280.0, 720.0); // headless `screen_size()` fallback
+        app.bestiary_open = true;
+        app.bestiary_ui.on_open(&app.bestiary, screen);
+        app.bestiary_ui.info_scroll = 123.0;
+        app.bestiary_ui.info_scroll_drag = Some(4.0);
+        app.bestiary_selected = Some(0);
+        let (_back, forward) = ui::bestiary_screen::page_buttons_rects(screen);
+        app.mouse_pos = Vec2::new(forward[0] + 4.0, forward[1] + 4.0);
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+        assert_eq!(app.bestiary_ui.info_scroll, 0.0, "the empty list draws at 0");
+        assert_eq!(app.bestiary_ui.info_scroll_drag, None);
+        assert_eq!(app.bestiary_selected, None, "FillBestiarySpace deselects");
+        // The Back button does the same.
+        app.bestiary_ui.info_scroll = 77.0;
+        app.bestiary_ui.info_scroll_drag = Some(2.0);
+        app.bestiary_selected = Some(0);
+        let (back, _forward) = ui::bestiary_screen::page_buttons_rects(screen);
+        app.mouse_pos = Vec2::new(back[0] + 4.0, back[1] + 4.0);
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+        assert_eq!(app.bestiary_ui.info_scroll, 0.0);
+        assert_eq!(app.bestiary_ui.info_scroll_drag, None);
+        assert_eq!(app.bestiary_selected, None);
+    }
 
     /// menuMode 12 row 2 → `Main.SelectPlayer` (`Main.cs:50719-50725`,
     /// `:66234-66238`): Host & Play sets `menuServer`, clears a stale

@@ -65,7 +65,7 @@ pub fn draw_top_strip(
         r,
         lookups,
         range_panel[0] + (range_panel[2] - rw) * 0.5,
-        range_panel[1] + (range_panel[3] - rh) * 0.5,
+        range_panel[1] + (range_panel[3] - rh) * 0.5 - 2.0 * 0.8, // `UIText.DrawSelf` (`:138`, K6-16)
         0.8,
         [1.0; 4],
         &range,
@@ -230,7 +230,7 @@ fn draw_sorting_grid(
             r,
             lookups,
             rect[0] + (rect[2] - lw) * 0.5,
-            rect[1] + (rect[3] - lh) * 0.5,
+            rect[1] + (rect[3] - lh) * 0.5 - 2.0 * 0.8, // `UIText.DrawSelf` (`:138`, K6-16)
             0.8,
             [1.0; 4],
             &label,
@@ -266,9 +266,12 @@ fn draw_filtering_grid(
             state.set_color(c, opacity);
             option_button(r, lookups, rect, &state, active, hovered);
             // The icon (`GetImage`): centred in the button (HAlign/VAlign
-            // 0.5) at (-1, -1) (`UpdateAvailability:112-113`), tinted by
-            // the button's colour chain (`GroupOptionButton.cs:242-249`).
-            let tint = color::tint(state.icon_tint(active, hovered, [255, 255, 255, 255]));
+            // 0.5) at (-1, -1) (`UpdateAvailability:112-113`). The C#
+            // constructs the button with `iconTexturePath = null` and appends
+            // the filter image as an ordinary `UIImageFramed` child, so its
+            // `Color` stays White — the selection/hover colour chain never
+            // tints it (`GroupOptionButton.cs:233-249`, K6-11).
+            let tint = [1.0; 4];
             match bf::filter_icon_frame(f) {
                 Some(frame) => {
                     if let Some(sheet) = lookups.ui_bestiary_tag_icons {

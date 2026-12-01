@@ -555,9 +555,14 @@ impl App {
         if self.bestiary_open {
             if !self.bestiary_ui.opened {
                 self.bestiary_ui.on_open(&self.bestiary, screen);
+            } else if self.bestiary_ui.on_resize(&self.bestiary, screen) {
+                // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries`
+                // deselects on a layout change (`UIBestiaryTest.cs:335-343`).
+                self.bestiary_selected = None;
             }
         } else {
             self.bestiary_ui.opened = false;
+            self.bestiary_ui.last_screen = None;
         }
     }
 

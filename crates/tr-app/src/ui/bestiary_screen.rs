@@ -61,6 +61,11 @@ pub struct BestiaryUi {
     /// (the env-driven `TR_BESTIARY` open and any future open path rebuild
     /// through the frame gate; the click-open calls `on_open` directly).
     pub opened: bool,
+    /// The screen size the working set was last built for. `UIBestiaryTest.
+    /// Recalculate` → `FillBestiarySpaceWithEntries` re-clamps the page (and
+    /// deselects) whenever the layout changes, so the open frame compares
+    /// against this and re-runs `update_contents` on a resize (K6-19).
+    pub last_screen: Option<Vec2>,
     /// The info-page scrollbar's `ViewPosition`
     /// (`UIBestiaryEntryInfoPage._scrollbar`, `UIScrollbar.cs:17`) — the
     /// wheel's `UpdateScrollbar` (`:59-65`) and the thumb drag write it;
@@ -87,6 +92,7 @@ impl Default for BestiaryUi {
             sort_selected: -1, // `:18`
             search: WrappedSearchBar::new(&crate::lang::text("UI.PlayerNameSlot"), SearchTheme::Blue),
             opened: false,
+            last_screen: None,
             info_scroll: 0.0,
             info_scroll_drag: None,
             hover_sounds: super::bestiary_hover::BestiaryHoverSounds::default(),
@@ -103,15 +109,40 @@ impl BestiaryUi {
     /// re-clamps the page (`UIBestiaryEntryGrid.FillBestiarySpaceWithEntries:37-42`
     /// runs `FixBestiaryRange(0, capacity)`).
     pub fn update_contents(&mut self, tracker: &WorldBestiary, screen: Vec2) {
+        // `UpdateBestiaryContents` (`UIBestiaryTest.cs:432-444`) runs
+        // `_filteringGrid.UpdateAvailability()` first; that pass removes every
+        // unavailable filter from `ActiveFilters` (`UIBestiaryFilteringOptionsGrid.
+        // cs:118-120`) — K6-21.
+        self.filterer
+            .active
+            .retain(|&i| bf::filter_available(i, tracker));
         self.working = bf::working_set(tracker, &self.filterer, &self.sorter);
         let capacity = grid_capacity(screen);
         self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());
+        // The refill recreates every card button (`UIBestiaryEntryGrid.cs:37-71`),
+        // so the new hovered card fires a fresh `MouseOver`/sound 12 even when
+        // the pointer did not move (K6-25).
+        self.hover_sounds.card_slot = None;
     }
 
     /// `OnOpenPage` (`:63-66`): the open rebuilds the contents.
     pub fn on_open(&mut self, tracker: &WorldBestiary, screen: Vec2) {
         self.opened = true;
+        self.last_screen = Some(screen);
         self.update_contents(tracker, screen);
+    }
+
+    /// `UIBestiaryTest.Recalculate` (`:350-354`) → `FillBestiarySpaceWithEntries`
+    /// (`:335-343`) → `FixBestiaryRange(0, capacity)` + `DeselectEntryButton`:
+    /// a window resize re-clamps the page and clears the selection (K6-19).
+    /// Returns `true` when the layout changed (the caller deselects).
+    pub fn on_resize(&mut self, tracker: &WorldBestiary, screen: Vec2) -> bool {
+        if !self.opened || self.last_screen == Some(screen) {
+            return false;
+        }
+        self.last_screen = Some(screen);
+        self.update_contents(tracker, screen);
+        true
     }
 
     /// `OnSearchContentsChanged` (`:308-312`): the filterer takes the raw
@@ -122,11 +153,18 @@ impl BestiaryUi {
     }
 
     /// `MakeButtonGoByOffset`/`OffsetLibraryByPages`
-    /// (`UIBestiaryEntryGrid.cs:95-107`): ±1 page.
+    /// (`UIBestiaryEntryGrid.cs:95-107`): ±1 page. The caller also clears the
+    /// selection and zeroes the info scroll — the emptied list's per-frame
+    /// `UIList.DrawSelf → SetView` clamps `_viewPosition` to 0.
     pub fn page(&mut self, pages: i64, screen: Vec2) {
         let capacity = grid_capacity(screen);
         self.at =
             layout::offset_library_by_pages(self.at, pages, capacity, self.working.len());
+        // `OffsetLibraryByPages` ends in `FillBestiarySpaceWithEntries`, which
+        // recreates the card buttons (a fresh `MouseOver` under a stationary
+        // pointer, K6-25) and deselects the entry (`UIBestiaryTest.cs:335-343`,
+        // K6-7).
+        self.hover_sounds.card_slot = None;
     }
 
     /// `TryMovingPages` (`UIBestiaryTest.cs:852-855`) — the gamepad/wheel
@@ -247,7 +285,12 @@ pub fn sort_filter_buttons_rects(screen: Vec2) -> (/*sort*/ [f32; 4], /*filter*/
 /// `Left 34`, `Top 2`, `VAlign 0.5`, `TextOriginX/Y 0`, scale 0.8 — the
 /// text's top sits at `button.y + 2 + (28 - textH) / 2`.
 pub fn button_label_pos(button: [f32; 4], text_h: f32) -> [f32; 2] {
-    [button[0] + 34.0, button[1] + 2.0 + (button[3] - text_h) * 0.5]
+    // `UIText.DrawSelf` lifts the inner position by `2*textScale`
+    // (`UIText.cs:126-139`, K6-16).
+    [
+        button[0] + 34.0,
+        button[1] + 2.0 + (button[3] - text_h) * 0.5 - 2.0 * 0.8,
+    ]
 }
 
 /// The wrapped search bar (`:103-112`): `Width = infoW = 230`, `HAlign 1`
@@ -323,32 +366,39 @@ pub fn filter_button_rect(screen: Vec2, i: usize) -> [f32; 4] {
     [container[0] + tl[0], container[1] + tl[1], 32.0, 32.0]
 }
 
-/// The option-grid panel click target test — a press inside the container
-/// but on NO option button targets the grid itself
-/// (`Click_CloseSortingGrid`'s `evt.Target == this._sortingGrid`,
-/// `UIBestiaryTest.cs:446-452`).
-pub fn options_panel_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> bool {
+/// The option grid's own inner container — the 126-wide sorting panel or the
+/// 12-per-row filtering panel. Both grids are full-bestiary-space `UIPanel`s
+/// with this container as a child (`UIBestiarySortingOptionsGrid.cs:49-61`,
+/// `UIBestiaryFilteringOptionsGrid.cs:43-59`).
+pub fn options_container_rect(screen: Vec2, options: OptionsGrid) -> Option<[f32; 4]> {
     match options {
-        OptionsGrid::None => false,
-        OptionsGrid::Sorting => {
-            let container = sort_grid_rect(screen);
-            if !super::in_rect(mouse, container) {
-                return false;
-            }
-            let visible = visible_sort_steps();
-            !visible
-                .iter()
-                .enumerate()
-                .any(|(n, _)| super::in_rect(mouse, layout::sort_button_rect(container, n)))
-        }
-        OptionsGrid::Filtering => {
-            let container = filter_grid_rect(screen);
-            if !super::in_rect(mouse, container) {
-                return false;
-            }
-            !(0..bf::FILTER_COUNT).any(|i| super::in_rect(mouse, filter_button_rect(screen, i)))
-        }
+        OptionsGrid::None => None,
+        OptionsGrid::Sorting => Some(sort_grid_rect(screen)),
+        OptionsGrid::Filtering => Some(filter_grid_rect(screen)),
     }
+}
+
+/// A press on the option grid's CONTAINER — the option-button checks run
+/// first, so this resolves the container's own padding. The C# `GetElementAt`
+/// targets the container itself there, which has no click handler — the press
+/// is swallowed and nothing happens (`Click_CloseSortingGrid`'s
+/// `evt.Target == this._sortingGrid` fails, `UIBestiaryTest.cs:446-452`). K6-6.
+pub fn options_container_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> bool {
+    options_container_rect(screen, options).is_some_and(|c| super::in_rect(mouse, c))
+}
+
+/// The option-grid panel click target — a press anywhere in the bestiary
+/// space OUTSIDE the container resolves to the full-space grid panel itself,
+/// whose `OnLeftClick` closes it (`Click_CloseSortingGrid`/`Click_CloseFilteringGrid`,
+/// `UIBestiaryTest.cs:418-424`/`:446-452`). This includes the entry cards: the
+/// grid is appended on top of the space, so a card is unreachable while it is
+/// open. K6-6.
+pub fn options_panel_hit(screen: Vec2, mouse: Vec2, options: OptionsGrid) -> bool {
+    let Some(container) = options_container_rect(screen, options) else {
+        return false;
+    };
+    let space = layout::bestiary_space(&layout::panel_rect(screen));
+    super::in_rect(mouse, space) && !super::in_rect(mouse, container)
 }
 
 /// The sort step under the cursor, as its STEP index (`ClickOption`'s
@@ -449,10 +499,52 @@ mod tests {
     }
 
     #[test]
+    fn the_resize_reclamps_the_page_and_only_once() {
+        // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries` →
+        // `FixBestiaryRange(0, capacity)` on every layout change (K6-19).
+        let mut ui = BestiaryUi::default();
+        let tracker = WorldBestiary::new();
+        ui.on_open(&tracker, SCREEN);
+        ui.page(1000, SCREEN);
+        let at_end = ui.at;
+        assert!(at_end > 0);
+        // A smaller screen has a smaller capacity, so the page start must come
+        // back to the new last page.
+        let small = Vec2::new(900.0, 600.0);
+        let new_cap = grid_capacity(small);
+        assert!(ui.on_resize(&tracker, small));
+        assert_eq!(ui.at, layout::fix_grid_range(at_end, 0, new_cap, ui.working.len()));
+        // The same size is a no-op (no per-frame rebuild/deselect).
+        assert!(!ui.on_resize(&tracker, small));
+    }
+
+    #[test]
+    fn the_unavailable_filters_are_pruned_from_the_active_set() {
+        // `UpdateAvailability` removes an unavailable filter from
+        // `ActiveFilters` on every contents rebuild (K6-21).
+        let mut ui = BestiaryUi::default();
+        let tracker = WorldBestiary::new();
+        ui.on_open(&tracker, SCREEN);
+        // Boss is unavailable in a fresh world (nothing known).
+        ui.filterer.active.push(1);
+        ui.update_contents(&tracker, SCREEN);
+        assert!(!ui.filterer.is_active(1));
+        // The forced unlock filter survives.
+        ui.filterer.active.push(0);
+        ui.update_contents(&tracker, SCREEN);
+        assert!(ui.filterer.is_active(0));
+    }
+
+    #[test]
     fn the_option_grids_are_mutually_exclusive_and_close_rebuilds() {
         let _lang = lang_ready();
         let mut ui = BestiaryUi::default();
-        let tracker = WorldBestiary::new();
+        let mut tracker = WorldBestiary::new();
+        // The Boss filter is unavailable in a fresh world and the C#
+        // `UpdateAvailability` prunes such filters (K6-21), so make one boss
+        // known first (the port's click path only reaches available filters).
+        let eoc = ENTRIES.iter().find(|e| e.net_id == 4).expect("the EoC entry");
+        tracker.kills.register_kill(eoc.credit_id);
         ui.on_open(&tracker, SCREEN);
         ui.toggle_sorting(&tracker, SCREEN);
         assert_eq!(ui.options, OptionsGrid::Sorting);
@@ -514,18 +606,37 @@ mod tests {
         ui.on_open(&tracker, SCREEN);
         ui.toggle_sorting(&tracker, SCREEN);
         let container = sort_grid_rect(SCREEN);
-        // The container's top-left corner is panel, not a button (the
-        // first button sits at Top 5, HAlign 0.5).
-        assert!(options_panel_hit(SCREEN, Vec2::new(container[0] + 1.0, container[1] + 1.0), ui.options));
-        // A button centre is NOT the panel.
+        // The full-space grid panel closes on a press anywhere in the bestiary
+        // space but outside the inner container (a card included).
+        let space = layout::bestiary_space(&layout::panel_rect(SCREEN));
+        assert!(options_panel_hit(
+            SCREEN,
+            Vec2::new(space[0] + 1.0, space[1] + 1.0),
+            ui.options
+        ));
+        // The container's top-left corner is the container (no handler): the
+        // press is swallowed and nothing happens.
+        assert!(options_container_hit(
+            SCREEN,
+            Vec2::new(container[0] + 1.0, container[1] + 1.0),
+            ui.options
+        ));
+        assert!(!options_panel_hit(
+            SCREEN,
+            Vec2::new(container[0] + 1.0, container[1] + 1.0),
+            ui.options
+        ));
+        // A button centre is NOT the panel (it is the button).
         let b = layout::sort_button_rect(container, 0);
         assert!(!options_panel_hit(SCREEN, Vec2::new(b[0] + 10.0, b[1] + 10.0), ui.options));
         assert_eq!(sort_step_at(SCREEN, Vec2::new(b[0] + 10.0, b[1] + 10.0)), Some(1));
         // The filtering grid: button 0's centre hits filter 0 (forced
-        // available), the container's 1 px corner is the panel.
+        // available), the container's 1 px corner is the container, and the
+        // space's corner is the closing panel.
         ui.toggle_filtering(&tracker, SCREEN);
         let fc = filter_grid_rect(SCREEN);
-        assert!(options_panel_hit(SCREEN, Vec2::new(fc[0] + 1.0, fc[1] + 1.0), ui.options));
+        assert!(options_container_hit(SCREEN, Vec2::new(fc[0] + 1.0, fc[1] + 1.0), ui.options));
+        assert!(options_panel_hit(SCREEN, Vec2::new(space[0] + 1.0, space[1] + 1.0), ui.options));
         let f0 = filter_button_rect(SCREEN, 0);
         assert_eq!(filter_at_cursor(SCREEN, Vec2::new(f0[0] + 16.0, f0[1] + 16.0), &tracker), Some(0));
         // An unavailable filter (Boss in a fresh world) has no handler.
