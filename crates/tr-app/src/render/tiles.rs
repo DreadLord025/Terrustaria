@@ -1051,21 +1051,26 @@ pub(crate) fn draw_tiles(
                 let raw_l = light.get(tx, ty);
                 let inactive = tile.flags & tr_core::tile::FLAG_INACTIVE != 0;
                 let active = tile.active();
-                // W4-g85 — the spelunker pre-entry arm (`TileDrawing.cs:920-937`),
-                // the orb-family slice. `findTreasure` (buff 9, landed S1-E-7a
-                // `player.rs:6464`) + `IsTileSpelunkable` admits 12/639 (the
-                // family's `tileSpelunker` members, `Main.cs:9424`/`:9651`);
-                // 31/696 are NOT in the set. The light lift (`:922-929`, R→200
-                // G→170, B untouched) runs on the RAW cell light BEFORE the
-                // actuation ghost — C# `GetFinalLight` (`:4380`) applies
-                // `actColor` AFTER the lift — and the lifted `tileLight` is what
-                // the emit battery receives (`:967`), so a buff-lit 12/639 cell
-                // is never dark to the shine arm. The `Next(60)` sparkle
-                // (`:930`) draws OUTSIDE the `:965` entry quarter-roll, once per
-                // admitted cell per unpaused frame, on the `_rand` stand-in.
+                // J1-4 — `DrawSingleTile`'s Spelunker arm (`TileDrawing.cs:
+                // 920-937`). The C# admits EVERY `Main.IsTileSpelunkable`
+                // type (the 49-id `tileSpelunker` table, `Main.cs:9420-9467`,
+                // plus the 185/186 frame windows, `:21783-21798`), not just
+                // the orb family: ores/chests lift R→200 / G→170 (B
+                // untouched) and consume `_rand.Next(60)` once per admitted
+                // cell per unpaused frame. The lift runs on the RAW cell
+                // light BEFORE the actuation ghost (`GetFinalLight :4380`
+                // applies `actColor` after), and the lifted `tileLight` is
+                // what the emit battery (`:967`) and the vision chain below
+                // receive. The narrow W4-g85 `spelunker_family` (12/639) is
+                // deliberately NOT used here — it dropped the other 47 ids'
+                // highlight and their RNG draw.
                 let spelunk = active
                     && player.is_some_and(|p| p.find_treasure)
-                    && crate::render::orb_draw::spelunker_family(tile.kind);
+                    && tr_render::animated_tiles::is_tile_spelunkable(
+                        tile.kind,
+                        tile.frame_x,
+                        tile.frame_y,
+                    );
                 let tile_light = if spelunk {
                     crate::render::orb_draw::spelunker_light_lift(raw_l)
                 } else {
@@ -1088,6 +1093,17 @@ pub(crate) fn draw_tiles(
                 // (the tile halves own the leaf stream; the wall pass never
                 // rolls it, `TileDrawing._rand` is per-layer, `:191`). The
                 // run-break mirrors the fused arm below.
+                //
+                // J1-1 deviation (recorded): this pre-`GetTileDrawData` pass
+                // keeps the light-only test. The shared `tile_draw_gate`
+                // cannot be evaluated here without running the drawdata
+                // dispatch: `tileDrawInfo.glowTexture` is a second-switch
+                // record, and the pass owns no sprites/RNG. In C# the black
+                // coverage is emitted by `DrawSingleTile` in the tile target
+                // (`TileDrawingBase.DrawOwnBlacks = true` makes `Main.DrawBlack`
+                // a no-op, `TileDrawingBase.cs:52-55`), so the wallTarget
+                // black set is a port-side approximation either way; the
+                // fused `All` arm carries the faithful gate (below).
                 if tile_filter == TileFilter::Wall {
                     let flame_tile = active
                         && (tr_core::flame::tile_flame(tile.kind)
@@ -1460,11 +1476,14 @@ pub(crate) fn draw_tiles(
                 // (`TileDrawing.cs:897-963`): Danger Sense (buff 111) lifts a
                 // dangerous cell to R>=255 / G,B>=50 + the `Next(30)` dust 60;
                 // Biome Sight (buff 343) lifts the sight colour + `Next(480)`
-                // dust 267. The Spelunker floor above is the third arm of the
-                // same chain (`:920-937`). The floors are per-channel maxima,
-                // so the earlier Spelunker pre-lift composes exactly; the dust
-                // rolls run in C# order (danger :911 → spelunker :930 → biome
-                // :955) on the shared `leaf_rng` (`TileDrawing._rand`).
+                // dust 267. The Spelunker leg above is the third arm of the
+                // same chain and uses the SAME canonical `IsTileSpelunkable`
+                // set (`:920-937`), so its floor and its `Next(60)` draw both
+                // land on the full 49-id table. The floors are per-channel
+                // maxima, so the earlier pre-lift composes exactly with
+                // `vision_changer_light`; the dust rolls run in C# order
+                // (danger :911 → spelunker :930 → biome :955) on the shared
+                // `leaf_rng` (`TileDrawing._rand`).
                 let remix_world = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
                 let danger = active
                     && player.is_some_and(|p| p.danger_sense)
@@ -1537,7 +1556,7 @@ pub(crate) fn draw_tiles(
                         d.scale,
                     );
                     let slot = dust.slot_mut(n);
-                    slot.fade_in = 1.0;
+                    slot.fade_in = if d.fade_in { 1.0 } else { 0.0 };
                     slot.velocity *= d.velocity_scale;
                     slot.no_light = d.no_light;
                     slot.no_gravity = d.no_gravity;
@@ -2026,16 +2045,21 @@ pub(crate) fn draw_tiles(
                     };
                     let (dw, dh) = (dd.width as f32, dd.height as f32);
                     // `tileLight = Lighting.GetColor(i, j)` (`:8975`) — the
-                    // special pass applies NO `GetFinalLight` actuation
-                    // ghost; `DrawTiles_GetLightOverride` (`:8977`,
-                    // `:6626-6629`) maps a Glow-coated cell to White. The
-                    // vision-changer chain (`:8976`) is identity without
-                    // the unported potions (the d56 lane).
-                    let bulb_l = if tile.fullbright_block() {
-                        [1.0; 3]
-                    } else {
-                        raw_l
-                    };
+                    // special pass runs its own
+                    // `DrawAnimatedTile_AdjustForVisionChangers` (`:8976`) +
+                    // `DrawTiles_GetLightOverride` (`:8977`) chain, gated by
+                    // `canDoDust = _rand.Next(4) == 0` (`:8974`), and applies
+                    // NO `GetFinalLight` actuation ghost. The port draws this
+                    // pass inline in the row-major cell loop, so it reuses the
+                    // cell's already-computed post-vision / post-override
+                    // bytes (`override_bytes`) instead of re-running the chain;
+                    // the extra `Next(4)` gate and its dust are a recorded
+                    // deviation (ANALYSIS "The J1 wire-up").
+                    let bulb_l = [
+                        override_bytes[0] as f32 / 255.0,
+                        override_bytes[1] as f32 / 255.0,
+                        override_bytes[2] as f32 / 255.0,
+                    ];
                     let tint = style.shade(bulb_l, tx, ty, anim_time);
                     // `DrawNature(vector + (0, vector3.Y), …, tileLight,
                     // windCycle * num * num3, origin, …)` (`:9024`) — the
@@ -2073,12 +2097,18 @@ pub(crate) fn draw_tiles(
                         sunflower_wind_counter,
                     );
                     // `tileLight = Lighting.GetColor(i, j)` (`:9486`) — the
-                    // special pass applies NO `GetFinalLight` actuation ghost;
-                    // `DrawTiles_GetLightOverride` (`:9488`, `:6626-6629`)
-                    // maps a Glow-coated cell to White. The vision-changer
-                    // chain (`:9487`) is identity without the unported
-                    // potions (the d56 lane).
-                    let vine_l = if tile.fullbright_block() { [1.0; 3] } else { raw_l };
+                    // special pass runs its own vision-changer chain (`:9487`)
+                    // + `DrawTiles_GetLightOverride` (`:9488`), gated by
+                    // `canDoDust = _rand.Next(4) == 0` (`:9485`), and applies
+                    // no actuation ghost. The port's inline special draw
+                    // reuses the cell's post-vision / post-override bytes
+                    // (`override_bytes`); the extra `Next(4)` gate and dust are
+                    // a recorded deviation (ANALYSIS "The J1 wire-up").
+                    let vine_l = [
+                        override_bytes[0] as f32 / 255.0,
+                        override_bytes[1] as f32 / 255.0,
+                        override_bytes[2] as f32 / 255.0,
+                    ];
                     let tint = style.shade(vine_l, tx, ty, anim_time);
                     // The shared flame seed (`:9590-9594`): the object's
                     // first cell in the C#'s x-outer/y-inner walk is the
@@ -2209,13 +2239,25 @@ pub(crate) fn draw_tiles(
                     // flat draw; the set's other kinds take the flat path
                     // exactly like the C#.
                     && !td::SET_DONT_DRAW_TILE_SLICED.has(tile.kind)
-                    && raw_l[0].max(raw_l[1]).max(raw_l[2]) > MEDIUM_LIGHT
+                    // J1-3 extends here: `DrawSingleTile_SlicedBlock`'s tier
+                    // test (`:3524-3525`) and `vector` (`:3528`) both read
+                    // `drawData.tileLight`, i.e. the POST-`GetLightOverride`
+                    // light (`:969`); only the 9/4 neighbour slices come from
+                    // the raw `Lighting.GetColor*Slice`.
+                    && override_bytes[0].max(override_bytes[1]).max(override_bytes[2]) as f32
+                        / 255.0
+                        > MEDIUM_LIGHT
                 {
                     stats.quads += push_sliced(
                         r,
                         pos,
                         tf.uv,
                         light,
+                        [
+                            override_bytes[0] as f32 / 255.0,
+                            override_bytes[1] as f32 / 255.0,
+                            override_bytes[2] as f32 / 255.0,
+                        ],
                         style,
                         tx,
                         ty,
@@ -2332,28 +2374,33 @@ pub(crate) fn draw_tiles(
                     [pos[0] - num5, pos[1] + dd.top as f32 + half]
                 };
                 if active && tr_core::glowmask::tile_glow_mask(tile.kind) != -1 {
-                    let (raw_frame_x, raw_frame_y) =
+                    let (eff_frame_x, eff_frame_y) =
                         crate::render::tile_glow_mask::effective_frame(&dd, tile);
                     let final_color = crate::render::tile_glow_mask::final_color_for(
                         tile.kind,
-                        raw_frame_x,
-                        raw_frame_y,
+                        eff_frame_x,
+                        eff_frame_y,
                         override_bytes,
                         tile.fullbright_block(),
                         inactive,
                         params.mouse_text_color,
+                        params.shimmer_alpha,
                     );
-                    // `WorldGen.SolidTile(tileX, tileY - 1)` — the 717 arm.
-                    let solid_above = world.tile(tx, ty - 1).is_some_and(|t| {
-                        t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
-                    });
+                    // `WorldGen.SolidTile(tileX, tileY - 1)` — the 717 arm
+                    // (the canonical probe: solid, not solid-top, flat, not
+                    // half-brick, not actuated; a null cell counts solid).
+                    let solid_above = crate::drawdata_cases_a::solid_tile(world, tx, ty - 1);
                     let plan = crate::render::tile_glow_mask::glow_mask_plan(
                         &crate::render::tile_glow_mask::GlowMaskInput {
                             kind: tile.kind,
                             tile_x: tx,
                             tile_y: ty,
-                            frame_x: raw_frame_x,
-                            frame_y: raw_frame_y,
+                            frame_x: eff_frame_x,
+                            frame_y: eff_frame_y,
+                            // `TileDrawing.cs:1251` reads `tileCache.frameX`
+                            // (the RAW frame), not the overridden one — only
+                            // the 209 portal pick consumes it.
+                            raw_frame_x: tile.frame_x,
                             width: dd.width,
                             height: dd.height,
                             add_fr_x: dd.add_fr_x,
@@ -3396,6 +3443,7 @@ fn push_sliced(
     pos: [f32; 2],
     uv: [f32; 4],
     light: &LightMap,
+    own: [f32; 3],
     style: &LightStyle,
     tx: i32,
     ty: i32,
@@ -3417,10 +3465,10 @@ fn push_sliced(
         (12.0, 12.0, 4.0, 4.0),
     ];
     // `TileDrawing.cs:3528`: `vector = drawData.tileLight.ToVector3()` — the
-    // RAW light (`Lighting.GetColor`, `:871`). `:1019`'s `GetFinalLight`
-    // assigns `finalColor` and never touches `tileLight`, so the ghost must
-    // not be applied here twice.
-    let own = light.get(tx, ty);
+    // POST-`GetLightOverride` light (`:969`), pre-actColor. The 9/4 neighbour
+    // slices alone come from the raw `Lighting.GetColor*Slice` (`:3527`).
+    // `:1019`'s `GetFinalLight` assigns `finalColor` and never touches
+    // `tileLight`, so the ghost must not be applied here twice.
     let mut quads = 0;
     if own[0].max(own[1]).max(own[2]) > high_threshold {
         let mut slices = light.slice9(tx, ty);
@@ -3757,9 +3805,9 @@ mod tests {
     /// into the static raised draw) and AFTER the sunflower arm — the
     /// `DrawMultiTileGrass` roster order (`TileDrawing.cs:8756-8764`, 27
     /// first, 236/238/702 next). The transform rides the sunflower counter
-    /// (`_sunflowerWindCounter`, `:8918`) and the RAW cell light (`:8975`,
-    /// never the actuation-ghosted `l`), with the Glow-coating White
-    /// override (`DrawTiles_GetLightOverride :6626-6629`). The follow-up
+    /// (`_sunflowerWindCounter`, `:8918`) and the cell's post-vision /
+    /// post-`DrawTiles_GetLightOverride` light (`override_bytes`, `:8976-8977`,
+    /// pre-actuation-ghost), never the ghosted `l`. The follow-up
     /// folds the Life Fruit siblings 236/702 into the same arm (the shared
     /// `236/238/702` registration `:606-613` and size arm `:8760-8764`).
     #[test]
@@ -3784,8 +3832,9 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:8918)"
         );
         assert!(
-            arm.contains("raw_l") && arm.contains("fullbright_block"),
-            "raw Lighting.GetColor + the Glow-coating White override"
+            arm.contains("override_bytes")
+                && !arm.contains("let bulb_l = if tile.fullbright_block()"),
+            "the special pass reuses the cell's post-vision/post-override light (J1)"
         );
         assert!(
             arm.contains("push_sprite_origin_rot_paint"),
@@ -3806,7 +3855,8 @@ mod tests {
     /// `PostDrawTiles` bucket order (`TileDrawing.cs:421-422`, MultiTileVines
     /// bucket 3 drains before MultiTileGrass bucket 2, but both precede the
     /// inline generic draw). The arm rides the sunflower counter (`:9240`),
-    /// the RAW cell light (`:9486`) + Glow override, and skips the inline
+    /// the cell's post-vision / post-override light (`override_bytes`,
+    /// `:9486-9488`, pre-ghost), and skips the inline
     /// `draw_tile_flames` (the bucket draws its own flame tail, `:9589-9600`).
     #[test]
     fn w4_g84_the_vine_arm_draws_before_the_generic_raised_arm() {
@@ -3832,8 +3882,9 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9240)"
         );
         assert!(
-            arm.contains("raw_l") && arm.contains("fullbright_block"),
-            "raw Lighting.GetColor + the Glow-coating White override (:9486/:9488)"
+            arm.contains("override_bytes")
+                && !arm.contains("let vine_l = if tile.fullbright_block()"),
+            "the special pass reuses the cell's post-vision/post-override light (J1, :9486-9488)"
         );
         // The inline flame overlay is gated off for the bucket (no double-draw).
         let flame_gate = body
@@ -5033,6 +5084,61 @@ mod tests {
         let spelunker = body.find("SPELUNKER_DUST_GATE").unwrap();
         let biome = body.find("BIOME_DUST_GATE").unwrap();
         assert!(danger < spelunker && spelunker < biome, "the :911 → :930 → :955 order");
+    }
+
+    /// J1-4 (review P1) witness — the Spelunker arm covers the FULL
+    /// `Main.IsTileSpelunkable` set (the 49-id `tileSpelunker` table plus the
+    /// 185/186 frame windows), not the W4-g85 orb-family slice: every
+    /// admitted cell consumes `_rand.Next(60)` (`TileDrawing.cs:920-937`),
+    /// so the old 12/639-only gate desynchronised `leaf_rng` for the other
+    /// 47 ids (ores, chests, …) and left them unhighlighted.
+    #[test]
+    fn j1_4_the_spelunker_arm_covers_the_full_tile_spelunker_set() {
+        use crate::render::orb_draw::spelunker_family;
+        use tr_core::tile_light::FastRandom;
+        use tr_render::animated_tiles::is_tile_spelunkable;
+
+        let ids: Vec<u16> = (0..=752u16)
+            .filter(|&k| is_tile_spelunkable(k, 0, 0))
+            .collect();
+        assert_eq!(ids.len(), 49, "the tileSpelunker table (got {ids:?})");
+        // 47 of the 49 are NOT the orb family — the old gate skipped both
+        // their highlight and their RNG draw.
+        let widened: Vec<u16> = ids
+            .iter()
+            .copied()
+            .filter(|&k| !spelunker_family(k))
+            .collect();
+        assert_eq!(widened.len(), 47, "only 12/639 are the orb family");
+        for &kind in &widened {
+            let mut old_rng = FastRandom::new(0x00C0_FFEE);
+            let mut new_rng = FastRandom::new(0x00C0_FFEE);
+            if spelunker_family(kind) {
+                old_rng.next(60);
+            }
+            if is_tile_spelunkable(kind, 0, 0) {
+                new_rng.next(60);
+            }
+            assert_ne!(
+                old_rng.next(1_000_000),
+                new_rng.next(1_000_000),
+                "kind {kind} must consume Next(60)"
+            );
+        }
+        // The 185/186 frame-window arms are admitted too.
+        assert!(is_tile_spelunkable(185, 576, 18));
+        assert!(is_tile_spelunkable(186, 864, 0));
+        // The pass gates both the lift and the roll on the canonical
+        // predicate (source witness — absent before this fix).
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("tr_render::animated_tiles::is_tile_spelunkable("));
+        assert!(!body.contains("orb_draw::spelunker_family(tile.kind)"));
+        let predicate = body.find("is_tile_spelunkable(").unwrap();
+        let roll = body.find("SPELUNKER_DUST_GATE").unwrap();
+        assert!(predicate < roll, "the lift predicate precedes the roll");
     }
 
     // ---- W4-d59: the DrawBasicTile slope family wiring --------------------

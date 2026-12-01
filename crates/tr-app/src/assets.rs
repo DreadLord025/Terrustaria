@@ -3315,9 +3315,10 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_111", // 370 MeteoriteBrick
     "Glow_126", // 381 LavaMoss
     "Glow_130", // 390 LavaLamp
-    "Glow_201", // 410 LunarMonolith
-    "Glow_214", // 429 WireBulb / 445 PixelBox (painted swap)
-    "Glow_215", // 209 Cannon portal
+    "Glow_201",     // 410 LunarMonolith
+    // 429/445 (masks 214) swap `drawTexture` back to the painted TILE sheet
+    // (`TileDrawing.cs:1253-1257`), so `Glow_214` is never sampled.
+    "Glow_215",     // 209 Cannon portal
     "Glow_258", // 517 LavaMossBrick
     "Glow_336", // 687 LavaMossBlock
     "Glow_259", // 534 KryptonMoss

@@ -79,6 +79,10 @@ pub(crate) struct GlowMaskInput {
     pub tile_y: i32,
     pub frame_x: i16,
     pub frame_y: i16,
+    /// `tileCache.frameX` — the RAW frame. Only the 209 portal pick reads it
+    /// (`TileDrawing.cs:1251` uses `tileDrawInfo.tileCache.frameX`, not the
+    /// overridden `tileFrameX`).
+    pub raw_frame_x: i16,
     pub width: u16,
     pub height: u16,
     pub add_fr_x: i16,
@@ -360,8 +364,9 @@ pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
         370 | 390 => color = crate::drawdata_cases_a::METEOR_GLOW,
         // `:1247-1249` — the dead 391 arm (no table row).
         391 => color = [250, 250, 250, 200],
-        // `:1250-1252` — the cannon portal colour (`frameX >= 288` = portal 1).
-        209 => color = portal_color(if input.frame_x >= 288 { 1 } else { 0 }),
+        // `:1250-1252` — the cannon portal colour (`tileCache.frameX >= 288`
+        // selects portal 1 — the RAW frame, `:1251`).
+        209 => color = portal_color(if input.raw_frame_x >= 288 { 1 } else { 0 }),
         // `:1253-1257` — the painted-sheet swap +18 rows. The C# ASSIGNS
         // `tileDrawInfo.addFrY = 18` (not a relative add).
         429 | 445 => {
@@ -476,6 +481,8 @@ pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
                 _ => (14.0 - f, 0.0, 14.0 - f, f, 2.0, 16.0 - f),
             };
             if h <= 0.0 {
+                // The C# still issues this zero-height draw (i = 7, slopes
+                // 1/2); it is pixel-equivalent to skipping it.
                 continue;
             }
             push(
@@ -515,6 +522,13 @@ pub(crate) fn draw_glow_mask(
     paint: u8,
 ) -> u32 {
     let mut pushed = 0;
+    // Every quad of a plan shares one `Main.tileGlowMask[type]` mask (the
+    // 129 ring's four copies and the slope ladder are the same sheet), so the
+    // `Glow_{mask}` name is built once instead of once per quad.
+    let glow_name = plan.quads().iter().find_map(|q| match q.sheet {
+        GlowMaskSheet::Glow(mask) => Some(format!("Glow_{mask}")),
+        GlowMaskSheet::Tile => None,
+    });
     for q in plan.quads() {
         let [sx, sy, sw, sh] = q.src;
         if sw <= 0 || sh <= 0 {
@@ -525,8 +539,10 @@ pub(crate) fn draw_glow_mask(
         // the `-2`/129/429/445 arms keep the painted TILE sheet
         // (`GetTileDrawTexture`), so only those carry the paint shader.
         let (uv, paint) = match q.sheet {
-            GlowMaskSheet::Glow(mask) => (
-                lookups.glow_uv(&format!("Glow_{mask}"), sx, sy, sw as u32, sh as u32),
+            GlowMaskSheet::Glow(_) => (
+                glow_name
+                    .as_deref()
+                    .and_then(|n| lookups.glow_uv(n, sx, sy, sw as u32, sh as u32)),
                 0,
             ),
             GlowMaskSheet::Tile => {
@@ -568,6 +584,7 @@ pub(crate) fn final_color_for(
     fullbright_block: bool,
     inactive: bool,
     mouse_text_color: u8,
+    shimmer_alpha: f32,
 ) -> [u8; 4] {
     if kind != 633 {
         return [255, 255, 255, 255];
@@ -582,7 +599,7 @@ pub(crate) fn final_color_for(
         inactive,
         tr_core::tiledata::TILE_SOLID.has(kind),
         mouse_text_color,
-        0.0,
+        shimmer_alpha,
         [0.0; 3],
     )
 }
@@ -606,6 +623,7 @@ mod tests {
             tile_y: 20,
             frame_x,
             frame_y,
+            raw_frame_x: frame_x,
             width: 16,
             height: 16,
             add_fr_x: 0,
@@ -689,7 +707,8 @@ mod tests {
             assert_eq!(p.quads()[0].sheet, GlowMaskSheet::Tile);
             assert_eq!(p.quads()[0].src[1], 18);
         }
-        // 209 picks the portal-1 hue at frameX >= 288, alpha 66.
+        // 209 picks the portal-1 hue at RAW frameX >= 288, alpha 66 — the raw
+        // `tileCache.frameX`, not the overridden draw frame (`:1251`).
         let p0 = glow_mask_plan(&input(209, 0, 0));
         let p1 = glow_mask_plan(&input(209, 288, 0));
         assert_eq!(p0.quads()[0].color[3], 66);
@@ -700,6 +719,13 @@ mod tests {
         assert_eq!(
             p0.quads()[0].color,
             crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66)
+        );
+        let mut raw_only = input(209, 0, 0);
+        raw_only.raw_frame_x = 288;
+        assert_eq!(
+            glow_mask_plan(&raw_only).quads()[0].color,
+            crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66),
+            "the portal pick reads the raw frame"
         );
     }
 

@@ -66297,6 +66297,63 @@ W4-f15's TILE-DRAW-2 binding added **45** `Glow_{id}` sheets to
   COHERENT (C# arm read whole, `.xnb` present, unique, disjoint from the
   flame set + f15's 45) and kept; receipt in `research/52` §6.
 
+### The J1 wire-up (c1-tile-glow, 2026-12-01)
+Audit `audit_J1.md` findings J1-1..4, now WIRED in `render/tiles.rs`:
+
+- **J1-1** — the fused dark-cell merge calls the shared
+  `tr_render::animated_tiles::tile_draw_gate` (`TileDrawing.cs:970-991` +
+  `IsVisible`), fed the POST-`GetLightOverride` bytes: the 37
+  `Main.tileGlowMask` rows, `Main.tileFlame`, `TileID.Sets.
+  IgnoreDrawLightConditions` {144,300,303,306} and a cell on the echo (318)
+  or a fullbright wall keep their own quad; a hidden Echo-coated cell paints
+  no black. The old hand-rolled `light_is_zero`/`flame_tile` merge (and its
+  dead `keep_quad`) is gone.
+- **J1-2** — the `Main.tileGlowMask` draw block (`:1178-1340`) is
+  `render/tile_glow_mask.rs`, drawn after `DrawBasicTile` (the flames tail)
+  and before the second switch's `glowTexture` bind: colour arms (disco
+  627/628/692, 429/445 tile-sheet swap, 129 ring, 717 `LavaLightA`, 350
+  cosine, moss/meteor/shimmer/monolith), the full/half/slope ladder. The 35
+  masks are packed; `GlowMask` sheets are never paint-tinted (only the
+  `-2`/129/429/445 tile-sheet arms carry paint); the ladder uses
+  `tileSpriteEffect` (`dd.flip`, `None` for terrain, `:4535`).
+- **J1-3** — `cell_light` = `DrawTiles_GetLightOverride` (`:6624-6686`) +
+  the `GetFinalLight` ghost; it feeds the plain/slope/half/platform arms.
+  The sliced arm now takes the post-override light for its tier test and
+  `vector` (`:3524-3528`) while its 9/4 neighbour slices stay raw.
+- **J1-4** — the vision chain (`:897-963`) runs before EmitParticles and
+  the override: Danger Sense (111) floors R/G/B + `Next(30)` dust 60,
+  Spelunker (full 49-id `Main.IsTileSpelunkable` + the 185/186 windows)
+  floors R→200/G→170 + `Next(60)` dust 204, Biome Sight (343) floors to the
+  sight colour + `Next(480)` dust 267, in C# order on the shared leaf
+  stream. (The pre-J1 orb-family-only spelunker slice is retired.)
+
+Recorded deviations / limits:
+- `TileFilter::Wall`'s black half (`RenderBlacks`, `TR_LAYER_TARGETS`
+  default off) keeps the pre-`GetTileDrawData` light-only test: the shared
+  gate needs `tileDrawInfo.glowTexture`, a drawdata record this sprite-free,
+  RNG-free pass does not compute. In C# `TileDrawingBase.DrawOwnBlacks =
+  true` makes `Main.DrawBlack` a no-op, so the wallTarget black set is a
+  port-side split either way; the fused `All` arm is the faithful gate.
+- The MultiTileGrass/MultiTileVine inline special draws reuse the cell's
+  post-vision/post-override bytes but do NOT run the special pass's own
+  `canDoDust = _rand.Next(4) == 0` gate or its vision dust
+  (`:8974-8981`, `:9485-9492`): one `_rand` draw per special cell differs
+  from vanilla (the inline-vs-PostDrawTiles z-order approximation is
+  pre-existing).
+- The `l` byte round-trip: every plain/slope/half/platform tint now passes
+  through `vision.light` bytes (`bytes/255`), so it can move by ≤1/255 per
+  channel vs the pre-J1 continuous `LightMap` f32 (and a `LightStyle` level
+  boundary can flip). This is C#-faithful (C# light is `Color` bytes) but it
+  is a global tint change outside the four J1 items — deterministic
+  screenshots / `pixel_diff` hashes must be retaken.
+- `active_and_not_paused = !game_paused` still ignores
+  `Main.instance.IsActive` (window focus; pre-existing).
+- 725's Noir overlay still draws nothing (filter-opacity-gated, the monolith
+  never activates); 633's `final_light` now gets the real `shimmer_alpha`;
+  `Glow_214` is not packed (429/445 keep the tile sheet); 209 reads the RAW
+  `tileCache.frameX` (`:1251`); the slope ladder's zero-height quads are
+  skipped (pixel-equivalent); the `Glow_{mask}` name is built once per plan.
+
 ## The NPC death dust table (W4-g59, lane 1: kinds 1-230)
 `NPC.HitEffect` (`NPC.cs:81654-89834`) carries the per-kind dust/gore
 table; the DEATH halves (`life <= 0`) fire from `StrikeNPC_Inner`
