@@ -3544,6 +3544,44 @@ pub(crate) fn push_layers(
     quads
 }
 
+/// The per-frame analogue of [`push_layers`] for sprites that must NOT live in
+/// the retained `world` range. The G6 `WorldFrameKey` keeps `world` across
+/// cache hits (`begin_frame_keep_world` does not clear it), so per-frame world
+/// content pushed there would accumulate every frame; the `fx` range is
+/// cleared by `begin_frame` and drawn after `world` (`sprite.rs:1967-1997`).
+/// The screen-space top-left matches [`push_layers`] exactly: unrotated
+/// sprites snap to the whole screen pixel, rotated ones keep their pivot.
+///
+/// The display-doll/hat-rack dye rows are a recorded deferral, so the
+/// synthetic layers never carry a dye slot (the `fx` queue has no dye
+/// variant); debug builds assert it.
+pub(crate) fn push_layers_fx(
+    r: &mut SpriteRenderer,
+    layers: &[LayerSprite],
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    let mut quads = 0;
+    for s in layers {
+        // No `fx` dye variant exists; the display-doll/hat-rack dye chain is a
+        // recorded deferral (ANALYSIS "The TE furniture draw"), so these
+        // synthetic layers always carry dye 0. If that changes, the dye path
+        // must be restored through a dye-capable range.
+        debug_assert_eq!(s.dye, 0, "the TE doll layers carry no dye shader");
+        let sx = (s.pos[0] - camera.x) * zoom + screen.x * 0.5;
+        let sy = (s.pos[1] - camera.y) * zoom + screen.y * 0.5;
+        let pos = if s.rotation != 0.0 {
+            [sx, sy]
+        } else {
+            [sx.round(), sy.round()]
+        };
+        r.push_fx_sprite_rot(pos, [s.size[0] * zoom, s.size[1] * zoom], s.uv, s.color, s.rotation);
+        quads += 1;
+    }
+    quads
+}
+
 /// The starter player through the pure layer builders (`assemble_layers`):
 /// `LegacyPlayerRenderer`'s layer order with the held item in its
 /// `weaponDrawOrder` slot (`PlayerDrawSet.cs:358`). `held` carries the selected

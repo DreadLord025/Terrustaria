@@ -58,6 +58,7 @@ mod debug_panel;
 mod death;
 mod drawdata_cases_a;
 mod drawdata_cases_b;
+mod dust_draw;
 mod dust_lights;
 mod dust_lights_b;
 mod dye;
