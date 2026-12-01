@@ -40229,6 +40229,17 @@ dependency tier of `SyncConnectedPlayer` (`NetMessage.cs:2806-2822`) /
 - `72 TravelMerchantItems` вЂ” exactly `Main.TravelShopMaxSlots = 40` (`Main.cs:67029`) `(short)` item types, no count prefix (`:1134-1141`, reader `MessageBuffer.cs:3121-3124`).
 - `74 AnglerQuest` вЂ” `(byte)Main.anglerQuest + anglerWhoFinishedToday.Contains(recipient name)` (`:1145-1148`); the wire's bool is per-recipient, the client stores it as `anglerQuestFinished` (`MessageBuffer.cs:3147-3153`).
 - `126 SyncRevengeMarker` вЂ” `RevengeMarker.WriteSelfTo` (`CoinLossRevengeSystem.cs:275-286`): int uniqueID, Vector2 location, int npcNetID, float hpPercent, int npcType, int aiStyle, int coinsValue, float baseValue, bool spawnedFromStatue; the reader mirrors it field-for-field (`:321-324`).
+- Port-band wire-id aliases (L7-2 final): `wire_net_id` carries the kind's own
+  vanilla `NPC.netID` for all 688 `NpcKind` variants. Three kinds whose genuine
+  C# id is already claimed by another port kind (two port kinds per one vanilla
+  id) get a port-band alias instead: `EmpressButterfly` 10661 (C# 661, held by
+  `PrismaticLacewing`), `VileSpitEaterOfWorlds` 10666 (C# 666, `VileSpitEoW`),
+  `HallowBoss` 10773 (C# 636, `EmpressOfLight`). Those ids are NOT valid
+  `NPCID` values, so they break C# interop in the network the moment a real C#
+  peer reads one (`23 SyncNPC` -> `SetDefaults(10661)` / `126 SyncRevengeMarker`
+  -> `NPC.NewNPC`): the port-to-port wire may carry them (identity round-trip),
+  a C# peer must get the canonical twin id (661/666/636) or the NPC must stay
+  out of the sync.
 - `135 DeadPlayer` вЂ” `(byte)plr` only (`:1569-1571`); sent when `statLife <= 0` (`:2897-2900`), the client raises `immuneAlpha` to 255 (`MessageBuffer.cs:4195-4203`).
 - `140 SetMiscEventValues` вЂ” `(byte)kind + (int)value` (`:1591-1594`); the join bundle sends kind 0 only (the credits roll's remaining frames). Kinds 1/2 (the server-side slime transforms, `MessageBuffer.cs:4250-4260`) decode but have no port application.
 - `142 SyncProjectileTrackers` вЂ” `(byte)plr` + two `TrackedProjectileReference` bodies, each `(int)Key + (short)type` (`TrackedProjectileReference.cs:22-26`/`:33-37`).

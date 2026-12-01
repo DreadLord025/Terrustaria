@@ -11992,7 +11992,10 @@ pub fn wire_net_id(kind: NpcKind) -> i16 {
 }
 
 /// The inverse of [`wire_net_id`] (`MessageBuffer.cs:1588`'s `ReadInt16` ->
-/// `SetDefaults(netID)`). `None` for the C# air (0) and negative space.
+/// `SetDefaults(netID)`). `None` for the C# air (0), the negative space, and
+/// every positive id that is neither in [`WIRE_IDS`] nor in the port band —
+/// an id the port does not model (the caller drops the NPC, exactly like C#
+/// turning an unknown `SetDefaults` id into `netID = 0`, `NPC.cs:8448`).
 pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
     if wire <= 0 {
         return None;
@@ -12144,20 +12147,35 @@ mod w4_f2_lava_immune_tests {
 mod wire_id_tests {
     use super::*;
 
-    /// L7-2: every curated kind round-trips through the wire id space by
+    /// L7-2: every port kind round-trips through the wire id space by
     /// IDENTITY. `cs_id` used to fold segments onto their head (and could be
     /// `u16::MAX`), so this is the regression pin for `23 SyncNPC`.
+    ///
+    /// The walk covers the WHOLE enum roster (688 kinds): `ALL_KINDS` is the
+    /// 512-kind curated spine, not the enum, so decode the full protocol
+    /// space like the `from_u16` census in `npc::tests` does. `WIRE_IDS`
+    /// carries exactly one row per variant (688 unique kinds, 688 unique
+    /// ids), hence no exclusion list — every kind must participate.
     #[test]
-    fn wire_id_round_trips_every_curated_kind() {
+    fn wire_id_round_trips_every_kind() {
+        let mut checked = 0usize;
         let mut failures = Vec::new();
-        for &kind in crate::npc::tests::ALL_KINDS.iter() {
+        for v in 0..=u16::MAX {
+            let Some(kind) = NpcKind::from_u16(v) else {
+                continue;
+            };
+            checked += 1;
             let wire = wire_net_id(kind);
             match kind_from_wire_id(wire) {
                 Some(back) if back == kind => {}
                 other => failures.push((kind, wire, other)),
             }
         }
-        assert!(failures.is_empty(), "wire id round-trip failures: {failures:?}");
+        assert_eq!(checked, 688, "the roster is the enum's 688 kinds");
+        assert!(
+            failures.is_empty(),
+            "wire id round-trip failures: {failures:?}"
+        );
     }
 
     /// The fold families carry their OWN C# `NPC.type`, not the bestiary

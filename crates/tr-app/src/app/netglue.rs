@@ -5037,15 +5037,22 @@ impl App {
             }),
         );
         for m in &self.revenge_markers {
+            // The C# marker stores `_npcNetID = npc.netID` and
+            // `_npcTypeAgainstDiscouragement = npc.type`
+            // (`CoinLossRevengeSystem.cs:279-281`), and `NPC.cs:17817` keeps
+            // `netID == type` — so both fields ride the kind's OWN vanilla
+            // type (L7-2 final: `wire_net_id`, never the folded `cs_id`/`net_id`
+            // and never a port-band id).
+            let wire = crate::npc::wire_net_id(m.kind);
             server.send(
                 id,
                 &S2c::RevengeMarker(net::RevengeMarker {
                     unique_id: m.unique_id as i32,
                     x: m.location.x,
                     y: m.location.y,
-                    npc_net_id: m.kind.net_id(),
+                    npc_net_id: wire as i32,
                     npc_hp_percent: m.hp_percent,
-                    npc_type: m.kind.cs_id() as i32,
+                    npc_type: wire as i32,
                     npc_ai_style: m.kind.ai_style() as i32,
                     coins_value: m.coins_value as i32,
                     base_value: m.base_value,
@@ -6802,10 +6809,12 @@ impl App {
             // computes `_expirationTime = CalculateExpirationTime(gameTime,
             // coinValue)` (`:86`, `:155-165`); the port's `expiration_addon`
             // is that bracket table and `revenge_tick` is `_gameTime`. The
-            // kind rides `kind_from_net_id` (the 23 convention); an unported
-            // kind drops the marker (the respawn pass has no model for it).
+            // net id is the kind's own vanilla type (L7-2 final: the inverse
+            // of `wire_net_id`, never the folded `kind_from_net_id`); an
+            // unported kind drops the marker (the respawn pass has no model
+            // for it).
             S2c::RevengeMarker(m) => {
-                if let Some((kind, _)) = crate::npc::kind_from_net_id(m.npc_net_id) {
+                if let Some(kind) = crate::npc::kind_from_wire_id(m.npc_net_id as i16) {
                     let coins = m.coins_value.max(0) as u64;
                     self.revenge_markers.push(crate::revenge::RevengeMarker {
                         location: Vec2::new(m.x, m.y),
@@ -19399,7 +19408,10 @@ mod w4_g52_relay_tests {
         host_app.world.angler_quest = 7;
         host_app.revenge_markers.push(crate::revenge::RevengeMarker {
             location: Vec2::new(300.0, 200.0),
-            kind: crate::npc::NpcKind::Zombie,
+            // A FOLDED segment kind: its `cs_id`/`net_id` both collapse to the
+            // Destroyer head (134/39), so only `wire_net_id` (135) is the
+            // body's own C# `NPC.type` (L7-2 final regression).
+            kind: crate::npc::NpcKind::TheDestroyerBody,
             hp_percent: 0.5,
             base_value: 10.0,
             coins_value: 5_000,
@@ -19484,7 +19496,16 @@ mod w4_g52_relay_tests {
                                         saw_quest |= q.quest == 7;
                                     }
                                     S2c::RevengeMarker(m) => {
-                                        saw_marker |= m.unique_id == 42 && m.coins_value == 5_000;
+                                        // Both id fields are the body's own
+                                        // vanilla type (135), NOT the folded
+                                        // head id 134 (L7-2 final).
+                                        let wire = crate::npc::wire_net_id(
+                                            crate::npc::NpcKind::TheDestroyerBody,
+                                        ) as i32;
+                                        saw_marker |= m.unique_id == 42
+                                            && m.coins_value == 5_000
+                                            && m.npc_net_id == wire
+                                            && m.npc_type == wire;
                                     }
                                     _ => {}
                                 }
@@ -19499,6 +19520,15 @@ mod w4_g52_relay_tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
             assert_eq!(third.net_state, net::client_state::IN_WORLD);
+            // The apply half must resolve the wire id back to the body kind
+            // (`kind_from_wire_id`, not the folded `kind_from_net_id`).
+            assert!(
+                third
+                    .revenge_markers
+                    .iter()
+                    .any(|m| m.kind == crate::npc::NpcKind::TheDestroyerBody),
+                "the client resolved 135 back to TheDestroyerBody"
+            );
         }
         assert!(saw_house, "the guide's 60 house push arrived");
         assert!(saw_shop, "the traveller's 72 stock push arrived");
