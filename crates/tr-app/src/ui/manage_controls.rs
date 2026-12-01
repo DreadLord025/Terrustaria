@@ -1719,6 +1719,10 @@ pub fn draw_screen(
         state.scroll,
         true,
         lookups.ui_scrollbar_blue,
+        // `UIScrollbar.cs:122`: the handle alpha is 1.0 only while hovered or
+        // dragged. This window has no scrollbar hover latch (K3-10 tracks the
+        // drag only), so the resting 0.85 applies.
+        0.85,
     );
 }
 
