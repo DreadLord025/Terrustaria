@@ -1041,7 +1041,7 @@ mod tests {
     // Re-pinned 2026-11-30: the Spreading Grass + Planting Trees water gates
     // (underwater surface dirt stays dirt, no underwater tree) move the
     // generated tile stream by design.
-    const SEED42_512: u32 = 1332016755;
+    const SEED42_512: u32 = 3430045981;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1705,7 +1705,7 @@ mod tests {
     // Re-pinned 2026-11-29 for the same plant frame-important fix (see the
     // SEED42_512 note above): the generated plant frame fields are now the
     // C#-faithful ones, so this generator-output tripwire moves by design.
-    const DEFAULT_WORLD: u32 = 1812501322;
+    const DEFAULT_WORLD: u32 = 2059662516;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1817,6 +1817,24 @@ mod tests {
     // no executed step calls them until their consumer passes (the pending
     // d10x/g37 lanes) land, so BOTH pins stay UNCHANGED by this lane. The
     // a == b determinism halves are untouched.
+    //
+    // a3 B3-1/2/4 (2026-12-02): `CheckChest`'s integrity scan compared the RAW
+    // per-cell frames `(frameX, frameY) == (dx*18, dy*18)` instead of the C#
+    // `frameX / 18 % 2 == dx` reduction (`WorldGen.cs:57947-57954`), so any
+    // STYLED chest (style >= 1, `frameX = style*36 + col*18`) that a worldgen
+    // reframe touched was declared broken and destroyed with its 2x3 kill
+    // cascade. The faithful decode (plus the 467 `BasicChest` dispatch,
+    // `TileID.cs:570`) leaves those chests standing, so the cleanup/reframe
+    // passes now keep one more box in each world: one style-6 chest at
+    // (272,374) in the 512/seed-42 world and two (style 6) at (3893,1079) +
+    // (1554,1101) in the default world, together with the surrounding
+    // cascade frames/plants that the erroneous destruction used to churn.
+    // Verified by reverting ONLY the `check_chest` decode: both old pins come
+    // back byte-exactly (the TE arms and the `stocked_chests` snapshot are
+    // inert at generation time — worldgen creates no tile entities and the
+    // chest store is empty; the 467 arm has no 467 cells in these seeds).
+    // Re-pinned: SEED42_512 1332016755 -> 3430045981, DEFAULT_WORLD
+    // 1812501322 -> 2059662516.
 
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
