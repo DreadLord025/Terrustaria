@@ -629,6 +629,10 @@ pub struct HoverDust {
     /// The spawn's scale: the bounce-list arm passes `this.scale`
     /// (`:50702`), the else arm the stock 1.0 (`:50710`).
     pub use_npc_scale: bool,
+    /// The `Dust.NewDust` alpha: the bounce-list arm passes the literal 75
+    /// (`:50702`, the 9-arg overload with `this.color`/`this.scale`), the
+    /// else arm keeps the 7-arg overload's default 0 (`:50710`).
+    pub alpha: i32,
 }
 
 impl HoverParams {
@@ -660,6 +664,7 @@ impl HoverParams {
             gate: 20,
             dust_type: 18,
             use_npc_scale: true,
+            alpha: 75,
         }),
         dawn_exempt: true,
     };
@@ -714,6 +719,8 @@ impl HoverParams {
             gate: 40,
             dust_type: 5,
             use_npc_scale: false,
+            // `:50710` — the 7-arg overload keeps the default alpha 0.
+            alpha: 0,
         }),
         dawn_exempt: false,
     };
@@ -750,6 +757,7 @@ impl HoverParams {
             gate: 20,
             dust_type: 5,
             use_npc_scale: true,
+            alpha: 75,
         }),
         // 173 IS on the `:50906` dawn-flee exemption list.
         dawn_exempt: true,
@@ -825,6 +833,7 @@ impl HoverParams {
             gate: 20,
             dust_type: 18,
             use_npc_scale: true,
+            alpha: 75,
         }),
         dawn_exempt: true,
     };
@@ -1245,8 +1254,10 @@ pub fn hover_dust_wet(
     // `:50690-50713` — the per-tick dust gate. The bounce-list kinds
     // (6/23) roll `Next(20)`, the else arm (the servant) `Next(40)`; on 0
     // a dust spawns at (x, y + h*0.25) over width × (int)(h*0.5) at the
-    // NPC's velocity (speedY literal 2), alpha 75, then velocity.X *= 0.5
-    // / velocity.Y *= 0.1. The colour is `default(Color)` (`this.color`
+    // NPC's velocity (speedY literal 2), then velocity.X *= 0.5 /
+    // velocity.Y *= 0.1. The alpha is 75 on the bounce arm (`:50702`, the
+    // 9-arg overload) and 0 on the else arm (`:50710`, the 7-arg overload
+    // default). The colour is `default(Color)` (`this.color`
     // is never written on these kinds); the scale is `this.scale` on the
     // bounce-list arm, the stock 1.0 on the else arm. The netOffset round
     // trip (`:50689`/`:50706`) is zero in single-player — dropped.
@@ -1263,7 +1274,7 @@ pub fn hover_dust_wet(
                 row.dust_type,
                 npc.vx,
                 2.0,
-                75,
+                row.alpha,
                 tr_core::particles::Color::default(),
                 scale,
             );
@@ -1337,9 +1348,10 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
 
 // W4-f4 — `AI_005_EaterOfSouls`'s dust gate (`NPC.cs:50656-50713`, sites
 // 50702/50710) lives INLINE in [`hover_dust_wet`]: `params.dust` carries
-// the arm split (`HoverDust { gate, dust_type, use_npc_scale }` — the
-// bounce arm 18/Next(20)/`this.scale`, the servant else arm
-// 5/Next(40)/stock, and `None` for the `:50695` exclusion list). The old
+// the arm split (`HoverDust { gate, dust_type, use_npc_scale, alpha }` —
+// the bounce arm 18/Next(20)/`this.scale`/alpha 75 (`:50702`), the servant
+// else arm 5/Next(40)/stock/alpha 0 (`:50710`), and `None` for the
+// `:50695` exclusion list). The old
 // `hover_dust_gate` helper was a dead duplicate (only the tests called
 // it); the I2-2 re-review removed it and retargeted the witnesses at the
 // live path. The colour census: no hover kind writes `NPC.color`
@@ -2140,15 +2152,15 @@ mod tests {
         // excludes it).
         assert_eq!(
             HoverParams::EATER_OF_SOULS.dust,
-            Some(HoverDust { gate: 20, dust_type: 18, use_npc_scale: true })
+            Some(HoverDust { gate: 20, dust_type: 18, use_npc_scale: true, alpha: 75 })
         );
         assert_eq!(
             HoverParams::METEOR_HEAD.dust,
-            Some(HoverDust { gate: 20, dust_type: 18, use_npc_scale: true })
+            Some(HoverDust { gate: 20, dust_type: 18, use_npc_scale: true, alpha: 75 })
         );
         assert_eq!(
             HoverParams::SERVANT_OF_CTHULHU.dust,
-            Some(HoverDust { gate: 40, dust_type: 5, use_npc_scale: false })
+            Some(HoverDust { gate: 40, dust_type: 5, use_npc_scale: false, alpha: 0 })
         );
         assert_eq!(HoverParams::HORNET.dust, None);
         // The dawn-flee exemption list (`:50906`) holds 6/23/42/210/211 —
