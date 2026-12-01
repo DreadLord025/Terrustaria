@@ -40,9 +40,9 @@ pub(crate) const BUTTON_RENAME_CANCEL: usize = 6;
 /// `Main.instance.invBottom` (`Main.cs:6608`, set once at world load) — the
 /// panel's base row. The port's trash slot reads the same constant
 /// (`ui/inventory.rs` `TRASH_Y`, `Main.cs:42353`).
-const INV_BOTTOM: f32 = 258.0;
+pub(crate) const INV_BOTTOM: f32 = 258.0;
 /// `ChestUI.cs:88`/`:363`: `Main.inventoryScale = 0.755f` for the whole panel.
-const CHEST_SCALE: f32 = 0.755;
+pub(crate) const CHEST_SCALE: f32 = 0.755;
 /// `ChestUI.cs:331-332`: `num = 10` columns, `num2 = 4` visible rows.
 const COLS: usize = 10;
 const VISIBLE_ROWS: usize = 4;
@@ -601,7 +601,7 @@ fn highest_scroll_row(max_items: u32) -> i32 {
 
 /// `ChestUI.cs:379-380`: a slot cell's top-left — `(int)(73 + i*56*scale)` and
 /// `(int)(invBottom + j*56*scale)`.
-fn slot_pos(i: usize, j: usize) -> Vec2 {
+pub(crate) fn slot_pos(i: usize, j: usize) -> Vec2 {
     Vec2::new(
         (GRID_X + i as f32 * PITCH * CHEST_SCALE) as i32 as f32,
         (INV_BOTTOM + j as f32 * PITCH * CHEST_SCALE) as i32 as f32,

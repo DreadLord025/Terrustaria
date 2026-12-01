@@ -275,7 +275,11 @@ impl App {
             let screen = Vec2::new(sw, sh);
             let m_h = self.main_m_h();
             let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
-            let chest_or_shop = self.open_container() >= 0 || self.shop_npc.is_some();
+            let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
+                self.open_container(),
+                self.shop_npc.is_some(),
+                self.crafting_open,
+            );
             ui::inventory::equip_cell_at(
                 self.mouse_pos,
                 screen,
@@ -285,7 +289,7 @@ impl App {
                 ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
             )
             .is_some()
-                || ui::inventory::trash_slot_at(self.mouse_pos, chest_or_shop)
+                || ui::inventory::trash_slot_at(self.mouse_pos, trash_shifted)
         });
     self.drop_right_edge =
         self.place_down && !self.place_prev_down && !over_ui_slot;
