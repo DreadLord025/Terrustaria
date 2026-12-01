@@ -10,6 +10,7 @@ use super::{
     after_edit, is_locked_door, liquid_flags, touch, ALCH_SOILS, WALL_UNBREAKABLE,
 };
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
+use crate::tile_entities::{TeData, TeKind};
 use crate::tiledata as td;
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
@@ -34,6 +35,12 @@ pub struct ObjectDrop {
     pub x: i32,
     pub y: i32,
     /// The item the check spawned with the destruction, if any (see above).
+    /// The tile-entity arms' `DropItem()` (`TEItemFrame.cs:64` etc.) also
+    /// carries `this.item.prefix`; the port's `ObjectDrop` has no prefix
+    /// slot, so a stored frame/rack/platter/jar item is re-spawned
+    /// prefix-less (`stack` is never lost — the C# passes 1). Documented
+    /// deviation (ANALYSIS "Tile entities (M7-TE-1)"); a `prefix` field would
+    /// have to ride every `ObjectDrop` literal and the app spawn seam.
     pub item: Option<i32>,
 }
 
@@ -74,6 +81,21 @@ impl ObjectDrop {
             10 | 11 | 13 | 33 | 49 | 78 => (8.0, 8.0),
             // The 48x32 rects (:49454/:49481): centre +24 x, +16 y.
             391..=394 | 705 => (24.0, 16.0),
+            // `TEFoodPlatter.DropItem` (`TEFoodPlatter.cs` `DropItem`): the
+            // platter's 16x16 rect at its 1x1 anchor → centre +8.
+            520 => (8.0, 8.0),
+            // `TEWeaponsRack.Framing_CheckTile` (`TEWeaponsRack.cs:121`): the
+            // furniture 2699 reads the rack's 48x48 rect → centre +24/+24.
+            // The SAME tile kind 471 carries the rack's held-item `DropItem`
+            // (`TEWeaponsRack.cs:126-128`, 32x32 → +16 via the default arm),
+            // so the item id is the discriminator between the two rects.
+            471 if self.item == Some(2699) => (24.0, 24.0),
+            // `TEDisplayDoll.Framing_CheckTile` (`TEDisplayDoll.cs:319`/
+            // `:323`): the doll item's 32x48 rect → centre +16 x, +24 y.
+            470 => (16.0, 24.0),
+            // `TEHatRack.Framing_CheckTile` (`TEHatRack.cs:150`): the rack
+            // item's 48x64 rect → centre +24 x, +32 y.
+            475 => (24.0, 32.0),
             _ => (16.0, 16.0),
         };
         (
@@ -217,6 +239,18 @@ pub enum TreeDropEvent {
 pub struct TileKill {
     /// Tile kind of the killed (hit) cell.
     pub kind: u16,
+    /// The hit cell's tile was NOT removed — the C# `KillTile` TE arms
+    /// (`WorldGen.cs:63655-63690`, the item frame/rack/platter/jar with a
+    /// stored item) and the 470/475 `CheckTileBreakability2_ShouldTileSurvive`
+    /// early return after dropping/refusing (`:63691-63698`), before the dust
+    /// (`:63699`) and the cell clear (`:63885`). The app suppresses its
+    /// removal-only side effects (dust, edit broadcast, liquids wake, the
+    /// falling check) for such a break; the cascade records still resolve.
+    /// Only the TOP-LEVEL hit cell's early return sets it — the inner
+    /// `kill_tile_cascading` calls inside `kill_plan_cells` are a different
+    /// cell that really dies, so their records stay non-survived (do not
+    /// propagate the flag into the cascade).
+    pub survived: bool,
     pub object_drops: Vec<ObjectDrop>,
     pub events: Vec<PotEvent>,
     pub herb_events: Vec<HerbEvent>,
@@ -301,8 +335,35 @@ pub fn kill_tile(
     no_item: bool,
     rng: &mut UnifiedRandom,
 ) -> Option<TileKill> {
+    kill_tile_with_chests(world, x, y, no_item, rng, |_, _| false)
+}
+
+/// [`kill_tile`] with the `Chest.CanDestroyChest` registry seam
+/// (`Chest.cs:609-623`): `chest_holds_items(anchor_x, anchor_y)` answers
+/// `true` for a chest 21/467 whose 2x2 anchor holds a real stack, which makes
+/// `CheckChest`'s support arm refuse the destruction (`WorldGen.cs:57960`) so
+/// the stocked chest keeps floating instead of vanishing with its contents.
+/// The app injects its in-memory chest store; sources without one call
+/// [`kill_tile`] (the empty-store answer, exactly `CanDestroyChest`'s
+/// `TryGetValue` miss).
+pub fn kill_tile_with_chests(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    rng: &mut UnifiedRandom,
+    chest_holds_items: impl Fn(i32, i32) -> bool,
+) -> Option<TileKill> {
     let mut destroy_object = false;
-    kill_tile_cascading(world, x, y, no_item, &mut destroy_object, rng)
+    kill_tile_cascading(
+        world,
+        x,
+        y,
+        no_item,
+        &mut destroy_object,
+        rng,
+        &chest_holds_items,
+    )
 }
 
 /// `WorldGen.SquareTileFrame(i, j, resetFrame: false)` (`Wiring.cs:3212`,
@@ -328,7 +389,7 @@ pub fn actuation_square_frame(
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
         ..Default::default()
     };
-    square_tile_frame(world, x, y, false, &mut destroy_object, &mut kill, rng);
+    square_tile_frame(world, x, y, false, &mut destroy_object, &mut kill, rng, &|_, _| false);
     after_edit(world, x, y);
     kill.object_drops
 }
@@ -348,7 +409,7 @@ pub fn actuation_square_frame(
 pub(crate) fn square_tile_frame_gen(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
     let mut destroy_object = false;
     let mut kill = TileKill::default();
-    square_tile_frame(world, x, y, true, &mut destroy_object, &mut kill, rng);
+    square_tile_frame(world, x, y, true, &mut destroy_object, &mut kill, rng, &|_, _| false);
 }
 
 /// `WorldGen.SquareTileFrame(i, j)` with the default `resetFrame: true`
@@ -425,7 +486,7 @@ pub fn square_tile_frame_record(
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
         ..Default::default()
     };
-    square_tile_frame(world, x, y, false, &mut destroy_object, &mut kill, rng);
+    square_tile_frame(world, x, y, false, &mut destroy_object, &mut kill, rng, &|_, _| false);
     after_edit(world, x, y);
     kill
 }
@@ -442,11 +503,46 @@ fn kill_tile_cascading(
     no_item: bool,
     destroy_object: &mut bool,
     rng: &mut UnifiedRandom,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) -> Option<TileKill> {
     // :63519-63521 (bounds) and :63529-63532 (inactive) — `remove_tile`
     // covers both; the cell keeps its wall and liquid (:63885-63917 clear
-    // everything but wall/liquid state on the C# side).
-    //
+    // everything but wall/liquid state on the C# side). The pre-clear tile
+    // is captured for the arms that read its frames (the TE anchors) and
+    // for the 470/475 survival gate.
+    let head = *world.tile(x, y)?;
+    if !head.active() {
+        return None;
+    }
+    let kind = head.kind;
+    // `KillTile`'s storing-TE arms (`WorldGen.cs:63655-63690`): an item
+    // frame 395, dead-cells jar 698, weapons rack 471 or food platter 520
+    // whose entity holds a real stack drops the item (`DropItem`), empties
+    // the slot and RETURNS — the tile and the entity stay. The C# also pokes
+    // `Player.InterruptItemUsageIfOverTile` (`:63658`); the port keeps no
+    // "using an item over this tile" state (the use path re-reads its target
+    // every tick), so the poke has no counterpart here. The drop rides
+    // `object_drops`, and `survived` tells the app the cell stands.
+    if let Some(drop) = te_item_break(world, &head, x, y) {
+        return Some(TileKill {
+            kind,
+            survived: true,
+            object_drops: vec![drop],
+            ..Default::default()
+        });
+    }
+    // `:63695-63698` — the 470 display doll / 475 hat rack survive a direct
+    // break while they hold an item: `CheckTileBreakability2_ShouldTileSurvive`
+    // (`:62519-62526` → `TEDisplayDoll.IsBreakable` `:879-892` /
+    // `TEHatRack.IsBreakable` `:414-424`) is `!ContainsItems`, and `fail` is
+    // false for a real pick break.
+    if te_holds_contents(world, &head, x, y, kind) {
+        return Some(TileKill {
+            kind,
+            survived: true,
+            ..Default::default()
+        });
+    }
     // The tree drop record is read BEFORE the cell is cleared: the C# drops
     // the wood while the tile is still active (`KillTile_DropItems` at
     // :63863 runs before the clear at :63885), and `GetTreeBottom` walks the
@@ -474,7 +570,7 @@ fn kill_tile_cascading(
     // C# inactive/unbreakable refusals `:63519-63532` return before
     // `:63691`).
     let kind = remove_tile(world, x, y)?;
-    let anchor_drop = anchor_teardown(world, x, y, kind);
+    let anchor_drop = anchor_teardown(world, x, y, kind, &head);
     let mut kill = TileKill {
         kind,
         ..Default::default()
@@ -482,7 +578,7 @@ fn kill_tile_cascading(
     if let Some(event) = tree_drop {
         kill.tree_events.push(event);
     }
-    square_tile_frame(world, x, y, no_item, destroy_object, &mut kill, rng);
+    square_tile_frame(world, x, y, no_item, destroy_object, &mut kill, rng, chest_holds_items);
     if let Some(drop) = anchor_drop {
         kill.object_drops.push(drop);
     }
@@ -494,42 +590,263 @@ fn kill_tile_cascading(
     Some(kill)
 }
 
-/// W4-d16 residual 9 — the leashed-anchor teardown (the `KillTile` arms
-/// `WorldGen.cs:63691-63694` + `:63873-63880`): a broken kite/critter
-/// anchor (723/724) removes its tile entity (`TEKiteAnchor.Kill` →
-/// `TileEntity.Kill(x, y, type)`, `DataStructures/TileEntity.cs:110-116`
-/// — the position lookup + the type match) and drops the stored item
+/// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:63655-63690`):
+/// the tile entity's position from the hit cell's frames.
+fn te_break_origin(kind: u16, x: i32, y: i32, frame_x: i16, frame_y: i16) -> Option<(i32, i32, TeKind)> {
+    let (dx, dy, te) = match kind {
+        // `i - frameX % 36 / 18`, `j - frameY % 36 / 18` (`TEItemFrame`).
+        395 => (
+            i32::from(frame_x) % 36 / 18,
+            i32::from(frame_y) % 36 / 18,
+            TeKind::ItemFrame,
+        ),
+        // `i - frameX % 18 / 18`, `j - frameY % 32 / 18` (the jar).
+        698 => (
+            i32::from(frame_x) % 18 / 18,
+            i32::from(frame_y) % 32 / 18,
+            TeKind::DeadCellsDisplayJar,
+        ),
+        // `i - frameX % 54 / 18`, `j - frameY % 54 / 18` (`TEWeaponsRack`).
+        471 => (
+            i32::from(frame_x) % 54 / 18,
+            i32::from(frame_y) % 54 / 18,
+            TeKind::WeaponsRack,
+        ),
+        // `TryGetAt<TEFoodPlatter>(i, j)` — the 1x1 platter.
+        520 => (0, 0, TeKind::FoodPlatter),
+        // `Framing_CheckTile`: `frameX / 18 % 2` / `frameY / 18 % 3`.
+        470 => (
+            i32::from(frame_x) / 18 % 2,
+            i32::from(frame_y) / 18 % 3,
+            TeKind::DisplayDoll,
+        ),
+        // `Framing_CheckTile`: `frameX / 18 % 3` / `frameY / 18 % 4`.
+        475 => (
+            i32::from(frame_x) / 18 % 3,
+            i32::from(frame_y) / 18 % 4,
+            TeKind::HatRack,
+        ),
+        _ => return None,
+    };
+    Some((x - dx, y - dy, te))
+}
+
+/// The `:63655-63690` arm: an item-holding frame/rack/platter/jar drops its
+/// stored item and CLEARS THE SLOT (`this.item = new Item()`,
+/// `TEItemFrame.cs:57-66` / `TEFoodPlatter.cs:58-67` /
+/// `TEWeaponsRack.cs:126-133` / `TEDeadCellsDisplayJar.cs:55-67`) — the
+/// entity itself stays, so the emptied frame accepts its next item
+/// (`host_try_placing` requires the live entity). The caller returns without
+/// breaking the tile; the C# `InterruptItemUsageIfOverTile` poke has no port
+/// (see the call site), and nothing here is a world drop beyond the item.
+fn te_item_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Option<ObjectDrop> {
+    let (ox, oy, te) = te_break_origin(head.kind, x, y, head.frame_x, head.frame_y)?;
+    let entity = world.tile_entities.get_at_mut(ox as i16, oy as i16)?;
+    // `TryGetAt<T>` requires the type match; a stale other-kind entity must
+    // not be dropped or cleared.
+    if entity.kind != te {
+        return None;
+    }
+    let item = match &entity.data {
+        TeData::Item(Some(item)) if !item.is_air() => *item,
+        _ => return None,
+    };
+    // `DropItem()`'s tail: the slot is emptied, the entity survives.
+    entity.data = TeData::Item(None);
+    Some(ObjectDrop {
+        tile_kind: head.kind,
+        x: ox,
+        y: oy,
+        item: Some(i32::from(item.kind)),
+    })
+}
+
+/// `CheckTileBreakability2_ShouldTileSurvive`'s 470/475 arm
+/// (`WorldGen.cs:62519-62526`): a display doll or hat rack that holds any
+/// real item refuses the direct break (`IsBreakable` = `!ContainsItems`).
+fn te_holds_contents(world: &World, head: &Tile, x: i32, y: i32, kind: u16) -> bool {
+    if kind != 470 && kind != 475 {
+        return false;
+    }
+    let Some((ox, oy, te)) = te_break_origin(kind, x, y, head.frame_x, head.frame_y) else {
+        return false;
+    };
+    let Some(entity) = world.tile_entities.get_at(ox as i16, oy as i16) else {
+        return false;
+    };
+    if entity.kind != te {
+        return false;
+    }
+    match &entity.data {
+        TeData::DisplayDoll {
+            equip,
+            dye,
+            misc,
+            ..
+        } => equip
+            .iter()
+            .chain(dye.iter())
+            .chain(std::iter::once(misc))
+            .any(|slot| slot.is_some_and(|item| !item.is_air())),
+        TeData::HatRack(items, dyes) => items
+            .iter()
+            .chain(dyes.iter())
+            .any(|slot| slot.is_some_and(|item| !item.is_air())),
+        _ => false,
+    }
+}
+
+/// W4-d16 residual 9 — the tile-entity teardown behind the `KillTile` arms:
+/// a broken 723/724 anchor drops its stored item
 /// (`TELeashedEntityAnchorWithItem.DropItemForTileBreak`,
-/// `TELeashedEntityAnchorWithItem.cs:20-30`: `itemType > 0` →
-/// `Item.NewItem(…, X*16, Y*16, 16, 16, itemType)` then `itemType = 0`).
-/// The 1x1 anchor's entity sits at the cell itself (no frame decode —
-/// the C# `TryGetAt(i, j)` reads the raw cell, unlike the item frame's
-/// `frameX % 36 / 18` origin walk `:63655`).
-fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16) -> Option<ObjectDrop> {
-    // The C# arms gate on the PRE-clear `tile.type` (`:63691`/`:63873`/
-    // `:63877`) — the removed kind carries it.
-    if kind != 723 && kind != 724 {
-        return None;
-    }
-    // `TileEntity.Kill`'s type match (`TileEntity.cs:112`): a 723 cell
-    // kills only the KiteAnchor entity, a 724 only the CritterAnchor —
-    // a mismatch leaves the entity untouched.
-    let te_kind = world.tile_entities.get_at(x as i16, y as i16)?.kind;
-    if te_kind.tile() != kind {
-        return None;
-    }
-    let (te_kind, data) = world.tile_entities.remove_at(x as i16, y as i16)?;
-    match (te_kind, data) {
-        (
-            crate::tile_entities::TeKind::KiteAnchor
-            | crate::tile_entities::TeKind::CritterAnchor,
-            crate::tile_entities::TeData::Anchor(item_type),
-        ) if item_type > 0 => Some(ObjectDrop {
-            tile_kind: te_kind.tile(),
-            x,
-            y,
-            item: Some(item_type),
-        }),
+/// `TELeashedEntityAnchorWithItem.cs:20-30`) and removes the entity; the
+/// empty 395/471/520/698/470/475 kinds lose their entity too, so a dead tile
+/// never leaves an orphan in `ByID`/`ByPosition`. The 470/475 furniture item
+/// is the `Framing_CheckTile` drop (`TEDisplayDoll.cs:316-323`,
+/// `TEHatRack.cs:149-150`) the port's reframe dispatch has no arm for, so
+/// this teardown hands it back (together with the 395/471 items 3270/2699).
+///
+/// One teardown call = one object: the 395/471/470/475 arms clear their WHOLE
+/// region here (the C# `CheckSign`/`Framing_CheckTile` `destroyObject` kill
+/// loop), so a later hit on a leftover cell cannot happen and the furniture
+/// drop fires exactly once per object.
+fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) -> Option<ObjectDrop> {
+    match kind {
+        // The C# arms gate on the PRE-clear `tile.type` (`:63691`/`:63873`/
+        // `:63877`) — the removed kind carries it.
+        723 | 724 => {
+            // `TileEntity.Kill`'s type match (`TileEntity.cs:112`): a 723 cell
+            // kills only the KiteAnchor entity, a 724 only the CritterAnchor —
+            // a mismatch leaves the entity untouched.
+            let te_kind = world.tile_entities.get_at(x as i16, y as i16)?.kind;
+            if te_kind.tile() != kind {
+                return None;
+            }
+            let (te_kind, data) = world.tile_entities.remove_at(x as i16, y as i16)?;
+            match (te_kind, data) {
+                (TeKind::KiteAnchor | TeKind::CritterAnchor, TeData::Anchor(item_type))
+                    if item_type > 0 =>
+                {
+                    Some(ObjectDrop {
+                        tile_kind: te_kind.tile(),
+                        x,
+                        y,
+                        item: Some(item_type),
+                    })
+                }
+                _ => None,
+            }
+        }
+        // The item frame 395 (2x2) and weapons rack 471 (3x3): the port has no
+        // `CheckSign` 395 / `TEWeaponsRack.Framing_CheckTile` 471 dispatch
+        // arm, so this teardown reproduces their tail — kill every active
+        // cell of the object's own kind, hand back ONE furniture item at the
+        // origin (`WorldGen.cs:43675-43685` kill loop + `:43745-43748`
+        // `NewItem(..., 3270)`; `TEWeaponsRack.cs:110-123` loop + `:121`
+        // `NewItem(..., 2699)`), then kill the entity. The region must be
+        // cleared in the same call: otherwise each remaining cell would be a
+        // fresh hit and drop the furniture again (the dup this arm fixes).
+        // Deviation: the C# loop runs `WorldGen.KillTile` per cell under the
+        // `destroyObject` flag (per-cell dust/sound/reframe, no drops); the
+        // port's `remove_tile` clears the cells only and leaves those
+        // per-cell effects to the outer kill.
+        395 | 471 => {
+            let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
+            if world
+                .tile_entities
+                .get_at(ox as i16, oy as i16)
+                .is_some_and(|e| e.kind == te)
+            {
+                world.tile_entities.remove_at(ox as i16, oy as i16);
+            }
+            // `WorldGen.cs:43680-43686` (`num..num+2` × `num3..num4`) /
+            // `TEWeaponsRack.cs:110-123` (`num3..num3+3` × `num4..num4+3`).
+            let (wdt, hgt) = if kind == 395 { (2, 2) } else { (3, 3) };
+            for cx in ox..ox + wdt {
+                for cy in oy..oy + hgt {
+                    if world
+                        .tile(cx, cy)
+                        .is_some_and(|t| t.active() && t.kind == kind)
+                    {
+                        let _ = remove_tile(world, cx, cy);
+                    }
+                }
+            }
+            let item = if kind == 395 { 3270 } else { 2699 };
+            Some(ObjectDrop {
+                tile_kind: kind,
+                x: ox,
+                y: oy,
+                item: Some(item),
+            })
+        }
+        // The 1x1 food platter 520 and 1x2 dead-cells jar 698: the entity is
+        // removed when the tile dies empty (`te_item_break` cleared the slot
+        // and kept it for a stocked hit); their furniture rides the per-cell /
+        // `check_1x2_top` paths.
+        520 | 698 => {
+            let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
+            if world
+                .tile_entities
+                .get_at(ox as i16, oy as i16)
+                .is_some_and(|e| e.kind == te)
+            {
+                world.tile_entities.remove_at(ox as i16, oy as i16);
+            }
+            None
+        }
+        // `TEDisplayDoll.Framing_CheckTile` `:316-335` / `TEHatRack.cs:149-161`:
+        // the TE kill, the 498/1989 (or 3977) furniture drop, then the whole
+        // 2x3 / 3x4 kill loop. The drop is unconditional — the C# `Kill` is a
+        // no-op when the entity is already gone.
+        //
+        // The C# `Framing_CheckTile` opens with `if (WorldGen.destroyObject)
+        // return` (`TEDisplayDoll.cs:287-290`): the port has no 470/475
+        // `Check*` arm and 470/475 appear in no `CheckPlan`, so this arm is
+        // reachable only from a top-level `KillTile` (a pick, bomb, liquid,
+        // …) and a nested re-entry cannot happen — no guard is needed today
+        // (add one if a future 470/475 dispatch arm lands). Deviation: the C#
+        // region loop runs `WorldGen.KillTile` per cell (dust/sound/reframe
+        // under the `destroyObject` flag); the port's `remove_tile` clears
+        // the cells only.
+        470 | 475 => {
+            let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
+            if world
+                .tile_entities
+                .get_at(ox as i16, oy as i16)
+                .is_some_and(|e| e.kind == te)
+            {
+                world.tile_entities.remove_at(ox as i16, oy as i16);
+            }
+            // `TEDisplayDoll.cs:326-335` (`num..num+2` × `num2..num2+3`) /
+            // `TEHatRack.cs:152-161` (`num..num+3` × `num2..num2+4`).
+            let (wdt, hgt) = if kind == 470 { (2, 3) } else { (3, 4) };
+            for cx in ox..ox + wdt {
+                for cy in oy..oy + hgt {
+                    if world
+                        .tile(cx, cy)
+                        .is_some_and(|t| t.active() && t.kind == kind)
+                    {
+                        let _ = remove_tile(world, cx, cy);
+                    }
+                }
+            }
+            let item = if kind == 470 {
+                if i32::from(head.frame_x) / 72 != 1 {
+                    498
+                } else {
+                    1989
+                }
+            } else {
+                3977
+            };
+            Some(ObjectDrop {
+                tile_kind: kind,
+                x: ox,
+                y: oy,
+                item: Some(item),
+            })
+        }
         _ => None,
     }
 }
@@ -649,6 +966,7 @@ fn square_tile_frame(
     destroy_object: &mut bool,
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) {
     for (dx, dy) in SQUARE_FRAME_ORDER {
         let (cx, cy) = (x + dx, y + dy);
@@ -805,7 +1123,7 @@ fn square_tile_frame(
         if *destroy_object && guarded {
             continue;
         }
-        let Some(plan) = check_object(world, cx, cy) else {
+        let Some(plan) = check_object(world, cx, cy, chest_holds_items) else {
             continue;
         };
         if !no_item {
@@ -855,10 +1173,26 @@ fn square_tile_frame(
         // holds.
         if guarded {
             *destroy_object = true;
-            kill_plan_cells(world, &plan.cells, no_item, destroy_object, kill, rng);
+            kill_plan_cells(
+                world,
+                &plan.cells,
+                no_item,
+                destroy_object,
+                kill,
+                rng,
+                chest_holds_items,
+            );
             *destroy_object = false;
         } else {
-            kill_plan_cells(world, &plan.cells, no_item, destroy_object, kill, rng);
+            kill_plan_cells(
+                world,
+                &plan.cells,
+                no_item,
+                destroy_object,
+                kill,
+                rng,
+                chest_holds_items,
+            );
         }
         // The check's own tail sound (W4-c14): played at the CHECKED cell
         // after the kill loop (`CheckOrb` `WorldGen.cs:54335-54342`,
@@ -902,7 +1236,16 @@ fn square_tile_frame(
                         (rx0, mid_y),
                         (rx1, mid_y),
                     ] {
-                        square_tile_frame(world, mx, my, no_item, destroy_object, kill, rng);
+                        square_tile_frame(
+                            world,
+                            mx,
+                            my,
+                            no_item,
+                            destroy_object,
+                            kill,
+                            rng,
+                            chest_holds_items,
+                        );
                     }
                     d.set(depth);
                 }
@@ -939,9 +1282,12 @@ fn kill_plan_cells(
     destroy_object: &mut bool,
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) {
     for &(mx, my) in cells {
-        if let Some(inner) = kill_tile_cascading(world, mx, my, no_item, destroy_object, rng) {
+        if let Some(inner) =
+            kill_tile_cascading(world, mx, my, no_item, destroy_object, rng, chest_holds_items)
+        {
             kill.object_drops.extend(inner.object_drops);
             kill.events.extend(inner.events);
             kill.herb_events.extend(inner.herb_events);
@@ -1092,7 +1438,12 @@ struct CheckPlan {
 /// the lantern + bottles + soul bottles + jar (42/270/271/572/581/660/698);
 /// `Check2x2`'s default (:48397) covers the candelabra/sink + the 28 water
 /// cages. Together these wire the full 92-kind cage union's break-drop.
-fn check_object(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+fn check_object(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
+) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
     match kind {
         10 => check_door_closed(world, x, y),
@@ -1143,7 +1494,9 @@ fn check_object(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         // 103 arm is ported (its Shatter tail `:47255` + the style drop);
         // 16/134/462/649 stay unported (their drop tables are open rows).
         103 => check_bowl(world, x, y),
-        21 => check_chest(world, x, y),
+        // `TileID.Sets.BasicChest` (`TileID.cs:570`): 21 and 467 both ride
+        // `CheckChest` (`WorldGen.cs:85616-85619`).
+        21 | 467 => check_chest(world, x, y, kind, chest_holds_items),
         27 => check_sunflower(world, x, y),
         28 => check_pot(world, x, y),
         // `WorldGen.cs:85475-85480`'s TileFrameImportant arm: the 233
@@ -1473,7 +1826,7 @@ fn tree_ring(
     }
     TREE_DEPTH.with(|d| d.set(depth + 1));
     for (mx, my) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
-        square_tile_frame(world, mx, my, no_item, destroy_object, kill, rng);
+        square_tile_frame(world, mx, my, no_item, destroy_object, kill, rng, &|_, _| false);
     }
     TREE_DEPTH.with(|d| d.set(depth));
 }
@@ -1490,7 +1843,8 @@ fn kill_tree_cell(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
-    if let Some(inner) = kill_tile_cascading(world, x, y, no_item, destroy_object, rng) {
+    if let Some(inner) = kill_tile_cascading(world, x, y, no_item, destroy_object, rng, &|_, _| false)
+    {
         kill.object_drops.extend(inner.object_drops);
         kill.events.extend(inner.events);
         kill.herb_events.extend(inner.herb_events);
@@ -4008,53 +4362,83 @@ fn check_bench(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.CheckChest` (`WorldGen.cs:57923-57984`): the 2x2 chest needs
-/// every cell active type-21 with frames `frameX / 18 % 2 == dx` and
-/// `frameY == dy * 18` (:57936-57949), and `Main.tileSolid` below both
-/// columns (:57950-57958 — platforms pass: `Main.tileSolid[19] = true`,
-/// `Main.cs:7893`). The `Chest.CanDestroyChest` gate (:57958) is always true
-/// with no chest entities (M3-CHEST-UI seam). Drop =
-/// `GetItemDrop_Chests(frameX / 36)` (:57969-57970), 32x32 at the trigger
-/// cell; style 0 → 48 (:41677-41681).
-fn check_chest(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+/// `WorldGen.CheckChest` (`WorldGen.cs:57923-57987`): the 2x2 chest needs
+/// every cell active of the chest kind with `frameX / 18 % 2 == dx`
+/// (:57947-57951 — the C# reduces `frameX / 18` mod 2 per cell, so any style
+/// `>= 1` is accepted; the old raw-frame compare destroyed every styled
+/// chest on its first reframe) and `frameY == dy * 18` (:57951), plus
+/// `Main.tileSolid` below both columns (:57950-57958 — platforms pass:
+/// `Main.tileSolid[19] = true`, `Main.cs:7893`). The support arm is gated by
+/// `Chest.CanDestroyChest` (:57960): a stocked chest keeps floating instead
+/// of vanishing with its contents. Drop = `GetItemDrop_Chests(frameX / 36,
+/// kind == 467)` (:57969-57970), 32x32 at the trigger cell.
+///
+/// The `frameX / 18 % 2` reduction is only equivalent to the C#'s
+/// `while (num > 1) num -= 2` (`:57934-57938`, `:57948`) for a NON-negative
+/// frame; a negative frame (only a corrupt/inactive cell can carry one)
+/// gives `-36/18 % 2 = 0` where the C# loop lands on `num = i + 2`. Valid
+/// placed cells always carry `frameX >= 0`, so the divergence is
+/// unreachable — kept as a documented edge.
+fn check_chest(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
+) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
-    let frame_x = t.frame_x as i32;
-    let frame_y = t.frame_y as i32;
-    let ox = x - (frame_x / 18 % 2);
+    let frame_x = i32::from(t.frame_x);
+    let frame_y = i32::from(t.frame_y);
+    let ox = x - frame_x / 18 % 2;
     let oy = y - frame_y / 18;
+    // `:57947-57954` — the integrity scan (any cell/type/frame mismatch is
+    // NOT gated by the chest store: the object is already malformed).
     let mut broken = false;
     let mut region = Vec::with_capacity(6); // the kill loop spans 2x3 (:57942-57952)
     for k in ox..ox + 2 {
         for l in oy..oy + 2 {
             region.push((k, l));
-            let expected = (((k - ox) * 18) as i16, ((l - oy) * 18) as i16);
+            if world.tile(k, l).is_none_or(|c| {
+                !c.active()
+                    || c.kind != kind
+                    || i32::from(c.frame_x) / 18 % 2 != k - ox
+                    || i32::from(c.frame_y) != (l - oy) * 18
+            }) {
+                broken = true;
+            }
+        }
+        region.push((k, oy + 2));
+    }
+    // `:57956-57963` — the support row, gated by `CanDestroyChest(num, num2)`
+    // (`Chest.cs:609-623`): a stocked chest survives a missing support. The
+    // runtime snapshot `World::stocked_chests` carries the live store for
+    // every destruction source (bomb/liquid/NPC/wiring) that cannot inject
+    // the app closure; the injected predicate wins on the player paths.
+    let stocked = chest_holds_items(ox, oy) || world.stocked_chests.contains(&(ox, oy));
+    if !broken && !stocked {
+        for k in ox..ox + 2 {
             if world
-                .tile(k, l)
-                .is_none_or(|c| !c.active() || c.kind != 21 || (c.frame_x, c.frame_y) != expected)
+                .tile(k, oy + 2)
+                .is_none_or(|c| !c.active() || !td::TILE_SOLID.has(c.kind))
             {
                 broken = true;
             }
         }
-        // Support row (:57950-57958).
-        if world
-            .tile(k, oy + 2)
-            .is_none_or(|c| !c.active() || !td::TILE_SOLID.has(c.kind))
-        {
-            broken = true;
-        }
-        region.push((k, oy + 2));
     }
     if !broken {
         return None;
     }
+    // `GetItemDrop_Chests(Main.tile[i, j].frameX / 36, type == 467)` — the
+    // style-specific chest item (the trigger cell's frameX carries the style).
+    let item = i32::from(item_drop_chests(frame_x / 36, kind == 467));
     Some(CheckPlan {
         drop: Some(ObjectDrop {
-            tile_kind: 21,
+            tile_kind: kind,
             x,
             y,
-            item: None,
+            item: Some(item),
         }),
-        cells: killable_cells(world, &region, 21),
+        cells: killable_cells(world, &region, kind),
         pot_event: None,
         herb_event: None,
         pile_event: None,
@@ -4065,6 +4449,105 @@ fn check_chest(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         cues: Vec::new(),
         // floats until a later break (`WorldGen.cs`'s check_chest).
     })
+}
+
+/// `WorldGen.GetItemDrop_Chests(style, secondType)` (`WorldGen.cs:41554-41839`)
+/// — the wooden family for tile 21 (`secondType == false`) and the
+/// containers2 family for tile 467. Unlisted styles keep the base item
+/// (48 / 3884), exactly the C# pre-switch default.
+///
+/// The ONE port of the table: the app's `chest::get_item_drop_chests` (the
+/// placement refusal / break drop) and `cursor_item_icon::item_drop_chests`
+/// (the hover icon) both delegate here, so the three copies review_a3 found
+/// cannot drift.
+pub fn item_drop_chests(style: i32, second_type: bool) -> u16 {
+    if second_type {
+        match style {
+            1 => 3885,
+            2 => 3939,
+            3 => 3965,
+            4 => 3988,
+            5 => 4153,
+            6 => 4174,
+            7 => 4195,
+            8 => 4216,
+            9 => 4265,
+            10 => 4267,
+            11 => 4574,
+            12 | 13 => 4712,
+            14 => 5156,
+            15 => 5177,
+            16 => 5198,
+            17 => 5556,
+            18 => 5609,
+            19 => 5697,
+            20 => 5720,
+            21 => 5745,
+            22 => 5763,
+            23 => 5784,
+            24 => 5805,
+            25 => 5826,
+            26 => 5846,
+            27 => 5865,
+            28 => 5886,
+            29 => 5905,
+            30 => 5939,
+            31 => 5962,
+            32 => 5982,
+            33 => 6005,
+            34 => 6028,
+            35 => 6051,
+            36 => 6074,
+            37 => 6118,
+            _ => 3884,
+        }
+    } else {
+        match style {
+            0 => 48,
+            1 | 2 => 306,
+            3 | 4 => 328,
+            5 => 343,
+            6 => 348,
+            7 => 625,
+            8 => 626,
+            9 => 627,
+            10 => 680,
+            11 => 681,
+            12 => 831,
+            13 => 838,
+            14 => 914,
+            15 => 952,
+            16 => 1142,
+            17 => 1298,
+            18 | 23 => 1528,
+            19 | 24 => 1529,
+            20 | 25 => 1530,
+            21 | 26 => 1531,
+            22 | 27 => 1532,
+            28 => 2230,
+            29 => 2249,
+            30 => 2250,
+            31 => 2526,
+            32 => 2544,
+            33 => 2559,
+            34 => 2574,
+            35 | 36 => 2612,
+            37 | 38 => 2613,
+            39 | 40 => 2614,
+            41 => 2615,
+            42 => 2616,
+            43 => 2617,
+            44 => 2618,
+            45 => 2619,
+            46 => 2620,
+            47 => 2748,
+            48 => 2814,
+            49 => 3180,
+            50 => 3125,
+            51 => 3181,
+            _ => 48,
+        }
+    }
 }
 
 /// `WorldGen.InvalidTileForPilesOrSpeleothems` (`WorldGen.cs:38979-38994`):
@@ -4873,7 +5356,15 @@ pub fn check_alch(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
     if let Some(herb) = plan.herb_event {
         kill.herb_events.push(herb);
     }
-    kill_plan_cells(world, &plan.cells, false, &mut destroy_object, &mut kill, rng);
+    kill_plan_cells(
+        world,
+        &plan.cells,
+        false,
+        &mut destroy_object,
+        &mut kill,
+        rng,
+        &|_, _| false,
+    );
     Some(kill)
 }
 
@@ -5014,9 +5505,10 @@ pub(crate) fn remove_tile(world: &mut World, x: i32, y: i32) -> Option<u16> {
 /// (`Chest.cs:609-623`: no entry → destroyable; any slot with
 /// `type > 0 && stack > 0` → refused) keyed by the object's top-left cell.
 /// The app answers from its in-memory chest store; sources without one pass
-/// `|_, _| false` (the store stays empty until the M3-CHEST-UI seam fills
-/// it, so the refusal passes there today — same as the actuation slice in
-/// `wiring.rs`).
+/// `|_, _| false` and are still covered by the runtime snapshot
+/// [`World::stocked_chests`] (the same set `check_chest` reads, rebuilt from
+/// the live store each fixed edit tick) — the C#'s `:62313` reads the real
+/// registry regardless of what broke the tile.
 pub fn can_kill_tile(
     world: &World,
     x: i32,
@@ -5072,7 +5564,11 @@ pub fn can_kill_tile(
     };
     let anchor_x = x - i32::from(t.frame_x) / 18 % wide;
     let anchor_y = y - i32::from(t.frame_y) / 18;
-    !chest_holds_items(anchor_x, anchor_y)
+    // `:62313` — the C# scans `Chest.CanDestroyChest`'s live registry; the
+    // injected closure wins on the app paths, the snapshot covers every other
+    // destruction source that cannot hold a `&mut App`.
+    !(chest_holds_items(anchor_x, anchor_y)
+        || world.stocked_chests.contains(&(anchor_x, anchor_y)))
 }
 
 #[cfg(test)]
@@ -5586,6 +6082,23 @@ mod tests {
         let holds_dresser = |x: i32, y: i32| x == 12 && y == 18;
         assert!(!can_kill_tile(&w, 14, 18, holds_dresser));
         assert!(can_kill_tile(&w, 14, 18, |_, _| false));
+        // The runtime snapshot (`World::stocked_chests`) is the second source
+        // of the same refusal (`:62313` reads the live store for EVERY break
+        // source): a caller with no app closure still refuses the stocked
+        // anchor and every cell that maps back to it.
+        w.stocked_chests.insert((10, 18));
+        assert!(
+            !can_kill_tile(&w, 10, 18, |_, _| false),
+            "the snapshot refuses the stocked anchor"
+        );
+        assert!(
+            !can_kill_tile(&w, 11, 18, |_, _| false),
+            "the snapshot refuses the right cell"
+        );
+        assert!(
+            can_kill_tile(&w, 14, 18, |_, _| false),
+            "an unstocked dresser is unaffected"
+        );
     }
 
     /// M1.4-TO-6: the `CanKillTile` contract head — air, out-of-bounds,
@@ -5756,13 +6269,14 @@ mod tests {
             assert_eq!(kill.kind, 21);
             assert_all_gone(&w, &cells);
             let (dx, dy) = expected_drop(&cells, *hit, 21);
+            // Style 0's `GetItemDrop_Chests(0, false)` = 48 (:41680-41682).
             assert_eq!(
                 kill.object_drops,
                 vec![ObjectDrop {
                     tile_kind: 21,
                     x: dx,
                     y: dy,
-                    item: None
+                    item: Some(48)
                 }]
             );
         }
@@ -8638,5 +9152,378 @@ mod tests {
         // The bare top cell keeps the single-tile 0/0 start.
         let top = w.tile(15, 10).copied().expect("the top cell");
         assert_eq!((top.frame_x, top.frame_y), (0, 0));
+    }
+
+    // ---- B3-1 / B3-2 / B3-4: chest reframe, TE item drops, support gate ----
+
+    /// Places a chest 2x2 at `(x, y)` (`kind` 21 or 467) with the canonical
+    /// style frames: `frameX = style*36 + dx*18`, `frameY = dy*18`.
+    fn set_chest(w: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+        for dx in 0..2 {
+            for dy in 0..2 {
+                set_object_cell(
+                    w,
+                    x + dx,
+                    y + dy,
+                    kind,
+                    (style * 36 + dx * 18) as i16,
+                    (dy * 18) as i16,
+                );
+            }
+        }
+    }
+
+    /// B3-1 — `CheckChest` compares `frameX / 18 % 2` per cell, not the raw
+    /// frame (`WorldGen.cs:57947-57951`). Every styled chest (style >= 1)
+    /// used to fail the raw compare on its first reframe and die, dropping
+    /// the style-0 item. A neighbour break that reframes the chest now
+    /// leaves it standing and produces no drop.
+    #[test]
+    fn b3_1_styled_chests_survive_the_reframe() {
+        for style in [1, 2, 3, 5, 18, 23] {
+            let mut w = object_world();
+            set_chest(&mut w, 10, 18, 21, style);
+            // Break the floor beside the chest: the 3x3 `SquareTileFrame`
+            // reaches the right column cell (11, 19) and runs `CheckChest`.
+            let kill = kill_tile_rng(&mut w, 12, 20, false).unwrap();
+            assert_eq!(kill.kind, 1);
+            assert!(
+                kill.object_drops.is_empty(),
+                "style {style} must not drop as style 0"
+            );
+            for x in 10..=11 {
+                for y in 18..=19 {
+                    let t = w.tile(x, y).expect("chest cell");
+                    assert!(t.active() && t.kind == 21, "style {style} ({x}, {y})");
+                }
+            }
+            assert!(w.tile(12, 20).is_some_and(|t| !t.active()), "the hit block");
+        }
+    }
+
+    /// B3-2 helper — a one-slot TE at `(x, y)` holding `item_kind`.
+    fn te_item(w: &mut World, kind: TeKind, x: i32, y: i32, item_kind: u16) {
+        let id = w.tile_entities.place_unchecked(kind, x as i16, y as i16);
+        w.tile_entities.by_id_mut(id).unwrap().data =
+            TeData::Item(Some(crate::tile_entities::TeItem {
+                kind: item_kind,
+                prefix: 0,
+                stack: 1,
+            }));
+    }
+
+    /// B3-2 — `KillTile`'s item-frame/rack/platter/jar arms
+    /// (`WorldGen.cs:63655-63690`): a hit on a stocking TE drops the stored
+    /// item, empties the slot and returns WITHOUT breaking the tile. The
+    /// entity stays (`this.item = new Item()`), so the frame accepts its next
+    /// item; the next hit on the now-empty object breaks it normally.
+    #[test]
+    fn b3_2_item_frames_return_their_item_and_keep_the_tile() {
+        // (kind, width, height, anchor y, item)
+        let cases: &[(u16, i32, i32, i32, u16)] = &[
+            (395, 2, 2, 18, 123),
+            (471, 3, 3, 17, 1234),
+            (520, 1, 1, 19, 1235),
+            (698, 1, 2, 18, 1236),
+        ];
+        let te_kinds = [
+            TeKind::ItemFrame,
+            TeKind::WeaponsRack,
+            TeKind::FoodPlatter,
+            TeKind::DeadCellsDisplayJar,
+        ];
+        for (&(kind, wdt, hgt, ay, item), te) in cases.iter().zip(te_kinds) {
+            let mut w = object_world();
+            for dx in 0..wdt {
+                for dy in 0..hgt {
+                    set_object_cell(
+                        &mut w,
+                        10 + dx,
+                        ay + dy,
+                        kind,
+                        (dx * 18) as i16,
+                        (dy * 18) as i16,
+                    );
+                }
+            }
+            te_item(&mut w, te, 10, ay, item);
+            let kill = kill_tile_rng(&mut w, 10, ay, false).unwrap();
+            assert_eq!(kill.kind, kind, "kind {kind}");
+            assert!(kill.survived, "kind {kind}: the tile stands");
+            assert!(
+                w.tile(10, ay).is_some_and(|t| t.active() && t.kind == kind),
+                "kind {kind}: the hit cell survived"
+            );
+            // `DropItem()` empties the slot but keeps the entity
+            // (`TEItemFrame.cs:64-66`), so the frame accepts its next item.
+            let kept = w
+                .tile_entities
+                .get_at(10, ay as i16)
+                .expect("kind {kind}: the entity stays");
+            assert!(
+                matches!(&kept.data, TeData::Item(None)),
+                "kind {kind}: the slot is emptied, not the entity removed"
+            );
+            assert_eq!(kill.object_drops.len(), 1, "kind {kind}");
+            assert_eq!(kill.object_drops[0].item, Some(i32::from(item)));
+            assert_eq!(
+                (kill.object_drops[0].x, kill.object_drops[0].y),
+                (10, ay),
+                "kind {kind}: the drop at the TE anchor"
+            );
+            // The emptied frame now breaks on the next hit; 395/471 hand the
+            // furniture back through `anchor_teardown` (3270 / 2699), the
+            // platter/jar through their per-cell / `check_1x2_top` arms.
+            let second = kill_tile_rng(&mut w, 10, ay, false).unwrap();
+            assert!(!second.survived, "kind {kind}: the emptied one breaks");
+            assert!(
+                w.tile(10, ay).is_some_and(|t| !t.active()),
+                "kind {kind}: the emptied tile is gone"
+            );
+            if let Some(furniture) = match kind {
+                395 => Some(3270),
+                471 => Some(2699),
+                _ => None,
+            } {
+                // Exactly ONE furniture item for the whole object: the C#
+                // `CheckSign`/`Framing_CheckTile` clears the region and then
+                // spawns a single `NewItem` (`WorldGen.cs:43745`,
+                // `TEWeaponsRack.cs:121`).
+                assert_eq!(
+                    second
+                        .object_drops
+                        .iter()
+                        .filter(|d| d.item == Some(furniture))
+                        .count(),
+                    1,
+                    "kind {kind}: exactly one furniture item"
+                );
+                assert_eq!(
+                    second.object_drops.len(),
+                    1,
+                    "kind {kind}: the furniture drop is the only drop"
+                );
+                // The region is cleared in the same teardown, so no leftover
+                // cell can be hit and drop the furniture a second time.
+                for dx in 0..wdt {
+                    for dy in 0..hgt {
+                        assert!(
+                            w.tile(10 + dx, ay + dy).is_some_and(|t| !t.active()),
+                            "kind {kind}: region cell ({}, {}) cleared",
+                            10 + dx,
+                            ay + dy
+                        );
+                    }
+                }
+                // The rack's 48x48 furniture rect centres at +24/+24
+                // (`TEWeaponsRack.cs:121`); the frame's 32x32 at +16/+16
+                // (`WorldGen.cs:43745`).
+                let (cx, cy) = second.object_drops[0].spawn_center_px();
+                let off = if kind == 471 { 24.0 } else { 16.0 };
+                assert_eq!(
+                    (cx, cy),
+                    (
+                        10.0 * crate::TILE_PX + off,
+                        ay as f32 * crate::TILE_PX + off
+                    ),
+                    "kind {kind}: the furniture rect centre"
+                );
+            }
+        }
+    }
+
+    /// B3-2 — a display doll / hat rack holding an item refuses the direct
+    /// break (`CheckTileBreakability2_ShouldTileSurvive`,
+    /// `WorldGen.cs:62519-62526`): the cell and the entity stay, nothing
+    /// drops. An empty one breaks and returns its furniture item while the
+    /// entity is removed.
+    fn set_te_contents(w: &mut World, te: TeKind, x: i32, y: i32, item_kind: u16) {
+        let id = w.tile_entities.place_unchecked(te, x as i16, y as i16);
+        let data = match te {
+            TeKind::DisplayDoll => {
+                let mut equip = [None; 9];
+                equip[0] = Some(crate::tile_entities::TeItem {
+                    kind: item_kind,
+                    prefix: 0,
+                    stack: 1,
+                });
+                TeData::DisplayDoll {
+                    equip,
+                    dye: [None; 9],
+                    misc: None,
+                    pose: 0,
+                }
+            }
+            TeKind::HatRack => {
+                let mut items = [None; 2];
+                items[0] = Some(crate::tile_entities::TeItem {
+                    kind: item_kind,
+                    prefix: 0,
+                    stack: 1,
+                });
+                TeData::HatRack(items, [None; 2])
+            }
+            _ => unreachable!(),
+        };
+        w.tile_entities.by_id_mut(id).unwrap().data = data;
+    }
+
+    #[test]
+    fn b3_2_doll_and_hat_rack_gate_on_their_contents() {
+        // (kind, width, height, anchor y, te, furniture item)
+        let cases: &[(u16, i32, i32, i32, TeKind, i32)] = &[
+            (470, 2, 3, 17, TeKind::DisplayDoll, 498),
+            (475, 3, 4, 16, TeKind::HatRack, 3977),
+        ];
+        for &(kind, wdt, hgt, ay, te, furniture) in cases {
+            // Stocked: survives, no drop, entity kept.
+            let mut w = object_world();
+            for dx in 0..wdt {
+                for dy in 0..hgt {
+                    set_object_cell(
+                        &mut w,
+                        10 + dx,
+                        ay + dy,
+                        kind,
+                        (dx * 18) as i16,
+                        (dy * 18) as i16,
+                    );
+                }
+            }
+            set_te_contents(&mut w, te, 10, ay, 555);
+            let kill = kill_tile_rng(&mut w, 10, ay, false).unwrap();
+            assert!(kill.survived, "kind {kind}: stocked survives");
+            assert!(kill.object_drops.is_empty(), "kind {kind}: no drop");
+            assert!(
+                w.tile(10, ay).is_some_and(|t| t.active()),
+                "kind {kind}: the cell stands"
+            );
+            assert!(
+                w.tile_entities.get_at(10, ay as i16).is_some(),
+                "kind {kind}: the entity stays"
+            );
+
+            // Empty: breaks, drops the furniture item, entity removed.
+            let mut w = object_world();
+            for dx in 0..wdt {
+                for dy in 0..hgt {
+                    set_object_cell(
+                        &mut w,
+                        10 + dx,
+                        ay + dy,
+                        kind,
+                        (dx * 18) as i16,
+                        (dy * 18) as i16,
+                    );
+                }
+            }
+            w.tile_entities.place_unchecked(te, 10, ay as i16);
+            let kill = kill_tile_rng(&mut w, 10, ay, false).unwrap();
+            assert!(!kill.survived, "kind {kind}: empty breaks");
+            assert!(
+                w.tile(10, ay).is_some_and(|t| !t.active()),
+                "kind {kind}: the cell is gone"
+            );
+            assert!(
+                w.tile_entities.get_at(10, ay as i16).is_none(),
+                "kind {kind}: the entity removed"
+            );
+            // `TEDisplayDoll.cs:326-335` / `TEHatRack.cs:152-161`: the
+            // `destroyObject` kill loop clears the whole 2x3 / 3x4 region, not
+            // just the trigger cell.
+            for dx in 0..wdt {
+                for dy in 0..hgt {
+                    assert!(
+                        w.tile(10 + dx, ay + dy).is_some_and(|t| !t.active()),
+                        "kind {kind}: region cell ({}, {}) cleared",
+                        10 + dx,
+                        ay + dy
+                    );
+                }
+            }
+            assert_eq!(
+                kill.object_drops,
+                vec![ObjectDrop {
+                    tile_kind: kind,
+                    x: 10,
+                    y: ay,
+                    item: Some(furniture),
+                }],
+                "kind {kind}: the furniture item"
+            );
+        }
+    }
+
+    /// B3-4 — `CheckChest`'s support arm is gated by `Chest.CanDestroyChest`
+    /// (`WorldGen.cs:57960`): a stocked chest survives a support break, an
+    /// empty one dies, and the 467 containers2 family runs the same check
+    /// (`TileID.Sets.BasicChest`).
+    #[test]
+    fn b3_4_stocked_chest_survives_a_support_break_and_467_runs() {
+        // Stocked: the left-column support dies, the chest stays (no drop).
+        let mut w = object_world();
+        set_chest(&mut w, 10, 18, 21, 0);
+        let kill = kill_tile_with_chests(&mut w, 10, 20, false, &mut rng(), |x, y| {
+            (x, y) == (10, 18)
+        })
+        .unwrap();
+        assert_eq!(kill.kind, 1);
+        assert!(kill.object_drops.is_empty(), "the stocked chest is safe");
+        for x in 10..=11 {
+            for y in 18..=19 {
+                assert!(
+                    w.tile(x, y).is_some_and(|t| t.active() && t.kind == 21),
+                    "chest cell ({x}, {y})"
+                );
+            }
+        }
+
+        // Empty: the same support break destroys it and drops item 48.
+        let mut w = object_world();
+        set_chest(&mut w, 10, 18, 21, 0);
+        let kill = kill_tile_with_chests(&mut w, 10, 20, false, &mut rng(), |_, _| false).unwrap();
+        assert_eq!(kill.kind, 1);
+        assert_eq!(kill.object_drops.len(), 1);
+        assert_eq!(kill.object_drops[0].tile_kind, 21);
+        assert_eq!(kill.object_drops[0].item, Some(48));
+        for x in 10..=11 {
+            for y in 18..=19 {
+                assert!(
+                    w.tile(x, y).is_some_and(|t| !t.active()),
+                    "empty chest cell ({x}, {y}) gone"
+                );
+            }
+        }
+
+        // 467: the containers2 chest rides the same `CheckChest` arm and
+        // drops its second-type base (3884) on style 0.
+        let mut w = object_world();
+        set_chest(&mut w, 10, 18, 467, 0);
+        let kill = kill_tile_with_chests(&mut w, 10, 20, false, &mut rng(), |_, _| false).unwrap();
+        assert_eq!(kill.object_drops.len(), 1);
+        assert_eq!(kill.object_drops[0].tile_kind, 467);
+        assert_eq!(kill.object_drops[0].item, Some(3884));
+        for x in 10..=11 {
+            for y in 18..=19 {
+                assert!(w.tile(x, y).is_some_and(|t| !t.active()), "467 ({x}, {y}) gone");
+            }
+        }
+
+        // The general layer: a source that cannot inject the app closure (a
+        // bomb, liquid, an NPC) still honours the gate through
+        // `World::stocked_chests` — the plain `kill_tile` path.
+        let mut w = object_world();
+        set_chest(&mut w, 10, 18, 21, 0);
+        w.stocked_chests.insert((10, 18));
+        let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
+        assert!(kill.object_drops.is_empty(), "the snapshot protects it");
+        for x in 10..=11 {
+            for y in 18..=19 {
+                assert!(
+                    w.tile(x, y).is_some_and(|t| t.active() && t.kind == 21),
+                    "snapshot chest cell ({x}, {y})"
+                );
+            }
+        }
     }
 }

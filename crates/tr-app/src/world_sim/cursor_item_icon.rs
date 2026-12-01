@@ -311,97 +311,13 @@ pub(crate) fn item_drop_candles(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Chests` (`WorldGen.cs:41554-41839`), verbatim:
-/// the chest style's item. `second_type` = the Chest2 family (tile 467,
-/// base 3884, styles 0..37); else the base family (tile 21, base 48,
-/// styles 0..51). Out-of-range keeps the family base (the C# `num` init).
+/// `WorldGen.GetItemDrop_Chests` (`WorldGen.cs:41554-41839`): the item the
+/// chest hover icon maps to. The table lives in
+/// `tr_core::edit::item_drop_chests` (the ONE port, also used by
+/// `chest::get_item_drop_chests` and the `CheckChest` break drop); this
+/// module carried a verbatim third copy before review_a3 P2.
 pub(crate) fn item_drop_chests(style: i32, second_type: bool) -> u16 {
-    if second_type {
-        match style {
-            1 => 3885,
-            2 => 3939,
-            3 => 3965,
-            4 => 3988,
-            5 => 4153,
-            6 => 4174,
-            7 => 4195,
-            8 => 4216,
-            9 => 4265,
-            10 => 4267,
-            11 => 4574,
-            12 | 13 => 4712,
-            14 => 5156,
-            15 => 5177,
-            16 => 5198,
-            17 => 5556,
-            18 => 5609,
-            19 => 5697,
-            20 => 5720,
-            21 => 5745,
-            22 => 5763,
-            23 => 5784,
-            24 => 5805,
-            25 => 5826,
-            26 => 5846,
-            27 => 5865,
-            28 => 5886,
-            29 => 5905,
-            30 => 5939,
-            31 => 5962,
-            32 => 5982,
-            33 => 6005,
-            34 => 6028,
-            35 => 6051,
-            36 => 6074,
-            37 => 6118,
-            _ => 3884,
-        }
-    } else {
-        match style {
-            1 | 2 => 306,
-            3 | 4 => 328,
-            5 => 343,
-            6 => 348,
-            7 => 625,
-            8 => 626,
-            9 => 627,
-            10 => 680,
-            11 => 681,
-            12 => 831,
-            13 => 838,
-            14 => 914,
-            15 => 952,
-            16 => 1142,
-            17 => 1298,
-            18 | 23 => 1528,
-            19 | 24 => 1529,
-            20 | 25 => 1530,
-            21 | 26 => 1531,
-            22 | 27 => 1532,
-            28 => 2230,
-            29 => 2249,
-            30 => 2250,
-            31 => 2526,
-            32 => 2544,
-            33 => 2559,
-            34 => 2574,
-            35 | 36 => 2612,
-            37 | 38 => 2613,
-            39 | 40 => 2614,
-            41 => 2615,
-            42 => 2616,
-            43 => 2617,
-            44 => 2618,
-            45 => 2619,
-            46 => 2620,
-            47 => 2748,
-            48 => 2814,
-            49 => 3180,
-            50 => 3125,
-            51 => 3181,
-            _ => 48,
-        }
-    }
+    tr_core::edit::item_drop_chests(style, second_type)
 }
 
 /// `WorldGen.GetChestIcon` (`WorldGen.cs:57989-58004`) + the

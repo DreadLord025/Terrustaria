@@ -6772,11 +6772,17 @@ cites its builder chain. Deviations and seams:
   refusals through `CheckTileBreakability` `:62377-62461` вЂ” the port chokes
   the outer break sources instead, one query shared by all of them); the
   per-tick `KillTile(fail: true)` sound/dust of a refused pick
-  (`Player.cs:53822-53831`) has no ported path, so the refusal is silent;
-  explosion/replication pass `|_, _| false` for the chest store вЂ” the
-  M3-CHEST-UI task left this unchanged (the M1.4-TO-6 deviation stands; the
-  store is populated now, so the widening is observable and is the PHYS-7
-  follow-up).
+  (`Player.cs:53822-53831`) has no ported path, so the refusal is silent.
+  The chest store now reaches every destruction source: the bomb path refuses
+  `TileID.Sets.BasicChest` 21/467 outright (`Projectile.cs:78642`), and the
+  `CanDestroyChest` anchors ride `World::stocked_chests` (the snapshot
+  `sync_stocked_chests` rebuilds at the fixed-step head and the
+  `update_editing` head; `check_chest`/`can_kill_tile` OR it with the injected
+  closure), so `explode_bomb`/liquid/NPC/wiring see the same refusal the pick
+  does. Remaining gaps: the one-tick window between a net store edit and the
+  next head sync, and chests that exist only as `World.chests` records (never
+  materialized into the app store) - both behave like `CanDestroyChest`'s
+  `TryGetValue` miss.
 - The mining break carries no net messages: vanilla syncs the break/fail
   with `SendData` 17/34/125 (`Player.cs:45685-45696`, `:53774-53819`); the
   SP port has no replication for it (the same seam as the door message 19
@@ -12826,6 +12832,28 @@ Deviations:
 - **`MaxEntitiesPerChunk = 1000`** (`TileEntity.cs:14`) is not enforced вЂ” the
   per-chunk cap exists for the C#'s save-section packing; the port's books
   are unbounded maps.
+- **The `KillTile` TE arms clear the SLOT, not the entity** (C# parity,
+  `TEItemFrame.cs:57-66` / `TEFoodPlatter.cs:58-67` / `TEWeaponsRack.cs:126-133`
+  / `TEDeadCellsDisplayJar.cs:55-67`): a stocked 395/471/520/698 hit drops its
+  item and leaves the frame able to accept the next one (the former port
+  removed the entity, which made `host_try_placing` drop the item on the
+  floor). The 470/475 contents gate
+  (`CheckTileBreakability2_ShouldTileSurvive`, `WorldGen.cs:62519-62526`)
+  returns before the clear. The 395/471 furniture items (3270 / 2699) are
+  folded into `anchor_teardown` because the port dispatches no `CheckSign`
+  395 / `TEWeaponsRack.Framing_CheckTile` 471 arm; that teardown clears the
+  whole 2x2 / 3x3 region and drops exactly ONE item (`ObjectDrop::spawn_center_px`
+  gives the rack furniture its C# 48x48 rect centre, +24/+24, keyed on 2699 —
+  the same tile kind's held-item drop keeps the 32x32 +16). The 470/475
+  teardown runs the C# 2x3 / 3x4 kill loop, so a direct break leaves no
+  hanging cells. Deviations: those region loops use the bare `remove_tile`
+  (no per-cell dust/sound/reframe the C# `KillTile` loop gives), and a
+  470/475 re-entry would need the C# `destroyObject` early return — currently
+  unreachable because no 470/475 check arm / `CheckPlan` exists.
+  The dropped TE item has no `prefix` slot on `ObjectDrop` (a documented
+  deviation, `kill.rs` `ObjectDrop.item`), and `stack` is always 1 in the C#.
+  The draw-side `collect_te_points` carries one dedupe set per `te_anchor`
+  kind (six, the jar included), mirroring the C# per-kind dictionaries.
 
 ## Logic gates (M7-WIRE-4)
 

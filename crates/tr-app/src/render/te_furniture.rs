@@ -15,8 +15,9 @@
 //! (S1-G-1e) pattern. Intended call sites:
 //! * [`collect_te_points`] — the `CacheSpecialDraws_Part1` legacy-point
 //!   collection over the view rect (`TileDrawing.cs:4152-4247`); the C#
-//!   caches the `TileEntityType<T>.Find` result per anchor point in five
-//!   dictionaries (`:82-94`), the port dedupes per kind in first-seen order.
+//!   caches the `TileEntityType<T>.Find` result per anchor point in one
+//!   dictionary per TE kind (`:82-94` + the jar's `:4185`), the port dedupes
+//!   per kind in first-seen order.
 //! * [`item_frame_icon`] / [`food_platter_draw`] / [`weapons_rack_te_icon`]
 //!   — the `DrawSpecialTilesLegacy` arms (`TileDrawing.cs:7951-8000`), fed
 //!   by the collected points; the 334 weapon-rack DISPLAY decode stays in
@@ -57,10 +58,10 @@ use crate::render::special_tiles::xna_scale_color;
 // CacheSpecialDraws_Part1 — the TE anchor points (TileDrawing.cs:4154-4247)
 // ---------------------------------------------------------------------------
 
-/// The Part1 anchor decode for the five furniture TE tiles: the special
+/// The Part1 anchor decode for the six furniture TE tiles: the special
 /// point is the entity's top-left cell, stepped back off the frame grid.
 /// `None` for every other tile type. The frame inputs are the DRAW DATA's
-/// `tileFrameX/Y` (`TileDrawing.cs:4152`); none of these five kinds animates
+/// `tileFrameX/Y` (`TileDrawing.cs:4152`); none of these six kinds animates
 /// its frame, so the tile's own `frame_x/frame_y` feed it.
 pub(crate) fn te_anchor(
     tile_kind: u16,
@@ -85,6 +86,18 @@ pub(crate) fn te_anchor(
         470 => Some((TeKind::DisplayDoll, x - fx % 36 / 18, y - fy % 54 / 18)),
         // TileDrawing.cs:4234-4247 — the 3x4 hat rack, 54x72 grid.
         475 => Some((TeKind::HatRack, x - fx % 54 / 18, y - fy % 72 / 18)),
+        // TileDrawing.cs:4174-4183 — the 1x2 Dead-Cells display jar: the
+        // special point steps back when `frameX % 18` / `frameY % 36` are
+        // non-zero. The `KillTile` decoder (`te_break_origin`,
+        // `WorldGen.cs:63664`) reads `% 18 / 18` / `% 32 / 18`; both land on
+        // the same anchor for the valid 0/18 frames of the 1x2 grid (before
+        // this arm the draw side returned `None` and the jar never got a
+        // special legacy point).
+        698 => Some((
+            TeKind::DeadCellsDisplayJar,
+            x - i32::from(fx % 18 != 0),
+            y - i32::from(fy % 36 != 0),
+        )),
         _ => None,
     }
 }
@@ -94,7 +107,8 @@ pub(crate) fn te_anchor(
 /// `TileDrawing.cs:4165` — a MISS is cached too), and only a
 /// `TileEntityType<T>.Find != -1` hit adds the special legacy point
 /// (`AddSpecialLegacyPoint`, `:4170`). First-seen row-major order is the
-/// dictionary insertion order the `DrawEntities_*` walks iterate.
+/// dictionary insertion order the `DrawEntities_*` walks iterate. One set per
+/// `te_anchor` kind (the six: item frame, platter, rack, doll, hat rack, jar).
 pub(crate) fn collect_te_points(
     world: &World,
     x0: i32,
@@ -102,7 +116,7 @@ pub(crate) fn collect_te_points(
     y0: i32,
     y1: i32,
 ) -> Vec<(TeKind, i32, i32)> {
-    let mut seen: [HashSet<(i32, i32)>; 5] = Default::default();
+    let mut seen: [HashSet<(i32, i32)>; 6] = Default::default();
     let mut out = Vec::new();
     for ty in y0..=y1 {
         for tx in x0..=x1 {
@@ -119,6 +133,7 @@ pub(crate) fn collect_te_points(
                 TeKind::WeaponsRack => 2,
                 TeKind::DisplayDoll => 3,
                 TeKind::HatRack => 4,
+                TeKind::DeadCellsDisplayJar => 5,
                 _ => unreachable!(),
             };
             if !seen[slot].insert((ax, ay)) {
@@ -1680,6 +1695,53 @@ mod tests {
         // TileDrawing.cs:4237-4238: X % 54 / 18, Y % 72 / 18.
         assert_eq!(te_anchor(475, 12, 23, 36, 54), Some((TeKind::HatRack, 10, 20)));
         assert_eq!(te_anchor(475, 10, 20, 0, 0), Some((TeKind::HatRack, 10, 20)));
+    }
+
+    #[test]
+    fn dead_cells_jar_anchor_is_the_1x2_grid() {
+        // TileDrawing.cs:4174-4183: the `frameY % 36` cell (18) steps up, the
+        // top-left stays; `frameX % 18` never fires for a 0/18 column.
+        assert_eq!(
+            te_anchor(698, 10, 20, 0, 0),
+            Some((TeKind::DeadCellsDisplayJar, 10, 20))
+        );
+        assert_eq!(
+            te_anchor(698, 10, 21, 0, 18),
+            Some((TeKind::DeadCellsDisplayJar, 10, 20))
+        );
+    }
+
+    #[test]
+    fn collect_te_points_includes_the_dead_cells_jar() {
+        // The collector must carry a set slot for every `te_anchor` kind: the
+        // 698 arm used to hit `unreachable!()` (five sets, six kinds). Build
+        // a 1x2 jar at (10, 18) with its entity and collect over it.
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let mut w = World::new("te-jar".into(), 30, 30);
+        for x in 0..30 {
+            let i = w.index(x, 20);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        for dy in 0..2 {
+            let i = w.index(10, 18 + dy);
+            w.tiles[i] = Tile {
+                kind: 698,
+                frame_y: (dy * 18) as i16,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.tile_entities
+            .place_unchecked(TeKind::DeadCellsDisplayJar, 10, 18);
+        assert_eq!(
+            collect_te_points(&w, 9, 11, 17, 20),
+            vec![(TeKind::DeadCellsDisplayJar, 10, 18)],
+            "the jar's two cells dedupe to one anchor point"
+        );
     }
 
     #[test]

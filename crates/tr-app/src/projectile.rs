@@ -331,6 +331,11 @@ fn proj_pet_contact_refuses(p: &Projectile) -> bool {
 /// the port has no hardmode flag yet (M5-HARDFORCE).
 fn can_explode_tile(kind: u16, frame_y_variant: i32) -> bool {
     match kind {
+        // `:78642` — `TileID.Sets.BasicChest` ({21 World chest, 467
+        // Containers2}) refuses the crater; the C# reads the SET, not a pair
+        // of literals. (`Chest.cs:609-623`'s store gate then protects a
+        // stocked chest whose SUPPORT the same blast removes.)
+        21 | 467 => false,
         // `:78655-78668`: the chests, the dolls, the sensors, the other
         // untouchables.
         122 | 150 | 211 | 226 | 237 | 248 | 249 | 250 | 346 | 470 | 475 | 504 | 685 | 686 => false,
@@ -26654,10 +26659,11 @@ impl ProjectilePool {
                 if !t.active() || !can_explode_tile(t.kind, t.frame_y as i32 / 18) {
                     continue;
                 }
-                // The `KillTile` entry refuses the same three `CanKillTile`
-                // cases (`CheckTileBreakability`, `WorldGen.cs:63537-63545`
-                // вЂ” the container-above scan в†’ 2, the locked door в†’ 1); no
-                // chest store is reachable here, so that case passes.
+                // The `KillTile` entry refuses the same `CanKillTile` cases
+                // (`CheckTileBreakability`, `WorldGen.cs:62377-62461`): the
+                // container-above scan (2 - so the support cell under a chest
+                // is never dug out either; the chest CELL itself was already
+                // refused by `can_explode_tile`), the locked door (1).
                 if !tr_core::edit::can_kill_tile(world, tx, ty, |_, _| false) {
                     continue;
                 }
@@ -81152,5 +81158,119 @@ mod bug28_star_dust_tests {
             dusts < 400,
             "the 1-in-20 gate must not emit every tick: {dusts}"
         );
+    }
+}
+
+/// B3-4 review P1 — the bomb crater must not destroy a chest or its support.
+/// `CanExplodeTile` refuses `TileID.Sets.BasicChest` (`21`/`467`,
+/// `Projectile.cs:78642`), and the support cell under a container is refused
+/// by `CheckTileBreakability` (`WorldGen.cs:62377-62461` → the port's
+/// `can_kill_tile` container-above arm, which `explode_bomb` consults before
+/// every `kill_tile`). The `Chest.CanDestroyChest` side of the same pair — a
+/// stocked chest whose support a NON-explosion source removes — is covered by
+/// `World::stocked_chests` and its tests live in `edit/kill.rs`
+/// (`b3_4_stocked_chest_survives_a_support_break_and_467_runs`).
+#[cfg(test)]
+mod b3_explosion_tests {
+    use super::*;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    /// Place the `y = 20` floor and a style-0 2x2 `21` chest at `(10, 18)`.
+    fn chest_world(name: &str, stocked: bool) -> World {
+        let mut w = World::new(name.into(), 40, 40);
+        for x in 0..40 {
+            let i = w.index(x, 20);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        for dx in 0..2 {
+            for dy in 0..2 {
+                let i = w.index(10 + dx, 18 + dy);
+                w.tiles[i] = Tile {
+                    kind: 21,
+                    frame_x: (dx * 18) as i16,
+                    frame_y: (dy * 18) as i16,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        if stocked {
+            w.stocked_chests.insert((10, 18));
+        }
+        w
+    }
+
+    /// A bomb at the chest's support row: the crater permission refuses the
+    /// chest cells and the container-above breakability refuses the support,
+    /// while unrelated floor in the radius still dies (so the blast is not a
+    /// no-op).
+    #[test]
+    fn b3_4_bomb_does_not_destroy_a_stocked_chest() {
+        assert!(!can_explode_tile(21, 0), "21 World chest");
+        assert!(!can_explode_tile(467, 0), "467 Containers2");
+        // Nearby furniture is still blastable — the refusal is per chest.
+        assert!(can_explode_tile(1, 0), "plain stone");
+
+        let mut w = chest_world("b3", true);
+        let mut projs = ProjectilePool::new();
+        projs.slots[0] = Projectile {
+            active: true,
+            kind: BOMB,
+            pos: Vec2::new(10.0 * TILE_PX, 20.0 * TILE_PX),
+            w: 32.0,
+            h: 32.0,
+            ..Default::default()
+        };
+        projs.explode_bomb(0, &mut w, &mut []);
+
+        // The blast centre is tile (11, 21) with radius 4; (8, 20) is inside
+        // and clear of the chest, so its death proves the crater ran.
+        assert!(
+            w.tile(8, 20).is_some_and(|t| !t.active()),
+            "the blast dug the open floor"
+        );
+        for x in 10..=11 {
+            for y in 18..=19 {
+                assert!(
+                    w.tile(x, y).is_some_and(|t| t.active() && t.kind == 21),
+                    "the chest ({x}, {y}) survives the blast"
+                );
+            }
+            assert!(
+                w.tile(x, 20).is_some_and(|t| t.active() && t.kind == 1),
+                "the support under the chest at ({x}, 20) survives"
+            );
+        }
+    }
+
+    /// The same crater must not eat an EMPTY chest either: `BasicChest` is
+    /// unconditional in `CanExplodeTile` (`Projectile.cs:78642`), the stock
+    /// store plays no part in the crater permission.
+    #[test]
+    fn b3_4_bomb_does_not_destroy_an_unstocked_chest() {
+        let mut w = chest_world("b3-neg", false);
+        let mut projs = ProjectilePool::new();
+        projs.slots[0] = Projectile {
+            active: true,
+            kind: BOMB,
+            pos: Vec2::new(10.0 * TILE_PX, 20.0 * TILE_PX),
+            w: 32.0,
+            h: 32.0,
+            ..Default::default()
+        };
+        projs.explode_bomb(0, &mut w, &mut []);
+
+        for x in 10..=11 {
+            for y in 18..=19 {
+                assert!(
+                    w.tile(x, y).is_some_and(|t| t.active() && t.kind == 21),
+                    "the empty chest ({x}, {y}) survives too"
+                );
+            }
+        }
     }
 }
