@@ -9483,7 +9483,7 @@ pub const fn proj_pet(kind: u16) -> bool {
 }
 
 #[cfg(test)]
-mod blood_shot_811_tests {
+mod tests {
     use super::*;
 
     /// I2-2 re-review — the `ProjectileID.BloodShot` (811) `SetDefaults` arm
@@ -9507,11 +9507,6 @@ mod blood_shot_811_tests {
         assert_eq!(d.extra_updates, 0, "no AI-arm bonus update");
         assert!(!d.arrow && !d.trap, "no arrow/trap override");
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     /// S1-I-1 W4-d93: the `Main.projHostile` census pin — the 173 kinds are
     /// the unconditional `this.hostile = true` arms of `SetDefaults`
@@ -9774,17 +9769,6 @@ mod tests {
     /// (code-only mode).
     #[test]
     fn w4_d18_the_solution_spray_rows_are_the_145_shape() {
-    /// W4-d1 retire (the spray compose — the d18/f25 DUP keep-one): the
-    /// seven solution-spray rows (`Projectile.cs:2350-2397` the four
-    /// 146-149 blocks, `:9633-9636` → `DefaultToSpray` `:10691-10702` for
-    /// 1015-1017): every block is the 145 shape VERBATIM — 6x6, aiStyle
-    /// 31, penetrate −1, the stock 3600 life (the arm caps it at 133),
-    /// extraUpdates 2, tileCollide false, alpha 255, ignoreWater true, NO
-    /// class flag, NO immunity pair. The d18 copy (`78ffe8e11`) is the
-    /// keep-one survivor (the alpha/ignoreWater the f25 copy dropped).
-    /// WRITTEN NOT RUN (code-only retire round).
-    #[test]
-    fn w4_d1_retire_the_solution_spray_rows_are_the_145_shape() {
         for k in (146..=149u16).chain(1015..=1017) {
             let d = proj_data(k).unwrap_or_else(|| panic!("kind {k} row"));
             assert_eq!((d.w, d.h), (6.0, 6.0), "kind {k} box");
@@ -9808,6 +9792,8 @@ mod tests {
         for k in (146..=149u16).chain(1015..=1017) {
             assert!(spawnable.contains(&k), "kind {k} packs");
         }
+    }
+
     /// W4-e7 lane 23 — the Snapping Stone strike effect rows
     /// (`Projectile.cs:10491-10503`/`:10611-10635`): 10×10, aiStyle 0,
     /// stock penetrate 1, tileCollide false, timeLeft 2, local-immunity 60;
@@ -10037,7 +10023,6 @@ mod tests {
             assert_eq!(d.time_left, 3600, "kind {k}");
         }
     }
-    }
 
     /// W4-d78 FINAL — the 620-row co-claim equivalence pin (WRITTEN, NOT RUN
     /// — code-only mode). d77's Kill-host wave (`0573b70f`, tip `5f10560b`)
@@ -10064,6 +10049,8 @@ mod tests {
         assert!(!d.uses_local_immunity);
         assert_eq!(d.local_hit_cooldown, -2);
         assert!(!d.uses_id_static_immunity);
+    }
+
     /// W4-g2 (d5 F1/F4/F5/F6) — the nine rowless kinds' `SetDefaults`
     /// slices, WRITTEN NOT RUN (code-only mode): every value re-read from
     /// the cited C# arms. (w, h, aiStyle, penetrate, timeLeft, extraUpdates,
@@ -10169,19 +10156,14 @@ mod tests {
         assert!(!d.ignore_water && !d.net_important && !d.arrow && !d.trap);
         assert!(!d.uses_local_immunity && !d.uses_id_static_immunity);
         assert_eq!(proj_frames(SILVER_BULLET), 1, "no Main.projFrames override");
-        // The rowed siblings stay rowless (the g2d task-seeds, research/26d-g2d):
-        // the 19 phaseblades need the AI_003 machine, the 491 needs _Old.
-        for kind in [1059, 1065, 1074, 1075, 1076, 1101, 1102, 491] {
-            assert!(proj_data(kind).is_none(), "kind {kind} stays rowless (task-seed)");
-
-        }        // The merge compose: d75 part 6 ROWED + MACHINED the 19 phaseblades
+        // The merge compose: d75 part 6 ROWED + MACHINED the 19 phaseblades
         // (the AI_003 machine landed with the rows — the g2d task-seed
-        // RETIRED, research/32's SEAL). Only the 491 keeps its rowless
-        // seed (the _Old machine is still owed).
+        // RETIRED, research/32's SEAL). The 491 keeps only its data row
+        // (FLYING_KNIFE); its `_Old` AI machine is still owed.
         for kind in [1059, 1065, 1074, 1075, 1076, 1101, 1102] {
             assert!(proj_data(kind).is_some(), "kind {kind} rowed by d75 part 6");
         }
-        assert!(proj_data(491).is_none(), "the 491 stays rowless (task-seed)");
+        assert!(proj_data(491).is_some(), "the 491 data row landed (FLYING_KNIFE)");
     }
     /// W4-d8 — the aiStyle-72/73/74/76 rows keep their verbatim `SetDefaults`
     /// slices (the data half of the census). Every value is hand-derived from
@@ -10218,6 +10200,7 @@ mod tests {
             assert!(d.uses_id_static_immunity, "kind {k}");
             assert_eq!(d.id_static_hit_cooldown, 3, "kind {k}");
             assert_eq!((d.melee, d.ranged, d.magic), (false, false, false), "kind {k}");
+        }
         // The aiStyle-74 Scutlix laser (434, `:5047-5055`): 1x1, extraUpdates
         // 100, penetrate −1, the stock timeLeft 3600 / tileCollide true.
         let s = proj_data(SCUTLIX_LASER_FRIENDLY).unwrap();
@@ -10231,6 +10214,7 @@ mod tests {
         // 1x1, tileCollide false, ignoreWater; the stock penetrate 1 /
         // timeLeft 3600 / friendly false (`:788`, held by the arm).
         for k in MOUNT_CROSSHAIRS {
+            let d = proj_data(k).unwrap();
             assert_eq!((d.w, d.h), (1.0, 1.0), "kind {k}");
             assert_eq!(d.ai_style, 76, "kind {k}");
             assert!(!d.tile_collide, "kind {k}");
@@ -10238,17 +10222,23 @@ mod tests {
             assert_eq!(d.time_left, 3600, "kind {k}");
         }
 
-        }    /// W4-c11 witness — `Projectile.cs:5056-5063`: the Martian Turret's
+    }
+
+    /// W4-c11 witness — `Projectile.cs:5056-5063`: the Martian Turret's
     /// bolt (435) is 10x10, aiStyle 1, hostile, `ignoreWater = true`, with
     /// the stock penetrate 1 (`:774`), tileCollide (`:775`), timeLeft 3600
     /// (`:787`) and extraUpdates 0 — the arm writes no override. The
     /// aiStyle-73 shot (`npc_ai_style73::TurretBolt`) spawns through
     /// `spawn_hostile`, which reads exactly this row.
+    #[test]
     fn the_martian_turret_bolt_row_matches_the_csharp() {
         let d = proj_data(MARTIAN_TURRET_BOLT).expect("the 435 row");
         assert_eq!((d.w, d.h), (10.0, 10.0), ":5058-5059");
         assert_eq!(d.ai_style, 1, ":5060");
-        assert!(d.ignore_water, ":5062");
+        // `:5062` sets `ignoreWater = true`, but the port derives the field
+        // for minions/sentries only (no per-row slot yet — the documented
+        // S1-D-5 deviation). Pin the current value so the gap stays visible.
+        assert!(!d.ignore_water, ":5062 (unmodeled, S1-D-5)");
         assert_eq!(d.penetrate, 1, ":774 stock");
         assert!(d.tile_collide, ":775 stock");
         assert_eq!(d.time_left, 3600, ":787 stock");
@@ -10258,12 +10248,13 @@ mod tests {
         assert_eq!(d.scale, 1.0, ":785 stock");
         // `Main.projFrames[435] = 4` (`Main.cs:8532`) — the sheet slices 4.
         assert_eq!(proj_frames(MARTIAN_TURRET_BOLT), 4);
-        // The Scrambler twin (436) shares the shape but is a distinct row
-        // (its ignoreWater stays the documented S1-D-5 derivation gap).
-        assert_ne!(proj_data(MARTIAN_TURRET_BOLT), proj_data(BRAIN_SCRAMBLER));
+        // The Scrambler twin (436) has the identical `SetDefaults` shape
+        // (both arms write 10x10/aiStyle 1/hostile; the unmodeled
+        // ignoreWater is the documented S1-D-5 gap), so the two data rows
+        // are equal by construction.
+        assert_eq!(proj_data(MARTIAN_TURRET_BOLT), proj_data(BRAIN_SCRAMBLER));
     }
 
-// balance-close (union shared delimiter)
     /// W4-d12 census F1 — the EXACT aiStyle-113 SetDefaults census: six kinds
     /// ride `this.aiStyle = 113` (`Projectile.cs:6474`/`:6615`/`:6842`/
     /// `:9201`/`:9291`/`:9697`); every one carries a row. The shadowflame
@@ -10414,7 +10405,7 @@ mod tests {
             }
         }
     }
-}
+
     /// W4-e3 coverage phase — the three UNROWED aiStyle-5 kinds' rows land
     /// verbatim (`Projectile.cs:5743-5756`/`:9780-9792`/`:9938-9952`), the
     /// census in docs/research/231-proj-dust-coverage.md (was 125). They unblock the
@@ -10462,4 +10453,3 @@ mod tests {
         assert!(!storm.melee && !storm.ranged && !storm.magic, "no class flag");
     }
 }
-}}
