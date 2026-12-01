@@ -2554,6 +2554,44 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         let d = mouse_world - Vec2::new(cx, cy);
         app.swing_aim = d.y.atan2(d.x);
     }
+    // `Player.cs:51137-51172` - the Princess Weapon (5065) use-time sparkle,
+    // the tail of `ItemCheck_ApplyUseStyle`'s useStyle-5 arm (F3-9). The
+    // caller already ran the `:42814` itemAnimation decay, so `ticks_of
+    // (app.swing)` is the post-decrement counter the `%2`/`%4` gates read.
+    // The useStyle-5 staff grip is `MountedCenter + (itemRotation
+    // .ToRotationVector2() * 6f * direction).Floor()` (`:51127-51136`).
+    if app.swing > 0.0 {
+        let held = app.inventory[app.selected];
+        if held.count > 0
+            && held.kind == 5065
+            && registry::get(held.kind).is_some_and(|d| d.use_style == 5)
+        {
+            if let Some(p) = app.player.as_ref() {
+                let facing = p.facing;
+                let (mcx, mcy) = p.mounted_center();
+                let full_rotation = p.full_rotation;
+                let velocity = Vec2::new(p.vx, p.vy);
+                let item_rotation =
+                    crate::player::item_rotation_for_aim(app.swing_aim, facing, full_rotation);
+                let rot_vec = crate::orchestrator_dust::to_rotation_vector2(item_rotation);
+                let direction = facing as f32;
+                let item_location = Vec2::new(mcx, mcy) + (rot_vec * 6.0 * direction).floor();
+                let item_animation = ticks_of(app.swing) as i32;
+                let spawn_ctx = app.spawn_ctx();
+                crate::player::princess_weapon_use_fx(
+                    item_animation,
+                    item_location,
+                    item_rotation,
+                    direction,
+                    velocity,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                );
+            }
+        }
+    }
     // `Player.releaseUseItem = !controlUseItem` runs every tick
     // (`Player.cs:42829`), so the press/release edges stay current even on
     // frames where the cursor is over the HUD or a panel. The *previous*

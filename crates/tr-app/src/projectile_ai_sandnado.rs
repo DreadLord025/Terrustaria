@@ -113,12 +113,14 @@ impl Projectile {
     /// `local_owner` gates that test (`owner == Main.myPlayer`). The
     /// movement is the dispatch's free integrate (`tileCollide = false`,
     /// `UpdatePosition` `:20445`); the arm sets the box + Centre itself.
-    pub(crate) fn ai_sandnado(
+    pub(crate) fn ai_sandnado_dust(
         &mut self,
         world: &World,
         player: Option<&Player>,
         rng: &mut dyn DropRng,
         local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // `:36000-36004` — the life cap: 900, the hostile 657's 300.
         let num956 = if self.kind == SANDNADO_HOSTILE { 300.0f32 } else { 900.0 };
@@ -194,25 +196,31 @@ impl Projectile {
         if !(self.ai[0] < num956 - 120.0) {
             return;
         }
-        // `:36064-36084` — the single tail dust (the module doc's census).
-        for _ in 0..1 {
-            let value13 = -0.5f32;
-            let value14 = 0.9f32;
-            let amount3 = rng.next_float(); // `:36068`
-            let mut vector160 = Vec2::new(
-                math_helper_lerp(0.1, 1.0, rng.next_float()), // `:36069`
-                math_helper_lerp(value13, value14, amount3),
-            );
-            vector160.x *= math_helper_lerp(2.2, 0.6, amount3);
-            vector160.x *= -1.0;
-            let vector161 = Vec2::new(6.0, 10.0);
-            let _vector162 = vector158 + vector159 * vector160 * 0.5 + vector161;
-            // The dust body is skipped; the conditional velocity draws stay.
-            if vector160.x > -1.2 {
-                let _ = rng.next_float(); // `:36081` velocity X
-            }
-            let _ = rng.next_float(); // `:36083` velocity Y
-        }
+        // `:36064-36084` — the single tail dust re-armed on the live pool
+        // (F8-1): the emitters own the amount-first / conditional-X /
+        // unconditional-Y draw order.
+        crate::proj_trail_dust::trail_656(vector158, vector159, rng, dust, dust_ctx, world);
+    }
+
+    /// Dust-free test wrapper (the pre-wiring 4-arg signature).
+    #[cfg(test)]
+    pub(crate) fn ai_sandnado(
+        &mut self,
+        world: &World,
+        player: Option<&Player>,
+        rng: &mut dyn DropRng,
+        local_owner: u8,
+    ) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_sandnado_dust(world, player, rng, local_owner, &mut dust, &ctx);
     }
 }
 
@@ -323,6 +331,9 @@ mod w4_d13_style127_tests {
         // amount3 = 0 → X = lerp(0.1,1,0)=0.1 × lerp(2.2,0.6,0)=2.2 × -1
         // = -0.22 > -1.2 → the velocity-X draw fires. 4 floats total.
         assert_eq!(rng.floats, 4, "the two lerps + velocity X + velocity Y");
-        assert!(rng.ranges.is_empty(), "no range draws on this path");
+        // F8-1: the type-269 dust now spawns on the live pool, so its
+        // `Dust.NewDust` internals ride the same stream (6 range draws) plus
+        // the type-269 per-type tweak's `Next(-10, 6)` (7 total).
+        assert_eq!(rng.ranges.len(), 7, "the pool internals + the 269 tweak");
     }
 }

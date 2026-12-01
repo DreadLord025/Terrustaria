@@ -451,6 +451,96 @@ pub fn item_rotation_for_aim(aim: f32, facing: i32, full_rotation: f32) -> f32 {
     aim + mirrored - full_rotation
 }
 
+/// `ItemCheck_ApplyUseStyle`'s Princess Weapon (5065) use-time sparkle
+/// (`Player.cs:51137-51172`) - F3-9. `itemAnimation` is the POST-decrement
+/// swing counter (the caller runs the `:42808` decay first); the `%2` arm
+/// spawns one type-267 dust at `itemLocation + itemRotation.ToRotationVector2()
+/// * 38f * direction` and a white `Dust.CloneDust` copy of it, the `%4` arm
+/// fires the `PrincessWeapon` particle request. Every draw rides the caller's
+/// `UpdatePlayers` stream in the C# statement order: the `Dust.NewDust`
+/// internals, `NextVector2Circular(10,10)`, `NextFloat`, `NextVector2Circular
+/// (1,1)`, the clone's `Dust.NewDust` internals, then the `%4`
+/// `NextVector2Circular(2,2)` + the particle body (`Dust.cs:258-290` is the
+/// `CloneDust` seam).
+pub(crate) fn princess_weapon_use_fx(
+    item_animation: i32,
+    item_location: Vec2,
+    item_rotation: f32,
+    direction: f32,
+    velocity: Vec2,
+    rng: &mut tr_core::UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    ctx: &tr_core::particles::SpawnCtx,
+    world: &World,
+) {
+    // `:51140-51141` - `vector3 = itemLocation + rotVec * 38f * direction`,
+    // `vector4 = rotVec * 5f * direction`.
+    let rot_vec = crate::orchestrator_dust::to_rotation_vector2(item_rotation);
+    let vector3 = item_location + rot_vec * 38.0 * direction;
+    let vector4 = rot_vec * 5.0 * direction;
+    if item_animation % 2 == 0 {
+        // `:51142-51145` - the type-267 dust with `Main.hslToRgb(0.92f, 1f,
+        // 0.5f)` (alpha 255, the byte-exact banker's-rounded palette).
+        let [r, g, b, a] = crate::ui::color::hsl_to_rgb(0.92, 1.0, 0.5, 255);
+        let color = tr_core::particles::Color::new(r, g, b, a);
+        let idx = dust.new_dust(
+            &mut crate::proj_trail_dust::DustDraw(rng),
+            ctx,
+            world,
+            vector3,
+            0,
+            0,
+            267,
+            0.0,
+            0.0,
+            0,
+            color,
+            1.0,
+        );
+        {
+            let d = dust.slot_mut(idx);
+            // `:51146` - the position rewrite.
+            d.position = vector3
+                - velocity
+                + crate::orchestrator_dust::next_vector2_circular(rng, 10.0, 10.0);
+            d.no_gravity = true;
+            d.scale = 0.3;
+            // `:51150` - `fadeIn = Main.rand.NextFloat() * 1.2f`.
+            d.fade_in = rng.next_float() * 1.2;
+            // `:51151` - the velocity rewrite.
+            d.velocity =
+                crate::orchestrator_dust::next_vector2_circular(rng, 1.0, 1.0) + velocity;
+        }
+        // `:51152-51158` - `if (num19 != 6000)` the white clone.
+        if idx != tr_core::particles::DUST_SENTINEL {
+            let cidx = dust.clone_dust(
+                &mut crate::proj_trail_dust::DustDraw(rng),
+                ctx,
+                world,
+                idx,
+            );
+            let d = dust.slot_mut(cidx);
+            d.scale /= 2.0;
+            d.fade_in *= 0.85;
+            d.color = tr_core::particles::Color::new(255, 255, 255, 255);
+        }
+    }
+    if item_animation % 4 == 0 {
+        // `:51161-51170` - `MovementVector = vector4 * 0.1f + NextVector2Circular
+        // (2f, 2f) + velocity`, then the `PrincessWeapon` particle body.
+        let movement = vector4 * 0.1
+            + crate::orchestrator_dust::next_vector2_circular(rng, 2.0, 2.0)
+            + velocity;
+        let settings = crate::orchestrator_dust::OrchestraSettings {
+            position: vector3,
+            movement,
+            info: 0,
+            invoker: 0,
+        };
+        crate::orchestrator_dust::princess_weapon(&settings, rng, dust, ctx, world);
+    }
+}
+
 /// `Player.GetAdjustedItemScale` (`Player.cs:42566-42574`): `item.scale`,
 /// times 1.1 while `meleeScaleGlove` and the item is melee
 /// (`ApplyMeleeScale`, `:42576-42582`). The port carries no
@@ -40074,5 +40164,175 @@ mod w4_f3_carpet_tests {
         assert_eq!(p.vy, 4.0);
         let b = p.take_wall_dust().expect("the down-drop puff is ungated");
         assert!(!b.rat_mount, "no Rat halver on the Wallslide arms");
+    }
+}
+
+// ===== F3-9: the Princess Weapon (5065) use-time sparkle =====
+#[cfg(test)]
+mod princess_weapon_use_tests {
+    use super::*;
+    use tr_core::particles::{DustPool, SpawnCtx};
+    use tr_core::UnifiedRandom;
+
+    fn world_ctx() -> (World, SpawnCtx) {
+        let world = World::new("test".into(), 100, 100);
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        (world, ctx)
+    }
+
+    /// The number of `UnifiedRandom` samples a run consumed: advance a twin
+    /// until it re-aligns with the post-run state.
+    fn draws_taken(before: &UnifiedRandom, after: &UnifiedRandom) -> usize {
+        let mut probe = before.clone();
+        let mut n = 0;
+        while &probe != after && n < 4000 {
+            let _ = probe.next();
+            n += 1;
+        }
+        assert_eq!(&probe, after, "the probe never re-aligned with the live stream");
+        n
+    }
+
+    fn active_types(pool: &DustPool) -> Vec<i32> {
+        (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| pool.slot(i).active)
+            .map(|i| pool.slot(i).dust_type)
+            .collect()
+    }
+
+    #[test]
+    fn f3_9_the_princess_weapon_dusts_and_clones_on_even_animation() {
+        let (world, ctx) = world_ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(42);
+        let before = rng.clone();
+        let item_location = Vec2::new(100.0, 100.0);
+        let rotation = 0.5f32;
+        let direction = 1.0f32;
+        let velocity = Vec2::new(1.5, -0.5);
+        // anim 2 = even, not %4: exactly the dust + clone pair.
+        princess_weapon_use_fx(
+            2,
+            item_location,
+            rotation,
+            direction,
+            velocity,
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        // `Player.cs:51142-51158`: ONE type-267 NewDust + its CloneDust.
+        assert_eq!(active_types(&pool), vec![267, 267]);
+        assert_eq!(
+            draws_taken(&before, &rng),
+            17,
+            "the %2 arm: NewDust 6 + circular 2 + NextFloat 1 + circular 2 + clone NewDust 6"
+        );
+        let rot = crate::orchestrator_dust::to_rotation_vector2(rotation);
+        let vector3 = item_location + rot * 38.0 * direction;
+        let d0 = pool.slot(0);
+        // `:51146-51147`: the position rewrite (`vector3 - velocity + circular(10)`).
+        let expect_pos = {
+            let mut probe = UnifiedRandom::new(42);
+            // Skip the six `Dust.NewDust` draws of the first spawn.
+            for _ in 0..6 {
+                let _ = probe.next();
+            }
+            vector3 - velocity
+                + crate::orchestrator_dust::next_vector2_circular(&mut probe, 10.0, 10.0)
+        };
+        assert!((d0.position - expect_pos).length() < 1e-4, "the first dust position");
+        assert_eq!(d0.scale, 0.3, "`:51149` pins scale 0.3");
+        assert!(d0.no_gravity);
+        // The clone (`:51152-51158`): white, half scale, 0.85 fade.
+        let d1 = pool.slot(1);
+        assert_eq!(d1.color, tr_core::particles::Color::new(255, 255, 255, 255));
+        assert!((d1.scale - 0.15).abs() < 1e-6, "the clone halves the 0.3 scale");
+        assert!(
+            (d1.fade_in - d0.fade_in * 0.85).abs() < 1e-5,
+            "the clone 0.85 fade"
+        );
+        // `:51142` - `Main.hslToRgb(0.92f, 1f, 0.5f)`, alpha 255.
+        let [r, g, b, a] = crate::ui::color::hsl_to_rgb(0.92, 1.0, 0.5, 255);
+        assert_eq!(d0.color, tr_core::particles::Color::new(r, g, b, a));
+        assert_eq!(a, 255);
+    }
+
+    #[test]
+    fn f3_9_the_princess_weapon_is_silent_on_odd_animation() {
+        let (world, ctx) = world_ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(42);
+        let before = rng.clone();
+        princess_weapon_use_fx(
+            1,
+            Vec2::new(100.0, 100.0),
+            0.5,
+            1.0,
+            Vec2::ZERO,
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        assert!(active_types(&pool).is_empty(), "odd itemAnimation spawns nothing");
+        assert_eq!(draws_taken(&before, &rng), 0, "odd itemAnimation draws nothing");
+    }
+
+    #[test]
+    fn f3_9_the_princess_weapon_fires_the_particle_on_mod_four() {
+        let (world, ctx) = world_ctx();
+        // The particle body's own draw census (measured once, on its own pool).
+        let mut particle_rng = UnifiedRandom::new(7);
+        let particle_before = particle_rng.clone();
+        let settings = crate::orchestrator_dust::OrchestraSettings {
+            position: Vec2::new(100.0, 100.0),
+            movement: Vec2::ZERO,
+            info: 0,
+            invoker: 0,
+        };
+        let mut particle_pool = DustPool::new();
+        crate::orchestrator_dust::princess_weapon(
+            &settings,
+            &mut particle_rng,
+            &mut particle_pool,
+            &ctx,
+            &world,
+        );
+        let particle_draws = draws_taken(&particle_before, &particle_rng);
+        assert!(particle_draws > 0, "the PrincessWeapon body must draw");
+
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(42);
+        let before = rng.clone();
+        // anim 4 = even AND %4: the pair, then the particle request.
+        princess_weapon_use_fx(
+            4,
+            Vec2::new(100.0, 100.0),
+            0.5,
+            1.0,
+            Vec2::ZERO,
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        assert_eq!(
+            draws_taken(&before, &rng),
+            17 + 2 + particle_draws,
+            "the %2 pair + the %4 circular(2) + the particle body"
+        );
+        // The particle spawns its own 267 sparkles after the pair.
+        let types = active_types(&pool);
+        assert!(types.len() >= 2, "the pair survives");
+        assert!(types.iter().all(|t| *t == 267), "the particle body is type 267");
     }
 }

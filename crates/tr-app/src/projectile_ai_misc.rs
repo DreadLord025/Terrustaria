@@ -1462,7 +1462,13 @@ pub(crate) fn ai_bubble(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// math, not a dust body — the port now computes `num569` and every jet
 /// vector ([`fountain_jet`]) in the C#'s order; only the dust slots
 /// themselves (position/scale/colour writes) stay with the g-lanes.
-pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+pub(crate) fn ai_fountain_dust(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     // `:30482-30489` — the tile anchor: `ai[0]`/`ai[1]` name the fountain
     // tile; a missing / inactive / non-338 tile kills the projectile.
     let tx = p.ai[0] as i32;
@@ -1476,79 +1482,83 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
         p.time_left = 0;
         return;
     }
-    // `:30490-30495` — the jet speed `num569 = 2f`, scaled by
-    // `timeLeft / 60f` below 1. The float division + compare are the C#'s
-    // exactly (`num570 < 1f`); the product feeds every jet vector below.
-    let mut jet_speed = 2.0f32;
-    let life_scale = p.time_left as f32 / 60.0;
-    if life_scale < 1.0 {
-        jet_speed *= life_scale;
-    }
-    // The per-kind dust choreographies. Each two-dust loop draws, in the
-    // C#'s order: a `NextDouble` speed-scale + a `NextDouble` rotation
-    // (the jet vector, `:30500`), the red 420 / rainbow 422 `Next(5)`
-    // colour pick (`:30522`/`:30590`), a `NextDouble` dust scale
-    // (`:30503`) and a `Next(-2, 3)` position jitter (`:30509`). The dust
-    // BODIES skip; the `Dust.NewDust` internal rolls go with the dust pool
-    // (the module's RNG note). The jet vectors are COMPUTED (the sweep's
-    // gameplay-math port); their consumers are the skipped dust slots.
+    // The per-kind dust choreographies are the g64 lane's emitters
+    // (`proj_trail_dust::trail_419/420/421/422`), re-armed on the live
+    // pool in the C# statement order (`:30496-30603`).
     match p.kind {
         419 => {
             // `:30496-30515` — the yellow: two dust-222, the ±π/2 rotation.
-            for _ in 0..2 {
-                let _jet = fountain_jet(jet_speed, 1.5707963705062866, rng);
-                let _ = rng.next_double(); // the dust scale (`:30503`)
-                let _ = rng.next_range(-2, 3); // the position jitter (`:30509`)
-            }
+            crate::proj_trail_dust::trail_419(
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                p.time_left,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         420 => {
             // `:30516-30541` — the red: two dust-219 (1-in-5 dust-222).
-            for _ in 0..2 {
-                let _jet = fountain_jet(jet_speed, 1.5707963705062866, rng);
-                let _ = rng.next_range(0, 5); // the colour pick (`:30522`)
-                let _ = rng.next_double(); // the dust scale (`:30528`)
-                let _ = rng.next_range(-2, 3); // the position jitter (`:30534`)
-            }
+            crate::proj_trail_dust::trail_420(
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                p.time_left,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         421 => {
             // `:30542-30582` — the blue: two dust-221 (the ±π/4 rotation),
             // then the timeLeft%10 burst's nine dust-222.
-            for _ in 0..2 {
-                let _jet = fountain_jet(jet_speed, 0.7853981852531433, rng);
-                let _ = rng.next_double(); // the dust scale (`:30549`)
-                let _ = rng.next_range(-2, 3); // the position jitter (`:30555`)
-            }
-            if p.time_left % 10 == 0 {
-                // `:30563` — the burst's shared speed scale.
-                let burst_scale = 0.85 + rng.next_double() as f32 * 0.2;
-                for spoke in 0..9 {
-                    // `:30566` — the deterministic spoke fan:
-                    // `((spoke - 4) / 5f, -num569 * num578)`.
-                    let _jet = Vec2::new(
-                        (spoke - 4) as f32 / 5.0,
-                        (0.0 - jet_speed) * burst_scale,
-                    );
-                    // `:30569`/`:30575` — per burst dust: the scale draw +
-                    // the position jitter.
-                    let _ = rng.next_double();
-                    let _ = rng.next_range(-2, 3);
-                }
-            }
+            crate::proj_trail_dust::trail_421(
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                p.time_left,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         422 => {
             // `:30583-30603` — the rainbow: two dust-(219 + Next(5)).
-            for _ in 0..2 {
-                let _jet = fountain_jet(jet_speed, 1.5707963705062866, rng);
-                let _ = rng.next_range(0, 5); // the colour offset (`:30590`)
-                let _ = rng.next_double(); // the dust scale (`:30592`)
-                let _ = rng.next_range(-2, 3); // the position jitter (`:30598`)
-            }
+            crate::proj_trail_dust::trail_422(
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                p.time_left,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         _ => {}
     }
     // The movement: the row keeps `tileCollide = true`, but the fountain
     // sits still (velocity 0) on its anchor tile — the dispatch's
     // `kill_step` integrates the zero velocity (no move, no kill).
+}
+
+/// Dust-free test wrapper (the pre-wiring signature): scratch pool + ctx.
+#[cfg(test)]
+pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    let mut dust = tr_core::particles::DustPool::new();
+    let ctx = tr_core::particles::SpawnCtx {
+        game_menu: false,
+        game_paused: false,
+        generating: false,
+        screen_position: Vec2::ZERO,
+        screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
+        max_dust_to_draw: 6000,
+    };
+    ai_fountain_dust(p, world, rng, &mut dust, &ctx);
 }
 // W4-d16 тАФ projectile aiStyles 151-160 MINUS 156/164 (task/W4-a9 owns those
 // two). The census found 157/158 already armed (projectile.rs's
@@ -4438,9 +4448,16 @@ mod tests {
         let mut rng3 = census();
         ai_fountain(&mut p3, &w, &mut rng3);
         assert!(p3.active, "the 338 anchor keeps it alive");
-        // The yellow 419: two dusts × (3 NextDouble + 1 Next(-2,3)).
+        // The yellow 419: two dusts × (3 doubles + the pool's 6 internals +
+        // the Next(-2,3) jitter). F8-1: the emitter now spawns on the live
+        // pool, so the `Dust.NewDust` internals are on this stream too.
         assert_eq!(rng3.doubles, 6, "two dusts × 3 doubles (`:30500/30503`)");
-        assert_eq!(rng3.ranges, vec![(-2, 3), (-2, 3)], "the position jitters");
+        assert_eq!(rng3.ranges.len(), 14, "2 × (6 internals + the jitter)");
+        assert_eq!(
+            rng3.ranges.iter().filter(|r| **r == (-2, 3)).count(),
+            2,
+            "the one position jitter per dust"
+        );
     }
 
     /// Style 73 (`:30516-30603`): the red 420 / rainbow 422 add the
@@ -4450,15 +4467,26 @@ mod tests {
     fn w4_d8_the_fountain_per_kind_dust_census() {
         let mut w = world();
         put(&mut w, 100, 50, 338);
-        // The red 420: two dusts × (3 doubles + Next(5) + Next(-2,3)).
+        // The red 420: two dusts × (3 doubles + the Next(5) colour + the
+        // pool's 6 internals + the Next(-2,3) jitter). F8-1 wires the
+        // emitter onto the live pool.
         let mut red = proj(420);
         red.ai[0] = 100.0;
         red.ai[1] = 50.0;
         let mut rng = census();
         ai_fountain(&mut red, &w, &mut rng);
         assert_eq!(rng.doubles, 6, "the red's two dusts × 3 doubles");
-        assert_eq!(rng.ranges, vec![(0, 5), (-2, 3), (0, 5), (-2, 3)],
-            "the colour pick + jitter per dust (`:30522/30534`)");
+        assert_eq!(rng.ranges.len(), 16, "2 × (colour + 6 internals + jitter)");
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (0, 5)).count(),
+            2,
+            "the colour pick per dust (`:30522`)"
+        );
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (-2, 3)).count(),
+            2,
+            "the jitter per dust (`:30534`)"
+        );
         // The rainbow 422: the same shape (the colour offset).
         let mut rain = proj(422);
         rain.ai[0] = 100.0;
@@ -4466,19 +4494,25 @@ mod tests {
         let mut rng2 = census();
         ai_fountain(&mut rain, &w, &mut rng2);
         assert_eq!(rng2.doubles, 6, "the rainbow's two dusts × 3 doubles");
-        assert_eq!(rng2.ranges, vec![(0, 5), (-2, 3), (0, 5), (-2, 3)],
-            "the colour offset + jitter (`:30590/30598`)");
-        // The blue 421 at timeLeft 600 (% 10 == 0): the two-dust loop +
-        // the burst's shared scale + nine per-dust pairs.
+        assert_eq!(rng2.ranges.len(), 16, "2 × (colour + 6 internals + jitter)");
+        assert_eq!(
+            rng2.ranges.iter().filter(|r| **r == (0, 5)).count(),
+            2,
+            "the colour offset per dust (`:30590`)"
+        );
+        // The blue 421 at timeLeft 600 (% 10 == 0): the two-dust loop + the
+        // burst's shared scale + nine per-dust rings. F8-1 adds the pool
+        // internals: per ring 6 internals + 1 jitter, per dust +2 doubles.
         let mut blue = proj(421);
         blue.ai[0] = 100.0;
         blue.ai[1] = 50.0;
         assert_eq!(blue.time_left, 600, "the NewProjectile seed");
         let mut rng3 = census();
         ai_fountain(&mut blue, &w, &mut rng3);
-        // 2×3 + 1 (shared) + 9×1 = 16 doubles; 2 + 9 = 11 jitters.
+        // doubles: 2×3 (loop) + 1 (shared) + 9×1 (ring scales) = 16.
+        // ranges: 2×7 (loop) + 9×7 (rings) = 77.
         assert_eq!(rng3.doubles, 16, "the blue's loop + burst (`:30546-30575`)");
-        assert_eq!(rng3.ranges.len(), 11, "2 loop + 9 burst jitters");
+        assert_eq!(rng3.ranges.len(), 77, "2 loop + 9 burst × 7");
         // The blue at timeLeft 601 (% 10 != 0): no burst.
         let mut blue2 = proj(421);
         blue2.ai[0] = 100.0;
@@ -4487,7 +4521,7 @@ mod tests {
         let mut rng4 = census();
         ai_fountain(&mut blue2, &w, &mut rng4);
         assert_eq!(rng4.doubles, 6, "no burst off the %10 tick");
-        assert_eq!(rng4.ranges.len(), 2, "only the two loop jitters");
+        assert_eq!(rng4.ranges.len(), 14, "only the two loop dusts");
     }
 
     /// W4-d8 DOC-SWEEP (1) — the jet-speed math (`:30490-30495` +
@@ -4530,9 +4564,14 @@ mod tests {
         ai_fountain(&mut p, &w, &mut rng3);
         assert!(p.active, "the anchor holds");
         // The census count is unchanged by the math port (the draws were
-        // already kept): two dusts × 3 doubles + 2 jitters.
+        // already kept): two dusts × 3 doubles + the pool internals.
         assert_eq!(rng3.doubles, 6, "the math port keeps the draw census");
-        assert_eq!(rng3.ranges, vec![(-2, 3), (-2, 3)], "the jitters");
+        assert_eq!(rng3.ranges.len(), 14, "2 × (6 internals + the jitter)");
+        assert_eq!(
+            rng3.ranges.iter().filter(|r| **r == (-2, 3)).count(),
+            2,
+            "the jitters"
+        );
         // The scaled jet itself: (0, -1.0 * 0.85) spun by -π/4.
         let mut rng4 = census();
         let jet_s = fountain_jet(1.0, 1.5707963705062866, &mut rng4);

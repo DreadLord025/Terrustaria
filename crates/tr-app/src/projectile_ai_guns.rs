@@ -88,13 +88,15 @@ fn rects_intersect(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32
 /// drains them into item spawns). `old_velocity` is NOT read here — the
 /// death kick writes `velocity` itself and the death hook distinguishes
 /// the scale death by `scale <= 0` (see `projectile_gun_splash.rs`).
-pub(crate) fn gun_stream(
+pub(crate) fn gun_stream_dust(
     p: &mut Projectile,
     world: &mut World,
     npcs: &mut [Npc],
     mut player: Option<&mut crate::player::Player>,
     local_owner: u8,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> Vec<tr_core::edit::ObjectDrop> {
     let mut drops = Vec::new();
     // `:28996-29002` — the scale decay; at <= 0 the ×5 kick, the
@@ -224,15 +226,29 @@ pub(crate) fn gun_stream(
         }
         // `:29158-29303` — the per-kind dust draws (the bodies skip).
         match p.kind {
-            WATER_GUN | SLIME_GUN => {
-                // 6 dusts × 3 `Next(2)` alpha gates, then the `Next(4)`
-                // extra-dust gate (its body draws nothing explicit).
+            WATER_GUN => {
+                // `:29158-29196` — the 358's dust body lives on the g63 lane
+                // (kind <= 400); only the draw census stays here.
                 for _ in 0..6 {
                     for _ in 0..3 {
                         let _ = rng.next_range(0, 2);
                     }
                 }
                 let _ = rng.next_range(0, 4);
+            }
+            SLIME_GUN => {
+                // `:29197-29233` — the 406's six-dust body + the `Next(4)`
+                // seventh-dust gate, re-armed on the live pool (F8-1).
+                crate::proj_trail_dust::trail_406(
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    p.vel,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
             }
             SHIMMER_GUN_STREAM => {
                 // 6 dusts × [3 `Next(2)` + the `Next(6)` colour], then the
@@ -267,6 +283,29 @@ pub(crate) fn gun_stream(
         p.time_left = 0;
     }
     drops
+}
+
+/// The dust-free test wrapper (the pre-wiring signature): a scratch pool +
+/// permissive ctx so the draw-census witnesses assemble unchanged.
+#[cfg(test)]
+pub(crate) fn gun_stream(
+    p: &mut Projectile,
+    world: &mut World,
+    npcs: &mut [Npc],
+    player: Option<&mut crate::player::Player>,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) -> Vec<tr_core::edit::ObjectDrop> {
+    let mut dust = tr_core::particles::DustPool::new();
+    let ctx = tr_core::particles::SpawnCtx {
+        game_menu: false,
+        game_paused: false,
+        generating: false,
+        screen_position: Vec2::ZERO,
+        screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
+        max_dust_to_draw: 6000,
+    };
+    gun_stream_dust(p, world, npcs, player, local_owner, rng, &mut dust, &ctx)
 }
 
 /// (W4-d6 residual 8: the `Kill()` dust census stub that sat here —
@@ -389,9 +428,16 @@ mod tests {
         let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
         assert_eq!(p.ai[0], 34.0);
         assert!((p.vel.y - 0.1).abs() < 1e-6, "the >30 gravity");
-        // The armed 406 tick draws 18 Next(2) + one Next(4).
-        assert_eq!(rng.ranges.len(), 3 * 19, "three armed ticks");
-        assert_eq!(rng.ranges[18], (0, 4), "the extra-dust gate closes the tick");
+        // The armed 406 tick now spawns the six-box flame on the live pool
+        // (F8-1): 6 dusts × (6 NewDust internals + 3 `Next(2)` alpha) = 54,
+        // then the `Next(4)` seventh gate, then its 6 internals = 61.
+        assert_eq!(rng.ranges.len(), 3 * 61, "three armed ticks");
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (0, 4)).count(),
+            3,
+            "the seventh-dust gate closes each tick"
+        );
+        assert_eq!(rng.ranges[54], (0, 4), "the gate after the six-box loop");
     }
 
     #[test]

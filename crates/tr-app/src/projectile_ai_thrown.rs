@@ -187,14 +187,18 @@ pub(crate) fn molotov_step(
     // `:30189-30221` — the `alpha == 0` dust window. The 399's fire dust
     // (`flag34`, `:30191-30207`) draws nothing at the call site — skipped.
     if p.alpha == 0 && flag35 {
-        // `:30209-30220` — the Ale's 2× dust 4: per dust the `NextFloat` lerp
-        // (`:30213`), the `NextFloat` scale (`:30215`) and the `SelectRandom`
-        // colour pick (`Next(2)`, `:30218`) — three kept draws, bodies skipped.
-        for _ in 0..2 {
-            let _ = rng.next_float(); // the Lerp(-8, 8) offset
-            let _ = rng.next_float(); // the 0.8 - NextFloat*0.2 scale
-            let _ = rng.next_range(0, 2); // SelectRandom(white, gold)
-        }
+        // `:30209-30220` — the Ale's ember pair re-armed on the live pool
+        // (F8-1); the emitter owns the 3-draw order per dust.
+        let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        crate::proj_trail_dust::trail_669(
+            c,
+            p.rot,
+            p.direction,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
     }
     // `:30189-30207` — W4-g63: the 399's `alpha == 0` fire dust RE-ARMED
     // (flag34; the 669's flag35 block is kind > 400, W4-g64's).
