@@ -9622,12 +9622,13 @@ impl Projectile {
 
     /// `AI()`'s aiStyle-24 arm (`Projectile.cs:25936-26014`): the per-tick
     /// `light = scale * 0.5f` write (`:25953`), the rotation
-    /// `+= velocity.X * 0.2f`, the counter `ai[1]++`, the CrystalStorm 94's
-    /// Г—0.985 drag and its fade from `ai[1] > 130f` (`scale -= 0.05f`, the
-    /// kill at 0.2) вЂ” the generic kinds take Г—0.96 and fade from 15. The
-    /// per-type dust: the 94 Crystal Storm's `Next(4)` type-70 spark
-    /// (`:25956-25975`), the 1114 Daybloom shard's `Next(4)` type-57 spark
-    /// (`:25977-25991`), and none for the generic kinds.
+    /// `+= velocity.X * 0.2f`, the counter `ai[1]++`, the 1134 first-tick
+    /// 6x dust-70 burst (`:25945-25951`), the 94/1114 shared ×0.985 drag and
+    /// fade from `ai[1] > 130f` (`scale -= 0.05f`, the kill at 0.2) — the
+    /// generic kinds take ×0.96 and fade from 15. The per-type dust: the 94
+    /// Crystal Storm's `Next(4)` type-70 spark (`:25956-25975`), the 1114
+    /// Daybloom shard's `Next(4)` type-57 spark (`:25977-25991`), and none
+    /// for the generic kinds.
     fn ai_crystal_storm_dust(
         &mut self,
         world: &World,
@@ -9640,15 +9641,23 @@ impl Projectile {
         // the int-13 Shatter play (`PlaySound(13, x, y, 0, 0.35f)` — the
         // explicit Style 0, volumeScale 0.35, `LegacySoundPlayer.cs:783-792`:
         // NO draws) gated on `ai[0] == 0f` — the Chik's four `ai0 = 1`
-        // followers latch silently, only the lead shard shatters. The 6×
-        // dust 70 burst stays SKIPPED: its six `Dust.NewDust(...,70)` calls
-        // would draw 36 samples (6 per dust), so the first tick's stream
-        // gap remains a documented deviation (not this round's site).
+        // followers latch silently, only the lead shard shatters. The
+        // `:25945-25951` 6x dust-70 burst is WIRED on the live pool (36
+        // `Dust.NewDust` internals, 6 per dust): 1134 is rowed (`data.rs`)
+        // and reachable, so the first tick's draws land here.
         if self.kind == CRYSTAL_SHARD_MELEE && self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
             if self.ai[0] == 0.0 {
                 self.wants_sound = Some((13, 0, self.pos.x, self.pos.y, 0.0, 0.35));
             }
+            // SINGLE SOURCE for the 1134 burst (`projectile_dust3::
+            // style24_shard_burst`); no other lane calls it.
+            let mut d3 = crate::projectile_dust3::ProjDust3 {
+                pool: dust,
+                ctx: dust_ctx,
+                rng,
+            };
+            crate::projectile_dust3::style24_shard_burst(self, world, &mut d3);
         }
         // `:25953` вЂ” the light follows the CURRENT scale, before this tick's
         // fade below (`proj_lights.rs` reads it for the frame contribution).
@@ -9683,7 +9692,9 @@ impl Projectile {
                 world,
             );
         }
-        let (drag, fade_at) = if self.kind == CRYSTAL_STORM {
+        // `:25992-26003`: the 94/1114 shard arms share the ×0.985 drag and
+        // the `ai[1] > 130f` fade (the 1134/generic kinds take ×0.96 / 15).
+        let (drag, fade_at) = if matches!(self.kind, CRYSTAL_STORM | 1114) {
             (0.985, 130.0)
         } else {
             (0.96, 15.0)
@@ -81826,6 +81837,93 @@ mod f8_1_trail_lane_wiring_tests {
             (0..tr_core::particles::DUST_SENTINEL).all(|i| !dust2.slot(i).active),
             "a missed gate spawns nothing"
         );
+    }
+
+    /// The zero stream: every range draw is 0 (all gates pass, and the
+    /// NewDust jitter/scale reads land on their base values), floats 0.
+    struct ZeroRng {
+        draws: usize,
+    }
+    impl DropRng for ZeroRng {
+        fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+            self.draws += 1;
+            0
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws += 1;
+            0.0
+        }
+    }
+
+    #[test]
+    fn f8_1_the_1134_first_tick_calls_the_shard_burst_with_36_draws() {
+        // `Projectile.cs:25945-25951`: on the first tick (`localAI[0] == 0`)
+        // the 1134 branch does 6x `Dust.NewDust(...,70)` = 36 internals,
+        // each with noGravity, velocity x2.5 and scale x0.9.
+        let world = World::new("f81_1134".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: CRYSTAL_SHARD_MELEE,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            alpha: 255,
+            ..Default::default()
+        };
+        let mut rng = ZeroRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.draws, 36, "6 x dust-70 NewDust (6 internals each)");
+        let spawned: Vec<usize> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .collect();
+        assert_eq!(spawned.len(), 6, "the six-dust burst");
+        for &i in &spawned {
+            let d = dust.slot(i);
+            assert_eq!(d.dust_type, 70);
+            assert!(d.no_gravity);
+            assert!((d.scale - 0.9).abs() < 1e-6, "the x0.9 scale");
+        }
+        assert_eq!(p.local_ai[0], 1.0, "the latch is spent");
+        // The second tick skips the burst: 1134 is a generic aiStyle-24 kind
+        // (no per-kind dust), so the stream sees zero draws.
+        let mut rng2 = ZeroRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng2, &mut dust, &ctx);
+        assert_eq!(rng2.draws, 0, "the burst is first-tick only");
+    }
+
+    #[test]
+    fn f8_1_the_1114_tail_uses_the_985_drag_and_130_fade() {
+        // `Projectile.cs:25992-26003`: 1114 shares the 94 arm's x0.985 drag
+        // and `ai[1] > 130` fade (the generic kinds keep 0.96 / 15).
+        let world = World::new("f81_1114_tail".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mk = |kind: u16, ai1: f32| Projectile {
+            active: true,
+            kind,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(10.0, 0.0),
+            scale: 1.0,
+            tile_collide: false,
+            ai: [0.0, ai1, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut p = mk(1114, 0.0);
+        p.ai_crystal_storm_dust(&world, &mut ZeroRng { draws: 0 }, &mut dust, &ctx);
+        assert!((p.vel.x - 9.85).abs() < 1e-5, "the 1114 x0.985 drag");
+        assert_eq!(p.ai[1], 1.0);
+        // ai[1] 130 -> 131 takes the first fade step (scale 1.0 -> 0.95).
+        let mut q = mk(1114, 130.0);
+        q.ai_crystal_storm_dust(&world, &mut ZeroRng { draws: 0 }, &mut dust, &ctx);
+        assert!((q.scale - 0.95).abs() < 1e-6, "the 1114 130-tick fade");
+        // Contrast: a generic aiStyle-24 kind (90 CrystalShard) keeps 0.96/15.
+        let mut g = mk(CRYSTAL_SHARD, 15.0);
+        g.ai_crystal_storm_dust(&world, &mut ZeroRng { draws: 0 }, &mut dust, &ctx);
+        assert!((g.vel.x - 9.6).abs() < 1e-5, "the generic x0.96 drag");
+        assert!((g.scale - 0.95).abs() < 1e-6, "the generic 15-tick fade");
     }
 
     #[test]

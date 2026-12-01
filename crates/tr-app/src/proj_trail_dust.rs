@@ -2068,6 +2068,8 @@ pub fn trail_1092(
 /// (1 draw even on a miss). ONE type-70 dust at the box, noGravity,
 /// velocity ×0.5, scale ×0.9; the `×0.985` drag and the `ai[1] > 130`
 /// fade below it are the caller's (the same values the generic tail uses).
+/// SINGLE SOURCE: `projectile_dust3::style24_storm_puff` delegates here, so
+/// wiring that dead lane later cannot double-spawn the 94 puff.
 pub fn trail_94(
     pos: Vec2,
     w: i32,
