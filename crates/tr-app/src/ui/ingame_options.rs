@@ -2292,6 +2292,11 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     BAR_SCALE,
                 );
                 if contains(mouse, hit) {
+                    // `:171-174`: `flag4 && rightHover != -1 && !noSound` — a
+                    // press on the TRACK ticks (`noSound` is only set by the
+                    // bar row's LABEL branch, `:409-413`, which is not this
+                    // arm).
+                    app.audio.play_menu("Menu_Tick");
                     // The grab only — the value follows in `update` while the
                     // button is held (`:422-425`).
                     app.ingame_options.right_lock = i as i32;
@@ -3323,6 +3328,29 @@ mod tests {
                 "and reads it back"
             );
         }
+    }
+
+    /// `IngameOptions.cs:171-174`: a press on a bar's TRACK plays sound 12
+    /// (`noSound` is only armed by the bar row's LABEL branch, `:409-413`).
+    #[test]
+    fn a_bar_track_click_plays_the_menu_tick() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.open();
+        let screen = Vec2::new(1600.0, 900.0);
+        // General row 1 is the Music bar (`:407`).
+        let (_rect, hit) = sliders::value_bar_rects_at(
+            bar_right_x(screen),
+            bar_center_y(screen, 0, 1),
+            BAR_SCALE,
+        );
+        let mouse = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        let before = app.audio.played_count();
+        assert!(click(&mut app, screen, mouse), "the track takes the press");
+        assert!(
+            app.audio.played_count() > before,
+            "`flag4 && rightHover != -1` → PlaySound(12)"
+        );
+        assert_eq!(app.ingame_options.right_lock, 1, "the press grabs the bar");
     }
 
     /// Every toggle flips and flips back — the C#'s `Main.x = !Main.x` arms
