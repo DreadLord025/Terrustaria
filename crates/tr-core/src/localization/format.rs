@@ -58,7 +58,9 @@ impl From<f64> for Substitution {
     }
 }
 
-/// `VariableText`: a value that contains `{Name}` / `{?Name}` / `{!Name}` tokens.
+/// `VariableText`: a value that contains `{Name}` / `{?Name}` / `{?!Name}` tokens.
+/// A bare `{!Name}` is not a token (the C# regex `{(?:\?!?)?...}` does not
+/// allow it), so it stays in the output as plain text.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct VariableText {
     /// `<original>` (`ToString()`).
@@ -123,7 +125,7 @@ impl VariableText {
     }
 
     /// `VariableText.CheckConditionsAndLoadArgs` (`VariableText.cs:73-94`):
-    /// every `{?Name}`/`{!Name}` condition must equal its required bool
+    /// every `{?Name}`/`{?!Name}` condition must equal its required bool
     /// (a missing/non-bool lookup answers false) AND every `{Name}` variable
     /// must resolve non-null. The args land in `out` in variable order.
     fn check_conditions_and_load_args(
@@ -168,7 +170,8 @@ impl VariableText {
 }
 
 /// Matches `{(?!?)?([a-zA-Z][\w\.]*)}` at `chars[start] == '{'`. Returns the marker
-/// (`""`, `"?"`, `"!"` or `"?!"`), the variable name and the index just past `}`.
+/// (`""`, `"?"` or `"?!"`), the variable name and the index just past `}`.
+/// A bare `!` is NOT a marker — `{!Name}` is plain text in the C# regex.
 fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, String, usize)> {
     let mut j = start + 1;
     let mut marker = "";
@@ -179,9 +182,6 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
             j += 1;
             marker = "?!";
         }
-    } else if chars.get(j) == Some(&'!') {
-        j += 1;
-        marker = "!";
     }
     let name_start = j;
     while let Some(c) = chars.get(j) {

@@ -4934,6 +4934,13 @@ pub struct MusicEnv {
     /// `Main.remixWorld` — the moon tail's gate bypass (`:12982`/
     /// `:12986`: the override applies at ANY depth on a remix world).
     pub remix_world: bool,
+    /// `WorldGen.drunkWorldGen` (`Main.drunkWorld`) — the first term of the
+    /// Otherworld swap gate (`Main.cs:11055`: `drunkWorld && !remixWorld &&
+    /// !getGoodWorld` → `UpdateAudio_DecideOnTOWMusic`).
+    pub drunk: bool,
+    /// `Main.getGoodWorld` (`WorldGen.getGoodWorldGen`, the For the Worthy
+    /// seed) — the swap gate's third term (`Main.cs:11055`).
+    pub get_good: bool,
     /// The moon tail's depth gate (`:12982`): `screenPosition.Y / 16 <
     /// worldSurface + 10`. The port's camera is the view CENTRE
     /// (`camera.rs:114-117`), so the caller feeds
@@ -4953,8 +4960,11 @@ pub struct MusicEnv {
     pub temple_wall: bool,
     /// `SceneMetrics.ZoneDungeon` (`:12694`).
     pub dungeon: bool,
-    /// The mushroom background: `bgStyle == 9` on the surface band
-    /// (`:12700`; `undergroundBackground` is pinned 0 in the port).
+    /// The mushroom background: `(bgStyle == 9 && Center.Y <
+    /// worldSurface*16 + screenHeight/2) || undergroundBackground == 2`
+    /// (`Main.cs:12698`, the identical expression in both ladders at
+    /// `:11975`/`:12698`). The producer feeds the live `App::ug_back.style`
+    /// for the second term.
     pub mushroom_bg: bool,
     /// `SceneMetrics.ZoneCorrupt` (`:12702`).
     pub corrupt: bool,
@@ -5048,8 +5058,11 @@ pub struct MusicSystem {
     /// `Main.dayMusic` / `Main.ugMusic`.
     day_music: u32,
     ug_music: u32,
-    /// `Main.rand` stand-in for `Main.rand.Next(2)`.
-    rng: u64,
+    /// `Main._musicSilencerCounter` (`Main.cs:11509-11521`): 0 → no silence,
+    /// ramps to 240 while a silence music box is active; every common-track
+    /// volume is scaled by `1 - (counter/240)^2` and `curMusic` only drops to
+    /// 0 at the top of the ramp.
+    music_silencer_counter: i32,
     /// `Main.lastMusicPlayed`.
     last_music_played: u32,
 }
@@ -5084,7 +5097,7 @@ impl MusicSystem {
             handle: None,
             day_music: 0,
             ug_music: 0,
-            rng: 0x9E37_79B9_7F4A_7C15,
+            music_silencer_counter: 0,
             last_music_played: 0,
         }
     }
@@ -5094,14 +5107,17 @@ impl MusicSystem {
         *MUSIC_HANDLE.lock().unwrap() = Some(handle);
     }
 
-    fn next_rand(&mut self) -> u32 {
-        // xorshift64*; only the parity of `Main.rand.Next(2)` is observable.
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as u32
+    /// `Main.cs:11055-11074`: the two ladders. A drunk, non-remix,
+    /// non-For-the-Worthy world runs `UpdateAudio_DecideOnTOWMusic`; every
+    /// other world (and the front end, which takes the normal title path)
+    /// runs `UpdateAudio_DecideOnNewMusic`. The C# `Main.swapMusic` debug
+    /// toggle that can force the normal ladder on such a world is unported.
+    fn decide_ladder(&mut self, env: MusicEnv, rand: &mut tr_core::UnifiedRandom) {
+        if !env.menu && env.drunk && !env.remix_world && !env.get_good {
+            self.decide_tow_music(env);
+        } else {
+            self.decide_new_music_rng(env, rand);
+        }
     }
 
     /// `LegacyAudioSystem.IsTrackPlaying` — a loaded sink is playing (music loops).
@@ -5110,21 +5126,45 @@ impl MusicSystem {
     }
 
     /// `Main.UpdateAudio`, minus the focus/moon-lord/ambient specials the port has
-    /// no state for. Call once per frame.
-    pub fn update(&mut self, env: MusicEnv) {
+    /// no state for. Call once per frame. `rand` is the shared `Main.rand`
+    /// stand-in (`rngs.global()`): the 1/18 and 4/31 alternates draw
+    /// `Main.rand.Next(2)` (`Main.cs:12844`/`:12951`) and therefore advance
+    /// the live stream.
+    pub fn update(&mut self, env: MusicEnv, rand: &mut tr_core::UnifiedRandom) {
         // The decision half runs wherever an audio device is absent (the
         // headless/screenshot builds decide the track and fall through), so
         // `cur_music` is observable without rodio — only the fade/volume
         // loop below needs the device.
-        self.decide_new_music(env);
+        self.decide_ladder(env, rand);
+        // `Main.cs:11076-11478`: the box chain sits in `UpdateAudio` AFTER
+        // the decision half — the box wins over every world branch including
+        // the bosses. `MusicBoxSilence` does NOT zero `newMusic` here: C#
+        // only sets `flag2` (:11479-11482) and lets the 240-frame
+        // `_musicSilencerCounter` fade the track out below.
+        self.apply_music_box_override(&env);
+        // `Main.cs:11483-11486`: the user's zero music volume is forced AFTER
+        // the box chain, so a playing box cannot re-enable music at zero
+        // volume (the old order inverted this).
         if env.music_volume == 0.0 {
             self.new_music = 0;
         }
-        // `Main.cs:11076-11350`: the box chain sits in `UpdateAudio` AFTER
-        // `DecideOnNewMusic` returns — the box (or the silence box) wins
-        // over every world branch including the bosses.
-        self.apply_music_box_override(&env);
         self.cur_music = self.new_music;
+
+        // `Main.cs:11509-11521`: the silence-box ramp. `NPC.MoonLordCountdown`
+        // is unported, so the C# `num` factor starts at 1 and only the
+        // silencer arm modifies it.
+        const SILENCER_FRAMES: i32 = 240;
+        self.music_silencer_counter += if env.music_box_silence { 1 } else { -1 };
+        self.music_silencer_counter = self.music_silencer_counter.clamp(0, SILENCER_FRAMES);
+        let mut silencer_volume = 1.0f32;
+        if self.music_silencer_counter > 0 {
+            let ramp = self.music_silencer_counter as f32 / SILENCER_FRAMES as f32;
+            let ramp2 = ramp * ramp;
+            silencer_volume *= 1.0 - ramp2;
+            if ramp2 == 1.0 {
+                self.cur_music = 0;
+            }
+        }
 
         if self.handle.is_none() {
             self.handle = MUSIC_HANDLE.lock().unwrap().clone();
@@ -5150,7 +5190,7 @@ impl MusicSystem {
             if i == 28 || i == 45 {
                 continue;
             }
-            let mut volume = self.music_fade[i] * env.music_volume;
+            let mut volume = self.music_fade[i] * env.music_volume * silencer_volume;
             if (62..=88).contains(&i) {
                 volume *= 0.9;
             } else if i == 52 {
@@ -5204,7 +5244,11 @@ impl MusicSystem {
     /// `SetBackColor` (`:56718`/`:61980`), which never reads it — write-only,
     /// dead. A lantern night plays the ordinary night track 3 (or town 47
     /// with 3+ town NPCs) — AMBIENT-ONLY, nothing to port.
-    fn decide_new_music(&mut self, env: MusicEnv) {
+    fn decide_new_music_rng(
+        &mut self,
+        env: MusicEnv,
+        rand: &mut tr_core::UnifiedRandom,
+    ) {
         // `if (Main.musicVolume == 0f) Main.newMusic = 0;`
         if env.music_volume == 0.0 {
             self.new_music = 0;
@@ -5278,7 +5322,7 @@ impl MusicSystem {
             self.new_music = 101;
             return;
         }
-        self.decide_world_music(env);
+        self.decide_world_music(env, rand);
         // `:12982-12989` — the moon-event tail: two plain `if`s AFTER the
         // whole else-if chain, so the event tracks override EVERY world
         // pick including the bosses (the pumpking/ice-queen fight music
@@ -5294,9 +5338,166 @@ impl MusicSystem {
         }
     }
 
+    /// Test-only entry with a fixed seed-1 `Main.rand` stand-in, so the
+    /// pre-existing code-only tests that call `decide_new_music` keep their
+    /// signature. Production always draws the live stream via
+    /// [`Self::decide_new_music_rng`].
+    #[cfg(test)]
+    fn decide_new_music(&mut self, env: MusicEnv) {
+        let mut rand = tr_core::UnifiedRandom::new(1);
+        self.decide_new_music_rng(env, &mut rand);
+    }
+
+    /// `Main.UpdateAudio_DecideOnTOWMusic` (`Main.cs:11633-12173`): the
+    /// Otherworld ("TOW") ladder a drunk, non-remix, non-For-the-Worthy world
+    /// plays (`Main.cs:11055-11074`). Every `Main.remixWorld` arm in the C#
+    /// body is dead here (the swap gate requires `!remixWorld`), so they fold.
+    /// The boss scan's per-type slot table collapses to `num2 == 1` for the
+    /// ported bosses (King Slime 50 → generic boss, EoC 13/14/15 → 1), so any
+    /// live boss picks OtherworldBoss (81). The credits-roll arm (89) is
+    /// unported (no `CreditsRollEvent` state), and the front end never runs
+    /// this ladder (`Main.gameMenu` keeps the normal title path, `:11053`).
+    fn decide_tow_music(&mut self, env: MusicEnv) {
+        // `:11849-11853`.
+        if env.music_volume == 0.0 {
+            self.new_music = 0;
+            return;
+        }
+        // `:11863-11866`.
+        if env.in_torch_god_minigame {
+            self.new_music = 87;
+            return;
+        }
+        // `:11899-11902` — the generic boss flag (`num2 == 1`).
+        if env.boss_music.is_some() {
+            self.new_music = 81;
+            return;
+        }
+        // `:11935-11942` — the eclipse (surface; the remix arm is dead here).
+        if env.eclipse && env.center_y < env.surface_band_px {
+            self.new_music = 79;
+            return;
+        }
+        // `:11951-11953`.
+        if env.shimmer {
+            self.new_music = 72;
+            return;
+        }
+        // `:11955-11957`.
+        if env.sandstorm {
+            self.new_music = 66;
+            return;
+        }
+        // `:11959-11961`.
+        if env.underworld {
+            self.new_music = 71;
+            return;
+        }
+        // `:11963-11965`.
+        if env.space_band {
+            self.new_music = 70;
+            return;
+        }
+        // `:11967-11969`.
+        if env.temple_wall {
+            self.new_music = 69;
+            return;
+        }
+        // `:11971-11973`.
+        if env.dungeon {
+            self.new_music = 69;
+            return;
+        }
+        // `:11975-11977` — the identical mushroom expression to `:12698`.
+        if env.mushroom_bg {
+            self.new_music = 68;
+            return;
+        }
+        // `:11979-12011` — the evil biomes (Otherworld Corrupt/Crimson).
+        if env.corrupt {
+            if env.crimson && env.blood_leads_evil {
+                self.new_music = if env.underground { 76 } else { 75 };
+            } else if env.underground {
+                self.new_music = 74;
+            } else {
+                self.new_music = 73;
+            }
+            return;
+        }
+        if env.crimson {
+            self.new_music = if env.underground { 76 } else { 75 };
+            return;
+        }
+        // `:12012-12019`.
+        if env.meteor {
+            self.new_music = 79;
+            return;
+        }
+        if env.graveyard {
+            self.new_music = 79;
+            return;
+        }
+        // `:12020-12030` — the remix surface arm is dead, so jungle is 86.
+        if env.jungle {
+            self.new_music = 86;
+            return;
+        }
+        // `:12031-12059`.
+        if env.snow {
+            self.new_music = if env.underground { 77 } else { 72 };
+            return;
+        }
+        // `:12060-12097` — below the surface and NOT ocean: hallow 78,
+        // underground desert 66, else the Otherworld underground 65.
+        if env.underground && !env.ocean {
+            if env.hallow {
+                self.new_music = 78;
+            } else if env.underground_desert {
+                self.new_music = 66;
+            } else {
+                self.new_music = 65;
+            }
+            return;
+        }
+        // `:12098-12108`.
+        if env.day && env.hallow {
+            self.new_music = if env.rain { 62 } else { 88 };
+            return;
+        }
+        // `:12109-12119`.
+        if env.storm {
+            self.new_music = if env.blood_moon { 79 } else { 62 };
+            return;
+        }
+        // `:12120-12130`.
+        if env.ocean {
+            self.new_music = if env.blood_moon { 79 } else { 67 };
+            return;
+        }
+        // `:12131-12134`.
+        if env.desert {
+            self.new_music = 66;
+            return;
+        }
+        // `:12139-12149` — the remix arm (`:12135`) is dead.
+        if env.day {
+            self.new_music = if env.rain { 62 } else { 63 };
+            return;
+        }
+        // `:12150-12164` — night: blood 79, rain/clear 64.
+        self.new_music = if env.blood_moon { 79 } else { 64 };
+        // `:12165-12172` — the moon-event tail (both pick 82 here).
+        if (env.moon_tail_band || env.remix_world) && env.pumpkin_moon {
+            self.new_music = 82;
+        }
+        if (env.moon_tail_band || env.remix_world) && env.snow_moon {
+            self.new_music = 82;
+        }
+    }
+
     /// The world half of the ladder (`:12533-12980`) — every arm returns,
     /// so the caller's moon tail (`:12982-12989`) runs over the pick.
-    fn decide_world_music(&mut self, env: MusicEnv) {
+    fn decide_world_music(&mut self, env: MusicEnv, rand: &mut tr_core::UnifiedRandom) {
         if let Some(boss) = env.boss_music {
             // The boss-flag ladder (`:12560-12620`): the event tracks (DD2
             // 92, the frost/pumpkin moons 97/98, the mech bosses 34/24/57/58,
@@ -5371,8 +5572,8 @@ impl MusicSystem {
             self.new_music = 23;
             return;
         }
-        // `:12700`: the mushroom background (the surface band; the port's
-        // `undergroundBackground` is pinned 0).
+        // `:12698`: the mushroom background — `(bgStyle == 9 && surface) ||
+        // undergroundBackground == 2`; the producer folds both terms.
         if env.mushroom_bg {
             self.new_music = 29;
             return;
@@ -5439,7 +5640,7 @@ impl MusicSystem {
             self.new_music = if env.underground { 20 } else { 14 };
             return;
         }
-        if env.underground {
+        if env.underground && (env.remix_world || !env.ocean) {
             // `:12816-12821`: the hallow keeps its own underground track.
             if env.hallow {
                 self.new_music = 11;
@@ -5456,7 +5657,7 @@ impl MusicSystem {
                 if self.music_fade[31] == 1.0 {
                     self.music_fade[4] = 1.0;
                 }
-                if self.next_rand() % 2 == 0 {
+                if rand.next_max(2) == 0 {
                     self.ug_music = 4;
                     self.music_fade[31] = 0.0;
                 } else {
@@ -5519,7 +5720,7 @@ impl MusicSystem {
             self.day_music = 1;
         }
         if !self.is_track_playing(1) && !self.is_track_playing(18) {
-            self.day_music = if self.next_rand() % 2 == 0 { 1 } else { 18 };
+            self.day_music = if rand.next_max(2) == 0 { 1 } else { 18 };
         }
         self.new_music = self.day_music;
         if env.windy_music {
@@ -5527,13 +5728,13 @@ impl MusicSystem {
         }
     }
 
-    /// The `UpdateAudio` box chain (`Main.cs:11076-11350`) — the override
-    /// pass that runs after `decide_new_music` returns; the box (or the
-    /// silence box) wins over every world branch including the bosses.
+    /// The `UpdateAudio` box chain (`Main.cs:11076-11478`) — the override
+    /// pass that runs after the decision half; the box wins over every world
+    /// branch including the bosses. `MusicBoxSilence` is NOT handled here:
+    /// the C# only sets `flag2` (`:11479-11482`) and the 240-frame
+    /// `_musicSilencerCounter` in [`Self::update`] fades the track out.
     fn apply_music_box_override(&mut self, env: &MusicEnv) {
-        if env.music_box_silence {
-            self.new_music = 0;
-        } else if env.music_box >= 0 {
+        if env.music_box >= 0 {
             if let Some(track) = music_box_track(env.music_box) {
                 self.new_music = track;
             }
@@ -5853,6 +6054,8 @@ fn env(day: bool) -> MusicEnv {
         pumpkin_moon: false,
         snow_moon: false,
         remix_world: false,
+        drunk: false,
+        get_good: false,
         moon_tail_band: false,
         music_box: -1,
         music_box_silence: false,
@@ -6329,6 +6532,8 @@ mod tests {
             pumpkin_moon: false,
             snow_moon: false,
             remix_world: false,
+            drunk: false,
+            get_good: false,
             moon_tail_band: false,
             music_box: -1,
             music_box_silence: false,
@@ -6563,12 +6768,17 @@ mod tests {
         m.decide_new_music(e);
         m.apply_music_box_override(&e);
         assert_eq!(m.new_music, 42, "the box beats the minigame (C# order)");
-        // The silence box cuts it to 0.
+        // The silence box does NOT cut the track on its own: C# only sets
+        // `flag2` (`:11479-11482`), and `_musicSilencerCounter` fades the
+        // track over 240 frames inside `Main.UpdateAudio` (L9-1).
         e.music_box = -1;
         e.music_box_silence = true;
         m.decide_new_music(e);
         m.apply_music_box_override(&e);
-        assert_eq!(m.new_music, 0);
+        assert_eq!(
+            m.new_music, 101,
+            "the silence box leaves the ladder pick in place"
+        );
         // The flag cleared, the same armed env falls to the boss ladder.
         e.music_box_silence = false;
         e.in_torch_god_minigame = false;
@@ -6644,12 +6854,177 @@ mod tests {
         e.music_box_silence = true;
         m.decide_new_music(e.clone());
         m.apply_music_box_override(&e);
-        assert_eq!(m.new_music, 0);
+        // L9-1: the silence box does not zero the pick; the update ramp does.
+        assert!(matches!(m.new_music, 1 | 18));
         // The no-box case leaves the ladder untouched (the day pair
         // alternates 1/18 — `Main.cs:12945`'s coin flip).
         let mut m = system();
         m.decide_new_music(env(true));
         assert!(matches!(m.new_music, 1 | 18));
+    }
+
+    /// L9-1 — `Main.cs:11479-11482`, `11509-11521`: a silent music box sets
+    /// `flag2` and ramps `_musicSilencerCounter` 0→240 (one step per frame).
+    /// Every common-track volume is scaled by `1 - (counter/240)^2`, and
+    /// `curMusic` only drops to 0 at the top of the ramp (~4 s), never on the
+    /// first frame the box activates.
+    #[test]
+    fn l9_1_the_silence_box_fades_over_240_frames() {
+        let mut m = system();
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut e = env(true);
+        e.music_box_silence = true;
+        for _ in 0..239 {
+            m.update(e, &mut rng);
+        }
+        assert_eq!(m.music_silencer_counter, 239);
+        assert!(
+            matches!(m.cur_music, 1 | 18),
+            "the live track still plays at counter 239: {}",
+            m.cur_music
+        );
+        m.update(e, &mut rng);
+        assert_eq!(m.music_silencer_counter, 240);
+        assert_eq!(m.cur_music, 0, "the top of the ramp silences the track");
+        // Clearing the box ramps one step back per frame (clamped at 0).
+        e.music_box_silence = false;
+        m.update(e, &mut rng);
+        assert_eq!(m.music_silencer_counter, 239);
+    }
+
+    /// L9-2 — `Main.cs:11483-11486`: the user's zero music volume is applied
+    /// AFTER the music-box chain, so a playing box cannot re-enable music at
+    /// zero volume (the old order ran the mute first and the box after it).
+    #[test]
+    fn l9_2_zero_music_volume_wins_over_a_playing_box() {
+        let mut m = system();
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut e = env(true);
+        e.music_box = 42;
+        e.music_volume = 0.0;
+        m.update(e, &mut rng);
+        assert_eq!(
+            m.cur_music, 0,
+            "musicVolume == 0 forces newMusic = 0 after the box chain"
+        );
+        assert_eq!(m.new_music, 0);
+    }
+
+    /// L9-3 — `Main.cs:11055-11074`: a drunk, non-remix, non-For-the-Worthy
+    /// world runs `UpdateAudio_DecideOnTOWMusic`. The gate's three terms are
+    /// checked, plus one arm per track family (day 63, shimmer 72, sandstorm
+    /// 66, underground 65, jungle 86).
+    #[test]
+    fn l9_3_the_drunk_world_runs_the_otherworld_ladder() {
+        // Plain surface day → Otherworld Day (63, `:12139-12149`).
+        let mut m = system();
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut e = env(true);
+        e.drunk = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 63, "TOW day (`Main.cs:12147`)");
+        // The shimmer zone → Otherworld Aether (72, `:11951-11953`).
+        let mut e = env(true);
+        e.drunk = true;
+        e.shimmer = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 72);
+        // The sandstorm zone → Otherworld Desert (66, `:11955-11957`).
+        let mut e = env(true);
+        e.drunk = true;
+        e.sandstorm = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 66);
+        // Underground (not ocean) → Otherworld Underground (65, `:12093-12096`).
+        let mut e = env(true);
+        e.drunk = true;
+        e.underground = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 65);
+        // Jungle → Otherworld Jungle (86, `:12028`).
+        let mut e = env(true);
+        e.drunk = true;
+        e.jungle = true;
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 86);
+        // A boss still outranks the biome arms → Otherworld Boss (81).
+        let mut e = env(true);
+        e.drunk = true;
+        e.boss_music = Some(5);
+        m.decide_ladder(e, &mut rng);
+        assert_eq!(m.new_music, 81);
+        // The gate: remixWorld or getGoodWorld keeps the normal ladder.
+        let mut e = env(true);
+        e.drunk = true;
+        e.remix_world = true;
+        m.decide_ladder(e, &mut rng);
+        assert!(matches!(m.new_music, 1 | 18), "remixWorld = normal ladder");
+        let mut e = env(true);
+        e.drunk = true;
+        e.get_good = true;
+        m.decide_ladder(e, &mut rng);
+        assert!(matches!(m.new_music, 1 | 18), "getGoodWorld = normal ladder");
+    }
+
+    /// L9-4 — `Main.cs:12815`: the underground arm requires
+    /// `remixWorld || !oceanDepths(...)`. An ocean view below the surface line
+    /// falls through to the ocean/hallow/storm arms instead of playing 4/31.
+    #[test]
+    fn l9_4_the_underground_arm_excludes_ocean_depths() {
+        let mut m = system();
+        let mut e = env(true);
+        e.underground = true;
+        e.ocean = true;
+        m.decide_new_music(e);
+        assert_eq!(
+            m.new_music, 22,
+            "ocean day falls through the underground arm (`:12904-12924`)"
+        );
+        // The same position outside the ocean still plays the underground pair.
+        let mut m = system();
+        let mut e = env(true);
+        e.underground = true;
+        m.decide_new_music(e);
+        assert!(matches!(m.new_music, 4 | 31));
+    }
+
+    /// L9-6 — `Main.cs:12698`: the underground glowing-mushroom background
+    /// (`undergroundBackground == 2`) picks Mushroom (29) even below the
+    /// surface; the producer folds that into `mushroom_bg`.
+    #[test]
+    fn l9_6_the_mushroom_arm_picks_29() {
+        let mut m = system();
+        let mut e = env(false);
+        e.mushroom_bg = true;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 29);
+    }
+
+    /// L9-11 — `Main.cs:12844` / `:12951`: the 4/31 and 1/18 alternates draw
+    /// `Main.rand.Next(2)`, i.e. they consume the shared `rngs.global()`
+    /// stream (the old private xorshift never advanced it).
+    #[test]
+    fn l9_11_the_alternates_draw_the_shared_main_rand_stream() {
+        // The pick is exactly `Main.rand.Next(2)`.
+        let mut probe = tr_core::UnifiedRandom::new(1);
+        let want = probe.next_max(2);
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut m = system();
+        let mut e = env(true);
+        e.underground = true;
+        m.decide_new_music_rng(e, &mut rng);
+        assert_eq!(m.ug_music, if want == 0 { 4 } else { 31 });
+        // Both alternates advance the stream.
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let before = rng.peek();
+        let mut e = env(true);
+        e.underground = true;
+        m.decide_new_music_rng(e, &mut rng);
+        assert_ne!(rng.peek(), before, "the 4/31 pick advances Main.rand");
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let before = rng.peek();
+        m.decide_new_music_rng(env(true), &mut rng);
+        assert_ne!(rng.peek(), before, "the 1/18 pick advances Main.rand");
     }
 
     /// W4-d130 final — the rain ambience cue's weather factor

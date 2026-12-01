@@ -3088,7 +3088,7 @@ impl App {
             // box's id, which would override the title track.
             music_box: -1,
             ..Default::default()
-        });
+        }, self.rngs.global());
     }
 
     /// Fixed 60 Hz liquid stepping; `Liquid.UpdateLiquid` itself runs every second

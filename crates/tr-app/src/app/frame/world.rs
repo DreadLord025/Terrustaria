@@ -333,6 +333,9 @@ impl App {
         None
     };
     let underworld_px = (self.world.height - 200) as f32 * TILE_PX;
+    // `Main.rand` stand-in threaded into the music pick (the 1/18 and 4/31
+    // alternates draw `Main.rand.Next(2)`, `Main.cs:12844`/`:12951`).
+    let music_rand = self.rngs.global();
     self.music.update(audio::MusicEnv {
         music_volume: self.settings.music_volume,
         day: self.world.day_time,
@@ -373,7 +376,10 @@ impl App {
         ),
         ambient_volume: self.settings.ambient_volume,
         shadow_candle: self.scene_metrics.shadow_candle_count > 0,
-        sandstorm: self.sandstorm.happening,
+        // `Main.cs:12678-12681` / `SceneMetrics.cs:699`: the sandstorm track
+        // reads `ZoneSandstorm` (`ZoneDesert && SurfaceAtmospherics &&
+        // Sandstorm.Happening`), not the raw event flag.
+        sandstorm: self.scene_metrics.zone_sandstorm,
         underworld: self.camera.y > underworld_px,
         blood_moon: self.world.blood_moon,
         windy_music: self.wind.happy_windy_day,
@@ -382,6 +388,12 @@ impl App {
         pumpkin_moon: self.world.pumpkin_moon,
         snow_moon: self.world.snow_moon,
         remix_world: self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        // `Main.cs:11055`: the Otherworld swap gate's first and third terms.
+        drunk: self.world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+        get_good: self
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         // `screenPosition.Y / 16 < worldSurface + 10`: the camera is the
         // view centre, the C# screenPosition the top-left (`camera.rs`).
         moon_tail_band: (self.camera.y - screen.y * 0.5) / TILE_PX
@@ -402,9 +414,13 @@ impl App {
             .tile((self.camera.x / 16.0) as i32, (self.camera.y / 16.0) as i32)
             .is_some_and(|t| t.wall == 87),
         dungeon: self.scene_metrics.zone_dungeon,
-        mushroom_bg: self.bg_style == 9
+        // `Main.cs:12698`: `(bgStyle == 9 && surface band) ||
+        // undergroundBackground == 2` — `ug_back.style` is the live
+        // `Main.undergroundBackground` (2 = glowing mushroom).
+        mushroom_bg: (self.bg_style == 9
             && self.camera.y
-                < self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
+                < self.world.world_surface as f32 * TILE_PX + screen.y * 0.5)
+            || self.ug_back.style == 2,
         corrupt: self.scene_metrics.zone_corrupt,
         crimson: self.scene_metrics.zone_crimson,
         blood_leads_evil: self.scene_metrics.blood_tile_count
@@ -434,7 +450,7 @@ impl App {
         menu_credits: false,
         music_box: self.scene_metrics.active_music_box,
         music_box_silence: self.scene_metrics.music_box_silence,
-    });
+    }, music_rand);
     // `Main.UpdateWorld_SpawnNPCs` (`Main.cs:17878`) + `UpdateWorld_NPCs`
     // (`:17898`) — the port runs spawn and update in one pass.
     }

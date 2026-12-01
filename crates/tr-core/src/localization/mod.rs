@@ -258,8 +258,10 @@ impl LanguageManager {
         self.process_copy_commands_in_texts();
     }
 
-    /// `LanguageManager.LoadFilesForCulture`: the failed-file `catch`/`break` of the
-    /// original is a silent skip here, so one bad file cannot abort the load.
+    /// `LanguageManager.LoadFilesForCulture` (`LanguageManager.cs:127-155`):
+    /// a malformed or empty resource file logs "Failed to load language file"
+    /// and `break`s out of the culture's remaining files (the C# `catch`
+    /// wraps both the empty-file `FormatException` and the JSON parse).
     fn load_files_for_culture(&mut self, culture: GameCulture) {
         let files: Vec<(String, String)> = self
             .sources
@@ -269,10 +271,12 @@ impl LanguageManager {
             .collect();
         for (name, text) in files {
             if text.len() < 2 {
-                continue;
+                eprintln!("Failed to load language file: {name}");
+                break;
             }
             if let Err(e) = self.load_language_from_file_text_json(&text, true) {
                 eprintln!("Failed to load language file: {name}: {e}");
+                break;
             }
         }
     }
@@ -615,7 +619,7 @@ mod tests {
             "Game": {
                 "Hi": "Hello {PlayerName}",
                 "NightOnly": "{?IsNight}The stars are out",
-                "NotNight": "{!IsNight}The sun is out"
+                "NotNight": "{?!IsNight}The sun is out"
             }
         }"#;
         let mut m = manager_with(json);
@@ -629,7 +633,7 @@ mod tests {
         assert_eq!(m.get_text_value("Game.NightOnly"), "The stars are out");
         assert_eq!(
             m.get_text_value("Game.NotNight"),
-            "{!IsNight}The sun is out"
+            "{?!IsNight}The sun is out"
         );
         m.set_substitution("IsNight", false);
         assert_eq!(m.get_text_value("Game.NotNight"), "The sun is out");
@@ -644,7 +648,7 @@ mod tests {
         let json = r#"{
             "Tips": {
                 "Trash": "{?TrashEnabled}Sell with the trash can",
-                "NoTrash": "{!TrashEnabled}Trash is disabled",
+                "NoTrash": "{?!TrashEnabled}Trash is disabled",
                 "Mixed": "{?BloodMoon}The {PlayerName} era",
                 "Plain": "No tokens here"
             }
@@ -685,6 +689,75 @@ mod tests {
             mixed.value_if_conditions_met(&|n| m.substitution(n)),
             Some("The Jeff era".to_string())
         );
+    }
+
+    /// L9-9 — the C# substitution regex is `{(?!?)?([a-zA-Z][\w\.]*)}`
+    /// (`VariableText.cs:121`): the marker is empty, `?` or `?!`. A bare
+    /// `{!Name}` is NOT a token and stays in the output as plain text.
+    #[test]
+    fn l9_9_a_bare_exclamation_is_not_a_condition() {
+        let json = r#"{
+            "A": {
+                "Bare": "{!IsNight}plain",
+                "Token": "{?!IsNight}cond"
+            }
+        }"#;
+        let mut m = manager_with(json);
+        // No token matched, so `TryCreate` returns None and the raw value is
+        // returned verbatim.
+        assert_eq!(m.get_text_value("A.Bare"), "{!IsNight}plain");
+        // `{?!Name}` is the supported negative condition.
+        m.set_substitution("IsNight", false);
+        assert_eq!(m.get_text_value("A.Token"), "cond");
+        m.set_substitution("IsNight", true);
+        assert_eq!(m.get_text_value("A.Token"), "{?!IsNight}cond");
+    }
+
+    /// L9-10 — `LanguageManager.LoadFilesForCulture`
+    /// (`LanguageManager.cs:127-155`): a malformed/empty resource file logs
+    /// and `break`s out of the culture's remaining files, so the files after
+    /// the bad one never load (the old code skipped and continued).
+    #[test]
+    fn l9_10_a_bad_resource_file_aborts_the_cultures_remaining_files() {
+        let mut m = LanguageManager::new();
+        m.add_source(
+            "Terraria.Localization.Content.en-US.json",
+            r#"{"A":{"First":"one"}}"#,
+        );
+        m.add_source(
+            "Terraria.Localization.Content.en-US.Town.json",
+            "this is not json",
+        );
+        m.add_source(
+            "Terraria.Localization.Content.en-US.Items.json",
+            r#"{"B":{"Later":"two"}}"#,
+        );
+        m.set_language(GameCulture::English);
+        assert_eq!(m.get_text_value("A.First"), "one");
+        assert_eq!(
+            m.get_text_value("B.Later"),
+            "B.Later",
+            "the break skips every later file for the culture"
+        );
+    }
+
+    /// L9-10 (empty-file arm): `text.Length < 2` throws `FormatException` in
+    /// the C# (`:139-142`) and takes the same `break`.
+    #[test]
+    fn l9_10_an_empty_resource_file_also_aborts() {
+        let mut m = LanguageManager::new();
+        m.add_source(
+            "Terraria.Localization.Content.en-US.json",
+            r#"{"A":{"First":"one"}}"#,
+        );
+        m.add_source("Terraria.Localization.Content.en-US.Town.json", "");
+        m.add_source(
+            "Terraria.Localization.Content.en-US.Items.json",
+            r#"{"B":{"Later":"two"}}"#,
+        );
+        m.set_language(GameCulture::English);
+        assert_eq!(m.get_text_value("A.First"), "one");
+        assert_eq!(m.get_text_value("B.Later"), "B.Later");
     }
 
     #[test]

@@ -18074,9 +18074,10 @@ field. Census (code-only, witnesses WRITTEN NOT RUN):
   (`MusicID.Aether`, `MusicID.cs:200`), after the eclipse, before the town/
   sandstorm/underworld tail. ALREADY PORTED (`audio.rs:2708-2712`, fed by
   `frame/world.rs:194`); a ladder-order witness added. The TOW ladder's 72
-  (`:11951-11953`) waits for the drunk-world swap (`Main.cs:11055-11074`) —
-  unported, the port always runs the normal ladder (deviation: the 72 arm is
-  unreachable until the swap lands).
+  (`:11951-11953`) is reachable since the drunk-world swap
+  (`Main.cs:11055-11074`) landed with the P2 audio sweep: a drunk, non-remix,
+  non-For-the-Worthy world runs `decide_tow_music` (`audio.rs`), whose
+  shimmer arm picks 72.
 - **The bg arm** (`Main.cs:52800-52805`): `shimmerAlpha == 1` skips the whole
   underground backdrop; `> 0` zeroes `ugBackTransition`. PORTED here (the
   unclaimed small): `draw_background` takes the live `scene_state.shimmer_alpha`
