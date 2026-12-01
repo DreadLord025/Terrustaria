@@ -344,10 +344,13 @@ pub fn sphere_family_step(
         return;
     }
     // The C# arm keys on the VANILLA type (`this.type`, NPCID: BurningSphere
-    // 25 / ChaosBall 30 / WaterSphere 33) - `net_id()` carries it; `to_u16`
-    // is the port's INTERNAL protocol space (data.rs:1006-1009) and would
-    // mis-route the speed ladder (MERGER-L7 first-run fix).
-    let npc_type = npc.kind.net_id();
+    // 25 / ChaosBall 30 / WaterSphere 33). `cs_id()` carries it — the
+    // Hide=true variants (VileSpit 112) FOLD onto their visible twin in the
+    // bestiary, so `net_id()` would mis-read 94; `cs_id` keeps the real
+    // `NPC.type` (the VileSpit hand row, `data.rs`'s "the AI/type gates read
+    // `cs_id`" note). `to_u16` is the port's INTERNAL protocol space and
+    // would mis-route the speed ladder too (MERGER-L7 first-run fix).
+    let npc_type = npc.kind.cs_id() as i32;
     // `:21380-21406` — the Solar Flare's fade-in, one-shot launch and the
     // collision/proximity death. The launch's three draws (NextDouble /
     // NextDouble / NextFloat) ride the caller's stream even though the

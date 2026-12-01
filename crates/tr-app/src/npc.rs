@@ -5970,6 +5970,102 @@ fn attack_damage_lerp_skeletron(difficulty: f32, normal: f32, expert: f32) -> i3
     (normal + (expert - normal) * t) as i32
 }
 
+/// The aiStyle-5 kind table (I2-2). The C#'s `AI_005_EaterOfSouls`
+/// (`NPC.cs:50244-50916`) is ONE body with per-type rows; every kind that
+/// carries aiStyle 5 routes through it. The `DataOnly` arm is the W4-d35
+/// Corruptor (94): its 94 branch (`:50318-50322`, `:50446-50478`,
+/// `:50860-50875`) is the unported AI wave's, so the no-op stands.
+/// `Unhandled` exists only so the coverage test
+/// (`the_style_axis_family_guards_cover_every_kind`) can pin every future
+/// style-5 kind — the dispatch routes it to a no-op instead of panicking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Style5Arm {
+    Servant,
+    Hover,
+    Bee,
+    Probe,
+    DataOnly,
+    Unhandled,
+}
+
+/// Map every aiStyle-5 kind to its arm. The coverage test asserts no
+/// style-5 kind returns `Unhandled` (the I2-2 regression).
+fn style5_arm(kind: NpcKind) -> Style5Arm {
+    match kind {
+        NpcKind::ServantOfCthulhu => Style5Arm::Servant,
+        NpcKind::EaterOfSouls
+        | NpcKind::Hornet
+        | NpcKind::MeteorHead
+        | NpcKind::BloodSquid
+        | NpcKind::Parrot
+        | NpcKind::HornetFatty
+        | NpcKind::HornetHoney
+        | NpcKind::HornetLeafy
+        | NpcKind::HornetSpikey
+        | NpcKind::HornetStingy
+        | NpcKind::Crimera
+        | NpcKind::MossHornet
+        | NpcKind::Moth => Style5Arm::Hover,
+        NpcKind::Bee | NpcKind::BeeSmall => Style5Arm::Bee,
+        NpcKind::Probe => Style5Arm::Probe,
+        NpcKind::Corruptor => Style5Arm::DataOnly,
+        _ => Style5Arm::Unhandled,
+    }
+}
+
+/// The `Hover` arm's `HoverParams` row (`npc_ai.rs`'s per-type presets).
+fn style5_hover_params(kind: NpcKind) -> HoverParams {
+    match kind {
+        NpcKind::EaterOfSouls => HoverParams::EATER_OF_SOULS,
+        NpcKind::Hornet => HoverParams::HORNET,
+        NpcKind::MeteorHead => HoverParams::METEOR_HEAD,
+        NpcKind::BloodSquid => HoverParams::BLOOD_SQUID,
+        NpcKind::Parrot => HoverParams::PARROT,
+        NpcKind::HornetFatty => HoverParams::HORNET_FATTY,
+        NpcKind::HornetHoney
+        | NpcKind::HornetLeafy
+        | NpcKind::HornetSpikey
+        | NpcKind::HornetStingy => HoverParams::HORNET_VARIANT,
+        NpcKind::Crimera => HoverParams::CRIMERA,
+        NpcKind::MossHornet => HoverParams::MOSS_HORNET,
+        NpcKind::Moth => HoverParams::MOTH,
+        // The `Hover` arm only ever receives the kinds above.
+        _ => HoverParams::EATER_OF_SOULS,
+    }
+}
+
+/// The aiStyle-22 kind table (I2-3). `NPC.cs:24666-25234` is ONE body with
+/// the per-type rows; the EIGHT kinds the module `npc_ai_style22.rs` ports
+/// (Pixie/Wraith/Gastropod/IceElemental/FloatyGross/Reaper/IchorSticker +
+/// Ghost) all reach it. Ghost rides its dedicated `npc_ai_ghost` machine
+/// (the 316 rows only); the other seven ride `ai_022_arm` verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Style22Arm {
+    Poltergeist,
+    Drippler,
+    Ghost,
+    Eight(i32),
+    Unhandled,
+}
+
+/// Map every aiStyle-22 kind to its arm. The coverage test asserts no
+/// style-22 kind returns `Unhandled` (the I2-3 regression).
+fn style22_arm(kind: NpcKind) -> Style22Arm {
+    match kind {
+        NpcKind::Poltergeist => Style22Arm::Poltergeist,
+        NpcKind::Drippler => Style22Arm::Drippler,
+        NpcKind::Ghost => Style22Arm::Ghost,
+        NpcKind::Pixie => Style22Arm::Eight(75),
+        NpcKind::Wraith => Style22Arm::Eight(82),
+        NpcKind::Gastropod => Style22Arm::Eight(122),
+        NpcKind::IceElemental => Style22Arm::Eight(169),
+        NpcKind::FloatyGross => Style22Arm::Eight(182),
+        NpcKind::Reaper => Style22Arm::Eight(253),
+        NpcKind::IchorSticker => Style22Arm::Eight(268),
+        _ => Style22Arm::Unhandled,
+    }
+}
+
 impl Npc {
     /// `NPC.EncourageDespawn` (`NPC.cs:7249-7256`): only ever LOWERS the
     /// `timeLeft` window — a later arm cannot extend it.
@@ -7232,10 +7328,13 @@ impl Npc {
             // (`Next(5,20)` + the В±20 jitter pair, `:50761`/`:50784-50785`)
             // were SKIPPED by the kind-arm entry (no rng), desyncing the
             // UpdateNPCs stream every tick.
-            5 if !matches!(self.kind, NpcKind::Corruptor) => {
-                // W4-d35 (C): the data-only Corruptor skips the aiStyle-5
-                // family (it would run AI); it falls through to
-                // `update_kind_ai`'s `_ => {}` no-op until the AI wave.
+            5 => {
+                // I2-2: the guard passes EVERY aiStyle-5 kind (the C# has
+                // one body with per-type rows); the kind table `style5_arm`
+                // sends Corruptor to its data-only no-op and every other
+                // kind to its machine. A future kind returns Unhandled and
+                // no-ops (never the old `unreachable!` panic); the coverage
+                // test pins the table.
                 self.ai_005_hover_family(world, player, rng, dust, dust_ctx)
             }
             // `if (this.aiStyle == 15) { this.AI_015_KingSlime(); return; }`
@@ -7312,20 +7411,32 @@ impl Npc {
             }
             7 => self.ai_007_town_family(world, player, rng),
             // `else if (this.aiStyle == 22)` (`NPC.cs:24666-25234`) вЂ” the
-            // ghost/hover family (TEN vanilla members). W4-d24 census:
-            // the TWO ported kinds ride their landed machines here
-            // (verify-only вЂ” the S1-F-13b2 slice C / S1-D-3z machines
-            // are unchanged); the EIGHT unported members' verbatim arm
-            // lives in `npc_ai_style22.rs` (UNWIRED until their kinds
-            // land). The kind arms below become unreachable markers.
-            22 => match self.kind {
-                NpcKind::Poltergeist => {
+            // ghost/hover family (TEN vanilla members). The TWO landed
+            // machines (Poltergeist/Drippler) ride their modules; I2-3 wires
+            // the remaining eight: Ghost through its dedicated
+            // `npc_ai_ghost` machine, the seven others through the verbatim
+            // `npc_ai_style22::ai_022_arm`. The route table (`style22_arm`)
+            // is total over the style's kinds — a future kind no-ops rather
+            // than hitting the old `unreachable!` (the coverage test pins
+            // it).
+            22 => match style22_arm(self.kind) {
+                Style22Arm::Poltergeist => {
                     crate::npc_ai_poltergeist::poltergeist_ai(self, world, player, rng)
                 }
-                NpcKind::Drippler => {
+                Style22Arm::Drippler => {
                     crate::npc_ai_drippler::drippler_ai(self, world, player, rng)
                 }
-                _ => unreachable!("only the ported aiStyle-22 kinds reach the axis arm"),
+                // I2-3: the 316 rows have their own faithful machine.
+                Style22Arm::Ghost => self.update_ghost(world, player, rng),
+                // I2-3: the seven remaining vanilla aiStyle-22 kinds
+                // `npc_ai_style22.rs` ports (Pixie/Wraith/Gastropod/
+                // IceElemental/FloatyGross/Reaper/IchorSticker).
+                Style22Arm::Eight(ty) => {
+                    self.ai_022_eight(ty, world, player, rng, dust, dust_ctx)
+                }
+                // A future aiStyle-22 kind: no-op instead of the old
+                // `unreachable!`; the coverage test pins the table.
+                Style22Arm::Unhandled => {}
             },
             // `if (this.aiStyle == 9) { ... }` (`NPC.cs:21377-21571`) -
             // S1-D-3: the caster-sphere family (25/30+665/33) rides the
@@ -7336,10 +7447,13 @@ impl Npc {
             // the ftw tables, EncourageDespawn(100), the alpha/spin
             // writes); the census fix is the ctor's SetDefaults alpha
             // rows (25/30/665 в†’ 100, 33 в†’ 255), not the arm.
-            9 if !matches!(self.kind, NpcKind::VileSpit) => {
-                // W4-d35 (F): the data-only VileSpit skips the aiStyle-9
-                // family (it would run AI); it falls through to
-                // `update_kind_ai`'s `_ => {}` no-op until the AI wave.
+            9 => {
+                // I2-1: the guard passes EVERY aiStyle-9 kind. The C# body
+                // (`NPC.cs:21377-21571`) has the Vile Spit (112/666) rows
+                // inline; `sphere_family_step` already ports them (the
+                // `vile_spit_counter_tick` + the solid-tile death), so the
+                // old `!VileSpit` exclusion only produced the
+                // `update_kind_ai` `unreachable!` panic.
                 self.ai_009_sphere_family(world, player, rng, dust, dust_ctx)
             }
             // `else if (this.aiStyle == 10)` (`NPC.cs:21572-21918`) — the
@@ -11670,34 +11784,37 @@ impl Npc {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        match self.kind {
+        match style5_arm(self.kind) {
             // The type-5 branch (`NPC.cs:50379-50383` + `:50418-50916`):
             // the servant's snapped-aim machine (S1-D-3k) + the `:50708`
             // Next(40) dust gate and the dawn flee (W4-d22).
-            NpcKind::ServantOfCthulhu => {
+            Style5Arm::Servant => {
                 self.update_servant_of_cthulhu(world, player, rng, dust, dust_ctx)
             }
-            NpcKind::EaterOfSouls => {
-                self.update_hover(world, player, HoverParams::EATER_OF_SOULS, rng, dust, dust_ctx)
-            }
-            NpcKind::Hornet => {
-                self.update_hover(world, player, HoverParams::HORNET, rng, dust, dust_ctx)
-            }
-            NpcKind::MeteorHead => {
-                self.update_hover(world, player, HoverParams::METEOR_HEAD, rng, dust, dust_ctx)
+            // The shared hover body with the kind's `HoverParams` row: the
+            // Eater (6), the Hornet (42), the Meteor Head (23), the
+            // BloodSquid (619), the Parrot (252), the Hornet variants
+            // (231-235), the Crimera (173), the Moss Hornet (176) and the
+            // Moth (205).
+            Style5Arm::Hover => {
+                let params = style5_hover_params(self.kind);
+                self.update_hover(world, player, params, rng, dust, dust_ctx)
             }
             // The Queen Bee's volley bees вЂ” `AI_005_EaterOfSouls`'s
             // type-210/211 branch (`NPC.cs:50384-50413`): num 5, num2
             // 0.1В·num3 with the (ai[1]-60)/60 ramp and the В±6 clamps.
-            NpcKind::Bee | NpcKind::BeeSmall => {
-                self.update_bee_hover(world, player, rng, dust, dust_ctx)
-            }
+            Style5Arm::Bee => self.update_bee_hover(world, player, rng, dust, dust_ctx),
             // The Probe (139): its laser/rotation arm runs in the sim's
             // `update_destroyers` pass (`npc_ai_style37::probe_step` вЂ” the
             // shot needs the hostile-shot seam); the per-NPC step is the
             // family no-op (the Destroyer precedent).
-            NpcKind::Probe => {}
-            _ => unreachable!("only aiStyle-5 kinds reach the family arm"),
+            Style5Arm::Probe => {}
+            // The W4-d35 data-only Corruptor (94): the C# 94 rows are the
+            // unported AI wave's, so it keeps the no-op.
+            Style5Arm::DataOnly => {}
+            // A future aiStyle-5 kind: no-op instead of the old panic; the
+            // coverage test pins the table.
+            Style5Arm::Unhandled => {}
         }
     }
 
@@ -21064,6 +21181,21 @@ impl Npc {
         // `:50250-50253` вЂ” the target re-pick (always-true gate, above).
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
+        // I2-2 вЂ” `AI_005_EaterOfSouls`'s BloodSquid head block
+        // (`NPC.cs:50254-50292`): the daytime rise + `EncourageDespawn(60)`,
+        // the alpha-255 first-tick launch and the -15 fade. The 35/2-dust
+        // bursts are the module's documented dust skip (no dust draws).
+        if self.kind == NpcKind::BloodSquid {
+            if world.day_time {
+                self.vy -= 0.3;
+                self.encourage_despawn(60);
+            }
+            if self.alpha == 255 {
+                self.sprite_dir = self.facing;
+                self.vy = -6.0;
+            }
+            self.alpha = self.alpha.saturating_sub(15);
+        }
         let (w, h) = self.size();
         // This tick's `Entity.wet` (the `is_wet` pass, the `update_cave_bat`
         // convention вЂ” the C# latches it in UpdateCollision, a tick later;
@@ -21092,6 +21224,52 @@ impl Npc {
                 crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
             }
             self.hornet_stinger_ladder(world, player, target, rng);
+        } else if matches!(
+            self.kind,
+            // I2-2: the remaining `:50726-50812` tail arms — the Moth's own
+            // wet buoyancy (`:50726-50738`) and the Hornet variants' wet +
+            // stinger volley (`:50739-50812`). The base Hornet above keeps
+            // its landed `hornet_stinger_ladder`; these kinds previously hit
+            // the family `unreachable!`.
+            NpcKind::Moth
+                | NpcKind::MossHornet
+                | NpcKind::HornetFatty
+                | NpcKind::HornetHoney
+                | NpcKind::HornetLeafy
+                | NpcKind::HornetSpikey
+                | NpcKind::HornetStingy
+        ) {
+            let env = crate::npc_ai_style5::Style5TailEnv {
+                world,
+                players: &[cand],
+                ticker: 0,
+                get_good_world: world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                target_is_player: true,
+                target_center: (pcx, pcy),
+                target_stealth: player.stealth,
+                target_item_animation: player.frame_inputs.swing_anim as i32,
+                net_mode: 0,
+            };
+            let out = crate::npc_ai_style5::style5_tail(self, &env, rng);
+            if let Some(s) = out.shot {
+                self.wants_hostile_shot.push((
+                    crate::projectile::STINGER,
+                    s.x,
+                    s.y,
+                    s.vx,
+                    s.vy,
+                    s.damage,
+                ));
+            }
+            for (_style, x, y) in out.sounds {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::Item17,
+                    x,
+                    y,
+                });
+            }
         }
         crate::npc_ai::hover_flee(self, world, target, params);
         // `NPC.cs:90490-90498` вЂ” the integration tail.
@@ -22152,6 +22330,82 @@ impl Npc {
     /// noTileCollide integration; the flee drift draws one Next(-1, 2).
     fn update_ghost(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         crate::npc_ai_ghost::ghost_ai(self, world, player, rng);
+    }
+
+    /// I2-3 — the SEVEN remaining vanilla aiStyle-22 kinds the
+    /// `npc_ai_style22.rs` module ports (Pixie 75, Wraith 82, Gastropod 122,
+    /// IceElemental 169, FloatyGross 182, Reaper 253, IchorSticker 268).
+    /// The module is the verbatim `NPC.cs:24666-25234` machine with the
+    /// per-type rows; it does NOT integrate, so this seam owns the C#'
+    /// `UpdateCollision` tail (`NPC.cs:90490-90498`, the `update_hover`
+    /// convention): the three noTileCollide kinds (82/182/253) fly raw, the
+    /// four colliders ride `integrate_flyer_collision`. The effect queues
+    /// drain onto the port seams: shots → `wants_hostile_shot_ai`, the
+    /// Ghost's NPCDeath55 + the Pixie's case-27 chirp → `wants_sound`,
+    /// lights → `wants_ai_light`, `EncourageDespawn(10)` → the timer, the
+    /// Ghost deactivation → the hp-0 fold.
+    fn ai_022_eight(
+        &mut self,
+        ty: i32,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        let ctx = crate::npc_ai_style22::Ai22Ctx {
+            players: &[cand],
+            just_hit: self.just_hit,
+            // `NPC.confused` — the 268 Ichor shot gate (`:24930`); the port
+            // folds the Confused (31) buff (the Gangsta/Goblin Summoner
+            // convention).
+            confused: self.buffs.find_buff_index(31).is_some(),
+            // `Main.EverLastingTicker` is not plumbed into `Npc::update`
+            // (the zombie convention).
+            ticker: 0,
+        };
+        let (w, h) = self.size();
+        self.wet = is_wet(world, self.x, self.y, w, h);
+        // The module carries the Ghost's opacity through this seam; the seven
+        // kinds here never touch it, but the signature needs a slot.
+        let mut opacity = 1.0f32;
+        let fx = crate::npc_ai_style22::ai_022_arm(
+            ty, self, world, &ctx, rng, dust, dust_ctx, &mut opacity,
+        );
+        self.wants_hostile_shot_ai.extend(fx.shots);
+        for (style, x, y) in fx.sounds {
+            let cue = match style {
+                // `:24693` — the Ghost's NPCDeath55.
+                55 => Some(NpcSoundCue::NpcDeath55),
+                // `:24853-24856` — the Pixie's case-27 wing-hum chirp.
+                27 => Some(NpcSoundCue::PixieChirp),
+                _ => None,
+            };
+            if let Some(cue) = cue {
+                self.wants_sound.push(NpcSoundRequest { cue, x, y });
+            }
+        }
+        self.wants_ai_light.extend(fx.lights);
+        if let Some(ticks) = fx.encourage_despawn {
+            self.encourage_despawn(ticks);
+        }
+        if fx.deactivate {
+            self.hp = 0;
+        }
+        // `NPC.cs:90490-90498` — the integration tail. The noTileCollide
+        // kinds (82/182/253) take the raw move; the rest collide.
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        if matches!(
+            self.kind,
+            NpcKind::Wraith | NpcKind::FloatyGross | NpcKind::Reaper
+        ) {
+            self.x += self.vx;
+            self.y += self.vy;
+        } else {
+            self.integrate_flyer_collision(world);
+        }
     }
 
     /// W4-d38 — the Raven (301) through the aiStyle-17 arm
@@ -37404,7 +37658,118 @@ mod tests {
         NpcKind::MagmaSnail,
     ];
 
+    /// I2-1 / I2-2 / I2-3 — the aiStyle family-arm coverage regression.
+    /// Iterates the whole 512-kind roster, computes `ai_style()` and asserts
+    /// that the three family guards route EVERY kind with that style to a
+    /// real arm. Before the fix the style-5 guard excluded only Corruptor
+    /// (BloodSquid/Parrot/Hornets/Crimera/MossHornet/Moth hit the family
+    /// `unreachable!`), style-9 excluded VileSpit (the `update_kind_ai`
+    /// `unreachable!`), and style-22 accepted only Poltergeist/Drippler
+    /// (Ghost/Reaper/IchorSticker + the five other vanilla members panicked).
+    #[test]
+    fn i2_style_axis_family_guards_cover_every_kind() {
+        let mut gaps = Vec::new();
+        for kind in ALL_KINDS {
+            match kind.ai_style() {
+                // I2-2: every aiStyle-5 kind has an arm (Corruptor is the
+                // explicit data-only no-op, not Unhandled).
+                5 if style5_arm(kind) == Style5Arm::Unhandled => gaps.push((kind, 5u8)),
+                // I2-1: style 9 is unguarded — the family body owns the
+                // Vile Spits (112/666) inline.
+                9 => {}
+                // I2-3: every aiStyle-22 kind has an arm.
+                22 if style22_arm(kind) == Style22Arm::Unhandled => gaps.push((kind, 22u8)),
+                _ => {}
+            }
+        }
+        assert!(
+            gaps.is_empty(),
+            "style-axis family arms missing (the old unreachable! panics): {gaps:?}"
+        );
+    }
 
+    /// I2-1 — VileSpit (112) now rides the aiStyle-9 arm instead of the
+    /// `update_kind_ai` `unreachable!`. The module's 112 counter branch
+    /// (`NPC.cs:21465-21489`) advances `ai[0]` 0 → 1 on the first tick.
+    #[test]
+    fn i2_1_vile_spit_rides_the_style9_arm() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        let mut npc = Npc::new(NpcKind::VileSpit, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        npc.target = 255;
+        npc.hp = npc.max_hp;
+        let mut rng = UnifiedRandom::new(7);
+        assert_eq!(npc.ai[0], 0.0);
+        npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(npc.ai[0], 1.0, "the 112 counter tick (`NPC.cs:21472`)");
+    }
+
+    /// I2-2 — every aiStyle-5 kind that previously hit the family
+    /// `unreachable!` now runs its machine (BloodSquid/Parrot/Hornet
+    /// variants/Crimera/MossHornet/Moth + the base Hornet).
+    #[test]
+    fn i2_2_style5_family_updates_every_hover_kind() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        for kind in [
+            NpcKind::BloodSquid,
+            NpcKind::Parrot,
+            NpcKind::Hornet,
+            NpcKind::HornetFatty,
+            NpcKind::HornetHoney,
+            NpcKind::HornetLeafy,
+            NpcKind::HornetSpikey,
+            NpcKind::HornetStingy,
+            NpcKind::Crimera,
+            NpcKind::MossHornet,
+            NpcKind::Moth,
+        ] {
+            let start = (100.0 * TILE_PX, 100.0 * TILE_PX);
+            let mut npc = Npc::new(kind, start.0, start.1, 1, 0.0);
+            npc.target = 255;
+            npc.hp = npc.max_hp;
+            let mut rng = UnifiedRandom::new(11);
+            for _ in 0..5 {
+                npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            }
+            assert!(
+                npc.x != start.0 || npc.y != start.1,
+                "{kind:?} (aiStyle 5) never moved"
+            );
+        }
+    }
+
+    /// I2-3 — every aiStyle-22 kind that previously hit the axis
+    /// `unreachable!` now runs its machine (Ghost/Reaper/IchorSticker + the
+    /// five other vanilla members).
+    #[test]
+    fn i2_3_style22_family_updates_every_ghost_kind() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        for kind in [
+            NpcKind::Ghost,
+            NpcKind::Reaper,
+            NpcKind::IchorSticker,
+            NpcKind::Pixie,
+            NpcKind::Wraith,
+            NpcKind::Gastropod,
+            NpcKind::IceElemental,
+            NpcKind::FloatyGross,
+        ] {
+            let start = (100.0 * TILE_PX, 100.0 * TILE_PX);
+            let mut npc = Npc::new(kind, start.0, start.1, 1, 0.0);
+            npc.target = 255;
+            npc.hp = npc.max_hp;
+            let mut rng = UnifiedRandom::new(13);
+            for _ in 0..5 {
+                npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            }
+            assert!(
+                npc.x != start.0 || npc.y != start.1,
+                "{kind:?} (aiStyle 22) never moved"
+            );
+        }
+    }
 
     #[test]
     fn the_protocol_id_space_round_trips_every_kind() {

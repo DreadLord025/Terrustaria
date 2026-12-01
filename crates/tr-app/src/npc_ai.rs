@@ -731,8 +731,16 @@ impl HoverParams {
         hover_rise: false,
         drift: HoverDrift::None,
         wet: HoverWet::None,
-        dust: None,
-        dawn_exempt: false,
+        // I2-2 census: 173 is NOT on the `:50695` exclusion list, so it
+        // rolls the per-tick `Next(20)` gate; the `:50698` override makes
+        // its dust type 5 (`num16 = 5`).
+        dust: Some(HoverDust {
+            gate: 20,
+            dust_type: 5,
+            use_npc_scale: true,
+        }),
+        // 173 IS on the `:50906` dawn-flee exemption list.
+        dawn_exempt: true,
     };
     /// W4-d36 — the Moss Hornet (176, `NPC.cs:50369-50372`: num 4 / num2
     /// 0.017): flag5 TRUE — FIX vs the in-flight stash, which carried
@@ -754,7 +762,8 @@ impl HoverParams {
         drift: HoverDrift::None,
         wet: HoverWet::None,
         dust: None,
-        dawn_exempt: false,
+        // 176 IS on the `:50906` dawn-flee exemption list.
+        dawn_exempt: true,
     };
     /// W4-d36 — the Moth (205, `NPC.cs:50364-50367`: num 3.25 / num2
     /// 0.018): flag5 true (outside the `:50447` exclusion set), the ×0.7
@@ -774,7 +783,8 @@ impl HoverParams {
         drift: HoverDrift::None,
         wet: HoverWet::None,
         dust: None,
-        dawn_exempt: false,
+        // 205 IS on the `:50906` dawn-flee exemption list.
+        dawn_exempt: true,
     };
     /// The Meteor Head (type 23; `NPC.cs:50374-50377`: num 1, num2 0.03).
     /// `flag5` is true for it, it flies through the tiles (`SetDefaults`
@@ -886,17 +896,13 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // W4-d22: type 23 is in neither drift set nor any wet row; it IS
-        // on the `:50656` bounce list, so the `:50695` Next(20) gate
-        // spawns type-18 dust at `this.color`/`this.scale`; type 23 is on
-        // the dawn-flee exemption list (`:50906`).
+        // I2-2 census: type 252 is NOT on the `:50656` bounce list and is
+        // explicitly excluded from both dust arms (`:50695`'s list and
+        // `:50708`'s `type != 252` gate) — no dust, no draw. 252 IS on the
+        // dawn-flee exemption list (`:50906`).
         drift: HoverDrift::None,
         wet: HoverWet::None,
-        dust: Some(HoverDust {
-            gate: 20,
-            dust_type: 18,
-            use_npc_scale: true,
-        }),
+        dust: None,
         dawn_exempt: true,
     };
 }
