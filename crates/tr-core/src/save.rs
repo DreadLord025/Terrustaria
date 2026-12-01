@@ -230,10 +230,14 @@ fn world_file_stem(name: &str) -> String {
 }
 
 /// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`,
-/// `LPT1`..`LPT9`). `Main.GetWorldPathFromName`'s `\\.\` guard
-/// (`Main.cs:4853-4856`) is about the file *name*: `Path.GetFullPath` resolves
-/// `CON`/`NUL`/… to a device path starting `\\.\`, and the C# then appends `_`
-/// to the stem. Without it `CON.trwld` is the console device on Windows.
+/// `LPT1`..`LPT9`). **Port deviation**, not a C# port: the
+/// `Main.GetWorldPathFromName` `\\.\` guard (`Main.cs:4853-4860`) never fires
+/// for the world path — the stem is always joined onto the absolute
+/// `Main.WorldPath` with a `.wld` extension, and `Path.GetFullPath` returns a
+/// normal path for `<dir>\CON.wld` (only a bare `CON`/`NUL` becomes `\\.\`).
+/// Vanilla therefore writes `CON.wld`; on Windows that name is the console
+/// device, so the port appends `_` to keep `File::create`/`rename` writing a
+/// real file (`CON` -> `CON_.trwld`). Recorded in ANALYSIS "World path naming".
 fn is_reserved_device_name(stem: &str) -> bool {
     let upper = stem.trim_end().to_ascii_uppercase();
     if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
@@ -248,7 +252,8 @@ fn is_reserved_device_name(stem: &str) -> bool {
 
 /// `Main.GetWorldPathFromName` (`Main.cs:4847-4871`): sanitize the display
 /// name into a file stem ([`world_file_stem`]), append `_` when the stem is a
-/// reserved Windows device name (the C# `\\.\` guard), then — when
+/// reserved Windows device name (a port deviation — [`is_reserved_device_name`];
+/// the C# `\\.\` guard never fires for `<WorldPath>\<stem>.wld`), then — when
 /// `<stem>.trwld` already exists — walk `num = 2, 3, …` until
 /// `<stem><num>.trwld` is free and append the number after the whole stem
 /// (`text += num`, so `World` → `World2` → `World3`, with no separator). The

@@ -273,11 +273,12 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
     let mut generator_version = 0u64;
     let mut unique_id = [0u8; 16];
     if version >= 179 {
-        // `Main.ActiveWorldFileData.SeedText` — the port's seed is the u64 its
-        // decimal text parses to (0 when foreign, matching `World::seed`'s
-        // ".wld-loaded worlds" note); `header::write_world_head` emits the same
-        // text form, so the seed round-trips. The raw text is kept for
-        // `FixEndlessRainWorlds`'s `GetSecretSeedCodes` walk (W4-f45 final).
+        // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:216-225`): the
+        // v179 arm stored an i32, every later arm a string. The raw text is
+        // kept verbatim on `World.seed_text` (D1-2, via `set_seed_text` below)
+        // and `seed` derives from it through `TranslateSeed` (the next block);
+        // the text also feeds `FixEndlessRainWorlds`'s `GetSecretSeedCodes`
+        // walk (W4-f45 final).
         seed_text = if version == 179 {
             // v179 stored the seed as an i32 (`LoadHeader:1956`).
             r.i32()?.to_string()

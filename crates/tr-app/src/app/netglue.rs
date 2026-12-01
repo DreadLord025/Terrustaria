@@ -19547,4 +19547,33 @@ mod w4_g71_bg_net_tests {
             (2, 1, 2)
         );
     }
+
+    /// K5-1 net witness: the host's `WorldInfo` carries `Main.GameMode`
+    /// (`NetMessage.cs:241`), the client install applies the byte
+    /// (`MessageBuffer.cs:490`) and the in-world re-push keeps it in sync
+    /// (`apply_world_info_repush`).
+    #[test]
+    fn the_world_info_header_carries_the_game_mode() {
+        let mut host = flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new());
+        host.world.game_mode = 3; // Journey
+        let info = host.world_info();
+        assert_eq!(info.game_mode, 3, "the host sends its GameMode");
+
+        let mut client = flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new());
+        client.net_info = Some(info);
+        assert!(client.client_install_world(Vec::new()));
+        assert_eq!(
+            client.world.game_mode, 3,
+            "the install applies the header's GameMode byte"
+        );
+
+        host.world.game_mode = 1; // Expert
+        let repush = host.world_info();
+        assert_eq!(repush.game_mode, 1);
+        client.apply_world_info_repush(&repush);
+        assert_eq!(
+            client.world.game_mode, 1,
+            "the in-world re-push applies the GameMode byte"
+        );
+    }
 }

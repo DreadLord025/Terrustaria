@@ -23906,6 +23906,24 @@ v18->v19 `.trwld` bump adds `GameMode` to the fixed header (K5-1): a pre-v19
 file still loads as Classic, but an older build refuses a v19 file
 (one-way migration - reopen from a `.bak`/backup to go back).
 
+### World path naming (K5-2/D1-1)
+
+`world_creation::create_world_in` and `WorldGenJob::start` name the `.trwld`
+through `save::world_path_in_dir`, the port of `Main.GetWorldPathFromName`
+(`Main.cs:4847-4871`): invalid filename characters -> `-` (the Windows
+`Path.GetInvalidFileNameChars` set, `*` included, so `A:B*C` -> `A-B-C`),
+spaces -> `_`, then `.` -> `_`, then a `2..n` suffix while the file exists (the
+existence test is over `.trwld`, the port's container). **Deviation:** the C#
+`\\.\` device-path guard (`:4853-4860`) never fires for the world path — the
+stem is always joined onto the absolute `Main.WorldPath` with a `.wld`
+extension, and `Path.GetFullPath("<dir>\CON.wld")` returns a normal path (only
+a bare `CON`/`NUL` becomes `\\.\`), so vanilla would create `CON.wld`. On
+Windows that name is the console device, so the port appends `_` to a reserved
+device stem (`CON` -> `CON_.trwld`, and likewise `NUL`/`AUX`/`PRN`/`COM1-9`/
+`LPT1-9`) to keep `File::create`/`rename` writing a real file. The sanitizer
+also uses the Windows invalid-character set on every host (the shipped target),
+so Unix would map `:`/`*` where vanilla keeps them.
+
 `InitializeSecretSeeds` (`WorldGen.cs:553-587`) maps eight of the 37 onto
 `Main.*` statics (vampirism в†’ `vampireSeed`, endlessHalloween в†’
 `forceHalloweenForever`, вЂ¦). The port reads those eight directly from the
