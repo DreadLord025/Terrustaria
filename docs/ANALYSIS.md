@@ -12794,10 +12794,19 @@ Deviations:
   (`CheckTileBreakability2_ShouldTileSurvive`, `WorldGen.cs:62519-62526`)
   returns before the clear. The 395/471 furniture items (3270 / 2699) are
   folded into `anchor_teardown` because the port dispatches no `CheckSign`
-  395 / `TEWeaponsRack.Framing_CheckTile` 471 arm; the 470/475 teardown also
-  runs the C# 2x3 / 3x4 kill loop, so a direct break leaves no hanging cells.
+  395 / `TEWeaponsRack.Framing_CheckTile` 471 arm; that teardown clears the
+  whole 2x2 / 3x3 region and drops exactly ONE item (`ObjectDrop::spawn_center_px`
+  gives the rack furniture its C# 48x48 rect centre, +24/+24, keyed on 2699 —
+  the same tile kind's held-item drop keeps the 32x32 +16). The 470/475
+  teardown runs the C# 2x3 / 3x4 kill loop, so a direct break leaves no
+  hanging cells. Deviations: those region loops use the bare `remove_tile`
+  (no per-cell dust/sound/reframe the C# `KillTile` loop gives), and a
+  470/475 re-entry would need the C# `destroyObject` early return — currently
+  unreachable because no 470/475 check arm / `CheckPlan` exists.
   The dropped TE item has no `prefix` slot on `ObjectDrop` (a documented
   deviation, `kill.rs` `ObjectDrop.item`), and `stack` is always 1 in the C#.
+  The draw-side `collect_te_points` carries one dedupe set per `te_anchor`
+  kind (six, the jar included), mirroring the C# per-kind dictionaries.
 
 ## Logic gates (M7-WIRE-4)
 

@@ -84,6 +84,12 @@ impl ObjectDrop {
             // `TEFoodPlatter.DropItem` (`TEFoodPlatter.cs` `DropItem`): the
             // platter's 16x16 rect at its 1x1 anchor → centre +8.
             520 => (8.0, 8.0),
+            // `TEWeaponsRack.Framing_CheckTile` (`TEWeaponsRack.cs:121`): the
+            // furniture 2699 reads the rack's 48x48 rect → centre +24/+24.
+            // The SAME tile kind 471 carries the rack's held-item `DropItem`
+            // (`TEWeaponsRack.cs:126-128`, 32x32 → +16 via the default arm),
+            // so the item id is the discriminator between the two rects.
+            471 if self.item == Some(2699) => (24.0, 24.0),
             // `TEDisplayDoll.Framing_CheckTile` (`TEDisplayDoll.cs:319`/
             // `:323`): the doll item's 32x48 rect → centre +16 x, +24 y.
             470 => (16.0, 24.0),
@@ -699,6 +705,11 @@ fn te_holds_contents(world: &World, head: &Tile, x: i32, y: i32, kind: u16) -> b
 /// is the `Framing_CheckTile` drop (`TEDisplayDoll.cs:316-323`,
 /// `TEHatRack.cs:149-150`) the port's reframe dispatch has no arm for, so
 /// this teardown hands it back (together with the 395/471 items 3270/2699).
+///
+/// One teardown call = one object: the 395/471/470/475 arms clear their WHOLE
+/// region here (the C# `CheckSign`/`Framing_CheckTile` `destroyObject` kill
+/// loop), so a later hit on a leftover cell cannot happen and the furniture
+/// drop fires exactly once per object.
 fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) -> Option<ObjectDrop> {
     match kind {
         // The C# arms gate on the PRE-clear `tile.type` (`:63691`/`:63873`/
@@ -726,14 +737,20 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 _ => None,
             }
         }
-        // The one-slot item frames/racks/platters/jars: the entity is
-        // removed when the tile dies empty (`te_item_break` cleared the slot
-        // and kept it for a stocked hit). The item frame 395 and weapons rack
-        // 471 carry their furniture drop on the `CheckSign`/`Framing_CheckTile`
-        // arms the port does not dispatch (3270 / 2699, `WorldGen.cs:43745-43748`
-        // / `TEWeaponsRack.cs:121`); the food platter 520 and jar 698 drop
-        // their furniture through the per-cell / `check_1x2_top` paths.
-        395 | 471 | 520 | 698 => {
+        // The item frame 395 (2x2) and weapons rack 471 (3x3): the port has no
+        // `CheckSign` 395 / `TEWeaponsRack.Framing_CheckTile` 471 dispatch
+        // arm, so this teardown reproduces their tail — kill every active
+        // cell of the object's own kind, hand back ONE furniture item at the
+        // origin (`WorldGen.cs:43675-43685` kill loop + `:43745-43748`
+        // `NewItem(..., 3270)`; `TEWeaponsRack.cs:110-123` loop + `:121`
+        // `NewItem(..., 2699)`), then kill the entity. The region must be
+        // cleared in the same call: otherwise each remaining cell would be a
+        // fresh hit and drop the furniture again (the dup this arm fixes).
+        // Deviation: the C# loop runs `WorldGen.KillTile` per cell under the
+        // `destroyObject` flag (per-cell dust/sound/reframe, no drops); the
+        // port's `remove_tile` clears the cells only and leaves those
+        // per-cell effects to the outer kill.
+        395 | 471 => {
             let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
             if world
                 .tile_entities
@@ -742,22 +759,56 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
             {
                 world.tile_entities.remove_at(ox as i16, oy as i16);
             }
-            let item = match kind {
-                395 => Some(3270),
-                471 => Some(2699),
-                _ => None,
-            };
-            item.map(|item| ObjectDrop {
+            // `WorldGen.cs:43680-43686` (`num..num+2` × `num3..num4`) /
+            // `TEWeaponsRack.cs:110-123` (`num3..num3+3` × `num4..num4+3`).
+            let (wdt, hgt) = if kind == 395 { (2, 2) } else { (3, 3) };
+            for cx in ox..ox + wdt {
+                for cy in oy..oy + hgt {
+                    if world
+                        .tile(cx, cy)
+                        .is_some_and(|t| t.active() && t.kind == kind)
+                    {
+                        let _ = remove_tile(world, cx, cy);
+                    }
+                }
+            }
+            let item = if kind == 395 { 3270 } else { 2699 };
+            Some(ObjectDrop {
                 tile_kind: kind,
                 x: ox,
                 y: oy,
                 item: Some(item),
             })
         }
+        // The 1x1 food platter 520 and 1x2 dead-cells jar 698: the entity is
+        // removed when the tile dies empty (`te_item_break` cleared the slot
+        // and kept it for a stocked hit); their furniture rides the per-cell /
+        // `check_1x2_top` paths.
+        520 | 698 => {
+            let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
+            if world
+                .tile_entities
+                .get_at(ox as i16, oy as i16)
+                .is_some_and(|e| e.kind == te)
+            {
+                world.tile_entities.remove_at(ox as i16, oy as i16);
+            }
+            None
+        }
         // `TEDisplayDoll.Framing_CheckTile` `:316-335` / `TEHatRack.cs:149-161`:
         // the TE kill, the 498/1989 (or 3977) furniture drop, then the whole
         // 2x3 / 3x4 kill loop. The drop is unconditional — the C# `Kill` is a
         // no-op when the entity is already gone.
+        //
+        // The C# `Framing_CheckTile` opens with `if (WorldGen.destroyObject)
+        // return` (`TEDisplayDoll.cs:287-290`): the port has no 470/475
+        // `Check*` arm and 470/475 appear in no `CheckPlan`, so this arm is
+        // reachable only from a top-level `KillTile` (a pick, bomb, liquid,
+        // …) and a nested re-entry cannot happen — no guard is needed today
+        // (add one if a future 470/475 dispatch arm lands). Deviation: the C#
+        // region loop runs `WorldGen.KillTile` per cell (dust/sound/reframe
+        // under the `destroyObject` flag); the port's `remove_tile` clears
+        // the cells only.
         470 | 475 => {
             let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
             if world
@@ -9234,12 +9285,48 @@ mod tests {
                 471 => Some(2699),
                 _ => None,
             } {
-                assert!(
+                // Exactly ONE furniture item for the whole object: the C#
+                // `CheckSign`/`Framing_CheckTile` clears the region and then
+                // spawns a single `NewItem` (`WorldGen.cs:43745`,
+                // `TEWeaponsRack.cs:121`).
+                assert_eq!(
                     second
                         .object_drops
                         .iter()
-                        .any(|d| d.item == Some(furniture)),
-                    "kind {kind}: the furniture item {furniture}"
+                        .filter(|d| d.item == Some(furniture))
+                        .count(),
+                    1,
+                    "kind {kind}: exactly one furniture item"
+                );
+                assert_eq!(
+                    second.object_drops.len(),
+                    1,
+                    "kind {kind}: the furniture drop is the only drop"
+                );
+                // The region is cleared in the same teardown, so no leftover
+                // cell can be hit and drop the furniture a second time.
+                for dx in 0..wdt {
+                    for dy in 0..hgt {
+                        assert!(
+                            w.tile(10 + dx, ay + dy).is_some_and(|t| !t.active()),
+                            "kind {kind}: region cell ({}, {}) cleared",
+                            10 + dx,
+                            ay + dy
+                        );
+                    }
+                }
+                // The rack's 48x48 furniture rect centres at +24/+24
+                // (`TEWeaponsRack.cs:121`); the frame's 32x32 at +16/+16
+                // (`WorldGen.cs:43745`).
+                let (cx, cy) = second.object_drops[0].spawn_center_px();
+                let off = if kind == 471 { 24.0 } else { 16.0 };
+                assert_eq!(
+                    (cx, cy),
+                    (
+                        10.0 * crate::TILE_PX + off,
+                        ay as f32 * crate::TILE_PX + off
+                    ),
+                    "kind {kind}: the furniture rect centre"
                 );
             }
         }
@@ -9341,6 +9428,19 @@ mod tests {
                 w.tile_entities.get_at(10, ay as i16).is_none(),
                 "kind {kind}: the entity removed"
             );
+            // `TEDisplayDoll.cs:326-335` / `TEHatRack.cs:152-161`: the
+            // `destroyObject` kill loop clears the whole 2x3 / 3x4 region, not
+            // just the trigger cell.
+            for dx in 0..wdt {
+                for dy in 0..hgt {
+                    assert!(
+                        w.tile(10 + dx, ay + dy).is_some_and(|t| !t.active()),
+                        "kind {kind}: region cell ({}, {}) cleared",
+                        10 + dx,
+                        ay + dy
+                    );
+                }
+            }
             assert_eq!(
                 kill.object_drops,
                 vec![ObjectDrop {
