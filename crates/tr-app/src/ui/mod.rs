@@ -1183,15 +1183,11 @@ pub fn draw_hud(
 
     // `Main.DrawSettingButton` (`Main.cs:45532-45580`): the Settings button
     // rides the open inventory's row beside the bestiary/emote buttons.
-    // `IngameOptions.Draw` (`IngameOptions.cs:103-1441`) is drawn AFTER the
-    // inventory/hotbar block below so the window sits on top of the still-open
-    // inventory (`IngameOptions.Open` keeps it in the port; the vanilla window
-    // covers the shared corner). Layer 11's stop-the-loop return is not ported:
-    // the map/life/mana and the open inventory stay drawn under the panel.
+    // `IngameOptions.Draw` is layer 11 and returns `false` (`Main.cs:46160-46173`),
+    // so with the window open the later Settings-button layer (29) never draws
+    // and `IngameOptions.Open` has already cleared `Main.playerInventory`.
     if let Some((_settings, options)) = ingame_options {
-        // `Main.cs:45511`: the button draws while the inventory **or** the
-        // options window is up (`|| Main.ingameOptionsWindow || dead`).
-        if inventory_open || options.open {
+        if inventory_open && !options.open {
             ingame_options::draw_settings_button(
                 r,
                 lookups,

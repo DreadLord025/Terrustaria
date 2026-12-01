@@ -3995,6 +3995,12 @@ pub struct Lookups {
     /// `UI/Settings_Inputs_2_Border`: the selection border over the vs pair
     /// (`UIManageControls.cs:130`/`:195-210`).
     pub ui_settings_inputs_2_border: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Panel`: the keybind-row strip (`Utils.DrawSettingsPanel`,
+    /// `Utils.cs:2602-2605` → `DrawPanel(SettingsPanel, 2, 0)`).
+    pub ui_settings_panel: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Toggle`: the two-frame on/off switch
+    /// (`UIKeybindingToggleListItem.cs:23`).
+    pub ui_settings_toggle: Option<tr_render::SheetRect>,
     /// `UI/CharCreation/Separator1`: the horizontal separator (`UIHorizontalSeparator.cs:21`).
     pub ui_separator: Option<tr_render::SheetRect>,
     /// `UI/Scrollbar2`: the cyan scrollbar track (`UIScrollbar.cs:64`).
@@ -4588,6 +4594,8 @@ impl Lookups {
             ui_settings_inputs_border: atlas.sheet("UI/Settings_Inputs_Border").copied(),
             ui_settings_inputs_2: atlas.sheet("UI/Settings_Inputs_2").copied(),
             ui_settings_inputs_2_border: atlas.sheet("UI/Settings_Inputs_2_Border").copied(),
+            ui_settings_panel: atlas.sheet("UI/Settings_Panel").copied(),
+            ui_settings_toggle: atlas.sheet("UI/Settings_Toggle").copied(),
             ui_separator: atlas.sheet("UI/CharCreation/Separator1").copied(),
             ui_scrollbar: atlas.sheet("UI/Scrollbar2").copied(),
             ui_scrollbar_blue: atlas.sheet("UI/Scrollbar").copied(),

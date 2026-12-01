@@ -396,6 +396,10 @@ pub struct ManageControlsState {
     /// (`UIKeybindingSliderItem.cs:84-90`): the bar id whose value follows
     /// the held pointer (`IngameOptions.rightLock`).
     pub slider_lock: Option<&'static str>,
+    /// The previous frame's `_buttonBack` hover, for `FadedMouseOver`'s
+    /// sound-12 edge (`UIManageControls.cs:924-929`; the C# event fires on the
+    /// false→true transition).
+    pub back_was_hover: bool,
 }
 
 impl Default for ManageControlsState {
@@ -422,6 +426,7 @@ impl ManageControlsState {
             listening: None,
             scroll_drag: None,
             slider_lock: None,
+            back_was_hover: false,
         }
     }
 
@@ -618,6 +623,15 @@ impl ManageControlsState {
         self.slider_lock = None;
     }
 
+    /// `FadedMouseOver`'s hover-enter cue (`UIManageControls.cs:924-929`):
+    /// `SoundEngine.PlaySound(12)` fires when the Back plate gains the mouse.
+    /// Returns the edge for the caller's audio.
+    pub fn back_hover_tick(&mut self, hovering: bool) -> bool {
+        let edge = !self.back_was_hover && hovering;
+        self.back_was_hover = hovering;
+        edge
+    }
+
     /// `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`) and the locked
     /// slider row's `:84-90` write: while the left button is held, the latched
     /// handle/bar value re-derives from the pointer every frame.
@@ -629,7 +643,7 @@ impl ManageControlsState {
         let l = layout(screen, self);
         let content = place(self, l.list);
         if let Some(offset) = self.scroll_drag {
-            let view = l.list[3].max(1.0);
+            let view = list_view(l.list).max(1.0);
             let max_view = content.height.max(view);
             self.scroll = crate::ui::panel::scrollbar_drag_value(
                 l.scrollbar,
@@ -1016,6 +1030,11 @@ pub const PANEL_PADDING: f32 = 12.0;
 /// The group title plate (`:376-380`, the `Height.Set(totalHeight + 30f + 16f)`
 /// at `:384`).
 pub const GROUP_TITLE_H: f32 = 30.0;
+/// The title plate's `UITextPanel` `MinHeight` (`UITextPanel.cs:132-134`):
+/// `(large ? 32 : 16) * 0.7 + PaddingTop + PaddingBottom` — `large` defaults
+/// false in the ctor at `UIManageControls.cs:376`, padding is the `UIPanel`
+/// ctor's 12 (`UIPanel.cs:32`), so `11.2 + 24 = 35.2`.
+pub const GROUP_TITLE_PLATE_H: f32 = 16.0 * 0.7 + 24.0;
 /// The group panel's bottom inset (`:325`/`:384`).
 pub const GROUP_INSET: f32 = 16.0;
 /// One sortable row (`uISortableElement.Height.Set(30f, 0f)`, `:395`).
@@ -1095,18 +1114,21 @@ pub fn layout(screen: Vec2, state: &ManageControlsState) -> ControlsLayout {
     let list_h = (inner[3] - 50.0).max(0.0);
     // `_uilist.VAlign = 1f` (`:234`): bottom-anchored inside the panel's inner.
     let list = [inner[0], inner[1] + inner[3] - list_h, list_w, list_h];
-    let bar_h = (inner[3] - 67.0 - 11.0).max(0.0);
+    let bar_h = (inner[3] - 67.0).max(0.0);
     let scrollbar = [
         inner[0] + inner[2] - 20.0,
-        inner[1] + inner[3] - bar_h - 11.0,
+        inner[1] + inner[3] - 11.0 - bar_h,
         20.0,
         bar_h,
     ];
-    // The tab buttons are the `Settings_Inputs` 48x48 frames (`:143-160`) and
-    // the `Settings_Inputs_2` vs cells (`:177-194`).
+    // The tab buttons are the `Settings_Inputs` frames: `UIImageFramed` sizes
+    // itself to the source frame (`UIImageFramed.cs:20-21`), and the 2x2
+    // `Settings_Inputs` sheet halves to 76x76. The vs cells are the
+    // `Settings_Inputs_2` 40x40 halves. The 76 px offsets (`:155`) tile the
+    // two keyboard/gamepad cells edge to edge.
     let tab = |dx: f32, size: f32| [inner[0] + dx, inner[1] + 8.0, size, size];
-    let keyboard = tab(0.0, 48.0);
-    let gamepad = tab(76.0, 48.0);
+    let keyboard = tab(0.0, 76.0);
+    let gamepad = tab(76.0, 76.0);
     let gameplay = tab(172.0, 40.0);
     let menu = tab(212.0, 40.0);
     // HAlign=1 with MarginRight (`:211-230`).
@@ -1122,12 +1144,13 @@ pub fn layout(screen: Vec2, state: &ManageControlsState) -> ControlsLayout {
         180.0,
         30.0,
     ];
-    // `UITextPanel` title: HAlign 0.5, Top -45, Padding 15 (`:248-254`); the
-    // plate's min size is the large-font text (`UITextPanel.cs:132-134`).
+    // `UITextPanel` title: HAlign 0.5, `Left.Set(-10f)` (`:251`), Top -45,
+    // Padding 15 (`:248-254`); the plate's min size is the large-font text
+    // (`UITextPanel.cs:132-134`).
     let title_h = 32.0 * 0.7 + 30.0;
     let title_w = 220.0;
     let title = [
-        outer[0] + outer[2] * 0.5 - title_w * 0.5,
+        outer[0] - 10.0 + outer[2] * 0.5 - title_w * 0.5,
         outer[1] - 45.0,
         title_w,
         title_h,
@@ -1199,6 +1222,14 @@ fn group_height(group: &BindGroup) -> f32 {
     lines as f32 * (ROW_H + padding) + GROUP_TITLE_H + GROUP_INSET
 }
 
+/// `UIList`'s inner (viewport) height: the list's `PaddingBottom = 5`
+/// (`UIManageControls.cs:235`) shrinks `GetInnerDimensions().Height`
+/// (`UIElement.cs:301`), which is what `UpdateScrollbar` feeds `SetView`
+/// (`UIList.cs:134-135`).
+pub fn list_view(list: [f32; 4]) -> f32 {
+    (list[3] - 5.0).max(0.0)
+}
+
 /// Lay the active mode's groups out inside `list`, scrolled by
 /// `state.scroll`. Mirrors the C#'s `UIList` stacking: groups 20 px apart, rows
 /// 30+5, the row list starting 36 px into each group (title 30 + the panel's
@@ -1208,7 +1239,7 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
     let groups = assemble_groups(mode);
     // `UIList.RecalculateChildren`'s total: every group plus its 20 px padding.
     let total_h: f32 = groups.iter().map(|g| group_height(g) + GROUP_PADDING).sum();
-    let scroll = state.scroll.clamp(0.0, (total_h - list[3]).max(0.0));
+    let scroll = state.scroll.clamp(0.0, (total_h - list_view(list)).max(0.0));
     let mut out = ControlsContent::default();
     let mut cursor = 0.0f32;
     for group in groups.iter() {
@@ -1265,9 +1296,10 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
     out
 }
 
-/// The scroll clamp (`UIList.UpdateScrollbar`'s `ViewPosition` range).
+/// The scroll clamp (`UIList.UpdateScrollbar`'s `ViewPosition` range over the
+/// list's inner height, `UIList.cs:134-135` + `UIScrollbar.SetView` `:74-75`).
 pub fn scroll_max(content: &ControlsContent, list: [f32; 4]) -> f32 {
-    (content.height - list[3]).max(0.0)
+    (content.height - list_view(list)).max(0.0)
 }
 
 /// `UIList.ScrollWheel`'s `ViewPosition` step; `delta` is the wheel's rows.
@@ -1288,9 +1320,9 @@ fn row_text_color(hovering: bool, listening: bool) -> [f32; 4] {
     crate::ui::color::tint(c)
 }
 
-/// The item-stack font pass without a border (`FontAssets.ItemStack`, the row
-/// titles/values). The port's `draw_border_string` with an empty ring is the
-/// colour pass alone.
+/// The item-stack font pass with `ChatManager.DrawColorCodedStringWithShadow`'s
+/// four-way shadow (`UIKeybindingListItem.cs:58`/`:76`, default `spread = 2`,
+/// `ChatManager.cs:333-343`): ±2 px black passes, then the colour.
 fn item_text(
     r: &mut tr_render::SpriteRenderer,
     lookups: &crate::assets::Lookups,
@@ -1307,7 +1339,7 @@ fn item_text(
         x,
         y,
         scale,
-        &[],
+        &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
         color,
         text,
     );
@@ -1635,11 +1667,15 @@ pub fn draw_screen(
         if let Some(menu) = key {
             let text = crate::lang::menu(menu);
             let w = crate::ui::text::ui_font_width(lookups, &text, 0.7).unwrap_or(80.0);
+            // `new UITextPanel<LocalizedText>(text, 0.7f)` (`:376`): the default
+            // (large=false) panel — `MinWidth = textSize.X + 24`, `MinHeight =
+            // 16 * 0.7 + 24 = 35.2`, `BackgroundColor = (63,82,151)*0.7`
+            // (`UITextPanel.cs:132-134`, `UIPanel.cs:20`), black border.
             let plate = [
-                g.title[0] + g.title[2] * 0.5 - (w + 30.0) * 0.5,
+                g.title[0] + g.title[2] * 0.5 - (w + 24.0) * 0.5,
                 g.title[1],
-                w + 30.0,
-                GROUP_TITLE_H,
+                w + 24.0,
+                GROUP_TITLE_PLATE_H,
             ];
             uistate::draw_text_panel(
                 r,
@@ -1648,9 +1684,9 @@ pub fn draw_screen(
                 &uistate::TextPanelStyle {
                     text_scale: 0.7,
                     large: false,
-                    padding: 4.0,
-                    bg: crate::ui::color::mul(row_color(g.index), 0.75),
-                    border: [0, 0, 0, 255],
+                    padding: 12.0,
+                    bg: uistate::TEXT_PANEL_BG,
+                    border: uistate::TEXT_PANEL_BORDER,
                 },
                 &text,
                 w / 0.7,
@@ -1669,10 +1705,21 @@ pub fn draw_screen(
 
     r.pop_clip();
 
-    // The scrollbar (`:240-247`), `UIScrollbar` with `View(100, 1000)`.
-    let view = l.list[3].max(1.0);
+    // The scrollbar (`:240-247`), the `UIScrollbar` **default** Blue theme
+    // (`Images/UI/Scrollbar`, `UIScrollbar.cs:56-66`), view = the list's inner
+    // height (`UIList.cs:134-135`).
+    let view = list_view(l.list).max(1.0);
     let max_view = content.height.max(view);
-    crate::ui::panel::draw_scrollbar(r, lookups, l.scrollbar, view, max_view, state.scroll, true);
+    crate::ui::panel::draw_scrollbar_themed(
+        r,
+        lookups,
+        l.scrollbar,
+        view,
+        max_view,
+        state.scroll,
+        true,
+        lookups.ui_scrollbar_blue,
+    );
 }
 
 /// One `UIImageFramed` tab cell (`UIManageControls.cs:143-210`): the 2x2
@@ -1728,22 +1775,44 @@ fn draw_row(
 ) {
     let hovering = crate::ui::in_rect(mouse, row.rect);
     let rect = [row.rect[0], row.rect[1], row.rect[2] + 1.0, row.rect[3]];
-    let child = crate::ui::color::multiply_rgba(row.color, [180, 180, 180, 255]);
-    let tint = if hovering { row.color } else { child };
-    crate::ui::panel::draw_panel(
-        r,
-        lookups,
-        lookups.ui_panel_bg,
-        rect,
-        crate::ui::color::tint(tint),
-    );
-
-    let (title, value) = row_text(state, row.bind, state.active_mode());
+    // `GetDimensions().Width` — the value/toggle/slider anchors use the row's
+    // own width; only the panel strip is `Width + 1` (`:48`).
+    let dim_w = row.rect[2];
     let kind = row_action(row.bind);
     let listening = state
         .listening
         .is_some_and(|(bind, mode)| bind == row.bind && mode == state.active_mode());
-    let title_colour = row_text_color(hovering, listening);
+    // `UIKeybindingSliderItem.cs:46-71`'s lock machine: `num2 = 1` when THIS
+    // row holds `IngameOptions.rightLock` (forces the highlight on), `num2 = 2`
+    // when another row holds it (forces it off/dim).
+    let bar_state = if kind == RowAction::Slider {
+        match state.slider_lock {
+            Some(bind) if bind == row.bind => 1,
+            Some(_) => 2,
+            None => 0,
+        }
+    } else {
+        0
+    };
+    let flag = match bar_state {
+        1 => true,
+        2 => false,
+        _ => hovering,
+    };
+    let tint = crate::ui::keybinding_rows::row_panel_tint(row.color, flag);
+    // `Utils.DrawSettingsPanel(sb, position, dimensions.Width + 1f, color)`
+    // (`UIKeybindingListItem.cs:48-55`): the `Settings_Panel` strip.
+    crate::ui::panel::draw_settings_panel(
+        r,
+        lookups,
+        rect[0],
+        rect[1],
+        rect[2],
+        crate::ui::color::tint(tint),
+    );
+
+    let (title, value) = row_text(state, row.bind, state.active_mode());
+    let title_colour = row_text_color(flag, listening);
     // `UIKeybindingListItem.cs:62-68`: the unbound row's VALUE dims to
     // (80,80,80) unless it is listening (the title drew in the prior colour).
     let value_colour = if kind == RowAction::Bind
@@ -1773,7 +1842,7 @@ fn draw_row(
             item_text(
                 r,
                 lookups,
-                rect[0] + rect[2] * 0.5 - w * 0.5,
+                rect[0] + dim_w * 0.5 - w * 0.5,
                 rect[1] + 2.0 + 6.0,
                 ROW_TEXT_SCALE,
                 title_colour,
@@ -1781,64 +1850,69 @@ fn draw_row(
             );
         }
         RowAction::Toggle => {
-            toggle_box(r, lookups, rect, row_toggle_on(state, row.bind));
+            // `UIKeybindingToggleListItem.cs:44-46`: the `Settings_Toggle`
+            // two-frame switch at `(X + W - frameW - 10, Y + 2 + 6)`.
+            if let Some(sheet) = lookups.ui_settings_toggle {
+                let half = (sheet.width - 2) / 2;
+                let src_x = if row_toggle_on(state, row.bind) {
+                    half + 2
+                } else {
+                    0
+                };
+                let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+                let x0 = sheet.x as f32 + src_x as f32;
+                let y0 = sheet.y as f32;
+                r.push_ui_sprite(
+                    [
+                        rect[0] + dim_w - half as f32 - 10.0,
+                        rect[1] + 2.0 + 6.0,
+                    ],
+                    [half as f32, sheet.height as f32],
+                    [
+                        x0 / aw,
+                        y0 / ah,
+                        (x0 + half as f32) / aw,
+                        (y0 + sheet.height as f32) / ah,
+                    ],
+                    [1.0; 4],
+                );
+            }
         }
         RowAction::Slider => {
             if let Some(v) = row_slider_value(state, row.bind) {
-                crate::ui::sliders::draw_value_bar_at(
+                crate::ui::sliders::draw_value_bar_with_lock(
                     r,
                     lookups,
-                    rect[0] + rect[2] - 10.0,
+                    rect[0] + dim_w - 10.0,
                     rect[1] + 16.0,
                     v,
                     mouse,
                     1.0,
                     crate::ui::sliders::color_lerp_black_to_white,
+                    bar_state,
                 );
             }
         }
         RowAction::Cycle | RowAction::Bind => {
             let w = crate::ui::text::ui_font_width(lookups, &value, ROW_TEXT_SCALE).unwrap_or(0.0);
+            // `UIKeybindingListItem.cs:71-74`: the gamepad pair shifts the value
+            // `(0, -3)`.
+            let shift = if kind == RowAction::Bind && state.active_mode().is_gamepad() {
+                -3.0
+            } else {
+                0.0
+            };
             item_text(
                 r,
                 lookups,
-                rect[0] + rect[2] - w - 10.0,
-                rect[1] + 2.0 + 6.0,
+                rect[0] + dim_w - w - 10.0,
+                rect[1] + 2.0 + 6.0 + shift,
                 ROW_TEXT_SCALE,
                 value_colour,
                 &value,
             );
         }
     }
-}
-
-/// The `Settings_Toggle` switch's stand-in: a 14x14 box with a filled/empty
-/// inner square (the sheet is absent from `Lookups`; the state is the same).
-fn toggle_box(
-    r: &mut tr_render::SpriteRenderer,
-    lookups: &crate::assets::Lookups,
-    rect: [f32; 4],
-    on: bool,
-) {
-    let box_rect = [rect[0] + rect[2] - 14.0 - 10.0, rect[1] + 8.0, 14.0, 14.0];
-    crate::ui::panel::draw_panel(
-        r,
-        lookups,
-        lookups.ui_panel_bg,
-        box_rect,
-        if on {
-            FANCY_UI_FAT_BUTTON_MOUSE_OVER.map(|b| b as f32 / 255.0)
-        } else {
-            [0.1, 0.1, 0.1, 1.0]
-        },
-    );
-    crate::ui::panel::draw_panel(
-        r,
-        lookups,
-        lookups.ui_panel_border,
-        box_rect,
-        [0.0, 0.0, 0.0, 1.0],
-    );
 }
 
 /// The screen's click table: the tabs, the style/profile cycle buttons, the
@@ -1880,7 +1954,7 @@ pub fn click_screen(
     }
     // The scrollbar's track/handle jump (`UIScrollbar.LeftMouseDown`, `:126-149`).
     if crate::ui::in_rect(mouse, l.scrollbar) {
-        let view = l.list[3].max(1.0);
+        let view = list_view(l.list).max(1.0);
         let max_view = content.height.max(view);
         let handle =
             crate::ui::panel::scrollbar_handle_at(l.scrollbar, view, max_view, state.scroll);
@@ -2308,11 +2382,21 @@ mod tests {
         );
         // Back: 290 wide (half - 10), 50 tall, centred, 45 above the bottom.
         assert_eq!(l.back, [660.0 + 300.0 - 145.0, 985.0, 290.0, 50.0]);
-        // The title plate sits 45 px above the container (`Top.Set(-45f)`).
+        // The title plate sits 45 px above the container (`Top.Set(-45f)`) and
+        // is shifted left 10 (`Left.Set(-10f)`, `:251`).
         assert_eq!(l.title[1], 75.0);
+        assert_eq!(l.title[0], 840.0);
         // The list is the panel inner minus the 25 px gutter, bottom-anchored.
         assert_eq!(l.list[2], 576.0 - LIST_GUTTER);
         assert_eq!(l.list[1] + l.list[3], l.inner[1] + l.inner[3]);
+        // `UIList.PaddingBottom = 5` shrinks the scroll viewport (`UIList.cs:134`).
+        assert_eq!(list_view(l.list), 771.0);
+        // The scrollbar is `inner height - 67`, bottom margin 11 (`:242-245`).
+        assert_eq!(l.scrollbar, [1228.0, 188.0, 20.0, 759.0]);
+        // `UIImageFramed` sizes the keyboard/gamepad cells to the 76 px halves
+        // (`UIImageFramed.cs:20-21`, `:143-160`).
+        assert_eq!(l.keyboard, [672.0, 140.0, 76.0, 76.0]);
+        assert_eq!(l.gamepad, [748.0, 140.0, 76.0, 76.0]);
         // The menu container moves the panel down (`:694-705`).
         s.on_activate(true);
         let l = layout(Vec2::new(1920.0, 1080.0), &s);
@@ -2495,6 +2579,18 @@ mod tests {
         );
     }
 
+    /// The Back plate's hover-entered cue (`UIManageControls.cs:924-929`,
+    /// `FadedMouseOver`'s `SoundEngine.PlaySound(12)`): only the false→true
+    /// transition fires.
+    #[test]
+    fn the_back_hover_cue_fires_only_on_enter() {
+        let mut s = ManageControlsState::new();
+        assert!(s.back_hover_tick(true), "enter fires");
+        assert!(!s.back_hover_tick(true), "staying does not");
+        assert!(!s.back_hover_tick(false), "leaving is silent");
+        assert!(s.back_hover_tick(true), "re-entering fires");
+    }
+
     /// `UIScrollbar.LeftMouseDown`/`DrawSelf` (`UIScrollbar.cs:109-143`): a
     /// press on the handle latches the drag; moving the held pointer follows
     /// it instead of jumping; the release clears (`:145-149`).
@@ -2509,8 +2605,8 @@ mod tests {
         s.scroll = max * 0.5;
         let handle = crate::ui::panel::scrollbar_handle_at(
             l.scrollbar,
-            l.list[3].max(1.0),
-            c.height.max(l.list[3].max(1.0)),
+            list_view(l.list).max(1.0),
+            c.height.max(list_view(l.list).max(1.0)),
             s.scroll,
         );
         let press = Vec2::new(handle[0] + 2.0, handle[1] + handle[3] * 0.5);

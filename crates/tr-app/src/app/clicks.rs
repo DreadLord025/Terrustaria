@@ -2032,7 +2032,15 @@ impl App {
                 return;
             }
         } else if self.inventory_open && self.ingame_options.button_layout.hit(self.mouse_pos) {
-            self.ingame_options.open = true;
+            // `IngameOptions.Open` (`IngameOptions.cs:56-82`): close the chat,
+            // clear `Main.chatText`, drop `Main.playerInventory`, then
+            // `PlaySound(10)` and reset the page/scales/hovers.
+            self.chat.open = false;
+            self.chat.text.clear();
+            self.npc_chat_text.clear();
+            self.inventory_open = false;
+            self.ingame_options.open();
+            self.audio.play_menu("Menu_Open");
             self.ui_left_press = false;
             return;
         }
