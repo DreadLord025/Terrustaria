@@ -786,12 +786,30 @@ impl IngameOptions {
         Self::default()
     }
 
+    /// `IngameOptions.Open` (`:56-82`): the reset half — the sound
+    /// (`PlaySound(10)`) and the chat/inventory clears live at the caller
+    /// (`app/clicks.rs`), this is the window state.
+    pub fn open(&mut self) {
+        self.open = true;
+        // `:65-80`: General, every scale back to 0, no hover/lock, no drag.
+        self.category = 0;
+        self.left_scale = [0.0; LEFT_SLOTS];
+        self.right_scale = [0.0; 20];
+        self.left_hover = -1;
+        self.right_hover = -1;
+        self.old_left_hover = -1;
+        self.old_right_hover = -1;
+        self.right_lock = -1;
+        self.not_bar = false;
+        self.pending = None;
+    }
+
     /// `IngameOptions.Open` (`:56-83`) / `Close` (`:89-101`).
     pub fn toggle(&mut self) {
         if self.open {
             self.close();
         } else {
-            self.open = true;
+            self.open();
         }
     }
 
@@ -2018,7 +2036,10 @@ pub fn tick_hover(
     let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
     for (i, row) in page.iter().enumerate() {
         let scale = state.right_scale[i];
+        // `DrawRightSide` returns early for header rows too: the ignored return
+        // means `rightHover` is never assigned for them (`:403-405` etc.).
         if !consumed
+            && !matches!(row.act, RowAct::Header)
             && contains(
                 mouse,
                 right_row_rect(screen, lookups, settings, display, category, i, scale),
@@ -2083,6 +2104,16 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
         let (sw, sh) = app.screen_size();
         let screen = Vec2::new(sw, sh);
         let l = crate::ui::manage_controls::layout(screen, &app.ingame_options.controls);
+        // `UIKeybindingSliderItem.cs:48-51` + `UIScrollbar.LeftMouseUp`
+        // (`:145-149`): the locks drop on release, every frame, not only on a
+        // pointer move.
+        if !mouse_down {
+            app.ingame_options.controls.release_drag();
+        }
+        // `FadedMouseOver` (`UIManageControls.cs:924-929`): the Back plate's
+        // hover-enter tick.
+        let back_hover = crate::ui::in_rect(app.mouse_pos, l.back);
+        let back_tick = app.ingame_options.controls.back_hover_tick(back_hover);
         let content = crate::ui::manage_controls::place(&app.ingame_options.controls, l.list);
         use winit::keyboard::KeyCode;
         let mut delta = 0.0;
@@ -2107,7 +2138,7 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
                 delta * 5.0,
             );
         }
-        return None;
+        return back_tick.then_some("Menu_Tick");
     }
     // `Main.PendingResolutionWidth = Main.graphics.PreferredBackBufferWidth`
     // (`Main.cs:50234-50236` / `:66399-66400`): the display rows read the live
@@ -2261,6 +2292,11 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     BAR_SCALE,
                 );
                 if contains(mouse, hit) {
+                    // `:171-174`: `flag4 && rightHover != -1 && !noSound` — a
+                    // press on the TRACK ticks (`noSound` is only set by the
+                    // bar row's LABEL branch, `:409-413`, which is not this
+                    // arm).
+                    app.audio.play_menu("Menu_Tick");
                     // The grab only — the value follows in `update` while the
                     // button is held (`:422-425`).
                     app.ingame_options.right_lock = i as i32;
@@ -2320,8 +2356,10 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         scale,
                     ),
                 ) {
-                    // `IngameOptions.cs:876-908` has no `SoundEngine.PlaySound`:
-                    // both display rows are silent in the vanilla.
+                    // `:171-174`: `flag4 && rightHover != -1 && !noSound` plays
+                    // tick 12 for any hovered non-bar row, the display rows
+                    // included (`noSound` is only set by the bar rows).
+                    app.audio.play_menu("Menu_Tick");
                     match d {
                         DisplayRow::Fullscreen => toggle_fullscreen(app),
                         DisplayRow::Resolution => cycle_resolution(app),
@@ -2599,7 +2637,9 @@ pub fn draw_options(
             PANEL_W + PAD * 2.0,
             PANEL_H + PAD * 2.0,
         ],
-        [33.0 / 255.0, 15.0 / 255.0, 91.0 / 255.0, 0.685],
+        // XNA `new Color(33, 15, 91, 255) * 0.685f`: every channel scales and
+        // truncates → (22, 10, 62, 174) (`ui/color.rs`'s `mul`).
+        crate::ui::color::tint(crate::ui::color::mul([33, 15, 91, 255], 0.685)),
     );
     // `Utils.DrawBorderString(sb, Language.GetTextValue("GameUI.SettingsMenu"),
     // vector3 + vector2 * new Vector2(0.5f, 0f), Color.White, 1f, 0.5f)`
@@ -2625,7 +2665,9 @@ pub fn draw_options(
     // i.e. the default `(63, 65, 151, 255) * 0.785` tint of the same nine-slice.
     let top = origin[1] + PAD * 5.0 / 2.0;
     let h = PANEL_H - PAD * 3.0;
-    let column_tint = [63.0 / 255.0, 65.0 / 255.0, 151.0 / 255.0, 0.785];
+    // `new Color(63, 65, 151, 255) * 0.785f` → (49, 51, 118, 200): XNA's
+    // multiply truncates every channel, not just alpha.
+    let column_tint = crate::ui::color::tint(crate::ui::color::mul([63, 65, 151, 255], 0.785));
     crate::ui::tooltip::draw_inv_bg(
         r,
         lookups,
@@ -2668,7 +2710,14 @@ pub fn draw_options(
         let a = right_row_anchor(screen, category, i);
         let scale = options.right_scale[i];
         let label = row_label(row, settings, options.display, lookups);
-        let colour = gray_to_white((scale - rmin) / (rmax - rmin));
+        // Every header/spacer row passes `colorScale = 1f` (`:403`, `:507`,
+        // `:510`, `:602`, `:605`, `:686`, `:1075`, `:1195`, `:1203`, `:1356`):
+        // `Lerp(Gray, White, 1)` is plain White.
+        let colour = if matches!(row.act, RowAct::Header) {
+            [1.0; 4]
+        } else {
+            gray_to_white((scale - rmin) / (rmax - rmin))
+        };
         // The bar rows carry their track on the panel's right edge
         // (`valuePosition.X = ...`, `:416`), the label centred as usual at
         // its own draw scale.
@@ -3279,6 +3328,29 @@ mod tests {
                 "and reads it back"
             );
         }
+    }
+
+    /// `IngameOptions.cs:171-174`: a press on a bar's TRACK plays sound 12
+    /// (`noSound` is only armed by the bar row's LABEL branch, `:409-413`).
+    #[test]
+    fn a_bar_track_click_plays_the_menu_tick() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.open();
+        let screen = Vec2::new(1600.0, 900.0);
+        // General row 1 is the Music bar (`:407`).
+        let (_rect, hit) = sliders::value_bar_rects_at(
+            bar_right_x(screen),
+            bar_center_y(screen, 0, 1),
+            BAR_SCALE,
+        );
+        let mouse = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        let before = app.audio.played_count();
+        assert!(click(&mut app, screen, mouse), "the track takes the press");
+        assert!(
+            app.audio.played_count() > before,
+            "`flag4 && rightHover != -1` → PlaySound(12)"
+        );
+        assert_eq!(app.ingame_options.right_lock, 1, "the press grabs the bar");
     }
 
     /// Every toggle flips and flips back — the C#'s `Main.x = !Main.x` arms

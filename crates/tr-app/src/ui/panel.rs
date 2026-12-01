@@ -153,6 +153,30 @@ pub fn draw_horizontal_separator(
     }
 }
 
+/// `Utils.DrawSettingsPanel` (`Utils.cs:2602-2605`) — the keybind-row strip:
+/// `DrawPanel(TextureAssets.SettingsPanel, edgeWidth = 2, edgeShove = 0, ...)`
+/// (`Utils.cs:2612-2617`). Three pieces (2 px left, stretched middle, 2 px
+/// right), all the sheet's height. Missing sheet draws nothing.
+pub fn draw_settings_panel(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    width: f32,
+    color: [f32; 4],
+) {
+    let Some(sheet) = lookups.ui_settings_panel else {
+        return;
+    };
+    let rects = separator_rects(x, y, width);
+    let srcs = separator_srcs(sheet.width as f32, sheet.height as f32);
+    let sh = sheet.height as f32;
+    for i in 0..3 {
+        let dst = [rects[i][0], rects[i][1], rects[i][2], sh];
+        push_sheet(r, lookups, &sheet, dst, srcs[i], color);
+    }
+}
+
 /// `UIScrollbar.GetHandleRectangle` (`UIScrollbar.cs:85-94`) at an arbitrary
 /// `_viewPosition` (`pos`): the outer bar rect and `(bar, handle)`. `view`/
 /// `max_view` are `_viewSize`/`_maxViewSize`. Width is 20 (`UIScrollbar.cs:59`);

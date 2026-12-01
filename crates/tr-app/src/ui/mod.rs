@@ -1013,64 +1013,70 @@ pub fn draw_hud(
         npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
         return;
     }
+    // `Main.ingameOptionsWindow`: layer 11 returns `false` while the window is
+    // up (`Main.cs:46160-46173`), so the resource/inventory/hotbar layers after
+    // it never draw.
+    let options_window_open = ingame_options.is_some_and(|(_, o)| o.open);
     // `DrawInterface_25_...` (`Main.cs:43181`): the classic life / mana / breath
     // resources are the first interface layer, before the inventory (27) and the
     // hotbar (30). The breath meter's anchor walk reads the inventory / options /
     // fancy-UI state (`Main.DrawInterface_Resources_Breath`, `Main.cs:43422-43438`).
-    resources::draw(
-        r,
-        lookups,
-        screen,
-        player,
-        camera,
-        zoom,
-        pulse,
-        inventory_open,
-        // `Main.ingameOptionsWindow` — the options panel's open flag.
-        ingame_options.is_some_and(|(_, o)| o.open),
-        // `Main.InGameUI.IsVisible` — the port's only fancy-UI state is the
-        // bestiary (`IngameFancyUI.OpenUIState(Main.BestiaryUI)`).
-        bestiary_open,
-    );
-    if let Some(p) = player {
-        let hovered = resources::draw_buffs(
+    if !options_window_open {
+        resources::draw(
             r,
             lookups,
-            p,
-            buff_alpha,
-            mouse_pos,
-            buff_right_click,
-            buff_removals,
-            vampire_seed,
+            screen,
+            player,
+            camera,
+            zoom,
+            pulse,
+            inventory_open,
+            // `Main.ingameOptionsWindow` — the options panel's open flag.
+            options_window_open,
+            // `Main.InGameUI.IsVisible` — the port's only fancy-UI state is the
+            // bestiary (`IngameFancyUI.OpenUIState(Main.BestiaryUI)`).
+            bestiary_open,
         );
-        // `DrawInterface_Resources_Buffs`' tail (`Main.cs:43234-43251`): the
-        // hovered buff's name and description through `MouseTextHackZoom`; the
-        // Monster Banner (147) also flips `Main.bannerMouseOver` on so the
-        // tooltip appends every owned banner's NPC name (`:21360-21388`).
-        if let Some(slot) = hovered {
-            let b = p.buffs.buff_type[slot];
-            if b > 0 {
-                let name = crate::lang::buff_name(b);
-                let tooltip = resources::buff_tooltip(p, b);
-                // `Main.cs:43239-43246`: the melee buffs use rarity -10 (the
-                // green `MouseText` colour); everything else rarity 0.
-                let rarity = if crate::buffs::is_melee_buff(b) { -10 } else { 0 };
-                let banner_names = if b == 147 {
-                    resources::banner_hover_names(npc_banner_buff)
-                } else {
-                    Vec::new()
-                };
-                resources::draw_buff_hover(
-                    r,
-                    lookups,
-                    mouse_pos,
-                    &name,
-                    &tooltip,
-                    rarity,
-                    screen,
-                    pulse,
-                    banner_names,
-                );
+        if let Some(p) = player {
+            let hovered = resources::draw_buffs(
+                r,
+                lookups,
+                p,
+                buff_alpha,
+                mouse_pos,
+                buff_right_click,
+                buff_removals,
+                vampire_seed,
+            );
+            // `DrawInterface_Resources_Buffs`' tail (`Main.cs:43234-43251`): the
+            // hovered buff's name and description through `MouseTextHackZoom`; the
+            // Monster Banner (147) also flips `Main.bannerMouseOver` on so the
+            // tooltip appends every owned banner's NPC name (`:21360-21388`).
+            if let Some(slot) = hovered {
+                let b = p.buffs.buff_type[slot];
+                if b > 0 {
+                    let name = crate::lang::buff_name(b);
+                    let tooltip = resources::buff_tooltip(p, b);
+                    // `Main.cs:43239-43246`: the melee buffs use rarity -10 (the
+                    // green `MouseText` colour); everything else rarity 0.
+                    let rarity = if crate::buffs::is_melee_buff(b) { -10 } else { 0 };
+                    let banner_names = if b == 147 {
+                        resources::banner_hover_names(npc_banner_buff)
+                    } else {
+                        Vec::new()
+                    };
+                    resources::draw_buff_hover(
+                        r,
+                        lookups,
+                        mouse_pos,
+                        &name,
+                        &tooltip,
+                        rarity,
+                        screen,
+                        pulse,
+                        banner_names,
+                    );
+                }
             }
         }
     }
@@ -1183,15 +1189,11 @@ pub fn draw_hud(
 
     // `Main.DrawSettingButton` (`Main.cs:45532-45580`): the Settings button
     // rides the open inventory's row beside the bestiary/emote buttons.
-    // `IngameOptions.Draw` (`IngameOptions.cs:103-1441`) is drawn AFTER the
-    // inventory/hotbar block below so the window sits on top of the still-open
-    // inventory (`IngameOptions.Open` keeps it in the port; the vanilla window
-    // covers the shared corner). Layer 11's stop-the-loop return is not ported:
-    // the map/life/mana and the open inventory stay drawn under the panel.
+    // `IngameOptions.Draw` is layer 11 and returns `false` (`Main.cs:46160-46173`),
+    // so with the window open the later Settings-button layer (29) never draws
+    // and `IngameOptions.Open` has already cleared `Main.playerInventory`.
     if let Some((_settings, options)) = ingame_options {
-        // `Main.cs:45511`: the button draws while the inventory **or** the
-        // options window is up (`|| Main.ingameOptionsWindow || dead`).
-        if inventory_open || options.open {
+        if inventory_open && !options.open {
             ingame_options::draw_settings_button(
                 r,
                 lookups,
@@ -1722,7 +1724,7 @@ pub fn draw_hud(
                 );
             }
         }
-    } else {
+    } else if !options_window_open {
         // `GUIHotbarDrawInner` (`Main.cs:43600-43639`): the closed hotbar is a row
         // of context-13 `ItemSlot.Draw` calls at the per-slot `hotbarScale`, the x
         // advancing by `(int)(InventoryBack.Width() * scale) + 4` from x=20 and the
@@ -1772,12 +1774,11 @@ pub fn draw_hud(
             }
         }
     }
-    // `IngameOptions.Draw` (`:103-1441`) sits ON TOP of the inventory/hotbar:
-    // the window's dark backdrop covers the shared corner, leaving the open
-    // inventory and the equipment column visible (dimmed) behind it, exactly
-    // the playtest target. `IngameOptions.Open` (`IngameOptions.cs:56-82`)
-    // clears `Main.playerInventory` in the C#; the port keeps the panel up so
-    // the inventory stays on screen under the window.
+    // `IngameOptions.Draw` (`:103-1441`) is layer 11 (`Main.cs:46160-46173`):
+    // while the window is up that layer returns `false`, so the interface layers
+    // after it (resources 25, inventory 27, Settings button 29, hotbar 30) are
+    // skipped — the panel is not drawn "over" a live HUD. `IngameOptions.Open`
+    // also clears `Main.playerInventory` (`IngameOptions.cs:60`).
     if let Some((_settings, options)) = ingame_options {
         if options.open {
             ingame_options::draw_options(r, lookups, _settings, options, screen, mouse_pos);
@@ -1808,8 +1809,10 @@ pub fn draw_hud(
     // Selected item name, centred on x=236 at y=0 like the original
     // (`GUIHotbarDrawInner`, `Main.cs:43593-43595`): `FontAssets.MouseText` at
     // scale 1, tinted `Color(Main.mouseTextColor x4)` — no shadow pass.
+    // `Main.DrawInterface_30_Hotbar`'s selected-item name (layer 30) is skipped
+    // by the same layer-11 stop as the row above.
     let item = &inventory[selected.min(HOTBAR - 1)];
-    if item.count > 0 && !inventory_open {
+    if item.count > 0 && !inventory_open && !options_window_open {
         // `Lang.GetItemNameValue` via the `ItemName.<const>` key.
         let label = crate::lang::item_name(item.kind);
         let tw = text::hud_text_width(r, lookups, &label, 1.0);

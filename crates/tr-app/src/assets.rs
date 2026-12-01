@@ -1455,6 +1455,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Settings_Inputs_Border",
         "UI/Settings_Inputs_2",
         "UI/Settings_Inputs_2_Border",
+        // The keybind-row strip (`Utils.DrawSettingsPanel`, `Utils.cs:2602-2605`)
+        // and the on/off switch (`UIKeybindingToggleListItem.cs:23`).
+        "UI/Settings_Panel",
+        "UI/Settings_Toggle",
         "UI/CharCreation/Separator1",
         "UI/Scrollbar2",
         "UI/ScrollbarInner",
@@ -4115,6 +4119,12 @@ pub struct Lookups {
     /// `UI/Settings_Inputs_2_Border`: the selection border over the vs pair
     /// (`UIManageControls.cs:130`/`:195-210`).
     pub ui_settings_inputs_2_border: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Panel`: the keybind-row strip (`Utils.DrawSettingsPanel`,
+    /// `Utils.cs:2602-2605` → `DrawPanel(SettingsPanel, 2, 0)`).
+    pub ui_settings_panel: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Toggle`: the two-frame on/off switch
+    /// (`UIKeybindingToggleListItem.cs:23`).
+    pub ui_settings_toggle: Option<tr_render::SheetRect>,
     /// `UI/CharCreation/Separator1`: the horizontal separator (`UIHorizontalSeparator.cs:21`).
     pub ui_separator: Option<tr_render::SheetRect>,
     /// `UI/Scrollbar2`: the cyan scrollbar track (`UIScrollbar.cs:64`).
@@ -4708,6 +4718,8 @@ impl Lookups {
             ui_settings_inputs_border: atlas.sheet("UI/Settings_Inputs_Border").copied(),
             ui_settings_inputs_2: atlas.sheet("UI/Settings_Inputs_2").copied(),
             ui_settings_inputs_2_border: atlas.sheet("UI/Settings_Inputs_2_Border").copied(),
+            ui_settings_panel: atlas.sheet("UI/Settings_Panel").copied(),
+            ui_settings_toggle: atlas.sheet("UI/Settings_Toggle").copied(),
             ui_separator: atlas.sheet("UI/CharCreation/Separator1").copied(),
             ui_scrollbar: atlas.sheet("UI/Scrollbar2").copied(),
             ui_scrollbar_blue: atlas.sheet("UI/Scrollbar").copied(),
@@ -7051,6 +7063,34 @@ mod tests {
             .one_drop_logo
             .expect("Images/OneDropLogo must pack for the yoyo tooltip");
         assert!(sheet.width > 0 && sheet.height > 0, "the logo has a size");
+    }
+
+    /// P2-K3 — the manage-controls retail sheets: the keybind-row strip
+    /// (`Utils.cs:2602-2605`) and the `Settings_Toggle` switch
+    /// (`UIKeybindingToggleListItem.cs:23`). Both draw arms silently no-op on a
+    /// `None` sheet, so a missing pack entry is invisible in code review and
+    /// blanks the rows at runtime (the M4-NPC-3v class).
+    #[test]
+    fn p2_k3_the_settings_sheets_pack_and_resolve() {
+        for name in ["UI/Settings_Panel", "UI/Settings_Toggle"] {
+            assert!(
+                STATIC_SHEET_NAMES.contains(&name),
+                "{name} is drawn by the manage-controls rows but never packed"
+            );
+        }
+        require_retail_content!();
+        let (_, lookups) = content_lookups();
+        let panel = lookups
+            .ui_settings_panel
+            .expect("Images/UI/Settings_Panel must pack for the keybind rows");
+        assert!(panel.width > 0 && panel.height > 0, "the strip has a size");
+        let toggle = lookups
+            .ui_settings_toggle
+            .expect("Images/UI/Settings_Toggle must pack for the toggle rows");
+        assert!(
+            toggle.width > 2 && toggle.height > 0,
+            "the switch has two frames"
+        );
     }
     /// W4-g82 — the coil chain sheets the draw arm asks `coil_chain_uv`
     /// for must be packed AND resolve (the `every_sheet_a_draw_arm_asks_

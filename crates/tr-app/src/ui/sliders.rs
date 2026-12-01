@@ -140,8 +140,8 @@ pub fn draw_value_bar(
 /// (`DrawValueBar(sb, scale, perc, lockState, colorMethod)`,
 /// `IngameOptions.cs:1537-1578`): the blips ride `colorMethod(num4 / 167)`
 /// (`:1554`), the sheets scale with `scale`, and the knob's origin is the
-/// scaled sheet centre. `lockState` is always 0 on the port's callers (the
-/// highlight's `flag || lockState == 1` arm reduces to the hover test).
+/// scaled sheet centre. `lockState` stays 0 here; the keybind slider rows use
+/// [`draw_value_bar_with_lock`] for the locked/dim highlight overrides.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_value_bar_at(
     r: &mut SpriteRenderer,
@@ -152,6 +152,35 @@ pub fn draw_value_bar_at(
     mouse: Vec2,
     scale: f32,
     color_method: impl Fn(f32) -> [u8; 4],
+) {
+    draw_value_bar_with_lock(
+        r,
+        lookups,
+        right_x,
+        center_y,
+        value,
+        mouse,
+        scale,
+        color_method,
+        0,
+    );
+}
+
+/// [`draw_value_bar_at`] with `DrawValueBar`'s `lockState` (`:1537`,
+/// `:1558-1565`): `2` suppresses the hover highlight, `1` forces it on. The
+/// keybind slider rows pass their `num2` (`UIKeybindingSliderItem.cs:83`); every
+/// other caller leaves it 0.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_value_bar_with_lock(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    right_x: f32,
+    center_y: f32,
+    value: f32,
+    mouse: Vec2,
+    scale: f32,
+    color_method: impl Fn(f32) -> [u8; 4],
+    lock_state: i32,
 ) {
     let (rect, hit) = value_bar_rects_at(right_x, center_y, scale);
     // `sb.Draw(value, rectangle, Color.White)` (`IngameOptions.cs:1548`).
@@ -172,8 +201,13 @@ pub fn draw_value_bar_at(
         }
     }
     // `TextureAssets.ColorHighlight` over the whole bar while hovered
-    // (`IngameOptions.cs:1557-1564`) — the inclusive-`Rectangle.Contains` test.
-    if in_rect(mouse, hit) {
+    // (`IngameOptions.cs:1557-1564`) — the inclusive-`Rectangle.Contains` test,
+    // with `lockState`'s two overrides.
+    let mut flag = in_rect(mouse, hit);
+    if lock_state == 2 {
+        flag = false;
+    }
+    if flag || lock_state == 1 {
         if let Some(uv) = lookups.hud_uv(lookups.ui_slider_highlight.as_ref()) {
             r.push_ui_sprite(
                 [rect[0], rect[1]],

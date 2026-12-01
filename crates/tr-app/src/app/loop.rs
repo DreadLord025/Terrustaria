@@ -396,6 +396,9 @@ impl ApplicationHandler for App {
                         {
                             let name = crate::input_map::key_name(code);
                             self.ingame_options.controls.bind_key(&name);
+                            // `PlayerInput.cs:1645`/`:1663`:
+                            // `SoundEngine.PlaySound(12)` on every accepted key.
+                            self.audio.play_menu("Menu_Tick");
                             return;
                         }
                         self.keys.insert(code);
@@ -957,6 +960,9 @@ impl ApplicationHandler for App {
                             && self.ingame_options.controls.listening.is_some()
                         {
                             self.ingame_options.controls.bind_key("Mouse1");
+                            // `PlayerInput.cs:1645`/`:1663` (MouseKeys arm):
+                            // `SoundEngine.PlaySound(12)` on the accepted input.
+                            self.audio.play_menu("Menu_Tick");
                             return;
                         }
                         // The flag belongs to whichever side owns the input;
