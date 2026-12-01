@@ -1417,6 +1417,70 @@ impl World {
         1
     }
 
+    /// `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1006-1038`): the
+    /// new-world save (`SaveNewWorld` → `SaveWorld(resetTime: true)`,
+    /// `:851-855`; applied before the write at `InternalSaveWorld:915-918`)
+    /// forces the clock to 8:15 am (13500), moon phase 0, no blood moon /
+    /// eclipse, the 86400-tick cultist delay, and clears every party/lantern/
+    /// sandstorm/meteor/coin-rain residue the generator may have left.
+    ///
+    /// The two special worlds are the C# branches: the graveyardBloodmoonStart
+    /// micro seed starts at dusk under a blood moon (`:1014-1019`), and the
+    /// tenth anniversary's genuine party survives except on skyblock
+    /// (`:1022-1025`). The rain snapshot is deliberately NOT reset — C#'s
+    /// `SetTempToOngoing` supplies it (`:1057-1059`).
+    ///
+    /// The scheduler half is split out into [`Self::reset_event_schedulers`]
+    /// because the native `.trwld` stores the clock and the seed masks but
+    /// no scheduler block (`tr-core/save.rs`); the load re-derives those
+    /// values with the same table (a4 review P2 #1).
+    pub fn reset_temps_to_day_time(&mut self) {
+        self.day_time = true;
+        self.time = 13500.0;
+        self.moon_phase = 0;
+        self.blood_moon = false;
+        self.eclipse = false;
+        if self
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::GRAVEYARD_BLOODMOON_START)
+        {
+            self.day_time = false;
+            self.blood_moon = true;
+            self.time = 1.0;
+        }
+        self.reset_event_schedulers();
+    }
+
+    /// The scheduler half of `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:
+    /// 1013-1037`): the 86400-tick cultist delay, the party quad, the
+    /// sandstorm quad, the lantern quad and the meteor/coin-rain residue.
+    ///
+    /// The tenth anniversary keeps the genuine party except on skyblock
+    /// (`:1022-1025`). The native `.trwld` writer stores the clock and the
+    /// seed masks only, so [`crate::save`] cannot carry these fields; the load
+    /// calls this alone to re-derive the creation-time scheduler state from
+    /// the stored seeds (the `.wld` flags block carries its own copy).
+    pub fn reset_event_schedulers(&mut self) {
+        self.cultist_delay = 86400;
+        self.party_manual = false;
+        self.party_genuine = self
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+            && !self.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+        self.party_cooldown = 0;
+        self.party_celebrants.clear();
+        self.sandstorm_happening = false;
+        self.sandstorm_time_left = 0;
+        self.sandstorm_severity = 0.0;
+        self.sandstorm_intended_severity = 0.0;
+        self.lantern_night_cooldown = 0;
+        self.lantern_night_genuine = false;
+        self.lantern_night_manual = false;
+        self.lantern_night_next_night_is_genuine = false;
+        self.meteor_shower_count = 0;
+        self.coin_rain = 0;
+    }
+
     /// `NPC.MoonEventRequiredPointsPerWaveLookup` (`NPC.cs:95289-95300`):
     /// the per-wave `waveKills` requirement, indexed by `waveNumber`. The
     /// index-0 and index-20 entries are 0 — the terminal waves carry no
@@ -2592,6 +2656,82 @@ mod tests {
         assert_eq!(w.snow_mountains(), [269, 270]);
         assert_eq!(w.desert_bg_set()[0], [306, 304, -1]);
         assert_eq!(w.ocean_bg(), 283);
+    }
+
+    /// a4 L6-4 — `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1006-1038`):
+    /// the new-world save's reset forces 8:15 am and clears every event
+    /// residue, with the graveyardBloodmoonStart and tenth-anniversary
+    /// branches. (Only the clock/moon/blood/eclipse fields round-trip through
+    /// the native `.trwld`; the rest are the in-memory reset the `.wld` flags
+    /// block would carry — the format's known tail.)
+    #[test]
+    fn l6_4_the_new_world_reset_forces_the_day_clock() {
+        let mut w = World::new("t".into(), 40, 40);
+        w.time = 27000.0;
+        w.day_time = true;
+        w.moon_phase = 5;
+        w.blood_moon = true;
+        w.eclipse = true;
+        w.cultist_delay = 7;
+        w.party_manual = true;
+        w.party_genuine = true;
+        w.party_cooldown = 9;
+        w.party_celebrants = vec![3];
+        w.sandstorm_happening = true;
+        w.sandstorm_time_left = 40;
+        w.sandstorm_severity = 1.0;
+        w.sandstorm_intended_severity = 1.0;
+        w.lantern_night_cooldown = 4;
+        w.lantern_night_genuine = true;
+        w.lantern_night_manual = true;
+        w.lantern_night_next_night_is_genuine = true;
+        w.meteor_shower_count = 5;
+        w.coin_rain = 5;
+        w.reset_temps_to_day_time();
+        assert_eq!(w.time, 13500.0, "the 8:15 am clock (`:1009`)");
+        assert!(w.day_time, "day (`:1008`)");
+        assert_eq!(w.moon_phase, 0, "moon phase 0 (`:1010`)");
+        assert!(!w.blood_moon && !w.eclipse, "no blood moon / eclipse");
+        assert_eq!(w.cultist_delay, 86400, "`CultistRitual.delayStart` (`:1013`)");
+        assert!(
+            !w.party_manual && !w.party_genuine && w.party_cooldown == 0,
+            "party flags/cooldown cleared (`:1020-1026`)"
+        );
+        assert!(w.party_celebrants.is_empty(), "celebrants cleared (`:1027`)");
+        assert!(
+            !w.sandstorm_happening
+                && w.sandstorm_time_left == 0
+                && w.sandstorm_severity == 0.0
+                && w.sandstorm_intended_severity == 0.0,
+            "sandstorm cleared (`:1028-1031`)"
+        );
+        assert_eq!(w.lantern_night_cooldown, 0, "lantern cooldown (`:1032`)");
+        assert!(
+            !w.lantern_night_genuine
+                && !w.lantern_night_manual
+                && !w.lantern_night_next_night_is_genuine,
+            "lantern flags cleared (`:1033-1035`)"
+        );
+        assert_eq!((w.meteor_shower_count, w.coin_rain), (0, 0), "weather (`:1036-1037`)");
+
+        // `:1014-1019`: the graveyardBloodmoonStart micro seed starts at dusk
+        // under a blood moon.
+        let mut g = World::new("t".into(), 40, 40);
+        g.micro_seeds
+            .insert(crate::seeds::MicroSeedFlags::GRAVEYARD_BLOODMOON_START);
+        g.reset_temps_to_day_time();
+        assert!(!g.day_time && g.blood_moon);
+        assert_eq!(g.time, 1.0);
+
+        // `:1022-1025`: the tenth anniversary keeps the genuine party except
+        // on skyblock.
+        let mut a = World::new("t".into(), 40, 40);
+        a.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        a.reset_temps_to_day_time();
+        assert!(a.party_genuine, "the tenth anniversary's genuine party");
+        a.seeds.insert(crate::seeds::SeedFlags::SKYBLOCK);
+        a.reset_temps_to_day_time();
+        assert!(!a.party_genuine, "skyblock suppresses it");
     }
 
     #[test]

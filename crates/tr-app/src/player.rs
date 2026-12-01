@@ -4867,36 +4867,197 @@ impl Player {
         self.deaths_pve = file.deaths_pve.max(0) as u32;
         self.deaths_pvp = file.deaths_pvp.max(0) as u32;
         self.team = file.team as i32;
+        // a4 L1-2 — `Player.Deserialize`'s difficulty byte (`Player.cs:55143`,
+        // `newPlayer.difficulty = (byte)fileIO.ReadInt32()`): the played
+        // character's mode (0 softcore / 1 mediumcore / 2 hardcore /
+        // 3 journey) must reach the live Player or the hardcore death arm
+        // resurrects instead of ghosting (`player.rs`'s `UpdateDead`).
+        self.difficulty = file.difficulty;
+        // a4 L1-3 — `Deserialize`'s buff rows (`Player.cs:55589-55598`): the
+        // C# writes `buffType[i]`/`buffTime[i]` straight from the file and
+        // skips the zero-type rows (the reader already compacted them), so
+        // potion/arena buffs survive a save & quit instead of logging in
+        // empty. The live effect flags are re-derived by `ResetEffects`.
+        self.buffs.buff_type = [0; crate::buffs::MAX_BUFFS];
+        self.buffs.buff_time = [0; crate::buffs::MAX_BUFFS];
+        for (slot, &(kind, time)) in file
+            .buffs
+            .iter()
+            .take(crate::buffs::MAX_BUFFS)
+            .enumerate()
+        {
+            self.buffs.buff_type[slot] = kind;
+            self.buffs.buff_time[slot] = time;
+        }
+        // a4 review P2 #2 — `LoadPlayer_LastMinuteFixes` (`Player.cs:55828-
+        // 55860`): the loaded `.plr`'s accessory row (`armor[3..10]`) is the
+        // only carrier of the permanent equip state at character select, and
+        // `ResetEffects`/`UpdateEquips` would wipe it on the first tick
+        // without the live `EquipSlots`. Derive the same per-type grants the
+        // C# does (`GetEffectiveArmor` collapses to `armor[i]` for a freshly
+        // loaded player; the loadout sharing needs the sidecar's sets).
+        // The C# runs this ONCE; the port hydrates twice (character select
+        // `mod.rs:5271` then the sidecar's re-apply `mod.rs:5506`), so reset
+        // `lava_max` to the fresh-spawn 0 (the file does not deserialize it)
+        // first — otherwise the second pass would double every `+= 420` to
+        // 840. The other grants are already idempotent (the `wings_logic == 0`
+        // guard, the bool sets).
+        self.lava_max = 0;
+        for i in 3..10 {
+            let kind = file.armor[i].0;
+            // `:55836-55843`: the lava-immunity accessories — the two `if`
+            // arms in the C# are disjoint, kept as one matches.
+            if matches!(kind, 908 | 5000 | 906 | 4038 | 3999 | 4003) {
+                self.lava_max += 420;
+            }
+            // `:55844-55848`: the first wing accessory arms the flight; the
+            // C# `wingSlot >= 0` is the port's `wing_slot > 0` (0 = none).
+            let wing = Self::wing_slot(kind);
+            if self.wings_logic == 0 && wing > 0 {
+                self.wings_logic = wing;
+                self.has_wings = true;
+            }
+            // `:55849-55852`: the fall-damage immunities (Lucky/Obsidian
+            // Horseshoe family + the three cloud balloons).
+            if matches!(kind, 158 | 396 | 1250 | 1251 | 1252) {
+                self.no_fall_dmg = true;
+            }
+            // `:55853-55856`: the Philosopher's Stone / Charm of Myths.
+            if matches!(kind, 860 | 535) {
+                self.p_stone = true;
+            }
+            // `:55857`: the lava budget refills to the derived max.
+            self.lava_time = self.lava_max;
+        }
+    }
+
+    /// `Player.Spawn(PlayerSpawnContext.SpawningIntoWorld)`'s load tail
+    /// (`Player.cs:37534-37710`). The C# order is `Deserialize` at character
+    /// select, then `Spawn` on world entry; the port's `Player::spawn` is the
+    /// constructor + `FindSpawn`/position half, so this runs after
+    /// [`hydrate_from_file`](Self::hydrate_from_file) (and the `.trplayer`
+    /// overlay) to apply the parts that depend on the loaded character:
+    ///
+    /// - `dead`/`respawnTimer` join state with
+    ///   `AdjustRespawnTimerForWorldJoining` (`:55766-55776`) shrinking the
+    ///   timer by the offline wall-clock time;
+    /// - the `statLife <= 0` revive to `max(maxLife / 2, 100)` (`:37596-37611`);
+    /// - the 60-tick entry immunity (`:37661-37672`, the
+    ///   `SpawningIntoWorld` arm — the port has no `pvpDeath` field, so the
+    ///   300-tick arm cannot fire) or the 255 fade for a dead join (`:37683-37686`);
+    /// - the spawn resets (wet/velocity/fall damage/advanced shadows/lava time).
+    pub fn spawn_into_world(
+        &mut self,
+        loaded_dead: bool,
+        loaded_respawn_timer: i32,
+        last_saved_binary: i64,
+        now_binary: i64,
+    ) {
+        self.dead = loaded_dead;
+        self.respawn_timer = loaded_respawn_timer;
+        // `AdjustRespawnTimerForWorldJoining` (`Player.cs:55766-55776`): the
+        // raw binary-tick delta is a `TimeSpan`, clamped to 0..1000 s and
+        // multiplied by 60; the join revives when the timer reaches 0.
+        if self.dead && last_saved_binary != 0 {
+            let elapsed_seconds =
+                (now_binary.saturating_sub(last_saved_binary) as f64 / 10_000_000.0)
+                    .clamp(0.0, 1000.0);
+            let elapsed_ticks = (elapsed_seconds * 60.0) as i32;
+            let cap = self.respawn_timer.max(0);
+            self.respawn_timer -= elapsed_ticks.clamp(0, cap);
+            if self.respawn_timer == 0 {
+                self.dead = false;
+            }
+        }
+        let joining_dead = self.dead;
+        if !joining_dead {
+            // `:37596-37611`: the pool is `max(statLifeMax, statLifeMax2)` —
+            // the port's single `max_hp` is the effective max. A fresh
+            // 100-life character revives full; the `spawnMax` Journey arm
+            // (`:37608-37610`) has no port counterpart.
+            if self.hp <= 0 {
+                self.hp = 100.max(self.max_hp / 2);
+                self.breath = BREATH_MAX;
+            }
+            // `:37612-37615`: the immunity latch is armed, the death state
+            // cleared, then the context arm below sets the actual time.
+            self.immune = true;
+            self.dead = false;
+            self.dead_time = 0;
+            self.immune_time = 0;
+        }
+        // `:37621-37648`: the spawn position is `spawn`'s (world/bed), and
+        // the velocity/wet/fall-damage/shadow resets repeat here so a loaded
+        // file can never leave stale entry state. The C# `SetTalkNPC(-1)`,
+        // `pvpDeath` and `cameraX/Y` halves have no port field.
+        self.wet = false;
+        self.wet_count = 0;
+        self.lava_wet = false;
+        self.honey_wet = false;
+        self.shimmer_wet = false;
+        self.vx = 0.0;
+        self.vy = 0.0;
+        self.reset_fall_damage();
+        self.reset_advanced_shadows();
+        self.gfx_off_y = 0.0;
+        // `:37589-37590`: `lavaTime = lavaMax`, `lavaOpacity = 1`.
+        self.lava_time = self.lava_max;
+        if !joining_dead {
+            // `:37661-37672`: `SpawningIntoWorld` is the 60-tick arm; the
+            // 180-tick `ReviveFromDeath` arm is `respawn`'s. `immuneNoBlink`
+            // gates on `!hostile`.
+            self.immune_time = 60;
+            if self.immune_time > 0 && !self.hostile {
+                self.immune_no_blink = true;
+            }
+        } else {
+            // `:37683-37686`: a dead join keeps the death fade.
+            self.immune_alpha = 255;
+        }
     }
 
     /// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
-    /// (`UICharacterCreation.cs:1749-1754`): the fresh non-Journey starting
-    /// inventory is EXACTLY the copper trio, in this slot order — Copper
-    /// Shortsword (3507), Copper Pickaxe (3509), Copper Axe (3506). No
+    /// (`UICharacterCreation.cs:1713-1762`): the fresh starting inventory is
+    /// difficulty-aware — a Journey character (`difficulty == 3`) gets the
+    /// iron kit in slots 0..8 (`:1722-1737`: Iron Shortsword/Pickaxe/Axe/
+    /// Hammer, Baby Bird Staff, 100 torches, 100 rope, Magic Mirror, Grappling
+    /// Hook), every other difficulty gets EXACTLY the copper trio — Copper
+    /// Shortsword (3507), Copper Pickaxe (3509), Copper Axe (3506) — with no
     /// blocks, torches, shurikens or hammer (the port's old seed invented
-    /// those; BUG-8). The collector's-edition row (`:1756-1759`, item 603)
-    /// needs `Main.runningCollectorsEdition`, which this port does not model
-    /// and the retail build leaves off.
-    pub fn starter_inventory() -> [ItemSlot; INV] {
+    /// those; BUG-8). This is the same table the created `.plr` uses (a4
+    /// review P2 #3 shared source). The collector's-edition row
+    /// (`:1756-1759`, item 603) needs `Main.runningCollectorsEdition`, which
+    /// this port does not model and the retail build leaves off.
+    pub fn starter_inventory(difficulty: u8) -> [ItemSlot; INV] {
         let mut inv = [crate::item::EMPTY_SLOT; INV];
-        inv[0] = ItemSlot {
-            kind: 3507, // ItemID.CopperShortsword
-            name: crate::registry::name(3507),
-            count: 1,
-            prefix: 0,
+        // `:1722-1737` (Journey) / `:1749-1754` (classic), in slot order.
+        let kit: &[(usize, u16, u32)] = if difficulty == 3 {
+            &[
+                (0, 6, 1),     // IronShortsword (`:1722-1723`)
+                (1, 1, 1),     // IronPickaxe (`:1724-1725`)
+                (2, 10, 1),    // IronAxe (`:1726-1727`)
+                (3, 7, 1),     // IronHammer (`:1728-1729`)
+                (4, 4281, 1),  // BabyBirdStaff (`:1730-1731`)
+                (5, 8, 100),   // Torch ×100 (`:1732-1733`)
+                (6, 965, 100), // Rope ×100 (`:1734-1735`)
+                (7, 50, 1),    // MagicMirror (`:1736`)
+                (8, 84, 1),    // GrapplingHook (`:1737`)
+            ]
+        } else {
+            &[
+                (0, 3507, 1), // CopperShortsword (`:1749`)
+                (1, 3509, 1), // CopperPickaxe (`:1751`)
+                (2, 3506, 1), // CopperAxe (`:1753`)
+            ]
         };
-        inv[1] = ItemSlot {
-            kind: 3509, // ItemID.CopperPickaxe
-            name: crate::registry::name(3509),
-            count: 1,
-            prefix: 0,
-        };
-        inv[2] = ItemSlot {
-            kind: 3506, // ItemID.CopperAxe
-            name: crate::registry::name(3506),
-            count: 1,
-            prefix: 0,
-        };
+        for &(slot, kind, stack) in kit {
+            inv[slot] = ItemSlot {
+                kind,
+                name: crate::registry::name(kind),
+                count: stack,
+                prefix: 0,
+            };
+        }
         inv
     }
 
@@ -23891,7 +24052,7 @@ mod tests {
     /// 99-torch/99-shuriken rows and no Copper Hammer. Slots 3+ are empty.
     #[test]
     fn bug8_the_fresh_starter_inventory_is_the_copper_trio() {
-        let inv = Player::starter_inventory();
+        let inv = Player::starter_inventory(0);
         assert_eq!(
             (inv[0].kind, inv[0].count),
             (3507, 1),
@@ -23915,6 +24076,60 @@ mod tests {
             inv.iter().all(|s| !matches!(s.kind, 2 | 3 | 8 | 42 | 3505)),
             "no dirt, stone, torch, shuriken or hammer (`:1749-1754`)"
         );
+        // a4 review P2 #3 — the live fallback follows the same difficulty
+        // table as the created `.plr` (`UICharacterCreation.cs:1722-1737`).
+        let journey = Player::starter_inventory(3);
+        assert_eq!(
+            journey.iter().take(9).map(|s| (s.kind, s.count)).collect::<Vec<_>>(),
+            vec![
+                (6, 1),
+                (1, 1),
+                (10, 1),
+                (7, 1),
+                (4281, 1),
+                (8, 100),
+                (965, 100),
+                (50, 1),
+                (84, 1),
+            ],
+            "the Journey iron kit reaches the live fallback (P2 #3)"
+        );
+    }
+
+    /// a4 review P2 #2 — `LoadPlayer_LastMinuteFixes` (`Player.cs:55832-
+    /// 55858`): a loaded `.plr`'s accessory row (`armor[3..10]`) derives the
+    /// live flight/lava/fall grants. Without it the L6-3 Creative Wings
+    /// (item 4978, `wingSlot` 46) never give flight. Also pins idempotency
+    /// across the port's double hydrate (character select then the sidecar
+    /// re-apply, both `hydrate_from_file` in `App::new`).
+    #[test]
+    fn a4_p2_hydrate_derives_the_live_equips_from_the_plr_accessory_row() {
+        let dir = crate::test_world_helpers::test_scratch("a4-p2-hydrate-equips");
+        let path = dir.join("Wings.plr");
+        let mut file = crate::player_file::PlayerFileWrite {
+            name: "Wings".into(),
+            difficulty: 3,
+            ..Default::default()
+        };
+        file.armor[3] = (4978, 0, false); // Creative Wings (`wingSlot` 46)
+        file.armor[4] = (908, 0, false); // Lava Charm (+420 lava time)
+        file.armor[5] = (396, 0, false); // Obsidian Horseshoe (no fall dmg)
+        file.armor[6] = (860, 0, false); // Philosopher's Stone
+        crate::player_file::write_player_file(&path, &file).expect("the .plr writes");
+        let read = crate::player_file::read_player_file(&path).expect("the .plr reads");
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.hydrate_from_file(&read);
+        assert!(p.has_wings, "the Creative Wings arm the flight (P2 #2)");
+        assert_eq!(p.wings_logic, 46, "wing_slot(4978) = 46");
+        assert_eq!(p.lava_max, 420, "one lava accessory = +420 (`:55836-55843`)");
+        assert_eq!(p.lava_time, p.lava_max, "the budget refills (`:55857`)");
+        assert!(p.no_fall_dmg, "the horseshoe family (`:55849-55852`)");
+        assert!(p.p_stone, "the Philosopher's Stone (`:55853-55856`)");
+        // The port hydrates twice; the lava reset keeps it from doubling.
+        p.hydrate_from_file(&read);
+        assert_eq!(p.lava_max, 420, "idempotent across the double hydrate");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// W4-g90 lane 7 — `UpdatePermanentBoosters`' Ambrosia row
@@ -26095,6 +26310,59 @@ mod tests {
         assert_eq!(p.builder_acc_status[11], 0, "using-true + slot-0 array");
         assert!(p.unlocked_super_cart && !p.enabled_super_cart);
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a4 L1-2/L1-3/L1-4 — the loaded `.plr` reaches the live Player:
+    /// `difficulty` (`Player.cs:55143`), the buff rows (`:55589-55598`), and
+    /// the world-entry `Spawn(SpawningIntoWorld)` tail — a `statLife <= 0`
+    /// character revives to `max(maxLife/2, 100)` with 60 ticks of immunity
+    /// (`:37596-37672`) instead of entering dead with no i-frames.
+    #[test]
+    fn l1_2_l1_3_l1_4_the_loaded_character_applies_difficulty_buffs_and_joins() {
+        let dir = crate::test_world_helpers::test_scratch("l1-234-join");
+        let path = dir.join("Hank.plr");
+        let fw = crate::player_file::PlayerFileWrite {
+            name: "Hank".into(),
+            difficulty: 2,
+            life: 0,
+            life_max: 100,
+            buffs: vec![(5, 3600), (16, 1800)],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&path, &fw).expect("the .plr writes");
+        let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
+        assert_eq!(file.difficulty, 2);
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.hydrate_from_file(&file);
+        assert_eq!(p.difficulty, 2, "the hardcore byte (`Player.cs:55143`)");
+        assert_eq!(p.hp, 0, "the file's 0 life survives hydration");
+        assert_eq!(
+            p.buffs.buff_type[..3].to_vec(),
+            vec![5, 16, 0],
+            "the buff types (`:55589-55598`)"
+        );
+        assert_eq!(p.buffs.buff_time[..2].to_vec(), vec![3600, 1800]);
+        p.spawn_into_world(
+            file.dead,
+            file.respawn_timer,
+            file.last_saved_binary,
+            crate::player_file::utc_now_binary(),
+        );
+        assert_eq!(p.hp, 100, "`statLife <= 0` revives to max(maxLife/2, 100)");
+        assert!(p.immune, "`immune = true` on the entry tail");
+        assert_eq!(p.immune_time, 60, "the SpawningIntoWorld i-frame arm");
+        assert!(p.immune_no_blink, "`immuneNoBlink` on a non-hostile join");
+        assert!(!p.dead && p.dead_time == 0, "the death latch is cleared");
+        // A dead join keeps the death state and the fade (`:37547-37554`,
+        // `:37683-37686`): a timer saved seconds ago does not expire.
+        let now = crate::player_file::utc_now_binary();
+        p.hp = 0;
+        p.spawn_into_world(true, 3600, now, now);
+        assert!(p.dead, "the timer survives a fresh save");
+        assert_eq!(p.respawn_timer, 3600);
+        assert_eq!(p.immune_alpha, 255, "the dead-join fade");
+        assert_eq!(p.hp, 0, "a dead join is never revived");
     }
 
     #[test]

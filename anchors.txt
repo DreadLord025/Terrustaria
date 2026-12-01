@@ -3048,3 +3048,7 @@ crates/tr-app/src/npc_ai_style64.rs|pub fn ai_064_step|S1-D-3 aiStyle-64 - the f
 crates/tr-app/src/ui/ingame_options.rs|pub fn toggle_fullscreen|F16 - the in-game Video page's live display rows (fullscreen toggle + resolution cycle, Main.cs:66253-66360)
 crates/tr-app/src/ui/manage_controls.rs|pub fn draw_screen|F18 - the real UIManageControls panel (groups, rows, tabs, Back) hosted by the options window
 crates/tr-app/src/debug_panel.rs|fn header_rows|F41 - the workbench restyle: category bands, on-screen clamp, fitted text
+crates/tr-app/src/app/saveglue.rs|fn finish_world_write|A4-L6-1 - atomic world-save validation + pre-save byte rollback
+crates/tr-core/src/world.rs|fn reset_temps_to_day_time|A4-L6-4 - new-world ResetTempsToDayTime (13500 clock, cultist delay, party/weather clears)
+crates/tr-app/src/app/session.rs|fn starter_kit|A4-L6-3 - the Journey difficulty starter kit (UICharacterCreation.cs:1713-1762)
+crates/tr-app/src/player.rs|fn spawn_into_world|A4-L1-4 - Spawn(SpawningIntoWorld) tail (revive, 60-tick entry immunity, dead join)

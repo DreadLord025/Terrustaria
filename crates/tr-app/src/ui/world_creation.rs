@@ -1154,6 +1154,10 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     let mut identity = tr_core::wld::identity_rng();
     tr_core::wld::stamp_created_identity(&mut world, &mut identity);
     world.world_id = identity.next_max(i32::MAX);
+    // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
+    // (`WorldFile.cs:851-855`): the new-world save applies
+    // `ResetTempsToDayTime` (`:1006-1038`) before the write.
+    world.reset_temps_to_day_time();
     let path = worlds_dir.join(format!("{name}.trwld"));
     // `SaveChests`'s v7 section carries the gen-time loot (S1-A-4) — a load
     // reads it as the store, nothing re-rolls.
@@ -2260,6 +2264,10 @@ mod tests {
         assert_eq!(world.unique_id[7] & 0xF0, 0x40, "v4 GUID");
         assert!(world.world_id >= 0);
         assert!(world.creation_time > tr_core::clock::TICKS_AT_UNIX_EPOCH);
+        // a4 L6-4 — `SaveNewWorld`'s `resetTime: true` (`WorldFile.cs:851-855`)
+        // via `ResetTempsToDayTime` (`:1006-1038`).
+        assert_eq!(world.time, 13500.0, "the new-world 8:15 am clock");
+        assert!(world.day_time);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
