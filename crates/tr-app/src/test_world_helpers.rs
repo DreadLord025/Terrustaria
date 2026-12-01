@@ -24,6 +24,15 @@ pub fn remove_scratch(dir: &std::path::Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Rewrites a `.trwld` payload written by the current writer (v19) as a
+/// pre-v19 file through the shared `tr_core::save::downgrade_trwld_header`
+/// (one implementation of the `24 + name_len + 8` offset). The back-compat
+/// tests patch an older version onto a current payload; without the removal
+/// the reader would take the GameMode bytes as `spawn_x`.
+pub fn downgrade_trwld_to(bytes: &mut Vec<u8>, version: u32) {
+    tr_core::save::downgrade_trwld_header(bytes, version);
+}
+
 /// A 200x200 world with the dirt ground at y=120.
 pub fn ground() -> World {
     let mut w = World::new("t".into(), 200, 200);

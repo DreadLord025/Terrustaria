@@ -191,7 +191,14 @@ impl WorldGenJob {
         // `generatingRandomEvil` (`WorldGen.cs:11305-11316`): true only
         // for the Random evil choice (the draft's 0).
         let random_evil = draft.evil == 0;
-        Some(Self::spawn(opts, dir.join(format!("{name}.trwld")), load_flags, crimson, random_evil))
+        Some(Self::spawn(
+            opts,
+            tr_core::save::world_path_in_dir(&dir, &name),
+            load_flags,
+            crimson,
+            random_evil,
+            seed_text,
+        ))
     }
 
     /// The task body — `Task.Factory.StartNew(() => worldGenCallback(...))`
@@ -203,8 +210,9 @@ impl WorldGenJob {
         flags: WorldLoadFlags,
         crimson: bool,
         random_evil: bool,
+        seed_text: String,
     ) -> Self {
-        Self::spawn_with_abort(opts, path, flags, crimson, random_evil, false)
+        Self::spawn_with_abort(opts, path, flags, crimson, random_evil, seed_text, false)
     }
 
     /// [`Self::spawn`] with the abort flag pre-set (the tests' deterministic
@@ -215,6 +223,7 @@ impl WorldGenJob {
         flags: WorldLoadFlags,
         crimson: bool,
         random_evil: bool,
+        seed_text: String,
         pre_abort: bool,
     ) -> Self {
         let progress = Arc::new(Mutex::new(GenerationProgress::new()));
@@ -256,6 +265,14 @@ impl WorldGenJob {
                     // The header records the draft's seed (`create_world_in`'s
                     // `world.seed = seed`, the `save.rs` header write).
                     world.seed = seed;
+                    // D1-2: the same `FinishCreatingWorld` seed-text fill as
+                    // `create_world_in` (an entered special-seed text stays
+                    // verbatim; a blank seed falls back to the numeric form).
+                    world.set_seed_text(if seed_text.is_empty() {
+                        seed.to_string()
+                    } else {
+                        seed_text.clone()
+                    });
                     // `WorldFile.CreateMetadata:600-604` + the WorldId roll
                     // (`WorldGen.cs:11337`) — the same identity stamp the
                     // synchronous `create_world_in` tail runs.
@@ -343,12 +360,14 @@ mod tests {
         };
         let path = dir.join("job.trwld");
         let micro_flags = opts.micro_flags;
+        let seed_text = opts.seed.to_string();
         let job = WorldGenJob::spawn(
             opts,
             path.clone(),
             WorldLoadFlags::default(),
             false,
             false,
+            seed_text,
         );
         // Poll until the task lands (the 512² world generates in <1 s).
         let result = loop {
@@ -416,12 +435,14 @@ mod tests {
             ..Default::default()
         };
         let path = dir.join("abort.trwld");
+        let seed_text = opts.seed.to_string();
         let job = WorldGenJob::spawn_with_abort(
             opts,
             path.clone(),
             WorldLoadFlags::default(),
             false,
             false,
+            seed_text,
             true,
         );
         assert!(job.queued_abort());

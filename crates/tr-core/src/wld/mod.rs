@@ -273,18 +273,26 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
     let mut generator_version = 0u64;
     let mut unique_id = [0u8; 16];
     if version >= 179 {
-        // `Main.ActiveWorldFileData.SeedText` — the port's seed is the u64 its
-        // decimal text parses to (0 when foreign, matching `World::seed`'s
-        // ".wld-loaded worlds" note); `header::write_world_head` emits the same
-        // text form, so the seed round-trips. The raw text is kept for
-        // `FixEndlessRainWorlds`'s `GetSecretSeedCodes` walk (W4-f45 final).
+        // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:216-225`): the
+        // v179 arm stored an i32, every later arm a string. The raw text is
+        // kept verbatim on `World.seed_text` (D1-2, via `set_seed_text` below)
+        // and `seed` derives from it through `TranslateSeed` (the next block);
+        // the text also feeds `FixEndlessRainWorlds`'s `GetSecretSeedCodes`
+        // walk (W4-f45 final).
         seed_text = if version == 179 {
             // v179 stored the seed as an i32 (`LoadHeader:1956`).
             r.i32()?.to_string()
         } else {
             r.string()?
         };
-        seed = seed_text.parse().unwrap_or(0);
+        // D1-2: `WorldFileData.SetSeed`/`TranslateSeed` (`WorldFileData.cs:
+        // 380-397`) is `int.TryParse` + `Math.Abs` (`int.MinValue` ->
+        // `int.MaxValue`), else `Crc32(text)`. `seeds::translate_seed` is that
+        // exact function (it trims the `NumberStyles.Integer` whitespace and
+        // hashes the raw text on failure), so a numeric string outside the i32
+        // range is CRC-32 here just as in C# — never the bare u64 value. The
+        // raw text stays verbatim on `World.seed_text` (assigned below).
+        seed = crate::seeds::translate_seed(&seed_text) as u32 as u64;
         generator_version = r.u64()?;
     }
     if version >= 181 {
@@ -305,6 +313,11 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
 
     let mut world = World::new(name, width, height);
     world.seed = seed;
+    // D1-2: the seed text rides the header verbatim, so a text seed survives a
+    // `.wld` re-save (`WorldFile.cs:1224` writes it back unchanged). The text
+    // is authoritative even when empty: pre-179 headers load `SetSeedToEmpty`
+    // (`WorldFile.cs:219-224`), so the writer must emit `""`, not `"0"`.
+    world.set_seed_text(seed_text.clone());
     world.generator_version = generator_version;
     world.unique_id = unique_id;
     world.world_id = world_id;
@@ -1748,7 +1761,10 @@ mod tests {
     /// Every owned header/flags field at a distinct value.
     fn owned_world() -> World {
         let mut world = World::new("OwnedFields".into(), 300, 200);
-        world.seed = 0xDEAD_BEEF;
+        // Within the C# `int` range: the `.wld` header stores the seed as
+        // *text* and `TranslateSeed` is `int.TryParse` (D1-2), so a value
+        // above `i32::MAX` would legitimately come back as its CRC-32.
+        world.seed = 0x1234_5678;
         // W4-f45: the game mode (Master) round-trips through the i32 head.
         world.game_mode = 2;
         // W4-f45: the tree zone tables, each non-zero (the cave arrays ride
@@ -3577,6 +3593,66 @@ mod tests {
         assert!(back.spawn_meteor);
         assert_eq!(back.altars_smashed, world.altars_smashed);
         assert_eq!(back.shadow_orb_smashed, world.shadow_orb_smashed);
+    }
+
+    /// D1-2: the header's seed text (`WorldFile.cs:1224` write / `:1958-1960`
+    /// read) is stored verbatim and `World.seed` derives from it exactly as
+    /// `WorldFileData.SetSeed`/`TranslateSeed` does (`WorldFileData.cs:384-397`):
+    /// `int.TryParse` + `Math.Abs` (`int.MinValue` -> `int.MaxValue`), else
+    /// CRC-32 of the *raw* text. A decimal outside the i32 range is therefore
+    /// CRC-32, not its u64 value. A re-save must keep the text — the old port
+    /// wrote `"0"` for every non-decimal text and destroyed the secret seed.
+    #[test]
+    fn d1_2_text_and_numeric_seed_texts_survive_a_wld_roundtrip() {
+        for text in [
+            "getfixedboi",
+            "12345",
+            "-123",
+            "pumpkinseason|42",
+            // The `int.TryParse` boundary: `3000000000` is not an i32, so C#
+            // takes the CRC arm; `i32::MIN` maps to `i32::MAX`.
+            "3000000000",
+            "9999999999",
+            "-2147483648",
+        ] {
+            let mut world = World::new("Seed".into(), 8, 6);
+            world.set_seed_text(text);
+            world.seed = crate::seeds::translate_seed(text) as u32 as u64;
+            let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+            let back = parse(&buf).expect("parses");
+            assert_eq!(back.seed_text, text, "the seed text stays verbatim");
+            assert_eq!(back.seed, world.seed, "the derived seed matches C#");
+            // A second save keeps the text too (the loss the audit found was on
+            // the re-save of an already-loaded world).
+            let again = to_bytes(&back, &SectionData::default(), 2).expect("re-writes");
+            let third = parse(&again).expect("re-parses");
+            assert_eq!(third.seed_text, text, "the re-save keeps the text");
+            assert_eq!(third.seed, world.seed, "the derived seed is stable");
+        }
+        // The text arm is a real hash, not 0: `getfixedboi`'s seed.
+        let mut world = World::new("Secret".into(), 8, 6);
+        world.set_seed_text("getfixedboi");
+        world.seed = crate::seeds::translate_seed("getfixedboi") as u32 as u64;
+        assert_ne!(world.seed, 0, "the secret seed is not the old 0");
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        assert_eq!(parse(&buf).unwrap().seed_text, "getfixedboi");
+        // A world that never came from a `.wld` header (no text recorded) still
+        // writes its u64 seed's decimal form — the pre-D1-2 behaviour.
+        let mut numeric = World::new("Numeric".into(), 8, 6);
+        numeric.seed = 424242;
+        let buf = to_bytes(&numeric, &SectionData::default(), 1).expect("writes");
+        assert_eq!(parse(&buf).unwrap().seed_text, "424242");
+        // An *empty* text that really came from a `.wld` (`SetSeedToEmpty`, or
+        // the pre-179 load arm `WorldFile.cs:219-224`) is written back as empty,
+        // not rewritten to `"0"`.
+        let mut empty = World::new("EmptyText".into(), 8, 6);
+        empty.set_seed_text("");
+        assert_eq!(empty.seed, 0);
+        let buf = to_bytes(&empty, &SectionData::default(), 1).expect("writes");
+        let back = parse(&buf).expect("parses");
+        assert_eq!(back.seed_text, "", "the empty text stays empty");
+        let again = to_bytes(&back, &SectionData::default(), 2).expect("re-writes");
+        assert_eq!(parse(&again).unwrap().seed_text, "", "and survives a re-save");
     }
 
     /// Every one of the eight sections past the tiles, filled with records the

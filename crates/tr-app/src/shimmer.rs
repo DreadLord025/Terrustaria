@@ -1150,7 +1150,7 @@ mod tests {
         // The pre-v18 truncation: the version patched to 17, the crimson
         // tail byte gone — the corruption default decrafts row 90.
         buf.truncate(buf.len() - 1);
-        buf[8..12].copy_from_slice(&17u32.to_le_bytes());
+        crate::test_world_helpers::downgrade_trwld_to(&mut buf, 17);
         let (old, _) = tr_core::save::parse(&buf).unwrap();
         assert!(!old.crimson, "a pre-v18 file keeps the corruption default");
         let legacy = ShimmerContext { world_crimson: old.crimson, ..ctx() };

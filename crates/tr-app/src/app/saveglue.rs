@@ -2372,7 +2372,7 @@ mod chest_save_tests {
         app.settings.map_enabled = false;
         app.save_world();
         let mut bytes = std::fs::read(&path).expect("the v9 payload on disk");
-        bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
+        crate::test_world_helpers::downgrade_trwld_to(&mut bytes, 8);
         std::fs::write(&path, &bytes).expect("the v8 payload rewritten");
 
         // The sidecar with the vintage kill line (`persist::save`'s kills arg).
@@ -2553,7 +2553,7 @@ mod chest_save_tests {
         app.settings.map_enabled = false;
         app.save_world();
         let mut bytes = std::fs::read(&path).expect("the v11 payload on disk");
-        bytes[8..12].copy_from_slice(&10u32.to_le_bytes());
+        crate::test_world_helpers::downgrade_trwld_to(&mut bytes, 10);
         std::fs::write(&path, &bytes).expect("the v10 payload rewritten");
 
         let (world, sections) = crate::app::load_world(&path).expect("the v10 world reloads");

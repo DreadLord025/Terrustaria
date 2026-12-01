@@ -8208,8 +8208,14 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
     if crate::env::seed().is_none() && !crate::env::regen() {
         return Ok(front_end_world_path());
     }
-    let path = save::default_world_path("Terrustaria")
-        .context("cannot resolve Documents/My Games/Terrustaria")?;
+    // The fixed debug/demo pin is an *existing-world lookup*, not a new-world
+    // creation: `save::world_path_in_dir` runs `GetWorldPathFromName`'s
+    // duplicate walk (K5-2), so using it here would mint a fresh
+    // `Terrustaria2.trwld` on every run once the base file exists. The literal
+    // name needs no sanitizer.
+    let path = save::default_world_dir()
+        .context("cannot resolve Documents/My Games/Terrustaria")?
+        .join("Terrustaria.trwld");
     let regen = crate::env::regen();
     if !path.exists() || regen {
         let seed = crate::env::seed().unwrap_or(1);

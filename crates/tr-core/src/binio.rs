@@ -145,6 +145,10 @@ pub struct TrwldHeader {
     /// The world width; 1 when the prefix is truncated (`FromInvalidWorld`'s
     /// 1x1 world, `WorldFileData.cs:357`).
     pub width: i32,
+    /// `WorldFileData.GameMode` (`Main.GameMode`) from the v19 header
+    /// (`save.rs`'s writer / `WorldFile.cs:1240`); a pre-v19 `.trwld` has no
+    /// field and reports 0/Classic (the pre-K5-1 hard-code).
+    pub game_mode: u8,
     /// The prefix parses and passes the plausibility guard.
     pub valid: bool,
 }
@@ -158,37 +162,47 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
     let mut r = Reader::new(data);
     // magic (`save.rs:128-130`)
     if r.take(8) != Some(TRWLD_MAGIC.as_slice()) {
-        return TrwldHeader { name: None, width: 1, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
     }
     let Some(version) = r.u32() else {
-        return TrwldHeader { name: None, width: 1, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
     };
     if version == 0 || version > version_ceiling {
-        return TrwldHeader { name: None, width: 1, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
     }
     // seed (`save.rs:135`) — not needed past here.
     if r.take(8).is_none() {
-        return TrwldHeader { name: None, width: 1, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
     }
     let Some(name_len) = r.u32() else {
-        return TrwldHeader { name: None, width: 1, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
     };
     let name = r
         .take(name_len as usize)
         .map(String::from_utf8_lossy)
         .map(|s| s.into_owned());
     let Some(width) = r.i32() else {
-        return TrwldHeader { name, width: 1, valid: false };
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false };
     };
     let Some(height) = r.i32() else {
-        return TrwldHeader { name, width: 1, valid: false };
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false };
     };
     // The plausibility guard `save.rs:140-142` — a world the port cannot load
     // stays listed but not valid.
     if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
-        return TrwldHeader { name, width: 1, valid: false };
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false };
     }
-    TrwldHeader { name, width, valid: true }
+    // v19: `Main.GameMode` (`WorldFile.cs:1240`/`:1985`); a pre-v19 header
+    // stops at the size block and reports Classic.
+    let game_mode = if version >= 19 {
+        match r.u32() {
+            Some(v) => v.min(u8::MAX as u32) as u8,
+            None => return TrwldHeader { name, width: 1, game_mode: 0, valid: false },
+        }
+    } else {
+        0
+    };
+    TrwldHeader { name, width, game_mode, valid: true }
 }
 
 /// A little-endian writer over an owned buffer, the counterpart of [`Reader`]
@@ -457,6 +471,10 @@ mod tests {
         buf.extend_from_slice(name.as_bytes());
         buf.extend_from_slice(&width.to_le_bytes());
         buf.extend_from_slice(&height.to_le_bytes());
+        // v19's `GameMode` (`save.rs`'s writer); older headers stop at the size.
+        if version >= 19 {
+            buf.extend_from_slice(&0u32.to_le_bytes());
+        }
         buf
     }
 
@@ -466,7 +484,24 @@ mod tests {
         let h = read_trwld_header(&data, 4);
         assert_eq!(h.name.as_deref(), Some("Alpha"));
         assert_eq!(h.width, 6400);
+        assert_eq!(h.game_mode, 0, "a pre-v19 header has no GameMode");
         assert!(h.valid, "the prefix passes every guard");
+    }
+
+    #[test]
+    fn trwld_header_reads_the_v19_game_mode() {
+        // v19 appends `Main.GameMode` after the size block (K5-1). The listing
+        // reads it without the tile body, so a 3/Journey world lists as 3.
+        let mut data = trwld_header_bytes(19, "Journey", 6400, 1800);
+        let n = data.len();
+        data[n - 4..].copy_from_slice(&3u32.to_le_bytes());
+        let h = read_trwld_header(&data, 19);
+        assert_eq!(h.name.as_deref(), Some("Journey"));
+        assert_eq!(h.game_mode, 3);
+        assert!(h.valid);
+        // A v19 header truncated before the GameMode is not valid.
+        data.truncate(n - 2);
+        assert!(!read_trwld_header(&data, 19).valid);
     }
 
     #[test]

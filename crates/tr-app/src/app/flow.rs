@@ -6120,12 +6120,14 @@ pub(crate) mod front_flow_tests {
             seed: 3,
             ..Default::default()
         };
+        let seed_text = opts.seed.to_string();
         let job = crate::app::worldgen_job::WorldGenJob::spawn(
             opts,
             dir.join("dbg.trwld"),
             ui::world_load::WorldLoadFlags::default(),
             false,
             false,
+            seed_text,
         );
         app.world_gen_job = Some(job);
         app.enter_front(FrontScreen::WorldLoad(Box::new(ui::world_load::WorldLoadState::new())));
@@ -6185,12 +6187,14 @@ pub(crate) mod front_flow_tests {
             seed: 5,
             ..Default::default()
         };
+        let seed_text = opts.seed.to_string();
         let job = crate::app::worldgen_job::WorldGenJob::spawn(
             opts,
             dir.join("abortflow.trwld"),
             ui::world_load::WorldLoadFlags::default(),
             false,
             false,
+            seed_text,
         );
         job.queue_abort();
         app.world_gen_job = Some(job);

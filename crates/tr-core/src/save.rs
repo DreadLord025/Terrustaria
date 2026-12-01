@@ -74,6 +74,10 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `World::variants_from_save`, and the full-world framing passes reuse the
 /// stored values (`TileFrame`/`WallFrame` resetFrame:false) instead of
 /// re-rolling. A pre-v18 file loads with the `World::new` zeros and re-rolls.
+/// v19 appended `World.game_mode` (`Main.GameMode` — `SaveWorldFlags` writes
+/// it first, `WorldFile.cs:1238-1240`, and `LoadWorldFlags` reads it back,
+/// `:1985`) to the fixed header after the size block; a pre-v19 file reads as
+/// 0/Classic, which is exactly what the port used to hard-code (K5-1).
 ///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
@@ -84,7 +88,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` —
 /// no writer or loader site in `WorldFile.cs`) reset on load by design, so
 /// the port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -201,8 +205,91 @@ pub fn default_world_dir() -> Option<PathBuf> {
     )
 }
 
-pub fn default_world_path(name: &str) -> Option<PathBuf> {
-    Some(default_world_dir()?.join(format!("{name}.trwld")))
+/// The world-name → filename half of `Main.GetWorldPathFromName`
+/// (`Main.cs:4847-4856`): invalid filename characters become `-`, spaces
+/// become `_`, and only then `.` becomes `_`. `Path.GetInvalidFileNameChars()`
+/// on the shipped Windows target includes `*`, so the C# loop maps it to `-`
+/// before the later `Replace("*","_")` (which is consequently dead on Windows;
+/// it only fires on Unix, where `*` is a legal filename character).
+fn world_file_stem(name: &str) -> String {
+    let mut stem = String::with_capacity(name.len());
+    for c in name.chars() {
+        let invalid = matches!(
+            c,
+            '"' | '<' | '>' | '|' | ':' | '*' | '?' | '\\' | '/' | '\0'
+        ) || (c as u32) < 0x20;
+        stem.push(if invalid {
+            '-'
+        } else if c == ' ' {
+            '_'
+        } else {
+            c
+        });
+    }
+    stem.replace('.', "_")
+}
+
+/// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`,
+/// `LPT1`..`LPT9`). **Port deviation**, not a C# port: the
+/// `Main.GetWorldPathFromName` `\\.\` guard (`Main.cs:4853-4860`) never fires
+/// for the world path — the stem is always joined onto the absolute
+/// `Main.WorldPath` with a `.wld` extension, and `Path.GetFullPath` returns a
+/// normal path for `<dir>\CON.wld` (only a bare `CON`/`NUL` becomes `\\.\`).
+/// Vanilla therefore writes `CON.wld`; on Windows that name is the console
+/// device, so the port appends `_` to keep `File::create`/`rename` writing a
+/// real file (`CON` -> `CON_.trwld`). Recorded in ANALYSIS "World path naming".
+fn is_reserved_device_name(stem: &str) -> bool {
+    let upper = stem.trim_end().to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let bytes = upper.as_bytes();
+    bytes.len() == 4
+        && (bytes.starts_with(b"COM") || bytes.starts_with(b"LPT"))
+        && bytes[3].is_ascii_digit()
+        && bytes[3] != b'0'
+}
+
+/// `Main.GetWorldPathFromName` (`Main.cs:4847-4871`): sanitize the display
+/// name into a file stem ([`world_file_stem`]), append `_` when the stem is a
+/// reserved Windows device name (a port deviation — [`is_reserved_device_name`];
+/// the C# `\\.\` guard never fires for `<WorldPath>\<stem>.wld`), then — when
+/// `<stem>.trwld` already exists — walk `num = 2, 3, …` until
+/// `<stem><num>.trwld` is free and append the number after the whole stem
+/// (`text += num`, so `World` → `World2` → `World3`, with no separator). The
+/// port's worlds live in the native `.trwld` container, so the existence test
+/// is over that extension (the C# checks `.wld`). The walk reuses the first
+/// gap exactly like the C#.
+pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
+    let mut stem = world_file_stem(name);
+    if is_reserved_device_name(&stem) {
+        stem.push('_');
+    }
+    if dir.join(format!("{stem}.trwld")).exists() {
+        let mut num = 2;
+        while dir.join(format!("{stem}{num}.trwld")).exists() {
+            num += 1;
+        }
+        stem.push_str(&num.to_string());
+    }
+    dir.join(format!("{stem}.trwld"))
+}
+
+/// The one implementation of the back-compat header re-encoding: takes a
+/// `.trwld` buffer written by the current writer (v19) and rewrites its header
+/// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
+/// `24 + name_len + 8`, right after the size block) and patches the version
+/// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
+/// `#[doc(hidden)]` because this is a test seam, not a save API.
+#[doc(hidden)]
+pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
+    let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    if current >= 19 {
+        let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+        let at = 24 + name_len + 8;
+        bytes.drain(at..at + 4);
+    }
+    bytes[8..12].copy_from_slice(&version.to_le_bytes());
 }
 
 /// `Main.PlayerPath` (`Main.cs:67065-67075`): `SavePath/Players` — the
@@ -317,6 +404,11 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     w.write_all(name)?;
     w.write_all(&world.width.to_le_bytes())?;
     w.write_all(&world.height.to_le_bytes())?;
+    // v19: `Main.GameMode` — `SaveWorldFlags` writes it as the first flags
+    // field (`WorldFile.cs:1238-1240`) and `LoadWorldFlags` reads it back
+    // (`:1985`). A pre-v19 `.trwld` has no such byte and loads as 0/Classic
+    // (K5-1: the card's difficulty and the Journey join gate read it).
+    w.write_all(&world.game_mode.to_le_bytes())?;
     w.write_all(&world.spawn_x.to_le_bytes())?;
     w.write_all(&world.spawn_y.to_le_bytes())?;
     w.write_all(&world.world_surface.to_le_bytes())?;
@@ -825,6 +917,14 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     }
     let mut world = World::new(name, width, height);
     world.seed = seed;
+    // The native `.trwld` stores only the derived u64; the decimal text is the
+    // `.wld` writer's representation if this world is ever exported.
+    world.set_seed_text(seed.to_string());
+    // v19: the world's `Main.GameMode` (the header field's read); a pre-v19
+    // file keeps `World::new`'s Classic 0 (K5-1).
+    if version >= 19 {
+        world.game_mode = r.i32()?;
+    }
     world.spawn_x = r.i32()?;
     world.spawn_y = r.i32()?;
     world.world_surface = r.f64()?;
@@ -1269,6 +1369,14 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rewrites a buffer written by the current writer (v19) as a pre-v19
+    /// file through the shared [`super::downgrade_trwld_header`] helper. The
+    /// older-tail tests below pin the byte layout, so the reader must not
+    /// mistake the GameMode bytes for `spawn_x`.
+    fn downgrade(buf: &mut Vec<u8>, version: u32) {
+        super::downgrade_trwld_header(buf, version);
+    }
     use crate::tile::FLAG_ACTIVE;
     use crate::tile_entities::{TeData, TeItem, TeKind};
     use crate::wiring::WireColor;
@@ -1347,8 +1455,8 @@ mod tests {
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
         assert_eq!(
             &buf[8..12],
-            &[18, 0, 0, 0],
-            "the writer emits the current v18"
+            &[19, 0, 0, 0],
+            "the writer emits the current v19"
         );
         let (back, _chests) = parse(&buf).unwrap();
         assert_eq!(back.sundial_cooldown, 5);
@@ -1373,7 +1481,7 @@ mod tests {
         // + the v18 UNION head 115). The old `- 3` literal predated the
         // tail's growth (stale on the code-only lanes) — merger re-pin.
         buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + 1 + 2 + V6_FLAGS_LEN + 4 * 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL));
-        buf[8..12].copy_from_slice(&3u32.to_le_bytes());
+        downgrade(&mut buf, 3);
         let (back, _chests) = parse(&buf).unwrap();
         assert_eq!(back.sundial_cooldown, 0);
         assert_eq!(back.moondial_cooldown, 0);
@@ -1382,16 +1490,17 @@ mod tests {
     #[test]
     fn dw_1_4_version_above_current_rejected() {
         // DW-1.4 (dirty): the existing loader rejects a version above the
-        // current one (`save.rs` version gate). v18 (the town-pet license
-        // flags, W4-g87, seated [57..60] of the head) AND the UNION fixed
-        // head (research/218 §1-FULL.2 per 103 A3, land-MD 115-byte supersede)
-        // is now the current format, so the gate pins 18. The dungeonX/Y pair
-        // (W4-c31) and the framing-variants block (W4-d109) ride behind it.
+        // current one (`save.rs` version gate). v19 (the GameMode header field,
+        // K5-1) sits on top of v18 (the town-pet license flags, W4-g87, seated
+        // [57..60] of the head) AND the UNION fixed head (research/218
+        // §1-FULL.2 per 103 A3, land-MD 115-byte supersede), so the gate pins
+        // 19. The dungeonX/Y pair (W4-c31) and the framing-variants block
+        // (W4-d109) ride behind it.
         let w = World::new("Test".into(), 32, 32);
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        buf[8..12].copy_from_slice(&19u32.to_le_bytes());
-        assert!(parse(&buf).is_err(), "version 19 is unsupported");
+        buf[8..12].copy_from_slice(&20u32.to_le_bytes());
+        assert!(parse(&buf).is_err(), "version 20 is unsupported");
     }
 
     #[test]
@@ -1421,7 +1530,7 @@ mod tests {
         w.bed_spawn = Some((30, 22));
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        buf[8..12].copy_from_slice(&4u32.to_le_bytes());
+        downgrade(&mut buf, 4);
         let (back, _chests) = parse(&buf).unwrap();
         assert_eq!(back.bed_spawn, None);
         assert_eq!((back.spawn_x, back.spawn_y), (32, 20));
@@ -1472,7 +1581,7 @@ mod tests {
         // presence (1) + the v12 masks (10) + EMPTY_V16_TAIL (signs/plates
         // + v14 rain + v15 + v16 + v17 fishron + the v18 UNION head 115).
         buf.truncate(buf.len() - (v18_tail_len(&buf) + V6_FLAGS_LEN + 4 * 4 + 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL));
-        buf[8..12].copy_from_slice(&6u32.to_le_bytes());
+        downgrade(&mut buf, 6);
         let (back, side) = parse(&buf).unwrap();
         let chests = side.chests;
         assert_eq!(back.seeds, w.seeds);
@@ -1523,7 +1632,7 @@ mod tests {
         // tails, the version byte restored) loads as the classic world it was.
         // (+44: the v18 identity block.)
         buf.truncate(buf.len() - v18_tail_len(&buf) - 10 - EMPTY_V16_TAIL);
-        buf[8..12].copy_from_slice(&11u32.to_le_bytes());
+        downgrade(&mut buf, 11);
         let (back, _) = parse(&buf).unwrap();
         assert_eq!(back.micro_seeds, crate::seeds::MicroSeedFlags::none());
     }
@@ -1552,7 +1661,7 @@ mod tests {
         // (research/64 §2 corrected: the load overwrites the boot roll).
         let mut v17 = buf.clone();
         v17.truncate(v17.len() - v18_tail_len(&v17) - 8 - 115);
-        v17[8..12].copy_from_slice(&17u32.to_le_bytes());
+        downgrade(&mut v17, 17);
         let (back17, _) = parse(&v17).unwrap();
         assert_eq!(back17.cave_back_x, [0; 4]);
         assert_eq!(back17.cave_back_style, [0; 4]);
@@ -1620,7 +1729,7 @@ mod tests {
         // land-MD 107→115 supersede).
         let tail = v18_tail_len(&v12) + 4 + (4 + "first — ünïcode".len() + 8) + (4 + "second".len() + 8) + 4 + 8 + 9 + 1 + 5 + 1 + 8 + 115;
         v12.truncate(cur_len - tail - 1);
-        v12[8..12].copy_from_slice(&12u32.to_le_bytes());
+        downgrade(&mut v12, 12);
         let (back, _) = parse(&v12).unwrap();
         assert!(back.signs.is_empty(), "a v12 file has no sign block");
         assert!(back.pressure_plates.is_empty());
@@ -1875,7 +1984,7 @@ mod tests {
         let mut v14 = buf.clone();
         let tail = v18_tail_len(&v14) + 1 + 5 + 1 + 8 + 115;
         v14.truncate(v14.len() - tail);
-        v14[8..12].copy_from_slice(&14u32.to_le_bytes());
+        downgrade(&mut v14, 14);
         let (back, _) = parse(&v14).unwrap();
         assert!(!back.downed_queen_slime, "a pre-v15 file resets the flag");
     }
@@ -1899,7 +2008,7 @@ mod tests {
         // loads all three false — the vanilla's own reset arm.
         let mut v17 = buf.clone();
         v17.truncate(v17.len() - 3);
-        v17[8..12].copy_from_slice(&17u32.to_le_bytes());
+        downgrade(&mut v17, 17);
         let (back, _) = parse(&v17).unwrap();
         assert!(!back.bought_cat, "a pre-v18 file resets boughtCat");
         assert!(!back.bought_dog, "a pre-v18 file resets boughtDog");
@@ -1930,7 +2039,7 @@ mod tests {
         // `World::new` zeros — the values the pre-W4-c43 saves carried.
         let mut v17 = buf.clone();
         v17.truncate(v17.len() - v18_tail_len(&v17) - 8 - 115); // d109 pair + v18 head
-        v17[8..12].copy_from_slice(&17u32.to_le_bytes());
+        downgrade(&mut v17, 17);
         let (back, _) = parse(&v17).unwrap();
         assert_eq!(back.generator_version, 0);
         assert_eq!(back.unique_id, [0u8; 16]);
@@ -1978,7 +2087,7 @@ mod tests {
         // presence (1) + the v12 masks (10) + EMPTY_V16_TAIL (signs/plates
         // + v14 rain + v15 + v16 + v17 + the v18 UNION head 115).
         buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + V6_FLAGS_LEN + 4 * 4 + 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL));
-        buf[8..12].copy_from_slice(&5u32.to_le_bytes());
+        downgrade(&mut buf, 5);
         let (back, _chests) = parse(&buf).unwrap();
         assert!(!back.hard_mode);
         assert!(!back.downed_eoc);
@@ -2065,8 +2174,8 @@ mod tests {
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
         assert_eq!(
             &buf[8..12],
-            &[18, 0, 0, 0],
-            "the writer emits the current v18"
+            &[19, 0, 0, 0],
+            "the writer emits the current v19"
         );
         let (back, side) = parse(&buf).unwrap();
         let back_chests = side.chests;
@@ -2091,7 +2200,7 @@ mod tests {
         }];
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
-        buf[8..12].copy_from_slice(&6u32.to_le_bytes());
+        downgrade(&mut buf, 6);
         let (back, side) = parse(&buf).unwrap();
         let back_chests = side.chests;
         assert!(back_chests.is_empty());
@@ -2214,7 +2323,7 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf[8..12].copy_from_slice(&7u32.to_le_bytes());
+        downgrade(&mut buf, 7);
         let (back, back_side) = parse(&buf).unwrap();
         assert_eq!(back_side.chests, side.chests, "the chests still load");
         assert!(back_side.banners.is_empty(), "no banners below v8");
@@ -2333,7 +2442,7 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf[8..12].copy_from_slice(&8u32.to_le_bytes());
+        downgrade(&mut buf, 8);
         let (back, back_side) = parse(&buf).unwrap();
         assert_eq!(back_side.banners, side.banners, "the banners still load");
         assert!(back_side.bestiary.is_empty(), "no bestiary below v9");
@@ -2459,7 +2568,7 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf[8..12].copy_from_slice(&9u32.to_le_bytes());
+        downgrade(&mut buf, 9);
         let (back, back_side) = parse(&buf).unwrap();
         assert_eq!(
             back_side.bestiary, side.bestiary,
@@ -2578,7 +2687,7 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf[8..12].copy_from_slice(&10u32.to_le_bytes());
+        downgrade(&mut buf, 10);
         let (back, back_side) = parse(&buf).unwrap();
         assert!(back_side.ore_tiers.is_none(), "no section below v11");
         assert_eq!(back.ore_tiers, crate::ores::SavedOreTiers::new());
@@ -2674,7 +2783,7 @@ mod tests {
         // dividers at maxTilesX, all four styles 0.
         let mut v17 = buf.clone();
         v17.truncate(v17.len() - v18_tail_len(&v17) - 8 - 115);
-        v17[8..12].copy_from_slice(&17u32.to_le_bytes());
+        downgrade(&mut v17, 17);
         let (back, _) = parse(&v17).unwrap();
         assert_eq!(back.tree_x, [64, 64, 64]);
         assert_eq!(back.forest_bg_styles, [0; 4]);
@@ -2704,7 +2813,7 @@ mod tests {
         let w0 = World::new("Test".into(), 32, 32);
         write_world(&mut old, &w0, &WorldSide::default()).unwrap();
         old.truncate(old.len() - v18_tail_len(&old) - 8 - 115);
-        old[8..12].copy_from_slice(&17u32.to_le_bytes());
+        downgrade(&mut old, 17);
         let (back17, _) = parse(&old).unwrap();
         assert_eq!(
             (back17.snow_bg_style, back17.desert_bg_style, back17.ocean_bg_style),
@@ -2728,7 +2837,7 @@ mod tests {
         }
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        assert_eq!(&buf[8..12], &[18, 0, 0, 0], "the writer emits v18");
+        assert_eq!(&buf[8..12], &[19, 0, 0, 0], "the writer emits v19");
         let (back, _) = parse(&buf).unwrap();
         assert!(back.variants_from_save, "a v18 load arms the reuse seam");
         assert_eq!(back.variants, w.variants, "the packed bits round-trip");
@@ -2762,9 +2871,9 @@ mod tests {
         w.downed_fishron = true;
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // Peel the dense v18 block and patch the version to 17.
+        // Peel the dense v18 block and downgrade the version to 17.
         buf.truncate(buf.len() - v18_tail_len(&buf));
-        buf[8..12].copy_from_slice(&17u32.to_le_bytes());
+        downgrade(&mut buf, 17);
         let (back, _) = parse(&buf).unwrap();
         assert!(!back.variants_from_save, "a pre-v18 file re-rolls");
         assert!(back.variants.iter().all(|&v| v == 0), "the zeros of World::new");
@@ -2918,5 +3027,95 @@ mod tests {
             "ZEALOT2.plr"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // --- K5-2 / D1-1: `Main.GetWorldPathFromName` (`Main.cs:4847-4871`) ------
+
+    /// The world-name sanitizer: invalid filename chars → `-`, spaces → `_`,
+    /// then `.` → `_` (`Main.cs:4851-4855`). On Windows `*` is in
+    /// `Path.GetInvalidFileNameChars()`, so it takes the `-` arm (the C#
+    /// `Replace("*","_")` only fires on Unix); `A:B*C` → `A-B-C`.
+    #[test]
+    fn get_world_path_sanitizes_illegal_characters() {
+        let dir = player_path_scratch("world-sanitize");
+        assert_eq!(world_path_in_dir(&dir, "My World"), dir.join("My_World.trwld"));
+        assert_eq!(world_path_in_dir(&dir, "A:B*C. D"), dir.join("A-B-C__D.trwld"));
+        assert_eq!(world_path_in_dir(&dir, "a*b/c:d"), dir.join("a-b-c-d.trwld"));
+        // A name made entirely of illegal characters still yields a path.
+        assert_eq!(world_path_in_dir(&dir, "::"), dir.join("--.trwld"));
+        // A dot is a legal filename char, then the C# `Replace` runs.
+        assert_eq!(world_path_in_dir(&dir, "A.B"), dir.join("A_B.trwld"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `Main.GetWorldPathFromName`'s `\\.\` guard (`Main.cs:4853-4856`): a
+    /// reserved Windows device name gets `_` appended, so `CON` is not the
+    /// console device. Case-insensitive, `CON.txt` already lost its dot.
+    #[test]
+    fn get_world_path_escapes_reserved_device_names() {
+        let dir = player_path_scratch("world-device");
+        for (name, expected) in [
+            ("CON", "CON_.trwld"),
+            ("nul", "nul_.trwld"),
+            ("AUX", "AUX_.trwld"),
+            ("PRN", "PRN_.trwld"),
+            ("COM1", "COM1_.trwld"),
+            ("lpt9", "lpt9_.trwld"),
+            // Not reserved: COM0, COM10, Console, a non-device suffix.
+            ("COM0", "COM0.trwld"),
+            ("COM10", "COM10.trwld"),
+            ("Console", "Console.trwld"),
+        ] {
+            assert_eq!(file_name(&world_path_in_dir(&dir, name)), expected, "{name}");
+        }
+        // The suffix walk still applies after the guard.
+        touch(&dir, "CON_.trwld");
+        assert_eq!(file_name(&world_path_in_dir(&dir, "CON")), "CON_2.trwld");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A taken world name walks `2, 3, 4, …` (`:4859-4867`): the second world
+    /// becomes `Name2.trwld`, never overwriting the first (K5-2 data loss).
+    /// The walk reuses the first gap, exactly like the player path.
+    #[test]
+    fn get_world_path_suffixes_duplicate_names() {
+        let dir = player_path_scratch("world-suffix");
+        assert_eq!(file_name(&world_path_in_dir(&dir, "Same")), "Same.trwld");
+        touch(&dir, "Same.trwld");
+        assert_eq!(file_name(&world_path_in_dir(&dir, "Same")), "Same2.trwld");
+        touch(&dir, "Same2.trwld");
+        assert_eq!(file_name(&world_path_in_dir(&dir, "Same")), "Same3.trwld");
+        touch(&dir, "Same3.trwld");
+        assert_eq!(file_name(&world_path_in_dir(&dir, "Same")), "Same4.trwld");
+        // The first free number wins.
+        let gap = player_path_scratch("world-suffix-gap");
+        touch(&gap, "Same.trwld");
+        touch(&gap, "Same3.trwld");
+        assert_eq!(file_name(&world_path_in_dir(&gap, "Same")), "Same2.trwld");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&gap).unwrap();
+    }
+
+    /// K5-1: `World.game_mode` rides the v19 header. Expert/Master/Journey
+    /// survive a save→load, and a pre-v19 payload (the field absent) loads as
+    /// Classic 0 — the old hard-code's behaviour.
+    #[test]
+    fn trwld_game_mode_round_trips_and_old_files_are_classic() {
+        let mut w = World::new("Diff".into(), 32, 32);
+        for mode in [1i32, 2, 3] {
+            w.game_mode = mode;
+            let mut buf = Vec::new();
+            write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+            let (back, _) = parse(&buf).unwrap();
+            assert_eq!(back.game_mode, mode, "mode {mode} survives");
+        }
+        // A pre-v19 file: the writer's stream with the GameMode field removed
+        // from the header and the version patched to 18.
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        downgrade(&mut buf, 18);
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(back.game_mode, 0, "a v18 file loads Classic (K5-1)");
+        assert_eq!(back.name, "Diff", "the rest of the header still parses");
     }
 }

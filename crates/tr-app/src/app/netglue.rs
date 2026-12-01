@@ -7232,6 +7232,10 @@ impl App {
     /// restore; `windSpeedCurrent` is NOT touched outside the State-3 gate.
     fn apply_world_info_repush(&mut self, info: &net::WorldInfo) {
         let w = &mut self.world;
+        // `MessageBuffer.cs:490` reads `Main.GameMode` from the world-info byte
+        // before the flags block (`WorldInfo` writer `NetMessage.cs:241`); the
+        // re-push must keep the client's world in sync (K5-1).
+        w.game_mode = info.game_mode as i32;
         w.time = info.time as f64;
         w.day_time = info.day_time;
         w.blood_moon = info.blood_moon;
@@ -7475,6 +7479,9 @@ impl App {
         );
         world.spawn_x = info.spawn_tile_x as i32;
         world.spawn_y = info.spawn_tile_y as i32;
+        // `MessageBuffer.cs:490`: the world-info header carries `Main.GameMode`
+        // (a byte; `NetMessage.cs:241`). The install applies it (K5-1).
+        world.game_mode = info.game_mode as i32;
         world.time = info.time as f64;
         world.day_time = info.day_time;
         world.moon_phase = info.moon_phase;
@@ -7733,8 +7740,10 @@ impl App {
             rock_layer: w.rock_layer as i16,
             world_id: w.world_id,
             world_name: w.name.clone(),
-            // `Main.GameMode` — the port has no mode byte yet; classic is 0.
-            game_mode: 0,
+            // `Main.GameMode` — the world's difficulty byte (K5-1: persisted in
+            // the v19 `.trwld` header; the multiplayer world-info packet carries
+            // it unchanged, `NetMessage.cs`'s `WorldInfo`).
+            game_mode: w.game_mode.clamp(0, u8::MAX as i32) as u8,
             unique_id: w.unique_id,
             // `Main.ActiveWorldFileData.WorldGeneratorVersion` — the port's
             // generator version lives in the world seed's place; the save
@@ -19603,6 +19612,35 @@ mod w4_g71_bg_net_tests {
                 client.world.hell_back_style
             ),
             (2, 1, 2)
+        );
+    }
+
+    /// K5-1 net witness: the host's `WorldInfo` carries `Main.GameMode`
+    /// (`NetMessage.cs:241`), the client install applies the byte
+    /// (`MessageBuffer.cs:490`) and the in-world re-push keeps it in sync
+    /// (`apply_world_info_repush`).
+    #[test]
+    fn the_world_info_header_carries_the_game_mode() {
+        let mut host = flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new());
+        host.world.game_mode = 3; // Journey
+        let info = host.world_info();
+        assert_eq!(info.game_mode, 3, "the host sends its GameMode");
+
+        let mut client = flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new());
+        client.net_info = Some(info);
+        assert!(client.client_install_world(Vec::new()));
+        assert_eq!(
+            client.world.game_mode, 3,
+            "the install applies the header's GameMode byte"
+        );
+
+        host.world.game_mode = 1; // Expert
+        let repush = host.world_info();
+        assert_eq!(repush.game_mode, 1);
+        client.apply_world_info_repush(&repush);
+        assert_eq!(
+            client.world.game_mode, 1,
+            "the in-world re-push applies the GameMode byte"
         );
     }
 }
