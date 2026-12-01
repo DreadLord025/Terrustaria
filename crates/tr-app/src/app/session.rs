@@ -359,6 +359,63 @@ impl App {
     }
 }
 
+/// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
+/// (`UICharacterCreation.cs:1713-1762`): the Journey character
+/// (`_player.difficulty == 3`) gets its own starter kit — iron tools, the
+/// Baby Bird Staff, 100 torches/rope, a magic mirror, a grappling hook, the
+/// Creative Wings accessory and the 1-hour Creative buff — while every other
+/// difficulty gets the copper trio (`:1747-1754`). `Prefix(-1)`'s random
+/// roll (`Item.cs:524-547`) is not modelled: the port has always written
+/// prefix 0 at creation (the copper trio precedent, BUG-8).
+fn starter_kit(
+    difficulty: u8,
+    name: &str,
+) -> (
+    [(i32, i32, u8); 58],
+    [(i32, u8, bool); 20],
+    [(i32, u8, i32, u8); 5],
+    Vec<(i32, i32)>,
+) {
+    let mut inventory = [(0i32, 0i32, 0u8); 58];
+    let mut armor = [(0i32, 0u8, false); 20];
+    let mut misc = [(0i32, 0u8, 0i32, 0u8); 5];
+    let mut buffs: Vec<(i32, i32)> = Vec::new();
+    if difficulty == 3 {
+        // `:1722-1737`: iron shortsword/pickaxe/axe/hammer, the Baby Bird
+        // Staff, 100 torches, 100 rope, a magic mirror and a grappling hook.
+        let kit: [(usize, i32, i32); 9] = [
+            (0, 6, 1),     // IronShortsword (`:1722-1723`)
+            (1, 1, 1),     // IronPickaxe (`:1724-1725`)
+            (2, 10, 1),    // IronAxe (`:1726-1727`)
+            (3, 7, 1),     // IronHammer (`:1728-1729`)
+            (4, 4281, 1),  // BabyBirdStaff (`:1730-1731`)
+            (5, 8, 100),   // Torch ×100 (`:1732-1733`)
+            (6, 965, 100), // Rope ×100 (`:1734-1735`)
+            (7, 50, 1),    // MagicMirror (`:1736`)
+            (8, 84, 1),    // GrapplingHook (`:1737`)
+        ];
+        for (slot, kind, stack) in kit {
+            inventory[slot] = (kind, stack, 0);
+        }
+        // `:1738-1739`: the Creative Wings in the first accessory slot.
+        armor[3] = (4978, 0, false);
+        // `:1740-1744`: the wolf-pet name easter egg — the wolf mount item.
+        let lower = name.to_lowercase();
+        if lower == "wolf pet" || lower == "wolfpet" {
+            misc[3] = (5130, 0, 0, 0);
+        }
+        // `:1745`: the 1-hour Creative buff (216, 3600).
+        buffs.push((216, 3600));
+    } else {
+        // `:1749-1754`: the Classic copper trio — Copper Shortsword (3507),
+        // Copper Pickaxe (3509), Copper Axe (3506), no blocks/torches.
+        inventory[0] = (3507, 1, 0);
+        inventory[1] = (3509, 1, 0);
+        inventory[2] = (3506, 1, 0);
+    }
+    (inventory, armor, misc, buffs)
+}
+
 /// `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-63`) — the finished
 /// draft saves under `Main.PlayerPath` via `Main.GetPlayerPathFromName`
 /// (`Main.cs:4820`), which suffixes a taken name (`Zealot2.plr`, `Zealot3.plr`,
@@ -370,15 +427,12 @@ fn save_created_character(
     draft: &ui::char_creation::NewPlayerDraft,
     favorites: u64,
 ) -> Option<std::path::PathBuf> {
-    // `Player.cs:54356-54361`: the fresh ctor's ONLY starter items — the
-    // copper shortsword / axe / pickaxe, no blocks or throwing weapons. The
+    // `SetupPlayerStatsAndInventoryBasedOnDifficulty` (`:1713-1762`): the
+    // starter kit is difficulty-dependent (Journey vs the copper trio). The
     // file is the character's inventory source (`Player.LoadPlayer` reads all
     // 58 slots, `:55340-55362`), so a created character spawns in the world
-    // with exactly these three tools.
-    let mut inventory = [(0i32, 0i32, 0u8); 58];
-    inventory[0] = (3507, 1, 0); // Copper Shortsword (`Player.cs:54356-54357`)
-    inventory[1] = (3509, 1, 0); // Copper Pickaxe (`:54358-54359`)
-    inventory[2] = (3506, 1, 0); // Copper Axe (`:54360-54361`)
+    // with exactly this kit.
+    let (inventory, armor, misc, buffs) = starter_kit(draft.difficulty, &draft.name);
     let file = crate::player_file::PlayerFileWrite {
         name: draft.name.clone(),
         difficulty: draft.difficulty,
@@ -404,6 +458,12 @@ fn save_created_character(
         pants_color: rgb(draft.pants_color),
         shoe_color: rgb(draft.shoe_color),
         inventory,
+        // `Player.armor[3]` (the first accessory) carries the Journey wings;
+        // `Player.miscEquips[3]` the wolf-pet mount (`:1738-1744`).
+        armor,
+        misc,
+        // `Player.AddBuff(216, 3600)` (`:1745`) — the Journey Creative buff.
+        buffs,
         // `Item.favorited`'s bitfield (`Player.cs:54820-54824`) — the App's
         // live `favorite_slots`, flattened (`App::favorite_bits`); a fresh
         // character has none.
@@ -484,6 +544,62 @@ mod tests {
             // The worlds dir cannot resolve — no job, no cue.
             assert_eq!(app.audio.played_count(), before);
         }
+    }
+
+    /// a4 L6-3 — `SetupPlayerStatsAndInventoryBasedOnDifficulty`
+    /// (`UICharacterCreation.cs:1713-1762`): a Journey card (`difficulty == 3`)
+    /// gets the iron kit + Baby Bird Staff + 100 torches/rope + mirror +
+    /// grappling hook + Creative Wings + the 1-hour Creative buff; every other
+    /// difficulty keeps the classic copper trio (`:1747-1754`).
+    #[test]
+    fn l6_3_the_journey_difficulty_gets_the_journey_starter_kit() {
+        let dir = crate::test_world_helpers::test_scratch("l6-3-journey-kit");
+        let players = dir.join("Documents/My Games/Terrustaria/Players");
+        std::fs::create_dir_all(&players).unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            let journey = ui::char_creation::NewPlayerDraft {
+                name: "Journey".into(),
+                difficulty: 3,
+                ..Default::default()
+            };
+            let path = save_created_character(&journey, 0).expect("the journey character writes");
+            let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
+            let ids: Vec<i32> = file.inventory.iter().take(9).map(|s| s.0).collect();
+            assert_eq!(
+                ids,
+                vec![6, 1, 10, 7, 4281, 8, 965, 50, 84],
+                "the Journey kit (`UICharacterCreation.cs:1722-1737`)"
+            );
+            assert_eq!(file.inventory[5].1, 100, "torches ×100 (`:1733`)");
+            assert_eq!(file.inventory[6].1, 100, "rope ×100 (`:1735`)");
+            assert_eq!(file.armor[3].0, 4978, "Creative Wings (`:1738`)");
+            assert_eq!(file.buffs, vec![(216, 3600)], "the Creative buff (`:1745`)");
+            assert_eq!(
+                (file.life, file.life_max, file.mana, file.mana_max),
+                (100, 100, 20, 20),
+                "the Journey stat pool (`:1720-1721`)"
+            );
+            // The classic difficulty keeps the copper trio, no extras.
+            let classic = ui::char_creation::NewPlayerDraft {
+                name: "Classic".into(),
+                difficulty: 0,
+                ..Default::default()
+            };
+            let path =
+                save_created_character(&classic, 0).expect("the classic character writes");
+            let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
+            assert_eq!(
+                file.inventory.iter().take(3).map(|s| s.0).collect::<Vec<_>>(),
+                vec![3507, 3509, 3506],
+                "the copper trio (`:1749-1754`)"
+            );
+            for slot in file.inventory.iter().skip(3) {
+                assert_eq!(slot.0, 0, "no extra items for a classic character");
+            }
+            assert_eq!(file.armor[3].0, 0, "no Creative Wings");
+            assert!(file.buffs.is_empty(), "no starter buff");
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// The duplicate-name walk reaches the creation path

@@ -1011,7 +1011,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // `active_player_difficulty` seam — the disjoint field read, the
         // player borrow is live): the hardcore `UpdateDead` arm reads it.
         // The sync runs per tick so a draft change lands without a respawn.
-        p.difficulty = app.session_draft.as_ref().map_or(0, |d| d.difficulty);
+        // a4 L1-2 — only a live draft may overwrite the field: a played
+        // `.plr` card has no session draft, and its difficulty was hydrated
+        // from the file by `hydrate_from_file` (the hardcore ghost arm).
+        if let Some(draft) = app.session_draft.as_ref() {
+            p.difficulty = draft.difficulty;
+        }
         // `Player.Update`'s ghost arm (`Player.cs:24744-24748`): the hardcore
         // ghost flies INSTEAD of `UpdateDead` — the early return precedes the
         // dead branch. `Ghost()` reads the live controls and the world bounds.

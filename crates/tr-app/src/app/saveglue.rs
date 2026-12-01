@@ -25,6 +25,37 @@ fn validate_world_bytes(path: &std::path::Path, is_valid: impl Fn(&[u8]) -> bool
         .unwrap_or(false)
 }
 
+/// `InternalSaveWorld`'s post-write walk (`WorldFile.cs:940-963`): the bytes
+/// read back through the parser decide the outcome — a valid write rotates
+/// the captured previous world into the `.bak` chain (`DoRollingBackups`,
+/// `:948-953`), a failed one restores the pre-save bytes into the world path
+/// (`text = Main.worldPathName` + `FileUtilities.WriteAllBytes(text, array2)`,
+/// `:955-962`). Both format branches share this step so a corrupt/truncated
+/// write can never silently replace a good file (L6-1).
+///
+/// Returns whether the written bytes validated.
+fn finish_world_write(
+    path: &std::path::Path,
+    old_world: Option<&[u8]>,
+    is_valid: impl Fn(&[u8]) -> bool,
+) -> bool {
+    if validate_world_bytes(path, is_valid) {
+        rolling_backups(path, WORLD_ROLLING_BACKUPS_TO_KEEP, old_world);
+        log::info!("saved {}", path.display());
+        true
+    } else {
+        // `:960-963`: only a captured previous file can be restored; a
+        // first-ever save has no source (the C# `array2 != null` gate).
+        if let Some(bytes) = old_world {
+            if let Err(e) = std::fs::write(path, bytes) {
+                log::warn!("save rollback failed: {e:#}");
+            }
+        }
+        log::warn!("save failed validation: {}", path.display());
+        false
+    }
+}
+
 /// The `.bak` chain's slot names — the C#'s own numbering: slot 1 is the
 /// bare `.bak` (`DoRollingBackups`'s `i == 1` override, `WorldFile.cs:979`)
 /// and slots 2..=9 are `.bak2`..`.bak9` (the destinations are
@@ -56,6 +87,14 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
     if keep <= 1 {
         return;
     }
+    // `InternalSaveWorld` passes `backupWorldWritePath = null` when the world
+    // file did not exist (`array2 == null`): `DoRollingBackups` then breaks at
+    // its first `File.Exists` probe and moves nothing (`WorldFile.cs:948-953`,
+    // `:985-988`). L6-1: a first-ever save must not shift the surviving
+    // backups of a deleted world.
+    let Some(old_bytes) = old_world else {
+        return;
+    };
     let num = keep.min(9);
     let bak = backup_path(path, 0);
     // The chain's first missing slot (`:975-984`; `i == 1` reads the bare
@@ -77,9 +116,7 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
         }
     }
     // The previous world file becomes the fresh `.bak` (`:958-962`).
-    if let Some(bytes) = old_world {
-        let _ = std::fs::write(&bak, bytes);
-    }
+    let _ = std::fs::write(&bak, old_bytes);
 }
 
 impl App {
@@ -325,18 +362,10 @@ impl App {
                     // `InternalSaveWorld`'s post-write walk (`WorldFile.cs:940-962`):
                     // re-read the written bytes and validate them through the full
                     // parser; a broken write restores the previous world file, a
-                    // good one rotates it into the `.bak` chain (S1-J-4).
-                    let ok = validate_world_bytes(&self.world_path, |b| save::parse(b).is_ok());
-                    if ok {
-                        rolling_backups(
-                            &self.world_path,
-                            WORLD_ROLLING_BACKUPS_TO_KEEP,
-                            old_world.as_deref(),
-                        );
-                        log::info!("saved {}", self.world_path.display());
-                    } else {
-                        log::warn!("save failed validation: {}", self.world_path.display());
-                    }
+                    // good one rotates it into the `.bak` chain (S1-J-4, L6-1).
+                    finish_world_write(&self.world_path, old_world.as_deref(), |b| {
+                        save::parse(b).is_ok()
+                    });
                 }
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
@@ -385,18 +414,9 @@ impl App {
             let sections = self.wld_sections();
             match tr_core::wld::save(&self.world_path, &self.world, &sections) {
                 Ok(()) => {
-                    let ok =
-                        validate_world_bytes(&self.world_path, |b| tr_core::wld::parse(b).is_ok());
-                    if ok {
-                        rolling_backups(
-                            &self.world_path,
-                            WORLD_ROLLING_BACKUPS_TO_KEEP,
-                            old_world.as_deref(),
-                        );
-                        log::info!("saved {}", self.world_path.display());
-                    } else {
-                        log::warn!("save failed validation: {}", self.world_path.display());
-                    }
+                    finish_world_write(&self.world_path, old_world.as_deref(), |b| {
+                        tr_core::wld::parse(b).is_ok()
+                    });
                 }
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
@@ -2165,8 +2185,11 @@ mod chest_save_tests {
     fn s1_j_4_the_written_world_passes_the_post_write_validation() {
         // `InternalSaveWorld`'s post-write walk (`WorldFile.cs:941-948`): the
         // written bytes re-read through the full parser — a real save
-        // validates and a corrupted file does not (the failure arm restores
-        // the captured previous bytes via the same helpers).
+        // validates and a corrupted file does not. a4 L6-1: the failure arm
+        // now lives in `finish_world_write` (the same helper `save_world`
+        // calls), so this drives the funnel with an artificial validation
+        // failure and asserts the captured previous bytes return
+        // byte-for-byte (`:955-963`).
         let world = chest_rig();
         let dir = scratch("s1-j-4-validate");
         let path = dir.join("world.trwld");
@@ -2180,11 +2203,22 @@ mod chest_save_tests {
         app.save_world();
         let old_world = std::fs::read(&path).unwrap();
         assert!(validate_world_bytes(&path, |b| tr_core::save::parse(b).is_ok()));
-        // A corrupted write fails the walk.
+        // The valid write rotates the previous world into `.bak`.
+        assert!(finish_world_write(&path, Some(&old_world), |b| {
+            tr_core::save::parse(b).is_ok()
+        }));
+        // A corrupted post-write payload fails the walk and the helper
+        // restores the pre-save bytes (the L6-1 regression pin).
         std::fs::write(&path, b"garbage").unwrap();
         assert!(!validate_world_bytes(&path, |b| tr_core::save::parse(b).is_ok()));
-        // The failure arm's restore: the previous bytes return.
-        std::fs::write(&path, &old_world).unwrap();
+        assert!(!finish_world_write(&path, Some(&old_world), |b| {
+            tr_core::save::parse(b).is_ok()
+        }));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            old_world,
+            "a failed validation restores the pre-save world byte-for-byte (:960-963)"
+        );
         assert!(validate_world_bytes(&path, |b| tr_core::save::parse(b).is_ok()));
         crate::test_world_helpers::remove_scratch(&dir);
     }

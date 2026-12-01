@@ -6249,6 +6249,25 @@ impl App {
             .iter()
             .map(|(&id, r)| (id as i32, (r.width, r.height)))
             .collect();
+        // a4 L1-4 — `Player.Spawn(PlayerSpawnContext.SpawningIntoWorld)`
+        // (`Player.cs:37534-37710`): the C# deserializes at character select
+        // and Spawns on world entry. `Player::spawn` above is the constructor
+        // + position half; this tail runs AFTER the `.plr` hydration and the
+        // `.trplayer` overlay so the loaded `dead`/`respawnTimer` decide the
+        // join state and a `statLife <= 0` character is revived — with the
+        // 60-tick entry immunity the fresh-spawn path never had.
+        if let Some(p) = player.as_mut() {
+            let (dead, respawn_timer, last_saved) = loaded_character
+                .as_ref()
+                .map(|f| (f.dead, f.respawn_timer, f.last_saved_binary))
+                .unwrap_or((false, 0, 0));
+            p.spawn_into_world(
+                dead,
+                respawn_timer,
+                last_saved,
+                crate::player_file::utc_now_binary(),
+            );
+        }
         let mut app = App {
             window: None,
             talk_npc: None,

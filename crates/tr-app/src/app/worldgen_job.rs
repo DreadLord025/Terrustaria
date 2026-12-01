@@ -262,6 +262,13 @@ impl WorldGenJob {
                     let mut identity = tr_core::wld::identity_rng();
                     tr_core::wld::stamp_created_identity(&mut world, &mut identity);
                     world.world_id = identity.next_max(i32::MAX);
+                    // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
+                    // (`WorldFile.cs:851-855`): `ResetTempsToDayTime`
+                    // (`:1006-1038`, applied before the write at `:915-918`)
+                    // forces 8:15 am, moon phase 0, the 86400 cultist delay
+                    // and the party/lantern/sandstorm/weather clears over the
+                    // generator's noon clock (L6-4).
+                    world.reset_temps_to_day_time();
                     let side = tr_core::save::WorldSide {
                         chests: world.chests.clone(),
                         // W4-g38 C5: the gen-time starter town NPCs ride the
@@ -381,6 +388,14 @@ mod tests {
         assert_ne!(world.unique_id, [0u8; 16], "the GUID is stamped");
         assert!(world.world_id >= 0, "the WorldId roll is in [0, int.MaxValue)");
         assert!(world.creation_time > tr_core::clock::TICKS_AT_UNIX_EPOCH);
+        // a4 L6-4 — `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
+        // (`WorldFile.cs:851-855`, `ResetTempsToDayTime` `:1006-1038`): the
+        // saved new world is 8:15 am, not the generator's noon (`pipeline.rs`
+        // leaves `time = 27000.0`), with the event clock cleared.
+        assert_eq!(world.time, 13500.0, "the new-world clock is 8:15 am");
+        assert!(world.day_time);
+        assert_eq!(world.moon_phase, 0);
+        assert!(!world.blood_moon && !world.eclipse);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

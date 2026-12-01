@@ -4867,6 +4867,113 @@ impl Player {
         self.deaths_pve = file.deaths_pve.max(0) as u32;
         self.deaths_pvp = file.deaths_pvp.max(0) as u32;
         self.team = file.team as i32;
+        // a4 L1-2 — `Player.Deserialize`'s difficulty byte (`Player.cs:55143`,
+        // `newPlayer.difficulty = (byte)fileIO.ReadInt32()`): the played
+        // character's mode (0 softcore / 1 mediumcore / 2 hardcore /
+        // 3 journey) must reach the live Player or the hardcore death arm
+        // resurrects instead of ghosting (`player.rs`'s `UpdateDead`).
+        self.difficulty = file.difficulty;
+        // a4 L1-3 — `Deserialize`'s buff rows (`Player.cs:55589-55598`): the
+        // C# writes `buffType[i]`/`buffTime[i]` straight from the file and
+        // skips the zero-type rows (the reader already compacted them), so
+        // potion/arena buffs survive a save & quit instead of logging in
+        // empty. The live effect flags are re-derived by `ResetEffects`.
+        self.buffs.buff_type = [0; crate::buffs::MAX_BUFFS];
+        self.buffs.buff_time = [0; crate::buffs::MAX_BUFFS];
+        for (slot, &(kind, time)) in file
+            .buffs
+            .iter()
+            .take(crate::buffs::MAX_BUFFS)
+            .enumerate()
+        {
+            self.buffs.buff_type[slot] = kind;
+            self.buffs.buff_time[slot] = time;
+        }
+    }
+
+    /// `Player.Spawn(PlayerSpawnContext.SpawningIntoWorld)`'s load tail
+    /// (`Player.cs:37534-37710`). The C# order is `Deserialize` at character
+    /// select, then `Spawn` on world entry; the port's `Player::spawn` is the
+    /// constructor + `FindSpawn`/position half, so this runs after
+    /// [`hydrate_from_file`](Self::hydrate_from_file) (and the `.trplayer`
+    /// overlay) to apply the parts that depend on the loaded character:
+    ///
+    /// - `dead`/`respawnTimer` join state with
+    ///   `AdjustRespawnTimerForWorldJoining` (`:55766-55776`) shrinking the
+    ///   timer by the offline wall-clock time;
+    /// - the `statLife <= 0` revive to `max(maxLife / 2, 100)` (`:37596-37611`);
+    /// - the 60-tick entry immunity (`:37661-37672`, the
+    ///   `SpawningIntoWorld` arm — the port has no `pvpDeath` field, so the
+    ///   300-tick arm cannot fire) or the 255 fade for a dead join (`:37683-37686`);
+    /// - the spawn resets (wet/velocity/fall damage/advanced shadows/lava time).
+    pub fn spawn_into_world(
+        &mut self,
+        loaded_dead: bool,
+        loaded_respawn_timer: i32,
+        last_saved_binary: i64,
+        now_binary: i64,
+    ) {
+        self.dead = loaded_dead;
+        self.respawn_timer = loaded_respawn_timer;
+        // `AdjustRespawnTimerForWorldJoining` (`Player.cs:55766-55776`): the
+        // raw binary-tick delta is a `TimeSpan`, clamped to 0..1000 s and
+        // multiplied by 60; the join revives when the timer reaches 0.
+        if self.dead && last_saved_binary != 0 {
+            let elapsed_seconds =
+                (now_binary.saturating_sub(last_saved_binary) as f64 / 10_000_000.0)
+                    .clamp(0.0, 1000.0);
+            let elapsed_ticks = (elapsed_seconds * 60.0) as i32;
+            let cap = self.respawn_timer.max(0);
+            self.respawn_timer -= elapsed_ticks.clamp(0, cap);
+            if self.respawn_timer == 0 {
+                self.dead = false;
+            }
+        }
+        let joining_dead = self.dead;
+        if !joining_dead {
+            // `:37596-37611`: the pool is `max(statLifeMax, statLifeMax2)` —
+            // the port's single `max_hp` is the effective max. A fresh
+            // 100-life character revives full; the `spawnMax` Journey arm
+            // (`:37608-37610`) has no port counterpart.
+            if self.hp <= 0 {
+                self.hp = 100.max(self.max_hp / 2);
+                self.breath = BREATH_MAX;
+            }
+            // `:37612-37615`: the immunity latch is armed, the death state
+            // cleared, then the context arm below sets the actual time.
+            self.immune = true;
+            self.dead = false;
+            self.dead_time = 0;
+            self.immune_time = 0;
+        }
+        // `:37621-37648`: the spawn position is `spawn`'s (world/bed), and
+        // the velocity/wet/fall-damage/shadow resets repeat here so a loaded
+        // file can never leave stale entry state. The C# `SetTalkNPC(-1)`,
+        // `pvpDeath` and `cameraX/Y` halves have no port field.
+        self.wet = false;
+        self.wet_count = 0;
+        self.lava_wet = false;
+        self.honey_wet = false;
+        self.shimmer_wet = false;
+        self.vx = 0.0;
+        self.vy = 0.0;
+        self.reset_fall_damage();
+        self.reset_advanced_shadows();
+        self.gfx_off_y = 0.0;
+        // `:37589-37590`: `lavaTime = lavaMax`, `lavaOpacity = 1`.
+        self.lava_time = self.lava_max;
+        if !joining_dead {
+            // `:37661-37672`: `SpawningIntoWorld` is the 60-tick arm; the
+            // 180-tick `ReviveFromDeath` arm is `respawn`'s. `immuneNoBlink`
+            // gates on `!hostile`.
+            self.immune_time = 60;
+            if self.immune_time > 0 && !self.hostile {
+                self.immune_no_blink = true;
+            }
+        } else {
+            // `:37683-37686`: a dead join keeps the death fade.
+            self.immune_alpha = 255;
+        }
     }
 
     /// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
@@ -26095,6 +26202,59 @@ mod tests {
         assert_eq!(p.builder_acc_status[11], 0, "using-true + slot-0 array");
         assert!(p.unlocked_super_cart && !p.enabled_super_cart);
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a4 L1-2/L1-3/L1-4 — the loaded `.plr` reaches the live Player:
+    /// `difficulty` (`Player.cs:55143`), the buff rows (`:55589-55598`), and
+    /// the world-entry `Spawn(SpawningIntoWorld)` tail — a `statLife <= 0`
+    /// character revives to `max(maxLife/2, 100)` with 60 ticks of immunity
+    /// (`:37596-37672`) instead of entering dead with no i-frames.
+    #[test]
+    fn l1_2_l1_3_l1_4_the_loaded_character_applies_difficulty_buffs_and_joins() {
+        let dir = crate::test_world_helpers::test_scratch("l1-234-join");
+        let path = dir.join("Hank.plr");
+        let fw = crate::player_file::PlayerFileWrite {
+            name: "Hank".into(),
+            difficulty: 2,
+            life: 0,
+            life_max: 100,
+            buffs: vec![(5, 3600), (16, 1800)],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&path, &fw).expect("the .plr writes");
+        let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
+        assert_eq!(file.difficulty, 2);
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.hydrate_from_file(&file);
+        assert_eq!(p.difficulty, 2, "the hardcore byte (`Player.cs:55143`)");
+        assert_eq!(p.hp, 0, "the file's 0 life survives hydration");
+        assert_eq!(
+            p.buffs.buff_type[..3].to_vec(),
+            vec![5, 16, 0],
+            "the buff types (`:55589-55598`)"
+        );
+        assert_eq!(p.buffs.buff_time[..2].to_vec(), vec![3600, 1800]);
+        p.spawn_into_world(
+            file.dead,
+            file.respawn_timer,
+            file.last_saved_binary,
+            crate::player_file::utc_now_binary(),
+        );
+        assert_eq!(p.hp, 100, "`statLife <= 0` revives to max(maxLife/2, 100)");
+        assert!(p.immune, "`immune = true` on the entry tail");
+        assert_eq!(p.immune_time, 60, "the SpawningIntoWorld i-frame arm");
+        assert!(p.immune_no_blink, "`immuneNoBlink` on a non-hostile join");
+        assert!(!p.dead && p.dead_time == 0, "the death latch is cleared");
+        // A dead join keeps the death state and the fade (`:37547-37554`,
+        // `:37683-37686`): a timer saved seconds ago does not expire.
+        let now = crate::player_file::utc_now_binary();
+        p.hp = 0;
+        p.spawn_into_world(true, 3600, now, now);
+        assert!(p.dead, "the timer survives a fresh save");
+        assert_eq!(p.respawn_timer, 3600);
+        assert_eq!(p.immune_alpha, 255, "the dead-join fade");
+        assert_eq!(p.hp, 0, "a dead join is never revived");
     }
 
     #[test]
