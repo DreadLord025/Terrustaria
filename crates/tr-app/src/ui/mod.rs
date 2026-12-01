@@ -1300,10 +1300,19 @@ pub fn draw_hud(
             bank,
             bank_favorites,
             glow,
-            // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`): a non-(−1)
-            // `player.chest` (the banks are −2..−5) or an open shop shifts the
-            // trash slot and the buttons (bug 20 / K1-18).
-            chest_panel.chest != crate::bank::CHEST_CLOSED || shop.is_some(),
+            // `Main.cs:41833`: the raw `chest != -1 || npcShop > 0` gate for
+            // the quick-stack/sort row.
+            inventory::chest_or_shop_open(
+                chest_panel.chest,
+                shop.is_some(),
+            ),
+            // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the
+            // crafting early-return): the trash/button shift (K1-18).
+            inventory::chest_or_shop_ui_visible(
+                chest_panel.chest,
+                shop.is_some(),
+                crafting_open,
+            ),
             // `Player.hideVisibleAccessory` + `Main.mouseItem.IsAir`: the
             // accessory visible/hidden ticks (`Main.cs:41425-41460`).
             hide_visible_accessory,
@@ -1329,6 +1338,8 @@ pub fn draw_hud(
             inventory_back,
             chest_panel.coin_slot,
             mouse_item_is_dye,
+            mouse_item,
+            player,
         );
         // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3244`)
         // — played after the chest panel's audio borrow ends.

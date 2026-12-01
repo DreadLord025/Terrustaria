@@ -15,7 +15,7 @@ use glam::Vec2;
 use tr_render::SpriteRenderer;
 
 use super::housing;
-use super::{bestiary, slot, text};
+use super::{bestiary, chest, slot, text};
 use crate::assets;
 use crate::inv::EquipSlots;
 use crate::item::{ItemSlot, INV};
@@ -50,7 +50,10 @@ const MISC_PITCH: f32 = 47.0;
 /// `Main.cs:42352-42353`: `num = 448`, `num2 = 258` (pivot `(0, 0)`).
 const TRASH_X: f32 = 448.0;
 const TRASH_Y: f32 = 258.0;
-/// `Main.cs:67274`: `Main.inventoryBack = new Color(220, 220, 220, 220)`.
+/// `Main.cs:67274`: `Main.inventoryBack = new Color(220, 220, 220, 220)` — the
+/// static initializer. Kept as the tests' known baseline; the live draws read
+/// the pulsing `inv_back` parameter (K1-2).
+#[cfg(test)]
 const INVENTORY_BACK: [f32; 4] = [220.0 / 255.0; 4];
 /// `Main.cs:41748-41769`: the Coins/Ammo labels are width-fitted to their
 /// English originals — `num66 = MeasureString("Coins").X /
@@ -76,6 +79,41 @@ fn label_width_ratio(
 fn label_fit_y(lookups: &assets::Lookups, ratio: f32) -> f32 {
     let h = text::line_height(lookups);
     84.0 + (h - h * ratio) * 0.5
+}
+
+/// `Main.cs:41016`/`:41751`/`:41769`: the inventory/coin/ammo labels are
+/// `new Color(mouseTextColor, ×4)` — every channel, alpha included, pulses.
+pub(crate) fn label_color(pulse: super::UiPulse) -> [f32; 4] {
+    [pulse.text; 4]
+}
+
+/// `ChestUI.cs:159-161`: the chest/bank title is
+/// `White * (1 - (255 - mouseTextColor)/255 * 0.5)` with `A = 255` — RGB
+/// 222..255, opaque (unlike the inventory labels). K1-16 review fix.
+pub(crate) fn chest_label_color(pulse: super::UiPulse) -> [f32; 4] {
+    let factor = 1.0 - (1.0 - pulse.text) * 0.5;
+    [factor, factor, factor, 1.0]
+}
+
+/// `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`): the modern crafting UI
+/// (`NewCraftingUI.Visible`; `Main.PipsUseGrid` has no port field) hides the
+/// chest/shop shift entirely; otherwise any non-`-1` `player.chest` (the banks
+/// `-2..-5`) is visible, else an open shop. Used for the trash/button shift.
+pub fn chest_or_shop_ui_visible(chest: i32, shop_open: bool, crafting_open: bool) -> bool {
+    if crafting_open {
+        return false; // `NewCraftingUI.Visible || Main.PipsUseGrid`
+    }
+    if chest == crate::bank::CHEST_CLOSED {
+        return shop_open; // `Main.npcShop > 0`
+    }
+    true
+}
+
+/// The raw `chest != -1 || npcShop > 0` gate the quick-stack/sort row reads
+/// (`Main.cs:41833`'s `chest == -1 && npcShop == 0`), independent of the
+/// crafting-visibility early-return.
+pub fn chest_or_shop_open(chest: i32, shop_open: bool) -> bool {
+    chest != crate::bank::CHEST_CLOSED || shop_open
 }
 /// Fallback cell size when `Inventory_Back` is absent (`ItemSlot.cs:2499` uses
 /// `TextureAssets.InventoryBack.Size()`; the retail sheet is 52x52).
@@ -709,7 +747,12 @@ pub fn draw(
     // container's per-slot glow time/hue (contexts 4/32 here, 3 in the chest
     // panel). `None` outside the glow system's reach (the closed inventory).
     glow: Option<&crate::ui::glow::GlowState>,
+    // `Main.cs:41833`: the raw `chest != -1 || npcShop > 0` gate for the
+    // quick-stack/sort buttons.
     chest_or_shop: bool,
+    // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the crafting
+    // early-return): the trash/button shift (K1-18).
+    trash_shifted: bool,
     // `Player.hideVisibleAccessory` — the per-accessory visual-hide flags the
     // ticks beside the accessory column read and flip (`Main.cs:41425-41460`).
     hide: &[bool; 10],
@@ -765,6 +808,12 @@ pub fn draw(
     // `Main.mouseItem.dye > 0` — the dye-slot dim gate
     // (`GetDimSlotForMouseItem`, `ItemSlot.cs:1382`).
     mouse_is_dye: bool,
+    // `Main.mouseItem` — `GetDimSlotForMouseItem` reads it for the armour rows
+    // (`ItemSlot.cs:1373`); K1-4.
+    mouse_item: &ItemSlot,
+    // `Main.LocalPlayer` — the equip-validation dim needs its unlocked slots
+    // and worn armour (`ItemSlot.cs:1373-1382`).
+    player: Option<&crate::player::Player>,
 ) -> InventoryHit {
     // `Main.DrawInventory`'s button pair (`Main.cs:41012-41013`):
     // `DrawBestiaryIcon` rides beside `DrawEmoteBubblesButton`. The bestiary
@@ -782,14 +831,14 @@ pub fn draw(
     let mut hit = InventoryHit::default();
     // K1-16: `new Color(Main.mouseTextColor, ...)` (`Main.cs:41016,41751,
     // 41769`) — the inventory labels pulse with `mouseTextColor` (190..255).
-    let label_color = [pulse.text, pulse.text, pulse.text, pulse.text];
+    let labels = label_color(pulse);
 
     // `Main.cs:41016`: `Lang.inter[4].Value` ("Inventory" in en-US,
     // "Инвентарь" in ru-RU) at (40, 0), scale 1. The C# reads the active
     // culture's `LegacyInterface.4` row; the port resolves it through the
     // `LanguageManager` (`lang::inter`, `Lang.cs:485`).
     let inventory_label = crate::lang::inter(4);
-    text::hud_text(r, lookups, 40.0, 0.0, 1.0, label_color, &inventory_label);
+    text::hud_text(r, lookups, 40.0, 0.0, 1.0, labels, &inventory_label);
 
     // `Main.cs:41022-41039`: the 10x5 grid, context 0, index = slot.
     for i in 0..GRID_COLS {
@@ -855,7 +904,7 @@ pub fn draw(
     let coins_label = crate::lang::inter(26);
     let coins_ratio = label_width_ratio(r, lookups, "Coins", &coins_label);
     let coins_y = label_fit_y(lookups, coins_ratio);
-    text::hud_text(r, lookups, 496.0, coins_y, 0.75 * coins_ratio, label_color, &coins_label);
+    text::hud_text(r, lookups, 496.0, coins_y, 0.75 * coins_ratio, labels, &coins_label);
     // `Main.cs:41752-41764`: coins at x 497, context 1, scale 0.6, index -1.
     for k in 0..crate::inv::COINS {
         let y = coin_ammo_y(k, COIN_SCALE);
@@ -894,7 +943,7 @@ pub fn draw(
     let ammo_label = crate::lang::inter(27);
     let ammo_ratio = label_width_ratio(r, lookups, "Ammo", &ammo_label);
     let ammo_y = label_fit_y(lookups, ammo_ratio);
-    text::hud_text(r, lookups, 532.0, ammo_y, 0.75 * ammo_ratio, label_color, &ammo_label);
+    text::hud_text(r, lookups, 532.0, ammo_y, 0.75 * ammo_ratio, labels, &ammo_label);
     // `Main.cs:41770-41782`: ammo at x 534, context 2, scale 0.6, index -1.
     for k in 0..crate::inv::AMMO {
         let y = coin_ammo_y(k, AMMO_SCALE);
@@ -1107,7 +1156,12 @@ pub fn draw(
                     pulse, None, idx as i32, mouse_air, mouse_is_dye,
                 );
             } else {
-                slot::draw_slot(
+                // K1-4: a held item that cannot go in this row dims the slot
+                // (0.5, `ItemSlot.cs:1373-1420`).
+                let dim_fade = player.map_or(1.0, |p| {
+                    slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
+                });
+                slot::draw_slot_dimmed(
                     r,
                     lookups,
                     &equip.armor[idx],
@@ -1125,6 +1179,7 @@ pub fn draw(
                     idx as i32,
                     mouse_air,
                     mouse_is_dye,
+                    dim_fade,
                 );
             }
             // `ItemSlot.cs:2474-2488`: an air slot shared from another loadout
@@ -1198,7 +1253,10 @@ pub fn draw(
                     pulse, None, idx as i32, mouse_air, mouse_is_dye,
                 );
             } else {
-                slot::draw_slot(
+                let dim_fade = player.map_or(1.0, |p| {
+                    slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
+                });
+                slot::draw_slot_dimmed(
                     r,
                     lookups,
                     &equip.armor[idx],
@@ -1216,6 +1274,7 @@ pub fn draw(
                     idx as i32,
                     mouse_air,
                     mouse_is_dye,
+                    dim_fade,
                 );
             }
             if equip.armor[idx].count == 0 {
@@ -1260,7 +1319,10 @@ pub fn draw(
                     pulse, None, idx as i32, mouse_air, mouse_is_dye,
                 );
             } else {
-                slot::draw_slot(
+                let dim_fade = player.map_or(1.0, |p| {
+                    slot::get_dim_item_fade(12, idx as i32, mouse_item, p, &equip.armor)
+                });
+                slot::draw_slot_dimmed(
                     r,
                     lookups,
                     &equip.dye[idx],
@@ -1276,6 +1338,7 @@ pub fn draw(
                     idx as i32,
                     mouse_air,
                     mouse_is_dye,
+                    dim_fade,
                 );
             }
             if equip.dye[idx].count == 0 {
@@ -1309,7 +1372,7 @@ pub fn draw(
 
     // `Main.cs:42349-42366`: the trash slot at (448, 258), context 6, scale
     // 0.85 — (+5, +168) at 0.755 while `Main.ChestOrShopUIVisible` (bug 20).
-    let ([trash_x, trash_y, _, _], trash_scale) = trash_rect(chest_or_shop);
+    let ([trash_x, trash_y, _, _], trash_scale) = trash_rect(trash_shifted);
     slot::draw_slot(
         r,
         lookups,
@@ -1331,16 +1394,15 @@ pub fn draw(
         hit.hovered = Some(HoverRef::Trash);
     }
 
-    // The bank panel (M3-STORE-1): `ChestUI.Draw`'s 10x4 bank grid
-    // (`UI/ChestUI.cs:337-397`, context 4 at scale 0.755) — the port keeps
-    // the 0.85 cell geometry and appends the grid BELOW the inventory rows
-    // (the vanilla interleaves it under the hotbar; the deviation keeps the
-    // port's own grid clean). The titles (`Lang.inter[32]/[33]` and the
-    // forge/vault item names, `ChestUI.cs:143-158`). W4-g56: the void vault
-    // (chest −5) draws context 32 (`ChestUI.cs:356-359`) — the same
-    // `Inventory_Back2` frame, but its slots CAN favorite
-    // (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`) and the favorited arm
-    // swaps to `Inventory_Back19` (`:2155-2158`).
+    // The bank panel (M3-STORE-1): `ChestUI.Draw`'s 10x4 grid — the SAME
+    // geometry as the world-chest panel, `(73, invBottom=258)` at
+    // `CHEST_SCALE = 0.755` (`ChestUI.cs:345-397`). The title is
+    // `(504, invBottom)` (`:157-164`) and the buttons start at
+    // `(506, invBottom+40)` (`:191`). W4-g56: the void vault (chest −5) draws
+    // context 32 (`ChestUI.cs:356-359`) — the same `Inventory_Back2` frame,
+    // but its slots CAN favorite (`canFavoriteAt[32]`,
+    // `ItemSlot.cs:386-394`) and the favorited arm swaps to `Inventory_Back19`
+    // (`:2155-2158`).
     if let Some((slots, chest)) = bank {
         // `ChestUI.cs:143-158`: the Piggy Bank / Safe rows are `Lang.inter[32]`
         // / `Lang.inter[33]`; the Defender's Forge (3813) and Void Vault
@@ -1352,12 +1414,13 @@ pub fn draw(
             _ => crate::lang::item_name(4076),
         };
         let context = if chest == -5 { 32 } else { 4 };
-        text::hud_text(r, lookups, 40.0, BANK_PIVOT_Y + m_h - 14.0, 0.85, label_color, &title);
-        // The transfer button row (`ChestUI.DrawButton`, `ChestUI.cs:187-228`):
-        // the labels stacked top-to-bottom, 26 px apart — the vanilla sits at
-        // x 506 right of the columns; the port's panel-fidelity parks the row
-        // under the title. RenameChest (5) is bank-hidden (:198 — `chest <
-        // -1`); the port's no-world-chest UI shows 0-3 + Sort (4, W4-g56 —
+        // `ChestUI.cs:159-164`: `(504, invBottom)`, scale 1, opaque
+        // mouseTextColor-tinted (K1-16 review fix — NOT the inventory labels).
+        text::hud_text(r, lookups, 504.0, chest::INV_BOTTOM, 1.0, chest_label_color(pulse), &title);
+        // The transfer button row (`ChestUI.DrawButton`, `ChestUI.cs:187-233`):
+        // the labels stacked top-to-bottom from `(506, invBottom+40)`, 26 px
+        // apart. RenameChest (5) is bank-hidden (:198 — `chest < -1`); the
+        // port's no-world-chest UI shows 0-3 + Sort (4, W4-g56 —
         // `ItemSorting.SortChest` covers every container kind,
         // `ItemSorting.cs:1629-1653`). `ChestUI.cs:208-228`: 0 `Lang.inter[29]`
         // Loot All, 1 `[30]` Deposit All, 2 `[31]` Quick Stack, 3 `[82]`
@@ -1372,9 +1435,14 @@ pub fn draw(
             let label = crate::lang::inter(key);
             let p = bank_button_pos(id);
             let ready = hit.hovered.is_none()
-                && hit_test(mouse, p.x, p.y + m_h, 1.0, BANK_BUTTON_HIT[0]);
-            let tint = if ready { [1.0; 4] } else { [0.85; 4] };
-            text::hud_text(r, lookups, p.x, p.y + m_h, 0.85, tint, &label);
+                && hit_test(mouse, p.x, p.y, 1.0, BANK_BUTTON_HIT[0]);
+            let tint = if ready {
+                [1.0; 4]
+            } else {
+                let c = chest_label_color(pulse);
+                [c[0] * 0.97, c[1] * 0.97, c[2] * 0.97, 1.0]
+            };
+            text::hud_text(r, lookups, p.x, p.y, 0.85, tint, &label);
             if ready {
                 hit.hovered = Some(HoverRef::BankButton(id));
             }
@@ -1390,48 +1458,26 @@ pub fn draw(
             // 2314-2326`): the bank/vault contexts (4/32) glow when the Sort
             // feedback armed them; the favorite arm still wins.
             let slot_glow = glow.map(|g| (g.chest_time_at(idx), g.chest_hue_at(idx)));
-            if favored {
-                slot::draw_slot_glow(
-                    r,
-                    lookups,
-                    &slots[idx],
-                    p.x,
-                    p.y + m_h,
-                    context,
-                    idx as i32,
-                    false,
-                    INVENTORY_SCALE,
-                    inv_back,
-                    pulse,
-                    true,
-                    slot_glow,
-                    Some(&mut *coin_slot),
-                    idx as i32,
-                    mouse_air,
-                    mouse_is_dye,
-                );
-            } else {
-                slot::draw_slot_glow(
-                    r,
-                    lookups,
-                    &slots[idx],
-                    p.x,
-                    p.y + m_h,
-                    context,
-                    idx as i32,
-                    false,
-                    INVENTORY_SCALE,
-                    inv_back,
-                    pulse,
-                    false,
-                    slot_glow,
-                    Some(&mut *coin_slot),
-                    idx as i32,
-                    mouse_air,
-                    mouse_is_dye,
-                );
-            }
-            if hit.hovered.is_none() && hit_test(mouse, p.x, p.y + m_h, INVENTORY_SCALE, cell) {
+            slot::draw_slot_glow(
+                r,
+                lookups,
+                &slots[idx],
+                p.x,
+                p.y,
+                context,
+                idx as i32,
+                false,
+                chest::CHEST_SCALE,
+                inv_back,
+                pulse,
+                favored,
+                slot_glow,
+                Some(&mut *coin_slot),
+                idx as i32,
+                mouse_air,
+                mouse_is_dye,
+            );
+            if hit.hovered.is_none() && hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Bank(idx));
             }
         }
@@ -1487,33 +1533,28 @@ pub fn draw(
     hit
 }
 
-/// The bank panel's title / transfer-button row origin — the vanilla
-/// `DrawButton` stack starts at y 270 (the port keeps it under the title).
-pub(crate) const BANK_PIVOT_Y: f32 = 270.0;
-/// The bank GRID's own `y` origin. The bank is open whenever the trash has
-/// already shifted to `(453,426)` (`Main.cs:42353-42356`), so the grid is
-/// pushed below the trash cell to stop the two panels overlapping (K1-19).
-pub(crate) const BANK_GRID_Y: f32 = 470.0;
+/// The bank panel reuses `ChestUI`'s exact geometry (`ui/chest.rs`):
+/// `(73, invBottom=258)` at `CHEST_SCALE`, title `(504, invBottom)`, buttons
+/// `(506, invBottom+40 + id*26)` (`ChestUI.cs:157-191,345-397`).
 pub(crate) const BANK_COLS: usize = 10;
-/// The transfer-button row: x 506 (the vanilla's `DrawButton` x, :187),
+/// The transfer-button row: x 506 (the vanilla's `DrawButton` x, :191),
 /// the 26 px pitch (:203), the 120x16 hit box.
 pub(crate) const BANK_BUTTON_HIT: [f32; 2] = [120.0, 16.0];
 
 fn bank_button_pos(id: u8) -> Vec2 {
-    Vec2::new(506.0, BANK_PIVOT_Y + id as f32 * 26.0)
+    Vec2::new(506.0, chest::INV_BOTTOM + 40.0 + id as f32 * 26.0)
 }
 
 /// The transfer button under `mouse` (`None` off the row). `id` is the
 /// `ChestUI.ButtonID` (0 LootAll / 1 DepositAll / 2 QuickStack / 3 Restock /
 /// 4 Sort — W4-g56 added the bank Sort row, `ItemSorting.cs:1629-1653`).
-pub(crate) fn bank_button_at(mouse: Vec2, m_h: f32) -> Option<u8> {
+pub(crate) fn bank_button_at(mouse: Vec2) -> Option<u8> {
     for id in 0..5u8 {
         let p = bank_button_pos(id);
-        let m = Vec2::new(mouse.x, mouse.y - m_h);
         if mouse.x >= p.x
             && mouse.x <= p.x + BANK_BUTTON_HIT[0]
-            && m.y >= p.y
-            && m.y <= p.y + BANK_BUTTON_HIT[1]
+            && mouse.y >= p.y
+            && mouse.y <= p.y + BANK_BUTTON_HIT[1]
         {
             return Some(id);
         }
@@ -1521,22 +1562,20 @@ pub(crate) fn bank_button_at(mouse: Vec2, m_h: f32) -> Option<u8> {
     None
 }
 
+/// `ChestUI.cs:379-380`: a bank cell's top-left — the world-chest grid's own
+/// `chest::slot_pos` (`(int)(73 + i*56*0.755)`, `(int)(258 + j*56*0.755)`).
 fn bank_pos(i: usize, j: usize) -> Vec2 {
-    Vec2::new(
-        (GRID_PIVOT + i as f32 * GRID_PITCH * INVENTORY_SCALE) as i32 as f32,
-        (BANK_GRID_Y + j as f32 * GRID_PITCH * INVENTORY_SCALE) as i32 as f32,
-    )
+    chest::slot_pos(i, j)
 }
 
 /// The bank cell at `mouse` for the click pass (the same `hit_test` shape,
-/// App-side). `None` off the grid.
-pub(crate) fn bank_slot_at(mouse: Vec2, m_h: f32) -> Option<usize> {
-    let m = Vec2::new(mouse.x, mouse.y - m_h);
+/// App-side). `None` off the grid. Uses the `ChestUI` `CHEST_SCALE` cell.
+pub(crate) fn bank_slot_at(mouse: Vec2) -> Option<usize> {
     for idx in 0..crate::bank::BANK_SLOTS {
         let i = idx % 10;
         let j = idx / 10;
         let p = bank_pos(i, j);
-        if hit_test(m, p.x, p.y, INVENTORY_SCALE, SLOT_FALLBACK_PX) {
+        if hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, SLOT_FALLBACK_PX) {
             return Some(idx);
         }
     }
@@ -2070,23 +2109,54 @@ mod tests {
         );
     }
 
-    /// K1-19 — the bank grid (shifted to `BANK_GRID_Y`) clears the trash cell
-    /// after the `ChestOrShopUIVisible` move to `(453,426)` at scale 0.755.
+    /// K1-19 — the bank panel is `ChestUI`'s exact grid: `(73, invBottom=258)`
+    /// 10×4 at `CHEST_SCALE`, not the old invented `y=470` layout.
     #[test]
-    fn k1_19_the_bank_grid_clears_the_shifted_trash() {
-        let ([tx, ty, _, _], tscale) = trash_rect(true);
-        let trash_bottom = ty + 52.0 * tscale;
-        // Row 0 of the bank sits at the grid origin, below the trash bottom.
-        let p = bank_pos(9, 0);
-        assert!(p.y >= trash_bottom, "bank row 0 {} vs trash bottom {trash_bottom}", p.y);
-        // No bank row's column-9 cell overlaps the trash cell.
-        for j in 0..(crate::bank::BANK_SLOTS / BANK_COLS) {
-            let p = bank_pos(9, j);
-            let overlap = p.x < tx + 52.0 * tscale
-                && p.x + 52.0 * INVENTORY_SCALE > tx
-                && p.y < trash_bottom
-                && p.y + 52.0 * INVENTORY_SCALE > ty;
-            assert!(!overlap, "row {j} still overlaps the trash");
+    fn k1_19_the_bank_uses_the_chestui_grid() {
+        assert_eq!(BANK_COLS, 10);
+        assert_eq!(bank_pos(0, 0), Vec2::new(73.0, 258.0));
+        // `(int)(73 + 9*56*0.755)` = 453, i.e. the col-9 cell shares the
+        // trash's x (the vanilla 1-px overlap), and row 3 ends at 458.
+        assert_eq!(bank_pos(9, 0).x, 453.0);
+        assert_eq!(bank_pos(0, 3).y, 384.0);
+        // The button row starts at `invBottom + 40 = 298`, 26 px apart.
+        assert_eq!(bank_button_pos(0), Vec2::new(506.0, 298.0));
+        assert_eq!(bank_button_pos(4), Vec2::new(506.0, 402.0));
+    }
+
+    /// K1-18 — `Main.ChestOrShopUIVisible`: any non-`-1` chest (the banks too)
+    /// shifts the trash, a closed chest defers to the shop, and the crafting UI
+    /// hides the shift entirely.
+    #[test]
+    fn k1_18_the_trash_shift_gate_covers_banks_and_the_crafting_ui() {
+        assert!(!chest_or_shop_ui_visible(-1, false, false), "closed → no shift");
+        assert!(chest_or_shop_ui_visible(-1, true, false), "shop → shift");
+        assert!(chest_or_shop_ui_visible(0, false, false), "world chest → shift");
+        for bank in -5..=-2 {
+            assert!(chest_or_shop_ui_visible(bank, false, false), "bank {bank} → shift");
+            assert!(
+                !chest_or_shop_ui_visible(bank, false, true),
+                "NewCraftingUI.Visible hides the shift"
+            );
         }
+        // The raw quick-stack gate ignores crafting visibility.
+        assert!(!chest_or_shop_open(-1, false));
+        assert!(chest_or_shop_open(-2, false));
+    }
+
+    /// K1-16 — the inventory labels pulse all four channels with
+    /// `mouseTextColor`; the chest/bank title keeps `A = 255` (`ChestUI.cs:159-161`).
+    #[test]
+    fn k1_16_labels_and_the_chest_title_use_the_right_pulse() {
+        let pulse = super::super::UiPulse {
+            text: 200.0 / 255.0,
+            ..Default::default()
+        };
+        assert_eq!(label_color(pulse), [200.0 / 255.0; 4]);
+        let c = chest_label_color(pulse);
+        assert_eq!(c[3], 1.0, "the chest title stays opaque");
+        let f = 1.0 - (1.0 - 200.0 / 255.0) * 0.5;
+        assert!((c[0] - f).abs() < 1e-6);
+        assert_eq!((c[0], c[1], c[2]), (c[0], c[0], c[0]));
     }
 }

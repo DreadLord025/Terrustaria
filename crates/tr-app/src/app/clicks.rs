@@ -519,16 +519,18 @@ impl App {
                 return true;
             }
         }
-        let m_h = (self.screen_size().1 as f32 - 600.0) / 2.0;
-        let chest_or_shop = self.open_container() != crate::bank::CHEST_CLOSED
-            || self.shop_npc.is_some();
-        if ui::inventory::trash_slot_at(self.mouse_pos, chest_or_shop) {
+        let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
+            self.open_container(),
+            self.shop_npc.is_some(),
+            self.crafting_open,
+        );
+        if ui::inventory::trash_slot_at(self.mouse_pos, trash_shifted) {
             return true;
         }
         if let Some(bi) = crate::bank::bank_for_chest(self.open_container()) {
             let _ = bi;
-            if ui::inventory::bank_slot_at(self.mouse_pos, m_h).is_some()
-                || ui::inventory::bank_button_at(self.mouse_pos, m_h).is_some()
+            if ui::inventory::bank_slot_at(self.mouse_pos).is_some()
+                || ui::inventory::bank_button_at(self.mouse_pos).is_some()
             {
                 return true;
             }
@@ -3413,8 +3415,7 @@ impl App {
                 .map(|p| p.chest)
                 .unwrap_or(crate::bank::CHEST_CLOSED);
             if let Some(bi) = crate::bank::bank_for_chest(chest_open) {
-                let m_h = (self.screen_size().1 as f32 - 600.0) / 2.0;
-                if let Some(id) = ui::inventory::bank_button_at(self.mouse_pos, m_h) {
+                if let Some(id) = ui::inventory::bank_button_at(self.mouse_pos) {
                     if left {
                         let Some(p) = self.player.as_mut() else {
                             return;
@@ -3569,8 +3570,7 @@ impl App {
                 .map(|p| p.chest)
                 .unwrap_or(crate::bank::CHEST_CLOSED);
             if let Some(bank_idx) = (crate::bank::bank_for_chest(chest_open)).and_then(|_| {
-                let m_h = (self.screen_size().1 as f32 - 600.0) / 2.0;
-                ui::inventory::bank_slot_at(self.mouse_pos, m_h)
+                ui::inventory::bank_slot_at(self.mouse_pos)
             }) {
                 let bi = crate::bank::bank_for_chest(chest_open).unwrap();
                 // W4-g56 — the void vault's Alt+left favorite toggle
@@ -3755,11 +3755,14 @@ impl App {
         // same cue the grid movement uses); the separate `TrashItem` cue
         // (`:1007`) has no port cue — the recorded gap. Right-click stays
         // unported (the Journey research arm `:940-943`).
-        let chest_or_shop = self.open_container() != crate::bank::CHEST_CLOSED
-            || self.shop_npc.is_some();
+        let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
+            self.open_container(),
+            self.shop_npc.is_some(),
+            self.crafting_open,
+        );
         if left
             && self.inventory_open
-            && ui::inventory::trash_slot_at(self.mouse_pos, chest_or_shop)
+            && ui::inventory::trash_slot_at(self.mouse_pos, trash_shifted)
         {
             self.trash_swap();
             if self.mouse_item.count > 0 || self.equip.trash.count > 0 {
@@ -4485,8 +4488,7 @@ impl App {
             // (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`); the other banks
             // (4) are not in the table.
             if self.open_container() == -5 {
-                let m_h = (self.screen_size().1 as f32 - 600.0) / 2.0;
-                if let Some(idx) = ui::inventory::bank_slot_at(self.mouse_pos, m_h) {
+                if let Some(idx) = ui::inventory::bank_slot_at(self.mouse_pos) {
                     let stocked = self
                         .player
                         .as_ref()
@@ -7051,7 +7053,7 @@ mod tests {
         app.player.as_mut().unwrap().banks[0][1] = slot(71, 10); // the seed coin
         app.inventory[20] = slot(9, 150); // merges into the wood target
         app.inventory[22] = slot(71, 85); // MoveCoins pulls the grid coins
-        app.mouse_pos = Vec2::new(510.0, 390.0); // the bank's Quick Stack row
+        app.mouse_pos = Vec2::new(510.0, 358.0); // the bank's Quick Stack row (id 2)
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         let bank = &app.player.as_ref().unwrap().banks[0];
@@ -7071,7 +7073,7 @@ mod tests {
         app.inventory[20] = slot(9, 150);
         app.inventory[22] = slot(71, 200);
         app.equip.coins[0] = slot(71, 5);
-        app.mouse_pos = Vec2::new(510.0, 390.0);
+        app.mouse_pos = Vec2::new(510.0, 358.0);
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         let bank = &app.player.as_ref().unwrap().banks[0];
@@ -7217,7 +7219,7 @@ mod tests {
         app.player.as_mut().unwrap().banks[0][0] = slot(71, 40); // the seed coin
         app.inventory[20] = slot(71, 35);
         app.inventory[30] = slot(71, 5);
-        app.mouse_pos = Vec2::new(510.0, 360.0); // the bank's Deposit All row
+        app.mouse_pos = Vec2::new(510.0, 332.0); // the bank's Deposit All row (id 1)
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         let bank = &app.player.as_ref().unwrap().banks[0];
@@ -7235,7 +7237,7 @@ mod tests {
         app.inventory[20] = slot(71, 35);
         app.inventory[30] = slot(71, 5);
         app.equip.coins[0] = slot(71, 60);
-        app.mouse_pos = Vec2::new(510.0, 360.0);
+        app.mouse_pos = Vec2::new(510.0, 332.0);
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         let bank = &app.player.as_ref().unwrap().banks[0];
@@ -7602,7 +7604,7 @@ mod tests {
         let mut app = bank_app();
         app.player.as_mut().unwrap().banks[0][0] = slot(9, 7);
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 530.0); // bank grid row 0 at m_h 60 (K1-19)
+        app.mouse_pos = Vec2::new(83.0, 278.0); // bank grid row 0 (ChestUI 73,258)
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -7616,6 +7618,27 @@ mod tests {
     }
 
     // --- W4-g56: the void vault's context-32 surface ------------------------
+
+    /// K1-18 — with a bank open `ChestOrShopUIVisible` shifts the trash to
+    /// `(453,426)` at 0.755; the click pass must use that rect (not the
+    /// closed-inventory `(448,258)`).
+    #[test]
+    fn k1_18_a_bank_open_moves_the_trash_hitbox() {
+        let mut app = bank_app();
+        app.mouse_item = slot(9, 4);
+        app.mouse_pos = Vec2::new(473.0, 446.0); // inside (453,426)..(492,465)
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.trash, slot(9, 4), "the shifted trash took the click");
+
+        // The old closed-inventory rect no longer owns that click.
+        let mut app = bank_app();
+        app.mouse_item = slot(9, 4);
+        app.mouse_pos = Vec2::new(470.0, 280.0); // the old (448,258) cell
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.trash.count, 0, "the unshifted cell is not the trash");
+    }
 
     /// A `bank_app` with the VOID VAULT open (chest −5, bank index 3).
     fn vault_app() -> App {
@@ -7636,7 +7659,7 @@ mod tests {
             p.banks[3][1] = slot(3, 7);
             p.vault_favorites[1] = true; // the stone is starred
         }
-        app.mouse_pos = Vec2::new(510.0, 330.0); // the bank's Loot All row (m_h 60)
+        app.mouse_pos = Vec2::new(510.0, 305.0); // Loot All button (506, 298)
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         let p = app.player.as_ref().unwrap();
@@ -7655,7 +7678,7 @@ mod tests {
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 6);
         app.keys.insert(KeyCode::AltLeft);
-        app.mouse_pos = Vec2::new(20.0, 530.0); // vault row 0 at m_h 60 (K1-19)
+        app.mouse_pos = Vec2::new(83.0, 278.0); // vault grid row 0 (ChestUI 73,258)
         app.mouse_item = slot(3, 1); // held: the override must eat the click
         app.ui_left_press = true;
         // The production chain: the chest handler's hover evaluation lights
@@ -7677,7 +7700,7 @@ mod tests {
         app.handle_inventory_clicks();
         assert!(!app.player.as_ref().unwrap().vault_favorites[0]);
         // An AIR cell never toggles (`:607-609`).
-        app.mouse_pos = Vec2::new(20.0 + 56.0 * 0.85, 530.0); // cell 1, empty
+        app.mouse_pos = Vec2::new(125.0, 278.0); // cell 1, empty
         app.ui_left_press = true;
         app.handle_chest_clicks();
         app.handle_inventory_clicks();
@@ -7695,7 +7718,7 @@ mod tests {
             p.banks[3][0] = slot(2, 10); // dirt
             p.banks[3][1] = slot(24, 1); // the melee sword
         }
-        app.mouse_pos = Vec2::new(510.0, 434.0); // the Sort row (id 4, m_h 60)
+        app.mouse_pos = Vec2::new(510.0, 410.0); // the Sort button (506, 402)
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         let p = app.player.as_ref().unwrap();
@@ -7712,7 +7735,7 @@ mod tests {
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(4131, 1);
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 530.0);
+        app.mouse_pos = Vec2::new(83.0, 278.0);
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -7736,7 +7759,7 @@ mod tests {
         app.player.as_mut().unwrap().banks[3][0] = slot(54, 1);
         app.player.as_mut().unwrap().vault_favorites[0] = true;
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 530.0);
+        app.mouse_pos = Vec2::new(83.0, 278.0);
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -7764,7 +7787,7 @@ mod tests {
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 1);
         app.player.as_mut().unwrap().vault_favorites[0] = true;
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 530.0);
+        app.mouse_pos = Vec2::new(83.0, 278.0);
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 1), "the stack onto the cursor");
