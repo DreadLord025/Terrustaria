@@ -13828,6 +13828,10 @@ Deviations (the wiring step's inputs):
   collects the point but draws nothing for 698.
 - The food platter's `food_frame` carries the row-2 source offset
   (`[src_y, w, h/3]`, J9-14) — without it a consumer drew the top third.
+- The food platter's base pass draws the `GetItemLight` colour directly
+  (`TileDrawing.cs:7979`): unlike `ItemSlot.DrawItemIcon`, this arm does not
+  apply `Item.GetAlpha`, so the pulse/self-lit food keeps its light colour
+  (the second pass still re-derives `GetColor` from the raw light).
 - The hat rack's `hat1_skip_animating` field records
   `skipAnimatingValuesInPlayerFrame` (`TEHatRack.cs:195-197`, J9-15).
 - The doll/hat-rack wiring builds a stock `Player::spawn(&world)` per frame
@@ -13837,7 +13841,8 @@ Deviations (the wiring step's inputs):
   `_equip[8]`'s `mountType` (`TEDisplayDoll.cs:378-383`), not the held
   `_misc[0]`; the doll/hat `position` is the C# 20x42 hitbox top-left, which
   the layer builder turns into the 40x56 sprite box with its own
-  `- (10, 10)` (`LegacyPlayerRenderer.cs:457`). `PlayerFrame`'s
+  `- (10, 10)` (the `Position` set in `PlayerDrawSet.cs:341` minus the
+  body-layer formula, `PlayerDrawLayers.cs:1094`). `PlayerFrame`'s
   per-use-style body row is not re-derived (the doll draws row 0 / the
   walking row 9 the placement sets), `ResetEffects`,
   `UpdateDyes`, the armor/dye copy, `DisplayDollUpdate` and the mob spawn
@@ -13845,6 +13850,24 @@ Deviations (the wiring step's inputs):
   recorded drop. The hat rack's `Player.invis = true` is reproduced by
   keeping only the `PlayerPart::Helmet` layer (the port has no per-layer
   invisibility gate), which is exactly what the C# invisible head draws.
+- **Range and z-order (J9-2 follow-up, 2026-12-01).** The doll/hat layers
+  are pushed into the per-frame `fx` range, not the retained G6 `world`
+  range: `world` survives `begin_frame_keep_world` across cache hits, so a
+  `world` push accumulated another copy of every doll layer each frame and
+  darkened the translucent layers. `fx` is cleared every frame. The C#
+  order (`DrawTileEntities(true)` between tiles and the players) cannot be
+  reproduced inside the port's fused cached tile+player range without
+  touching `render/tiles.rs`, so the dolls draw after the fused world pass
+  (above the local player/NPCs) instead of between them — the recorded
+  deviation until the tile pass is split.
+- **Accessory/mount deferrals.** Only `equip[0..2]` (head/body/legs) feed
+  the synthetic player; the C# copies `armor[0..7] = _equip[0..7]`
+  (`TEDisplayDoll.cs:342-346`), so the doll's wings/cape/shield/accessory
+  slots are not drawn. The mount sprite is not drawn either, and the
+  hardcoded 20x42 hitbox does not take `Mount.SetMount`'s per-mount
+  `width/height` override before `:454` (`:373-389`); a mounted doll is
+  therefore placed with the unmounted size. `player_draw_layers` has no
+  station/accessory inputs for the TE payload yet.
 - The held-projectile `drawLayer <= 3` routing (`TEDisplayDoll.cs:485-488`)
   is still unwired; the pure functions resolve the pose, placement and
   preview sprite. The `ownedProjectileCounts[902]` write
@@ -29775,9 +29798,9 @@ What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `c
 
 `crates/tr-app/src/dust_draw.rs` ports `Main.DrawDust`'s body (`Main.cs:38828-39027`), the shared pass the four earlier specialists were carved out of. The module walks the pool in slot order, culls against the wide `(screenX-1000, screenY-1050, screenW+2000, screenH+2100)` box (`:38832`; the first ±500 box is overwritten before the loop and the trail types' `rectangle = rectangle2` restore copies the same wide rect), and deactivates every dust that misses it (`:39020-39022`). The per-type trail arms (`:38859-38966`: 130-134, 278, 219-223 `fadeIn == 0`, 264 `fadeIn == 0`, 226/272 `fadeIn == 0`, 331 `fadeIn == 0`) draw `(|vx|+|vy|) * k * 10` copies back along the velocity with the `1 - j/10` scale falloff, then the main sprite follows: the light at `(pos+4)/16`, the 6/15/59-64 white override, `GetAlpha`, `GetVisualScale`/`GetVisualRotation`, the 331 five-quad halo (`:38978-38990`), the base quad plus the `GetColor` overlay when the spawn colour is packed non-zero, and the `Color.Black` kill (`:39015-39017`).
 
-**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips it, so no dust is drawn twice. The only resulting deviation is the global z-order between the split passes (the C# is one slot-ordered loop); each dust still draws exactly once per frame.
+**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips it, so no dust is drawn twice. The pass still applies the C# else-kill to the cart sparks (their owner has no cull rect) and to every other owned type it does not draw; for the cart family the kill lands one frame after `minecart::draw` (the same split-order deviation). The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
 
-Deviations recorded at the site: the `customData` test in the 226/272 arm (`:38931`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
+Deviations recorded at the site: the `customData` test in the 226/272 arm (`:38931`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
 
 ## Dust colour table (S1-E-2, 2026-11-16)
 

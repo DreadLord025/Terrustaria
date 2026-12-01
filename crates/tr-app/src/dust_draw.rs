@@ -29,17 +29,24 @@
 //! * `:39015-39017` — `newColor == Color.Black` deactivates.
 //!
 //! Ahead of the port's other four passes this one EXCLUDES the types they
-//! already own ([`handled_elsewhere`]), so no dust is drawn twice; the
-//! relative z-order between the split passes is the only deviation (the C#
-//! is one slot-ordered loop). The `customData` test in the 226/272 arm
-//! (`:38931`) cannot fire: `Dust` carries no `customData` field.
+//! already own ([`handled_elsewhere`]), so no dust is drawn twice. It still
+//! applies the C# else-kill to the cart sparks (213/260/211/107), whose owner
+//! (`minecart::draw`) has no cull rect. The relative z-order between the
+//! split passes is the only deviation (the C# is one slot-ordered loop), plus
+//! that cart sparks are culled one frame after their draw. The `customData`
+//! test in the 226/272 arm (`:38931`) cannot fire: `Dust` carries no
+//! `customData` field.
 //!
-//! The draw is pure w.r.t. the RNG (no `Main.rand` in the C# body), so the
-//! frame stream is untouched.
+//! The draw is pure w.r.t. the RNG EXCEPT the two `GetAlpha` globals arms:
+//! type 157 reads `Main.mouseTextColor` and type 327 rolls three
+//! `Main.rand.NextFloat()` at the draw pass (`Dust.cs:2627-2676`), so the
+//! caller threads the globals snapshot and `rngs.global()` through
+//! `get_alpha_with_globals`.
 
 use glam::Vec2;
+use tr_core::dust_table::DustDrawGlobals;
 use tr_core::lighting::LightMap;
-use tr_core::particles::{Color, Dust, DustPool, DUST_SENTINEL};
+use tr_core::particles::{Color, Dust, DustPool, DustRng, DUST_SENTINEL};
 use tr_render::sprite::SpriteRenderer;
 
 use crate::assets;
@@ -111,9 +118,16 @@ fn quad_at(
 }
 
 /// The `GetAlpha(Lighting.GetColor((int)(pos + 4) / 16))` trail tint shared by
-/// the 130-134/278/219-223/226/272/264 arms.
-fn trail_tint(d: &Dust, light: &LightMap) -> Color {
-    tr_core::dust_table::get_alpha(d, light_bytes(light, d.position))
+/// the 130-134/278/219-223/226/272/264 arms. The globals-reading variant is
+/// used for consistency; its 157/327 arms cannot fire for these types, so the
+/// trail pass never touches the draw-pass RNG.
+fn trail_tint(
+    d: &Dust,
+    light: &LightMap,
+    globals: &DustDrawGlobals,
+    rng: &mut impl DustRng,
+) -> Color {
+    tr_core::dust_table::get_alpha_with_globals(d, light_bytes(light, d.position), globals, rng)
 }
 
 /// One trail arm (`:38859-38966`): `j` copies stepped back along the dust
@@ -161,6 +175,8 @@ pub(crate) fn plan(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    globals: &DustDrawGlobals,
+    rng: &mut impl DustRng,
 ) -> Vec<DustQuad> {
     let to_screen = |p: Vec2| {
         [
@@ -173,7 +189,20 @@ pub(crate) fn plan(
     let mut out = Vec::new();
     for i in 0..DUST_SENTINEL {
         let d = *pool.slot(i);
-        if !d.active || handled_elsewhere(d.dust_type) {
+        if !d.active {
+            continue;
+        }
+        if handled_elsewhere(d.dust_type) {
+            // The four specialised passes own their drawing, but `minecart::draw`
+            // has no cull rect of its own (`minecart.rs:1450-1537`), so the
+            // C# else-kill (`Main.cs:39020-39022`) would never fire for the cart
+            // sparks. Enforce it here — one frame after their draw, because the
+            // split pass runs first (the same split-order deviation).
+            if matches!(d.dust_type, 213 | 260 | 211 | 107)
+                && !crate::rain::dust_in_cull_rect(d.position, cull)
+            {
+                pool.slot_mut(i).active = false;
+            }
             continue;
         }
         // `:38847` + `:39020-39022`: outside the rect → deactivate, no draw.
@@ -188,18 +217,18 @@ pub(crate) fn plan(
         let t = d.dust_type;
         // `:38859-38966` — the trail arms, before the main sprite.
         if (130..=134).contains(&t) {
-            let tint = trail_tint(&d, light);
+            let tint = trail_tint(&d, light, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 278 {
-            let tint = trail_tint(&d, light);
+            let tint = trail_tint(&d, light, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if (219..=223).contains(&t) && d.fade_in == 0.0 {
-            let tint = trail_tint(&d, light);
+            let tint = trail_tint(&d, light, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 264 && d.fade_in == 0.0 {
             // `:38901-38921`: the tint is dimmed by 0.3 and the overlay pass
             // re-derives from that dimmed colour.
-            let base = trail_tint(&d, light);
+            let base = trail_tint(&d, light, globals, rng);
             let dimmed = crate::render::special_tiles::xna_scale_color(
                 [base.r, base.g, base.b, base.a],
                 0.3,
@@ -237,13 +266,15 @@ pub(crate) fn plan(
                 j += 1;
             }
         } else if (t == 226 || t == 272) && d.fade_in == 0.0 {
-            let tint = trail_tint(&d, light);
+            let tint = trail_tint(&d, light, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 331 && d.fade_in == 0.0 {
             // `:38947-38966`: `color3 = GetColor(GetAlpha(White))`.
             let white = Color::WHITE;
-            let tint =
-                tr_core::dust_table::get_color(&d, tr_core::dust_table::get_alpha(&d, white));
+            let tint = tr_core::dust_table::get_color(
+                &d,
+                tr_core::dust_table::get_alpha_with_globals(&d, white, globals, rng),
+            );
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         }
 
@@ -252,7 +283,10 @@ pub(crate) fn plan(
         if matches!(t, 6 | 15 | 59..=64) {
             new_color = Color::WHITE;
         }
-        let alpha = tr_core::dust_table::get_alpha(&d, new_color);
+        // `Dust.cs:2627-2676`: 157 reads `Main.mouseTextColor`, 327 draws
+        // THREE `Main.rand.NextFloat()` at the DRAW pass when `!dayTime`.
+        // Both arms live in the globals entry, so the stream matches the C#.
+        let alpha = tr_core::dust_table::get_alpha_with_globals(&d, new_color, globals, rng);
         let scale = tr_core::dust_table::get_visual_scale(&d);
         let rot = tr_core::dust_table::get_visual_rotation(&d);
         let size = [
@@ -263,7 +297,8 @@ pub(crate) fn plan(
         if t == 331 {
             // `:38978-38990`: the four `±2` halo copies take
             // `GetAlpha(dust.color)`, then the white centre copy.
-            let halo = tr_core::dust_table::get_alpha(&d, d.color);
+            let halo =
+                tr_core::dust_table::get_alpha_with_globals(&d, d.color, globals, rng);
             for off in [[2.0f32, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]] {
                 out.push(quad_at(
                     [anchor[0] + off[0], anchor[1] + off[1]],
@@ -301,7 +336,10 @@ pub(crate) fn plan(
     out
 }
 
-/// The pass: plan then push. Same signature shape as the other dust draws.
+/// The pass: plan then push. Same signature shape as the other dust draws,
+/// plus the `GetAlpha` globals (`mouseTextColor`/dayTime/disco) and the draw
+/// pass's `Main.rand` stream (types 157/327 read them).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     pool: &mut DustPool,
     r: &mut SpriteRenderer,
@@ -310,8 +348,10 @@ pub(crate) fn draw(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    globals: &DustDrawGlobals,
+    rng: &mut impl DustRng,
 ) {
-    for q in plan(pool, lookups, light, camera, zoom, screen) {
+    for q in plan(pool, lookups, light, camera, zoom, screen, globals, rng) {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
 }
@@ -354,19 +394,56 @@ mod tests {
         pool
     }
 
+    /// The globals snapshot the C# draw pass reads (`Main.mouseTextColor`,
+    /// `Main.dayTime`, `Main.Disco*`).
+    fn globals() -> DustDrawGlobals {
+        DustDrawGlobals {
+            mouse_text_color: 225,
+            day_time: true,
+            disco_rgb: [255, 0, 0],
+        }
+    }
+
+    /// The default planning call: the stand-in sheet, full light, zoom 1, a
+    /// fresh draw-pass RNG.
+    fn plan_at(pool: &mut DustPool) -> Vec<DustQuad> {
+        plan(
+            pool,
+            &lookups(),
+            &LightMap::default(),
+            CAMERA,
+            1.0,
+            SCREEN,
+            &globals(),
+            &mut tr_core::unified_random::UnifiedRandom::new(1),
+        )
+    }
+
+    /// A `DustRng` that counts `NextFloat` draws and replays fixed samples.
+    struct CountRng {
+        samples: Vec<f32>,
+        draws: usize,
+    }
+    impl DustRng for CountRng {
+        fn next_max(&mut self, _: i32) -> i32 {
+            panic!("the 327 arm draws NextFloat only");
+        }
+        fn next_range(&mut self, _: i32, _: i32) -> i32 {
+            panic!("the 327 arm draws NextFloat only");
+        }
+        fn next_float(&mut self) -> f32 {
+            let v = self.samples[self.draws.min(self.samples.len() - 1)];
+            self.draws += 1;
+            v
+        }
+    }
+
     #[test]
     fn a_previously_undrawn_type_draws_a_sprite_quad() {
         // Types 1/2/3 had no draw arm before this pass.
         for t in [1, 2, 3] {
             let mut pool = pool_with(t);
-            let q = plan(
-                &mut pool,
-                &lookups(),
-                &LightMap::default(),
-                CAMERA,
-                1.0,
-                SCREEN,
-            );
+            let q = plan_at(&mut pool);
             assert_eq!(q.len(), 1, "type {t}");
             // The 8x8 cell at (10*t, 0) normalised over the 2048x512 atlas.
             let uv = &q[0].uv;
@@ -398,14 +475,7 @@ mod tests {
     fn the_special_types_draw_nothing_here() {
         for t in [268, 76, 213, 260, 211, 107, 33, 100, 123, 288] {
             let mut pool = pool_with(t);
-            let q = plan(
-                &mut pool,
-                &lookups(),
-                &LightMap::default(),
-                CAMERA,
-                1.0,
-                SCREEN,
-            );
+            let q = plan_at(&mut pool);
             assert!(q.is_empty(), "type {t} belongs to another pass");
             assert!(pool.slot(0).active, "the other pass still owns it");
         }
@@ -418,57 +488,25 @@ mod tests {
         // the camera centre: at (800, 1070) the box is x ∈ [-200, 3400). A
         // dust 2000 px right of the camera is past the right edge.
         pool.slot_mut(0).position = Vec2::new(CAMERA.x + 2000.0, CAMERA.y);
-        let q = plan(
-            &mut pool,
-            &lookups(),
-            &LightMap::default(),
-            CAMERA,
-            1.0,
-            SCREEN,
-        );
+        let q = plan_at(&mut pool);
         assert!(q.is_empty());
         assert!(!pool.slot(0).active, "the else arm deactivates (`:39020`)");
         // 500 px left of the camera is inside the slack box and still draws.
         let mut pool = pool_with(1);
         pool.slot_mut(0).position = Vec2::new(CAMERA.x - 500.0, CAMERA.y);
-        assert_eq!(
-            plan(
-                &mut pool,
-                &lookups(),
-                &LightMap::default(),
-                CAMERA,
-                1.0,
-                SCREEN
-            )
-            .len(),
-            1
-        );
+        assert_eq!(plan_at(&mut pool).len(), 1);
     }
 
     #[test]
     fn the_spawn_colour_adds_the_overlay_quad() {
         let mut pool = pool_with(1);
         // A transparent spawn colour: one quad.
-        let one = plan(
-            &mut pool,
-            &lookups(),
-            &LightMap::default(),
-            CAMERA,
-            1.0,
-            SCREEN,
-        );
+        let one = plan_at(&mut pool);
         assert_eq!(one.len(), 1);
         // A bright spawn colour: the `GetColor` overlay rides on top.
         let mut pool = pool_with(1);
         pool.slot_mut(0).color = Color::new(255, 0, 0, 255);
-        let two = plan(
-            &mut pool,
-            &lookups(),
-            &LightMap::default(),
-            CAMERA,
-            1.0,
-            SCREEN,
-        );
+        let two = plan_at(&mut pool);
         assert_eq!(two.len(), 2);
         assert_ne!(two[0].color, two[1].color);
     }
@@ -479,14 +517,7 @@ mod tests {
         // main quad. The copies step back along the velocity.
         let mut pool = pool_with(130);
         pool.slot_mut(0).velocity = Vec2::new(1.0, 1.0);
-        let q = plan(
-            &mut pool,
-            &lookups(),
-            &LightMap::default(),
-            CAMERA,
-            1.0,
-            SCREEN,
-        );
+        let q = plan_at(&mut pool);
         assert_eq!(q.len(), 7);
         // The last quad is the main sprite at the dust position.
         assert!((q[6].pos[0] - (SCREEN.x * 0.5 - 4.0)).abs() < 1e-4);
@@ -504,14 +535,7 @@ mod tests {
         let mut pool = pool_with(331);
         pool.slot_mut(0).fade_in = 0.0;
         pool.slot_mut(0).velocity = Vec2::ZERO;
-        let q = plan(
-            &mut pool,
-            &lookups(),
-            &LightMap::default(),
-            CAMERA,
-            1.0,
-            SCREEN,
-        );
+        let q = plan_at(&mut pool);
         // 4 halo copies + the white centre (no trail: velocity zero).
         assert_eq!(q.len(), 5);
         assert_eq!(q[4].color, [1.0, 1.0, 1.0, 1.0]);
@@ -528,6 +552,27 @@ mod tests {
         // and stays alive. (A genuinely dark sample cannot be set up here:
         // `rain::light_at` clamps into the map and an empty map reads white.)
         let mut pool = pool_with(1);
+        let q = plan_at(&mut pool);
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].color, [1.0, 1.0, 1.0, 1.0]);
+        assert!(pool.slot(0).active);
+        assert_eq!(live_type(&pool, 1), 1);
+    }
+
+    #[test]
+    fn the_157_arm_reads_mouse_text_color() {
+        // Dust.cs:2627-2651: type 157 takes the `mouseTextColor` pulse
+        // (`mouseTextColor = 225 → num7 = 0.65 → 215 + 50 = 215`, alpha 65).
+        let mut pool = pool_with(157);
+        let g = DustDrawGlobals {
+            mouse_text_color: 225,
+            day_time: true,
+            disco_rgb: [0; 3],
+        };
+        let mut rng = CountRng {
+            samples: vec![0.0],
+            draws: 0,
+        };
         let q = plan(
             &mut pool,
             &lookups(),
@@ -535,10 +580,82 @@ mod tests {
             CAMERA,
             1.0,
             SCREEN,
+            &g,
+            &mut rng,
         );
         assert_eq!(q.len(), 1);
+        let expected = [
+            215.0 / 255.0,
+            215.0 / 255.0,
+            215.0 / 255.0,
+            65.0 / 255.0,
+        ];
+        assert_eq!(q[0].color, expected);
+        assert_eq!(rng.draws, 0, "157 draws no Main.rand");
+    }
+
+    #[test]
+    fn the_327_night_arm_draws_three_floats_and_keeps_one_quad() {
+        // Dust.cs:2658-2672: at night the draw-pass arm takes THREE
+        // `Main.rand.NextFloat()`; the drawn quad count is unchanged (the
+        // verbatim `(int)(sum) * 255` quirk leaves the colour alone).
+        let mut pool = pool_with(327);
+        let g = DustDrawGlobals {
+            mouse_text_color: 255,
+            day_time: false,
+            disco_rgb: [255, 128, 0],
+        };
+        let mut rng = CountRng {
+            samples: vec![0.5, 0.25, 0.75],
+            draws: 0,
+        };
+        let q = plan(
+            &mut pool,
+            &lookups(),
+            &LightMap::default(),
+            CAMERA,
+            1.0,
+            SCREEN,
+            &g,
+            &mut rng,
+        );
+        assert_eq!(rng.draws, 3, "three NextFloat draws");
+        assert_eq!(q.len(), 1, "one sprite quad");
         assert_eq!(q[0].color, [1.0, 1.0, 1.0, 1.0]);
-        assert!(pool.slot(0).active);
-        assert_eq!(live_type(&pool, 1), 1);
+        // By day the same type must not touch the stream.
+        let mut pool = pool_with(327);
+        let mut rng = CountRng {
+            samples: vec![0.5],
+            draws: 0,
+        };
+        let day = DustDrawGlobals {
+            day_time: true,
+            ..g
+        };
+        let q = plan(
+            &mut pool,
+            &lookups(),
+            &LightMap::default(),
+            CAMERA,
+            1.0,
+            SCREEN,
+            &day,
+            &mut rng,
+        );
+        assert_eq!(rng.draws, 0, "dayTime falls to the pure formula");
+        assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn two_frames_do_not_double_the_cart_cull() {
+        // The cart sparks are drawn by `minecart::draw`, but the C# else-kill
+        // (`Main.cs:39020-39022`) still applies; this pass enforces it for
+        // them. Two frames leave the off-screen slot inactive (not re-drawn).
+        let mut pool = pool_with(213);
+        pool.slot_mut(0).position = Vec2::new(CAMERA.x + 2000.0, CAMERA.y);
+        let _ = plan_at(&mut pool);
+        assert!(!pool.slot(0).active);
+        let _ = plan_at(&mut pool);
+        assert!(!pool.slot(0).active);
     }
 }

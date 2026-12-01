@@ -59,7 +59,7 @@ use crate::assets::Lookups;
 use crate::player::Player;
 use crate::projectile::{get_lerp_value, proj_frames};
 use crate::projectile_ai_spear::spear_offset;
-use crate::render::entities::{player_draw_layers, push_layers, PlayerAssets};
+use crate::render::entities::{player_draw_layers, push_layers_fx, PlayerAssets};
 use crate::render::player_layers::{LayerSprite, PlayerPart};
 use crate::render::special_tiles::xna_scale_color;
 
@@ -497,9 +497,9 @@ pub(crate) struct FoodPlatterDraw {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn food_platter_draw(
     item: &TeItem,
-    item_alpha: i32,
+    _item_alpha: i32,
     item_color: [u8; 4],
-    g_fade: u8,
+    _g_fade: u8,
     env: [u8; 4],
     sheet_w: i32,
     sheet_h: i32,
@@ -539,7 +539,10 @@ pub(crate) fn food_platter_draw(
         pos,
         origin: [(fw / 2) as f32, fh as f32],
         scale,
-        color: item_get_alpha(item.kind, item_alpha, g_fade, disco, current),
+        // `TileDrawing.cs:7979`: the base pass draws `currentColor` (the
+        // `GetItemLight` output) directly — `Item.GetAlpha` is NOT applied in
+        // this arm (unlike `ItemSlot.DrawItemIcon`).
+        color: current,
         flip: frame_x == 0,
         second,
         food_frame: is_food.then_some([2 * fh, fw, fh]),
@@ -1771,19 +1774,43 @@ fn push_centered(
     });
 }
 
+/// The per-frame TE-furniture sprite set, collected from ONE Part1 scan.
+/// The icons go to the per-frame `fx` range; the doll/hat player layers go
+/// there too (see [`draw`]) so the retained `world` range never accumulates
+/// them across G6 cache hits.
+pub(crate) struct TeFrame {
+    pub icons: Vec<TeQuad>,
+    pub dolls: Vec<LayerSprite>,
+}
+
+/// One `collect_te_points` scan shared by both draw halves (the C# caches the
+/// anchors once per tile pass, `TileDrawing.cs:4152-4247`).
+pub(crate) fn plan_frame(cx: &TeDrawCtx<'_>) -> TeFrame {
+    let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
+    let points = collect_te_points(cx.world, x0, x1, y0, y1);
+    TeFrame {
+        icons: plan_icons_at(cx, &points),
+        dolls: doll_layers_at(cx, &points),
+    }
+}
+
 /// The `DrawSpecialTilesLegacy` arms for the three item-holding furniture TEs:
 /// the item frame 395, the food platter 520 and the weapons rack TE 471
 /// (`TileDrawing.cs:7951-8000`), over the collected [`collect_te_points`].
 pub(crate) fn plan_icons(cx: &TeDrawCtx<'_>) -> Vec<TeQuad> {
+    let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
+    plan_icons_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1))
+}
+
+fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQuad> {
     let to_screen = |p: Vec2| {
         [
             (p.x - cx.camera.x) * cx.zoom + cx.screen.x * 0.5,
             (p.y - cx.camera.y) * cx.zoom + cx.screen.y * 0.5,
         ]
     };
-    let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
-    let mut out = Vec::new();
-    for (kind, ax, ay) in collect_te_points(cx.world, x0, x1, y0, y1) {
+    let mut out = Vec::with_capacity(points.len());
+    for &(kind, ax, ay) in points {
         let Some(tile) = cx.world.tile(ax, ay) else {
             continue;
         };
@@ -1938,6 +1965,49 @@ pub(crate) fn display_doll_mount(equip: &[Option<TeItem>; 9]) -> i32 {
     crate::registry::get(slot_kind(&equip[8])).map_or(-1, |d| d.mount_type)
 }
 
+/// Reset the one reused [`Player`] to the doll's draw inputs
+/// (`TEDisplayDoll.cs:349-458`). `doll.position` IS the C# `player.position`
+/// (the 20x42 hitbox top-left); the layer builder turns it into the 40x56
+/// sprite box with its own `- (10, 10)` (the `Position` set in
+/// `PlayerDrawSet.cs:341` minus the body-layer formula,
+/// `PlayerDrawLayers.cs:1094`).
+fn p_reset_doll(p: &mut Player, doll: &DollDraw, misc: Option<&TeItem>) {
+    p.x = doll.position[0];
+    p.y = doll.position[1];
+    p.facing = doll.direction;
+    p.leg_frame = doll.leg_frame_row;
+    p.body_frame = doll.leg_frame_row;
+    p.sitting = doll.sitting;
+    p.invis = false;
+    p.item_rotation = doll.item_rotation;
+    p.frame_inputs.item_rotation = doll.item_rotation;
+    p.frame_inputs.swing_anim = doll.item_animation as f32 / 60.0;
+    p.frame_inputs.swing_anim_max = doll.item_animation_max as f32 / 60.0;
+    p.frame_inputs.use_animation = doll.item_animation;
+    p.frame_inputs.item_type = misc.map_or(0, |i| i.kind as i32);
+}
+
+/// Reset the reused [`Player`] to one hat's draw inputs (`TEHatRack.cs:186/199`).
+fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
+    p.x = pos[0];
+    p.y = pos[1];
+    p.facing = direction;
+    // `skipAnimatingValuesInPlayerFrame` (`TEHatRack.cs:195-197`): the second
+    // hat's `PlayerFrame` must not advance its rows. The port has no animator
+    // on this synthetic player, so the stock at-rest row (0) is what both hats
+    // keep; `_skip` marks the C# gate the frozen row reproduces.
+    p.leg_frame = 0;
+    p.body_frame = 0;
+    p.sitting = false;
+    p.invis = true;
+    p.item_rotation = 0.0;
+    p.frame_inputs.item_rotation = 0.0;
+    p.frame_inputs.swing_anim = 0.0;
+    p.frame_inputs.swing_anim_max = 0.0;
+    p.frame_inputs.use_animation = 0;
+    p.frame_inputs.item_type = 0;
+}
+
 /// The display-doll / hat-rack player draws (`DrawEntities_DisplayDolls` /
 /// `DrawEntities_HatRacks`, `TileDrawing.cs:8026-8050`): each entity builds a
 /// synthetic [`Player`] from its TE payload + the pose decision, and the
@@ -1950,9 +2020,13 @@ pub(crate) fn display_doll_mount(equip: &[Option<TeItem>; 9]) -> i32 {
 /// (recorded deviation).
 pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
-    let mut out = Vec::new();
+    doll_layers_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1))
+}
+
+fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<LayerSprite> {
+    let mut out = Vec::with_capacity(points.len() * 4);
     let mut base: Option<Player> = None;
-    for (kind, ax, ay) in collect_te_points(cx.world, x0, x1, y0, y1) {
+    for &(kind, ax, ay) in points {
         let Some(tile) = cx.world.tile(ax, ay) else {
             continue;
         };
@@ -1997,29 +2071,11 @@ pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
                     (i.kind, frac, i.prefix as u16)
                 });
                 let base = base.get_or_insert_with(|| Player::spawn(cx.world));
-                let mut p = base.clone();
-                // `doll.position` IS the C# `player.position` (the 20x42 hitbox
-                // top-left); the layer builder turns it into the 40x56 sprite
-                // box with its own `- (10, 10)` (`LegacyPlayerRenderer.cs:457`).
-                p.x = doll.position[0];
-                p.y = doll.position[1];
-                p.facing = doll.direction;
-                p.leg_frame = doll.leg_frame_row;
-                p.body_frame = doll.leg_frame_row;
-                p.sitting = doll.sitting;
-                p.invis = false;
-                p.item_rotation = doll.item_rotation;
-                p.frame_inputs.item_rotation = doll.item_rotation;
-                p.frame_inputs.swing_anim = doll.item_animation as f32 / 60.0;
-                p.frame_inputs.swing_anim_max = doll.item_animation_max as f32 / 60.0;
-                p.frame_inputs.use_animation = doll.item_animation;
-                if let Some(item) = misc.as_ref().filter(|i| !i.is_air()) {
-                    p.frame_inputs.item_type = item.kind as i32;
-                }
+                p_reset_doll(base, &doll, misc.as_ref());
                 out.extend(player_draw_layers(
                     cx.player_assets,
                     cx.lookups,
-                    &p,
+                    base,
                     held,
                     armor,
                     cx.light,
@@ -2039,24 +2095,11 @@ pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
                         continue;
                     }
                     let base = base.get_or_insert_with(|| Player::spawn(cx.world));
-                    let mut p = base.clone();
-                    // `TEHatRack.cs:186/199`: `position` is the C# hitbox
-                    // top-left, exactly like the doll's.
-                    p.x = pos[0];
-                    p.y = pos[1];
-                    p.facing = direction;
-                    // `skipAnimatingValuesInPlayerFrame` (`TEHatRack.cs:195`):
-                    // the second hat's `PlayerFrame` keeps its zeroed rows.
-                    if skip {
-                        p.leg_frame = 0;
-                        p.body_frame = 0;
-                    }
-                    p.sitting = false;
-                    p.invis = true;
+                    p_reset_hat(base, pos, direction, skip);
                     let layers = player_draw_layers(
                         cx.player_assets,
                         cx.lookups,
-                        &p,
+                        base,
                         None,
                         [slot_kind(slot), 0, 0],
                         cx.light,
@@ -2074,12 +2117,20 @@ pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
 }
 
 /// The live seam: `app/frame/draw.rs` calls this right after `draw_tiles`.
+///
+/// Both halves are pushed into the per-frame `fx` range: the port fuses the
+/// tile pass (and the players/NPCs) into the retained G6 `world` range, so a
+/// `world` push here would ACCUMULATE the doll layers on every cache-hit
+/// frame and invert their z-order. `fx` is cleared by `begin_frame` each
+/// frame and draws after `world`, matching the C# order relative to the
+/// tiles (the dolls then sit above the port's fused player pass — recorded
+/// deviation in ANALYSIS "The TE furniture draw").
 pub(crate) fn draw(r: &mut SpriteRenderer, cx: &TeDrawCtx<'_>) {
-    for q in plan_icons(cx) {
+    let frame = plan_frame(cx);
+    for q in frame.icons {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
-    let layers = doll_layers(cx);
-    push_layers(r, &layers, cx.camera, cx.zoom, cx.screen);
+    push_layers_fx(r, &frame.dolls, cx.camera, cx.zoom, cx.screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -2312,6 +2363,21 @@ mod tests {
         assert_eq!(d.food_frame, None);
         assert_eq!(d.origin, [12.0, 28.0]);
         assert!(!d.flip); // frameX 18
+    }
+
+    #[test]
+    fn the_food_platter_base_pass_uses_the_item_light_colour() {
+        // TileDrawing.cs:7979 draws `currentColor` directly; it must NOT run
+        // `Item.GetAlpha` (which for the pulse family would force
+        // (255,255,255,50)). Item 520 is an `ItemIconPulse` row: the light
+        // colour scales by `Main.essScale` = 0.8, alpha included.
+        let d = food_platter_draw(
+            &item(520), 0, [0; 4], 0, [200, 200, 200, 255], 24, 24, true, 0.8, [0; 3], 10, 20,
+            0, [0.0; 2],
+        )
+        .unwrap();
+        assert_eq!(d.color, [160, 160, 160, 204]);
+        assert_eq!(d.scale, 0.8);
     }
 
     #[test]
@@ -2771,13 +2837,38 @@ mod tests {
         );
         // `TEDisplayDoll.cs:454`: position = (166, 320) for the (10, 20)
         // anchor; the layer builder places the 40x56 sprite box at
-        // position - (10, 10) (`LegacyPlayerRenderer.cs:457`), NOT at the
-        // hitbox top-left itself.
+        // position - (10, 10) (the `Position` set in `PlayerDrawSet.cs:341`,
+        // `PlayerDrawLayers.cs:1094`), NOT at the hitbox top-left itself.
         let torso = layers
             .iter()
             .find(|l| l.part == PlayerPart::TorsoSkin)
             .expect("the torso skin layer");
         assert_eq!(torso.pos, [156.0, 310.0]);
+    }
+
+    #[test]
+    fn two_frames_do_not_accumulate_the_doll_quads() {
+        // The doll/hat layers go to the per-frame `fx` range (`begin_frame`
+        // clears it), never the retained G6 `world` range, so a cached frame
+        // must not add a second copy. `plan_frame` is stateless: an identical
+        // second frame yields the same count, not the running sum.
+        let (w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let cx = draw_ctx(&w, &l, &a, &light, &st);
+        let first = plan_frame(&cx);
+        let second = plan_frame(&cx);
+        assert!(!first.dolls.is_empty(), "the doll must draw");
+        assert_eq!(
+            first.dolls.len(),
+            second.dolls.len(),
+            "a second frame must not append to the first"
+        );
+        // The shared scan produces both halves in one pass.
+        assert_eq!(first.dolls.len(), doll_layers(&cx).len());
+        assert_eq!(first.icons.len(), plan_icons(&cx).len());
     }
 
     #[test]

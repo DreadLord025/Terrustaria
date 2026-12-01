@@ -2852,8 +2852,21 @@ impl App {
                     // 39027`) over every dust type the four specialised
                     // passes above do not own (they exclude their own types
                     // via `dust_draw::handled_elsewhere`).
+                    let dust_globals = tr_core::dust_table::DustDrawGlobals {
+                        mouse_text_color: self.mouse_text_color,
+                        day_time: world.day_time,
+                        disco_rgb: self.disco.map(i32::from),
+                    };
                     crate::dust_draw::draw(
-                        dust, renderer, lookups, light, draw_cam, world_zoom, screen,
+                        dust,
+                        renderer,
+                        lookups,
+                        light,
+                        draw_cam,
+                        world_zoom,
+                        screen,
+                        &dust_globals,
+                        self.rngs.global(),
                     );
                     // `Main.DrawWires` (`Main.cs:57028-57030`): the wire overlay
                     // rides the tile batch after the liquids, under the
