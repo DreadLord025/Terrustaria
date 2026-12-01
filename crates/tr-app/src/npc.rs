@@ -7434,9 +7434,11 @@ impl Npc {
                 Style22Arm::Eight(ty) => {
                     self.ai_022_eight(ty, world, player, rng, dust, dust_ctx)
                 }
-                // A future aiStyle-22 kind: no-op instead of the old
-                // `unreachable!`; the coverage test pins the table.
-                Style22Arm::Unhandled => {}
+                // A future aiStyle-22 kind: no-op in release, a debug-test
+                // canary; the coverage test pins the table.
+                Style22Arm::Unhandled => {
+                    debug_assert!(false, "{:?} has no aiStyle-22 family arm", self.kind);
+                }
             },
             // `if (this.aiStyle == 9) { ... }` (`NPC.cs:21377-21571`) -
             // S1-D-3: the caster-sphere family (25/30+665/33) rides the
@@ -11812,9 +11814,12 @@ impl Npc {
             // The W4-d35 data-only Corruptor (94): the C# 94 rows are the
             // unported AI wave's, so it keeps the no-op.
             Style5Arm::DataOnly => {}
-            // A future aiStyle-5 kind: no-op instead of the old panic; the
-            // coverage test pins the table.
-            Style5Arm::Unhandled => {}
+            // A future aiStyle-5 kind: no-op in release, a debug-test canary
+            // (the old `unreachable!`'s role); the coverage test pins the
+            // table.
+            Style5Arm::Unhandled => {
+                debug_assert!(false, "{:?} has no aiStyle-5 family arm", self.kind);
+            }
         }
     }
 
@@ -21181,10 +21186,14 @@ impl Npc {
         // `:50250-50253` вЂ” the target re-pick (always-true gate, above).
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
-        // I2-2 вЂ” `AI_005_EaterOfSouls`'s BloodSquid head block
+        let (w, h) = self.size();
+        // I2-2 (review P1) вЂ” `AI_005_EaterOfSouls`'s BloodSquid head block
         // (`NPC.cs:50254-50292`): the daytime rise + `EncourageDespawn(60)`,
-        // the alpha-255 first-tick launch and the -15 fade. The 35/2-dust
-        // bursts are the module's documented dust skip (no dust draws).
+        // the alpha-255 first-tick launch with its 35-dust burst, the -15
+        // fade and the 2-dust trail while `alpha != 0`. Each dust is a
+        // `NewDustDirect` (`Dust.cs:65-73` = `NewDust` + the NaN guard): the
+        // pool rolls the 6 stock draws and the C# then adds the two
+        // `NextFloat` scale/fadeIn draws (`:50270-50271`/`:50286-50287`).
         if self.kind == NpcKind::BloodSquid {
             if world.day_time {
                 self.vy -= 0.3;
@@ -21193,10 +21202,54 @@ impl Npc {
             if self.alpha == 255 {
                 self.sprite_dir = self.facing;
                 self.vy = -6.0;
+                // `:50266-50273` вЂ” the 35-dust launch burst.
+                for _ in 0..35 {
+                    let idx = dust.new_dust_direct(
+                        rng,
+                        dust_ctx,
+                        world,
+                        Vec2::new(self.x, self.y),
+                        w as i32,
+                        h as i32,
+                        5,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let d = dust.slot_mut(idx);
+                    d.scale = 1.0 + rng.next_float() * 0.5;
+                    d.fade_in = 1.5 + rng.next_float() * 0.5;
+                    d.velocity += Vec2::new(self.vx, self.vy) * 0.5;
+                }
             }
+            // `:50275-50279` вЂ” the -15 fade (u8 saturating form).
             self.alpha = self.alpha.saturating_sub(15);
+            if self.alpha != 0 {
+                // `:50280-50290` вЂ” the 2-dust trail while fading.
+                for _ in 0..2 {
+                    let idx = dust.new_dust_direct(
+                        rng,
+                        dust_ctx,
+                        world,
+                        Vec2::new(self.x, self.y),
+                        w as i32,
+                        h as i32,
+                        5,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let d = dust.slot_mut(idx);
+                    d.scale = 1.0 + rng.next_float() * 0.5;
+                    d.fade_in = 1.5 + rng.next_float() * 0.5;
+                    d.velocity += Vec2::new(self.vx, self.vy) * 0.3;
+                }
+            }
         }
-        let (w, h) = self.size();
         // This tick's `Entity.wet` (the `is_wet` pass, the `update_cave_bat`
         // convention вЂ” the C# latches it in UpdateCollision, a tick later;
         // the documented stand-in granularity, ANALYSIS "The bat/fish
@@ -21271,6 +21324,12 @@ impl Npc {
                 });
             }
         }
+        // `:50876-50904` вЂ” the BloodSquid's localAI volley (inside the C#'s
+        // `Main.netMode != 1`, after the stinger block and before the dawn
+        // flee).
+        if self.kind == NpcKind::BloodSquid {
+            self.blood_squid_attack(world, player, rng);
+        }
         crate::npc_ai::hover_flee(self, world, target, params);
         // `NPC.cs:90490-90498` вЂ” the integration tail.
         if params.no_tile_collide {
@@ -21278,6 +21337,97 @@ impl Npc {
         } else {
             self.integrate_flyer_collision(world);
         }
+    }
+
+    /// `AI_005_EaterOfSouls`'s BloodSquid localAI volley
+    /// (`NPC.cs:50876-50904`): `localAI[0]` (a `justHit` adds +10), `++` per
+    /// tick; at `>= 120` with `targetData.Type != None`, the firing-distance
+    /// rect and `Collision.CanHit` passing, a target within 400 px makes the
+    /// squid bolt away (`velocity = -DirectionTo(target.Center.X,
+    /// target.Position.Y) * 5`) and fires the 811 BloodShot (`DirectionTo` of
+    /// the jittered `target.Center.X + Next(-100,101)`,
+    /// `target.Position.Y + Next(-100,101)`, ×15, dmg 35, kb 1); every
+    /// refusal sets `localAI[0] = 50`. The two `Next(-100,101)` draws ride
+    /// the NPC stream here, exactly the C# order (X then Y).
+    fn blood_squid_attack(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+    ) {
+        // `!flag` — the C# `flag` is `player.dead`.
+        if player.hp <= 0 {
+            return;
+        }
+        // `:50878-50882` — the justHit +10 and the per-tick counter.
+        if self.just_hit {
+            self.local_ai[0] += 10.0;
+        }
+        self.local_ai[0] += 1.0;
+        if self.local_ai[0] < 120.0 {
+            return;
+        }
+        let (w, h) = self.size();
+        let (cx, cy) = self.center();
+        // `:50885` — `(targetData.Type != None) & flag2` + `CanHit`. The
+        // solo target is always the player slot; `flag2` is
+        // `AI_GlobalFiringDistanceCheck(Center, player.Center)`.
+        let flag2 = crate::npc_ai_bat::global_firing_distance_check(
+            (cx, cy),
+            player.center(),
+        );
+        let can_hit = crate::projectile::can_hit(
+            world,
+            self.x,
+            self.y,
+            w,
+            h,
+            player.x,
+            player.y,
+            crate::player::WIDTH,
+            crate::player::HEIGHT,
+        );
+        let (pcx, pcy) = player.center();
+        let in_range = (cx - pcx).hypot(cy - pcy) < 400.0;
+        if !(flag2 && can_hit && in_range) {
+            self.local_ai[0] = 50.0;
+            return;
+        }
+        // `:50889` — the bolt-away: `-DirectionTo(Center.X, Position.Y) * 5`.
+        let (tx, ty) = (pcx, player.y);
+        let (dx, dy) = (tx - cx, ty - cy);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len > 0.0 {
+            self.vx = -(dx / len) * 5.0;
+            self.vy = -(dy / len) * 5.0;
+        }
+        self.net_update = true;
+        self.local_ai[0] = 0.0;
+        // `:50892` — the 811 BloodShot aim jitter (X then Y draws) and the
+        // ×15 normalize from the squid's centre.
+        let jx = pcx + rng.next_range(-100, 101) as f32;
+        let jy = player.y + rng.next_range(-100, 101) as f32;
+        let (pdx, pdy) = (jx - cx, jy - cy);
+        let plen = (pdx * pdx + pdy * pdy).sqrt();
+        let (pvx, pvy) = if plen > 0.0 {
+            (pdx / plen * 15.0, pdy / plen * 15.0)
+        } else {
+            (0.0, 0.0)
+        };
+        // `ProjectileID.BloodShot` 811, dmg 35, kb 1 (the `HostileShotAi`
+        // seam carries the damage; the pool's 811 data row is the projectile
+        // wave's remainder).
+        self.wants_hostile_shot_ai.push(HostileShotAi {
+            kind: crate::projectile::BLOOD_SHOT,
+            x: cx,
+            y: cy,
+            vx: pvx,
+            vy: pvy,
+            damage: 35,
+            ai0: 0.0,
+            ai1: 0.0,
+            scale: None,
+        });
     }
 
     /// Goblin Summoner (471). C# `NPC.cs:15728` SetDefaults aiStyle 3 and the
@@ -22394,13 +22544,11 @@ impl Npc {
             self.hp = 0;
         }
         // `NPC.cs:90490-90498` — the integration tail. The noTileCollide
-        // kinds (82/182/253) take the raw move; the rest collide.
+        // kinds (82/182/253/316; now in the data table) take the raw move;
+        // the rest collide.
         self.old_vx = self.vx;
         self.old_vy = self.vy;
-        if matches!(
-            self.kind,
-            NpcKind::Wraith | NpcKind::FloatyGross | NpcKind::Reaper
-        ) {
+        if self.kind.no_tile_collide() {
             self.x += self.vx;
             self.y += self.vy;
         } else {
@@ -37659,17 +37807,26 @@ mod tests {
     ];
 
     /// I2-1 / I2-2 / I2-3 — the aiStyle family-arm coverage regression.
-    /// Iterates the whole 512-kind roster, computes `ai_style()` and asserts
-    /// that the three family guards route EVERY kind with that style to a
-    /// real arm. Before the fix the style-5 guard excluded only Corruptor
+    /// Iterates the FULL 688-kind `from_u16` roster (not just the 512-kind
+    /// `ALL_KINDS` spine — `Crimera`/`MossHornet`/`Moth`/`SolarFlare`/
+    /// `VileSpitEoW`/`ChaosBallTim`/`VileSpitEaterOfWorlds`/`FloatyGross`/
+    /// `IceElemental` live outside it), computes `ai_style()` and asserts the
+    /// three family guards route EVERY kind with that style to a real arm.
+    /// Before the fix the style-5 guard excluded only Corruptor
     /// (BloodSquid/Parrot/Hornets/Crimera/MossHornet/Moth hit the family
     /// `unreachable!`), style-9 excluded VileSpit (the `update_kind_ai`
     /// `unreachable!`), and style-22 accepted only Poltergeist/Drippler
     /// (Ghost/Reaper/IchorSticker + the five other vanilla members panicked).
     #[test]
     fn i2_style_axis_family_guards_cover_every_kind() {
+        let mut roster: Vec<NpcKind> = (0..=u16::MAX)
+            .filter_map(NpcKind::from_u16)
+            .collect();
+        roster.sort_by_key(|k| k.to_u16());
+        roster.dedup();
+        assert_eq!(roster.len(), 688, "the full from_u16 roster");
         let mut gaps = Vec::new();
-        for kind in ALL_KINDS {
+        for kind in roster {
             match kind.ai_style() {
                 // I2-2: every aiStyle-5 kind has an arm (Corruptor is the
                 // explicit data-only no-op, not Unhandled).
@@ -37689,24 +37846,93 @@ mod tests {
     }
 
     /// I2-1 — VileSpit (112) now rides the aiStyle-9 arm instead of the
-    /// `update_kind_ai` `unreachable!`. The module's 112 counter branch
-    /// (`NPC.cs:21465-21489`) advances `ai[0]` 0 → 1 on the first tick.
+    /// `update_kind_ai` `unreachable!`. Pins the counter tick, the type-18
+    /// dust (`:21553-21558` — the wrong else-25 type-6 arm would add a
+    /// `Next(-10, 6)` draw per spawn) and the exact `UpdateNPCs` stream via a
+    /// witness replay.
     #[test]
     fn i2_1_vile_spit_rides_the_style9_arm() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        let start = (100.0 * TILE_PX, 100.0 * TILE_PX);
+        let mut npc = Npc::new(NpcKind::VileSpit, start.0, start.1, 1, 0.0);
+        npc.target = 255;
+        npc.hp = npc.max_hp;
+        let (nw, nh) = npc.size();
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        assert_eq!(npc.ai[0], 0.0);
+        npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(npc.ai[0], 1.0, "the 112 counter tick (`NPC.cs:21472`)");
+        let mut types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        types.sort_unstable();
+        assert_eq!(types, vec![18, 18], "the 112 dust arm (`:21555`)");
+        // The witness: the only AI-stream draws are the two type-18 NewDust
+        // rolls (6 each at an empty pool). The type-6 arm's tweak draw adds
+        // one per spawn and would desync.
+        let mut witness = UnifiedRandom::new(7);
+        let mut wp = tr_core::particles::DustPool::new();
+        for _ in 0..2 {
+            wp.new_dust(
+                &mut witness,
+                &ctx,
+                &w,
+                glam::Vec2::new(start.0, start.1 + 2.0),
+                nw as i32,
+                nh as i32,
+                18,
+                npc.vx * 0.1,
+                npc.vy * 0.1,
+                80,
+                tr_core::particles::Color::default(),
+                1.3,
+            );
+        }
+        assert_eq!(rng.peek(), witness.peek(), "the dust draws stay exact");
+    }
+
+    /// I2-1 — the `ai[0] == 2` tick queues the `PlaySound(4, x, y, 9)` cry
+    /// (`NPC.cs:21478-21480`) at the moved position (the old dead helper).
+    #[test]
+    fn i2_1_vile_spit_cry_queues_on_the_second_tick() {
         let w = ground_air();
         let mut player = surface_player(&w);
         let mut npc = Npc::new(NpcKind::VileSpit, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
         npc.target = 255;
         npc.hp = npc.max_hp;
-        let mut rng = UnifiedRandom::new(7);
-        assert_eq!(npc.ai[0], 0.0);
-        npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-        assert_eq!(npc.ai[0], 1.0, "the 112 counter tick (`NPC.cs:21472`)");
+        let mut rng = UnifiedRandom::new(9);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        // Tick 1: ai[0] 0->1 (no cry).
+        npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert!(!npc
+            .wants_sound
+            .iter()
+            .any(|r| r.cue == NpcSoundCue::NpcDeath(9)));
+        // Tick 2: ai[0] 1->2 — the double move + cry.
+        let before = (npc.x, npc.y);
+        npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(npc.ai[0], 2.0);
+        assert!(
+            npc.wants_sound
+                .iter()
+                .any(|r| r.cue == NpcSoundCue::NpcDeath(9)),
+            "the 112 cry queues at `:21480`"
+        );
+        assert!(
+            npc.x != before.0 || npc.y != before.1,
+            "the double move (`:21479`)"
+        );
     }
 
     /// I2-2 — every aiStyle-5 kind that previously hit the family
-    /// `unreachable!` now runs its machine (BloodSquid/Parrot/Hornet
-    /// variants/Crimera/MossHornet/Moth + the base Hornet).
+    /// `unreachable!` now runs its machine. The `ai[0]` bob pins the drift
+    /// table: flag4 (176/231-235 + 619/42) every tick, num8 (205/173) past
+    /// 100 px, the Parrot (252) never.
     #[test]
     fn i2_2_style5_family_updates_every_hover_kind() {
         let w = ground_air();
@@ -37736,12 +37962,16 @@ mod tests {
                 npc.x != start.0 || npc.y != start.1,
                 "{kind:?} (aiStyle 5) never moved"
             );
+            // The player sits 16 tiles below: num7 > 100 for the num8 kinds.
+            let expected_bob = if kind == NpcKind::Parrot { 0.0 } else { 5.0 };
+            assert_eq!(npc.ai[0], expected_bob, "{kind:?} drift row");
         }
     }
 
     /// I2-3 — every aiStyle-22 kind that previously hit the axis
-    /// `unreachable!` now runs its machine (Ghost/Reaper/IchorSticker + the
-    /// five other vanilla members).
+    /// `unreachable!` now runs its machine. The pins: the Ichor Sticker's
+    /// period counter, the Ice Elemental's alpha row, the Ghost's dwell
+    /// counter.
     #[test]
     fn i2_3_style22_family_updates_every_ghost_kind() {
         let w = ground_air();
@@ -37768,7 +37998,33 @@ mod tests {
                 npc.x != start.0 || npc.y != start.1,
                 "{kind:?} (aiStyle 22) never moved"
             );
+            match kind {
+                // `:24932` — `ai[3]++` every non-confused tick.
+                NpcKind::IchorSticker => assert_eq!(npc.ai[3], 5.0, "the 268 period"),
+                // `:24863` — the 169 alpha row.
+                NpcKind::IceElemental => assert_eq!(npc.alpha, 30, "the 169 alpha=30"),
+                // `:24747-24762` — the dwell counter climbs past the first
+                // anchor re-latch.
+                NpcKind::Ghost => assert!(npc.ai[2] >= 1.0, "the 316 dwell counter"),
+                _ => {}
+            }
         }
+    }
+
+    /// I2-3 / flag30 — the Ghost's far-target arm
+    /// (`NPC.cs:24703-24710`) sets `EncourageDespawn(10)` (and force-fall);
+    /// the old machine dropped it.
+    #[test]
+    fn i2_3_ghost_far_target_encourages_despawn() {
+        let w = ground_air();
+        let mut player = surface_player(&w);
+        player.x = 100.0 * TILE_PX + 4000.0;
+        let mut npc = Npc::new(NpcKind::Ghost, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        npc.target = 255;
+        npc.hp = npc.max_hp;
+        let mut rng = UnifiedRandom::new(17);
+        npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(npc.despawn_timer, 10, "the 316 far-arm despawn (`:24708`)");
     }
 
     #[test]

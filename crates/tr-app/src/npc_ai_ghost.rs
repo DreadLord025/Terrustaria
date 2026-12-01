@@ -56,6 +56,10 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
     // `:24668-24681` — flag30/flag31: the Ghost has no day-flee (the 330/253/
     // 490 rows); flag31 arms only via the far/dead gate below.
     let mut flee = false;
+    // `:24709` — flag30: the far/dead re-target arm forces the fall
+    // (`flag34 = true`, `:25030-25038`), even if the floor probe below sees
+    // a solid.
+    let mut force_fall = false;
     // `:24686-24713` — the far/dead-target gate.
     if player.dead || dist > 3000.0 {
         if npc.ai[3] == 1.0 {
@@ -87,6 +91,8 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             if player.dead || dist2 > 3000.0 {
                 npc.encourage_despawn(10);
                 flee = true;
+                // `:24709-24710` — `flag30 = true; flag31 = true;`.
+                force_fall = true;
             }
         }
     }
@@ -159,6 +165,11 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
                 break;
             }
         }
+    }
+    // `:25030-25038` — flag30 forces the fall: `flag34 = true` even if the
+    // floor probe found a solid below (the far/dead re-target arm).
+    if force_fall {
+        fall = true;
     }
     // `:25039-25072` — the gravity arm: the 316 default (+0.1, cap 3), the
     // flee −0.05 lift (`:25060-25062`).

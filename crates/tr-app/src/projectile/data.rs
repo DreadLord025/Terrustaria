@@ -1513,6 +1513,13 @@ pub const HARPY_FEATHER: u16 = 38;
 /// stock 3600 life the volley overrides to 300 post-spawn (`NPC.cs:50797`,
 /// the sim's timed-shot list). W4-d36 E4 item 4 (`npc_ai_style5.rs`).
 pub const STINGER: u16 = 55;
+/// `ProjectileID.BloodShot` (811) — the BloodSquid's volley (`NPC.cs:50892`).
+/// The C# `SetDefaults` has NO 811 arm, so the stock reset rows stand: the
+/// 0x0 Entity box, aiStyle 0, `penetrate = 1`, tileCollide, stock 3600
+/// life (the 811 AI/draw arms `Projectile.cs:56360`/`:72705` remain the
+/// projectile wave's). Minimal spawn row so the NPC-side volley is not
+/// dropped by the pool.
+pub const BLOOD_SHOT: u16 = 811;
 /// `ProjectileID.DemonScythe` (45) — the Demon Scythe's shot.
 pub const DEMON_SCYTHE: u16 = 45;
 /// `ProjectileID.RainbowRodBullet` (79) — the Rainbow Rod's channeled shot.
@@ -6764,6 +6771,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `flag3 = false` flight-counter list (`:55954`), so it flies
             // dead straight (no gravity) — the `ai_hornet_stinger` arm.
             HORNET_STINGER => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // I2-2 review — `ProjectileID.BloodShot` (811): the BloodSquid's
+            // volley (`NPC.cs:50892`). The C# `SetDefaults` has no 811 arm,
+            // so the stock reset stands: 0x0 Entity box, aiStyle 0,
+            // penetrate 1, tileCollide, 3600. The 811 AI/draw arms
+            // (`Projectile.cs:56360`/`:72705`) remain unported.
+            BLOOD_SHOT => (0.0, 0.0, 0, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:1375-1383` — the Hornet family's Stinger (55):
             // 10x10, hostile, `penetrate = -1`, aiStyle 1, `tileCollide =
             // true`; the stock 3600 life (the aiStyle-5 volley overrides to

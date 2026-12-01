@@ -5596,6 +5596,14 @@ impl NpcKind {
                 | NpcKind::EaterOfWorldsTail
                 | NpcKind::ElfCopter
                 | NpcKind::EyeOfCthulhu
+                // I2-3 review: the ghost family's `SetDefaults` rows ALL
+                // write `noTileCollide = true` (82 `NPC.cs:9854`, 182
+                // `:11318`, 253 `:15452`, 316 `:12993`) — the water pass
+                // (`world_sim/npcs.rs:8533`) gates on this predicate.
+                | NpcKind::Wraith
+                | NpcKind::FloatyGross
+                | NpcKind::Reaper
+                | NpcKind::Ghost
                 | NpcKind::Flocko
                 | NpcKind::FlyingDutchmanCannon
                 | NpcKind::ForceBubble
