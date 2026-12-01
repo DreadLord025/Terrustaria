@@ -331,6 +331,13 @@ impl ApplicationHandler for App {
             self.water_mask = Some(tr_render::WaterMask::new(&gpu.device));
             self.post = Some(post);
         }
+        // Deterministic F3 capture hook (dev builds only): open the panel at
+        // boot so `TR_SHOT` can prove the panel-under-cursor order without a
+        // synthetic key event. No production effect (`debug` feature off).
+        #[cfg(feature = "debug")]
+        if std::env::var_os("TR_DEBUG_PANEL").is_some() {
+            self.debug_panel.open = true;
+        }
         self.window = Some(window);
     }
 
@@ -379,7 +386,26 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed {
+                        // `PlayerInput.CheckRebindingProcessKeyboard`
+                        // (`PlayerInput.cs:1634-1682`): while the manage-controls
+                        // screen listens for a trigger, the next pressed key is
+                        // the bind and nothing else sees the event.
+                        if self.ingame_options.open
+                            && self.ingame_options.controls_open
+                            && self.ingame_options.controls.listening.is_some()
+                        {
+                            let name = crate::input_map::key_name(code);
+                            self.ingame_options.controls.bind_key(&name);
+                            return;
+                        }
                         self.keys.insert(code);
+                        // `PlayerInput.WritingText` clears the pressed-key list
+                        // (`PlayerInput.cs:1495-1497`), so the chat input never
+                        // feeds the movement triggers. Drop the key here for the
+                        // same effect (the world routes below stay live).
+                        if self.chat.open {
+                            self.keys.remove(&code);
+                        }
                         // `DoUpdate_HandleChat` (`Main.cs:18318-18372`): the
                         // open chat eats the keyboard before the world
                         // routes — Enter sends + closes (`inputTextEnter`),
@@ -389,12 +415,21 @@ impl ApplicationHandler for App {
                         if self.chat.open {
                             match code {
                                 KeyCode::Enter | KeyCode::NumpadEnter => {
+                                    // `DoUpdate_HandleChat` (`Main.cs:18355`):
+                                    // the processor runs only for a non-empty
+                                    // `chatText`; empty Enter just closes.
+                                    let text = self.chat.text.clone();
+                                    if text.is_empty() {
+                                        self.chat.text.clear();
+                                        self.chat.open = false;
+                                        self.chat.reset_offset();
+                                        return;
+                                    }
                                     // `ChatHelper.SendChatMessageFromClient`
                                     // (`ChatHelper.cs:72-79`): a joining client
                                     // sends the line to the host, which runs
                                     // the command processor and relays the
                                     // result back as `82` text modules.
-                                    let text = self.chat.text.clone();
                                     let is_client = self.is_client();
                                     let before = self.chat.messages.len();
                                     // `Main.cs:18355`: `ChatManager.
@@ -472,11 +507,18 @@ impl ApplicationHandler for App {
                                     }
                                     self.chat.text.clear();
                                     self.chat.open = false;
+                                    self.chat.reset_offset();
                                 }
                                 KeyCode::Escape => {
                                     self.chat.text.clear();
                                     self.chat.open = false;
+                                    self.chat.reset_offset();
                                 }
+                                // `Main.DoUpdate_HandleChat` (`Main.cs:18324-18334`):
+                                // Up offsets the log one line toward the older
+                                // entries, Down back toward the newest.
+                                KeyCode::ArrowUp => self.chat.offset(1),
+                                KeyCode::ArrowDown => self.chat.offset(-1),
                                 KeyCode::Backspace => {
                                     self.chat.text.pop();
                                 }
@@ -671,6 +713,40 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
+                // `Main.DoUpdate_HandleChat`'s scrollback: while the input is
+                // open the wheel moves `_startChatLine` (the same
+                // `UIList.ScrollWheel` step-lines contract the chat's Up/Down
+                // use, `RemadeChatMonitor.Offset` `:131-135`).
+                if self.chat.open {
+                    if d != 0.0 {
+                        self.chat.offset(d.round() as i32);
+                    }
+                    return;
+                }
+                // The manage-controls `UIList` (`UIManageControls.cs:231-247`):
+                // the wheel scrolls the bind list while the panel is up
+                // (`UIList.ScrollWheel`, `UIList.cs:107-114`).
+                if self.ingame_options.open && self.ingame_options.controls_open {
+                    if d != 0.0 {
+                        let (sw, sh) = self.screen_size();
+                        let screen = Vec2::new(sw, sh);
+                        let l = crate::ui::manage_controls::layout(
+                            screen,
+                            &self.ingame_options.controls,
+                        );
+                        let content = crate::ui::manage_controls::place(
+                            &self.ingame_options.controls,
+                            l.list,
+                        );
+                        crate::ui::manage_controls::scroll_by(
+                            &mut self.ingame_options.controls,
+                            &content,
+                            l.list,
+                            d.round(),
+                        );
+                    }
+                    return;
+                }
                 // The F3 workbench's list scroll (the panel consumes the wheel
                 // while it is open and the pointer is over it).
                 #[cfg(feature = "debug")]
@@ -775,21 +851,23 @@ impl ApplicationHandler for App {
                 // owns the notch through `UserInterface.Update`
                 // (`:219-222`), and the accumulator is consumed whatever
                 // the hit.
-                if self.menu.is_none() && self.front.is_none() && self.crafting_open {
+                // `Player.cs:25190-25197`'s `if (Main.mapFullscreen)` comes
+                // BEFORE the inventory-scroll `else if`; the map must own the
+                // notch even when a craft panel was left open behind it (the
+                // map's open arm only clears `inventory_open`, not the modern
+                // panel latch).
+                if self.menu.is_none()
+                    && self.front.is_none()
+                    && self.crafting_open
+                    && !self.map.as_ref().is_some_and(|m| m.open)
+                {
                     self.craft_wheel(d.round() as i32);
                     return;
                 }
                 if self.map.as_ref().is_some_and(|m| m.open) {
                     // `Player.cs:25190-25197`: while the map is fullscreen the wheel
                     // zooms it instead of cycling the hotbar.
-                    let (sw, _) = self.screen_size();
-                    if let Some(m) = self.map.as_mut() {
-                        m.scale = map::map_scale_clamp(
-                            sw,
-                            self.world.width,
-                            map::map_wheel_scale(m.scale, d * 120.0),
-                        );
-                    }
+                    self.map_wheel_zoom(d);
                 } else {
                     let step = d.round() as i32;
                     // The UI-element scroll surfaces are the elements the
@@ -870,6 +948,17 @@ impl ApplicationHandler for App {
                 match button {
                     MouseButton::Middle => self.mouse_down = pressed,
                     MouseButton::Left => {
+                        // `PlayerInput.MouseKeys` (`PlayerInput.cs:1500-1511`):
+                        // a listening manage-controls row binds Mouse1/Mouse2
+                        // like any keyboard key (`CheckRebindingProcessKeyboard`).
+                        if pressed
+                            && self.ingame_options.open
+                            && self.ingame_options.controls_open
+                            && self.ingame_options.controls.listening.is_some()
+                        {
+                            self.ingame_options.controls.bind_key("Mouse1");
+                            return;
+                        }
                         // The flag belongs to whichever side owns the input;
                         // while a legacy page is live the 888 side is closed,
                         // so a release here must not leak a stale `true` into
@@ -1043,6 +1132,9 @@ impl ApplicationHandler for App {
                         }
                         self.mine_down = pressed;
                         if !pressed {
+                            // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`)
+                            // + the slider row's lock release (`:48-51`).
+                            self.ingame_options.controls.release_drag();
                             // `Main.mouseLeftRelease` — the release edge the
                             // achievement popup's click reads
                             // (`InGamePopups.cs:124`), consumed per frame.
@@ -1073,6 +1165,15 @@ impl ApplicationHandler for App {
                         }
                     }
                     MouseButton::Right => {
+                        // The Mouse2 half of the listening pass above.
+                        if pressed
+                            && self.ingame_options.open
+                            && self.ingame_options.controls_open
+                            && self.ingame_options.controls.listening.is_some()
+                        {
+                            self.ingame_options.controls.bind_key("Mouse2");
+                            return;
+                        }
                         self.place_down = pressed;
                         if pressed {
                             self.ui_right_press = true;
@@ -1118,6 +1219,18 @@ impl ApplicationHandler for App {
                     && !crate::env::deterministic_pointer_park()
                 {
                     self.mouse_pos = p;
+                }
+                // `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`) and
+                // the slider row's held-bar write (`UIKeybindingSliderItem.cs:84-90`):
+                // while the manage-controls panel holds a latch, the value
+                // follows the pointer every move.
+                if self.ingame_options.open && self.ingame_options.controls_open {
+                    let (sw, sh) = self.screen_size();
+                    self.ingame_options.controls.drag(
+                        Vec2::new(sw, sh),
+                        self.mouse_pos,
+                        self.mouse_down,
+                    );
                 }
                 // The menu reads the pinned pointer when `TR_MOUSE` is set, so
                 // its hover and value-bar drags stay deterministic.
@@ -1362,6 +1475,21 @@ impl App {
         gpu.config.height = target.height;
     }
 
+    /// `Player.cs:25190-25197`: `Main.mapFullscreenScale *= 1 + (delta/120) *
+    /// 0.3` while the fullscreen map is open, clamped by the draw's
+    /// `map_scale_clamp` (`Main.cs:55387-55395`). `notches` is the wheel's
+    /// line delta (one notch = 1), the port's `ScrollWheelDelta / 120`.
+    pub(crate) fn map_wheel_zoom(&mut self, notches: f32) {
+        let (sw, _) = self.screen_size();
+        if let Some(m) = self.map.as_mut() {
+            m.scale = map::map_scale_clamp(
+                sw,
+                self.world.width,
+                map::map_wheel_scale(m.scale, notches * 120.0),
+            );
+        }
+    }
+
     /// S1-P-i54 + W4-g53 doc-sweep — the hotbar wheel arm's gate:
     /// `Player.cs:25203-25212` routes the wheel to `HandleHotbarControls`
     /// only with the inventory closed (and no map/capture/hair window — the
@@ -1409,11 +1537,20 @@ impl App {
         if self.chat.open {
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter => {
+                    // `DoUpdate_HandleChat` (`Main.cs:18355`): an empty
+                    // `chatText` skips the command processor and just closes.
+                    let text = self.chat.text.clone();
+                    if text.is_empty() {
+                        self.chat.text.clear();
+                        self.chat.open = false;
+                        self.chat.reset_offset();
+                        self.audio.play("Menu_Close");
+                        return true;
+                    }
                     // `ChatHelper.SendChatMessageFromClient`
                     // (`ChatHelper.cs:72-79`): a joining client sends the
                     // line to the host, which runs the command processor
                     // and relays the result back as `82` text modules.
-                    let text = self.chat.text.clone();
                     let is_client = self.is_client();
                     let before = self.chat.messages.len();
                     if is_client {
@@ -1465,6 +1602,7 @@ impl App {
                     }
                     self.chat.text.clear();
                     self.chat.open = false;
+                    self.chat.reset_offset();
                     // `Main.cs:18370` — the send tail plays sound 11 AFTER
                     // `ClosePlayerChat` + `chatRelease = false`.
                     self.audio.play("Menu_Close");
@@ -1472,7 +1610,11 @@ impl App {
                 KeyCode::Escape => {
                     self.chat.text.clear();
                     self.chat.open = false;
+                    self.chat.reset_offset();
                 }
+                // `Main.DoUpdate_HandleChat` (`Main.cs:18324-18334`).
+                KeyCode::ArrowUp => self.chat.offset(1),
+                KeyCode::ArrowDown => self.chat.offset(-1),
                 KeyCode::Backspace => {
                     // The pre-edit line — the change tick
                     // (`Main.cs:18336-18350`) reads it before
@@ -1916,6 +2058,35 @@ mod tests {
         app
     }
 
+    /// `Player.cs:25190-25197`: the fullscreen map's wheel arm scales by
+    /// `1 + (delta/120) * 0.3` per notch — up zooms in, down out — and the
+    /// draw clamp (`Main.cs:55387-55395`) holds the range.
+    #[test]
+    fn the_fullscreen_map_wheel_scales_per_notch() {
+        let mut app = map_app();
+        // The fixture world is 8 tiles wide; a real world keeps the
+        // `screen/world * 0.599` floor below the 2.5 start so the clamp does
+        // not swallow the first notch.
+        app.world = tr_core::World::new("map-wheel".into(), 4200, 1200);
+        let start = app.map.as_ref().unwrap().scale;
+        assert_eq!(start, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT);
+        app.map_wheel_zoom(1.0);
+        let zoomed = app.map.as_ref().unwrap().scale;
+        assert!((zoomed - start * 1.3).abs() < 1e-5, "{start} -> {zoomed}");
+        app.map_wheel_zoom(-1.0);
+        let after_down = app.map.as_ref().unwrap().scale;
+        assert!(after_down < zoomed, "down shrinks the map");
+        assert!((after_down - zoomed * 0.7).abs() < 1e-4);
+        // Holding the wheel down past the floor clamps at 0.599 * screen/world.
+        app.map.as_mut().unwrap().scale = start;
+        for _ in 0..200 {
+            app.map_wheel_zoom(-1.0);
+        }
+        let (sw, _) = app.screen_size();
+        let floor = sw / app.world.width as f32 * 0.599;
+        assert!((app.map.as_ref().unwrap().scale - floor).abs() < 1e-5);
+    }
+
     #[test]
     fn escape_closes_the_ingame_options_window_first() {
         // BUG-11 + HUD #26: `IngameOptions.Close` (`IngameOptions.cs:89-101`)
@@ -2249,6 +2420,39 @@ mod tests {
         // An empty-line Backspace changes nothing.
         assert!(app.chat_key(KeyCode::Backspace, None));
         assert_eq!(app.audio.played_count(), before + 2, "no change, no cue");
+    }
+
+    /// `DoUpdate_HandleChat` (`Main.cs:18355`): an empty `chatText` skips the
+    /// command processor entirely — no name-only "Belsin " line, no send —
+    /// and still closes the input.
+    #[test]
+    fn w4_g21_an_empty_chat_submit_sends_nothing() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.chat.open = true;
+        app.chat.text.clear();
+        let before = app.chat.messages.len();
+        assert!(app.chat_key(KeyCode::Enter, None), "the submit consumes");
+        assert!(!app.chat.open);
+        assert_eq!(app.chat.messages.len(), before, "no message appended");
+    }
+
+    /// `DoUpdate_HandleChat` (`Main.cs:18324-18334`): while the chat is open
+    /// the arrows move the scrollback instead of reaching the world.
+    #[test]
+    fn w4_g21_the_chat_arrows_scroll_the_log() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.chat.open = true;
+        for i in 0..15 {
+            app.chat.new_text(format!("line {i}"), crate::chat::COLOR_DEATH);
+        }
+        assert_eq!(app.chat.start_line, 0);
+        assert!(app.chat_key(KeyCode::ArrowUp, None));
+        assert_eq!(app.chat.start_line, 1);
+        assert!(app.chat_key(KeyCode::ArrowDown, None));
+        assert_eq!(app.chat.start_line, 0);
+        assert!(app.chat.open, "the arrows do not close the input");
     }
 
     /// `DoUpdate_HandleChat` (`Main.cs:18370`): the submit tail plays sound

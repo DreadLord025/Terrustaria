@@ -1373,6 +1373,12 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Inventory_Back24",
         "UI/PanelBackground",
         "UI/PanelBorder",
+        // The manage-controls tab icon pairs + their selection borders
+        // (`UIManageControls.cs:127-130`).
+        "UI/Settings_Inputs",
+        "UI/Settings_Inputs_Border",
+        "UI/Settings_Inputs_2",
+        "UI/Settings_Inputs_2_Border",
         "UI/CharCreation/Separator1",
         "UI/Scrollbar2",
         "UI/ScrollbarInner",
@@ -1833,6 +1839,12 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // Found by the M4-NPC-3v sheet-packing guard: a draw arm asked the atlas
         // for this sheet and it was never packed (a silent no-draw).
         "NPC_212",
+        // fix15 H36 — the pirate family's own sheets (the v1 drew the
+        // Deckhand's NPC_212 art for all four non-captains): 213 the
+        // CaptainsMate, 214 the Archer, 215 the Corsair.
+        "NPC_213",
+        "NPC_214",
+        "NPC_215",
         // Found by the M4-NPC-3v sheet-packing guard: a draw arm asked the atlas
         // for this sheet and it was never packed (a silent no-draw).
         "NPC_216",
@@ -2157,6 +2169,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_436",
         "NPC_437",
         "NPC_438",
+        // fix15 H34 — the Lunatic Cultist's OWN sheet (NPCID.CultistBoss
+        // 439; the v1 stood the boss on NPC_422's Vortex-pillar art).
+        "NPC_439",
 "NPC_442",
         "NPC_443",
         "NPC_444",
@@ -2297,6 +2312,12 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // strips Extra_157/158/159/160/187 overflow +64..+214 and stay
         // deferred to the repack wave, research/309 §2).
         "Extra_188",
+        // fix15 H35 — the Empress's wing/aura strips the DrawNPCDirect_HallowBoss
+        // arm draws (`Main.cs:26477`/`:26578`/`:26624`): Extra_159 (11-frame
+        // 195x1221 wings) and Extra_187 (8-frame 178x1488 phase-2 wings). The
+        // multi-page atlas packs both without the old 8192 headroom squeeze.
+        "Extra_159",
+        "Extra_187",
         // W4-g8 lane 1 batch 1 — the d22-d33 machines' kinds' own sheets
         // (`render/entities.rs`'s KIND_WIRE_1_SHEETS), keyed by the vanilla
         // net id in `NpcAssets::npc_sheets`.
@@ -3418,7 +3439,7 @@ pub struct AmbienceTex {
 // 12-critter tail dropped - d40/c8's slots above own them) = 328.
 // + W4-d23's 12 portrait slots (175/112/666/516/150/151/152/156/158/159/634/660; the
 // 43/56/101/259/260/48/62/93/121/137/226 sheets already ride the rows above) = 340.
-pub const BESTIARY_NPC_SHEET_IDS: [u16; 440] = [
+pub const BESTIARY_NPC_SHEET_IDS: [u16; 441] = [
         1, 2, 133, 3, 50, 22, 21, 44, 49, 51,
         60, 66, 6, 42, 23, 29, 45, 32, 24, 30,
         25, 33, 55, 58, 65, 7, 17, 8, 9, 10,
@@ -3643,6 +3664,11 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 440] = [
     692,
     695,
     696,
+    // fix15 H34 follow-up — the Lunatic Cultist's OWN bestiary card
+    // (`NPCID.CultistBoss` 439; the old row rested on NPC_422's Vortex
+    // tower art). Appended last so every earlier slot keeps its index; the
+    // parallel `bestiary_npc_sheets` insert sits at the same slot.
+    439,
 ];
 
 /// Precomputed texture information for every type present in the world.
@@ -3957,6 +3983,18 @@ pub struct Lookups {
     pub ui_panel_bg: Option<tr_render::SheetRect>,
     /// `UI/PanelBorder`: the panel border 9-slice (`UIPanel.cs:26`).
     pub ui_panel_border: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Inputs`: the keyboard/gamepad tab pair, 2x2 frames
+    /// (`UIManageControls.cs:127`/`:143-160`).
+    pub ui_settings_inputs: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Inputs_Border`: the selection border over the tab pair
+    /// (`UIManageControls.cs:128`/`:161-176`).
+    pub ui_settings_inputs_border: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Inputs_2`: the gameplay/menu tab pair, 2x2 frames
+    /// (`UIManageControls.cs:129`/`:177-194`).
+    pub ui_settings_inputs_2: Option<tr_render::SheetRect>,
+    /// `UI/Settings_Inputs_2_Border`: the selection border over the vs pair
+    /// (`UIManageControls.cs:130`/`:195-210`).
+    pub ui_settings_inputs_2_border: Option<tr_render::SheetRect>,
     /// `UI/CharCreation/Separator1`: the horizontal separator (`UIHorizontalSeparator.cs:21`).
     pub ui_separator: Option<tr_render::SheetRect>,
     /// `UI/Scrollbar2`: the cyan scrollbar track (`UIScrollbar.cs:64`).
@@ -4546,6 +4584,10 @@ impl Lookups {
             ui_back24: atlas.sheet("Inventory_Back24").copied(),
             ui_panel_bg: atlas.sheet("UI/PanelBackground").copied(),
             ui_panel_border: atlas.sheet("UI/PanelBorder").copied(),
+            ui_settings_inputs: atlas.sheet("UI/Settings_Inputs").copied(),
+            ui_settings_inputs_border: atlas.sheet("UI/Settings_Inputs_Border").copied(),
+            ui_settings_inputs_2: atlas.sheet("UI/Settings_Inputs_2").copied(),
+            ui_settings_inputs_2_border: atlas.sheet("UI/Settings_Inputs_2_Border").copied(),
             ui_separator: atlas.sheet("UI/CharCreation/Separator1").copied(),
             ui_scrollbar: atlas.sheet("UI/Scrollbar2").copied(),
             ui_scrollbar_blue: atlas.sheet("UI/Scrollbar").copied(),
@@ -5157,6 +5199,11 @@ atlas.sheet("NPC_442").copied(),
                 atlas.sheet("NPC_631").copied(),
                 atlas.sheet("NPC_632").copied(),
                 atlas.sheet("NPC_634").copied(),
+                // fix15 H34 follow-up — the slot `BESTIARY_NPC_SHEET_IDS`
+                // appends 439 at (the earliest free tail position, before
+                // the unused duplicate tail), so the cultist card samples
+                // its own 46x1024 strip.
+                atlas.sheet("NPC_439").copied(),
                 atlas.sheet("NPC_635").copied(),
                 atlas.sheet("NPC_636").copied(),
                 atlas.sheet("NPC_637").copied(),

@@ -554,7 +554,63 @@ impl ProjDust<'_> {
 /// The trailing `Next(48)` gore GATE (`:23963`) is an AI-level draw and stays
 /// on the stream; the taken branch's gore body (type literal 16, no pick
 /// draw) is the gore lane's skip.
-pub(crate) fn style5_spark_503(p: &Projectile, world: &World, d: &mut ProjDust) {
+/// `:18226-18237` - the 502 Meowmere star's bounce rainbow ring, spawned by
+/// the aiStyle-8 tile-bounce arm. One `Vector2(0, -3 - ai0).RotatedByRandom(PI)`
+/// (TWO `NextDouble` draws), then `num21 = 10 + ai0*4` iterations: a type-66
+/// dust at the centre whose velocity is
+/// `spin.RotatedBy(2*PI*i/num21) * (1.05, 1) * (0.8 + NextFloat()*0.4)`, colour
+/// `hslToRgb(i/num21, 1, 0.5)`, noGravity, scale `1 + ai0/3`. The retail
+/// `Damage()` resize (`:18238-18253`) is the damage lane's, not this one.
+pub(crate) fn meowmere_bounce_ring(
+    world: &World,
+    center: Vec2,
+    ai0: f32,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+) {
+    // `Utils.RotatedByRandom(PI)` = NextDouble()*PI - NextDouble()*PI.
+    let max = std::f64::consts::PI;
+    let ang = rng.next_double() * max - rng.next_double() * max;
+    let spinning = crate::bow_launch::rotated_by(Vec2::new(0.0, -3.0 - ai0), ang);
+    let num21 = 10.0 + ai0 * 4.0;
+    let mut i = 0.0f32;
+    while i < num21 {
+        let idx = dust.new_dust(
+            &mut ProjDustRng(rng),
+            ctx,
+            world,
+            center,
+            0,
+            0,
+            66,
+            0.0,
+            0.0,
+            0,
+            Color::TRANSPARENT,
+            1.0,
+        );
+        let spin = crate::bow_launch::rotated_by(
+            spinning,
+            (std::f64::consts::PI * 2.0 * i as f64) / num21 as f64,
+        );
+        let d = dust.slot_mut(idx);
+        d.position = center;
+        d.velocity = spin * Vec2::new(1.05, 1.0) * (0.8 + rng.next_float() * 0.4);
+        let rgb = crate::ui::color::hsl_to_rgb((i / num21) as f64, 1.0, 0.5, 255);
+        d.color = Color::new(rgb[0], rgb[1], rgb[2], rgb[3]);
+        d.no_gravity = true;
+        d.scale = 1.0 + ai0 / 3.0;
+        i += 1.0;
+    }
+}
+
+pub(crate) fn style5_spark_503(
+    p: &Projectile,
+    world: &World,
+    d: &mut ProjDust,
+    gore: Option<&mut tr_core::gore::GorePool>,
+) {
     if d.rng.next_range(0, 16) == 0 {
         let dir = crate::bow_launch::rotated_by(
             rotated_by_random(Vec2::X, 1.5707963705062866, d.rng),
@@ -579,7 +635,12 @@ pub(crate) fn style5_spark_503(p: &Projectile, world: &World, d: &mut ProjDust) 
     }
     // `:23963` — the gore gate (the body is the gore lane's skip; the gate
     // draw stays).
-    let _ = d.rng.next_range(0, 48);
+    match gore {
+        Some(g) => crate::projectile_gore_a::ai503_trail(p, g, d.rng, world),
+        None => {
+            let _ = d.rng.next_range(0, 48);
+        }
+    }
 }
 
 /// `:23970-23986` — the 12/955 falling star's dust-58: the on-screen gate +
@@ -596,17 +657,28 @@ pub(crate) fn style5_star_dust(
     world: &World,
     d: &mut ProjDust,
     anniversary: bool,
+    gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:23973-23981` — the gore gate: the on-screen test short-circuits the
     // Next(6); the taken branch's SelectRandom draws Next(4). Both go with
     // the gore (the gore lane's skip), but the GATE draws stay on the stream.
     if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 6) == 0 {
-        let _ = d.rng.next_range(0, 4); // SelectRandom(16,17,17,17)'s pick
+        let mut ty = [16u16, 17, 17, 17][d.rng.next_range(0, 4) as usize];
         // `:23976-23978` — the anniversary RE-PICK: SelectRandom(16,16,16,17)
         // draws a SECOND Next(4) (the second value wins; both stay on the
         // stream — the g63/g16 pin, the research/240 §3.2 correction).
         if anniversary {
-            let _ = d.rng.next_range(0, 4);
+            ty = [16u16, 16, 16, 17][d.rng.next_range(0, 4) as usize];
+        }
+        if let Some(g) = gore {
+            g.new_gore(
+                &mut crate::projectile::DynGoreRng(d.rng),
+                world,
+                p.pos,
+                p.vel * 0.2,
+                ty as i32,
+                1.0,
+            );
         }
     }
     p.light = 0.9; // `:23982`
@@ -4948,7 +5020,7 @@ mod tests {
         let mut mirror = UnifiedRandom::new(101);
         for _ in 0..32 {
             let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
-            style5_spark_503(&p, &w, &mut d);
+            style5_spark_503(&p, &w, &mut d, None);
             if mirror.next_range(0, 16) == 0 {
                 let angle = mirror.next_double() * 1.5707963705062866
                     - mirror.next_double() * 1.5707963705062866;
@@ -4995,7 +5067,7 @@ mod tests {
             let mut mirror = UnifiedRandom::new(111);
             for _ in 0..40 {
                 let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
-                style5_star_dust(&mut p, &w, &mut d, anniversary);
+                style5_star_dust(&mut p, &w, &mut d, anniversary, None);
                 if on_screen_wide(&p, &c) && mirror.next_range(0, 6) == 0 {
                     let _ = mirror.next_range(0, 4);
                     if anniversary {
@@ -7039,4 +7111,46 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
+}
+
+#[cfg(test)]
+mod bug29_meowmere_ring_tests {
+    use super::*;
+
+    /// BUG-29: the 502 star's bounce fires the rainbow ring
+    /// (`Projectile.cs:18226-18237`): `10 + ai0*4` type-66 dusts at the
+    /// centre, noGravity, scale `1 + ai0/3`, each with the hsl hue.
+    #[test]
+    fn meowmere_bounce_ring_draws_the_rainbow_ring() {
+        let w = World::new("m29".into(), 100, 100);
+        let c = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(29);
+        meowmere_bounce_ring(
+            &w,
+            Vec2::new(800.0, 800.0),
+            1.0,
+            &mut rng,
+            &mut dust,
+            &c,
+        );
+        let live: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
+        assert_eq!(live.len(), 14, "10 + ai0*4 dusts (ai0 = 1)");
+        let first = dust.slot(live[0]);
+        assert_eq!(first.dust_type, 66);
+        assert_eq!(first.position, Vec2::new(800.0, 800.0));
+        assert!(first.no_gravity);
+        assert!((first.scale - (1.0 + 1.0 / 3.0)).abs() < 1e-6, "scale 1+ai0/3");
+        // hslToRgb(0, 1, 0.5) = pure red for the first ring entry.
+        assert_eq!((first.color.r, first.color.g, first.color.b), (255, 0, 0));
+        // The ring repeats one hue step later: i/num21 must advance.
+        assert_ne!(dust.slot(live[1]).color, first.color);
+    }
 }

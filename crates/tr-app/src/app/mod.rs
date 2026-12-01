@@ -5879,6 +5879,16 @@ impl App {
                         // The Queen Bee (M4-NPC-3p).
                         "queenbee" => NpcKind::QueenBee,
                         "kingslime" => NpcKind::KingSlime,
+                        // fix15 H35 — the Empress fixture (the wings/halo
+                        // need the phase-2 latch and a materialised alpha).
+                        "empress" => NpcKind::EmpressOfLight,
+                        // fix15 H36 — the pirate family's own sheets (the
+                        // v1 drew the Deckhand art for all four).
+                        "pirate" => NpcKind::PirateDeckhand,
+                        "piratemate" => NpcKind::PirateCaptainsMate,
+                        "piratearcher" => NpcKind::PirateArcher,
+                        "piratecorsair" => NpcKind::PirateCorsair,
+                        "piratecaptain" => NpcKind::PirateCaptain,
                         // The boss parts (M4-NPC-3r).
                         "wof" => NpcKind::WallOfFlesh,
                         "wofeye" => NpcKind::WallOfFleshEye,
@@ -5904,6 +5914,16 @@ impl App {
                     // instant corpse on the shot frame — give the lineup a
                     // survivable pool.
                     n.hp = n.max_hp.max(1000);
+                    // fix15 H35 — the Empress shot: materialised (alpha 0,
+                    // `Opacity` 1) in phase 2 (`ai[3] = 1`, the Extra_187
+                    // wings + halo) at the pattern state.
+                    if n.kind == NpcKind::EmpressOfLight {
+                        n.alpha = 0;
+                        n.ai[0] = 1.0;
+                        n.ai[1] = 30.0;
+                        n.ai[3] = 1.0;
+                        n.target = 0;
+                    }
                     // The saucer family's `FindFrame` cases read the core's
                     // mirrored `ai[3]` clock; give the spawn a mid-band value
                     // so the lineup shows the attack rows rather than the

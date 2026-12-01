@@ -1265,6 +1265,12 @@ pub struct Projectile {
     /// the dispatch forwards it into `pending_dust_bursts` (the
     /// `wants_sound` pattern). `None` for every slot that drew nothing.
     pub(crate) wants_stationary_trail: Option<(Vec2, f32)>,
+    /// BUG-29 - the 502 Meowmere star's bounce rainbow ring
+    /// (`Projectile.cs:18226-18237`): the bounce arm parks the ring's
+    /// PRE-`position += velocity` centre and the post-`Clamp` `ai[0]` here;
+    /// the aiStyle-8 dispatch replays the dust ring in C# order (the
+    /// `wants_stationary_trail` intent pattern). `None` when no bounce fired.
+    pub(crate) wants_meowmere_ring: Option<(Vec2, f32)>,
     /// W4-d53 — the Sword Beam's impact-burst intent (`Projectile.cs:
     /// 19809-19814`): `(position, width, height)` captured in `unholy_step`
     /// on each of the first three tile impacts; the dispatch forwards it
@@ -1441,6 +1447,7 @@ impl Default for Projectile {
             wants_wet_splash: None,
             wants_splash: None,
             wants_stationary_trail: None,
+            wants_meowmere_ring: None,
             wants_sword_beam_burst: None,
             wants_light_disc_bounce: None,
             wants_fishing_enemy: None,
@@ -8967,6 +8974,11 @@ impl Projectile {
                         Some((37, 5 + self.ai[0] as i32, self.pos.x, self.pos.y, 0.0, 1.0));
                     if self.ai[0] >= 5.0 {
                         self.pos += self.vel;
+                        // `:18212-18226`: the fifth bounce moves into the
+                        // wall and `Kill()`s, then the rainbow ring draws at
+                        // the POST-move `base.Center`.
+                        let (cx, cy) = self.center();
+                        self.wants_meowmere_ring = Some((Vec2::new(cx, cy), self.ai[0]));
                         self.active = false;
                         self.time_left = 0;
                         return;
@@ -8977,6 +8989,11 @@ impl Projectile {
                     if hit_x {
                         self.vel.x = -self.vel.x;
                     }
+                    // `:18226-18237`: the ring draws BEFORE
+                    // `HandleMovement` integrates the reversed velocity, so
+                    // the centre is the pre-move one.
+                    let (cx, cy) = self.center();
+                    self.wants_meowmere_ring = Some((Vec2::new(cx, cy), self.ai[0]));
                     self.pos += self.vel;
                     return;
                 }
@@ -11307,7 +11324,7 @@ impl Projectile {
     /// Returns the fire request (`None` = no shot this tick).
     ///
     /// RNG (`Main.rand`, the pass's `UpdateProjectiles` stream): the heads'
-    /// cosmetic dust gates are DRAWN even though the dust layer is skipped
+    /// cosmetic dust gates AND bodies run on the shared `DustPool` (fix15)
     /// (the `ai_leaf_blower`/`ai_nebula_arcanum` precedent, ANALYSIS) вЂ” the
     /// turret draws `Next(2)` twice (`:37071`/`:37082`), each taken branch
     /// consuming the `RotatedByRandom` pair + `Next(10,21)` (only the first
@@ -11325,8 +11342,8 @@ impl Projectile {
     /// on `owner == Main.myPlayer` (`:37235`/`:37247`) вЂ” the non-local owner
     /// returns before them.
     ///
-    /// Skips (ANALYSIS "Minions & sentries"): the `Lighting.AddLight`
-    /// (`:37070`), the dust spawns themselves, the `netUpdate` writes and
+    /// Non-AI seams: the draw-side `Lighting.AddLight`
+    /// (`:37070`, the draw-side light feed), the `netUpdate` writes and
     /// the `GetProjectileSource_FromThis` bookkeeping. Both shots carry
     /// `ai1 = this.key` (`:37237`/`:37262`) вЂ” the dispatcher rides the
     /// slot's `key_of` raw bits out, the NebulaSubshot pattern.
@@ -11338,6 +11355,8 @@ impl Projectile {
         local_owner: u8,
         rng: &mut dyn tr_core::loot::DropRng,
         disco_hue: f32,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) -> Option<FloatingTurretShot> {
         // `:37053-37056` вЂ” the flags, the 1000-px scan range (num) and the
         // velocity pin.
@@ -11358,25 +11377,95 @@ impl Projectile {
             }
             self.rot -= self.direction as f32 * (std::f32::consts::PI * 2.0) / 120.0;
             self.scale = opacity_of(self.alpha);
+            // `:37070` — the light is the draw-side feed
+            // (`proj_lights_a`, site 30). The dust body anchor.
+            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
             // `:37070` вЂ” the light cast: SKIPPED (no light layer).
             // `:37071-37081` вЂ” the 229 dust loop: the gate + the taken
             // branch's draws stay on the stream, the spawn is skipped.
             if rng.next_range(0, 2) == 0 {
-                let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
-                let _ = rng.next_range(10, 21); // `:37076` position radius
-                let _ = rng.next_float(); // `:37078` scale
+                let angle = rng.next_float() * std::f32::consts::TAU
+                    - rng.next_float() * std::f32::consts::TAU;
+                let vector = rotate(Vec2::new(0.0, 1.0), angle);
+                let idx = {
+                    let mut drng = crate::projectile_dust::ProjDustRng(&mut *rng);
+                    dust.new_dust(
+                        &mut drng,
+                        dust_ctx,
+                        world,
+                        center - vector * 30.0,
+                        0,
+                        0,
+                        229,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    )
+                };
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.position = center - vector * rng.next_range(10, 21) as f32;
+                d.velocity = rotate(vector, std::f32::consts::FRAC_PI_2) * 6.0;
+                d.scale = 0.5 + rng.next_float();
+                d.fade_in = 0.5;
             }
             // `:37082-37092` вЂ” the 240 dust loop: same shape, no radius
             // draw (the position pins at 30, `:37087`).
             if rng.next_range(0, 2) == 0 {
-                let _ = (rng.next_float(), rng.next_float());
-                let _ = rng.next_float(); // `:37089` scale
+                let angle = rng.next_float() * std::f32::consts::TAU
+                    - rng.next_float() * std::f32::consts::TAU;
+                let vector2 = rotate(Vec2::new(0.0, 1.0), angle);
+                let idx = {
+                    let mut drng = crate::projectile_dust::ProjDustRng(&mut *rng);
+                    dust.new_dust(
+                        &mut drng,
+                        dust_ctx,
+                        world,
+                        center - vector2 * 30.0,
+                        0,
+                        0,
+                        240,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    )
+                };
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.position = center - vector2 * 30.0;
+                d.velocity = rotate(vector2, -std::f32::consts::FRAC_PI_2) * 3.0;
+                d.scale = 0.5 + rng.next_float();
+                d.fade_in = 0.5;
             }
             // `:37093-37100` вЂ” the cooldown dust: the `SelectRandom`'s
             // `Next(2)` draws inside the branch (`:37098`); the spawn and
             // the `customData` write are skipped.
             if self.ai[0] < 0.0 {
-                let _ = rng.next_range(0, 2);
+                let idx = {
+                    let mut drng = crate::projectile_dust::ProjDustRng(&mut *rng);
+                    dust.new_dust(
+                        &mut drng,
+                        dust_ctx,
+                        world,
+                        center - Vec2::splat(8.0),
+                        16,
+                        16,
+                        229,
+                        self.vel.x / 2.0,
+                        self.vel.y / 2.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    )
+                };
+                let d = dust.slot_mut(idx);
+                d.velocity *= 2.0;
+                d.no_gravity = true;
+                d.scale = if rng.next_range(0, 2) == 0 { 0.8 } else { 1.65 };
             }
         }
         if flag2 {
@@ -11402,8 +11491,34 @@ impl Projectile {
             // short-circuits BEFORE the `Next(15)` draw; the taken branch's
             // `RotatedByRandom` pair + `NextFloat` stay on the stream.
             if self.alpha == 0 && rng.next_range(0, 15) == 0 {
-                let _ = (rng.next_float(), rng.next_float());
-                let _ = rng.next_float(); // `:37127` position radius
+                let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                let top = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y);
+                let idx = {
+                    let mut drng = crate::projectile_dust::ProjDustRng(&mut *rng);
+                    dust.new_dust(
+                        &mut drng,
+                        dust_ctx,
+                        world,
+                        top,
+                        0,
+                        0,
+                        261,
+                        0.0,
+                        0.0,
+                        100,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    )
+                };
+                let d = dust.slot_mut(idx);
+                d.velocity.x = 0.0;
+                d.no_gravity = true;
+                d.fade_in = 1.0;
+                let angle = rng.next_float() * std::f32::consts::TAU
+                    - rng.next_float() * std::f32::consts::TAU;
+                d.position = center
+                    + rotate(Vec2::new(0.0, 1.0), angle) * (4.0 * rng.next_float() + 26.0);
+                d.scale = 0.5;
             }
             // `:37130-37135` вЂ” the 60-tick wrap counter and the age.
             self.local_ai[0] += 1.0;
@@ -12427,17 +12542,37 @@ impl Projectile {
         } else {
             [1.0; 3]
         };
+        // fix15 sentry — the exact `Main.DrawProjDirect` emit anchor
+        // (`Main.cs:30136`): `position = proj.position + (num153 + num152 -
+        // num157, proj.height/2 + gfxOffY - num158)` with
+        // `origin = (num153, proj.height/2 + num151)`, `num153 =
+        // TextureWidth/2`. This arm's ladder leaves num151/152/157/158 at 0
+        // for 641/643. The fx range renders under the UI camera (identity,
+        // `screen/2`), so the screen point is `(world-camera)*zoom +
+        // screen/2`; the unrotated top-left is `P - R(O*scale)` so the
+        // turret's `scale = Opacity` fade and spin shrink about the C#
+        // origin instead of drifting to the top-left.
+        let draw_scale = self.scale.max(0.0) * zoom;
+        let origin = [sprite_w * 0.5, self.h * 0.5];
+        let p = [
+            (self.pos.x - camera.x) * zoom + screen.x * 0.5 + origin[0] * zoom,
+            (self.pos.y - camera.y) * zoom
+                + screen.y * 0.5
+                + origin[1] * zoom
+                + self.gfx_off_y * zoom,
+        ];
+        let (sr, cr) = self.rot.sin_cos();
+        let os = [origin[0] * draw_scale, origin[1] * draw_scale];
         let pos = [
-            self.pos.x - (camera.x - screen.x * 0.5 / zoom),
-            self.pos.y - (camera.y - screen.y * 0.5 / zoom),
+            p[0] - (os[0] * cr - os[1] * sr),
+            p[1] - (os[0] * sr + os[1] * cr),
         ];
         // `Projectile.scale` multiplies the sprite (`Main.DrawProj`'s
         // `float scale = projectile.scale`), and the sheet's own frame size is
         // the quad вЂ” not the 16 px hitbox stand-in.
-        let scale = self.scale.max(0.0) * zoom;
         r.push_ui_sprite_rot(
             pos,
-            [sprite_w * scale, sprite_h * scale],
+            [sprite_w * draw_scale, sprite_h * draw_scale],
             uv,
             [c[0], c[1], c[2], 1.0],
             self.rot,
@@ -16439,6 +16574,9 @@ impl Projectile {
         &mut self,
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        mut gore: Option<&mut tr_core::gore::GorePool>,
         owner_top: Option<f32>,
         remix: bool,
         day_time: bool,
@@ -16541,63 +16679,37 @@ impl Projectile {
             // `:23952` — the generic spin.
             self.rot += (self.vel.x.abs() + self.vel.y.abs()) * 0.01 * self.direction as f32;
         }
-        // `:23954-24098` — the dust/gore gates. The explicit call-site draws
-        // stay; the bodies and their internal rolls are the dust-layer skip.
-        // The screen-intersection gates (`:23973/:23993/:24016/:24035`) read
-        // `Main.screenPosition`/`screenWidth` — the pool carries no camera, so
-        // they fold TRUE (the offscreen-cull is a draw-side optimisation; the
-        // gate draw stays on the stream either way, ANALYSIS).
+        // `:23954-24098` - the dust/gore bodies. The emitters consume the
+        // SAME `UpdateProjectiles` draws in C# order and spawn into the live
+        // pool; the screen-intersection gates read the frame's spawn ctx.
+        let mut d = crate::projectile_dust::ProjDust {
+            pool: dust,
+            ctx: dust_ctx,
+            rng: &mut *rng,
+        };
         if kind == STAR_WRATH {
-            // `:23956-23962` — the 1-in-16 dust gate; the taken branch's
-            // `RotatedByRandom(π/2)` is TWO NextDouble draws (`Utils.cs:1697`).
-            if rng.next_range(0, 16) == 0 {
-                let _ = (rng.next_double(), rng.next_double());
-            }
-            // `:23963-23968` — the 1-in-48 gore gate (no internal draw).
-            let _ = rng.next_range(0, 48);
+            // `:23956-23968` - the 1-in-16 dust-58 spark + the 1-in-48
+            // type-16 gore trail.
+            crate::projectile_dust::style5_spark_503(self, world, &mut d, gore.as_deref_mut());
         } else if kind == FALLING_STAR_NATURAL || kind == STAR_CANNON_STAR {
-            // `:23970-23987` — the 12's gore/dust gates. The gore gate's
-            // `Next(6)` + `SelectRandom(16,17,17,17)` (one `Next(4)`); the
-            // dust gate's `Next(20)` (+ the anniversary `Next(15)`).
-            if rng.next_range(0, 6) == 0 {
-                let _ = rng.next_range(0, 4); // SelectRandom's pick
-            }
-            self.light = 0.9; // `:23982`
-            let _ = rng.next_range(0, 20);
+            // `:23970-23987` - the 12/955 dust-58 + gore trail + light 0.9.
+            let anniversary = world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+            crate::projectile_dust::style5_star_dust(
+                self,
+                world,
+                &mut d,
+                anniversary,
+                gore.as_deref_mut(),
+            );
         } else if cloak {
-            // `:23988-24031` — the cloak group's gates. The 725/726/1133
-            // sub-group (`:23990`'s `726 || 725 || 726 || 1133` — the C#'s
-            // verbatim duplicate) rolls the gore `Next(24)` + SelectRandom
-            // `Next(2)`, the 1133's `Next(6)` dust, and the `Next(3)` dust.
-            if matches!(kind, STAR_VEIL_STAR | STAR_CLOAK_STAR | SNAKE_BAND_STAR) {
-                if rng.next_range(0, 24) == 0 {
-                    let _ = rng.next_range(0, 2); // SelectRandom(16,17)
-                }
-                if kind == SNAKE_BAND_STAR && rng.next_range(0, 6) == 0 {
-                    // the 89 dust body — skipped
-                }
-                let _ = rng.next_range(0, 3);
-            }
-            if kind == MANA_CLOAK_STAR {
-                // `:24013-24030` — the 723's gore `Next(6)` + the 3-iteration
-                // dust loop (the NewDustPerfect bodies draw nothing explicit).
-                let _ = rng.next_range(0, 6);
-            }
+            // `:23988-24031` - the cloak group's gates and dust bodies.
+            crate::projectile_dust::style5_shooting_star(self, world, &mut d);
         }
-        // `:24063-24098` — the 1037/1049 trail dust: two `Next(2)` gates, each
-        // taken branch rolls `Next(4)` (the type pick) + two NextFloat (the
-        // scale/velocity wobble); the wet-gate `NextVector2Circular(25,25)`
-        // is two NextFloat. The bodies are skipped.
+        // `:24063-24098` - the 1037/1049 comet trail.
         if kind == METEOR_WHIP_METEOR || kind == METEOR_STORM_METEOR {
-            for _ in 0..2 {
-                if rng.next_range(0, 2) == 0 {
-                    let _ = rng.next_range(0, 4);
-                    let _ = (rng.next_float(), rng.next_float());
-                }
-            }
-            if !self.wet {
-                let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular
-            }
+            crate::projectile_dust::style5_comet_tail(self, world, &mut d);
         }
         // The movement: `HandleMovement`'s default tile arm (`:19849-19853`).
         self.kill_step(world);
@@ -34546,9 +34658,13 @@ impl ProjectilePool {
                                 let remix = world
                                     .seeds
                                     .contains(tr_core::seeds::SeedFlags::REMIX);
+                                let gore = self.gore_pool.as_mut();
                                 self.slots[i].ai_falling_star_family(
                                     world,
                                     rng,
+                                    dust,
+                                    dust_ctx,
+                                    gore,
                                     owner_top,
                                     remix,
                                     world.day_time,
@@ -37472,6 +37588,8 @@ impl ProjectilePool {
                                 local_owner,
                                 rng,
                                 disco_hue,
+                                dust,
+                                dust_ctx,
                             );
                             let (damage, kb, owner_id) = {
                                 let p = &self.slots[i];
@@ -39510,6 +39628,14 @@ impl ProjectilePool {
                     if let Some((at, rot)) = self.slots[i].wants_stationary_trail.take() {
                         self.pending_dust_bursts.push(
                             crate::projectile_dust::DustBurst::StationaryTrail { at, rot },
+                        );
+                    }
+                    // BUG-29 - the 502 Meowmere bounce ring (the intent is
+                    // parked by `ai_ball_of_fire`'s type-502 arm so its
+                    // draws stay on this tick's stream).
+                    if let Some((center, ai0)) = self.slots[i].wants_meowmere_ring.take() {
+                        crate::projectile_dust::meowmere_bounce_ring(
+                            world, center, ai0, rng, dust, dust_ctx,
                         );
                     }
                     if let Some((pos, w, h)) = self.slots[i].wants_sword_beam_burst.take() {
@@ -65009,13 +65135,20 @@ mod s1_d_4b_3_tests {
         let mut npcs: Vec<Npc> = Vec::new();
         let mut rng = Script::new(&[0.0, 0.0]);
         tick(&mut pool, &mut w, &mut p, &mut npcs, &mut rng);
+        // fix15 H31 — the bodies now spawn: each `Dust.NewDust` lands its
+        // six internal draws (`Dust.cs:170-175`/`:185`: x, y, vx, vy,
+        // frame row, scale), then the 229 branch's radius + scale.
         assert_eq!(
             rng.draws,
             vec![
-                (0, 2), (-1, -1), (-1, -1), (10, 21), (-1, -1),
-                (0, 2), (-1, -1), (-1, -1), (-1, -1),
+                (0, 2), (-1, -1), (-1, -1),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (10, 21), (-1, -1),
+                (0, 2), (-1, -1), (-1, -1),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (-1, -1),
             ],
-            ":37071-37092 вЂ” the two taken dust loops"
+            ":37071-37092 — the two taken dust bodies + the NewDust internals"
         );
         // Both gates refused (rolls 1, 1): only the two Next(2)s.
         let mut rng = Script::new(&[1.0, 1.0]);
@@ -65025,7 +65158,15 @@ mod s1_d_4b_3_tests {
         pool.slots[0].ai[0] = -5.0;
         let mut rng = Script::new(&[1.0, 1.0]);
         tick(&mut pool, &mut w, &mut p, &mut npcs, &mut rng);
-        assert_eq!(rng.draws, vec![(0, 2), (0, 2), (0, 2)], ":37098");
+        assert_eq!(
+            rng.draws,
+            vec![
+                (0, 2), (0, 2),
+                (0, 12), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (0, 2),
+            ],
+            ":37093-37098 — the cooldown body + the SelectRandom pick"
+        );
         // Crystal, alpha > 0: no draws at all.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data_ai_owned(RAINBOW_CRYSTAL, 0, 300.0, 300.0, 0.0, 0.0, 10, 0.5, 0.0, 0.0);
@@ -65037,7 +65178,125 @@ mod s1_d_4b_3_tests {
         pool.slots[0].alpha = 0;
         let mut rng = Script::new(&[0.0]);
         tick(&mut pool, &mut w, &mut p, &mut npcs, &mut rng);
-        assert_eq!(rng.draws, vec![(0, 15), (-1, -1), (-1, -1), (-1, -1)]);
+        assert_eq!(
+            rng.draws,
+            vec![
+                (0, 15),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (-1, -1), (-1, -1), (-1, -1),
+            ],
+            ":37121-37129 — the 261 body, then the position pair + radius"
+        );
+    }
+
+    /// fix15 H31 — the AI_123 dust BODIES spawn with the C# fields, not
+    /// just their RNG gates: the turret's 229 ring (position at `Center`,
+    /// `rotate(UnitY, π/2)·6`, scale 0.5, fadeIn 0.5), its 240 ring
+    /// (`Center - UnitY·30`, `rotate(UnitY, -π/2)·3`), the cooldown 229
+    /// over the 16x16 `Center - One·8` box, and the crystal's 261 at
+    /// `Center + rotate(UnitY, 0)·26` (alpha 0 gate). The 641/643 frame
+    /// tables are pinned too (641 stock 1, 643 eight rows).
+    #[test]
+    fn fix15_the_floating_turret_dust_bodies_spawn_with_the_csharp_fields() {
+        fn ctx(w: &tr_core::World) -> tr_core::particles::SpawnCtx {
+            tr_core::particles::SpawnCtx {
+                game_menu: false,
+                game_paused: false,
+                generating: false,
+                screen_position: Vec2::ZERO,
+                screen_size: Vec2::new(
+                    w.width as f32 * TILE_PX,
+                    w.height as f32 * TILE_PX,
+                ),
+                max_dust_to_draw: 6000,
+            }
+        }
+        // The frame tables the draw slices (`Main.cs:8476`, 641 stock 1).
+        assert_eq!(proj_frames(MOONLORD_TURRET), 1);
+        assert_eq!(proj_frames(RAINBOW_CRYSTAL), 8);
+
+        // 641: both `Next(2)` gates taken + the `ai[0] < 0` cooldown body.
+        let mut pool = ProjectilePool::new();
+        let mut w = world();
+        let mut p = player(&w);
+        let t = pool
+            .spawn_with_data_ai_owned(MOONLORD_TURRET, 0, 300.0, 300.0, 0.0, 0.0, 10, 0.5, 0.0, 0.0)
+            .unwrap();
+        pool.slots[t].ai[0] = -1.0;
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = ctx(&w);
+        let mut rng = Script::new(&[0.0, 0.0]);
+        pool.update_dust(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+            &mut dust,
+            &c,
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        let by_type = |ty: i32| active.iter().find(|d| d.dust_type == ty).copied();
+        let ring = by_type(229).expect("the 229 ring body");
+        assert!(ring.no_gravity && (ring.scale - 0.5).abs() < 1e-6);
+        assert!((ring.fade_in - 0.5).abs() < 1e-6);
+        assert!((ring.position.x - 316.0).abs() < 1e-4);
+        assert!((ring.position.y - 316.0).abs() < 1e-4);
+        assert!((ring.velocity.x + 6.0).abs() < 1e-4);
+        assert!(ring.velocity.y.abs() < 1e-4);
+        let ring2 = by_type(240).expect("the 240 ring body");
+        assert!(ring2.no_gravity && (ring2.scale - 0.5).abs() < 1e-6);
+        assert!((ring2.position.x - 316.0).abs() < 1e-4);
+        assert!((ring2.position.y - 286.0).abs() < 1e-4);
+        assert!((ring2.velocity.x - 3.0).abs() < 1e-4);
+        assert!(ring2.velocity.y.abs() < 1e-4);
+        // The cooldown body: the 16x16 box at Center-8 with the rolled
+        // `Next(1)+4` anchor (roll 0 → Center-4), `SelectRandom(0)=0.8`.
+        let cool: Vec<_> = active.iter().filter(|d| d.dust_type == 229).collect();
+        assert_eq!(cool.len(), 2, "the ring + the cooldown 229");
+        let cd = cool[1];
+        assert!(cd.no_gravity && (cd.scale - 0.8).abs() < 1e-6);
+        assert!((cd.position.x - 312.0).abs() < 1e-4);
+        assert!((cd.position.y - 312.0).abs() < 1e-4);
+
+        // 643: alpha 0 + the `Next(15)` gate taken → the 261 body at
+        // Center + UnitY·26 (`rotate(UnitY, 0)·(4·0+26)`).
+        let mut pool = ProjectilePool::new();
+        let c2 = pool
+            .spawn_with_data_ai_owned(RAINBOW_CRYSTAL, 0, 300.0, 300.0, 0.0, 0.0, 10, 0.5, 0.0, 0.0)
+            .unwrap();
+        pool.slots[c2].alpha = 0;
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = Script::new(&[0.0]);
+        pool.update_dust(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+            &mut dust,
+            &c,
+        );
+        let d261 = dust
+            .slots()
+            .iter()
+            .find(|d| d.active && d.dust_type == 261)
+            .expect("the 261 crystal body");
+        assert!(d261.no_gravity && (d261.fade_in - 1.0).abs() < 1e-6);
+        assert!((d261.scale - 0.5).abs() < 1e-6);
+        assert!((d261.position.x - 316.0).abs() < 1e-4);
+        assert!((d261.position.y - 342.0).abs() < 1e-4);
+        assert!(d261.velocity.x.abs() < 1e-4);
     }
 
     /// RNG census вЂ” the crystal's fire draws the `RandomVector2` pair
@@ -73046,13 +73305,44 @@ mod w4_d17_followup_meteor_tests {
             (s.rot - (-std::f32::consts::FRAC_PI_2)).abs() < 1e-5,
             "the velocity-angle rotation, got {}", s.rot
         );
-        // Per sub-step: the two Next(2) gates are TAKEN here (the census
-        // returns min), each adding the `Next(4)` colour pick + the scale
-        // and velocity NextFloats; then the !wet NextVector2Circular pair.
-        assert_eq!(
-            rng.draws,
-            vec![(0, 2), (0, 4), (0, 2), (0, 4), (0, 2), (0, 4), (0, 2), (0, 4)]
-        );
+        // Per sub-step (`Projectile.cs:24063-24098`, the 1037/1049 tail):
+        // two `Next(2)` gates are TAKEN here (the census returns min). Each
+        // taken gate rolls the `Next(4)` type pick (6/31) and then the
+        // `Dust.NewDust` internals for that body (the default block
+        // `Dust.cs:153-193`: x/y offset `Next(0, width-4)` = `(0,20)` for the
+        // 24 px box, x/y velocity `Next(-20,21)`, frame `Next(0,3)`, scale
+        // `Next(-20,21)`, then the type-6 tweak `Next(-10,6)`, `Dust.cs:242`).
+        // The `!wet` `Dust.NewDustPerfect(Center + NextVector2Circular, 6)`
+        // then rolls its 0x0-box internals (`(0,1)` twice, then the same
+        // velocity/frame/scale/tweak tail). Two sub-steps
+        // (`extraUpdates = 1`, `:7000-7015`).
+        const GATE_AND_BODY: [(i32, i32); 9] = [
+            (0, 2),
+            (0, 4),
+            (0, 20),
+            (0, 20),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+            (-10, 6),
+        ];
+        const PERFECT_BODY: [(i32, i32); 7] = [
+            (0, 1),
+            (0, 1),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+            (-10, 6),
+        ];
+        let mut expected = Vec::new();
+        for _ in 0..2 {
+            expected.extend_from_slice(&GATE_AND_BODY);
+            expected.extend_from_slice(&GATE_AND_BODY);
+            expected.extend_from_slice(&PERFECT_BODY);
+        }
+        assert_eq!(rng.draws, expected);
         assert_eq!(rng.floats, 12, "two taken gates × 2 floats + the wet pair, ×2 sub-steps");
     }
 
@@ -73546,8 +73836,6 @@ mod w4_g64_wiring_tests_extra {
     /// (the e3 keep-one order). The mirror reproduces the whole arm's draw
     /// sequence on a twin stream — the records + tails match.
     #[test]
-    #[ignore = "blocked on the W4-g64 dust seam: this tree's \
-                `ai_falling_star_family` takes no DustPool/SpawnCtx"]
     fn w4_g64_final_503_rowed_and_wired_gore_gate_after_the_spark() {
         // The row (the e3 constants-copy, byte-identical).
         let d = proj_data(STAR_WRATH).expect("the 503 row");
@@ -73583,7 +73871,7 @@ mod w4_g64_wiring_tests_extra {
         let (mut sd, sc) = scratch_dust(&w);
         let mut p = mk();
         let mut rng = tr_core::UnifiedRandom::new(503);
-        p.ai_falling_star_family(&w, &mut rng, None, false, false);
+        p.ai_falling_star_family(&w, &mut rng, &mut sd, &sc, None, None, false, false);
         assert!(!p.tile_collide, "above the spawn floor (912 < 2000)");
         assert_eq!(p.alpha, 240, "255 − 15, the 150 floor not reached");
         assert_eq!(p.rot, (-2.0f32).atan2(6.0) - std::f32::consts::FRAC_PI_2, "the :23948 aim");
@@ -73608,13 +73896,16 @@ mod w4_g64_wiring_tests_extra {
         p2.ai[1] = 900.0; // Centre 912 >= 900
         let mut rng2 = tr_core::UnifiedRandom::new(503);
         let (mut sd2, sc2) = scratch_dust(&w);
-        p2.ai_falling_star_family(&w, &mut rng2, None, false, false);
+        p2.ai_falling_star_family(&w, &mut rng2, &mut sd2, &sc2, None, None, false, false);
         assert!(p2.tile_collide, ":23855 — below the floor the star collides");
         // The 9/955 twins keep their arms (the kind gate): the 955's generic
         // latch + alpha bounce, no 503 draws.
         let mut p3 = mk();
         p3.kind = STAR_CANNON_STAR;
         p3.alpha = 50;
+        // The 955's generic latch needs the unarmed `ai[1] == 0` spawn
+        // state (the 503 fixture's `ai[1] = 2000` is its own target floor).
+        p3.ai[1] = 0.0;
         let mut rng3 = tr_core::UnifiedRandom::new(955);
         let (mut sd3, sc3) = scratch_dust(&w);
         p3.ai_falling_star(&w, &mut rng3, false, None);
@@ -80825,3 +81116,41 @@ impl ScriptRng {
         }
 }
 
+
+#[cfg(test)]
+mod bug28_star_dust_tests {
+    use super::*;
+
+    /// BUG-28: the natural falling star 12 must emit its dust-58 trail and
+    /// impact gore (`Projectile.cs:23970-23987`) and keep its light 0.9.
+    #[test]
+    fn natural_falling_star_emits_the_trail_dust_and_gore() {
+        let w = World::new("b28".into(), 200, 200);
+        let (mut dust, ctx) = scratch_dust(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut p = Projectile {
+            active: true,
+            kind: NATURAL_FALLING_STAR,
+            pos: Vec2::new(1500.0, 1500.0),
+            vel: Vec2::new(2.0, -3.0),
+            w: 18.0,
+            h: 18.0,
+            damage: 1,
+            ai: [0.0, 1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut rng = tr_core::UnifiedRandom::new(12);
+        for _ in 0..400 {
+            p.ai_falling_star_family(&w, &mut rng, &mut dust, &ctx, Some(&mut gore), None, false, false);
+        }
+        assert_eq!(p.light, 0.9, "the :23982 light amount survives");
+        let dusts = (0..6000).filter(|&i| dust.slot(i).active).count();
+        assert!(dusts > 0, "the 12's dust-58 trail must spawn");
+        let gores = (0..600).filter(|&i| gore.slot(i).active).count();
+        assert!(gores > 0, "the 12's type-16/17 trail gore must spawn");
+        assert!(
+            dusts < 400,
+            "the 1-in-20 gate must not emit every tick: {dusts}"
+        );
+    }
+}

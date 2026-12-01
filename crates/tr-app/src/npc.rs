@@ -430,12 +430,13 @@ pub enum NpcKind {
     /// 14159-14175: 30Р“вЂ”30, aiStyle 82, 400 HP, dmg 0, def 0, hide; it
     /// drains 1000 hp from the head, the core and the hands).
     MoonLordLeechBlob,
-    /// `NPCID.CultistBoss` (439) РІР‚вЂќ the Lunar Events' summoner (the port's
-    /// bestiary entry carried the Vortex Pillar's id 422 РІР‚вЂќ corrected
-    /// here and in the catalog; the port ships no NPC_439 sheet, so the
-    /// draw stands on NPC_422's art as the documented stand-in) (`NPC.cs`
-    /// `:15172-15189`: 130Р“вЂ”270, aiStyle 94, 20000 HP, dmg 0, def 20,
-    /// noGravity, noTileCollide; the ritual + the portal-summon machine).
+    /// `NPCID.CultistBoss` (439) — the Lunar Events' summoner (the port's
+    /// bestiary entry carried the Vortex Pillar's id 422 — corrected here
+    /// and in the catalog). `SetDefaults` case 439 (`NPC.cs:14212-14230`):
+    /// 24x50, aiStyle 84, 32000 HP, dmg 50, def 42, noGravity +
+    /// noTileCollide; NPC_439 is 46x1024 (sixteen 46x64 rows,
+    /// `Main.npcFrameCount[439]` = 16) — fix15 H34 replaced the old
+    /// NPC_422 tower stand-in with the boss's own sheet.
     AncientCultist,
     /// `NPCID.DD2Bartender` (550) РІР‚вЂќ the tavernkeeper (`NPC.cs`:
     /// 18Р“вЂ”40, aiStyle 7 town NPC, 250 HP, dmg 10, def 15, kb 0.5).
@@ -15192,17 +15193,9 @@ impl Npc {
                     self.frame_counter = 0.0;
                 }
             }
-            NpcKind::DD2DarkMageT3 => {
-                // `Main.npcFrameCount[564-567]` = 9 (`Main.cs:67140`).
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1)
-                        % crate::render::entities::npc_rows(
-                            crate::render::entities::texture_net_id(self.kind),
-                        );
-                }
-            }
+            // `NPC.FindFrame` case 565 rides the SAME 5x9 pose ladder
+            // (`:67998`'s shared arm) — the T3 varies only its stats.
+            NpcKind::DD2DarkMageT3 => self.dark_mage_find_frame(),
             NpcKind::DD2WitherBeastT3 => {
                 // `Main.npcFrameCount[568/569]` = 17.
                 self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
@@ -15780,18 +15773,11 @@ impl Npc {
             NpcKind::DD2EterniaCrystal => {
                 self.frame = 0;
             }
-            // The Dark Mage: `Main.npcFrameCount[564]` = 9 rows (the v1
-            // walked a 20-row cycle five rows past the sheet).
-            NpcKind::DD2DarkMage => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1)
-                        % crate::render::entities::npc_rows(
-                            crate::render::entities::texture_net_id(self.kind),
-                        );
-                }
-            }
+            // The Dark Mage: `NPC.FindFrame` case 564 (`:67998-68420`) —
+            // the 5x9 grid's pose ladder (idle 0..4, attack 5..12, heal
+            // 13..25, summon 26..40). The v1 walked a 9-row cycle,
+            // sampling only the first column.
+            NpcKind::DD2DarkMage => self.dark_mage_find_frame(),
             // The Dutchman: the 1-frame ship strip; its cannons ride the
             // 9-frame strip (`Main.npcFrameCount`).
             NpcKind::FlyingDutchman => {
@@ -20415,38 +20401,93 @@ impl Npc {
         // `:43365-43382` — the body scale: the hp drives the size (the
         // C#'s `num9`). `:43368-43371` — `life <= 0` returns BEFORE the
         // scale write (the port no longer scales a corpse — K-4).
-        if self.hp <= 0 {
-            return;
+        if self.hp > 0 {
+            let num9 = (self.hp as f32 / self.max_hp as f32 * 0.5 + 0.75) * num * num2;
+            if num9 != self.scale || flag {
+                // `:43378-43379` — `(int)(98f * scale)` / `(int)(92f * scale)`:
+                // the C# truncates the box to whole pixels (K-4 int class).
+                let new_w = (98.0 * num9) as i32 as f32;
+                let new_h = (92.0 * num9) as i32 as f32;
+                // The C#'s recentre (`:43375-43381`): the bottom-centre stays
+                // put (`position += (width/2, height)` then `-= (new/2, new)`).
+                self.x += w * 0.5 - new_w * 0.5;
+                self.y += h - new_h;
+                self.scale = num9;
+                self.size_override = Some((new_w, new_h));
+            }
+            // `:43387-43393` — the minion batches: every 5 % of the hp the
+            // King Slime spawns 1-3 slimes. `:43388` — `!(life + num10 <
+            // ai[3])` returns: the batch fires on a STRICT cross of the 5 %
+            // window. The AI's return still falls through to `UpdateNPC`'s
+            // gravity/collision tail below (the C# `AI()` return resumes
+            // the outer `UpdateNPC`, `:90423` -> `:90465-90503`).
+            let num10 = (self.max_hp as f32 * 0.05) as i32;
+            if (self.hp + num10) < self.ai[3] as i32 {
+                self.ai[3] = self.hp as f32;
+                // `:43393` — the ONE batch-count draw. The per-minion draws
+                // (`:43396-43407`: position x/y, the expert kind roll,
+                // velocity x/y, `ai[0]`) resolve in the drain
+                // (`world_sim/npcs.rs`) at the same `UpdateNPCs` stream
+                // position — K-2 (S1-A-10 census: 1 + 5×count classic
+                // draws per batch).
+                let count = rng.next_range(1, 4);
+                self.wants_minion = true;
+                self.wants_minion_batch = count as u32;
+            }
         }
-        let num9 = (self.hp as f32 / self.max_hp as f32 * 0.5 + 0.75) * num * num2;
-        if num9 != self.scale || flag {
-            // `:43378-43379` — `(int)(98f * scale)` / `(int)(92f * scale)`:
-            // the C# truncates the box to whole pixels (K-4 int class).
-            let new_w = (98.0 * num9) as i32 as f32;
-            let new_h = (92.0 * num9) as i32 as f32;
-            // The C#'s recentre (`:43375-43381`): the bottom-centre stays
-            // put (`position += (width/2, height)` then `-= (new/2, new)`).
-            self.x += w * 0.5 - new_w * 0.5;
-            self.y += h - new_h;
-            self.scale = num9;
-            self.size_override = Some((new_w, new_h));
+        // `NPC.UpdateNPC`'s post-AI tail (`NPC.cs:90465-90503`): AI_015
+        // only WRITES velocity, so the boss never moved until this block
+        // landed (bug H32). The gravity uses the kind's previous-tick wet
+        // flags (`UpdateNPC_UpdateGravity`, `:90878-90955` via
+        // `npc_ai_slime::slime_gravity`; the type-50 row is not one of the
+        // special cases), then the established axis-separated tile
+        // collision (`UpdateCollision`, `:92523-92580`).
+        let (sw, sh) = self.size();
+        let (wet, honey_wet, shimmer_wet) =
+            crate::npc_ai_slime::wet_collision(world, self.x, self.y, sw as i32, sh as i32);
+        self.wet = wet;
+        self.honey_wet = honey_wet;
+        self.shimmer_wet = shimmer_wet;
+        let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
+            self.y,
+            world.width,
+            world.world_surface,
+            wet,
+            honey_wet,
+            shimmer_wet,
+        );
+        self.vy = (self.vy + gravity).min(max_fall);
+        // `:90473-90476` — the dead-band X snap (double compare).
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
         }
-        // `:43387-43393` — the minion batches: every 5 % of the hp the King
-        // Slime spawns 1-3 slimes. `:43388` — `!(life + num10 < ai[3])`
-        // returns: the batch fires on a STRICT cross of the 5 % window.
-        let num10 = (self.max_hp as f32 * 0.05) as i32;
-        if !((self.hp + num10) < self.ai[3] as i32) {
-            return;
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        self.collide_x = false;
+        self.collide_y = false;
+        let nx = self.x + self.vx;
+        if !collides_rect(world, nx, self.y, sw, sh) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+            self.collide_x = true;
         }
-        self.ai[3] = self.hp as f32;
-        // `:43393` — the ONE batch-count draw. The per-minion draws
-        // (`:43396-43407`: position x/y, the expert kind roll, velocity
-        // x/y, `ai[0]`) resolve in the drain (`world_sim/npcs.rs`) at the
-        // same `UpdateNPCs` stream position — K-2 (S1-A-10 census: 1 +
-        // 5×count classic draws per batch).
-        let count = rng.next_range(1, 4);
-        self.wants_minion = true;
-        self.wants_minion_batch = count as u32;
+        let ny = self.y + self.vy;
+        if !collides_rect(world, self.x, ny, sw, sh) {
+            self.y = ny;
+            self.on_ground = false;
+        } else if self.vy > 0.0 {
+            let ty = ((ny + sh) / TILE_PX).floor() as i32;
+            self.y = ty as f32 * TILE_PX - sh;
+            self.vy = 0.0;
+            self.on_ground = true;
+            self.collide_y = true;
+        } else if self.vy < 0.0 {
+            let ty = (ny / TILE_PX).floor() as i32;
+            self.y = (ty + 1) as f32 * TILE_PX;
+            self.vy = 0.0;
+            self.collide_y = true;
+        }
     }
 
     /// The contact overlap test (`contact`'s AABB) as a pure read —
@@ -22912,6 +22953,78 @@ impl Npc {
             self.y = ny;
         }
         let _ = rng;
+    }
+
+    /// `NPC.FindFrame`'s case 564/565 (`NPC.cs:67998-68420`): the Dark
+    /// Mage's 5x9 grid cell ladder. `y3` (the cell index) is the pose:
+    /// idle 0..4, the shadowflame cast 5..12, the heal 13..25, the goblin
+    /// summon 26..40 (the C# writes `this.frame.Y = y3`, which the draw
+    /// decodes as `Frame(5, 9, frame.Y / 9, frame.Y % 9)`).
+    fn dark_mage_find_frame(&mut self) {
+        let mut y3 = self.frame as i32;
+        if self.ai[0] > 0.0 {
+            // `this.spriteDirection = base.direction` on every attack arm.
+            self.sprite_dir = if self.facing >= 0 { 1 } else { -1 };
+            if self.ai[1] == 0.0 {
+                // `:68004-68113` — the shadowflame pose: 5..7 walk, then
+                // 8..12 (the C# `7`-tick checks).
+                if y3 < 5 || y3 > 13 {
+                    self.frame_counter = 0.0;
+                }
+                y3 = 5;
+                self.frame_counter += 1.0;
+                let c = self.frame_counter as i32;
+                if c < 98 {
+                    const SEQ: [i32; 14] =
+                        [5, 6, 7, 5, 6, 7, 5, 6, 7, 8, 9, 10, 11, 12];
+                    y3 = SEQ[(c / 7).clamp(0, 13) as usize];
+                } else {
+                    y3 = 5;
+                    self.frame_counter = 0.0;
+                }
+            } else if self.ai[1] == 1.0 {
+                // `:68114-68237` — the heal pose 13..25.
+                if y3 < 13 || y3 > 25 {
+                    self.frame_counter = 0.0;
+                }
+                y3 = 13;
+                self.frame_counter += 1.0;
+                let c = self.frame_counter as i32;
+                if c < 104 {
+                    y3 = 13 + (c / 8).clamp(0, 12);
+                } else {
+                    y3 = 14;
+                    self.frame_counter = 0.0;
+                }
+            } else if self.ai[1] == 2.0 {
+                // `:68238-68409` — the goblin-summon pose 26..40.
+                if y3 < 26 || y3 > 40 {
+                    self.frame_counter = 0.0;
+                }
+                y3 = 26;
+                self.frame_counter += 1.0;
+                let c = self.frame_counter as i32;
+                if c < 184 {
+                    const SEQ: [i32; 23] = [
+                        26, 27, 28, 29, 26, 27, 28, 29, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+                        35, 36, 37, 38, 39, 40,
+                    ];
+                    y3 = SEQ[(c / 8).clamp(0, 22) as usize];
+                } else {
+                    y3 = 26;
+                    self.frame_counter = 0.0;
+                }
+            }
+        } else {
+            // `:68411-68419` — the idle walk: the 40-tick wrap /8 rows.
+            let speed = (self.vx * self.vx + self.vy * self.vy).sqrt();
+            self.frame_counter += speed * 0.1 + 1.0;
+            if self.frame_counter >= 40.0 || self.frame_counter < 0.0 {
+                self.frame_counter = 0.0;
+            }
+            y3 = (self.frame_counter / 8.0) as i32;
+        }
+        self.frame = y3.max(0) as u32;
     }
 
     /// `AI_110_Betsy` (`NPC.cs:61850-62150`) — the Old One's Army's
@@ -31066,6 +31179,25 @@ impl Npc {
         // the machine writes velocity; the position add is the tail's.
         self.x = s.x + s.vx;
         self.y = s.y + s.vy;
+        // `:46941` — `Lighting.AddLight(base.Center, Vector3.One * this.Opacity)`
+        // (the HallowBoss tail; the case-13 `:46911` return above skips it
+        // on the despawn tick, exactly like the C#). `Opacity = 1 -
+        // alpha/255` (`NPC.cs:6820-6825`); the `(int)(Center/16f)` byte
+        // pair is the entity-light cell.
+        {
+            // `base.Center` at the AI call position (the position add is
+            // the outer `UpdateNPC` tail, `:90490-90498`) — `s.x`/`s.y`
+            // are the pre-integration top-left.
+            let opacity = 1.0 - self.alpha as f32 / 255.0;
+            let (ew, eh) = NpcKind::EmpressOfLight.size();
+            let ecx = s.x + ew * 0.5;
+            let ecy = s.y + eh * 0.5;
+            self.wants_ai_light.push((
+                (ecx / TILE_PX) as i32,
+                (ecy / TILE_PX) as i32,
+                [opacity, opacity, opacity],
+            ));
+        }
         // `IsDamageDodgeable`'s 636 arm (`NPC.cs:78752-78753`):
         // `!ShouldEmpressBeEnraged()` — recomputed on the POST-
         // integration position (the remix scan reads Center.Y; the

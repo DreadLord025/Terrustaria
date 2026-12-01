@@ -2896,6 +2896,16 @@ impl App {
                         scene_state,
                     );
                     draw_phase("projectiles");
+                    // `Overlays.Scene.Draw(RenderLayers.InWorldUI)` /
+                    // `Main.DrawProj` (`Main.cs:57277-57327`): projectiles are
+                    // WORLD content. `projectile.rs` emits them through the
+                    // screen-space `push_ui_*` range (the only dynamic range),
+                    // but the port's `fx` range is the world-effect range drawn
+                    // AFTER the world and BEFORE the map/interface
+                    // (`sprite.rs:1967-1997`). Re-tag this pass's quads into
+                    // `fx` so a persistent sentry (Lunar Portal) can no longer
+                    // paint over the fullscreen map / HUD.
+                    let projectile_ui_start = renderer.ui.len();
                     for (pi, p) in projectiles.slots().iter().enumerate().filter(|(_, p)| p.active) {
                         // W4-g56 — `Main.DrawProjDirect`'s type-734 arm
                         // (`Main.cs:27920-27931`): the Void Lens draws via
@@ -2954,6 +2964,14 @@ impl App {
                             wind.speed_current,
                             (anim_time as f64 * 60.0) % 216000.0,
                         );
+                    }
+                    // The re-tag above: move this pass's UI-range quads into
+                    // the world-effect range, preserving their push order (and
+                    // each quad's blend mode, which `draw_ranges` splits).
+                    if renderer.ui.len() > projectile_ui_start {
+                        let moved: Vec<_> =
+                            renderer.ui.drain(projectile_ui_start..).collect();
+                        renderer.fx.extend(moved);
                     }
 
                     // `Main.cs:62316-62317`: `DrawInfernoRings` then
@@ -4238,6 +4256,24 @@ impl App {
                         } else {
                             self.nearby_crafting_mouse_over = false;
                         }
+                        // The debug cheat-sheet panel — drawn before the
+                        // cursor (the cursor is the last interface element,
+                        // `Main.cs:44939`), so the pointer stays on top.
+                        #[cfg(feature = "debug")]
+                        if self.debug_panel.open {
+                            crate::debug_panel::draw(
+                                renderer,
+                                lookups,
+                                screen,
+                                &self.debug_panel,
+                                npcs,
+                                world,
+                                self.stepper.paused,
+                                player.as_ref().is_some_and(|p| p.debug_god_mode),
+                                rain.is_raining(),
+                                sandstorm.happening,
+                            );
+                        }
                         ui::draw_hud(
                             renderer,
                             *camera,
@@ -5342,24 +5378,6 @@ impl App {
                         );
                     }
 
-                    // The debug cheat-sheet panel (`debug_panel.rs`) — independent
-                    // of F1. Compiled only with the `debug` feature.
-                    #[cfg(feature = "debug")]
-                    if self.debug_panel.open {
-                        crate::debug_panel::draw(
-                            renderer,
-                            lookups,
-                            screen,
-                            &self.debug_panel,
-                            npcs,
-                            world,
-                            self.stepper.paused,
-                            self.player.as_ref().is_some_and(|p| p.debug_god_mode),
-                            rain.is_raining(),
-                            sandstorm.happening,
-                        );
-                    }
-
                     // `WorldUpdateStepper.DrawHUD` (`Main.cs:62409`, the
                     // UIScale batch after DrawFPS; `WorldUpdateStepper.cs:51-57`):
                     // the `Updates Since Paused` border string, bottom-right at
@@ -6239,5 +6257,50 @@ mod menu_background_tests {
         assert_eq!(camera.x, 104.0, "MenuXMovement = 4");
         menu_camera_anchor(&mut camera, 300.0, Vec2::new(2560.0, 1440.0));
         assert_eq!(camera.y, 300.0 * TILE_PX - 720.0);
+    }
+}
+
+#[cfg(test)]
+mod fix15_order_tests {
+    /// Bug 42: the F3 debug panel's UI quads must be emitted BEFORE
+    /// `ui::draw_hud`, whose tail draws the game cursor — the cursor layer is
+    /// last (`Main.cs:44939`), so the pointer sits over the panel. The panel
+    /// must not be drawn after the HUD (its old site).
+    #[test]
+    fn the_f3_panel_draws_before_the_cursor() {
+        let draw_src = include_str!("draw.rs");
+        let panel = draw_src
+            .find("crate::debug_panel::draw(")
+            .expect("the debug panel call");
+        let hud = draw_src.find("ui::draw_hud(").expect("the HUD call");
+        assert!(panel < hud, "panel must be emitted before ui::draw_hud");
+        // Exactly one real call site (the 28-space body indent; the test's
+        // own string literal is shallower).
+        assert_eq!(
+            draw_src
+                .matches("\n                            crate::debug_panel::draw(")
+                .count(),
+            1,
+            "a single panel site"
+        );
+    }
+
+    /// The cursor is drawn exactly once: `draw_override` either paints the
+    /// override or the normal cursor, and the stray duplicate call is gone.
+    #[test]
+    fn the_hud_draws_the_cursor_once() {
+        let ui_src = include_str!("../../ui/mod.rs");
+        // `draw_hud` has one cursor site (plus the bestiary early-return
+        // state's own, `IngameFancyUI.cs:220-223`). At the HUD tail the
+        // override arm must fall back to exactly ONE plain draw.
+        let tail = &ui_src[ui_src
+            .find("if !cursor::draw_override(")
+            .expect("the cursor tail")..];
+        assert_eq!(
+            tail.matches("cursor::draw(r, lookups, cursor_state, mouse_pos);")
+                .count(),
+            1,
+            "the cursor draw call is duplicated"
+        );
     }
 }

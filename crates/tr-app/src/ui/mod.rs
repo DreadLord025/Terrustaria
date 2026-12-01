@@ -2205,8 +2205,6 @@ pub fn draw_hud(
     if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
         cursor::draw(r, lookups, cursor_state, mouse_pos);
     }
-    // hidden while the vanilla `Cursor_0` is on screen.
-    cursor::draw(r, lookups, cursor_state, mouse_pos);
 
     // `DrawInterface_39_MouseOver` -> `DrawMouseOver`'s sign arm
     // (`Main.cs:44904-44908`, `:42940-42986`): the hovered sign's text
@@ -2889,15 +2887,9 @@ pub fn draw_chat(
     chat: &mut crate::chat::ChatMonitor,
 ) {
     // `textBlinkerCount`/`textBlinkerState` (`:40932-40946`) — 20-frame
-    // toggle, like the menu input screens, advanced only while the input
-    // is open (the whole blinker block sits inside `drawingPlayerChat`).
-    if chat.open {
-        chat.blink_timer = chat.blink_timer.wrapping_add(1);
-        if chat.blink_timer >= 20 {
-            chat.blink_timer = 0;
-            chat.blink_on = !chat.blink_on;
-        }
-    }
+    // toggle, like the menu input screens. The counter advances in
+    // `ChatMonitor::update` (the 60 Hz game tick): the C# counts drawn frames
+    // at XNA's fixed 60 Hz, while this port's draw rate follows the monitor.
     // `RemadeChatMonitor.DrawChat` (`:55-97`): the newest-first log, 22 px
     // rows, `_showCount = 10` (`:25`); closed, the walk breaks at the
     // first line whose 600-tick timer expired (`:79-82`) — see

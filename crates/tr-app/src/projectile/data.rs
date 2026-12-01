@@ -8937,6 +8937,13 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // AI_154's 5-tick frame machine wraps at it (`Projectile.cs:52179-
         // 52186`), `VoidLensHelper.DrawToDrawData` slices `Frame(1, 8, ..)`.
         VOID_LENS => 8,
+        // fix15 H31/H36 sentry — `Main.cs:8476`: the Rainbow Crystal 643's
+        // eight-frame sheet. AI_123's 3-tick `frameCounter`/`frame` machine
+        // (`Projectile.cs:37113-37120`) wraps at it. The port's table had no
+        // row, so the AI wrapped at the stock 1 (frame 0 forever) and the
+        // draw sliced the whole 26x400 strip as one frame. The Moon Lord
+        // turret 641 keeps the stock 1 (`Main.projFrames` has no 641 row).
+        RAINBOW_CRYSTAL => 8,
         837 => 3,
         1130 => 6,
         // W4-d15 — the DD2 pets' sheets (`Main.cs:8626-8628`): the gato 8

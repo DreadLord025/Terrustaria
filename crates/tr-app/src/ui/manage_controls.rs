@@ -384,6 +384,18 @@ pub struct ManageControlsState {
     /// `_uilist`'s live `UIScrollbar.ViewPosition` in px (`:240-247`): the
     /// draw lifts the groups by it (the port's direct content offset).
     pub scroll: f32,
+    /// `PlayerInput.ListeningTrigger` + `_listeningInputMode`
+    /// (`PlayerInput.cs:244`/`:477-481`): the row awaiting its next key. Set
+    /// by an `UIKeybindingListItem` click (`UIKeybindingListItem.cs:28-41`).
+    pub listening: Option<(&'static str, InputMode)>,
+    /// `UIScrollbar._isDragging` + `_dragYOffset` (`UIScrollbar.cs:15-16`,
+    /// `:126-149`): `Some(offset)` while the handle is held, so the wheel
+    /// follows the pointer instead of jumping again.
+    pub scroll_drag: Option<f32>,
+    /// `UIKeybindingSliderItem`'s `rightLock == _sliderIDInPage`
+    /// (`UIKeybindingSliderItem.cs:84-90`): the bar id whose value follows
+    /// the held pointer (`IngameOptions.rightLock`).
+    pub slider_lock: Option<&'static str>,
 }
 
 impl Default for ManageControlsState {
@@ -407,6 +419,9 @@ impl ManageControlsState {
             outer_top: Style::px(220.0),
             outer_height: Style::new(-200.0, 1.0),
             scroll: 0.0,
+            listening: None,
+            scroll_drag: None,
+            slider_lock: None,
         }
     }
 
@@ -414,6 +429,11 @@ impl ManageControlsState {
     /// The `ChangePoint(3002)` gamepad arm (`:706-709`) is the Stage-1
     /// exclusion.
     pub fn on_activate(&mut self, game_menu: bool) {
+        // A fresh `UIManageControls` state per open: no stale listen/drag
+        // latch may survive the screen (`PlayerInput.ListenFor` is re-armed
+        // only by a row click, `UIKeybindingListItem.cs:28-41`).
+        self.listening = None;
+        self.release_drag();
         if game_menu {
             self.outer_top = Style::px(220.0);
             self.outer_height = Style::new(-220.0, 1.0);
@@ -495,6 +515,150 @@ impl ManageControlsState {
     /// `Main.cs:50638`).
     pub fn click_back(&self) -> i32 {
         1127
+    }
+
+    /// `UIKeybindingListItem.OnClickMethod` (`UIKeybindingListItem.cs:28-41`)
+    /// / `KeybindingRow::on_click`: arm `PlayerInput.ListenFor`. A click on the
+    /// row already listening is swallowed; a non-editing profile listens for
+    /// `null` (cancel). Returns whether the row is now listening.
+    pub fn begin_bind(&mut self, bind: &'static str, mode: InputMode) -> bool {
+        if self.listening == Some((bind, mode)) {
+            return true; // `:30` — no re-arm
+        }
+        if !self.registry.current().allow_editing {
+            self.listening = None; // `:38` ListenFor(null)
+            return false;
+        }
+        self.listening = Some((bind, mode)); // `:34`
+        true
+    }
+
+    /// `PlayerInput.CheckRebindingProcessKeyboard` (`PlayerInput.cs:1634-1682`)
+    /// over the port's one-key bind model: a key already on the trigger
+    /// toggles OFF (`:1646-1649`), otherwise the list is replaced with it
+    /// (`:1652`). The listening latch clears, then `FixDerpedRebinds` (`:1677`)
+    /// keeps MouseLeft/MouseRight/Inventory bound.
+    pub fn bind_key(&mut self, key: &str) {
+        let Some((bind, mode)) = self.listening.take() else {
+            return;
+        };
+        let Some(slot) = mode.slot() else {
+            return;
+        };
+        let cur = self.registry.current_mut();
+        let list = cur.input_modes[slot]
+            .entry(bind.to_string())
+            .or_default();
+        if let Some(pos) = list.iter().position(|k| k == key) {
+            list.remove(pos); // `:1646-1649`
+        } else {
+            *list = vec![key.to_string()]; // `:1652`
+        }
+        self.fix_derped_rebinds();
+    }
+
+    /// `PlayerInput.FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): the
+    /// MouseLeft/MouseRight/Inventory trio must stay bound in every non-Mouse
+    /// mode — shared keys are removed from both lists (`FixKeysConflict`) and
+    /// a trigger left empty is restored from the copyable original
+    /// (`ResetKeyBinding`).
+    fn fix_derped_rebinds(&mut self) {
+        const TRIO: [&str; 3] = ["MouseLeft", "MouseRight", "Inventory"];
+        let name = self.registry.copyable_profile_name().to_string();
+        let original = self.registry.original(&name).clone();
+        let cur = self.registry.current_mut();
+        for mode in [
+            InputMode::Keyboard,
+            InputMode::KeyboardUi,
+            InputMode::XBoxGamepad,
+            InputMode::XBoxGamepadUi,
+        ] {
+            let Some(slot) = mode.slot() else { continue };
+            for i in 0..TRIO.len() {
+                for j in (i + 1)..TRIO.len() {
+                    let shared: Vec<String> = cur.input_modes[slot]
+                        .get(TRIO[i])
+                        .map(|a| {
+                            a.iter()
+                                .filter(|k| {
+                                    cur.input_modes[slot]
+                                        .get(TRIO[j])
+                                        .is_some_and(|b| b.iter().any(|x| x == *k))
+                                })
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for key in shared {
+                        if let Some(a) = cur.input_modes[slot].get_mut(TRIO[i]) {
+                            a.retain(|k| *k != key);
+                        }
+                        if let Some(b) = cur.input_modes[slot].get_mut(TRIO[j]) {
+                            b.retain(|k| *k != key);
+                        }
+                    }
+                }
+            }
+            for trigger in TRIO {
+                let empty = cur.input_modes[slot]
+                    .get(trigger)
+                    .is_none_or(|l| l.is_empty());
+                if empty {
+                    let restored = original.keys(mode, trigger).to_vec();
+                    cur.input_modes[slot].insert(trigger.to_string(), restored);
+                }
+            }
+        }
+    }
+
+    /// `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`) + the slider row's
+    /// lock release (`UIKeybindingSliderItem.cs:48-51`): the pointer let go.
+    pub fn release_drag(&mut self) {
+        self.scroll_drag = None;
+        self.slider_lock = None;
+    }
+
+    /// `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`) and the locked
+    /// slider row's `:84-90` write: while the left button is held, the latched
+    /// handle/bar value re-derives from the pointer every frame.
+    pub fn drag(&mut self, screen: Vec2, mouse: Vec2, mouse_left: bool) {
+        if !mouse_left {
+            self.release_drag();
+            return;
+        }
+        let l = layout(screen, self);
+        let content = place(self, l.list);
+        if let Some(offset) = self.scroll_drag {
+            let view = l.list[3].max(1.0);
+            let max_view = content.height.max(view);
+            self.scroll = crate::ui::panel::scrollbar_drag_value(
+                l.scrollbar,
+                view,
+                max_view,
+                offset,
+                mouse.y,
+            );
+            return;
+        }
+        let Some(bind) = self.slider_lock else { return };
+        let Some(row) = content.rows.iter().find(|r| r.bind == bind) else {
+            return;
+        };
+        // `UIKeybindingSliderItem.cs:82`: `valuePosition = (X + W - 10,
+        // Y + 10 + 6)`; `DrawValueBar` centres the 16 px bar on that Y.
+        let (rect, _) = crate::ui::sliders::value_bar_rects_at(
+            row.rect[0] + row.rect[2] - 10.0,
+            row.rect[1] + 10.0 + 6.0,
+            1.0,
+        );
+        let value = crate::ui::sliders::value_bar_value(rect, mouse.x);
+        match bind {
+            "sp18" => self.set_radial_hold_fraction(value),
+            "sp19" => self.set_inventory_move_fraction(value),
+            sp => {
+                self.set_deadzone_slider(sp, value);
+            }
+        }
     }
 
     /// `SnapButtonClick` (sp1, `:740-774`): gated on `AllowEditing`, plays
@@ -1119,8 +1283,8 @@ pub fn scroll_by(
 
 /// The row text colour pair — `row_base_color` with the shared state colour
 /// (`UIKeybindingListItem.cs:52`).
-fn row_text_color(hovering: bool) -> [f32; 4] {
-    let c = crate::ui::keybinding_rows::row_base_color(hovering, false);
+fn row_text_color(hovering: bool, listening: bool) -> [f32; 4] {
+    let c = crate::ui::keybinding_rows::row_base_color(hovering, listening);
     crate::ui::color::tint(c)
 }
 
@@ -1222,10 +1386,17 @@ pub fn row_text(state: &ManageControlsState, bind: &str, mode: InputMode) -> (St
             let row =
                 crate::ui::keybinding_rows::KeybindingRow::new(bind, kb_mode, [63, 65, 151, 255]);
             let keys = k.keys(mode, bind);
-            // The port has no glyph sheets: the gamepad pair joins the raw
-            // trigger names instead of `[g:N]` tags (documented deviation).
-            let value = keys.join("/");
-            let _ = row;
+            // `UIKeybindingListItem.GenInput` (`:80-112`) + the empty-bind
+            // fallback (`:62-68`): an unbound row reads `Lang.menu[195]`.
+            let value = if keys.is_empty() {
+                crate::lang::menu(195)
+            } else if mode.is_gamepad() {
+                // The port has no glyph sheets: the gamepad pair joins the raw
+                // trigger names instead of `[g:N]` tags (documented deviation).
+                keys.join("/")
+            } else {
+                row.gen_input(keys)
+            };
             (row.friendly_name(), value)
         }
     }
@@ -1325,8 +1496,20 @@ pub fn draw_screen(
         border: [0, 0, 0, 255],
     };
     let title = crate::lang::text("UI.Keybindings");
-    let title_w = crate::ui::text::death_font_width(lookups, &title).unwrap_or(120.0);
-    uistate::draw_text_panel(r, lookups, l.title, &title_style, &title, title_w, false);
+    // `UITextPanel.SetText` (`UITextPanel.cs:132-134`): `MinWidth =
+    // MeasureString * _textScale + PaddingLeft + PaddingRight` — the plate
+    // grows to the localized title instead of clipping at the old fixed 220.
+    let title_text_w = crate::ui::text::death_font_width(lookups, &title).unwrap_or(120.0);
+    let grown = uistate::text_panel_rect(&title_style, title_text_w, l.title);
+    // `HAlign = 0.5f` (`UIManageControls.cs:249`): the grown plate stays
+    // centred on the container.
+    let title_rect = [
+        l.title[0] + (l.title[2] - grown[2]) * 0.5,
+        grown[1],
+        grown[2],
+        grown[3],
+    ];
+    uistate::draw_text_panel(r, lookups, title_rect, &title_style, &title, title_text_w, false);
     let back_style = uistate::TextPanelStyle {
         text_scale: 0.7,
         large: true,
@@ -1339,38 +1522,61 @@ pub fn draw_screen(
     let back_hover = crate::ui::in_rect(mouse, l.back);
     uistate::draw_text_panel(r, lookups, l.back, &back_style, &back, back_w, back_hover);
 
-    // The keyboard/gamepad tabs (`:143-160`): the borders carry the selection
-    // (`ManageBorder*`, `:828-850`); the icons are absent, so the cell text is
-    // the label (deviation).
-    let (kb_border, gp_border) = state.keyboard_borders(None);
-    tab_cell(
+    // The keyboard/gamepad tabs (`:143-176`) and the gameplay/menu pair
+    // (`:177-210`): the `Settings_Inputs` 2x2 frames with the separate border
+    // sheet tinted by the `ManageBorder*` rule (`:828-890`). Hovering either
+    // sibling paints both borders through the same pair.
+    let kb_hover = if crate::ui::in_rect(mouse, l.keyboard) {
+        Some(true)
+    } else if crate::ui::in_rect(mouse, l.gamepad) {
+        Some(false)
+    } else {
+        None
+    };
+    let (kb_border, gp_border) = state.keyboard_borders(kb_hover);
+    tab_icon(
         r,
         lookups,
+        lookups.ui_settings_inputs,
+        lookups.ui_settings_inputs_border,
         l.keyboard,
+        [0, if state.on_keyboard { 0 } else { 1 }],
         crate::ui::color::tint(kb_border),
-        "KB",
     );
-    tab_cell(
+    tab_icon(
         r,
         lookups,
+        lookups.ui_settings_inputs,
+        lookups.ui_settings_inputs_border,
         l.gamepad,
+        [1, if state.on_keyboard { 1 } else { 0 }],
         crate::ui::color::tint(gp_border),
-        "PAD",
     );
-    let (gp_border, menu_border) = state.gameplay_borders(None);
-    tab_cell(
+    let vs_hover = if crate::ui::in_rect(mouse, l.gameplay) {
+        Some(true)
+    } else if crate::ui::in_rect(mouse, l.menu) {
+        Some(false)
+    } else {
+        None
+    };
+    let (play_border, menu_border) = state.gameplay_borders(vs_hover);
+    tab_icon(
         r,
         lookups,
+        lookups.ui_settings_inputs_2,
+        lookups.ui_settings_inputs_2_border,
         l.gameplay,
-        crate::ui::color::tint(gp_border),
-        "PLAY",
+        [0, if state.on_gameplay { 0 } else { 1 }],
+        crate::ui::color::tint(play_border),
     );
-    tab_cell(
+    tab_icon(
         r,
         lookups,
+        lookups.ui_settings_inputs_2,
+        lookups.ui_settings_inputs_2_border,
         l.menu,
+        [1, if state.on_gameplay { 1 } else { 0 }],
         crate::ui::color::tint(menu_border),
-        "MENU",
     );
 
     // The glyph-surface + profile buttons (`:211-230`): simple rows.
@@ -1469,33 +1675,44 @@ pub fn draw_screen(
     crate::ui::panel::draw_scrollbar(r, lookups, l.scrollbar, view, max_view, state.scroll, true);
 }
 
-/// One tab cell: a filled panel + its border colour + the label (the
-/// `UIImageFramed` pair's stand-in, `:143-210`).
-fn tab_cell(
+/// One `UIImageFramed` tab cell (`UIManageControls.cs:143-210`): the 2x2
+/// `Settings_Inputs*` frame at `frame = (fx, fy)`, then the whole border
+/// sheet in the ManageBorder* colour. Missing sheets draw the cell's plate so
+/// the hit box stays visible (the port's atlas may lack the pair).
+fn tab_icon(
     r: &mut tr_render::SpriteRenderer,
     lookups: &crate::assets::Lookups,
+    sheet: Option<tr_render::SheetRect>,
+    border_sheet: Option<tr_render::SheetRect>,
     rect: [f32; 4],
+    frame: [i32; 2],
     border: [f32; 4],
-    label: &str,
 ) {
-    crate::ui::panel::draw_panel(
-        r,
-        lookups,
-        lookups.ui_panel_bg,
-        rect,
-        simple_button_color().map(|b| b as f32 / 255.0),
-    );
-    crate::ui::panel::draw_panel(r, lookups, lookups.ui_panel_border, rect, border);
-    let w = crate::ui::text::ui_font_width(lookups, label, 0.6).unwrap_or(20.0);
-    item_text(
-        r,
-        lookups,
-        rect[0] + (rect[2] - w) * 0.5,
-        rect[1] + (rect[3] - crate::ui::text::line_height(lookups) * 0.6) * 0.5,
-        0.6,
+    let Some(sheet) = sheet else {
+        crate::ui::panel::draw_panel(
+            r,
+            lookups,
+            lookups.ui_panel_bg,
+            rect,
+            simple_button_color().map(|b| b as f32 / 255.0),
+        );
+        crate::ui::panel::draw_panel(r, lookups, lookups.ui_panel_border, rect, border);
+        return;
+    };
+    let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+    let fw = (sheet.width / 2) as f32;
+    let fh = (sheet.height / 2) as f32;
+    let x0 = sheet.x as f32 + frame[0] as f32 * fw;
+    let y0 = sheet.y as f32 + frame[1] as f32 * fh;
+    r.push_ui_sprite(
+        [rect[0], rect[1]],
+        [rect[2], rect[3]],
+        [x0 / aw, y0 / ah, (x0 + fw) / aw, (y0 + fh) / ah],
         [1.0; 4],
-        label,
     );
+    if let Some(border_sheet) = border_sheet {
+        crate::ui::push_whole(r, lookups, &border_sheet, rect, border);
+    }
 }
 
 /// One `UIKeybinding*ListItem` row: the `DrawSettingsPanel` strip
@@ -1522,8 +1739,21 @@ fn draw_row(
     );
 
     let (title, value) = row_text(state, row.bind, state.active_mode());
-    let title_colour = row_text_color(hovering);
     let kind = row_action(row.bind);
+    let listening = state
+        .listening
+        .is_some_and(|(bind, mode)| bind == row.bind && mode == state.active_mode());
+    let title_colour = row_text_color(hovering, listening);
+    // `UIKeybindingListItem.cs:62-68`: the unbound row's VALUE dims to
+    // (80,80,80) unless it is listening (the title drew in the prior colour).
+    let value_colour = if kind == RowAction::Bind
+        && value == crate::lang::menu(195)
+        && !listening
+    {
+        crate::ui::color::tint([80, 80, 80, 255])
+    } else {
+        title_colour
+    };
     if kind != RowAction::Simple {
         item_text(
             r,
@@ -1575,7 +1805,7 @@ fn draw_row(
                 rect[0] + rect[2] - w - 10.0,
                 rect[1] + 2.0 + 6.0,
                 ROW_TEXT_SCALE,
-                title_colour,
+                value_colour,
                 &value,
             );
         }
@@ -1654,8 +1884,14 @@ pub fn click_screen(
         let max_view = content.height.max(view);
         let handle =
             crate::ui::panel::scrollbar_handle_at(l.scrollbar, view, max_view, state.scroll);
-        state.scroll =
-            crate::ui::panel::scrollbar_jump_value(l.scrollbar, view, max_view, handle[3], mouse.y);
+        if crate::ui::in_rect(mouse, handle) {
+            // `UIScrollbar.cs:130-136`: a press ON the handle arms the drag.
+            state.scroll_drag = Some((mouse.y - handle[1]).clamp(0.0, handle[3]));
+        } else {
+            // `:137-143`: a press on the track jumps, no drag latch.
+            state.scroll =
+                crate::ui::panel::scrollbar_jump_value(l.scrollbar, view, max_view, handle[3], mouse.y);
+        }
         return None;
     }
     for row in &content.rows {
@@ -1688,15 +1924,20 @@ pub fn click_screen(
                 state.click_pan_cycle(row.bind);
             }
             RowAction::Slider => {
-                let value = crate::ui::sliders::value_bar_value(
-                    [
-                        row.rect[0] + row.rect[2] - 10.0 - crate::ui::sliders::BAR_W,
-                        row.rect[1] + 10.0,
-                        crate::ui::sliders::BAR_W,
-                        crate::ui::sliders::BAR_H,
-                    ],
-                    mouse.x,
+                // `UIKeybindingSliderItem.cs:82`: the value bar's centre is
+                // `(X + W - 10, Y + 10 + 6)`; `DrawValueBar` centres it.
+                let (bar, hit) = crate::ui::sliders::value_bar_rects_at(
+                    row.rect[0] + row.rect[2] - 10.0,
+                    row.rect[1] + 10.0 + 6.0,
+                    1.0,
                 );
+                // `IngameOptions.inBar` (`:84`): only a press inside the bar's
+                // inflated hit rect grabs the lock — a click on the row's title
+                // must not teleport the value.
+                if !crate::ui::in_rect(mouse, hit) {
+                    return None;
+                }
+                let value = crate::ui::sliders::value_bar_value(bar, mouse.x);
                 match row.bind {
                     "sp18" => state.set_radial_hold_fraction(value),
                     "sp19" => state.set_inventory_move_fraction(value),
@@ -1704,11 +1945,15 @@ pub fn click_screen(
                         state.set_deadzone_slider(sp, value);
                     }
                 }
+                // `:84-95`: the in-bar press grabs `rightLock`, so the value
+                // keeps following the pointer while the button is held.
+                state.slider_lock = Some(row.bind);
             }
-            // `UIKeybindingListItem.OnClickMethod` arms `PlayerInput.ListenFor`,
-            // which the port's input capture does not model (ANALYSIS, the
-            // manage-controls row): the click is consumed, the bind stays.
-            RowAction::Bind => {}
+            // `UIKeybindingListItem.OnClickMethod` (`:28-41`) arms
+            // `PlayerInput.ListenFor`; the next key press assigns the bind.
+            RowAction::Bind => {
+                state.begin_bind(row.bind, mode);
+            }
         }
         return None;
     }
@@ -2179,6 +2424,149 @@ mod tests {
         // The Back plate.
         let p = Vec2::new(l.back[0] + l.back[2] * 0.5, l.back[1] + l.back[3] * 0.5);
         assert_eq!(click_screen(&mut s, screen, p), Some(ControlsAction::Back));
+    }
+
+    /// `UIKeybindingListItem.OnClickMethod` (`:28-41`) +
+    /// `CheckRebindingProcessKeyboard` (`PlayerInput.cs:1634-1682`): the click
+    /// arms the listening latch; the next key replaces the list, a repeat key
+    /// toggles it off, and a non-editing profile never arms.
+    #[test]
+    fn the_bind_rows_listen_and_take_the_next_key() {
+        let mut s = ManageControlsState::new();
+        assert!(s.begin_bind("Jump", InputMode::Keyboard));
+        assert_eq!(s.listening, Some(("Jump", InputMode::Keyboard)));
+        s.bind_key("X");
+        assert_eq!(s.listening, None, "the latch clears after the bind");
+        assert_eq!(s.registry.current().keys(InputMode::Keyboard, "Jump"), ["X"]);
+        // The same key toggles the trigger off (`:1646-1649`).
+        s.begin_bind("Jump", InputMode::Keyboard);
+        s.bind_key("X");
+        assert!(s.registry.current().keys(InputMode::Keyboard, "Jump").is_empty());
+        // `:30`: clicking the row already listening does not re-arm.
+        s.begin_bind("Jump", InputMode::Keyboard);
+        assert!(s.begin_bind("Jump", InputMode::Keyboard));
+        assert_eq!(s.listening, Some(("Jump", InputMode::Keyboard)));
+        // The AllowEditing gate listens for null instead (`:38`).
+        s.release_drag();
+        s.listening = None;
+        s.registry.current_mut().allow_editing = false;
+        assert!(!s.begin_bind("Jump", InputMode::Keyboard));
+        assert_eq!(s.listening, None);
+    }
+
+    /// `FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): a rebind that removes
+    /// Mouse1 from MouseLeft and leaves both mouse rows empty restores the
+    /// trio from the copyable original, so those triggers never go unbound.
+    #[test]
+    fn the_mouse_and_inventory_trio_is_never_left_unbound() {
+        let mut s = ManageControlsState::new();
+        let original_mouse_left = s
+            .registry
+            .original("Redigit's Pick")
+            .keys(InputMode::Keyboard, "MouseLeft")
+            .to_vec();
+        let original_inventory = s
+            .registry
+            .original("Redigit's Pick")
+            .keys(InputMode::Keyboard, "Inventory")
+            .to_vec();
+        assert_eq!(original_mouse_left, ["Mouse1"]);
+        assert_eq!(original_inventory, ["Escape"]);
+        // The shared-key conflict pass empties both mouse rows, then the
+        // restore arm refills them from the original.
+        s.registry.current_mut().input_modes[0]
+            .insert("MouseLeft".into(), vec!["Mouse1".into()]);
+        s.registry.current_mut().input_modes[0]
+            .insert("MouseRight".into(), vec!["Mouse1".into()]);
+        s.registry.current_mut().input_modes[0]
+            .insert("Inventory".into(), Vec::new());
+        s.fix_derped_rebinds();
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "MouseLeft"),
+            ["Mouse1"]
+        );
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "MouseRight"),
+            ["Mouse2"]
+        );
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "Inventory"),
+            ["Escape"]
+        );
+    }
+
+    /// `UIScrollbar.LeftMouseDown`/`DrawSelf` (`UIScrollbar.cs:109-143`): a
+    /// press on the handle latches the drag; moving the held pointer follows
+    /// it instead of jumping; the release clears (`:145-149`).
+    #[test]
+    fn the_scrollbar_handle_drags_instead_of_jumping() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, &s);
+        let c = place(&s, l.list);
+        let max = scroll_max(&c, l.list);
+        s.scroll = max * 0.5;
+        let handle = crate::ui::panel::scrollbar_handle_at(
+            l.scrollbar,
+            l.list[3].max(1.0),
+            c.height.max(l.list[3].max(1.0)),
+            s.scroll,
+        );
+        let press = Vec2::new(handle[0] + 2.0, handle[1] + handle[3] * 0.5);
+        click_screen(&mut s, screen, press);
+        assert!(s.scroll_drag.is_some(), "the press on the handle latches");
+        let mid = s.scroll;
+        s.drag(
+            screen,
+            Vec2::new(press.x, press.y + handle[3] * 3.0),
+            true,
+        );
+        assert!(s.scroll > mid, "the held handle follows the pointer down");
+        assert!(s.scroll <= max);
+        s.release_drag();
+        assert_eq!(s.scroll_drag, None);
+        // A press on the TRACK (not the handle) jumps with no latch.
+        s.scroll = 0.0;
+        let below = Vec2::new(l.scrollbar[0] + 2.0, l.scrollbar[1] + l.scrollbar[3] - 2.0);
+        click_screen(&mut s, screen, below);
+        assert_eq!(s.scroll_drag, None);
+        assert!(s.scroll > 0.0);
+    }
+
+    /// `UIKeybindingSliderItem.cs:84-95`: a press in the bar grabs the row's
+    /// lock; the held pointer then rewrites the value every move (the drag
+    /// semantics the slider previously lacked).
+    #[test]
+    fn the_slider_row_drags_after_the_press() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        s.click_gamepad_tab(); // the advanced group carries sp3
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, &s);
+        let c = place(&s, l.list);
+        let max = scroll_max(&c, l.list);
+        let row = c
+            .rows
+            .iter()
+            .find(|r| r.bind == "sp3")
+            .expect("the triggers deadzone slider");
+        s.scroll = (row.rect[1] - l.list[1] - 100.0).clamp(0.0, max);
+        let c = place(&s, l.list);
+        let row = c.rows.iter().find(|r| r.bind == "sp3").unwrap();
+        let (bar, _) = crate::ui::sliders::value_bar_rects_at(
+            row.rect[0] + row.rect[2] - 10.0,
+            row.rect[1] + 16.0,
+            1.0,
+        );
+        let press = Vec2::new(bar[0] + bar[2] * 0.25, bar[1] + bar[3] * 0.5);
+        click_screen(&mut s, screen, press);
+        assert_eq!(s.slider_lock, Some("sp3"));
+        assert!((s.registry.current().triggers_deadzone - 0.25).abs() < 0.02);
+        s.drag(screen, Vec2::new(bar[0] + bar[2] * 0.8, press.y), true);
+        assert!((s.registry.current().triggers_deadzone - 0.8).abs() < 0.02);
+        s.release_drag();
+        assert_eq!(s.slider_lock, None);
     }
 
     /// The row label table (`CreatePanel`, `:435-692`): the special rows carry

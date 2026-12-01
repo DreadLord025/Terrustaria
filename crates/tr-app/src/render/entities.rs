@@ -411,10 +411,15 @@ pub(crate) struct NpcAssets {
     /// shared one sheet across a whole family (see [`Self::npc_sheet`]).
     pub(crate) npc_sheets: std::collections::HashMap<u16, BgTex>,
     /// W4-d125 draw phase: the HallowBoss arm's halo ring (`Extra_188`,
-    /// `Main.cs:26635-26639`) — the four phase-2 glow copies. The five
-    /// tall overlay strips (Extra_157/158/159/160/187) stay deferred
-    /// (the atlas headroom, research/309 §2); their draws skip.
+    /// `Main.cs:26635-26639`) — the four phase-2 glow copies.
     pub(crate) empress_halo: Option<BgTex>,
+    /// fix15 H35 — `Extra_159` (11-frame wings, `Main.cs:26477-26478`/
+    /// `:26596`, drawn at `scale * 2`) and `Extra_187` (8-frame phase-2
+    /// wings, `:26578`/`:26624-26630`). The arms Extra_158/160 and the
+    /// shader body copy Extra_157 remain deferred (the shader pass is not
+    /// in the decompile, and the arm pair still overflows the solo page).
+    pub(crate) empress_wings: Option<BgTex>,
+    pub(crate) empress_phase2_wings: Option<BgTex>,
     /// `NPC_390` — the Scutlix ray rider (5 frames of 18x40), `NPC_391` —
     /// the Scutlix carrier (6 frames of 60x40).
     pub(crate) scutlix_rider: Option<BgTex>,
@@ -474,7 +479,8 @@ pub(crate) struct NpcAssets {
     /// `NPC_548` — the Etheria Crystal (40x40).
     pub(crate) tavern: Option<BgTex>,
     pub(crate) crystal: Option<BgTex>,
-    /// `NPC_422` — the Ancient Cultist (1-frame strip of 130x270).
+    /// `NPC_439` — the Lunatic Cultist (`NPCID.CultistBoss`): a 46x1024
+    /// strip of sixteen 46x64 rows (`Main.npcFrameCount[439]` = 16).
     pub(crate) cultist: Option<BgTex>,
     /// `NPC_493/507/517/422` — the four Lunar pillars (single-frame
     /// 174x364 sheets — the frame overhangs the 130x270 box on every
@@ -507,8 +513,15 @@ pub(crate) struct NpcAssets {
     pub(crate) glow_nebula: Option<BgTex>,
     pub(crate) glow_vortex: Option<BgTex>,
     pub(crate) glow_solar: Option<BgTex>,
-    /// `NPC_212-216` — the pirate strips (16/20 frames of 18x40).
+    /// `NPC_212-216` — the pirate strips (Deckhand 40x896/16, CaptainsMate
+    /// 60x896/16, Archer+Corsair+Captain 60x1200/20; the vanilla hitbox is
+    /// the 18x40 walker box, the ART frame is the full row).
+    /// fix15 H36 — one sheet per kind (the v1 shared NPC_212 across the four
+    /// non-captains and drew the 18x40 box as the quad).
     pub(crate) pirates: Option<BgTex>,
+    pub(crate) pirate_mate: Option<BgTex>,
+    pub(crate) pirate_archer: Option<BgTex>,
+    pub(crate) pirate_corsair: Option<BgTex>,
     pub(crate) pirate_captain: Option<BgTex>,
     /// `NPC_26/27/28/111` — the invasion fighters (16/21-frame humanoid
     /// strips; the port renders the 16-frame family shape the zombie arm
@@ -1033,6 +1046,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
             })
             .collect(),
         empress_halo: npc_tex(atlas, "Extra_188"),
+        empress_wings: npc_tex(atlas, "Extra_159"),
+        empress_phase2_wings: npc_tex(atlas, "Extra_187"),
         prime_eyes: npc_tex(atlas, "Bone_Eyes"),
         bone_laser: npc_tex(atlas, "Bone_Laser"),
         pumpking_arm: npc_tex(atlas, "PumpkingArm"),
@@ -1087,7 +1102,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         dd2_ogres: npc_tex(atlas, "NPC_576"),
         tavern: npc_tex(atlas, "NPC_550"),
         crystal: npc_tex(atlas, "NPC_548"),
-        cultist: npc_tex(atlas, "NPC_422"),
+        cultist: npc_tex(atlas, "NPC_439"),
         tower_stardust: npc_tex(atlas, "NPC_493"),
         tower_nebula: npc_tex(atlas, "NPC_507"),
         tower_solar: npc_tex(atlas, "NPC_517"),
@@ -1101,6 +1116,9 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         glow_vortex: npc_tex(atlas, "Glow_149"),
         glow_solar: npc_tex(atlas, "Glow_162"),
         pirates: npc_tex(atlas, "NPC_212"),
+        pirate_mate: npc_tex(atlas, "NPC_213"),
+        pirate_archer: npc_tex(atlas, "NPC_214"),
+        pirate_corsair: npc_tex(atlas, "NPC_215"),
         pirate_captain: npc_tex(atlas, "NPC_216"),
         goblin_thief: npc_tex(atlas, "NPC_27"),
         goblin_warrior: npc_tex(atlas, "NPC_28"),
@@ -1202,6 +1220,24 @@ fn queen_slime_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     let span = (tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]);
     let (du, dv) = (span.0 / 2.0, span.1 / 16.0);
     let (col, row) = (cell / 16, cell % 16);
+    let (c, r) = (col as f32, row as f32);
+    [
+        tex.uv[0] + du * c,
+        tex.uv[1] + dv * r,
+        tex.uv[0] + du * (c + 1.0),
+        tex.uv[1] + dv * (r + 1.0),
+    ]
+}
+
+/// fix15 H36 — the Dark Mage's 5x9 grid cell (`Main.cs:23890`'s
+/// `value.Frame(5, 9, frame.Y / 9, frame.Y % 9)`): NPC_564/565 are 600x972
+/// sheets, 5 columns x 9 rows of 120x108 cells; the cell index rides
+/// `npc.frame` (0..44, the `FindFrame` case 564/565 `y3` ladder,
+/// `NPC.cs:67998-68420`).
+fn dark_mage_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
+    let span = (tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]);
+    let (du, dv) = (span.0 / 5.0, span.1 / 9.0);
+    let (col, row) = (cell / 9, cell % 9);
     let (c, r) = (col as f32, row as f32);
     [
         tex.uv[0] + du * c,
@@ -1763,11 +1799,11 @@ fn npc_anchor_nudge_x(n: &Npc) -> f32 {
 /// anchor (`vector = Center - screenPos`, `:26474`), the GetAlpha 636
 /// tint (`NPC.cs:93501-93505`), the state white-lerp/fade factors, the
 /// phase-2 halo ring (Extra_188, four copies at the pulsing radius) and
-/// the body draw. The five tall overlay strips (the arms Extra_158/160,
-/// the wings Extra_159/187, the shader body copy Extra_157) and the
-/// state-8/9/10 ghost rings are DEFERRED with their sheets (the atlas
-/// headroom, research/309 §2 — the pure geometry lives in
-/// `empress_draw.rs` for the repack wave's wiring).
+/// the body draw. fix15 H35 wires the wings (`Extra_159`'s 11-row strip at
+/// `scale * 2` and the phase-2 `Extra_187` 8-row strip + its four glow
+/// ghosts). The arm pair Extra_158/160 and the shader body copy Extra_157
+/// remain deferred (the shader pass is not in the decompile; the arms still
+/// overflow the solo page), as do the state-8/9/10 ghost rings.
 fn draw_empress(
     r: &mut SpriteRenderer,
     assets: &NpcAssets,
@@ -1820,12 +1856,97 @@ fn draw_empress(
     let (num4, num7, _num8, _num9, _num5, _num6) =
         ed::hallow_boss_state_factors(n.ai[0], n.ai[1]);
     let body = ed::hallow_boss_body_color(alpha_color, num7);
-    let body_tint = [
+    // `:26595` — `color *= num4` lands BEFORE the wing/blob draws and the
+    // body draw (`:26596`/`:26632`). `num4` is 1 outside the ghost states.
+    let mut body_tint = [
         body[0] as f32 / 255.0,
         body[1] as f32 / 255.0,
         body[2] as f32 / 255.0,
         body[3] as f32 / 255.0,
     ];
+    for ch in body_tint.iter_mut() {
+        *ch *= num4;
+    }
+    let rot = n.rotation;
+    let (s, co) = rot.sin_cos();
+    let phase2 = n.ai[3] == 1.0 || n.ai[3] == 3.0;
+    // `:26611-26621` — the glow colour (the halo ring and the phase-2 wing
+    // ghosts both read it).
+    let glow = ed::empress_glow_color(global_time, enraged, num4, opacity);
+    let glow_tint = [
+        glow[0] as f32 / 255.0,
+        glow[1] as f32 / 255.0,
+        glow[2] as f32 / 255.0,
+        glow[3] as f32 / 255.0,
+    ];
+    let pulse = ed::empress_glow_pulse(global_time);
+    // `:26477-26478`/`:26596` — the wings/aura: `Extra_159`'s 11-frame
+    // strip, `Frame(1, 11, 0, localAI[0]/4 % 11)`, drawn at the NPC centre
+    // with `origin = frame.Size()/2` and `scale * 2` (the wings overhang
+    // the body on both sides). The v1 skipped the sheet, so she had no
+    // wings at all (bug H35).
+    if let Some(wings) = assets.empress_wings.as_ref() {
+        let wfh = wings.h / 11.0;
+        let row = ed::hallow_boss_wing_frame(n.local_ai[0], 11).max(0) as u32;
+        let wuv = flip_uv(npc_frame_uv(wings, wfh, row), n.sprite_dir > 0);
+        let wsize = [wings.w * 2.0 * n.scale, wfh * 2.0 * n.scale];
+        let worigin = [wsize[0] * 0.5, wsize[1] * 0.5];
+        let tl = [vector[0] - worigin[0], vector[1] - worigin[1]];
+        let rtl = [
+            tl[0] + worigin[0] - (worigin[0] * co - worigin[1] * s),
+            tl[1] + worigin[1] - (worigin[0] * s + worigin[1] * co),
+        ];
+        r.push_sprite_rot(
+            snap_to_screen(rtl, camera, zoom, screen),
+            wsize,
+            wuv,
+            body_tint,
+            rot,
+        );
+    }
+    // `:26622-26631` — the phase-2 `Extra_187` 8-frame wings (the primary
+    // draw + four pulsing ghost copies, `origin = halfSize`, `scale` 1).
+    if phase2 {
+        if let Some(p2) = assets.empress_phase2_wings.as_ref() {
+            let fh = p2.h / 8.0;
+            let row = ed::hallow_boss_wing_frame(n.local_ai[0], 8).max(0) as u32;
+            let uv = flip_uv(npc_frame_uv(p2, fh, row), n.sprite_dir > 0);
+            let psize = [p2.w * n.scale, fh * n.scale];
+            let phalf = [tex.w * 0.5 * n.scale, frame_h * 0.5 * n.scale];
+            // The primary copy (`:26626`) with the body colour.
+            let tl = [vector[0] - phalf[0], vector[1] - phalf[1]];
+            let rtl = [
+                tl[0] + phalf[0] - (phalf[0] * co - phalf[1] * s),
+                tl[1] + phalf[1] - (phalf[0] * s + phalf[1] * co),
+            ];
+            r.push_sprite_rot(
+                snap_to_screen(rtl, camera, zoom, screen),
+                psize,
+                uv,
+                body_tint,
+                rot,
+            );
+            // The four glow ghosts (`:26629`) at the halo radius.
+            let mut num16 = 0.0f32;
+            while num16 < 1.0 {
+                let off = ed::empress_halo_offset(rot, num16, pulse);
+                let pos = [vector[0] + off[0], vector[1] + off[1]];
+                let tl = [pos[0] - phalf[0], pos[1] - phalf[1]];
+                let rtl = [
+                    tl[0] + phalf[0] - (phalf[0] * co - phalf[1] * s),
+                    tl[1] + phalf[1] - (phalf[0] * s + phalf[1] * co),
+                ];
+                r.push_sprite_rot(
+                    snap_to_screen(rtl, camera, zoom, screen),
+                    psize,
+                    uv,
+                    glow_tint,
+                    rot,
+                );
+                num16 += 0.25;
+            }
+        }
+    }
     // The body draw (`:26632`): the frame at Centre with origin =
     // halfSize, rotation = npc.rotation, the spriteDirection flip
     // (`Main.cs:23124-23128`). The port's push_sprite_rot pivots the
@@ -1834,17 +1955,10 @@ fn draw_empress(
     let uv = flip_uv(npc_frame_uv(tex, frame_h, n.frame()), n.sprite_dir > 0);
     let origin = [size[0] * 0.5, size[1] * 0.5];
     let top_left = [vector[0] - origin[0], vector[1] - origin[1]];
-    let rot = n.rotation;
-    let (s, co) = rot.sin_cos();
     let rotated_tl = [
         top_left[0] + origin[0] - (origin[0] * co - origin[1] * s),
         top_left[1] + origin[1] - (origin[0] * s + origin[1] * co),
     ];
-    // The phase-2 halo ring (`:26633-26640`): Extra_188 drawn FOUR times
-    // at the pulsing radius BEFORE the body's own overlays — the C#
-    // draws the body first (`:26632`) then the ring; the port keeps that
-    // order (the ring is additive, A=0, so the order is pixel-neutral
-    // against the body but kept for the ledger).
     r.push_sprite_rot(
         snap_to_screen(rotated_tl, camera, zoom, screen),
         size,
@@ -1852,17 +1966,8 @@ fn draw_empress(
         body_tint,
         rot,
     );
-    let phase2 = n.ai[3] == 1.0 || n.ai[3] == 3.0;
     if phase2 {
         if let Some(halo) = assets.empress_halo.as_ref() {
-            let glow = ed::empress_glow_color(global_time, enraged, num4, opacity);
-            let glow_tint = [
-                glow[0] as f32 / 255.0,
-                glow[1] as f32 / 255.0,
-                glow[2] as f32 / 255.0,
-                glow[3] as f32 / 255.0,
-            ];
-            let pulse = ed::empress_glow_pulse(global_time);
             // Extra_188 is a single 166x174 frame (`value10`, no Frame()
             // call — the whole sheet, `:26638`'s null source rect).
             let hsize = [halo.w, halo.h];
@@ -1887,8 +1992,11 @@ fn draw_empress(
             }
         }
     }
-    // The body quad + up to four halo copies (the phase-2 ring).
-    1 + if phase2 && assets.empress_halo.is_some() { 4 } else { 0 }
+    // The body quad + the Extra_159 wings + the phase-2 Extra_187 pair
+    // (primary + four ghosts) + the four Extra_188 halo copies.
+    1 + u32::from(assets.empress_wings.is_some())
+        + if phase2 && assets.empress_phase2_wings.is_some() { 5 } else { 0 }
+        + if phase2 && assets.empress_halo.is_some() { 4 } else { 0 }
 }
 
 /// The generic NPC anchor (`Main.cs:25453-25514`) for a sheet-only draw:
@@ -3227,11 +3335,6 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::FlyingDutchmanCannon
             | NpcKind::MartianWalker
             | NpcKind::AncientCultist
-            | NpcKind::PirateDeckhand
-            | NpcKind::PirateCaptainsMate
-            | NpcKind::PirateArcher
-            | NpcKind::PirateCorsair
-            | NpcKind::PirateCaptain
             | NpcKind::DD2DarkMage
             | NpcKind::DD2DarkMageT3
             | NpcKind::DD2Betsy
@@ -4581,13 +4684,23 @@ pub(crate) fn draw_npcs(
             NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3 => {
                 generic_anchor(assets.dd2_skeletons.as_ref(), 9, n, w, h)
             }
-            // The Dark Mage: the 20-frame NPC_564 strip over the 34x62 frames.
-            NpcKind::DD2DarkMage => (
-                assets.dark_mage.as_ref(),
-                assets.dark_mage.as_ref().map_or(62.0, |t| t.h / 20.0),
-                [34.0, 62.0],
-                [n.x, n.y],
-            ),
+            // fix15 H36 — the Dark Mage: NPC_564 is a 600x972 5x9 GRID (120x108
+            // cells, `Main.npcFrameCount[564]` = 9 rows, the dedicated arm
+            // `Main.cs:23886-23935` draws `Frame(5, 9, frame/9, frame%9)`).
+            // The v1 divided by the 20-row wyvern count and drew a 34x62
+            // corner quad — a fifth-height slice of the wrong cell.
+            NpcKind::DD2DarkMage => {
+                let fw = assets.dark_mage.as_ref().map_or(120.0, |t| t.w / 5.0);
+                let fh = assets.dark_mage.as_ref().map_or(108.0, |t| t.h / 9.0);
+                let ox = if n.sprite_dir == 1 { 52.0 } else { fw - 52.0 };
+                (
+                    assets.dark_mage.as_ref(),
+                    fh,
+                    [fw, fh],
+                    // `Bottom - screenPos` with `origin = (ox, fh - 10)`.
+                    [n.x + w * 0.5 - ox, n.y + h - (fh - 10.0)],
+                )
+            }
             // Betsy: the 11-frame NPC_551 strip over the 190x90 frames.
             NpcKind::DD2Betsy => (
                 assets.betsy.as_ref(),
@@ -4619,12 +4732,17 @@ pub(crate) fn draw_npcs(
                 [38.0, 38.0],
                 [n.x, n.y],
             ),
-            NpcKind::DD2DarkMageT3 => (
-                assets.dark_mage_t3.as_ref(),
-                assets.dark_mage_t3.as_ref().map_or(62.0, |t| t.h / 20.0),
-                [34.0, 62.0],
-                [n.x, n.y],
-            ),
+            NpcKind::DD2DarkMageT3 => {
+                let fw = assets.dark_mage_t3.as_ref().map_or(120.0, |t| t.w / 5.0);
+                let fh = assets.dark_mage_t3.as_ref().map_or(108.0, |t| t.h / 9.0);
+                let ox = if n.sprite_dir == 1 { 52.0 } else { fw - 52.0 };
+                (
+                    assets.dark_mage_t3.as_ref(),
+                    fh,
+                    [fw, fh],
+                    [n.x + w * 0.5 - ox, n.y + h - (fh - 10.0)],
+                )
+            }
             NpcKind::DD2WitherBeastT3 => (
                 assets.wither_beast_t3.as_ref(),
                 assets.wither_beast_t3.as_ref().map_or(40.0, |t| t.h / 17.0),
@@ -4663,13 +4781,22 @@ pub(crate) fn draw_npcs(
                 [40.0, 40.0],
                 [n.x, n.y],
             ),
-            // The cultist: the 1-frame NPC_422 strip over the 130x270 frames.
-            NpcKind::AncientCultist => (
-                assets.cultist.as_ref(),
-                assets.cultist.as_ref().map_or(270.0, |t| t.h),
-                [130.0, 270.0],
-                [n.x, n.y],
-            ),
+            // The Lunatic Cultist: NPC_439's sixteen 46x64 rows
+            // (`Main.npcFrameCount[439]` = 16, `Main.cs:67127`; the dedicated
+            // arm `Main.cs:24519-24584` draws the frame at `Center` with
+            // `origin = halfSize`). The v1 stood him on NPC_422's
+            // (LunarTowerVortex) 174x364 art with a 130x270 quad — the bug
+            // was a TOWER sprite attacking.
+            NpcKind::AncientCultist => {
+                let fw = assets.cultist.as_ref().map_or(46.0, |t| t.w);
+                let fh = assets.cultist.as_ref().map_or(64.0, |t| t.h / 16.0);
+                (
+                    assets.cultist.as_ref(),
+                    fh,
+                    [fw, fh],
+                    [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+                )
+            }
             // The four pillars: `Main.cs:24159-24263`'s dedicated arm
             // centres the single 174x364 frame on the NPC's Centre with
             // `origin = halfSize` (the generic bottom anchor would sink
@@ -4773,24 +4900,28 @@ pub(crate) fn draw_npcs(
                 [34.0, 110.0],
                 [n.x, n.y],
             ),
-            // The pirates: the 16/20-frame strips over the 18x40 frames
-            // (the Captain's 20-frame sheet rides NPC_216).
-            NpcKind::PirateDeckhand
-            | NpcKind::PirateCaptainsMate
-            | NpcKind::PirateArcher
-            | NpcKind::PirateCorsair
-            | NpcKind::PirateCaptain => {
-                let (tex, frames) = if n.kind == NpcKind::PirateCaptain {
-                    (assets.pirate_captain.as_ref(), 20.0)
-                } else {
-                    (assets.pirates.as_ref(), 16.0)
-                };
-                (
-                    tex,
-                    tex.map_or(40.0, |t| t.h / frames),
-                    [18.0, 40.0],
-                    [n.x, n.y],
-                )
+            // fix15 H36 — the pirates draw their OWN sheets at the art row
+            // size: Deckhand NPC_212 40x896 (16 rows of 40x56), CaptainsMate
+            // NPC_213 60x896 (16 rows of 60x56), Archer NPC_214 /
+            // Corsair NPC_215 / Captain NPC_216 60x1200 (20 rows of 60x60).
+            // `Main.npcFrameCount[212..216]` (Main.cs:67105) is the divisor.
+            // The generic centred anchor (the C# default key, `Main.cs:25511`)
+            // replaces the old corner-parked 18x40 box that cropped the art
+            // to a sixth of its size (the H36 "too small" bug).
+            NpcKind::PirateDeckhand => {
+                generic_anchor(assets.pirates.as_ref(), 16, n, w, h)
+            }
+            NpcKind::PirateCaptainsMate => {
+                generic_anchor(assets.pirate_mate.as_ref(), 16, n, w, h)
+            }
+            NpcKind::PirateArcher => {
+                generic_anchor(assets.pirate_archer.as_ref(), 20, n, w, h)
+            }
+            NpcKind::PirateCorsair => {
+                generic_anchor(assets.pirate_corsair.as_ref(), 20, n, w, h)
+            }
+            NpcKind::PirateCaptain => {
+                generic_anchor(assets.pirate_captain.as_ref(), 20, n, w, h)
             }
             // The Destroyer: the single-frame 48x48 sheet.
                         // NPC_134 is 50x102 — one frame (`Main.npcFrameCount[134]` = 1, no
@@ -7133,6 +7264,12 @@ pub(crate) fn draw_npcs(
             // colour picks the COLUMN on the 8-wide single-row strip
             // (the frame index the FindFrame case wrote).
             flip_uv(balloon_frame_uv(tex, n.frame()), flip_dir > 0)
+        } else if matches!(n.kind, NpcKind::DD2DarkMage | NpcKind::DD2DarkMageT3) {
+            // fix15 H36 — the dedicated `Frame(5, 9, frame/9, frame%9)`
+            // grid (`Main.cs:23890`) + the arm's `spriteEffects ^
+            // FlipHorizontally` (`:23935`, cancelling the generic flip when
+            // `spriteDirection == 1`).
+            flip_uv(dark_mage_frame_uv(tex, n.frame()), flip_dir != 1)
         } else {
             flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir > 0)
         };
@@ -8181,8 +8318,19 @@ mod anchor_tests {
             crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_188"),
             "Extra_188 (the halo ring) must be packed"
         );
+        // fix15 H35 — the wings are packed too (the multi-page atlas).
+        assert!(
+            crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_159"),
+            "Extra_159 (the wings) must be packed"
+        );
+        assert!(
+            crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_187"),
+            "Extra_187 (the phase-2 wings) must be packed"
+        );
         let assets = NpcAssets::default();
         assert!(assets.empress_halo.is_none(), "the empty set guards None");
+        assert!(assets.empress_wings.is_none());
+        assert!(assets.empress_phase2_wings.is_none());
         // The kind is OUT of the generic-anchor set (the dedicated arm
         // computes its own Centre position, the Deerclops precedent).
         assert!(!uses_generic_anchor(NpcKind::EmpressOfLight));
@@ -8194,6 +8342,60 @@ mod anchor_tests {
         let src = include_str!("entities.rs");
         assert!(src.contains("draw_empress(r, assets, n, &c"), "the arm call");
         assert!(src.contains("empress_halo: npc_tex(atlas, \"Extra_188\")"));
+        assert!(src.contains("empress_wings: npc_tex(atlas, \"Extra_159\")"));
+        assert!(src.contains("empress_phase2_wings: npc_tex(atlas, \"Extra_187\")"));
+    }
+
+    /// fix15 H34/H36 — the sheet/kind mappings the owner's playtest caught:
+    /// the Lunatic Cultist draws NPC_439 (not the Vortex tower's NPC_422),
+    /// the Dark Mage decodes the 5x9 grid, and every pirate sits on the
+    /// centred anchor at the real art row size.
+    #[test]
+    fn fix15_the_cultist_dark_mage_and_pirate_mappings() {
+        // H34: `NPCID.CultistBoss` 439 owns NPC_439 (46x1024 = 16 rows of
+        // 46x64, `Main.cs:67127`); the tower's 422 is a different sheet.
+        assert_eq!(texture_net_id(NpcKind::AncientCultist), 439);
+        assert_eq!(npc_rows(439), 16);
+        assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"NPC_439"));
+        assert_eq!(NpcKind::AncientCultist.size(), (24.0, 50.0));
+
+        // H36 Dark Mage: 564/565 are 5x9 grids (`Main.cs:23890`).
+        assert_eq!(npc_rows(564), 9);
+        assert_eq!(npc_rows(565), 9);
+        let s = sheet(600.0, 972.0);
+        let uv = dark_mage_frame_uv(&s, 0);
+        assert!((uv[0] - 0.0).abs() < 1e-5 && (uv[1] - 0.0).abs() < 1e-5);
+        assert!((uv[2] - 0.2).abs() < 1e-5, "one of five columns");
+        assert!((uv[3] - 1.0 / 9.0).abs() < 1e-5, "one of nine rows");
+        // Cell 10 = column 1, row 1 (`frame / 9`, `frame % 9`).
+        let uv = dark_mage_frame_uv(&s, 10);
+        assert!((uv[0] - 0.2).abs() < 1e-5 && (uv[2] - 0.4).abs() < 1e-5);
+        assert!((uv[1] - 1.0 / 9.0).abs() < 1e-5);
+
+        // H36 pirates: the real rows divide 212/213 (16) and 214-216 (20),
+        // and the four non-captain kinds now have their own packed sheets.
+        assert_eq!(npc_rows(212), 16);
+        assert_eq!(npc_rows(213), 16);
+        assert_eq!(npc_rows(214), 20);
+        assert_eq!(npc_rows(215), 20);
+        assert_eq!(npc_rows(216), 20);
+        for id in [212u16, 213, 214, 215, 216] {
+            assert!(
+                crate::assets::STATIC_SHEET_NAMES.contains(&format!("NPC_{id}").as_str()),
+                "NPC_{id} must be packed"
+            );
+        }
+        // The centred generic anchor is the C# default draw; the old
+        // corner-parked 18x40 box cropped the 40x56 / 60x60 art.
+        for kind in [
+            NpcKind::PirateDeckhand,
+            NpcKind::PirateCaptainsMate,
+            NpcKind::PirateArcher,
+            NpcKind::PirateCorsair,
+            NpcKind::PirateCaptain,
+        ] {
+            assert!(uses_generic_anchor(kind), "{kind:?} generic anchor");
+        }
     }
 
     /// W4-g12 doc-sweep: the wave-A slimes' `NPC.scale` rows

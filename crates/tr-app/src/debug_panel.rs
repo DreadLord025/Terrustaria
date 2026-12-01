@@ -118,9 +118,9 @@ const BOSS_LIST: &[(NpcKind, &str, &str)] = &[
     (NpcKind::Plantera, "Plantera", "NPC_262"),
     (NpcKind::Golem, "Golem", "NPC_245"),
     (NpcKind::DukeFishron, "Duke Fishron", "NPC_370"),
-    // `NPCID.CultistBoss` is 439; the port ships no NPC_439 sheet, so the icon
-    // stands on the documented NPC_422 stand-in (the draw's own arm).
-    (NpcKind::AncientCultist, "Lunatic Cultist", "NPC_422"),
+    // fix15 H34 — `NPCID.CultistBoss` 439 owns NPC_439 (46x1024, sixteen
+    // 46x64 rows); the old row stood on NPC_422's Vortex-tower art.
+    (NpcKind::AncientCultist, "Lunatic Cultist", "NPC_439"),
     (NpcKind::EmpressOfLight, "Empress of Light", "NPC_636"),
     // `Main.cs:64992`'s `SpawnOnPlayer(…, 398)` — the core spawns the head and
     // the two hands on its own first ticks.
@@ -270,9 +270,34 @@ fn fill(r: &mut SpriteRenderer, rect: [f32; 4], c: [f32; 4]) {
     r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, c);
 }
 
+/// The row background under the text: `None` keeps the panel's own `BG` fill
+/// (the vanilla-style plain list), `Some(SEL)` marks the keyboard-focused row.
+///
+/// There is deliberately **no zebra striping**: the old `[1, 1, 1, 0.035]`
+/// every-other-row fill was not a subtle grey. The UI batch blends
+/// premultiplied (`src_factor = One`, `tr-render/src/sprite.rs`'s
+/// `BlendMode::AlphaBlend`), so a near-1.0 white RGB with a tiny alpha
+/// composites as a near-white row — the white `W` text then vanished on every
+/// second row (the 2026-11-30 playtest bug 43).
+fn row_bg(focused: bool) -> Option<[f32; 4]> {
+    focused.then_some(SEL)
+}
+
+/// The first-frame source rect for a row icon. The table's legacy thumbnails
+/// sample a 100x100 square; fix15 H34's cultist strip is only 46 px wide and
+/// sixteen rows tall, so a 100x100 read would spill into the atlas neighbours
+/// (and 1.5 frames down). NPC_439 samples exactly one 46x64 frame.
+fn icon_frame(sheet_name: &str) -> (f32, f32) {
+    match sheet_name {
+        "NPC_439" => (46.0, 64.0),
+        _ => (100.0, 100.0),
+    }
+}
+
 /// Draws the item/NPC icon from the atlas (the 18x18 thumbnail).
 fn icon(r: &mut SpriteRenderer, sheet_name: &str, x: f32, y: f32, size: f32) {
-    if let Some(uv) = r.uv(sheet_name, 0.0, 0.0, 100.0, 100.0) {
+    let (fw, fh) = icon_frame(sheet_name);
+    if let Some(uv) = r.uv(sheet_name, 0.0, 0.0, fw, fh) {
         r.push_sprite([x, y], [size, size], uv, [1.0; 4]);
     }
 }
@@ -429,12 +454,10 @@ pub fn draw(
     for (idx, y) in &rows {
         let idx = *idx;
         let y = *y;
-        // Alternating stripes + the focused row's accent.
-        if idx % 2 == 1 {
-            fill(r, [l.list[0], y, l.list[2], ROW_H], [1.0, 1.0, 1.0, 0.035]);
-        }
-        if panel.focus == Some(idx) {
-            fill(r, [l.list[0], y, l.list[2], ROW_H], SEL);
+        // The focused row's accent only; every other row stays on the panel
+        // BG (the plain list style — see [`row_bg`]).
+        if let Some(bg) = row_bg(panel.focus == Some(idx)) {
+            fill(r, [l.list[0], y, l.list[2], ROW_H], bg);
             fill(r, [l.list[0], y, 3.0, ROW_H], C);
         }
         match panel.tab {
@@ -1281,6 +1304,20 @@ mod tests {
         assert_eq!(app.debug_panel.scroll, 3.0);
     }
 
+    /// Bug 43 — the list rows are plain: only the focused row gets the `SEL`
+    /// background, no zebra stripe. The removed `[1,1,1,0.035]` fill was a
+    /// near-white row under the premultiplied UI blend (src factor `One`),
+    /// so the white `W` row text was unreadable on every second row.
+    #[test]
+    fn bug43_the_list_rows_are_plain_with_only_the_focus_accent() {
+        assert_eq!(row_bg(true), Some(SEL), "the focused row keeps the accent");
+        assert_eq!(
+            row_bg(false),
+            None,
+            "unfocused rows keep the panel BG (no alternating white stripe)"
+        );
+    }
+
     #[test]
     fn s1_e_29_the_click_outside_the_panel_falls_through() {
         let mut app = flow_app();
@@ -1746,6 +1783,23 @@ mod tests {
                 "{name} ({kind:?}) has a bad atlas sheet {sheet:?}"
             );
         }
+    }
+
+    /// fix15 H34 follow-up — the Cultist row samples its OWN 46x1024 sheet
+    /// (`NPCID.CultistBoss` 439), one 46x64 frame, not the old 100x100 square
+    /// read of the Vortex tower's NPC_422 art.
+    #[test]
+    fn the_cultist_row_uses_its_own_sheet_and_frame() {
+        let row = BOSS_LIST
+            .iter()
+            .find(|(kind, _, _)| *kind == NpcKind::AncientCultist)
+            .expect("the cultist row");
+        assert_eq!(row.2, "NPC_439");
+        assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"NPC_439"));
+        assert_eq!(icon_frame("NPC_439"), (46.0, 64.0));
+        // The legacy rows keep the 100x100 thumbnail; the special case is
+        // scoped to the narrow cultist strip.
+        assert_eq!(icon_frame("NPC_422"), (100.0, 100.0));
     }
 
     /// S1-E-37: the goblin row's label names whichever army is live — the C#

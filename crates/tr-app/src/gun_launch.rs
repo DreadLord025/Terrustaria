@@ -251,11 +251,17 @@ pub(crate) fn fire(
     let owner = app.local_id as u8;
     for shot in shots {
         let dmg = shot.damage.unwrap_or(damage);
+        // `Projectile.NewProjectile` (`Projectile.cs:10875-10877`): the
+        // `X`/`Y` arguments are the spawn CENTRE (`position = X - w/2,
+        // Y - h/2`); the pool's seam takes the top-left, so convert here
+        // exactly like the C#. Every `Shot` above carries the C# centre.
+        let (half_w, half_h) = crate::projectile::proj_data(shot.kind)
+            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
         let slot = app.projectiles.spawn_with_data_owned(
             shot.kind,
             owner,
-            shot.x,
-            shot.y,
+            shot.x - half_w,
+            shot.y - half_h,
             shot.vx,
             shot.vy,
             dmg,
@@ -575,10 +581,17 @@ mod tests {
         assert_eq!(shots.len(), 1, "one musket ball");
         assert_eq!(shots[0].kind, 14);
         assert_eq!(app.player.as_ref().unwrap().facing, -1, "the facing flip");
+        // The pool stores `NewProjectile`'s top-left (`Projectile.cs:
+        // 10875-10877`: centre - half box), so recover the centre before
+        // comparing with the rotated anchor.
+        let data = crate::projectile::proj_data(14).expect("the musket ball row");
+        let spawn_centre = Vec2::new(
+            shots[0].pos.x + data.w * 0.5,
+            shots[0].pos.y + data.h * 0.5,
+        );
         assert!(
-            (shots[0].pos.x - cx).abs() < 1e-3 && (shots[0].pos.y - cy).abs() < 1e-3,
-            "the rotated anchor, not centre+10 ({:?} vs ({cx},{cy}))",
-            shots[0].pos
+            (spawn_centre.x - cx).abs() < 1e-3 && (spawn_centre.y - cy).abs() < 1e-3,
+            "the rotated anchor, not centre+10 ({spawn_centre:?} vs ({cx},{cy}))",
         );
         assert!(shots[0].vel.x < 0.0, "the aim flies left");
         assert!(
@@ -888,8 +901,10 @@ mod tests {
         // (position.Y + height/3 = +14), NOT the mounted centre (the V5
         // fidelity fix); the aim re-derives from the shifted anchor.
         let py = app.player.as_ref().unwrap().y;
+        // `NewProjectile` stores centre - half box (`Projectile.cs:10875-10877`).
+        let half_h = crate::projectile::proj_data(968).expect("the horn row").h * 0.5;
         assert!(
-            (shots[0].pos.y - (py + 14.0)).abs() < 1e-3,
+            (shots[0].pos.y + half_h - (py + 14.0)).abs() < 1e-3,
             "the upper-third anchor (`:47231`)"
         );
         // The aim re-derives from the shifted anchor (down-right toward the

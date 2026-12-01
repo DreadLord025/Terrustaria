@@ -249,6 +249,29 @@ pub(crate) fn smart_cursor_box_quads(light: [u8; 3]) -> [([f32; 2], [f32; 2], [u
     ]
 }
 
+/// `Main.DrawSmartCursor`'s world→screen point (`Main.cs:46616-46620`):
+/// `(tile*16 + offset - camera) * RenderZoom + screen/2`.
+///
+/// `zoom` MUST be the RenderZoom the world is drawn at (`Main.cs:61999` =
+/// `ForcedMinimumZoom * GameZoomTarget`) — the exact inverse of
+/// `Main.MouseWorld` (`Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
+/// `PlayerInput.cs:2528-2542`). Using the bare game zoom here makes the box
+/// leave the cursor on a forced-minimum-zoom view (bug 44); the mouse seam
+/// (`world_sim/smart_cursor.rs`) uses the same product.
+fn smart_cursor_box_pos(
+    tx: i32,
+    ty: i32,
+    off: [f32; 2],
+    camera: glam::Vec2,
+    zoom: f32,
+    screen: glam::Vec2,
+) -> [f32; 2] {
+    [
+        (tx as f32 * tr_core::TILE_PX + off[0] - camera.x) * zoom + screen.x * 0.5,
+        (ty as f32 * tr_core::TILE_PX + off[1] - camera.y) * zoom + screen.y * 0.5,
+    ]
+}
+
 /// The pass hook (W4-g86 seam 2): walk the smart-interact coords list (the
 /// C# gates every drawn tile through `InSmartCursorHighlightArea`, so only
 /// listed cells can outline — the list walk is the same set, the pylon
@@ -315,10 +338,7 @@ pub(crate) fn draw_tile_outlines(
             // `(world - camera) * zoom + screen/2`.
             // `:46621-46624`: the `gravDir == -1` Y flip is unreachable — the
             // port's gravDir is always 1 (`player.rs:729`).
-            let pos = [
-                (tx as f32 * tr_core::TILE_PX + off[0] - camera.x) * zoom + screen.x * 0.5,
-                (ty as f32 * tr_core::TILE_PX + off[1] - camera.y) * zoom + screen.y * 0.5,
-            ];
+            let pos = smart_cursor_box_pos(tx, ty, off, camera, zoom, screen);
             r.push_fx_sprite_rot(
                 pos,
                 [size[0] * zoom, size[1] * zoom],
@@ -672,6 +692,52 @@ mod w4_g86_tests {
         )
         .expect("26 outlines");
         assert_eq!(q.color[3], 255);
+    }
+
+    /// Bug 44 — the smart-cursor box is the exact inverse of `Main.MouseWorld`:
+    /// at the RenderZoom the world is drawn with (`Main.cs:61999`), the cell
+    /// rect drawn by `DrawSmartCursor` (`:46616-46620`) contains the cursor.
+    /// Using the bare game zoom (the reported ratio bug) moves it away.
+    #[test]
+    fn bug44_the_smart_cursor_box_inverts_the_mouse_world_transform() {
+        use glam::Vec2;
+        let camera = Vec2::new(1600.0, 900.0);
+        let screen = Vec2::new(1920.0, 1080.0);
+        // ForcedMinimumZoom 2 (`Main.cs:61989-61994`) * GameZoomTarget 1.
+        let render_zoom = 2.0;
+        let raw = Vec2::new(960.0 + 810.0, 540.0 + 243.0);
+        // `Main.MouseWorld` (`Main.cs:2747-2757` +
+        // `PlayerInput.cs:2528-2542`): divide the offset by RenderZoom.
+        let mouse_world = camera + (raw - screen * 0.5) / render_zoom;
+        let tx = (mouse_world.x / tr_core::TILE_PX).floor() as i32;
+        let ty = (mouse_world.y / tr_core::TILE_PX).floor() as i32;
+        let pos = smart_cursor_box_pos(tx, ty, [0.0, 0.0], camera, render_zoom, screen);
+        let w = tr_core::TILE_PX * render_zoom;
+        assert!(
+            pos[0] <= raw.x && raw.x < pos[0] + w,
+            "cell x [{}, {}) must contain the cursor x {}",
+            pos[0],
+            pos[0] + w,
+            raw.x
+        );
+        assert!(
+            pos[1] <= raw.y && raw.y < pos[1] + w,
+            "cell y [{}, {}) must contain the cursor y {}",
+            pos[1],
+            pos[1] + w,
+            raw.y
+        );
+        // Negative control: the game-zoom-only transform (the reported ratio
+        // bug) puts the same cell far from the cursor.
+        let bad = smart_cursor_box_pos(tx, ty, [0.0, 0.0], camera, 1.0, screen);
+        assert!(
+            (bad[0] - raw.x).abs() > w || (bad[1] - raw.y).abs() > w,
+            "the App::zoom-only cell ({}, {}) must miss the cursor ({}, {})",
+            bad[0],
+            bad[1],
+            raw.x,
+            raw.y
+        );
     }
 
     /// The wiring witnesses: the atlas pack covers exactly the HasOutlines

@@ -96,6 +96,13 @@ impl App {
     /// request and the menu's Quit — so the dispatch below is the one place a
     /// save path is decided.
     pub(crate) fn save_world(&mut self) {
+        // Screenshot/benchmark runs are read-only: a TR_SHOT or TR_BENCH pass
+        // may point TR_WORLD at assets/test/golden.wld, and saving would
+        // overwrite the C# fixture (and rotate its .bak copies). Never write
+        // in those deterministic modes.
+        if crate::env::var_raw("TR_SHOT").is_some() || crate::env::var_raw("TR_BENCH").is_some() {
+            return;
+        }
         // `Player.InternalSavePlayer`'s first statement (`Player.cs:54700`):
         // `Main.Achievements.Save()`. Achievements are global (one file, not
         // per-world), so every save route writes it before the format branch.

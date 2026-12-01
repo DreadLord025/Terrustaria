@@ -2,10 +2,17 @@
 //! branch the cursor is `Images/UI/Cursor_0` (`Cursor_1` when smart-selecting),
 //! drawn as a shadow plus the sprite itself in `Main.cursorColor`.
 
+use std::time::Instant;
+
 use glam::Vec2;
 use tr_render::SpriteRenderer;
 
 use crate::assets;
+
+/// One `Main.DoUpdate` tick: the C# game runs the update loop at a fixed
+/// 60 Hz, and `DoUpdate_AnimateCursorColors` (`Main.cs:17144`) advances the
+/// pulse inside it.
+const ONE_TICK: f32 = 1.0 / 60.0;
 
 /// `Main.cursorAlpha` / `Main.cursorColorDirection` (`Main.cs:52479-52491`).
 pub struct CursorState {
@@ -19,6 +26,13 @@ pub struct CursorState {
     pub alpha: f32,
     /// `+1` while fading in, `-1` while fading out.
     pub direction: f32,
+    /// Sub-tick remainder (seconds) since the last whole 60 Hz update. The
+    /// C# advances the pulse once per `DoUpdate` tick; the port's draw loop
+    /// runs every rendered frame (500+ FPS under no vsync), so stepping per
+    /// frame made the pulse many times too fast.
+    accum: f32,
+    /// The wall-clock stamp of the previous [`Self::update`] sample.
+    last_sample: Option<Instant>,
 }
 
 impl Default for CursorState {
@@ -39,12 +53,46 @@ impl CursorState {
             mouse_color,
             alpha: 0.6,
             direction: 1.0,
+            accum: 0.0,
+            last_sample: None,
         }
     }
 
-    /// `Main.CursorColor` (`Main.cs:52477`): advance the pulse by `0.015` per
-    /// frame, clamping at `1.0` / `0.6` and flipping the direction there.
+    /// The per-frame entry the draw loop calls. `Main.CursorColor`
+    /// (`Main.cs:52477`) runs once per 60 Hz `DoUpdate` tick
+    /// (`Main.cs:17144`), so the port accumulates the frame step and
+    /// advances only the whole 60 Hz ticks it covers.
+    ///
+    /// `TR_SHOT` pins the frame step to `1/60` (`app/frame.rs::frame_head`),
+    /// so a capture advances exactly one tick per frame - the same
+    /// deterministic clock the sky/atmosphere passes read.
     pub fn update(&mut self) {
+        let dt = if crate::env::shot_set() {
+            ONE_TICK
+        } else {
+            let now = Instant::now();
+            match self.last_sample.replace(now) {
+                Some(prev) => now.duration_since(prev).as_secs_f32().clamp(0.0, 0.1),
+                None => 0.0,
+            }
+        };
+        self.advance(dt);
+    }
+
+    /// Advance by `dt` seconds, applying the C# `0.015` step for each whole
+    /// 60 Hz tick the interval covers. The remainder rides to the next call,
+    /// so a 144 Hz / 500 Hz render loop produces the vanilla 60 Hz cadence.
+    pub(crate) fn advance(&mut self, dt: f32) {
+        self.accum += dt;
+        while self.accum >= ONE_TICK {
+            self.accum -= ONE_TICK;
+            self.step();
+        }
+    }
+
+    /// One `Main.CursorColor` tick (`Main.cs:52479-52488`): `+0.015`, clamp
+    /// to `[0.6, 1.0]`, flip the direction at each rail.
+    fn step(&mut self) {
         self.alpha += self.direction * 0.015;
         if self.alpha >= 1.0 {
             self.alpha = 1.0;
@@ -363,18 +411,50 @@ mod tests {
 
     #[test]
     fn cursor_oscillates_between_0_6_and_1() {
-        let mut c = CursorState {
-            mouse_color: [255, 50, 95, 255],
-            alpha: 0.6,
-            direction: 1.0,
-        };
-        // 108 = 2 full periods: 27 frames up (0.6 -> 1.0) + 27 down (1.0 -> 0.6)
-        // = 54, so 108 lands exactly on the 0.6 extreme.
+        let mut c = CursorState::with_mouse_color([255, 50, 95, 255]);
+        // 108 ticks = 2 full periods: 27 ticks up (0.6 -> 1.0) + 27 down
+        // (1.0 -> 0.6) = 54, so 108 lands exactly on the 0.6 extreme.
         for _ in 0..108 {
-            c.update();
+            c.advance(ONE_TICK);
             assert!((0.6..=1.0).contains(&c.alpha));
         }
         assert!((c.alpha - 1.0).abs() < 1e-3 || (c.alpha - 0.6).abs() < 1e-3);
+    }
+
+    /// `Main.CursorColor` is called from `DoUpdate_AnimateCursorColors`
+    /// (`Main.cs:17144`) once per fixed 60 Hz update, not once per rendered
+    /// frame. A sub-tick frame step must not advance the pulse, and a
+    /// multi-tick step must apply exactly one `0.015` per tick.
+    #[test]
+    fn cursor_pulse_advances_at_the_csharp_60hz_tick_rate() {
+        let mut c = CursorState::with_mouse_color([255, 50, 95, 255]);
+        // Half a tick twice: only the second call completes one tick.
+        c.advance(ONE_TICK * 0.5);
+        assert_eq!(c.alpha, 0.6, "a sub-tick frame must not pulse");
+        c.advance(ONE_TICK * 0.5);
+        assert!(
+            (c.alpha - 0.615).abs() < 1e-5,
+            "two half steps = one 0.015 tick (got {})",
+            c.alpha
+        );
+        // A three-tick interval applies three steps in one call.
+        c.advance(ONE_TICK * 3.0);
+        assert!(
+            (c.alpha - 0.66).abs() < 1e-5,
+            "three ticks = +0.045 (got {})",
+            c.alpha
+        );
+        // The wall-clock entry is still the same 60 Hz clock: 200 ms of
+        // stall (clamped to 0.1 s) can never fast-forward the pulse by more
+        // than six ticks.
+        c.last_sample = Some(Instant::now() - std::time::Duration::from_millis(200));
+        let before = c.alpha;
+        c.update();
+        let advanced = (c.alpha - before).abs();
+        assert!(
+            advanced <= 6.0 * 0.015 + 1e-4,
+            "one frame advances at most six 60 Hz ticks (got {advanced})"
+        );
     }
 
     #[test]
@@ -383,6 +463,8 @@ mod tests {
             mouse_color: [255, 50, 95, 255],
             alpha: 1.0,
             direction: 1.0,
+            accum: 0.0,
+            last_sample: None,
         };
         assert!((c.scale() - 1.1).abs() < 1e-6); // 1.0*0.3+0.7+0.1
     }
@@ -394,6 +476,8 @@ mod tests {
             mouse_color: [255, 50, 95, 255],
             alpha: 1.0,
             direction: -1.0,
+            accum: 0.0,
+            last_sample: None,
         };
         assert_eq!(c.color(), [1.0, 50.0 / 255.0, 95.0 / 255.0, 1.0]);
     }
@@ -407,6 +491,8 @@ mod tests {
             mouse_color: [10, 20, 30, 255],
             alpha: 0.8,
             direction: 1.0,
+            accum: 0.0,
+            last_sample: None,
         };
         let a = 0.8f32;
         assert_eq!(

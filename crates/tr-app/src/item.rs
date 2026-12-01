@@ -90,14 +90,17 @@ pub(crate) fn hold_style(kind: u16) -> u8 {
 /// (`DefaultToGolfBall` `:35454`, `DefaultToBomb` `:47781`, `DefaultToWhip`
 /// `:47822`, `DefaultToKite` `:47835`, `DefaultToCapturedCritter` `:48010`,
 /// `DefaultToSpear` `:48035`); the range-expression helper calls
-/// (`type - 4367 + 766` etc.) expand to their case-group ids. 391 kinds.
+/// (`type - 4367 + 766` etc.) expand to their case-group ids. The seven
+/// modern metal shortswords (`3483/3489/3495/3501/3507/3513/3519`) set it
+/// through their `SetDefaults1(6)` base row (`Item.cs:1452-1462`), not their
+/// own case body. 398 kinds.
 pub(crate) fn no_use_graphic(kind: u16) -> bool {
     NO_USE_GRAPHIC.contains(&kind)
 }
 
 /// The `noUseGraphic` census (see [`no_use_graphic`]); sorted, extracted from
 /// `Item.cs`'s `SetDefaults` case groups + the six helper call-sites.
-const NO_USE_GRAPHIC: [u16; 391] = [
+const NO_USE_GRAPHIC: [u16; 398] = [
     6, 42, 55, 84, 119, 154, 161, 162, 163, 166, 167, 168,
     185, 191, 215, 220, 235, 261, 274, 277, 279, 280, 284, 287,
     383, 384, 385, 386, 387, 388, 389, 390, 406, 422, 423, 437,
@@ -114,6 +117,7 @@ const NO_USE_GRAPHIC: [u16; 391] = [
     3094, 3098, 3105, 3115, 3116, 3191, 3192, 3193, 3194, 3196, 3197, 3262,
     3269, 3278, 3279, 3280, 3281, 3282, 3283, 3284, 3285, 3286, 3287, 3288,
     3289, 3290, 3291, 3292, 3368, 3378, 3379, 3384, 3389, 3473, 3475, 3477,
+    3483, 3489, 3495, 3501, 3507, 3513, 3519,
     3540, 3541, 3542, 3543, 3547, 3548, 3563, 3564, 3572, 3623, 3821, 3835,
     3836, 3854, 3858, 3930, 3989, 4061, 4068, 4069, 4070, 4144, 4242, 4243,
     4244, 4245, 4246, 4247, 4248, 4249, 4250, 4251, 4252, 4253, 4254, 4255,

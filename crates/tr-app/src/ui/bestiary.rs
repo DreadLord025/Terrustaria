@@ -1978,12 +1978,15 @@ fn portrait_data(
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
-        // The cultist: the 1-frame NPC_422 strip over the 130x270 frames.
+        // fix15 H34 — the Lunatic Cultist's own NPC_439 strip: sixteen
+        // 46x64 rows (`Main.npcFrameCount[439]` = 16, `Main.cs:67127`),
+        // frame 0 at the `NPCID.Sets.NPCBestiaryDrawOffset[439]` row
+        // (`NPCID.cs:4161-4167`: Velocity 1, scale 1, no frame override).
         (NpcKind::AncientCultist, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32)
-                .unwrap_or(270.0);
-            (sheet_i, h, 130.0, h, white)
+            let (fw, fh) = entry_sheet(lookups, entry)
+                .map(|s| (s.width as f32, s.height as f32 / 16.0))
+                .unwrap_or((46.0, 64.0));
+            (sheet_i, fh, fw, fh, white)
         }
         // The towers: the 1-frame NPC_493/507/517 strips.
         // The four pillars: the single 174x364 frames (the sheet's own
@@ -4571,6 +4574,53 @@ mod tests {
         assert_eq!(sheet.height, 8 * 56);
         let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
         assert_eq!((frame_h, w, h), (56.0, 22.0, 56.0));
+    }
+
+    /// fix15 H34 follow-up — the Lunatic Cultist's bestiary card resolves
+    /// its OWN NPC_439 slot and the C# portrait row: 46x1024 (sixteen
+    /// 46x64 frames), `NPCID.Sets.NPCBestiaryDrawOffset[439]` scale 1 with
+    /// Velocity 1 and no frame override (`NPCID.cs:4161-4167`), noGravity
+    /// so the icon centres on the box (`UnlockableNPCEntryIcon.cs:112-123`).
+    #[test]
+    fn the_cultist_portrait_uses_npc_439_and_the_csharp_frame() {
+        let mut lk = Lookups::default();
+        lk.atlas_size = (8192, 8192);
+        lk.bestiary_npc_sheets = crate::assets::BESTIARY_NPC_SHEET_IDS
+            .iter()
+            .map(|&id| {
+                let (w, h) = if id == 439 { (46, 1024) } else { (22, 8 * 56) };
+                Some(tr_render::SheetRect {
+                    x: 0,
+                    y: 0,
+                    width: w,
+                    height: h,
+                    plain_frame: (0, 0),
+                })
+            })
+            .collect();
+        let entry = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 439)
+            .expect("the cultist bestiary entry");
+        // The appended id resolves the appended sheet slot (the last row).
+        assert_eq!(
+            lk.bestiary_sheet_index(439),
+            Some(crate::assets::BESTIARY_NPC_SHEET_IDS.len() - 1)
+        );
+        let sheet = entry_sheet(&lk, entry).expect("the NPC_439 sheet");
+        assert_eq!((sheet.width, sheet.height), (46, 1024));
+        // The portrait arm: frame height 1024/16 = 64, frame width 46.
+        let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
+        assert_eq!((frame_h, w, h), (64.0, 46.0, 64.0));
+        // The C# draw modifiers: scale 1, frame 0, centred (noGravity).
+        let mods = crate::ui::bestiary_draw_offsets::get(439).expect("the 439 row");
+        assert_eq!((mods.scale, mods.frame, mods.rotation), (1.0, None, 0.0));
+        assert_eq!(mods.velocity, 1.0);
+        assert!(crate::ui::bestiary_draw_offsets::no_gravity(439));
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        let ([_x, _y], scale, frame) =
+            portrait_layout(439, true, w, h, iconbox, true);
+        assert_eq!((scale, frame), (1.0, 0));
     }
 
     #[test]

@@ -9122,6 +9122,30 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             app.local_id as u8,
         );
     }
+    // fix15 H33 — the boss retreat when no LIVING player remains. Each
+    // boss AI's invalid/dead-target arm lowers `timeLeft` through
+    // `EncourageDespawn` (King Slime `:43150-43174`, Eye of Cthulhu
+    // `:20071-20074`, the Empress case 1 `:46090-46098`/case 13
+    // `:46844-46917`); the port mirrors that at the `CheckActive` seam
+    // (`:77894-77999`) for every boss kind so an event/debug-spawned boss
+    // cannot outlive the only player. The nearest-living-player target is
+    // the `TargetClosest` gate (`:77658-77664` skips `dead`/inactive
+    // slots); with a living player this pass does nothing.
+    let any_living_player = app.player.as_ref().is_some_and(|p| !p.dead)
+        || app.remote_players.values().any(|p| p.hp > 0);
+    if !any_living_player {
+        for n in app.npcs.iter_mut() {
+            // The King Slime and the Empress run their own faithful retreat
+            // arms (the shrink/teleport `:43150-43174`, the alpha fade
+            // `:46844-46917`) — a blanket timer shortens those animations.
+            if n.kind.is_boss_kind()
+                && n.hp > 0
+                && !matches!(n.kind, NpcKind::KingSlime | NpcKind::EmpressOfLight)
+            {
+                n.encourage_despawn(10);
+            }
+        }
+    }
     // `NPC.cs:77986-77996`: `this.timeLeft--` once per NPC update, and
     // `timeLeft <= 0` deactivates it — no distance gate. The aiStyle-4
     // day/dead arm (`:20071-20074`) is the only writer so far, so this is the
@@ -31400,6 +31424,15 @@ mod empress_wiring_tests {
         assert_eq!(s.kind, crate::projectile::HALLOW_BOSS_DEATH_AURORA);
         assert_eq!((s.x, s.y), (1600.0 - 15.0, 1500.0 - 80.0 - 15.0));
         assert_eq!((s.vx, s.vy, s.damage), (0.0, 0.0, 0));
+        // fix15 H35 — `:46941` AddLight(Center, One * Opacity) rides the
+        // AI tail (`Opacity = 1 - alpha/255`).
+        assert_eq!(boss.wants_ai_light.len(), 1, "one white centre light");
+        let (lx, ly, lrgb) = boss.wants_ai_light[0];
+        // The AI-time centre is (1550+50, 1500+50) = (1600, 1500);
+        // `(int)(pos/16f)` = (100, 93).
+        assert_eq!((lx, ly), (100, 93), "the AddLight cell");
+        let op = 1.0 - boss.alpha as f32 / 255.0;
+        assert!((lrgb[0] - op).abs() < 1e-6 && lrgb[0] == lrgb[1] && lrgb[1] == lrgb[2]);
     }
 
     /// The daytime one-shot: a full-life Empress under `Main.dayTime`
@@ -32870,5 +32903,176 @@ mod batch3_brain_prepass_tests {
         for h in hooks {
             assert_eq!(h.carrier_uid, body.uid, "the chain links to the body");
         }
+    }
+}
+
+/// fix15-bosses — the H-item regressions (32/33/35): the King Slime's
+/// `UpdateNPC` gravity/collision tail (the `AI_015` arm is velocity-only,
+/// `NPC.cs:43285-43365`, the integration is `:90465-90503`), the boss
+/// retreat when no living player remains (`:43150-43174` + `CheckActive`
+/// `:77894-78006`), and the Empress's silent flee (no death → no
+/// `downedEmpressOfLight`, `NPC.cs:46844-46917`).
+#[cfg(test)]
+mod fix15_boss_regression {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn flat_world() -> World {
+        let mut w = tr_core::World::new("fix15".into(), 300, 200);
+        w.world_surface = 120.0;
+        for x in 0..w.width {
+            for y in 120..w.height {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w
+    }
+
+    fn flat_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = flat_world();
+        app.world.day_time = false;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 100.0 * TILE_PX;
+        p.y = 120.0 * TILE_PX - p.height;
+        app.player = Some(p);
+        app
+    }
+
+    /// `AI_015_KingSlime` writes velocity only; `UpdateNPC`'s
+    /// gravity + `UpdateCollision` (`NPC.cs:90465-90476`/`:90490-90503`)
+    /// moves him. The C# hop ladder (`:43285-43345`) launches after the
+    /// opening `ai[0] = -100` (`:43144`) plus ~100 ticks of +2/tick; the
+    /// boss must leave the spawn column and land.
+    #[test]
+    fn king_slime_integrates_his_hop_velocity() {
+        let mut app = flat_app();
+        let (w, h) = NpcKind::KingSlime.size();
+        let mut king = Npc::new(
+            NpcKind::KingSlime,
+            100.0 * TILE_PX + 8.0 - w * 0.5,
+            120.0 * TILE_PX - h,
+            1,
+            0.0,
+        );
+        king.hp = king.max_hp;
+        king.boss = true;
+        // `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:80686`).
+        king.despawn_timer = ((750.0 * 1.25) as i32) * 20;
+        app.npcs.push(king);
+        // The init (`localAI[3]`) + the `ai[0] = -100` wind-up: give the
+        // machine 220 ticks (the AI runs on a 60 Hz fixed step). Track the
+        // extremes so a mere scale recentre cannot pass the witness.
+        let start_x = 100.0 * TILE_PX + 8.0 - w * 0.5;
+        let start_y = 120.0 * TILE_PX - h;
+        let mut min_y = start_y;
+        let mut max_x = start_x;
+        for _ in 0..220 {
+            update_npcs(&mut app, 1.0 / 60.0);
+            if let Some(k) = app.npcs.iter().find(|n| n.kind == NpcKind::KingSlime) {
+                min_y = min_y.min(k.y);
+                max_x = max_x.max(k.x);
+            }
+        }
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::KingSlime),
+            "the boss did not despawn while the player lives"
+        );
+        // `:43285-43345` — the spawn wind-up launches a -8 vy hop after
+        // `ai[0]` reaches 0; the integration lifts the body > 60 px and
+        // pushes it horizontally.
+        assert!(
+            start_y - min_y > 60.0,
+            "the vertical hop integrated (min_y={min_y}, start={start_y})"
+        );
+        assert!(
+            max_x - start_x > 40.0,
+            "the horizontal hop integrated (max_x={max_x}, start={start_x})"
+        );
+    }
+
+    /// `AI_015_KingSlime`'s dead-player arm (`:43150-43174`):
+    /// `EncourageDespawn(10)` then the shrink/teleport; `timeLeft`
+    /// reaches 0 in ≤ 10 ticks and `CheckActive` (`:77986-77999`)
+    /// deactivates the slot. The spawn's ×20 boss window must not keep
+    /// him alive.
+    #[test]
+    fn king_slime_leaves_when_the_only_player_is_dead() {
+        let run = |spawn: fn(&mut App)| {
+            let mut app = flat_app();
+            spawn(&mut app);
+            // The opening tick arms the target/init, then the player dies.
+            update_npcs(&mut app, 1.0 / 60.0);
+            app.player.as_mut().unwrap().dead = true;
+            app.player.as_mut().unwrap().hp = 0;
+            for _ in 0..64 {
+                update_npcs(&mut app, 1.0 / 60.0);
+            }
+            assert!(
+                !app.npcs.iter().any(|n| n.kind == NpcKind::KingSlime),
+                "the King Slime must retreat after the player's death"
+            );
+        };
+        // The `SpawnBoss` shape (the ×20 window, `NPC.cs:80686`).
+        run(|app| {
+            let (w, h) = NpcKind::KingSlime.size();
+            let mut king = Npc::new(
+                NpcKind::KingSlime,
+                100.0 * TILE_PX + 8.0 - w * 0.5,
+                120.0 * TILE_PX - h,
+                1,
+                0.0,
+            );
+            king.hp = king.max_hp;
+            king.boss = true;
+            king.despawn_timer = ((750.0 * 1.25) as i32) * 20;
+            app.npcs.push(king);
+        });
+        // The debug B-key spawn (`Npc::spawn_king_slime`, no ×20 stamp).
+        run(|app| {
+            let king = Npc::spawn_king_slime(&app.world, 100).expect("the surface spawn");
+            app.npcs.push(king);
+        });
+    }
+
+    /// The Empress's despawn is a silent flee: case 13 ramps `alpha`
+    /// to 255 and sets `active = false` (`NPC.cs:46844-46917`) — no
+    /// `DoDeathEvents`, so `downedEmpressOfLight` stays false and her
+    /// life is never zeroed.
+    #[test]
+    fn empress_flees_without_crediting_a_kill() {
+        let mut app = flat_app();
+        let mut boss = Npc::new(NpcKind::EmpressOfLight, 1600.0, 1400.0, 1, 0.0);
+        boss.hp = boss.max_hp;
+        boss.target = 0;
+        // Skip the 180-tick materialize and the pattern loop.
+        boss.ai[0] = 1.0;
+        boss.ai[1] = 0.0;
+        boss.despawn_timer = ((750.0 * 1.25) as i32) * 20;
+        app.npcs.push(boss);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let hp_before = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::EmpressOfLight)
+            .map(|n| n.hp)
+            .unwrap_or(0);
+        assert!(hp_before > 0, "the Empress starts alive");
+        app.player.as_mut().unwrap().dead = true;
+        app.player.as_mut().unwrap().hp = 0;
+        for _ in 0..180 {
+            update_npcs(&mut app, 1.0 / 60.0);
+        }
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::EmpressOfLight),
+            "the Empress must leave after the player's death"
+        );
+        assert!(
+            !app.world.downed_empress_of_light,
+            "the flee is not a kill (no case-636 death event)"
+        );
     }
 }

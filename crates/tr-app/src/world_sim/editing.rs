@@ -16500,9 +16500,12 @@ mod tests {
             // is gone. The pre-shot centre is captured from the rig (the
             // player never moves in the shooter wire).
             let (cx, cy) = app.player.as_ref().unwrap().center();
+            let (hw, hh) = crate::projectile::proj_data(bolt)
+                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
             assert!(
-                (fired[0].pos.x - cx).abs() < 1e-3 && (fired[0].pos.y - cy).abs() < 1e-3,
-                "{name}: the bolt spawns at the rotated anchor, not centre+10 ({:?} vs ({cx},{cy}))",
+                (fired[0].pos.x + hw - cx).abs() < 1e-3
+                    && (fired[0].pos.y + hh - cy).abs() < 1e-3,
+                "{name}: the bolt centre (pos + half-box) is the rotated anchor, not pos/centre+10 ({:?} vs ({cx},{cy}))",
                 fired[0].pos
             );
             assert!(fired[0].vel.x < 0.0, "{name}: the aim flies left");

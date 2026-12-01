@@ -31,6 +31,34 @@ pub const MESSAGE_SHOW_TIME: u32 = 600;
 /// not the monitor `Main` installs — `Main.cs:67239`).
 pub const SHOW_COUNT: usize = 10;
 
+/// `AchievementTagHandler`'s snippet text (`AchievementTagHandler.cs:18-34`):
+/// the stored line carries `[a:NAME]` (`GenerateTag`, `:37-40`) and the draw
+/// parses it into a snippet whose text is `achievement.FriendlyName.Value`
+/// (`Achievements/FOUND_GRAVEYARD_Name`), LightBlue. The port's lines are flat
+/// strings, so the tag is resolved to the localized friendly name at append —
+/// the same visible result without the clickable snippet.
+fn resolve_achievement_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[a:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 3..];
+        let Some(end) = after.find(']') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let name = &after[..end];
+        let key = crate::ui::achievements::name_key(name);
+        let friendly = crate::lang::text(&key);
+        // `ITagHandler.Parse`'s null arm (`AchievementTagHandler.cs:30-33`):
+        // an unknown achievement keeps the raw text.
+        out.push_str(if friendly == key { name } else { &friendly });
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// One `ChatMessageContainer` — the parsed text and its flat color (the
 /// port's lines carry no `[c:...]` snippet markup yet).
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +95,11 @@ pub struct ChatMonitor {
     pub blink_timer: u32,
     /// `Main.textBlinkerState`: `1` draws the `|` cursor.
     pub blink_on: bool,
+    /// `RemadeChatMonitor._startChatLine` (`RemadeChatMonitor.cs:22`): the
+    /// scrollback offset in lines from the newest one. `Main.DoUpdate_HandleChat`
+    /// moves it with Up/Down (`Main.cs:18324-18334`) and zeroes it whenever the
+    /// input closes (`:18314-18318`).
+    pub start_line: usize,
     /// The Say path's overhead intent (`ChatHelper.DisplayMessage`'s
     /// author arm, `ChatHelper.cs:86-87`): `(bare text, color)` — the
     /// monitor line carries the name-tag prefix (`:88`), the overhead
@@ -89,10 +122,11 @@ impl ChatMonitor {
     /// timer — the new line belongs to the always-visible corner set
     /// immediately.
     pub fn new_text(&mut self, text: impl Into<String>, color: [u8; 3]) {
+        let text = resolve_achievement_tags(&text.into());
         self.messages.insert(
             0,
             ChatLine {
-                text: text.into(),
+                text,
                 color,
                 time_left: MESSAGE_SHOW_TIME,
             },
@@ -136,11 +170,43 @@ impl ChatMonitor {
     /// holds). The width-limit re-parse has no port equivalent (the lines
     /// carry flat text, no word wrap yet).
     pub fn update(&mut self) {
+        // `Main.DrawPlayerChat`'s blinker (`Main.cs:40932-40946`): the C#
+        // advances it once per DRAWN frame while the input is open. The port
+        // draws at the monitor's rate (often > 60 Hz), so the counter rides
+        // the fixed 60 Hz update instead — the vanilla XNA draw rate.
+        if self.open {
+            self.blink_timer = self.blink_timer.wrapping_add(1);
+            if self.blink_timer >= 20 {
+                self.blink_timer = 0;
+                self.blink_on = !self.blink_on;
+            }
+        }
         for line in &mut self.messages {
             if line.time_left > 0 {
                 line.time_left -= 1;
             }
         }
+    }
+
+    /// `RemadeChatMonitor.Offset` (`RemadeChatMonitor.cs:131-135`) +
+    /// `ClampMessageIndex` (`:137-168`): move the scrollback offset and clamp
+    /// it to the 500-line log against the 10-line window. The port's
+    /// containers are one line each, so the line count is `messages.len()`.
+    pub fn offset(&mut self, lines_offset: i32) {
+        if lines_offset > 0 {
+            self.start_line = self.start_line.saturating_add(lines_offset as usize);
+        } else {
+            self.start_line = self.start_line.saturating_sub((-lines_offset) as usize);
+        }
+        self.start_line = self
+            .start_line
+            .min(self.messages.len().saturating_sub(SHOW_COUNT));
+    }
+
+    /// `RemadeChatMonitor.ResetOffset` (`:170-173`): closing the input snaps
+    /// the log back to the newest line.
+    pub fn reset_offset(&mut self) {
+        self.start_line = 0;
     }
 
     /// `RemadeChatMonitor.DrawChat`'s visible window (`:55-97`): the
@@ -153,6 +219,7 @@ impl ChatMonitor {
     pub fn visible_lines(&self, drawing_player_chat: bool) -> impl Iterator<Item = &ChatLine> {
         self.messages
             .iter()
+            .skip(self.start_line)
             .take(SHOW_COUNT)
             .take_while(move |line| drawing_player_chat || line.can_be_shown_when_chat_is_closed())
     }
@@ -186,6 +253,11 @@ impl ChatMonitor {
     ) {
         // One send = one message: a stale intent never survives the pass.
         self.pending_overhead = None;
+        // `DoUpdate_HandleChat` (`Main.cs:18355`): the command processor runs
+        // only for a non-empty `Main.chatText`; an empty Enter just closes.
+        if raw.is_empty() {
+            return;
+        }
         let Some(command) = raw.strip_prefix('/') else {
             self.say(raw, player_name);
             return;
@@ -582,6 +654,119 @@ mod tests {
         // The expired line stays in the scrollback (the 500-line log).
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(chat.visible_lines(true).count(), 2);
+    }
+
+    /// `RemadeChatMonitor.Offset`/`ClampMessageIndex` (`:131-168`) +
+    /// `Main.DoUpdate_HandleChat` (`Main.cs:18314-18334`): Up moves the window
+    /// toward the older lines, Down back, the clamp holds
+    /// `len - _showCount`, and closing resets to the newest.
+    #[test]
+    fn the_scrollback_offset_moves_and_clamps() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        for i in 0..25 {
+            chat.new_text(format!("line {i}"), COLOR_DEATH);
+        }
+        // Newest first: "line 24" .. "line 0".
+        assert_eq!(chat.start_line, 0);
+        assert_eq!(chat.visible_lines(true).next().unwrap().text, "line 24");
+        chat.offset(1);
+        assert_eq!(chat.start_line, 1);
+        assert_eq!(chat.visible_lines(true).next().unwrap().text, "line 23");
+        chat.offset(5);
+        assert_eq!(chat.start_line, 6);
+        assert_eq!(chat.visible_lines(true).next().unwrap().text, "line 18");
+        // The window still holds exactly `_showCount` rows.
+        assert_eq!(chat.visible_lines(true).count(), SHOW_COUNT);
+        // The clamp is `len - _showCount` = 15.
+        chat.offset(100);
+        assert_eq!(chat.start_line, 15);
+        assert_eq!(chat.visible_lines(true).next().unwrap().text, "line 9");
+        // Down from the clamp, then past the newest end.
+        chat.offset(-3);
+        assert_eq!(chat.start_line, 12);
+        chat.offset(-100);
+        assert_eq!(chat.start_line, 0);
+        // `ResetOffset` (`:170-173`).
+        chat.offset(4);
+        chat.reset_offset();
+        assert_eq!(chat.start_line, 0);
+        // A log shorter than the window never scrolls (`num2 == -1` break).
+        let mut short = ChatMonitor::default();
+        short.new_text("only", COLOR_DEATH);
+        short.offset(7);
+        assert_eq!(short.start_line, 0);
+    }
+
+    /// `Main.cs:40932-40946`: the blinker toggles every 20 frames while the
+    /// input is open and only then; the fixed update drives it (the draw's
+    /// rate is not the 60 Hz the C# counts).
+    #[test]
+    fn the_text_blinker_toggles_every_twenty_updates_while_open() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        for _ in 0..19 {
+            chat.update();
+        }
+        assert!(!chat.blink_on, "19 ticks show no cursor");
+        assert_eq!(chat.blink_timer, 19);
+        chat.update();
+        assert!(chat.blink_on, "the 20th tick toggles the cursor on");
+        assert_eq!(chat.blink_timer, 0);
+        for _ in 0..20 {
+            chat.update();
+        }
+        assert!(!chat.blink_on, "the 40th tick toggles it back off");
+        // Closed: the counter freezes (`drawingPlayerChat` gate).
+        chat.open = true;
+        chat.update();
+        let frozen = chat.blink_timer;
+        chat.open = false;
+        for _ in 0..50 {
+            chat.update();
+        }
+        assert_eq!(chat.blink_timer, frozen);
+    }
+
+    /// `AchievementTagHandler` (`AchievementTagHandler.cs:18-34`): the
+    /// `[a:NAME]` tag renders the achievement's `FriendlyName` (the
+    /// `Achievements.<NAME>_Name` row), never the raw code key.
+    #[test]
+    fn the_achievement_tag_renders_the_friendly_name() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.new_text(
+            format!(
+                "{}",
+                crate::lang::text_args("Achievements.Completed", &["[a:FOUND_GRAVEYARD]".into()])
+            ),
+            [255, 255, 255],
+        );
+        let name = crate::lang::text(&crate::ui::achievements::name_key("FOUND_GRAVEYARD"));
+        assert_ne!(name, "FOUND_GRAVEYARD");
+        assert!(chat.messages[0].text.contains(&name), "{:?}", chat.messages[0].text);
+        assert!(!chat.messages[0].text.contains("FOUND_GRAVEYARD"));
+        // A malformed/absent tag passes through unchanged.
+        chat.new_text("[a:NOT_A_ROW]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].text, "NOT_A_ROW");
+        chat.new_text("plain [x] text", COLOR_DEATH);
+        assert_eq!(chat.messages[0].text, "plain [x] text");
+    }
+
+    /// `DoUpdate_HandleChat` (`Main.cs:18355`): an empty Enter never reaches
+    /// the command processor, so no name-only "Belsin " line is appended.
+    #[test]
+    fn an_empty_send_appends_nothing() {
+        let mut chat = ChatMonitor::default();
+        chat.send(
+            "",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut crate::emotes::EmoteSystem::default(),
+        );
+        assert!(chat.messages.is_empty());
+        assert_eq!(chat.pending_overhead, None);
     }
 
     /// W4-g23 — the `NewText` cue tail wiring (`Main.cs:64632-64642`): every

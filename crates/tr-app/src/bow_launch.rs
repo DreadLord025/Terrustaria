@@ -389,11 +389,17 @@ pub(crate) fn fire(
     // `proj_data`); the C# `NewProjectile` carries no crit.
     let owner = app.local_id as u8;
     for shot in shots {
+        // `Projectile.NewProjectile` (`Projectile.cs:10875-10877`): the
+        // `X`/`Y` arguments are the spawn CENTRE - `position = X - width/2,
+        // Y - height/2`. The pool's spawn seam takes the top-left, so the
+        // C#'s centre lands here. Every `Shot` above carries the C# centre.
+        let (half_w, half_h) = crate::projectile::proj_data(shot.kind)
+            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
         let slot = app.projectiles.spawn_with_data_owned(
             shot.kind,
             owner,
-            shot.x,
-            shot.y,
+            shot.x - half_w,
+            shot.y - half_h,
             shot.vx,
             shot.vy,
             damage,
@@ -885,6 +891,46 @@ mod tests {
         assert_eq!(shots[0].knock_back, 2.0);
     }
 
+    /// `Player.cs:47196` + `Projectile.cs:10875-10877`: the spawn is
+    /// `RotatedRelativePoint(MountedCenter)` and `NewProjectile` treats those
+    /// X/Y as the CENTRE, storing `position = X - w/2, Y - h/2`. The pool
+    /// seam takes the top-left, so the shot must land at the rotated anchor
+    /// minus the arrow's half box - the pre-fix code passed the centre as a
+    /// top-left and the arrow appeared down-right of the bow hand.
+    #[test]
+    fn s1_p_i13_the_arrow_spawns_at_the_rotated_mount_centre_halfbox() {
+        let mut app = rig(0x5EED);
+        let cursor = cursor_right(&app);
+        let expected = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            p.rotated_relative_point(Vec2::new(mx, my), 0)
+        };
+        fire(&mut app, 39, 1, 9.1, 9, 2.0, cursor, 30, 29);
+        let arrow = live(&app)[0];
+        let data = crate::projectile::proj_data(1).expect("the wooden arrow row");
+        assert!(
+            (arrow.pos.x - (expected.x - data.w * 0.5)).abs() < 1e-4,
+            "spawn x {:?} vs anchor {} - half {}",
+            arrow.pos.x,
+            expected.x,
+            data.w * 0.5
+        );
+        assert!(
+            (arrow.pos.y - (expected.y - data.h * 0.5)).abs() < 1e-4,
+            "spawn y {:?} vs anchor {} - half {}",
+            arrow.pos.y,
+            expected.y,
+            data.h * 0.5
+        );
+        // The aim normalizes to `speed` (`Player.cs:47289-47307`).
+        assert!(
+            (arrow.vel.length() - 9.1).abs() < 1e-3,
+            "the arrow speed is the fused shootSpeed ({})",
+            arrow.vel.length()
+        );
+    }
+
     #[test]
     fn s1_p_i13_the_marrow_fires_the_bone_arrow() {
         // The Marrow 682's override → 117, then the generic tail.
@@ -1240,8 +1286,12 @@ mod tests {
             "the mirrored fan is symmetric — equal spawn Y (a horizontal aim's fan Y is facing-invariant)"
         );
         // The spawn X mirrors about the player centre, and the aim flips.
+        // The stored `pos` is the top-left (`NewProjectile`'s centre minus
+        // the arrow half box, `Projectile.cs:10875-10877`), so compare the
+        // recovered centres.
+        let half = crate::projectile::proj_data(2).expect("the fire arrow row").w * 0.5;
         assert!(
-            ((ls.pos.x - cx) + (rs.pos.x - cx2)).abs() < 1e-3,
+            (((ls.pos.x + half) - cx) + ((rs.pos.x + half) - cx2)).abs() < 1e-3,
             "the spawn X mirrors about the centre"
         );
         assert!(

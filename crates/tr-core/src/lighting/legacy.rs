@@ -1323,6 +1323,26 @@ fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: 
 /// `(int)Main.worldSurface` (`:92`), not the modern path's per-column cutoff,
 /// and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
 /// (`Main.cs:2790`). The per-type arms are the shared `tile_light` port.
+/// The C# `Main.tileNoSunLight` base rule (`Main.cs:8389-8393`): the static
+/// ctor first sets **every `Main.tileSolid` type** to no-sun, then applies the
+/// explicit overrides (`:8394-8409`). `TILE_NO_SUN_LIGHT` stores only the raw
+/// assignment lines, so the solid base is restored here or every above-surface
+/// block (sand included) would take direct sunlight in White/Retro/Trippy and
+/// glare full-bright while Color draws the same cell dark (the light engine's
+/// per-column cutoff hides the data gap on the modern path only).
+fn sun_blocked(kind: u16) -> bool {
+    /// `Main.tileNoSunLight[...] = false` after the solid sweep
+    /// (`Main.cs:8394-8409`): solid types that still transmit sun light.
+    const SUN_TRANSPARENT_SOLID: &[u16] = &[
+        546, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
+    ];
+    if SUN_TRANSPARENT_SOLID.contains(&kind) {
+        false
+    } else {
+        td::TILE_NO_SUN_LIGHT.has(kind) || td::TILE_SOLID.has(kind)
+    }
+}
+
 fn legacy_seed(
     world: &World,
     tile: &crate::tile::Tile,
@@ -1337,10 +1357,23 @@ fn legacy_seed(
         wall: world.invisible_wall(x, y),
     };
     let mut local = rng.with_modifier(x, y);
+    // `ApplySurfaceLight`/`ApplyHellLight`'s no-sun term: a full solid
+    // block (not a slope/half brick) never takes the direct sky seed. The
+    // shared scanner helper reads the raw table, so the corrected predicate
+    // gates the call here; the slope/half-brick arms keep flowing through it
+    // (the C# lets those transmit through their open sides).
+    let full_solid = tile.active()
+        && sun_blocked(tile.kind)
+        && tile.slope() == 0
+        && !tile.half_brick();
     if y <= world.world_surface as i32 {
-        tile_light::apply_surface_light(world, tile, x, y, &mut local, p, inv, &mut c);
+        if !full_solid {
+            tile_light::apply_surface_light(world, tile, x, y, &mut local, p, inv, &mut c);
+        }
     } else if y > world.height - 200 {
-        tile_light::apply_hell_light(world, tile, x, y, p, inv, &mut c);
+        if !full_solid {
+            tile_light::apply_hell_light(world, tile, x, y, p, inv, &mut c);
+        }
     }
     tile_light::apply_wall_light(tile, world.wall_paint(x, y), inv, &mut local, p, &mut c);
     if tile.active() {
@@ -1768,6 +1801,53 @@ mod tests {
                 assert_eq!(c[1], c[2]);
             }
         }
+    }
+
+    /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
+    /// type (`Main.cs:8389-8393`) before the explicit overrides. The generated
+    /// `TILE_NO_SUN_LIGHT` carries only the override lines, so the legacy
+    /// surface seed must add the solid base itself; otherwise a buried sand
+    /// cell (and every above-surface block) takes full sky light and draws
+    /// glaring white in White/Retro/Trippy while Color draws it dark.
+    #[test]
+    fn legacy_surface_seed_does_not_fullbright_solid_blocks() {
+        let mut w = World::new("sand".into(), 96, 96);
+        w.world_surface = 70.0; // the whole camera band qualifies for sun
+        for y in 40..=48 {
+            for x in 44..=52 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 53; // sand
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let params = LightParams::default();
+        assert!(
+            crate::tiledata::TILE_SOLID.has(53),
+            "sand is a solid tile"
+        );
+        assert!(
+            !crate::tiledata::TILE_NO_SUN_LIGHT.has(53),
+            "the raw table omits the solid base (the data gap this guards)"
+        );
+        let mut engine = LegacyLighting::new(LightMode::White);
+        let (pos, size) = camera();
+        for _ in 0..32 {
+            engine.process_area(&w, pos, size, &params, &LegacyInputs::default(), &[], None);
+            if engine.render_count == 2 {
+                break;
+            }
+        }
+        // Open air above the block still takes the sky seed...
+        let air = engine.get_color(48, 35);
+        assert!(air[0] > 0.5, "open sky air is sunlit: {air:?}");
+        // ...but a cell buried in the sand block must not take the direct
+        // sky seed: it only sees the attenuated swipe carry from the open
+        // air above (C# draws it dark), never the full-bright 1.0.
+        let buried = engine.get_color(48, 45);
+        assert!(
+            buried[0] < 0.2,
+            "buried sand must not be sun-seeded full-bright: {buried:?}"
+        );
     }
 
     #[test]

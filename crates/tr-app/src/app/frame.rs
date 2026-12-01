@@ -335,12 +335,13 @@ impl App {
         let in_world_cursor = self.menu.is_none()
             && self.front.is_none()
             && !crate::env::no_hud()
-            && (!self.map.as_ref().is_some_and(|m| m.open) || self.settings.map_enabled)
             // `Main.hideUI` hides the game cursor (layer 36 is after the
             // layer-8 check) — the OS pointer stays hidden while focused
             // (`FocusHelper.cs:160-163`), so the screenshot has no cursor.
-            && !self.hide_ui
-            && !(self.settings.map_enabled && self.map.as_ref().is_some_and(|m| m.open));
+            // The fullscreen map is NOT excluded: `Main.Draw` draws the game
+            // cursor over it (`Main.cs:56037-56040`, `:62160-62164`), so the
+            // OS pointer must stay hidden there too (the bug's twin cursors).
+            && !self.hide_ui;
         // `FocusHelper.UpdateFocus` hides the OS pointer only while the window
         // is the selected application (`:152-163`); unfocused it comes back
         // (`:156`). The front arm keeps that focus gate (the in-world arm's

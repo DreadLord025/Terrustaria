@@ -3,6 +3,8 @@
 //! `PlayerDrawLayers`. No render types — the builders turn these tables
 //! into `LayerSprite` lists and the render passes only push them.
 
+use glam::Vec2;
+
 use super::BgTex;
 use super::entities::PlayerAssets;
 use crate::player::CompositeArmState;
@@ -1470,6 +1472,18 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
         ),
         // `:51091-51141` (Shoot): the generic arm — the item hangs off the
         // body's centre, turned by the aim (`Player.itemRotation`).
+        // `:51123-51131` (Shoot): the staff arm anchors at `MountedCenter`
+        // pushed `num18` along the aim (`6`, the Staff of Regrowth 3476
+        // `14`), each component floored - NOT the generic hand anchor below.
+        5 if is_staff(s.item_type) => {
+            let mut loc = mounted_center;
+            let num18 = if s.item_type == 3476 { 14.0 } else { 6.0 };
+            loc[0] += (s.item_rotation.cos() * num18 * dir).floor();
+            loc[1] += (s.item_rotation.sin() * num18 * dir).floor();
+            (loc, s.item_rotation)
+        }
+        // `:51132-51136` (Shoot): the generic arm - the item hangs off the
+        // body's centre, turned by the aim (`Player.itemRotation`).
         5 => (
             [pos_x + 10.0 - dir * 2.0, mounted_y - h * 0.5],
             s.item_rotation,
@@ -1634,6 +1648,319 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
 /// useStyle 8 thrusts with a quarter-turn near-top grip (`:3181-3188`) and
 /// useStyle 9 holds a bow at `(0.5, 0.4)` of the frame (`:3162-3174`). The
 /// empty hand returns no sprite.
+/// `Item.staff` (`Main.cs:6758-6791`): the 39 held kinds whose useStyle-5
+/// draw takes the staff arm (`PlayerDrawLayers.cs:3269-3336`) instead of the
+/// generic `Main.DrawPlayerItemPos` arm (`:3342-3350`).
+fn is_staff(kind: i32) -> bool {
+    matches!(
+        kind,
+        683 | 723
+            | 726
+            | 739
+            | 740
+            | 741
+            | 742
+            | 743
+            | 744
+            | 788
+            | 1296
+            | 1308
+            | 1326
+            | 1444
+            | 1445
+            | 1446
+            | 1801
+            | 1930
+            | 1931
+            | 2188
+            | 2750
+            | 3006
+            | 3051
+            | 3209
+            | 3210
+            | 3377
+            | 3476
+            | 3569
+            | 3571
+            | 3787
+            | 3852
+            | 3870
+            | 4062
+            | 5065
+            | 6152
+            | 6153
+            | 6154
+            | 6155
+            | 6173
+    )
+}
+
+/// `Main.DrawPlayerItemPos` (`Main.cs:3261-3370`): the useStyle-5 generic
+/// arm's grip offset. `result` starts at the frame's half size, the case
+/// table rewrites `result.X` (=`num`) and nudges `result.Y` by `gravdir`
+/// (the port keeps `gravDir = 1`). This is the arm that puts a bow's grip at
+/// the sheet's vertical centre - the old generic `origin.Y = frame.Height`
+/// drew the whole sprite one frame-height too high.
+fn draw_player_item_pos(item_type: i32, w: f32, h: f32) -> [f32; 2] {
+    let _ = w;
+    let mut num = 10.0f32;
+    let mut y = h * 0.5;
+    match item_type {
+        95 => {
+            num = 6.0;
+            y += 2.0;
+        }
+        5629 => {
+            num = 4.0;
+            y -= 2.0;
+        }
+        1295 => num = 4.0,
+        5464 => num -= 8.0,
+        3611 => num = 2.0,
+        5495 => num = -2.0,
+        3350 => num = 2.0,
+        2624 => num = 4.0,
+        3018 => num = 2.0,
+        3007 => {
+            num = 4.0;
+            y -= 1.0;
+        }
+        3107 => {
+            num = 4.0;
+            y += 2.0;
+        }
+        3008 => {
+            num = -7.0;
+            y += 2.0;
+        }
+        1255 => num = 6.0,
+        2269 => {
+            num = 2.0;
+            y += 2.0;
+        }
+        1265 => {
+            num = -8.0;
+            y += 4.0;
+        }
+        2272 => {
+            num = 0.0;
+            y += 4.0;
+        }
+        3029 => num = 4.0,
+        4381 => num = 4.0,
+        2796 => {
+            num = -28.0;
+            y += 2.0;
+        }
+        2797 => num = 0.0,
+        2610 => num = 0.0,
+        2623 => {
+            num = -30.0;
+            y -= 4.0;
+        }
+        3546 => {
+            num = -14.0;
+            y -= 6.0;
+        }
+        1835 => {
+            num = -2.0;
+            y += 2.0;
+        }
+        _ => match item_type {
+            // `Main.cs:3277`: the inner default switch. `2624` is repeated
+            // here in the C# but its top-level case already caught it.
+            3859 => num = -2.0,
+            2888 => num = 6.0,
+            2223 => {
+                num = 2.0;
+                y -= 2.0;
+            }
+            1782 => {
+                num = 0.0;
+                y += 4.0;
+            }
+            1929 => {
+                num = 0.0;
+                y += 2.0;
+            }
+            2270 => num = -4.0,
+            1784 => {
+                num = 0.0;
+                y += 4.0;
+            }
+            1000 => num = 6.0,
+            1178 => num = 4.0,
+            1319 => num = 0.0,
+            1297 => num = -8.0,
+            1121 => {
+                num = 6.0;
+                y -= 2.0;
+            }
+            1314 => num = 2.0,
+            1258 => {
+                num = 2.0;
+                y -= 2.0;
+            }
+            1155 => {
+                num = -10.0;
+                y -= 2.0;
+            }
+            1156 => num = -2.0,
+            4703 => {
+                num = -3.0;
+                y -= 2.0;
+            }
+            5117 => num = -1.0,
+            96 => {
+                num = -8.0;
+                y += 2.0;
+            }
+            1870 => {
+                num = -8.0;
+                y += 2.0;
+            }
+            1260 => {
+                num = -8.0;
+                y += 2.0;
+            }
+            1254 => {
+                num = -6.0;
+                y += 2.0;
+            }
+            98 => {
+                num = -5.0;
+                y -= 2.0;
+            }
+            534 => {
+                num = -2.0;
+                y += 1.0;
+            }
+            679 => {
+                num = 0.0;
+                y += 2.0;
+            }
+            964 => num = 0.0,
+            533 => {
+                num = -7.0;
+                y -= 2.0;
+            }
+            1553 => {
+                num = -10.0;
+                y -= 2.0;
+            }
+            506 => {
+                num = 0.0;
+                y -= 2.0;
+            }
+            1910 => {
+                num = 0.0;
+                y -= 2.0;
+            }
+            494 | 508 => num = -2.0,
+            434 => {
+                num = 0.0;
+                y -= 2.0;
+            }
+            514 => {
+                num = 0.0;
+                y += 3.0;
+            }
+            435 | 436 | 481 | 578 | 1187 | 1194 | 1201 | 1229 => {
+                num = -2.0;
+                y -= 2.0;
+            }
+            197 => {
+                num = -5.0;
+                y += 4.0;
+            }
+            4060 => {
+                num = -2.0;
+                y += 4.0;
+            }
+            126 => {
+                num = 4.0;
+                y += 4.0;
+            }
+            800 => {
+                num = 4.0;
+                y += 2.0;
+            }
+            127 => {
+                num = 4.0;
+                y += 2.0;
+            }
+            157 => {
+                num = 6.0;
+                y += 2.0;
+            }
+            160 => num = -8.0,
+            164 | 219 => {
+                num = 0.0;
+                y += 2.0;
+            }
+            165 | 272 => {
+                num = 4.0;
+                y += 4.0;
+            }
+            3870 => {
+                num = 4.0;
+                y += 4.0;
+            }
+            266 => {
+                num = 0.0;
+                y += 2.0;
+            }
+            281 => {
+                num = 6.0;
+                y -= 6.0;
+            }
+            986 => {
+                num = 6.0;
+                y -= 10.0;
+            }
+            682 => num = 4.0,
+            4953 => num = -4.0,
+            758 => num -= 20.0,
+            759 => {
+                num -= 18.0;
+                y += 2.0;
+            }
+            5460 => {
+                num -= 10.0;
+                y -= 6.0;
+            }
+            760 => {
+                num -= 12.0;
+                y += 2.0;
+            }
+            1946 => {
+                num -= 12.0;
+                y += 2.0;
+            }
+            779 => {
+                num = 0.0;
+                y += 2.0;
+            }
+            5134 => {
+                num = 0.0;
+                y += 2.0;
+            }
+            905 => num = -5.0,
+            930 => {
+                num = 4.0;
+                y += 2.0;
+            }
+            3788 => {
+                num = 2.0;
+                y += 2.0;
+            }
+            5668 => num = -13.0,
+            _ => {}
+        },
+    }
+    [num, y]
+}
+
 pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     // Guards of the original (`:3077-3092`), flattened to guard clauses: the
     // swing uses the item, the rest hold keeps `holdStyle != 0` items visible.
@@ -1662,7 +1989,7 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
     let (w, h) = (s.item_size[0], s.item_size[1]);
     let mut rotation;
-    let anchor;
+    let mut anchor;
     if resting {
         let (loc, rot) = hold_item_placement(s, dir, w, h);
         anchor = [loc[0], loc[1] + s.gfx_off_y];
@@ -1681,6 +2008,83 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
     match s.use_style {
+        // `PlayerDrawLayers.cs:3267-3357`: the useStyle-5 draw. The staff
+        // arm rotates by `itemRotation + PI/4*dir` around the bottom corner
+        // (`origin (0,h)`; facing left swaps it to `(w,h)` and pulls X back
+        // by `w`); the generic arm (bows, guns, non-staff magic weapons)
+        // reads the grip from `Main.DrawPlayerItemPos` (`:3342-3350`):
+        // position Y = the item's own grip offset, origin `(-num9, h/2)`
+        // (mirrored `(w+num9, h/2)` facing left). The old default origin
+        // `(0, h)` drew a 28-px bow 18 px too high - the floating bow.
+        5 => {
+            if is_staff(s.item_type) {
+                let mut num6 = s.item_rotation + 0.785 * dir;
+                let mut num7 = 0.0f32;
+                let mut num8 = 0.0f32;
+                let mut origin4 = [0.0f32, h];
+                match s.item_type {
+                    // `:3280-3283`.
+                    3210 => {
+                        num7 = 8.0 * -dir;
+                        num8 = 2.0;
+                    }
+                    // `:3284-3288`: the quarter-turn vector, int-truncated.
+                    3870 => {
+                        let (sin, cos) = (num6 + std::f32::consts::FRAC_PI_4 * dir).sin_cos();
+                        num7 = (cos * (-dir * 1.5) * 3.0) as i32 as f32;
+                        num8 = (sin * 3.0) as i32 as f32;
+                    }
+                    // `:3289-3292`.
+                    3787 => num8 = (8.0 * num6.cos()) as i32 as f32,
+                    // `:3293-3297`.
+                    6152 => {
+                        let v = crate::bow_launch::rotated_by(
+                            Vec2::new(-16.0 * dir, -4.0),
+                            s.item_rotation as f64,
+                        );
+                        num7 = v.x;
+                        num8 = v.y;
+                    }
+                    // `:3298-3302`.
+                    3209 => {
+                        let v = crate::bow_launch::rotated_by(
+                            Vec2::new(-8.0 * dir, 0.0),
+                            s.item_rotation as f64,
+                        );
+                        num7 = v.x;
+                        num8 = v.y;
+                    }
+                    _ => {}
+                }
+                // `:3303-3319`: facing left swaps the corner and pulls X.
+                if dir < 0.0 {
+                    origin4 = [w, h];
+                    num7 -= w;
+                }
+                rotation = num6;
+                anchor = [anchor[0] + origin4[0] + num7, anchor[1] + num8];
+                origin = origin4;
+            } else if s.item_type == 5118 {
+                // `:3332-3341`: the charged blaster's own grip.
+                rotation = s.item_rotation + 1.57 * dir;
+                let v = crate::bow_launch::rotated_by(
+                    Vec2::new(10.0 * dir, 4.0),
+                    s.item_rotation as f64,
+                );
+                anchor = [anchor[0] + v.x, anchor[1] + v.y + h * 0.5];
+                origin = [w * 0.5, h];
+            } else {
+                // `:3342-3350`: `Main.DrawPlayerItemPos`' grip.
+                let grip = draw_player_item_pos(s.item_type, w, h);
+                let num9 = grip[0] as i32 as f32;
+                anchor = [anchor[0], anchor[1] + grip[1]];
+                origin = if dir < 0.0 {
+                    [w + num9, h * 0.5]
+                } else {
+                    [-num9, h * 0.5]
+                };
+            }
+        }
         // `:3181-3188`: thrust — quarter turn, near-top grip.
         8 if !resting => {
             rotation -= std::f32::consts::FRAC_PI_2 * dir;
@@ -3280,6 +3684,44 @@ mod tests {
         assert_eq!(all[hair + 2], PlayerPart::FrontArmSkin);
     }
 
+    /// `DrawPlayer_27_HeldItem`'s useStyle-5 generic arm
+    /// (`PlayerDrawLayers.cs:3342-3350` + `Main.DrawPlayerItemPos`
+    /// `Main.cs:3261-3370`): the bow's grip is `frame.Size()/2` (num 10,
+    /// `y = h/2`) and the origin is `(-num9, h/2)` (mirrored `(w+num9,
+    /// h/2)` facing left), NOT the old `(0, h)` bottom corner. For a Copper
+    /// Bow (3504, 12x28) at the state() frame: `ItemLocation =
+    /// (position.X+10-2, MountedCenter.Y-14) = (118, 217)`, the grip adds
+    /// `(0, 14)` and the origin `(-10, 14)` puts the sprite's top-left at
+    /// `(128, 217)` - centred on the mounted centre, not 28 px above it.
+    #[test]
+    fn use_style_5_bow_grip_centres_the_sprite_on_the_mount_centre() {
+        let mut s = state();
+        s.swing = 1.0;
+        s.swing_anim_ticks = 20.0;
+        s.swing_max_ticks = 20.0;
+        s.use_style = 5;
+        s.item_type = 3504; // Copper Bow
+        s.item_size = [12.0, 28.0];
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        let bow = &held_item_layers(&s)[0];
+        assert!((bow.pos[0] - 128.0).abs() < 1e-4, "{:?}", bow.pos);
+        assert!((bow.pos[1] - 217.0).abs() < 1e-4, "{:?}", bow.pos);
+        assert_eq!(bow.size, [12.0, 28.0]);
+        // Facing left: ItemLocation.X = 122, origin (w+10, h/2) = (22, 14).
+        let mut sl = s;
+        sl.facing = -1.0;
+        let bowl = &held_item_layers(&sl)[0];
+        assert!((bowl.pos[0] - 100.0).abs() < 1e-4, "{:?}", bowl.pos);
+        assert!((bowl.pos[1] - 217.0).abs() < 1e-4, "{:?}", bowl.pos);
+        // The sprite is vertically centred on MountedCenter.Y (231), the
+        // playtest "floating bow" symptom (the old bottom origin put it at
+        // y = 203).
+        assert!(
+            (bow.pos[1] + 14.0 - 231.0).abs() < 1e-4,
+            "grip at the mounted centre"
+        );
+    }
+
     #[test]
     fn rest_hold_anchors_the_torch_at_the_hand() {
         // `Player.cs:50275-50460` (holdStyle == 1): the generic anchor is
@@ -3441,7 +3883,13 @@ mod tests {
             s.item_type = kind;
             s
         };
-        for kind in [4702, 4682, 284, 3094, 4680, 2001] {
+        // The seven modern metal shortswords call `SetDefaults1(6)`
+        // (`Item.cs:1452-1462`, `noUseGraphic = true`): their thrown
+        // projectile (938-944) is the visual. 3483 Platinum, 3489 Tungsten,
+        // 3495 Lead, 3501 Tin, 3507 Copper, 3513 Silver, 3519 Gold.
+        for kind in [
+            4702, 4682, 284, 3094, 4680, 2001, 3483, 3489, 3495, 3501, 3507, 3513, 3519,
+        ] {
             assert!(
                 held_item_layers(&swinging(kind)).is_empty(),
                 "kind {kind} is noUseGraphic — no held sprite mid-swing"
@@ -3449,6 +3897,13 @@ mod tests {
         }
         // The contrast: a plain broadsword (24) draws.
         assert_eq!(held_item_layers(&swinging(24)).len(), 1, "a drawn sword");
+        // Copper Broadsword 3508 (useStyle 1, no `noUseGraphic`) still draws:
+        // the census addition must not spill onto its sibling.
+        assert_eq!(
+            held_item_layers(&swinging(3508)).len(),
+            1,
+            "a drawn broadsword"
+        );
         // The rest-hold gate: a noUseGraphic item with holdStyle != 0 is
         // suppressed at rest too (the C# `flag2` hold arm still hits `:3089`).
         let mut rest = state();
