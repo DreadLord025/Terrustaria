@@ -695,9 +695,10 @@ pub(crate) fn style23_eye_fire(
 // aiStyle 24 — the Crystal Storm / Crystal Shard (`Projectile.cs:25936-26014`).
 // ---------------------------------------------------------------------------
 
-/// `:25945-25951` — the 1134 Crystal Shard's first-tick 6× dust-70 burst
+/// `:25945-25951` — the 1134 Crystal Shard's first-tick 6x dust-70 burst
 /// (noGravity, ×2.5 velocity, ×0.9 scale). The caller owns the `localAI[0]`
-/// latch + the sound cue ahead of this.
+/// latch + the sound cue ahead of this. SINGLE SOURCE: the live caller is
+/// `ai_crystal_storm_dust`'s 1134 first-tick arm; no other lane calls it.
 pub(crate) fn style24_shard_burst(p: &Projectile, world: &World, d: &mut ProjDust3) {
     for _ in 0..6 {
         let idx = d.new_dust(
@@ -720,26 +721,19 @@ pub(crate) fn style24_shard_burst(p: &Projectile, world: &World, d: &mut ProjDus
 }
 
 /// `:25958-25964` — the 94 Crystal Storm's 1-in-4 dust-70 puff (noGravity,
-/// ×0.5 velocity, ×0.9 scale). The caller owns the `ai[1]++` ahead of this.
+/// ×0.5 velocity, ×0.9 scale). SINGLE SOURCE: this delegates to the live
+/// `proj_trail_dust::trail_94`, so wiring this dust3 arm later cannot
+/// double-spawn the 94 puff.
 pub(crate) fn style24_storm_puff(p: &Projectile, world: &World, d: &mut ProjDust3) {
-    if d.rng.next_range(0, 4) == 0 {
-        let idx = d.new_dust(
-            world,
-            p.pos,
-            p.w as i32,
-            p.h as i32,
-            70,
-            0.0,
-            0.0,
-            0,
-            Color::default(),
-            1.0,
-        );
-        let dust = d.pool.slot_mut(idx);
-        dust.no_gravity = true;
-        dust.velocity *= 0.5;
-        dust.scale *= 0.9;
-    }
+    crate::proj_trail_dust::trail_94(
+        p.pos,
+        p.w as i32,
+        p.h as i32,
+        &mut *d.rng,
+        &mut *d.pool,
+        &*d.ctx,
+        world,
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -728,35 +728,15 @@ fn ai_boulder(
     // each drawing every tick; the taken gates spawn through the verbatim
     // `DustPool::new_dust` (the g64 `trail_1053` body, inlined at its C# site).
     if p.kind == LAVA_BOULDER {
-        if rng.next_range(0, 3) == 0 {
-            // `:26033-26038` — type 31 at the 6-px-inset box, scale 1.5.
-            let idx = dust.new_dust(
-                &mut DustDraw(rng), dust_ctx, world,
-                p.pos + Vec2::new(6.0, 6.0), p.w as i32 - 12, p.h as i32 - 12,
-                31, 0.0, 0.0, 100, Color::default(), 1.5,
-            );
-            let d = dust.slot_mut(idx);
-            d.velocity *= 0.3;
-            d.velocity.y -= 2.0;
-        }
-        if rng.next_range(0, 3) == 0 {
-            // `:26039-26043` — type 6 at the 4-px-inset box, scale 1.5.
-            let idx = dust.new_dust(
-                &mut DustDraw(rng), dust_ctx, world,
-                p.pos + Vec2::new(4.0, 4.0), p.w as i32 - 8, p.h as i32 - 8,
-                6, 0.0, 0.0, 100, Color::default(), 1.5,
-            );
-            dust.slot_mut(idx).no_gravity = true;
-        }
-        if rng.next_range(0, 3) == 0 {
-            // `:26044-26048` — type 6 at the full box, scale 1 (the default).
-            let idx = dust.new_dust(
-                &mut DustDraw(rng), dust_ctx, world,
-                p.pos, p.w as i32, p.h as i32,
-                6, 0.0, 0.0, 100, Color::default(), 1.0,
-            );
-            dust.slot_mut(idx).velocity.y -= 1.0;
-        }
+        crate::proj_trail_dust::trail_1053(
+            p.pos,
+            p.w as i32,
+            p.h as i32,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
     }
     // `:26050-26066` — the 1054 cobweb trail (netMode != 1 folds true): the
     // box's tile walk, `!active && liquid == 0` then the `Next(7)` gate,
@@ -970,15 +950,16 @@ fn ai_boulder(
     // circular pair + the scale float, then the type-322 body (the g64
     // `trail_1048`, inlined). The only post-write is noGravity.
     if p.kind == POULDER && p.vel.length() > 1.0 {
-        let c = center(p);
-        let v23 = c + next_vector2_circular(rng, p.w * 0.4, p.h * 0.4);
-        let scale = 0.75 + rng.next_float() * 0.25; // `:26398` argument
-        let idx = dust.new_dust(
-            &mut DustDraw(rng), dust_ctx, world,
-            v23 - Vec2::ONE, 2, 2, 322,
-            -p.vel.x * 0.5, -p.vel.y * 0.5, 0, Color::default(), scale,
+        crate::proj_trail_dust::trail_1048(
+            center(p),
+            p.w as i32,
+            p.h as i32,
+            p.vel,
+            rng,
+            dust,
+            dust_ctx,
+            world,
         );
-        dust.slot_mut(idx).no_gravity = true;
     }
     // `:26400-26414` — the wet kills (netMode != 1 folds true). `AnyWet`
     // (`Entity.cs:36-46`) = wet || lavaWet || honeyWet || shimmerWet.

@@ -2407,6 +2407,8 @@ impl Projectile {
         mut owner: Option<&mut crate::player::Player>,
         npcs: &[Npc],
         rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) -> Option<MinionShot> {
         use std::f32::consts::PI;
         // `:29606-29641` вЂ” the per-type parameter ladder.
@@ -2531,6 +2533,14 @@ impl Projectile {
                 self.extra_updates = 0;
             } else {
                 flag31 = true;
+            }
+            // `:29800-29812` — the 533 dash ring at `ai[0] == 8`: four
+            // `SelectRandom(226,228,75)` dusts about the centre (F8-1).
+            if self.ai[0] == 8.0 {
+                let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                crate::proj_trail_dust::trail_533_dash_ring(
+                    c, self.rot, rng, dust, dust_ctx, world,
+                );
             }
         }
         if flag31 {
@@ -2707,6 +2717,15 @@ impl Projectile {
             if self.frame > 2 {
                 self.frame = 0;
             }
+        }
+        // `:30049-30066` — the 533 spin ring at `ai[0] == 2`: the outer
+        // `Next(2)` gate, then per-iteration `Next(2)` + the type/scale
+        // draws (F8-1).
+        if self.kind == DEADLY_SPHERE && self.ai[0] == 2.0 {
+            let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+            crate::proj_trail_dust::trail_533_spin_ring(
+                c, self.rot, rng, dust, dust_ctx, world,
+            );
         }
         // `:30068-30090` вЂ” the `ai[1]` cooldown rolls.
         if self.ai[1] > 0.0 && flag29 {
@@ -4301,7 +4320,14 @@ impl Projectile {
     /// Deviations: the 3-sample LaserScan folds into the port's own tile
     /// ray (the beam length's lerp stays); the shade/light/dust tails are
     /// unmodelled.
-    fn ai_phasmal_deathray(&mut self, world: &World, npcs: &[Npc]) {
+    fn ai_phasmal_deathray_dust(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         let host_idx = self.host_by_kind(npcs, NpcKind::MoonLordHead)
             .or_else(|| self.host_by_kind(npcs, NpcKind::MoonLordFreeEye));
         let host = host_idx.map(|i| &npcs[i]);
@@ -4373,8 +4399,37 @@ impl Projectile {
         }
         let amount = 0.5;
         self.local_ai[1] += (hit - self.local_ai[1]) * amount;
+        // `:31619-31638` — the 455 tip dust: the 14-lead type-229 pair + the
+        // `Next(5)` type-31 puff (F8-1).
+        let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+        crate::proj_trail_dust::trail_455(
+            center,
+            self.vel,
+            self.w as i32,
+            self.local_ai[1],
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
         // The port's live length rides the smoothed field for the draw.
         let _ = world;
+    }
+
+    /// Dust-free test wrapper (the pre-wiring signature).
+    #[cfg(test)]
+    fn ai_phasmal_deathray(&mut self, world: &World, npcs: &[Npc]) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_phasmal_deathray_dust(world, npcs, &mut rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-85 block (`Projectile.cs:31758-31826`) вЂ” the
@@ -4458,7 +4513,14 @@ impl Projectile {
     /// 619 spawn resolves through d11's kind row. This interim keeps d13's
     /// census machine (the g64-stream-matching value shape) over d11's
     /// gates-only stand-in; NO hybrid machine is built (355 В§3 DROP rule).
-    fn ai_vortex_ritual(&mut self, player: (f32, f32), rng: &mut dyn tr_core::loot::DropRng) {
+    fn ai_vortex_ritual_wired(
+        &mut self,
+        world: &World,
+        player: (f32, f32),
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `:33681` вЂ” flag53: the 578/579 pair (the 813 is NOT on it).
         let flag53 = self.kind == VORTEX_PORTAL || self.kind == VORTEX_LIGHTNING;
         // `:33696-33700`'s first-tick sound latch (the 578/579 only; the
@@ -4489,25 +4551,17 @@ impl Projectile {
         // read it) and for the generic draw.
         let scale;
         if self.ai[0] <= 50.0 {
-            // The wind-up: the 578/579 dust arms (unmodelled, g64 batch 2).
+            // The wind-up (F8-1): the 813 ring pair, the 578 streak pair and
+            // the 579 ring pair all live in this window (distinct kinds).
             scale = self.scale;
+            let c = self.center();
+            let c = Vec2::new(c.0, c.1);
             if self.kind == BLOOD_NAUTILUS_TEARS {
-                // `:33760-33782` вЂ” two independent Next(4) gates: the
-                // type-5 ring (the Next(10,21) radius draw) and the
-                // type-240 ring (the fixed 30). Per pass: RotatedByRandom's
-                // TWO NextDouble draws (the ai067_b next_float convention),
-                // the optional radius, the NextFloat scale. Bodies skipped.
-                if rng.next_range(0, 4) == 0 {
-                    let _ = rng.next_float();
-                    let _ = rng.next_float();
-                    let _ = rng.next_range(10, 21); // `:33767`
-                    let _ = rng.next_float(); // `:33769`
-                }
-                if rng.next_range(0, 4) == 0 {
-                    let _ = rng.next_float();
-                    let _ = rng.next_float();
-                    let _ = rng.next_float(); // `:33779`
-                }
+                crate::proj_trail_dust::trail_813_windup(c, rng, dust, dust_ctx, world);
+            } else if self.kind == VORTEX_LIGHTNING {
+                crate::proj_trail_dust::trail_578(c, self.ai[1], rng, dust, dust_ctx, world);
+            } else if self.kind == VORTEX_PORTAL {
+                crate::proj_trail_dust::trail_579(c, rng, dust, dust_ctx, world);
             }
         } else if self.ai[0] <= 90.0 {
             // `:33797-33799`'s charge.
@@ -4515,21 +4569,14 @@ impl Projectile {
             self.alpha = 255 - (255.0 * scale) as i32;
             self.rot -= std::f32::consts::PI / 20.0;
             if self.kind == BLOOD_NAUTILUS_TEARS {
-                // `:33858-33881` вЂ” the charge's two Next(2) gates (the
-                // type-5 ring draws the Next(10,21) radius, the type-240
-                // ring sits at the fixed 30; both carry the dropped
-                // customData tag).
-                if rng.next_range(0, 2) == 0 {
-                    let _ = rng.next_float();
-                    let _ = rng.next_float();
-                    let _ = rng.next_range(10, 21); // `:33865`
-                    let _ = rng.next_float(); // `:33867`
-                }
-                if rng.next_range(0, 2) == 0 {
-                    let _ = rng.next_float();
-                    let _ = rng.next_float();
-                    let _ = rng.next_float(); // `:33878`
-                }
+                let c = self.center();
+                crate::proj_trail_dust::trail_813_charge(
+                    Vec2::new(c.0, c.1),
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
             }
         } else if self.ai[0] <= 120.0 {
             // `:33891-33893`'s full charge.
@@ -4537,16 +4584,14 @@ impl Projectile {
             self.alpha = 0;
             self.rot -= std::f32::consts::PI / 60.0;
             if self.kind == BLOOD_NAUTILUS_TEARS {
-                // `:33894-33918` вЂ” ONE Next(2) pick: the 0 arm's type-5
-                // ring draws the Next(10,21) radius, the else arm's
-                // type-240 ring sits at 30; both draw the NextFloat scale.
-                let pick = rng.next_range(0, 2);
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-                if pick == 0 {
-                    let _ = rng.next_range(10, 21); // `:33901`
-                }
-                let _ = rng.next_float(); // `:33903`/`:33914`
+                let c = self.center();
+                crate::proj_trail_dust::trail_813_full(
+                    Vec2::new(c.0, c.1),
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
             }
         } else {
             // `:33944-33950`'s dissolve.
@@ -4565,22 +4610,20 @@ impl Projectile {
                 // roll (the d11 be58df9e no-return fix + the d13 kill-head
                 // shape, both absorbed by the g64 superset at the keep-one).
             }
+            let c = self.center();
+            let c = Vec2::new(c.0, c.1);
             if self.kind == BLOOD_NAUTILUS_TEARS {
-                // `:33951-33983` вЂ” TWO Next(3) switch picks: case 0 the
-                // type-5 ring (the Next(10,21) radius), case 1 the type-240
-                // ring (fixed 30), case 2 draws NOTHING. The scale-folded
-                // rotation vector feeds the bodies only (skipped).
-                for _ in 0..2 {
-                    let pick = rng.next_range(0, 3);
-                    if pick < 2 {
-                        let _ = rng.next_float();
-                        let _ = rng.next_float();
-                        if pick == 0 {
-                            let _ = rng.next_range(10, 21); // `:33962`
-                        }
-                        let _ = rng.next_float(); // `:33964`/`:33976`
-                    }
-                }
+                // `:33951-33983` — the 813 scale-premultiplied dissolve
+                // rings (F8-1).
+                crate::proj_trail_dust::trail_813_dissolve(c, scale, rng, dust, dust_ctx, world);
+            } else {
+                // `:33984-34016` — the 578/579 dissolve twin switch.
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: dust,
+                    ctx: dust_ctx,
+                    rng,
+                };
+                crate::projectile_dust::vortex_dissolve_twin_578_579(world, &mut d, c, scale);
             }
         }
         self.scale = scale;
@@ -4634,16 +4677,41 @@ impl Projectile {
                 }
             }
         }
-        // `:34018-34024` вЂ” the 813's Opacity-gated drip: ONE NextFloat
-        // gate; on a pass the NextVector2Circular(3, 20) = the unit-angle
-        // NextFloat then the radius NextFloat (Utils.cs:1261-1269, the
-        // empress form вЂ” two draws). The type-90 body (velocity UnitY,
-        // noGravity, scale = this.scale) is skipped. Runs even on the
-        // kill tick (the C# has no return after the Kill).
-        if self.kind == BLOOD_NAUTILUS_TEARS && rng.next_float() < opacity_of(self.alpha) {
-            let _ = rng.next_float(); // the unit angle
-            let _ = rng.next_float(); // the radius
+        // `:34018-34024` — the 813's Opacity-gated type-90 drip (F8-1),
+        // running even on the kill tick (the C# has no return after Kill).
+        if self.kind == BLOOD_NAUTILUS_TEARS {
+            let c = self.center();
+            crate::proj_trail_dust::trail_813_opacity_tail(
+                Vec2::new(c.0, c.1),
+                opacity_of(self.alpha),
+                scale,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
+    }
+
+    /// Dust-free test wrapper (the pre-wiring 2-arg signature): scratch
+    /// world + pool so the pre-existing draw-census witnesses assemble.
+    #[cfg(test)]
+    fn ai_vortex_ritual(
+        &mut self,
+        player: (f32, f32),
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        let world = World::new("vortex-scratch".into(), 200, 200);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_vortex_ritual_wired(&world, player, rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-88 block's VortexLightning arm
@@ -4653,7 +4721,19 @@ impl Projectile {
     ///
     /// Deviations: the dust/light arms are unmodelled; the wand's
     /// `UnifiedRandom((int)ai[1])` reseed folds into the shared stream.
-    fn ai_vortex_bolt(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+    fn ai_vortex_bolt_wired(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        // `:32046-32141` — the 466 Cultist orb arc branch (the pre-existing
+        // unported dispatch follow-up; F8-1 wires its stationary sparkle).
+        if self.kind == CULTIST_LIGHTNING_ORB_ARC {
+            self.cultist_orb_arc(rng, dust, dust_ctx, world);
+            return;
+        }
         // `:32151-32153`'s 900-wrap latch.
         if self.local_ai[1] == 0.0 && self.ai[0] >= 900.0 {
             self.ai[0] -= 1000.0;
@@ -4697,6 +4777,114 @@ impl Projectile {
             self.local_ai[0] += wander;
             self.vel = Vec2::new(spin.cos() * wander, spin.sin() * wander + wander_y);
         }
+    }
+
+    /// `AI()`'s aiStyle-88 type-466 branch (`Projectile.cs:32046-32141`) —
+    /// the CultistBossLightningOrbArc. The frame counter, the stationary
+    /// `Next(extraUpdates)` sparkle window (`trail_466`), the zero-velocity
+    /// oldPos kill, and the seeded-wander flight (the C# `UnifiedRandom(seed)`
+    /// is a SEPARATE stream — never `Main.rand`, so no shared draws).
+    fn cultist_orb_arc(
+        &mut self,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        world: &World,
+    ) {
+        self.frame_counter += 1;
+        if self.vel == Vec2::ZERO {
+            if self.frame_counter >= (self.extra_updates * 2) as i32 {
+                self.frame_counter = 0;
+                let mut flag39 = true;
+                for i in 1..self.trail_len.min(crate::projectile::TRAIL_RING_CAP) {
+                    if self.old_pos[i] != self.old_pos[0] {
+                        flag39 = false;
+                    }
+                }
+                if flag39 {
+                    self.kill();
+                    return;
+                }
+            }
+            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+            crate::proj_trail_dust::trail_466(
+                center,
+                self.vel,
+                self.w as i32,
+                self.rot,
+                self.extra_updates as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        } else {
+            if self.frame_counter < (self.extra_updates * 2) as i32 {
+                return;
+            }
+            self.frame_counter = 0;
+            let num730 = self.vel.length();
+            let mut unified = tr_core::UnifiedRandom::new(self.ai[1] as i32);
+            let mut num731 = 0;
+            let mut spinningpoint3 = -Vec2::Y;
+            loop {
+                let num732 = unified.next();
+                self.ai[1] = num732 as f32;
+                let ang = (num732 % 100) as f32 / 100.0 * (std::f32::consts::PI * 2.0);
+                let mut vector96 = Vec2::new(ang.cos(), ang.sin());
+                if vector96.y > 0.0 {
+                    vector96.y *= -1.0;
+                }
+                let mut flag40 = vector96.y > -0.02;
+                if vector96.x * (self.extra_updates + 1) as f32 * 2.0 * num730
+                    + self.local_ai[0]
+                    > 40.0
+                {
+                    flag40 = true;
+                }
+                if vector96.x * (self.extra_updates + 1) as f32 * 2.0 * num730
+                    + self.local_ai[0]
+                    < -40.0
+                {
+                    flag40 = true;
+                }
+                if flag40 {
+                    // `:32124` - `if (num731++ >= 100)`: the PRE-increment
+                    // value is tested (give up on the 101st failure).
+                    if num731 >= 100 {
+                        self.vel = Vec2::ZERO;
+                        self.local_ai[1] = 1.0;
+                        break;
+                    }
+                    num731 += 1;
+                    continue;
+                }
+                spinningpoint3 = vector96;
+                break;
+            }
+            if self.vel != Vec2::ZERO {
+                self.local_ai[0] +=
+                    spinningpoint3.x * (self.extra_updates + 1) as f32 * 2.0 * num730;
+                let a = self.ai[0] + std::f32::consts::FRAC_PI_2;
+                self.vel = rotate(spinningpoint3, a) * num730;
+                self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
+            }
+        }
+    }
+
+    /// Dust-free test wrapper (the pre-wiring 2-arg signature).
+    #[cfg(test)]
+    fn ai_vortex_bolt(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_vortex_bolt_wired(world, rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-103 block (`Projectile.cs:33448-33477`) вЂ” the
@@ -5663,7 +5851,14 @@ impl Projectile {
     /// matches the C#'s per-tick movement exactly, but the first tick
     /// carries one tick of follow slack where the C# reads the parent's
     /// already-warm ring.
-    fn ai_nebula_arm(&mut self, parent: Option<(Vec2, Vec2)>, rng: &mut dyn tr_core::loot::DropRng) {
+    fn ai_nebula_arm_wired(
+        &mut self,
+        parent: Option<(Vec2, Vec2)>,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // The 618 constants (`:34817-34822`): the parent type 617, the 420
         // window, the 0.15 per-axis accel. The C#'s `flag62`/`flag63` arms are
         // the decompiler's always-false locals вЂ” folded.
@@ -5733,16 +5928,32 @@ impl Projectile {
                 self.vel *= 6.0 / speed;
             }
         }
-        // `:34866-34875` вЂ” the dust roll (`Next(2)`) stays on the stream, the
-        // dust itself SKIPPED; the alpha latches at 255 every tick, the kill
-        // tick included.
-        if rng.next_range(0, 2) == 0 {
-            // The dust вЂ” SKIPPED.
-        }
+        // `:34866-34882` — the 618 tether flame: the `Next(2)` gate + the
+        // type-86 dust pinned to the centre carrying the slot velocity
+        // (F8-1); the alpha latches at 255 every tick, the kill tick
+        // included.
+        let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+        crate::proj_trail_dust::trail_618(c, self.vel, rng, dust, dust_ctx, world);
         self.alpha = 255;
         // `HandleMovement`'s half for the tileCollide-false kind: the plain
         // integration after the AI body.
         self.pos += self.vel;
+    }
+
+    /// Dust-free test wrapper (the pre-wiring 2-arg signature).
+    #[cfg(test)]
+    fn ai_nebula_arm(&mut self, parent: Option<(Vec2, Vec2)>, rng: &mut dyn tr_core::loot::DropRng) {
+        let world = World::new("nebula-scratch".into(), 200, 200);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_nebula_arm_wired(parent, &world, rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-75 block's Last Prism arm (`Projectile.cs:66539-66637`)
@@ -6009,33 +6220,16 @@ impl Projectile {
         dust_ctx: &tr_core::particles::SpawnCtx,
         world: &World,
     ) {
-        self.vel.x *= 1.0 + rng.next_range(-3, 4) as f32 * 0.01;
-        if rng.next_range(0, 6) == 0 {
-            let lead = rng.next_range(6, 10) as f32 * 0.1;
-            let at = self.pos + self.vel * lead;
-            let idx = {
-                let mut drng = crate::projectile_dust::ProjDustRng(rng);
-                dust.new_dust(
-                    &mut drng,
-                    dust_ctx,
-                    world,
-                    at,
-                    self.w as i32,
-                    self.h as i32,
-                    31,
-                    0.0,
-                    0.0,
-                    80,
-                    tr_core::particles::Color::default(),
-                    1.4,
-                )
-            };
-            let d = dust.slot_mut(idx);
-            d.position.x -= 4.0;
-            d.no_gravity = true;
-            d.velocity *= 0.2;
-            d.velocity.y = -(rng.next_range(7, 13) as f32) * 0.15;
-        }
+        crate::proj_trail_dust::trail_509(
+            self.pos,
+            self.w as i32,
+            self.h as i32,
+            &mut self.vel,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
     }
 
     /// `AI()`'s aiStyle-84 block's Last Prism laser arm
@@ -6195,7 +6389,29 @@ impl Projectile {
     /// straight flight, `ai[0] > 5f` в†’ `velocity.Y += 0.2f` with the 0.97
     /// ground-slide friction, `rotation += velocity.X * 0.1f`, and the
     /// center (+4, +8)-box vs solid-tile scan killing the projectile.
+    /// The dust-free wrapper (the test entry): scratch stream + pool.
+    #[cfg(test)]
     fn ai_spear(&mut self, world: &World) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_spear_dust(world, &mut rng, &mut dust, &ctx);
+    }
+
+    fn ai_spear_dust(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // S1-E-21h d75 part 2 — the Spider Egg 378's one-shot latch
         // (`:25062-25068`): the Item17 cue at `base.position` BEFORE the
         // `localAI[0]++` latch bump (the C# statement order), at the head of
@@ -6218,6 +6434,22 @@ impl Projectile {
             self.vel.y += 0.2;
         }
         self.rot += self.vel.x * 0.1;
+        // `:25161-25187` — the 538 Twinkle's rising paint drip (F8-1), the
+        // `localAI[1]` sound latch above it is the sound lane's; the
+        // `velocity.Y < 0 && ai[0] < 60` gate is inside the emitter.
+        if self.kind == 538 {
+            crate::proj_trail_dust::trail_538(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                self.vel,
+                self.ai[0],
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
         // S1-E-21h d75 part 2 — `:25188-25194`: the Saucer Scrap 450's
         // one-shot block, AFTER the default arm (the C# runs the per-kind
         // `if` chain below the flight): the `ai[1]` latch THEN the Item13
@@ -6227,6 +6459,19 @@ impl Projectile {
         if self.kind == SAUCER_SCRAP && self.ai[1] == 0.0 {
             self.ai[1] = 1.0;
             self.wants_sound = Some((2, 13, self.pos.x, self.pos.y, 0.0, 1.0));
+        }
+        // `:25195-25212` — the 450 scrap smoke: the two independent
+        // `Next(2)`/`Next(4)` type-228 puffs (F8-1).
+        if self.kind == SAUCER_SCRAP {
+            crate::proj_trail_dust::trail_450(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         // `:25246-25256` — the Greek fires 326-328: the wet kill runs FIRST
         // (`:25248-25251` — a wet fire dies cue-less), then the `ai[1]`
@@ -8698,7 +8943,14 @@ impl Projectile {
     /// (`:31488-31498`), the rotation re-normalise (`:31553-31559`) and the
     /// LaserScan length at the 0.5 lerp (`:31572-31618`). A missing holder
     /// kills (`:31424-31427`). The dust/light writes are SKIPPED.
-    fn ai_charged_blaster_beam(&mut self, world: &World, parent: Option<(Vec2, Vec2)>) {
+    fn ai_charged_blaster_beam(
+        &mut self,
+        world: &World,
+        parent: Option<(Vec2, Vec2)>,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `:31380-31383` вЂ” the NaN/zero guard.
         if self.vel.is_nan() || self.vel == Vec2::ZERO {
             self.vel = Vec2::new(0.0, -1.0);
@@ -8731,6 +8983,18 @@ impl Projectile {
         let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
         let len = laser_ray_len(world, center, self.vel, 2400.0);
         self.local_ai[1] += (len - self.local_ai[1]) * 0.5;
+        // `:31661-31681` — the 461 tip dust: the 8-lead type-226 pair + the
+        // `Next(5)` type-31 puff (F8-1).
+        crate::proj_trail_dust::trail_461(
+            center,
+            self.vel,
+            self.w as i32,
+            self.local_ai[1],
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
         // `:31661-31681` вЂ” the dust/light writes are SKIPPED.
         // NO movement integration: aiStyle 84 is on `UpdatePosition`'s skip
         // list (`:20435`) вЂ” the position is AI-set every tick (`:31408`).
@@ -9363,33 +9627,79 @@ impl Projectile {
 
     /// `AI()`'s aiStyle-24 arm (`Projectile.cs:25936-26014`): the per-tick
     /// `light = scale * 0.5f` write (`:25953`), the rotation
-    /// `+= velocity.X * 0.2f`, the counter `ai[1]++`, the CrystalStorm 94's
-    /// Г—0.985 drag and its fade from `ai[1] > 130f` (`scale -= 0.05f`, the
-    /// kill at 0.2) вЂ” the generic kinds take Г—0.96 and fade from 15. The
-    /// per-type dust is SKIPPED.
-    fn ai_crystal_storm(&mut self, world: &World) {
+    /// `+= velocity.X * 0.2f`, the counter `ai[1]++`, the 1134 first-tick
+    /// 6x dust-70 burst (`:25945-25951`), the 94/1114 shared ×0.985 drag and
+    /// fade from `ai[1] > 130f` (`scale -= 0.05f`, the kill at 0.2) — the
+    /// generic kinds take ×0.96 and fade from 15. The per-type dust: the 94
+    /// Crystal Storm's `Next(4)` type-70 spark (`:25956-25975`), the 1114
+    /// Daybloom shard's `Next(4)` type-57 spark (`:25977-25991`), and none
+    /// for the generic kinds.
+    fn ai_crystal_storm_dust(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `:25938-25952`'s 1134 first-tick sound/dust block (S1-E-21h d75
         // part 2): the `localAI[0]` latch fires unconditionally; the cue is
         // the int-13 Shatter play (`PlaySound(13, x, y, 0, 0.35f)` — the
         // explicit Style 0, volumeScale 0.35, `LegacySoundPlayer.cs:783-792`:
         // NO draws) gated on `ai[0] == 0f` — the Chik's four `ai0 = 1`
-        // followers latch silently, only the lead shard shatters. The 6×
-        // dust 70 burst stays skipped with its (draw-free) spawns.
+        // followers latch silently, only the lead shard shatters. The
+        // `:25945-25951` 6x dust-70 burst is WIRED on the live pool (36
+        // `Dust.NewDust` internals, 6 per dust): 1134 is rowed (`data.rs`)
+        // and reachable, so the first tick's draws land here.
         if self.kind == CRYSTAL_SHARD_MELEE && self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
             if self.ai[0] == 0.0 {
                 self.wants_sound = Some((13, 0, self.pos.x, self.pos.y, 0.0, 0.35));
             }
+            // SINGLE SOURCE for the 1134 burst (`projectile_dust3::
+            // style24_shard_burst`); no other lane calls it.
+            let mut d3 = crate::projectile_dust3::ProjDust3 {
+                pool: dust,
+                ctx: dust_ctx,
+                rng,
+            };
+            crate::projectile_dust3::style24_shard_burst(self, world, &mut d3);
         }
         // `:25953` вЂ” the light follows the CURRENT scale, before this tick's
         // fade below (`proj_lights.rs` reads it for the frame contribution).
         self.light = self.scale * 0.5;
         self.rot += self.vel.x * 0.2;
         self.ai[1] += 1.0;
-        // `:25944-25966` (the 94 shard) and `:25967-26013` (the generic; the
-        // 1114 branch differs only by the wet kill, which no ported row
-        // reaches).
-        let (drag, fade_at) = if self.kind == CRYSTAL_STORM {
+        // `:25956-25975` — the 94 Crystal Storm's `Next(4)` type-70 spark
+        // (F8-1): the gate draws every tick (1 on a miss, 7 on a hit). The
+        // branch `return`s in C#, so it never reaches the 1114 arm below.
+        if self.kind == CRYSTAL_STORM {
+            crate::proj_trail_dust::trail_94(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
+        // `:25967-25991` — the 1114 Daybloom shard's `Next(4)` type-57 spark
+        // (F8-1). The `wet` Kill above it is caller state (the port's wet
+        // probe is the npc lane's); the dust gate runs unconditionally.
+        if self.kind == 1114 {
+            crate::proj_trail_dust::trail_1114(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
+        // `:25992-26003`: the 94/1114 shard arms share the ×0.985 drag and
+        // the `ai[1] > 130f` fade (the 1134/generic kinds take ×0.96 / 15).
+        let (drag, fade_at) = if matches!(self.kind, CRYSTAL_STORM | 1114) {
             (0.985, 130.0)
         } else {
             (0.96, 15.0)
@@ -9405,6 +9715,22 @@ impl Projectile {
             }
         }
         self.kill_step(world);
+    }
+
+    /// Dust-free test wrapper (the pre-wiring signature).
+    #[cfg(test)]
+    fn ai_crystal_storm(&mut self, world: &World) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_crystal_storm_dust(world, &mut rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-28 arm (`Projectile.cs:26555-26675`): the FrostStaff
@@ -9502,7 +9828,74 @@ impl Projectile {
         self.kill_step(world);
     }
 
-    fn ai_frost_bolt(&mut self, world: &World) {
+    fn ai_frost_bolt_wired(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        // `:26557-26568` — the 1026 barnacle wake (F8-1).
+        if self.kind == DEAD_CELLS_BARNACLE_SHOT {
+            self.local_ai[0] += 1.0;
+            if self.local_ai[0] >= 8.0 && self.time_left % 2 == 0 {
+                self.local_ai[0] = 8.0;
+                crate::proj_trail_dust::trail_1026(
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    self.vel,
+                    self.local_ai[0],
+                    self.time_left,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+            }
+            self.frame_counter += 1;
+            if self.frame_counter > 4 {
+                self.frame_counter = 0;
+                self.frame += 1;
+            }
+            if self.frame < 0 || self.frame >= crate::projectile::proj_frames(self.kind) as i32 {
+                self.frame = 0;
+            }
+            self.sprite_direction = if self.vel.x < 0.0 { -1 } else { 1 };
+            self.rot = self.vel.to_angle()
+                + if self.sprite_direction == -1 {
+                    -std::f32::consts::PI
+                } else {
+                    0.0
+                };
+        }
+        // `:26582-26591` — the 967 Houndius fireball ember (F8-1).
+        if self.kind == HOUNDIUS_SHOOTIUS_FIREBALL {
+            self.local_ai[0] += 1.0;
+            if self.local_ai[0] >= 5.0 && self.time_left % 3 == 0 {
+                self.local_ai[0] = 5.0;
+                crate::proj_trail_dust::trail_967(
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    self.vel,
+                    self.local_ai[0],
+                    self.time_left,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+            }
+            self.frame_counter += 1;
+            if self.frame_counter > 6 {
+                self.frame_counter = 0;
+                self.frame += 1;
+                if self.frame >= crate::projectile::proj_frames(self.kind) as i32 {
+                    self.frame = 0;
+                }
+            }
+        }
         if self.ai[1] == 0.0 {
             self.ai[1] = 1.0;
             // `:26648-26674` вЂ” the first-tick cue: the Houndius Shootius
@@ -9513,6 +9906,22 @@ impl Projectile {
             self.wants_sound = Some((2, style, self.pos.x, self.pos.y, 0.0, 1.0));
         }
         self.kill_step(world);
+    }
+
+    /// Dust-free test wrapper (the pre-wiring 1-arg signature).
+    #[cfg(test)]
+    fn ai_frost_bolt(&mut self, world: &World) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_frost_bolt_wired(world, &mut rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-50 arm (`Projectile.cs:28323-28401`): the InfernoFork
@@ -10541,6 +10950,9 @@ impl Projectile {
         npcs: &[Npc],
         owner: Option<(f32, f32)>,
         player: Option<&crate::player::Player>,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         let _ = (owner, player);
         // The 659 override (`:36202-36208`); the other kinds ride the
@@ -10614,6 +11026,16 @@ impl Projectile {
             // `:36253-36276`: the orbital dust and its scale ramp вЂ” SKIPPED,
             // while `ai[1]++` (the orbit angle) rides the skip.
             self.ai[1] += 1.0;
+            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+            crate::proj_trail_dust::trail_659(
+                center,
+                self.ai[1],
+                self.time_left,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         // `:36278-36281`: the solid kill вЂ” the life drops to 2 inside a tile.
         if self.time_left > 2 && crate::player::collides_rect(world, self.pos.x, self.pos.y, self.w, self.h) {
@@ -11785,68 +12207,19 @@ impl Projectile {
         let num674 = laser_ray_len(world, center, self.vel, 2400.0);
         // `:31600`/`:31618` вЂ” amount 0.5 (the 632's 0.75 is its own arm).
         self.local_ai[1] += (num674 - self.local_ai[1]) * 0.5;
-        // `:31640-31659` — the tip dust: two iterations of `Next(2)` +
-        // `NextDouble`, then the `Next(5)` gate and its `NextDouble`. The
-        // 642 spawns the 229/31 bodies (the other types' bodies stay the
-        // dust-layer skip); the draws run for every type in C# order.
-        let v = self.vel;
-        let reach = self.local_ai[1] - 14.0;
-        let tip = center + v * reach;
-        for _ in 0..2 {
-            let flip = if rng.next_range(0, 2) == 1 { -1.0 } else { 1.0 };
-            let angle = v.y.atan2(v.x) + flip * std::f32::consts::FRAC_PI_2;
-            let radius = rng.next_double() as f32 * 2.0 + 2.0;
-            if self.kind == MOONLORD_TURRET_LASER {
-                let dv = Vec2::new(angle.cos() * radius, angle.sin() * radius);
-                let idx = {
-                    let mut drng = crate::projectile_dust::ProjDustRng(rng);
-                    dust.new_dust(
-                        &mut drng,
-                        dust_ctx,
-                        world,
-                        tip,
-                        0,
-                        0,
-                        229,
-                        dv.x,
-                        dv.y,
-                        0,
-                        tr_core::particles::Color::default(),
-                        1.0,
-                    )
-                };
-                let d = dust.slot_mut(idx);
-                d.no_gravity = true;
-                d.scale = 1.7;
-            }
-        }
-        if rng.next_range(0, 5) == 0 {
-            let jitter = rng.next_double() as f32;
-            if self.kind == MOONLORD_TURRET_LASER {
-                let perp = rotate(v, std::f32::consts::FRAC_PI_2) * ((jitter - 0.5) * self.w);
-                let pos = tip + perp - Vec2::splat(4.0);
-                let idx = {
-                    let mut drng = crate::projectile_dust::ProjDustRng(rng);
-                    dust.new_dust(
-                        &mut drng,
-                        dust_ctx,
-                        world,
-                        pos,
-                        8,
-                        8,
-                        31,
-                        0.0,
-                        0.0,
-                        100,
-                        tr_core::particles::Color::default(),
-                        1.5,
-                    )
-                };
-                let d = dust.slot_mut(idx);
-                d.velocity *= 0.5;
-                d.velocity.y = -d.velocity.y.abs();
-            }
-        }
+        // `:31640-31659` — the 642 tip dust: two type-229 puffs spun off the
+        // heading + the `Next(5)` type-31 side puff (F8-1). The emitters own
+        // the C# argument order (the type-229 body only spawns for 642).
+        crate::proj_trail_dust::trail_642(
+            center,
+            self.vel,
+            self.w as i32,
+            self.local_ai[1],
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
     }
 
     /// `AI()`'s aiStyle-112 type-644 arm (`Projectile.cs:34235-34362`): the
@@ -11874,6 +12247,8 @@ impl Projectile {
         world: &World,
         parent_center: Option<Vec2>,
         rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) -> bool {
         // `:34240-34248` вЂ” the `TryGetActive(643)` probe: a miss zeroes
         // `ai[1]`; the hit's `PlotTileLine` light is skipped.
@@ -11894,39 +12269,20 @@ impl Projectile {
         if self.alpha < 0 {
             self.alpha = 0;
         }
-        // `:34267-34292` вЂ” the two 2-iteration dust gates (draws only).
-        for _ in 0..2 {
-            let _ = rng.next_range(0, 10);
-        }
-        for _ in 0..2 {
-            let _ = rng.next_range(0, 10);
-        }
-        // `:34293-34332` вЂ” the sparkle gate.
-        if rng.next_range(0, 10) == 0 {
-            let _ = rng.next_float(); // num838 (`:34295`)
-            let _ = rng.next_float(); // fadeIn (`:34296`)
-            let _ = rng.next_float(); // num839 (`:34297`)
-            // `RandomVector2(-1, 1)` вЂ” two draws (`:34298`).
-            let vx = 2.0 * rng.next_float() - 1.0;
-            let vy = 2.0 * rng.next_float() - 1.0;
-            let mut vector141 = Vec2::new(vx, vy);
-            if vector141 != Vec2::ZERO {
-                vector141 = vector141.normalize();
-            }
-            vector141 *= 20.0 + rng.next_float() * 100.0; // `:34303`
-            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-            let vec = center + vector141;
-            // `:34305-34314` вЂ” `ToTileCoordinates` truncates; InWorld +
-            // SolidTile gate the spawn (and its velocity draw).
-            let (tx, ty) = (vec.x as i32 / 16, vec.y as i32 / 16);
-            let in_world = tx >= 0 && ty >= 0 && tx < world.width && ty < world.height;
-            let flag56 = in_world && !solid_tile(world, tx, ty);
-            if flag56 {
-                let _ = rng.next_float(); // `:34320` velocity
-                // The `CloneDust`'s internal `NewDust` rolls are skipped
-                // with the dust layer (ANALYSIS).
-            }
-        }
+        // `:34267-34332` — the prism-hue orbit pairs + the sparkle gate
+        // (F8-1), with the pool's verbatim `clone_dust`.
+        let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+        crate::proj_trail_dust::trail_644(
+            center,
+            self.ai[0],
+            self.rot,
+            opacity_of(self.alpha),
+            self.local_ai[0],
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
         // `:34333-34335` вЂ” the scale, the velocity pin, the age.
         self.scale = opacity_of(self.alpha) / 2.0 * self.local_ai[0];
         self.vel = Vec2::ZERO;
@@ -16116,11 +16472,14 @@ impl Projectile {
     /// the core is found by its kind.
     ///
     /// The dust (`:30863-30878`) is SKIPPED вЂ” no dust layer.
-    fn ai_saucer_deathray(
+    fn ai_saucer_deathray_dust(
         &mut self,
         world: &World,
         npcs: &[Npc],
         player: Option<&crate::player::Player>,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // `:30793-30799` вЂ” the owner's slot: `ai[0] - 1`.
         let owner_index = self.ai[0] as i32 - 1;
@@ -16196,6 +16555,18 @@ impl Projectile {
             self.h -= (bottom_px % 16) as f32 - 2.0;
         }
         // `:30882-30887` вЂ” the 4-frame loop (every fifth tick).
+        // `:30884-30901` — the 447 column smoke: two type-228 base puffs at
+        // the beam's foot + the `Next(5)` type-31 side puff (F8-1).
+        crate::proj_trail_dust::trail_447(
+            self.pos,
+            self.w as i32,
+            self.h as i32,
+            owner.vx,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
         self.frame_counter += 1;
         if self.frame_counter >= 5 {
             self.frame_counter = 0;
@@ -16207,6 +16578,22 @@ impl Projectile {
         // `HandleMovement`: the ray's row keeps `tileCollide = false` and its
         // velocity is zero, so the position stands.
         self.kill_step(world);
+    }
+
+    /// Dust-free test wrapper (the pre-wiring signature).
+    #[cfg(test)]
+    fn ai_saucer_deathray(&mut self, world: &World, npcs: &[Npc], player: Option<&crate::player::Player>) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_saucer_deathray_dust(world, npcs, player, &mut rng, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-80 block (`Projectile.cs:30911-31000`) вЂ” the Martian
@@ -16687,20 +17074,36 @@ impl Projectile {
         // `:23954-24098` - the dust/gore bodies. The emitters consume the
         // SAME `UpdateProjectiles` draws in C# order and spawn into the live
         // pool; the screen-intersection gates read the frame's spawn ctx.
-        let mut d = crate::projectile_dust::ProjDust {
-            pool: dust,
-            ctx: dust_ctx,
-            rng: &mut *rng,
-        };
         if kind == STAR_WRATH {
-            // `:23956-23968` - the 1-in-16 dust-58 spark + the 1-in-48
-            // type-16 gore trail.
-            crate::projectile_dust::style5_spark_503(self, world, &mut d, gore.as_deref_mut());
+            // `:23954-23968` - the 1-in-16 dust-58 spark (F8-1: the g64
+            // emitter) + the 1-in-48 type-16 gore gate after it (the e3
+            // keep-one order).
+            crate::proj_trail_dust::trail_503(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                self.vel,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+            match gore.as_deref_mut() {
+                Some(g) => crate::projectile_gore_a::ai503_trail(self, g, rng, world),
+                None => {
+                    let _ = rng.next_range(0, 48);
+                }
+            }
         } else if kind == FALLING_STAR_NATURAL || kind == STAR_CANNON_STAR {
             // `:23970-23987` - the 12/955 dust-58 + gore trail + light 0.9.
             let anniversary = world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
             crate::projectile_dust::style5_star_dust(
                 self,
                 world,
@@ -16708,12 +17111,58 @@ impl Projectile {
                 anniversary,
                 gore.as_deref_mut(),
             );
+        } else if kind == MANA_CLOAK_STAR {
+            // `:24015-24029` - the 723's gore gate then the three-ring
+            // type-267 pair (F8-1).
+            if crate::projectile_dust::on_screen_wide(self, dust_ctx)
+                && rng.next_range(0, 6) == 0
+            {
+                // Gore.NewGore(..., 17) - no pick draw.
+            }
+            let (cx, cy) = self.center();
+            crate::proj_trail_dust::trail_723(
+                Vec2::new(cx, cy),
+                self.pos.y,
+                self.rot,
+                self.scale,
+                self.vel,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        } else if kind == SNAKE_BAND_STAR {
+            // `:23992-24011` - the 1133's gore gate then the two dust gates
+            // (F8-1).
+            if crate::projectile_dust::on_screen_wide(self, dust_ctx)
+                && rng.next_range(0, 24) == 0
+            {
+                let _ = rng.next_range(0, 2);
+            }
+            crate::proj_trail_dust::trail_1133(
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         } else if cloak {
-            // `:23988-24031` - the cloak group's gates and dust bodies.
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
             crate::projectile_dust::style5_shooting_star(self, world, &mut d);
         }
         // `:24063-24098` - the 1037/1049 comet trail.
         if kind == METEOR_WHIP_METEOR || kind == METEOR_STORM_METEOR {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
             crate::projectile_dust::style5_comet_tail(self, world, &mut d);
         }
         // The movement: `HandleMovement`'s default tile arm (`:19849-19853`).
@@ -16976,11 +17425,13 @@ impl Projectile {
     /// a zero, two `NextDouble` (NextVector2Square) + one `NextFloat` +
     /// one `Next(3)` (SelectRandom); every tick draws `Next(15)` (the
     /// trailing dust gate).
-    fn ai_librarian_book(
+    fn ai_librarian_book_wired(
         &mut self,
         world: &World,
         player: Option<&crate::player::Player>,
         rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // `:25394` — the constant Centre light is the frame pass's feed
         // (`app/frame/draw.rs`, the npc_lights precedent).
@@ -17053,12 +17504,40 @@ impl Projectile {
                 let _ = rng.next_range(0, 3); // SelectRandom(1007,1008,1008)
             }
         }
-        // `:25447-25455` — the trailing dust gate (every tick). The dust
-        // spawn is the dust task's skip.
-        let _ = rng.next_range(0, 15);
+        // `:25447-25455` — the trailing type-269 drip (F8-1), every tick.
+        crate::proj_trail_dust::trail_1092(
+            self.pos,
+            self.w as i32,
+            self.h as i32,
+            self.vel,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
         // `HandleMovement` after the AI (`:17015`): the 1092 keeps its
         // row's tileCollide, so a blocked move kills (the kill_step shape).
         self.kill_step(world);
+    }
+
+    /// Dust-free test wrapper (the pre-wiring 3-arg signature).
+    #[cfg(test)]
+    fn ai_librarian_book(
+        &mut self,
+        world: &World,
+        player: Option<&crate::player::Player>,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_librarian_book_wired(world, player, rng, &mut dust, &ctx);
     }
 
     /// W4-d1 SEAL — `AI_009_MagicMissiles_Old` (`Projectile.cs:43427-43653`),
@@ -17295,16 +17774,37 @@ impl Projectile {
         } else {
             self.ai[0] = 180.0;
         }
-        // `:33332-33341` — W4-g64: the 574 HOST-phase flame RE-ARMED on
-        // the live pool while `ai[0] < 180` (the Next(10) gate draws every
-        // host tick; the dust pins the centre and carries the slot
-        // velocity). The CanHitLine rotation lerp (`:33342-33351`) stays
-        // unmodelled (the host's target read); the `frame = 1` pin is
-        // state. The 539/573 host and flight arms are UNWIRED (no rows —
-        // the S1-F-9b gate).
-        if self.ai[0] < 180.0 {
+        // `:33301-33341` — the three-kind host flame (F8-1): 539/573/574
+        // each draw in their own window; the release threshold is the C#'s
+        // `num786` (539 210 / 573 90 / 574 180). The CanHitLine rotation
+        // lerp (`:33342-33351`) stays unmodelled (the host's target read);
+        // the `frame = 1` pin is state.
+        let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+        if self.kind == STARDUST_JELLYFISH_SMALL {
+            if self.ai[0] < 210.0 {
+                crate::proj_trail_dust::trail_539_host(c, rng, dust, dust_ctx, world);
+            } else {
+                // `:33408-33434` — the flight paint drip.
+                crate::proj_trail_dust::trail_539_flight(
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+            }
+        } else if self.kind == NEBULA_BOLT {
+            if self.ai[0] < 90.0 {
+                crate::proj_trail_dust::trail_573_host(c, self.vel, rng, dust, dust_ctx, world);
+            } else {
+                // `:33435-33446` — the flight flame.
+                crate::proj_trail_dust::trail_573_flight(c, rng, dust, dust_ctx, world);
+            }
+        } else if self.ai[0] < 180.0 {
             crate::proj_trail_dust::trail_574_host(
-                Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5),
+                c,
                 self.vel,
                 rng,
                 dust,
@@ -35003,7 +35503,7 @@ impl ProjectilePool {
                                 }
                                 _ => {}
                             }
-                            self.slots[i].ai_spear(world)
+                            self.slots[i].ai_spear_dust(world, rng, dust, dust_ctx)
                             }
                         }
                         // S1-P-i42 — the flare family (163/310/1008-1011),
@@ -35130,7 +35630,19 @@ impl ProjectilePool {
                             self.slots[i].wet = wet;
                             self.slots[i].ai_bomb(world, &npcs[..], rng, local_owner);
                         }
-                        18 => self.slots[i].ai_demon_scythe(world),
+                        18 => {
+                            if self.slots[i].kind == LIBRARIAN_BOOK {
+                                self.slots[i].ai_librarian_book_wired(
+                                    world,
+                                    player.as_deref(),
+                                    rng,
+                                    dust,
+                                    dust_ctx,
+                                );
+                            } else {
+                                self.slots[i].ai_demon_scythe(world)
+                            }
+                        }
                         // `AI()`'s `else if (this.aiStyle == 12)`
                         // (`Projectile.cs:24501-24635`) — the Aqua Scepter's
                         // water stream (22): the scale decay, the gravity and
@@ -35508,7 +36020,7 @@ impl ProjectilePool {
                             }
                         }
                         8 => self.slots[i].ai_ball_of_fire(world),
-                        24 => self.slots[i].ai_crystal_storm(world),
+                        24 => self.slots[i].ai_crystal_storm_dust(world, rng, dust, dust_ctx),
                         // W4-d3 — the aiStyle-25 boulder family
                         // (`AI()`'s inline block `Projectile.cs:26015-
                         // 26415`): the 13 kinds' AI + HandleMovement bounce
@@ -35608,7 +36120,7 @@ impl ProjectilePool {
                                 p.time_left = 60;
                             }
                         }
-                        28 => self.slots[i].ai_frost_bolt(world),
+                        28 => self.slots[i].ai_frost_bolt_wired(world, rng, dust, dust_ctx),
                         50 => self.slots[i].ai_inferno_fork(world),
                         // The aiStyle-27 followup caster family
                         // (`Projectile.cs:26420-26554`): the Unholy Trident
@@ -35659,13 +36171,15 @@ impl ProjectilePool {
                         // owns its movement (the 1×1 GetCollisionParams
                         // probe, `:19872-19876`).
                         60 => {
-                            let drops = crate::projectile_ai_guns::gun_stream(
+                            let drops = crate::projectile_ai_guns::gun_stream_dust(
                                 &mut self.slots[i],
                                 world,
                                 npcs,
                                 player.as_deref_mut(),
                                 local_owner,
                                 rng,
+                                dust,
+                                dust_ctx,
                             );
                             self.pending_light_drops.extend(drops);
                         }
@@ -35782,7 +36296,14 @@ impl ProjectilePool {
                         // The aiStyle-79 Saucer deathray (`:30791-30910`):
                         // the owner check and the beam that hangs from the
                         // owner to the ground.
-                        79 => self.slots[i].ai_saucer_deathray(world, &npcs[..], player.as_deref()),
+                        79 => self.slots[i].ai_saucer_deathray_dust(
+                            world,
+                            &npcs[..],
+                            player.as_deref(),
+                            rng,
+                            dust,
+                            dust_ctx,
+                        ),
                         // The aiStyle-80 Saucer missile (`:30911-31000`): the
                         // arming delay, the homing turn and the contact.
                         80 => self.slots[i].ai_saucer_missile(world, player.as_deref()),
@@ -35906,10 +36427,12 @@ impl ProjectilePool {
                         // sits still on its anchor (velocity 0); the shared
                         // `kill_step` integrates the zero velocity.
                         73 => {
-                            crate::projectile_ai_misc::ai_fountain(
+                            crate::projectile_ai_misc::ai_fountain_dust(
                                 &mut self.slots[i],
                                 world,
                                 rng,
+                                dust,
+                                dust_ctx,
                             );
                             self.slots[i].kill_step(world);
                         }
@@ -36127,7 +36650,7 @@ impl ProjectilePool {
                         }
                         119 => {
                             let parent = self.nebula_parent(self.slots[i].ai[1]);
-                            self.slots[i].ai_nebula_arm(parent, rng);
+                            self.slots[i].ai_nebula_arm_wired(parent, &*world, rng, dust, dust_ctx);
                         }
                         // The Last Prism holder (`:66539-66637`): the channel
                         // gate, the mana pay and the per-tick damage re-read
@@ -36247,7 +36770,15 @@ impl ProjectilePool {
                         // The aiStyle-129 spirit flame (`:36198-36309`): the
                         // retarget reads `Main.npc` and the owner gate.
                         129 => {
-                            self.slots[i].ai_spirit_flame(world, npcs, owner, player.as_deref())
+                            self.slots[i].ai_spirit_flame(
+                                world,
+                                npcs,
+                                owner,
+                                player.as_deref(),
+                                rng,
+                                dust,
+                                dust_ctx,
+                            )
                         }
                         // S1-D-5: the duplicate `1 => ai_arrow`, `3 =>
                         // ai_boomerang`, `14 => ai_spear`, `16 => ai_bomb`
@@ -36298,7 +36829,13 @@ impl ProjectilePool {
                                             p.vel,
                                         )
                                     });
-                                self.slots[i].ai_charged_blaster_beam(&*world, parent);
+                                self.slots[i].ai_charged_blaster_beam(
+                                &*world,
+                                parent,
+                                rng,
+                                dust,
+                                dust_ctx,
+                            );
                             }
                             // The Moon Lord turret's beam (642, S1-D-4b-3):
                             // the `:31411-31421` key-linked arm — the
@@ -36328,7 +36865,13 @@ impl ProjectilePool {
                                 let vel = self.slots[i].vel;
                                 self.slots[i].pos += vel;
                             }
-                            _ => self.slots[i].ai_phasmal_deathray(&*world, &npcs[..]),
+                            _ => self.slots[i].ai_phasmal_deathray_dust(
+                                &*world,
+                                &npcs[..],
+                                rng,
+                                dust,
+                                dust_ctx,
+                            ),
                         },
                         85 => {
                             if let Some(p) = player.as_deref_mut() {
@@ -36487,7 +37030,7 @@ impl ProjectilePool {
                             // `AI()`'s aiStyle-88 block (`Projectile.cs:32145-32249`):
                             // the Vortex ritual bolt (580) — wrap latch, tile stop,
                             // stationary kill and the wand step.
-                            self.slots[i].ai_vortex_bolt(world, rng);
+                            self.slots[i].ai_vortex_bolt_wired(world, rng, dust, dust_ctx);
                         }
                         108 => {
                             // `AI()`'s aiStyle-108 block (`Projectile.cs:33679-33988`):
@@ -36495,7 +37038,7 @@ impl ProjectilePool {
                             let player_pos = owner
                                 .or(inputs.aim)
                                 .unwrap_or((self.slots[i].pos.x, self.slots[i].pos.y));
-                            self.slots[i].ai_vortex_ritual(player_pos, rng);
+                            self.slots[i].ai_vortex_ritual_wired(world, player_pos, rng, dust, dust_ctx);
                         }
                         99 => {
                             // W4-d10 (f19 F1) — the C# `AI()` chain gates
@@ -37674,7 +38217,7 @@ impl ProjectilePool {
                             let parent_center = self
                                 .key_parent(self.slots[i].ai[1], RAINBOW_CRYSTAL)
                                 .map(|p| Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5));
-                            let burst = self.slots[i].ai_rainbow_crystal_shard(world, parent_center, rng);
+                            let burst = self.slots[i].ai_rainbow_crystal_shard(world, parent_center, rng, dust, dust_ctx);
                             if burst && self.slots[i].owner == local_owner {
                                 let dolls = doll_flags(player.as_deref());
                                 let luck =
@@ -38452,6 +38995,8 @@ impl ProjectilePool {
                                 player.as_deref_mut(),
                                 npcs,
                                 rng,
+                                dust,
+                                dust_ctx,
                             );
                             // `HandleMovement`'s `UpdatePosition`
                             // (`:19858`/`:20433-20446`): aiStyle 66 is not in
@@ -39202,11 +39747,13 @@ impl ProjectilePool {
                         // W4-d13 -- aiStyle 127: the sandnado column
                         // (656 friendly / 657 hostile).
                         127 => {
-                            self.slots[i].ai_sandnado(
+                            self.slots[i].ai_sandnado_dust(
                                 world,
                                 player.as_deref(),
                                 rng,
                                 local_owner,
+                                dust,
+                                dust_ctx,
                             );
                             let v = self.slots[i].vel;
                             self.slots[i].pos += v;
@@ -54996,32 +55543,48 @@ mod ritual_projectile_tests {
     /// the type-5 arm's Next(10,21) radius (the type-240 arm has none) and
     /// the NextFloat scale. The scripted stream: gate 0 passes (type-5),
     /// gate 1 passes (type-240), then the `:34018` drip gate fails.
+    /// A permissive stream for the dust-wired 813 witnesses: every integer
+    /// draw is `min` (all gates pass) unless `fail_gates`, floats are `0.5`
+    /// (the drip gate passes at opacity 1). The bounds stay recorded so the
+    /// gate head remains observable while the live pool's `Dust.NewDust`
+    /// internals interleave (F8-1: the emitters now spawn on the pool).
+    struct WiredRng {
+        ints: Vec<(i32, i32)>,
+        floats: usize,
+        fail_gates: bool,
+    }
+
+    impl DropRng for WiredRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ints.push((min, max));
+            if self.fail_gates && max > min {
+                min + 1
+            } else {
+                min
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.5
+        }
+    }
+
     #[test]
     fn w4_d13_the_813_windup_draws_the_two_gate_rings() {
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
-        let mut rng = ScriptedBurstRng {
-            floats: [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.99].into_iter().collect(),
-            ints: [(0, 4, 0), (10, 21, 15), (0, 4, 0)].into_iter().collect(),
-            log: Vec::new(),
-        };
+        let mut rng = WiredRng { ints: Vec::new(), floats: 0, fail_gates: false };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
         assert_eq!(p.ai[0], 1.0);
-        assert_eq!(p.scale, 1.0, "the wind-up writes NO scale вЂ” the stock 1 holds");
+        assert_eq!(p.scale, 1.0, "the wind-up writes NO scale — the stock 1 holds");
+        // `:33762` — the first Next(4) gate leads the tick; the first ring's
+        // pool internals then interleave before the `:33772` second gate.
+        assert_eq!(rng.ints[0], (0, 4), "the first gate ring");
         assert_eq!(
-            rng.log,
-            [
-                "int", // gate 1 (Next(4) == 0)
-                "float", "float", // RotatedByRandom
-                "int", // the Next(10,21) radius (type-5 arm only)
-                "float", // scale
-                "int", // gate 2 (Next(4) == 0)
-                "float", "float", // RotatedByRandom
-                "float", // scale (no radius вЂ” the type-240 arm)
-                "float", // the :34018 drip gate (0.99 >= Opacity 0)
-            ],
-            "the wind-up's draw order"
+            rng.ints.iter().filter(|r| **r == (0, 4)).count(),
+            2,
+            "the two gate rings"
         );
-        assert!(rng.floats.is_empty() && rng.ints.is_empty());
+        assert!(rng.ints.contains(&(10, 21)), "the type-5 arm's radius");
         assert!(p.wants_mark_spawn.is_empty(), "no spawn before tick 90");
     }
 
@@ -55034,11 +55597,7 @@ mod ritual_projectile_tests {
     fn w4_d13_the_813_spawns_the_blood_squid_at_tick_90() {
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         p.ai[0] = 89.0;
-        let mut rng = ScriptedBurstRng {
-            floats: [0.99f32, 0.4, 0.5].into_iter().collect(),
-            ints: [(0, 2, 1), (0, 2, 1)].into_iter().collect(),
-            log: Vec::new(),
-        };
+        let mut rng = WiredRng { ints: Vec::new(), floats: 0, fail_gates: true };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
         assert_eq!(p.ai[0], 90.0);
         assert_eq!(p.wants_mark_spawn.len(), 1, "the one BloodSquid");
@@ -55057,11 +55616,9 @@ mod ritual_projectile_tests {
             "the non-flag53 Item8 cue at base.position"
         );
         assert!(p.wants_ritual_bolt.is_none(), "the 813 fires no 580");
-        assert_eq!(
-            rng.log,
-            ["int", "int", "float", "float", "float"],
-            "the two failed gates, then the always-passing drip's pair"
-        );
+        // `:33860`/`:33871` — the two failing Next(2) gates lead the tick.
+        assert_eq!(&rng.ints[..2], &[(0, 2), (0, 2)], "the two failed gates");
+        assert!(rng.floats >= 3, "the drip gate + the circular pair");
     }
 
     /// W4-d13 вЂ” the 813 full-charge pick (`:33894-33918`): ONE Next(2)
@@ -55073,36 +55630,20 @@ mod ritual_projectile_tests {
     fn w4_d13_the_813_full_charge_picks_one_ring() {
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         p.ai[0] = 100.0;
-        let mut rng = ScriptedBurstRng {
-            floats: [0.1f32, 0.2, 0.3, 0.99, 0.4, 0.5].into_iter().collect(),
-            ints: [(0, 2, 0), (10, 21, 12)].into_iter().collect(),
-            log: Vec::new(),
-        };
+        let mut rng = WiredRng { ints: Vec::new(), floats: 0, fail_gates: false };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
         assert_eq!(p.alpha, 0, "the full charge is opaque");
-        assert_eq!(
-            rng.log,
-            [
-                "int", // the pick
-                "float", "float", // the rotation pair
-                "int", // the radius (0 arm)
-                "float", // the scale
-                "float", "float", "float", // the drip gate + the circular pair
-            ],
-            "the pick, the rotation pair, the radius (0 arm), the scale, the drip"
-        );
-        // The else arm: no radius draw.
+        // `:33896` — the single Next(2) if/else leads the tick; the taken
+        // arm draws the Next(10,21) radius, the else skips it.
+        assert_eq!(rng.ints[0], (0, 2), "the single if/else roll");
+        assert!(rng.ints.contains(&(10, 21)), "the type-5 arm's radius");
         let mut q = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         q.ai[0] = 100.0;
-        let mut rng2 = ScriptedBurstRng {
-            floats: [0.1f32, 0.2, 0.3, 0.99, 0.4, 0.5].into_iter().collect(),
-            ints: [(0, 2, 1)].into_iter().collect(),
-            log: Vec::new(),
-        };
+        let mut rng2 = WiredRng { ints: Vec::new(), floats: 0, fail_gates: true };
         q.ai_vortex_ritual((300.0, 300.0), &mut rng2);
-        assert_eq!(
-            rng2.log,
-            ["int", "float", "float", "float", "float", "float", "float"],
+        assert_eq!(rng2.ints[0], (0, 2), "the single if/else roll");
+        assert!(
+            !rng2.ints.contains(&(10, 21)),
             "the else arm skips the radius"
         );
     }
@@ -55116,44 +55657,22 @@ mod ritual_projectile_tests {
     fn w4_d13_the_813_dissolve_draws_the_switch_pair_and_the_drip() {
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         p.ai[0] = 130.0; // the ++ makes 131: scale 1 - 11/60, alpha ~46
-        let mut rng = ScriptedBurstRng {
-            // switch 0 (type-5: radius), switch 2 (nothing), the drip
-            // gate passes (0.0 < Opacity), the circular pair.
-            floats: [0.1f32, 0.2, 0.3, 0.0, 0.4, 0.5].into_iter().collect(),
-            ints: [(0, 3, 0), (10, 21, 11), (0, 3, 2)].into_iter().collect(),
-            log: Vec::new(),
-        };
+        let mut rng = WiredRng { ints: Vec::new(), floats: 0, fail_gates: false };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
         assert!(p.active, "the dissolve is not over");
-        assert_eq!(
-            rng.log,
-            [
-                "int", // switch 1 pick (case 0)
-                "float", "float", // rotation pair
-                "int", // the radius (case 0)
-                "float", // scale
-                "int", // switch 2 pick (case 2 вЂ” nothing)
-                "float", // the drip gate (passes)
-                "float", "float", // NextVector2Circular's pair
-            ],
-            "the dissolve's draw order"
-        );
+        // `:33955` — the first Next(3) switch pick leads the tick; the
+        // case-0 ring's pool internals then interleave (F8-1).
+        assert_eq!(rng.ints[0], (0, 3), "the first switch pick");
+        assert!(rng.ints.contains(&(10, 21)), "the case-0 radius");
+        assert!(rng.floats >= 4, "two ring floats + the drip pair");
         // The kill tick: alpha 255 kills, but the loops + drip still draw.
         let mut q = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
-        q.ai[0] = 179.0; // the ++ makes 180: scale 0, alpha 255 в†’ Kill
-        let mut rng2 = ScriptedBurstRng {
-            floats: [0.99f32].into_iter().collect(),
-            ints: [(0, 3, 2), (0, 3, 2)].into_iter().collect(),
-            log: Vec::new(),
-        };
+        q.ai[0] = 179.0; // the ++ makes 180: scale 0, alpha 255 → Kill
+        let mut rng2 = WiredRng { ints: Vec::new(), floats: 0, fail_gates: true };
         q.ai_vortex_ritual((300.0, 300.0), &mut rng2);
         assert!(!q.active, "the Kill fires");
         assert_eq!(q.time_left, 0, "Kill zeroes");
-        assert_eq!(
-            rng2.log,
-            ["int", "int", "float"],
-            "the kill tick still draws the two picks + the drip gate"
-        );
+        assert_eq!(rng2.ints[0], (0, 3), "the kill tick still draws the first pick");
     }
 
     #[test]
@@ -55267,7 +55786,7 @@ mod ritual_projectile_tests {
         p.alpha = 0;
         let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
-        assert_eq!(rng.ranges, vec![(0, 4), (0, 4)], ":33762/:33772");
+        assert_eq!(&rng.ranges[..2], &[(0, 4), (0, 4)], ":33762/:33772");
         assert_eq!(rng.floats, 3, "the opacity gate + the circular pair");
         // The stock alpha-255 wind-up: the gate fails, one float only.
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
@@ -55279,19 +55798,19 @@ mod ritual_projectile_tests {
         p.ai[0] = 50.0;
         let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
-        assert_eq!(rng.ranges, vec![(0, 2), (0, 2)], ":33860/:33871");
+        assert_eq!(&rng.ranges[..2], &[(0, 2), (0, 2)], ":33860/:33871");
         // Full-charge tick (ai[0] = 91): ONE Next(2) if/else.
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         p.ai[0] = 90.0;
         let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
-        assert_eq!(rng.ranges, vec![(0, 2)], ":33896's single if/else roll");
+        assert_eq!(&rng.ranges[..1], &[(0, 2)], ":33896's single if/else roll");
         // Dissolve tick (ai[0] = 121): two Next(3).
         let mut p = rspawn(BLOOD_NAUTILUS_TEARS, 200.0, 200.0);
         p.ai[0] = 120.0;
         let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
-        assert_eq!(rng.ranges, vec![(0, 3), (0, 3)], ":33955's two switch rolls");
+        assert_eq!(rng.ranges[0], (0, 3), ":33955's first switch roll");
     }
 
     /// W4-d11 — the 813's 90th-tick BloodSquid (619) spawn
@@ -74415,19 +74934,38 @@ mod w4_g64_wiring_tests_extra {
         let gates: Vec<(i32, i32)> = rng.ranges.iter().copied()
             .filter(|&r| r == (0, 2)).collect();
         assert_eq!(gates.len(), 1, "the full charge's single if/else roll");
-        // Dissolve tick (ai[0] = 120 → 121): two Next(3) switch rolls. The
-        // rings are spawned by the pool's intent drain (this AI holds
-        // `wants_*` only), so their spawn-side `frame_y` `next_max(3)`
-        // internals are NOT on this stream — the AI draws exactly the two
-        // gates (the d11 gates-only census).
+        // Dissolve tick (ai[0] = 120 → 121): two Next(3) switch rolls. F8-1
+        // re-armed the g64 `trail_813_dissolve` (the rings spawn on the live
+        // pool), but case 2 still draws nothing and a float of 1.0 fails the
+        // opacity tail, so the two picks are the ONLY `(0, 3)` draws — an
+        // exact census, not a `>=` bound.
+        struct DissolveRng {
+            ranges: Vec<(i32, i32)>,
+            floats: usize,
+        }
+        impl DropRng for DissolveRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                if (min, max) == (0, 3) {
+                    2 // the `case 2` arm: nothing further
+                } else {
+                    min
+                }
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                1.0 // fails the `NextFloat < Opacity` tail gate
+            }
+        }
         let mut p = mk();
         p.ai[0] = 120.0;
-        let mut rng = CountRng { ranges: Vec::new(), floats: 0 };
+        let mut rng = DissolveRng { ranges: Vec::new(), floats: 0 };
         p.ai_vortex_ritual((1100.0, 1100.0), &mut rng);
         let gates: Vec<(i32, i32)> = rng.ranges.iter().copied()
             .filter(|&r| r == (0, 3)).collect();
         assert_eq!(gates.len(), 2, "the dissolve's two switch gates");
-        assert_eq!(rng.ranges[0], (0, 3), "the first switch gate leads");
+        assert_eq!(&rng.ranges[..2], &[(0, 3), (0, 3)], "the two picks lead");
+        assert_eq!(rng.ranges.len(), 2, "case 2 draws no pool internals");
     }
 
     /// W4-g64 remainder 2 — the 813's 90th-tick BloodSquid spawn rides the
@@ -81161,13 +81699,13 @@ mod bug28_star_dust_tests {
     }
 }
 
-/// B3-4 review P1 — the bomb crater must not destroy a chest or its support.
+/// B3-4 review P1 тАФ the bomb crater must not destroy a chest or its support.
 /// `CanExplodeTile` refuses `TileID.Sets.BasicChest` (`21`/`467`,
 /// `Projectile.cs:78642`), and the support cell under a container is refused
-/// by `CheckTileBreakability` (`WorldGen.cs:62377-62461` → the port's
+/// by `CheckTileBreakability` (`WorldGen.cs:62377-62461` тЖТ the port's
 /// `can_kill_tile` container-above arm, which `explode_bomb` consults before
-/// every `kill_tile`). The `Chest.CanDestroyChest` side of the same pair — a
-/// stocked chest whose support a NON-explosion source removes — is covered by
+/// every `kill_tile`). The `Chest.CanDestroyChest` side of the same pair тАФ a
+/// stocked chest whose support a NON-explosion source removes тАФ is covered by
 /// `World::stocked_chests` and its tests live in `edit/kill.rs`
 /// (`b3_4_stocked_chest_survives_a_support_break_and_467_runs`).
 #[cfg(test)]
@@ -81212,7 +81750,7 @@ mod b3_explosion_tests {
     fn b3_4_bomb_does_not_destroy_a_stocked_chest() {
         assert!(!can_explode_tile(21, 0), "21 World chest");
         assert!(!can_explode_tile(467, 0), "467 Containers2");
-        // Nearby furniture is still blastable — the refusal is per chest.
+        // Nearby furniture is still blastable тАФ the refusal is per chest.
         assert!(can_explode_tile(1, 0), "plain stone");
 
         let mut w = chest_world("b3", true);
@@ -81272,5 +81810,296 @@ mod b3_explosion_tests {
                 );
             }
         }
+    }
+}
+
+// ===== F8-1: the trail-lane wiring census (the new 538 / 1114 arms) =====
+#[cfg(test)]
+mod f8_1_trail_lane_wiring_tests {
+    use super::*;
+
+    /// Every gate passes (`Next(n) == 0`), every float is 0, and the draw
+    /// count is the C# census: one `DropRng` call per `Main.rand` sample.
+    struct PassRng {
+        draws: usize,
+    }
+    impl DropRng for PassRng {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            self.draws += 1;
+            min // `Next(n) == 0` for every gate / max >= 1
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws += 1;
+            0.0
+        }
+    }
+
+    fn scratch(world: &World) -> (tr_core::particles::DustPool, tr_core::particles::SpawnCtx) {
+        let dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        (dust, ctx)
+    }
+
+    #[test]
+    fn f8_1_the_538_twinkle_arm_calls_the_drip_once_with_the_csharp_draws() {
+        let world = World::new("f81_538".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: 538,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 16.0,
+            h: 16.0,
+            vel: Vec2::new(1.0, -1.0), // `velocity.Y < 0` window
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = PassRng { draws: 0 };
+        p.ai_spear_dust(&world, &mut rng, &mut dust, &ctx);
+        // `Projectile.cs:25168-25185`: Next(4) + the taken NewDust (6) +
+        // Next(50) = 8, then Next(6) + the taken NewDust (6) + Next(50) = 8.
+        assert_eq!(rng.draws, 16, "the 538 arm's C# draw census");
+        let types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        assert_eq!(types, vec![180, 176], "the two independent drip gates");
+    }
+
+    #[test]
+    fn f8_1_the_1114_daybloom_arm_calls_the_spark_once_with_the_csharp_draws() {
+        let world = World::new("f81_1114".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: 1114,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = PassRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng, &mut dust, &ctx);
+        // `Projectile.cs:25983-25991`: Next(4) + the taken NewDust's 6.
+        assert_eq!(rng.draws, 7, "the 1114 arm's C# draw census");
+        let types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        assert_eq!(types, vec![57], "the single type-57 shard spark");
+    }
+
+    /// The miss stream: every gate fails (`Next(n) != 0`), floats are 0.
+    struct MissRng {
+        draws: usize,
+    }
+    impl DropRng for MissRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws += 1;
+            if max > min {
+                min + 1
+            } else {
+                min
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws += 1;
+            0.0
+        }
+    }
+
+    #[test]
+    fn f8_1_the_94_crystal_storm_arm_calls_the_spark_with_the_csharp_draws() {
+        // `Projectile.cs:25956-25975`: the 94's `Next(4)` gate runs every
+        // tick; the taken branch adds ONE type-70 NewDust (6 internals).
+        let world = World::new("f81_94".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: CRYSTAL_STORM,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = PassRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.draws, 7, "the 94 arm's C# draw census (hit)");
+        let types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        assert_eq!(types, vec![70], "the single type-70 shard spark");
+        // The miss tick draws the unconditional Next(4) only (`:25958`).
+        let (mut dust2, ctx2) = scratch(&world);
+        let mut p2 = Projectile {
+            active: true,
+            kind: CRYSTAL_STORM,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut miss = MissRng { draws: 0 };
+        p2.ai_crystal_storm_dust(&world, &mut miss, &mut dust2, &ctx2);
+        assert_eq!(miss.draws, 1, "the 94 gate always draws Next(4)");
+        assert!(
+            (0..tr_core::particles::DUST_SENTINEL).all(|i| !dust2.slot(i).active),
+            "a missed gate spawns nothing"
+        );
+    }
+
+    /// The zero stream: every range draw is 0 (all gates pass, and the
+    /// NewDust jitter/scale reads land on their base values), floats 0.
+    struct ZeroRng {
+        draws: usize,
+    }
+    impl DropRng for ZeroRng {
+        fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+            self.draws += 1;
+            0
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws += 1;
+            0.0
+        }
+    }
+
+    #[test]
+    fn f8_1_the_1134_first_tick_calls_the_shard_burst_with_36_draws() {
+        // `Projectile.cs:25945-25951`: on the first tick (`localAI[0] == 0`)
+        // the 1134 branch does 6x `Dust.NewDust(...,70)` = 36 internals,
+        // each with noGravity, velocity x2.5 and scale x0.9.
+        let world = World::new("f81_1134".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: CRYSTAL_SHARD_MELEE,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            alpha: 255,
+            ..Default::default()
+        };
+        let mut rng = ZeroRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.draws, 36, "6 x dust-70 NewDust (6 internals each)");
+        let spawned: Vec<usize> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .collect();
+        assert_eq!(spawned.len(), 6, "the six-dust burst");
+        for &i in &spawned {
+            let d = dust.slot(i);
+            assert_eq!(d.dust_type, 70);
+            assert!(d.no_gravity);
+            assert!((d.scale - 0.9).abs() < 1e-6, "the x0.9 scale");
+        }
+        assert_eq!(p.local_ai[0], 1.0, "the latch is spent");
+        // The second tick skips the burst: 1134 is a generic aiStyle-24 kind
+        // (no per-kind dust), so the stream sees zero draws.
+        let mut rng2 = ZeroRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng2, &mut dust, &ctx);
+        assert_eq!(rng2.draws, 0, "the burst is first-tick only");
+    }
+
+    #[test]
+    fn f8_1_the_1114_tail_uses_the_985_drag_and_130_fade() {
+        // `Projectile.cs:25992-26003`: 1114 shares the 94 arm's x0.985 drag
+        // and `ai[1] > 130` fade (the generic kinds keep 0.96 / 15).
+        let world = World::new("f81_1114_tail".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mk = |kind: u16, ai1: f32| Projectile {
+            active: true,
+            kind,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(10.0, 0.0),
+            scale: 1.0,
+            tile_collide: false,
+            ai: [0.0, ai1, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut p = mk(1114, 0.0);
+        p.ai_crystal_storm_dust(&world, &mut ZeroRng { draws: 0 }, &mut dust, &ctx);
+        assert!((p.vel.x - 9.85).abs() < 1e-5, "the 1114 x0.985 drag");
+        assert_eq!(p.ai[1], 1.0);
+        // ai[1] 130 -> 131 takes the first fade step (scale 1.0 -> 0.95).
+        let mut q = mk(1114, 130.0);
+        q.ai_crystal_storm_dust(&world, &mut ZeroRng { draws: 0 }, &mut dust, &ctx);
+        assert!((q.scale - 0.95).abs() < 1e-6, "the 1114 130-tick fade");
+        // Contrast: a generic aiStyle-24 kind (90 CrystalShard) keeps 0.96/15.
+        let mut g = mk(CRYSTAL_SHARD, 15.0);
+        g.ai_crystal_storm_dust(&world, &mut ZeroRng { draws: 0 }, &mut dust, &ctx);
+        assert!((g.vel.x - 9.6).abs() < 1e-5, "the generic x0.96 drag");
+        assert!((g.scale - 0.95).abs() < 1e-6, "the generic 15-tick fade");
+    }
+
+    #[test]
+    fn f8_1_a_trail_less_kind_does_not_call_the_lane() {
+        // The 90 CrystalShard shares aiStyle 24 (rowed, generic branch): the
+        // C# draws no dust there, so the lane must stay silent.
+        let world = World::new("f81_none".into(), 200, 200);
+        let (mut dust, ctx) = scratch(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: CRYSTAL_SHARD,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = PassRng { draws: 0 };
+        p.ai_crystal_storm_dust(&world, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.draws, 0, "a trail-less kind draws nothing");
+        assert!(
+            (0..tr_core::particles::DUST_SENTINEL).all(|i| !dust.slot(i).active),
+            "a trail-less kind spawns nothing"
+        );
+    }
+
+    #[test]
+    fn f8_1_the_450_saucer_scrap_arm_calls_the_smoke_once_with_the_csharp_draws() {
+        let world = World::new("f81_450".into(), 200, 200);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        let mut p = Projectile {
+            active: true,
+            kind: SAUCER_SCRAP,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 16.0,
+            h: 16.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = PassRng { draws: 0 };
+        p.ai_spear_dust(&world, &mut rng, &mut dust, &ctx);
+        // `:25195-25212`: Next(2) + NewDust(6 + the type-228 tweak) +
+        // Next(50) = 9, then Next(4) + the same = 9.
+        assert_eq!(rng.draws, 18, "the 450 arm's C# draw census");
+        let types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| dust.slot(i).active)
+            .map(|i| dust.slot(i).dust_type)
+            .collect();
+        assert_eq!(types, vec![228, 228], "the two independent scrap gates");
     }
 }
