@@ -5281,6 +5281,13 @@ mod tests {
     fn s1_p_i43_the_rigged_chest_trips_the_wiring_on_open() {
         let mut w = world();
         place_chest(&mut w, 10, 18, 467, 144); // style 4 — the Dead Man's Chest
+        // The wire trip's `SquareTileFrame` reaches the chest cell, so the
+        // chest needs the solid support `CheckChest` demands under both
+        // columns (`WorldGen.cs:57950-57958`) — the same floor a real world
+        // carries; without it the (now-ported) 467 check destroys it.
+        for x in 10..=11 {
+            set_tile(&mut w, x, 20, 1, 0);
+        }
         // A wire over the chest's 2×2 runs to an unlit wire lamp (421) at
         // (12, 18): the trip's flood swaps it to 422 (`Wiring.cs:1013-1026`).
         for x in 10..=12 {

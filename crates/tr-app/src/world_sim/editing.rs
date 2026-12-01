@@ -9139,13 +9139,27 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     }
     // W4-g83: the break cascade's framing dispatch rides the UpdatePlayers
     // stream (the active genRand of the player tick, contract §2).
-    let Some(kill) = edit::kill_tile(
-        &mut app.world,
-        tx,
-        ty,
-        no_item,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-    ) else {
+    // `CheckChest`'s `Chest.CanDestroyChest` gate (`Chest.cs:609-623`) runs
+    // from the cascade too, so the break passes the app's chest store: a
+    // stocked chest keeps floating when its support dies (the C# `:57960`
+    // gate); an empty chest dies as before.
+    let kill = {
+        let chests = &app.world_chests;
+        let holds = |cx: i32, cy: i32| {
+            chests
+                .iter()
+                .any(|c| c.tile == (cx, cy) && c.slots.iter().any(|s| s.count > 0))
+        };
+        edit::kill_tile_with_chests(
+            &mut app.world,
+            tx,
+            ty,
+            no_item,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            holds,
+        )
+    };
+    let Some(kill) = kill else {
         return;
     };
     // The lazy kill-on-break sign record sweep (`WorldGen.CheckSign`'s
@@ -9234,14 +9248,18 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // and before the drops (W4-d54 batch 3). The type chain's genRand
     // rolls ride the `frame_rng` snapshot; the spawn blocks ride
     // `UpdatePlayers`.
-    if let Some(t) = &dust_tile {
-        let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
-        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        crate::world_dust_tile::tile_break_burst(
-            rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, tx, ty, t, false,
-        );
-        app.world.frame_rng = gen_rng;
+    // A survived break (the TE item arms / 470-475 gate) returned before the
+    // C# dust loop (`:63699`), so the tile's dust must not spawn.
+    if !kill.survived {
+        if let Some(t) = &dust_tile {
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, tx, ty, t, false,
+            );
+            app.world.frame_rng = gen_rng;
+        }
     }
     // W4-c14 - the `Check*` routines' own tail sounds (`CheckOrb`
     // `WorldGen.cs:54335-54342`: the crimson Heart's killed 4 / the Shatter
@@ -9309,6 +9327,14 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         // centre, the g78 FIX-ONCE) — spawn through the pixel seam.
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         super::items::spawn_item_drop_px(&mut app.items, rng, id, count, Vec2::new(x, y));
+    }
+    // A survived break leaves the cell standing (`WorldGen.cs:63655-63698`
+    // returns before the clear at `:63885`): no reframe rolls, no edit
+    // broadcast, no liquid wake, no falling check — the cascade records
+    // (the TE item drops) were the whole effect.
+    if kill.survived {
+        app.world_key = None;
+        return;
     }
     // `WorldGen.CheckPalmTree`'s canopy re-roll (`:54385-54388`): the palm
     // cells whose cell above is gone take a fresh canopy frame. The roll
@@ -9511,13 +9537,23 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
             app.audio.play_at(name, px, py, volume);
         }
     }
-    let Some(kill) = edit::kill_tile(
-        &mut app.world,
-        tx,
-        ty,
-        no_item,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-    ) else {
+    let kill = {
+        let chests = &app.world_chests;
+        let holds = |cx: i32, cy: i32| {
+            chests
+                .iter()
+                .any(|c| c.tile == (cx, cy) && c.slots.iter().any(|s| s.count > 0))
+        };
+        edit::kill_tile_with_chests(
+            &mut app.world,
+            tx,
+            ty,
+            no_item,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            holds,
+        )
+    };
+    let Some(kill) = kill else {
         return;
     };
     // The chest/dresser store close (`Chest.DestroyChest`,
@@ -9580,6 +9616,11 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
                 0.0,
             );
         }
+    }
+    // A survived break leaves the cell standing — no reframe rolls, liquid
+    // wake or falling check (`WorldGen.cs:63655-63698`).
+    if kill.survived {
+        return;
     }
     for (px, py) in &kill.palm_frame_rolls {
         let mut gen_stream =
