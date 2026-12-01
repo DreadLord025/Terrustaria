@@ -41,6 +41,12 @@ pub(crate) struct CaptureWorld<'a> {
     pub style: &'a LightStyle,
     pub entity_lights: &'a crate::entity_lights::EntityLights,
     pub anim_time: f32,
+    /// `Main.GameZoomTarget` — the LIVE game zoom clamp. The chunk itself
+    /// renders at zoom 1, but `DrawCapture`'s
+    /// `DrawUnderworldBackground(Main.GameZoomTarget)` (`Main.cs:56840`) feeds
+    /// it to the hell stack's `(zoom - 1)*0.5*200` push-up, so the stack must
+    /// still lift at 1.5/2.0.
+    pub game_zoom: f32,
     pub waterfall: &'a mut tr_core::waterfall::WaterfallManager,
     pub wind: &'a tr_core::wind::Wind,
     pub grass_wind_counter: f32,
@@ -502,8 +508,11 @@ fn render_capture_layer(
                 crate::render::sky::draw_underworld_background(
                     renderer,
                     layer_cam,
+                    // The background pass renders at zoom 1 ...
                     1.0,
-                    1.0,
+                    // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
+                    // the hell stack's push-up (`Main.cs:56840`).
+                    cw.game_zoom,
                     layer_screen,
                     cw.world,
                     cw.sky,

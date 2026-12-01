@@ -273,6 +273,9 @@ impl App {
             style: &style,
             entity_lights: &self.entity_lights,
             anim_time: self.anim_time,
+            // `Main.GameZoomTarget` — the live zoom clamp (`mod.rs:3019-3026`),
+            // NOT the capture camera's zoom 1.
+            game_zoom: self.zoom.clamp(1.0, 2.0),
             waterfall: &mut self.waterfall,
             wind: &self.wind,
             grass_wind_counter: self.grass_wind_counter,

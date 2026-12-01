@@ -7807,15 +7807,19 @@ fn build_atlas_inner(
             rgba: Vec::new(),
             layout: img.layout,
         };
-        // J5 (c3-sky review F9): the trial must see the WHOLE world half the
-        // loader actually packs, not just `bg ++ static ++ font`. After the
-        // drain `images` holds the world half (`0..world_len`) + the font; keep
-        // the fixed sheets (tiles, forest sets, the 16 new horizon/fog/
-        // underworld sheets) as dims-only. `packed_height` dedups by name, so
-        // the original bg entries already in the world half are harmless
-        // against the per-trial bg set.
+        // J5 (c3-sky review F9) + N1: the trial must see the WHOLE world half
+        // the loader actually packs, not just `bg ++ static ++ font` — but the
+        // ROLLED `Background_<id>` style sheets must be excluded, because the
+        // per-trial `bg_ids` supplies them. Including them made the trial
+        // `rolled ∪ reverted`; `packed_height` keeps the first (rolled) copy,
+        // so the revert could never shrink the pack and the revert branch was
+        // dead. `bg_guard_fixed_sheets` drops exactly the rolled names.
+        let rolled_bg_ids = assets::world_bg_sheet_ids(world);
         let world_fixed_dims: Vec<tr_render::atlas::AtlasImage> =
-            images.iter().take(world_len).map(dims_only).collect();
+            assets::bg_guard_fixed_sheets(&images[..world_len], &rolled_bg_ids)
+                .into_iter()
+                .map(dims_only)
+                .collect();
         let reverted = assets::fit_bg_styles_to_atlas(
             assets::BgStyleBytes::from_world(world),
             |bg_ids| {

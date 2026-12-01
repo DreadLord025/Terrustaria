@@ -2668,9 +2668,11 @@ ten 1024² sheets add two skyline rows (≈ +2050 px) and the underworld set ano
 `plan_pages` uses one `page_height` for every page, so the memory is
 `count × page_width × page_height × 4`, not the added sheet area (an extra near-full 8192
 page is ≈ 256 MB). The 8192-budget guard now measures `world half + bg trial + static + font`
-(not just `bg ++ static ++ font`), so its revert/warn decision sees the real atlas; its trial
-uses `packed_height`, which dedups by name, so the world half's original bg entries never
-double-count against the per-trial bg ids.
+(not just `bg ++ static ++ font`), so its revert/warn decision sees the real atlas. The
+trial's fixed world half EXCLUDES the rolled `Background_<id>` names
+(`assets::bg_guard_fixed_sheets`): those come only from the per-trial bg set, so a revert
+really shrinks the pack (including them made the trial `rolled ∪ reverted`, and
+`packed_height`'s name dedup kept the rolled copy — the revert branch was dead).
 
 **Separate task: surface-bg zoom-space (review F2/F6).** `draw_sky`/`draw_surface_bg` derive
 `view_top = camera - screen*0.5` and the underworld/fog `screen_pos` in PHYSICAL pixels while

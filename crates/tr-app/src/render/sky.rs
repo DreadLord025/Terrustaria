@@ -3623,10 +3623,15 @@ mod j5_sky_fix_tests {
         // The upper (deep blue) half is on screen: the visible bottom band is
         // no longer the only part drawn (the pre-fix v0 ≈ 0.65 crop).
         assert!(screen_h - top > 1000.0, "more than a bottom band is visible");
-        // A 4K-tall screen already exceeds the sheet, so the clamp is a no-op
-        // and the sheet stretches to the screen height (`max(screenHeight,
-        // asset.Height())` plus a bottom that already clears 1400).
-        assert_eq!(sky_sheet_dest(bg_top_y, 2160.0).1, 2160.0);
+        // Review N3: a real 3840x2160 display has `ForcedMinimumZoom = 2`, so
+        // the LOGICAL height the background pass sees is 2160/2 = 1080 — not
+        // 2160. The max arm does NOT fire and the bottom clamp still applies.
+        let (top4k, h4k) = sky_sheet_dest(bg_top_y, 2160.0 / 2.0);
+        assert_eq!(h4k, height, "4K logical 1080 == the 1080 case");
+        assert!((top4k + h4k - 1400.0).abs() < 1e-3);
+        // The max arm itself (only reachable on a logical screen taller than
+        // the 1400 px sheet): the sheet stretches, no bottom growth.
+        assert_eq!(sky_sheet_dest(bg_top_y, 2000.0).1, 2000.0);
     }
 
     /// J5-4: `DrawSurfaceBG_GetFogPower` = `max(cloudAlpha, graveyard*0.92)`.
