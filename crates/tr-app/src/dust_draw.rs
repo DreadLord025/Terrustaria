@@ -186,7 +186,9 @@ pub(crate) fn plan(
     };
     // `:38832`: the wide cull rect off `Main.screenPosition`.
     let cull = crate::rain::splash_cull_rect(camera - screen * 0.5 / zoom, screen);
-    let mut out = Vec::new();
+    // The live quad count is a few dozen in normal play; one allocation per
+    // pass (not one per dust).
+    let mut out = Vec::with_capacity(64);
     for i in 0..DUST_SENTINEL {
         let d = *pool.slot(i);
         if !d.active {

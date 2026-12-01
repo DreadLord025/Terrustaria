@@ -3449,6 +3449,10 @@ pub(crate) fn push_layers_fx(
 ) -> u32 {
     let mut quads = 0;
     for s in layers {
+        // No `fx` dye variant exists; the display-doll/hat-rack dye chain is a
+        // recorded deferral (ANALYSIS "The TE furniture draw"), so these
+        // synthetic layers always carry dye 0. If that changes, the dye path
+        // must be restored through a dye-capable range.
         debug_assert_eq!(s.dye, 0, "the TE doll layers carry no dye shader");
         let sx = (s.pos[0] - camera.x) * zoom + screen.x * 0.5;
         let sy = (s.pos[1] - camera.y) * zoom + screen.y * 0.5;

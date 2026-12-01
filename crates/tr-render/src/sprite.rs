@@ -307,6 +307,39 @@ pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
     }
 }
 
+/// One buffered sprite range of [`SpriteRenderer`]. The clear policy is data
+/// (`FRAME_CLEARED` / `KEEP_WORLD_CLEARED`) so the G6 keep-world contract is
+/// unit-testable without a GPU: `fx` is cleared every frame, `world` is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpriteRange {
+    Back,
+    World,
+    Fx,
+    MapBack,
+    Map,
+    Ui,
+}
+
+/// `begin_frame` clears every range.
+const FRAME_CLEARED: [SpriteRange; 6] = [
+    SpriteRange::Back,
+    SpriteRange::World,
+    SpriteRange::Fx,
+    SpriteRange::MapBack,
+    SpriteRange::Map,
+    SpriteRange::Ui,
+];
+
+/// `begin_frame_keep_world` clears everything but `world` (the G6 retained
+/// range). Per-frame content must therefore go to `fx`/`ui`, never `world`.
+const KEEP_WORLD_CLEARED: [SpriteRange; 5] = [
+    SpriteRange::Back,
+    SpriteRange::Fx,
+    SpriteRange::MapBack,
+    SpriteRange::Map,
+    SpriteRange::Ui,
+];
+
 impl SpriteRenderer {
     /// `font` uploads the retail `Fonts/*.xnb` glyph pages as a BC2 texture
     /// array (`font_atlas::FontAtlas`); `None` (or an adapter without the BC
@@ -1535,13 +1568,21 @@ impl SpriteRenderer {
         text.chars().count() as f32 * self.font_glyph_px * scale
     }
 
+    fn clear_ranges(&mut self, ranges: &[SpriteRange]) {
+        for &range in ranges {
+            match range {
+                SpriteRange::Back => self.back.clear(),
+                SpriteRange::World => self.world.clear(),
+                SpriteRange::Fx => self.fx.clear(),
+                SpriteRange::MapBack => self.map_back.clear(),
+                SpriteRange::Map => self.map.clear(),
+                SpriteRange::Ui => self.ui.clear(),
+            }
+        }
+    }
+
     pub fn begin_frame(&mut self) {
-        self.back.clear();
-        self.world.clear();
-        self.fx.clear();
-        self.map_back.clear();
-        self.map.clear();
-        self.ui.clear();
+        self.clear_ranges(&FRAME_CLEARED);
         self.clip.clear();
         // TileBatch.End's state reset (TileBatch.cs:717-724): the cursor
         // never carries across passes.
@@ -1605,11 +1646,7 @@ impl SpriteRenderer {
     /// keys (they were resolved at push time); the cursor stays armed so
     /// appended pushes continue the same pass's layer numbering.
     pub fn begin_frame_keep_world(&mut self) {
-        self.back.clear();
-        self.fx.clear();
-        self.map_back.clear();
-        self.map.clear();
-        self.ui.clear();
+        self.clear_ranges(&KEEP_WORLD_CLEARED);
         self.clip.clear();
     }
 
@@ -2165,6 +2202,31 @@ mod tests {
         );
         assert_eq!(d.address_mode_u, wgpu::AddressMode::ClampToEdge);
         assert_eq!(d.address_mode_v, wgpu::AddressMode::ClampToEdge);
+    }
+
+    // ---- G6 keep-world clear policy (J9-2 review guard) ----
+
+    /// `begin_frame_keep_world` must clear the per-frame `fx` range (the TE
+    /// doll/hat layers live there) and must KEEP `world` (the G6 cached
+    /// tile+entity range). This is the mechanism the c2 fix relies on; a
+    /// regression that drops `fx` from the keep-world list would make the
+    /// doll layers accumulate across cache-hit frames again.
+    #[test]
+    fn keep_world_clears_fx_and_retains_the_world_range() {
+        assert!(KEEP_WORLD_CLEARED.contains(&SpriteRange::Fx), "fx cleared");
+        assert!(
+            !KEEP_WORLD_CLEARED.contains(&SpriteRange::World),
+            "world retained"
+        );
+        assert!(FRAME_CLEARED.contains(&SpriteRange::World), "full clear");
+        // The two lists differ by exactly the world range.
+        assert_eq!(FRAME_CLEARED.len(), KEEP_WORLD_CLEARED.len() + 1);
+        assert!(FRAME_CLEARED
+            .iter()
+            .all(|r| *r == SpriteRange::World || KEEP_WORLD_CLEARED.contains(r)));
+        assert!(KEEP_WORLD_CLEARED
+            .iter()
+            .all(|r| FRAME_CLEARED.contains(r)));
     }
 
     // ---- S1-G-4: the tint's colour-space parity (research/41 D-5) ----

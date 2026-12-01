@@ -13857,9 +13857,18 @@ Deviations (the wiring step's inputs):
   darkened the translucent layers. `fx` is cleared every frame. The C#
   order (`DrawTileEntities(true)` between tiles and the players) cannot be
   reproduced inside the port's fused cached tile+player range without
-  touching `render/tiles.rs`, so the dolls draw after the fused world pass
-  (above the local player/NPCs) instead of between them — the recorded
-  deviation until the tile pass is split.
+  touching `render/tiles.rs`, so the dolls draw after the fused world pass.
+  Concretely, the TE layers sit ABOVE everything pushed into `world`
+  earlier in the frame: the local and remote players, NPCs, world items,
+  liquids and the wire overlay, plus the pylon/trophy pass. They sit BELOW
+  the passes emitted after the TE call into the same `fx` range: rain
+  splashes, sand (268), gore, the minecart sparks, snow, the generic
+  `dust_draw` pass, and the projectiles (re-tagged to `fx` in the projectile
+  phase). The item-frame/food/rack icons stay correct relative to the tiles.
+  Follow-up (not yet a catalog task): split the fused tile pass into
+  tiles ↔ entities so `DrawTileEntities(true)` can run between the tile and
+  the player passes, restoring the C# order without changing the G6
+  `WorldFrameKey`.
 - **Accessory/mount deferrals.** Only `equip[0..2]` (head/body/legs) feed
   the synthetic player; the C# copies `armor[0..7] = _equip[0..7]`
   (`TEDisplayDoll.cs:342-346`), so the doll's wings/cape/shield/accessory
@@ -29798,7 +29807,7 @@ What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `c
 
 `crates/tr-app/src/dust_draw.rs` ports `Main.DrawDust`'s body (`Main.cs:38828-39027`), the shared pass the four earlier specialists were carved out of. The module walks the pool in slot order, culls against the wide `(screenX-1000, screenY-1050, screenW+2000, screenH+2100)` box (`:38832`; the first ±500 box is overwritten before the loop and the trail types' `rectangle = rectangle2` restore copies the same wide rect), and deactivates every dust that misses it (`:39020-39022`). The per-type trail arms (`:38859-38966`: 130-134, 278, 219-223 `fadeIn == 0`, 264 `fadeIn == 0`, 226/272 `fadeIn == 0`, 331 `fadeIn == 0`) draw `(|vx|+|vy|) * k * 10` copies back along the velocity with the `1 - j/10` scale falloff, then the main sprite follows: the light at `(pos+4)/16`, the 6/15/59-64 white override, `GetAlpha`, `GetVisualScale`/`GetVisualRotation`, the 331 five-quad halo (`:38978-38990`), the base quad plus the `GetColor` overlay when the spawn colour is packed non-zero, and the `Color.Black` kill (`:39015-39017`).
 
-**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips it, so no dust is drawn twice. The pass still applies the C# else-kill to the cart sparks (their owner has no cull rect) and to every other owned type it does not draw; for the cart family the kill lands one frame after `minecart::draw` (the same split-order deviation). The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
+**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips drawing them, so no dust is drawn twice. The pass still applies the C# else-kill to the cart sparks (their owner has no cull rect); for the cart family the kill lands one frame after `minecart::draw` (the same split-order deviation). The other owned types keep their owners' own cull/else-kill. The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
 
 Deviations recorded at the site: the `customData` test in the 226/272 arm (`:38931`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
 
