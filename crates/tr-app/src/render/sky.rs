@@ -377,10 +377,19 @@ fn fog_power(cloud_alpha: f32, graveyard: f32) -> f32 {
 const SKY_SHEET_H: f32 = 1400.0;
 
 /// `Main.cs:62057-62070`: the whole sheet hangs from `bgTopY` at its natural
-/// height, stretched only on a screen taller than the sheet. Returns the
-/// screen-space top and height.
+/// height, stretched only on a screen taller than the sheet, then extended so
+/// its BOTTOM is clamped to `y = asset.Height` (`Main.cs:62063-62068`:
+/// `if (rect.Bottom < asset.Height) rect.Height += asset.Height - rect.Bottom`).
+/// The rect grows by `-bgTopY` at a normal surface camera (bgTopY ≈ -203 →
+/// height ≈ 1603), so the pale horizon end sits at screen y = 1400 in the
+/// background space instead of being compressed.
 pub(crate) fn sky_sheet_dest(bg_top_y: f32, virtual_screen_h: f32) -> (f32, f32) {
-    (bg_top_y, virtual_screen_h.max(SKY_SHEET_H))
+    let mut height = virtual_screen_h.max(SKY_SHEET_H);
+    // `Main.cs:62059-62063`: the asset's natural height is the clamp floor.
+    if bg_top_y + height < SKY_SHEET_H {
+        height += SKY_SHEET_H - (bg_top_y + height);
+    }
+    (bg_top_y, height)
 }
 
 /// The ids each drawer row checks for (`SunGradients.cs:159-196`); `None` means
@@ -574,7 +583,7 @@ fn draw_surface_layer(
 /// [`super::underworld_bg::underworld_layer_plan`] (witnessed line-for-line) and
 /// the tiling loop from [`super::bg_target::push_underworld_layer`].
 #[allow(clippy::too_many_arguments)]
-fn draw_underworld_background(
+pub(crate) fn draw_underworld_background(
     r: &mut SpriteRenderer,
     camera: Vec2,
     zoom: f32,
@@ -1350,7 +1359,10 @@ pub(crate) fn draw_sky(
             [tint[0], tint[1], tint[2], 1.0],
         );
     }
-    if sky_pass {
+    // `NextHorizonRenderer.cs:74`: `DrawHorizon` returns early unless
+    // `Main.ShouldDrawSurfaceBackground()` — the same remix/map gate
+    // `draw_surface_layer` uses (the gradient itself is NOT gated on remix).
+    if sky_pass && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
         // `:62080`: `HorizonRenderer.DrawHorizon()` right after the sheet (it
         // draws its own sheets, so it does not depend on `Background_0`).
         draw_horizon(
@@ -2805,6 +2817,12 @@ pub(crate) fn draw_surface_bg(
     // GraveyardVisualIntensity * 0.92)`. When it is positive and the view is
     // near the surface, `TextureAssets.Background[49]` tiles over the horizon
     // with `ColorOfTheSkies * power * atmo`.
+    //
+    // NOTE (do not "simplify"): `tint` here is the `atmo`-dimmed sky colour
+    // (`draw.rs`'s `atmo_dim_sky`, = `Main.ColorOfTheSkies` AFTER
+    // `UpdateAtmosphereTransparencyToSkyColor`, `Main.cs:61983/63201-63209`).
+    // C# then multiplies that already-dimmed colour by `atmo` again at
+    // `:59619`, so this is a faithful atmo² on the fog, not a double-apply bug.
     let fog_power = fog_power(cloud_alpha, graveyard);
     if should_draw_surface && fog_power > 0.0 && view_top < world_surface_px + TILE_PX {
         if let Some(fog) = sky.fog {
@@ -3592,12 +3610,22 @@ mod j5_sky_fix_tests {
         assert!((top - bg_top_y).abs() < 1e-6, "anchored to bgTopY");
         assert!(top <= 0.0 && top > -400.0, "sheet top ≈ -200: {top}");
         assert!(top + height >= screen_h, "sheet covers the screen bottom");
-        assert_eq!(height, 1400.0, "natural 1400 px height covers 1080");
+        // `Main.cs:62063-62068`: the rect bottom is clamped to the 1400 px
+        // sheet, so the height grows by `-bgTopY` (≈ 1603), not a flat 1400.
+        assert!(
+            (top + height - 1400.0).abs() < 1e-3,
+            "sheet bottom == asset.Height: top {top} + height {height}"
+        );
+        assert!(
+            (height - (1400.0 - top)).abs() < 1e-3,
+            "height = asset.Height - bgTopY"
+        );
         // The upper (deep blue) half is on screen: the visible bottom band is
         // no longer the only part drawn (the pre-fix v0 ≈ 0.65 crop).
         assert!(screen_h - top > 1000.0, "more than a bottom band is visible");
-        // A 4K-tall screen stretches the sheet to the screen height, exactly
-        // like the C# `max(screenHeight, asset.Height())`.
+        // A 4K-tall screen already exceeds the sheet, so the clamp is a no-op
+        // and the sheet stretches to the screen height (`max(screenHeight,
+        // asset.Height())` plus a bottom that already clears 1400).
         assert_eq!(sky_sheet_dest(bg_top_y, 2160.0).1, 2160.0);
     }
 
@@ -3650,7 +3678,13 @@ mod j5_sky_fix_tests {
 
     /// J5-1: `Main.DrawSurfaceBG` never draws the underground backdrop (the C#
     /// `DoDraw` calls `DrawBackground()` exactly once, `Main.cs:62207-62209`).
-    /// `draw_sky` submits it once; the capture path owns its own call.
+    /// Every frame path submits it exactly once: the fused `draw_sky`, the
+    /// S1-G-13 `layer_targets` callback and `capture_render`.
+    ///
+    /// NOTE: this is a STRUCTURAL guard (source scan), not a behavioural one —
+    /// `tr-app` has no headless `SpriteRenderer`, so a real frame cannot be
+    /// executed in a unit test. It is deliberately narrow: the false-positive
+    /// glyphs are only comments/renames inside these three files.
     #[test]
     fn the_underground_backdrop_is_submitted_once_per_frame() {
         // Normalise the checkout's CRLF so the function-end search is portable.
@@ -3671,6 +3705,20 @@ mod j5_sky_fix_tests {
             sky.matches("draw_background(").count(),
             1,
             "J5-1: draw_sky submits the underground backdrop exactly once"
+        );
+        // The reverse check the review asked for: the two non-fused paths own
+        // exactly one submit each (after the J5-1 tail removal).
+        let capture = include_str!("../app/capture_render.rs").replace("\r\n", "\n");
+        assert_eq!(
+            capture.matches("draw_background(").count(),
+            1,
+            "J5-1: capture_render owns exactly one underground-backdrop submit"
+        );
+        let layer_targets = include_str!("../app/layer_targets.rs").replace("\r\n", "\n");
+        assert_eq!(
+            layer_targets.matches("draw_background(").count(),
+            1,
+            "J5-1: layer_targets owns exactly one underground-backdrop submit"
         );
     }
 }

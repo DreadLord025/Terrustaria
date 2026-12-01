@@ -7807,6 +7807,15 @@ fn build_atlas_inner(
             rgba: Vec::new(),
             layout: img.layout,
         };
+        // J5 (c3-sky review F9): the trial must see the WHOLE world half the
+        // loader actually packs, not just `bg ++ static ++ font`. After the
+        // drain `images` holds the world half (`0..world_len`) + the font; keep
+        // the fixed sheets (tiles, forest sets, the 16 new horizon/fog/
+        // underworld sheets) as dims-only. `packed_height` dedups by name, so
+        // the original bg entries already in the world half are harmless
+        // against the per-trial bg set.
+        let world_fixed_dims: Vec<tr_render::atlas::AtlasImage> =
+            images.iter().take(world_len).map(dims_only).collect();
         let reverted = assets::fit_bg_styles_to_atlas(
             assets::BgStyleBytes::from_world(world),
             |bg_ids| {
@@ -7824,6 +7833,7 @@ fn build_atlas_inner(
                         trial.push(dims_only(img));
                     }
                 }
+                trial.extend(world_fixed_dims.iter().cloned());
                 trial.extend(static_sheets.iter().map(dims_only));
                 trial.push(dims_only(&font_img.0));
                 Atlas::packed_height(&trial, 8192)

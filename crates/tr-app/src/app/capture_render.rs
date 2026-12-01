@@ -494,6 +494,22 @@ fn render_capture_layer(
                     false,
                     0.0,
                 );
+                // `Main.cs:56840`: `DrawCapture` runs the hell parallax stack
+                // right after `DrawSurfaceBG` (the `settings.CameraSpaceEffects`
+                // arm), BEFORE the `captureBackground` pass' `DrawBackground`
+                // (`:56924`). After J5-1 `draw_surface_bg` no longer submits it,
+                // so the capture must call it explicitly.
+                crate::render::sky::draw_underworld_background(
+                    renderer,
+                    layer_cam,
+                    1.0,
+                    1.0,
+                    layer_screen,
+                    cw.world,
+                    cw.sky,
+                    cw.anim_time % 3600.0,
+                    true,
+                );
                 // `DrawBackground()` (`Main.cs:56924`): the underground
                 // backdrop under the surface chains.
                 // W4-g72 closeout delta 64d §2: the 10→14-arg append —

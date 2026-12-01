@@ -1,16 +1,23 @@
 //! The hell parallax stack (`Main.DrawUnderworldBackground` /
-//! `DrawUnderworldBackgroundLayer`, `Main.cs:52665-52796`), ported verbatim but
-//! UNWIRED (W4-g72 lane 3, code-only).
+//! `DrawUnderworldBackgroundLayer`, `Main.cs:52665-52796`), ported verbatim and
+//! LIVE.
 //!
-//! Why unwired: the stack draws `TextureAssets.Underworld[0..14]` — five sheets
-//! per rolled style (`WorldGen.setBG(9)`, `WorldGen.cs:7609-7635`), the largest
-//! 2048x1900. The single 8192 px atlas already packs the full static+gore set
-//! to 7530 px (measured with the `tools/atlas_sim.js` skyline twin); even ONE
-//! style set overflows the strict-GPU bound (8424 px for style 0). The C# draws
-//! these OUTSIDE the tile atlas through `Main.spriteBatch` under the sky
-//! matrix; the port needs the S1-G-13 background-target family or a second
-//! texture array first. The `underworldBG` style roll is also unowned (the
-//! `.wld` byte is skip-read, `wld/sections/flags.rs:566`).
+//! Wiring (J5-13, c3-sky): the five `TextureAssets.Underworld[Main.underworldBG
+//! [0..5]]` sheets of the world's rolled `WorldGen.setBG(9)` style are packed in
+//! the WORLD half of the multi-page atlas (`assets::load_world_sheets`, after
+//! the surface-bg rows); `render/sky.rs::draw_underworld_background` runs right
+//! after `draw_surface_bg` and before `draw_background` — the `DrawBG` order
+//! (`Main.cs:64049-64053`) — and the capture path calls it too (`Main.cs:56840`).
+//! The `underworldBG` style byte is owned: read/written by
+//! `wld/sections/flags.rs:210/674` and rolled by `worldgen/bg_rolls.rs`.
+//!
+//! What this module owns is the pure geometry; `render/bg_target.rs::
+//! push_underworld_layer` consumes [`UnderworldLayerPlan`] into sprites.
+//!
+//! Remaining deviations (documented in `docs/ANALYSIS.md`): the C#
+//! `SkyManager.ResetDepthTracker`/`DrawToDepth` boundaries and the area-12
+//! `DrawSurfaceBG_DrawChangeOverlay` flash have no-op ports; the sheets ride the
+//! tile atlas rather than the d35 render-to-texture escape.
 //!
 //! d35 ATLAS-REPACK cross-note (W4-g72 final, read on
 //! `origin/task/W4-d35-npc-kinds-71-140` tip `6a2a155a`, research/113 §7.4/§9.1
