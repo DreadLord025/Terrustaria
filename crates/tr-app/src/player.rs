@@ -4781,6 +4781,15 @@ const SUMMON_BUFF_ARMS: [SummonBuffArm; 29] = [
 ];
 
 impl Player {
+    /// `Player.iceSkate` (`Player.cs:1088`): the Ice Skates / Dunerider Boots
+    /// grant. The field is private to this module; the tile pass's
+    /// `IsTileDangerous` read (`TileDrawing.cs:4435-4467`, the thin-ice 162
+    /// carve-out) needs the flag.
+    #[inline]
+    pub fn ice_skates(&self) -> bool {
+        self.ice_skate
+    }
+
     /// `Player.EverySomeYoyoHits` (`Player.cs:4308-4316`): the counter's
     /// modulo against `amount` (C#'s truncated remainder, so the -1 start
     /// skips the very first hit) plus the optional bump. The one caller

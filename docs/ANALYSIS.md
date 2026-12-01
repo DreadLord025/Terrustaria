@@ -66405,14 +66405,84 @@ W4-f15's TILE-DRAW-2 binding added **45** `Glow_{id}` sheets to
   (the shimmer-vine sheet, S1-G-1); f15's 45 + 327 = the switch's full
   46-mask census.
 - The `tileGlowMask` table pass itself (`:1178-1339` — texture swap, the
-  per-type colour switch, the slope/half-brick draw ladder) remains
-  UNPORTED on both branches; f15's task doc names it "a separate wide
-  task, explicitly out of scope". Its 35 sheets are still unbound.
+  per-type colour switch, the slope/half-brick draw ladder) is now PORTED
+  and WIRED by J1-2 (`render/tile_glow_mask.rs`, called from
+  `render/tiles.rs` right after the `DrawBasicTile` tail / the flames hook
+  and before the second switch's `glowTexture` bind). The 35 sheets above
+  are bound in `GLOW_SHEET_NAMES`; the draw ladder + colour arms are
+  unit-tested (`tile_glow_mask::tests`). The one recorded deviation: the
+  725 Noir arm still draws nothing (the Noir overlay is `Filters.Scene
+  ["Noir"].Opacity`-gated; the port's monolith never activates —
+  `scene::noir_intensity` exists but the tile pass carries no filter
+  opacity), which matches the C# `flag3 = true` skip of the *normal* glow.
 - **Glow_24 residual (verify round)**: the interrupted dispatch's +1
   `GLOW_SHEET_NAMES` row binds the BrainScrambler 381 rider-frame glow
   (`Main.cs:25855`, census `npc_glow.rs:119` masks [24]) — re-verified
   COHERENT (C# arm read whole, `.xnb` present, unique, disjoint from the
   flame set + f15's 45) and kept; receipt in `research/52` §6.
+
+### The J1 wire-up (c1-tile-glow, 2026-12-01)
+Audit `audit_J1.md` findings J1-1..4, now WIRED in `render/tiles.rs`:
+
+- **J1-1** — the fused dark-cell merge calls the shared
+  `tr_render::animated_tiles::tile_draw_gate` (`TileDrawing.cs:970-991` +
+  `IsVisible`), fed the POST-`GetLightOverride` bytes: the 37
+  `Main.tileGlowMask` rows, `Main.tileFlame`, `TileID.Sets.
+  IgnoreDrawLightConditions` {144,300,303,306} and a cell on the echo (318)
+  or a fullbright wall keep their own quad; a hidden Echo-coated cell paints
+  no black. In the fused `All` arm the old hand-rolled
+  `light_is_zero`/`flame_tile` merge (and its dead `keep_quad`) is gone; the
+  `TileFilter::Wall` black half still carries it (see the deviation below).
+- **J1-2** — the `Main.tileGlowMask` draw block (`:1178-1340`) is
+  `render/tile_glow_mask.rs`, drawn after `DrawBasicTile` (the flames tail)
+  and before the second switch's `glowTexture` bind: colour arms (disco
+  627/628/692, 429/445 tile-sheet swap, 129 ring, 717 `LavaLightA`, 350
+  cosine, moss/meteor/shimmer/monolith), the full/half/slope ladder. 34 of
+  the 35 masks are packed (mask 214 is never sampled — 429/445 swap back to
+  the tile sheet); `GlowMask` sheets are never paint-tinted (only the
+  `-2`/129/429/445 tile-sheet arms carry paint); the ladder uses
+  `tileSpriteEffect` (`dd.flip`, `None` for terrain, `:4535`).
+- **J1-3** — `cell_light` = `DrawTiles_GetLightOverride` (`:6624-6686`) +
+  the `GetFinalLight` ghost; it feeds the plain/slope/half/platform arms.
+  The sliced arm now takes the post-override light for its tier test and
+  `vector` (`:3524-3528`) while its 9/4 neighbour slices stay raw.
+- **J1-4** — the vision chain (`:897-963`) runs before EmitParticles and
+  the override: Danger Sense (111) floors R/G/B + `Next(30)` dust 60,
+  Spelunker (full 49-id `Main.IsTileSpelunkable` + the 185/186 windows)
+  floors R→200/G→170 + `Next(60)` dust 204, Biome Sight (343) floors to the
+  sight colour + `Next(480)` dust 267, in C# order on the shared leaf
+  stream. (The pre-J1 orb-family-only spelunker slice is retired.)
+
+Recorded deviations / limits:
+- `TileFilter::Wall`'s black half (`RenderBlacks`, `TR_LAYER_TARGETS`
+  default off) keeps the pre-`GetTileDrawData` light-only test: the shared
+  gate needs `tileDrawInfo.glowTexture`, a drawdata record this sprite-free,
+  RNG-free pass does not compute. In C# `TileDrawingBase.DrawOwnBlacks =
+  true` makes `Main.DrawBlack` a no-op, so the wallTarget black set is a
+  port-side split either way; the fused `All` arm is the faithful gate.
+- The MultiTileGrass/MultiTileVine inline special draws reuse the cell's
+  post-vision/post-override bytes but do NOT run the special pass's own
+  `canDoDust = _rand.Next(4) == 0` gate or its vision dust
+  (`:8974-8981`, `:9485-9492`): one `_rand` draw per special cell differs
+  from vanilla (the inline-vs-PostDrawTiles z-order approximation is
+  pre-existing).
+- The `l` byte round-trip: every plain/slope/half/platform tint now passes
+  through `vision.light` bytes (`bytes/255`), so it can move by ≤1/255 per
+  channel vs the pre-J1 continuous `LightMap` f32 (and a `LightStyle` level
+  boundary can flip). This is C#-faithful (C# light is `Color` bytes) but it
+  is a global tint change outside the four J1 items — deterministic
+  screenshots / `pixel_diff` hashes must be retaken.
+- `active_and_not_paused = !game_paused` still ignores
+  `Main.instance.IsActive` (window focus; pre-existing).
+- 725's Noir overlay still draws nothing (filter-opacity-gated, the monolith
+  never activates); 633's `final_light` receives
+  `LightParams::shimmer_alpha` — the `Main.liquidAlpha[13]` census field that
+  is 0 in every production `LightParams` — NOT `Main.shimmerAlpha`
+  (`SceneState::shimmer_alpha`), so 633 still cannot shimmer; the tile pass
+  has no SceneState argument (recorded deviation).
+  `Glow_214` is not packed (429/445 keep the tile sheet); 209 reads the RAW
+  `tileCache.frameX` (`:1251`); the slope ladder's zero-height quads are
+  skipped (pixel-equivalent); the `Glow_{mask}` name is built once per plan.
 
 ## The NPC death dust table (W4-g59, lane 1: kinds 1-230)
 `NPC.HitEffect` (`NPC.cs:81654-89834`) carries the per-kind dust/gore

@@ -143,11 +143,13 @@ impl DustRng for GateRand<'_> {
 /// `Main.IsTileSpelunkable` (`Main.cs:21783-21798`): the `tileSpelunker`
 /// bitset carries 12 (`Main.cs:9424`) and 639 (`:9651`) but NOT 31/696
 /// (the orbs themselves are not treasure-highlighted), and the 185/186
-/// frame exceptions (`:21789-21796`) are outside the family. Keep-one:
-/// W4-d9's in-flight `projectile_ai_style90::is_tile_spelunkable` carries
-/// the FULL 49-id bitset + the frame exceptions (the MagicLantern scan);
-/// at merge this slice may delegate to it — the family verdict is the
-/// same either way (the witnesses pin it).
+/// frame exceptions (`:21789-21796`) are outside the family.
+///
+/// SUPERSEDED / TEST-ONLY: the `draw_tiles` pass now uses the canonical
+/// full-set `tr_render::animated_tiles::is_tile_spelunkable` (c1-tile-glow
+/// J1-4) for both the lift and the `Next(60)` roll; this narrow predicate
+/// survives only as the W4-g85 witness/reference (its tests pin 12/639).
+#[allow(dead_code)]
 pub(crate) fn spelunker_family(kind: u16) -> bool {
     matches!(kind, 12 | 639)
 }
@@ -176,9 +178,15 @@ pub(crate) fn spelunker_light_lift(light: [f32; 3]) -> [f32; 3] {
 /// OUTSIDE the `:965` emit entry gate (the arm precedes it in
 /// `DrawSingleTile`), so a paused frame draws nothing but an unpaused
 /// miss still consumes the draw. The caller gates on
-/// `findTreasure && spelunker_family(kind)` BEFORE calling (the C#
-/// `:920` test order: the flag first, the type test second — neither
-/// draws).
+/// `findTreasure && is_tile_spelunkable(kind, frame_x, frame_y)` BEFORE
+/// calling (the C# `:920` test order: the flag first, the type test second —
+/// neither draws).
+///
+/// SUPERSEDED / TEST-ONLY: the `draw_tiles` pass now rolls the same
+/// `_rand.Next(60)` inside the shared `vision_changer_light` chain on the
+/// canonical full set (c1-tile-glow J1-4); this helper survives as the
+/// W4-g85 witness/reference.
+#[allow(dead_code)]
 pub(crate) fn spelunker_dust(
     rand: &mut impl DustRng,
     main_rand: &mut impl DustRng,
