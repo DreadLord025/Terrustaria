@@ -52,9 +52,31 @@ const TRASH_X: f32 = 448.0;
 const TRASH_Y: f32 = 258.0;
 /// `Main.cs:67274`: `Main.inventoryBack = new Color(220, 220, 220, 220)`.
 const INVENTORY_BACK: [f32; 4] = [220.0 / 255.0; 4];
-/// `Main.cs:41748-41751,41766-41769`: labels are drawn in `Main.mouseTextColor`.
-/// The pulse is wired at integration; a fixed white is used here.
-const LABEL_COLOR: [f32; 4] = [1.0; 4];
+/// `Main.cs:41748-41769`: the Coins/Ammo labels are width-fitted to their
+/// English originals — `num66 = MeasureString("Coins").X /
+/// MeasureString(Lang.inter[26]).X`. The port measures with the same
+/// `MouseText` font the label is drawn with (K1-17).
+fn label_width_ratio(
+    r: &SpriteRenderer,
+    lookups: &assets::Lookups,
+    english: &str,
+    localized: &str,
+) -> f32 {
+    let base = text::hud_text_width(r, lookups, english, 1.0);
+    let current = text::hud_text_width(r, lookups, localized, 1.0);
+    if current > 0.0 {
+        base / current
+    } else {
+        1.0
+    }
+}
+
+/// `Main.cs:41751,41769`: `y = 84 + (v2.Y - v2.Y * num66) / 2`, where `v2`
+/// is the English label's measured height.
+fn label_fit_y(lookups: &assets::Lookups, ratio: f32) -> f32 {
+    let h = text::line_height(lookups);
+    84.0 + (h - h * ratio) * 0.5
+}
 /// Fallback cell size when `Inventory_Back` is absent (`ItemSlot.cs:2499` uses
 /// `TextureAssets.InventoryBack.Size()`; the retail sheet is 52x52).
 const SLOT_FALLBACK_PX: f32 = 52.0;
@@ -615,6 +637,8 @@ fn draw_row_slot(
     scale: f32,
     favored: bool,
     pulse: super::UiPulse,
+    inv_back: [f32; 4],
+    grid_glow: Option<(i32, f32)>,
     coin_slot: &mut super::coin_slot::CoinSlotState,
     vanilla_slot: i32,
     mouse_air: bool,
@@ -622,14 +646,14 @@ fn draw_row_slot(
 ) {
     if favored {
         slot::draw_slot_favorited(
-            r, lookups, item, x, y, context, -1, false, scale, INVENTORY_BACK,
+            r, lookups, item, x, y, context, -1, false, scale, inv_back,
             pulse,
             Some(coin_slot), vanilla_slot, mouse_air, mouse_is_dye,
         );
     } else {
-        slot::draw_slot(
-            r, lookups, item, x, y, context, -1, false, scale, INVENTORY_BACK,
-            pulse,
+        slot::draw_slot_grid_glow(
+            r, lookups, item, x, y, context, -1, false, scale, inv_back,
+            pulse, grid_glow,
             Some(coin_slot), vanilla_slot, mouse_air, mouse_is_dye,
         );
     }
@@ -731,6 +755,9 @@ pub fn draw(
     // W4-g35: the item-slot glow clocks (`ItemSlot.cs:2891-2929`) — the
     // miscCounter/disco/global-time trio the glow tints read.
     pulse: super::UiPulse,
+    // K1-2: `Main.inventoryBack` — the LIVE `invAlpha` byte colour
+    // (`Main.cs:45697-45708`), replacing the static initializer value.
+    inv_back: [f32; 4],
     // The `CoinSlot` machine (`ui/coin_slot.rs`) — `ItemSlot.Draw`'s
     // `CoinSlot.UpdateDrawState` (`ItemSlot.cs:2349`) feeds the grid/coin/
     // ammo/bank cells (W4-d122 S1-H-9 follow-up).
@@ -753,13 +780,16 @@ pub fn draw(
         .map(|b| b.width as f32)
         .unwrap_or(SLOT_FALLBACK_PX);
     let mut hit = InventoryHit::default();
+    // K1-16: `new Color(Main.mouseTextColor, ...)` (`Main.cs:41016,41751,
+    // 41769`) — the inventory labels pulse with `mouseTextColor` (190..255).
+    let label_color = [pulse.text, pulse.text, pulse.text, pulse.text];
 
     // `Main.cs:41016`: `Lang.inter[4].Value` ("Inventory" in en-US,
     // "Инвентарь" in ru-RU) at (40, 0), scale 1. The C# reads the active
     // culture's `LegacyInterface.4` row; the port resolves it through the
     // `LanguageManager` (`lang::inter`, `Lang.cs:485`).
     let inventory_label = crate::lang::inter(4);
-    text::hud_text(r, lookups, 40.0, 0.0, 1.0, LABEL_COLOR, &inventory_label);
+    text::hud_text(r, lookups, 40.0, 0.0, 1.0, label_color, &inventory_label);
 
     // `Main.cs:41022-41039`: the 10x5 grid, context 0, index = slot.
     for i in 0..GRID_COLS {
@@ -784,7 +814,7 @@ pub fn draw(
                     slot_idx as i32,
                     slot_idx == selected,
                     INVENTORY_SCALE,
-                    INVENTORY_BACK,
+                    inv_back,
                     pulse,
                     Some(&mut *coin_slot),
                     slot_idx as i32,
@@ -792,7 +822,9 @@ pub fn draw(
                     mouse_is_dye,
                 );
             } else {
-                slot::draw_slot(
+                // K1-21: the player-grid glow arm (`ItemSlot.cs:2305-2313`).
+                let grid_glow = glow.map(|g| (g.grid_time[slot_idx], g.grid_hue[slot_idx]));
+                slot::draw_slot_grid_glow(
                     r,
                     lookups,
                     &inventory[slot_idx],
@@ -802,8 +834,9 @@ pub fn draw(
                     slot_idx as i32,
                     slot_idx == selected,
                     INVENTORY_SCALE,
-                    INVENTORY_BACK,
+                    inv_back,
                     pulse,
+                    grid_glow,
                     Some(&mut *coin_slot),
                     slot_idx as i32,
                     mouse_air,
@@ -817,9 +850,12 @@ pub fn draw(
     }
 
     // `Main.cs:41748-41751`: `Lang.inter[26].Value` ("Coins" / "Монеты") at
-    // (496, 84), scale 0.75.
+    // (496, 84 + nudge), scale `0.75 * MeasureString("Coins")/MeasureString(
+    // Lang.inter[26])`; the localized label is width-fitted like the C# (K1-17).
     let coins_label = crate::lang::inter(26);
-    text::hud_text(r, lookups, 496.0, 84.0, 0.75, LABEL_COLOR, &coins_label);
+    let coins_ratio = label_width_ratio(r, lookups, "Coins", &coins_label);
+    let coins_y = label_fit_y(lookups, coins_ratio);
+    text::hud_text(r, lookups, 496.0, coins_y, 0.75 * coins_ratio, label_color, &coins_label);
     // `Main.cs:41752-41764`: coins at x 497, context 1, scale 0.6, index -1.
     for k in 0..crate::inv::COINS {
         let y = coin_ammo_y(k, COIN_SCALE);
@@ -840,6 +876,8 @@ pub fn draw(
             COIN_SCALE,
             favored,
             pulse,
+            inv_back,
+            None,
             coin_slot,
             crate::inv::coin_slot_index(k) as i32,
             mouse_air,
@@ -851,9 +889,12 @@ pub fn draw(
     }
 
     // `Main.cs:41766-41769`: `Lang.inter[27].Value` ("Ammo" / "Снаряды") at
-    // (532, 84), scale 0.75.
+    // (532, 84 + nudge), scale `0.75 * MeasureString("Ammo")/MeasureString(
+    // Lang.inter[27])` (K1-17).
     let ammo_label = crate::lang::inter(27);
-    text::hud_text(r, lookups, 532.0, 84.0, 0.75, LABEL_COLOR, &ammo_label);
+    let ammo_ratio = label_width_ratio(r, lookups, "Ammo", &ammo_label);
+    let ammo_y = label_fit_y(lookups, ammo_ratio);
+    text::hud_text(r, lookups, 532.0, ammo_y, 0.75 * ammo_ratio, label_color, &ammo_label);
     // `Main.cs:41770-41782`: ammo at x 534, context 2, scale 0.6, index -1.
     for k in 0..crate::inv::AMMO {
         let y = coin_ammo_y(k, AMMO_SCALE);
@@ -872,6 +913,11 @@ pub fn draw(
             AMMO_SCALE,
             favored,
             pulse,
+            inv_back,
+            glow.map(|g| {
+                let s = crate::inv::ammo_slot_index(k);
+                (g.grid_time[s], g.grid_hue[s])
+            }),
             coin_slot,
             crate::inv::ammo_slot_index(k) as i32,
             mouse_air,
@@ -910,7 +956,7 @@ pub fn draw(
                         m as i32,
                         false,
                         INVENTORY_SCALE,
-                        INVENTORY_BACK,
+                        inv_back,
                         pulse,
                         None,
                         m as i32,
@@ -932,7 +978,7 @@ pub fn draw(
                         m as i32,
                         false,
                         INVENTORY_SCALE,
-                        INVENTORY_BACK,
+                        inv_back,
                         pulse,
                         None,
                         m as i32,
@@ -966,7 +1012,7 @@ pub fn draw(
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
                     r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
-                    if hit.hovered.is_none() && in_tick(mouse, tick_rect(pos, (tw, th))) {
+                    if in_tick(mouse, tick_rect(pos, (tw, th))) {
                         hit.hovered = Some(HoverRef::HideMisc(m));
                     }
                 }
@@ -981,7 +1027,7 @@ pub fn draw(
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
                     r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
-                    if hit.hovered.is_none() && in_tick(mouse, tick_rect(pos, (tw, th))) {
+                    if in_tick(mouse, tick_rect(pos, (tw, th))) {
                         hit.hovered = Some(HoverRef::SuperCart);
                     }
                 }
@@ -1049,29 +1095,38 @@ pub fn draw(
             // — a SHOWN-but-locked row (a stored item, no unlock) draws the
             // dim `(80,80,80,80)` background instead of `Main.inventoryBack`.
             let back = if extra.slot_unlocked(idx) {
-                INVENTORY_BACK
+                inv_back
             } else {
                 [80.0 / 255.0; 4] // `Main.cs:41393` color2 (80,80,80,80)
             };
-            slot::draw_slot(
-                r,
-                lookups,
-                &equip.armor[idx],
-                armor_x,
-                y,
-                context,
-                idx as i32,
-                false,
-                INVENTORY_SCALE,
-                // ONE tint channel: the loadout palette over the row's
-                // background (the shown-but-locked dim is the `back` local).
-                equip_tint(context, back, current_loadout, loadout_flash),
-                pulse,
-                None,
-                idx as i32,
-                mouse_air,
-                mouse_is_dye,
-            );
+            let shared_ghost = equip.armor[idx].count == 0 && shared_armor[idx].is_some();
+            if shared_ghost {
+                slot::draw_slot_shared_ghost(
+                    r, lookups, &equip.armor[idx], armor_x, y, context, idx as i32, false,
+                    INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye,
+                );
+            } else {
+                slot::draw_slot(
+                    r,
+                    lookups,
+                    &equip.armor[idx],
+                    armor_x,
+                    y,
+                    context,
+                    idx as i32,
+                    false,
+                    INVENTORY_SCALE,
+                    // ONE tint channel: the loadout palette over the row's
+                    // background (the shown-but-locked dim is the `back` local).
+                    equip_tint(context, back, current_loadout, loadout_flash),
+                    pulse,
+                    None,
+                    idx as i32,
+                    mouse_air,
+                    mouse_is_dye,
+                );
+            }
             // `ItemSlot.cs:2474-2488`: an air slot shared from another loadout
             // draws the shared item's ghost icon over the empty glyph, plus
             // the Extra_313-315 badge; a live shared item gets the
@@ -1112,7 +1167,7 @@ pub fn draw(
                     // `rectangle.Contains(mouse)` (`:41428`) — the tick wins the
                     // hover over the slot under it and swaps the tooltip for the
                     // "Visible" / "Hidden" mouse text (`:41444`).
-                    if hit.hovered.is_none() && in_tick(mouse, tick_rect(pos, (tw, th))) {
+                    if in_tick(mouse, tick_rect(pos, (tw, th))) {
                         hit.hovered = Some(HoverRef::HideAccessory(idx));
                     }
                 }
@@ -1131,29 +1186,38 @@ pub fn draw(
             let y = equip_row_y(base_y, row, lower, INVENTORY_SCALE);
             // `Main.cs:41474`/`:41493`: `flag7` — the vanity twin of flag6.
             let back = if extra.slot_unlocked(idx) {
-                INVENTORY_BACK
+                inv_back
             } else {
                 [80.0 / 255.0; 4]
             };
-            slot::draw_slot(
-                r,
-                lookups,
-                &equip.armor[idx],
-                vanity_x,
-                y,
-                context,
-                idx as i32,
-                false,
-                INVENTORY_SCALE,
-                // ONE tint channel: the loadout palette over the row's
-                // background (the shown-but-locked dim is the `back` local).
-                equip_tint(context, back, current_loadout, loadout_flash),
-                pulse,
-                None,
-                idx as i32,
-                mouse_air,
-                mouse_is_dye,
-            );
+            let shared_ghost = equip.armor[idx].count == 0 && shared_armor[idx].is_some();
+            if shared_ghost {
+                slot::draw_slot_shared_ghost(
+                    r, lookups, &equip.armor[idx], vanity_x, y, context, idx as i32, false,
+                    INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye,
+                );
+            } else {
+                slot::draw_slot(
+                    r,
+                    lookups,
+                    &equip.armor[idx],
+                    vanity_x,
+                    y,
+                    context,
+                    idx as i32,
+                    false,
+                    INVENTORY_SCALE,
+                    // ONE tint channel: the loadout palette over the row's
+                    // background (the shown-but-locked dim is the `back` local).
+                    equip_tint(context, back, current_loadout, loadout_flash),
+                    pulse,
+                    None,
+                    idx as i32,
+                    mouse_air,
+                    mouse_is_dye,
+                );
+            }
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
                     slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE);
@@ -1184,27 +1248,36 @@ pub fn draw(
             let y = equip_row_y(base_y, row, lower, INVENTORY_SCALE);
             // `Main.cs:41507`/`:41520`: `flag8` — the dye twin of flag6.
             let back = if extra.slot_unlocked(idx) {
-                INVENTORY_BACK
+                inv_back
             } else {
                 [80.0 / 255.0; 4]
             };
-            slot::draw_slot(
-                r,
-                lookups,
-                &equip.dye[idx],
-                dye_x,
-                y,
-                12,
-                idx as i32,
-                false,
-                INVENTORY_SCALE,
-                equip_tint(12, back, current_loadout, loadout_flash),
-                pulse,
-                None,
-                idx as i32,
-                mouse_air,
-                mouse_is_dye,
-            );
+            let shared_ghost = equip.dye[idx].count == 0 && shared_dye[idx].is_some();
+            if shared_ghost {
+                slot::draw_slot_shared_ghost(
+                    r, lookups, &equip.dye[idx], dye_x, y, 12, idx as i32, false,
+                    INVENTORY_SCALE, equip_tint(12, back, current_loadout, loadout_flash),
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye,
+                );
+            } else {
+                slot::draw_slot(
+                    r,
+                    lookups,
+                    &equip.dye[idx],
+                    dye_x,
+                    y,
+                    12,
+                    idx as i32,
+                    false,
+                    INVENTORY_SCALE,
+                    equip_tint(12, back, current_loadout, loadout_flash),
+                    pulse,
+                    None,
+                    idx as i32,
+                    mouse_air,
+                    mouse_is_dye,
+                );
+            }
             if equip.dye[idx].count == 0 {
                 if let Some((shared, from)) = &shared_dye[idx] {
                     slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE);
@@ -1247,7 +1320,7 @@ pub fn draw(
         -1,
         false,
         trash_scale,
-        INVENTORY_BACK,
+        inv_back,
         pulse,
         None,
         -1,
@@ -1279,7 +1352,7 @@ pub fn draw(
             _ => crate::lang::item_name(4076),
         };
         let context = if chest == -5 { 32 } else { 4 };
-        text::hud_text(r, lookups, 40.0, BANK_PIVOT_Y + m_h - 14.0, 0.85, LABEL_COLOR, &title);
+        text::hud_text(r, lookups, 40.0, BANK_PIVOT_Y + m_h - 14.0, 0.85, label_color, &title);
         // The transfer button row (`ChestUI.DrawButton`, `ChestUI.cs:187-228`):
         // the labels stacked top-to-bottom, 26 px apart — the vanilla sits at
         // x 506 right of the columns; the port's panel-fidelity parks the row
@@ -1328,7 +1401,7 @@ pub fn draw(
                     idx as i32,
                     false,
                     INVENTORY_SCALE,
-                    INVENTORY_BACK,
+                    inv_back,
                     pulse,
                     true,
                     slot_glow,
@@ -1348,7 +1421,7 @@ pub fn draw(
                     idx as i32,
                     false,
                     INVENTORY_SCALE,
-                    INVENTORY_BACK,
+                    inv_back,
                     pulse,
                     false,
                     slot_glow,
@@ -1414,9 +1487,13 @@ pub fn draw(
     hit
 }
 
-/// The bank grid's pivot — one cell gap under the 5 inventory rows
-/// (`20 + 5 * 56 * 0.85 = 258`), M3-STORE-1.
+/// The bank panel's title / transfer-button row origin — the vanilla
+/// `DrawButton` stack starts at y 270 (the port keeps it under the title).
 pub(crate) const BANK_PIVOT_Y: f32 = 270.0;
+/// The bank GRID's own `y` origin. The bank is open whenever the trash has
+/// already shifted to `(453,426)` (`Main.cs:42353-42356`), so the grid is
+/// pushed below the trash cell to stop the two panels overlapping (K1-19).
+pub(crate) const BANK_GRID_Y: f32 = 470.0;
 pub(crate) const BANK_COLS: usize = 10;
 /// The transfer-button row: x 506 (the vanilla's `DrawButton` x, :187),
 /// the 26 px pitch (:203), the 120x16 hit box.
@@ -1447,7 +1524,7 @@ pub(crate) fn bank_button_at(mouse: Vec2, m_h: f32) -> Option<u8> {
 fn bank_pos(i: usize, j: usize) -> Vec2 {
     Vec2::new(
         (GRID_PIVOT + i as f32 * GRID_PITCH * INVENTORY_SCALE) as i32 as f32,
-        (BANK_PIVOT_Y + j as f32 * GRID_PITCH * INVENTORY_SCALE) as i32 as f32,
+        (BANK_GRID_Y + j as f32 * GRID_PITCH * INVENTORY_SCALE) as i32 as f32,
     )
 }
 
@@ -1991,5 +2068,25 @@ mod tests {
             !DH_EXTRA.slot_unlocked(9),
             "slot 9 stays locked (no master)"
         );
+    }
+
+    /// K1-19 — the bank grid (shifted to `BANK_GRID_Y`) clears the trash cell
+    /// after the `ChestOrShopUIVisible` move to `(453,426)` at scale 0.755.
+    #[test]
+    fn k1_19_the_bank_grid_clears_the_shifted_trash() {
+        let ([tx, ty, _, _], tscale) = trash_rect(true);
+        let trash_bottom = ty + 52.0 * tscale;
+        // Row 0 of the bank sits at the grid origin, below the trash bottom.
+        let p = bank_pos(9, 0);
+        assert!(p.y >= trash_bottom, "bank row 0 {} vs trash bottom {trash_bottom}", p.y);
+        // No bank row's column-9 cell overlaps the trash cell.
+        for j in 0..(crate::bank::BANK_SLOTS / BANK_COLS) {
+            let p = bank_pos(9, j);
+            let overlap = p.x < tx + 52.0 * tscale
+                && p.x + 52.0 * INVENTORY_SCALE > tx
+                && p.y < trash_bottom
+                && p.y + 52.0 * INVENTORY_SCALE > ty;
+            assert!(!overlap, "row {j} still overlaps the trash");
+        }
     }
 }

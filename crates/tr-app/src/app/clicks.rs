@@ -520,7 +520,8 @@ impl App {
             }
         }
         let m_h = (self.screen_size().1 as f32 - 600.0) / 2.0;
-        let chest_or_shop = self.open_container() >= 0 || self.shop_npc.is_some();
+        let chest_or_shop = self.open_container() != crate::bank::CHEST_CLOSED
+            || self.shop_npc.is_some();
         if ui::inventory::trash_slot_at(self.mouse_pos, chest_or_shop) {
             return true;
         }
@@ -3754,7 +3755,8 @@ impl App {
         // same cue the grid movement uses); the separate `TrashItem` cue
         // (`:1007`) has no port cue — the recorded gap. Right-click stays
         // unported (the Journey research arm `:940-943`).
-        let chest_or_shop = self.open_container() >= 0 || self.shop_npc.is_some();
+        let chest_or_shop = self.open_container() != crate::bank::CHEST_CLOSED
+            || self.shop_npc.is_some();
         if left
             && self.inventory_open
             && ui::inventory::trash_slot_at(self.mouse_pos, chest_or_shop)
@@ -7600,7 +7602,7 @@ mod tests {
         let mut app = bank_app();
         app.player.as_mut().unwrap().banks[0][0] = slot(9, 7);
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 330.0); // bank row 0 at m_h 60
+        app.mouse_pos = Vec2::new(20.0, 530.0); // bank grid row 0 at m_h 60 (K1-19)
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -7653,7 +7655,7 @@ mod tests {
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 6);
         app.keys.insert(KeyCode::AltLeft);
-        app.mouse_pos = Vec2::new(20.0, 330.0); // vault row 0 at m_h 60
+        app.mouse_pos = Vec2::new(20.0, 530.0); // vault row 0 at m_h 60 (K1-19)
         app.mouse_item = slot(3, 1); // held: the override must eat the click
         app.ui_left_press = true;
         // The production chain: the chest handler's hover evaluation lights
@@ -7675,7 +7677,7 @@ mod tests {
         app.handle_inventory_clicks();
         assert!(!app.player.as_ref().unwrap().vault_favorites[0]);
         // An AIR cell never toggles (`:607-609`).
-        app.mouse_pos = Vec2::new(20.0 + 56.0 * 0.85, 330.0); // cell 1, empty
+        app.mouse_pos = Vec2::new(20.0 + 56.0 * 0.85, 530.0); // cell 1, empty
         app.ui_left_press = true;
         app.handle_chest_clicks();
         app.handle_inventory_clicks();
@@ -7710,7 +7712,7 @@ mod tests {
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(4131, 1);
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 330.0);
+        app.mouse_pos = Vec2::new(20.0, 530.0);
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -7734,7 +7736,7 @@ mod tests {
         app.player.as_mut().unwrap().banks[3][0] = slot(54, 1);
         app.player.as_mut().unwrap().vault_favorites[0] = true;
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 330.0);
+        app.mouse_pos = Vec2::new(20.0, 530.0);
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -7762,7 +7764,7 @@ mod tests {
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 1);
         app.player.as_mut().unwrap().vault_favorites[0] = true;
         app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(20.0, 330.0);
+        app.mouse_pos = Vec2::new(20.0, 530.0);
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 1), "the stack onto the cursor");

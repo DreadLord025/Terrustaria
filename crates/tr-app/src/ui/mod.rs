@@ -1300,9 +1300,10 @@ pub fn draw_hud(
             bank,
             bank_favorites,
             glow,
-            // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`): the trash
-            // slot shifts while a container or shop panel is open (bug 20).
-            chest_panel.chest >= 0 || shop.is_some(),
+            // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`): a non-(−1)
+            // `player.chest` (the banks are −2..−5) or an open shop shifts the
+            // trash slot and the buttons (bug 20 / K1-18).
+            chest_panel.chest != crate::bank::CHEST_CLOSED || shop.is_some(),
             // `Player.hideVisibleAccessory` + `Main.mouseItem.IsAir`: the
             // accessory visible/hidden ticks (`Main.cs:41425-41460`).
             hide_visible_accessory,
@@ -1325,6 +1326,7 @@ pub fn draw_hud(
             &shared_dye,
             equip_share_flags,
             pulse,
+            inventory_back,
             chest_panel.coin_slot,
             mouse_item_is_dye,
         );
@@ -1423,7 +1425,7 @@ pub fn draw_hud(
                         idx as i32,
                         false,
                         inventory::SHOP_SCALE,
-                        [220.0 / 255.0; 4],
+                        inventory_back,
                         pulse,
                         None,
                         idx as i32,
@@ -1740,7 +1742,10 @@ pub fn draw_hud(
             for i in 0..HOTBAR {
                 let scale = hotbar_scales[i].clamp(0.75, 1.0);
                 let (y, advance, _) = slot::closed_hotbar_metrics(scale);
-                slot::draw_slot(
+                // K1-12: the `num22` remaining ammo / placeable count over the
+                // whole inventory (`ItemSlot.cs:2612-2696`).
+                let hotbar_count = slot::hotbar_ammo_count(inventory[i].kind, inventory);
+                slot::draw_closed_hotbar_slot(
                     r,
                     lookups,
                     &inventory[i],
@@ -1756,6 +1761,7 @@ pub fn draw_hud(
                     i as i32,
                     mouse_item_is_air,
                     mouse_item_is_dye,
+                    hotbar_count,
                 );
                 x += advance;
             }

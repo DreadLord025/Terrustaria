@@ -210,7 +210,9 @@ fn closed_hotbar_digit_offset(x: f32, y: f32, scale: f32) -> (f32, f32) {
 /// element is tinted by — `new Color(255, 255, 255, (int)(75f + 150f * scale))`,
 /// so the item, its stack text and the digit fade with the slot's animation scale.
 fn closed_hotbar_light_color(scale: f32) -> [f32; 4] {
-    [1.0, 1.0, 1.0, (75.0 + 150.0 * scale) / 255.0]
+    // `(int)(75f + 150f * num2)` — the C# truncates the alpha to a byte
+    // BEFORE building the Color, so the port must truncate too (K1-20).
+    [1.0, 1.0, 1.0, (75.0 + 150.0 * scale) as i32 as f32 / 255.0]
 }
 
 /// `GUIHotbarDrawInner` (`Main.cs:43614,43639`): the closed hotbar's per-slot
@@ -351,8 +353,9 @@ pub(crate) fn draw_item_icon(
 /// sheet, the `draw_item_icon` stand-in), EXCEPT the Monk Staff T3 3858's
 /// `Glow_233.Frame(1, 3, 0, miscCounter % 15 / 5)` with `Height -= 2`
 /// (`:2913-2914`). The 5670/5671 pair draws TWICE (`:2924-2928`): the phase
-/// colour, then the `drawColor: true` copy (A 127). `itemFade`/context-37
-/// `num` stay 1 (no port fade/overdraw system). Returns the quad count.
+/// colour, then the `drawColor: true` copy (A 127). The context-37 `num`
+/// stays 1 (no overdraw system). Every quad is scaled by `item_fade`
+/// (`:2926,2929`). Returns the quad count.
 fn draw_item_glow(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -360,6 +363,7 @@ fn draw_item_glow(
     center: (f32, f32),
     scale: f32,
     pulse: super::UiPulse,
+    item_fade: f32,
 ) -> u32 {
     if !item_glow_active(item.kind) {
         return 0;
@@ -379,12 +383,14 @@ fn draw_item_glow(
     let name = format!("Glow_{}", def.glow_mask);
     let shoot = def.projectile.unwrap_or(0);
     let tint = item_glow_tint(item.kind, shoot, pulse);
+    // `ItemSlot.cs:2926,2929`: every glow quad is `color * itemFade` — a dimmed
+    // slot (0.5) or the 0.6 shared ghost fades its glow too (K1-9).
     let f = |c: [u8; 4]| {
         [
-            c[0] as f32 / 255.0,
-            c[1] as f32 / 255.0,
-            c[2] as f32 / 255.0,
-            c[3] as f32 / 255.0,
+            c[0] as f32 / 255.0 * item_fade,
+            c[1] as f32 / 255.0 * item_fade,
+            c[2] as f32 / 255.0 * item_fade,
+            c[3] as f32 / 255.0 * item_fade,
         ]
     };
     let mut quads = 0;
@@ -561,6 +567,7 @@ fn draw_equip_glyph(
     index: i32,
     center: (f32, f32),
     scale: f32,
+    item_fade: f32,
 ) {
     let num15 = equip_glyph_index(context, index);
     if num15 < 0 {
@@ -587,7 +594,7 @@ fn draw_equip_glyph(
         [center.0 - sw * 0.5, center.1 - sh * 0.5],
         [sw, sh],
         uv,
-        [0.35; 4], // `Color.White * 0.35f` (`ItemSlot.cs:2492,2497`)
+        [0.35 * item_fade; 4], // `Color.White * (0.35f * itemFade)` (`ItemSlot.cs:2497`)
     );
 }
 
@@ -633,8 +640,107 @@ pub(crate) fn draw_slot(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
-        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
     );
+}
+
+/// [`draw_slot`] with `suppress_glyph` for the shared-loadout ghost (K1-7).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot_shared_ghost(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    x: f32,
+    y: f32,
+    context: i32,
+    index: i32,
+    selected: bool,
+    scale: f32,
+    tint: [f32; 4],
+    pulse: super::UiPulse,
+    coin_slot: Option<&mut CoinSlotState>,
+    vanilla_slot: i32,
+    mouse_air: bool,
+    mouse_is_dye: bool,
+) {
+    draw_slot_flagged(
+        r, lookups, item, x, y, context, index, selected, scale, tint, false,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1,
+    );
+}
+
+/// [`draw_slot`] for the closed hotbar (context 13) with the `num22`
+/// remaining-ammo/placeable count (`ItemSlot.cs:2612-2696`, K1-12).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_closed_hotbar_slot(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    x: f32,
+    y: f32,
+    context: i32,
+    index: i32,
+    selected: bool,
+    scale: f32,
+    tint: [f32; 4],
+    pulse: super::UiPulse,
+    coin_slot: Option<&mut CoinSlotState>,
+    vanilla_slot: i32,
+    mouse_air: bool,
+    mouse_is_dye: bool,
+    hotbar_count: i64,
+) {
+    draw_slot_flagged(
+        r, lookups, item, x, y, context, index, selected, scale, tint, false,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count,
+    );
+}
+
+/// `ItemSlot.cs:2612-2696`: the closed-hotbar `num22` — the remaining
+/// `useAmmo` total, the bait total, the tile-wand total, or the torch count.
+/// `-1` when no arm applies (the C# leaves it at its initial value). The
+/// DD2-tower, flexible-wand and paint/coating arms need player/item systems the
+/// port does not carry and stay out.
+pub(crate) fn hotbar_ammo_count(kind: u16, inv: &[ItemSlot]) -> i64 {
+    let def = crate::registry::get(kind);
+    let mut num22: i64 = -1;
+    if let Some(d) = def {
+        if d.use_ammo > 0 {
+            num22 = 0;
+            for slot in inv.iter().take(58) {
+                if crate::itemdata::ITEMS[slot.kind as usize].ammo == d.use_ammo {
+                    num22 += slot.count as i64;
+                }
+            }
+        }
+        if d.fishing_pole > 0 {
+            num22 = 0;
+            for slot in inv.iter().take(58) {
+                let b = crate::itemdata::ITEMS[slot.kind as usize].bait;
+                if b > 0 {
+                    num22 += slot.count as i64;
+                }
+            }
+        }
+        if d.tile_wand > 0 {
+            let tile_wand = d.tile_wand;
+            num22 = 0;
+            for slot in inv.iter().take(58) {
+                if slot.kind as i32 == tile_wand {
+                    num22 += slot.count as i64;
+                }
+            }
+        }
+    }
+    if matches!(kind, 509 | 851 | 850 | 3612 | 3625 | 3611) {
+        num22 = 0;
+        for slot in inv.iter().take(58) {
+            if slot.kind == 530 {
+                num22 += slot.count as i64;
+            }
+        }
+    }
+    num22
 }
 
 /// [`draw_slot`] with the favorite flag the C# reads from the item
@@ -660,7 +766,7 @@ pub(crate) fn draw_slot_favorited(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
-        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
     );
 }
 
@@ -693,15 +799,64 @@ pub(crate) fn draw_slot_glow(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
-        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye,
+        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
     );
+}
+
+/// K1-21 — [`draw_slot`] with the player-grid/ammo glow arm
+/// (`ItemSlot.cs:2305-2313`): a glowing non-air non-favorited slot in context
+/// 0/2 swaps to `Inventory_Back13` and lerps `(63,65,151)` toward
+/// `hslToRgb(hue,1,0.5)` by `t²/2` (`ItemSlot.Draw`). `glow` is
+/// `(inventoryGlowTime[slot], inventoryGlowHue[slot])`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot_grid_glow(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    x: f32,
+    y: f32,
+    context: i32,
+    index: i32,
+    selected: bool,
+    scale: f32,
+    tint: [f32; 4],
+    pulse: super::UiPulse,
+    glow: Option<(i32, f32)>,
+    coin_slot: Option<&mut CoinSlotState>,
+    vanilla_slot: i32,
+    mouse_air: bool,
+    mouse_is_dye: bool,
+) {
+    draw_slot_flagged(
+        r, lookups, item, x, y, context, index, selected, scale, tint, false,
+        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
+    );
+}
+
+/// `ItemSlot.cs:2305-2313`: the player-grid/ammo glow tint. Base
+/// `(63,65,151)` for contexts 0/2, lerped toward `hslToRgb(hue,1,0.5)` by
+/// `t²/2`; the caller multiplies it by `Main.invAlpha/255` (`num6`).
+fn grid_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
+    if !matches!(context, 0 | 2) || time <= 0 {
+        return None;
+    }
+    let base: [u8; 4] = [63, 65, 151, 255];
+    let hsl = super::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
+    let t = time as f32 / 300.0;
+    let amount = t * t / 2.0;
+    let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount) as u8;
+    Some(super::color::tint([
+        lerp(base[0], hsl[0]),
+        lerp(base[1], hsl[1]),
+        lerp(base[2], hsl[2]),
+        lerp(base[3], hsl[3]),
+    ]))
 }
 
 /// The neutral `CoinDrawState` for contexts outside the machine's arrays
 /// (`CoinSlot.UpdateDrawState`'s tail, `CoinSlot.cs:306-311`) — used when a
 /// caller passes no machine (`None`).
-fn neutral_draw_state() -> CoinDrawState {
-    CoinDrawState {
+fn neutral_draw_state() -> CoinDrawState {    CoinDrawState {
         coin_anim_frame: 0,
         coin_y_offset: 0.0,
         stack_text_scale: 1.0,
@@ -712,12 +867,13 @@ fn neutral_draw_state() -> CoinDrawState {
 }
 
 /// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1361-1420`) for the ported
-/// contexts: with a non-air mouse item the dye slots (12/33) dim to 0.6 when
+/// contexts: with a non-air mouse item the dye slots (12/33) dim to 0.5 when
 /// the carried item is not a dye (`checkItem.dye <= 0`). The armour/mount/pet
 /// arms need the equip-validation tables (unported) and stay 1.
 fn dim_slot_item_fade(context: i32, mouse_air: bool, mouse_is_dye: bool) -> f32 {
     if !mouse_air && matches!(context, 12 | 33) && !mouse_is_dye {
-        0.6
+        // `ItemSlot.cs:1418-1420`: `if (flag) itemFade = 0.5f;` (K1-3).
+        0.5
     } else {
         1.0
     }
@@ -742,6 +898,13 @@ fn draw_slot_flagged(
     vanilla_slot: i32,
     mouse_air: bool,
     mouse_is_dye: bool,
+    // K1-7: an AIR equip slot whose item is shared from another loadout draws
+    // the shared ghost instead of the `Extra_54` glyph (`ItemSlot.cs:2477-2489`
+    // sets `num15 = -1` when the ghost is substituted).
+    shared_ghost: bool,
+    // K1-12: the context-13 "remaining ammo / placeable count" (`num22`,
+    // `ItemSlot.cs:2612-2696`); -1 = the plain stack arm.
+    hotbar_count: i64,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -768,8 +931,27 @@ fn draw_slot_flagged(
     // (`!inv[slot].IsAir`) match the C#; the favorite arm above already won
     // for a favorited slot, so this only fires for the plain ones.
     let (back, tint) = if !favorite && item.count > 0 {
-        match glow.and_then(|(time, hue)| super::glow::chest_glow_tint(context, time, hue)) {
-            Some(glow_tint) => (lookups.ui_inv_bg13, glow_tint),
+        let tinted = glow.and_then(|(time, hue)| {
+            if matches!(context, 0 | 2) {
+                grid_glow_tint(context, time, hue)
+            } else {
+                super::glow::chest_glow_tint(context, time, hue)
+            }
+        });
+        match tinted {
+            Some(glow_tint) => {
+                // `:2316`: `num8 = Main.invAlpha / 255f` scales BOTH the base
+                // and the hsl side. For the bank/vault the caller's `tint` IS
+                // `Main.inventoryBack` = `(invAlpha,)*4/255`, so multiplying
+                // the glow colour by it is exactly the C# factor (K1-22).
+                let scaled = [
+                    glow_tint[0] * tint[0],
+                    glow_tint[1] * tint[1],
+                    glow_tint[2] * tint[2],
+                    glow_tint[3] * tint[3],
+                ];
+                (lookups.ui_inv_bg13, scaled)
+            }
             None => (back, tint),
         }
     } else {
@@ -808,9 +990,10 @@ fn draw_slot_flagged(
     // and the empty glyph are centred on `position + vector / 2`.
     let center = (x + cell * 0.5 * scale, y + cell * 0.5 * scale);
 
-    // `ItemSlot.cs:2490-2498`: glyphs are only drawn on an empty slot.
-    if item.count == 0 {
-        draw_equip_glyph(r, lookups, context, index, center, scale);
+    // `ItemSlot.cs:2490-2498`: glyphs are only drawn on an empty slot, and the
+    // shared-loadout ghost suppresses the glyph (`num15 = -1`, `:2480`; K1-7).
+    if item.count == 0 && !shared_ghost {
+        draw_equip_glyph(r, lookups, context, index, center, scale, item_fade);
     }
 
     // `ItemSlot.cs:2500`: `flag4 = (item.type > 0 && item.stack > 0) ||
@@ -841,14 +1024,33 @@ fn draw_slot_flagged(
             draw_item_icon(r, lookups, item, center, scale, light_color, 32.0, item_fade);
         }
         // `ItemSlot.cs:2891-2929` (W4-g35): the glowMask overlay, drawn
-        // right after the icon (the tinted-item second pass is unported).
-        draw_item_glow(r, lookups, item, center, scale, pulse);
+        // right after the icon (the tinted-item second pass is unported),
+        // scaled by `itemFade` (K1-9).
+        draw_item_glow(r, lookups, item, center, scale, pulse, item_fade);
+        // `ItemSlot.cs:2693-2695`: the context-13 remaining-ammo/placeable
+        // count at `position + (8,30)*scale`, scale `inventoryScale*0.8`,
+        // spread `inventoryScale` (K1-12).
+        if hotbar_count != -1 {
+            let (nx, ny) = (x + 8.0 * scale, y + 30.0 * scale);
+            hud_item_text_shadowed(
+                r,
+                lookups,
+                nx,
+                ny,
+                scale * 0.8,
+                light_color,
+                scale,
+                &hotbar_count.to_string(),
+            );
+        }
         // `ItemSlot.cs:2697-2706`: the stack count, context != 37, drawn when
         // `stack > 1 || stackTextDrawFadeOverload > 0`; scale
         // `inventoryScale * stackTextScale`, tint `color * (overload > 0 ?
-        // overload : 1)`. The port has no ammo/paint/wand count override
-        // (`num22`), so the `num22 == -1` gate is always true.
-        if context != 37 && (item.count > 1 || draw_state.stack_text_draw_fade_overload > 0.0) {
+        // overload : 1)`. `num22 != -1` suppresses the plain stack count.
+        if context != 37
+            && (item.count > 1 || draw_state.stack_text_draw_fade_overload > 0.0)
+            && hotbar_count == -1
+        {
             let line_spacing = lookups
                 .item_font
                 .as_ref()
@@ -867,6 +1069,20 @@ fn draw_slot_flagged(
             ];
             let text = item.count.to_string();
             hud_item_text_shadowed(r, lookups, tx, ty, text_scale, text_color, text_scale, &text);
+        }
+    } else if context == 6 {
+        // `ItemSlot.cs:2748-2751`: an empty trash slot draws the `Trash` glyph
+        // centred on the cell at `new Color(100, 100, 100, 100)` (K1-14).
+        if let Some(t) = lookups.ui_trash {
+            if let Some(uv) = lookups.hud_uv(Some(&t)) {
+                let (tw, th) = (t.width as f32 * scale, t.height as f32 * scale);
+                r.push_ui_sprite(
+                    [center.0 - tw * 0.5, center.1 - th * 0.5],
+                    [tw, th],
+                    uv,
+                    [100.0 / 255.0; 4],
+                );
+            }
         }
     }
 
@@ -1099,12 +1315,44 @@ mod tests {
         approx(stack_number_pos(0.0, 0.0, 1.0, 20.0, 1.0, 43), (5.0, 29.0));
     }
 
+    /// K1-21 — `ItemSlot.cs:2305-2313`: the grid/ammo glow lerps
+    /// `(63,65,151)` toward `hslToRgb(hue,1,0.5)` by `t²/2`.
+    #[test]
+    fn k1_21_the_grid_glow_lerps_like_the_csharp() {
+        assert!(grid_glow_tint(0, 0, 0.0).is_none(), "time 0 does not glow");
+        assert!(grid_glow_tint(1, 300, 0.0).is_none(), "the coin context never glows");
+        // t = 1 → amount 0.5; hsl(0) is red → (159,32,75).
+        let full = grid_glow_tint(0, 300, 0.0).expect("the grid glows");
+        assert_eq!(full, crate::ui::color::tint([159, 32, 75, 255]));
+        // t = 1/2 → amount 1/8: 63→87, 65→57, 151→132.
+        let mid = grid_glow_tint(2, 150, 0.0).expect("the ammo context glows");
+        assert_eq!(mid, crate::ui::color::tint([87, 56, 132, 255]));
+    }
+
+    /// K1-12 — `ItemSlot.cs:2612-2696`: the closed-hotbar `num22`.
+    #[test]
+    fn k1_12_hotbar_num22_counts_ammo_and_torches() {
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        // A bow (id 39, `useAmmo = 40`) with two arrow stacks (id 40, `ammo = 40`).
+        inv[0] = ItemSlot { kind: 39, name: "", count: 1, prefix: 0 };
+        inv[1] = ItemSlot { kind: 40, name: "", count: 100, prefix: 0 };
+        inv[2] = ItemSlot { kind: 40, name: "", count: 23, prefix: 0 };
+        assert_eq!(hotbar_ammo_count(39, &inv), 123);
+        // A torch-placer (509) counts the `530` torch stack.
+        inv[3] = ItemSlot { kind: 530, name: "", count: 7, prefix: 0 };
+        assert_eq!(hotbar_ammo_count(509, &inv), 7);
+        // A plain item keeps the sentinel and falls back to the stack count.
+        assert_eq!(hotbar_ammo_count(9, &inv), -1);
+        // Air is -1.
+        assert_eq!(hotbar_ammo_count(0, &inv), -1);
+    }
+
     /// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1361`): the dye contexts
-    /// dim to 0.6 with a non-dye mouse item; an air cursor never dims.
+    /// dim to 0.5 with a non-dye mouse item; an air cursor never dims.
     #[test]
     fn the_dye_slots_dim_for_a_non_dye_mouse_item() {
-        assert_eq!(dim_slot_item_fade(12, false, false), 0.6);
-        assert_eq!(dim_slot_item_fade(33, false, false), 0.6);
+        assert_eq!(dim_slot_item_fade(12, false, false), 0.5);
+        assert_eq!(dim_slot_item_fade(33, false, false), 0.5);
         assert_eq!(dim_slot_item_fade(12, false, true), 1.0, "a dye does not dim");
         assert_eq!(dim_slot_item_fade(12, true, false), 1.0, "an air cursor never dims");
         assert_eq!(dim_slot_item_fade(0, false, false), 1.0, "the grid is unported-dim");
@@ -1147,9 +1395,10 @@ mod tests {
     #[test]
     fn closed_hotbar_light_color_fades_with_the_scale() {
         // `Main.cs:43615`: `new Color(255, 255, 255, (int)(75f + 150f * num2))` —
-        // alpha 187.5 at the 0.75 idle scale, 225 when selected.
+        // the alpha is truncated to 187 at the 0.75 idle scale (K1-20), 225 when
+        // selected.
         let idle = closed_hotbar_light_color(0.75);
-        assert!((idle[3] - 187.5 / 255.0).abs() < 1e-6);
+        assert!((idle[3] - 187.0 / 255.0).abs() < 1e-6);
         assert_eq!(idle[0], 1.0);
         assert_eq!(closed_hotbar_light_color(1.0)[3], 225.0 / 255.0);
     }
