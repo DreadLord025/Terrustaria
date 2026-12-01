@@ -21,17 +21,16 @@
 //! Deliberate deviations (ANALYSIS "The empress draw (W4-d125)"):
 //! * The five tall overlay strips (`Extra_157` the shader-pass body copy,
 //!   `Extra_158/160` the arms, `Extra_159` the 11-frame wing strip,
-//!   `Extra_187` the 8-frame phase-2 wings) are NOT packed — each overflows
-//!   the solo atlas headroom (+64..+214 px, `tools/_d125_sheets_measure.js`);
-//!   their draws skip until the repack wave (research/309 §2). The halo
-//!   ring `Extra_188` (166×174) IS packed (+25 px, 8141/8141).
+//!   `Extra_187` the 8-frame phase-2 wings) were deferred on the solo page
+//!   (+64..+214 px, `tools/_d125_sheets_measure.js`); the multi-page atlas
+//!   now packs all five (J4-1/J4-3), so the arms and the shader copy draw.
 //! * The `GameShaders.Misc["HallowBoss"]` body pass (`:26599-26610`) is a
-//!   compiled HLSL effect not in the decompile — the port draws the body
-//!   once with the plain tint (the pillar-glow precedent).
+//!   compiled HLSL effect not in the decompile — the port draws the
+//!   `Extra_157` copy with the plain tint (the pillar-glow precedent).
 //! * The state-8/9/10 ghost copies (`:26523-26594`) read
 //!   `Matrix.CreateRotationX/Y/Z` 3-D spins + `Main.timeForVisualEffects`;
-//!   ported as pure geometry here (the plan carries them), the wiring
-//!   pushes them only when the overlay sheets exist.
+//!   ported as pure geometry here ([`hallow_boss_ghost_ring`]), the wiring
+//!   pushes every copy when the overlay sheets exist.
 //! * `Main.expertMode` rides the caller's flag (the player-buff mirror,
 //!   the `npc.rs` adapter's convention).
 
@@ -349,7 +348,10 @@ pub(crate) fn hallow_boss_dash_ghost(
         1.0,
         lerp_f(0.5, 1.0, get_lerp_value(90.0, 0.0, ai1, true)),
     );
-    color2 = xna_scale_color(color2, 0.8 * num8);
+    // `:26541` `hslToRgb(...) * 0.8f * num8` — two truncating byte scales,
+    // not one fused multiply (J4-11).
+    color2 = xna_scale_color(color2, 0.8);
+    color2 = xna_scale_color(color2, num8);
     color2[3] /= 3; // `color2.A /= 3` — the byte integer divide.
     // `position += spinningpoint.RotatedBy(ai[1] / 180 * 2π)` (`:26543`).
     let ra = ai1 / 180.0 * std::f32::consts::TAU;
@@ -402,8 +404,11 @@ pub(crate) fn hallow_boss_sun_ghost(
         // `:26559` — the horizontal fan.
         [200.0 * i as f32 * num7, 0.0]
     };
-    // `:26561-26562` — White * 0.8 * num8 * num4, A /= 3.
-    let mut color2 = xna_scale_color([255; 4], 0.8 * num8 * num4);
+    // `:26561-26562` — White * 0.8 * num8 * num4 (three truncating byte
+    // scales, J4-11), A /= 3.
+    let mut color2 = xna_scale_color([255; 4], 0.8);
+    color2 = xna_scale_color(color2, num8);
+    color2 = xna_scale_color(color2, num4);
     color2[3] /= 3;
     (color2, off)
 }
@@ -418,6 +423,92 @@ pub(crate) fn hallow_boss_trail_offset(i: i32, ai1: f32, vx: f32, vy: f32) -> Op
         return None; // `continue` (`:26567-26570`).
     }
     Some([vx * -3.0 * (i as f32 - 4.0) * lerp_value, vy * -3.0 * (i as f32 - 4.0) * lerp_value])
+}
+
+/// The whole state-8/9/10 ghost loop's survivor list
+/// (`Main.cs:26523-26594`): one `(colour, centre offset)` per drawn copy.
+/// `i` runs `-num6..=num6+num5` and skips 0 (`:26525-26530`); the
+/// `i > num6` copies are the velocity trail and are dropped when the
+/// 30..70 lerp is 0 (`:26564-26570`). The offset is added to the NPC
+/// centre; the colour carries every byte scale the loop applies.
+pub(crate) fn hallow_boss_ghost_ring(
+    ai0: f32,
+    ai1: f32,
+    time_for_visual_effects: f32,
+    vx: f32,
+    vy: f32,
+) -> Vec<([u8; 4], [f32; 2])> {
+    let (num4, num7, num8, num9, num5, num6) = hallow_boss_state_factors(ai0, ai1);
+    let num = ai0 as i32;
+    let mut out = Vec::new();
+    if num6 + num5 <= 0 {
+        return out; // `:26523` — the whole loop is gated on a positive count.
+    }
+    for i in -num6..=(num6 + num5) {
+        if i == 0 {
+            continue; // `:26527-26530`.
+        }
+        let mut color2 = [255u8; 4]; // `Color.White` (`:26531`).
+        let mut offset = [0.0f32; 2]; // `position = vector` (`:26532`).
+        if num == 8 || num == 9 {
+            let (c, off) = hallow_boss_dash_ghost(i, ai1, time_for_visual_effects, num7, num8);
+            color2 = c;
+            offset = off;
+        }
+        if num == 10 {
+            let (c, off) =
+                hallow_boss_sun_ghost(i, ai1, time_for_visual_effects, num7, num8, num4);
+            color2 = c;
+            offset = off;
+        }
+        if i > num6 {
+            // `:26564-26572` — the trail overwrites the position and scales
+            // the colour by `1 - num9`.
+            let Some(trail) = hallow_boss_trail_offset(i, ai1, vx, vy) else {
+                continue;
+            };
+            offset = trail;
+            color2 = xna_scale_color(color2, 1.0 - num9);
+        }
+        out.push((color2, offset));
+    }
+    out
+}
+
+/// The arm draw order (`Main.cs:26582-26592` ghost loop / `:26641-26651`
+/// final pair): the pair is emitted in `j = 0,1` order, left when
+/// `j == num2` (`num2 = left frame == 5`) and right when
+/// `j == num3` (`num3 = right frame == 5`). Both arms always draw exactly
+/// once; only their order depends on the frame-5 fast arm.
+pub(crate) fn hallow_boss_arm_draws(
+    ai0: f32,
+    ai1: f32,
+    ai3: f32,
+    expert: bool,
+) -> Vec<(bool, i32)> {
+    let (_count, left, right) = hallow_boss_arm_frame(ai0, ai1, ai3, expert);
+    let num2 = i32::from(left == 5);
+    let num3 = i32::from(right == 5);
+    let mut out = Vec::with_capacity(2);
+    for j in 0..2 {
+        if j == num2 {
+            out.push((true, left));
+        }
+        if j == num3 {
+            out.push((false, right));
+        }
+    }
+    out
+}
+
+/// The `halfSize` the HallowBoss draw arms use as origin (`Main.cs:22994`):
+/// `(TextureAssets.Npc[type].Width() / 2,
+///   TextureAssets.Npc[type].Height() / npcFrameCount / 2)`, i.e. the NPC
+/// frame half in source pixels, scaled by `npc.scale`. For 636 that is
+/// `166*0.5*scale, 176*0.5*scale` = `(83, 88) * scale` — NOT the halo
+/// sheet's own `(83, 87)` (J4-4).
+pub(crate) fn empress_half_size(frame_w: f32, frame_h: f32, scale: f32) -> [f32; 2] {
+    [frame_w * 0.5 * scale, frame_h * 0.5 * scale]
 }
 
 /// The wing-strip frame (`Main.cs:26478`/`:26625`):
@@ -626,6 +717,33 @@ mod tests {
         assert!((a[0] * b[0] + a[1] * b[1]).abs() < 1e-4, "orthogonal");
     }
 
+    /// The `Extra_188` halo origin (J4-4): `halfSize` is the NPC frame half
+    /// (`Main.cs:22994`) — for `NPC_636` that is `(83, 88) * npc.scale`,
+    /// NOT the halo sheet's own `(83, 87)`. The frame height comes from the
+    /// live `npc_rows(636)` so a frame-count change is caught here too.
+    #[test]
+    fn the_halo_origin_is_the_npc_frame_half() {
+        use crate::npc::NpcKind;
+        use crate::render::entities::{npc_rows, texture_net_id};
+        // NPC_636 is 166x352 with `Main.npcFrameCount[636] = 2`
+        // (`Main.cs:67147`).
+        let net = texture_net_id(NpcKind::EmpressOfLight);
+        assert_eq!(net, 636);
+        let rows = npc_rows(net);
+        assert_eq!(rows, 2, "636's row count");
+        let tex_w = 166.0f32;
+        let frame_h = 352.0 / rows as f32;
+        assert_eq!(empress_half_size(tex_w, frame_h, 1.0), [83.0, 88.0]);
+        assert_eq!(empress_half_size(tex_w, frame_h, 0.5), [41.5, 44.0]);
+        // The 166x174 halo sheet's own half differs by 1 px in Y at scale 1
+        // (the reason the old `halo.h * 0.5` origin shifted the ring).
+        let halo_sheet_h = 174.0f32;
+        assert_ne!(
+            halo_sheet_h * 0.5,
+            empress_half_size(tex_w, frame_h, 1.0)[1]
+        );
+    }
+
     /// The wing frame counters (`:26478`/`:26625`): /4 then %11 / %8.
     #[test]
     fn the_wing_frames_divide_by_four_then_wrap() {
@@ -663,7 +781,81 @@ mod tests {
         assert!((off[1] - expect_a.sin() * 150.0).abs() < 1e-3);
     }
 
-    /// The trail ghosts (`:26564-26572`): the 30..70 lerp gate, the
+    /// The arm-frame picker returns a valid `(7, frame, frame)` tuple for
+    /// every AI state the Empress can be in, so the pair always draws
+    /// (`Main.cs:26668-26806`, J4-1). `case 1/3` falls through with 0.
+    #[test]
+    fn every_empress_state_yields_an_arm_frame() {
+        for state in 0..=11 {
+            for &ai1 in &[0.0f32, 5.0, 25.0, 62.0, 100.0, 175.0, 200.0, 240.0] {
+                for &ai3 in &[-1.0f32, 0.0, 1.0, 3.0] {
+                    let (count, left, right) =
+                        hallow_boss_arm_frame(state as f32, ai1, ai3, false);
+                    assert_eq!(count, 7, "state {state} count");
+                    assert!((0..=6).contains(&left), "state {state} left {left}");
+                    assert!((0..=6).contains(&right), "state {state} right {right}");
+                    // Both arms draw exactly once (`:26582-26592`).
+                    let draws = hallow_boss_arm_draws(state as f32, ai1, ai3, false);
+                    assert_eq!(draws.len(), 2, "state {state} arms");
+                    assert!(draws.iter().any(|&(left, _)| left));
+                    assert!(draws.iter().any(|&(left, _)| !left));
+                    assert_eq!(draws.iter().filter(|d| d.0).next().unwrap().1, left);
+                    assert_eq!(draws.iter().filter(|d| !d.0).next().unwrap().1, right);
+                }
+            }
+            // Expert mode only reshapes state 7; it still draws the pair.
+            let draws = hallow_boss_arm_draws(state as f32, 200.0, 0.0, true);
+            assert_eq!(draws.len(), 2);
+        }
+    }
+
+    /// The state-8/9 dash trail and the state-10 sun ring
+    /// (`Main.cs:26523-26594`, J4-2): `-num6..=num6+num5` skipping 0; the
+    /// `i > num6` trail drops while the 30..70 lerp is 0.
+    #[test]
+    fn the_ghost_ring_counts_dash_and_sun_copies() {
+        // State 8: num5=4, num6=3 → 11 indices minus the 0 skip = 10,
+        // minus the 4 trail copies (i=4..7) below ai1=30 → 6 ghosts; at
+        // ai1≥30 the trail survives → 10.
+        assert_eq!(hallow_boss_ghost_ring(8.0, 5.0, 0.0, 10.0, 0.0).len(), 6);
+        assert_eq!(hallow_boss_ghost_ring(8.0, 50.0, 0.0, 10.0, 0.0).len(), 10);
+        assert_eq!(hallow_boss_ghost_ring(9.0, 50.0, 0.0, 10.0, 0.0).len(), 10);
+        // State 10: num5=0, num6=4 → 8 ghosts, no trail survivors.
+        assert_eq!(hallow_boss_ghost_ring(10.0, 30.0, 0.0, 0.0, 0.0).len(), 8);
+        assert_eq!(hallow_boss_ghost_ring(10.0, 120.0, 0.0, 0.0, 0.0).len(), 8);
+        // Any other state has no ghosts.
+        for state in [0.0f32, 2.0, 4.0, 6.0, 7.0, 11.0] {
+            assert!(hallow_boss_ghost_ring(state, 50.0, 0.0, 0.0, 0.0).is_empty());
+        }
+        // State-10 tints carry the per-step scales (ai1=30 → num8=num4=0.5:
+        // 255 -> 204 -> 102 -> 51 -> /3 = 17).
+        for (color, _) in hallow_boss_ghost_ring(10.0, 30.0, 0.0, 0.0, 0.0) {
+            assert_eq!(color[3], 17);
+        }
+    }
+
+    /// The two-step byte truncations J4-11: the dash tint scales by 0.8
+    /// first, then num8. Only the R channel discriminates — at A=255 the
+    /// per-step and fused products coincide, so the old test could not
+    /// catch a regression to `hsl * (0.8*num8)`.
+    #[test]
+    fn the_ghost_tints_truncate_per_step() {
+        // Dash i=1: hue 0.6, l=0.9167 → hsl (R,G,B) = (212,230,255).
+        // Per step: 212*0.8 = 169.6 → 169; 169*0.49 = 82.81 → 82.
+        // Fused:    212*(0.8*0.49) = 212*0.392 = 83.10 → 83.
+        let (c, _) = hallow_boss_dash_ghost(1, 15.0, 60.0, 1.0, 0.49);
+        assert_eq!(c[0], 82, "per-step R (the fused multiply gives 83)");
+        // hsl A=255 -> *0.8 = 204 -> *0.49 = 99.96 -> 99 -> /3 = 33.
+        assert_eq!(c[3], 33);
+        let (c, _) = hallow_boss_dash_ghost(1, 15.0, 60.0, 1.0, 1.0);
+        // 255 -> 204 -> 204 -> /3 = 68.
+        assert_eq!(c[3], 68);
+        let (c, _) = hallow_boss_sun_ghost(2, 30.0, 0.0, 0.5, 1.0, 1.0);
+        // White 255 -> 0.8 = 204 -> *1 = 204 -> *1 = 204 -> /3 = 68.
+        assert_eq!(c[3], 68);
+    }
+
+    /// The post-loop trail gate (`:26564-26572`): the 30..70 lerp, the
     /// velocity ×-3×(i-4) offset.
     #[test]
     fn the_trail_ghosts_gate_on_the_30_70_lerp() {

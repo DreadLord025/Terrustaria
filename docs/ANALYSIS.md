@@ -52886,21 +52886,33 @@ The wiring (`render/entities.rs::draw_empress`, the Deerclops
 dedicated-arm precedent): the Centre anchor, the GetAlpha tint + the
 state white-lerp, the body draw at `npc.rotation` with the
 spriteDirection flip, and the phase-2 halo ring — `Extra_188` (166×174)
-drawed FOUR times at the pulsing `Lerp(2,8,num14)` radius with the
-glow colour. `Extra_188` is PACKED (+25 px, the final set 8141/8141 —
-51 px headroom); the five tall strips (`Extra_157/158/159/160/187`, the
-arms/wings/shader-body) each overflow solo (+16..+138) and stay DEFERRED
-to the repack wave (research/309 §2's ledger: +1 packed, +5 deferred).
-The `GameShaders.Misc["HallowBoss"]` body pass (`:26599-26610`) is a
-compiled HLSL effect not in the decompile — the body draws once with the
-plain tint (the pillar-glow precedent). The state-8/9/10 ghost rings +
-the arm/wing overlays are pure-port-ready but sheet-gated. The enrage
-gate rides the sim's own `should_empress_be_enraged` (one source of
-truth); `Main.expertMode` rides the player-buff mirror (the npc.rs
-adapter's convention). The 661 afterimage ring is pure-ported
+drawn FOUR times at the pulsing `Lerp(2,8,num14)` radius with the glow
+colour. `Extra_188` packs solo (+25 px); the five tall strips
+(`Extra_157/158/159/160/187`, the arms/wings/shader-body) were DEFERRED on
+the single-page atlas (research/309 §2). **J4-1/2/3/4 closes that tail on
+the multi-page atlas:** all five strips now pack, so
+
+- the two 7-row arm chains (`Extra_158`/`Extra_160`) draw in the ghost loop
+  AND as the final pair (both arms once, `j == num2`/`num3`,
+  `Main.cs:26582-26592`/`:26641-26651`);
+- the state-8/9 dash trail and the state-10 sun ring draw every ghost
+  (`hallow_boss_ghost_ring`, `:26523-26594`) — the wiring feeds
+  `anim_time * 60` (ticks) because the C# reads `Main.timeForVisualEffects`;
+- `Extra_157` (the shader body copy) draws with the `Extra_159` frame rect
+  and the plain tint (the `GameShaders.Misc["HallowBoss"]` pass,
+  `:26599-26610`, is a compiled HLSL effect not in the decompile — the
+  pillar-glow precedent, still an accepted deviation);
+- the `Extra_188` halo now uses the C# `origin = halfSize` (`Main.cs:22994`,
+  `(83, 88) * npc.scale` — NOT the 174-px sheet's `(83, 87)`) and
+  `scale = npc.scale`, as do the body and every overlay layer.
+
+The per-step byte truncations J4-11 also apply to the ghost tints
+(`(a*0.8)*k`, not `a*(0.8*k)`). The enrage gate rides the sim's own
+`should_empress_be_enraged` (one source of truth); `Main.expertMode`
+rides the player-buff mirror (the npc.rs adapter's convention).
+The 661 afterimage ring is pure-ported
 (`lacewing_afterimage`) but unwired — the generic 661 draw keeps its
-single quad (the ring's wiring is the repack wave's, it needs no new
-sheet but shares the draw pass). Witness:
+single quad (the ring's wiring is still a draw-pass tail). Witness:
 `the_empress_draw_arm_is_wired_with_its_halo`.
 ## The waterfowl family (S1-D-3 aiStyle-68, task/S1-D-3-aistyle68, 2026-11-19, code-only mode)
 

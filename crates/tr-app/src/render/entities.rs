@@ -415,11 +415,20 @@ pub(crate) struct NpcAssets {
     pub(crate) empress_halo: Option<BgTex>,
     /// fix15 H35 — `Extra_159` (11-frame wings, `Main.cs:26477-26478`/
     /// `:26596`, drawn at `scale * 2`) and `Extra_187` (8-frame phase-2
-    /// wings, `:26578`/`:26624-26630`). The arms Extra_158/160 and the
-    /// shader body copy Extra_157 remain deferred (the shader pass is not
-    /// in the decompile, and the arm pair still overflows the solo page).
+    /// wings, `:26578`/`:26624-26630`). J4-1 adds the two 7-row arm chains
+    /// (`Extra_158`/`Extra_160`, `:26480-26497`/`:26582-26592`/`:26641-26651`)
+    /// and J4-3 the `Extra_157` shader body copy (`:26482`/`:26575`/
+    /// `:26602-26604`, drawn through the `Extra_159` 11-row frame rect). All
+    /// five fit the multi-page atlas.
     pub(crate) empress_wings: Option<BgTex>,
     pub(crate) empress_phase2_wings: Option<BgTex>,
+    /// J4-1: the two arm chains — left `TextureAssets.Extra[158]`, right
+    /// `Extra[160]` (`Main.cs:26480-26485`), 7 frames of 174x172.
+    pub(crate) empress_arm_left: Option<BgTex>,
+    pub(crate) empress_arm_right: Option<BgTex>,
+    /// J4-3: `TextureAssets.Extra[157]`, the HallowBoss shader-pass body
+    /// copy (`Main.cs:26482`/`:26575`/`:26602-26604`).
+    pub(crate) empress_body_shader: Option<BgTex>,
     /// `NPC_390` — the Scutlix ray rider (5 frames of 18x40), `NPC_391` —
     /// the Scutlix carrier (6 frames of 60x40).
     pub(crate) scutlix_rider: Option<BgTex>,
@@ -1048,6 +1057,9 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         empress_halo: npc_tex(atlas, "Extra_188"),
         empress_wings: npc_tex(atlas, "Extra_159"),
         empress_phase2_wings: npc_tex(atlas, "Extra_187"),
+        empress_arm_left: npc_tex(atlas, "Extra_158"),
+        empress_arm_right: npc_tex(atlas, "Extra_160"),
+        empress_body_shader: npc_tex(atlas, "Extra_157"),
         prime_eyes: npc_tex(atlas, "Bone_Eyes"),
         bone_laser: npc_tex(atlas, "Bone_Laser"),
         pumpking_arm: npc_tex(atlas, "PumpkingArm"),
@@ -1794,6 +1806,43 @@ fn npc_anchor_nudge_x(n: &Npc) -> f32 {
     num45
 }
 
+/// `SpriteBatch.Draw` with a centre origin (the Empress layers): `pos` is
+/// the pivot point, `origin` the already-scaled source-pixel pivot, `size`
+/// the scaled draw size. The instance pipeline rotates about the top-left,
+/// so the pushed top-left is `pos - origin` then `+ origin - R·origin`,
+/// snapped to the pixel grid exactly like the other entity draws.
+#[allow(clippy::too_many_arguments)]
+fn push_centered(
+    r: &mut SpriteRenderer,
+    pos: [f32; 2],
+    size: [f32; 2],
+    origin: [f32; 2],
+    uv: [f32; 4],
+    tint: [f32; 4],
+    rot: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
+    let (s, c) = rot.sin_cos();
+    let tl = [pos[0] - origin[0], pos[1] - origin[1]];
+    let rtl = [
+        tl[0] + origin[0] - (origin[0] * c - origin[1] * s),
+        tl[1] + origin[1] - (origin[0] * s + origin[1] * c),
+    ];
+    r.push_sprite_rot(snap_to_screen(rtl, camera, zoom, screen), size, uv, tint, rot);
+}
+
+/// A byte colour as the renderer's 0..1 tint.
+fn tint_bytes(c: [u8; 4]) -> [f32; 4] {
+    [
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0,
+        c[3] as f32 / 255.0,
+    ]
+}
+
 /// W4-d125 draw phase: `Main.DrawNPCDirect_HallowBoss`
 /// (`Main.cs:26471-26652`) — the Empress's dedicated draw. The Centre
 /// anchor (`vector = Center - screenPos`, `:26474`), the GetAlpha 636
@@ -1801,9 +1850,10 @@ fn npc_anchor_nudge_x(n: &Npc) -> f32 {
 /// phase-2 halo ring (Extra_188, four copies at the pulsing radius) and
 /// the body draw. fix15 H35 wires the wings (`Extra_159`'s 11-row strip at
 /// `scale * 2` and the phase-2 `Extra_187` 8-row strip + its four glow
-/// ghosts). The arm pair Extra_158/160 and the shader body copy Extra_157
-/// remain deferred (the shader pass is not in the decompile; the arms still
-/// overflow the solo page), as do the state-8/9/10 ghost rings.
+/// ghosts). J4-1 adds the `Extra_158`/`Extra_160` arm chains (ghost loop +
+/// final pair), J4-2 the state-8/9/10 ghost ring, J4-3 the `Extra_157`
+/// shader body copy (the port draws it with the plain tint) and J4-4 the
+/// `Extra_188` `halfSize` origin + `npc.scale`.
 fn draw_empress(
     r: &mut SpriteRenderer,
     assets: &NpcAssets,
@@ -1868,7 +1918,6 @@ fn draw_empress(
         *ch *= num4;
     }
     let rot = n.rotation;
-    let (s, co) = rot.sin_cos();
     let phase2 = n.ai[3] == 1.0 || n.ai[3] == 3.0;
     // `:26611-26621` — the glow colour (the halo ring and the phase-2 wing
     // ghosts both read it).
@@ -1880,123 +1929,189 @@ fn draw_empress(
         glow[3] as f32 / 255.0,
     ];
     let pulse = ed::empress_glow_pulse(global_time);
-    // `:26477-26478`/`:26596` — the wings/aura: `Extra_159`'s 11-frame
-    // strip, `Frame(1, 11, 0, localAI[0]/4 % 11)`, drawn at the NPC centre
-    // with `origin = frame.Size()/2` and `scale * 2` (the wings overhang
-    // the body on both sides). The v1 skipped the sheet, so she had no
-    // wings at all (bug H35).
-    if let Some(wings) = assets.empress_wings.as_ref() {
-        let wfh = wings.h / 11.0;
-        let row = ed::hallow_boss_wing_frame(n.local_ai[0], 11).max(0) as u32;
-        let wuv = flip_uv(npc_frame_uv(wings, wfh, row), n.sprite_dir > 0);
-        let wsize = [wings.w * 2.0 * n.scale, wfh * 2.0 * n.scale];
-        let worigin = [wsize[0] * 0.5, wsize[1] * 0.5];
-        let tl = [vector[0] - worigin[0], vector[1] - worigin[1]];
-        let rtl = [
-            tl[0] + worigin[0] - (worigin[0] * co - worigin[1] * s),
-            tl[1] + worigin[1] - (worigin[0] * s + worigin[1] * co),
-        ];
-        r.push_sprite_rot(
-            snap_to_screen(rtl, camera, zoom, screen),
+    let scale = n.scale;
+    // `halfSize` (`Main.cs:22994`): the NPC frame half (`166/2`,
+    // `352/2/2` = `(83, 88)`), NOT any overlay sheet's own half, times
+    // `npc.scale`. Every body/wing/arm/halo layer below uses it as origin.
+    let half = ed::empress_half_size(tex.w, frame_h, scale);
+    let mut quads = 0u32;
+
+    // `:26477-26478`/`:26596` — the `Extra_159` 11-frame wing/aura strip,
+    // and `:26602-26604` — the `Extra_157` shader-pass body copy (the port
+    // draws it with the same 11-row rect and the plain tint; the compiled
+    // HallowBoss effect is not in the decompile).
+    let wing_row = ed::hallow_boss_wing_frame(n.local_ai[0], 11).max(0) as u32;
+    let wings = assets.empress_wings.as_ref().map(|w| {
+        let fh = w.h / 11.0;
+        (
+            [w.w * 2.0 * scale, fh * 2.0 * scale],
+            flip_uv(npc_frame_uv(w, fh, wing_row), n.sprite_dir > 0),
+        )
+    });
+    // `:26482`/`:26575`/`:26602-26604` — the `Extra_157` shader body copy
+    // is drawn with `rectangle` from `Extra_159` (both 195x1221, 11 rows),
+    // so it reuses the `wings` size/origin. Latent coupling: both sheets pack
+    // together; if `Extra_159` ever drops, this gating would drop the copy
+    // too (C# would NRE on the same missing texture, so the gate is safe).
+    let shader_body = assets.empress_body_shader.as_ref().map(|b| {
+        let fh = b.h / 11.0;
+        flip_uv(npc_frame_uv(b, fh, wing_row), n.sprite_dir > 0)
+    });
+    // `:26622-26631` — the `Extra_187` 8-frame phase-2 wings.
+    let p2 = if phase2 {
+        assets.empress_phase2_wings.as_ref().map(|p| {
+            let fh = p.h / 8.0;
+            let row = ed::hallow_boss_wing_frame(n.local_ai[0], 8).max(0) as u32;
+            (
+                [p.w * scale, fh * scale],
+                flip_uv(npc_frame_uv(p, fh, row), n.sprite_dir > 0),
+            )
+        })
+    } else {
+        None
+    };
+    // `:26483-26497` — the two 7-row arm chains and their picked frames.
+    let expert = ctx.map(|c| c.expert).unwrap_or(false);
+    let arm_draws = ed::hallow_boss_arm_draws(n.ai[0], n.ai[1], n.ai[3], expert);
+    let arm_left = assets.empress_arm_left.as_ref().map(|a| (a, a.h / 7.0));
+    let arm_right = assets.empress_arm_right.as_ref().map(|a| (a, a.h / 7.0));
+    // `:26632` — the body frame at Centre.
+    let body_uv = flip_uv(npc_frame_uv(tex, frame_h, n.frame()), n.sprite_dir > 0);
+    let body_size = [tex.w * scale, frame_h * scale];
+    // The arm layer push (both loops use the same size/origin).
+    let push_arm = |r: &mut SpriteRenderer, pos: [f32; 2], is_left: bool, frame: i32, tint: [f32; 4], quads: &mut u32| {
+        let a = if is_left { arm_left } else { arm_right };
+        if let Some((a, fh)) = a {
+            let auv = flip_uv(npc_frame_uv(a, fh, frame.max(0) as u32), n.sprite_dir > 0);
+            let asize = [a.w * scale, fh * scale];
+            push_centered(
+                r, pos, asize, [asize[0] * 0.5, asize[1] * 0.5], auv, tint, rot, camera, zoom,
+                screen,
+            );
+            *quads += 1;
+        }
+    };
+
+    // `:26523-26594` — the state-8/9 dash trail and state-10 sun ring: per
+    // ghost, the wings + Extra_157 + phase-2 wings + body + both arms, all
+    // at `vector + offset` with `color2`. The ring helpers read
+    // `Main.timeForVisualEffects` (game ticks), so `anim_time` (seconds)
+    // becomes ticks here.
+    for (gcolor, goff) in
+        ed::hallow_boss_ghost_ring(n.ai[0], n.ai[1], anim_time * 60.0, n.vx, n.vy)
+    {
+        let pos = [vector[0] + goff[0], vector[1] + goff[1]];
+        let tint = tint_bytes(gcolor);
+        if let Some((wsize, wuv)) = wings {
+            push_centered(
+                r,
+                pos,
+                wsize,
+                [wsize[0] * 0.5, wsize[1] * 0.5],
+                wuv,
+                tint,
+                rot,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+        }
+        if let (Some(suv), Some((wsize, _))) = (shader_body, wings) {
+            push_centered(
+                r,
+                pos,
+                wsize,
+                [wsize[0] * 0.5, wsize[1] * 0.5],
+                suv,
+                tint,
+                rot,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+        }
+        if let Some((psize, puv)) = p2 {
+            push_centered(r, pos, psize, half, puv, tint, rot, camera, zoom, screen);
+            quads += 1;
+        }
+        push_centered(r, pos, body_size, half, body_uv, tint, rot, camera, zoom, screen);
+        quads += 1;
+        for &(is_left, frame) in &arm_draws {
+            push_arm(r, pos, is_left, frame, tint, &mut quads);
+        }
+    }
+    // `:26596` — the aura/wings with `color` (after `*= num4`).
+    if let Some((wsize, wuv)) = wings {
+        push_centered(
+            r,
+            vector,
             wsize,
+            [wsize[0] * 0.5, wsize[1] * 0.5],
             wuv,
             body_tint,
             rot,
+            camera,
+            zoom,
+            screen,
         );
+        quads += 1;
     }
-    // `:26622-26631` — the phase-2 `Extra_187` 8-frame wings (the primary
-    // draw + four pulsing ghost copies, `origin = halfSize`, `scale` 1).
-    if phase2 {
-        if let Some(p2) = assets.empress_phase2_wings.as_ref() {
-            let fh = p2.h / 8.0;
-            let row = ed::hallow_boss_wing_frame(n.local_ai[0], 8).max(0) as u32;
-            let uv = flip_uv(npc_frame_uv(p2, fh, row), n.sprite_dir > 0);
-            let psize = [p2.w * n.scale, fh * n.scale];
-            let phalf = [tex.w * 0.5 * n.scale, frame_h * 0.5 * n.scale];
-            // The primary copy (`:26626`) with the body colour.
-            let tl = [vector[0] - phalf[0], vector[1] - phalf[1]];
-            let rtl = [
-                tl[0] + phalf[0] - (phalf[0] * co - phalf[1] * s),
-                tl[1] + phalf[1] - (phalf[0] * s + phalf[1] * co),
-            ];
-            r.push_sprite_rot(
-                snap_to_screen(rtl, camera, zoom, screen),
-                psize,
-                uv,
-                body_tint,
-                rot,
-            );
-            // The four glow ghosts (`:26629`) at the halo radius.
-            let mut num16 = 0.0f32;
-            while num16 < 1.0 {
-                let off = ed::empress_halo_offset(rot, num16, pulse);
-                let pos = [vector[0] + off[0], vector[1] + off[1]];
-                let tl = [pos[0] - phalf[0], pos[1] - phalf[1]];
-                let rtl = [
-                    tl[0] + phalf[0] - (phalf[0] * co - phalf[1] * s),
-                    tl[1] + phalf[1] - (phalf[0] * s + phalf[1] * co),
-                ];
-                r.push_sprite_rot(
-                    snap_to_screen(rtl, camera, zoom, screen),
-                    psize,
-                    uv,
-                    glow_tint,
-                    rot,
-                );
-                num16 += 0.25;
-            }
+    // `:26602-26604` — the `Extra_157` shader body copy (plain tint).
+    if let (Some(suv), Some((wsize, _))) = (shader_body, wings) {
+        push_centered(
+            r,
+            vector,
+            wsize,
+            [wsize[0] * 0.5, wsize[1] * 0.5],
+            suv,
+            body_tint,
+            rot,
+            camera,
+            zoom,
+            screen,
+        );
+        quads += 1;
+    }
+    // `:26622-26631` — the phase-2 wings: the primary copy + four glow
+    // ghosts at the pulsing halo radius (origin = halfSize).
+    if let Some((psize, puv)) = p2 {
+        push_centered(r, vector, psize, half, puv, body_tint, rot, camera, zoom, screen);
+        quads += 1;
+        let mut num16 = 0.0f32;
+        while num16 < 1.0 {
+            let off = ed::empress_halo_offset(rot, num16, pulse);
+            let pos = [vector[0] + off[0], vector[1] + off[1]];
+            push_centered(r, pos, psize, half, puv, glow_tint, rot, camera, zoom, screen);
+            quads += 1;
+            num16 += 0.25;
         }
     }
-    // The body draw (`:26632`): the frame at Centre with origin =
-    // halfSize, rotation = npc.rotation, the spriteDirection flip
-    // (`Main.cs:23124-23128`). The port's push_sprite_rot pivots the
-    // top-left; the centre-origin form shifts by origin − R·origin.
-    let size = [tex.w, frame_h];
-    let uv = flip_uv(npc_frame_uv(tex, frame_h, n.frame()), n.sprite_dir > 0);
-    let origin = [size[0] * 0.5, size[1] * 0.5];
-    let top_left = [vector[0] - origin[0], vector[1] - origin[1]];
-    let rotated_tl = [
-        top_left[0] + origin[0] - (origin[0] * co - origin[1] * s),
-        top_left[1] + origin[1] - (origin[0] * s + origin[1] * co),
-    ];
-    r.push_sprite_rot(
-        snap_to_screen(rotated_tl, camera, zoom, screen),
-        size,
-        uv,
-        body_tint,
-        rot,
-    );
+    // `:26632` — the body at Centre, origin = halfSize, scale = npc.scale.
+    push_centered(r, vector, body_size, half, body_uv, body_tint, rot, camera, zoom, screen);
+    quads += 1;
+    // `:26633-26640` — the `Extra_188` halo ring (four copies), origin =
+    // halfSize and `npc.scale` (NOT the halo sheet's own half, J4-4).
     if phase2 {
         if let Some(halo) = assets.empress_halo.as_ref() {
-            // Extra_188 is a single 166x174 frame (`value10`, no Frame()
-            // call — the whole sheet, `:26638`'s null source rect).
-            let hsize = [halo.w, halo.h];
-            let horigin = [hsize[0] * 0.5, hsize[1] * 0.5];
+            let hsize = [halo.w * scale, halo.h * scale];
+            let huv = flip_uv(halo.uv, n.sprite_dir > 0);
             let mut num16 = 0.0f32;
             while num16 < 1.0 {
                 let off = ed::empress_halo_offset(rot, num16, pulse);
                 let pos = [vector[0] + off[0], vector[1] + off[1]];
-                let tl = [pos[0] - horigin[0], pos[1] - horigin[1]];
-                let rtl = [
-                    tl[0] + horigin[0] - (horigin[0] * co - horigin[1] * s),
-                    tl[1] + horigin[1] - (horigin[0] * s + horigin[1] * co),
-                ];
-                r.push_sprite_rot(
-                    snap_to_screen(rtl, camera, zoom, screen),
-                    hsize,
-                    flip_uv(halo.uv, n.sprite_dir > 0),
-                    glow_tint,
-                    rot,
-                );
+                push_centered(r, pos, hsize, half, huv, glow_tint, rot, camera, zoom, screen);
+                quads += 1;
                 num16 += 0.25;
             }
         }
     }
-    // The body quad + the Extra_159 wings + the phase-2 Extra_187 pair
-    // (primary + four ghosts) + the four Extra_188 halo copies.
-    1 + u32::from(assets.empress_wings.is_some())
-        + if phase2 && assets.empress_phase2_wings.is_some() { 5 } else { 0 }
-        + if phase2 && assets.empress_halo.is_some() { 4 } else { 0 }
+    // `:26641-26651` — the final arm pair with `color` (after `*= num4`).
+    for &(is_left, frame) in &arm_draws {
+        push_arm(r, vector, is_left, frame, body_tint, &mut quads);
+    }
+    quads
 }
 
 /// The generic NPC anchor (`Main.cs:25453-25514`) for a sheet-only draw:
@@ -8327,10 +8442,20 @@ mod anchor_tests {
             crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_187"),
             "Extra_187 (the phase-2 wings) must be packed"
         );
+        // J4-1/J4-3 — the arm chains and the shader-pass body copy.
+        for name in ["Extra_157", "Extra_158", "Extra_160"] {
+            assert!(
+                crate::assets::STATIC_SHEET_NAMES.contains(&name),
+                "{name} must be packed (J4-1/J4-3)"
+            );
+        }
         let assets = NpcAssets::default();
         assert!(assets.empress_halo.is_none(), "the empty set guards None");
         assert!(assets.empress_wings.is_none());
         assert!(assets.empress_phase2_wings.is_none());
+        assert!(assets.empress_arm_left.is_none());
+        assert!(assets.empress_arm_right.is_none());
+        assert!(assets.empress_body_shader.is_none());
         // The kind is OUT of the generic-anchor set (the dedicated arm
         // computes its own Centre position, the Deerclops precedent).
         assert!(!uses_generic_anchor(NpcKind::EmpressOfLight));
@@ -8344,6 +8469,14 @@ mod anchor_tests {
         assert!(src.contains("empress_halo: npc_tex(atlas, \"Extra_188\")"));
         assert!(src.contains("empress_wings: npc_tex(atlas, \"Extra_159\")"));
         assert!(src.contains("empress_phase2_wings: npc_tex(atlas, \"Extra_187\")"));
+        assert!(src.contains("empress_arm_left: npc_tex(atlas, \"Extra_158\")"));
+        assert!(src.contains("empress_arm_right: npc_tex(atlas, \"Extra_160\")"));
+        assert!(src.contains("empress_body_shader: npc_tex(atlas, \"Extra_157\")"));
+        // J4-2/J4-4 canaries: the ghost ring is wired and the halo uses the
+        // NPC frame half (halfSize), not the halo sheet's own half.
+        assert!(src.contains("ed::hallow_boss_ghost_ring("));
+        assert!(src.contains("let half = ed::empress_half_size(tex.w, frame_h, scale);"));
+        assert!(src.contains("push_centered(r, pos, hsize, half,"));
     }
 
     /// fix15 H34/H36 — the sheet/kind mappings the owner's playtest caught:
