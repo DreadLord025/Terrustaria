@@ -1691,7 +1691,7 @@ pub struct NpcInfo {
     /// already has.
     pub spawn: bool,
     /// `(short)npc.netID` (`NetMessage.cs:699`) — the C# NPC type, i.e.
-    /// `NpcKind::cs_id()`, NOT the port's `to_u16` protocol id.
+    /// `wire_net_id`, NOT the port's `to_u16` protocol id.
     pub kind: i16,
     pub x: f32,
     pub y: f32,
@@ -1740,7 +1740,7 @@ impl NpcInfo {
     /// live `Size` rides King Slime's hp-scaled `size_override`, a render
     /// detail the wire snapshot does not carry; deviation in ANALYSIS).
     fn sync_anchor_px(kind: i16) -> (f32, f32) {
-        match crate::npc::kind_from_cs_id(kind.max(0) as u16) {
+        match crate::npc::kind_from_wire_id(kind.max(0)) {
             Some(k) if k == crate::npc::NpcKind::KingSlime => {
                 let (w, h) = k.size();
                 (w * 0.5, h)
@@ -1867,7 +1867,7 @@ impl NpcInfo {
             // The width byte is re-derived from the local kind on re-encode
             // (the client's lifeMax, `MessageBuffer.cs:1657-1660`); an
             // unknown kind keeps the narrow byte-1 arm.
-            life_max: crate::npc::kind_from_cs_id(kind.max(0) as u16)
+            life_max: crate::npc::kind_from_wire_id(kind.max(0))
                 .map(|k| k.max_hp())
                 .unwrap_or(1),
             ai,
@@ -10914,7 +10914,7 @@ mod tests {
         // `NetMessage.cs:686-763` — slot, generation, position, velocity,
         // (ushort)target, flags1, flags2, the flag-gated ai floats, the
         // (short)netID, the width-switched life, the catchable releaseOwner.
-        // Kind 1 = Slime (`NpcKind::cs_id`): max_hp 25 → width byte 1; not
+        // Kind 1 = Slime (wire `NPCID.BlueSlime`): max_hp 25 → width byte 1; not
         // catchable (vanilla 1). The wire kind is `npc.netID` (`:699`).
         let n = NpcInfo {
             slot: 3,

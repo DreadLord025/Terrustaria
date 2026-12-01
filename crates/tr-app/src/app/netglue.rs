@@ -4920,7 +4920,7 @@ impl App {
             if npc.hp <= 0 {
                 continue; // `Main.npc[i].active`
             }
-            let kind = npc.kind.cs_id() as i16;
+            let kind = crate::npc::wire_net_id(npc.kind);
             let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
                 Some((k, g)) if *k == kind => (false, *g),
                 _ => {
@@ -5435,11 +5435,14 @@ impl App {
                 // The slot's generation rides back on this client's strikes.
                 self.net_npc_gen
                     .insert(slot, (info.kind, info.generation as u32));
-                let kind = crate::npc::kind_from_cs_id(info.kind.max(0) as u16);
+                let kind = crate::npc::kind_from_wire_id(info.kind);
                 let recreate = !self.net_npcs.contains_key(&slot)
                     || info.spawn
                     || kind
-                        .map(|k| self.net_npcs[&slot].kind.cs_id() != k.cs_id())
+                        .map(|k| {
+                            crate::npc::wire_net_id(self.net_npcs[&slot].kind)
+                                != crate::npc::wire_net_id(k)
+                        })
                         .unwrap_or(true);
                 let mut npc = if recreate {
                     match npc_from_net(&self.world, info.as_ref()) {
@@ -7825,7 +7828,7 @@ impl App {
             slot: slot as u8,
             generation: generation as u8,
             spawn,
-            kind: npc.kind.cs_id() as i16,
+            kind: crate::npc::wire_net_id(npc.kind),
             x: npc.x,
             y: npc.y,
             vx: npc.vx,
@@ -8001,7 +8004,7 @@ impl App {
             // The generation bump the old broadcast did: a kind change (or a
             // fresh slot) raises the generation + the spawn flag so the client
             // recreates the slot (`MessageBuffer.cs:1602-1613`).
-            let kind = npc.kind.cs_id() as i16;
+            let kind = crate::npc::wire_net_id(npc.kind);
             let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
                 Some((k, g)) if *k == kind => (false, *g),
                 _ => {
@@ -10654,7 +10657,7 @@ fn spawn_player_amount_text(app: &mut App, slot: u32, color: [u8; 4], amount: i3
 }
 
 fn npc_from_net(world: &World, n: &net::NpcInfo) -> Option<crate::npc::Npc> {
-    let kind = crate::npc::kind_from_cs_id(n.kind.max(0) as u16)?;
+    let kind = crate::npc::kind_from_wire_id(n.kind)?;
     let tx = (n.x / TILE_PX) as i32;
     let mut npc = npc_seed(world, kind, tx, n.x, n.y).unwrap_or_else(|| {
         // The world-probing ctors failed (no column surface at the slot on a
@@ -13049,17 +13052,17 @@ mod handshake_tests {
 #[cfg(test)]
 mod npc_kind_wire_tests {
     //! The `23` NPC body's C# type round-trip (`S1-F-1`, L7-2): the host
-    //! writes `NpcKind::cs_id()` into the i16 `kind` field
+    //! writes `wire_net_id(kind)` into the i16 `kind` field
     //! (`NetMessage.cs:699`'s `(short)npc.netID`) and the client reads it
-    //! back with `kind_from_cs_id`. The port's protocol ids (`to_u16`) no
-    //! longer ride this wire.
+    //! back with `kind_from_wire_id`. The port's protocol ids (`to_u16`) and
+    //! the folded bestiary credits (`cs_id`) no longer ride this wire.
 
     use super::*;
 
     /// Pushes one kind through the exact wire path of a `23` body: the i16
-    /// field carries the host's `cs_id`, `npc_from_net` decodes it.
+    /// field carries the host's `wire_net_id`, `npc_from_net` decodes it.
     fn wire_round_trip(kind: crate::npc::NpcKind) -> crate::npc::NpcKind {
-        let kind_id = kind.cs_id() as i16;
+        let kind_id = crate::npc::wire_net_id(kind);
         let info = net::NpcInfo {
             slot: 0,
             generation: 1,
@@ -13112,8 +13115,8 @@ mod npc_kind_wire_tests {
             assert_eq!(
                 wire_round_trip(kind),
                 kind,
-                "{kind:?} (cs id {}) must not arrive as another npc",
-                kind.cs_id()
+                "{kind:?} (wire net id {}) must not arrive as another npc",
+                crate::npc::wire_net_id(kind)
             );
         }
     }
@@ -13133,18 +13136,22 @@ mod npc_kind_wire_tests {
     }
 
     /// L7-2: the `23` body carries `(short)npc.netID` (`NetMessage.cs:699`),
-    /// i.e. `NpcKind::cs_id()`, NOT the port's `to_u16` protocol id.
+    /// i.e. `wire_net_id`, NOT the port's `to_u16` protocol id and NOT the
+    /// folded `cs_id` credit.
     #[test]
-    fn the_23_body_carries_the_cs_id_not_the_protocol_id() {
+    fn the_23_body_carries_the_csharp_net_id() {
         let guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 0.0, 0.0, 1, 0.0);
+        assert_eq!(crate::npc::wire_net_id(crate::npc::NpcKind::Guide), 22);
         assert_eq!(crate::npc::NpcKind::Guide.cs_id(), 22);
         assert_ne!(
             crate::npc::NpcKind::Guide.to_u16(),
             22,
             "the protocol id differs from the C# netID"
         );
-        let info = App::npc_info_of(0, &guide, false, 1);
-        assert_eq!(info.kind, 22, "the wire carries the C# type");
+        assert_eq!(App::npc_info_of(0, &guide, false, 1).kind, 22);
+        // The fold families must carry their own segment type, not the head.
+        let body = crate::npc::Npc::new(crate::npc::NpcKind::TheDestroyerBody, 0.0, 0.0, 1, 0.0);
+        assert_eq!(App::npc_info_of(1, &body, false, 1).kind, 135);
     }
 
 }
@@ -13534,7 +13541,7 @@ mod message_family_tests {
             slot: 0,
             generation: client_gen,
             spawn: false,
-            kind: crate::npc::NpcKind::Slime.cs_id() as i16,
+            kind: crate::npc::wire_net_id(crate::npc::NpcKind::Slime),
             x: 100.0,
             y: 100.0,
             vx: 0.0,
@@ -18749,11 +18756,27 @@ mod w4_g52_relay_tests {
         host_app.npcs.clear();
         host_app.npcs.push(head);
         host_app.npcs.push(body);
-        host_app.net_npc_gen.insert(0, (10, 1));
-        host_app.net_npc_gen.insert(1, (11, 1));
+        host_app.net_npc_gen.insert(
+            0,
+            (crate::npc::wire_net_id(crate::npc::NpcKind::GiantWormHead), 1),
+        );
+        host_app.net_npc_gen.insert(
+            1,
+            (crate::npc::wire_net_id(crate::npc::NpcKind::GiantWormBody), 1),
+        );
         pump(&mut host_app, &mut client_app, 15);
         assert!(client_app.net_npcs.contains_key(&0), "the head synced");
         assert!(client_app.net_npcs.contains_key(&1), "the body synced");
+        assert_eq!(
+            client_app.net_npcs[&0].kind,
+            crate::npc::NpcKind::GiantWormHead,
+            "the head keeps its own kind"
+        );
+        assert_eq!(
+            client_app.net_npcs[&1].kind,
+            crate::npc::NpcKind::GiantWormBody,
+            "the body must not arrive as the head"
+        );
         let generation = client_app
             .net_npc_gen
             .get(&1)
