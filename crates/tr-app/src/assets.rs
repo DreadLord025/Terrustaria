@@ -2307,10 +2307,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_636",
         "NPC_661",
         // W4-d125 draw phase: the HallowBoss arm's halo ring (Extra_188,
-        // 166x174 — the ONLY one of the six overlay strips that fits the
-        // solo headroom: +25 px at 8141/8141 main/font; the five tall
-        // strips Extra_157/158/159/160/187 overflow +64..+214 and stay
-        // deferred to the repack wave, research/309 §2).
+        // 166x174). The five sibling overlay strips were originally
+        // deferred to the repack wave; the multi-page atlas (fix15 H35's
+        // Extra_159/187) admits the rest too: Extra_157 (195x1221, the
+        // shader body copy, 11 rows), Extra_158/160 (174x1204, the
+        // left/right arm chains, 7 rows) — J4-1/J4-3.
         "Extra_188",
         // fix15 H35 — the Empress's wing/aura strips the DrawNPCDirect_HallowBoss
         // arm draws (`Main.cs:26477`/`:26578`/`:26624`): Extra_159 (11-frame
@@ -2318,6 +2319,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // multi-page atlas packs both without the old 8192 headroom squeeze.
         "Extra_159",
         "Extra_187",
+        // J4-1/J4-3 — the arm chains and the shader-pass body copy.
+        "Extra_157",
+        "Extra_158",
+        "Extra_160",
         // W4-g8 lane 1 batch 1 — the d22-d33 machines' kinds' own sheets
         // (`render/entities.rs`'s KIND_WIRE_1_SHEETS), keyed by the vanilla
         // net id in `NpcAssets::npc_sheets`.
