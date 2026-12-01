@@ -7,25 +7,24 @@
 //! (`ItemSlot.cs:2848-2890`, `:2961-2976`, `:3760-3801`) with `Item.GetAlpha`
 //! / `Item.GetColor` (`Item.cs:49170-49383`).
 //!
-//! **UNWIRED module (code-only mode).** The draw-pass seam
-//! (`render/tiles.rs::draw_tiles` + `app/frame/draw.rs`) is contested by the
-//! in-flight tile-draw siblings (d58 chest frames, d59 platform slopes, d60
-//! particles), so this slice lands as pure draw/decision functions with the
-//! wiring deferred to the family's merge step — the `special_tiles.rs`
-//! (S1-G-1e) pattern. Intended call sites:
+//! **WIRED (J9-2).** [`draw`] is the live seam: `app/frame/draw.rs` calls it
+//! right after `draw_tiles` every frame, so the module's decision ports now
+//! feed real quads:
 //! * [`collect_te_points`] — the `CacheSpecialDraws_Part1` legacy-point
 //!   collection over the view rect (`TileDrawing.cs:4152-4247`); the C#
-//!   caches the `TileEntityType<T>.Find` result per anchor point in five
+//!   caches the `TileEntityType<T>.Find` result per anchor point in six
 //!   dictionaries (`:82-94`), the port dedupes per kind in first-seen order.
-//! * [`item_frame_icon`] / [`food_platter_draw`] / [`weapons_rack_te_icon`]
-//!   — the `DrawSpecialTilesLegacy` arms (`TileDrawing.cs:7951-8000`), fed
-//!   by the collected points; the 334 weapon-rack DISPLAY decode stays in
-//!   `special_tiles.rs` (S1-G-1e) — this module's 471 arm is the TE lookup.
-//! * The display-doll / hat-rack player draws (`DrawEntities_DisplayDolls` /
-//!   `DrawEntities_HatRacks`, `TileDrawing.cs:8026-8050`, the
-//!   `PostDrawTiles(solidLayer: true)` half `:435-441`) ride the phase-2
-//!   decision ports below; the `LegacyPlayerRenderer.DrawPlayer` call itself
-//!   is the wiring step.
+//! * [`plan_icons`] — the `DrawSpecialTilesLegacy` arms for the item frame
+//!   (395), the food platter (520) and the weapons rack TE (471)
+//!   (`TileDrawing.cs:7951-8000`), fed by the collected points and the
+//!   `TileEntity` store's `TeData::Item`. The 334 weapon-rack DISPLAY decode
+//!   stays in `special_tiles.rs` (S1-G-1e) — this module's 471 arm is the TE
+//!   lookup.
+//! * [`doll_layers`] — the display-doll / hat-rack player draws
+//!   (`DrawEntities_DisplayDolls` / `DrawEntities_HatRacks`,
+//!   `TileDrawing.cs:8026-8050`, the `PostDrawTiles(solidLayer: true)` half
+//!   `:435-441`): the pose/placement decisions below feed
+//!   `entities::player_draw_layers`, the port's `LegacyPlayerRenderer`.
 //!
 //! Deferrals (recorded in docs/ANALYSIS.md "The TE furniture draw (W4-d57)"):
 //! * `Main.itemAnimations[type]` is unported — the icon source rect is the
@@ -34,34 +33,45 @@
 //!   rides the animator.
 //! * `TeItem` carries only the wire triple (kind/prefix/stack): `item.alpha`
 //!   and `item.color` are not in the generated `ItemDef`, so the callers
-//!   pass them in (0 / transparent stand-ins until the item-runtime fields
-//!   land); the prefix scale resolve rides the wiring step like the 334 arm.
+//!   pass them in (0 / transparent stand-ins); the prefix scale resolve is a
+//!   separate item-runtime gap.
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
 //!   (`ItemSlot.cs:2891-2950`) need the glowmask atlas + the wire sheet —
 //!   the base + `item.color` second pass are ported here.
 //! * `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is unported;
-//!   the caller passes the byte (0 stand-in).
+//!   the caller passes 0.
+//! * The display doll's dye chain (`UpdateDyes`/`c_head`…) and the held
+//!   projectile preview ([`ai_display_doll`]) stay unwired; the hat rack's
+//!   `invis = true` draw filters the player layers to the helmet (the port
+//!   has no per-layer invisibility gate).
 
-#![allow(dead_code)] // UNWIRED — see the module doc; wiring is the family merge step.
+#![allow(dead_code)] // the doll dye chain + the held-projectile preview keep their decision ports.
 
 use std::collections::HashSet;
 
-use tr_core::tile_entities::{TeItem, TeKind};
+use glam::Vec2;
+use tr_core::lighting::{LightMap, LightStyle};
+use tr_core::tile_entities::{TeData, TeItem, TeKind};
 use tr_core::world::World;
+use tr_render::sprite::SpriteRenderer;
 
+use crate::assets::Lookups;
+use crate::player::Player;
 use crate::projectile::{get_lerp_value, proj_frames};
 use crate::projectile_ai_spear::spear_offset;
+use crate::render::entities::{player_draw_layers, push_layers, PlayerAssets};
+use crate::render::player_layers::{LayerSprite, PlayerPart};
 use crate::render::special_tiles::xna_scale_color;
 
 // ---------------------------------------------------------------------------
 // CacheSpecialDraws_Part1 — the TE anchor points (TileDrawing.cs:4154-4247)
 // ---------------------------------------------------------------------------
 
-/// The Part1 anchor decode for the five furniture TE tiles: the special
-/// point is the entity's top-left cell, stepped back off the frame grid.
-/// `None` for every other tile type. The frame inputs are the DRAW DATA's
-/// `tileFrameX/Y` (`TileDrawing.cs:4152`); none of these five kinds animates
-/// its frame, so the tile's own `frame_x/frame_y` feed it.
+/// The Part1 anchor decode for the six furniture TE tiles: the special point
+/// is the entity's top-left cell, stepped back off the frame grid. `None` for
+/// every other tile type. The frame inputs are the DRAW DATA's
+/// `tileFrameX/Y` (`TileDrawing.cs:4152`); none of these kinds animates its
+/// frame, so the tile's own `frame_x/frame_y` feed it.
 pub(crate) fn te_anchor(
     tile_kind: u16,
     x: i32,
@@ -75,6 +85,13 @@ pub(crate) fn te_anchor(
         395 => Some((
             TeKind::ItemFrame,
             x - i32::from(fx % 36 != 0),
+            y - i32::from(fy % 36 != 0),
+        )),
+        // TileDrawing.cs:4174-4193 — the 1x2 dead-cells display jar, 18x36
+        // grid (J9-17: the jar joins the Part1 collection).
+        698 => Some((
+            TeKind::DeadCellsDisplayJar,
+            x - i32::from(fx % 18 != 0),
             y - i32::from(fy % 36 != 0),
         )),
         // TileDrawing.cs:4194-4205 — the 1x1 food platter, no step.
@@ -102,7 +119,7 @@ pub(crate) fn collect_te_points(
     y0: i32,
     y1: i32,
 ) -> Vec<(TeKind, i32, i32)> {
-    let mut seen: [HashSet<(i32, i32)>; 5] = Default::default();
+    let mut seen: [HashSet<(i32, i32)>; 6] = Default::default();
     let mut out = Vec::new();
     for ty in y0..=y1 {
         for tx in x0..=x1 {
@@ -119,6 +136,7 @@ pub(crate) fn collect_te_points(
                 TeKind::WeaponsRack => 2,
                 TeKind::DisplayDoll => 3,
                 TeKind::HatRack => 4,
+                TeKind::DeadCellsDisplayJar => 5,
                 _ => unreachable!(),
             };
             if !seen[slot].insert((ax, ay)) {
@@ -467,9 +485,10 @@ pub(crate) struct FoodPlatterDraw {
     pub color: [u8; 4],
     pub flip: bool,
     pub second: Option<[u8; 4]>,
-    /// `Some((frame_w, frame_h))` — the `Frame(1, 3, 0, 2)` cell size for
-    /// food (the bottom third of the sheet); `None` = the whole texture.
-    pub food_frame: Option<[i32; 2]>,
+    /// `Some([src_y, frame_w, frame_h])` — the `Frame(1, 3, 0, 2)` cell for
+    /// food (the BOTTOM third of the sheet, row offset `2 * (sheet_h / 3)`,
+    /// J9-14); `None` = the whole texture.
+    pub food_frame: Option<[i32; 3]>,
 }
 
 /// The food-platter resolve. `sheet_w/sheet_h` are the item texture's
@@ -523,7 +542,7 @@ pub(crate) fn food_platter_draw(
         color: item_get_alpha(item.kind, item_alpha, g_fade, disco, current),
         flip: frame_x == 0,
         second,
-        food_frame: is_food.then_some([fw, fh]),
+        food_frame: is_food.then_some([2 * fh, fw, fh]),
     })
 }
 
@@ -813,6 +832,10 @@ pub(crate) struct HatRackDraw {
     /// `vector + (-width/2, -height-6) + (direction*12, 16)` — the
     /// direction is negated AGAIN between the two draws (`:198`).
     pub hat1_pos: [f32; 2],
+    /// `TEHatRack.cs:195-197`: the second hat's `PlayerFrame` runs with
+    /// `skipAnimatingValuesInPlayerFrame = true` (set before, cleared after).
+    /// J9-15 — the consumer reproduces the frozen frame from this flag.
+    pub hat1_skip_animating: bool,
 }
 
 /// `TEHatRack.Draw`'s placement half (`TEHatRack.cs:165-201`). `frame_x`
@@ -851,7 +874,7 @@ pub(crate) fn hat_rack_draw(
         anchor[0] + base[0] + d1 as f32 * 12.0,
         anchor[1] + base[1] + 16.0,
     ];
-    HatRackDraw { direction: d0, anchor, hat0_pos, hat1_pos }
+    HatRackDraw { direction: d0, anchor, hat0_pos, hat1_pos, hat1_skip_animating: true }
 }
 
 // ---------------------------------------------------------------------------
@@ -1631,7 +1654,436 @@ pub(crate) fn ai_display_doll(
 }
 
 // ---------------------------------------------------------------------------
-// Tests-as-code (written, NOT run — code-only mode)
+// The live draw seam (J9-2): Plan1 anchors → DrawSpecialTilesLegacy icons →
+// the PostDrawTiles doll/hat-rack player draws.
+// ---------------------------------------------------------------------------
+
+/// One world-space quad the pass pushes: the icon/platter maths already
+/// resolve the anchor, so the renderer gets a plain (rotated) sprite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TeQuad {
+    pub pos: [f32; 2],
+    pub size: [f32; 2],
+    pub uv: [f32; 4],
+    pub color: [f32; 4],
+    pub rotation: f32,
+}
+
+/// The per-frame inputs of [`draw`] — the `Main` statics the C# arms read.
+pub(crate) struct TeDrawCtx<'a> {
+    pub world: &'a World,
+    pub lookups: &'a Lookups,
+    pub player_assets: &'a PlayerAssets,
+    pub light: &'a LightMap,
+    pub style: &'a LightStyle,
+    /// `Main.GlobalTimeWrappedHourly` (the `LightStyle::shade` time term).
+    pub anim_time: f32,
+    pub camera: Vec2,
+    pub zoom: f32,
+    pub screen: Vec2,
+    /// `Main.essScale` (`App::ess_scale`).
+    pub ess_scale: f32,
+    /// `Main.DiscoR/G/B` (`App::disco`).
+    pub disco: [u8; 3],
+}
+
+/// The tile range the Part1 collection walks. `GetScreenDrawArea` hands the
+/// C# a range that overshoots the view by a few rows; the furniture anchors
+/// sit at the TOP-LEFT cell of a 1x1..3x4 footprint, so a 4-tile margin on
+/// every side covers every anchor whose body is visible.
+fn view_range(camera: Vec2, zoom: f32, screen: Vec2) -> (i32, i32, i32, i32) {
+    let view = camera - screen * 0.5 / zoom;
+    let size = screen / zoom;
+    (
+        (view.x / 16.0).floor() as i32 - 4,
+        ((view.x + size.x) / 16.0).ceil() as i32 + 4,
+        (view.y / 16.0).floor() as i32 - 4,
+        ((view.y + size.y) / 16.0).ceil() as i32 + 4,
+    )
+}
+
+/// `Lighting.GetColor(tileX, tileY)` as the XNA byte colour the icon ports
+/// take: the tile pass's `LightStyle::shade` (brightness / mode) truncated to
+/// `Color`.
+fn tile_light_bytes(
+    style: &LightStyle,
+    light: &LightMap,
+    time: f32,
+    tx: i32,
+    ty: i32,
+) -> [u8; 4] {
+    let c = style.shade(light.get(tx, ty), tx, ty, time);
+    [
+        (c[0] * 255.0).min(255.0) as u8,
+        (c[1] * 255.0).min(255.0) as u8,
+        (c[2] * 255.0).min(255.0) as u8,
+        255,
+    ]
+}
+
+/// `SpriteEffects.FlipHorizontally` on a UV quad.
+fn flip_uv(uv: [f32; 4], flip: bool) -> [f32; 4] {
+    if flip {
+        [uv[2], uv[1], uv[0], uv[3]]
+    } else {
+        uv
+    }
+}
+
+/// A source rectangle `[sx, sy, w, h]` inside a full-sheet UV quad.
+fn crop_uv(full: [f32; 4], full_size: [f32; 2], src: [i32; 4]) -> [f32; 4] {
+    let du = (full[2] - full[0]) / full_size[0];
+    let dv = (full[3] - full[1]) / full_size[1];
+    [
+        full[0] + du * src[0] as f32,
+        full[1] + dv * src[1] as f32,
+        full[0] + du * (src[0] + src[2]) as f32,
+        full[1] + dv * (src[1] + src[3]) as f32,
+    ]
+}
+
+/// `SpriteBatch.Draw(texture, center, source, color, 0, origin, scale)` with
+/// the origin in source pixels and the port's zoom applied: the screen-space
+/// top-left is `to_screen(center) - origin * scale * zoom`.
+#[allow(clippy::too_many_arguments)]
+fn push_centered(
+    out: &mut Vec<TeQuad>,
+    to_screen: &dyn Fn(Vec2) -> [f32; 2],
+    center: [f32; 2],
+    origin: [f32; 2],
+    scale: f32,
+    zoom: f32,
+    uv: [f32; 4],
+    size: [f32; 2],
+    color: [u8; 4],
+    flip: bool,
+) {
+    let anchor = to_screen(Vec2::new(center[0], center[1]));
+    out.push(TeQuad {
+        pos: [
+            anchor[0] - origin[0] * scale * zoom,
+            anchor[1] - origin[1] * scale * zoom,
+        ],
+        size: [size[0] * scale * zoom, size[1] * scale * zoom],
+        uv: flip_uv(uv, flip),
+        color: tint(color),
+        rotation: 0.0,
+    });
+}
+
+/// The `DrawSpecialTilesLegacy` arms for the three item-holding furniture TEs:
+/// the item frame 395, the food platter 520 and the weapons rack TE 471
+/// (`TileDrawing.cs:7951-8000`), over the collected [`collect_te_points`].
+pub(crate) fn plan_icons(cx: &TeDrawCtx<'_>) -> Vec<TeQuad> {
+    let to_screen = |p: Vec2| {
+        [
+            (p.x - cx.camera.x) * cx.zoom + cx.screen.x * 0.5,
+            (p.y - cx.camera.y) * cx.zoom + cx.screen.y * 0.5,
+        ]
+    };
+    let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
+    let mut out = Vec::new();
+    for (kind, ax, ay) in collect_te_points(cx.world, x0, x1, y0, y1) {
+        let Some(tile) = cx.world.tile(ax, ay) else {
+            continue;
+        };
+        let Some(entity) = cx.world.tile_entities.get_at(ax as i16, ay as i16) else {
+            continue;
+        };
+        let TeData::Item(Some(item)) = &entity.data else {
+            continue;
+        };
+        if item.is_air() {
+            continue;
+        }
+        let Some((uv, sheet_w, sheet_h)) = cx.lookups.item_icon(item.kind) else {
+            continue;
+        };
+        // `item.scale` (`Item.SetDefaults`; the registry carries the 0.9/1.1
+        // rows). A prefixed instance is not in `TeItem` (deferral).
+        let item_scale = crate::registry::get(item.kind).map_or(1.0, |d| d.scale);
+        let env = tile_light_bytes(cx.style, cx.light, cx.anim_time, ax, ay);
+        let (sw, sh) = (sheet_w as i32, sheet_h as i32);
+        match kind {
+            // `TileDrawing.cs:7951-7958`: context 40, sizeLimit 20.
+            TeKind::ItemFrame => {
+                let Some(d) = item_frame_icon(
+                    item, item_scale, 0, [0; 4], 0, env, sw, sh, cx.ess_scale, cx.disco, ax,
+                    ay, [0.0, 0.0],
+                ) else {
+                    continue;
+                };
+                push_centered(
+                    &mut out,
+                    &to_screen,
+                    d.center,
+                    [sheet_w / 2.0, sheet_h / 2.0],
+                    d.scale,
+                    cx.zoom,
+                    uv,
+                    [sheet_w, sheet_h],
+                    d.color,
+                    d.flip,
+                );
+                if let Some(second) = d.second {
+                    push_centered(
+                        &mut out,
+                        &to_screen,
+                        d.center,
+                        [sheet_w / 2.0, sheet_h / 2.0],
+                        d.scale,
+                        cx.zoom,
+                        uv,
+                        [sheet_w, sheet_h],
+                        second,
+                        d.flip,
+                    );
+                }
+            }
+            // `TileDrawing.cs:7986-8000`: context 40, sizeLimit 40, flip when
+            // the anchor's frameX >= 54.
+            TeKind::WeaponsRack => {
+                let Some(d) = weapons_rack_te_icon(
+                    item, item_scale, 0, [0; 4], 0, env, sw, sh, cx.ess_scale, cx.disco, ax,
+                    ay, tile.frame_x, [0.0, 0.0],
+                ) else {
+                    continue;
+                };
+                push_centered(
+                    &mut out,
+                    &to_screen,
+                    d.center,
+                    [sheet_w / 2.0, sheet_h / 2.0],
+                    d.scale,
+                    cx.zoom,
+                    uv,
+                    [sheet_w, sheet_h],
+                    d.color,
+                    d.flip,
+                );
+                if let Some(second) = d.second {
+                    push_centered(
+                        &mut out,
+                        &to_screen,
+                        d.center,
+                        [sheet_w / 2.0, sheet_h / 2.0],
+                        d.scale,
+                        cx.zoom,
+                        uv,
+                        [sheet_w, sheet_h],
+                        second,
+                        d.flip,
+                    );
+                }
+            }
+            // `TileDrawing.cs:7959-7985`: the `Frame(1, 3, 0, 2)` bottom
+            // third for food, the integer `(w/2, h)` origin, scale = the
+            // `GetItemLight` pulse only (no size clamp).
+            TeKind::FoodPlatter => {
+                let is_food = crate::sortdata::IS_FOOD.get(item.kind);
+                let Some(d) = food_platter_draw(
+                    item, 0, [0; 4], 0, env, sw, sh, is_food, cx.ess_scale, cx.disco, ax, ay,
+                    tile.frame_x, [0.0, 0.0],
+                ) else {
+                    continue;
+                };
+                let (src_uv, src_size) = match d.food_frame {
+                    Some([src_y, fw, fh]) => (
+                        crop_uv(uv, [sheet_w, sheet_h], [0, src_y, fw, fh]),
+                        [fw as f32, fh as f32],
+                    ),
+                    None => (uv, [sheet_w, sheet_h]),
+                };
+                push_centered(
+                    &mut out,
+                    &to_screen,
+                    d.pos,
+                    d.origin,
+                    d.scale,
+                    cx.zoom,
+                    src_uv,
+                    src_size,
+                    d.color,
+                    d.flip,
+                );
+                if let Some(second) = d.second {
+                    push_centered(
+                        &mut out,
+                        &to_screen,
+                        d.pos,
+                        d.origin,
+                        d.scale,
+                        cx.zoom,
+                        src_uv,
+                        src_size,
+                        second,
+                        d.flip,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A `TeItem`'s item kind, 0 for an air slot.
+fn slot_kind(item: &Option<TeItem>) -> u16 {
+    item.as_ref().filter(|i| !i.is_air()).map_or(0, |i| i.kind)
+}
+
+/// `TEDisplayDoll.cs:378-383`: the doll's mount row is `_equip[8]`'s
+/// `Item.mountType` (�?'1 = no mount). It is NOT the held `_misc[0]` item.
+pub(crate) fn display_doll_mount(equip: &[Option<TeItem>; 9]) -> i32 {
+    crate::registry::get(slot_kind(&equip[8])).map_or(-1, |d| d.mount_type)
+}
+
+/// The display-doll / hat-rack player draws (`DrawEntities_DisplayDolls` /
+/// `DrawEntities_HatRacks`, `TileDrawing.cs:8026-8050`): each entity builds a
+/// synthetic [`Player`] from its TE payload + the pose decision, and the
+/// shared `LegacyPlayerRenderer` port (`entities::player_draw_layers`)
+/// produces the layer list. `Player::spawn` is the port's cheap stock ctor;
+/// the doll overrides every field the draw reads.
+///
+/// The hat rack's `invis = true` (`TEHatRack.cs:180/192`) is reproduced by
+/// keeping only the helmet layer — the port has no per-layer invis gate
+/// (recorded deviation).
+pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
+    let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
+    let mut out = Vec::new();
+    let mut base: Option<Player> = None;
+    for (kind, ax, ay) in collect_te_points(cx.world, x0, x1, y0, y1) {
+        let Some(tile) = cx.world.tile(ax, ay) else {
+            continue;
+        };
+        let Some(entity) = cx.world.tile_entities.get_at(ax as i16, ay as i16) else {
+            continue;
+        };
+        match (kind, &entity.data) {
+            // `TEDisplayDoll.cs:339-495`.
+            (
+                TeKind::DisplayDoll,
+                TeData::DisplayDoll {
+                    equip,
+                    dye: _,
+                    misc,
+                    pose,
+                },
+            ) => {
+                let misc_def = misc
+                    .as_ref()
+                    .filter(|i| !i.is_air())
+                    .and_then(|i| crate::registry::get(i.kind));
+                // `TEDisplayDoll.cs:378-383`: the mount comes from `_equip[8]`
+                // (`result.equip`'s ninth slot), NOT the held `_misc[0]`.
+                let mount = display_doll_mount(equip);
+                let use_style = misc_def.map(|d| d.use_style);
+                let doll =
+                    display_doll_draw(*pose, tile.frame_x, mount, use_style, 20.0, 42.0, ax, ay);
+                let armor = [
+                    slot_kind(&equip[0]),
+                    slot_kind(&equip[1]),
+                    slot_kind(&equip[2]),
+                ];
+                // `:458-490`'s `AnimatePlayerAndGetItemFrame(..., item)`: the
+                // misc item rides the held layer at the use fraction (0 for
+                // the non-use poses — only a `holdStyle` item shows then).
+                let held = misc.as_ref().filter(|i| !i.is_air()).map(|i| {
+                    let frac = if doll.item_animation_max > 0 {
+                        doll.item_animation as f32 / doll.item_animation_max as f32
+                    } else {
+                        0.0
+                    };
+                    (i.kind, frac, i.prefix as u16)
+                });
+                let base = base.get_or_insert_with(|| Player::spawn(cx.world));
+                let mut p = base.clone();
+                // `doll.position` IS the C# `player.position` (the 20x42 hitbox
+                // top-left); the layer builder turns it into the 40x56 sprite
+                // box with its own `- (10, 10)` (`LegacyPlayerRenderer.cs:457`).
+                p.x = doll.position[0];
+                p.y = doll.position[1];
+                p.facing = doll.direction;
+                p.leg_frame = doll.leg_frame_row;
+                p.body_frame = doll.leg_frame_row;
+                p.sitting = doll.sitting;
+                p.invis = false;
+                p.item_rotation = doll.item_rotation;
+                p.frame_inputs.item_rotation = doll.item_rotation;
+                p.frame_inputs.swing_anim = doll.item_animation as f32 / 60.0;
+                p.frame_inputs.swing_anim_max = doll.item_animation_max as f32 / 60.0;
+                p.frame_inputs.use_animation = doll.item_animation;
+                if let Some(item) = misc.as_ref().filter(|i| !i.is_air()) {
+                    p.frame_inputs.item_type = item.kind as i32;
+                }
+                out.extend(player_draw_layers(
+                    cx.player_assets,
+                    cx.lookups,
+                    &p,
+                    held,
+                    armor,
+                    cx.light,
+                    cx.style,
+                    cx.anim_time,
+                ));
+            }
+            // `TEHatRack.cs:165-201`.
+            (TeKind::HatRack, TeData::HatRack(items, _dyes)) => {
+                let hat = hat_rack_draw(tile.frame_x, 20.0, 42.0, ax, ay);
+                let positions = [
+                    (hat.hat0_pos, hat.direction, false),
+                    (hat.hat1_pos, -hat.direction, hat.hat1_skip_animating),
+                ];
+                for (slot, (pos, direction, skip)) in items.iter().zip(positions) {
+                    if slot.as_ref().is_none_or(|i| i.is_air()) {
+                        continue;
+                    }
+                    let base = base.get_or_insert_with(|| Player::spawn(cx.world));
+                    let mut p = base.clone();
+                    // `TEHatRack.cs:186/199`: `position` is the C# hitbox
+                    // top-left, exactly like the doll's.
+                    p.x = pos[0];
+                    p.y = pos[1];
+                    p.facing = direction;
+                    // `skipAnimatingValuesInPlayerFrame` (`TEHatRack.cs:195`):
+                    // the second hat's `PlayerFrame` keeps its zeroed rows.
+                    if skip {
+                        p.leg_frame = 0;
+                        p.body_frame = 0;
+                    }
+                    p.sitting = false;
+                    p.invis = true;
+                    let layers = player_draw_layers(
+                        cx.player_assets,
+                        cx.lookups,
+                        &p,
+                        None,
+                        [slot_kind(slot), 0, 0],
+                        cx.light,
+                        cx.style,
+                        cx.anim_time,
+                    );
+                    // `player.invis`: keep only the hat (see the fn doc).
+                    out.extend(layers.into_iter().filter(|l| l.part == PlayerPart::Helmet));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The live seam: `app/frame/draw.rs` calls this right after `draw_tiles`.
+pub(crate) fn draw(r: &mut SpriteRenderer, cx: &TeDrawCtx<'_>) {
+    for q in plan_icons(cx) {
+        r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
+    }
+    let layers = doll_layers(cx);
+    push_layers(r, &layers, cx.camera, cx.zoom, cx.screen);
+}
+
+// ---------------------------------------------------------------------------
+// Tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1845,7 +2297,9 @@ mod tests {
     fn food_platter_takes_the_bottom_third_and_integer_origin() {
         // TileDrawing.cs:7966-7978: Frame(1,3,0,2), origin (w/2, h).
         let d = food_platter_draw(&item(4009), 0, [0; 4], 0, [255; 4], 30, 90, true, 1.0, [0; 3], 10, 20, 0, [0.0; 2]).unwrap();
-        assert_eq!(d.food_frame, Some([30, 30]));
+        // J9-14: `[src_y, frame_w, frame_h]` — the bottom third starts at
+        // 2 * (90/3) = 60.
+        assert_eq!(d.food_frame, Some([60, 30, 30]));
         assert_eq!(d.origin, [15.0, 30.0]);
         assert_eq!(d.pos, [168.0, 338.0]); // (160+8, 320+16+2)
         assert!(d.flip); // frameX == 0
@@ -2147,5 +2601,229 @@ mod tests {
         // aiStyle 99 IS ported; use an unported one (e.g. 42).
         let d42 = DollProjDefaults { ai_style: 42, ..d };
         assert!(ai_display_doll(1, &d42, &env, &use1(), 10.0, 1.0).is_none());
+    }
+
+    // -- J9-2/J9-14/J9-15/J9-17: the live draw seam ---------------------------
+
+    use crate::render::BgTex;
+    use tr_render::SheetRect;
+
+    const VIEW_SCREEN: Vec2 = Vec2::new(1600.0, 900.0);
+
+    /// A 100x100 world with one furniture tile at (10, 20) and its entity.
+    fn te_world(tile_kind: u16, kind: TeKind, frame_x: i16) -> (World, u32) {
+        let mut w = World::new("te".into(), 100, 100);
+        let i = w.index(10, 20);
+        w.tiles[i].kind = tile_kind;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[i].frame_x = frame_x;
+        let id = w.tile_entities.place_unchecked(kind, 10, 20);
+        (w, id)
+    }
+
+    /// A stand-in atlas: one 16-px item sheet (or the given size).
+    fn icon_lookups(kind: u16, width: u32, height: u32) -> Lookups {
+        let mut l = Lookups::default();
+        l.atlas_size = (1024, 1024);
+        l.item_icons.insert(
+            kind,
+            SheetRect { x: 0, y: 0, width, height, plain_frame: (0, 0) },
+        );
+        l
+    }
+
+    /// A minimal `PlayerAssets`: the skin/head sheets plus the Copper Helmet's
+    /// `Armor_Head_1` so the doll bodies and the hat layer resolve.
+    fn test_assets() -> PlayerAssets {
+        let tex = || BgTex { uv: [0.0, 0.0, 0.05, 0.1], w: 40.0, h: 56.0 };
+        let mut a = PlayerAssets::default();
+        a.torso = Some(tex());
+        a.legs = Some(tex());
+        a.head = Some(tex());
+        a.armor_head = vec![None; 300];
+        a.armor_head[1] = Some(tex());
+        a
+    }
+
+    /// The frame inputs: the camera parked on tile (10, 20), zoom 1.
+    fn draw_ctx<'a>(
+        world: &'a World,
+        lookups: &'a Lookups,
+        assets: &'a PlayerAssets,
+        light: &'a LightMap,
+        style: &'a LightStyle,
+    ) -> TeDrawCtx<'a> {
+        TeDrawCtx {
+            world,
+            lookups,
+            player_assets: assets,
+            light,
+            style,
+            anim_time: 0.0,
+            camera: Vec2::new(10.0 * 16.0 + 8.0, 20.0 * 16.0 + 8.0),
+            zoom: 1.0,
+            screen: VIEW_SCREEN,
+            ess_scale: 1.0,
+            disco: [255, 0, 0],
+        }
+    }
+
+    fn style() -> LightStyle {
+        LightStyle::for_mode(tr_core::lighting::LightMode::Color)
+    }
+
+    #[test]
+    fn the_display_jar_anchor_steps_off_the_18_by_36_grid() {
+        // TileDrawing.cs:4174-4193 (J9-17): frameX % 18, frameY % 36.
+        assert_eq!(
+            te_anchor(698, 11, 21, 0, 18),
+            Some((TeKind::DeadCellsDisplayJar, 11, 20))
+        );
+        assert_eq!(
+            te_anchor(698, 11, 21, 19, 0),
+            Some((TeKind::DeadCellsDisplayJar, 10, 21))
+        );
+        assert_eq!(
+            te_anchor(698, 10, 20, 0, 0),
+            Some((TeKind::DeadCellsDisplayJar, 10, 20))
+        );
+        // A full 18/36 frame multiple is the top-left cell itself.
+        assert_eq!(
+            te_anchor(698, 10, 20, 18, 36),
+            Some((TeKind::DeadCellsDisplayJar, 10, 20))
+        );
+    }
+
+    #[test]
+    fn the_hat_rack_second_hat_carries_the_skip_animating_flag() {
+        // TEHatRack.cs:195-197 (J9-15).
+        assert!(hat_rack_draw(0, 20.0, 42.0, 10, 20).hat1_skip_animating);
+    }
+
+    #[test]
+    fn the_item_frame_draws_its_item_at_the_full_icon_size() {
+        // TileDrawing.cs:7951-7958 — a 16x16 item icon at the frame centre.
+        let (mut w, id) = te_world(395, TeKind::ItemFrame, 0);
+        w.tile_entities
+            .set_item(id, Some(TeItem { kind: 1, prefix: 0, stack: 1 }));
+        let l = icon_lookups(1, 16, 16);
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let q = plan_icons(&draw_ctx(&w, &l, &a, &light, &st));
+        assert_eq!(q.len(), 1, "one icon quad");
+        assert_eq!(q[0].size, [16.0, 16.0]);
+        assert_eq!(q[0].uv, [0.0, 0.0, 16.0 / 1024.0, 16.0 / 1024.0]);
+        // The centre (176, 336) projects to (808, 458); origin (8, 8).
+        assert_eq!(q[0].pos, [800.0, 450.0]);
+    }
+
+    #[test]
+    fn the_food_platter_draws_the_bottom_third_row() {
+        // TileDrawing.cs:7966 — Frame(1, 3, 0, 2) on a 30x90 sheet: the row
+        // offset 60 is J9-14's fix.
+        let (mut w, id) = te_world(520, TeKind::FoodPlatter, 0);
+        w.tile_entities
+            .set_item(id, Some(TeItem { kind: 4009, prefix: 0, stack: 1 }));
+        let l = icon_lookups(4009, 30, 90);
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let q = plan_icons(&draw_ctx(&w, &l, &a, &light, &st));
+        assert_eq!(q.len(), 1);
+        // The source cell is the bottom third: v from 60 to 90 of the 90-px
+        // sheet (the horizontal flip only swaps u).
+        assert!((q[0].uv[1] - 60.0 / 1024.0).abs() < 1e-6, "src_y 60");
+        assert!((q[0].uv[3] - 90.0 / 1024.0).abs() < 1e-6);
+        assert_eq!(q[0].size, [30.0, 30.0]);
+    }
+
+    #[test]
+    fn the_weapons_rack_draws_its_item() {
+        // TileDrawing.cs:7986-8000.
+        let (mut w, id) = te_world(471, TeKind::WeaponsRack, 0);
+        w.tile_entities
+            .set_item(id, Some(TeItem { kind: 1, prefix: 0, stack: 1 }));
+        let l = icon_lookups(1, 16, 16);
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let q = plan_icons(&draw_ctx(&w, &l, &a, &light, &st));
+        assert_eq!(q.len(), 1);
+        // Centre (184, 344) → projected (816, 466), origin (8, 8).
+        assert_eq!(q[0].pos, [808.0, 458.0]);
+    }
+
+    #[test]
+    fn the_display_doll_draws_a_player_body() {
+        // TEDisplayDoll.cs:339-495 — even an empty doll renders its body.
+        let (w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let layers = doll_layers(&draw_ctx(&w, &l, &a, &light, &st));
+        assert!(!layers.is_empty(), "the doll body must draw");
+        assert!(
+            layers.len() >= 2,
+            "torso + legs at least (got {})",
+            layers.len()
+        );
+        // `TEDisplayDoll.cs:454`: position = (166, 320) for the (10, 20)
+        // anchor; the layer builder places the 40x56 sprite box at
+        // position - (10, 10) (`LegacyPlayerRenderer.cs:457`), NOT at the
+        // hitbox top-left itself.
+        let torso = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::TorsoSkin)
+            .expect("the torso skin layer");
+        assert_eq!(torso.pos, [156.0, 310.0]);
+    }
+
+    #[test]
+    fn the_hat_rack_draws_its_hat() {
+        // TEHatRack.cs:165-201 — invis = true keeps only the helmet layer.
+        let (mut w, _id) = te_world(475, TeKind::HatRack, 0);
+        let Some(e) = w.tile_entities.get_at_mut(10, 20) else {
+            panic!("the placed hat rack");
+        };
+        e.data = TeData::HatRack(
+            [Some(TeItem { kind: 89, prefix: 0, stack: 1 }), None],
+            [None, None],
+        );
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let layers = doll_layers(&draw_ctx(&w, &l, &a, &light, &st));
+        assert!(!layers.is_empty(), "the first hat must draw");
+        assert!(
+            layers.iter().all(|l| l.part == PlayerPart::Helmet),
+            "only the hat layer (invis)"
+        );
+    }
+
+    #[test]
+    fn the_hat_rack_skips_an_empty_slot() {
+        // An air hat draws nothing (the C# invisible head is blank).
+        let (w, _id) = te_world(475, TeKind::HatRack, 0);
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let layers = doll_layers(&draw_ctx(&w, &l, &a, &light, &st));
+        assert!(layers.is_empty());
+    }
+
+    #[test]
+    fn the_doll_mount_reads_equip_slot_eight_not_the_misc_slot() {
+        // TEDisplayDoll.cs:378-383: `_equip[8]` is the mount row.
+        let mount = || Some(TeItem { kind: 2430, prefix: 0, stack: 1 }); // Slimy Saddle
+        let mut equip: [Option<TeItem>; 9] = Default::default();
+        equip[8] = mount();
+        assert_eq!(display_doll_mount(&equip), 3);
+        // The held misc item never becomes a mount.
+        equip[8] = None;
+        assert_eq!(display_doll_mount(&equip), -1);
     }
 }

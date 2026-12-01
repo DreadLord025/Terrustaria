@@ -59,10 +59,10 @@ pub(crate) mod tile_ctor;
 // drains run PLAN-ONLY at the C# PostDrawTiles position in tiles.rs
 // (UNION-CONTRACT-tilepass §8); the pixel-binding merge is §8's script.
 pub(crate) mod tile_attach;
-// W4-d57: UNWIRED TE-furniture draw slice (the 395/520/471 legacy arms +
-// the Part1 anchor collection + the ItemSlot icon colour chain) — the
-// draw_tiles seam is contested by the in-flight tile-draw siblings; wiring
-// is the family's merge step.
+// W4-d57/J9-2: WIRED TE-furniture draw (the 395/520/471 legacy arms, the
+// display-doll/hat-rack player draws, the Part1 anchor collection + the
+// ItemSlot icon colour chain) — `app/frame/draw.rs` calls `te_furniture::draw`
+// right after the tile pass every frame.
 pub(crate) mod te_furniture;
 pub(crate) mod tile_cracks;
 // W4-g29 pass 2: UNWIRED Draw orchestration (prologue/loop bounds/black

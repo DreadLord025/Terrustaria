@@ -13762,18 +13762,17 @@ mannequin interactions) stays its own follow-up; the pylon network is
 M7-PYLON-1; the leashed critter/kite anchors need the critter entities;
 the dummy's DPS-meter hook rides the NPC 488 landing.
 
-## The TE furniture draw (W4-d57, code-only mode, 2026-11-20)
+## The TE furniture draw (W4-d57, code-only mode 2026-11-20; wired 2026-12-01, J9-2)
 
-The render-side of the tile-entity furniture — the item frame (395), the
+The render-side of the tile-entity furniture - the item frame (395), the
 food platter (520), the weapons rack (471), the display doll (470) and the
-hat rack (475) — lands in `crates/tr-app/src/render/te_furniture.rs` as an
-**UNWIRED** module (the `special_tiles.rs` S1-G-1e pattern): the
-`draw_tiles`/`app/frame/draw.rs` seam is contested by the in-flight
-tile-draw siblings (d58 chest frames, d59 platform slopes, d60 particles),
-so the slice is pure draw/decision functions with the wiring deferred to
-the family's merge step. The display doll's **payload** is S1-L-7a's; this
-task is the draw half the S1-L-7 row's "runtime half stays its own
-follow-up" deferred.
+hat rack (475) - lives in `crates/tr-app/src/render/te_furniture.rs`. The
+module started as decision ports and is now **wired**: `app/frame/draw.rs`
+calls `te_furniture::draw` right after the tile pass every frame, so
+`plan_icons` (the `DrawSpecialTilesLegacy` icons) and `doll_layers` (the
+`PostDrawTiles` doll/hat-rack player draws) read `World.tile_entities` for
+real. The display doll's **payload** is S1-L-7a's; this task is the draw
+half the S1-L-7 row's "runtime half stays its own follow-up" deferred.
 
 - **The Part1 anchors** (`te_anchor`/`collect_te_points`,
   `TileDrawing.cs:4154-4247`): the five furniture tiles resolve their
@@ -13822,10 +13821,32 @@ Deviations (the wiring step's inputs):
   base + `item.color` second pass are ported.
 - `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is unported;
   the caller passes the byte (0 stand-in).
-- The doll/hat-rack `LegacyPlayerRenderer.DrawPlayer` call itself, the
-  armor/dye copy + ResetEffects/UpdateDyes/DisplayDollUpdate, and the
-  held-projectile `drawLayer <= 3` routing (`TEDisplayDoll.cs:485-488`)
-  are the wiring step; the pure functions resolve the pose, placement and
+- The Part1 anchors now cover **six** kinds: 395/470 the 36 px step, 471 the
+  54 px, 475 the 54x72, 520 none, and the dead-cells display jar 698 the
+  18x36 step (`TileDrawing.cs:4174-4193`, J9-17). The jar's own item draw
+  lives in the tile pass, not `DrawSpecialTilesLegacy`, so this module
+  collects the point but draws nothing for 698.
+- The food platter's `food_frame` carries the row-2 source offset
+  (`[src_y, w, h/3]`, J9-14) — without it a consumer drew the top third.
+- The hat rack's `hat1_skip_animating` field records
+  `skipAnimatingValuesInPlayerFrame` (`TEHatRack.cs:195-197`, J9-15).
+- The doll/hat-rack wiring builds a stock `Player::spawn(&world)` per frame
+  (only when a doll/hat is in view) and overrides the fields the draw reads
+  — position, facing, leg/body row, sitting, item rotation/animation, the
+  `equip[0..2]` armor kinds and the misc held item. The doll's mount is
+  `_equip[8]`'s `mountType` (`TEDisplayDoll.cs:378-383`), not the held
+  `_misc[0]`; the doll/hat `position` is the C# 20x42 hitbox top-left, which
+  the layer builder turns into the 40x56 sprite box with its own
+  `- (10, 10)` (`LegacyPlayerRenderer.cs:457`). `PlayerFrame`'s
+  per-use-style body row is not re-derived (the doll draws row 0 / the
+  walking row 9 the placement sets), `ResetEffects`,
+  `UpdateDyes`, the armor/dye copy, `DisplayDollUpdate` and the mob spawn
+  hook are not run (no sim state on a display doll); the dye chain is a
+  recorded drop. The hat rack's `Player.invis = true` is reproduced by
+  keeping only the `PlayerPart::Helmet` layer (the port has no per-layer
+  invisibility gate), which is exactly what the C# invisible head draws.
+- The held-projectile `drawLayer <= 3` routing (`TEDisplayDoll.cs:485-488`)
+  is still unwired; the pure functions resolve the pose, placement and
   preview sprite. The `ownedProjectileCounts[902]` write
   (`Projectile.cs:22799-22802`) is a sim-side effect the pure draw omits.
 - The doll's `fullRotation` is 0 (it never spins), so the
@@ -29749,6 +29770,14 @@ What remains: E-2 (the per-type table + `GetAlpha`/`GetColor` вЂ” the `Dust.
 
 What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `customData` follower arms, E-4's remaining `Gore.NewGore*` drop sites and the gore draw pass, the `rain.rs` re-point and the NPC/Projectile/player call sites вЂ” the caller-coverage table in `docs/research/15-dust-gore.md` stays authoritative; the band's neighbours landed alongside (S1-E-2's colour table and S1-E-4's gore pool/update вЂ” their own sections below), so only the parts named here stay outstanding.
 
+
+## The generic `Main.DrawDust` pass (J8-3, 2026-12-01)
+
+`crates/tr-app/src/dust_draw.rs` ports `Main.DrawDust`'s body (`Main.cs:38828-39027`), the shared pass the four earlier specialists were carved out of. The module walks the pool in slot order, culls against the wide `(screenX-1000, screenY-1050, screenW+2000, screenH+2100)` box (`:38832`; the first ±500 box is overwritten before the loop and the trail types' `rectangle = rectangle2` restore copies the same wide rect), and deactivates every dust that misses it (`:39020-39022`). The per-type trail arms (`:38859-38966`: 130-134, 278, 219-223 `fadeIn == 0`, 264 `fadeIn == 0`, 226/272 `fadeIn == 0`, 331 `fadeIn == 0`) draw `(|vx|+|vy|) * k * 10` copies back along the velocity with the `1 - j/10` scale falloff, then the main sprite follows: the light at `(pos+4)/16`, the 6/15/59-64 white override, `GetAlpha`, `GetVisualScale`/`GetVisualRotation`, the 331 five-quad halo (`:38978-38990`), the base quad plus the `GetColor` overlay when the spawn colour is packed non-zero, and the `Color.Black` kill (`:39015-39017`).
+
+**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips it, so no dust is drawn twice. The only resulting deviation is the global z-order between the split passes (the C# is one slot-ordered loop); each dust still draws exactly once per frame.
+
+Deviations recorded at the site: the `customData` test in the 226/272 arm (`:38931`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
 
 ## Dust colour table (S1-E-2, 2026-11-16)
 

@@ -2539,6 +2539,30 @@ impl App {
                             self.mouse_text_color,
                         );
                     }
+                    // J9-2: the tile-entity furniture draws — the item
+                    // frames (395), food platters (520), weapon racks (471),
+                    // display dolls (470) and hat racks (475) over
+                    // `world.tile_entities` (`TileDrawing.CacheSpecialDraws_
+                    // Part1` + `DrawSpecialTilesLegacy` + the `PostDrawTiles`
+                    // doll halves, `TileDrawing.cs:4152-4247`, `:7951-8050`).
+                    // They ride the per-frame range right after the (cached)
+                    // tile pass so a cached world still animates them.
+                    crate::render::te_furniture::draw(
+                        renderer,
+                        &crate::render::te_furniture::TeDrawCtx {
+                            world,
+                            lookups,
+                            player_assets,
+                            light,
+                            style: &style,
+                            anim_time,
+                            camera: draw_cam,
+                            zoom: world_zoom,
+                            screen,
+                            ess_scale: self.ess_scale,
+                            disco: self.disco,
+                        },
+                    );
                     // W4-g13 — the Main.cs dust-site draw-call feeds (batch 3,
                     // sites 17-23). They roll the bare `Main.rand` slot
                     // (`rngs.global()`) and spawn into the dust pool, so they
@@ -2824,6 +2848,13 @@ impl App {
                     // (`Main.cs:38968-39018`), the same world-content range
                     // (W4-d130).
                     crate::snow::draw(dust, renderer, lookups, light, draw_cam, world_zoom, screen);
+                    // J8-3: `Main.DrawDust`'s generic pass (`Main.cs:38828-
+                    // 39027`) over every dust type the four specialised
+                    // passes above do not own (they exclude their own types
+                    // via `dust_draw::handled_elsewhere`).
+                    crate::dust_draw::draw(
+                        dust, renderer, lookups, light, draw_cam, world_zoom, screen,
+                    );
                     // `Main.DrawWires` (`Main.cs:57028-57030`): the wire overlay
                     // rides the tile batch after the liquids, under the
                     // over-wire entities (the port draws it before the
