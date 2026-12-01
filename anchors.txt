@@ -3052,3 +3052,4 @@ crates/tr-app/src/app/saveglue.rs|fn finish_world_write|A4-L6-1 - atomic world-s
 crates/tr-core/src/world.rs|fn reset_temps_to_day_time|A4-L6-4 - new-world ResetTempsToDayTime (13500 clock, cultist delay, party/weather clears)
 crates/tr-app/src/app/session.rs|fn starter_kit|A4-L6-3 - the Journey difficulty starter kit (UICharacterCreation.cs:1713-1762)
 crates/tr-app/src/player.rs|fn spawn_into_world|A4-L1-4 - Spawn(SpawningIntoWorld) tail (revive, 60-tick entry immunity, dead join)
+crates/tr-app/src/npc/data.rs|pub fn wire_net_id|L7-2 (a5-net-msg7) - the NPC.kind wire ids: WIRE_IDS carries one row per NpcKind (all 688 enum variants, 688 unique ids) so 23 SyncNPC / 126 SyncRevengeMarker write the kind's OWN vanilla NPC.netID (folded segments keep 135/89/40..., never the cs_id head alias or u16::MAX); kind_from_wire_id is the inverse (None for 0/negative/unmodelled); three port-band aliases 10661/10666/10773 break C# interop (ANALYSIS.md)

@@ -1690,6 +1690,8 @@ pub struct NpcInfo {
     /// `spawnNeedsSyncing` (flags2 b3) — a full-create for a slot the client
     /// already has.
     pub spawn: bool,
+    /// `(short)npc.netID` (`NetMessage.cs:699`) — the C# NPC type, i.e.
+    /// `wire_net_id`, NOT the port's `to_u16` protocol id.
     pub kind: i16,
     pub x: f32,
     pub y: f32,
@@ -1738,8 +1740,8 @@ impl NpcInfo {
     /// live `Size` rides King Slime's hp-scaled `size_override`, a render
     /// detail the wire snapshot does not carry; deviation in ANALYSIS).
     fn sync_anchor_px(kind: i16) -> (f32, f32) {
-        match crate::npc::NpcKind::from_u16(kind.max(0) as u16) {
-            Some(k) if k.cs_id() == 50 => {
+        match crate::npc::kind_from_wire_id(kind.max(0)) {
+            Some(k) if k == crate::npc::NpcKind::KingSlime => {
                 let (w, h) = k.size();
                 (w * 0.5, h)
             }
@@ -1747,17 +1749,13 @@ impl NpcInfo {
         }
     }
 
-    /// `Main.npcCatchable[type]` (`Main.cs:9326-9418`) keyed on the VANILLA
-    /// type — the wire `kind` is the port-local protocol id, so map through
-    /// `cs_id` first (`bug_net::npc_catchable` is the verbatim set). The
-    /// `type >= 0 && type < NPCID.Count` bounds gate (`NetMessage.cs:759`)
-    /// rides the `cs_id` sentinel (`u16::MAX` = unmapped).
+    /// `Main.npcCatchable[type]` (`Main.cs:9326-9418`) keyed on the vanilla
+    /// type — the wire `kind` IS that type (`NetMessage.cs:699` writes
+    /// `npc.netID`, `:759` gates on `NPCID.Count`).
     fn catchable(kind: i16) -> bool {
-        crate::npc::NpcKind::from_u16(kind.max(0) as u16).is_some_and(|k| {
-            let cs = k.cs_id();
-            cs < crate::npc::NpcKind::CS_ID_COUNT as u16
-                && crate::bug_net::npc_catchable(cs as i32)
-        })
+        kind >= 0
+            && (kind as usize) < crate::npc::NpcKind::CS_ID_COUNT
+            && crate::bug_net::npc_catchable(kind as i32)
     }
 
     fn write_to(&self, w: NetWriter) -> NetWriter {
@@ -1869,7 +1867,7 @@ impl NpcInfo {
             // The width byte is re-derived from the local kind on re-encode
             // (the client's lifeMax, `MessageBuffer.cs:1657-1660`); an
             // unknown kind keeps the narrow byte-1 arm.
-            life_max: crate::npc::NpcKind::from_u16(kind.max(0) as u16)
+            life_max: crate::npc::kind_from_wire_id(kind.max(0))
                 .map(|k| k.max_hp())
                 .unwrap_or(1),
             ai,
@@ -2227,8 +2225,9 @@ pub struct WorldInfo {
     pub cave_back_style: [u8; 4],
     pub tree_tops: [u8; TREE_TOPS_BYTES],
     pub max_raining: f32,
-    /// The 14 `BitsByte` world-flag groups (`NetMessage.cs:285-389`).
-    pub world_flags: [BitsByte; 14],
+    /// The 11 `BitsByte` world-flag groups (`NetMessage.cs:285-389`: the
+    /// `bitsByte4`..`bitsByte14` block — `MessageBuffer.cs:532-631`).
+    pub world_flags: [BitsByte; 11],
     pub sundial_cooldown: u8,
     pub moondial_cooldown: u8,
     /// Copper, Iron, Silver, Gold, Cobalt, Mythril, Adamantite
@@ -2361,7 +2360,7 @@ impl WorldInfo {
             .try_into()
             .expect("take(TREE_TOPS_BYTES)");
         let max_raining = r.f32()?;
-        let mut world_flags = [BitsByte::new(); 14];
+        let mut world_flags = [BitsByte::new(); 11];
         for b in world_flags.iter_mut() {
             *b = r.bitsbyte()?;
         }
@@ -8082,11 +8081,14 @@ impl TileRecord {
             b |= 0x04;
         }
         if self.liquid != 0 {
-            // water 0x08, lava 0x10, honey 0x18, shimmer 0x08 + b3 bit7.
-            b |= 0x08 << (self.liquid_kind & 1);
-            if self.liquid_kind >= 2 {
-                b |= 0x10;
-            }
+            // `NetMessage.cs:2110-2118`: water 0x08, lava 0x10, honey 0x18,
+            // shimmer 0x08 + the b3 bit7 marker (NOT 0x18 — that would decode
+            // as honey, and 0x10 as lava).
+            b |= match self.liquid_kind {
+                1 => 0x10,
+                2 => 0x18,
+                _ => 0x08,
+            };
         }
         if self.kind > 255 {
             b |= 0x20;
@@ -8398,19 +8400,22 @@ fn read_record(b: &mut NetReader) -> Option<TileRecord> {
     if b2 & 0x08 != 0 {
         rec.wires |= 4;
     }
-    if b2 & 0x20 != 0 {
-        rec.wires |= 8;
-    }
-    if b2 & 0x10 != 0 {
-        rec.half_brick = true;
-    } else if b2 & 0x40 != 0 || b2 & 0x20 != 0 {
-        // The shape code sits in bits 4-6: 1 half-brick, 2..5 slopes.
-        let code = (b2 & 0x70) >> 4;
-        if code == 1 {
+    let shape = (b2 & 0x70) >> 4;
+    if shape != 0 {
+        // `NetMessage.cs:2362-2373`: code 1 is half-brick, 2..5 are slopes
+        // 1..4 (`(slope + 1) << 4` on the writer side).
+        if shape == 1 {
             rec.half_brick = true;
         } else {
-            rec.slope = code - 1;
+            rec.slope = shape - 1;
         }
+    }
+    // `wire4` is the THIRD flag byte's bit 5 (`NetMessage.cs:2385`'s
+    // `b2 & 0x20`, the nested byte this module names `b3`) — the writer's
+    // `flags_b3` already puts it there. Bit 5 of `b2` is part of the slope
+    // code above, never a wire.
+    if b3 & 0x20 != 0 {
+        rec.wires |= 8;
     }
     if b3 & 0x02 != 0 {
         rec.actuator = true;
@@ -9876,6 +9881,152 @@ mod tests {
         assert_eq!(back, wi);
     }
 
+    /// L7-1: the world-flag block is exactly **11** bytes (`bitsByte4` ..
+    /// `bitsByte14`, `NetMessage.cs:285-389` / `MessageBuffer.cs:532-631`),
+    /// immediately followed by `sundialCooldown`/`moondialCooldown`. The port
+    /// used to write/read 14, so three phantom bytes sat right before the
+    /// dial pair and shifted the whole tail of any C#-shaped packet.
+    #[test]
+    fn world_info_writes_eleven_flag_bytes() {
+        let flags: [BitsByte; 11] = std::array::from_fn(|i| BitsByte(i as u8 + 1));
+        let wi = WorldInfo {
+            time: 1,
+            day_time: true,
+            blood_moon: false,
+            eclipse: false,
+            moon_phase: 0,
+            max_tiles_x: 4200,
+            max_tiles_y: 1200,
+            spawn_tile_x: 100,
+            spawn_tile_y: 100,
+            world_surface: 200,
+            rock_layer: 300,
+            world_id: 9,
+            world_name: "flags".into(),
+            game_mode: 0,
+            unique_id: [0; 16],
+            generator_version: 0,
+            moon_type: 0,
+            backgrounds: [0; 13],
+            ice_back_style: 0,
+            jungle_back_style: 0,
+            hell_back_style: 0,
+            wind_speed_target: 0.0,
+            num_clouds: 0,
+            tree_x: [0; 3],
+            tree_style: [0; 4],
+            cave_back_x: [0; 3],
+            cave_back_style: [0; 4],
+            tree_tops: [0; TREE_TOPS_BYTES],
+            max_raining: 0.0,
+            world_flags: flags,
+            sundial_cooldown: 7,
+            moondial_cooldown: 9,
+            saved_ore_tiers: [1; 7],
+            invasion_type: 0,
+            lobby_id: 0,
+            sandstorm_severity: 0.0,
+            extra_spawn_points: vec![],
+            dungeon_x: 0,
+            dungeon_y: 0,
+        };
+        let body = wi.write_to(NetWriter::open(id::WORLD_INFO)).finish();
+        let payload = &body[3..];
+        // After the flag block: sundial+moondial (2) + ores (14) + invasion
+        // (1) + lobby (8) + sandstorm (4) + spawn count (1) + dungeon (4).
+        const TAIL: usize = 2 + 14 + 1 + 8 + 4 + 1 + 4;
+        let tail = payload.len() - TAIL;
+        let wire_flags: Vec<u8> = payload[tail - 11..tail].to_vec();
+        assert_eq!(wire_flags, (1..=11).collect::<Vec<u8>>());
+        assert_eq!(payload[tail], 7, "sundial sits right after the 11 flags");
+        assert_eq!(payload[tail + 1], 9, "moondial follows sundial");
+        let back = WorldInfo::read_from(&mut NetReader::new(payload)).expect("decode");
+        assert_eq!(back.world_flags, flags);
+        assert_eq!(back.sundial_cooldown, 7);
+        assert_eq!(back.moondial_cooldown, 9);
+    }
+
+    fn blank_tile_record() -> TileRecord {
+        TileRecord {
+            active: false,
+            kind: 0,
+            frame_important: false,
+            frame_x: 0,
+            frame_y: 0,
+            wall: 0,
+            wall_frame: 0,
+            liquid: 0,
+            liquid_kind: 0,
+            half_brick: false,
+            slope: 0,
+            actuator: false,
+            inactive: false,
+            paint: 0,
+            wall_paint: 0,
+            wires: 0,
+            invisible_block: false,
+            invisible_wall: false,
+            fullbright_block: false,
+            fullbright_wall: false,
+        }
+    }
+
+    fn tile_record_round_trip(rec: TileRecord) -> TileRecord {
+        let mut out = Vec::new();
+        rec.write_into(&mut out, 0);
+        read_record(&mut NetReader::new(&out)).expect("tile record")
+    }
+
+    /// L7-5/L7-6: the `10` record's yellow wire, slopes and shimmer.
+    #[test]
+    fn tile_record_wire4_slope_and_shimmer_round_trip() {
+        let base = blank_tile_record();
+        // Yellow wire (bit 3) rides the THIRD flag byte's bit 5
+        // (`NetMessage.cs:2385`'s `b2 & 0x20`).
+        let yellow = tile_record_round_trip(TileRecord { wires: 8, ..base });
+        assert_eq!(yellow.wires, 8);
+        // Slope 2's shape code is 3 -> `(2 + 1) << 4` = 0x30. Bit 5 of that
+        // byte is part of the code, NOT a wire4 (the old decoder's phantom).
+        let slope2 = tile_record_round_trip(TileRecord { slope: 2, ..base });
+        assert_eq!(slope2.slope, 2);
+        assert_eq!(slope2.wires, 0, "slope 2's 0x30 code is not a wire4");
+        assert!(!slope2.half_brick);
+        let slope3 = tile_record_round_trip(TileRecord { slope: 3, ..base });
+        assert_eq!(slope3.slope, 3);
+        // Yellow + slope 2 coexist: the wire is in b3, the shape in b2.
+        let both = tile_record_round_trip(TileRecord {
+            wires: 8,
+            slope: 2,
+            ..base
+        });
+        assert_eq!(both.wires, 8);
+        assert_eq!(both.slope, 2);
+        // Liquid codes (`NetMessage.cs:2110-2118`): water 0x08, lava 0x10,
+        // honey 0x18, shimmer 0x08 + b3 bit7.
+        for (kind, code) in [(0u8, 0x08u8), (1, 0x10), (2, 0x18), (3, 0x08)] {
+            let rec = TileRecord {
+                liquid: 200,
+                liquid_kind: kind,
+                ..base
+            };
+            let mut bytes = Vec::new();
+            rec.write_into(&mut bytes, 0);
+            assert_eq!(bytes[0] & 0x18, code, "liquid kind {kind} code");
+            if kind == 3 {
+                assert_eq!(bytes[2] & 0x80, 0x80, "shimmer marker b3 bit7");
+            } else {
+                assert!(
+                    bytes.len() < 3 || bytes[2] & 0x80 == 0,
+                    "no shimmer marker on liquid kind {kind}"
+                );
+            }
+            let back = tile_record_round_trip(rec);
+            assert_eq!(back.liquid_kind, kind, "liquid kind {kind} round trip");
+            assert_eq!(back.liquid, 200);
+        }
+    }
+
+
     #[test]
     fn messages_round_trip_through_the_frame() {
         let msgs: Vec<C2s> = vec![
@@ -10091,7 +10242,7 @@ mod tests {
                 cave_back_style: [0; 4],
                 tree_tops: [0; TREE_TOPS_BYTES],
                 max_raining: 0.0,
-                world_flags: [BitsByte::new(); 14],
+                world_flags: [BitsByte::new(); 11],
                 sundial_cooldown: 0,
                 moondial_cooldown: 0,
                 saved_ore_tiers: [0; 7],
@@ -10273,14 +10424,14 @@ mod tests {
                 shimmer: false,
                 release_owner: 255,
             })),
-            // The life width switch: the > 127 and > 32767 arms. Kind 50 =
+            // The life width switch: the > 127 and > 32767 arms. Kind 134 =
             // TheDestroyer (max_hp 80000): decode re-derives life_max from the
             // kind, so the width-4 arm survives the re-encode byte-equality.
             S2c::NpcInfo(Box::new(NpcInfo {
                 slot: 4,
                 generation: 1,
                 spawn: true,
-                kind: 50,
+                kind: 134,
                 x: 0.0,
                 y: 0.0,
                 vx: 0.0,
@@ -10763,12 +10914,13 @@ mod tests {
         // `NetMessage.cs:686-763` — slot, generation, position, velocity,
         // (ushort)target, flags1, flags2, the flag-gated ai floats, the
         // (short)netID, the width-switched life, the catchable releaseOwner.
-        // Kind 0 = Slime: max_hp 25 → width byte 1; not catchable (vanilla 1).
+        // Kind 1 = Slime (wire `NPCID.BlueSlime`): max_hp 25 → width byte 1; not
+        // catchable (vanilla 1). The wire kind is `npc.netID` (`:699`).
         let n = NpcInfo {
             slot: 3,
             generation: 2,
             spawn: false,
-            kind: 0,
+            kind: 1,
             x: 64.0,
             y: 96.0,
             vx: 1.5,
@@ -10799,7 +10951,7 @@ mod tests {
         expect.push(0x00); // flags2: all clear
         expect.extend_from_slice(&2.0f32.to_le_bytes());
         expect.extend_from_slice(&(-1.0f32).to_le_bytes());
-        expect.extend_from_slice(&0i16.to_le_bytes());
+        expect.extend_from_slice(&1i16.to_le_bytes());
         expect.push(1); // lifeMax 25 ≤ 127 → sbyte width
         expect.push(20);
         assert_eq!(&f[3..], &expect[..]);
@@ -10815,12 +10967,12 @@ mod tests {
     #[test]
     fn s1_i_1_npc_info_width_switch_and_optional_fields() {
         // The width byte keys on lifeMax, NOT life (`NetMessage.cs:737-744`):
-        // a 250-max Guide (protocol 5) at hp 200 rides width 2 + a short.
+        // a 250-max Guide (cs id 22) at hp 200 rides width 2 + a short.
         let guide = NpcInfo {
             slot: 0,
             generation: 1,
             spawn: true,
-            kind: 5,
+            kind: 22,
             x: 0.0,
             y: 0.0,
             vx: 0.0,
@@ -10842,7 +10994,7 @@ mod tests {
         // flags2: b1 statue + b2 difficulty + b3 spawn + b4 shimmer = 0x1E.
         assert_eq!(f[3 + 21], 0x1E);
         let tail = &f[3 + 22..]; // after flags2: no ai, then netID
-        assert_eq!(&tail[..2], &5i16.to_le_bytes());
+        assert_eq!(&tail[..2], &22i16.to_le_bytes());
         assert_eq!(&tail[2..6], &2.0f32.to_le_bytes()); // difficulty
         assert_eq!(tail[6], 2); // lifeMax 250 > 127 → short width
         assert_eq!(&tail[7..9], &200i16.to_le_bytes());
@@ -10853,9 +11005,9 @@ mod tests {
         let bt = &bf[3 + 22..];
         assert_eq!(bt[6], 4);
         assert_eq!(&bt[7..11], &40000i32.to_le_bytes());
-        // The catchable trailing byte: protocol 22 = Goldfish, vanilla 55
+        // The catchable trailing byte: cs id 55 = Goldfish
         // (`Main.npcCatchable[55]`, `Main.cs:9331`).
-        let fish = NpcInfo { kind: 22, hp: 3, life_max: 5, release_owner: 4, ..guide };
+        let fish = NpcInfo { kind: 55, hp: 3, life_max: 5, release_owner: 4, ..guide };
         let ff = S2c::NpcInfo(Box::new(fish)).encode();
         assert_eq!(*ff.last().unwrap(), 4);
         let back = S2c::decode(ff[2], &mut NetReader::new(&ff[3..])).expect("decode");
@@ -10867,22 +11019,22 @@ mod tests {
         body.insert(24, 3); // the byte rides after the netID, before difficulty
         let mut r = NetReader::new(&body);
         let d = NpcInfo::read_from(&mut r).expect("decode with player count");
-        assert_eq!(d.kind, 5);
+        assert_eq!(d.kind, 22);
         assert_eq!(d.difficulty, 2.0);
         assert_eq!(d.hp, 200);
     }
 
     #[test]
     fn s1_i_1_npc_info_sync_anchor_king_slime() {
-        // `NPCID.cs:10457`: SyncAnchor[50] = (0.5, 1) — King Slime (protocol
-        // 4, cs_id 50) is the ONLY anchored kind. The wire position is
+        // `NPCID.cs:10457`: SyncAnchor[50] = (0.5, 1) — King Slime (cs id
+        // 50) is the ONLY anchored kind. The wire position is
         // `position + Size * anchor`; the reader undoes it.
         let (w, h) = crate::npc::NpcKind::KingSlime.size();
         let n = NpcInfo {
             slot: 1,
             generation: 1,
             spawn: false,
-            kind: 4,
+            kind: 50,
             x: 100.0,
             y: 200.0,
             vx: 0.0,

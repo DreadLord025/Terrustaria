@@ -3713,7 +3713,7 @@ impl NpcKind {
 mod data;
 pub use data::{
     EntryStats, FrostDefaults, PumpkinDefaults, SlimeStats, SlimeVariant, kind_from_legacy_name,
-    kind_from_net_id,
+    kind_from_net_id, kind_from_wire_id, wire_net_id,
 };
 pub(crate) use data::entry_stats;
 

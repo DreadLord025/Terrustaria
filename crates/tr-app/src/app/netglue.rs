@@ -4920,7 +4920,7 @@ impl App {
             if npc.hp <= 0 {
                 continue; // `Main.npc[i].active`
             }
-            let kind = npc.kind.to_u16() as i16;
+            let kind = crate::npc::wire_net_id(npc.kind);
             let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
                 Some((k, g)) if *k == kind => (false, *g),
                 _ => {
@@ -5037,15 +5037,22 @@ impl App {
             }),
         );
         for m in &self.revenge_markers {
+            // The C# marker stores `_npcNetID = npc.netID` and
+            // `_npcTypeAgainstDiscouragement = npc.type`
+            // (`CoinLossRevengeSystem.cs:279-281`), and `NPC.cs:17817` keeps
+            // `netID == type` — so both fields ride the kind's OWN vanilla
+            // type (L7-2 final: `wire_net_id`, never the folded `cs_id`/`net_id`
+            // and never a port-band id).
+            let wire = crate::npc::wire_net_id(m.kind);
             server.send(
                 id,
                 &S2c::RevengeMarker(net::RevengeMarker {
                     unique_id: m.unique_id as i32,
                     x: m.location.x,
                     y: m.location.y,
-                    npc_net_id: m.kind.net_id(),
+                    npc_net_id: wire as i32,
                     npc_hp_percent: m.hp_percent,
-                    npc_type: m.kind.cs_id() as i32,
+                    npc_type: wire as i32,
                     npc_ai_style: m.kind.ai_style() as i32,
                     coins_value: m.coins_value as i32,
                     base_value: m.base_value,
@@ -5435,11 +5442,14 @@ impl App {
                 // The slot's generation rides back on this client's strikes.
                 self.net_npc_gen
                     .insert(slot, (info.kind, info.generation as u32));
-                let kind = crate::npc::NpcKind::from_u16(info.kind.max(0) as u16);
+                let kind = crate::npc::kind_from_wire_id(info.kind);
                 let recreate = !self.net_npcs.contains_key(&slot)
                     || info.spawn
                     || kind
-                        .map(|k| self.net_npcs[&slot].kind.to_u16() != k.to_u16())
+                        .map(|k| {
+                            crate::npc::wire_net_id(self.net_npcs[&slot].kind)
+                                != crate::npc::wire_net_id(k)
+                        })
                         .unwrap_or(true);
                 let mut npc = if recreate {
                     match npc_from_net(&self.world, info.as_ref()) {
@@ -6799,10 +6809,12 @@ impl App {
             // computes `_expirationTime = CalculateExpirationTime(gameTime,
             // coinValue)` (`:86`, `:155-165`); the port's `expiration_addon`
             // is that bracket table and `revenge_tick` is `_gameTime`. The
-            // kind rides `kind_from_net_id` (the 23 convention); an unported
-            // kind drops the marker (the respawn pass has no model for it).
+            // net id is the kind's own vanilla type (L7-2 final: the inverse
+            // of `wire_net_id`, never the folded `kind_from_net_id`); an
+            // unported kind drops the marker (the respawn pass has no model
+            // for it).
             S2c::RevengeMarker(m) => {
-                if let Some((kind, _)) = crate::npc::kind_from_net_id(m.npc_net_id) {
+                if let Some(kind) = crate::npc::kind_from_wire_id(m.npc_net_id as i16) {
                     let coins = m.coins_value.max(0) as u64;
                     self.revenge_markers.push(crate::revenge::RevengeMarker {
                         location: Vec2::new(m.x, m.y),
@@ -7246,7 +7258,7 @@ impl App {
         w.set_surface_bg_style(8, info.backgrounds[10] as i32);
         w.invasion_type = info.invasion_type as i32;
         w.invasion_goblins = w.invasion_type == 1;
-        // The 14 flag groups (`NetMessage.cs:285-389` write order): the
+        // The 11 flag groups (`NetMessage.cs:285-389` write order): the
         // downed/event bits with World fields; the pet/seed/holiday bits
         // are constants-off or generation-time (never rewritten mid-run).
         let f = &info.world_flags;
@@ -7508,7 +7520,7 @@ impl App {
         if info.rock_layer > 0 {
             world.rock_layer = info.rock_layer as f64;
         }
-        // The 14 flag groups' world-field homes (`NetMessage.cs:285-389`),
+        // The 11 flag groups' world-field homes (`NetMessage.cs:285-389`),
         // applied on the install exactly as the in-world re-push does
         // (`apply_world_info_repush`) — the C# reader writes them at every
         // state (`MessageBuffer.cs:655-659`).
@@ -7629,11 +7641,11 @@ impl App {
     /// (ANALYSIS "7 WorldInfo fields without a port home").
     fn world_info(&self) -> net::WorldInfo {
         let w = &self.world;
-        // The 14 flag groups, `NetMessage.cs:285-389`'s write order — the
+        // The 11 flag groups, `NetMessage.cs:285-389`'s write order — the
         // bits with a World field; the pet/holiday/secret-seed bits the
         // port pins at generation stay 0 mid-run (the seed groups ride
         // `w.seeds` where the flag exists).
-        let mut f = [net::BitsByte::new(); 14];
+        let mut f = [net::BitsByte::new(); 11];
         f[0].set(0, w.shadow_orb_smashed);
         f[0].set(1, w.downed_eoc);
         f[0].set(2, w.downed_eow);
@@ -7825,7 +7837,7 @@ impl App {
             slot: slot as u8,
             generation: generation as u8,
             spawn,
-            kind: npc.kind.to_u16() as i16,
+            kind: crate::npc::wire_net_id(npc.kind),
             x: npc.x,
             y: npc.y,
             vx: npc.vx,
@@ -8001,7 +8013,7 @@ impl App {
             // The generation bump the old broadcast did: a kind change (or a
             // fresh slot) raises the generation + the spawn flag so the client
             // recreates the slot (`MessageBuffer.cs:1602-1613`).
-            let kind = npc.kind.to_u16() as i16;
+            let kind = crate::npc::wire_net_id(npc.kind);
             let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
                 Some((k, g)) if *k == kind => (false, *g),
                 _ => {
@@ -10654,7 +10666,7 @@ fn spawn_player_amount_text(app: &mut App, slot: u32, color: [u8; 4], amount: i3
 }
 
 fn npc_from_net(world: &World, n: &net::NpcInfo) -> Option<crate::npc::Npc> {
-    let kind = crate::npc::NpcKind::from_u16(n.kind.max(0) as u16)?;
+    let kind = crate::npc::kind_from_wire_id(n.kind)?;
     let tx = (n.x / TILE_PX) as i32;
     let mut npc = npc_seed(world, kind, tx, n.x, n.y).unwrap_or_else(|| {
         // The world-probing ctors failed (no column surface at the slot on a
@@ -13048,19 +13060,18 @@ mod handshake_tests {
 
 #[cfg(test)]
 mod npc_kind_wire_tests {
-    //! The `23` NPC body's protocol id round-trip (`S1-F-1`): the host writes
-    //! `NpcKind::to_u16()` into the i16 `kind` field (`netglue.rs:385`,
-    //! `:1517`) and the client reads it back with `from_u16(kind.max(0))`
-    //! (`:1044`, `:2060`). Seven kinds once shared ids `78..84`, so a
-    //! Deerclops arrived as a Skeletron Prime part, ids `85..88` had no decode
-    //! arm at all, and the pirates are now the contiguous `182..188` band.
+    //! The `23` NPC body's C# type round-trip (`S1-F-1`, L7-2): the host
+    //! writes `wire_net_id(kind)` into the i16 `kind` field
+    //! (`NetMessage.cs:699`'s `(short)npc.netID`) and the client reads it
+    //! back with `kind_from_wire_id`. The port's protocol ids (`to_u16`) and
+    //! the folded bestiary credits (`cs_id`) no longer ride this wire.
 
     use super::*;
 
     /// Pushes one kind through the exact wire path of a `23` body: the i16
-    /// field carries the host's encode, `npc_from_net` decodes it.
+    /// field carries the host's `wire_net_id`, `npc_from_net` decodes it.
     fn wire_round_trip(kind: crate::npc::NpcKind) -> crate::npc::NpcKind {
-        let kind_id = kind.to_u16() as i16;
+        let kind_id = crate::npc::wire_net_id(kind);
         let info = net::NpcInfo {
             slot: 0,
             generation: 1,
@@ -13113,8 +13124,8 @@ mod npc_kind_wire_tests {
             assert_eq!(
                 wire_round_trip(kind),
                 kind,
-                "{kind:?} (id {}) must not arrive as another npc",
-                kind.to_u16()
+                "{kind:?} (wire net id {}) must not arrive as another npc",
+                crate::npc::wire_net_id(kind)
             );
         }
     }
@@ -13131,6 +13142,25 @@ mod npc_kind_wire_tests {
         ] {
             assert_eq!(wire_round_trip(kind), kind);
         }
+    }
+
+    /// L7-2: the `23` body carries `(short)npc.netID` (`NetMessage.cs:699`),
+    /// i.e. `wire_net_id`, NOT the port's `to_u16` protocol id and NOT the
+    /// folded `cs_id` credit.
+    #[test]
+    fn the_23_body_carries_the_csharp_net_id() {
+        let guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 0.0, 0.0, 1, 0.0);
+        assert_eq!(crate::npc::wire_net_id(crate::npc::NpcKind::Guide), 22);
+        assert_eq!(crate::npc::NpcKind::Guide.cs_id(), 22);
+        assert_ne!(
+            crate::npc::NpcKind::Guide.to_u16(),
+            22,
+            "the protocol id differs from the C# netID"
+        );
+        assert_eq!(App::npc_info_of(0, &guide, false, 1).kind, 22);
+        // The fold families must carry their own segment type, not the head.
+        let body = crate::npc::Npc::new(crate::npc::NpcKind::TheDestroyerBody, 0.0, 0.0, 1, 0.0);
+        assert_eq!(App::npc_info_of(1, &body, false, 1).kind, 135);
     }
 
 }
@@ -13520,7 +13550,7 @@ mod message_family_tests {
             slot: 0,
             generation: client_gen,
             spawn: false,
-            kind: crate::npc::NpcKind::Slime.to_u16() as i16,
+            kind: crate::npc::wire_net_id(crate::npc::NpcKind::Slime),
             x: 100.0,
             y: 100.0,
             vx: 0.0,
@@ -17452,7 +17482,7 @@ mod message_family_tests {
         slime.hp = slime.max_hp;
         host_app.npcs.clear();
         host_app.npcs.push(slime);
-        host_app.net_npc_gen.insert(0, (0, 1));
+        host_app.net_npc_gen.insert(0, (1, 1));
         pump(&mut host_app, &mut client_app, 20);
         let frame = S2c::NpcHouse(net::NpcHouse {
             npc: 0,
@@ -18735,11 +18765,27 @@ mod w4_g52_relay_tests {
         host_app.npcs.clear();
         host_app.npcs.push(head);
         host_app.npcs.push(body);
-        host_app.net_npc_gen.insert(0, (10, 1));
-        host_app.net_npc_gen.insert(1, (11, 1));
+        host_app.net_npc_gen.insert(
+            0,
+            (crate::npc::wire_net_id(crate::npc::NpcKind::GiantWormHead), 1),
+        );
+        host_app.net_npc_gen.insert(
+            1,
+            (crate::npc::wire_net_id(crate::npc::NpcKind::GiantWormBody), 1),
+        );
         pump(&mut host_app, &mut client_app, 15);
         assert!(client_app.net_npcs.contains_key(&0), "the head synced");
         assert!(client_app.net_npcs.contains_key(&1), "the body synced");
+        assert_eq!(
+            client_app.net_npcs[&0].kind,
+            crate::npc::NpcKind::GiantWormHead,
+            "the head keeps its own kind"
+        );
+        assert_eq!(
+            client_app.net_npcs[&1].kind,
+            crate::npc::NpcKind::GiantWormBody,
+            "the body must not arrive as the head"
+        );
         let generation = client_app
             .net_npc_gen
             .get(&1)
@@ -19362,7 +19408,10 @@ mod w4_g52_relay_tests {
         host_app.world.angler_quest = 7;
         host_app.revenge_markers.push(crate::revenge::RevengeMarker {
             location: Vec2::new(300.0, 200.0),
-            kind: crate::npc::NpcKind::Zombie,
+            // A FOLDED segment kind: its `cs_id`/`net_id` both collapse to the
+            // Destroyer head (134/39), so only `wire_net_id` (135) is the
+            // body's own C# `NPC.type` (L7-2 final regression).
+            kind: crate::npc::NpcKind::TheDestroyerBody,
             hp_percent: 0.5,
             base_value: 10.0,
             coins_value: 5_000,
@@ -19447,7 +19496,16 @@ mod w4_g52_relay_tests {
                                         saw_quest |= q.quest == 7;
                                     }
                                     S2c::RevengeMarker(m) => {
-                                        saw_marker |= m.unique_id == 42 && m.coins_value == 5_000;
+                                        // Both id fields are the body's own
+                                        // vanilla type (135), NOT the folded
+                                        // head id 134 (L7-2 final).
+                                        let wire = crate::npc::wire_net_id(
+                                            crate::npc::NpcKind::TheDestroyerBody,
+                                        ) as i32;
+                                        saw_marker |= m.unique_id == 42
+                                            && m.coins_value == 5_000
+                                            && m.npc_net_id == wire
+                                            && m.npc_type == wire;
                                     }
                                     _ => {}
                                 }
@@ -19462,6 +19520,15 @@ mod w4_g52_relay_tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
             assert_eq!(third.net_state, net::client_state::IN_WORLD);
+            // The apply half must resolve the wire id back to the body kind
+            // (`kind_from_wire_id`, not the folded `kind_from_net_id`).
+            assert!(
+                third
+                    .revenge_markers
+                    .iter()
+                    .any(|m| m.kind == crate::npc::NpcKind::TheDestroyerBody),
+                "the client resolved 135 back to TheDestroyerBody"
+            );
         }
         assert!(saw_house, "the guide's 60 house push arrived");
         assert!(saw_shop, "the traveller's 72 stock push arrived");
