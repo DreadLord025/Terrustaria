@@ -125,3 +125,15 @@ pub(crate) fn fat_button_style() -> uistate::TextPanelStyle {
         border: uistate::TEXT_PANEL_BORDER,
     }
 }
+
+/// The character-creation Back/Create panel after its first hover-out:
+/// `FadedMouseOut` restores `new Color(63, 82, 151) * 0.8f`
+/// (`UICharacterCreation.cs:1231-1235`), unlike the character select's
+/// `*0.7` twin (`UICharacterSelect.cs:129-133`). The label metrics are the
+/// shared [`fat_button_style`]'s.
+pub(crate) fn fat_button_style_after_hover_out() -> uistate::TextPanelStyle {
+    uistate::TextPanelStyle {
+        bg: uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT,
+        ..fat_button_style()
+    }
+}

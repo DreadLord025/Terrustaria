@@ -558,11 +558,13 @@ pub fn card_colors(hovered: bool) -> ([u8; 4], [u8; 4]) {
 /// (`White` / `Main.mcColor` / `Main.hcColor` / `Main.creativeModeColor`).
 pub fn difficulty_text(difficulty: u8) -> (String, [u8; 4]) {
     match difficulty {
+        0 => (crate::lang::text("UI.Softcore"), [255, 255, 255, 255]),
         1 => (crate::lang::text("UI.Mediumcore"), uistate::MC_COLOR),
         2 => (crate::lang::text("UI.Hardcore"), uistate::HC_COLOR),
         3 => (crate::lang::text("UI.Creative"), uistate::CREATIVE_MODE_COLOR),
-        // `case 0` and the unlabelled fallthrough both land on Classic/White.
-        _ => (crate::lang::text("UI.Softcore"), [255, 255, 255, 255]),
+        // `UICharacterListItem.cs:351-371`'s switch has no default arm: a
+        // difficulty outside 0..3 leaves `text2` as `""` (colour White).
+        _ => (String::new(), [255, 255, 255, 255]),
     }
 }
 
@@ -837,6 +839,7 @@ fn draw_card(
     index: usize,
     entry: &save_list::PlayerEntry,
     mouse: Vec2,
+    time: f32,
 ) {
     let c = card_layout(l.inner_list(), index);
     let hovered = in_rect(mouse, c.card); // `MouseOver`/`MouseOut` (`:294-308`)
@@ -940,7 +943,14 @@ fn draw_card(
         player_assets,
         anchor,
         1.0,
-        0,
+        // `MouseOver` sets the inner `UICharacter` animated (`:294-300`);
+        // `MouseOut` freezes it back to row 0 (`:302-308`), and the animated
+        // row is `(GlobalTimeWrappedHourly/0.07)%14+6` (`UICharacter.cs:85-95`).
+        if hovered {
+            crate::ui::char_creation::animated_frame_row(time)
+        } else {
+            0
+        },
         &entry.appearance.preview_colors(),
         // The card's shared `PlayerAssets` is the `Player_0_*` (variant 0,
         // male) set; a female row shift needs per-variant sheets, still the
@@ -1042,6 +1052,7 @@ pub fn draw(
     players: &[save_list::PlayerEntry],
     scroll: f32,
     mouse: Vec2,
+    time: f32,
 ) {
     let l = resolved_layout(screen, header_w, players.len()).with_scroll(scroll, players.len());
     // `_containerPanel`: bg `(33, 43, 79) * 0.8` (`:46`), border the `UIPanel`
@@ -1057,7 +1068,7 @@ pub fn draw(
     // zero-padding `UIList` is the same rect.
     r.push_clip(l.list);
     for (i, entry) in players.iter().enumerate() {
-        draw_card(r, lookups, player_assets, &l, i, entry, mouse);
+        draw_card(r, lookups, player_assets, &l, i, entry, mouse, time);
     }
     r.pop_clip();
     // The scrollbar draws only while attached (a `Recalculate`-appended panel
@@ -1336,9 +1347,9 @@ mod tests {
         assert_eq!(difficulty_text(1), (crate::lang::text("UI.Mediumcore"), uistate::MC_COLOR));
         assert_eq!(difficulty_text(2), (crate::lang::text("UI.Hardcore"), uistate::HC_COLOR));
         assert_eq!(difficulty_text(3), (crate::lang::text("UI.Creative"), uistate::CREATIVE_MODE_COLOR));
-        // The C# switch has no default arm — an unknown difficulty falls through
-        // with an empty label; the port lands it on Classic.
-        assert_eq!(difficulty_text(9).0, crate::lang::text("UI.Softcore"));
+        // The C# switch has no default arm - an unknown difficulty leaves the
+        // label empty (White).
+        assert_eq!(difficulty_text(9), (String::new(), [255, 255, 255, 255]));
     }
 
     #[test]

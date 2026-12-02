@@ -870,6 +870,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.players,
                     d.scroll,
                     d.mouse,
+                    d.anim_time,
                 );
             }
             FrontScreen::WorldSelect => {
@@ -1274,6 +1275,12 @@ impl FrontScreenBehaviours for FrontScreen {
                         // live colour — the draw re-derives it.
                         ui::char_creation::Click::Category(id) => {
                             state.category = id;
+                            // `SelectColorPicker` seeds `_currentColorHSL` from
+                            // the picked colour (`:1834-1859`); categories 0..2
+                            // return through their `Click_*` handlers first.
+                            if id >= 3 {
+                                ui::char_creation::select_color_picker(state, id);
+                            }
                             Nav::None
                         }
                         // `UIDifficultyButton.LeftMouseDown`
@@ -1290,28 +1297,51 @@ impl FrontScreenBehaviours for FrontScreen {
                             state.hair_picked = true;
                             Nav::None
                         }
-                        // `Click_CharClothStyle` (`:1277-1291`): the armor
-                        // guard is out of scope (no armor preview); the
-                        // variant lands, the hair auto-assigns while
-                        // untouched (`TryAutoAssigningHair`, `:630-637`), the
-                        // Menu_Tick (12) plays (`:1288`) and
-                        // `UpdateSelectedGender` (`:1290`) runs the voice
-                        // auto-switch + preview (W4-e10).
+                        // `Click_CharClothStyle` (`:1277-1291`): the variant
+                        // lands, the hair auto-assigns while untouched
+                        // (`TryAutoAssigningHair`, `:630-637`), `UpdateSelectedGender`
+                        // (`:1290`) runs the voice auto-switch + preview
+                        // (W4-e10). The one Menu_Tick is already played from
+                        // `click_cue` (`:1288`), not again here.
                         ui::char_creation::Click::ClothStyle(v) => {
-                            state.draft.skin_variant = v;
-                            if !state.hair_picked {
-                                if let Some(hair) =
-                                    ui::char_creation::default_hairstyle_for_cloth_style(v)
-                                {
-                                    state.draft.hair = hair;
+                            // `Click_CharClothStyle`'s armour guard (`:1279-
+                            // 1283`): the guard runs BEFORE its `PlaySound(12)`,
+                            // so `EquipArmorNone`'s 12 (`:532`) is the same
+                            // single cue that `click_cue(Click::ClothStyle)`
+                            // already played above. No second play here.
+                            if state.male_armor != [0; 3] {
+                                state.male_armor = [0; 3];
+                                state.female_armor = [0; 3];
+                                Nav::None
+                            } else {
+                                state.draft.skin_variant = v;
+                                if !state.hair_picked {
+                                    if let Some(hair) =
+                                        ui::char_creation::default_hairstyle_for_cloth_style(v)
+                                    {
+                                        state.draft.hair = hair;
+                                    }
                                 }
+                                ui::char_creation::update_selected_gender(
+                                    &mut state.draft,
+                                    &mut state.old_male_for_voice,
+                                );
+                                voice_preview = ui::char_creation::play_voice_preview(state);
+                                Nav::None
                             }
-                            app.audio.play("Menu_Tick"); // `:1288`
-                            ui::char_creation::update_selected_gender(
-                                &mut state.draft,
-                                &mut state.old_male_for_voice,
-                            );
-                            voice_preview = ui::char_creation::play_voice_preview(state);
+                        }
+                        // The five preview-armour buttons (`EquipArmor*`,
+                        // `:530-613`): every handler plays 12 (from
+                        // `click_cue`) and writes both gender assignments;
+                        // `UpdatePreviewItems` (`:637-647`) then picks the
+                        // live gender's trio for the preview.
+                        ui::char_creation::Click::Armor(k) => {
+                            let handler = ui::char_creation::ARMOR_LAYOUT_HANDLERS[k];
+                            let male = ui::char_creation::armor_assignment(handler, true);
+                            let female = ui::char_creation::armor_assignment(handler, false);
+                            state.male_armor = [male.0 as u16, male.1 as u16, male.2 as u16];
+                            state.female_armor =
+                                [female.0 as u16, female.1 as u16, female.2 as u16];
                             Nav::None
                         }
                         // W4-e10 — `Click_VoiceCycleBack`/`Forward`
@@ -1334,12 +1364,6 @@ impl FrontScreenBehaviours for FrontScreen {
                             voice_preview = ui::char_creation::play_voice_preview(state);
                             Nav::None
                         }
-                        // W4-e10 — `Click_VoicePitch` (`:1040-1043`): one
-                        // Menu_Tick; the drag runs in the draw pass.
-                        ui::char_creation::Click::VoicePitch => {
-                            app.audio.play("Menu_Tick"); // `:1042`
-                            Nav::None
-                        }
                         ui::char_creation::Click::Name => Nav::Name(state.clone()),
                         ui::char_creation::Click::Create => Nav::Create(state.clone()),
                         ui::char_creation::Click::Back => Nav::Back(state.clone()),
@@ -1357,7 +1381,13 @@ impl FrontScreenBehaviours for FrontScreen {
                         ui::char_creation::Click::PasteHex => {
                             let category = state.category;
                             if let Some(text) = ui::clipboard::get_text() {
-                                ui::char_creation::paste_hex(&mut state.draft, category, &text);
+                                if let Some(hsl) =
+                                    ui::char_creation::paste_hex(&mut state.draft, category, &text)
+                                {
+                                    // `Click_PasteHex` also assigns the parsed
+                                    // vector to `_currentColorHSL` (`:1343`).
+                                    state.color_hsl = hsl;
+                                }
                             }
                             Nav::None
                         }
@@ -1365,10 +1395,13 @@ impl FrontScreenBehaviours for FrontScreen {
                         // random colour lands on the active category.
                         ui::char_creation::Click::RandomizeColor => {
                             let category = state.category;
-                            let color = ui::char_creation::randomize_single_color(
+                            let (color, hsl) = ui::char_creation::randomize_single_color(
                                 app.rngs.global(),
                             );
                             state.draft.set_color_of(category, color);
+                            // `Click_RandomizeSingleColor` parks the raw vector
+                            // in `_currentColorHSL` (`:1784`).
+                            state.color_hsl = hsl;
                             Nav::None
                         }
                         // `Click_CopyPlayerTemplate` (`:1408-1412`).
@@ -1381,12 +1414,34 @@ impl FrontScreenBehaviours for FrontScreen {
                         // `Click_PastePlayerTemplate` (`:1414-1510`): the
                         // clipboard template lands on the draft (validated).
                         ui::char_creation::Click::PasteTemplate => {
-                            if let Some(text) = ui::clipboard::get_text() {
+                            let applied = if let Some(text) = ui::clipboard::get_text() {
                                 ui::char_creation::apply_player_template(
                                     &mut state.draft,
                                     &mut state.hair_picked,
                                     &text,
-                                );
+                                )
+                            } else {
+                                false
+                            };
+                            if applied {
+                                // `Click_PastePlayerTemplate` ends with
+                                // `Click_CharClothStyle(null, null)` (`:1504`)
+                                // only after a successful parse. The handler's
+                                // armour guard (`:1279-1283`) runs
+                                // `EquipArmorNone` instead when a preview set
+                                // is live; otherwise one Menu_Tick (`:1288`)
+                                // and `UpdateSelectedGender` (`:1290`).
+                                app.audio.play("Menu_Tick"); // `:1504` -> `:1288`
+                                if state.male_armor != [0; 3] {
+                                    state.male_armor = [0; 3];
+                                    state.female_armor = [0; 3];
+                                } else {
+                                    ui::char_creation::update_selected_gender(
+                                        &mut state.draft,
+                                        &mut state.old_male_for_voice,
+                                    );
+                                    voice_preview = ui::char_creation::play_voice_preview(state);
+                                }
                             }
                             Nav::None
                         }
@@ -1395,18 +1450,23 @@ impl FrontScreenBehaviours for FrontScreen {
                         ui::char_creation::Click::RandomizePlayer => {
                             // `Click_RandomizePlayer` runs on the front end —
                             // outside every world swap: the bare-`Main.rand`
-                            // stand-in (`app/rng.rs`'s `global`). The single 12
-                            // rides `click_cue` (`:1547`), not a second play.
+                            // stand-in (`app/rng.rs`'s `global`). The first 12
+                            // rides `click_cue` (`:1547`).
                             ui::char_creation::randomize_player(
                                 app.rngs.global(),
                                 &mut state.draft,
                                 &mut state.hair_picked,
                             );
-                            // The tail (`:1653-1656`): `Click_CharClothStyle`'s
-                            // `UpdateSelectedGender` + the colour pickers. The
-                            // C# plays NO voice preview here (the only cue is
-                            // the 12 above), so the drain stays untouched.
-                            ui::char_creation::randomize_player_voice_tail(state);
+                            // The tail (`:1653-1656`): the armour reset, then
+                            // `Click_CharClothStyle` (`:1654` -> `:1288`)
+                            // plays a second 12 and runs `UpdateSelectedGender`;
+                            // then `:1655` runs it again (the per-frame preview
+                            // latch folds the two requests into one play).
+                            state.male_armor = [0; 3];
+                            state.female_armor = [0; 3];
+                            app.audio.play("Menu_Tick"); // `:1288`
+                            let _ = ui::char_creation::randomize_player_voice_tail(state);
+                            voice_preview = ui::char_creation::play_voice_preview(state);
                             Nav::None
                         }
                         ui::char_creation::Click::None => Nav::None,
@@ -1422,9 +1482,11 @@ impl FrontScreenBehaviours for FrontScreen {
                 match nav {
                     Nav::None => {}
                     Nav::Name(state) => {
-                        // `Click_Naming` (`:1659-1666`): the name clears
-                        // (`Main.clrInput()`'s effect on the draft), the
-                        // keyboard opens with `allowEmpty: true`.
+                        // `Click_Naming` (`:1659-1666`): `_player.name = ""`
+                        // before the keyboard opens, so a cancel leaves the
+                        // plate empty ("Empty name."), not the old name.
+                        let mut state = state;
+                        state.draft.name.clear();
                         let back = FrontScreen::CharCreation(state);
                         app.open_keyboard_with_tail(
                             ui::keyboard::Request {
@@ -3810,7 +3872,7 @@ pub(crate) mod front_flow_tests {
     /// lands; the randomize-player button plays ONE Menu_Tick
     /// (`Click_RandomizePlayer`, `:1547`).
     #[test]
-    fn doc_sweep_difficulty_and_randomize_play_one_tick() {
+    fn doc_sweep_difficulty_and_randomize_play_the_tick_counts() {
         let mut app = flow_app(
             Some(FrontScreen::CharCreation(ui::char_creation::CreationState::new())),
             Vec::new(),
@@ -3834,7 +3896,10 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = centre(l.template_buttons[2]);
         let before = app.audio.played_count();
         front_press(&mut app);
-        assert_eq!(app.audio.played_count(), before + 1, "one 12 on randomize");
+        // `Click_RandomizePlayer` plays :1547, then the
+        // `Click_CharClothStyle` tail :1288, then the one voice preview
+        // (:1654-1655).
+        assert_eq!(app.audio.played_count(), before + 3, "two 12s + voice");
     }
 
     /// W4-g22 DOC-SWEEP wiring witness — the creator's hover edge plays one
@@ -6692,6 +6757,94 @@ pub(crate) mod front_flow_tests {
         };
         assert_eq!(state.draft.name, "Zealot", "`name.Trim()` (`:1686`)");
         assert!(app.menu.is_none(), "the invariant holds");
+    }
+
+    #[test]
+    fn naming_from_a_named_draft_clears_it_before_the_keyboard() {
+        // `Click_Naming` (`:1659-1666`): `_player.name = ""` happens before the
+        // keyboard opens, so a cancel leaves the plate empty instead of the
+        // old name.
+        let mut app = creation_app(true);
+        if let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() {
+            state.draft.name = "Zealot".into();
+        }
+        let (sw, sh) = app.screen_size();
+        let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+        click_creation(&mut app, l.info_name);
+        let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
+            panic!("the name plate opens the keyboard");
+        };
+        if let Some(FrontScreen::CharCreation(back)) = &session.back {
+            assert!(
+                back.draft.name.is_empty(),
+                "the parked draft is already cleared (`:1662`)"
+            );
+        } else {
+            panic!("the creation screen is parked behind the keyboard");
+        }
+    }
+
+    #[test]
+    fn k4_cloth_style_and_randomize_play_the_vanilla_tick_counts() {
+        // `Click_CharClothStyle` plays exactly one 12 (`:1288`); the port used
+        // to play it twice (the `click_cue` plus a handler-side play).
+        let mut app = creation_app(false);
+        let (sw, sh) = app.screen_size();
+        let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+        click_creation(&mut app, l.categories[1]); // Clothing
+        // Guard path (`:1279-1283`): a live armour set is cleared and the
+        // style/gender do NOT change; the guard sits before `PlaySound(12)`,
+        // so the `click_cue` play above is the one single tick.
+        click_creation(&mut app, l.armor_buttons[1]); // Hallowed
+        let before = app.audio.played_count();
+        click_creation(&mut app, l.cloth_buttons[5]); // style 9
+        assert_eq!(app.audio.played_count(), before + 1, "guard: one tick");
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creator stays live");
+        };
+        assert_eq!(state.male_armor, [0; 3], "the guard clears the preview set");
+        assert_eq!(state.draft.skin_variant, 0, "the guard does not set style 9");
+        // Normal path: one style Menu_Tick (`:1288`) + the
+        // `UpdateSelectedGender` voice preview (`:1290`) — NOT an old second
+        // tick.
+        let before = app.audio.played_count();
+        click_creation(&mut app, l.cloth_buttons[5]);
+        assert_eq!(app.audio.played_count(), before + 2, "one style tick + voice");
+        // `Click_RandomizePlayer` plays `:1547`, the `Click_CharClothStyle`
+        // tail `:1288`, and requests the voice preview. The per-frame latch
+        // is still set from the style click above (the port's draw pass clears
+        // it), so the preview plays once per frame — here only the two ticks.
+        let before = app.audio.played_count();
+        click_creation(&mut app, l.template_buttons[2]);
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "two randomize ticks (voice latched)"
+        );
+    }
+
+    #[test]
+    fn k4_armour_buttons_write_both_preview_trios() {
+        // `EquipArmorHallowed` (`:569-578`) writes the male and female
+        // assignments identically; `UpdatePreviewItems` (`:637-647`) later
+        // picks by gender. Enter the Clothing menu first (`:1250-1257`).
+        let mut app = creation_app(false);
+        let (sw, sh) = app.screen_size();
+        let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+        click_creation(&mut app, l.categories[1]);
+        click_creation(&mut app, l.armor_buttons[1]); // Hallowed
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creator stays live");
+        };
+        assert_eq!(state.male_armor, [5660, 551, 552]);
+        assert_eq!(state.female_armor, [5660, 551, 552]);
+        // None resets both (`EquipArmorNone`, `:530-534`).
+        click_creation(&mut app, l.armor_buttons[0]);
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creator stays live");
+        };
+        assert_eq!(state.male_armor, [0; 3]);
+        assert_eq!(state.female_armor, [0; 3]);
     }
 
     #[test]
