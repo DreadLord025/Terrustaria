@@ -536,11 +536,12 @@ impl App {
             {
                 return true;
             }
-        } else if self.inventory_open
+        } else if self.closed_craft_toggles_visible()
             // The closed-state pips toggles (`Main.cs:41722-41732`) set
             // `mouseInterface` inside their own draw (`CraftingUI.cs:294`,
             // `:345`), and `Main.DrawInventory` runs them while the panel is
-            // closed — the K2-8 open path.
+            // closed — the K2-8 open path. The same `:41711` gate that hides
+            // the draw also disables their hit/`mouseInterface` arm.
             && (crate::ui::crafting::inventory_grid_toggle_hit(
                 Vec2::new(sw, sh),
                 self.mouse_pos,
@@ -576,6 +577,18 @@ impl App {
             }
         }
         false
+    }
+
+    /// The `Main.DrawInventory` closed-crafting-toggle gate
+    /// (`Main.cs:41711`): `!InReforgeMenu && !tileEntityAnchor.InUse &&
+    /// !flag9`, where `flag9` is the enabled, unblocked Journey powers menu.
+    /// When false `draw_inventory_toggles` draws nothing, so the closed
+    /// toggles must not hit-test, set `mouseInterface` or enter-tick either.
+    pub(crate) fn closed_craft_toggles_visible(&self) -> bool {
+        self.inventory_open
+            && !self.in_reforge_menu
+            && !self.net_te_anchors.contains_key(&(self.local_id as u8))
+            && !(self.journey_available() && self.journey.enabled)
     }
 
     /// The coin (ctx 1) or ammo (ctx 2) cell under the cursor —
@@ -1321,6 +1334,10 @@ impl App {
         }
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
+        // `Main.cs:41711`: the closed toggles only draw (and therefore only
+        // hit-test/tick) outside the reforge menu, an in-use tile-entity
+        // anchor and the enabled Journey powers menu.
+        let closed_toggles = self.closed_craft_toggles_visible();
         // `NewCraftingUI.cs:486-489`: a Journey (difficulty 3) player with no
         // NPC talk draws/hit-tests both toggles 40 px to the right.
         let shift = ui::crafting::journey_toggle_shift(
@@ -1333,11 +1350,15 @@ impl App {
         // and `Main.DrawInventory` (`Main.cs:41722-41727`) while it is closed,
         // so the latch follows the correct centre (K2-8 review).
         if self.inventory_open
+            && (panel_visible || closed_toggles)
             && ui::crafting::grid_toggle_tick_cue(screen, self.mouse_pos, shift, panel_visible)
         {
             self.audio.play("Menu_Tick");
         }
         if !panel_visible {
+            if !closed_toggles {
+                return false;
+            }
             // `Main.DrawInventory`'s closed-state pips toggle (`Main.cs:41722-41727`):
             // its left press runs `CraftingUI.DrawGridToggle` → `NewCraftingUI.
             // ToggleInInventory` (`CraftingUI.cs:299-317`, `NewCraftingUI.cs:918-928`),
@@ -1349,14 +1370,17 @@ impl App {
                 && ui::crafting::inventory_grid_toggle_hit(screen, self.mouse_pos)
             {
                 self.crafting_open = true;
+                // `Open` → `OnActivate` (`:903`): no filter was passed.
+                self.craft_opened_without_filter = true;
                 self.audio.play("Menu_Open"); // `Open` (`:926`, sound 10)
                 self.audio.play("Menu_Tick"); // `CraftingUI.cs:316` (sound 12)
                 self.ui_left_press = false;
                 return true;
             }
             // The closed nearby-chests toggle is drawn 40 px below the grid
-            // toggle (`Main.cs:41729-41732`) and is left-only (`:346`).
-            if self.mine_down
+            // toggle (`Main.cs:41729-41732`) and is left-only, on the press
+            // edge (`CraftingUI.cs:346` reads `mouseLeft && mouseLeftRelease`).
+            if self.ui_left_press
                 && self.inventory_open
                 && ui::crafting::inventory_nearby_toggle_hit(screen, self.mouse_pos)
             {
@@ -1490,8 +1514,9 @@ impl App {
         // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`): the
         // nearby-chests toggle flips the setting, and a consumed press does not
         // reach the recipe cells. It reads `Main.mouseLeft && Main.mouseLeftRelease`
-        // (`:346`) — LEFT only, unlike the recipe cells' either-button arms.
-        if self.mine_down && ui::crafting::nearby_toggle_hit(screen, self.mouse_pos, shift) {
+        // (`:346`) — LEFT only, on the press edge, unlike the recipe cells'
+        // either-button arms (a held click must not re-flip every frame).
+        if self.ui_left_press && ui::crafting::nearby_toggle_hit(screen, self.mouse_pos, shift) {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
             // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349`): the shown
             // list re-derives every frame in the port, so the refresh is a
@@ -9763,6 +9788,37 @@ mod s1_h_7_tests {
         app.mine_down = true;
         assert!(app.handle_crafting_clicks());
         assert!(app.settings.craft_from_nearby_chests, "flipped back on");
+    }
+
+    /// K2 review P2: both nearby-chests paths read the press EDGE
+    /// (`CraftingUI.cs:346` — `mouseLeft && mouseLeftRelease`), not the held
+    /// `mine_down`; a held click must not re-flip + `SaveSettings` every
+    /// frame. The closed toggle is the `Main.DrawInventory` position
+    /// (`Main.cs:41729-41732`).
+    #[test]
+    fn a_held_left_does_not_repeat_the_closed_nearby_toggle() {
+        let mut app = craft_app();
+        app.settings.craft_from_nearby_chests = true;
+        app.crafting_open = false;
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let p = ui::crafting::inventory_nearby_toggle(screen);
+        app.mouse_pos = Vec2::new(p[0], p[1]);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks(); // settle the enter-tick latch
+        let before = app.audio.played_count();
+        app.mine_down = true; // held, but no press edge
+        assert!(!app.handle_crafting_clicks(), "no click is consumed");
+        assert!(
+            app.settings.craft_from_nearby_chests,
+            "the held frame did not flip the setting"
+        );
+        assert_eq!(app.audio.played_count(), before, "no tick/save spam");
+        // The press edge flips once.
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks(), "the press edge is consumed");
+        assert!(!app.settings.craft_from_nearby_chests, "flipped on the edge");
     }
 
     /// The toggle is LEFT-only: a held RIGHT button over the toggle does

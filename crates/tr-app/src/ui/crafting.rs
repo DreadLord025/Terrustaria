@@ -291,13 +291,19 @@ pub(crate) fn grid_toggle_hit(
 
 /// `Main.DrawInventory`'s CraftToggle centre while the modern panel is CLOSED
 /// (`Main.cs:41722-41727`): `num64 = 94`, `num65 = 450 + num50` with
-/// `num50 = (screenHeight - 600) / 2` (`Main.cs:41528`, mouse mode). The guide
-/// menu variant (`300` instead of `450`) and the gamepad
-/// `(screenHeight - 508) / 2` branch are unported. Calling this function on the
-/// `NewCraftingUI.Visible` arm instead uses [`Layout::grid_toggle`] at
-/// `(42, 285)` (`NewCraftingUI.cs:484-490`).
+/// `num50 = (screenHeight - 600) / 2`, or `(screenHeight - 508) / 2` below
+/// 700 px (`Main.cs:41530-41534`). The guide menu variant (`300` instead of
+/// `450`) is unported. Calling this function on the `NewCraftingUI.Visible`
+/// arm instead uses [`Layout::grid_toggle`] at `(42, 285)`
+/// (`NewCraftingUI.cs:484-490`).
 pub(crate) fn inventory_grid_toggle(screen: Vec2) -> [f32; 2] {
-    [94.0, (450 + (screen.y as i32 - 600) / 2) as f32]
+    let h = screen.y as i32;
+    let num50 = if h < 700 {
+        (h - 508) / 2
+    } else {
+        (h - 600) / 2
+    };
+    [94.0, (450 + num50) as f32]
 }
 
 /// `Main.cs:41729-41732`: the closed-state nearby-chests toggle is 40 px
@@ -2559,7 +2565,7 @@ mod tests {
     /// (`:41729-41732`). Both hit-test the same strict ±15 px square as the
     /// open panel's toggles.
     #[test]
-    fn closed_panel_toggles_sit_where_draw_inventory_draws_them() {
+    fn crafting_closed_panel_toggles_sit_where_draw_inventory_draws_them() {
         let screen = Vec2::new(1600.0, 900.0);
         assert_eq!(inventory_grid_toggle(screen), [94.0, 600.0]);
         assert_eq!(inventory_nearby_toggle(screen), [94.0, 640.0]);
@@ -2575,8 +2581,8 @@ mod tests {
             screen,
             Vec2::new(94.0, 640.0)
         ));
-        // The gamepad `(screenHeight - 508) / 2` branch is unported, so the
-        // centre tracks the mouse-mode formula at another height too.
+        // The sub-700 branch: `(600 - 508) / 2 = 46` → `450 + 46 = 496`.
+        assert_eq!(inventory_grid_toggle(Vec2::new(1600.0, 600.0)), [94.0, 496.0]);
         assert_eq!(
             inventory_grid_toggle(Vec2::new(1920.0, 1080.0)),
             [94.0, 690.0]

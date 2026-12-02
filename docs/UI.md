@@ -477,14 +477,18 @@ source's child order:
   `mouseInterface`, and the grid toggle's left click closes the panel
   (sounds 11 + 12, `CraftingUI.cs:316`). While the panel is closed the same
   pips toggle draws from `Main.DrawInventory` at `(94, 450 + num50)`
-  (`num50 = (screenHeight − 600) / 2`) with the nearby toggle 40 px below it
-  (`Main.cs:41722-41732`); its left press reopens the panel (sound 10 + 12),
-  so the close is reversible.
+  (`num50 = (screenHeight − 600) / 2`, or `(screenHeight − 508) / 2` below
+  700 px) with the nearby toggle 40 px below it (`Main.cs:41722-41732`); its
+  left press reopens the panel (sound 10 + 12), so the close is reversible.
+  The whole closed arm is gated by `!InReforgeMenu &&
+  !tileEntityAnchor.InUse && !flag9` (`:41711`, `flag9` = the enabled,
+  unblocked Journey powers menu).
   The nearby-chests toggle's frame reads the LIVE setting (W4-f23 closeout):
   `num = 2 − CraftFromNearbyChests·2 + hover` (`CraftingUI.cs:340`) — ON draws
   the open chest (`ChestCraft_0/1`), OFF the closed chest (`ChestCraft_2/3`);
-  the LEFT click flips the setting + plays sound 12 + `Main.SaveSettings`
-  (`:346-351`), and the hover-enter cue rides `DoStatefulTickSound` (`:354`).
+  the LEFT press (the `:346` edge, not a held frame) flips the setting + plays
+  sound 12 + `Main.SaveSettings` (`:346-351`), and the hover-enter cue rides
+  `DoStatefulTickSound` (`:354`) in BOTH the open and the closed draw.
 
 Deviations: K2-15 is deferred (item animation frames, `GetItemLight`
 pulse/disco, the `item.color` second pass and the glowMask still need the
@@ -498,6 +502,9 @@ the grid toggle's hover cue survives a close (no reset) so a pointer left on
 it does not re-tick. Closing the modern panel is reversible: the pips CraftToggle
 (`Main.cs:41722-41727`) or a crafting-station click reopens it
 (`OpenCloseFilter` with that station's filter, `NewCraftingUI.cs:932-958`).
+When the panel was opened without a filter (`_openedWithoutFilter`, `:949-953`)
+a same-station click cycles the filter off/on (`SetFilter(null)` + 12) instead
+of closing.
 Clicking a recipe cell crafts it with EITHER mouse button (select edge
 `HandleCraftSlot` `:505`, craft gate `Main.cs:42254-42255` — no craft-max
 exists; bulk is Shift ×10), and after a craft the focus follows the recipe

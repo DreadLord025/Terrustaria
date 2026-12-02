@@ -4765,11 +4765,17 @@ z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
   left click closes it (sounds 11 + 12, `NewCraftingUI.cs:860-874`,
   `CraftingUI.cs:316`). Both vanilla open paths are live, so the close is
   reversible: the closed panel draws the pips CraftToggle at
-  `(94, 450 + (screenHeight - 600) / 2)` (`Main.DrawInventory`,
-  `Main.cs:41722-41727`) and its left press re-enters the state
-  (`ToggleInInventory` → `Open`, sound 10 + 12, `NewCraftingUI.cs:918-928`),
-  and a crafting-station click reopens it with that station's filter
-  (`OpenCloseFilter`, `NewCraftingUI.cs:932-958`; `Player.cs:33293-33298`).
+  `(94, 450 + (screenHeight - 600) / 2)` — or `(screenHeight - 508) / 2` below
+  700 px — (`Main.DrawInventory`, `Main.cs:41722-41734`) and its left press
+  re-enters the state (`ToggleInInventory` → `Open`, sound 10 + 12,
+  `NewCraftingUI.cs:918-928`), and a crafting-station click reopens it with
+  that station's filter (`OpenCloseFilter`, `NewCraftingUI.cs:932-958`;
+  `Player.cs:33293-33298`). The closed arm skips the
+  `InReforgeMenu`/`tileEntityAnchor.InUse`/enabled-Journey-menu states
+  (`Main.cs:41711`) and the nearby toggle is press-edge in both draws
+  (`CraftingUI.cs:346`). A panel opened without a filter cycles a
+  same-station click through `SetFilter(null)` + 12 (`_openedWithoutFilter`,
+  `:949-953`) instead of closing.
   The right-click classic/modern switch stays unported (no
   `CraftingGridControl`/`PipsUseGrid` field and no Classic grid).
 * The recipe **filter strip** is live (S1-H-7): `craft_filter.rs` ports the eleven
@@ -4907,8 +4913,10 @@ z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
   display is trimmed to the field width while the filter keeps the original
   query, `OnActivate` clears the search/tabs on the `crafting_open`
   re-entry edge (not on a map-hide) and the matching close edge drops the
-  station filter (`OnDeactivate`'s `_filter = null`, `NewCraftingUI.cs:911-918`).
-  K2-15 stays deferred: item animation
+  station filter (`OnDeactivate`'s `_filter = null`, `NewCraftingUI.cs:911-918`);
+  the closed nearby toggle keeps its press-edge click and enter-tick, and the
+  closed arm honours the reforge/anchor/Journey-menu gate. K2-15 stays
+  deferred: item animation
   frames, `GetItemLight` pulse/disco, the `item.color` second pass and the
   glowMask overlay require the unported `Main.itemAnimations` + item-icon
   pipeline, so pulsating/glowing products still draw through the port's
