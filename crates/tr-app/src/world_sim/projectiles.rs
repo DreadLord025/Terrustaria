@@ -2557,15 +2557,22 @@ mod s1_e_21h_sound_stream_tests {
     /// Crystal Shard's Shatter (id 13) and the yoyo dash's roar pair
     /// (id 15/36) draw NOTHING from the pass stream at the drain (cases
     /// 13/15/36 are draw-free in the legacy player) — the dash's own
-    /// `Next(100)` roll already drew inside the arm. The sonar trackable
-    /// (id 42) is draw-free too.
+    /// `Next(100)` roll already drew inside the arm, and the shard's own
+    /// `:25945-25951` first-tick burst (36 draws) precedes the drain. The
+    /// sonar trackable (id 42) is draw-free too.
     #[test]
     fn s1_e_21h_d75_p2_the_shatter_and_roar_drains_are_draw_free() {
         use crate::projectile::{CRYSTAL_SHARD_MELEE, EYE_OF_CTHULHU_DASH};
-        // The lead shard: one Next(100)-free Shatter intent — the whole
-        // pass draws nothing (the shard arm is RNG-free).
+        // The lead shard: the C# first tick does BOTH the 6x dust-70 burst
+        // (`Projectile.cs:25945-25951`: 36 NewDust internals) AND queues the
+        // Shatter (id 13) cue — the shard arm is NOT RNG-free. The burst's 36
+        // draws are the exact census, and the Shatter drain adds ZERO on top.
+        // `flow_app` leaves `maxDustToDraw` at the C# pre-quality default 0;
+        // pin the full-quality 6000 so NewDust's pressure bands do not refuse
+        // five of the six (the runtime cap, `gfx_quality.rs`).
         let mut app = flow_app(None, vec![], vec![]);
         app.audio.set_listener(listener(1.0));
+        app.gfx_quality.max_dust_to_draw = 6000;
         app.projectiles.spawn_with_data_ai_owned(
             CRYSTAL_SHARD_MELEE,
             0,
@@ -2579,7 +2586,19 @@ mod s1_e_21h_sound_stream_tests {
             0.0,
         );
         update_projectiles(&mut app, 1.0 / 60.0);
+        let mut witness = UnifiedRandom::new(0);
+        for _ in 0..36 {
+            let _ = witness.next();
+        }
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateProjectiles),
+            witness,
+            "36 draws = the 1134 first-tick burst; the Shatter drain adds none"
+        );
         for key in RngKey::ALL {
+            if key == RngKey::UpdateProjectiles {
+                continue;
+            }
             assert_eq!(
                 *app.rngs.stream(key),
                 UnifiedRandom::new(0),
@@ -2587,6 +2606,14 @@ mod s1_e_21h_sound_stream_tests {
                 key.name()
             );
         }
+        // The burst's six type-70 dusts (`:25945-25951`).
+        let sparks = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| {
+                let d = app.dust.slot(i);
+                d.active && d.dust_type == 70
+            })
+            .count();
+        assert_eq!(sparks, 6, "the six-dust Shatter burst");
         // The dash: `extraUpdates = 3` — four sub-steps, but the cue
         // block's gate reads `localAI[0] == 0` and the SAME arm call bumps
         // the counter after it (`:36845`), so only the FIRST sub-step
