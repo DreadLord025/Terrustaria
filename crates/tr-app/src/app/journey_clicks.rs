@@ -242,34 +242,31 @@ impl App {
                 .map(|i| i as i32)
                 .unwrap_or(-1);
             if filter != self.journey.hovered_filter {
-                // `button_OnMouseOver`/`OnMouseOut` (sound 12 both ways).
-                let ticks =
-                    i32::from(self.journey.hovered_filter >= 0) + i32::from(filter >= 0);
-                for _ in 0..ticks {
+                // The filter tabs only hook `button_OnMouseOver`
+                // (`UICreativeItemsInfiniteFilteringOptions.cs:59,75-78`):
+                // entering a tab ticks once, leaving it is silent.
+                if filter >= 0 {
                     self.audio.play("Menu_Tick");
                 }
                 self.journey.hovered_filter = filter;
             }
-            // `UIImageButton.MouseOver`/`MouseOut` (`UIImageButton.cs:58-63`):
-            // sound 12 on both edges of the magnifier / cancel buttons.
+            // `UIImageButton.MouseOver` only (`UIImageButton.cs:58-62`; its
+            // `MouseOut` at `:64-67` plays no sound).
             let button = crate::ui::in_rect(self.mouse_pos, j::search_button_rect(&l));
-            if button != self.journey.search_button_hovered {
-                let ticks = i32::from(self.journey.search_button_hovered)
-                    + i32::from(button);
-                for _ in 0..ticks {
-                    self.audio.play("Menu_Tick");
-                }
-                self.journey.search_button_hovered = button;
+            if button && !self.journey.search_button_hovered {
+                self.audio.play("Menu_Tick");
             }
+            self.journey.search_button_hovered = button;
+            // The cancel button's enter fires twice in C#:
+            // `UIImageButton.MouseOver` (`UIImageButton.cs:58-62`) plus the
+            // `searchCancelButton_OnMouseOver` hook (`UIWrappedSearchBar.cs:
+            // 148,166-169`); leaving is silent.
             let cancel = crate::ui::in_rect(self.mouse_pos, j::search_cancel_rect(&l));
-            if cancel != self.journey.search_cancel_hovered {
-                let ticks = i32::from(self.journey.search_cancel_hovered)
-                    + i32::from(cancel);
-                for _ in 0..ticks {
-                    self.audio.play("Menu_Tick");
-                }
-                self.journey.search_cancel_hovered = cancel;
+            if cancel && !self.journey.search_cancel_hovered {
+                self.audio.play("Menu_Tick");
+                self.audio.play("Menu_Tick");
             }
+            self.journey.search_cancel_hovered = cancel;
         }
         // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
         // the left button holds over the bar, the value follows the pointer.
@@ -1497,5 +1494,69 @@ mod tests {
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
         assert!(app.journey.search.is_empty());
+    }
+
+    /// The filter tabs only hook `button_OnMouseOver`
+    /// (`UICreativeItemsInfiniteFilteringOptions.cs:59,75-78`): entering a
+    /// tab ticks once, a tab→tab move is one tick (not enter+leave), and
+    /// leaving the strip is silent.
+    #[test]
+    fn the_filter_tab_enter_ticks_once() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        let l = lay(&app);
+        let tab = |i| centre(crate::ui::crafting::filter_button_rect(l.filter_strip, i));
+        // Prime the hover latches outside the strip.
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        assert_eq!(j::filter_hit(&l, app.mouse_pos), None);
+        let before = app.audio.played_count();
+        app.mouse_pos = tab(0);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "tab enter is one tick");
+        // Tab→tab: the old tab's leave edge is silent, the new one ticks once.
+        let before = app.audio.played_count();
+        app.mouse_pos = tab(1);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "tab->tab is one tick");
+        // Leaving the strip is silent.
+        let before = app.audio.played_count();
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "filter leave is silent");
+    }
+
+    /// The slider labels hook both `OnMouseOver` and `OnMouseOut`
+    /// (`CreativePowers.cs:944-951,900/910/920,1220-1240,1359-1379,
+    /// 1627-1647`): a hover→leave pair ticks twice.
+    #[test]
+    fn the_slider_label_enter_and_leave_tick() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_WEATHER;
+        app.journey.weather_sub = 1;
+        let l = lay(&app);
+        let panel = j::weather_slider_panel(&l);
+        let labels = [
+            crate::lang::text("CreativePowers.WindWest"),
+            crate::lang::text("CreativePowers.WindNone"),
+            crate::lang::text("CreativePowers.WindEast"),
+        ];
+        let sizes: [[f32; 2]; 3] = std::array::from_fn(|k| {
+            let w = crate::ui::text::ui_font_width(&app.lookups, &labels[k], 1.0)
+                .unwrap_or(8.0 * labels[k].len() as f32);
+            let h = crate::ui::text::ui_font_height(&app.lookups, 1.0).unwrap_or(8.0);
+            [w, h]
+        });
+        let rects = j::slider_label_rects(panel, sizes);
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(rects[0]);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "label enter ticks once");
+        let before = app.audio.played_count();
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "label leave ticks once");
     }
 }
