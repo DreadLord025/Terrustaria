@@ -257,20 +257,55 @@ fn toggle_hover(mouse_pos: Vec2, x: f32, y: f32) -> bool {
     (mouse_pos.x - x).abs() < 15.0 && (mouse_pos.y - y).abs() < 15.0
 }
 
+/// `NewCraftingUI.cs:486-489`'s toggle gate: `LocalPlayer.difficulty == 3 &&
+/// !Main.CreativeMenu.Blocked`. While the modern panel is visible
+/// (`CreativeUI.Blocked`, `CreativeUI.cs:47-65`), `Blocked` reduces to
+/// `talkNPC != -1` — no NPC talk then shifts both toggles 40 px right.
+pub(crate) fn journey_toggle_shift(difficulty: u8, talk_npc: bool) -> bool {
+    difficulty == 3 && !talk_npc
+}
+
 /// The click test for the `DrawCraftFromNearbyChestsToggle` button
 /// (`CraftingUI.cs:336-355`): the same ±15 px square on the layout's
-/// `nearby_toggle` position.
-pub(crate) fn nearby_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool {
-    let l = layout(screen, 0.0, false);
+/// `nearby_toggle` position. `shift` is [`journey_toggle_shift`].
+pub(crate) fn nearby_toggle_hit(
+    screen: Vec2,
+    mouse_pos: Vec2,
+    shift: bool,
+) -> bool {
+    let l = layout(screen, 0.0, shift);
     toggle_hover(mouse_pos, l.nearby_toggle[0], l.nearby_toggle[1])
+}
+
+/// The click test for `CraftingUI.DrawGridToggle` (`CraftingUI.cs:267-334`):
+/// the same strict ±15 px square on the layout's `grid_toggle` position
+/// (`:274`). `shift` is [`journey_toggle_shift`].
+pub(crate) fn grid_toggle_hit(
+    screen: Vec2,
+    mouse_pos: Vec2,
+    shift: bool,
+) -> bool {
+    let l = layout(screen, 0.0, shift);
+    toggle_hover(mouse_pos, l.grid_toggle[0], l.grid_toggle[1])
+}
+
+/// Whether the filter tab `i` is under `mouse_pos`. The tab frame is 40x46 but
+/// its parent strip is only 40 px tall (`UICreativeItemsInfiniteFilteringOptions.cs:40-57`);
+/// `UIElement.GetElementAt` descends only when the parent `ContainsPoint`
+/// (`UIElement.cs:315-352`), so the 6 px that overflow the strip's bottom are
+/// NOT hit-testable (and do not draw the hover frame, `UpdateVisuals` reads
+/// `button.IsMouseHovering`).
+fn filter_button_hovered(strip: [f32; 4], i: usize, mouse: Vec2) -> bool {
+    in_rect(mouse, strip) && in_rect(mouse, filter_button_rect(strip, i))
 }
 
 /// The index of the filter tab under `mouse_pos`, if any — each tab is its
 /// `filter_button_rect` square (`UICreativeItemsInfiniteFilteringOptions.cs:56-57`:
-/// the 40 px pitch with the 46 px-tall frame hung off the strip's top).
+/// the 40 px pitch with the 46 px-tall frame hung off the strip's top), clipped
+/// by the strip's own 40 px `ContainsPoint` ([`filter_button_hovered`]).
 pub(crate) fn filter_hit(screen: Vec2, mouse_pos: Vec2) -> Option<usize> {
     let l = layout(screen, 0.0, false);
-    (0..11).find(|&i| in_rect(mouse_pos, filter_button_rect(l.filter_strip, i)))
+    (0..11).find(|&i| filter_button_hovered(l.filter_strip, i, mouse_pos))
 }
 
 /// The empty recipe slot: `Main.guideItem` / `recipe.createItem` carry no data in
@@ -490,16 +525,14 @@ pub(crate) fn scroll_wheel(scroll: f32, delta: i32, l: &Layout, n: usize) -> f32
 }
 
 /// Whether the wheel reaches the craft grid — `UserInterface.Update`
-/// dispatches to `GetElementAt` (`:219-221`): the whole list rect (the
-/// `UIInnerList`'s always-true `ContainsPoint`, `UIList.cs:16-19`) plus the
-/// attached scrollbar (`UIScrollbar` is its own target). The bar attaches
-/// only while the content overflows (`CanScroll`, `UIScrollbar.cs:49` via
-/// `SetView`'s clamp).
-pub(crate) fn wheel_target(l: &Layout, n: usize, mouse: Vec2) -> bool {
-    let content_h = grid_content_height(l, n);
+/// dispatches to `GetElementAt` (`:219-221`), i.e. the topmost element under
+/// the pointer. The list's inner rect owns the wheel (`UIInnerList`'s
+/// always-true `ContainsPoint`, `UIList.cs:16-19`); `UIScrollbar` is a
+/// SIBLING of the list (`NewCraftingUI.cs:376-386`), so a wheel over the bar
+/// bubbles up the grid-container/panel chain and never reaches the `UIList`
+/// (it has no `ScrollWheel` override, `UIScrollbar.cs:103-149`).
+pub(crate) fn wheel_target(l: &Layout, _n: usize, mouse: Vec2) -> bool {
     in_rect(mouse, l.list)
-        || (super::char_select::scrollbar_attaches(l.list[3], content_h)
-            && in_rect(mouse, l.scrollbar))
 }
 
 /// `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-143`) for the craft
@@ -591,31 +624,43 @@ pub fn clear_search() {
     set_search_text("");
 }
 
-/// `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:399-415`): the search
-/// string is matched OrdinalIgnoreCase against every tooltip line
-/// (`MouseText_DrawItemTooltip_GetLinesInfo`). The item name is line 0 and the
-/// `ItemTooltip.*` row is the remaining text the port carries, so a recipe
-/// product passes when either contains the query.
+/// `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:28-48`): the search
+/// string is matched `OrdinalIgnoreCase` against EVERY line
+/// `Main.MouseText_DrawItemTooltip_GetLinesInfo` produces (up to 30: the name,
+/// damage/crit/knockback/use-time, defence, "Material", "Can be placed", …).
+/// The port already builds that same line set in
+/// [`super::tooltip::item_tooltip_lines`], so reuse it instead of the old
+/// name + flavour-tooltip-only match (a reduced recall).
 fn recipe_matches_search(recipe: usize, query: &str) -> bool {
     let Some(recipe) = crate::craft::RECIPES.get(recipe) else {
         return false;
     };
     let kind = recipe.create.0;
+    let Some(def) = crate::itemdata::ITEMS.get(kind as usize) else {
+        return false;
+    };
     let q = query.to_lowercase();
-    if crate::lang::item_name(kind).to_lowercase().contains(&q) {
-        return true;
-    }
-    crate::lang::item_tooltip_text(kind)
-        .is_some_and(|tip| tip.to_lowercase().contains(&q))
+    // `entry.stack = 1` (`ItemFilters.cs:36-39`): the search tooltip never shows
+    // the product's stack suffix. The default context also keeps the player /
+    // world rows off (the C#'s in-game scan reads `Main.LocalPlayer`, but the
+    // displayed line strings are the same).
+    super::tooltip::item_tooltip_lines(
+        kind,
+        def,
+        super::tooltip::TooltipContext::default(),
+    )
+    .iter()
+    .any(|(line, _)| line.to_lowercase().contains(&q))
 }
 
 /// `NewCraftingUI.UpdateContents`'s shown list (`:596-611`) after the
 /// `EntryFilterer`'s search half (`EntryFilterer.cs:30-55` → `BySearch`).
-/// `shown` is the filter-tab narrowing; the query narrows it further. An empty
-/// query is `null` `_search` (`ItemFilters.cs:401-404`) and passes everything.
+/// `shown` is the filter-tab narrowing; the query narrows it further.
+/// `EntryFilterer.SetSearchFilter` (`:85-94`) maps a WHITESPACE-ONLY query to
+/// "no filter" but stores a real query verbatim — it never trims it, so
+/// `" iron"` must not match `iron` (`ItemFilters.cs:42`'s `IndexOf`).
 pub fn search_shown(shown: &[usize], query: &str) -> Vec<usize> {
-    let query = query.trim();
-    if query.is_empty() {
+    if query.trim().is_empty() {
         return shown.to_vec();
     }
     shown
@@ -873,6 +918,21 @@ pub fn draw(
             // in docs/ANALYSIS.md.
             r.push_ui_sprite([cell[0] + 6.0, cell[1] + 6.0], [32.0, 32.0], r.white_uv(), [0.5; 4]);
         }
+        // `ItemSlot.cs:2697-2706`: a `create.stack > 1` product draws its count
+        // in the cell's bottom-right (the port passed an empty slot before, so
+        // the number was always absent — K2-4). The tint is the same
+        // White-vs-DisabledSlotColor lightColor as the icon.
+        if recipe.create.1 > 1 {
+            draw_stack_count(
+                r,
+                lookups,
+                cell[0],
+                cell[1],
+                GRID_INVENTORY_SCALE,
+                super::crafting_grid::slot_tint(&entry),
+                recipe.create.1,
+            );
+        }
     }
     r.pop_clip();
 
@@ -903,10 +963,32 @@ pub fn draw(
     // 8. The detail area (`DrawChildren`, `:438-482`), drawn after the base pass so
     //    it sits on top of everything. The selected recipe's product fills the
     //    craft slot (`:447-460`, `recipeEntry = _hoveredEntry ?? SelectedEntry`).
-    draw_detail_area(r, lookups, &l, guide_mode, pulse, selected_recipe_index);
+    //    `recipeEntry.Available` drives the White-vs-DisabledSlotColor tint
+    //    (`:456`, `:563`); the shown entry's availableIndex is its position in
+    //    the RAW list (`UpdateContents` `:610`).
+    let selected_available = selected_recipe_index
+        .is_some_and(|idx| super::crafting_grid::available_position(craft_raw, idx) >= 0);
+    draw_detail_area(
+        r,
+        lookups,
+        &l,
+        guide_mode,
+        pulse,
+        selected_recipe_index,
+        selected_available,
+    );
 
     // 9. The toggles (`:484-495`).
-    draw_toggles(r, lookups, &l, mouse_pos, guide_mode, craft_from_nearby_chests);
+    draw_toggles(
+        r,
+        lookups,
+        &l,
+        screen,
+        mouse_pos,
+        pulse,
+        guide_mode,
+        craft_from_nearby_chests,
+    );
 }
 
 /// The selected-recipe cell's `Inventory_Back24` overlay
@@ -930,9 +1012,13 @@ fn draw_grid_selection_overlay(
 /// `DrawChildren`'s detail area (`NewCraftingUI.cs:438-482`): the craft slot and
 /// the `Images/UI/Craft` icon, plus the guide-mode slot and label.
 ///
-/// Deviation (documented): vanilla draws the craft slot/icon only when a recipe is
-/// selected (`:449` `if (recipeEntry != null)`); with `Recipe.maxRecipes == 0` the
-/// port always draws them as static chrome.
+/// `DrawRecipeSlot` (`:557-567`) multiplies `Main.inventoryScale` by its `scale`
+/// argument. Every detail-area call passes `1f`, and the item grid's
+/// `DrawSelf` already set the leftover `Main.inventoryScale = 3465f/4095f`
+/// earlier in `base.DrawChildren` (`UIDynamicItemCollection.cs:40`), so the
+/// 52 px background and product draw at 52 * 11/13 = 44 px, centred on
+/// `vector + (22, 22)`. The hit rect still uses the `scale` parameter (1) and
+/// stays 52 px (`:566`).
 fn draw_detail_area(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -940,6 +1026,7 @@ fn draw_detail_area(
     guide_mode: bool,
     pulse: super::UiPulse,
     selected_recipe_index: Option<usize>,
+    selected_available: bool,
 ) {
     let (dx, dy) = (l.detail[0], l.detail[1]);
 
@@ -958,7 +1045,7 @@ fn draw_detail_area(
             7,
             -1,
             false,
-            1.0,
+            GRID_INVENTORY_SCALE,
             guide_tint,
             pulse,
             None,
@@ -984,9 +1071,25 @@ fn draw_detail_area(
         );
     }
 
+    // `:447-460`: `recipeEntry = _hoveredEntry ?? SelectedEntry`; vanilla draws
+    // the craft slot, the product and the craft arrow only when `recipeEntry !=
+    // null` (`:449`). With no selected entry the area stays empty (K2-14).
+    let Some(idx) = selected_recipe_index else {
+        return;
+    };
+    let Some(recipe) = crate::craft::RECIPES.get(idx) else {
+        return;
+    };
+    let light = if selected_available {
+        [1.0; 4]
+    } else {
+        color::tint(super::crafting_grid::DISABLED_SLOT_COLOR)
+    };
+
     // The craft slot (`:456`): `DrawRecipeSlot(..., recipe.createItem, 42, vector,
-    // ..., 1f)` — the `Inventory_Back18` crafting tint with `lightColor = White`
-    // (`:563`, `ItemSlot.cs:2340-2343`), i.e. `craft_slot_tint()` as-is.
+    // ..., 1f)` — the `Inventory_Back18` crafting tint with `lightColor =
+    // recipeEntry.Available ? White : DisabledSlotColor` (`:563`,
+    // `ItemSlot.cs:2340-2343`), i.e. `craft_slot_tint()` as-is.
     slot::draw_slot(
         r,
         lookups,
@@ -996,7 +1099,7 @@ fn draw_detail_area(
         42,
         -1,
         false,
-        1.0,
+        GRID_INVENTORY_SCALE,
         slot::craft_slot_tint(),
         pulse,
         None,
@@ -1005,16 +1108,27 @@ fn draw_detail_area(
         false,
     );
 
-    // `:447-460`: `recipeEntry = _hoveredEntry ?? SelectedEntry`; the craft slot
-    // draws `recipe.createItem` (`:456`). The grid's selection index is the RAW
-    // recipe id (`draw.rs` passes `availableRecipe[focusRecipe]`), so the
-    // product is `RECIPES[selected].create`. Without a selection the slot stays
-    // empty (`recipeEntry == null`, `:449`).
-    if let Some(idx) = selected_recipe_index {
-        if let Some(recipe) = crate::craft::RECIPES.get(idx) {
-            let cell = [dx, dy, 52.0, 52.0];
-            draw_recipe_product(r, lookups, recipe.create.0, cell, 1.0);
-        }
+    // The product icon (`:456`, `recipe.createItem`) at the 44 px slot, then the
+    // stack count (`ItemSlot.cs:2697-2706`) for a `create.stack > 1` product.
+    let cell = [dx, dy, 52.0 * GRID_INVENTORY_SCALE, 52.0 * GRID_INVENTORY_SCALE];
+    draw_recipe_product(
+        r,
+        lookups,
+        recipe.create.0,
+        cell,
+        GRID_INVENTORY_SCALE,
+        light,
+    );
+    if recipe.create.1 > 1 {
+        draw_stack_count(
+            r,
+            lookups,
+            dx,
+            dy,
+            GRID_INVENTORY_SCALE,
+            light,
+            recipe.create.1,
+        );
     }
 
     // `Images/UI/Craft` at `vector + (47, 13)`, scale 0.8, White (`:460`).
@@ -1033,14 +1147,16 @@ fn draw_detail_area(
 /// `ItemSlot.DrawItemIcon`'s `DrawSlot` product half (`ItemSlot.cs:2515`,
 /// `:2880-2881` via `DrawItem_GetColorAndScale` `:2966-2975`): the item's
 /// sprite centred on `cell`'s centre at `scale * fit`, where `fit` shrinks a
-/// sprite that exceeds the 32 px size limit. Mirrors the grid loop's icon arm;
-/// a sprite-less item falls back to the tile frame, then the grey placeholder.
+/// sprite that exceeds the 32 px size limit, tinted by the slot's `lightColor`.
+/// Mirrors the grid loop's icon arm; a sprite-less item falls back to the tile
+/// frame, then the grey placeholder.
 fn draw_recipe_product(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     kind: u16,
     cell: [f32; 4],
     scale: f32,
+    light: [f32; 4],
 ) {
     let icon = lookups.item_icon(kind).or_else(|| {
         let t = crate::registry::get(kind)?.tile?;
@@ -1048,7 +1164,10 @@ fn draw_recipe_product(
     });
     let Some((uv, w, h)) = icon else {
         r.push_ui_sprite(
-            [cell[0] + 10.0, cell[1] + 10.0],
+            [
+                cell[0] + cell[2] * 0.5 - 16.0,
+                cell[1] + cell[3] * 0.5 - 16.0,
+            ],
             [32.0, 32.0],
             r.white_uv(),
             [0.5; 4],
@@ -1073,8 +1192,63 @@ fn draw_recipe_product(
         ],
         [dw, dh],
         uv,
-        [1.0; 4],
+        light,
     );
+}
+
+/// `ItemSlot.cs:2697-2706`: the stack count for `item.stack > 1`. The C# draws
+/// `item.stack.ToString()` with `FontAssets.ItemStack` at
+/// `position + (10, 26 + LineSpacing) * inventoryScale`, origin `(0,
+/// LineSpacing)`, scale `inventoryScale * stackTextScale` and spread the same
+/// scale. At rest (`stackTextScale = 1`, contexts 41/42) the origin cancels:
+/// the glyph top-left is `(x + 10s, y + 26s)`. Context 43's `(-5,+7)` / ×1.2
+/// ride the material row (outside this task's detail product).
+fn draw_stack_count(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    light: [f32; 4],
+    count: u32,
+) {
+    let tx = x + 10.0 * scale;
+    let ty = y + 26.0 * scale;
+    let text = count.to_string();
+    draw_border_string(
+        r,
+        lookups,
+        BorderFont::Item,
+        tx,
+        ty,
+        scale,
+        &[
+            [-scale, 0.0],
+            [scale, 0.0],
+            [0.0, -scale],
+            [0.0, scale],
+        ],
+        light,
+        &text,
+    );
+}
+
+/// `Main.MouseTextNoOverride` (`Main.cs:20123-20131`) for the toggle labels:
+/// the `GameUI.*` strings carry a `\n` (title + input hint), so split them into
+/// tooltip lines instead of measuring only the first line.
+fn draw_toggle_label(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    mouse_pos: Vec2,
+    screen: Vec2,
+    pulse: super::UiPulse,
+    text: &str,
+) {
+    let lines: Vec<(String, [f32; 4])> = text
+        .split('\n')
+        .map(|line| (line.to_string(), [1.0; 4]))
+        .collect();
+    super::tooltip::draw_mouse_text_block(r, lookups, mouse_pos, &lines, screen, pulse);
 }
 
 /// `DrawChildren`'s toggles (`NewCraftingUI.cs:484-495`): the grid toggle with its
@@ -1084,7 +1258,9 @@ fn draw_toggles(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
+    screen: Vec2,
     mouse_pos: Vec2,
+    pulse: super::UiPulse,
     guide_mode: bool,
     craft_from_nearby_chests: bool,
 ) {
@@ -1100,6 +1276,19 @@ fn draw_toggles(
     // `+1` when hovered (`:289`); drawn centred with origin `Size()/2` (`:290`).
     let num = 4 + hover as usize;
     draw_centered_toggle(r, lookups, lookups.craft_toggles[num], gx, gy);
+    if hover {
+        // `:293` `MouseTextNoOverride(Language.GetTextValue(CraftingWindowTextTipKey))`
+        // — the modern grid's key is `GameUI.CraftingWindowTip`
+        // (`CraftingUI.cs:100-110`).
+        draw_toggle_label(
+            r,
+            lookups,
+            mouse_pos,
+            screen,
+            pulse,
+            &crate::lang::text("GameUI.CraftingWindowTip"),
+        );
+    }
 
     // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`), only outside the
     // guide menu (`NewCraftingUI.cs:492-494`).
@@ -1114,6 +1303,22 @@ fn draw_toggles(
         // was off (W4-f23 closeout item 4).
         let num = 2 - (craft_from_nearby_chests as usize) * 2 + hover as usize;
         draw_centered_toggle(r, lookups, lookups.chest_craft[num], nx, ny);
+        if hover {
+            // `:344`: `GameUI.CraftFromNearbyChestsOn` / `Off`.
+            let key = if craft_from_nearby_chests {
+                "GameUI.CraftFromNearbyChestsOn"
+            } else {
+                "GameUI.CraftFromNearbyChestsOff"
+            };
+            draw_toggle_label(
+                r,
+                lookups,
+                mouse_pos,
+                screen,
+                pulse,
+                &crate::lang::text(key),
+            );
+        }
     }
 }
 
@@ -1130,6 +1335,81 @@ pub fn stateful_tick_sound(flag: &mut bool, state: bool) -> bool {
         }
     }
     false
+}
+
+std::thread_local! {
+    /// `Main.GridToggleMouseOverCrafting` (`CraftingUI.cs:333`) — the grid
+    /// toggle's `DoStatefulTickSound` latch.
+    static GRID_TOGGLE_MOUSE_OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The modern panel's last-frame visibility (`crafting_open &&
+    /// inventory_open`) — the `OnActivate` rising-edge latch for K2-13.
+    /// Starts `true` because the search store starts empty and a session's
+    /// first open needs no reset; only a real close→open edge does.
+    static PANEL_WAS_VISIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The hovered sound-emitting element as a bitmask (bit 0 magnifier,
+    /// bit 1 cancel, bits 2..=12 the eleven filter tabs) — the `MouseOver`
+    /// event latch (`UIImageButton.cs:58-62`, `UISearchBar.cs:116-120`,
+    /// `UIWrappedSearchBar.cs:166-169`,
+    /// `UICreativeItemsInfiniteFilteringOptions.cs:58-59,75-78`).
+    static UI_HOVER_LATCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// `CraftingUI.cs:333`'s `DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting,
+/// flag)` for the on-screen grid toggle. Returns whether the enter-edge cue
+/// (sound 12) plays.
+pub(crate) fn grid_toggle_tick_cue(screen: Vec2, mouse: Vec2, shift: bool) -> bool {
+    let hovered = grid_toggle_hit(screen, mouse, shift);
+    GRID_TOGGLE_MOUSE_OVER.with(|f| {
+        let mut flag = f.get();
+        let cue = stateful_tick_sound(&mut flag, hovered);
+        f.set(flag);
+        cue
+    })
+}
+
+/// The modern panel's `OnActivate` rising edge (`NewCraftingUI.cs:901-909`):
+/// `panel_visible` is `crafting_open && inventory_open`. Returns true on the
+/// frame it becomes visible, so the caller can run the search/filter reset.
+pub(crate) fn panel_just_opened(panel_visible: bool) -> bool {
+    PANEL_WAS_VISIBLE.with(|c| {
+        let was = c.replace(panel_visible);
+        panel_visible && !was
+    })
+}
+
+/// The `MouseOver` cue bits for this frame (`UIImageButton.MouseOver` and the
+/// filter tab handler). Returns only the newly-entered elements, so the caller
+/// plays sound 12 once per entry. Bit 0 = magnifier, bit 1 = cancel (the C#
+/// fires that one twice), bits 2..=12 = tabs 0..=10.
+pub(crate) fn hover_sound_cues(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+) -> u32 {
+    let l = layout(screen, title_width(lookups), false);
+    let mut now = 0u32;
+    if in_rect(mouse, l.search_button) {
+        now |= 1 << 0;
+    }
+    if in_rect(mouse, l.search_cancel) {
+        now |= 1 << 1;
+    }
+    for i in 0..11 {
+        if filter_button_hovered(l.filter_strip, i, mouse) {
+            now |= 1 << (2 + i);
+        }
+    }
+    UI_HOVER_LATCH.with(|c| {
+        let prev = c.replace(now);
+        now & !prev
+    })
+}
+
+/// Clear the toggle/search hover latches (`OnDeactivate` has no cue state of
+/// its own; a reopen must re-arm every enter edge).
+pub(crate) fn reset_hover_latches() {
+    GRID_TOGGLE_MOUSE_OVER.with(|c| c.set(false));
+    UI_HOVER_LATCH.with(|c| c.set(0));
 }
 
 // ---- Task 3: the filter strip and the search bar ----
@@ -1220,6 +1500,27 @@ fn push_sheet_rect(
     r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, color);
 }
 
+/// `UISearchBar.TrimDisplayIfOverElementDimensions(0)` (`UISearchBar.cs:83`,
+/// body `:91-114`): drop the last character until the measured text fits the
+/// text field's right edge. The port's text origin is 12 px into the box
+/// (`UITextPanel.cs:92-134`), so the usable width is `box.width - 12`. The
+/// stored/filtering contents stay UNtrimmed — `SetContents` passes the original
+/// `contents` to `OnContentsChanged` (`:86`), which is what `BySearch` reads.
+fn trim_search_display(
+    text: &str,
+    max_width: f32,
+    r: &SpriteRenderer,
+    lookups: &assets::Lookups,
+    scale: f32,
+) -> String {
+    let mut shown = text.to_string();
+    while !shown.is_empty() && hud_text_width(r, lookups, &shown, scale) > max_width {
+        // `Utils.TrimLastCharacter` (`UISearchBar.cs:105`).
+        shown.pop();
+    }
+    shown
+}
+
 /// A whole sheet at `dst` (source rect = the full sheet).
 fn push_full_sheet(
     r: &mut SpriteRenderer,
@@ -1256,7 +1557,7 @@ pub fn draw_filter_strip(
         // The tab: `UIImageFramed` draws at its default `Color = Color.White`
         // (`UIImageFramed.cs:21`), unlit or hovered alike (`UIImageFramed.cs:45-49`'s
         // DrawSelf).
-        let (col, row) = filter_frame_col_row(flag, in_rect(mouse_pos, button));
+        let (col, row) = filter_frame_col_row(flag, filter_button_hovered(strip, i, mouse_pos));
         push_sheet_rect(
             r,
             lookups,
@@ -1351,7 +1652,17 @@ pub fn draw_search_bar(
             &placeholder,
         );
     } else {
-        hud_text_shadowed(r, lookups, tx, ty, 0.8, [1.0; 4], 1.5, contents);
+        // `UISearchBar.cs:83`'s `TrimDisplayIfOverElementDimensions(0)` — a
+        // ≤50-char query must not overflow the 24 px field. The filtering
+        // string is the original `contents`, not this trimmed copy.
+        let shown = trim_search_display(
+            contents,
+            (layout.search_box[2] - 12.0).max(0.0),
+            r,
+            lookups,
+            0.8,
+        );
+        hud_text_shadowed(r, lookups, tx, ty, 0.8, [1.0; 4], 1.5, &shown);
     }
 
     // 4. The cancel button (`:142-150`): the 24x24 `SearchCancel` sheet. Unlike the
@@ -1771,9 +2082,14 @@ mod tests {
         assert_eq!(scroll_wheel(80.0, 1, &l, 110), 0.0, "up clamps at 0");
         // A short list never scrolls (the clamp range is empty).
         assert_eq!(scroll_wheel(0.0, -5, &l, 25), 0.0);
-        // The wheel target: the list rect, plus the bar only while attached.
+        // The wheel target is the list rect ONLY: the scrollbar is a sibling of
+        // the `UIList` and its inherited `UIElement.ScrollWheel` bubbles up the
+        // grid-container/panel chain, never into the list (K2-6).
         assert!(wheel_target(&l, 110, Vec2::new(200.0, 500.0)));
-        assert!(wheel_target(&l, 110, Vec2::new(490.0, 500.0)), "the bar");
+        assert!(
+            !wheel_target(&l, 110, Vec2::new(490.0, 500.0)),
+            "a wheel over the bar does not scroll the grid"
+        );
         assert!(!wheel_target(&l, 25, Vec2::new(490.0, 500.0)), "detached bar");
         assert!(!wheel_target(&l, 110, Vec2::new(600.0, 500.0)), "outside");
     }
@@ -1999,5 +2315,106 @@ mod tests {
             "an impossible query shows nothing"
         );
         set_search_text("");
+    }
+
+    /// K2-7: the tab frame is 40x46 but the strip is only 40 px tall; the 6 px
+    /// that overflow the strip's bottom are outside `GetElementAt`'s descent
+    /// (`UIElement.cs:315-352`), so they neither hit nor draw the hover frame.
+    #[test]
+    fn filter_tabs_are_clipped_to_the_strip_height() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, W, false);
+        let b = filter_button_rect(l.filter_strip, 3);
+        let inside = Vec2::new(b[0] + 20.0, b[1] + 20.0);
+        assert_eq!(filter_hit(screen, inside), Some(3));
+        assert!(filter_button_hovered(l.filter_strip, 3, inside));
+        // y = 359: inside the 316..362 button frame, below the 356 strip bottom.
+        let overflow = Vec2::new(b[0] + 20.0, l.filter_strip[1] + l.filter_strip[3] + 3.0);
+        assert!(in_rect(overflow, b), "still inside the drawn button frame");
+        assert_eq!(filter_hit(screen, overflow), None);
+        assert!(!filter_button_hovered(l.filter_strip, 3, overflow));
+    }
+
+    /// K2-5: the Journey (difficulty 3, no NPC talk) shift applies to BOTH the
+    /// draw layout and the click hit-tests (`NewCraftingUI.cs:484-494`).
+    #[test]
+    fn journey_shift_moves_both_toggle_hitboxes() {
+        let screen = Vec2::new(1600.0, 900.0);
+        assert!(journey_toggle_shift(3, false));
+        assert!(!journey_toggle_shift(3, true), "talking blocks the shift");
+        assert!(!journey_toggle_shift(0, false));
+        // Default: (42,285) and (82,285).
+        assert!(grid_toggle_hit(screen, Vec2::new(42.0, 285.0), false));
+        assert!(nearby_toggle_hit(screen, Vec2::new(82.0, 285.0), false));
+        assert!(!grid_toggle_hit(screen, Vec2::new(82.0, 285.0), false));
+        // Journey: (82,285) and (122,285).
+        assert!(grid_toggle_hit(screen, Vec2::new(82.0, 285.0), true));
+        assert!(nearby_toggle_hit(screen, Vec2::new(122.0, 285.0), true));
+        assert!(!grid_toggle_hit(screen, Vec2::new(42.0, 285.0), true));
+    }
+
+    /// K2-12: `BySearch` scans every `MouseText_DrawItemTooltip_GetLinesInfo`
+    /// line, not just the name / flavour tooltip. A row beyond the name matches.
+    #[test]
+    fn search_matches_tooltip_rows_beyond_the_name() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut found = None;
+        for idx in 0..crate::craft::RECIPES.len() {
+            let kind = crate::craft::RECIPES[idx].create.0;
+            let Some(def) = crate::itemdata::ITEMS.get(kind as usize) else {
+                continue;
+            };
+            let name = crate::lang::item_name(kind).to_lowercase();
+            let lines = crate::ui::tooltip::item_tooltip_lines(
+                kind,
+                def,
+                crate::ui::tooltip::TooltipContext::default(),
+            );
+            if let Some((line, _)) = lines
+                .iter()
+                .skip(1)
+                .find(|(t, _)| !t.is_empty() && !name.contains(&t.to_lowercase()))
+            {
+                found = Some((idx, line.to_lowercase()));
+                break;
+            }
+        }
+        let (idx, query) = found.expect("a recipe product with a stat/tool tooltip row");
+        assert!(
+            !crate::lang::item_name(crate::craft::RECIPES[idx].create.0)
+                .to_lowercase()
+                .contains(&query),
+            "the matched row is not the product name"
+        );
+        assert!(
+            recipe_matches_search(idx, &query),
+            "a full tooltip row must match ({:?})",
+            query
+        );
+    }
+
+    /// K2-12: `SetSearchFilter` trims only a whitespace-only query
+    /// (`EntryFilterer.cs:85-94`); a real query keeps its spaces.
+    #[test]
+    fn search_does_not_trim_a_real_query() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let kind = crate::craft::RECIPES[0].create.0;
+        let name = crate::lang::item_name(kind);
+        assert!(!name.is_empty());
+        assert_eq!(
+            search_shown(&[0], "   "),
+            vec![0],
+            "whitespace-only = no filter"
+        );
+        assert!(
+            !recipe_matches_search(0, &format!(" {name}")),
+            "a leading space is a real query character (no trim)"
+        );
     }
 }

@@ -442,6 +442,13 @@ impl App {
             // grey-out (`UIWorldSelect.cs:179`) — snapshotted before the disjoint
             // borrow below (it reads `self.session_draft`).
             let active_difficulty = self.active_player_difficulty();
+            // `NewCraftingUI.cs:486-489`'s toggle-shift gate — snapshotted here
+            // for the same reason as `active_difficulty` (a whole-`self` call
+            // inside the field destructure below is E0502).
+            let craft_toggle_shift = ui::crafting::journey_toggle_shift(
+                active_difficulty,
+                self.talk_npc.is_some(),
+            );
             // S1-G-1 wave D: the void lens's `Update` gate
             // (`TileDrawing.cs:8717`, `!Main.gamePaused`) — snapshotted before
             // the field destructuring (the pass borrows `entity_lights` mutably).
@@ -4292,6 +4299,7 @@ impl App {
                             let nearby_hover = ui::crafting::nearby_toggle_hit(
                                 screen,
                                 self.mouse_pos,
+                                craft_toggle_shift,
                             );
                             if ui::crafting::stateful_tick_sound(
                                 &mut self.nearby_crafting_mouse_over,

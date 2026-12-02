@@ -1666,7 +1666,11 @@ pub fn draw_hud(
                 craft_raw,
                 &craft_shown_filtered,
                 false,
-                false,
+                // `NewCraftingUI.cs:486-489`: difficulty 3 + `!Blocked`. The
+                // Journey tuple is `Some` only while `CreativeUI.Draw`'s gate
+                // passes (`frame/draw.rs`'s `journey::blocked`), i.e. exactly
+                // the unblocked Journey player.
+                journey.is_some(),
                 craft_filter_flags,
                 pulse,
                 craft_selected,

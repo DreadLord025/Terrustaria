@@ -510,12 +510,30 @@ impl App {
         // `NewCraftingUI` state rect sets `Main.LocalPlayer.mouseInterface`
         // while the modern panel is open (`base.IsMouseHovering`).
         if self.crafting_open {
+            let shift = crate::ui::crafting::journey_toggle_shift(
+                self.active_player_difficulty(),
+                self.talk_npc.is_some(),
+            );
             let l = crate::ui::crafting::layout(
                 Vec2::new(sw, sh),
                 crate::ui::crafting::title_width_for(&self.lookups),
-                false,
+                shift,
             );
-            if crate::ui::in_rect(self.mouse_pos, l.state) {
+            if crate::ui::in_rect(self.mouse_pos, l.state)
+                // The two toggles sit ABOVE the state rect's top (y=285 vs
+                // 312) and set `mouseInterface` inside their own draw
+                // (`CraftingUI.cs:294`, `:345`).
+                || crate::ui::crafting::grid_toggle_hit(
+                    Vec2::new(sw, sh),
+                    self.mouse_pos,
+                    shift,
+                )
+                || crate::ui::crafting::nearby_toggle_hit(
+                    Vec2::new(sw, sh),
+                    self.mouse_pos,
+                    shift,
+                )
+            {
                 return true;
             }
         }
@@ -1263,14 +1281,53 @@ impl App {
     /// only what fits — see docs/ANALYSIS.md). Consumes the press only when a
     /// recipe was crafted.
     pub(crate) fn handle_crafting_clicks(&mut self) -> bool {
+        // The modern panel only draws inside `Main.DrawInventory`
+        // (`Main.cs:41706-41709`), so visibility is `crafting_open &&
+        // inventory_open`.
+        let panel_visible = self.crafting_open && self.inventory_open;
+        // `NewCraftingUI.OnActivate` (`:901-909`): every open starts with an
+        // empty search bar and no active tabs. `OnDeactivate` (`:911-918`)
+        // leaves the search store alone, so the reset must ride the reopen edge
+        // (K2-13).
+        if ui::crafting::panel_just_opened(panel_visible) {
+            ui::crafting::clear_search();
+            ui::crafting::set_search_focused(false);
+            self.journey.search.clear();
+            self.journey.search_writing = false;
+            self.craft_filters = Default::default();
+            ui::crafting::reset_hover_latches();
+        }
         // `Main.HoverOverCraftingItemButton` runs every held frame
         // (`Main.cs:42252-42305`): the click edge selects the recipe, the
         // held frames craft through the stack-split pacing.
-        if !self.crafting_open {
+        if !panel_visible {
             return false;
         }
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
+        // `NewCraftingUI.cs:486-489`: a Journey (difficulty 3) player with no
+        // NPC talk draws/hit-tests both toggles 40 px to the right.
+        let shift = ui::crafting::journey_toggle_shift(
+            self.active_player_difficulty(),
+            self.talk_npc.is_some(),
+        );
+        // The hover `MouseOver` cues (`UIImageButton.cs:58-62`,
+        // `UIWrappedSearchBar.cs:166-169`, `UICreativeItemsInfiniteFilteringOptions.cs:58-59`):
+        // vanilla plays sound 12 on the enter edge, not on the click (K2-10).
+        // Bit 0 = magnifier, bit 1 = cancel (fired twice by the C#),
+        // bits 2..=12 = filter tabs.
+        let cues = ui::crafting::hover_sound_cues(screen, &self.lookups, self.mouse_pos);
+        if cues != 0 {
+            self.audio.play("Menu_Tick"); // SoundEngine.PlaySound(12)
+            if cues & (1 << 1) != 0 {
+                self.audio.play("Menu_Tick"); // the cancel button's second handler
+            }
+        }
+        // `Main.DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting, flag)`
+        // (`CraftingUI.cs:333`) — the grid toggle's own enter cue (K2-8).
+        if ui::crafting::grid_toggle_tick_cue(screen, self.mouse_pos, shift) {
+            self.audio.play("Menu_Tick");
+        }
         // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
         // the magnifier and the box panel toggle text input (`Click_SearchArea`
         // `:222-228`), the cancel clears it (`:153-164`), and a press outside
@@ -1346,27 +1403,35 @@ impl App {
         if !press_edge && self.stack_split > 1 {
             return true; // the held frame between repeats
         }
-        let (sw, sh) = self.screen_size();
-        let screen = Vec2::new(sw, sh);
         // The filter strip's tabs (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`):
-        // a click toggles the tab, exclusive across the strip, and queues the
-        // MenuTick the hover cue plays (`:75-78`). `OnClickingOption` →
-        // `ResetRecipes` (`NewCraftingUI.cs:391`) is the shown list itself,
-        // which re-derives every frame, so nothing is cached here.
+        // a click toggles the tab; `OnClickingOption` → `ResetRecipes`
+        // (`NewCraftingUI.cs:391`) is the shown list itself, which re-derives
+        // every frame, so nothing is cached here. The click itself is silent in
+        // the C# — sound 12 is the `MouseOver` cue handled above (K2-10).
         if self.ui_left_press {
             if let Some(i) = ui::crafting::filter_hit(screen, self.mouse_pos) {
                 self.craft_filters.click(i);
-                self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
                 self.ui_left_press = false;
                 return true;
             }
         }
-        // The toggles before the grid: the nearby-chests toggle flips the
-        // setting (`CraftingUI.cs:336-355`), and a consumed press does not
-        // reach the recipe cells. The toggle reads `Main.mouseLeft &&
-        // Main.mouseLeftRelease` (`:346`) — LEFT only, unlike the recipe
-        // cells' either-button arms.
-        if self.mine_down && ui::crafting::nearby_toggle_hit(screen, self.mouse_pos) {
+        // The toggles before the grid. `DrawGridToggle` (`CraftingUI.cs:295-317`):
+        // a left press on the grid toggle is the second way to close the modern
+        // panel (`Main.TryChangePipsPage(Recipes)` is false — the port's only
+        // page — so the `else` arm runs `NewCraftingUI.ToggleInInventory`).
+        // The right-click classic/modern switch (`:318-331`) needs the
+        // unported Classic grid + settings field, so it is skipped.
+        if self.ui_left_press && ui::crafting::grid_toggle_hit(screen, self.mouse_pos, shift) {
+            self.crafting_open = false;
+            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:316`)
+            self.ui_left_press = false;
+            return true;
+        }
+        // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`): the
+        // nearby-chests toggle flips the setting, and a consumed press does not
+        // reach the recipe cells. It reads `Main.mouseLeft && Main.mouseLeftRelease`
+        // (`:346`) — LEFT only, unlike the recipe cells' either-button arms.
+        if self.mine_down && ui::crafting::nearby_toggle_hit(screen, self.mouse_pos, shift) {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
             // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349`): the shown
             // list re-derives every frame in the port, so the refresh is a
@@ -9709,6 +9774,87 @@ mod s1_h_7_tests {
         assert!(
             app.inventory.iter().any(|s| s.kind == 8),
             "the torch crafted"
+        );
+    }
+
+    /// K2-13: `NewCraftingUI.OnActivate` (`:901-909`) clears the search bar and
+    /// the active tab set on every reopen; `OnDeactivate` (`:911-918`) does not.
+    #[test]
+    fn reopening_the_panel_clears_the_search_and_tabs() {
+        let mut app = craft_app();
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        // The first visible frame runs the OnActivate reset.
+        app.handle_crafting_clicks();
+        ui::crafting::set_search_text("torch");
+        app.journey.search = "torch".to_string();
+        app.craft_filters.click(3);
+        // Closing the inventory hides the panel (it is drawn inside
+        // `Main.DrawInventory`); the store survives `OnDeactivate`.
+        app.inventory_open = false;
+        app.handle_crafting_clicks();
+        assert_eq!(
+            ui::crafting::search_text(),
+            "torch",
+            "OnDeactivate leaves the search store"
+        );
+        // Reopen: the rising edge clears both the query and the tabs.
+        app.inventory_open = true;
+        app.handle_crafting_clicks();
+        assert_eq!(ui::crafting::search_text(), "");
+        assert!(app.journey.search.is_empty());
+        assert_eq!(app.craft_filters.active, None);
+    }
+
+    /// K2-8: `DrawGridToggle`'s left press (`CraftingUI.cs:295-317`) closes the
+    /// modern panel (`Main.TryChangePipsPage(Recipes)` is false on the only
+    /// page, so `NewCraftingUI.ToggleInInventory` runs).
+    #[test]
+    fn the_grid_toggle_closes_the_modern_panel() {
+        let mut app = craft_app();
+        let (sw, sh) = app.screen_size();
+        let l = ui::crafting::layout(Vec2::new(sw, sh), 0.0, false);
+        app.mouse_pos = Vec2::new(l.grid_toggle[0], l.grid_toggle[1]);
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks(), "the toggle press is consumed");
+        assert!(!app.crafting_open, "NewCraftingUI.ToggleInInventory closed it");
+        assert!(!app.ui_left_press);
+    }
+
+    /// K2-10: the magnifier / cancel / filter tabs play sound 12 on the
+    /// `MouseOver` enter edge (`UIImageButton.cs:58-62`,
+    /// `UIWrappedSearchBar.cs:166-169`,
+    /// `UICreativeItemsInfiniteFilteringOptions.cs:58-59`); the cancel button
+    /// fires it twice.
+    #[test]
+    fn hover_entering_the_search_controls_plays_the_mouseover_tick() {
+        let mut app = craft_app();
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        // Settle the OnActivate reset + the empty hover latch.
+        app.handle_crafting_clicks();
+        // Filter tab 2: one cue.
+        app.mouse_pos = filter_mouse(&app, 2);
+        let before = app.audio.played_count();
+        app.handle_crafting_clicks();
+        assert_eq!(app.audio.played_count(), before + 1, "tab MouseOver cue");
+        // Held hover is silent.
+        let held = app.audio.played_count();
+        app.handle_crafting_clicks();
+        assert_eq!(app.audio.played_count(), held);
+        // Cancel: the UIImageButton cue + the extra OnMouseOver handler = 2.
+        let (sw, sh) = app.screen_size();
+        let l = ui::crafting::layout(Vec2::new(sw, sh), 0.0, false);
+        app.mouse_pos = Vec2::new(l.search_cancel[0] + 12.0, l.search_cancel[1] + 12.0);
+        let before = app.audio.played_count();
+        app.handle_crafting_clicks();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "the cancel button's two MouseOver handlers"
         );
     }
 }
