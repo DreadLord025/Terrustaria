@@ -728,15 +728,18 @@ fn draw_character_preview(
             pants,
             body_pos,
         );
+        // `PlayerDrawLayers.cs:1527-1536`: the pants AND shoes pair draws only
+        // in the no-leg-armor else branch; the `legs > 0` branch (`:1492-1524`)
+        // draws `ArmorLeg` alone, so a shoe-color layer must not sit over it.
+        part(
+            r,
+            &mut quads,
+            assets.shoes.as_ref(),
+            frame_uv(assets.shoes.as_ref(), body),
+            shoes,
+            body_pos,
+        );
     }
-    part(
-        r,
-        &mut quads,
-        assets.shoes.as_ref(),
-        frame_uv(assets.shoes.as_ref(), body),
-        shoes,
-        body_pos,
-    );
     // `DrawPlayer_17_TorsoComposite` (`:1937-1989`): with a chest armour the
     // `Armor/Armor_{n}` composite torso cell replaces the shirt sandwich
     // (`PlayerDrawLayers.cs:1952-1958`); otherwise the shirt is part 4
@@ -2977,8 +2980,9 @@ pub fn armor_assignment(button: usize, male: bool) -> (i32, i32, i32) {
 
 /// The Swimming female's `Accessory1Item = 208` (`:611`) — the only
 /// accessory any `EquipArmor*` assigns (the flipper). Every other
-/// handler/gender leaves the accessory slots at 0.
-#[allow(dead_code)] // census-only - the armor preview state is unported
+/// handler/gender leaves the accessory slots at 0. The C# field is never read
+/// either: `UpdatePreviewItems` writes only `armor[0..2]` (`:637-647`).
+#[allow(dead_code)] // no reader in the C# either (`UpdatePreviewItems`, `:637-647`)
 pub fn armor_assignment_accessory(button: usize, male: bool) -> i32 {
     if button == 6 && !male { 208 } else { 0 }
 }
@@ -2989,9 +2993,9 @@ pub fn armor_assignment_accessory(button: usize, male: bool) -> i32 {
 pub const ARMOR_LAYOUT_HANDLERS: [usize; 5] = [0, 4, 2, 5, 6];
 
 /// The armor row's cue — every `EquipArmor*` plays 12 (`:532-599`); the
-/// census answers it for all seven buttons (the state half is
-/// [`armor_assignment`], unwired with the armor preview).
-#[allow(dead_code)] // census-only - the armor preview state is unported
+/// runtime path is `Click::Armor` → [`click_cue`], and this helper keeps the
+/// seven-handler census answer for the cue test.
+#[allow(dead_code)] // census helper; the runtime cue table answers Click::Armor
 pub fn armor_click_cue(_button: usize) -> u32 {
     12
 }
@@ -3479,6 +3483,43 @@ fn draw_hair_button(
     }
 }
 
+/// The Back/Create style with its first-hover-out latch: the ctor's `*0.7`
+/// background until the panel has been hovered once, then `FadedMouseOut`'s
+/// `*0.8` restore (`UICharacterCreation.cs:1231-1235` vs `UIPanel.cs:20`).
+fn fat_style_for_hover_latch(
+    ever_hovered: &mut bool,
+    hovered: bool,
+) -> uistate::TextPanelStyle {
+    if hovered {
+        *ever_hovered = true;
+    }
+    if *ever_hovered {
+        fat_button_style_after_hover_out()
+    } else {
+        fat_button_style()
+    }
+}
+
+/// `UIHairStyleButton`'s `_framesToSkip` decrement (`:65-69`): button `i`
+/// starts with `i` frames to skip, so it draws its head once the menu has run
+/// `i + 1` frames — equivalently `content_frame > i`.
+fn hair_head_visible(content_frame: u32, button_index: usize) -> bool {
+    content_frame > button_index as u32
+}
+
+/// `UIText.TextOriginX = 0.5` in the wrapped description (`UIText.cs:84,154`):
+/// the block's widest line centres inside the 20-px padded highlight.
+fn difficulty_description_x(l: &Layout, max_line_w: f32) -> f32 {
+    l.info_highlight[0] + 20.0 + (difficulty_wrap_width(l) - max_line_w) * 0.5
+}
+
+/// `UIText`'s HAlign 1 + Left -12 (`UICharacterCreation.cs:494-498`): the
+/// voice-number element's right edge is `button.right - 12`; its width equals
+/// the measured text, so the pen starts one text width left of that edge.
+fn voice_number_x(button: [f32; 4], text_w: f32) -> f32 {
+    button[0] + button[2] - 12.0 - text_w
+}
+
 /// The whole screen in the source's z-order (`UIElement.Draw` draws self,
 /// then the children in append order): the panel, the preview, the top
 /// container (categories + separator), then the one active middle menu, then
@@ -3675,22 +3716,8 @@ pub fn draw(
     // (`:1231-1235`), not the `UIPanel` ctor's `*0.7`; the latch tracks that.
     let back_hover = in_rect(mouse, l.back);
     let create_hover = in_rect(mouse, l.create);
-    if back_hover {
-        state.back_hovered_ever = true;
-    }
-    if create_hover {
-        state.create_hovered_ever = true;
-    }
-    let back_style = if state.back_hovered_ever {
-        fat_button_style_after_hover_out()
-    } else {
-        fat_button_style()
-    };
-    let create_style = if state.create_hovered_ever {
-        fat_button_style_after_hover_out()
-    } else {
-        fat_button_style()
-    };
+    let back_style = fat_style_for_hover_latch(&mut state.back_hovered_ever, back_hover);
+    let create_style = fat_style_for_hover_latch(&mut state.create_hovered_ever, create_hover);
     uistate::draw_text_panel(
         r,
         lookups,
@@ -3827,7 +3854,7 @@ fn draw_info_menu(
     border_string(
         r,
         lookups,
-        l.info_name[0] + title_w + 20.0,
+        l.info_name[0] + name_value_left(title_w, 20.0),
         text_y,
         tint,
         &value,
@@ -3909,11 +3936,10 @@ fn draw_info_menu(
         .split('\n')
         .map(|line| hud_text_width(r, lookups, line, 1.0))
         .fold(0.0_f32, f32::max);
-    let desc_inner_w = difficulty_wrap_width(l);
     hud_text(
         r,
         lookups,
-        l.info_highlight[0] + 20.0 + (desc_inner_w - max_line_w) * 0.5,
+        difficulty_description_x(l, max_line_w),
         difficulty_text_y(l),
         1.0,
         [1.0; 4],
@@ -4093,7 +4119,7 @@ fn draw_hairstyles_menu(
             rect,
             state.draft.hair == *hair,
             in_rect(mouse, rect),
-            content_frame > i as u32,
+            hair_head_visible(content_frame, i),
             &head_assets,
             &colors,
             *hair,
@@ -4277,7 +4303,7 @@ fn draw_cloth_styles_menu(
     // `button.right - 12`; the element width equals the measured text width,
     // so `TextOriginX .5` is a no-op and the pen starts one text width left
     // of that edge (not centred on it).
-    let nx = l.voice_button[0] + l.voice_button[2] - 12.0 - nw;
+    let nx = voice_number_x(l.voice_button, nw);
     let ny = l.voice_button[1] + l.voice_button[3] - 6.0 - nh - 2.0 * 0.85;
     // `ShadowColor = Color.Black * 0.3` (`:499`): `DrawColorCodedStringShadow`
     // at spread 1.5 (`UIText.cs:158`) — the four ±1.5 side passes
@@ -5752,6 +5778,55 @@ mod tests {
         // row (the two menus share the column, `UIElement.GetElementAt`'s
         // tree walk only sees the live page).
         assert_eq!(click_at(&l, 0, at(l.voice_button)), Click::Difficulty(1));
+    }
+
+    #[test]
+    fn k4_back_create_latch_restores_point_eight() {
+        // `FadedMouseOut` (`UICharacterCreation.cs:1231-1235`): before the
+        // first hover-out the pair keeps the `UIPanel` ctor's `*0.7`; once
+        // hovered, every idle frame restores `*0.8`.
+        let mut ever = false;
+        let initial = fat_style_for_hover_latch(&mut ever, false);
+        assert_eq!(initial.bg, uistate::TEXT_PANEL_BG);
+        assert!(!ever);
+        let over = fat_style_for_hover_latch(&mut ever, true);
+        assert_eq!(over.bg, uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT);
+        assert!(ever);
+        let after = fat_style_for_hover_latch(&mut ever, false);
+        assert_eq!(after.bg, uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT);
+        // The hover-out restore must be the XNA-truncated `(63,82,151)*0.8`.
+        assert_eq!(uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT, [50, 65, 120, 204]);
+    }
+
+    #[test]
+    fn k4_hair_grid_staggers_one_frame_per_button() {
+        // `SkipRenderingContent(i)` (`UICharacterCreation.cs:299`) and the
+        // decrement in `UIHairStyleButton.DrawSelf` (`:65-69`): button `i`
+        // draws its head on menu frame `i + 1`.
+        assert!(hair_head_visible(1, 0));
+        assert!(!hair_head_visible(1, 1));
+        assert!(!hair_head_visible(5, 5));
+        assert!(hair_head_visible(6, 5));
+    }
+
+    #[test]
+    fn k4_difficulty_description_centres_its_widest_line() {
+        // `UIText.TextOriginX .5` (`UIText.cs:84,154`) inside the highlight's
+        // 20-px left/right padding (`UICharacterCreation.cs:921-927`).
+        let l = layout(SCREEN, 0.0);
+        let max_line = 100.0;
+        let x = difficulty_description_x(&l, max_line);
+        assert!((x - (756.0 + 20.0 + (240.0 - max_line) * 0.5)).abs() < 1e-4);
+        // A full-width line lands on the inner-left edge.
+        assert_eq!(difficulty_description_x(&l, 240.0), 776.0);
+    }
+
+    #[test]
+    fn k4_voice_number_right_aligns_inside_the_button() {
+        // `HAlign 1, Left -12` with element width == measured text
+        // (`UICharacterCreation.cs:494-498` + `UIText.cs:188`).
+        assert_eq!(voice_number_x([669.0, 420.0, 52.0, 52.0], 8.0), 701.0);
+        assert_eq!(voice_number_x([669.0, 420.0, 52.0, 52.0], 4.0), 705.0);
     }
 
     #[test]

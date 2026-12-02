@@ -1305,16 +1305,13 @@ impl FrontScreenBehaviours for FrontScreen {
                         // `click_cue` (`:1288`), not again here.
                         ui::char_creation::Click::ClothStyle(v) => {
                             // `Click_CharClothStyle`'s armour guard (`:1279-
-                            // 1283`): while any preview armour is live the
-                            // click only runs `EquipArmorNone` (one 12, from
-                            // `click_cue`) and returns without changing the
-                            // style/gender.
+                            // 1283`): the guard runs BEFORE its `PlaySound(12)`,
+                            // so `EquipArmorNone`'s 12 (`:532`) is the same
+                            // single cue that `click_cue(Click::ClothStyle)`
+                            // already played above. No second play here.
                             if state.male_armor != [0; 3] {
                                 state.male_armor = [0; 3];
                                 state.female_armor = [0; 3];
-                                // `EquipArmorNone`'s own 12 (`:532`), on top of
-                                // the `Click_CharClothStyle` cue already played.
-                                app.audio.play("Menu_Tick");
                                 Nav::None
                             } else {
                                 state.draft.skin_variant = v;
@@ -6795,10 +6792,23 @@ pub(crate) mod front_flow_tests {
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
         click_creation(&mut app, l.categories[1]); // Clothing
+        // Guard path (`:1279-1283`): a live armour set is cleared and the
+        // style/gender do NOT change; the guard sits before `PlaySound(12)`,
+        // so the `click_cue` play above is the one single tick.
+        click_creation(&mut app, l.armor_buttons[1]); // Hallowed
         let before = app.audio.played_count();
-        click_creation(&mut app, l.cloth_buttons[0]);
-        // One style Menu_Tick (`:1288`) + the `UpdateSelectedGender` voice
-        // preview (`:1290`) — NOT the old second tick.
+        click_creation(&mut app, l.cloth_buttons[5]); // style 9
+        assert_eq!(app.audio.played_count(), before + 1, "guard: one tick");
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creator stays live");
+        };
+        assert_eq!(state.male_armor, [0; 3], "the guard clears the preview set");
+        assert_eq!(state.draft.skin_variant, 0, "the guard does not set style 9");
+        // Normal path: one style Menu_Tick (`:1288`) + the
+        // `UpdateSelectedGender` voice preview (`:1290`) — NOT an old second
+        // tick.
+        let before = app.audio.played_count();
+        click_creation(&mut app, l.cloth_buttons[5]);
         assert_eq!(app.audio.played_count(), before + 2, "one style tick + voice");
         // `Click_RandomizePlayer` plays `:1547`, the `Click_CharClothStyle`
         // tail `:1288`, and requests the voice preview. The per-frame latch
