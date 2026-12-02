@@ -3663,21 +3663,20 @@ fn info_separator_height(lookups: &Lookups) -> f32 {
 /// `BestiaryEntry.cs:24-103`): the kill counter first (stable
 /// `OrderByDescending(priority)` over equal priority 0, K6-5), then the
 /// `NPCStatsReportInfoElement` **only for entries whose factory adds it** —
-/// `Enemy` does, `TownNPC`/`Critter` do not (K6-2). Returns no rows at tier 0
-/// (both providers return null `UIElement`s).
+/// `Enemy` does, `TownNPC`/`Critter` do not (K6-2). The kill counter gates
+/// only on `killCount >= 1` with no unlock-state check
+/// (`NPCKillCounterInfoElement.cs:24-30`), so it survives tier 0; the stats
+/// provider returns null at tier 0 (`NPCStatsReportInfoElement.cs:57-62`).
 fn stats_group_rows(
     entry: &crate::bestiary::BestiaryEntryDef,
     state: UnlockState,
     kills: i32,
 ) -> Vec<(InfoRow, f32)> {
     let mut g = Vec::new();
-    if !state.known() {
-        return g;
-    }
     if let Some(count) = kill_counter_text(kills) {
         g.push((InfoRow::KillCounter(count), 30.0));
     }
-    if crate::bestiary::entry_has_stats(entry) {
+    if state.known() && crate::bestiary::entry_has_stats(entry) {
         let stats = crate::bestiary::bestiary_stats(entry);
         g.push((InfoRow::Stats, stats_block_height(stats.value > 0.0)));
     }
@@ -3980,9 +3979,12 @@ fn draw_info_row(
             if let Some(front) = lookups.ui_bestiary_portrait {
                 push_whole(r, lookups, &front, card, [1.0; 4]);
             }
-            // The rarity stars (`CreateStarsContainer`, `:106-145`).
+            // The rarity stars (`CreateStarsContainer`, `:106-145`): the
+            // container is appended to the provider's row element, a sibling of
+            // the portrait card (`Left 4`), so its origin is the row + (10, 6) —
+            // not the card + (10, 6) (`NPCPortraitInfoElement.cs:85-93`).
             if state.known() {
-                draw_stars(r, lookups, [card[0] + 10.0, card[1] + 6.0], crate::bestiary_data::rarity_stars(entry));
+                draw_stars(r, lookups, [content[0] + 10.0, ty + 6.0], crate::bestiary_data::rarity_stars(entry));
             }
         }
         InfoRow::Flavor(flavor) => {
@@ -4169,8 +4171,10 @@ fn draw_info_row(
 /// at `Left = 10*(i%5) - num8*0.5 + 7`, `Top = 10*(i/5) - num9*0.5 + 7`
 /// with `HAlign/VAlign 0.5` — i.e. `10i + 1` from the container's left edge
 /// (one row, +1 from the top). `origin` is the container's top-left
-/// (`Left 10, Top 6` inside the portrait card), so star 0 lands at card
-/// +(11, 7) as the C# does. K6-4.
+/// (`Left 10, Top 6` inside the provider's row element), so star 0 lands at
+/// row +(11, 7); the card starts at row +4, so that is card +(7, 7) — the C#
+/// appends the container as the portrait's **sibling**, not its child
+/// (`NPCPortraitInfoElement.cs:85-93`). K6-4.
 fn star_rect(origin: [f32; 2], i: usize) -> [f32; 4] {
     let num = 14.0;
     let num2 = 14.0;
@@ -4682,17 +4686,22 @@ mod tests {
         // `CreateStarsContainer` (`NPCPortraitInfoElement.cs:106-145`):
         // `num = num2 = 14`, `num3 = -4`, so `num4 = 10`, `num8 = 54`,
         // `num9 = 14`; the container is 56x16 at `Left 10, Top 6`. Star `i`
-        // lands at `10i + 1` from the container's left and +1 from its top,
-        // i.e. card +(11 + 10i, 7) — the old 46/6 constants put star 0 at
-        // card -13 (24 px too far left, clipped by the list scissor). K6-4.
-        let card = [100.0, 50.0];
-        let container = [card[0] + 10.0, card[1] + 6.0];
+        // lands at `10i + 1` from the container's left and +1 from its top.
+        // The container is a SIBLING of the portrait card (`Left 4`) on the
+        // provider's row element (`:85-93`), so the origin is row + (10, 6):
+        // star 0 = row +(11, 7) = card +(7, 7), not card +(11, 7). K6-4.
+        let row = [100.0, 50.0];
+        let container = [row[0] + 10.0, row[1] + 6.0];
         assert_eq!(star_rect(container, 0), [111.0, 57.0, 14.0, 14.0]);
         assert_eq!(star_rect(container, 4), [151.0, 57.0, 14.0, 14.0]);
-        // Relative to the card the five stars run 11..65; the 56 px container
+        // Relative to the row the five stars run 11..65; the 56 px container
         // starts at +10, so each 14 px star is 1 px inside it.
-        assert_eq!(star_rect(container, 0)[0] - card[0], 11.0);
-        assert_eq!(star_rect(container, 4)[0] - card[0], 51.0);
+        assert_eq!(star_rect(container, 0)[0] - row[0], 11.0);
+        assert_eq!(star_rect(container, 4)[0] - row[0], 51.0);
+        // The card at row +4, so star 0 is 7 px into it (the old card-relative
+        // origin put it at card +11 = row +15, 4 px right of the C#).
+        let card = [row[0] + 4.0, row[1]];
+        assert_eq!(star_rect(container, 0)[0] - card[0], 7.0);
     }
 
     #[test]
@@ -5494,8 +5503,17 @@ mod tests {
             g[1].1,
             stats_block_height(crate::bestiary::bestiary_stats(slime).value > 0.0)
         );
-        // Tier 0 emits nothing (`ProvideUIElement` returns null).
-        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 5).is_empty());
+        // Tier 0: `NPCKillCounterInfoElement.cs:24-30` gates only on
+        // `killCount >= 1` (no unlock-state), so a critter killed without a
+        // sight registration (tier 0, 5 kills) still shows its counter but no
+        // stats grid — the reachable tier-0-with-kills case.
+        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5);
+        assert_eq!(g.len(), 1);
+        assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
+        // An enemy at tier 0 has no kill, so nothing at all (the stats
+        // provider returns null below tier 1, `NPCStatsReportInfoElement.cs:
+        // 57-62`).
+        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0).is_empty());
     }
 
     #[test]
