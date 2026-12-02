@@ -437,6 +437,13 @@ pub const TEXT_PANEL_BG: [u8; 4] = [44, 57, 105, 178];
 /// (`UICharacterSelect.cs:125`).
 pub const FADED_MOUSE_OVER_BG: [u8; 4] = [73, 94, 171, 255];
 
+/// `FadedMouseOut`'s restore on the character-creation panels,
+/// `new Color(63, 82, 151) * 0.8f` (`UICharacterCreation.cs:1233`), XNA byte
+/// truncation: `(50, 65, 120, 204)`. The character select's twin restores
+/// `*0.7` (`UICharacterSelect.cs:131`), so the shared fat style cannot serve
+/// both screens.
+pub const TEXT_PANEL_BG_AFTER_HOVER_OUT: [u8; 4] = [50, 65, 120, 204];
+
 /// `UITextPanel<T>` (`UITextPanel.cs`): a 9-slice `UIPanel` (default
 /// `BackgroundColor = (63,82,151)*0.7`, `BorderColor = Black`, `UIPanel.cs:18,20`)
 /// plus the large-font label. `text_w` is the caller-measured **unscaled**
@@ -1127,6 +1134,12 @@ mod tests {
         assert_eq!(super::super::color::mul(step1, 0.9), CREATION_SEPARATOR_COLOR);
         // `UIPanel.BackgroundColor = (63, 82, 151) * 0.7f` (`UIPanel.cs:20`).
         assert_eq!(TEXT_PANEL_BG, super::super::color::mul([63, 82, 151, 255], 0.7));
+        // `FadedMouseOut`'s character-creation restore, `*0.8f`
+        // (`UICharacterCreation.cs:1233`).
+        assert_eq!(
+            TEXT_PANEL_BG_AFTER_HOVER_OUT,
+            super::super::color::mul([63, 82, 151, 255], 0.8)
+        );
     }
 
     #[test]

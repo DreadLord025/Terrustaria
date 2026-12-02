@@ -32,7 +32,7 @@ use crate::render::player_layers::{
     player_frame_uv,
 };
 
-use super::cards::fat_button_style;
+use super::cards::{fat_button_style, fat_button_style_after_hover_out};
 use super::color;
 use super::in_rect;
 use super::panel;
@@ -237,14 +237,39 @@ pub struct CreationState {
     /// drag/jump, since the immediate-mode draw only sees the held state
     /// (`UIScrollbar.LeftMouseDown` is a press event).
     pub hair_mouse_was_down: bool,
+    /// `_currentColorHSL` (`:165`): the retained scaled-HSL triple the three
+    /// bars read and write. Seeded by `SelectColorPicker` (`:1834-1859`),
+    /// `Click_RandomizeSingleColor` (`:1784`) and `Click_PasteHex` (`:1343`);
+    /// `UpdateHSLValue` writes only the dragged component (`:1102-1124`),
+    /// never re-derives the other two from the quantised RGB.
+    pub color_hsl: [f32; 3],
+    /// `_maleArmor` (`:146`): the armour-preview item trio for male previews
+    /// (`EquipArmor*`, `:530-613`; `UpdatePreviewItems`, `:637-647`). The
+    /// armour buttons write both sets.
+    pub male_armor: [u16; 3],
+    /// `_femaleArmor` (`:148`): the female preview trio (Formal/Swimming
+    /// differ from the male set, `:580-612`).
+    pub female_armor: [u16; 3],
+    /// `FadedMouseOut`'s state: the Back panel's first hover-out has happened,
+    /// so its idle background is `(63,82,151)*0.8` instead of the ctor's
+    /// `*0.7` (`UICharacterCreation.cs:1231-1235` vs `UIPanel.cs:20`).
+    pub back_hovered_ever: bool,
+    /// The Create panel's [`CreationState::back_hovered_ever`] twin.
+    pub create_hovered_ever: bool,
+    /// `UIHairStyleButton._framesToSkip` (`UIHairStyleButton.cs:23,36-39`):
+    /// the hair grid's per-frame stagger, driven by the menu's draw count —
+    /// button `i` skips its head for the first `i` menu frames.
+    pub hair_content_frame: u32,
 }
 
 impl CreationState {
     /// `NewCharacterClick` (`UICharacterSelect.cs:109-113`): a fresh
     /// `PendingPlayer` on the CharInfo menu (`Click_CharInfo`'s seed, `:233`).
     pub fn new() -> Self {
+        let draft = NewPlayerDraft::new();
         Self {
-            draft: NewPlayerDraft::new(),
+            color_hsl: rgb_to_hsl_scaled(draft.hair_color),
+            draft,
             category: 0,
             hair_picked: false,
             hsl_grab: 0,
@@ -262,6 +287,11 @@ impl CreationState {
             hair_drag_offset: 0.0,
             hair_hover: false,
             hair_mouse_was_down: false,
+            male_armor: [0; 3],
+            female_armor: [0; 3],
+            back_hovered_ever: false,
+            create_hovered_ever: false,
+            hair_content_frame: 0,
         }
     }
 }
@@ -482,6 +512,7 @@ fn draw_character_preview(
     pos: [f32; 2],
     scale: f32,
     frame_row: u32,
+    armor: [u16; 3],
     colors: &PreviewColors,
     flip: bool,
     female: bool,
@@ -530,6 +561,29 @@ fn draw_character_preview(
         byte(colors.hair[2]),
         1.0,
     ];
+
+    // `Player.armor[0..3]` → `Player.head/body/legs` slot ids
+    // (`UpdatePreviewItems`, `UICharacterCreation.cs:637-647`; the C#
+    // `Item.headSlot/bodySlot/legSlot` assignments in `SetDefaults`).
+    let head_armor = crate::registry::get(armor[0]).map_or(-1, |d| d.head_slot);
+    let body_armor = crate::registry::get(armor[1]).map_or(-1, |d| d.body_slot);
+    let leg_armor = crate::registry::get(armor[2]).map_or(-1, |d| d.leg_slot);
+    let armor_head_tex = if head_armor >= 0 {
+        assets.armor_head.get(head_armor as usize).copied().flatten()
+    } else {
+        None
+    };
+    let armor_body_tex = if body_armor >= 0 {
+        assets.armor_body.get(body_armor as usize).copied().flatten()
+    } else {
+        None
+    };
+    let armor_legs_tex = if leg_armor >= 0 {
+        assets.armor_legs.get(leg_armor as usize).copied().flatten()
+    } else {
+        None
+    };
+    const ARMOR_WHITE: [f32; 4] = [1.0; 4];
 
     // The fresh player has `body = 0`, and `PlayerDrawSet.CreateCompositeData`
     // forces `usesCompositeTorso = true` for it (`PlayerDrawSet.cs:1937-1944`):
@@ -607,40 +661,74 @@ fn draw_character_preview(
         skin,
         back_pos,
     );
-    part(
-        r,
-        &mut quads,
-        assets.undershirt.as_ref(),
-        cell_uv(assets.undershirt.as_ref(), back_arm_cell),
-        skin,
-        back_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.under_arm.as_ref(),
-        cell_uv(assets.under_arm.as_ref(), back_arm_cell),
-        undershirt,
-        back_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.arm_shirt.as_ref(),
-        cell_uv(assets.arm_shirt.as_ref(), back_arm_cell),
-        shirt,
-        back_pos,
-    );
+    // With a chest armour the `Armor/Armor_{n}` composite replaces the three
+    // shirt sleeves (`PlayerDrawLayers.cs:1304-1333`): the back arm piece at
+    // the arm anchor and the back shoulder at the torso anchor.
+    if let Some(tex) = armor_body_tex.as_ref() {
+        part(
+            r,
+            &mut quads,
+            Some(tex),
+            cell_uv(Some(tex), back_shoulder_cell),
+            ARMOR_WHITE,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            Some(tex),
+            cell_uv(Some(tex), back_arm_cell),
+            ARMOR_WHITE,
+            back_pos,
+        );
+    } else {
+        part(
+            r,
+            &mut quads,
+            assets.undershirt.as_ref(),
+            cell_uv(assets.undershirt.as_ref(), back_arm_cell),
+            skin,
+            back_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.under_arm.as_ref(),
+            cell_uv(assets.under_arm.as_ref(), back_arm_cell),
+            undershirt,
+            back_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.arm_shirt.as_ref(),
+            cell_uv(assets.arm_shirt.as_ref(), back_arm_cell),
+            shirt,
+            back_pos,
+        );
+    }
     // `DrawPlayer_13_Leggings` / `14_Shoes` (`:1412`, `:1709`): the legFrame
-    // strips, no composite shift.
-    part(
-        r,
-        &mut quads,
-        assets.pants.as_ref(),
-        frame_uv(assets.pants.as_ref(), body),
-        pants,
-        body_pos,
-    );
+    // strips, no composite shift. A leg armour slot swaps the leggings sheet
+    // (`PlayerDrawLayers.cs:1498`) and tints it `colorArmorLegs` (white).
+    if let Some(tex) = armor_legs_tex.as_ref() {
+        part(
+            r,
+            &mut quads,
+            Some(tex),
+            frame_uv(Some(tex), body),
+            ARMOR_WHITE,
+            body_pos,
+        );
+    } else {
+        part(
+            r,
+            &mut quads,
+            assets.pants.as_ref(),
+            frame_uv(assets.pants.as_ref(), body),
+            pants,
+            body_pos,
+        );
+    }
     part(
         r,
         &mut quads,
@@ -649,45 +737,58 @@ fn draw_character_preview(
         shoes,
         body_pos,
     );
-    // `DrawPlayer_17_TorsoComposite` (`:1937-1989`): with no chest armor the
-    // shirt sandwich is part 4 (undershirt) + part 6 (shirt) at the back
-    // shoulder cell and again at the torso cell. This is the chest garment.
-    part(
-        r,
-        &mut quads,
-        torso_undershirt.as_ref(),
-        torso_undershirt
-            .as_ref()
-            .and_then(|t| cell_uv(Some(t), back_shoulder_cell)),
-        undershirt,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.shirt.as_ref(),
-        cell_uv(assets.shirt.as_ref(), back_shoulder_cell),
-        shirt,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        torso_undershirt.as_ref(),
-        torso_undershirt
-            .as_ref()
-            .and_then(|t| cell_uv(Some(t), torso_cell)),
-        undershirt,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.shirt.as_ref(),
-        cell_uv(assets.shirt.as_ref(), torso_cell),
-        shirt,
-        torso_pos,
-    );
+    // `DrawPlayer_17_TorsoComposite` (`:1937-1989`): with a chest armour the
+    // `Armor/Armor_{n}` composite torso cell replaces the shirt sandwich
+    // (`PlayerDrawLayers.cs:1952-1958`); otherwise the shirt is part 4
+    // (undershirt) + part 6 (shirt) at the back shoulder cell and again at the
+    // torso cell. This is the chest garment.
+    if let Some(tex) = armor_body_tex.as_ref() {
+        part(
+            r,
+            &mut quads,
+            Some(tex),
+            cell_uv(Some(tex), torso_cell),
+            ARMOR_WHITE,
+            torso_pos,
+        );
+    } else {
+        part(
+            r,
+            &mut quads,
+            torso_undershirt.as_ref(),
+            torso_undershirt
+                .as_ref()
+                .and_then(|t| cell_uv(Some(t), back_shoulder_cell)),
+            undershirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.shirt.as_ref(),
+            cell_uv(assets.shirt.as_ref(), back_shoulder_cell),
+            shirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            torso_undershirt.as_ref(),
+            torso_undershirt
+                .as_ref()
+                .and_then(|t| cell_uv(Some(t), torso_cell)),
+            undershirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.shirt.as_ref(),
+            cell_uv(assets.shirt.as_ref(), torso_cell),
+            shirt,
+            torso_pos,
+        );
+    }
     // `DrawPlayer_21_Head` (`:2036-2475`): head, eye whites, eyes, hair — the
     // torso sandwich's `torsoOffset` is 0 for the standing preview.
     part(
@@ -714,78 +815,118 @@ fn draw_character_preview(
         eye,
         body_pos,
     );
-    if let Some(tex) = assets.hair.as_ref() {
-        let uv = flip_uv(hair_uv(tex, body), flip);
-        r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+    if head_armor < 0 {
+        if let Some(tex) = assets.hair.as_ref() {
+            let uv = flip_uv(hair_uv(tex, body), flip);
+            r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+            quads += 1;
+        }
+    } else if let Some(tex) = armor_head_tex.as_ref() {
+        // `DrawPlayer_21_Head`'s normal-hat branch (`PlayerDrawLayers.cs:
+        // 2254-2281`): the `ArmorHead[slot]` 40x52 crop at the head anchor.
+        // The port's world renderer likewise suppresses the hair under any
+        // head armour (except the Party Hat's ALT strip, unreachable here).
+        let uv = flip_uv(crate::render::player_layers::helmet_uv(tex, body), flip);
+        r.push_ui_sprite(body_pos, [40.0 * scale, 52.0 * scale], uv, ARMOR_WHITE);
         quads += 1;
     }
-    // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with no armor the
-    // front shoulder stack (skin + sleeves) draws at the body anchor, then the
-    // front arm stack at the composite front-arm offset.
-    part(
-        r,
-        &mut quads,
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), front_shoulder_cell),
-        skin,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.under_arm.as_ref(),
-        cell_uv(assets.under_arm.as_ref(), front_shoulder_cell),
-        undershirt,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.arm_shirt.as_ref(),
-        cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell),
-        shirt,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.shirt.as_ref(),
-        cell_uv(assets.shirt.as_ref(), front_shoulder_cell),
-        shirt,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), front_arm_cell),
-        skin,
-        front_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.under_arm.as_ref(),
-        cell_uv(assets.under_arm.as_ref(), front_arm_cell),
-        undershirt,
-        front_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.arm_shirt.as_ref(),
-        cell_uv(assets.arm_shirt.as_ref(), front_arm_cell),
-        shirt,
-        front_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.shirt.as_ref(),
-        cell_uv(assets.shirt.as_ref(), front_arm_cell),
-        shirt,
-        front_pos,
-    );
+    // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with a chest armour
+    // the front arm keeps only the skin arm + the armour cell, and the
+    // shoulder carries the armour piece alone (`PlayerDrawLayers.cs:
+    // 3661-3706`); with no armour the front shoulder stack (skin + sleeves)
+    // draws at the body anchor, then the front arm stack at the composite
+    // front-arm offset.
+    if let Some(tex) = armor_body_tex.as_ref() {
+        part(
+            r,
+            &mut quads,
+            assets.arm.as_ref(),
+            cell_uv(assets.arm.as_ref(), front_arm_cell),
+            skin,
+            front_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            Some(tex),
+            cell_uv(Some(tex), front_arm_cell),
+            ARMOR_WHITE,
+            front_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            Some(tex),
+            cell_uv(Some(tex), front_shoulder_cell),
+            ARMOR_WHITE,
+            torso_pos,
+        );
+    } else {
+        part(
+            r,
+            &mut quads,
+            assets.arm.as_ref(),
+            cell_uv(assets.arm.as_ref(), front_shoulder_cell),
+            skin,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.under_arm.as_ref(),
+            cell_uv(assets.under_arm.as_ref(), front_shoulder_cell),
+            undershirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.arm_shirt.as_ref(),
+            cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell),
+            shirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.shirt.as_ref(),
+            cell_uv(assets.shirt.as_ref(), front_shoulder_cell),
+            shirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.arm.as_ref(),
+            cell_uv(assets.arm.as_ref(), front_arm_cell),
+            skin,
+            front_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.under_arm.as_ref(),
+            cell_uv(assets.under_arm.as_ref(), front_arm_cell),
+            undershirt,
+            front_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.arm_shirt.as_ref(),
+            cell_uv(assets.arm_shirt.as_ref(), front_arm_cell),
+            shirt,
+            front_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.shirt.as_ref(),
+            cell_uv(assets.shirt.as_ref(), front_arm_cell),
+            shirt,
+            front_pos,
+        );
+    }
     quads
 }
 
@@ -2350,20 +2491,31 @@ pub fn hsl_sliders_update(
                 state.hsl_grab = (k + 1) as u8;
             }
             if state.hsl_grab == (k + 1) as u8 {
-                // `UpdateHSLValue(id, obj)` (`:1102-1124`): the component
-                // writes, the colour converts, `ApplyPendingColor` lands it.
-                let mut hsl =
-                    rgb_to_hsl_scaled(state.draft.color_of(color_id).unwrap_or([255; 4]));
-                hsl[k] = hsl_slider_value(hit, mouse.x);
-                state.draft.set_color_of(color_id, hsl_to_rgb_scaled(hsl));
+                // `UpdateHSLValue(id, obj)` (`:1102-1124`): the one dragged
+                // component writes into the retained `_currentColorHSL`, the
+                // colour converts, `ApplyPendingColor` lands it. The other two
+                // components keep their exact values (never re-derived from
+                // the quantised RGB).
+                state.color_hsl[k] = hsl_slider_value(hit, mouse.x);
+                state
+                    .draft
+                    .set_color_of(color_id, hsl_to_rgb_scaled(state.color_hsl));
             }
         }
     }
     highlight
 }
 
-// --- The voice picker (W4-e10) --------------------------------------------------
+/// `SelectColorPicker`'s seed (`:1834-1859`): on a colour picker click the C#
+/// sets `_currentColorHSL = RgbToScaledHsl(player.<color>)` before drawing the
+/// HSL menu. Categories 0..=2 return earlier (`Click_CharInfo` etc.) and never
+/// reach the HSL container, so only 3..=9 seed.
+pub fn select_color_picker(state: &mut CreationState, category: usize) {
+    let color = state.draft.color_of(category).unwrap_or([255; 4]);
+    state.color_hsl = rgb_to_hsl_scaled(color);
+}
 
+// --- The voice picker (W4-e10) --------------------------------------------------
 /// W4-e10 — the cues one char-creation update may emit: the pitch bar's
 /// Menu_Tick latches (`UIColoredSlider.cs:83-92`/`:134-143`) and the one
 /// `PlayVoicePreview` (`:1517-1527`). The caller (the flow's draw arm) plays
@@ -2556,11 +2708,12 @@ pub fn random_color_vector(rng: &mut UnifiedRandom) -> [f32; 3] {
 }
 
 /// `Click_RandomizeSingleColor` (`:1779-1787`): the random colour the HSL
-/// menu's Randomize button lands in the active category. (The C# also parks it
-/// in `_currentColorHSL` and rewrites the hex readout; both re-derive from the
-/// draft colour in the port's draw.)
-pub fn randomize_single_color(rng: &mut UnifiedRandom) -> [u8; 4] {
-    hsl_to_rgb_scaled(random_color_vector(rng))
+/// menu's Randomize button lands in the active category, plus the raw vector
+/// the C# parks in `_currentColorHSL` (`:1784`) — the bars must read the raw
+/// components, not the RGB round-trip.
+pub fn randomize_single_color(rng: &mut UnifiedRandom) -> ([u8; 4], [f32; 3]) {
+    let vector = random_color_vector(rng);
+    (hsl_to_rgb_scaled(vector), vector)
 }
 
 /// The `switch (player.hair + 1)` females of `Click_RandomizePlayer`
@@ -2655,17 +2808,18 @@ pub fn parse_hex_color(hex: &str) -> Option<[f32; 3]> {
     ]))
 }
 
-/// `Click_PasteHex` (`:1337-1347`): a clipboard hex colour lands on the active
-/// category through `ApplyPendingColor`'s `_selectedPicker` switch. Returns
-/// whether the clipboard held a parseable colour.
-pub fn paste_hex(draft: &mut NewPlayerDraft, category: usize, clipboard: &str) -> bool {
-    match parse_hex_color(clipboard) {
-        Some(hsl) => {
-            draft.set_color_of(category, hsl_to_rgb_scaled(hsl));
-            true
-        }
-        None => false,
-    }
+/// `Click_PasteHex` (`:1337-1347`): a clipboard hex colour lands on the
+/// active category through `ApplyPendingColor`'s `_selectedPicker` switch, and
+/// the parsed vector becomes `_currentColorHSL` (`:1343`). Returns that raw
+/// vector when the clipboard held a parseable colour.
+pub fn paste_hex(
+    draft: &mut NewPlayerDraft,
+    category: usize,
+    clipboard: &str,
+) -> Option<[f32; 3]> {
+    let hsl = parse_hex_color(clipboard)?;
+    draft.set_color_of(category, hsl_to_rgb_scaled(hsl));
+    Some(hsl)
 }
 
 /// The template's colour keys, in `Click_PastePlayerTemplate`'s order
@@ -2790,11 +2944,10 @@ pub fn apply_player_template(
 
 /// The armor row's seven `EquipArmor*` handlers (`UICharacterCreation.cs:530-
 /// 613`) each play 12 before the assignment (`:532`/`:538`/`:549`/`:560`/
-/// `:571`/`:582`/`:599`). The port draws the row's chrome but keeps no armor
-/// state (`_maleArmor`/`_femaleArmor` are unported — the preview decodes no
-/// `Images/Item_*` sheets), so the assignments land here as the pure census
-/// and the cue answers 12 for every button. `(head, body, leg)` per gender;
-/// the Formal/Swimming pairs differ per gender, the other five share one
+/// `:571`/`:582`/`:599`). The screen keeps `_maleArmor`/`_femaleArmor` on
+/// [`CreationState`] and `UpdatePreviewItems` (`:637-647`) writes the live
+/// gender's trio into the preview. `(head, body, leg)` per gender; the
+/// Formal/Swimming pairs differ per gender, the other five share one
 /// assignment (`_femaleArmor = (_maleArmor = ...)`). The Swimming female
 /// also carries `Accessory1Item = 208` (`:611`) — see
 /// [`armor_assignment_accessory`].
@@ -2807,7 +2960,6 @@ pub fn apply_player_template(
 /// Swimming]` = census ids `[0, 4, 2, 5, 6]`; `EquipArmorGold` (`:536`) and
 /// `EquipArmorFuneral` (`:558`) are declared but never subscribed — dead
 /// handlers, kept in the census for completeness.
-#[allow(dead_code)] // census-only - the armor preview state is unported
 pub fn armor_assignment(button: usize, male: bool) -> (i32, i32, i32) {
     match button {
         0 => (0, 0, 0),                                  // None (`:533`)
@@ -2919,20 +3071,22 @@ pub enum Click {
     /// W4-e10 — the voice play button (`Click_VoicePlay`, `:1512-1515`): the
     /// preview alone.
     VoicePlay,
-    /// W4-e10 — the pitch slider element (`Click_VoicePitch`, `:1040-1043`):
-    /// one Menu_Tick (12); the drag itself runs in [`voice_pitch_update`].
-    VoicePitch,
+    /// One of the five preview-armour buttons (`EquipArmorNone/Hallowed/
+    /// Silver/Formal/Swimming`, `UICharacterCreation.cs:530-613`), indexed by
+    /// the layout's `armor_buttons` order (`[HAlign 0/.5/.25/.75/1]`,
+    /// `:348-384`).
+    Armor(usize),
     None,
 }
 
-/// W4-g22 DOC-SWEEP — the per-site click cue of the creator's `Click_*`
+/// W4-g22 DOC-SWEEP - the per-site click cue of the creator's `Click_*`
 /// handlers (the 888 inline-cue census, `UICharacterCreation.cs`). Every
 /// handler plays its own `SoundEngine.PlaySound` BEFORE its state write;
-/// `None` means the port has no live control for the site (the armor row's
-/// seven `EquipArmor*` handlers `:532-599`, the voice-pitch click `:1042`
-/// and the gamepad `HandleBackButtonUsage` `:2370` are census-only — the
-/// armor/voice state is not ported). The App plays the answer through
-/// `chest::play_menu_sound` (10/11/12 → Menu_Open/Menu_Close/Menu_Tick).
+/// `None` means the port has no live control for the site (the voice-pitch
+/// click `:1042` is dead because its `UIColoredSlider` element is 0 px tall,
+/// and the gamepad `HandleBackButtonUsage` `:2370` is out of scope). The App
+/// plays the answer through `chest::play_menu_sound` (10/11/12 →
+/// Menu_Open/Menu_Close/Menu_Tick).
 pub fn click_cue(click: Click) -> Option<u32> {
     Some(match click {
         // `Click_ColorPicker` (`:1239`), `Click_ClothStyles` (`:1252`),
@@ -2965,6 +3119,9 @@ pub fn click_cue(click: Click) -> Option<u32> {
         // `UIHairStyleButton.LeftMouseDown` (`UIHairStyleButton.cs:82`)
         // plays 12 after the hair write.
         Click::Hair(_) => 12,
+        // Every `EquipArmor*` handler plays 12 before its assignment
+        // (`UICharacterCreation.cs:532-599`).
+        Click::Armor(_) => 12,
         _ => return None,
     })
 }
@@ -3042,6 +3199,25 @@ pub fn hover_element_scrolled(
                     return Some(320 + k as u32); // `UIColoredImageButton.cs:95`
                 }
             }
+            // The five preview-armour `UIColoredImageButton`s (`:348-390`):
+            // `MouseOver` ticks 12 (`UIColoredImageButton.cs:95`).
+            for (k, _) in l.armor_buttons.iter().enumerate() {
+                if in_rect(mouse, l.armor_buttons[k]) {
+                    return Some(340 + k as u32);
+                }
+            }
+            // The voice row: prev/next are `UIImageButton`s (`:452-473`) and
+            // play is a `UIColoredImageButton` (`:474-504`); all tick 12 on
+            // `MouseOver` (`UIImageButton.cs:61`, `UIColoredImageButton.cs:95`).
+            if in_rect(mouse, l.voice_prev) {
+                return Some(350); // `UIImageButton.cs:61`
+            }
+            if in_rect(mouse, l.voice_next) {
+                return Some(351); // `UIImageButton.cs:61`
+            }
+            if in_rect(mouse, l.voice_button) {
+                return Some(352); // `UIColoredImageButton.cs:95`
+            }
         }
         MiddleMenu::Hsl { .. } => {
             // The hex Copy/Paste/Randomize trio (`:1006-1031`).
@@ -3116,6 +3292,12 @@ pub fn click_at_scrolled(
                     return Click::ClothStyle(*style); // `:1284-1287`
                 }
             }
+            // The five preview-armour buttons (`:348-390`).
+            for (k, _) in l.armor_buttons.iter().enumerate() {
+                if in_rect(mouse, l.armor_buttons[k]) {
+                    return Click::Armor(k);
+                }
+            }
             // The template row (`:396-430`): Copy/Paste/Randomize.
             for (k, click) in [
                 Click::CopyTemplate,
@@ -3129,10 +3311,11 @@ pub fn click_at_scrolled(
                     return click;
                 }
             }
-            // W4-e10 — the voice row (`:452-517`): prev/next cycle the
-            // variant, the play button previews, the pitch element clicks one
-            // Menu_Tick (its drag runs in the draw pass). The pitch bar sits
-            // below the play button, so the rects do not overlap.
+            // W4-e10 — the voice row (`:452-504`): prev/next cycle the
+            // variant, the play button previews. The pitch `UIColoredSlider`
+            // has no Height (`:505-517`), so its element rect is 0 px tall and
+            // its `OnLeftMouseDown` can never fire; the bar below it only
+            // drives the draw-side drag latches (`voice_pitch_update`).
             if in_rect(mouse, l.voice_prev) {
                 return Click::VoicePrev; // `:461`
             }
@@ -3141,10 +3324,6 @@ pub fn click_at_scrolled(
             }
             if in_rect(mouse, l.voice_button) {
                 return Click::VoicePlay; // `:503`
-            }
-            let (_, pitch_hit) = voice_pitch_rects(l.voice_pitch);
-            if in_rect(mouse, pitch_hit) {
-                return Click::VoicePitch; // `:513`
             }
         }
         // The HSL menu's rows drag in the draw pass; the hex panel and the
@@ -3190,6 +3369,8 @@ pub enum HoverTarget {
     VoicePrev,
     VoiceNext,
     VoicePlay,
+    /// The five preview-armour buttons (`:1904-1922`), layout order.
+    PreviewArmor(usize),
 }
 
 /// `UICharacterCreation.Draw`'s tooltip strings (`:1880-1979`), from the
@@ -3206,6 +3387,13 @@ pub fn tooltip_for(hovered: HoverTarget) -> Option<String> {
         HoverTarget::VoicePrev => crate::lang::text("UI.PlayerCreateVoicePrev"),    // `:1928-1932`
         HoverTarget::VoiceNext => crate::lang::text("UI.PlayerCreateVoiceNext"),    // `:1933-1935`
         HoverTarget::VoicePlay => crate::lang::text("UI.PlayerCreateVoicePlay"),    // `:1936-1939`
+        // The preview-armour row (`:1904-1922`).
+        HoverTarget::PreviewArmor(0) => crate::lang::text("UI.PreviewArmorNone"),
+        HoverTarget::PreviewArmor(1) => crate::lang::text("UI.PreviewArmorHallowed"),
+        HoverTarget::PreviewArmor(2) => crate::lang::text("UI.PreviewArmorSilver"),
+        HoverTarget::PreviewArmor(3) => crate::lang::text("UI.PreviewArmorFormal"),
+        HoverTarget::PreviewArmor(4) => crate::lang::text("UI.PreviewArmorSwimming"),
+        HoverTarget::PreviewArmor(_) => return None,
         // The categories (`:1940-1979`): `UI.PlayerCreateCategory*`.
         HoverTarget::Category(0) => crate::lang::text("UI.PlayerCreateCategoryInfo"),
         HoverTarget::Category(1) => crate::lang::text("UI.PlayerCreateCategoryBodyStyle"),
@@ -3254,6 +3442,7 @@ fn draw_hair_button(
     rect: [f32; 4],
     selected: bool,
     hovered: bool,
+    head_visible: bool,
     assets: &PlayerAssets,
     colors: &PreviewColors,
     hair_id: i32,
@@ -3282,8 +3471,12 @@ fn draw_hair_button(
         border(lookups.cc_panel_border); // `:52-55`
     }
     // `Main.PlayerRenderer.DrawPlayerHead` (`:59-61`): the per-style head
-    // preview, drawn after the chrome like the source's `DrawSelf` tail.
-    draw_hair_button_icon(r, assets, colors, rect, hair_id, hair_tex);
+    // preview, drawn after the chrome like the source's `DrawSelf` tail. The
+    // `_framesToSkip` early-return at `:65-69` leaves the chrome painted and
+    // skips only the head.
+    if head_visible {
+        draw_hair_button_icon(r, assets, colors, rect, hair_id, hair_tex);
+    }
 }
 
 /// The whole screen in the source's z-order (`UIElement.Draw` draws self,
@@ -3347,6 +3540,11 @@ pub fn draw(
     let anchor = preview_anchor(l.preview);
     let colors = PreviewColors::from(&state.draft);
     let assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
+    let preview_armor = if is_male(state.draft.skin_variant) {
+        state.male_armor
+    } else {
+        state.female_armor
+    };
     draw_character_preview(
         r,
         &assets,
@@ -3354,6 +3552,7 @@ pub fn draw(
         anchor,
         1.5,
         animated_frame_row(time),
+        preview_armor,
         &colors,
         false,
         !is_male(state.draft.skin_variant),
@@ -3471,24 +3670,44 @@ pub fn draw(
     }
 
     // Back / Create (`:1177-1203`): the hover pair swaps inside
-    // `uistate::draw_text_panel` (`FadedMouseOver`, `:1224-1229`).
+    // `uistate::draw_text_panel` (`FadedMouseOver`, `:1224-1229`). After the
+    // first hover-out `FadedMouseOut` leaves the creation pair at `*0.8`
+    // (`:1231-1235`), not the `UIPanel` ctor's `*0.7`; the latch tracks that.
+    let back_hover = in_rect(mouse, l.back);
+    let create_hover = in_rect(mouse, l.create);
+    if back_hover {
+        state.back_hovered_ever = true;
+    }
+    if create_hover {
+        state.create_hovered_ever = true;
+    }
+    let back_style = if state.back_hovered_ever {
+        fat_button_style_after_hover_out()
+    } else {
+        fat_button_style()
+    };
+    let create_style = if state.create_hovered_ever {
+        fat_button_style_after_hover_out()
+    } else {
+        fat_button_style()
+    };
     uistate::draw_text_panel(
         r,
         lookups,
         l.back,
-        &fat_button_style(),
+        &back_style,
         &crate::lang::text("UI.Back"),
         mouse_text_width(r, lookups, &crate::lang::text("UI.Back")),
-        in_rect(mouse, l.back),
+        back_hover,
     );
     uistate::draw_text_panel(
         r,
         lookups,
         l.create,
-        &fat_button_style(),
+        &create_style,
         &crate::lang::text("UI.Create"),
         mouse_text_width(r, lookups, &crate::lang::text("UI.Create")),
-        in_rect(mouse, l.create),
+        create_hover,
     );
 
     // The hover tooltip (`:1980-1993`): the hovered element's string at the
@@ -3544,6 +3763,12 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
                     return tooltip_for(target);
                 }
             }
+            // The preview-armour row's tooltips (`:1904-1922`).
+            for (k, _) in l.armor_buttons.iter().enumerate() {
+                if in_rect(mouse, l.armor_buttons[k]) {
+                    return tooltip_for(HoverTarget::PreviewArmor(k));
+                }
+            }
             // W4-e10 — the voice row's tooltips (`:1924-1939`), in the C#'s
             // last-match-wins order: pitch (aimed) < prev < next < play. The
             // rects do not overlap, so the order only pins the seam.
@@ -3586,18 +3811,24 @@ fn draw_info_menu(
         draw_spliced_base(r, lookups, lookups.cc_panel_border, l.info_name, [1.0; 4]);
     }
     let title_w = mouse_text_width(r, lookups, &name_title());
-    let cy = l.info_name[1] + l.info_name[3] * 0.5;
-    border_string(r, lookups, l.info_name[0] + 10.0, cy - 8.0, [1.0; 4], &name_title());
+    // `UIText` VAlign .5 in the 40 px plate: `(40 - 16*1) * .5 = 12`, then
+    // `DrawSelf`'s `-2 * scale` pen lift (`UIText.cs:138,155`) -> +10.
+    let text_y = l.info_name[1] + 10.0;
+    border_string(r, lookups, l.info_name[0] + 10.0, text_y, [1.0; 4], &name_title());
     let (value, tint) = if state.draft.name.is_empty() {
         (name_empty(), color::tint([128, 128, 128, 255])) // Gray (`SetContents`)
     } else {
         (state.draft.name.clone(), [1.0; 4])
     };
+    // `SetContents` (`UICharacterNameButton.cs:98`): `_text.Left =
+    // _title.GetInnerDimensions().Width + DistanceFromTitleToOption`. The
+    // title's own `Left 10` (ctor `:48`) is already baked into the plate, so
+    // the value starts at plate.x + measuredTitle + 20 — not +10 + title + 20.
     border_string(
         r,
         lookups,
-        l.info_name[0] + 10.0 + title_w + 20.0,
-        cy - 8.0,
+        l.info_name[0] + title_w + 20.0,
+        text_y,
         tint,
         &value,
     );
@@ -3628,14 +3859,15 @@ fn draw_info_menu(
             draw_spliced_base(r, lookups, lookups.cc_panel_border, rect, [1.0; 4]);
         }
         // The row's title `UIText` (`UIDifficultyButton.cs:38-44`): 0.9 scale,
-        // `Top 5`, centred.
+        // `Top 5`, VAlign 0, centred horizontally in the width-10 inner box;
+        // `DrawSelf` lifts the pen `2*0.9` (`UIText.cs:138`) -> +3.2.
         let title = difficulty_titles(k);
         let w = hud_text_width(r, lookups, &title, 0.9);
         hud_text(
             r,
             lookups,
             rect[0] + (rect[2] - w) * 0.5,
-            rect[1] + 5.0,
+            rect[1] + 5.0 - 2.0 * 0.9,
             0.9,
             [1.0; 4],
             &title,
@@ -3668,10 +3900,20 @@ fn draw_info_menu(
         difficulty_wrap_width(l),
         crate::lang::active_culture(),
     );
+    // `UIText.TextOriginX` defaults to 0.5 (`UIText.cs:84`): `DrawSelf` shifts
+    // the whole layout by `(innerWidth - textSize.X) * 0.5` (`:154`), where
+    // `textSize.X` is the wrapped block's widest line. The port paints the
+    // wrapped rows from one x, so the widest line centres inside the 20 px
+    // padded highlight and every shorter line shares that left edge.
+    let max_line_w = wrapped
+        .split('\n')
+        .map(|line| hud_text_width(r, lookups, line, 1.0))
+        .fold(0.0_f32, f32::max);
+    let desc_inner_w = difficulty_wrap_width(l);
     hud_text(
         r,
         lookups,
-        l.info_highlight[0] + 20.0,
+        l.info_highlight[0] + 20.0 + (desc_inner_w - max_line_w) * 0.5,
         difficulty_text_y(l),
         1.0,
         [1.0; 4],
@@ -3706,9 +3948,10 @@ fn draw_hsl_menu(
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    // The live `_currentColorHSL` — re-derived from the draft colour the way
-    // `SelectColorPicker` seeds it (`:1834-1859`).
-    let hsl = rgb_to_hsl_scaled(state.draft.color_of(color_id).unwrap_or([255; 4]));
+    // The retained `_currentColorHSL` (`:165`): written component-wise by the
+    // bars and seeded by `SelectColorPicker`; never re-derived from the draft
+    // RGB, whose 8-bit quantisation would drift the untouched knobs.
+    let hsl = state.color_hsl;
 
     for k in 0..3 {
         let [right_x, centre_y] = l.hsl_sliders[k];
@@ -3775,11 +4018,13 @@ fn draw_hsl_menu(
     );
     let hex = hex_text(state.draft.color_of(color_id).unwrap_or([255; 4]));
     let w = mouse_text_width(r, lookups, &hex);
+    // `UIText` VAlign .5 in the 32 px hex panel: `(32 - 16)*.5 = 8`, then the
+    // `-2 * scale` pen lift (`UIText.cs:138,155`) -> +6.
     hud_text(
         r,
         lookups,
         l.hsl_hex_panel[0] + (l.hsl_hex_panel[2] - w) * 0.5,
-        l.hsl_hex_panel[1] + (l.hsl_hex_panel[3] - 14.0) * 0.5,
+        l.hsl_hex_panel[1] + 6.0,
         1.0,
         [1.0; 4],
         &hex,
@@ -3832,6 +4077,13 @@ fn draw_hairstyles_menu(
     let head_assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
     let colors = PreviewColors::from(&state.draft);
     let grid = hair_scrolled_grid(l, state.hair_scroll);
+    // `SkipRenderingContent(i)` (`UICharacterCreation.cs:299`) sets each
+    // button's `_framesToSkip = i`; `DrawSelf` decrements once per frame and
+    // returns before `DrawPlayerHead` while it is positive
+    // (`UIHairStyleButton.cs:65-69`). One menu frame counter is the same
+    // stagger: button `i` draws its head once the counter has passed `i`.
+    state.hair_content_frame = state.hair_content_frame.saturating_add(1);
+    let content_frame = state.hair_content_frame;
     for (i, hair) in HAIRSTYLES.iter().enumerate() {
         let rect = hair_button(grid, i);
         let hair_tex = hair_sheet_name(*hair).and_then(|name| sheet_tex(r, &name));
@@ -3841,6 +4093,7 @@ fn draw_hairstyles_menu(
             rect,
             state.draft.hair == *hair,
             in_rect(mouse, rect),
+            content_frame > i as u32,
             &head_assets,
             &colors,
             *hair,
@@ -3912,6 +4165,14 @@ fn draw_cloth_styles_menu(
         let assets = variant_player_assets(r, *style, hair);
         let anchor = preview_anchor(cloth_style_preview_rect(rect));
         let row = if hovered { animated_frame_row(time) } else { 0 };
+        // `PreparePreview_ClothStyle` runs after the `Draw` swap to
+        // `ClothStyleId` (`UIClothStyleButton.cs:52-58`), so
+        // `UpdatePreviewItems` picks the armour set by the STYLE's gender.
+        let style_armor = if is_male(*style) {
+            state.male_armor
+        } else {
+            state.female_armor
+        };
         draw_character_preview(
             r,
             &assets,
@@ -3919,6 +4180,7 @@ fn draw_cloth_styles_menu(
             anchor,
             1.0,
             row,
+            style_armor,
             &colors,
             cloth_style_flip(*style),
             !is_male(*style),
@@ -4009,8 +4271,13 @@ fn draw_cloth_styles_menu(
     // `UIText.DrawSelf`'s `-2f * textScale` Y lift (`UIText.cs:138`).
     let number = voice_number(state.draft.voice_variant).to_string();
     let nw = hud_text_width(r, lookups, &number, 0.85);
-    let nh = super::text::line_height(lookups) * 0.85;
-    let nx = l.voice_button[0] + l.voice_button[2] - 12.0 - nw * 0.5;
+    // `UIText` non-wrapped height is the fixed `16*scale` (`UIText.cs:186`).
+    let nh = 16.0 * 0.85;
+    // HAlign 1 + Left -12 (`:494-498`): the element's RIGHT edge is
+    // `button.right - 12`; the element width equals the measured text width,
+    // so `TextOriginX .5` is a no-op and the pen starts one text width left
+    // of that edge (not centred on it).
+    let nx = l.voice_button[0] + l.voice_button[2] - 12.0 - nw;
     let ny = l.voice_button[1] + l.voice_button[3] - 6.0 - nh - 2.0 * 0.85;
     // `ShadowColor = Color.Black * 0.3` (`:499`): `DrawColorCodedStringShadow`
     // at spread 1.5 (`UIText.cs:158`) — the four ±1.5 side passes
@@ -4820,14 +5087,14 @@ mod tests {
         // `Click_PasteHex` (`:1337-1347`) through `ApplyPendingColor`'s picker
         // switch (`:1137-1163`).
         let mut draft = NewPlayerDraft::new();
-        assert!(paste_hex(&mut draft, 3, "#D75A37"));
+        assert!(paste_hex(&mut draft, 3, "#D75A37").is_some());
         assert_eq!(draft.hair_color, hsl_to_rgb_scaled(parse_hex_color("#D75A37").unwrap()));
         // A junk clipboard is a no-op (`GetHexColor` returned false).
-        assert!(!paste_hex(&mut draft, 4, "not a colour"));
+        assert!(paste_hex(&mut draft, 4, "not a colour").is_none());
         assert_eq!(draft.eye_color, NewPlayerDraft::new().eye_color);
         // A non-colour category cannot take a colour (`ApplyPendingColor`'s
         // default): nothing changes.
-        assert!(paste_hex(&mut draft, 1, "#FFFFFF"));
+        assert!(paste_hex(&mut draft, 1, "#FFFFFF").is_some());
         assert_eq!(draft.skin_variant, 0);
     }
 
@@ -5228,6 +5495,7 @@ mod tests {
         let l = layout(SCREEN, 40.0);
         let mut state = CreationState::new();
         state.category = 3; // HairColor -> the HSL menu.
+        select_color_picker(&mut state, 3);
         let before = state.draft.hair_color;
         // A press outside the bars latches nothing.
         hsl_sliders_update(&l, &mut state, Vec2::new(10.0, 10.0), true);
@@ -5255,6 +5523,7 @@ mod tests {
         // The saturation row over the default skin colour.
         let mut state = CreationState::new();
         state.category = 5; // Skin
+        select_color_picker(&mut state, 5);
         let before = state.draft.skin_color;
         let (_, hit1) = hsl_slider_rects(l.hsl_sliders[1][0], l.hsl_sliders[1][1]);
         let mid1 = Vec2::new(hit1[0] + hit1[2] * 0.5, hit1[1] + 1.0);
@@ -5473,13 +5742,53 @@ mod tests {
         assert_eq!(click_at(&l, 1, at(l.voice_prev)), Click::VoicePrev);
         assert_eq!(click_at(&l, 1, at(l.voice_next)), Click::VoiceNext);
         assert_eq!(click_at(&l, 1, at(l.voice_button)), Click::VoicePlay);
+        // The pitch `UIColoredSlider` has no Height (`:505-517`), so its
+        // element rect is 0 px tall and `Click_VoicePitch` can never fire; the
+        // bar only drives the draw-side drag latches.
         let (_, hit) = voice_pitch_rects(l.voice_pitch);
-        assert_eq!(click_at(&l, 1, at(hit)), Click::VoicePitch);
+        assert_eq!(click_at(&l, 1, at(hit)), Click::None);
         // The voice row is only live over ClothStyles (category 1); over
         // Info that point falls on the overlapping Mediumcore difficulty
         // row (the two menus share the column, `UIElement.GetElementAt`'s
         // tree walk only sees the live page).
         assert_eq!(click_at(&l, 0, at(l.voice_button)), Click::Difficulty(1));
+    }
+
+    #[test]
+    fn k4_armor_row_clicks_and_cues_route_the_five_buttons() {
+        // `MakeClothStylesMenu`'s `_previewArmorButton[0..4]` (`:348-390`) in
+        // layout order, each `EquipArmor*` playing 12 (`:532-599`).
+        let l = layout(SCREEN, 0.0);
+        let at = |r: [f32; 4]| Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        for (k, rect) in l.armor_buttons.iter().enumerate() {
+            let click = click_at(&l, 1, at(*rect));
+            assert_eq!(click, Click::Armor(k));
+            assert_eq!(click_cue(click), Some(12), "armour button {k}");
+        }
+        // Layout order maps through the handler census; Hallowed is handler 4,
+        // Silver 2, Formal 5, Swimming 6 and None 0.
+        assert_eq!(ARMOR_LAYOUT_HANDLERS, [0, 4, 2, 5, 6]);
+        assert_eq!(armor_assignment(ARMOR_LAYOUT_HANDLERS[4], false), (237, 5646, 5647));
+    }
+
+    #[test]
+    fn k4_select_color_picker_seeds_the_retained_hsl() {
+        // `SelectColorPicker` (`:1834-1859`): every colour picker click
+        // re-seeds `_currentColorHSL` from that category's colour. Dragging
+        // hue then rewrites only X; Y/Z keep the seed instead of being
+        // re-derived from the quantised RGB.
+        let l = layout(SCREEN, 0.0);
+        let mut s = CreationState::new();
+        s.category = 5; // Skin
+        select_color_picker(&mut s, 5);
+        assert_eq!(s.color_hsl, rgb_to_hsl_scaled(s.draft.skin_color));
+        let seeded = s.color_hsl;
+        let (_, hit) = hsl_slider_rects(l.hsl_sliders[0][0], l.hsl_sliders[0][1]);
+        let drag = Vec2::new(hit[0] + hit[2] * 0.75, hit[1] + 1.0);
+        hsl_sliders_update(&l, &mut s, drag, true);
+        assert!((s.color_hsl[0] - 0.75).abs() < 1e-6);
+        assert_eq!(s.color_hsl[1], seeded[1]);
+        assert_eq!(s.color_hsl[2], seeded[2]);
     }
 
     #[test]
