@@ -62,6 +62,7 @@ pub(crate) fn draw(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    ui_scale: f32,
 ) {
     let Some(p) = player else { return };
     // `:63253` — the overhead arms only while the timer runs and the
@@ -72,7 +73,10 @@ pub(crate) fn draw(
     let msg = &p.chat_overhead;
     let (w, h) = text_wrap_size(lookups, &msg.text);
     let size = Vec2::new(w, h);
-    let anchor = chat_draw_position(p, camera, zoom, screen);
+    let mut anchor = chat_draw_position(p, camera, zoom, screen);
+    // `chat_draw_position`'s `-2` is physical px; this pass rides the scaled
+    // `ui` batch, so compensate to `-2 / UIScale` (the review's <=1.6 px).
+    anchor.y += 2.0 - 2.0 / ui_scale.max(1e-6);
     let pos = overhead_origin(anchor, size);
     let c = [
         msg.color[0] as f32 / 255.0,

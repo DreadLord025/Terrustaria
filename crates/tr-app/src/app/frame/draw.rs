@@ -3739,7 +3739,7 @@ impl App {
                             // in the prepare block above; the tile pass tints
                             // `(byte)(255*mapOverlayAlpha)` (`:55568`).
                             let (overlay_offset, num5, alpha) =
-                                m.draw_overlay(renderer, world, ui_screen, view_center);
+                                m.draw_overlay(renderer, world, ui_screen, view_center, ui_scale);
                             // `Main.cs:55619-55625`: the icon draw scale
                             // `num37 = (num5*0.2*2+1)/3` capped at 1. The
                             // overlay branch now rides the same logical

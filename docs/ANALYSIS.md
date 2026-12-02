@@ -5677,18 +5677,32 @@ Two deliberate deviations remain, recorded here rather than silently:
   logical `p` lands on `p*S` physical pixels); HUD `OverflowHidden` scissor rects
   scale with it.
   The **input half matches** (`PlayerInput.SetZoom_UI`/`SetZoom_Scaled`):
-  `App::hud_ui_scale`/`hud_screen_size`/`hud_pointer` divide and truncate the
-  pointer, and the in-world HUD hit tests (hotbar, inventory/chest/bank/craft,
-  shop, minimap, achievements/debug, builder toggles, craft scrollbar) plus
-  `App::main_m_h` read that logical space. World-space calls stay raw
-  (`SetZoom_World`): the fullscreen map, the chest-tile open, the housing
-  banner kick-out and the carried housing head. World-anchored interface
-  elements that draw inside the scaled `ui` range (chat overhead,
-  emote/NPC/sign bubbles, breath bubbles, the world-hover ray) receive
-  `zoom / UIScale`, so the batch's `*S` reproduces the physical `Game` matrix;
-  the style-2 map overlay lays out on the logical grid with its
-  `map`/`map_back` ranges scaled too. The fullscreen map remains a physical
-  run (its own `UIScaleMatrix` call site).
+  `App::hud_ui_scale`/`hud_screen_size`/`hud_pointer` divide the pointer (the
+  fraction is kept: C# casts `SetZoom_Scaled` to `int`, but the port's f32
+  round-trip loses a whole pixel at a clamped scale, so the fractional logical
+  pointer is the recorded deviation), and every in-world interface hit test
+  reads that logical space: hotbar, inventory grid/equipment/trash, chest,
+  bank, shop, crafting (incl. the scrollbar and nearby toggle), minimap,
+  Journey/Creative powers, IngameOptions and manage-controls, achievements/
+  debug/debug-loadouts overlays, the reforge button, builder/wiring toggles,
+  the bestiary button/search `grid_capacity`, the debug panel and
+  `App::main_m_h`. World-space calls stay raw (`SetZoom_World`): the
+  chest-tile open, the housing banner kick-out and the carried housing head.
+  World-anchored interface elements that draw inside the scaled `ui` range
+  (chat overhead, emote/NPC/sign bubbles, breath bubbles, the world-hover ray)
+  receive `zoom / UIScale` (the chat overhead's physical `-2` becomes `-2/S`),
+  so the batch's `*S` reproduces the physical `Game` matrix; the style-2 map
+  overlay lays out on the logical grid with its `map`/`map_back` ranges scaled
+  and its stored physical `overlay_scale` divided by `S` at the draw site
+  (`num37` then stays the unscaled C# base so the icon `*S` is physical).
+  The fullscreen map is a `SetZoom_Unscaled` + `Matrix.Identity` run
+  (`Main.cs:62154`, `:55322-55325`), so it and the port's close-button
+  post-map UI stay in physical pixels — at `S != 1` that button is a recorded
+  `1:1` deviation (the C# post-map UI is logical, `:56012-56024`), because the
+  whole fullscreen-map frame runs with `ui_scale = 1`.
+  `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
+  again after the tooltips/boss bar, and again in the fancy-UI arm
+  (`IngameFancyUI.cs:220-223`).
   `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
   again after the tooltips/boss bar, and again in the fancy-UI arm
   (`IngameFancyUI.cs:220-223`).

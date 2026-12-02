@@ -1017,7 +1017,7 @@ pub fn draw_hud(
     // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
     // overheads draw under `UIScaleMatrix` before the combat text — the
     // port's local-player half (`ui::chat_overhead`, W4-d121).
-    chat_overhead::draw(r, lookups, player, camera, zoom, screen);
+    chat_overhead::draw(r, lookups, player, camera, zoom, screen, ui_scale);
 
     if hide_ui {
         // The two layer-1_1 passes, then the layer-8 stop: nothing else of

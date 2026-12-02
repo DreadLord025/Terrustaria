@@ -228,8 +228,12 @@ impl App {
         // visible (`playerInventory || ingameOptionsWindow || dead`) because the
         // inventory's accessory column reads the latch.
         if self.inventory_open || self.ingame_options.open {
-            let (sw, sh) = self.screen_size();
-            let (m_h, mouse) = (self.main_m_h(), self.mouse_pos);
+            // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
+            // (`Main.cs:62403` -> `DrawInterface`): the button layout and
+            // hover read the logical interface screen/pointer, not the raw
+            // backbuffer (review confirm P1).
+            let (sw, sh) = self.hud_screen_size();
+            let (m_h, mouse) = (self.main_m_h(), self.hud_pointer());
             let dead = self.player.as_ref().is_some_and(|p| p.dead);
             // W4-g22 — the previous frame's `Main.mouseExit` latch: the C#'s
             // `ref mouseOver` reads last frame's value at `:45599`.
@@ -301,6 +305,17 @@ impl App {
     /// never shows).
     ///
     /// Yields `(screen, m_h)` — both are consumed deep in the draw half.
+    /// `FocusHelper`'s OS-pointer rule for the in-world frame: hidden while
+    /// the game draws its own pointer. `Main.hideUI` does NOT restore the OS
+    /// pointer — `Main.DrawPendingMouseText` (`Main.cs:45021-45035`) still
+    /// draws the game cursor after the layer-8 stop, so keeping the OS arrow
+    /// visible would show both (and put the arrow in F11 screenshots). The
+    /// fullscreen map also keeps it hidden (`Main.cs:56037-56040`,
+    /// `:62160-62164`).
+    fn in_world_os_cursor_hidden(&self) -> bool {
+        self.menu.is_none() && self.front.is_none() && !crate::env::no_hud()
+    }
+
     fn frame_shared_setup(&mut self, dt: f32) -> (Vec2, f32) {
         // The fullscreen map's pylon marker click reads the left-press edge
         // in the DRAW (`TeleportPylonsMapLayer.cs:83`), which runs after the
@@ -336,16 +351,7 @@ impl App {
         // pointer is hidden exactly while that draw runs and restored on the
         // mouse-driven screens; the C# read of `Main.instance.IsMouseVisible`
         // itself is focus-only (`FocusHelper.cs:160-163`), not fullscreen-only.
-        let in_world_cursor = self.menu.is_none()
-            && self.front.is_none()
-            && !crate::env::no_hud()
-            // `Main.hideUI` hides the game cursor (layer 36 is after the
-            // layer-8 check) — the OS pointer stays hidden while focused
-            // (`FocusHelper.cs:160-163`), so the screenshot has no cursor.
-            // The fullscreen map is NOT excluded: `Main.Draw` draws the game
-            // cursor over it (`Main.cs:56037-56040`, `:62160-62164`), so the
-            // OS pointer must stay hidden there too (the bug's twin cursors).
-            && !self.hide_ui;
+        let in_world_cursor = self.in_world_os_cursor_hidden();
         // `FocusHelper.UpdateFocus` hides the OS pointer only while the window
         // is the selected application (`:152-163`); unfocused it comes back
         // (`:156`). The front arm keeps that focus gate (the in-world arm's
@@ -798,6 +804,23 @@ mod tests {
             Some(&FrontScreen::CharSelect),
             false
         ));
+    }
+
+    /// The confirm P2 witness: F11 (`hideUI`) must NOT restore the OS
+    /// pointer — the game cursor still draws in `DrawPendingMouseText`, so
+    /// both would show (and the arrow would land in F11 screenshots).
+    #[test]
+    fn the_f11_hide_ui_keeps_hiding_the_os_pointer() {
+        let mut app = in_world_app();
+        app.hide_ui = true;
+        assert!(
+            app.in_world_os_cursor_hidden(),
+            "F11 must keep the OS arrow hidden"
+        );
+        app.hide_ui = false;
+        assert!(app.in_world_os_cursor_hidden());
+        app.front = Some(FrontScreen::CharSelect);
+        assert!(!app.in_world_os_cursor_hidden(), "front screens restore it");
     }
 
     /// The world-branch sequence, transcribed from the C#:

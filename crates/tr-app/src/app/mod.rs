@@ -3886,7 +3886,7 @@ impl App {
         // here (the per-frame head) so the scale/cooldown update below reads
         // the live latch.
         let hovered = self.reforge_slot.kind > 0
-            && crate::ui::inventory::reforge_button_hit(self.mouse_pos);
+            && crate::ui::inventory::reforge_button_hit(self.hud_pointer());
         if hovered && !self.mouse_reforge {
             crate::chest::play_menu_sound(self, 12); // `:41652-41655`
         }
@@ -4956,7 +4956,7 @@ impl App {
             bar.set_contents(&next, false);
             bar.search_string.clone()
         };
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         self.bestiary_ui
             .on_search_changed(&contents, &self.bestiary, Vec2::new(sw, sh));
         self.bestiary_selected = None;
@@ -4975,7 +4975,7 @@ impl App {
             bar.set_contents(&next, false);
             bar.search_string.clone()
         };
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         self.bestiary_ui
             .on_search_changed(&contents, &self.bestiary, Vec2::new(sw, sh));
         self.bestiary_selected = None;

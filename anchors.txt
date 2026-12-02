@@ -3082,5 +3082,5 @@ crates/tr-app/src/ui/mod.rs|chrome::draw_defense_counter(r, lookups, dx, dy, def
 crates/tr-app/src/ui/resources.rs|ui_heart2|K10-5 - the gold Heart2 Life-Fruit hearts (ClassicPlayerResourcesDisplaySet.cs:112-119)
 crates/tr-render/src/sprite.rs|pub fn ui_scale_globals|K10-6 - Main.UIScale transforms the HUD/interface and minimap ranges (globals zoom=S, cam=screen/2S; scaled clip)
 crates/tr-app/src/app/frame/draw.rs|// K10-7: the vanilla|K10-7 - the cursor is re-painted after the fancy-UI overlays and layer-13 popups
-crates/tr-app/src/app/mod.rs|pub(crate) fn hud_ui_scale|K10-6 review P1 - the logical HUD input space (SetZoom_UI pointer/screen, truncating hud_pointer) drives every in-world HUD hit test and main_m_h
+crates/tr-app/src/app/mod.rs|pub(crate) fn hud_ui_scale|K10-6 review P1 - the logical HUD input space (SetZoom_UI pointer/screen, fractional hud_pointer) drives every in-world HUD hit test and main_m_h
 crates/tr-app/src/ui/mod.rs|Main.DrawPendingMouseText|K10-6 review P2 - the pending mouse-text tail cursor (drawn over tooltips/boss bar) plus the fancy-UI re-paint

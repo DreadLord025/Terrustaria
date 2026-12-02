@@ -1431,8 +1431,16 @@ impl WorldMap {
         world: &World,
         screen: Vec2,
         center_tile: [f32; 2],
+        ui_scale: f32,
     ) -> ([f32; 2], f32, f32) {
-        let q = map_overlay_quad(center_tile, self.overlay_scale, screen, world);
+        // The style-2 overlay is a physical (`Matrix.Identity` + `SetZoom_World`)
+        // pass in C# (`Main.cs:55318-55321`, `:62228-62235`), but this branch
+        // now draws inside the scaled logical `map` batch. Dividing the stored
+        // physical px/tile scale by `Main.UIScale` makes the batch's `*S`
+        // reproduce the exact physical quad; the icons consume the same
+        // logical `scale` and keep their `num37` physical sizing.
+        let scale = self.overlay_scale / ui_scale.max(1e-6);
+        let q = map_overlay_quad(center_tile, scale, screen, world);
         // `:55568`: the `(byte)` cast truncates — the port's `as u32`
         // matches (post-clamp `0.01..1` keeps the product inside `2..255`).
         let b = (255.0 * self.overlay_alpha) as u32;
@@ -1447,13 +1455,10 @@ impl WorldMap {
         // `mapPosition = Vector2.Zero`. `num` carries the `+num6*num5`
         // 10-tile inset (`:55577`, inside `map_origin`), so the icon offset
         // is the inset-free map origin: subtract the inset ONCE.
-        let origin = map_origin(center_tile, self.overlay_scale, screen);
+        let origin = map_origin(center_tile, scale, screen);
         (
-            [
-                origin[0] - 10.0 * self.overlay_scale,
-                origin[1] - 10.0 * self.overlay_scale,
-            ],
-            self.overlay_scale,
+            [origin[0] - 10.0 * scale, origin[1] - 10.0 * scale],
+            scale,
             a,
         )
     }
@@ -2810,6 +2815,29 @@ mod tests {
         assert_eq!(overlay_scale_clamp(1600.0, 4200, 2.0, 2.5), 2.5);
         // Inverted range (tiny zoom): the cap if runs LAST (`:55555`).
         assert_eq!(overlay_scale_clamp(1600.0, 100, 0.01, 2.5), 0.16);
+    }
+
+    /// Confirm P1 witness: the style-2 overlay is a physical `Matrix.Identity`
+    /// pass in C# (`Main.cs:55318-55321`) but the port draws it in the scaled
+    /// logical `map` batch. `overlay_scale / S` at the logical screen must
+    /// reproduce the physical quad exactly (`*S`), or the overlay grows by S.
+    #[test]
+    fn w4_e18_the_scaled_style2_quad_reproduces_the_physical_quad() {
+        let w = test_world();
+        let center = [w.width as f32 * 0.5, w.height as f32 * 0.5];
+        let screen = Vec2::new(1280.0, 720.0);
+        let (scale, s) = (2.5f32, 1.2f32);
+        let physical = map_overlay_quad(center, scale, screen, &w);
+        let logical = map_overlay_quad(center, scale / s, screen / s, &w);
+        for i in 0..4 {
+            assert!(
+                (logical.dest[i] * s - physical.dest[i]).abs() < 1e-3,
+                "dest[{i}] logical={} physical={}",
+                logical.dest[i],
+                physical.dest[i]
+            );
+        }
+        assert_eq!(logical.uv, physical.uv);
     }
 
     /// W4-e18 D18 draw arm (written, not run - code-only): the style-2

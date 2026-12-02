@@ -7384,9 +7384,10 @@ mod tests {
 
     /// K10-6 review P1-a: at an applied `Main.UIScale > 1` the HUD pointer
     /// is `physical / scale`, so the hit tests follow the drawn (logical)
-    /// grid instead of the raw backbuffer pixels. 1600x900 clamps the slider
-    /// to 1.5 (the same clamp `settings::ui_scale_max` applies at 1920x1080
-    /// for S=1.8).
+    /// grid instead of the raw backbuffer pixels. The headless `screen_size`
+    /// fallback is 1280x720 (`world_sim/camera.rs`), so `applied_ui_scale`
+    /// clamps the slider to 1.2 (the same clamp `settings::ui_scale_max`
+    /// applies at 1920x1080 for S=1.8).
     #[test]
     fn the_hud_hit_tests_follow_the_scaled_pointer() {
         let mut app = inv_app();
@@ -7416,6 +7417,50 @@ mod tests {
         let (sw, sh) = app.hud_screen_size();
         assert!((sw - pw / scale).abs() < 1e-3);
         assert!((sh - ph / scale).abs() < 1e-3);
+    }
+
+    /// Confirm P1 witness: the Settings button's per-frame layout (the same
+    /// `refresh_button` the draw/hit read) must use the logical interface
+    /// screen. `Main.cs:45513-45527` runs under `SetZoom_UI`; at S>1 the
+    /// physical layout sits a different place and misses the logical pointer.
+    #[test]
+    fn the_settings_button_layout_and_hit_use_the_logical_screen() {
+        let mut app = inv_app();
+        app.settings.ui_scale = app.settings.ui_scale.max(1.5);
+        let scale = app.hud_ui_scale();
+        assert!(scale > 1.0);
+        let (lw, lh) = app.hud_screen_size();
+        let (pw, ph) = app.screen_size();
+        let measure = (120.0, 34.0, 1.0);
+        let logical = crate::ui::ingame_options::button_layout(
+            Vec2::new(lw, lh),
+            0.0,
+            false,
+            false,
+            0,
+            false,
+            measure,
+        );
+        let physical = crate::ui::ingame_options::button_layout(
+            Vec2::new(pw, ph),
+            0.0,
+            false,
+            false,
+            0,
+            false,
+            measure,
+        );
+        assert_ne!(logical.pos, physical.pos);
+        app.mouse_pos = Vec2::new(logical.pos[0], logical.pos[1]) * scale;
+        assert!(logical.hit(app.hud_pointer()), "the logical layout hits");
+        assert!(
+            !physical.hit(app.hud_pointer()),
+            "the physical layout would miss"
+        );
+        // The frame's per-frame refresh is wired to the same helpers.
+        let frame_src = include_str!("frame.rs");
+        let needle = ["(self.main_m_h(), self.", "hud_pointer())"].concat();
+        assert!(frame_src.contains(needle.as_str()));
     }
 
     /// W4-d85 row 7 — `UIDebugCommandItem.LeftClick` (`:106-112`): the row
