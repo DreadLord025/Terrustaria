@@ -514,6 +514,12 @@ pub mod id {
     /// (`MessageBuffer.cs:4122-4133`); sent at `WorldGen.cs:48373-48376`
     /// (the 485 statue-break 582 spawns).
     pub const TAMPER_WITH_NPC: u8 = 131;
+    /// `132 PlayLegacySound` (`MessageID.cs:278`) — `NetSoundInfo`:
+    /// `Vector2` position, `(ushort)` sound index, the gated
+    /// `(int)` style / `(float)` volume / `(float)` pitch
+    /// (`NetMessage.cs:21-52`, `:1542-1544`); the client plays it
+    /// (`MessageBuffer.cs:4134-4146`), the host ignores it. L7-9.
+    pub const PLAY_LEGACY_SOUND: u8 = 132;
     /// `136 SyncCavernMonsterType` (`MessageID.cs:286`) — the 2×3
     /// `NPC.cavernMonsterType` grid as six `(ushort)`s, row-major
     /// (`NetMessage.cs:1572-1582`, `NPC.cs:6585`/`:95268`); the client
@@ -955,7 +961,8 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 /// A `NetworkText` in the wire's literal mode (`NetworkText.cs:65-70`:
 /// mode byte + the string; the substitution list is written for the other
 /// modes only). The port has no keyed-text network layer yet, so every
-/// message we send is a literal.
+/// message we send is a literal; on read the non-literal substitution list
+/// is consumed recursively so the following field stays aligned (L7-7).
 #[derive(Clone, Debug, PartialEq)]
 pub struct NetText(pub String);
 
@@ -965,16 +972,74 @@ impl NetText {
     pub fn write_to(self, w: NetWriter) -> NetWriter {
         w.u8(0).str(&self.0)
     }
+    /// `NetworkText.Deserialize` (`NetworkText.cs:84-90` + `:103-113`):
+    /// mode, string, then — for every non-literal mode — a substitution
+    /// count byte and that many recursively serialized substitutions. The
+    /// port keeps the text; the list is consumed to keep the stream aligned
+    /// (`9 Status`, `107 SmartText`, `2 Disconnect` read the next field).
     pub fn read_from(r: &mut NetReader) -> Option<Self> {
         let mode = r.u8()?;
         let s = r.str()?;
-        if mode == 0 {
-            Some(Self(s))
-        } else {
-            // Keyed/format modes carry a substitution list we cannot resolve
-            // (NetworkText.cs:72-80): keep the literal we have, note the mode.
-            Some(Self(s))
+        if mode != 0 {
+            let count = r.u8()?;
+            for _ in 0..count {
+                let _ = Self::read_from(r)?;
+            }
         }
+        Some(Self(s))
+    }
+}
+
+/// `132 PlayLegacySound`'s `NetSoundInfo` (`NetMessage.cs:21-52`): the
+/// position, the `SoundID.SoundByIndex` key, and the three optional
+/// overrides (`-1`/`-1f` on the writer = absent, so the local style/volume/
+/// pitch applies). L7-9.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayLegacySound {
+    pub x: f32,
+    pub y: f32,
+    pub sound_index: u16,
+    pub style: Option<i32>,
+    pub volume: Option<f32>,
+    pub pitch: Option<f32>,
+}
+
+impl PlayLegacySound {
+    /// `NetSoundInfo.WriteSelfTo` (`NetMessage.cs:33-51`).
+    pub fn write_to(&self, w: NetWriter) -> NetWriter {
+        let mut b = BitsByte::new();
+        b.set(0, self.style.is_some());
+        b.set(1, self.volume.is_some());
+        b.set(2, self.pitch.is_some());
+        let mut w = w.f32(self.x).f32(self.y).u16(self.sound_index).bitsbyte(b);
+        if let Some(v) = self.style {
+            w = w.i32(v);
+        }
+        if let Some(v) = self.volume {
+            w = w.f32(v);
+        }
+        if let Some(v) = self.pitch {
+            w = w.f32(v);
+        }
+        w
+    }
+    /// `MessageBuffer.cs:4137-4144`'s reader.
+    pub fn read_from(r: &mut NetReader) -> Option<Self> {
+        let x = r.f32()?;
+        let y = r.f32()?;
+        let sound_index = r.u16()?;
+        let b = r.bitsbyte()?.0;
+        let style = if b & 0x01 != 0 { Some(r.i32()?) } else { None };
+        let volume = if b & 0x02 != 0 { Some(r.f32()?) } else { None };
+        let pitch = if b & 0x04 != 0 { Some(r.f32()?) } else { None };
+        Some(Self {
+            x,
+            y,
+            sound_index,
+            style,
+            volume,
+            pitch,
+        })
     }
 }
 
@@ -1183,6 +1248,12 @@ fn write_u7(buf: &mut Vec<u8>, mut v: u32) {
     buf.push(v as u8);
 }
 
+/// `BinaryWriter.Write(string)` — a 7-bit byte length then UTF-8 (`NetReader::str`).
+fn write_cs_string(buf: &mut Vec<u8>, s: &str) {
+    write_u7(buf, s.len() as u32);
+    buf.extend_from_slice(s.as_bytes());
+}
+
 /// Writes one frame. The frame from `NetWriter::finish` already carries its
 /// own `[u16 length][id][body]` header (`SendPacket` sends the shared buffer
 /// whose first two bytes are the length, `NetMessage.cs:1854-1858`), so the
@@ -1222,23 +1293,38 @@ fn read_frame(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
 pub const SECTION_W: i32 = 200;
 pub const SECTION_H: i32 = 150;
 
-/// The tile → section mapping (`Netplay.GetSectionX`).
+/// The tile → section mapping (`Netplay.GetSectionX`, `Netplay.cs:770-777`:
+/// C# integer division truncates toward zero — NOT `div_euclid`; L7-11).
 pub fn section_x(tile_x: i32) -> i32 {
-    tile_x.div_euclid(SECTION_W)
+    tile_x / SECTION_W
 }
 
-/// `Netplay.GetSectionY`.
+/// `Netplay.GetSectionY` (`Netplay.cs:774-777`).
 pub fn section_y(tile_y: i32) -> i32 {
-    tile_y.div_euclid(SECTION_H)
+    tile_y / SECTION_H
 }
 
-/// The section grid dimensions for a world (`maxTilesX / 200`, rounded up).
+/// The section grid dimensions for a world (`Main.maxSectionsX = maxTilesX /
+/// 200`, `Main.cs:66792-66793`: floor, no round-up; L7-11). Vanilla world
+/// sizes divide exactly, so this is also the covering count for them.
 pub fn sections_x(world_w: i32) -> i32 {
-    (world_w + SECTION_W - 1) / SECTION_W
+    world_w / SECTION_W
 }
 
 pub fn sections_y(world_h: i32) -> i32 {
-    (world_h + SECTION_H - 1) / SECTION_H
+    world_h / SECTION_H
+}
+
+/// The port's streaming grid: the same section count but with the partial
+/// trailing strip included, so a miniature/test world whose size is not a
+/// 200 (or 150) multiple still streams every tile. For every vanilla world
+/// size this equals [`sections_x`]/[`sections_y`].
+pub fn covered_sections_x(world_w: i32) -> i32 {
+    (world_w.max(0) + SECTION_W - 1) / SECTION_W
+}
+
+pub fn covered_sections_y(world_h: i32) -> i32 {
+    (world_h.max(0) + SECTION_H - 1) / SECTION_H
 }
 
 // ===========================================================================
@@ -3975,6 +4061,10 @@ pub enum C2s {
     MassWireOperation(MassWireOperation),
     /// `154 Ping` - this client's RTT probe, no body (`Net/Ping.cs:31`).
     Ping,
+    /// `132 PlayLegacySound` - a client's sound relay request. The vanilla
+    /// host ignores it (`MessageBuffer.cs:4134-4146` is client-only), but
+    /// the body is decoded so the peer is not kicked (L7-9/L7-8).
+    PlayLegacySound(PlayLegacySound),
     /// `31 RequestChestOpen` - ask the host for a chest's contents
     /// (`Player.cs:32897`/`:33116`).
     ChestOpenRequest(ChestOpenRequest),
@@ -4324,6 +4414,9 @@ pub enum S2c {
     /// `154 Ping` - the server's echo back to the prober
     /// (`MessageBuffer.cs:4419-4423`), no body.
     Ping,
+    /// `132 PlayLegacySound` - a peer's positional sound
+    /// (`MessageBuffer.cs:4134-4146`). L7-9.
+    PlayLegacySound(PlayLegacySound),
     /// `97 AchievementNPCKilled` — the host's per-player kill credit
     /// (`MessageBuffer.cs:3558-3563`): one `(short)npcNetId`.
     NpcKilled { npc: i16 },
@@ -4751,6 +4844,7 @@ impl C2s {
             Self::GolfBallInCup(_) => id::GOLF_BALL_IN_CUP,
             Self::MassWireOperation(_) => id::MASS_WIRE_OPERATION,
             Self::Ping => id::PING,
+            Self::PlayLegacySound(_) => id::PLAY_LEGACY_SOUND,
             Self::ChestOpenRequest(_) => id::CHEST_OPEN_REQUEST,
             Self::ChestItem(_) => id::CHEST_ITEM,
             Self::ChestUpdates(_) => id::CHEST_UPDATES,
@@ -4902,6 +4996,7 @@ impl C2s {
                 }),
             Self::WorldRequest => w,
             Self::Ping => w,
+            Self::PlayLegacySound(s) => s.write_to(w),
             Self::ChestOpenRequest(c) => w.i16(c.x).i16(c.y),
             Self::ChestItem(c) => w
                 .i16(c.chest)
@@ -5328,6 +5423,7 @@ impl C2s {
             }
             id::WORLD_REQUEST => Self::WorldRequest,
             id::PING => Self::Ping,
+            id::PLAY_LEGACY_SOUND => Self::PlayLegacySound(PlayLegacySound::read_from(r)?),
             id::CHEST_OPEN_REQUEST => Self::ChestOpenRequest(ChestOpenRequest {
                 x: r.i16()?,
                 y: r.i16()?,
@@ -6045,6 +6141,7 @@ impl S2c {
             Self::NpcStrikeAck => id::NPC_STRIKE_ACK,
             Self::InitialSpawn => id::INITIAL_SPAWN,
             Self::Ping => id::PING,
+            Self::PlayLegacySound(_) => id::PLAY_LEGACY_SOUND,
             Self::NpcKilled { .. } => id::NPC_KILLED,
             Self::ProgressionEvent { .. } => id::PROGRESSION_EVENT,
             Self::PlayerActive { .. } => id::PLAYER_ACTIVE,
@@ -6367,6 +6464,7 @@ impl S2c {
             Self::Unknown15 => w,
             Self::InitialSpawn => w,
             Self::Ping => w,
+            Self::PlayLegacySound(s) => s.write_to(w),
             Self::NpcKilled { npc } => w.i16(*npc),
             Self::ProgressionEvent { event_id } => w.i16(*event_id),
             Self::PlayerActive { player_id, active } => w.u8(*player_id).u8(u8::from(*active)),
@@ -7107,6 +7205,7 @@ impl S2c {
             id::NPC_STRIKE_ACK => Self::NpcStrikeAck,
             id::INITIAL_SPAWN => Self::InitialSpawn,
             id::PING => Self::Ping,
+            id::PLAY_LEGACY_SOUND => Self::PlayLegacySound(PlayLegacySound::read_from(r)?),
             id::NPC_KILLED => Self::NpcKilled { npc: r.i16()? },
             id::PROGRESSION_EVENT => Self::ProgressionEvent {
                 event_id: r.i16()?,
@@ -8217,9 +8316,9 @@ impl TileRecord {
             out.push(self.paint);
         }
         if self.wall != 0 {
+            // `NetMessage.cs:2096-2106` — only the wall id and the gated
+            // colour; the C# has no wall-frame byte on the wire (L7-4).
             out.push((self.wall & 0xFF) as u8);
-            // The port extension: the C#'s `CopyFrom` covers it inside a run.
-            out.push(self.wall_frame);
         }
         if self.wall_paint != 0 {
             out.push(self.wall_paint);
@@ -8240,9 +8339,30 @@ impl TileRecord {
     }
 }
 
+/// One chest trailer entry (`NetMessage.cs:2208-2216`): the `Main.chest`
+/// slot, the anchor and the name. The contents travel via `31/32` on open,
+/// exactly like the C#.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockChest {
+    pub index: i16,
+    pub x: i16,
+    pub y: i16,
+    pub name: String,
+}
+
+/// One sign trailer entry (`NetMessage.cs:2217-2225`): the `Main.sign` slot,
+/// the anchor and the text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockSign {
+    pub index: i16,
+    pub x: i16,
+    pub y: i16,
+    pub text: String,
+}
+
 /// One section's tile snapshot — the C#'s `CompressTileBlock` body
 /// (`NetMessage.cs:1895-1904`: a raw-deflate stream with the rectangle
-/// header, then the records).
+/// header, then the records, then the chest/sign/TE trailer `:2208-2230`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TileBlock {
     pub x: i32,
@@ -8251,6 +8371,13 @@ pub struct TileBlock {
     pub h: i16,
     /// Exactly `w * h` records, row-major y-outer/x-inner.
     pub records: Vec<TileRecord>,
+    /// The section's chest names (L7-3).
+    pub chests: Vec<BlockChest>,
+    /// The section's sign texts (L7-3).
+    pub signs: Vec<BlockSign>,
+    /// The section's tile entities, save-form (`TileEntity.Write`,
+    /// `NetMessage.cs:2226-2230`).
+    pub tile_entities: Vec<tr_core::tile_entities::TileEntity>,
 }
 
 impl TileBlock {
@@ -8274,6 +8401,29 @@ impl TileBlock {
             }
             rec.write_into(&mut inner, (run - 1) as u32);
             i += run;
+        }
+        // The chest/sign/TE trailer (`NetMessage.cs:2208-2230`, L7-3).
+        inner.extend_from_slice(&(self.chests.len() as i16).to_le_bytes());
+        for c in &self.chests {
+            inner.extend_from_slice(&c.index.to_le_bytes());
+            inner.extend_from_slice(&c.x.to_le_bytes());
+            inner.extend_from_slice(&c.y.to_le_bytes());
+            write_cs_string(&mut inner, &c.name);
+        }
+        inner.extend_from_slice(&(self.signs.len() as i16).to_le_bytes());
+        for s in &self.signs {
+            inner.extend_from_slice(&s.index.to_le_bytes());
+            inner.extend_from_slice(&s.x.to_le_bytes());
+            inner.extend_from_slice(&s.y.to_le_bytes());
+            write_cs_string(&mut inner, &s.text);
+        }
+        inner.extend_from_slice(&(self.tile_entities.len() as i16).to_le_bytes());
+        for e in &self.tile_entities {
+            // `TileEntity.Write(writer, ent)` (`:2229`) — the save form
+            // (id included), matching `TileEntity::read` on the client.
+            let mut tw = tr_core::binio::Writer::new();
+            e.write(&mut tw);
+            inner.extend_from_slice(&tw.into_inner());
         }
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
         let _ = enc.write_all(&inner);
@@ -8301,8 +8451,11 @@ impl TileBlock {
         let want = (w as i32 * h as i32).max(0) as usize;
         let mut records: Vec<TileRecord> = Vec::with_capacity(want);
         while records.len() < want {
-            let rec = read_record(&mut b)?;
-            let repeat = match (rec_flags_inline::last_b() & 0xC0) >> 6 {
+            // The repeat count rides the same `b` byte the record decoded
+            // from (`MessageBuffer.cs:2413-2418`) — returned directly instead
+            // of a process-global stash (L7-13).
+            let (rec, b0) = read_record(&mut b)?;
+            let repeat = match (b0 & 0xC0) >> 6 {
                 0 => 0usize,
                 1 => b.u8()? as usize,
                 _ => b.u16()? as usize,
@@ -8314,34 +8467,57 @@ impl TileBlock {
                 }
             }
         }
+        // The chest/sign/TE trailer (`MessageBuffer.cs`'s
+        // `DecompressTileBlock_Inner` tail, `NetMessage.cs:2421-2455`).
+        let mut chests = Vec::new();
+        let chest_count = b.i16()?.max(0);
+        for _ in 0..chest_count {
+            chests.push(BlockChest {
+                index: b.i16()?,
+                x: b.i16()?,
+                y: b.i16()?,
+                name: b.str()?,
+            });
+        }
+        let mut signs = Vec::new();
+        let sign_count = b.i16()?.max(0);
+        for _ in 0..sign_count {
+            signs.push(BlockSign {
+                index: b.i16()?,
+                x: b.i16()?,
+                y: b.i16()?,
+                text: b.str()?,
+            });
+        }
+        let te_count = b.i16()?.max(0);
+        let mut tr = tr_core::binio::Reader::new(b.rest()?);
+        let mut tile_entities = Vec::with_capacity(te_count as usize);
+        for _ in 0..te_count {
+            tile_entities.push(tr_core::tile_entities::TileEntity::read(&mut tr)?);
+        }
         Some(Self {
             x,
             y,
             w,
             h,
             records,
+            chests,
+            signs,
+            tile_entities,
         })
     }
 }
 
-mod rec_flags_inline {
-    /// The last record's `b` byte, stashed by `read_record` for the repeat
-    /// count (the C# reads the count from the same flag byte).
-    pub static mut LAST_B: u8 = 0;
-    pub fn last_b() -> u8 {
-        unsafe { LAST_B }
-    }
-}
-
-/// Reads one record back (`NetMessage.cs:2259-2418`'s field order).
-fn read_record(b: &mut NetReader) -> Option<TileRecord> {
+/// Reads one record back (`NetMessage.cs:2259-2418`'s field order) and
+/// returns the leading `b` byte too — it carries the repeat count
+/// (`MessageBuffer.cs:2413-2418`). L7-13.
+fn read_record(b: &mut NetReader) -> Option<(TileRecord, u8)> {
     let b0 = b.u8()?;
     let b2 = if b0 & 0x01 != 0 { b.u8()? } else { 0 };
     let b3 = if b2 & 0x01 != 0 { b.u8()? } else { 0 };
     let b4 = if b3 & 0x01 != 0 { b.u8()? } else { 0 };
     // The frame pair's presence must be known before the payload is read.
     let frame_important = b4 & 0x01 != 0;
-    unsafe { rec_flags_inline::LAST_B = b0 };
     let mut rec = TileRecord {
         active: b0 & 0x02 != 0,
         kind: 0,
@@ -8378,8 +8554,9 @@ fn read_record(b: &mut NetReader) -> Option<TileRecord> {
         rec.paint = b.u8()?;
     }
     if b0 & 0x04 != 0 {
+        // `MessageBuffer.cs:2320-2327` — the wall id then the gated colour;
+        // there is no wall-frame byte (L7-4).
         rec.wall = b.u8()? as u16;
-        rec.wall_frame = b.u8()?;
     }
     if b3 & 0x10 != 0 {
         rec.wall_paint = b.u8()?;
@@ -8435,7 +8612,37 @@ fn read_record(b: &mut NetReader) -> Option<TileRecord> {
     if b4 & 0x10 != 0 {
         rec.fullbright_wall = true;
     }
-    Some(rec)
+    Some((rec, b0))
+}
+
+/// `SendTileSquare`'s send-side rectangle clamp (`NetMessage.cs:545-572`,
+/// L7-12): clamp the origin into `[w, maxTiles + w)` and its mirror on y,
+/// keeping the size. Returns `(x, y, w, h)` as the wire fields.
+pub fn clamp_tile_square(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    max_tiles_x: i32,
+    max_tiles_y: i32,
+) -> (i16, i16, u8, u8) {
+    let w = w.max(0);
+    let h = h.max(0);
+    let mut x = x;
+    let mut y = y;
+    if x < w {
+        x = w;
+    }
+    if x >= max_tiles_x + w {
+        x = max_tiles_x - w - 1;
+    }
+    if y < h {
+        y = h;
+    }
+    if y >= max_tiles_y + h {
+        y = max_tiles_y - h - 1;
+    }
+    (x as i16, y as i16, w as u8, h as u8)
 }
 
 /// A rectangle of tile changes — `SendTileSquare`'s body
@@ -8469,6 +8676,10 @@ impl SectionRange {
             if r.wall != 0 {
                 f1 |= 0x04;
             }
+            // `NetMessage.cs:589` gates the liquid flag on `Main.netMode ==
+            // 2` (a client's square is dry); every `20` the port builds comes
+            // from the host's `SendTileSquare`, so the host arm is the only
+            // one that can run (L7-12).
             if r.liquid != 0 {
                 f1 |= 0x08;
             }
@@ -8959,26 +9170,32 @@ impl Server {
         let clients_accept = clients.clone();
         let slots_accept = slots.clone();
         thread::spawn(move || {
-            let mut next_id: u32 = 1;
+            const FIRST_CLIENT_ID: u32 = 1;
+            // `Main.maxNetPlayers = 255` (`Main.cs:66795`) and the ids are
+            // byte-sized on the wire. The port reserves id 0 for the host and
+            // 255 for the "no player" sentinel, so a client id must stay in
+            // 1..=254 (L7-14). Reuse the lowest free slot like
+            // `Netplay.FindNextOpenClientSlot` (`Netplay.cs:599-607`) instead
+            // of a monotonic counter that would exhaust the byte range after
+            // a few hundred cumulative joins.
+            const LAST_CLIENT_ID: u32 = MAX_CONNECTIONS as u32 - 2;
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let _ = stream.set_nodelay(true);
-                // `MaxConnections = 256`: the accept-time server-full kick
-                // (`Netplay.cs:189`, `KickClient` `:193-215`) — pre-writing the
-                // disconnect before the slot exists.
-                let full = {
+                // The accept-time server-full kick (`Netplay.cs:179-190`,
+                // `KickClient` `:193-215`) - pre-writing the disconnect
+                // before the slot exists.
+                let id = {
                     let s = slots_accept.lock().expect("net slots lock");
-                    s.len() >= MAX_CONNECTIONS
+                    (FIRST_CLIENT_ID..=LAST_CLIENT_ID).find(|id| !s.contains_key(id))
                 };
-                if full {
+                let Some(id) = id else {
                     let frame = S2c::Disconnect("Server is full".to_string()).encode();
                     let mut w = stream;
                     let _ = write_frame(&mut w, &frame);
                     let _ = w.shutdown(std::net::Shutdown::Both);
                     continue;
-                }
-                let id = next_id;
-                next_id += 1;
+                };
                 // The peer's remote IP — `DoesPlayerSlotCountAsAHost`'s
                 // `IsLocalHost` input (`NetMessage.cs:2880`, W4-g51 id-139).
                 let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
@@ -9036,12 +9253,22 @@ impl Server {
                             .entry(id)
                             .and_modify(|s| s.last_seen = Instant::now());
                         let msg_id = frame[0];
-                        let ev = match C2s::decode(msg_id, &mut NetReader::new(&frame[1..])) {
-                            Some(msg) => ServerEvent::Frame { id, msg },
-                            None => ServerEvent::BadFrame { id },
-                        };
-                        if tx.send(ev).is_err() {
-                            break;
+                        // `MessageBuffer.cs:139-142` ignores ids >= 163 and
+                        // its `CheckBytes` try/catch (`NetMessage.cs:2525-2532`)
+                        // only logs a malformed body — it never drops the peer
+                        // (L7-8). Unknown/truncated messages are logged and
+                        // skipped; only the framing handles a hard error.
+                        match C2s::decode(msg_id, &mut NetReader::new(&frame[1..])) {
+                            Some(msg) => {
+                                if tx.send(ServerEvent::Frame { id, msg }).is_err() {
+                                    break;
+                                }
+                            }
+                            None => {
+                                log::warn!(
+                                    "net: ignored undecodable message id {msg_id} from slot {id}"
+                                );
+                            }
                         }
                     }
                     clients.lock().expect("net clients lock").remove(&id);
@@ -9426,8 +9653,9 @@ impl Server {
     /// (`RemoteClient.cs:31`), the "which sections this peer already holds"
     /// bookkeeping.
     pub fn ensure_sections(&self, id: u32, world_w: i32, world_h: i32) {
-        let want = (sections_x(world_w) * sections_y(world_h)).max(0) as usize;
-        let w = sections_x(world_w);
+        let want =
+            (covered_sections_x(world_w) * covered_sections_y(world_h)).max(0) as usize;
+        let w = covered_sections_x(world_w);
         if let Ok(mut s) = self.slots.lock() {
             if let Some(c) = s.get_mut(&id) {
                 if c.sections.len() != want || c.sections_w != w {
@@ -9581,12 +9809,16 @@ impl Client {
                 }
             };
             let msg_id = frame[0];
-            let ev = match S2c::decode(msg_id, &mut NetReader::new(&frame[1..])) {
-                Some(msg) => ClientEvent::Frame(msg),
-                None => ClientEvent::BadFrame,
-            };
-            if tx.send(ev).is_err() {
-                break;
+            // L7-8: an unknown id or a malformed body is logged and skipped,
+            // never a disconnect (`MessageBuffer.cs:139-142`,
+            // `NetMessage.cs:2525-2532`).
+            match S2c::decode(msg_id, &mut NetReader::new(&frame[1..])) {
+                Some(msg) => {
+                    if tx.send(ClientEvent::Frame(msg)).is_err() {
+                        break;
+                    }
+                }
+                None => log::warn!("net: ignored undecodable message id {msg_id} from host"),
             }
         });
         Ok(Client { events: rx, out })
@@ -9946,6 +10178,148 @@ mod tests {
         assert_eq!(back.moondial_cooldown, 9);
     }
 
+    /// L7-3: the `10` body carries the chest names, sign texts and save-form
+    /// tile entities after the record run (`NetMessage.cs:2208-2230`).
+    #[test]
+    fn tile_block_trailer_round_trips() {
+        use tr_core::tile_entities::{TeData, TeKind, TileEntity};
+        let block = TileBlock {
+            x: 12,
+            y: 34,
+            w: 2,
+            h: 1,
+            records: vec![blank_tile_record(), blank_tile_record()],
+            chests: vec![BlockChest {
+                index: 3,
+                x: 12,
+                y: 34,
+                name: "Loot".into(),
+            }],
+            signs: vec![BlockSign {
+                index: 5,
+                x: 13,
+                y: 34,
+                text: "hello".into(),
+            }],
+            tile_entities: vec![TileEntity {
+                id: 7,
+                x: 12,
+                y: 34,
+                kind: TeKind::TrainingDummy,
+                data: TeData::Dummy(9),
+            }],
+        };
+        let frame = block.frame();
+        let mut r = NetReader::new(&frame[3..]);
+        let back = TileBlock::decode_from(&mut r).expect("tile block");
+        assert_eq!(back, block);
+    }
+
+    /// L7-4: the `10` record has NO wall-frame byte — a following wall
+    /// colour must not be consumed as one.
+    #[test]
+    fn tile_record_has_no_wall_frame_byte() {
+        let rec = TileRecord {
+            wall: 2,
+            wall_frame: 9,
+            wall_paint: 7,
+            liquid: 100,
+            liquid_kind: 1,
+            ..blank_tile_record()
+        };
+        let back = tile_record_round_trip(rec);
+        assert_eq!(back.wall, 2);
+        assert_eq!(back.wall_paint, 7, "the wall colour stays aligned");
+        assert_eq!(back.liquid, 100);
+        assert_eq!(back.liquid_kind, 1);
+        assert_eq!(back.wall_frame, 0, "the C# never sends wall_frame");
+    }
+
+    /// L7-7: a non-literal `NetworkText`'s substitution list is consumed
+    /// recursively, so the following field stays aligned.
+    #[test]
+    fn network_text_consumes_the_substitution_list() {
+        let mut buf = Vec::new();
+        buf.push(2); // Formattable
+        write_cs_string(&mut buf, "Key {0} {1}");
+        buf.push(2);
+        buf.push(0);
+        write_cs_string(&mut buf, "first");
+        buf.push(1); // nested LocalizationKey
+        write_cs_string(&mut buf, "Nested.Key");
+        buf.push(1);
+        buf.push(0);
+        write_cs_string(&mut buf, "deep");
+        let sentinel = 0xDEAD_BEEFu32;
+        buf.extend_from_slice(&sentinel.to_le_bytes());
+        let mut r = NetReader::new(&buf);
+        assert_eq!(NetText::read_from(&mut r).expect("text").0, "Key {0} {1}");
+        assert_eq!(r.u32(), Some(sentinel), "the next field is aligned");
+    }
+
+    /// L7-9: `132 PlayLegacySound`'s `NetSoundInfo` body.
+    #[test]
+    fn play_legacy_sound_round_trips() {
+        for s in [
+            PlayLegacySound {
+                x: 1.5,
+                y: 2.5,
+                sound_index: 7,
+                style: None,
+                volume: None,
+                pitch: None,
+            },
+            PlayLegacySound {
+                x: -3.0,
+                y: 4.0,
+                sound_index: 300,
+                style: Some(5),
+                volume: Some(0.5),
+                pitch: Some(-0.25),
+            },
+        ] {
+            let body = s.write_to(NetWriter::open(id::PLAY_LEGACY_SOUND)).finish();
+            let back = PlayLegacySound::read_from(&mut NetReader::new(&body[3..]))
+                .expect("legacy sound");
+            assert_eq!(back, s);
+        }
+    }
+
+    /// L7-11: `Netplay.GetSectionX` truncates toward zero and
+    /// `Main.maxSectionsX` floors.
+    #[test]
+    fn section_math_matches_the_csharp_truncation() {
+        assert_eq!(section_x(-1), 0);
+        assert_eq!(section_x(199), 0);
+        assert_eq!(section_x(200), 1);
+        assert_eq!(section_y(-1), 0);
+        assert_eq!(sections_x(4200), 21);
+        assert_eq!(sections_x(4201), 21, "floor, not round-up");
+        assert_eq!(sections_y(1201), 8);
+        // The streaming grid includes the partial strip; vanilla sizes divide
+        // exactly so it equals the C# floor above.
+        assert_eq!(covered_sections_x(4200), 21);
+        assert_eq!(covered_sections_x(4201), 22);
+        assert_eq!(covered_sections_y(1200), 8);
+        assert_eq!(covered_sections_y(1201), 9);
+        assert_eq!(covered_sections_x(64), 1, "a mini world still streams");
+    }
+
+    /// L7-12: `SendTileSquare`'s origin clamp (`NetMessage.cs:545-572`).
+    #[test]
+    fn tile_square_origin_clamps_to_the_world() {
+        assert_eq!(clamp_tile_square(-5, 10, 2, 2, 4200, 1200), (2, 10, 2, 2));
+        assert_eq!(
+            clamp_tile_square(5000, 5000, 2, 2, 4200, 1200),
+            (4197, 1197, 2, 2)
+        );
+        assert_eq!(
+            clamp_tile_square(100, 200, 0, 0, 4200, 1200),
+            (100, 200, 0, 0),
+            "a zero-size square keeps its origin"
+        );
+    }
+
     fn blank_tile_record() -> TileRecord {
         TileRecord {
             active: false,
@@ -9974,7 +10348,9 @@ mod tests {
     fn tile_record_round_trip(rec: TileRecord) -> TileRecord {
         let mut out = Vec::new();
         rec.write_into(&mut out, 0);
-        read_record(&mut NetReader::new(&out)).expect("tile record")
+        read_record(&mut NetReader::new(&out))
+            .expect("tile record")
+            .0
     }
 
     /// L7-5/L7-6: the `10` record's yellow wire, slopes and shimmer.
@@ -10308,6 +10684,9 @@ mod tests {
                         fullbright_wall: false,
                     },
                 ],
+                chests: Vec::new(),
+                signs: Vec::new(),
+                tile_entities: Vec::new(),
             })),
             S2c::InitialSpawn,
             S2c::Ping,
@@ -13237,6 +13616,9 @@ mod tests {
                 fullbright_block: false,
                 fullbright_wall: false,
             }],
+            chests: Vec::new(),
+            signs: Vec::new(),
+            tile_entities: Vec::new(),
         }))
     }
 
@@ -13615,9 +13997,11 @@ mod tests {
         assert!(!server.is_section_active(1, 0, 0, 0));
         server.ensure_sections(1, 900, 600);
         server.mark_section_sent(1, 0, 0);
-        // A negative corner is refused, not panicked (the C# throws inside
-        // SendData's try; TrySendData swallows it).
-        assert!(!server.section_range(1, 1, -5, -5));
+        // `Netplay.GetSectionX(-5)` is 0 (C# truncates toward zero), so a
+        // negative corner lands in the latched (0,0) section - the C#
+        // `SectionRange` has no negative guard. The `20` apply still drops
+        // it at the `WorldGen.InWorld(..., 3)` gate (L7-11/L7-12).
+        assert!(server.section_range(1, 1, -5, -5));
         // The far corner still lands in the latched section.
         assert!(server.section_range(1, 1, 199, 149));
         assert!(!server.section_range(1, 1, 200, 150));

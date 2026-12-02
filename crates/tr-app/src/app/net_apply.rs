@@ -1109,17 +1109,28 @@ pub(crate) fn client_talk_npc(app: &mut App, player_id: u8, npc: i16) {
 /// The `20 SectionRange` body for a `SendTileSquare(whoAmi, x, y, w, h)`
 /// (`NetMessage.cs:2627-2630`) — the live tiles read back out.
 pub(crate) fn tile_square(app: &App, x: i32, y: i32, w: i32, h: i32) -> net::SectionRange {
-    let mut records = Vec::with_capacity((w * h) as usize);
-    for dy in 0..h {
-        for dx in 0..w {
-            records.push(app.tile_record_at(x + dx, y + dy));
+    // The C# writer clamps the origin into the world before reading the
+    // tiles (`NetMessage.cs:545-572`, L7-12).
+    let (x, y, w, h) = net::clamp_tile_square(
+        x,
+        y,
+        w,
+        h,
+        app.world.width,
+        app.world.height,
+    );
+    let (wi, hi) = (i32::from(w), i32::from(h));
+    let mut records = Vec::with_capacity((wi * hi) as usize);
+    for dy in 0..hi {
+        for dx in 0..wi {
+            records.push(app.tile_record_at(i32::from(x) + dx, i32::from(y) + dy));
         }
     }
     net::SectionRange {
-        x: x as i16,
-        y: y as i16,
-        w: w as u8,
-        h: h as u8,
+        x,
+        y,
+        w,
+        h,
         change_type: 0,
         records,
     }

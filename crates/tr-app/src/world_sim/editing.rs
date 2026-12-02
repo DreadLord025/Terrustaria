@@ -547,6 +547,14 @@ pub(super) fn start_use_timers(app: &mut App, held: ItemSlot) {
 /// carries the item's `useStyle` and the current aim angle — the per-style
 /// body dispatch and the held-item draw read both.
 pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
+    // `ItemCheck_TryStartUse` returned true: latch the net-sync comparison
+    // field (`Player.cs:42743-42750`, L6-9). It is a persistent latch, not
+    // `swing > 0` - a mid-swing tick must not clear it. The C# also clears
+    // it on a failed press-edge attempt; the port's use-refusal lanes are
+    // spread across the item arms, so only the success half is latched.
+    if let Some(p) = app.player.as_mut() {
+        p.last_item_use_attempt_success = true;
+    }
     app.swing_style = crate::item::use_style(held_kind);
     let (sw, sh) = app.screen_size();
     let mouse_world = Vec2::new(

@@ -30,15 +30,18 @@ impl App {
         }
         draft.name = draft.name.trim().to_string();
         self.player_name = draft.name.clone();
-        // The live `favorite_slots` ride the new `.plr` bitfield
-        // (`Player.cs:54820-54824`) so a re-loaded character keeps its stars
-        // (BUG-03).
+        // A freshly created character has NO item favourites: the C# drafts
+        // a bare `new Player()` whose every `Item.favorited` is false, so the
+        // App's live `favorite_slots` must not leak into the new `.plr`
+        // (L6-11). (`PlayerFileData.CreateAndSave`'s `ClearEntry` at
+        // `PlayerFileData.cs:57-58` clears the separate file-favourites
+        // list, not the `.plr` bits.)
         // The resolved path is the port's `PlayerFileData.Path` binding: the
         // duplicate-name walk may land on `Zealot2.plr`, and the in-world
         // re-save (`save_player_plr`) and the hardcore erase
         // (`kill_me_for_good`) must target that same file, not re-resolve
         // from the name.
-        self.play_player = save_created_character(&draft, self.favorite_bits());
+        self.play_player = save_created_character(&draft, 0);
         self.session_draft = Some(draft);
         self.front_backup = None;
         self.front = None;
@@ -451,9 +454,10 @@ fn save_created_character(
         misc,
         // `Player.AddBuff(216, 3600)` (`:1745`) — the Journey Creative buff.
         buffs,
-        // `Item.favorited`'s bitfield (`Player.cs:54820-54824`) — the App's
-        // live `favorite_slots`, flattened (`App::favorite_bits`); a fresh
-        // character has none.
+        // `Item.favorited`'s bitfield (`Player.cs:54820-54824`). A created
+        // character passes 0 here (the bare `new Player()` has no item
+        // favourites); the in-world re-save later writes the App's live
+        // `favorite_slots` via `App::favorite_bits` (L6-11).
         inv_favorites: favorites,
         // `DateTime.UtcNow.ToBinary()` (`Player.cs:54909`) — the creation
         // save stamps the real clock (the C# writes UtcNow on EVERY save,

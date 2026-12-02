@@ -434,6 +434,9 @@ impl App {
             return;
         }
         match msg {
+            // `case 132` — the vanilla server ignores a client's sound relay
+            // (`MessageBuffer.cs:4134-4146` is `netMode == 1` only). L7-9.
+            C2s::PlayLegacySound(_) => {}
             // `case 50` - a player's buff bar (`MessageBuffer.cs:2454-2480`).
             // The host forces the subject to the sender (`:2457-2460`), reads
             // the ids, gives each 60 ticks and relays to the others.
@@ -1810,17 +1813,27 @@ impl App {
                 server.broadcast_except(&S2c::LockAndUnlock(l), id); // `:2541`
                 // `SendTileSquare(-1, x, y, 2)` (`NetMessage.cs:2632-2636`):
                 // the 2×2 centred square is (x, y)..(x+1, y+1).
+                let (sx, sy, sw, sh) = net::clamp_tile_square(
+                    l.x as i32,
+                    l.y as i32,
+                    2,
+                    2,
+                    self.world.width,
+                    self.world.height,
+                );
                 let mut records = Vec::with_capacity(4);
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        records.push(self.tile_record_at(x + dx, y + dy));
+                for dy in 0..i32::from(sh) {
+                    for dx in 0..i32::from(sw) {
+                        records.push(
+                            self.tile_record_at(i32::from(sx) + dx, i32::from(sy) + dy),
+                        );
                     }
                 }
                 server.broadcast(&S2c::SectionRange(Box::new(net::SectionRange {
-                    x: l.x,
-                    y: l.y,
-                    w: 2,
-                    h: 2,
+                    x: sx,
+                    y: sy,
+                    w: sw,
+                    h: sh,
                     change_type: 0,
                     records,
                 })));
@@ -2531,8 +2544,8 @@ impl App {
             } => {
                 let (sx, sy) = (section_x as i32, section_y as i32);
                 let (gx, gy) = (
-                    net::sections_x(self.world.width),
-                    net::sections_y(self.world.height),
+                    net::covered_sections_x(self.world.width),
+                    net::covered_sections_y(self.world.height),
                 );
                 if sx < 0 || sy < 0 || sx >= gx || sy >= gy {
                     return; // the SendSection bounds gate
@@ -2999,17 +3012,27 @@ impl App {
         }
         self.world_key = None;
         // `:46521` — `SendTileSquare(-1, i - num3, j - num4, 3, 3)`.
+        let (sx, sy, sw, sh) = net::clamp_tile_square(
+            i - num3,
+            j - num4,
+            3,
+            3,
+            self.world.width,
+            self.world.height,
+        );
         let mut records = Vec::with_capacity(9);
-        for l in (j - num4)..(j - num4 + 3) {
-            for k in (i - num3)..(i - num3 + 3) {
-                records.push(self.tile_record_at(k, l));
+        for l in 0..i32::from(sh) {
+            for k in 0..i32::from(sw) {
+                records.push(
+                    self.tile_record_at(i32::from(sx) + k, i32::from(sy) + l),
+                );
             }
         }
         server.broadcast(&S2c::SectionRange(Box::new(net::SectionRange {
-            x: (i - num3) as i16,
-            y: (j - num4) as i16,
-            w: 3,
-            h: 3,
+            x: sx,
+            y: sy,
+            w: sw,
+            h: sh,
             change_type: 0,
             records,
         })));
@@ -3129,12 +3152,20 @@ impl App {
                     }
                 }
                 if snap[i] != (bits, act) {
-                    let rec = self.tile_record_at(x, y);
+                    let (sx, sy, sw, sh) = net::clamp_tile_square(
+                        x,
+                        y,
+                        1,
+                        1,
+                        self.world.width,
+                        self.world.height,
+                    );
+                    let rec = self.tile_record_at(i32::from(sx), i32::from(sy));
                     server.broadcast(&S2c::SectionRange(Box::new(net::SectionRange {
-                        x: x as i16,
-                        y: y as i16,
-                        w: 1,
-                        h: 1,
+                        x: sx,
+                        y: sy,
+                        w: sw,
+                        h: sh,
                         change_type: 0,
                         records: vec![rec],
                     })));
@@ -4299,7 +4330,7 @@ impl App {
     /// cadence tick (the C#'s `SendSection` pushes them inline).
     fn host_stream_sections(&mut self, server: &net::Server, id: u32, cx: i32, cy: i32) {
         let (w, h) = (self.world.width, self.world.height);
-        let (gx, gy) = (net::sections_x(w), net::sections_y(h));
+        let (gx, gy) = (net::covered_sections_x(w), net::covered_sections_y(h));
         let sx0 = (net::section_x(cx) - 2).clamp(0, gx - 1);
         let sy0 = (net::section_y(cy) - 1).clamp(0, gy - 1);
         let sx1 = (net::section_x(cx) + 2).clamp(0, gx - 1);
@@ -4352,7 +4383,7 @@ impl App {
             return;
         }
         let (w, h) = (self.world.width, self.world.height);
-        let (gx, gy) = (net::sections_x(w), net::sections_y(h));
+        let (gx, gy) = (net::covered_sections_x(w), net::covered_sections_y(h));
         let now = self.game_update_count;
         let NetRole::Host(server) = &self.net else {
             return;
@@ -4380,7 +4411,7 @@ impl App {
     /// `SendSection` walk, `Lang.inter[44]` "Receiving tile data").
     fn pending_sections(&self, server: &net::Server) -> Vec<(u32, i32, i32, i32)> {
         let (w, h) = (self.world.width, self.world.height);
-        let (gx, gy) = (net::sections_x(w), net::sections_y(h));
+        let (gx, gy) = (net::covered_sections_x(w), net::covered_sections_y(h));
         let mut out = Vec::new();
         for (id, p) in &self.remote_players {
             server.ensure_sections(*id, w, h);
@@ -4425,12 +4456,56 @@ impl App {
                 records.push(self.tile_record_at(tx, ty));
             }
         }
+        let in_section = |x: i32, y: i32| {
+            x >= x0 && x < x0 + bw && y >= y0 && y < y0 + bh
+        };
+        // `NetMessage.cs:2208-2230`: the chest names, sign texts and tile
+        // entities anchored inside this section (L7-3).
+        let chests = self
+            .world_chests
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.tile != crate::chest::removed_tile()
+                    && c.tile != crate::chest::unplaced_tile()
+                    && in_section(c.tile.0, c.tile.1)
+            })
+            .map(|(idx, c)| net::BlockChest {
+                index: idx as i16,
+                x: c.tile.0 as i16,
+                y: c.tile.1 as i16,
+                name: c.name.clone(),
+            })
+            .collect();
+        let signs = self
+            .world
+            .signs
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| in_section(s.x, s.y))
+            .map(|(idx, s)| net::BlockSign {
+                index: idx as i16,
+                x: s.x as i16,
+                y: s.y as i16,
+                text: s.text.clone(),
+            })
+            .collect();
+        let tile_entities = self
+            .world
+            .tile_entities
+            .entities()
+            .filter(|e| in_section(e.x as i32, e.y as i32))
+            .cloned()
+            .collect();
         net::TileBlock {
             x: x0,
             y: y0,
             w: bw as i16,
             h: bh as i16,
             records,
+            chests,
+            signs,
+            tile_entities,
         }
     }
 
@@ -4540,8 +4615,51 @@ impl App {
         }
     }
 
+    /// The `10` trailer (`NetMessage.cs:2421-2455`, L7-3): chest names
+    /// (`Chest.CreateWorldChest`), sign texts (`Sign.TextSign` via
+    /// `text_sign`) and the save-form tile entities (`TileEntity.Add`).
+    fn apply_tile_block_trailer(
+        world: &mut World,
+        chests: &mut Vec<crate::chest::WorldChest>,
+        block: &net::TileBlock,
+    ) {
+        for c in &block.chests {
+            if c.index < 0 {
+                continue; // `num4 >= 0 && num4 < 8000` (`:2428`)
+            }
+            if let Some(slot) =
+                Self::materialise_chest_slot(chests, c.index as usize)
+            {
+                slot.tile = (c.x as i32, c.y as i32);
+                slot.name = c.name.clone();
+            }
+        }
+        for s in &block.signs {
+            if s.index < 0 || s.index >= crate::signs::MAX_SIGNS {
+                continue; // `num5 >= 0 && num5 < 32000` (`:2440`)
+            }
+            crate::signs::text_sign(
+                world,
+                s.index as usize,
+                s.x as i32,
+                s.y as i32,
+                s.text.clone(),
+            );
+        }
+        for e in &block.tile_entities {
+            world.tile_entities.add_net(e.clone());
+        }
+    }
+
     /// Applies a `20 SectionRange` into the live world.
     fn apply_section_range(&mut self, range: &net::SectionRange) {
+        // `MessageBuffer.cs:1342-1345`: bail out of a square whose origin is
+        // not `WorldGen.InWorld(x, y, 3)` — never index with arbitrary
+        // coordinates (L7-12).
+        let (x, y) = (i32::from(range.x), i32::from(range.y));
+        if x < 3 || x >= self.world.width - 3 || y < 3 || y >= self.world.height - 3 {
+            return;
+        }
         let (w, h) = (range.w as i32, range.h as i32);
         let mut i = 0usize;
         for ty in 0..h {
@@ -5093,6 +5211,18 @@ impl App {
         };
         self.net_last_recv = Instant::now();
         match msg {
+            // `case 132` — a peer's positional legacy sound
+            // (`MessageBuffer.cs:4134-4146`). The port has no
+            // `SoundID.SoundByIndex` (the alphabetical field index) mapping,
+            // so the decoded body is dropped instead of kicking. L7-9.
+            S2c::PlayLegacySound(s) => {
+                log::debug!(
+                    "net: legacy sound {} at ({}, {}) dropped (no index map)",
+                    s.sound_index,
+                    s.x,
+                    s.y
+                );
+            }
             // `case 37` — the server wants the password; auto-pass is on for
             // the join the user started (`MessageBuffer.cs:2203-2216`).
             S2c::PasswordRequest => {
@@ -5155,6 +5285,11 @@ impl App {
             S2c::TileBlock(block) => {
                 if self.net_state >= net::client_state::IN_WORLD {
                     Self::apply_tile_block(&mut self.world, &block);
+                    Self::apply_tile_block_trailer(
+                        &mut self.world,
+                        &mut self.world_chests,
+                        &block,
+                    );
                     self.world.revision = self.world.revision.wrapping_add(1);
                     self.world_key = None;
                 } else {
@@ -7574,13 +7709,21 @@ impl App {
             world.fast_forward_to_dusk = f[8].get(7);
         }
         // The sections fill the world; the stream must cover the whole grid.
-        let want = net::sections_x(world.width) * net::sections_y(world.height);
+        let want = net::covered_sections_x(world.width) * net::covered_sections_y(world.height);
         let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
+        // The join install rebuilds `Main.chest[]` from the streamed trailer
+        // (`Chest.CreateWorldChest`); stale menu-world slots must not survive.
+        self.world_chests.clear();
         for block in &sections {
             seen.insert((net::section_x(block.x), net::section_y(block.y)));
             Self::apply_tile_block(&mut world, block);
+            Self::apply_tile_block_trailer(
+                &mut world,
+                &mut self.world_chests,
+                block,
+            );
         }
-        let (gx, gy) = (net::sections_x(world.width), net::sections_y(world.height));
+        let (gx, gy) = (net::covered_sections_x(world.width), net::covered_sections_y(world.height));
         for sy in 0..gy {
             for sx in 0..gx {
                 if !seen.contains(&(sx, sy)) {
@@ -8678,7 +8821,9 @@ impl App {
             use_item: self.mouse_down || self.mine_down,
             selected_item: self.selected as i32,
             auto_reuse_all: self.settings.auto_reuse_all,
-            last_use_success: self.swing > 0.0,
+            // `Player.lastItemUseAttemptSuccess` (`Player.cs:1812`), the
+            // ItemCheck latch (`:42743-42750`) — NOT "mid-swing" (L6-9).
+            last_use_success: p.is_some_and(|p| p.last_item_use_attempt_success),
             direction: p.map_or(1, |p| p.facing),
             ..Default::default()
         }
@@ -8861,7 +9006,11 @@ impl App {
             out.push(PlayerSend::Inventory { slot });
         }
         // The scalar tail (`Main.cs:17575-17702`).
-        let zones = nps::zone_bytes(&p.zones, self.scene_metrics.zone_shimmer);
+        let zones = nps::zone_bytes(
+            &p.zones,
+            self.scene_metrics.zone_shimmer,
+            (self.scene_metrics.town_npc_count.clamp(0, u8::MAX as i32)) as u8,
+        );
         let (hp, max_hp, mana, max_mana) = (p.hp, p.max_hp, p.mana, p.mana_max);
         let buffs = p.buffs.clone();
         let (live_chest, edited) = (p.chest, p.edited_chest_name);
@@ -9891,18 +10040,27 @@ impl App {
         // per-tile edits; the C#'s `SendTileSquare(-1, x, y, 2)` door
         // widening stays with the door sync).
         let _ = (kind, tile);
-        let (w, h) = (1, 1);
-        let mut records = Vec::with_capacity((w * h) as usize);
-        for dy in 0..h {
-            for dx in 0..w {
-                records.push(self.tile_record_at(x + dx, y + dy));
+        let (x, y, w, h) = net::clamp_tile_square(
+            x,
+            y,
+            1,
+            1,
+            self.world.width,
+            self.world.height,
+        );
+        let mut records = Vec::with_capacity(usize::from(w) * usize::from(h));
+        for dy in 0..i32::from(h) {
+            for dx in 0..i32::from(w) {
+                records.push(
+                    self.tile_record_at(i32::from(x) + dx, i32::from(y) + dy),
+                );
             }
         }
         let range = net::SectionRange {
-            x: x as i16,
-            y: y as i16,
-            w: w as u8,
-            h: h as u8,
+            x,
+            y,
+            w,
+            h,
             change_type: 0,
             records,
         };
@@ -9912,7 +10070,12 @@ impl App {
             NetRole::Host(server) => {
                 server.relay_tile_square(&S2c::SectionRange(Box::new(range)), None)
             }
-            NetRole::Client(client) => client.send(&C2s::Edit { x, y, kind, tile }),
+            NetRole::Client(client) => client.send(&C2s::Edit {
+                x: i32::from(x),
+                y: i32::from(y),
+                kind,
+                tile,
+            }),
             NetRole::Off => {}
         }
     }
@@ -12042,6 +12205,9 @@ mod handshake_tests {
             w: records.len() as i16,
             h: 1,
             records,
+            chests: Vec::new(),
+            signs: Vec::new(),
+            tile_entities: Vec::new(),
         };
         let frame = block.frame();
         assert!(frame.len() >= 3 && frame.len() <= net::MAX_PACKET);
@@ -14934,8 +15100,10 @@ mod message_family_tests {
     #[test]
     fn w4_g49_lock_and_unlock_chest_shifts_and_relays() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // A locked golden chest (kind 21, style 2 → frameX 72) at (5,4) on
-        // both sides (the 2×2 footprint). Chest frames are frame-important
+        // The 8-tile flow fixture only admits origins in `InWorld(..., 3)`
+        // (x/y 3..=4), so the 2×2 footprint sits at (3,3) (L7-12's guard).
+        // A locked golden chest (kind 21, style 2 → frameX 72) on both
+        // sides. Chest frames are frame-important
         // (`Main.tileFrameImportant[21]`), so latch it for the manual fixture.
         for app in [&mut host_app, &mut client_app] {
             if app.world.frame_important.len() <= 21 {
@@ -14943,7 +15111,7 @@ mod message_family_tests {
             }
             app.world.frame_important[21] = true;
             for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let i = app.world.index(5 + dx, 4 + dy);
+                let i = app.world.index(3 + dx, 3 + dy);
                 app.world.tiles[i].kind = 21;
                 app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
                 app.world.tiles[i].frame_x = 72 + if dx == 1 { 18 } else { 0 };
@@ -14953,14 +15121,14 @@ mod message_family_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::LockAndUnlock(net::LockAndUnlock {
                 action: 1, // chest unlock (`:2536-2543`)
-                x: 5,
-                y: 4,
+                x: 3,
+                y: 3,
             }));
         }
         pump(&mut host_app, &mut client_app, 20);
         for app in [&host_app, &client_app] {
-            assert_eq!(app.world.tile(5, 4).unwrap().frame_x, 36, "the unlock shifted −36 (`Chest.cs:362`)");
-            assert_eq!(app.world.tile(6, 4).unwrap().frame_x, 54, "the right column shifted too");
+            assert_eq!(app.world.tile(3, 3).unwrap().frame_x, 36, "the unlock shifted −36 (`Chest.cs:362`)");
+            assert_eq!(app.world.tile(4, 3).unwrap().frame_x, 54, "the right column shifted too");
         }
     }
 
@@ -16037,7 +16205,7 @@ mod message_family_tests {
         let entry = host_app.remote_players.entry(me).or_default();
         entry.id = me;
         entry.x = 8.0 * 16.0;
-        entry.y = 2.0 * 16.0;
+        entry.y = 4.0 * 16.0;
         entry.facing = 1;
         // 20 wire in the sender's host-side inventory copy (the 5 feed).
         if let NetRole::Host(server) = &host_app.net {
@@ -16059,9 +16227,11 @@ mod message_family_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::MassWireOperation(net::MassWireOperation {
                 start_x: 10,
-                start_y: 2,
+                // `InWorld(..., 3)` refuses a `20` whose origin row is 2, so
+                // the drag rides row 4 like any reachable cell (L7-12).
+                start_y: 4,
                 end_x: 10,
-                end_y: 2,
+                end_y: 4,
                 tool_mode: tr_core::smart_cursor::multi_tool_mode::RED,
             }));
         }
@@ -16070,14 +16240,14 @@ mod message_family_tests {
             host_app
                 .world
                 .wires
-                .get(10, 2, tr_core::wiring::WireColor::Red),
+                .get(10, 4, tr_core::wiring::WireColor::Red),
             "the host placed the red wire"
         );
         assert!(
             client_app
                 .world
                 .wires
-                .get(10, 2, tr_core::wiring::WireColor::Red),
+                .get(10, 4, tr_core::wiring::WireColor::Red),
             "the 20 replication carried the wire bit to the client"
         );
         assert_eq!(client_app.inventory[0].count, 19, "the 110 bill consumed one wire");

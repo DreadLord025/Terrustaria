@@ -43,6 +43,18 @@ pub mod module_id {
     pub const TELEPORT_PYLON: u16 = 8; // NetTeleportPylonModule.cs
     pub const PARTICLES: u16 = 9; // NetParticlesModule.cs
     pub const CREATIVE_PERMISSIONS: u16 = 10; // NetCreativePowerPermissionsModule.cs
+    /// `BannerSystem.NetBannersModule` (`BannerSystem.cs:13`, registered
+    /// `NetworkInitializer.cs:22`). L7-10.
+    pub const BANNERS: u16 = 11;
+    /// `CraftingRequests.NetCraftingRequestsModule` (`CraftingRequests.cs:25`,
+    /// registered `:23`). L7-10.
+    pub const CRAFTING_REQUESTS: u16 = 12;
+    /// `LeashedEntity.NetModule` (`LeashedEntity.cs:14`, registered `:24`).
+    /// L7-10.
+    pub const LEASHED_ENTITY: u16 = 13;
+    /// `UnbreakableWallScan.NetModule` (`UnbreakableWallScan.cs:9`, registered
+    /// `:25`). L7-10.
+    pub const UNBREAKABLE_WALL: u16 = 14;
 }
 
 /// `SkyEntityType`'s wire byte — the port's declaration order until the C#'s
@@ -309,6 +321,260 @@ impl BestiaryKill {
 }
 
 // ---------------------------------------------------------------------------
+// Banners (module 11) — `BannerSystem.NetBannersModule` (`BannerSystem.cs:13-122`)
+// ---------------------------------------------------------------------------
+
+/// The five `MessageType` arms (`BannerSystem.cs:15-22`). The port does not
+/// carry the banner kill/claim store yet; the wire bodies are decoded so a
+/// peer's module is consumed instead of dropping the module stream (L7-10).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BannerMessage {
+    /// `WriteFullState` (`:24-30`): `BannerSystem.Save` — a short count +
+    /// `(int)` kill counts, then a short count + `(ushort)` claimable counts.
+    FullState {
+        kill_counts: Vec<i32>,
+        claimable: Vec<u16>,
+    },
+    /// `WriteKillCountUpdate` (`:32-39`): `(short)` banner + `(int)` count.
+    KillCount { banner: i16, count: i32 },
+    /// `WriteClaimCountUpdate` (`:41-48`): `(short)` banner + `(ushort)` count.
+    ClaimCount { banner: i16, count: u16 },
+    /// `WriteClaimRequest` (`:50-57`): `(short)` banner + `(ushort)` amount.
+    ClaimRequest { banner: i16, amount: u16 },
+    /// `WriteClaimResponse` (`:59-67`): `(short)` banner + `(ushort)` amount +
+    /// the granted bool.
+    ClaimResponse {
+        banner: i16,
+        amount: u16,
+        granted: bool,
+    },
+}
+
+impl BannerMessage {
+    pub fn write_to(&self, w: net::NetWriter) -> net::NetWriter {
+        match self {
+            Self::FullState {
+                kill_counts,
+                claimable,
+            } => {
+                let mut w = w.u8(0).i16(kill_counts.len() as i16);
+                for v in kill_counts {
+                    w = w.i32(*v);
+                }
+                w = w.i16(claimable.len() as i16);
+                for v in claimable {
+                    w = w.u16(*v);
+                }
+                w
+            }
+            Self::KillCount { banner, count } => w.u8(1).i16(*banner).i32(*count),
+            Self::ClaimCount { banner, count } => w.u8(2).i16(*banner).u16(*count),
+            Self::ClaimRequest { banner, amount } => w.u8(3).i16(*banner).u16(*amount),
+            Self::ClaimResponse {
+                banner,
+                amount,
+                granted,
+            } => w
+                .u8(4)
+                .i16(*banner)
+                .u16(*amount)
+                .u8(u8::from(*granted)),
+        }
+    }
+
+    pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
+        Some(match r.u8()? {
+            0 => {
+                let n = r.i16()?.max(0);
+                let mut kill_counts = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    kill_counts.push(r.i32()?);
+                }
+                let n = r.i16()?.max(0);
+                let mut claimable = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    claimable.push(r.u16()?);
+                }
+                Self::FullState {
+                    kill_counts,
+                    claimable,
+                }
+            }
+            1 => Self::KillCount {
+                banner: r.i16()?,
+                count: r.i32()?,
+            },
+            2 => Self::ClaimCount {
+                banner: r.i16()?,
+                count: r.u16()?,
+            },
+            3 => Self::ClaimRequest {
+                banner: r.i16()?,
+                amount: r.u16()?,
+            },
+            4 => Self::ClaimResponse {
+                banner: r.i16()?,
+                amount: r.u16()?,
+                granted: r.bool()?,
+            },
+            _ => return None,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Crafting requests (module 12) — `CraftingRequests.cs:25-86`
+// ---------------------------------------------------------------------------
+
+/// `WriteRequest` (`CraftingRequests.cs:27-42`): a 7-bit item count of
+/// `(int) itemIdOrRecipeGroup + 7-bit stack`, then a 7-bit chest count of
+/// 7-bit chest indices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CraftingRequest {
+    pub items: Vec<(i32, u32)>,
+    pub chests: Vec<i32>,
+}
+
+impl CraftingRequest {
+    pub fn write_to(&self, w: net::NetWriter) -> net::NetWriter {
+        let mut w = w.u7(self.items.len() as u32);
+        for (id, stack) in &self.items {
+            w = w.i32(*id).u7(*stack);
+        }
+        w = w.u7(self.chests.len() as u32);
+        for c in &self.chests {
+            w = w.u7(*c as u32);
+        }
+        w
+    }
+
+    /// `DeserializeRequest` (`:51-67`).
+    pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
+        let n = r.u7()?;
+        let mut items = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            items.push((r.i32()?, r.u7()?));
+        }
+        let n = r.u7()?;
+        let mut chests = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            chests.push(r.u7()? as i32);
+        }
+        Some(Self { items, chests })
+    }
+}
+
+/// `WriteResponse` (`:44-49`): one bool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CraftingResponse(pub bool);
+
+impl CraftingResponse {
+    pub fn write_to(self, w: net::NetWriter) -> net::NetWriter {
+        w.u8(u8::from(self.0))
+    }
+    pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
+        Some(Self(r.bool()?))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Leashed entities (module 13) — `LeashedEntity.cs:14-112`
+// ---------------------------------------------------------------------------
+
+/// The three `MessageType` arms (`LeashedEntity.cs:16-22`). The entity
+/// payload is registry-specific (`NetSend`); without the port's leashed
+/// registry it rides as opaque trailing bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LeashedMessage {
+    /// `Remove` (`:33-35`, writer `:48-54`): `7-bit` slot.
+    Remove { slot: u32 },
+    /// `FullSync` (`:36-38`, writer `:56-74`): slot, type, `Point16` anchor,
+    /// then the entity's `NetSend` payload.
+    FullSync {
+        slot: u32,
+        kind: u32,
+        anchor_x: i16,
+        anchor_y: i16,
+        payload: Vec<u8>,
+    },
+    /// `PartialSync` (`:39-41`): slot, type, then the payload.
+    PartialSync {
+        slot: u32,
+        kind: u32,
+        payload: Vec<u8>,
+    },
+}
+
+impl LeashedMessage {
+    pub fn write_to(&self, w: net::NetWriter) -> net::NetWriter {
+        match self {
+            Self::Remove { slot } => w.u8(0).u7(*slot),
+            Self::FullSync {
+                slot,
+                kind,
+                anchor_x,
+                anchor_y,
+                payload,
+            } => w
+                .u8(1)
+                .u7(*slot)
+                .u7(*kind)
+                .i16(*anchor_x)
+                .i16(*anchor_y)
+                .raw(payload),
+            Self::PartialSync {
+                slot,
+                kind,
+                payload,
+            } => w.u8(2).u7(*slot).u7(*kind).raw(payload),
+        }
+    }
+
+    pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
+        Some(match r.u8()? {
+            0 => Self::Remove { slot: r.u7()? },
+            1 => Self::FullSync {
+                slot: r.u7()?,
+                kind: r.u7()?,
+                anchor_x: r.i16()?,
+                anchor_y: r.i16()?,
+                payload: r.rest()?.to_vec(),
+            },
+            2 => Self::PartialSync {
+                slot: r.u7()?,
+                kind: r.u7()?,
+                payload: r.rest()?.to_vec(),
+            },
+            _ => return None,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unbreakable-wall scan (module 14) — `UnbreakableWallScan.cs:9-28`
+// ---------------------------------------------------------------------------
+
+/// `(byte) player, bool insideUnbreakableWalls` (`UnbreakableWallScan.cs:17`,
+/// writer `:24-25`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnbreakableWall {
+    pub player: u8,
+    pub inside: bool,
+}
+
+impl UnbreakableWall {
+    pub fn write_to(self, w: net::NetWriter) -> net::NetWriter {
+        w.u8(self.player).u8(u8::from(self.inside))
+    }
+    pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
+        Some(Self {
+            player: r.u8()?,
+            inside: r.bool()?,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
 
@@ -404,6 +670,24 @@ impl App {
                 // (`NetAmbienceModule.cs:36-39`): the host is the only
                 // spawner and broadcasts its own.
             }
+            // The C# server handles only the banner ClaimRequest
+            // (`BannerSystem.cs:109-111`) and the crafting request
+            // (`CraftingRequests.cs:76-79`); leashed/scan arms return false
+            // (`LeashedEntity.cs:25-28`, `UnbreakableWallScan.cs:13-16`).
+            // The port's gameplay stores for these systems are not landed;
+            // the bodies are parsed (so the stream is validated) and dropped.
+            module_id::BANNERS => {
+                let _ = BannerMessage::read_from(&mut r);
+            }
+            module_id::CRAFTING_REQUESTS => {
+                let _ = CraftingRequest::read_from(&mut r);
+            }
+            module_id::LEASHED_ENTITY => {
+                let _ = LeashedMessage::read_from(&mut r);
+            }
+            module_id::UNBREAKABLE_WALL => {
+                // A server refuses the whole module (`:13-16`).
+            }
             _ => {}
         }
     }
@@ -465,6 +749,22 @@ impl App {
                 // (`NPCKillsTracker.cs:46-49`) — the client-side reach of
                 // `TryGrantingBestiary100PercentAchievement` (`:81-84`).
                 let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
+            }
+            // The client-side banner/crafting/leashed/scan arms semantically
+            // apply to stores the port does not carry yet; the bodies are
+            // decoded (validated) and dropped so the module stream stays in
+            // sync (L7-10).
+            module_id::BANNERS => {
+                let _ = BannerMessage::read_from(&mut r);
+            }
+            module_id::CRAFTING_REQUESTS => {
+                let _ = CraftingResponse::read_from(&mut r);
+            }
+            module_id::LEASHED_ENTITY => {
+                let _ = LeashedMessage::read_from(&mut r);
+            }
+            module_id::UNBREAKABLE_WALL => {
+                let _ = UnbreakableWall::read_from(&mut r);
             }
             _ => {}
         }
@@ -624,5 +924,142 @@ impl ModuleBody for Particles {
 impl ModuleBody for BestiaryKill {
     fn encode(&self) -> Vec<u8> {
         self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+    }
+}
+
+impl ModuleBody for BannerMessage {
+    fn encode(&self) -> Vec<u8> {
+        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+    }
+}
+
+impl ModuleBody for CraftingRequest {
+    fn encode(&self) -> Vec<u8> {
+        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+    }
+}
+
+impl ModuleBody for CraftingResponse {
+    fn encode(&self) -> Vec<u8> {
+        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+    }
+}
+
+impl ModuleBody for LeashedMessage {
+    fn encode(&self) -> Vec<u8> {
+        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+    }
+}
+
+impl ModuleBody for UnbreakableWall {
+    fn encode(&self) -> Vec<u8> {
+        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_ids_match_the_csharp_registration_order() {
+        // `NetworkInitializer.cs:11-25`.
+        assert_eq!(module_id::LIQUID, 0);
+        assert_eq!(module_id::TEXT, 1);
+        assert_eq!(module_id::BESTIARY, 4);
+        assert_eq!(module_id::CREATIVE_PERMISSIONS, 10);
+        assert_eq!(module_id::BANNERS, 11);
+        assert_eq!(module_id::CRAFTING_REQUESTS, 12);
+        assert_eq!(module_id::LEASHED_ENTITY, 13);
+        assert_eq!(module_id::UNBREAKABLE_WALL, 14);
+    }
+
+    #[test]
+    fn banner_bodies_round_trip() {
+        for msg in [
+            BannerMessage::FullState {
+                kill_counts: vec![1, 2, 50],
+                claimable: vec![0, 3],
+            },
+            BannerMessage::KillCount {
+                banner: 7,
+                count: 42,
+            },
+            BannerMessage::ClaimCount {
+                banner: 7,
+                count: 2,
+            },
+            BannerMessage::ClaimRequest {
+                banner: 7,
+                amount: 1,
+            },
+            BannerMessage::ClaimResponse {
+                banner: 7,
+                amount: 1,
+                granted: true,
+            },
+        ] {
+            let body = msg.encode();
+            let back = BannerMessage::read_from(&mut net::NetReader::new(&body))
+                .expect("banner body");
+            assert_eq!(back, msg);
+        }
+    }
+
+    #[test]
+    fn crafting_bodies_round_trip() {
+        let req = CraftingRequest {
+            items: vec![(22, 1), (704, 3)],
+            chests: vec![0, 4],
+        };
+        let body = req.encode();
+        assert_eq!(
+            CraftingRequest::read_from(&mut net::NetReader::new(&body)),
+            Some(req)
+        );
+        for granted in [false, true] {
+            let body = CraftingResponse(granted).encode();
+            assert_eq!(
+                CraftingResponse::read_from(&mut net::NetReader::new(&body)),
+                Some(CraftingResponse(granted))
+            );
+        }
+    }
+
+    #[test]
+    fn leashed_bodies_round_trip() {
+        for msg in [
+            LeashedMessage::Remove { slot: 3 },
+            LeashedMessage::FullSync {
+                slot: 3,
+                kind: 2,
+                anchor_x: 10,
+                anchor_y: -4,
+                payload: vec![1, 2, 3],
+            },
+            LeashedMessage::PartialSync {
+                slot: 3,
+                kind: 2,
+                payload: vec![9],
+            },
+        ] {
+            let body = msg.encode();
+            let back = LeashedMessage::read_from(&mut net::NetReader::new(&body))
+                .expect("leashed body");
+            assert_eq!(back, msg);
+        }
+    }
+
+    #[test]
+    fn unbreakable_wall_body_round_trips() {
+        let msg = UnbreakableWall {
+            player: 4,
+            inside: true,
+        };
+        let body = msg.encode();
+        assert_eq!(
+            UnbreakableWall::read_from(&mut net::NetReader::new(&body)),
+            Some(msg)
+        );
     }
 }

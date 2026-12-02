@@ -130,12 +130,11 @@ pub(crate) fn try_syncing_input(now: &ControlState, clone: &ControlState, net_mo
 pub(crate) fn update_client_beat(counter: &mut u32) -> (bool, bool) {
     *counter += 1; // `:64522`
     if *counter > 3600 {
-        // `:64523-64526` — NOTE: `>`, not `% == 0` (the server's). The
-        // reset tick is a cadence boundary of its own: the wrap lands
-        // BEFORE the modulo gates, so the fresh 0 never reads as a
-        // `% 420`/`% 900` hit (the witness pins no send at tick 3601).
+        // `:64523-64526` — the reset lands BEFORE the modulo gates and then
+        // FALLS THROUGH: at counter 0 both `0 % 420 == 0` and
+        // `0 % 900 == 0` hold, so the wrap tick sends the `13` and the
+        // `36/16/40` trio exactly like the C# (L6-6).
         *counter = 0;
-        return (false, false);
     }
     (*counter % 420 == 0, *counter % 900 == 0)
 }
@@ -159,20 +158,14 @@ impl StatThrottle {
             self.pending = true; // `:17638`/`:17651`
         }
         if self.time > 0 {
-            self.time -= 1; // `:17642`/`:17655`
-            // The window's last tick is the send tick: the witness counts
-            // the 60-tick hold from the armed change, so the report lands
-            // as the timer reaches zero (the C# checks the same value one
-            // statement later; behaviour-equal for the 60Hz callers).
-            if self.time == 0 && self.pending {
-                self.pending = false;
-                self.time = 60;
-                return true;
-            }
+            // `:17640-17643`/`:17654-17657` — the countdown tick NEVER
+            // sends; the send is the `else if` on the NEXT tick, when the
+            // timer already reads 0 (L6-7).
+            self.time -= 1;
             false
         } else if self.pending {
             self.pending = false;
-            self.time = 60; // `:17646`/`:17659`
+            self.time = 60; // `:17646-17648`/`:17659-17661`
             true
         } else {
             false
@@ -195,17 +188,20 @@ pub(crate) fn zone_changed(
 /// bit6 Crimson; zone2 bit5 Desert, bit6 Glowshroom; zone4 bit5 Temple.
 /// The unported zones (meteor/beach/graveyard/shimmer/…) ride 0 — the
 /// scene-metrics lane fills them (recorded in ANALYSIS).
-pub(crate) fn zone_bytes(z: &tr_core::scene::Zones, shimmer: bool) -> (u8, u8, u8, u8, u8, u8) {
+pub(crate) fn zone_bytes(
+    z: &tr_core::scene::Zones,
+    shimmer: bool,
+    town_npcs: u8,
+) -> (u8, u8, u8, u8, u8, u8) {
     let mut z1 = 0u8;
     for (bit, on) in [
         (0, z.dungeon),
         (1, z.corrupt),
         (2, z.hallow),
         (4, z.jungle),
-        // The send-cadence witness pins the snow slot at bit 6
-        // (`the_zone_bytes_pack_the_csharp_bit_slots`); the classic
-        // crimson slot shares it (both families reach the same byte).
-        (6, z.snow),
+        // `Player.cs:3487-3497` — ZoneSnow is zone1 bit 5; crimson is bit 6
+        // (`:3499-3509`). L6-5.
+        (5, z.snow),
         (6, z.crimson),
     ] {
         if on {
@@ -224,7 +220,9 @@ pub(crate) fn zone_bytes(z: &tr_core::scene::Zones, shimmer: bool) -> (u8, u8, u
         z4 |= 1 << 5;
     }
     let z5 = u8::from(shimmer); // zone5 bit0 = ZoneShimmer (`Player.cs:3811`)
-    (z1, z2, 0, z4, z5, 0)
+    // The `36` body's trailing byte (`NetMessage.cs:942`): `townNPCs`
+    // (`Player.cs:16692` = `SceneMetrics.TownNPCCount`). L6-8.
+    (z1, z2, 0, z4, z5, town_npcs)
 }
 
 /// `Player.AddBuff`'s netMode-1 remote-peer branch (`Player.cs:5269-5275`):
@@ -313,6 +311,18 @@ pub(crate) fn stealth_edge(
         out.push(PlayerSend::Stealth { stealth: after });
     }
     edge
+}
+
+/// The 3106 stealth-reset `84` (`Player.cs:44134-44141`/`:44469-44476`): a
+/// hit while holding item 3106 sets `stealth = 1f` and sends the `84`
+/// UNCONDITIONALLY — no 0/1 edge test (unlike [`stealth_edge`]). L6-13.
+pub(crate) fn stealth_hit_reset(net_mode: u8, out: &mut Vec<PlayerSend>) -> bool {
+    if net_mode == 1 {
+        out.push(PlayerSend::Stealth { stealth: 1.0 });
+        true
+    } else {
+        false
+    }
 }
 
 /// `Player.TrySwitchingLoadout`'s send (`Player.cs:5674`): one `147` with the
@@ -607,9 +617,13 @@ mod tests {
                 trios.push(tick);
             }
         }
-        assert_eq!(beats13, vec![420, 840, 1260, 1680, 2100, 2520, 2940, 3360]);
-        assert_eq!(trios, vec![900, 1800, 2700, 3600]);
-        // The wrap is `> 3600` (:64523): tick 3601 resets to 0, no send.
+        // The wrap tick (3601) resets to 0 and FALLS THROUGH the modulo
+        // gates, so it sends both the 13 and the trio (L6-6).
+        assert_eq!(
+            beats13,
+            vec![420, 840, 1260, 1680, 2100, 2520, 2940, 3360, 3601]
+        );
+        assert_eq!(trios, vec![900, 1800, 2700, 3600, 3601]);
         assert_eq!(c, 0);
         let (b13, trio) = update_client_beat(&mut c);
         assert!(!b13 && !trio && c == 1);
@@ -627,7 +641,11 @@ mod tests {
             assert!(!t.step(true), "the 60-tick window suppresses");
         }
         assert_eq!(t.time, 1);
-        assert!(t.step(true), "the 61st tick sends the parked change");
+        // The decrement tick (timer 1 -> 0) never sends; the send is the
+        // following tick (`Main.cs:17640-17648` — L6-7).
+        assert!(!t.step(true), "the countdown tick at 1 -> 0 is silent");
+        assert_eq!(t.time, 0);
+        assert!(t.step(true), "the next tick sends the parked change");
         // No change: the timer drains silently, then nothing.
         let mut t2 = StatThrottle::default();
         assert!(t2.step(true));
@@ -711,6 +729,22 @@ mod tests {
         out.clear();
         stealth_edge(0.5, 0.0, 0, &mut out);
         assert!(out.is_empty(), "SP never sends");
+
+        // L6-13: the 3106 hit sends on EVERY hit, even when stealth is
+        // already 1 (the C# has no edge gate at these two sites).
+        out.clear();
+        assert!(stealth_hit_reset(1, &mut out));
+        assert!(stealth_hit_reset(1, &mut out));
+        assert_eq!(
+            out,
+            vec![
+                PlayerSend::Stealth { stealth: 1.0 },
+                PlayerSend::Stealth { stealth: 1.0 }
+            ]
+        );
+        out.clear();
+        assert!(!stealth_hit_reset(0, &mut out));
+        assert!(out.is_empty());
     }
 
     // --- the zone packing (Player.cs:3427-3821) ---
@@ -725,13 +759,20 @@ mod tests {
             temple: true,
             ..Default::default()
         };
-        let (z1, z2, z3, z4, z5, town) = zone_bytes(&z, true);
-        assert_eq!(z1, 0b0101_0001, "dungeon 0 + jungle 4 + snow 5");
+        let (z1, z2, z3, z4, z5, town) = zone_bytes(&z, true, 7);
+        assert_eq!(z1, 0b0011_0001, "dungeon 0 + jungle 4 + snow 5");
         assert_eq!(z2, 1 << 5, "desert bit 5");
         assert_eq!(z3, 0);
         assert_eq!(z4, 1 << 5, "temple bit 5");
         assert_eq!(z5, 1, "shimmer bit 0");
-        assert_eq!(town, 0);
+        assert_eq!(town, 7, "the townNPCs byte (L6-8)");
+        // Crimson still rides bit 6 (`Player.cs:3499-3509`).
+        let crim = tr_core::scene::Zones {
+            crimson: true,
+            snow: true,
+            ..Default::default()
+        };
+        assert_eq!(zone_bytes(&crim, false, 0).0, 0b0110_0000);
         assert!(zone_changed((1, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, 0)));
         assert!(!zone_changed((1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6)));
     }
