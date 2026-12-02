@@ -4735,7 +4735,9 @@ impl App {
                     _ => None,
                 };
                 if let Some(draft) = draft {
-                    draft.seed = name;
+                    // K5-11: the C# state write trims + caps at 40 before any
+                    // special-text/micro-seed handling (`:819-828`).
+                    draft.set_seed_text(&name);
                     // `GetOptionFromSeedText` (`:829`) + `SelectOption`. The
                     // witness pins the Chat arm to a NAMED classic option
                     // ("for the worthy"); a bare numeric seed text takes the

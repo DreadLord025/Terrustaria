@@ -99,6 +99,16 @@ impl NewWorldDraft {
     /// inputs: `world_count` is `Main.WorldList.Count` at `NewWorldClick`
     /// (`UIWorldSelect.cs:113`), `active_difficulty` is
     /// `Main.ActivePlayerFileData.Player.difficulty` (`:319`).
+    ///
+    /// K5-6: the body's first line replaces `Main.ActiveWorldFileData` with a
+    /// fresh `WorldFileData` (`:315`), whose `GameMode` is a plain int
+    /// initialised to 0 (`WorldFileData.cs:45`). `_optionDifficulty`'s getter
+    /// (`:121-131`) proxies `Main.GameMode` → `ActiveWorldFileData.GameMode`
+    /// (`Main.cs:2615-2632`), so it reads **Normal** at that point even when a
+    /// world from another mode was just loaded; the body's only difficulty
+    /// write is the Creative arm for a difficulty-3 player (`:319-322`).
+    /// `if active_difficulty == 3 { 3 } else { 0 }` is therefore faithful to
+    /// `SetDefaultOptions`, not a stand-in for a session `Main.GameMode`.
     pub fn new(world_count: usize, active_difficulty: u8) -> Self {
         Self {
             name: Self::random_name_for_default(world_count),
@@ -173,6 +183,15 @@ impl NewWorldDraft {
         } else {
             format!("{}|{}", self.secret_texts.join("|"), base)
         }
+    }
+
+    /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:819-828`):
+    /// `_optionSeed = seed.Trim()` then `Utils.TrimUserString(..., 40)`. The
+    /// keyboard callers store the returned text through this, so the draft
+    /// itself (and a later keyboard reopen) carries the C#-trimmed value
+    /// (K5-11 review).
+    pub fn set_seed_text(&mut self, seed: &str) {
+        self.seed = truncate_user_string(seed.trim(), MAX_USER_SEED_TEXT_LENGTH);
     }
 
     /// `AddSeedFromSeedmenu` (`:1363-1366`).
@@ -1124,9 +1143,12 @@ pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
 /// M5-SEED-2: the combined resolution — the classic options of the base seed
 /// text plus the 37 micro seeds the `|`-separated plaintexts unlock
 /// (`TryApplyingCopiedSeed`'s tail loop, `WorldFileData.cs:292-308`, and
-/// `FinishCreatingWorld`'s join, `UIWorldCreation.cs:988-995`). The seed the
-/// worldgen hashes is unchanged: the user's typed text IS the joined form,
-/// so [`seed_value`]'s `translate_seed` hashes exactly what vanilla stores.
+/// `FinishCreatingWorld`'s join, `UIWorldCreation.cs:988-995`). The creation
+/// path no longer hashes the raw typed text: `create_world_in` /
+/// `WorldGenJob::start` run [`NewWorldDraft::finish_seed_text`] first (the
+/// 40-unit trim and the blank/special random base, K5-11/K5-12), and
+/// [`seed_value`] hashes that resolved join. This helper stays the pure
+/// splitter for the music flags and the Advanced-tab preview.
 pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::seeds::MicroSeedFlags) {
     let (micro, classic, _) = tr_core::seeds::resolve_seed_text(seed_text);
     (classic, micro)
@@ -1981,6 +2003,12 @@ mod tests {
     /// (no trailing `|`); a classic special-seed text uses a random base.
     #[test]
     fn k5_11_12_finish_seed_text_trims_and_randomises() {
+        // The keyboard submit stores the C#-trimmed value on the draft
+        // itself (K5-11 review): trim + cap 40 (`:819-828`).
+        let mut stored = NewWorldDraft::new(0, 0);
+        stored.set_seed_text(&format!("  {}  ", "x".repeat(50)));
+        assert_eq!(stored.seed, "x".repeat(40));
+
         // A 50-char seed trims to exactly 40 (`Utils.TrimUserString`).
         let mut d = NewWorldDraft::new(0, 0);
         d.seed = "x".repeat(50);

@@ -383,8 +383,11 @@ pub(crate) fn next_flow_state(
         FlowClick::WorldPlay(_) => (None, None, None),
         FlowClick::WorldDelete(_) => (None, backup, Some(P::ConfirmDeleteWorld)),
         // `NewWorldClick` (`UIWorldSelect.cs:110-116`): the world creator
-        // opens with the stand-in name and the active player's difficulty
-        // default (`SetDefaultOptions`, `UIWorldCreation.cs:313-326`).
+        // opens with the stand-in name and the Normal default, or Creative for
+        // a difficulty-3 active player (`SetDefaultOptions`,
+        // `UIWorldCreation.cs:313-326`: it first installs a fresh
+        // `WorldFileData`, whose plain-int `GameMode` is 0, so the
+        // `Main.GameMode` getter reads Normal before the Creative write).
         FlowClick::WorldNew(worlds, active) => {
             let mut draft = ui::world_creation::NewWorldDraft::new(worlds, active);
             if let Some(mut rng) = pinned_world_name_rng(worlds) {

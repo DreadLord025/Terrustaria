@@ -65,12 +65,14 @@ pub fn select_world() -> String {
 
 /// `WorldFileData.WorldSizeName` (`WorldFileData.cs:329-348`):
 /// `UI.WorldSizeSmall/Medium/Large`, or `UI.WorldSizeUnknown` for any width
-/// outside the exact 4200/6400/8400 columns (K5-14). Rows 0..2 are the
-/// matching `Lang.menu[92..94]` labels the creator uses
-/// (`UIWorldCreation.cs:368-370`).
+/// outside the exact 4200/6400/8400 columns (K5-14). These are the card's
+/// strings (`UIWorldListItem.cs:520`), distinct from the creation screen's
+/// `Lang.menu[92..94]` buttons (de-DE "Klein" vs "Kleine").
 pub fn size_name(size_id: u8) -> String {
     match size_id {
-        0..=2 => crate::lang::menu(92 + size_id as usize),
+        0 => crate::lang::text("UI.WorldSizeSmall"),
+        1 => crate::lang::text("UI.WorldSizeMedium"),
+        2 => crate::lang::text("UI.WorldSizeLarge"),
         _ => crate::lang::text("UI.WorldSizeUnknown"),
     }
 }
@@ -625,10 +627,10 @@ pub const WORLD_NAME_CROP_WIDTH: f32 = 494.0;
 
 /// `DynamicSpriteFont.CreateCroppedText` (`DynamicSpriteFont.cs:343-373`):
 /// measure the "…" suffix, subtract it from `max_width`, and — while the text
-/// is too wide and longer than one character — drop the last character and
-/// remeasure (at most 200 iterations); then append "…". A text that already
-/// fits is returned untouched. K5-15: the world card crops the name at 494 px
-/// before drawing it, so a long/foreign name cannot run into the panels.
+/// is too wide and longer than one **UTF-16 code unit** — drop the last code
+/// unit and remeasure (at most 200 iterations); then append "…". A text that
+/// already fits is returned untouched. K5-15: the world card crops the name at
+/// 494 px before drawing it, so a long/foreign name cannot run into the panels.
 pub fn create_cropped_text(
     text: &str,
     max_width: f32,
@@ -643,13 +645,19 @@ pub fn create_cropped_text(
     if measure(text) > max_width {
         let mut cropped = text.to_string();
         let mut num = 200; // the source's loop guard (`:354`)
-        while measure(&cropped) > max_width && cropped.chars().count() > 1 {
+        while measure(&cropped) > max_width && cropped.encode_utf16().count() > 1 {
             num -= 1;
             if num <= 0 {
                 break;
             }
-            cropped.pop();
-            if cropped.chars().count() == 1 {
+            // C# `Substring(0, Length - 1)` drops one UTF-16 code unit, not a
+            // Unicode scalar: an astral char therefore loses one half first
+            // (K5-15 review). Rust strings cannot hold a lone surrogate, so
+            // the intermediate lossy replacement matches the C# length walk.
+            let mut units: Vec<u16> = cropped.encode_utf16().collect();
+            units.pop();
+            cropped = String::from_utf16_lossy(&units);
+            if cropped.encode_utf16().count() == 1 {
                 cropped.clear();
                 break;
             }
@@ -2015,13 +2023,21 @@ mod tests {
 
     #[test]
     fn k5_14_unknown_size_uses_the_unknown_label() {
-        // `WorldFileData.SetWorldSize`'s default arm (`:341-343`).
-        assert_eq!(size_name(0), crate::lang::menu(92));
-        assert_eq!(size_name(1), crate::lang::menu(93));
-        assert_eq!(size_name(2), crate::lang::menu(94));
-        assert_eq!(size_name(3), crate::lang::text("UI.WorldSizeUnknown"));
+        // `WorldFileData.SetWorldSize` (`:329-348`) reads the `UI.WorldSize*`
+        // card strings (`UIWorldListItem.cs:520`), not the creation screen's
+        // `Lang.menu[92..94]`. Load the English fixture so the literals below
+        // are the real values, not key fallbacks (the culture lock is the
+        // house rule for every test that asserts localized strings).
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(size_name(0), "Small");
+        assert_eq!(size_name(1), "Medium");
+        assert_eq!(size_name(2), "Large");
+        assert_eq!(size_name(3), "Unknown");
         // Past the table still resolves Unknown, never a bogus menu index.
-        assert_eq!(size_name(99), crate::lang::text("UI.WorldSizeUnknown"));
+        assert_eq!(size_name(99), "Unknown");
     }
 
     #[test]
@@ -2035,6 +2051,15 @@ mod tests {
         assert_eq!(create_cropped_text("abcdefghijkl", 100.0, measure), "abcdefghi…");
         // A one-char text that still overflows becomes just the suffix.
         assert_eq!(create_cropped_text("abc", 15.0, measure), "…");
+    }
+
+    #[test]
+    fn k5_15_crop_truncates_utf16_units_not_scalars() {
+        // C# `Substring` counts UTF-16 units, so an astral char loses one
+        // unit at a time (the review's K5-15 note). With a unit-derived
+        // measure the third emoji is dropped before the second.
+        let unit_measure = |s: &str| s.encode_utf16().count() as f32 * 10.0;
+        assert_eq!(create_cropped_text("😀😀😀", 30.0, unit_measure), "😀…");
     }
 
     #[test]
