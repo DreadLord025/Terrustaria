@@ -29,6 +29,12 @@ pub(crate) struct HubState {
     /// `_previousUIState` — `None` is the null target (Back closes to the
     /// main menu); `Some` parks the exact screen.
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
+    /// The Back panel's `FadedMouseOut` latch (`:309-313`): false keeps the
+    /// ctor 0.7 until the pointer first enters, then the panel settles at
+    /// the C#-persistent 0.8.
+    pub back_faded: bool,
+    /// The Logs panel's `FadedMouseOut` latch (`:309-313`).
+    pub logs_faded: bool,
 }
 
 /// The four grid buttons in the C# append order (`OnInitialize`,
@@ -268,6 +274,7 @@ pub(crate) fn description_text(hovered: Option<usize>) -> String {
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
+    state: &mut HubState,
     screen: Vec2,
     mouse: Vec2,
 ) {
@@ -393,27 +400,52 @@ pub(crate) fn draw(
         &title_text, title_w, false,
     );
 
-    // Back / Logs (`:72-95`): 0.7 large, FadedMouseOver/Out — the hub's
-    // fade-out bg is (63,82,151)*0.8 (`:311`), NOT the 0.7 twin.
-    let faded_out = color::mul([63, 82, 151, 255], 0.8);
-    for (rect, key) in [(l.back, "UI.Back"), (l.logs, "Workshop.ReportLogsButton")] {
-        let label = crate::lang::text(key);
-        let w = match &lookups.death_font {
-            Some(f) => font_width(f, &label, 1.0),
-            None => r.text_width(&label, 1.0),
-        };
-        uistate::draw_text_panel(
-            r, lookups, rect,
-            &uistate::TextPanelStyle {
-                text_scale: 0.7,
-                large: true,
-                padding: 12.0,
-                bg: faded_out,
-                border: uistate::TEXT_PANEL_BORDER,
-            },
-            &label, w, crate::ui::in_rect(mouse, rect),
-        );
-    }
+    // Back / Logs (`:72-95`): 0.7 large, FadedMouseOver/Out. The panels are
+    // plain `UITextPanel`s with no colour assignment, so they start at the
+    // ctor 0.7 (`UIPanel.cs:20`) and settle at `(63,82,151)*0.8` after the
+    // first mouse-out (`:309-313`) - each keeps its own latch.
+    draw_hub_fat(r, lookups, l.back, "UI.Back", &mut state.back_faded, mouse);
+    draw_hub_fat(
+        r,
+        lookups,
+        l.logs,
+        "Workshop.ReportLogsButton",
+        &mut state.logs_faded,
+        mouse,
+    );
+}
+
+/// One `UITextPanel` Back/Logs plate: 0.7 large, 12-padded, the ctor 0.7
+/// background until its `FadedMouseOut` latch flips, then 0.8.
+fn draw_hub_fat(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    key: &str,
+    faded: &mut bool,
+    mouse: Vec2,
+) {
+    let label = crate::lang::text(key);
+    let w = match &lookups.death_font {
+        Some(f) => font_width(f, &label, 1.0),
+        None => r.text_width(&label, 1.0),
+    };
+    uistate::draw_faded_text_panel(
+        r,
+        lookups,
+        rect,
+        &uistate::TextPanelStyle {
+            text_scale: 0.7,
+            large: true,
+            padding: 12.0,
+            bg: uistate::TEXT_PANEL_BG,
+            border: uistate::TEXT_PANEL_BORDER,
+        },
+        &label,
+        w,
+        faded,
+        mouse,
+    );
 }
 
 #[cfg(test)]

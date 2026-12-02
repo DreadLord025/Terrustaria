@@ -236,6 +236,12 @@ pub(crate) struct PackSelectionState {
     /// `_uiStateToGoBackTo` (`:31`) — `None` is the null target (Back runs
     /// `menuMode = 0`, `:486`); `Some` parks the exact screen (the hub).
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
+    /// The Back panel's `FadedMouseOut` latch (`:497-500`): false keeps the
+    /// ctor 0.7 until the pointer first enters, then the panel settles at
+    /// the C#-persistent 0.8.
+    pub back_faded: bool,
+    /// The Open Folder panel's `FadedMouseOut` latch (`:497-500`).
+    pub open_folder_faded: bool,
 }
 
 impl PackSelectionState {
@@ -790,7 +796,7 @@ pub(crate) fn open_resource_packs_folder() -> std::io::Result<()> {
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    state: &PackSelectionState,
+    state: &mut PackSelectionState,
     screen: Vec2,
     mouse: Vec2,
 ) {
@@ -845,25 +851,51 @@ pub(crate) fn draw(
     );
 
     // The two fat buttons (`AddBackAndFolderButtons`, `:434-462`): 0.7
-    // large, FadedMouseOver/Out.
-    for (rect, key) in [(l.back, "UI.Back"), (l.open_folder, "GameUI.OpenFileFolder")] {
-        let label = crate::lang::text(key);
-        let w = match &lookups.death_font {
-            Some(f) => font_width(f, &label, 1.0),
-            None => r.text_width(&label, 1.0),
-        };
-        uistate::draw_text_panel(
-            r, lookups, rect,
-            &uistate::TextPanelStyle {
-                text_scale: 0.7,
-                large: true,
-                padding: 12.0,
-                bg: uistate::TEXT_PANEL_BG,
-                border: uistate::TEXT_PANEL_BORDER,
-            },
-            &label, w, crate::ui::in_rect(mouse, rect),
-        );
-    }
+    // large, FadedMouseOver/Out. The C# panels start at the ctor 0.7 and
+    // settle at 0.8 after the first mouse-out (`:497-500`), so each keeps
+    // its own latch.
+    draw_fat_button(r, lookups, l.back, "UI.Back", &mut state.back_faded, mouse);
+    draw_fat_button(
+        r,
+        lookups,
+        l.open_folder,
+        "GameUI.OpenFileFolder",
+        &mut state.open_folder_faded,
+        mouse,
+    );
+}
+
+/// One `AddBackAndFolderButtons` panel: the 0.7-large, 12-padded
+/// `TEXT_PANEL_BG` twin whose `FadedMouseOut` restore is 0.8.
+fn draw_fat_button(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    key: &str,
+    faded: &mut bool,
+    mouse: Vec2,
+) {
+    let label = crate::lang::text(key);
+    let w = match &lookups.death_font {
+        Some(f) => font_width(f, &label, 1.0),
+        None => r.text_width(&label, 1.0),
+    };
+    uistate::draw_faded_text_panel(
+        r,
+        lookups,
+        rect,
+        &uistate::TextPanelStyle {
+            text_scale: 0.7,
+            large: true,
+            padding: 12.0,
+            bg: uistate::TEXT_PANEL_BG,
+            border: uistate::TEXT_PANEL_BORDER,
+        },
+        &label,
+        w,
+        faded,
+        mouse,
+    );
 }
 
 /// One `UIList` of `UIResourcePack` cards (`PopulatePackList`, `:60-121`):
@@ -956,11 +988,11 @@ fn draw_pack_card(
     draw_button_frame(r, lookups, b.toggle, if pack.is_enabled { 0 } else { 1 }, 1);
     // The info button (`CreatePackInfoButton`, `:242-261`): the
     // UIResourcePackInfoButton's PanelGrayscale at Lerp(Black, _color, 0.8)*0.5
-    // (`UIResourcePackInfoButton.cs:43`) + the CharInfo icon centred.
+    // (`UIResourcePackInfoButton.cs:43`). `_color` is the `UITextPanel`
+    // `TextColor`, which this screen never assigns, so it stays White
+    // (`UITextPanel.cs:18`) — NOT `Colors.InventoryDefaultColor`.
     let info_hover = crate::ui::in_rect(mouse, b.info);
-    let info_tint = color::tint(color::mul(
-        kit::lerp_bytes([0; 4], uistate::INVENTORY_DEFAULT_COLOR, 0.8), 0.5,
-    ));
+    let info_tint = color::tint(crate::ui::text_panels::base_panel_tint([255, 255, 255, 255]));
     uistate::draw_spliced_panel(r, lookups, lookups.cc_panel_gray, b.info, 10.0, 10.0, 10.0, 10.0, info_tint);
     if info_hover {
         uistate::draw_spliced_panel(r, lookups, lookups.cc_panel_border, b.info, 10.0, 10.0, 10.0, 10.0, [1.0; 4]);

@@ -402,15 +402,19 @@ pub enum HoveredOption {
 
 /// `PrettifyPath` (`:693-713`): strip everything through the last `/` or
 /// `\` (both separators on every platform — `Path.DirectorySeparatorChar`
-/// + `Path.AltDirectorySeparatorChar`), then truncate to 30 chars + `…`.
+/// + `Path.AltDirectorySeparatorChar`), then truncate to 30 UTF-16 code
+/// units (`path.Length > 30`, `Substring(0, 30)`; .NET counts UTF-16, not
+/// scalars). A lone surrogate left by splitting a pair becomes U+FFFD —
+/// Rust cannot hold half a pair, and this is only the cosmetic label.
 pub fn prettify_path(path: &str) -> String {
     let cut = path.rfind(['/', '\\']);
     let name = match cut {
         Some(i) => &path[i + 1..],
         None => path,
     };
-    if name.chars().count() > 30 {
-        let head: String = name.chars().take(30).collect();
+    let units: Vec<u16> = name.encode_utf16().collect();
+    if units.len() > 30 {
+        let head = String::from_utf16_lossy(&units[..30]);
         format!("{head}…")
     } else {
         name.to_string()
@@ -572,6 +576,16 @@ mod tests {
         assert_eq!(prettify_path(&long), format!("{}…", "a".repeat(30)));
         let exact = "b".repeat(30);
         assert_eq!(prettify_path(&exact), exact);
+        // .NET counts UTF-16 code units: 15 emoji = 30 units pass through,
+        // 16 emoji = 32 units truncate at 15 emoji (a scalar count would
+        // keep all 16 — K9-16).
+        let thirty_units = "😀".repeat(15);
+        assert_eq!(prettify_path(&thirty_units), thirty_units);
+        let thirty_two_units = "😀".repeat(16);
+        assert_eq!(
+            prettify_path(&thirty_two_units),
+            format!("{}…", "😀".repeat(15))
+        );
         // A trailing separator yields the empty tail.
         assert_eq!(prettify_path("C:/pics/"), "");
     }

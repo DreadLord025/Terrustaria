@@ -444,12 +444,21 @@ pub const FADED_MOUSE_OVER_BG: [u8; 4] = [73, 94, 171, 255];
 /// both screens.
 pub const TEXT_PANEL_BG_AFTER_HOVER_OUT: [u8; 4] = [50, 65, 120, 204];
 
+/// The `FadedMouseOut` background of the four K9 panels, `new Color(63, 82,
+/// 151) * 0.8f` (`UIReportsPage.cs:220-223`, `UIResourcePackSelectionMenu.cs:
+/// 497-500`, `UIResourcePackInfoMenu.cs:182-185`, `UIWorkshopHub.cs:309-313`).
+/// XNA byte truncation: `(50, 65, 120, 204)`. Note `UICharacterSelect.cs:
+/// 129-133` restores `* 0.7f` (the ctor colour) - that screen does NOT use
+/// this constant. Same byte value as `TEXT_PANEL_BG_AFTER_HOVER_OUT`.
+pub const FADED_MOUSE_OUT_BG: [u8; 4] = [50, 65, 120, 204];
+
 /// `UITextPanel<T>` (`UITextPanel.cs`): a 9-slice `UIPanel` (default
 /// `BackgroundColor = (63,82,151)*0.7`, `BorderColor = Black`, `UIPanel.cs:18,20`)
 /// plus the large-font label. `text_w` is the caller-measured **unscaled**
 /// string width — `Font.MeasureString(text).X` on the **Death** font when
 /// `large`, the Mouse font otherwise (`UITextPanel.cs:126-131`); every use of
 /// it applies `_textScale` exactly once, like `_textSize` does (`:132`).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextPanelStyle {
     /// `_textScale` (`UITextPanel.cs:12`).
     pub text_scale: f32,
@@ -511,11 +520,12 @@ fn panel_text(
 
 /// `UITextPanel.DrawSelf` (`UITextPanel.cs:139-146`) + `DrawText` (`:161-169`):
 /// the `UIPanel` 9-slice (background then border, `UIPanel.cs:68-76`), then the
-/// label. `hover` swaps the colours to `FadedMouseOver`
-/// (`UICharacterSelect.cs:122-127`: bg `(73, 94, 171)`, border
-/// `Colors.FancyUIFatButtonMouseOver`); idle keeps `style`'s own pair (the
-/// `FadedMouseOut` restore, `:129-133`). Missing sheets/fonts draw what they
-/// can and panic nowhere (Review Focus 7).
+/// label. `hover` swaps the colours to `FadedMouseOver` (bg `(73, 94, 171)`,
+/// border `Colors.FancyUIFatButtonMouseOver` — the same pair on
+/// `UICharacterSelect.cs:122-127` and the four K9 screens); idle keeps
+/// `style`'s own pair (the caller's `FadedMouseOut` restore, which is 0.7 on
+/// character select and 0.8 on the K9 screens). Missing sheets/fonts draw
+/// what they can and panic nowhere (Review Focus 7).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_text_panel(
     r: &mut SpriteRenderer,
@@ -587,6 +597,51 @@ pub fn draw_text_panel(
         );
         panel_text(r, lookups, false, tx, ty, style.text_scale, white, text);
     }
+}
+
+/// The stateful `UITextPanel` draw for the screens whose C# `FadedMouseOut`
+/// restores a different colour than the ctor default (`UIReportsPage.cs:
+/// 220-223`, `UIResourcePackSelectionMenu.cs:497-500`, `UIResourcePackInfoMenu.
+/// cs:182-185`, `UIWorkshopHub.cs:309-313`). The C# panel's `BackgroundColor`
+/// is a field: it starts at `UIPanel.cs:20`'s `(63,82,151)*0.7`, becomes
+/// `(73,94,171)` while hovered, and settles at `(63,82,151)*0.8` after the
+/// first `FadedMouseOut`. `faded` is that persisted "has left the mouse"
+/// latch; it flips on the hover edge so the pre-hover 0.7 and post-hover 0.8
+/// are both reproduced.
+/// The `FadedMouseOut` latch's next value: a hover latches the panel as
+/// faded, and once faded it stays faded — the C# `BackgroundColor` is a
+/// field, not a per-frame expression (`UIReportsPage.cs:220-223`).
+pub fn faded_after(faded: bool, hover: bool) -> bool {
+    faded || hover
+}
+
+/// The background the panel draws with: the caller's ctor colour until the
+/// latch flips, then [`FADED_MOUSE_OUT_BG`]. A hovered frame additionally
+/// overlays [`FADED_MOUSE_OVER_BG`] inside [`draw_text_panel`].
+pub fn faded_panel_bg(ctor_bg: [u8; 4], faded: bool) -> [u8; 4] {
+    if faded {
+        FADED_MOUSE_OUT_BG
+    } else {
+        ctor_bg
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_faded_text_panel(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    style: &TextPanelStyle,
+    text: &str,
+    text_w: f32,
+    faded: &mut bool,
+    mouse: glam::Vec2,
+) {
+    let hover = super::in_rect(mouse, rect);
+    *faded = faded_after(*faded, hover);
+    let mut resolved = *style;
+    resolved.bg = faded_panel_bg(style.bg, *faded);
+    draw_text_panel(r, lookups, rect, &resolved, text, text_w, hover);
 }
 
 // --- UIImageButton -----------------------------------------------------------
@@ -1134,12 +1189,28 @@ mod tests {
         assert_eq!(super::super::color::mul(step1, 0.9), CREATION_SEPARATOR_COLOR);
         // `UIPanel.BackgroundColor = (63, 82, 151) * 0.7f` (`UIPanel.cs:20`).
         assert_eq!(TEXT_PANEL_BG, super::super::color::mul([63, 82, 151, 255], 0.7));
-        // `FadedMouseOut`'s character-creation restore, `*0.8f`
-        // (`UICharacterCreation.cs:1233`).
+        // `FadedMouseOut`'s restore is the 0.8 twin (`UIReportsPage.cs:220`).
         assert_eq!(
-            TEXT_PANEL_BG_AFTER_HOVER_OUT,
+            FADED_MOUSE_OUT_BG,
             super::super::color::mul([63, 82, 151, 255], 0.8)
         );
+        assert_eq!(FADED_MOUSE_OUT_BG, [50, 65, 120, 204]);
+    }
+
+    /// K9-11/K9-12: the panel starts at the ctor colour, the first hover
+    /// latches the 0.8 `FadedMouseOut`, and the latch survives the pointer
+    /// leaving — the C# `BackgroundColor` is a field, not a per-frame value.
+    #[test]
+    fn the_faded_latch_keeps_the_post_hover_rest() {
+        assert!(!faded_after(false, false));
+        assert!(faded_after(false, true)); // the first hover latches
+        assert!(faded_after(true, false)); // stays after leaving
+        assert!(faded_after(true, true));
+        assert_eq!(faded_panel_bg(TEXT_PANEL_BG, false), TEXT_PANEL_BG);
+        assert_eq!(faded_panel_bg(TEXT_PANEL_BG, true), FADED_MOUSE_OUT_BG);
+        // Character select restores the 0.7 ctor colour, not this
+        // constant (`UICharacterSelect.cs:129-133`).
+        assert_ne!(FADED_MOUSE_OUT_BG, TEXT_PANEL_BG);
     }
 
     #[test]
