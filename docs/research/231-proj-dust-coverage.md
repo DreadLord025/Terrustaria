@@ -236,7 +236,7 @@ Projectile.cs claim change). The claim deltas against the round-1 census:
 | 17 | 33147 | 526 CultistBossParticle / 98 | `style98_cultist_particle_pair_526` | STAGED | d10 |
 | 18-19 | 33993, 34005 | 578/579 Vortex markers / 108 | `vortex_dissolve_twin_578_579` | **WIRED** | live on this base (`ai_vortex_ritual_dust`; the g64 skip-cite resolved) |
 | — | 34020 | 813 / 108 | g64 `trail_813_opacity_tail` | g64-CLAIMED | — |
-| 20 | 34123 | 836 DandelionSeed / 112 | `style112_dandelion_burst_836` | STAGED | **d12 `ai_dandelion_seed`** (RETIRE: row+machine NOW on d12 `c98bd8937` — projectile.rs:10080, the `:34121-34126` latch-burst zero-explicit-draw skip; the emitter ADDS the pool internals) |
+| 20 | 34123 | 836 DandelionSeed / 112 | `style112_dandelion_burst_836` | STAGED | **d12 `ai_dandelion_seed`** (RETIRE: row+machine NOW on d12 `c98bd8937` — projectile.rs:10080, the `:34121-34126` latch-burst zero-explicit-draw skip; the emitter ADDS the pool internals; **B2 review: WIRED in the dispatch-112 arm, but LATENT — the only 836 spawner (`npc_ai_style119`) has no AI dispatch yet**) |
 | 21-25 | 34507, 34512, 34516, 34524, 34531 | 612/953/978 / 117 flag58 | `style117_whip_explosion_612` | STAGED | d12 `projectile_ai_explosions` (kept-draws census REPLACED) |
 | 26-28 | 34542, 34551, 34588 | 624 / 117 flag59 | `style117_guardian_explosion_624` | STAGED | d12 |
 | — | 35601, 35681 | 650 / 124 | g64 `trail_650_*` | g64-CLAIMED | — |
@@ -414,7 +414,11 @@ censuses re-read at their CURRENT tips (2026-11-21 retire fetch):
   into `ai_dandelion_seed`'s `:34118-34127` latch block (the caller owns
   the `localAI[0]` latch; the emitter fires INSIDE it). ZERO explicit
   draws — the add-shape again. The g64 deferred-ledger latch-burst
-  remainder is thereby owned by d12's machine + this emitter.
+  remainder is thereby owned by d12's machine + this emitter.  **B2 review (2026-12-02): `style112_dandelion_burst_836` is now LIVE-WIRED in the
+  dispatch-112 arm, flipping `localAI[0]` first (`:34120`) and spending the
+  3× dust-31's 18 NewDust internals. The 836 spawner (`npc_ai_style119`)
+  is still unwired (no Dandelion AI dispatch), so the arm is LATENT in the
+  game — not “spawned live” — until the Dandelion NPC lands.**
 - **981 SilverBullet - STILL unrowed** (the full 345-branch remote scan;
   re-verified at the seal's 358-tip fetch - zero `SILVER_BULLET`/`981 =>`
   hits in any pushed tip's `projectile/data.rs`; re-verified AGAIN at the

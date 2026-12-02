@@ -1056,6 +1056,11 @@ pub struct Projectile {
     /// The 578's 580 spawn (`Projectile.cs:33838-33841`): the (x, y,
     /// vx, vy, ai0) payload the world_sim resolves into the pool.
     pub wants_ritual_bolt: Option<(f32, f32, f32, f32, f32)>,
+    /// B2 review P1 — the 580 wand's 1-in-4 fork (`Projectile.cs:32251-32258`):
+    /// (x, y, vx, vy, ai0, ai1) payloads the world_sim resolves into child
+    /// `VORTEX_RITUAL_BOLT`s. A Vec: a bolt can fork on more than one wand
+    /// tick over its life (`localAI[1]` stays 0 unless the wand exhausts).
+    pub wants_vortex_bolt_forks: Vec<(f32, f32, f32, f32, f32, f32)>,
     /// S1-D-3 W-9 fishron wiring вЂ” the aiStyle-64 sharknado cloud's shark
     /// spawn (`Projectile.cs:29502-29516`'s `NPC.NewNPC(..., 372/373)`):
     /// (npc_type, x, y, vx, vy, ai2, ai3). The world_sim's projectile pass
@@ -1414,6 +1419,7 @@ impl Default for Projectile {
             wants_mark_spawn: Vec::new(),
             wants_ritual_npc_spawn: None,
             wants_ritual_bolt: None,
+            wants_vortex_bolt_forks: Vec::new(),
             wants_shark_spawn: None,
             wants_cloud_segment: None,
             wants_sapling_grow: Vec::new(),
@@ -4716,13 +4722,16 @@ impl Projectile {
 
     /// `AI()`'s aiStyle-88 block's VortexLightning arm
     /// (`Projectile.cs:32145-32249`) вЂ” the ritual bolt: the initial
-    /// stationary wait, the 900-wrap latch, the per-step wand, the
-    /// tile-hit stop and the stationarity kill.
+    /// stationary wait, the 900-wrap latch, the `frameCounter` wand gate,
+    /// the per-step wand, the 1-in-4 fork and the stationarity kill.
     ///
-    /// B2-H3-4: the wand's `UnifiedRandom((int)ai[1])` is a PRIVATE
-    /// per-tick stream (never `Main.rand`, `:32203`), and the velocity is
-    /// `spinningpoint.RotatedBy(ai0 + π/2) * num730` on the PRE-move speed
-    /// (`:32248-32250`). The dust/light arms remain unmodelled.
+    /// B2-H3-4: the WAND LOOP (`:32202-32250`) uses the PRIVATE
+    /// `UnifiedRandom((int)ai[1])` stream (never `Main.rand`, `:32203`) and
+    /// the velocity is `spinningpoint.RotatedBy(ai0 + π/2) * num739` on the
+    /// PRE-move speed. The arm's fork tail (`:32251-32258`) DOES spend the
+    /// shared `Main.rand`: an unconditional `Next(4)` per wand tick and a
+    /// `Next(-3,4)` on the 25 % branch. The stationary dust/light arms
+    /// remain unmodelled.
     fn ai_vortex_bolt_wired(
         &mut self,
         world: &World,
@@ -4741,28 +4750,27 @@ impl Projectile {
             self.ai[0] -= 1000.0;
             self.local_ai[1] = -1.0;
         }
-        if self.local_ai[1] < 1.0 {
-            self.local_ai[1] += 2.0;
-            self.pos += self.vel;
-            // `:32308`'s tile-hit stop.
-            let tx = (self.pos.x / TILE_PX) as i32;
-            let ty = (self.pos.y / TILE_PX) as i32;
-            if world
-                .tile(tx, ty)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-            {
-                self.vel = Vec2::ZERO;
-            }
-        } else if self.vel == Vec2::ZERO {
+        // `:32154` — the per-sub-step frame counter. The moving gate below
+        // fires one wand per `extraUpdates * 2` sub-steps (C# `:32197-32201`).
+        self.frame_counter += 1;
+        if self.vel == Vec2::ZERO {
             // `:32156-32174`'s stationary wait + kill: a stopped bolt dies
             // after `extraUpdates * 2` ticks (the port's counter rides
-            // local_ai[2]).
+            // local_ai[2]; the oldPos-equality check is the shared trail
+            // ring's job).
             self.local_ai[2] += 1.0;
             if self.local_ai[2] > (self.extra_updates * 2) as f32 {
                 self.active = false;
                 return;
             }
         } else {
+            // `:32197-32201` — the moving gate: the bolt flies straight for
+            // `extraUpdates * 2` sub-steps (the dispatch's `vortex_bolt_step`
+            // moves it), then wands once and resets the counter.
+            if self.frame_counter < (self.extra_updates * 2) as i32 {
+                return;
+            }
+            self.frame_counter = 0;
             // `:32202-32250`'s wand: the PRE-move speed `num739`, the PRIVATE
             // `UnifiedRandom((int)ai[1])` stream (`:32203` — NOT `Main.rand`),
             // the 100-roll rejection loop, the localAI[0] wander and the
@@ -4813,6 +4821,28 @@ impl Projectile {
             let a = self.ai[0] + std::f32::consts::FRAC_PI_2;
             self.vel = rotate(spinningpoint, a) * num739;
             self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
+            // `:32251-32258` — the 1-in-4 fork. `Next(4)` is spent
+            // UNCONDITIONALLY on every wand tick (the draw precedes the
+            // `&&`); the `Next(-3, 4)` and the child spawn happen only on
+            // the 25 % branch, and only when the line is blocked.
+            if rng.next_max(4) == 0 && self.local_ai[1] == 0.0 {
+                let ang = rng.next_range(-3, 4) as f32
+                    * (std::f32::consts::PI / 3.0) / 3.0;
+                let base = Vec2::new(self.ai[0].cos(), self.ai[0].sin());
+                let vector100 = rotate(base, ang) * self.vel.length();
+                let (cx, cy) = self.center();
+                let end = Vec2::new(cx, cy) + vector100 * 50.0;
+                if !can_hit_line(world, cx, cy, 0.0, 0.0, end.x, end.y, 0.0, 0.0) {
+                    self.wants_vortex_bolt_forks.push((
+                        cx - vector100.x,
+                        cy - vector100.y,
+                        vector100.x,
+                        vector100.y,
+                        vector100.to_angle() + 1000.0,
+                        self.ai[1],
+                    ));
+                }
+            }
         }
     }
 
@@ -12344,9 +12374,11 @@ impl Projectile {
     /// faces `Main.WindForVisuals`' sign, the body faces the tracked
     /// player, and the mismatch halves the speed caps (2.5/2 в†’ 1.5/1).
     /// Inside 800 px the seed chases the player's column and rides the
-    /// wind; outside it bobs on the В±num827 band. ZERO `Main.rand` draws вЂ”
-    /// the one-shot 3Г— dust-31 burst (`:34121-34126`) is all `NewDust`
-    /// internals (the dust-layer skip, ANALYSIS).
+    /// wind; outside it bobs on the В±num827 band. The fn itself draws no
+    /// `Main.rand`; the `localAI[0] == 0` latch burst (`:34118-34126`, the
+    /// 3× dust-31's 18 NewDust internals) runs in the dispatch arm under the
+    /// same latch (`style112_dandelion_burst_836`) — the caller flips
+    /// `local_ai[0]` first (`:34120`) and then emits.
     ///
     /// `wind` is `Main.WindForVisuals` (= `windSpeedCurrent`, the pool's
     /// `wind_speed`); `player` is `Main.player[ai[1]]` вЂ” the dispatch
@@ -12358,9 +12390,9 @@ impl Projectile {
         wind: f32,
         player: Option<&crate::player::Player>,
     ) {
-        // `:34118-34127` вЂ” the one-shot spawn burst: the latch flips, the
-        // three dust-31 spawns are SKIPPED (their rolls are NewDust
-        // internals).
+        // `:34118-34127` вЂ” the one-shot spawn burst: the dispatch arm owns
+        // the latch write + the 3x dust-31 body; this guard only keeps the
+        // machine idempotent when called directly (no draws here).
         if self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
         }
@@ -12650,6 +12682,34 @@ impl Projectile {
             self.kill_time_left = self.time_left;
             self.active = false;
             self.time_left = 0;
+        }
+    }
+
+    /// `Projectile.cs:20445` + `:18308-18316` — the 580 ritual bolt's
+    /// `UpdatePosition`: the free `position += velocity` every sub-step,
+    /// and the type-580 collision answer — on a tile hit the bolt nudges
+    /// once, zeroes the velocity and latches `localAI[1] += 2` (which also
+    /// disarms the `:32251` fork gate). Unlike the stock [`Self::kill_step`]
+    /// the bolt does NOT die here: the stationary branch kills it after
+    /// `extraUpdates * 2` sub-steps (`:32156-32174`, oldPos-equal).
+    fn vortex_bolt_step(&mut self, world: &World) {
+        if !self.tile_collide {
+            self.pos += self.vel;
+            return;
+        }
+        let (cw, ch, ox, oy) = self.collision_params();
+        let cx = self.pos.x + ox;
+        let cy = self.pos.y + oy;
+        let nx = cx + self.vel.x;
+        let ny = cy + self.vel.y;
+        let hit = crate::player::collides_rect(world, nx, cy, cw, ch)
+            || crate::player::collides_rect(world, cx, ny, cw, ch);
+        self.pos += self.vel;
+        if hit {
+            if self.local_ai[1] < 1.0 {
+                self.local_ai[1] += 2.0; // `:32112`
+            }
+            self.vel = Vec2::ZERO; // `:32114`
         }
     }
 
@@ -16861,24 +16921,30 @@ impl Projectile {
         self.direction = if self.vel.x < 0.0 { -1 } else { 1 };
     }
 
-    /// `AI()`'s aiStyle-107 block (`Projectile.cs:33553-33678`) — the kind
-    /// split: 575 NebulaSphere vs 596 DesertDjinnCurse (B2 H3-2). The 575
-    /// arm (`:33558-33581`) is alpha/frame/light ONLY — zero `Main.rand`
-    /// draws, no orbit ring, no 60x60 flash, homing `num802 = 5`. The 596
-    /// arm (`:33582-33651`) is the flame body: the alpha fade + the solid
-    /// clamp + the 4-frame cycle, the POST-increment `ai[1]++` (the orbit
-    /// angle), then the three `Next(3) != 0` EARLY-RETURN gates:
-    /// `trail_596`'s `false` IS the C# `return` FROM AI() (`:33619-33622`)
-    /// — the homing tail below does NOT run that tick (the pinned bool
-    /// seam, `w4_g64_wire_596_bool_seam_gates_the_ai_continuation`). The
-    /// `timeLeft < 4` death burst (`:33631-33651`) keeps d11's census: the
-    /// box/damage re-arm + the ten SelectRandom(27,6) Next(2) picks stay
-    /// on the stream, the bodies are g65's. The dead `num805` (`:33616`)
-    /// computes no draws — dropped with a note (the trail_596 doc).
-    /// `player` is the local player (the single-player fold of
-    /// `Main.player[ai[0]]`); the homing is the (v*9 + dir*num802)/10 blend
-    /// past the 40-px radius, the orphan cap timeLeft 30 + ai[0] = -1.
-    fn ai_djinn_curse(
+    /// `AI()`'s aiStyle-107 block (`Projectile.cs:33553-33678`) — the
+    /// kind split: 575 NebulaSphere vs 596 DesertDjinnCurse (B2 H3-2).
+    /// The port keeps ONE machine, `projectile_ai_101_110::
+    /// ai_nebula_sphere` (B2 review P2 — the old second/third bodies in
+    /// this file and `projectile_ai_djinn::curse_ai` are gone); this entry
+    /// point only folds the local player into the single-player
+    /// `Main.player[ai[0]]` channel and forwards the tick's dust pool.
+    ///
+    /// The 575 arm (`:33558-33581`) is alpha/frame/light ONLY — zero
+    /// `Main.rand` draws, no orbit ring, no 60x60 flash, homing
+    /// `num802 = 5`. The 596 arm (`:33582-33651`) is the flame body: the
+    /// alpha fade + the solid clamp + the 4-frame cycle, the POST-increment
+    /// `ai[1]++` (the orbit angle), then the three `Next(3) != 0`
+    /// EARLY-RETURN gates: `trail_596`'s `false` IS the C# `return` FROM
+    /// AI() (`:33619-33622`) — the homing tail does NOT run that tick (the
+    /// pinned bool seam, `w4_g64_wire_596_bool_seam_gates_the_ai_
+    /// continuation`). The `timeLeft < 4` flash (`:33631-33651`) is the
+    /// box/damage re-arm + ten `SelectRandom(27,6)` picks AND their six
+    /// `Dust.NewDust` internals each (`:33642-33650`, 70 draws). The dead
+    /// `num805` (`:33616`) computes no draws — dropped with a note (the
+    /// trail_596 doc). The homing is the (v*9 + dir*num802)/10 blend past
+    /// the 40-px radius, the orphan cap timeLeft 30 + ai[0] = -1 (the C#
+    /// `Main.player[(int)ai[0]]` valid-index arm folds to `ai[0] == 0`).
+    pub(crate) fn ai_djinn_curse(
         &mut self,
         world: &World,
         player: Option<&crate::player::Player>,
@@ -16886,122 +16952,17 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `:33555-33557` — the shared homing parameters.
-        let num801 = 10.0f32;
-        let mut num802 = 5.0f32;
-        let num803 = 40.0f32;
-        // `:33653`/`:33656` — `base.Center` is captured before the type
-        // branch; the 596 flash's `pos = center - 30` keeps it invariant.
-        let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        if self.kind == NEBULA_SPHERE {
-            // `:33558-33581` — the NebulaSphere's OWN arm (the 575 used to
-            // run the 596 body): the alpha fade, the solid clamp, the floor,
-            // the 5-tick 4-frame cycle and the render-only AddLight. ZERO
-            // `Main.rand` draws, no orbit ring, no 60x60 flash, no damage
-            // re-arm — `num802` stays 5 for the shared homing tail.
-            if self.time_left > 30 && self.alpha > 0 {
-                self.alpha -= 25;
-            }
-            if self.time_left > 30
-                && self.alpha < 128
-                && solid_collision(world, self.pos, self.w, self.h)
-            {
-                self.alpha = 128;
-            }
-            if self.alpha < 0 {
-                self.alpha = 0;
-            }
-            self.frame_counter += 1;
-            if self.frame_counter > 4 {
-                self.frame_counter = 0;
-                self.frame += 1;
-                if self.frame >= 4 {
-                    self.frame = 0;
-                }
-            }
-            // `:33580` — Lighting.AddLight(0.5, 0.1, 0.3): render-only.
-        } else {
-            // `:33582-33651` — the DesertDjinnCurse flame body.
-            num802 = 7.5;
-            // `:33586-33597` — the alpha fade, the solid clamp, the floor.
-            if self.time_left > 30 && self.alpha > 0 {
-                self.alpha -= 25;
-            }
-            if self.time_left > 30
-                && self.alpha < 128
-                && solid_collision(world, self.pos, self.w, self.h)
-            {
-                self.alpha = 128;
-            }
-            if self.alpha < 0 {
-                self.alpha = 0;
-            }
-            // `:33598-33605` — the 5-tick 4-frame cycle.
-            self.frame_counter += 1;
-            if self.frame_counter > 4 {
-                self.frame_counter = 0;
-                self.frame += 1;
-                if self.frame >= 4 {
-                    self.frame = 0;
-                }
-            }
-            // `:33615` — the POST-increment orbit angle (the trail reads it).
-            self.ai[1] += 1.0;
-            // `:33617-33630` — W4-g64: the orbit ring RE-ARMED on the live
-            // pool. The fn's `false` is the AI() early return — the death
-            // burst AND the homing tail below do not run that tick.
-            if !crate::proj_trail_dust::trail_596(
-                center,
-                self.ai[1],
-                self.time_left,
-                rng,
-                dust,
-                dust_ctx,
-                world,
-            ) {
-                return; // `:33621` — the C# returns from the whole AI().
-            }
-            // `:33631-33651` — the final flash (the d11 census kept): the box
-            // grows to 60x60 around the centre, the damage re-arms (30 /
-            // expert 22), ten SelectRandom(27,6) picks stay on the stream
-            // (the bodies are g65's death burst).
-            if self.time_left < 4 {
-                let expert = player.is_some_and(|pl| pl.buffs.expert_mode);
-                let num807 = if expert { 22 } else { 30 };
-                self.pos = center;
-                self.w = 60.0;
-                self.h = 60.0;
-                self.pos = center - Vec2::new(self.w * 0.5, self.h * 0.5);
-                self.damage = num807;
-                for _ in 0..10 {
-                    let _ = rng.next_range(0, 2); // SelectRandom(27, 6)
-                }
-            }
-        }
-        // `:33653-33677` — the player-index homing / the orphan cap.
-        let num809 = self.ai[0] as i32;
-        let target_active = player.is_some_and(|pl| !pl.dead);
-        if num809 >= 0 && target_active {
-            if let Some(pl) = player {
-                let (px, py) = pl.center();
-                let target = Vec2::new(px, py);
-                if center.distance(target) > num803 {
-                    let mut vector114 = safe_normalize(target - center);
-                    if vector114.is_nan() || vector114 == Vec2::ZERO {
-                        vector114 = Vec2::Y; // `:33659-33662`
-                    }
-                    self.vel = (self.vel * (num801 - 1.0) + vector114 * num802) / num801;
-                }
-            }
-        } else {
-            if self.time_left > 30 {
-                self.time_left = 30;
-            }
-            if self.ai[0] != -1.0 {
-                self.ai[0] = -1.0;
-                self.net_update = true;
-            }
-        }
+        // ONE aiStyle-107 machine (B2 review P2): the 575/596 split, the
+        // 596 ring + flash and the shared homing tail all live in
+        // `projectile_ai_101_110::ai_nebula_sphere`; this entry point only
+        // folds the local player into the single-player `Main.player[ai[0]]`
+        // channel (index 0) and hands the tick's dust pool through.
+        let pc = player.map(|pl| pl.center());
+        let active = player.is_some_and(|pl| !pl.dead);
+        let expert = player.is_some_and(|pl| pl.buffs.expert_mode);
+        crate::projectile_ai_101_110::ai_nebula_sphere(
+            self, world, pc, active, expert, rng, dust, dust_ctx,
+        );
     }
 
     /// W4-d1 — `AI()`'s aiStyle-5 arm (`Projectile.cs:23830-24099`) for the
@@ -23397,6 +23358,21 @@ impl ProjectilePool {
         for p in self.slots.iter_mut() {
             if let Some((x, y, vx, vy, ai0)) = p.wants_ritual_bolt.take() {
                 out.push((p.owner, p.damage, p.knock_back, x, y, vx, vy, ai0));
+            }
+        }
+        out
+    }
+
+    /// B2 review P1 — the 580 wand's fork drain (`Projectile.cs:32251-32258`):
+    /// the child carries the parent's owner/damage/knockback plus
+    /// `(x, y, vx, vy, ai0, ai1)` from the fork payload.
+    pub fn drain_vortex_bolt_forks(
+        &mut self,
+    ) -> Vec<(u8, i32, f32, f32, f32, f32, f32, f32, f32)> {
+        let mut out = Vec::new();
+        for p in self.slots.iter_mut() {
+            for (x, y, vx, vy, ai0, ai1) in std::mem::take(&mut p.wants_vortex_bolt_forks) {
+                out.push((p.owner, p.damage, p.knock_back, x, y, vx, vy, ai0, ai1));
             }
         }
         out
@@ -37106,10 +37082,19 @@ impl ProjectilePool {
                             }
                         }
                         88 => {
-                            // `AI()`'s aiStyle-88 block (`Projectile.cs:32145-32249`):
-                            // the Vortex ritual bolt (580) — wrap latch, tile stop,
-                            // stationary kill and the wand step.
+                            // `AI()`'s aiStyle-88 block (`Projectile.cs:32145-32258`):
+                            // the Vortex ritual bolt (580) — wrap latch, the
+                            // frameCounter wand gate, the stationary kill, the
+                            // wand step and the 1-in-4 fork. The C#
+                            // `UpdatePosition` (`:20445`) then integrates the
+                            // velocity every sub-step (the bolt is NOT on the
+                            // skip list); the 580's own tile answer is the
+                            // stop/zero arm (`:18308-18316`), so the movement
+                            // rides `vortex_bolt_step`, not `kill_step`.
                             self.slots[i].ai_vortex_bolt_wired(world, rng, dust, dust_ctx);
+                            if self.slots[i].active {
+                                self.slots[i].vortex_bolt_step(world);
+                            }
                         }
                         108 => {
                             // `AI()`'s aiStyle-108 block (`Projectile.cs:33679-33988`):
@@ -38289,6 +38274,28 @@ impl ProjectilePool {
                                 // wind-accel caps). `Main.player[ai[1]]` is
                                 // the local channel in the single-player port
                                 // (index 0); any other ai[1] folds to None.
+                                //
+                                // B2 review P1: the `localAI[0] == 0` latch
+                                // burst (`:34118-34126`) is 3× dust-31 with
+                                // the full NewDust internals (18 draws). The
+                                // C# flips the latch (`:34120`) and THEN
+                                // emits, so the caller owns both halves.
+                                // NOTE: the only spawner (`npc_ai_style119`)
+                                // has no live AI dispatch today, so this arm
+                                // is latent until the Dandelion NPC lands.
+                                if self.slots[i].local_ai[0] == 0.0 {
+                                    self.slots[i].local_ai[0] = 1.0; // `:34120`
+                                    let mut d = crate::projectile_dust::ProjDust {
+                                        pool: &mut *dust,
+                                        ctx: dust_ctx,
+                                        rng: &mut *rng,
+                                    };
+                                    crate::projectile_dust::style112_dandelion_burst_836(
+                                        &self.slots[i],
+                                        &*world,
+                                        &mut d,
+                                    );
+                                }
                                 let wind = self.wind_speed;
                                 let target = if self.slots[i].ai[1] as i32 == 0 {
                                     player.as_deref()
@@ -55798,8 +55805,9 @@ mod ritual_projectile_tests {
             p.ai_vortex_bolt(&world, &mut rng);
         }
         assert_eq!(p.ai[0], 0.0, "the 900-wrap");
-        // The latch's в€’1 arm is followed by the same tick's +2 (`:32156`).
-        assert_eq!(p.local_ai[1], 1.0, "the latch flipped and stepped");
+        // `:32152` sets localAI[1] = -1 and only the wand's exhaustion
+        // (`:32233-32236`) ever raises it back; a stationary bolt keeps -1.
+        assert_eq!(p.local_ai[1], -1.0, "the wrap latch");
         for _ in 0..20 {
             p.ai_vortex_bolt(&world, &mut rng);
         }
@@ -82215,15 +82223,19 @@ mod f8_1_trail_lane_wiring_tests {
 }
 
 /// B2 `b2-projectile-rng` — the counting-RNG witnesses for the four P0 RNG
-/// defects (H3-1, H3-2, H3-4, H6-1). Each one FAILS on the pre-fix code:
-/// - H3-1: a live 836 DandelionSeed used to fall into the 644 shard machine
-///   (scale/facing/trail draws); the dedicated arm draws ZERO.
+/// defects (H3-1, H3-2, H3-4, H6-1). FIVE of the six FAIL on the pre-fix
+/// base; `b2_h3_2_the_596_curse_keeps_its_orbit_gates` is a RETENTION check
+/// (the 596 body was already correct, so it passes on both trees):
+/// - H3-1: an 836 DandelionSeed used to fall into the 644 shard machine (≥2
+///   wrong draws); the dedicated arm spends the C# latch's 3× dust-31
+///   internals (18 draws) and spawns three type-31 bodies.
 /// - H3-2: a 575 NebulaSphere used to run the 596 curse body (three `Next(3)`
 ///   ring gates + the 60x60 flash + ten `Next(2)` picks); its own arm draws
 ///   ZERO and keeps its 24x24 box / 50 damage.
 /// - H3-4: a 580 bolt's wand used to consume `Main.rand.next_float()` (up to
-///   100); the private seeded `UnifiedRandom((int)ai[1])` spends ZERO shared
-///   draws and keeps the pre-move speed.
+///   100); now the private seeded `UnifiedRandom((int)ai[1])` drives the
+///   wander, the `Next(4)` fork draw + `Next(-3,4)` are the only shared
+///   draws, and the pre-move speed is kept.
 /// H6-1 lives in `projectile_ai_powder` (the burst bodies' 6-per-dust draws).
 #[cfg(test)]
 mod b2_projectile_rng_witnesses {
@@ -82290,10 +82302,11 @@ mod b2_projectile_rng_witnesses {
         );
     }
 
-    /// H3-1 — the 836 seed's OWN arm: zero shared draws, the latch (not the
-    /// 644 `local_ai[0]` roll), the wind-facing sprite and the free move.
+    /// H3-1 — the 836 seed's OWN arm: the latch burst's 18 dust internals,
+    /// the latch (not the 644 `local_ai[0]` roll), the wind-facing sprite
+    /// and the free move.
     #[test]
-    fn b2_h3_1_the_836_seed_runs_its_own_arm_with_zero_draws() {
+    fn b2_h3_1_the_836_seed_runs_its_own_arm_with_18_dust_draws() {
         let mut w = world();
         let mut pl = Player::spawn(&w);
         pl.x = 220.0;
@@ -82319,10 +82332,17 @@ mod b2_projectile_rng_witnesses {
         let mut rng = Rec::default();
         let mut dust = DustPool::new();
         tick(&mut pool, &mut w, &mut pl, &mut rng, &mut dust, &c);
-        assert!(
-            rng.ranges.is_empty() && rng.floats == 0,
-            "the 836 arm draws ZERO (the old 644 fall-through drew the scale/facing/trail)"
-        );
+        // `:34121-34126` — 3× dust-31, each six NewDust internals = 18 draws
+        // (the old 836 arm skipped them: the pre-fix witness of 0 draws).
+        assert_eq!(rng.ranges.len(), 18, "3 × dust-31 × 6 internals (:34121-34126)");
+        assert_eq!(rng.floats, 0, "the burst has no NextFloat draws");
+        let burst: Vec<i32> = dust
+            .slots()
+            .iter()
+            .filter(|d| d.active)
+            .map(|d| d.dust_type)
+            .collect();
+        assert_eq!(burst, vec![31, 31, 31], "the three type-31 latch bodies");
         assert_eq!(
             pool.slots[slot].local_ai[0], 1.0,
             ":34118-34127 the 836 latch (not the 644 0.8+roll)"
@@ -82332,10 +82352,6 @@ mod b2_projectile_rng_witnesses {
             ":34138 the sprite faces the +wind"
         );
         assert_ne!(pool.slots[slot].pos, start, "the seed integrates (:20445)");
-        assert!(
-            dust.slots().iter().all(|d| !d.active),
-            "no 644 shard dust spawns for the seed"
-        );
     }
 
     /// H3-2 — the 575 NebulaSphere's own arm: zero draws, no 596 orbit ring,
@@ -82417,9 +82433,54 @@ mod b2_projectile_rng_witnesses {
         }
     }
 
+    /// H3-2 (review P2) — the 596 `timeLeft < 4` flash spends 10×
+    /// (`SelectRandom(27,6)` + the six `Dust.NewDust` internals) = 70 draws
+    /// on top of the 21-draw orbit ring (`:33642-33650`).
+    #[test]
+    fn b2_h3_2_the_596_flash_spends_the_dust_internals() {
+        let mut w = world();
+        let mut pl = Player::spawn(&w);
+        let c = ctx(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                DESERT_DJINN_CURSE,
+                0,
+                1000.0,
+                1000.0,
+                2.0,
+                0.0,
+                30,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 596 row");
+        pool.slots[slot].time_left = 3;
+        let mut rng = Rec::default();
+        let mut dust = DustPool::new();
+        tick(&mut pool, &mut w, &mut pl, &mut rng, &mut dust, &c);
+        assert_eq!(
+            rng.ranges.len(),
+            91,
+            "3 gates + 3×6 ring internals + 10×(1 pick + 6 internals)"
+        );
+        for k in 0..10 {
+            assert_eq!(
+                rng.ranges[21 + k * 7],
+                (0, 2),
+                "the flash pick of block {k} (each block is pick + 6 internals)"
+            );
+        }
+        assert_eq!((pool.slots[slot].w, pool.slots[slot].h), (60.0, 60.0));
+        assert_eq!(pool.slots[slot].damage, 30, "the flash re-arms damage");
+    }
+
     /// H3-4 — the 580 bolt's wand uses the PRIVATE `UnifiedRandom((int)ai[1])`
-    /// stream: ZERO shared `Main.rand` draws, a re-seeded `ai[1]`, and the
-    /// pre-move speed preserved by `spinningpoint.RotatedBy(ai0 + π/2) * num739`.
+    /// stream, then spends the `Next(4)` fork draw (and `Next(-3,4)` on the
+    /// 25 % branch). The pre-move speed survives `spinningpoint.RotatedBy(
+    /// ai0 + π/2) * num739`. On the pre-fix base the wand burned up to 100
+    /// shared `next_float`s and never forked.
     #[test]
     fn b2_h3_4_the_vortex_bolt_wand_uses_the_private_seeded_stream() {
         let w = world();
@@ -82432,17 +82493,17 @@ mod b2_projectile_rng_witnesses {
             w: 14.0,
             h: 14.0,
             extra_updates: 4,
-            local_ai: [0.0, 1.0, 0.0], // past the start wait → the wand
+            frame_counter: 8, // `:32197` — at the wand gate
+            local_ai: [0.0, 0.0, 0.0],
             ai: [0.0, 12345.0, 0.0, 0.0],
             ..Default::default()
         };
         let speed = p.vel.length();
         let mut rng = Rec::default();
         p.ai_vortex_bolt(&w, &mut rng);
-        assert!(
-            rng.ranges.is_empty() && rng.floats == 0,
-            "the 580 wand must NOT touch the shared Main.rand stream"
-        );
+        // `:32251` Next(4) → min 0 → the fork branch; `:32253` Next(-3,4).
+        assert_eq!(rng.ranges, vec![(0, 4), (-3, 4)], "the fork draws");
+        assert_eq!(rng.floats, 0, "the private stream, not Main.rand");
         assert_ne!(p.ai[1], 12345.0, "the private UnifiedRandom rewrote ai[1]");
         assert!(
             (p.vel.length() - speed).abs() < 1e-4,
@@ -82451,5 +82512,73 @@ mod b2_projectile_rng_witnesses {
             speed
         );
         assert!(p.rot.is_finite(), "rotation = velocity.ToRotation + π/2");
+        assert!(
+            p.wants_vortex_bolt_forks.is_empty(),
+            "an open-sky CanHitLine keeps the fork from spawning"
+        );
+
+        // Blocked line → the fork queues a child 580 with the parent's ai1.
+        let mut solid = World::new("b2-witness-solid".into(), 400, 400);
+        for t in solid.tiles.iter_mut() {
+            t.kind = 1;
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut q = Projectile {
+            active: true,
+            kind: VORTEX_RITUAL_BOLT,
+            owner: 0,
+            pos: Vec2::new(200.0, 200.0),
+            vel: Vec2::new(3.0, 4.0),
+            w: 14.0,
+            h: 14.0,
+            extra_updates: 4,
+            frame_counter: 8,
+            local_ai: [0.0, 0.0, 0.0],
+            ai: [0.0, 12345.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut rng2 = Rec::default();
+        q.ai_vortex_bolt(&solid, &mut rng2);
+        assert_eq!(q.wants_vortex_bolt_forks.len(), 1, "the blocked fork spawns");
+        let fork = q.wants_vortex_bolt_forks[0];
+        assert_eq!(fork.5, q.ai[1], "the child carries the parent ai1");
+        let (cx, cy) = q.center();
+        assert_eq!((fork.0, fork.1), (cx - fork.2, cy - fork.3), "the fork anchor");
+    }
+
+    /// H3-4 (review P2) — the dispatched 580 moves every sub-step through
+    /// `UpdatePosition` (`:20445`; style 88 is not on the skip list). The
+    /// pre-fix arm teleported once on the first tick then froze; the new arm
+    /// moves 5 sub-steps per frame (`1 + extraUpdates`).
+    #[test]
+    fn b2_h3_4_the_dispatched_bolt_moves_every_substep() {
+        let mut w = world();
+        let mut pl = Player::spawn(&w);
+        let c = ctx(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                VORTEX_RITUAL_BOLT,
+                0,
+                200.0,
+                200.0,
+                3.0,
+                4.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 580 row");
+        let start = pool.slots[slot].pos;
+        let mut rng = Rec::default();
+        let mut dust = DustPool::new();
+        tick(&mut pool, &mut w, &mut pl, &mut rng, &mut dust, &c);
+        let moved = pool.slots[slot].pos - start;
+        assert!(
+            (moved - Vec2::new(15.0, 20.0)).length() < 1e-3,
+            "five sub-steps of (3,4): got {moved:?}"
+        );
+        assert!(rng.ranges.is_empty(), "the wand gate waits 8 sub-steps");
     }
 }

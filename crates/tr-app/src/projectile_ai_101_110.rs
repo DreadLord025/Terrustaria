@@ -590,15 +590,22 @@ pub(crate) fn ai_spore_gas(p: &mut Projectile, local_owner: u8) {
 /// past the 40-px radius), the orphan cap (timeLeft 30 + ai[0] = -1 +
 /// netUpdate), and the per-kind visual legs.
 ///
-/// RNG census (the dust bodies skip, the gate rolls stay):
+/// RNG census (the dust bodies are WIRED — B2 review P2):
 /// - 596: three `Next(3)` gates per tick (`:33619` — the C# RETURNS on
-///   the first non-zero, so the later gates do not roll); at timeLeft < 4
+///   the first non-zero, so the later gates do not roll), each taken gate
+///   emitting its six `Dust.NewDust` internals (`:33623`); at timeLeft < 4
 ///   ten `SelectRandom(27, 6)` picks = ten `Next(2)` (`:33644`,
-///   `Utils.cs:2459-2462`).
+///   `Utils.cs:2459-2462`) PLUS each picked dust's six internals
+///   (`:33645-33649`) — 3 + 3×6 + 10×(1+6) = 91 on the flash tick.
 /// - 575: ZERO draws (the AddLight feeds the render layer only).
 ///
-/// `player` is the local player (the single-player fold of
-/// `Main.player[ai[0]]`); `target_active` gates the homing leg.
+/// This is the ONE aiStyle-107 machine: [`Projectile::ai_djinn_curse`]
+/// and `projectile_ai_djinn::curse_ai` both delegate here (B2 review P2 —
+/// the duplicated bodies are gone).
+///
+/// `player` is the local player CENTRE (the single-player fold of
+/// `Main.player[ai[0]]`); `target_active` gates the homing leg;
+/// `dust`/`dust_ctx` are the tick's live pool (the 596 ring + flash).
 pub(crate) fn ai_nebula_sphere(
     p: &mut Projectile,
     world: &World,
@@ -606,11 +613,16 @@ pub(crate) fn ai_nebula_sphere(
     target_active: bool,
     expert: bool,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     // `:33555-33557` — the homing parameters.
     let mut num801 = 10.0f32;
     let mut num802 = 5.0f32;
     let num803 = 40.0f32;
+    // `:33653` — `base.Center` captured before the type branch; the 596
+    // flash's `pos = center - 30` keeps the value invariant.
+    let center = slot_center(p);
         match p.kind {
         575 => {
             // `:33558-33581` — the sphere's fade + frame + light.
@@ -666,34 +678,64 @@ pub(crate) fn ai_nebula_sphere(
             // `:33616` — num805 = ai[1]/180 * 2pi: dust-only, skipped.
             // `:33617-33630` — the three dust gates; the C# RETURNS from
             // the whole AI on the first non-zero roll (the homing tail
-            // below does not run that tick).
-            for _ in 0..3 {
-                if rng.next_range(0, 3) != 0 {
-                    return;
-                }
-                // The 27 dust + its ring placement — body skipped.
+            // below does not run that tick). Each taken gate emits its
+            // type-27 ring body (`trail_596` carries the six internals).
+            if !crate::proj_trail_dust::trail_596(
+                center,
+                p.ai[1],
+                p.time_left,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            ) {
+                return; // `:33621` — the C# returns from the whole AI().
             }
             // `:33631-33651` — the final flash: the box grows to 60x60
-            // around the centre, the damage re-arms (30 / expert 22),
-            // ten dust kicks (the SelectRandom picks stay on the stream).
+            // around the centre, the damage re-arms (30 / expert 22), and
+            // each of the ten iterations draws SelectRandom(27,6) THEN its
+            // `Dust.NewDust` six internals (`:33642-33650`) — 70 draws.
             if p.time_left < 4 {
                 let num807 = if expert { 22 } else { 30 };
-                let c = slot_center(p);
-                p.pos = c;
                 p.w = 60.0;
                 p.h = 60.0;
-                p.pos = c - Vec2::new(p.w * 0.5, p.h * 0.5);
+                p.pos = center - Vec2::new(p.w * 0.5, p.h * 0.5);
                 p.damage = num807;
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
                 for _ in 0..10 {
-                    let _ = rng.next_range(0, 2); // SelectRandom(27, 6)
+                    let pick = d.rng.next_range(0, 2); // SelectRandom(27, 6)
+                    let ty = if pick == 0 { 27 } else { 6 };
+                    let idx = d.new_dust(
+                        world,
+                        p.pos,
+                        p.w as i32,
+                        p.h as i32,
+                        ty,
+                        0.0,
+                        -2.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let dd = d.pool.slot_mut(idx);
+                    dd.no_gravity = true;
+                    if dd.position != center {
+                        dd.velocity = safe_normalize(dd.position - center) * 3.0;
+                    }
                 }
             }
         }
         _ => {}
     }
-    // `:33653-33677` — the player-index homing / the orphan cap.
+    // `:33653-33677` — the player-index homing / the orphan cap. The
+    // single-player port has one player (index 0): the C# valid-index
+    // `Main.player[(int)ai[0]]` arm folds to `ai[0] == 0`.
     let num809 = p.ai[0] as i32;
-    if num809 >= 0 && target_active {
+    if num809 == 0 && target_active {
         if let Some((px, py)) = player {
             let c = slot_center(p);
             let target = Vec2::new(px, py);
@@ -1043,6 +1085,19 @@ mod tests {
 
     fn census() -> CensusRng {
         CensusRng { ranges: Vec::new(), floats: 0 }
+    }
+
+    /// The tick's `SpawnCtx` for the dust-wired 596 arms (the b2 witness
+    /// shape in `projectile.rs`).
+    fn dust_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        }
     }
 
     fn host_npc(kind: crate::npc::NpcKind, x: f32, y: f32) -> Npc {
@@ -1475,13 +1530,24 @@ mod tests {
     fn w4_d11_107_the_sphere_homes_past_forty_pixels() {
         let w = world();
         let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(&w);
         let mut p = proj(575);
         // The C# homing reads `base.Center` (`:33653`): place the top-left
         // so the 24x24 box's centre IS (1000, 1000).
         p.pos = Vec2::new(1000.0 - p.w * 0.5, 1000.0 - p.h * 0.5);
         p.ai[0] = 0.0; // the local player's index
         p.vel = Vec2::ZERO;
-        ai_nebula_sphere(&mut p, &w, Some((1200.0, 1000.0)), true, false, &mut rng);
+        ai_nebula_sphere(
+            &mut p,
+            &w,
+            Some((1200.0, 1000.0)),
+            true,
+            false,
+            &mut rng,
+            &mut dust,
+            &c,
+        );
         // dir = (1, 0); vel = (0*9 + (1,0)*5)/10 = (0.5, 0).
         assert!((p.vel - Vec2::new(0.5, 0.0)).length() < 1e-5);
         assert!(rng.ranges.is_empty(), "the 575 draws nothing");
@@ -1490,7 +1556,16 @@ mod tests {
         p.pos = Vec2::new(1000.0 - p.w * 0.5, 1000.0 - p.h * 0.5);
         p.ai[0] = 0.0;
         p.vel = Vec2::new(3.0, 0.0);
-        ai_nebula_sphere(&mut p, &w, Some((1020.0, 1000.0)), true, false, &mut rng);
+        ai_nebula_sphere(
+            &mut p,
+            &w,
+            Some((1020.0, 1000.0)),
+            true,
+            false,
+            &mut rng,
+            &mut dust,
+            &c,
+        );
         assert_eq!(p.vel, Vec2::new(3.0, 0.0), "inside 40 px: no steer");
     }
 
@@ -1500,30 +1575,50 @@ mod tests {
     fn w4_d11_107_the_orphan_caps_and_latches() {
         let w = world();
         let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(&w);
         let mut p = proj(575);
         p.time_left = 420;
         p.ai[0] = 0.0;
-        ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng);
+        ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng, &mut dust, &c);
         assert_eq!(p.time_left, 30, ":33670");
         assert_eq!(p.ai[0], -1.0, ":33674");
         assert!(p.net_update, ":33675");
         p.net_update = false;
-        ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng);
+        ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng, &mut dust, &c);
         assert!(!p.net_update, "the latch holds (ai[0] already -1)");
         assert_eq!(p.time_left, 30, "the cap does not re-raise");
     }
 
     /// `:33617-33630` — the 596's three Next(3) dust gates: the C#
     /// RETURNS on the first non-zero roll (the homing tail skips that
-    /// tick). CensusRng returns min (0) so all three pass.
+    /// tick). CensusRng returns min (0) so all three pass, each taking its
+    /// type-27 ring body's six `Dust.NewDust` internals (`:33623`).
     #[test]
     fn w4_d11_107_the_curse_dust_gates_census() {
         let w = world();
         let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(&w);
         let mut p = proj(596);
         p.ai[0] = 0.0;
-        ai_nebula_sphere(&mut p, &w, Some((1200.0, 1000.0)), true, false, &mut rng);
-        assert_eq!(rng.ranges, vec![(0, 3), (0, 3), (0, 3)], "the three gates");
+        ai_nebula_sphere(
+            &mut p,
+            &w,
+            Some((1200.0, 1000.0)),
+            true,
+            false,
+            &mut rng,
+            &mut dust,
+            &c,
+        );
+        // Three gates + three ring bodies × six internals = 21 draws.
+        assert_eq!(rng.ranges.len(), 21, "3 gates + 3×6 ring internals");
+        assert_eq!(
+            rng.ranges[0..3],
+            [(0, 3), (0, 1), (0, 1)],
+            "gate then the position internals"
+        );
         assert_eq!(p.ai[1], 1.0, ":33615");
         // A non-zero first gate returns early: no homing, no later gates.
         struct FirstNonZero;
@@ -1539,34 +1634,52 @@ mod tests {
         p.pos = Vec2::new(1000.0, 1000.0);
         p.ai[0] = 0.0;
         p.vel = Vec2::ZERO;
-        ai_nebula_sphere(&mut p, &w, Some((1200.0, 1000.0)), true, false, &mut FirstNonZero);
+        ai_nebula_sphere(
+            &mut p,
+            &w,
+            Some((1200.0, 1000.0)),
+            true,
+            false,
+            &mut FirstNonZero,
+            &mut dust,
+            &c,
+        );
         assert_eq!(p.vel, Vec2::ZERO, "the early return skips the homing");
     }
 
     /// `:33631-33651` — the final flash at timeLeft < 4: the box grows
     /// to 60x60 around the centre, the damage re-arms (30 / expert 22),
-    /// ten SelectRandom(27,6) = Next(2) picks stay on the stream.
+    /// ten SelectRandom(27,6) = Next(2) picks stay on the stream, each
+    /// followed by its six `Dust.NewDust` internals (`:33645-33649`).
     #[test]
     fn w4_d11_107_the_curse_flashes_at_the_end() {
         let w = world();
         let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(&w);
         let mut p = proj(596);
         p.pos = Vec2::new(1000.0, 1000.0);
         p.time_left = 3;
         p.ai[0] = -1.0; // orphan: no homing interference
-        ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng);
+        ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng, &mut dust, &c);
         assert_eq!((p.w, p.h), (60.0, 60.0), ":33639");
         // The centre is preserved: (1004, 1004) -> pos (974, 974).
         assert_eq!(p.pos, Vec2::new(974.0, 974.0));
         assert_eq!(p.damage, 30, ":33641 (non-expert)");
-        // Three gates + ten SelectRandom picks.
-        assert_eq!(rng.ranges.len(), 13);
-        assert_eq!(rng.ranges[3..], [(0, 2); 10], "the ten Next(2) picks");
+        // Three gates + 3×6 ring internals + 10×(1 pick + 6 internals).
+        assert_eq!(rng.ranges.len(), 91);
+        for k in 0..10 {
+            assert_eq!(
+                rng.ranges[21 + k * 7],
+                (0, 2),
+                "the flash pick of block {k} (each block is pick + 6 internals)"
+            );
+        }
         let mut rng = census();
         let mut p = proj(596);
         p.time_left = 3;
         p.ai[0] = -1.0;
-        ai_nebula_sphere(&mut p, &w, None, false, true, &mut rng);
+        ai_nebula_sphere(&mut p, &w, None, false, true, &mut rng, &mut dust, &c);
         assert_eq!(p.damage, 22, ":33636 (expert)");
     }
 

@@ -1524,6 +1524,22 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             0.0,
         );
     }
+    // B2 review P1 — the 580 wand's 1-in-4 fork (`Projectile.cs:32251-32258`):
+    // the child carries the parent's ai1 (its private wander seed).
+    for (owner, damage, kb, x, y, vx, vy, ai0, ai1) in app.projectiles.drain_vortex_bolt_forks() {
+        app.projectiles.spawn_with_data_ai_owned(
+            crate::projectile::VORTEX_RITUAL_BOLT,
+            owner,
+            x,
+            y,
+            vx,
+            vy,
+            damage,
+            kb,
+            ai0,
+            ai1,
+        );
+    }
     // S1-D-3 W-9 fishron wiring — the aiStyle-64 cloud's next segment
     // (`Projectile.cs:29496`): the same kind, ai0 = 10, ai1 - 1, at the
     // segment point (the C#'s NewProjectile centre convention re-centred

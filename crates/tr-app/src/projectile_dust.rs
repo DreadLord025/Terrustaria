@@ -73,7 +73,7 @@ pub(crate) struct ProjDust<'a> {
 impl ProjDust<'_> {
     /// `Dust.NewDust` (`Dust.cs:75-256`) on the pass's stream.
     #[allow(clippy::too_many_arguments)]
-    fn new_dust(
+    pub(crate) fn new_dust(
         &mut self,
         world: &World,
         pos: Vec2,
@@ -2250,13 +2250,12 @@ pub(crate) fn vortex_dissolve_twin_578_579(
 }
 
 /// `:34118-34127` — the 836 DandelionSeed's first-tick 3× dust-31 burst
-/// (aiStyle-112's `type == 836` head, STAGED — RETIRE re-probe: the row +
-/// machine are NOW on the d12 tip `c98bd8937` (`DANDELION_SEED` data.rs:1090/
-/// :3697 + `ai_dandelion_seed` projectile.rs:10080, the dispatch-112 arm; its
-/// `:34121-34126` latch-burst skip is all NewDust internals — ZERO explicit
-/// draws, so this emitter ADDS the pool internals at the d12 merge).
-/// The caller owns the localAI[0] latch. Per dust: type 31, alpha 50,
-/// Color.White, scale 1.2, vel×0.3, noGravity.
+/// (aiStyle-112's `type == 836` head; LIVE-WIRED into the dispatch-112 arm
+/// ahead of `ai_dandelion_seed` — B2 review P1). The caller flips
+/// `localAI[0]` first (`:34120`), then emits (18 NewDust internals). NOTE:
+/// the only spawner (`npc_ai_style119`) is still unwired — no Dandelion AI
+/// dispatch exists — so the arm is LATENT in the game until the NPC lands.
+/// Per dust: type 31, alpha 50, Color.White, scale 1.2, vel×0.3, noGravity.
 pub(crate) fn style112_dandelion_burst_836(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..3 {
         let idx = d.new_dust(
