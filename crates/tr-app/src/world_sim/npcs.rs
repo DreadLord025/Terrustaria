@@ -12646,18 +12646,33 @@ fn emit_heal_drops(
     halloween: bool,
     xmas: bool,
 ) {
-    let (x, y) = (npc.x, npc.y);
     for req in out {
-        if crate::registry::get(req.item).is_none() {
-            continue;
-        }
-        let kind =
-            crate::world_sim::items::seasonal_pickup_kind(req.item, tenth, halloween, xmas, rng);
-        let prefix = crate::prefix::roll_prefix(kind, -1, rng);
-        let vx = rng.next_range(-30, 31) as f32 * 0.1;
-        let vy = rng.next_range(-40, -15) as f32 * 0.1;
-        items.push(ItemDrop::new(kind, req.stack, prefix, x, y, vx, vy, 0.0));
+        emit_heal_drop(items, rng, npc, req, tenth, halloween, xmas);
     }
+}
+
+/// One `Item.NewItem` in the C# order: the seasonal remap draws first
+/// (`Item.cs:49668-49714`), then `Item.Prefix(-1)` and the two integer
+/// velocity draws (`Item.cs:49749-49750`).
+fn emit_heal_drop(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    npc: &Npc,
+    req: crate::npc_death_heals::HealDrop,
+    tenth: bool,
+    halloween: bool,
+    xmas: bool,
+) {
+    if crate::registry::get(req.item).is_none() {
+        return;
+    }
+    let kind =
+        crate::world_sim::items::seasonal_pickup_kind(req.item, tenth, halloween, xmas, rng);
+    let prefix = crate::prefix::roll_prefix(kind, -1, rng);
+    let vx = rng.next_range(-30, 31) as f32 * 0.1;
+    let vy = rng.next_range(-40, -15) as f32 * 0.1;
+    let (x, y) = (npc.x, npc.y);
+    items.push(ItemDrop::new(kind, req.stack, prefix, x, y, vx, vy, 0.0));
 }
 
 /// `DoDeathEvents`'s `this.boss` tail (`NPC.cs:79505-79513`):
@@ -12699,15 +12714,75 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
     if !boss {
         return;
     }
+    let (tenth, halloween, xmas) = (
+        app.world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        app.world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN),
+        app.world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
+    );
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
-    let mut out = Vec::new();
-    let mut latches = crate::npc_death_heals::BadgerLatches {
-        eoc_killed_today: app.world.eoc_killed_today,
-        wof_killed_today: app.world.wof_killed_today,
+    // `NPC.cs:78947-78997` — `Next(5,16)`, the potion kind ladder, then
+    // the potion `Item.NewItem` (its prefix/velocity draws) BEFORE the
+    // heart-count roll. The old collect-then-emit swapped these.
+    let stack = rng.next_range(5, 16);
+    let potion = match net_id {
+        113 | 35 | 668 => 188,
+        222 => 1134,
+        657 | 636 | 245 | 262 | 370 | 395 | 439 => 499,
+        398 => 3544,
+        t if t > 113 && t < 222 => 499,
+        _ => 28,
     };
-    crate::npc_death_heals::drop_boss_potions_and_hearts(net_id, &mut latches, rng, &mut out);
-    app.world.eoc_killed_today = latches.eoc_killed_today;
-    app.world.wof_killed_today = latches.wof_killed_today;
+    emit_heal_drop(
+        &mut app.items,
+        rng,
+        npc,
+        crate::npc_death_heals::HealDrop {
+            item: potion as u16,
+            stack: stack as u32,
+        },
+        tenth,
+        halloween,
+        xmas,
+    );
+    // `NPC.cs:78998-79002` — `Next(5) + 5` hearts, each its own
+    // `Item.NewItem`.
+    let hearts = rng.next_max(5) + 5;
+    for _ in 0..hearts {
+        emit_heal_drop(
+            &mut app.items,
+            rng,
+            npc,
+            crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+            tenth,
+            halloween,
+            xmas,
+        );
+    }
+    // `:79003-79015` — the daily EoC/WoF latches + the Badger's Hat.
+    if net_id == 4 {
+        app.world.eoc_killed_today = true;
+    } else if net_id == 113 {
+        app.world.wof_killed_today = true;
+    }
+    if app.world.eoc_killed_today && app.world.wof_killed_today {
+        app.world.eoc_killed_today = false;
+        app.world.wof_killed_today = false;
+        emit_heal_drop(
+            &mut app.items,
+            rng,
+            npc,
+            crate::npc_death_heals::HealDrop { item: 5004, stack: 1 },
+            tenth,
+            halloween,
+            xmas,
+        );
+    }
     // `DoDeathEvents_CelebrateBossDeath` (`NPC.cs:79018-79034`, the
     // `:79508` call right after the potion tail): the boss-defeated
     // announcement in the BossOrEvent color. The Twins share the
@@ -12727,18 +12802,6 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
     };
     let msg = crate::lang::text_args(key, &[name]);
     crate::chat::broadcast_death_text(&mut app.chat, &msg, crate::chat::COLOR_BOSS_OR_EVENT);
-    let (tenth, halloween, xmas) = (
-        app.world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
-        app.world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN),
-        app.world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
-    );
-    emit_heal_drops(&mut app.items, rng, npc, out, tenth, halloween, xmas);
 }
 
 /// W4-f35 — `NPCLoot_DropHeals` (`NPC.cs:79098-79195`): the common
@@ -15932,7 +15995,14 @@ mod tests {
         // and stays day.
         world.time = 54000.0;
         let mut rng = UnifiedRandom::new(1);
-        crate::world_sim::clock::advance_time(&mut world, 1.0 / 60.0, &mut rng, false, (6, 1));
+        crate::world_sim::clock::advance_time(
+            &mut world,
+            1.0 / 60.0,
+            &mut rng,
+            false,
+            true,
+            (6, 1),
+        );
         assert!(!world.day_time, "the boundary crossed to night");
         assert!(!world.eoc_killed_today, "EoCKilledToday cleared at dusk");
         assert!(!world.wof_killed_today, "WoFKilledToday cleared at dusk");
@@ -16414,21 +16484,21 @@ mod invasion_tests {
         };
         let mut w = surface_world();
         w.shadow_orb_smashed = true;
-        w.roll_morning_invasion(&mut UnifiedRandom::new(seed_with(3, 0)));
+        w.roll_morning_invasion(&mut UnifiedRandom::new(seed_with(3, 0)), true);
         assert!(w.invasion_arm_pending, "the pre-defeat 1/3 roll arms");
         assert_eq!(w.invasion_arm_pending_type, 1, "the goblin type");
         w.invasion_arm_pending = false;
-        w.roll_morning_invasion(&mut UnifiedRandom::new(seed_with(3, 1)));
+        w.roll_morning_invasion(&mut UnifiedRandom::new(seed_with(3, 1)), true);
         assert!(!w.invasion_arm_pending, "the high roll passes");
         // The post-defeat tiers: hardmode 1/60.
         w.downed_goblins = true;
         w.hard_mode = true;
-        w.roll_morning_invasion(&mut UnifiedRandom::new(seed_with(60, 0)));
+        w.roll_morning_invasion(&mut UnifiedRandom::new(seed_with(60, 0)), true);
         assert!(w.invasion_arm_pending, "the hardmode 1/60 roll arms");
         // Without the orb nothing arms.
         w.shadow_orb_smashed = false;
         w.invasion_arm_pending = false;
-        w.roll_morning_invasion(&mut UnifiedRandom::new(0));
+        w.roll_morning_invasion(&mut UnifiedRandom::new(0), true);
         assert!(!w.invasion_arm_pending, "no orb — no invasion");
     }
 
@@ -28618,6 +28688,63 @@ mod dw3_tests {
         assert!(
             potion < heart && heart < coin,
             "the boss-tail hearts precede the money draws: {drops:?}"
+        );
+    }
+
+    /// b3 review P2-1 — the boss tail's INTERNAL draw order is the C#
+    /// order: `Next(5,16)` → potion `Item.NewItem` (its velocity pair) →
+    /// `Next(5)+5` → each heart (`NPC.cs:78947/78997/78998-79002`). The
+    /// pre-review collect-then-emit drew the heart count BEFORE the potion
+    /// velocity pair (same total count, transposed values), so the heart
+    /// count and potion scatter differed from vanilla.
+    #[test]
+    fn i5_2_boss_tail_interleaves_the_potion_velocity_before_the_heart_count() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut a = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        a.world = crate::test_world_helpers::ground();
+        a.world.compute_column_surface();
+        a.world.seed = 42;
+        a.rngs = crate::app::rng::NamedRngs::new(42);
+        a.player = Some(crate::player::Player::spawn(&a.world));
+        let mut eoc = Npc::new(NpcKind::EyeOfCthulhu, 30.0 * 16.0, 4.0 * 16.0, 1, 0.0);
+        eoc.hp = 0;
+        spawn_boss_potions_tail(&mut a, &eoc);
+
+        // The C# replay: Next(5,16), potion NewItem's draws, Next(5)+5,
+        // then each heart's NewItem draws.
+        let mut r = UnifiedRandom::new(42);
+        let mut want: Vec<(u16, u32, f32, f32)> = Vec::new();
+        let mut ref_item = |r: &mut UnifiedRandom,
+                            kind: u16,
+                            count: u32,
+                            want: &mut Vec<(u16, u32, f32, f32)>| {
+            let k = crate::world_sim::items::seasonal_pickup_kind(kind, false, false, false, r);
+            let _prefix = crate::prefix::roll_prefix(k, -1, r);
+            let vx = r.next_range(-30, 31) as f32 * 0.1;
+            let vy = r.next_range(-40, -15) as f32 * 0.1;
+            want.push((k, count, vx, vy));
+        };
+        let stack = r.next_range(5, 16);
+        ref_item(&mut r, 28, stack as u32, &mut want);
+        let hearts = r.next_max(5) + 5;
+        assert!((5..=9).contains(&hearts));
+        for _ in 0..hearts {
+            ref_item(&mut r, 58, 1, &mut want);
+        }
+
+        let got: Vec<(u16, u32, f32, f32)> = a
+            .items
+            .iter()
+            .map(|d| (d.kind, d.count, d.vel.x, d.vel.y))
+            .collect();
+        assert_eq!(
+            got, want,
+            "the potion velocity pair precedes the heart-count roll"
+        );
+        assert_eq!(
+            *a.rngs.stream(RngKey::UpdateNpcs),
+            r,
+            "the boss tail consumed the C# draw order"
         );
     }
 

@@ -16642,7 +16642,7 @@ mod message_family_tests {
         // The client's own sim then crosses on its next step past it — the
         // strict boundary fires exactly once, overshoot discarded.
         let mut rng = tr_core::UnifiedRandom::new(0);
-        crate::world_sim::clock::advance_time(&mut client_app.world, 0.05, &mut rng, false, (6, 1));
+        crate::world_sim::clock::advance_time(&mut client_app.world, 0.05, &mut rng, false, true, (6, 1));
         assert!(!client_app.world.day_time, "past 54000 the night starts");
         assert_eq!(client_app.world.time, 0.0, "the overshoot is discarded");
     }

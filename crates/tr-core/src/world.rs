@@ -1707,38 +1707,48 @@ impl World {
     /// any draw**. The smashed orb arms the goblin roll — `Next(3)` before
     /// the first defeat, `Next(60)` (hardmode) / `Next(30)` (classic) after.
     /// The pirate roll (`StartInvasion(3)`, `:65462`) then draws its
-    /// `Next(60)`/`Next(30)` only while `Main.invasionType == 0` — in the C#
-    /// the goblin `StartInvasion` runs inline, so a goblin hit has already
-    /// set the type; the port's deferred arm stands in for that and skips
-    /// the pirate draw.
-    pub fn roll_morning_invasion(&mut self, rng: &mut crate::UnifiedRandom) {
+    /// `Next(60)`/`Next(30)` while `Main.invasionType == 0`: the C# goblin
+    /// `StartInvasion` runs inline but only sets the type when
+    /// `can_start_invasion` (a living 200-life player, `:64445-64453`), so
+    /// the roll DRAWS even when no invasion can start and the type stays 0.
+    /// `can_start_invasion` therefore gates the ARM only, never the draw.
+    pub fn roll_morning_invasion(
+        &mut self,
+        rng: &mut crate::UnifiedRandom,
+        can_start_invasion: bool,
+    ) {
         // `:65444-65447`: `snowMoon || pumpkinMoon || DD2Event.Ongoing` ->
         // return (0 draws).
         if self.snow_moon || self.pumpkin_moon || self.dd2_event_ongoing {
             return;
         }
-        // `:65448-65461`: the goblin roll.
+        // `:65448-65461`: the goblin roll. `StartInvasion` arms the march
+        // only on a successful life census; the `Next(3/60/30)` draws either
+        // way (the port defers the arm to the next NPC pass).
         if self.shadow_orb_smashed {
             if !self.downed_goblins {
-                if rng.next_max(3) == 0 {
+                if rng.next_max(3) == 0 && can_start_invasion {
                     self.arm_morning_invasion(1);
                 }
             } else {
                 let max = if self.hard_mode { 60 } else { 30 };
-                if rng.next_max(max) == 0 {
+                if rng.next_max(max) == 0 && can_start_invasion {
                     self.arm_morning_invasion(1);
                 }
             }
         }
         // `:65462-65465`: the pirate roll — `invasionType == 0 &&
-        // hardMode && (altarCount > 0 || Skyblock.lowTiles)`.
+        // hardMode && (altarCount > 0 || Skyblock.lowTiles)`. The draw is
+        // unconditional on the life census; only the arm is gated (a hit
+        // with no qualifying player leaves `invasionType` at 0, exactly the
+        // C# `StartInvasion` no-op).
         if self.invasion_type == 0
             && !self.invasion_arm_pending
             && self.hard_mode
             && (self.altars_smashed > 0 || self.skyblock_low_tiles)
         {
             let max = if self.downed_pirates { 60 } else { 30 };
-            if rng.next_max(max) == 0 {
+            if rng.next_max(max) == 0 && can_start_invasion {
                 self.arm_morning_invasion(3);
             }
         }
@@ -1844,8 +1854,14 @@ impl World {
     /// roll (`Next(20)`, one draw) runs first; a hit ends the block, a miss
     /// falls through to the invasion rolls. Elsewhere (classic / no mech)
     /// the eclipse roll draws nothing and only the invasion cluster runs.
-    /// Returns whether an eclipse started.
-    pub fn roll_dawn_events(&mut self, rng: &mut crate::UnifiedRandom) -> bool {
+    /// Returns whether an eclipse started. `can_start_invasion` is
+    /// `Main.CanStartInvasion`'s 200-life census (`:64425-64432`); it gates
+    /// only the `StartInvasion` arm, never the `UpdateTime` draws.
+    pub fn roll_dawn_events(
+        &mut self,
+        rng: &mut crate::UnifiedRandom,
+        can_start_invasion: bool,
+    ) -> bool {
         if self.hard_mode && self.downed_mech_boss_any() {
             // `:65420`: `Next(20) == 0`.
             if self.roll_eclipse(rng.next_max(20), true, true) {
@@ -1853,7 +1869,7 @@ impl World {
             }
         }
         // `:65442-65466` — the `else` arm.
-        self.roll_morning_invasion(rng);
+        self.roll_morning_invasion(rng, can_start_invasion);
         false
     }
 

@@ -15,11 +15,18 @@ use crate::app::App;
 /// season checks read (`Main.checkXMas`/`checkHalloween`, `Main.cs:65390-65391`)
 /// — the `FixtureClock` seam: the runtime passes `season::now_month_day()`,
 /// a witness pins any date. The season re-derivation is draw-free.
+///
+/// `can_start_invasion` is `Main.CanStartInvasion`'s 200-life census
+/// (`Main.cs:64425-64432`): a goblin/pirate `StartInvasion()` hit arms the
+/// pending march ONLY when it passes, while the roll itself always draws
+/// (`roll_morning_invasion`); with no qualifying player the pirate
+/// `Next(30/60)` still runs because the C# `invasionType` stays 0.
 pub(crate) fn advance_time(
     world: &mut World,
     dt: f32,
     rng: &mut UnifiedRandom,
     any_player_life_over_120: bool,
+    can_start_invasion: bool,
     date: (u32, u32),
 ) -> (bool, bool) {
     let mut blood_moon_started = false;
@@ -128,7 +135,7 @@ pub(crate) fn advance_time(
         // nothing for the eclipse and run only the invasion cluster. The
         // `StartInvasion` request resolves in the app pass (the players'
         // 200-life gate). The port has no stop-events system (I9-17).
-        eclipse_started = world.roll_dawn_events(rng);
+        eclipse_started = world.roll_dawn_events(rng, can_start_invasion);
     }
     world.time = t;
     (blood_moon_started, eclipse_started)
@@ -158,9 +165,21 @@ pub(crate) fn advance_time_with_events(
     // ONCE per call (the C# reads `DateTime.Now` inside each check; the port
     // snapshots it at the boundary, the `FixtureClock` seam's runtime arm).
     let date = tr_core::season::now_month_day();
+    // `Main.CanStartInvasion`'s 200-life gate (`Main.cs:64425-64432`): the
+    // dawn roll arms a `StartInvasion` only when a live player qualifies,
+    // but the roll DRAWS either way (the C# `invasionType` stays 0 with no
+    // qualifying player, so the pirate roll still runs).
+    let can_start_invasion = app.player.as_ref().is_some_and(|p| p.max_hp >= 200);
     let (blood_moon_started, eclipse_started) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-        advance_time(&mut app.world, dt, rng, any_player_life_over_120, date)
+        advance_time(
+            &mut app.world,
+            dt,
+            rng,
+            any_player_life_over_120,
+            can_start_invasion,
+            date,
+        )
     };
     // The eclipse/blood-moon farewell rows ride before the scheduler block:
     // the RNG borrow below (`UpdateTime`'s stream) is exclusive, so the
@@ -419,20 +438,20 @@ mod tests {
         w.time = 32399.0;
         w.crimson = false;
         let mut rng = UnifiedRandom::new(1);
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(w.day_time, "the dawn boundary ran");
         assert!(w.crimson, "the drunk dawn flipped corruption -> crimson");
         // The next dawn flips back.
         w.day_time = false;
         w.time = 32399.0;
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(!w.crimson, "the second dawn flips back");
         // A classic world keeps its flavour across the same boundary.
         let mut c = World::new("t".into(), 40, 40);
         c.day_time = false;
         c.time = 32399.0;
         c.crimson = true;
-        advance_time(&mut c, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut c, 5.0, &mut rng, false, true, (6, 1));
         assert!(c.day_time);
         assert!(c.crimson, "no flip without the drunk seed");
     }
@@ -448,7 +467,7 @@ mod tests {
         // The roll in the 1-in-9 window with a 120+ player (past the
         // NightSetup prefix — W4-d15 final).
         let mut rng = stream_with_dusk_roll(|r| r < 1.0 / 9.0);
-        let (blood, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
+        let (blood, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, true, (6, 1));
         assert!(blood);
         assert!(!eclipse);
         assert!(w.blood_moon);
@@ -468,7 +487,7 @@ mod tests {
         w.sundial_cooldown = 6;
         // The roll in the 1-in-20 window (`Next(20) == 0`).
         let mut rng = stream_with_first_maxes(&[20], &[0]);
-        let (blood, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
+        let (blood, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, true, (6, 1));
         assert!(!blood);
         assert!(eclipse);
         assert!(w.eclipse);
@@ -491,7 +510,7 @@ mod tests {
         w.report_frost_moon_kill(344);
         w.wave_number = 5;
         let mut rng = UnifiedRandom::new(1);
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(w.day_time, "the dawn transition ran");
         assert!(
             !w.snow_moon && !w.pumpkin_moon,
@@ -517,7 +536,7 @@ mod tests {
         w.total_invasion_points = 210.0;
         w.wave_number = 4;
         let mut rng = UnifiedRandom::new(1);
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(!w.day_time, "dusk ran");
         assert!(
             !w.pumpkin_moon && !w.snow_moon,
@@ -533,7 +552,7 @@ mod tests {
         w.day_time = false;
         w.time = 32399.0;
         let mut rng = UnifiedRandom::new(1);
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert_eq!(
             (w.wave_number, w.wave_kills, w.total_invasion_points),
             (0, 0.0, 0.0)
@@ -563,11 +582,11 @@ mod tests {
         let mut w = World::new("t".into(), 8, 8);
         w.time = 53999.0;
         w.day_time = true;
-        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(!w.day_time);
         assert!(w.time < 100.0, "time {}", w.time);
         w.time = 32399.0;
-        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time);
         assert!(w.time < 100.0, "time {}", w.time);
     }
@@ -582,7 +601,7 @@ mod tests {
         w.time = 32040.0;
         w.moon_phase = 3;
         w.fast_forward_to_dawn = true;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "StartDay ran on the crossing tick");
         // `Main.cs:65382`/`:65389`: `Main.time = 0.0; Main.dayTime = true;` —
         // the overshoot is discarded, not wrapped into the new half.
@@ -599,7 +618,7 @@ mod tests {
         w.time = 53640.0;
         w.moon_phase = 2;
         w.fast_forward_to_dusk = true;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(!w.day_time, "StartNight ran on the crossing tick");
         // `Main.cs:65353-65354`: `Main.time = 0.0; Main.dayTime = false;`.
         assert_eq!(w.time, 0.0);
@@ -618,7 +637,7 @@ mod tests {
         w.fast_forward_to_dawn = true;
         assert!(w.is_fast_forwarding());
         assert_eq!(w.day_rate(), 60);
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(
             !w.fast_forward_to_dawn,
             "the flag clears on the transition tick"
@@ -626,7 +645,7 @@ mod tests {
         assert!(!w.is_fast_forwarding());
         assert_eq!(w.day_rate(), 1);
         // The next add runs at dayRate 1: a 1 s step advances 60 ticks, not 3600.
-        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert_eq!(w.time, 60.0);
     }
 
@@ -657,13 +676,13 @@ mod tests {
         w.time = 32395.0;
         w.sundial_cooldown = 3;
         w.moondial_cooldown = 5;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert_eq!(w.sundial_cooldown, 2, "dawn decrements the sundial");
         assert_eq!(w.moondial_cooldown, 5, "StartDay leaves the moondial alone");
         // The following dusk decrements the moondial only.
         w.day_time = true;
         w.time = 53995.0;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert_eq!(w.moondial_cooldown, 4, "dusk decrements the moondial");
         assert_eq!(w.sundial_cooldown, 2, "StartNight leaves the sundial alone");
     }
@@ -675,11 +694,11 @@ mod tests {
         let mut w = World::new("t".into(), 8, 8);
         w.day_time = false;
         w.time = 32395.0;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert_eq!(w.sundial_cooldown, 0);
         w.day_time = true;
         w.time = 53995.0;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert_eq!(w.moondial_cooldown, 0);
     }
 
@@ -696,12 +715,12 @@ mod tests {
         w.day_time = false;
         w.time = 32400.0 - 360.0;
         w.fast_forward_to_dawn = true;
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "exactly one transition fired");
         assert_eq!(w.time, 0.0);
         // From the fresh day start (rate back to 1) the next step stays inside
         // the day half — no dusk this call.
-        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time);
         assert!(
             (0.0..54000.0).contains(&w.time),
@@ -888,27 +907,27 @@ mod tests {
         assert_eq!(32400.0 / 60.0, 540.0, "the 9-minute night");
         // Exactly on the dusk boundary: still day.
         w.time = 54000.0;
-        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "54000.0 exactly is still the day");
         assert_eq!(w.time, 54000.0);
         // One step past it: the night, overshoot discarded (`:65151`).
-        advance_time(&mut w, 0.05, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.05, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(!w.day_time, "past 54000.0 the night starts");
         assert_eq!(w.time, 0.0);
         // The night boundary is strict in the same way.
         w.time = 32400.0;
-        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(!w.day_time, "32400.0 exactly is still the night");
-        advance_time(&mut w, 0.05, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.05, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "past 32400.0 the day starts");
         // The mid-half pins: noon 27000 (`:5906-5908`), midnight 16200
         // (`:5910-5913`) — both inside their half, so no flip.
         w.time = 27000.0;
-        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "noon is the middle of the day");
         w.day_time = false;
         w.time = 16200.0;
-        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, (6, 1));
+        advance_time(&mut w, 0.0, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(!w.day_time, "midnight is the middle of the night");
     }
 
@@ -999,7 +1018,7 @@ mod tests {
             ((6, 15), false),
         ] {
             let mut w = night_at_dawn_edge();
-            advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, date);
+            advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, true, date);
             assert!(w.day_time, "dawn ran for {date:?}");
             assert_eq!(w.halloween, want, "halloween at {date:?}");
             assert!(!w.xmas, "the xmas window stays shut at {date:?}");
@@ -1016,7 +1035,7 @@ mod tests {
             ((1, 1), false),
         ] {
             let mut w = night_at_dawn_edge();
-            advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, date);
+            advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, true, date);
             assert_eq!(w.xmas, want, "xmas at {date:?}");
             assert!(!w.halloween, "the halloween window stays shut at {date:?}");
         }
@@ -1031,7 +1050,7 @@ mod tests {
             .insert(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN);
         w.micro_seeds
             .insert(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS);
-        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, (7, 4));
+        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, true, (7, 4));
         assert!(w.halloween, "the endless halloween seed");
         assert!(w.xmas, "the endless christmas seed");
         // The forever seed suppresses its own today-flag (`Main.cs:10919-10926`).
@@ -1048,7 +1067,7 @@ mod tests {
         let mut w = night_at_dawn_edge();
         w.start_pumpkin_moon();
         w.wave_number = 15;
-        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, (6, 1));
+        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, true, (6, 1));
         assert!(w.force_halloween_for_today, "the wave-15 temporary season");
         assert!(w.halloween, "checkHalloween reads the today-flag");
         assert!(!w.pumpkin_moon, "stopMoonEvent cleared the event at dawn");
@@ -1057,7 +1076,7 @@ mod tests {
         let mut w = night_at_dawn_edge();
         w.start_snow_moon();
         w.wave_number = 20;
-        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, (6, 1));
+        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, true, (6, 1));
         assert!(w.force_xmas_for_today);
         assert!(w.xmas);
         assert!(!w.snow_moon);
@@ -1065,7 +1084,7 @@ mod tests {
         let mut w = night_at_dawn_edge();
         w.start_pumpkin_moon();
         w.wave_number = 14;
-        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, (6, 1));
+        advance_time(&mut w, 5.0, &mut UnifiedRandom::new(1), false, true, (6, 1));
         assert!(!w.force_halloween_for_today);
         assert!(!w.halloween);
     }
@@ -1082,8 +1101,8 @@ mod tests {
             .insert(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN);
         let mut a = UnifiedRandom::new(42);
         let mut b = UnifiedRandom::new(42);
-        advance_time(&mut plain, 5.0, &mut a, false, (6, 1));
-        advance_time(&mut seeded, 5.0, &mut b, false, (6, 1));
+        advance_time(&mut plain, 5.0, &mut a, false, true, (6, 1));
+        advance_time(&mut seeded, 5.0, &mut b, false, true, (6, 1));
         assert_eq!(a, b, "the season re-derivation draws nothing");
         assert!(seeded.halloween && !plain.halloween, "only the state differs");
     }
@@ -1099,7 +1118,7 @@ mod tests {
         w.day_time = true;
         w.time = 53999.0;
         let mut rng = UnifiedRandom::new(42);
-        advance_time(&mut w, 1.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 1.0, &mut rng, false, true, (6, 1));
         assert!(!w.day_time, "dusk ran");
         // The twin: NightSetup's 1-3 draws, then the blood-moon roll.
         let mut twin = UnifiedRandom::new(42);
@@ -1112,7 +1131,7 @@ mod tests {
         // NightSetup — the value persists through the day).
         let boost = w.starfall_boost;
         w.time = 32399.0;
-        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(7), false, (6, 1));
+        advance_time(&mut w, 1.0, &mut UnifiedRandom::new(7), false, true, (6, 1));
         assert!(w.day_time);
         assert_eq!(w.starfall_boost, boost, "StartDay leaves the boost");
     }
@@ -1157,7 +1176,7 @@ mod tests {
         w.altars_smashed = 1; // the pirate gate would otherwise pass
         let mut rng = stream_with_first_maxes(&[20], &[0]);
         let before = rng.clone();
-        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, true, (6, 1));
         assert!(eclipse && w.eclipse, "the 1/20 hit raises the eclipse");
         assert!(
             !w.invasion_arm_pending,
@@ -1178,7 +1197,7 @@ mod tests {
         w.altars_smashed = 1;
         let mut rng = stream_with_first_maxes(&[20, 3, 30], &[1, 1, 1]);
         let before = rng.clone();
-        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, true, (6, 1));
         assert!(!eclipse && !w.eclipse);
         assert!(!w.invasion_arm_pending, "both rolls missed");
         assert_eq!(
@@ -1188,19 +1207,38 @@ mod tests {
         );
     }
 
-    /// A classic world draws NOTHING for the eclipse (`hardMode` gate) and
-    /// exactly the one goblin `Next(3)` — the old single shared
-    /// `next_double()` (applied to both gates) is gone.
+    /// b3 review honesty note: this is a SHAPE guard (the classic orb dawn
+    /// spends exactly one `Next(3)`), not a regression witness — the old
+    /// shared `next_double()` also spent exactly one sample here (and the
+    /// chosen seed's `next_double() >= 1/3`, so it did not arm either).
+    /// The old unconditional dawn draw is caught by
+    /// `i9_14_a_classic_dawn_without_an_orb_consumes_no_draws`.
     #[test]
     fn i9_14_a_classic_dawn_draws_only_the_goblin_roll() {
         let mut w = night_at_dawn_edge();
         w.shadow_orb_smashed = true; // classic, no hardmode
         let mut rng = stream_with_first_maxes(&[3], &[1]);
         let before = rng.clone();
-        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(!eclipse && !w.eclipse, "classic never eclipses");
         assert!(!w.invasion_arm_pending, "the 1/3 miss");
         assert_eq!(rng, replayed(&before, &[3]), "one Next(3) only");
+    }
+
+    /// REGRESSION witness for the old code: every dawn used to spend one
+    /// shared `next_double()` even with no orb and on a classic world
+    /// (`roll_eclipse(roll, ...)` + `roll_morning_invasion(roll)`). The C#
+    /// `else` arm draws nothing when `shadowOrbSmashed` is false, so the
+    /// stream must be untouched.
+    #[test]
+    fn i9_14_a_classic_dawn_without_an_orb_consumes_no_draws() {
+        let mut w = night_at_dawn_edge(); // classic, no hardmode, no orb
+        let mut rng = UnifiedRandom::new(1234);
+        let before = rng.clone();
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
+        assert!(!eclipse);
+        assert!(!w.invasion_arm_pending);
+        assert_eq!(rng, before, "no orb -> no draw at all (the old shared draw)");
     }
 
     /// The classic 1/3 hit arms a GOBLIN (type 1) — one draw, no pirate.
@@ -1210,7 +1248,7 @@ mod tests {
         w.shadow_orb_smashed = true;
         let mut rng = stream_with_first_maxes(&[3], &[0]);
         let before = rng.clone();
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(w.invasion_arm_pending);
         assert_eq!(w.invasion_arm_pending_type, 1);
         assert_eq!(rng, replayed(&before, &[3]));
@@ -1226,10 +1264,54 @@ mod tests {
         w.altars_smashed = 1;
         let mut rng = stream_with_first_maxes(&[30], &[0]);
         let before = rng.clone();
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(w.invasion_arm_pending);
         assert_eq!(w.invasion_arm_pending_type, 3, "the pirates");
         assert_eq!(rng, replayed(&before, &[30]));
+    }
+
+    /// b3 review P2-2 (`Main.cs:64445-64453` + `:65462`): with no living
+    /// 200-life player the goblin `StartInvasion` is a no-op, so the C#
+    /// `invasionType` stays 0 and the pirate `Next(30)` STILL draws. The
+    /// port gates only the arm, never the draw.
+    #[test]
+    fn i9_14_the_pirate_roll_still_draws_without_a_qualifying_player() {
+        let mut w = night_at_dawn_edge();
+        w.hard_mode = true; // no mech down -> no eclipse draw
+        w.shadow_orb_smashed = true;
+        w.altars_smashed = 1;
+        // The goblin `Next(3)` AND the pirate `Next(30)` both hit.
+        let mut rng = stream_with_first_maxes(&[3, 30], &[0, 0]);
+        let before = rng.clone();
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, false, false, (6, 1));
+        assert!(!eclipse);
+        assert!(
+            !w.invasion_arm_pending,
+            "no qualifying player -> StartInvasion arms nothing"
+        );
+        assert_eq!(w.invasion_type, 0);
+        assert_eq!(
+            rng,
+            replayed(&before, &[3, 30]),
+            "the pirate Next(30) draws even though the goblin hit cannot start"
+        );
+    }
+
+    /// The mirror (`Main.cs:65454/65462`): a goblin hit WITH a qualifying
+    /// player sets `invasionType`, so the pirate gate sees a live type and
+    /// the pirate draw is skipped.
+    #[test]
+    fn i9_14_a_goblin_hit_with_a_qualifying_player_suppresses_the_pirate_draw() {
+        let mut w = night_at_dawn_edge();
+        w.hard_mode = true;
+        w.shadow_orb_smashed = true;
+        w.altars_smashed = 1;
+        let mut rng = stream_with_first_maxes(&[3], &[0]);
+        let before = rng.clone();
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
+        assert!(w.invasion_arm_pending);
+        assert_eq!(w.invasion_arm_pending_type, 1);
+        assert_eq!(rng, replayed(&before, &[3]), "one Next(3) only");
     }
 
     /// `Main.cs:65444-65447`: a running DD2 event refuses the invasion
@@ -1244,7 +1326,7 @@ mod tests {
         w.dd2_event_ongoing = true;
         let mut rng = UnifiedRandom::new(1234);
         let before = rng.clone();
-        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert_eq!(rng, before, "the DD2 gate draws nothing");
         assert!(!w.invasion_arm_pending);
     }

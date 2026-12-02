@@ -12300,7 +12300,12 @@ Deliberate deviations:
   has its own `spawn_boss_potions_tail` call between `do_death_events_switch`
   and `spawn_coins`, so the `UpdateNPCs` consumption is
   DropItems → boss potions/hearts + celebrate → DropMoney → DropHeals
-  (witness `i5_2_a_boss_death_drops_the_potion_before_the_coins`).
+  (witness `i5_2_a_boss_death_drops_the_potion_before_the_coins`). The live
+  boss tail also interleaves its draws exactly like `NPC.cs:78947-79002` —
+  `Next(5,16)` → potion `Item.NewItem` (velocity pair) → `Next(5)+5` →
+  each heart (witness `i5_2_boss_tail_interleaves_the_potion_velocity_before_the_heart_count`);
+  the pure `npc_death_heals::drop_boss_potions_and_hearts` collect form
+  survives only for the g4 duplicate/replay seam.
 - **The heart/star scatter now uses the real C# draws** (W4-f32 DOC-SWEEP).
   The earlier "ItemDrop triplet stand-in" deviation is RETIRED for the heals
   tail: `spawn_heals` draws `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`
@@ -14085,6 +14090,17 @@ Deviations, all deliberate:
   `next_double()` (one roll reused for both gates) could start an eclipse and an
   invasion on the same dawn and diverged the `UpdateTime` stream. The
   `stopEvents` early return (`:65416`, I9-17) is still unmodelled.
+  b3-review P2-2: the `StartInvasion` 200-life census (`:64425-64432`) is
+  threaded in as `can_start_invasion`; it gates only the ARM, never the
+  `UpdateTime` draw. With no qualifying player the C# `invasionType` stays
+  0, so the pirate `Next(30/60)` still runs (witness
+  `i9_14_the_pirate_roll_still_draws_without_a_qualifying_player`), and a
+  goblin hit with a qualifying player suppresses the pirate draw
+  (`i9_14_a_goblin_hit_with_a_qualifying_player_suppresses_the_pirate_draw`).
+  The old code's unconditional shared `next_double()` is caught by
+  `i9_14_a_classic_dawn_without_an_orb_consumes_no_draws`; the
+  `i9_14_a_classic_dawn_draws_only_the_goblin_roll` case is a shape guard
+  (the old stream position was identical there).
 - **The dials render as plain tiles.** They have no `TileObjectData` def in the
   port's registry (the trigger arms are literal kinds 356/663, the same shape
   `place_item_tile`'s legacy route produces), so a placed dial is a single
