@@ -386,6 +386,16 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed {
+                        // K8/L3-3 — winit delivers auto-repeat as further
+                        // `Pressed` events (`KeyEvent.repeat == true`), while
+                        // the C# reads a key *state* once per 60 Hz update and
+                        // arms every one-shot action behind a `release*` latch
+                        // (`Player.cs:25075-25086`, `:28818-28828`,
+                        // `:24949-24965`). A repeat is therefore "still held":
+                        // not a new press edge, so no action and no text run.
+                        if event.repeat {
+                            return;
+                        }
                         // `PlayerInput.CheckRebindingProcessKeyboard`
                         // (`PlayerInput.cs:1634-1682`): while the manage-controls
                         // screen listens for a trigger, the next pressed key is
@@ -410,130 +420,14 @@ impl ApplicationHandler for App {
                             self.keys.remove(&code);
                         }
                         // `DoUpdate_HandleChat` (`Main.cs:18318-18372`): the
-                        // open chat eats the keyboard before the world
-                        // routes — Enter sends + closes (`inputTextEnter`),
-                        // Escape closes (`inputTextEscape`), Backspace
-                        // trims, printable text appends (`GetInputText`).
-                        // The world controls stay live like the source.
+                        // open chat eats the keyboard before the world routes —
+                        // Enter sends + closes, Escape closes, Backspace trims,
+                        // printable text appends (`GetInputText`). The cues
+                        // (12 on a change, 11 on submit) and the debug-command /
+                        // overhead tails live in `chat_key` (the one path the
+                        // live loop and the headless tests share).
                         if self.chat.open {
-                            match code {
-                                KeyCode::Enter | KeyCode::NumpadEnter => {
-                                    // `DoUpdate_HandleChat` (`Main.cs:18355`):
-                                    // the processor runs only for a non-empty
-                                    // `chatText`; empty Enter just closes.
-                                    let text = self.chat.text.clone();
-                                    if text.is_empty() {
-                                        self.chat.text.clear();
-                                        self.chat.open = false;
-                                        self.chat.reset_offset();
-                                        return;
-                                    }
-                                    // `ChatHelper.SendChatMessageFromClient`
-                                    // (`ChatHelper.cs:72-79`): a joining client
-                                    // sends the line to the host, which runs
-                                    // the command processor and relays the
-                                    // result back as `82` text modules.
-                                    let is_client = self.is_client();
-                                    let before = self.chat.messages.len();
-                                    // `Main.cs:18355`: `ChatManager.
-                                    // DebugCommands.Process` runs BEFORE the
-                                    // chat command processor — a handled
-                                    // debug command (`/hh`) skips the send.
-                                    if self.try_debug_command(&text) {
-                                        self.chat.text.clear();
-                                        self.chat.open = false;
-                                        return;
-                                    }
-                                    if is_client {
-                                        self.send_chat_message("", &text);
-                                    } else {
-                                        let name = self.player_name.clone();
-                                        // The chat commands draw the bare
-                                        // `Main.rand` stand-in (the C# chat
-                                        // path runs outside every swap); they
-                                        // also read the player state
-                                        // (`DeathCommand`'s counters).
-                                        self.chat.send_with(
-                                            &text,
-                                            &name,
-                                            self.rngs.global(),
-                                            &mut self.emotes,
-                                            self.player.as_ref(),
-                                        );
-                                        // `ChatHelper.DisplayMessage`'s author
-                                        // arm (`ChatHelper.cs:86-87`): the Say
-                                        // path's bare text arms the local
-                                        // player's overhead (400 ticks).
-                                        if let Some((msg, color)) =
-                                            self.chat.pending_overhead.take()
-                                        {
-                                            if let Some(p) = self.player.as_mut() {
-                                                crate::ui::chat_overhead::arm_overhead(
-                                                    p, &msg, color,
-                                                );
-                                            }
-                                        }
-                                    }
-                                    // The host relays the lines its own submit
-                                    // produced (slot 0 is the host's author).
-                                    // The borrow dance: the server handle
-                                    // borrows `self.net`, so the lines are
-                                    // collected first.
-                                    if !is_client {
-                                        let produced = self
-                                            .chat
-                                            .messages
-                                            .iter()
-                                            .take(self.chat.messages.len().saturating_sub(before))
-                                            .map(|l| (l.text.clone(), l.color))
-                                            .collect::<Vec<_>>();
-                                        if !produced.is_empty() {
-                                            if let crate::app::NetRole::Host(server) = &self.net {
-                                                use crate::app::netmodules::{
-                                                    module_id, ModuleBody, ServerMessage,
-                                                };
-                                                for (text, color) in produced {
-                                                    let sm = ServerMessage {
-                                                        author: 0,
-                                                        text,
-                                                        color: crate::net::Rgb(
-                                                            color[0], color[1], color[2],
-                                                        ),
-                                                    };
-                                                    server.broadcast(&crate::net::S2c::NetModule {
-                                                        module: module_id::TEXT,
-                                                        body: sm.encode(),
-                                                    });
-                                                }
-                                            }
-                                        }
-                                    }
-                                    self.chat.text.clear();
-                                    self.chat.open = false;
-                                    self.chat.reset_offset();
-                                }
-                                KeyCode::Escape => {
-                                    self.chat.text.clear();
-                                    self.chat.open = false;
-                                    self.chat.reset_offset();
-                                }
-                                // `Main.DoUpdate_HandleChat` (`Main.cs:18324-18334`):
-                                // Up offsets the log one line toward the older
-                                // entries, Down back toward the newest.
-                                KeyCode::ArrowUp => self.chat.offset(1),
-                                KeyCode::ArrowDown => self.chat.offset(-1),
-                                KeyCode::Backspace => {
-                                    self.chat.text.pop();
-                                }
-                                _ => {}
-                            }
-                            if let Some(text) = event.text.as_ref() {
-                                for ch in text.chars() {
-                                    if !ch.is_control() {
-                                        self.chat.text.push(ch);
-                                    }
-                                }
-                            }
+                            self.chat_key(code, event.text.as_deref());
                             return;
                         }
                         // The Journey search box's text input
@@ -583,21 +477,6 @@ impl ApplicationHandler for App {
                                     }
                                 }
                             }
-                            return;
-                        }
-                        // `Main.chatRelease && !drawingPlayerChat` →
-                        // `OpenPlayerChat` (`Main.cs:18268-18287`): Enter
-                        // opens the chat.
-                        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
-                            self.chat.open = true;
-                            return;
-                        }
-                        // `DoUpdate_Enter_ToggleChat` + `DoUpdate_HandleChat`
-                        // (`Main.cs:18264-18372`): the chat open/close/edit
-                        // chain eats the keyboard before the world routes.
-                        // Extracted like `world_key` so the chain (and its
-                        // sound cues) is reachable headlessly.
-                        if self.chat_key(code, event.text.as_deref()) {
                             return;
                         }
                         // `UIAchievementsMenu`'s Back (`GoBackClick` sets
@@ -658,6 +537,26 @@ impl ApplicationHandler for App {
                             // behaviours; the keyboard session is the one
                             // text box.
                             front.key(self, &event);
+                            return;
+                        }
+                        // `DoUpdate_Enter_ToggleChat` (`Main.cs:18264-18280`):
+                        // Enter opens the player chat **only in-world**. The C#
+                        // gate is `chatRelease && !drawingPlayerChat && !editSign
+                        // && !editChest && !CaptureManager.Active &&
+                        // !ingameOptionsWindow && ((!gameMenu && !inFancyUI) ||
+                        // menuChat) && !Escape held` (`:18268`). The port's
+                        // menu/front/options overlays have already consumed the
+                        // key above, so only the remaining in-game gates live in
+                        // `chat_can_open` (the sign/chest keyboards are front
+                        // `Keyboard` sessions, the in-game options live in
+                        // `ingame_options`, and the capture/fancy overlays park
+                        // the chat).
+                        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)
+                            && self.chat_can_open()
+                        {
+                            // `:18270` plays sound 10 and `:18272` resets the
+                            // text — both live in `chat_key`'s closed arm.
+                            self.chat_key(code, event.text.as_deref());
                             return;
                         }
                         self.diag_key(code, true);
@@ -1355,10 +1254,10 @@ impl App {
     /// overlays eat the keys first and stay in the event handler, as in
     /// `Main.DoUpdate_HandleChat`) so the chain is reachable headlessly: the
     /// winit `KeyEvent` cannot be built without a live window, but every arm
-    /// below is pure `App` state. The method runs on the press only — winit
-    /// delivers key repeats as separate `Pressed` events, which is the port's
-    /// edge convention (the vanilla `release*` machine,
-    /// `Player.cs:25075-25086`).
+    /// below is pure `App` state. The method runs on the press only; winit's
+    /// auto-repeat `Pressed` events are filtered at the event-loop entry
+    /// (`event.repeat`, K8/L3-3), giving the vanilla `release*` machine's
+    /// one-action-per-physical-press edge (`Player.cs:25075-25086`).
     /// Is `code` the key bound to `action` (`Main.cUp`..`Main.cMount`,
     /// `Main.cs:67163-67176`)?
     pub(crate) fn is_bound(&self, action: crate::input_map::Action, code: KeyCode) -> bool {
@@ -1529,16 +1428,20 @@ impl App {
     }
 
     /// The chat keyboard chain — `DoUpdate_Enter_ToggleChat` +
-    /// `DoUpdate_HandleChat` (`Main.cs:18264-18372`). Extracted from
-    /// `window_event`'s `KeyboardInput` arm like [`Self::world_key`] so the
+    /// `DoUpdate_HandleChat` (`Main.cs:18264-18372`). The **live** path:
+    /// `window_event` forwards the open-chat keys here, and the in-world
+    /// Enter arm calls it to open. Extracted like [`Self::world_key`] so the
     /// chain (and its sound cues) is reachable headlessly. Returns `true`
     /// when the key was consumed (the open chat eats every key; the closed
-    /// chat eats only Enter). The world controls stay live like the source.
+    /// chat eats only Enter, and only when [`Self::chat_can_open`]). The world
+    /// controls stay live like the source.
     ///
     /// Sound sites (W4-g21): `:18270` the open plays 10 (`Menu_Open`) BEFORE
     /// `OpenPlayerChat`; `:18349` any text change plays 12 (`Menu_Tick`);
     /// `:18370` the submit tail plays 11 (`Menu_Close`) AFTER
     /// `ClosePlayerChat`. The Escape close (`:18332-18335`) plays nothing.
+    /// The submit also runs the debug-command and Say-overhead tails the C#
+    /// does at `:18355`/`ChatHelper.cs:86-87`.
     pub(crate) fn chat_key(&mut self, code: KeyCode, text: Option<&str>) -> bool {
         if self.chat.open {
             match code {
@@ -1559,27 +1462,41 @@ impl App {
                     // and relays the result back as `82` text modules.
                     let is_client = self.is_client();
                     let before = self.chat.messages.len();
-                    if is_client {
-                        self.send_chat_message("", &text);
-                    } else {
-                        let name = self.player_name.clone();
-                        // The chat commands draw the bare `Main.rand`
-                        // stand-in (the C# chat path runs outside every
-                        // swap); they also read the player state
-                        // (`DeathCommand`'s counters).
-                        self.chat.send_with(
-                            &text,
-                            &name,
-                            self.rngs.global(),
-                            &mut self.emotes,
-                            self.player.as_ref(),
-                        );
+                    // `Main.cs:18355`: `ChatManager.DebugCommands.Process`
+                    // runs BEFORE the chat command processor — a handled
+                    // debug command (`/hh`) skips the send.
+                    let debug_handled = self.try_debug_command(&text);
+                    if !debug_handled {
+                        if is_client {
+                            self.send_chat_message("", &text);
+                        } else {
+                            let name = self.player_name.clone();
+                            // The chat commands draw the bare `Main.rand`
+                            // stand-in (the C# chat path runs outside every
+                            // swap); they also read the player state
+                            // (`DeathCommand`'s counters).
+                            self.chat.send_with(
+                                &text,
+                                &name,
+                                self.rngs.global(),
+                                &mut self.emotes,
+                                self.player.as_ref(),
+                            );
+                            // `ChatHelper.DisplayMessage`'s author arm
+                            // (`ChatHelper.cs:86-87`): the Say path's bare
+                            // text arms the local player's overhead.
+                            if let Some((msg, color)) = self.chat.pending_overhead.take() {
+                                if let Some(p) = self.player.as_mut() {
+                                    crate::ui::chat_overhead::arm_overhead(p, &msg, color);
+                                }
+                            }
+                        }
                     }
                     // The host relays the lines its own submit produced
                     // (slot 0 is the host's author). The borrow dance: the
                     // server handle borrows `self.net`, so the lines are
                     // collected first.
-                    if !is_client {
+                    if !is_client && !debug_handled {
                         let produced = self
                             .chat
                             .messages
@@ -1652,8 +1569,11 @@ impl App {
             return true;
         }
         // `Main.chatRelease && !drawingPlayerChat` → `OpenPlayerChat`
-        // (`Main.cs:18268-18287`): Enter opens the chat.
-        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
+        // (`Main.cs:18268-18287`): Enter opens the chat, but only in-world —
+        // the menus/front screens/options/capture/fancy overlays own the key
+        // (`:18268`). `window_event` already routes those before this call;
+        // the check keeps every direct caller faithful too.
+        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) && self.chat_can_open() {
             // `DoUpdate_Enter_ToggleChat` (`Main.cs:18270`): sound 10 plays
             // BEFORE `OpenPlayerChat` + the `chatText = ""` reset.
             self.audio.play("Menu_Open");
@@ -1662,6 +1582,22 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// `DoUpdate_Enter_ToggleChat`'s in-world gate (`Main.cs:18268`): the
+    /// chat opens only when not in a menu, a front screen, the in-game options
+    /// window, the capture UI or a fancy overlay, and Escape is not held.
+    /// `menuChat` has no port feature. The sign/chest keyboards are front
+    /// `Keyboard` sessions, so `front.is_none()` covers `!editSign &&
+    /// !editChest`.
+    fn chat_can_open(&self) -> bool {
+        self.menu.is_none()
+            && self.front.is_none()
+            && !self.ingame_options.open
+            && !self.capture.interface.active
+            && !self.achievements_open
+            && !self.bestiary_open
+            && !self.keys.contains(&KeyCode::Escape)
     }
 
     /// The F-key diagnostic toggles (`Main.DoUpdate_F10_ToggleFPS` /
@@ -1927,10 +1863,10 @@ impl App {
                 // press edge (`releaseMapStyle`), with `PlaySound(12)` — but
                 // only in the NOT-fullscreen arm of the map-key block (the
                 // `else` of `if (Main.mapFullscreen)`, `:24898`/`:24909`).
-                // The C# release latch re-arms while held; the port's
-                // `world_key` press-edge convention (winit repeats arrive as
-                // separate `Pressed` events, the doc comment above) matches
-                // the `Full` row's toggle semantics.
+                // The C# release latch re-arms while held; winit's auto-repeat
+                // presses are filtered in `window_event` (`event.repeat`,
+                // K8/L3-3), so one physical Tab press cycles once — the
+                // `Full` row's toggle semantics.
                 if self.map.as_ref().is_none_or(|m| !m.open) {
                     // `SoundEngine.PlaySound(12)` (`:24953`) — the port's cue.
                     self.audio.play("Menu_Tick");

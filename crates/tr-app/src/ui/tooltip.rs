@@ -22,6 +22,12 @@ const BOX_OFFSET: Vec2 = Vec2::new(8.0, 2.0);
 const BOX_INSET: Vec2 = Vec2::new(14.0, 9.0);
 /// Box height padding: int `num9 + num9/2` = `9 + 4` = 13 (`Main.cs:20402`).
 const BOX_HEIGHT_PAD: f32 = 13.0;
+/// `Main.MouseTextInner`'s plain-text clamp margin (`num2 = 40`,
+/// `Main.cs:20191`, used by the plain arm's `:20225-20243`).
+const MOUSE_TEXT_MARGIN: f32 = 40.0;
+/// `Main.MouseTextInner`'s plain-text origin offset (`X = Main.mouseX + 14`,
+/// `Y = Main.mouseY + 14`, `Main.cs:20196-20197`).
+const MOUSE_TEXT_OFFSET: f32 = 14.0;
 /// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`.
 const TOOLTIP_BG: [f32; 4] = [
     23.0 / 255.0 * 0.925,
@@ -179,6 +185,23 @@ pub fn item_tooltip_layout(
         y = screen.y - h - 4.0;
     }
     (None, x, y)
+}
+
+/// `Main.MouseTextInner`'s plain-text arm origin (`Main.cs:20196-20243`):
+/// **no** `DrawInvBG` box, `X = mouseX + 14`, `Y = mouseY + 14`, clamped with
+/// the 40 px margin (`num2 = 40`, `:20225-20243`). The `ThickMouse` `+6/+6`
+/// and the carried-item `+34` X offset (`:20203-20211`) belong to the item
+/// tooltip path (K8-18); the port's plain texts start at `mouse + 14`.
+pub fn mouse_text_layout(mouse: Vec2, w: f32, h: f32, screen: Vec2) -> (f32, f32) {
+    let mut x = mouse.x + MOUSE_TEXT_OFFSET;
+    let mut y = mouse.y + MOUSE_TEXT_OFFSET;
+    if x + w + MOUSE_TEXT_MARGIN > screen.x {
+        x = screen.x - w - MOUSE_TEXT_MARGIN;
+    }
+    if y + h + MOUSE_TEXT_MARGIN > screen.y {
+        y = screen.y - h - MOUSE_TEXT_MARGIN;
+    }
+    (x, y)
 }
 
 /// One `MouseText` line height (`DynamicSpriteFont.MeasureString(...).Y`). The built-in
@@ -830,8 +853,9 @@ pub fn draw_item_tooltip(
 }
 
 /// `Main.MouseTextHackZoom(text)` → `Main.MouseText` (`Main.cs:20123-20131`,
-/// `:20138-20210`) for a single uncoloured line: the bordered box at the pointer
-/// plus the white text. This is the shape the PVP/team hover uses
+/// `:20138-20210`) for a single uncoloured line: the shadowed text at
+/// `mouse + 14` with **no** opaque box (`MouseTextInner`'s plain arm, K8-4).
+/// This is the shape the PVP/team hover uses
 /// (`Main.cs:42684`/`:42736` — `MouseTextHackZoom(Language.GetTextValue("UI.*"))`);
 /// the item tooltip above is the many-line variant of the same pass.
 pub fn draw_mouse_text(
@@ -853,10 +877,12 @@ pub fn draw_mouse_text(
 }
 
 /// `Main.MouseTextInner`'s plain-text arm (`Main.cs:20218-20319`) for several
-/// lines: the box measured over every line (the C# measures `cursorText` and
-/// the buff tooltip separately, `:218-221`) and one four-way-shadowed line per
-/// entry, stacked by `line_height`. The buff hover (`:43237-43251`) and the
-/// banner list (`MouseText_DrawBuffTooltip`, `:21345-21489`) ride this.
+/// lines: **no** `DrawInvBG` (the C# only boxes the item tooltip and the sign
+/// hover), `mouse + 14` with the 40 px clamp margin. The C# measures
+/// `cursorText` and the buff tooltip separately (`:218-221`); the port takes
+/// the max over every line. One four-way-shadowed row per entry, stacked by
+/// `line_height`. The buff hover (`:43237-43251`) and the banner list
+/// (`MouseText_DrawBuffTooltip`, `:21345-21489`) ride this.
 pub fn draw_mouse_text_block(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -874,12 +900,7 @@ pub fn draw_mouse_text_block(
         w = w.max(hud_text_width(r, lookups, text, 1.0));
     }
     let h = lh * lines.len() as f32;
-    let rect = tooltip_box_rect(mouse, w, h, screen);
-    draw_inv_bg(r, lookups, rect, TOOLTIP_BG);
-    // The same `(14, 9)` inset and `mouseTextColor` tint the tooltip uses
-    // (`Main.cs:20400-20407`, `:20319`).
-    let tx = rect[0] + BOX_INSET.x;
-    let ty = rect[1] + BOX_INSET.y;
+    let (tx, ty) = mouse_text_layout(mouse, w, h, screen);
     let tint = pulse.text;
     let mut line_y = 0.0;
     for (text, color) in lines {
@@ -1130,6 +1151,22 @@ mod tests {
     fn tooltip_clamps_to_the_screen() {
         let r = tooltip_box_rect(Vec2::new(1590.0, 880.0), 200.0, 40.0, Vec2::new(1600.0, 900.0));
         assert!(r[0] + r[2] <= 1600.0 && r[1] + r[3] <= 900.0);
+    }
+
+    /// K8-4 — `Main.MouseTextInner`'s plain arm (`Main.cs:20196-20243`):
+    /// `mouse + 14` and the 40 px clamp margin, with no `(8, 2)` box offset
+    /// or `(14, 9)` inset.
+    #[test]
+    fn plain_mouse_text_sits_at_mouse_plus_14_with_a_40px_margin() {
+        let screen = Vec2::new(1600.0, 900.0);
+        assert_eq!(
+            mouse_text_layout(Vec2::new(100.0, 100.0), 50.0, 20.0, screen),
+            (114.0, 114.0)
+        );
+        assert_eq!(
+            mouse_text_layout(Vec2::new(1590.0, 890.0), 50.0, 20.0, screen),
+            (1600.0 - 50.0 - 40.0, 900.0 - 20.0 - 40.0)
+        );
     }
 
     /// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:20381-20403`):

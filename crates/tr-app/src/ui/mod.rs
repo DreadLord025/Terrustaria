@@ -2928,6 +2928,12 @@ pub fn draw_chat(
     // rows, `_showCount = 10` (`:25`); closed, the walk breaks at the
     // first line whose 600-tick timer expired (`:79-82`) — see
     // `ChatMonitor::visible_lines`.
+    // `RemadeChatMonitor.Update` (`:117-124`) invalidates the wrap when
+    // `Main.ChatLineWidthLimit` changes; `ChatMessageContainer.Refresh`
+    // (`:60-77`) re-wraps at `Utils.WordwrapStringSmart(..., limit, 10)`
+    // (`:70`). The port prepares lazily here (the C# keeps `_prepared`).
+    let width_limit = crate::chat::chat_line_width_limit(screen.x, 1.0);
+    chat.prepare_wrap(lookups.ui_font.as_ref(), width_limit);
     for (i, line) in chat.visible_lines(chat.open).enumerate() {
         let c = [
             line.color[0] as f32 / 255.0,

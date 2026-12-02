@@ -14,9 +14,13 @@
 //! `PlayerInput.SettingsForUI.ShowGamepadHints`; without a gamepad that is
 //! false, so the *visible* screen is `outerLayer2` (the 0.72 Silver-text
 //! Submit/Cancel pair) with the textbox and label shifted down 50 px
-//! (`:716-725`). Both layers are ported: the grid is pure geometry
-//! ([`key_rect`]), and `show_gamepad_hints` selects it — a parameter the App
-//! pins to `false` (`TR_VK_GRID=1` is the debug override for screenshots).
+//! (`:716-725`). The layer swap lives **inside `if (Main.gameMenu)`**
+//! (`:682`): while a sign/chest is edited in-game the block is skipped and
+//! `outerLayer1` stays appended (the `IngameFancyUI` path, `:86-156`). Both
+//! layers are ported: the grid is pure geometry ([`key_rect`]), and the
+//! effective layer is [`grid_visible`] — `show_gamepad_hints` for the
+//! front-end screens (`TR_VK_GRID=1` is the debug override for screenshots),
+//! forced on for the in-game sign/chest contexts.
 //!
 //! Input: the on-screen keys type through [`type_char`] (the `TypeText`
 //! handler, `:517-533` — it auto-unlatches a seeded Shift), while the physical
@@ -148,6 +152,24 @@ impl Context {
     pub fn editing_sign(self) -> bool {
         self == Context::Sign
     }
+
+    /// The in-game contexts (`Main.gameMenu == false`): `IngameFancyUI`'s
+    /// sign/chest keyboards (`IngameFancyUI.cs:86-156`). Only these may swap
+    /// the keyboard's outer layers, and only in the menu (`:682`).
+    pub fn in_game(self) -> bool {
+        self.editing_sign() || self.editing_chest()
+    }
+}
+
+/// `UIVirtualKeyboard.ShouldShowKeyboard` (`:675-678`) + the `Main.gameMenu`
+/// gate around the outer-layer swap (`:680-727`): in the menu the visible
+/// layer follows `PlayerInput.SettingsForUI.ShowGamepadHints`; while editing
+/// a sign/chest in-game the swap block is skipped entirely, so `outerLayer1`
+/// (the 50-key grid) stays appended and visible regardless of the hint
+/// setting. `TR_VK_GRID` (`show_gamepad_hints`) remains the debug override
+/// for the front-end screens.
+fn grid_visible(show_gamepad_hints: bool, context: Context) -> bool {
+    show_gamepad_hints || context.in_game()
 }
 
 /// What the keyboard edits — the `UIVirtualKeyboard` ctor args (`:159`).
@@ -648,15 +670,19 @@ pub struct Layout {
 }
 
 /// The whole layout at `screen` (the state root is the full window — the
-/// `UIState`'s `GetInnerDimensions`). `show_gamepad_hints` picks which layer
+/// `UIState`'s `GetInnerDimensions`). [`grid_visible`] picks which layer
 /// `DrawSelf` keeps alive (`:684-726`): with it, `outerLayer1` and the
 /// textbox/label sit at their unshifted pixel tops; without it, `outerLayer2`
 /// and the `+50` shift (`:716-725`). `context` feeds the sign offset
-/// `num3 = -5000 * _editingSign.ToInt()` (`:176`): the sign context parks
-/// the textbox/label far off-screen — the sign text edits in the
-/// `NPCChatPanel` dialog instead (`IngameFancyUI.Draw`'s `GUIChatDraw`,
-/// `:212-215`), so the keyboard shows only its key layer.
+/// `num3 = -5000 * _editingSign.ToInt()` (`:176`) and forces the grid layer
+/// on for the in-game sign/chest keyboards (the `Main.gameMenu` gate, `:682`):
+/// the sign context parks the textbox/label far off-screen — the sign text
+/// edits in the `NPCChatPanel` dialog instead (`IngameFancyUI.Draw`'s
+/// `GUIChatDraw`, `:212-215`), so the keyboard shows only its key layer.
 pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layout {
+    // The visible outer layer (`:680-727`): the in-game sign/chest contexts
+    // keep `outerLayer1` even without gamepad hints (the swap is menu-only).
+    let grid = grid_visible(show_gamepad_hints, context);
     // `num3` (`:176`) — -5000 for the sign context, 0 otherwise.
     let sign_offset = if context.editing_sign() { -5000.0 } else { 0.0 };
     let root = super::state_root::root_rect([0.0, 0.0, screen.x, screen.y]); // `UIState.cs:9-11`
@@ -708,7 +734,7 @@ pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layou
     let grid_origin = [key00[0], key00[1]];
     // The DrawSelf shift (`:716-725`): `+50` px on both tops when the desktop
     // layer is the live one.
-    let shift = if show_gamepad_hints { 0.0 } else { 50.0 };
+    let shift = if grid { 0.0 } else { 50.0 };
     // The textbox (`:210-218`): `Top.Pixels = num5 + num2 - 10 + num3` with
     // `num5 = -50`, `num2 = 270`, `num3` the sign offset (`:176`) -> 210
     // (or -4790 while editing a sign).
@@ -741,7 +767,7 @@ pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layou
         [0.0; 4],
     );
     // The mode's Submit/Cancel pair (see the struct doc).
-    let (submit, cancel) = if show_gamepad_hints {
+    let (submit, cancel) = if grid {
         // `_submitButton`/`_cancelButton` (`:291-326`): `Width 0.4`, `Height
         // 37`, `VAlign 1`, `HAlign 1` / default 0 — the layer's bottom corners.
         (
@@ -987,11 +1013,11 @@ pub fn bottom_row(context: Context, can_restore: bool) -> ([usize; 3], Option<[u
 
 /// The layer's hit-test — the same [`key_rect`] geometry the draw replays
 /// (Review Focus 2). The visible layer's buttons only: `outerLayer1`'s grid
-/// and bottom row plus the small Submit/Cancel pair while
-/// `show_gamepad_hints` holds (`:684-704`), just the big pair of
-/// `outerLayer2` otherwise (`:705-726`). `can_restore` is the sign/chest
-/// cancel cache's non-empty state (`CanRestore`, `:504-515`) — it re-shapes
-/// the bottom row exactly as the draw does.
+/// and bottom row plus the small Submit/Cancel pair while [`grid_visible`]
+/// holds (`:684-704`), just the big pair of `outerLayer2` otherwise
+/// (`:705-726`; the in-game sign/chest contexts force the grid). `can_restore`
+/// is the sign/chest cancel cache's non-empty state (`CanRestore`, `:504-515`)
+/// — it re-shapes the bottom row exactly as the draw does.
 pub fn click_at(
     state: &KeyboardState,
     l: &Layout,
@@ -1000,7 +1026,7 @@ pub fn click_at(
     context: Context,
     can_restore: bool,
 ) -> Click {
-    if show_gamepad_hints {
+    if grid_visible(show_gamepad_hints, context) {
         // The bottom row first (`:228`, `:263`, `:452`, `:391`, `:459-488`).
         if in_rect(mouse, key_rect(l.grid_origin, 0, 4, 1)) {
             return Click::Shift;
@@ -1229,7 +1255,7 @@ pub fn draw(
         &request.label,
     );
 
-    if show_gamepad_hints {
+    if grid_visible(show_gamepad_hints, request.context) {
         // `outerLayer1` (`:684-704`): the panel, its keys in append order —
         // the 40 letters (`:219-227`), shift (`:262`), symbol (`:289`), space
         // (`:290`), backspace (`:407`) — then the small Submit/Cancel pair
@@ -2091,24 +2117,29 @@ mod tests {
     /// 176`): the sign context parks the textbox and label 5000 px above
     /// their normal tops (the text edits in the NPCChatPanel dialog instead,
     /// `IngameFancyUI.cs:212-215`); the key layer itself does not move.
+    /// K8-3 — the in-game contexts skip the `Main.gameMenu` swap (`:682`),
+    /// so they keep `outerLayer1`'s unshifted tops and the small pair even
+    /// with `show_gamepad_hints == false`.
     #[test]
     fn sign_context_parks_the_textbox_and_label_offscreen() {
         let t = layout(SCREEN, false, Context::Text);
         let s = layout(SCREEN, false, Context::Sign);
-        assert_eq!(s.textbox[1], t.textbox[1] - 5000.0, "260 - 5000 = -4740");
-        assert_eq!(s.label[1], t.label[1] - 5000.0, "229 - 5000 = -4771");
+        assert_eq!(s.textbox[1], 210.0 - 5000.0, "unshifted in-game top");
+        assert_eq!(s.label[1], 179.0 - 5000.0);
         assert_eq!(s.textbox[0], t.textbox[0], "the x/width/height stay");
         assert_eq!(s.textbox[3], t.textbox[3]);
         assert_eq!(s.layer, t.layer, "the key layer does not move");
         assert_eq!(s.panel, t.panel);
-        assert_eq!(s.submit, t.submit);
         assert_eq!(s.grid_origin, t.grid_origin);
-        // The gamepad layer shifts the same way (`:716-725`'s +50 is absent).
+        // The `TR_VK_GRID` override lands on the same in-game layer.
         let g = layout(SCREEN, true, Context::Sign);
-        assert_eq!(g.textbox[1], 210.0 - 5000.0);
-        assert_eq!(g.label[1], 179.0 - 5000.0);
-        // The chest context keeps the historical geometry.
-        assert_eq!(layout(SCREEN, false, Context::Chest), t);
+        assert_eq!(s, g);
+        // The chest context is in-game too: no +50 shift, small pair.
+        let c = layout(SCREEN, false, Context::Chest);
+        assert_eq!(c.textbox[1], 210.0);
+        assert_eq!(c.label[1], 179.0);
+        assert_eq!(c.submit, g.submit, "outerLayer1's small pair, not outerLayer2");
+        assert_eq!(c.cancel, g.cancel);
     }
 
     /// W4-f22 — `TextIsValidForSubmit` (`:615-626`): the `_editingSign` gate
