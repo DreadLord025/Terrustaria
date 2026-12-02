@@ -3959,6 +3959,7 @@ impl App {
                                         .map_or(0, |p| p.misc_counter),
                                     disco: self.disco,
                                     global_time: anim_time % 3600.0,
+                                    ..ui::UiPulse::default()
                                 },
                                 ui_mouse,
                                 sign_open,
@@ -4208,6 +4209,12 @@ impl App {
                                         misc_counter: p.misc_counter,
                                         disco: self.disco,
                                         global_time: anim_time % 3600.0,
+                                        // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
+                                        // (`Main.cs:20203-20211`, K8-4).
+                                        thick_mouse: ui::cursor::is_thick_mouse(
+                                            settings.mouse_border_color,
+                                        ),
+                                        holding_item: !self.mouse_item.is_air(),
                                     },
                                 },
                             );
@@ -4368,6 +4375,10 @@ impl App {
                                     .map_or(0, |p| p.misc_counter),
                                 disco: self.disco,
                                 global_time: anim_time % 3600.0,
+                                // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
+                                // (`Main.cs:20203-20211`, K8-4).
+                                thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
+                                holding_item: !self.mouse_item.is_air(),
                             },
                             m_h,
                             self.map_style,
@@ -4892,6 +4903,10 @@ impl App {
                                     .map_or(0, |p| p.misc_counter),
                                 disco: self.disco,
                                 global_time: anim_time % 3600.0,
+                                // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
+                                // (`Main.cs:20203-20211`, K8-4).
+                                thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
+                                holding_item: !self.mouse_item.is_air(),
                             },
                         );
                     }

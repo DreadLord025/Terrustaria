@@ -31,6 +31,17 @@ pub const MESSAGE_SHOW_TIME: u32 = 600;
 /// not the monitor `Main` installs — `Main.cs:67239`).
 pub const SHOW_COUNT: usize = 10;
 
+/// `ChatMessageContainer.cs:70` — `Utils.WordwrapStringSmart(..., 10)`: a
+/// container wraps into at most ten rows.
+pub const MAX_CHAT_LINES: usize = 10;
+
+/// `Main.ChatLineWidthLimit` (`Main.cs:2825`):
+/// `(int)(screenWidth * (1f / UIScale)) - 320`. The whole log re-wraps when
+/// this changes (`RemadeChatMonitor.Update` `:117-124`).
+pub fn chat_line_width_limit(screen_width: f32, ui_scale: f32) -> i32 {
+    (screen_width / ui_scale) as i32 - 320
+}
+
 /// `AchievementTagHandler`'s snippet text (`AchievementTagHandler.cs:18-34`):
 /// the stored line carries `[a:NAME]` (`GenerateTag`, `:37-40`) and the draw
 /// parses it into a snippet whose text is `achievement.FriendlyName.Value`
@@ -59,8 +70,9 @@ fn resolve_achievement_tags(text: &str) -> String {
     out
 }
 
-/// One `ChatMessageContainer` — the parsed text and its flat color (the
-/// port's lines carry no `[c:...]` snippet markup yet).
+/// One `ChatMessageContainer` — the parsed text, its flat color (the
+/// port's lines carry no `[c:...]` snippet markup yet) and the wrapped rows
+/// (`Utils.WordwrapStringSmart(..., Main.ChatLineWidthLimit, 10)`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatLine {
     pub text: String,
@@ -70,6 +82,15 @@ pub struct ChatLine {
     /// insertion and decremented once per game update by
     /// [`ChatMonitor::update`].
     pub time_left: u32,
+    /// `ChatMessageContainer._parsedText` (`ChatMessageContainer.cs:13`):
+    /// the wrapped rows the draw walks (`:83`). Empty until
+    /// [`ChatMonitor::prepare_wrap`] runs — the C# `_prepared` latch keeps
+    /// `Refresh` lazy (`:62-77`), so an unprepared container draws its one
+    /// flat row in the port.
+    lines: Vec<String>,
+    /// `ChatMessageContainer._widthLimitInPixels` (`:17`): the width the
+    /// rows were wrapped at; `i32::MIN` = still unprepared.
+    wrap_width: i32,
 }
 
 impl ChatLine {
@@ -78,6 +99,36 @@ impl ChatLine {
     pub fn can_be_shown_when_chat_is_closed(&self) -> bool {
         self.time_left > 0
     }
+
+    /// `ChatMessageContainer.LineCount` (`:21`): rows the container draws.
+    pub fn line_count(&self) -> usize {
+        if self.lines.is_empty() {
+            1
+        } else {
+            self.lines.len()
+        }
+    }
+
+    /// `ChatMessageContainer.GetSnippetWithInversedIndex` (`:54-58`):
+    /// `_parsedText[LineCount - 1 - snippetIndex]` — index 0 is the **last**
+    /// wrapped line (the bottom row of the container). The unprepared
+    /// container falls back to its flat text.
+    fn line_text(&self, row: usize) -> &str {
+        self.lines
+            .len()
+            .checked_sub(1 + row)
+            .and_then(|i| self.lines.get(i))
+            .map(String::as_str)
+            .unwrap_or(&self.text)
+    }
+}
+
+/// One drawn line of [`ChatMonitor::visible_lines`] — `RemadeChatMonitor.DrawChat`'s
+/// `GetSnippetWithInversedIndex` arm (`RemadeChatMonitor.cs:76-97`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatRow {
+    pub text: String,
+    pub color: [u8; 3],
 }
 
 /// The chat state: the monitor log plus the open-input pair
@@ -96,7 +147,8 @@ pub struct ChatMonitor {
     /// `Main.textBlinkerState`: `1` draws the `|` cursor.
     pub blink_on: bool,
     /// `RemadeChatMonitor._startChatLine` (`RemadeChatMonitor.cs:22`): the
-    /// scrollback offset in lines from the newest one. `Main.DoUpdate_HandleChat`
+    /// scrollback offset in **lines** from the newest one (a wrapped
+    /// container contributes its `LineCount`, `:57-70`). `Main.DoUpdate_HandleChat`
     /// moves it with Up/Down (`Main.cs:18324-18334`) and zeroes it whenever the
     /// input closes (`:18314-18318`).
     pub start_line: usize,
@@ -129,6 +181,8 @@ impl ChatMonitor {
                 text,
                 color,
                 time_left: MESSAGE_SHOW_TIME,
+                lines: Vec::new(),
+                wrap_width: i32::MIN,
             },
         );
         while self.messages.len() > MESSAGE_CAP {
@@ -162,13 +216,42 @@ impl ChatMonitor {
         }
     }
 
+    /// `ChatMessageContainer.Refresh` (`ChatMessageContainer.cs:60-77`) over
+    /// the whole log: wraps every container whose `_widthLimitInPixels`
+    /// differs from the live `Main.ChatLineWidthLimit` into at most
+    /// [`MAX_CHAT_LINES`] rows via `Utils.WordwrapStringSmart(..., limit, 10)`
+    /// (`:70`). The port's lines are flat text (no `[c:...]` markup yet), so
+    /// `CreateWrappedText` is the faithful flat analogue. `RemadeChatMonitor.Update`
+    /// invalidates on a limit change (`:117-124`); the per-container
+    /// `wrap_width` comparison folds that in. `font = None` is the bitmap
+    /// fallback (`text_wrap`'s 8 px/char stand-in).
+    pub fn prepare_wrap(
+        &mut self,
+        font: Option<&crate::assets::UiFont>,
+        width_limit: i32,
+    ) {
+        let culture = crate::lang::active_culture();
+        for line in &mut self.messages {
+            if line.wrap_width != width_limit {
+                line.lines = crate::ui::text_wrap::wordwrap_string(
+                    font,
+                    &line.text,
+                    width_limit as f32,
+                    MAX_CHAT_LINES,
+                    culture,
+                );
+                line.wrap_width = width_limit;
+            }
+        }
+    }
+
     /// `RemadeChatMonitor.Update` (`:115-129`) → each container's
     /// `ChatMessageContainer.Update` (`ChatMessageContainer.cs:45-52`):
     /// one tick off every live `_timeLeft`, once per game update
     /// (`Main.cs:17282` — after the gated `DoUpdateInWorld`, so it runs
     /// on stepper-blocked frames but not while the game or focus pause
-    /// holds). The width-limit re-parse has no port equivalent (the lines
-    /// carry flat text, no word wrap yet).
+    /// holds). The width-limit re-parse lives in [`Self::prepare_wrap`]
+    /// (the C# invalidates here and re-wraps on the next `Refresh`, `:117-124`).
     pub fn update(&mut self) {
         // `Main.DrawPlayerChat`'s blinker (`Main.cs:40932-40946`): the C#
         // advances it once per DRAWN frame while the input is open. The port
@@ -190,17 +273,22 @@ impl ChatMonitor {
 
     /// `RemadeChatMonitor.Offset` (`RemadeChatMonitor.cs:131-135`) +
     /// `ClampMessageIndex` (`:137-168`): move the scrollback offset and clamp
-    /// it to the 500-line log against the 10-line window. The port's
-    /// containers are one line each, so the line count is `messages.len()`.
+    /// it to the log against the 10-**line** window. Clamping the line offset
+    /// to `total_lines - SHOW_COUNT` is the walk's net result (it keeps the
+    /// oldest displayed line inside the log).
     pub fn offset(&mut self, lines_offset: i32) {
         if lines_offset > 0 {
             self.start_line = self.start_line.saturating_add(lines_offset as usize);
         } else {
             self.start_line = self.start_line.saturating_sub((-lines_offset) as usize);
         }
-        self.start_line = self
-            .start_line
-            .min(self.messages.len().saturating_sub(SHOW_COUNT));
+        self.start_line = self.start_line.min(self.total_lines().saturating_sub(SHOW_COUNT));
+    }
+
+    /// `RemadeChatMonitor._messages`' line sum — the `LineCount` the offset
+    /// and the draw window walk (`:57-70`, `:137-168`).
+    pub fn total_lines(&self) -> usize {
+        self.messages.iter().map(ChatLine::line_count).sum()
     }
 
     /// `RemadeChatMonitor.ResetOffset` (`:170-173`): closing the input snaps
@@ -209,19 +297,55 @@ impl ChatMonitor {
         self.start_line = 0;
     }
 
-    /// `RemadeChatMonitor.DrawChat`'s visible window (`:55-97`): the
-    /// newest [`SHOW_COUNT`] lines while the input is open; closed, the
-    /// walk **breaks** at the first expired container
+    /// `RemadeChatMonitor.DrawChat`'s visible window (`:55-97`): walk
+    /// `_startChatLine` **lines** into the newest-first containers, then
+    /// yield up to [`SHOW_COUNT`] rows; closed, the walk **breaks** at the
+    /// first container whose 600-tick timer expired
     /// (`!(drawingPlayerChat | CanBeShownWhenChatIsClosed)`, `:79-82`) —
-    /// an old line hides the newer-window tail behind it, exactly like
-    /// the source. `_startChatLine` scroll offset and multi-line
-    /// containers are not ported (every line is one row).
-    pub fn visible_lines(&self, drawing_player_chat: bool) -> impl Iterator<Item = &ChatLine> {
-        self.messages
-            .iter()
-            .skip(self.start_line)
-            .take(SHOW_COUNT)
-            .take_while(move |line| drawing_player_chat || line.can_be_shown_when_chat_is_closed())
+    /// an old container hides the newer-window tail behind it, exactly like
+    /// the source. A wrapped container contributes each of its `LineCount`
+    /// rows (`:90-96`) in **inversed** order (`GetSnippetWithInversedIndex`,
+    /// `ChatMessageContainer.cs:54-58`): row 0 is the container's last wrapped
+    /// line — the bottom screen row (`chat_row_anchor` puts row 0 lowest).
+    pub fn visible_lines(&self, drawing_player_chat: bool) -> impl Iterator<Item = ChatRow> {
+        let mut container = 0usize;
+        let mut skip = self.start_line;
+        let mut row_in_container = 0usize;
+        // `while (num > 0 …)` (`:60-70`): skip whole containers to the
+        // scrollback offset, then rows inside the landing container.
+        while skip > 0 && container < self.messages.len() {
+            let count = self.messages[container].line_count();
+            if skip >= count {
+                skip -= count;
+                container += 1;
+                row_in_container = 0;
+            } else {
+                row_in_container = skip;
+                skip = 0;
+            }
+        }
+        let mut rows = Vec::new();
+        let mut shown = 0usize;
+        while shown < SHOW_COUNT && container < self.messages.len() {
+            let message = &self.messages[container];
+            if !(drawing_player_chat || message.can_be_shown_when_chat_is_closed()) {
+                break;
+            }
+            let count = message.line_count();
+            while row_in_container < count && shown < SHOW_COUNT {
+                rows.push(ChatRow {
+                    text: message.line_text(row_in_container).to_string(),
+                    color: message.color,
+                });
+                row_in_container += 1;
+                shown += 1;
+            }
+            if row_in_container >= count {
+                container += 1;
+                row_in_container = 0;
+            }
+        }
+        rows.into_iter()
     }
 
     /// `DoUpdate_HandleChat`'s send arm (`Main.cs:18355-18364`): the
@@ -410,11 +534,14 @@ impl ChatMonitor {
             }
         }
     }
-    /// `SayChatCommand.ProcessIncomingMessage` (`:14-20`): the message shows
-    /// as `<name-tag> {text}` in the player's chat color — classic
-    /// difficulty is `Color.White` (`Player.ChatColor()`, `:34745`).
+    /// `SayChatCommand.ProcessIncomingMessage` (`:14-20`) + `ChatHelper.DisplayMessage`
+    /// (`ChatHelper.cs:81-98`): the message shows as `<name> {text}` in the
+    /// player's chat color — classic difficulty is `Color.White`
+    /// (`Player.ChatColor()`, `:34745`). `ChatHelper.cs:88` prefixes
+    /// `NameTagHandler.GenerateTag(name)` (`[n:Belsin]`), which
+    /// `NameTagHandler.Parse` renders as `<Belsin>` (`NameTagHandler.cs:9-12`).
     fn say(&mut self, text: &str, player_name: &str) {
-        self.new_text(format!("{player_name} {text}"), [255, 255, 255]);
+        self.new_text(format!("<{player_name}> {text}"), [255, 255, 255]);
         // `SayChatCommand.ProcessIncomingMessage` broadcasts AS the client
         // (`ChatHelper.cs:86-87`): the author's overhead arms with the
         // BARE text in `Player.ChatColor()` (White, classic difficulty).
@@ -446,7 +573,7 @@ mod tests {
         // `SayChatCommand` + `DisplayMessage`'s `{name-tag} {text}` prefix.
         let mut chat = ChatMonitor::default();
         chat.send("hello world", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
-        assert_eq!(chat.messages[0].text, "Belsin hello world");
+        assert_eq!(chat.messages[0].text, "<Belsin> hello world");
         assert_eq!(chat.messages[0].color, [255, 255, 255]);
         // The author arm (`ChatHelper.cs:86-87`): the overhead intent
         // carries the BARE text, not the name-tag line.
@@ -481,10 +608,10 @@ mod tests {
         assert_eq!(chat.messages[0].text, "Belsin");
         // An unknown command says the raw text (the `_defaultCommand` arm).
         chat.send("/frobnicate now", "Belsin", &mut tr_core::UnifiedRandom::new(7), &mut crate::emotes::EmoteSystem::default());
-        assert_eq!(chat.messages[0].text, "Belsin /frobnicate now");
+        assert_eq!(chat.messages[0].text, "<Belsin> /frobnicate now");
         // `/say` rest routes as a plain say.
         chat.send("/say hi there", "Belsin", &mut tr_core::UnifiedRandom::new(7), &mut crate::emotes::EmoteSystem::default());
-        assert_eq!(chat.messages[0].text, "Belsin hi there");
+        assert_eq!(chat.messages[0].text, "<Belsin> hi there");
     }
 
     #[test]
@@ -574,7 +701,7 @@ mod tests {
         // iterator — `ui::draw_chat` via `visible_lines(chat.open)`).
         let visible: Vec<_> = chat.visible_lines(false).collect();
         assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].text, "Belsin hello corner");
+        assert_eq!(visible[0].text, "<Belsin> hello corner");
         // The vanilla draw is full-color: the container carries no alpha
         // decay (`RemadeChatMonitor.cs:83` draws `Color` as stored).
         assert_eq!(visible[0].color, [255, 255, 255]);
@@ -791,5 +918,120 @@ mod tests {
             &mut crate::emotes::EmoteSystem::default(),
         );
         assert_eq!(chat.take_pending_cues(), vec![12]);
+    }
+
+    /// `Main.ChatLineWidthLimit` (`Main.cs:2825`):
+    /// `(int)(screenWidth / UIScale) - 320`.
+    #[test]
+    fn the_chat_width_limit_divides_by_the_ui_scale() {
+        assert_eq!(chat_line_width_limit(1600.0, 1.0), 1280);
+        assert_eq!(chat_line_width_limit(1920.0, 1.5), 960);
+    }
+
+    /// `ChatMessageContainer.Refresh` (`:60-77`) + `Utils.WordwrapStringSmart`
+    /// (`Utils.cs:840-858`): a long line wraps into several rows at the width
+    /// limit; the unprepared container still draws one flat row.
+    #[test]
+    fn chat_lines_wrap_at_the_width_limit() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("aaaa bbbb cccc", COLOR_DEATH);
+        // The C# `_prepared` latch: before `Refresh` the container is one row.
+        assert_eq!(chat.visible_lines(true).count(), 1);
+        chat.prepare_wrap(None, 80);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        // `GetSnippetWithInversedIndex` (`ChatMessageContainer.cs:54-58`):
+        // row 0 is the LAST wrapped line (the bottom screen row), so the
+        // drawn order is bottom-up: "cccc" first, then "aaaa bbbb ".
+        let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        assert_eq!(rows, ["cccc", "aaaa bbbb "]);
+        // A wider limit folds it back to one row.
+        chat.prepare_wrap(None, 400);
+        assert_eq!(chat.messages[0].line_count(), 1);
+        assert_eq!(chat.visible_lines(true).count(), 1);
+    }
+
+    /// `ChatMessageContainer.SetContents(... , 10)` (`:70`): the wrap caps at
+    /// ten rows even when the text needs more.
+    #[test]
+    fn a_container_wraps_into_at_most_ten_rows() {
+        let mut chat = ChatMonitor::default();
+        chat.new_text("word ".repeat(50), COLOR_DEATH);
+        chat.prepare_wrap(None, 40);
+        assert_eq!(chat.messages[0].line_count(), MAX_CHAT_LINES);
+        assert_eq!(chat.visible_lines(true).count(), MAX_CHAT_LINES);
+    }
+
+    /// `RemadeChatMonitor.DrawChat` (`:55-97`): `_showCount` is a **line**
+    /// window — wrapped containers contribute their rows, so three long
+    /// messages fill the ten-row window. The rows are bottom-up
+    /// (`GetSnippetWithInversedIndex`, `ChatMessageContainer.cs:54-58`).
+    #[test]
+    fn the_window_counts_lines_not_messages() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        for i in 0..3 {
+            chat.new_text(format!("message {i} has several wrapping words in it"), COLOR_DEATH);
+        }
+        chat.prepare_wrap(None, 80);
+        assert!(chat.total_lines() > SHOW_COUNT, "each message wraps");
+        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        assert_eq!(shown.len(), SHOW_COUNT);
+        // Bottom row first: the newest container's OWN last wrapped line is
+        // row 0, then its earlier lines upward, then the older containers.
+        let newest: Vec<String> = chat.messages[0].lines.iter().rev().cloned().collect();
+        assert_eq!(&shown[..newest.len()], &newest[..], "newest container bottom-up");
+        let second: Vec<String> = chat.messages[1].lines.iter().rev().cloned().collect();
+        let take = (SHOW_COUNT - newest.len()).min(second.len());
+        assert_eq!(
+            &shown[newest.len()..newest.len() + take],
+            &second[..take],
+            "the next container follows upward"
+        );
+    }
+
+    /// `RemadeChatMonitor.DrawChat`'s skip walk (`:57-70`) indexes the
+    /// **inversed** row: `_startChatLine = 1` drops the newest container's
+    /// bottom (last) line, not its top line.
+    #[test]
+    fn scrollback_hides_the_bottom_line_first() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        // A unique last word per message so the bottom-line check cannot
+        // collide with an older container's row.
+        for i in 0..8 {
+            chat.new_text(
+                format!("message {i} several wrapping token{i}"),
+                COLOR_DEATH,
+            );
+        }
+        chat.prepare_wrap(None, 80);
+        assert!(chat.total_lines() > SHOW_COUNT + 1);
+        // Set the line offset directly (the clamp allows it for this log).
+        chat.start_line = 1;
+        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        let newest = &chat.messages[0].lines;
+        assert_eq!(shown[0], newest[newest.len() - 2], "second-to-last line");
+        assert!(
+            !shown.contains(newest.last().unwrap()),
+            "the newest bottom line is hidden"
+        );
+    }
+
+    /// `RemadeChatMonitor.ClampMessageIndex` (`:137-168`) walks lines: the
+    /// offset clamp is `total_lines - _showCount`.
+    #[test]
+    fn the_scrollback_offsets_lines() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        for i in 0..3 {
+            chat.new_text(format!("message {i} has several wrapping words in it"), COLOR_DEATH);
+        }
+        chat.prepare_wrap(None, 80);
+        let total = chat.total_lines();
+        chat.offset(1000);
+        assert_eq!(chat.start_line, total - SHOW_COUNT);
+        chat.offset(-1000);
+        assert_eq!(chat.start_line, 0);
     }
 }

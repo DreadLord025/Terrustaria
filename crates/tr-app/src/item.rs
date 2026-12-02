@@ -181,6 +181,13 @@ pub(crate) const EMPTY_SLOT: ItemSlot = ItemSlot {
 };
 
 impl ItemSlot {
+    /// `Item.IsAir` (`Item.cs:385-395`) for the inventory slot snapshot: type 0
+    /// or a non-positive stack. `Main.mouseItem.IsAir` reads this in the plain
+    /// mouse-text `+34` X offset (`Main.cs:20208-20211`, K8-4).
+    pub fn is_air(&self) -> bool {
+        self.kind == 0 || self.count == 0
+    }
+
     /// `Item.Clone` (`Item.cs:49837-49840`, S1-F-10): a memberwise copy of the
     /// item instance snapshot.
     pub(crate) fn clone_item(self) -> Self {
