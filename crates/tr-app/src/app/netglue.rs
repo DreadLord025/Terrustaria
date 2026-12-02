@@ -4490,10 +4490,14 @@ impl App {
                 text: s.text.clone(),
             })
             .collect();
+        // Only entities still anchored in `ByPosition` ride the trailer
+        // (`TileEntityType<T>.Find` is `ByPosition`, `NetMessage.cs:2014-
+        // 2076`); a removed slot is a tombstone in `by_id` and must not be
+        // resurrected on the client by `add_net`.
         let tile_entities = self
             .world
             .tile_entities
-            .entities()
+            .live_entities()
             .filter(|e| in_section(e.x as i32, e.y as i32))
             .cloned()
             .collect();
@@ -4638,13 +4642,18 @@ impl App {
             if s.index < 0 || s.index >= crate::signs::MAX_SIGNS {
                 continue; // `num5 >= 0 && num5 < 32000` (`:2440`)
             }
-            crate::signs::text_sign(
-                world,
-                s.index as usize,
-                s.x as i32,
-                s.y as i32,
-                s.text.clone(),
-            );
+            // The port's `Main.sign` is a dense Vec (slot gaps collapse), so
+            // the host's `enumerate()` slot id is NOT a client position -
+            // applying by index overwrites whatever sign happens to sit at
+            // that position. The trailer carries x/y, so resolve the record
+            // by its coordinates exactly like the `47` path (`Sign.ReadSign`
+            // + `TextSign`, `Sign.cs:27-85`). C# writes the stable
+            // `Main.sign[num5]` slot, which has no dense equivalent here.
+            let (sx, sy) = (s.x as i32, s.y as i32);
+            let Some(idx) = crate::signs::find_or_create(&mut world.signs, sx, sy) else {
+                continue;
+            };
+            crate::signs::text_sign(world, idx, sx, sy, s.text.clone());
         }
         for e in &block.tile_entities {
             world.tile_entities.add_net(e.clone());
@@ -10039,40 +10048,47 @@ impl App {
         // The port replicates the 1x1 edit (multi-tile objects arrive as
         // per-tile edits; the C#'s `SendTileSquare(-1, x, y, 2)` door
         // widening stays with the door sync).
-        let _ = (kind, tile);
-        let (x, y, w, h) = net::clamp_tile_square(
-            x,
-            y,
-            1,
-            1,
-            self.world.width,
-            self.world.height,
-        );
-        let mut records = Vec::with_capacity(usize::from(w) * usize::from(h));
-        for dy in 0..i32::from(h) {
-            for dx in 0..i32::from(w) {
-                records.push(
-                    self.tile_record_at(i32::from(x) + dx, i32::from(y) + dy),
+        match &self.net {
+            // W4-g52 - the `case 20` fan-out (`NetMessage.cs:1708-1718`):
+            // the square reaches only the slots holding a corner section.
+            // The origin clamp is the `SendTileSquare` WRITER rule
+            // (`NetMessage.cs:545-572`) - it applies only to this host
+            // `20`, never to the client's raw `17` coordinates below.
+            NetRole::Host(server) => {
+                let (x, y, w, h) = net::clamp_tile_square(
+                    x,
+                    y,
+                    1,
+                    1,
+                    self.world.width,
+                    self.world.height,
+                );
+                let mut records = Vec::with_capacity(usize::from(w) * usize::from(h));
+                for dy in 0..i32::from(h) {
+                    for dx in 0..i32::from(w) {
+                        records.push(
+                            self.tile_record_at(i32::from(x) + dx, i32::from(y) + dy),
+                        );
+                    }
+                }
+                server.relay_tile_square(
+                    &S2c::SectionRange(Box::new(net::SectionRange {
+                        x,
+                        y,
+                        w,
+                        h,
+                        change_type: 0,
+                        records,
+                    })),
+                    None,
                 );
             }
-        }
-        let range = net::SectionRange {
-            x,
-            y,
-            w,
-            h,
-            change_type: 0,
-            records,
-        };
-        match &self.net {
-            // W4-g52 — the `case 20` fan-out (`NetMessage.cs:1708-1718`):
-            // the square reaches only the slots holding a corner section.
-            NetRole::Host(server) => {
-                server.relay_tile_square(&S2c::SectionRange(Box::new(range)), None)
-            }
+            // `case 17`/`TileEdit` carries `(short)x, (short)y` verbatim; the
+            // host clamps when it builds the broadcast `20`. Clamping here
+            // would move an edge edit at x/y == 0 to 1 on the host only.
             NetRole::Client(client) => client.send(&C2s::Edit {
-                x: i32::from(x),
-                y: i32::from(y),
+                x,
+                y,
                 kind,
                 tile,
             }),
@@ -12233,6 +12249,85 @@ mod handshake_tests {
         let mut r = net::NetReader::new(&frame[3..]);
         let back = SectionRange::decode_from(&mut r).expect("section range");
         assert_eq!(back, range);
+    }
+
+    /// L7-3 review: the `10` sign trailer's slot id is a host `Main.sign`
+    /// slot, which has no dense equivalent in the port store. Applying by
+    /// that id writes to an unrelated Vec position, so the apply resolves
+    /// by x/y (`Sign.ReadSign` + `TextSign`). Two signs streamed in reverse
+    /// slot order must keep both their coordinates and their own texts.
+    #[test]
+    fn the_tile_trailer_places_signs_by_coords_not_stream_order() {
+        use net::{BlockSign, TileBlock};
+        let (mut app, _) = apps();
+        // Live sign tiles at both anchors (`Main.tileSign` kinds).
+        for (x, y) in [(3i32, 3i32), (5, 4)] {
+            let i = app.world.index(x, y);
+            app.world.tiles[i].kind = 55;
+            app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // Host slot order A=0 @ (3,3), B=1 @ (5,4); the section walk
+        // delivers B first (reverse coordinate order).
+        let block = TileBlock {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+            records: Vec::new(),
+            chests: Vec::new(),
+            signs: vec![
+                BlockSign {
+                    index: 1,
+                    x: 5,
+                    y: 4,
+                    text: "B".into(),
+                },
+                BlockSign {
+                    index: 0,
+                    x: 3,
+                    y: 3,
+                    text: "A".into(),
+                },
+            ],
+            tile_entities: Vec::new(),
+        };
+        let frame = block.frame();
+        let mut r = net::NetReader::new(&frame[3..]);
+        let back = TileBlock::decode_from(&mut r).expect("tile block");
+        let mut chests = Vec::new();
+        App::apply_tile_block_trailer(&mut app.world, &mut chests, &back);
+        assert_eq!(app.world.signs.len(), 2, "both signs materialise");
+        let text_at = |x: i32, y: i32| {
+            app.world
+                .signs
+                .iter()
+                .find(|s| s.x == x && s.y == y)
+                .map(|s| s.text.as_str())
+        };
+        assert_eq!(text_at(3, 3), Some("A"), "A keeps its own text");
+        assert_eq!(text_at(5, 4), Some("B"), "B keeps its own text");
+    }
+
+    /// L7-3 review: a removed entity leaves a `by_id` tombstone (old x/y,
+    /// `TeData::None`). The `10` trailer must only stream entities still in
+    /// `ByPosition`, or `add_net` resurrects it on the peer.
+    #[test]
+    fn the_tile_trailer_skips_tombstoned_entities() {
+        use tr_core::tile_entities::{TeData, TeKind, TileEntity};
+        let (mut app, _) = apps();
+        let ent = |id, x, y| TileEntity {
+            id,
+            x,
+            y,
+            kind: TeKind::TrainingDummy,
+            data: TeData::Dummy(0),
+        };
+        app.world.tile_entities.add_net(ent(0, 2, 2));
+        app.world.tile_entities.add_net(ent(1, 4, 4));
+        assert!(app.world.tile_entities.remove_at(4, 4).is_some());
+        let block = app.tile_block_at(0, 0);
+        assert_eq!(block.tile_entities.len(), 1, "the tombstone is skipped");
+        assert_eq!(block.tile_entities[0].x, 2);
     }
 
     /// The `82` envelope rides a module body through the real socket.

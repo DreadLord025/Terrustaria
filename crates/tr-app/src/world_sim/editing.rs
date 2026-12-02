@@ -547,14 +547,6 @@ pub(super) fn start_use_timers(app: &mut App, held: ItemSlot) {
 /// carries the item's `useStyle` and the current aim angle — the per-style
 /// body dispatch and the held-item draw read both.
 pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
-    // `ItemCheck_TryStartUse` returned true: latch the net-sync comparison
-    // field (`Player.cs:42743-42750`, L6-9). It is a persistent latch, not
-    // `swing > 0` - a mid-swing tick must not clear it. The C# also clears
-    // it on a failed press-edge attempt; the port's use-refusal lanes are
-    // spread across the item arms, so only the success half is latched.
-    if let Some(p) = app.player.as_mut() {
-        p.last_item_use_attempt_success = true;
-    }
     app.swing_style = crate::item::use_style(held_kind);
     let (sw, sh) = app.screen_size();
     let mouse_world = Vec2::new(
@@ -2410,12 +2402,18 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // The animation-only zeroing (not `itemTime`) is deliberate: the source
     // zeroes just `itemAnimation`, so a running volley's `itemTime` re-arm
     // survives into the reuse hold exactly like the C#.
+    // `ItemCheck_AutoReuseLogic` re-arms `releaseUseItem = true` on the
+    // auto-reuse end tick (`Player.cs:52885`), so the C# attempt block runs
+    // once more that tick even though the button is held. Mirror that for
+    // the `lastItemUseAttemptSuccess` recompute below.
+    let mut auto_reuse_attempt = false;
     {
         let held = app.inventory[app.selected];
         let auto = registry::get(held.kind).is_some_and(|d| d.auto_reuse)
             || shooter_auto_reuse(held.kind);
         if auto && held.count > 0 && ticks_of(app.swing) == 1 {
             app.swing = 0.0;
+            auto_reuse_attempt = true;
         }
     }
     // `Player.itemAnimationMax = 0` when the animation ends (`:42664-42667`).
@@ -3365,6 +3363,22 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
+    // `Player.cs:42733-42751`: on the press-edge ItemCheck attempt
+    // (`controlUseItem && releaseUseItem && itemAnimation == 0 && useStyle
+    // != 0`) the C# recomputes `lastItemUseAttemptSuccess` from
+    // `ItemCheck_TryStartUse` EVERY tick - a refusal writes `false` and
+    // sends the `13`. The port defaults to `false` at this seam; the use
+    // tail below writes the true half from the armed swing - a recompute,
+    // not a success-only latch (L6-9 review).
+    let use_attempt = app.mine_down
+        && (app.mine_released || auto_reuse_attempt)
+        && app.swing <= 0.0
+        && crate::item::use_style(held.kind) != 0;
+    if use_attempt {
+        if let Some(p) = app.player.as_mut() {
+            p.last_item_use_attempt_success = false;
+        }
+    }
     // `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52140-
     // 52148`) inside `ItemCheck_TryStartUse` (`:52023`): a Cursed (23) or
     // transformation-mount item lock refuses EVERY use start — weapons,
@@ -4301,6 +4315,16 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         screen,
         player_in_reach,
     );
+    // The recompute's final value: the attempt succeeded exactly when the
+    // use path armed the swing (`ApplyItemAnimation`). This also covers the
+    // block-swap `SetItemAnimation` arm, which writes `swing` without
+    // passing through `start_swing_extras`.
+    if use_attempt {
+        let armed = app.swing > 0.0;
+        if let Some(p) = app.player.as_mut() {
+            p.last_item_use_attempt_success = armed;
+        }
+    }
 }
 /// S1-P-i35 — the fishing rod's use chain (`Player.ItemCheck_TryStartUse` →
 /// `ItemCheck_PullFishingBobbers` `Player.cs:52368-52399` → `ItemCheck_Shoot`
@@ -15805,6 +15829,10 @@ mod tests {
         assert!(p.set_mount(10, false)); // the Unicorn does NOT dismount on use
         p.no_items = true;
         p.cursed = true;
+        // A prior successful use left the net-sync latch set; the refused
+        // press-edge attempt must recompute it to false (`Player.cs:42743-
+        // 42751`, L6-9 review).
+        p.last_item_use_attempt_success = true;
         app.swing = 0.0;
         app.mine_released = true;
         app.mine_prev_down = false;
@@ -15813,6 +15841,10 @@ mod tests {
         assert!(p.mount.is_active(), "the Cursed lock keeps the mount");
         assert!(app.swing <= 0.0, "the use never started");
         assert!(app.mine_target.is_none());
+        assert!(
+            !p.last_item_use_attempt_success,
+            "the refused attempt clears the 13-field"
+        );
     }
 
     #[test]
