@@ -80,6 +80,23 @@ fn window_size_pin() -> Option<PhysicalSize<u32>> {
     ))
 }
 
+/// Whether the live window is vanilla's *exclusive* fullscreen (the internal
+/// backbuffer stretch) rather than its borderless form — both are winit
+/// `Fullscreen::Borderless`. `Main.screenBorderless` (`WindowBorderless`)
+/// distinguishes them; `TR_FORCE_FULLSCREEN` keeps the QA stretch capture.
+/// (`SetDisplayMode`, `Main.cs:66268-66392`, `SetDisplayModeAsBorderless`,
+/// `:52315-52338`.)
+fn exclusive_fullscreen_state(has_fullscreen: bool, persisted_fullscreen: bool, forced: bool) -> bool {
+    has_fullscreen && (persisted_fullscreen || forced)
+}
+
+/// `Main.minScreenW/H` / the `HiDef` cap (`Main.cs:66716-66718`, `:3709-3710`):
+/// the resolution rows and the internal backbuffer clamp to a usable window.
+const MIN_SCREEN_W: i32 = 800;
+const MIN_SCREEN_H: i32 = 600;
+const MAX_SCREEN_W: i32 = 4096;
+const MAX_SCREEN_H: i32 = 4096;
+
 /// The swapchain extent for the live window: fullscreen renders the chosen
 /// internal resolution and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
@@ -106,6 +123,12 @@ fn deterministic_windowed() -> bool {
             || crate::env::bench_frames().is_some()
             || std::env::var_os("TR_WINDOWED").is_some()
     })
+}
+
+/// `TR_FORCE_FULLSCREEN=1` (the QA harness): the exclusive-fullscreen arm even
+/// under `TR_SHOT`, so the internal-resolution stretch stays capturable.
+fn force_fullscreen() -> bool {
+    std::env::var("TR_FORCE_FULLSCREEN").as_deref() == Ok("1")
 }
 
 /// The boot window state `resumed` derives from the persisted display block
@@ -142,6 +165,7 @@ fn boot_window_mode(
     display: &crate::ui::ingame_options::DisplayState,
     maximized: bool,
     deterministic: bool,
+    monitor: PhysicalSize<u32>,
 ) -> BootWindowMode {
     // QA harness: `TR_FORCE_FULLSCREEN=1` takes the fullscreen arm even under
     // `TR_SHOT`, so the internal-resolution stretch can be captured
@@ -164,7 +188,14 @@ fn boot_window_mode(
             // `SetDisplayModeAsBorderless` `:52315-52338`).
             BootWindowMode::BorderlessFullscreen
         } else {
-            BootWindowMode::BorderlessWindow { width, height }
+            // `Main.cs:52315-52338` (`SetDisplayModeAsBorderless`): a
+            // borderless window takes the monitor bounds, not the saved
+            // `DisplayWidth/Height` — the saved pair is the *restore* size for
+            // leaving borderless/fullscreen.
+            BootWindowMode::BorderlessWindow {
+                width: monitor.width.max(1),
+                height: monitor.height.max(1),
+            }
         }
     } else if maximized {
         BootWindowMode::MaximizedWindow { width, height }
@@ -206,10 +237,21 @@ impl ApplicationHandler for App {
         // toggle (`ui::ingame_options::apply_display`), so a settings change
         // and a relaunch land in the same window state.
         let display = crate::ui::ingame_options::DisplayState::from_settings(&self.settings);
+        // `SetDisplayModeAsBorderless` reads `Screen.FromPoint(form.Location)
+        // .Bounds` — the primary monitor's full bounds (the boot form sits at
+        // 0,0). winit's `MonitorHandle::size()` is the physical monitor size.
+        let monitor_size = event_loop
+            .primary_monitor()
+            .map(|m| m.size())
+            .unwrap_or(PhysicalSize::new(
+                display.width.max(1),
+                display.height.max(1),
+            ));
         let mode = boot_window_mode(
             &display,
             self.settings.window_maximized,
             deterministic_windowed(),
+            monitor_size,
         );
         // `Main.LoadSettings` seeds the pending display block
         // (`Main.cs:4292-4320`): the chosen internal resolution must be live
@@ -344,6 +386,11 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
+                // `Main.QuitGame` (`Main.cs:47849-47857`): `SaveSettings()`
+                // before the exit — the live window state (size, maximize,
+                // borderless/fullscreen) is read back into `config.json`.
+                crate::ui::ingame_options::sync_display(self);
+                let _ = self.settings.save();
                 self.save_world();
                 event_loop.exit();
             }
@@ -408,6 +455,14 @@ impl ApplicationHandler for App {
                         // same effect (the world routes below stay live).
                         if self.chat.open {
                             self.keys.remove(&code);
+                        }
+                        // `DoUpdate_AltEnter_ToggleFullscreen`
+                        // (`Main.cs:18385-18400`): the Alt+Enter chord toggles
+                        // fullscreen once per press (before the chat/world
+                        // routes) and sets `chatRelease = false` so the same
+                        // Enter never opens the chat. Returns true = consumed.
+                        if self.alt_enter_key(code, true) {
+                            return;
                         }
                         // `DoUpdate_HandleChat` (`Main.cs:18318-18372`): the
                         // open chat eats the keyboard before the world
@@ -664,6 +719,9 @@ impl ApplicationHandler for App {
                         self.world_key(code);
                     } else {
                         self.keys.remove(&code);
+                        // The Alt+Enter latch re-arms on any key-up (the C#
+                        // else-arm runs on every frame without the chord).
+                        self.alt_enter_key(code, false);
                         // The key-up half of the vanilla input pass:
                         // `PlayerInput.Update` rebuilds `TriggersSet` from the
                         // keyboard state every frame (`PlayerInput.cs:915-916`
@@ -1455,16 +1513,32 @@ impl App {
             return;
         };
         let size = window.inner_size();
-        let fullscreen = window.fullscreen().is_some();
+        // A minimized window reports 0×0; keep the last surface until it is
+        // restored (`Resized`/`RedrawRequested` re-anchor then).
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        // winit models vanilla's exclusive fullscreen and its borderless form
+        // through the same `Fullscreen::Borderless` state. `screenBorderless`
+        // (the persisted `WindowBorderless`) tells them apart: only the true
+        // fullscreen arm stretches the chosen internal resolution
+        // (`SetDisplayMode`'s `IsFullScreen` branch, `Main.cs:66374-66392`);
+        // borderless sizes its backbuffer to the monitor
+        // (`SetDisplayModeAsBorderless`, `Main.cs:52315-52338`).
+        let exclusive_fullscreen = exclusive_fullscreen_state(
+            window.fullscreen().is_some(),
+            self.settings.fullscreen,
+            force_fullscreen(),
+        );
         // The pending resolution is the persisted `DisplayWidth/Height`
         // (`Main.SetResolution`, `Main.cs:66388-66392`), which survives the
         // `App::new` reset a world swap performs — unlike the menu-local
         // `DisplayState` snapshot.
         let internal = (
-            self.settings.display_width.max(1) as u32,
-            self.settings.display_height.max(1) as u32,
+            self.settings.display_width.clamp(MIN_SCREEN_W, MAX_SCREEN_W) as u32,
+            self.settings.display_height.clamp(MIN_SCREEN_H, MAX_SCREEN_H) as u32,
         );
-        let target = surface_size_for(fullscreen, internal, size);
+        let target = surface_size_for(exclusive_fullscreen, internal, size);
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
@@ -1661,6 +1735,30 @@ impl App {
             self.chat.text.clear(); // `:18272`
             return true;
         }
+        false
+    }
+
+    /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`): the
+    /// Alt+Enter chord toggles fullscreen once while held (`toggleFullscreen`
+    /// `Main.cs:1853` is the press-edge latch) and clears `chatRelease` so the
+    /// same Enter never opens the chat. `pressed` is the winit edge; the latch
+    /// re-arms whenever the chord is not held. Returns `true` for a consumed
+    /// toggle (the caller stops before the chat/world routes).
+    pub(crate) fn alt_enter_key(&mut self, code: KeyCode, pressed: bool) -> bool {
+        let enter = matches!(code, KeyCode::Enter | KeyCode::NumpadEnter);
+        let alt = self.keys.contains(&KeyCode::AltLeft) || self.keys.contains(&KeyCode::AltRight);
+        if pressed && enter && alt {
+            if self.alt_enter_latch {
+                // `Main.ToggleFullScreen()` (`Main.cs:66253-66261`); the
+                // window/display helpers own the live state.
+                crate::ui::ingame_options::toggle_fullscreen(self);
+            }
+            // `Main.cs:18394`: `Main.toggleFullscreen = false` while held.
+            self.alt_enter_latch = false;
+            return true;
+        }
+        // `Main.cs:18398`: the else-arm re-arms the latch.
+        self.alt_enter_latch = true;
         false
     }
 
@@ -2608,6 +2706,44 @@ mod tests {
         assert!(app.debug, "F1 remains the debug overlay");
     }
 
+    /// f2 L3-5 — `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`):
+    /// the chord toggles once while held, re-arms on release, and the same
+    /// Enter is consumed (never opens the chat).
+    #[test]
+    fn f2_l3_5_alt_enter_toggles_fullscreen_once_per_press() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.keys.insert(KeyCode::AltLeft);
+        app.keys.insert(KeyCode::Enter);
+        let before = app.ingame_options.display.fullscreen;
+        assert!(
+            app.alt_enter_key(KeyCode::Enter, true),
+            "the chord consumes the Enter"
+        );
+        assert_ne!(
+            app.ingame_options.display.fullscreen, before,
+            "the chord toggles fullscreen"
+        );
+        let toggled = app.ingame_options.display.fullscreen;
+        // Held repeats do not re-toggle (the latch is false).
+        assert!(app.alt_enter_key(KeyCode::Enter, true));
+        assert_eq!(
+            app.ingame_options.display.fullscreen, toggled,
+            "held Alt+Enter never re-toggles"
+        );
+        // Releasing any key re-arms; the next press flips back.
+        app.keys.remove(&KeyCode::Enter);
+        app.alt_enter_key(KeyCode::Enter, false);
+        app.keys.insert(KeyCode::Enter);
+        assert!(app.alt_enter_key(KeyCode::Enter, true));
+        assert_eq!(
+            app.ingame_options.display.fullscreen, before,
+            "the re-armed press flips back"
+        );
+        // Plain Enter (no Alt) falls through to the chat route.
+        app.keys.remove(&KeyCode::AltLeft);
+        assert!(!app.alt_enter_key(KeyCode::Enter, true));
+    }
+
     /// Item A3 — `Lang.GetRandomGameTitle` (`Lang.cs:295-297`) →
     /// `Language.RandomFromCategory("GameTitle")` (`LanguageManager.cs:413-420`):
     /// the title is one of the shipped rows; the fixed fallback is only the
@@ -2646,41 +2782,43 @@ mod tests {
         let mut d = crate::ui::ingame_options::DisplayState::from_settings(
             &crate::settings::Settings::default(),
         );
+        let monitor = PhysicalSize::new(2560, 1440);
         // Vanilla's first-run defaults (`Main.cs:67004-67005`).
         assert!(!d.fullscreen && d.borderless);
         assert_eq!(
-            boot_window_mode(&d, true, false),
+            boot_window_mode(&d, true, false, monitor),
             BootWindowMode::BorderlessFullscreen,
             "borderless + maximized fills the monitor"
         );
-        // A borderless window without maximize uses the saved display size.
+        // `SetDisplayModeAsBorderless` (`Main.cs:52315-52338`): a borderless
+        // window without maximize takes the MONITOR bounds, not the saved pair.
         d.width = 1920;
         d.height = 1080;
         assert_eq!(
-            boot_window_mode(&d, false, false),
+            boot_window_mode(&d, false, false, monitor),
             BootWindowMode::BorderlessWindow {
-                width: 1920,
-                height: 1080
+                width: 2560,
+                height: 1440
             }
         );
         // `startFullscreen` takes the fullscreen arm regardless of maximize.
         d.fullscreen = true;
         assert_eq!(
-            boot_window_mode(&d, true, false),
+            boot_window_mode(&d, true, false, monitor),
             BootWindowMode::Fullscreen
         );
         // Decorated: the plain and maximized arms (`Main.cs:4305-4313`).
         d.fullscreen = false;
         d.borderless = false;
         assert_eq!(
-            boot_window_mode(&d, false, false),
+            boot_window_mode(&d, false, false, monitor),
             BootWindowMode::Windowed {
                 width: 1920,
                 height: 1080
             }
         );
         assert_eq!(
-            boot_window_mode(&d, true, false),
+            boot_window_mode(&d, true, false, monitor),
             BootWindowMode::MaximizedWindow {
                 width: 1920,
                 height: 1080
@@ -2690,7 +2828,7 @@ mod tests {
         d.fullscreen = true;
         d.borderless = true;
         assert_eq!(
-            boot_window_mode(&d, true, true),
+            boot_window_mode(&d, true, true, monitor),
             BootWindowMode::DeterministicWindowed
         );
     }
@@ -2780,6 +2918,39 @@ mod display_surface_tests {
         assert_eq!(
             surface_size_for(true, (d.width, d.height), PhysicalSize::new(800, 600)),
             PhysicalSize::new(1, 1)
+        );
+    }
+
+    /// f2 L3-4 — winit reports the borderless form and exclusive fullscreen
+    /// through the same `Fullscreen` state; only the persisted
+    /// `Fullscreen`/`TR_FORCE_FULLSCREEN` arm stretches the chosen internal
+    /// resolution. `SetDisplayModeAsBorderless` (`Main.cs:52315-52338`) uses
+    /// the monitor, so a borderless window must NOT stretch the saved pair.
+    #[test]
+    fn f2_l3_4_borderless_fullscreen_is_not_the_internal_resolution_arm() {
+        assert!(exclusive_fullscreen_state(true, true, false), "startFullscreen");
+        assert!(
+            exclusive_fullscreen_state(true, false, true),
+            "the QA force pin"
+        );
+        assert!(
+            !exclusive_fullscreen_state(true, false, false),
+            "borderless fullscreen uses the monitor, not the saved grid"
+        );
+        assert!(!exclusive_fullscreen_state(false, true, false), "windowed");
+        // The borderless boot itself takes the monitor bounds (L3-5).
+        let d = DisplayState {
+            fullscreen: false,
+            borderless: true,
+            width: 1600,
+            height: 900,
+        };
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            BootWindowMode::BorderlessWindow {
+                width: 1920,
+                height: 1080
+            }
         );
     }
 }

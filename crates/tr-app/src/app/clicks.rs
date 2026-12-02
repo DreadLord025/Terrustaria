@@ -5283,6 +5283,10 @@ impl App {
         match action {
             Action::None => {}
             Action::Quit => {
+                // `Main.QuitGame` (`Main.cs:47849-47856`): `SaveSettings()`
+                // (the live display block) then the exit.
+                crate::ui::ingame_options::sync_display(self);
+                let _ = self.settings.save();
                 self.save_world();
                 event_loop.exit();
             }

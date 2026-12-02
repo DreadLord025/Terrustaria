@@ -72,11 +72,34 @@ fn backup_path(path: &std::path::Path, i: usize) -> std::path::PathBuf {
 /// The v18 identity block's `LastPlayed` byte offset inside a written
 /// `.trwld` (`save.rs`'s writer order): the 115-byte head ends at
 /// [.. 115] with [107..115] the stamp, and the tail after the head is the
-/// 8-byte dungeon anchor, the packed `variants` block and the
-/// banner-claimable section (u32 count + 6 bytes per entry).
+/// 8-byte dungeon anchor, the packed `variants` block, the banner-claimable
+/// section (u32 count + 6 bytes per entry) and the v20 creative-powers
+/// section (u32 count + per record: u16 id, kind byte, 1-byte bool or
+/// 4-byte f32).
 #[cfg(test)]
-fn last_played_offset(len: usize, variants: usize, claimable: usize) -> usize {
-    len - 8 - variants - 4 - claimable * 6 - 115 + 107
+fn last_played_offset(
+    len: usize,
+    variants: usize,
+    claimable: usize,
+    creative_bytes: usize,
+) -> usize {
+    len - 8 - variants - 4 - claimable * 6 - creative_bytes - 115 + 107
+}
+
+/// The exact v20 creative-powers section length the `.trwld` writer emits for
+/// the live powers (`crate::creative::persistent_powers`'s records).
+#[cfg(test)]
+fn creative_power_bytes(powers: &crate::creative::CreativePowers) -> usize {
+    use tr_core::wld::sections::creative_powers::WldCreativeValue;
+    let records = crate::creative::persistent_powers(powers);
+    4 + records
+        .records
+        .iter()
+        .map(|(_, v)| match v {
+            WldCreativeValue::Bool(_) => 4,
+            WldCreativeValue::F32(_) => 7,
+        })
+        .sum::<usize>()
 }
 
 /// `WorldFile.DoRollingBackups` (`WorldFile.cs:966-1004`) plus its caller's
@@ -369,6 +392,9 @@ impl App {
                 bestiary,
                 npcs,
                 ore_tiers: Some(ore_tiers),
+                // v20: the per-world Journey powers (the `.wld` section 11
+                // equivalent; the `.trwld` used to drop them — L1-6).
+                creative_powers: crate::creative::persistent_powers(&self.creative_powers),
             };
             match save::save(&self.world_path, &self.world, &side) {
                 Ok(()) => {
@@ -1323,7 +1349,12 @@ mod tests {
         // after it in `save.rs`'s writer order), so the stamp is not the
         // file's final long (the pre-v18 test's assumption).
         let claimable = app.banners.claimable_pairs().count();
-        let stamp_at = last_played_offset(one.len(), app.world.variants.len(), claimable);
+        let stamp_at = last_played_offset(
+            one.len(),
+            app.world.variants.len(),
+            claimable,
+            creative_power_bytes(&app.creative_powers),
+        );
         assert_eq!(
             &one[stamp_at..stamp_at + 8],
             &stamp_one.to_le_bytes(),
@@ -1781,6 +1812,7 @@ mod chest_save_tests {
                 bestiary: Vec::new(),
                 npcs: Vec::new(),
                 ore_tiers: None,
+                creative_powers: Default::default(),
                 ..Default::default()
             }),
             PathBuf::new(),
@@ -2137,7 +2169,12 @@ mod chest_save_tests {
         app.save_world();
         let third = std::fs::read(&path).unwrap();
         let claimable = app.banners.claimable_pairs().count();
-        let stamp_at = last_played_offset(second.len(), app.world.variants.len(), claimable);
+        let stamp_at = last_played_offset(
+            second.len(),
+            app.world.variants.len(),
+            claimable,
+            creative_power_bytes(&app.creative_powers),
+        );
         assert_eq!(
             &second[stamp_at..stamp_at + 8],
             &stamp_second.to_le_bytes(),
@@ -2808,5 +2845,43 @@ mod chest_save_tests {
             crate::player_file::read_player_file(&bound).expect("the bound file still reads");
         assert_eq!(back.name, "Zealot");
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// f2 L1-6 — a native `.trwld` load applies the v20 per-world Journey
+    /// powers to `App.creative_powers` (the `.wld` section-11 twin). The old
+    /// path only called `apply_persistent` for `from_wld`, so a reload reset
+    /// every freeze/time-rate/biome-spread setting.
+    #[test]
+    fn f2_l1_6_a_native_trwld_restores_the_per_world_powers() {
+        use crate::creative::PowerId;
+        use tr_core::wld::sections::creative_powers::{WldCreativePowers, WldCreativeValue};
+        let side = tr_core::save::WorldSide {
+            creative_powers: WldCreativePowers {
+                records: vec![
+                    (0, WldCreativeValue::Bool(true)),     // FreezeTime
+                    (8, WldCreativeValue::F32(12.0)),      // ModifyTimeRate
+                    (13, WldCreativeValue::Bool(true)),    // StopBiomeSpread
+                ],
+            },
+            ..Default::default()
+        };
+        let app = app_for(
+            World::new("Journey".into(), 32, 32),
+            WorldSections::native(side),
+            PathBuf::from("journey.trwld"),
+        );
+        assert!(
+            app.creative_powers.toggle(PowerId::FreezeTime),
+            "FreezeTime restored"
+        );
+        assert_eq!(
+            app.creative_powers.slider(PowerId::TimeRate),
+            12.0,
+            "time rate restored"
+        );
+        assert!(
+            app.creative_powers.stop_biome_spread(),
+            "StopBiomeSpread restored"
+        );
     }
 }

@@ -5238,6 +5238,7 @@ pub(crate) mod front_flow_tests {
             draw_release: false,
             net_release: false,
             frame_release: false,
+            alt_enter_latch: true,
             all_chest_stack_hover: false,
             inventory_sort_hover: false,
             hotbar_lock_hover: false,
