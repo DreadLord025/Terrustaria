@@ -31,9 +31,15 @@ pub(crate) const NPCID_COUNT: usize = 697;
 /// eleven g10 town-pet kinds join at the ladder's tail seats
 /// (`Main.cs:66066-66113` — Princess, Copper, Blue, Green, Old, Purple,
 /// RED, Yellow, RAINBOW, Bunny, Cat, Dog; the Red-before-Rainbow quirk is
-/// the C# order, NOT the canSpawn write order); Santa 142's seat
-/// (`:66042-66045`) stays closed — no ported Santa kind.
-pub(crate) const LADDER: [NpcKind; 32] = [
+/// the C# order, NOT the canSpawn write order). I8-6 adds the six missing
+/// seller seats at their C# ladder positions: Steampunker 178 after the
+/// Witch Doctor (`:66002`), Cyborg 209 after the Angler (`:66014`), Pirate
+/// 229 after the Cyborg (`:66018`), Santa 142 after the Party Girl
+/// (`:66042`), Bartender 550 after Santa (`:66046`), Truffle 160 after the
+/// Tax Collector (`:66058`). The Travelling Merchant (368) has no C# ladder
+/// arm (his arrival is the separate travel system) but keeps a canSpawn seat
+/// at the tail for the table's `condition_holds` fallback.
+pub(crate) const LADDER: [NpcKind; 38] = [
     NpcKind::Guide,
     NpcKind::Merchant,
     NpcKind::Nurse,
@@ -43,15 +49,21 @@ pub(crate) const LADDER: [NpcKind; 32] = [
     NpcKind::Dryad,
     NpcKind::Demolitionist,
     NpcKind::WitchDoctor,
+    NpcKind::Steampunker,
     NpcKind::Mechanic,
     NpcKind::Angler,
+    NpcKind::Cyborg,
+    NpcKind::Pirate,
     NpcKind::Clothier,
     NpcKind::Stylist,
     NpcKind::DyeTrader,
     NpcKind::Painter,
     NpcKind::PartyGirl,
+    NpcKind::SantaClaus,
+    NpcKind::DD2Bartender,
     NpcKind::Golfer,
     NpcKind::TaxCollector,
+    NpcKind::Truffle,
     NpcKind::Zoologist,
     NpcKind::Princess,
     // `Main.cs:66070-66113` — the pet/slime tail (W4-f43b).
@@ -175,21 +187,21 @@ pub(crate) fn spawn_allowed_demolitionist(inventory: &[ItemSlot]) -> bool {
 }
 
 /// `NPC.SpawnAllowed_DyeTrader` (`NPC.cs:7117-7156`): an inventory item with
-/// `item.dye > 0` (the port's `ItemSlot` carries no `dye` field, so the two
-/// id bands the C# names literally stand in — the dye materials 1107-1120 and
-/// the Strange Plants 3385-3388), or one of the equipped dye slots. The
-/// equipment half is `Player.GetEffectiveDye` / `miscDyes`; the port's dye
-/// slots live on the equipment and are passed in as `equipped_dyes`.
+/// `item.dye > 0` (`ItemDef::dye`, e.g. Red Dye 1007) or one of the literal
+/// dye-material / Strange Plant id bands (`NPC.cs:7133`), or an equipped dye
+/// with `dye > 0` (`:7138-7153`, the `GetEffectiveDye`/`miscDyes` half).
+/// I8-5: the `dye > 0` term was missing, so carrying any real dye never
+/// opened the gate.
 pub(crate) fn spawn_allowed_dye_trader(inventory: &[ItemSlot], equipped_dyes: &[ItemSlot]) -> bool {
     let is_dye_band = |kind: u16| (1107..=1120).contains(&kind) || (3385..=3388).contains(&kind);
-    inventory
-        .iter()
-        .filter(|s| s.count > 0)
-        .any(|s| is_dye_band(s.kind))
+    let is_dye = |kind: u16| {
+        crate::registry::get(kind).is_some_and(|d| d.dye > 0) || is_dye_band(kind)
+    };
+    inventory.iter().filter(|s| s.count > 0).any(|s| is_dye(s.kind))
         || equipped_dyes
             .iter()
             .filter(|s| s.count > 0)
-            .any(|s| is_dye_band(s.kind))
+            .any(|s| crate::registry::get(s.kind).is_some_and(|d| d.dye > 0))
 }
 
 /// The live resident count per kind (`Main.cs:65563-65760`'s `num2..num40`).
@@ -263,10 +275,26 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         NpcKind::Wizard => w.saved_wizard,
         NpcKind::Mechanic => w.saved_mech,
         NpcKind::WitchDoctor => w.downed_queen_bee,
+        // I8-6 (`Main.cs:65856`): the tenth-anniversary override or any mech
+        // boss. NOTE the ladder arm (`:66002`) omits the anniversary term —
+        // [`ladder_condition_holds`] keeps that asymmetry.
+        NpcKind::Steampunker => {
+            (w.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+                && !w.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY))
+                || w.downed_mech_boss_any()
+        }
         NpcKind::Angler => w.saved_angler,
+        // I8-6 (`Main.cs:65876-65878`/`:66014-66016`).
+        NpcKind::Cyborg => w.hard_mode && w.downed_plant_boss,
+        // I8-6 (`Main.cs:65868-65870`/`:66018-66020`).
+        NpcKind::Pirate => w.downed_pirates,
         NpcKind::Stylist => w.saved_stylist,
         NpcKind::TaxCollector => w.saved_tax_collector,
         NpcKind::Golfer => w.saved_golfer,
+        // I8-6 (`Main.cs:65872-65874`/`:66058-66060`): hardmode — the
+        // mushroom-house condition rides `CheckSpecialTownNPCSpawningConditions`
+        // inside `IsThereASpawnablePrioritizedTownNPC`/`SpawnTownNPC`.
+        NpcKind::Truffle => w.hard_mode,
         // W4-f45: `unlockedDyeTraderSpawn` OR the gate (`NPC.SpawnAllowed_DyeTrader`).
         // W4-d119 phase 2b adds the four-resident term (`Main.cs:65860-65863`).
         NpcKind::DyeTrader => {
@@ -281,6 +309,11 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         NpcKind::PartyGirl => {
             (ctx.party_roll && ctx.residents >= 20) || w.unlocked_party_girl
         }
+        // I8-6 (`Main.cs:65852-65854`/`:66042-66044`): Frost Moon downed and
+        // the Christmas season (`Main.xMas`, the tail's resolved flag).
+        NpcKind::SantaClaus => ctx.tail.downed_frost && ctx.tail.x_mas,
+        // I8-6 (`Main.cs:65888-65890`/`:66046-66048`).
+        NpcKind::DD2Bartender => w.saved_bartender,
         // W4-d119 phase 2b: `(vampireSeed && !infectedSeed) || bestiary >= 0.1`
         // (`Main.cs:65896-65899`) — the bestiary term wired.
         NpcKind::Zoologist => ctx.bestiary_completion >= 0.1,
@@ -310,6 +343,19 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         NpcKind::TownSlimeYellow => ctx.tail.unlocked_slime_yellow,
         NpcKind::TownSlimeCopper => ctx.tail.unlocked_slime_copper,
         _ => false,
+    }
+}
+
+/// The ladder arm's predicate where it diverges from the canSpawn one: the
+/// Steampunker's tenth-anniversary term opens `townNPCCanSpawn[178]`
+/// (`Main.cs:65856`) but the ladder arm (`:66002`) reads only
+/// `downedMechBossAny`. Every other arm shares [`condition_holds`]. (The
+/// infected-seed Dryad and vampire-seed Zoologist pre-ladder arms are the
+/// documented special-seed fold.)
+fn ladder_condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
+    match kind {
+        NpcKind::Steampunker => ctx.world.downed_mech_boss_any(),
+        _ => condition_holds(kind, ctx),
     }
 }
 
@@ -410,7 +456,7 @@ pub(crate) fn update_time_spawn_town_npcs(
 
     // `:65957-66116` — the priority ladder: the first eligible kind wins.
     for (i, kind) in LADDER.iter().enumerate() {
-        if state.can_spawn[i] && rooms_ready(*kind) {
+        if state.can_spawn[i] && ladder_condition_holds(*kind, ctx) && rooms_ready(*kind) {
             state.prioritized = Some(*kind);
             return Some(*kind);
         }
@@ -533,6 +579,71 @@ mod tests {
         assert!(spawn_allowed_demolitionist(&[slot(166, 1)]), "a bomb");
         assert!(spawn_allowed_demolitionist(&[slot(4824, 1)]), "a dynamite");
         assert!(!spawn_allowed_demolitionist(&[slot(71, 999)]), "coins are not");
+    }
+
+    /// I8-5: `SpawnAllowed_DyeTrader`'s `item.dye > 0` term (`NPC.cs:7133`).
+    /// Red Dye 1007 sits outside both literal id bands, so only the dye field
+    /// opens the gate; the equipped half reads only `dye > 0` (`:7138-7153`).
+    #[test]
+    fn the_dye_trader_gate_reads_item_dye() {
+        let red = [slot(1007, 1)];
+        assert!(
+            spawn_allowed_dye_trader(&red, &[]),
+            "Red Dye 1007 carries dye = 1"
+        );
+        assert!(
+            !spawn_allowed_dye_trader(&[slot(1, 1)], &[]),
+            "dirt is not a dye"
+        );
+        assert!(
+            spawn_allowed_dye_trader(&[], &[slot(1007, 1)]),
+            "an equipped dye opens the gate too"
+        );
+        assert!(!spawn_allowed_dye_trader(&[], &[slot(1, 1)]));
+    }
+
+    /// I8-6 — the six seller arrival arms the ladder was missing
+    /// (`Main.cs:65852-65876` / the ladder twins `:66002-66058`).
+    #[test]
+    fn the_six_seller_arrival_arms_exist() {
+        let mut w = World::new("t".into(), 50, 50);
+        let inv: [ItemSlot; 0] = [];
+        // Truffle (`:65872`/`:66058`): hardmode.
+        assert!(!condition_holds(NpcKind::Truffle, &ctx(&w, &inv)));
+        w.hard_mode = true;
+        assert!(condition_holds(NpcKind::Truffle, &ctx(&w, &inv)));
+        // Cyborg (`:65876`/`:66014`): hardmode + Plantera.
+        assert!(!condition_holds(NpcKind::Cyborg, &ctx(&w, &inv)));
+        w.downed_plant_boss = true;
+        assert!(condition_holds(NpcKind::Cyborg, &ctx(&w, &inv)));
+        // Pirate (`:65868`/`:66018`): downedPirates.
+        assert!(!condition_holds(NpcKind::Pirate, &ctx(&w, &inv)));
+        w.downed_pirates = true;
+        assert!(condition_holds(NpcKind::Pirate, &ctx(&w, &inv)));
+        // Steampunker (`:65856`/`:66002`): any mech boss.
+        assert!(!condition_holds(NpcKind::Steampunker, &ctx(&w, &inv)));
+        w.downed_mech_boss1 = true;
+        assert!(condition_holds(NpcKind::Steampunker, &ctx(&w, &inv)));
+        assert!(ladder_condition_holds(NpcKind::Steampunker, &ctx(&w, &inv)));
+        // Bartender (`:65888`/`:66046`): savedBartender.
+        assert!(!condition_holds(NpcKind::DD2Bartender, &ctx(&w, &inv)));
+        w.saved_bartender = true;
+        assert!(condition_holds(NpcKind::DD2Bartender, &ctx(&w, &inv)));
+        // Santa (`:65852`/`:66042`): downedFrost + the season (`Main.xMas`).
+        assert!(!condition_holds(NpcKind::SantaClaus, &ctx(&w, &inv)));
+        let mut c = ctx(&w, &inv);
+        c.tail.downed_frost = true;
+        c.tail.x_mas = true;
+        assert!(condition_holds(NpcKind::SantaClaus, &c));
+        // The anniversary term opens the Steampunker's canSpawn entry
+        // (`:65856`) but NOT his ladder pick (`:66002`).
+        let mut w2 = World::new("t".into(), 50, 50);
+        w2.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        assert!(condition_holds(NpcKind::Steampunker, &ctx(&w2, &inv)));
+        assert!(!ladder_condition_holds(
+            NpcKind::Steampunker,
+            &ctx(&w2, &inv)
+        ));
     }
 
     /// The ladder's order is the C# one: the Guide first, then the Merchant,

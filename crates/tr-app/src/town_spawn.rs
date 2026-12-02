@@ -313,14 +313,25 @@ pub(crate) fn drain_town_spawn_requests(
     player: Option<(f32, f32, f32, f32)>,
     unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
+    mut naming: Option<&mut TownSpawnNaming<'_>>,
 ) -> u32 {
     let mut nohobo = 0u32;
     for &(x, y) in requests {
         // `:74878`: `WorldGen.SpawnTownNPC(x, y)` — the default
         // `canSpawnNewTownNPC: true`.
         let out = spawn_town_npc(
-            world, npcs, rooms, state, statics, x, y, true, player,
-            unlocked_truffle_spawn, chat,
+            world,
+            npcs,
+            rooms,
+            state,
+            statics,
+            x,
+            y,
+            true,
+            player,
+            unlocked_truffle_spawn,
+            chat,
+            naming.as_mut().map(|n| &mut **n),
         );
         if matches!(out, TownNpcSpawnResult::Successful | TownNpcSpawnResult::RelocatedHomeless) {
             nohobo += 1;
@@ -485,10 +496,21 @@ fn new_town_npc(kind: NpcKind, bottom_x: i32, bottom_y: i32) -> Npc {
 /// `(x, y, w, h)`; the NO_HOBO progression events (`:5460`, `:5576`) are the
 /// CALLER's seam (`notify_progression_net` needs `&mut App`) — fire one per
 /// `Successful`/`RelocatedHomeless` result. The unlock switch
-/// (`:5577-5608`) writes the two modelled flags (`unlockedPartyGirlSpawn`,
-/// `unlockedPrincessSpawn`); the other seven setters are the W4-f45 Ph4
-/// lane's claim (pushed, `8c28a7ae`). `CheckAchievement_RealEstateAndTownSlimes`
+/// (`:5577-5608`) writes the three modelled flags (`unlockedPartyGirlSpawn`,
+/// `unlockedPrincessSpawn`, `unlockedTruffleSpawn` — the last added by I8-7);
+/// the other six setters are the W4-f45 Ph4 lane's claim (pushed, `8c28a7ae`). `CheckAchievement_RealEstateAndTownSlimes`
 /// (`:5609`) waits on the full town-slime roster (d119 note).
+///
+/// `naming` is the `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` seam
+/// (`NPC.cs:80769`/`:80839-80856`): the walker drain (the only caller with an
+/// `App`) threads the named RNG streams + the shimmer table so a natural
+/// arrival names himself and announces the FULL name (`:5575`); the pure
+/// room-scan callers pass `None` and keep the empty name.
+pub(crate) struct TownSpawnNaming<'a> {
+    pub rngs: &'a mut crate::app::rng::NamedRngs,
+    pub shimmered: &'a crate::town::ShimmeredTownNpcs,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_town_npc(
     world: &mut World,
@@ -502,6 +524,7 @@ pub(crate) fn spawn_town_npc(
     player: Option<(f32, f32, f32, f32)>,
     unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
+    mut naming: Option<&mut TownSpawnNaming<'_>>,
 ) -> TownNpcSpawnResult {
     // `:5411-5418`: the house-wall pick arms the sticky flag; a clear flag
     // blocks. The C# reads `Main.wallHouse[wall]` DIRECTLY here — since the
@@ -609,8 +632,18 @@ pub(crate) fn spawn_town_npc(
                 let (save_x, save_y) = (best_x, best_y);
                 statics.alternate_spot = true;
                 let inner = spawn_town_npc(
-                    world, npcs, rooms, state, statics, rx, ry - 2, true, player,
-                    unlocked_truffle_spawn, chat,
+                    world,
+                    npcs,
+                    rooms,
+                    state,
+                    statics,
+                    rx,
+                    ry - 2,
+                    true,
+                    player,
+                    unlocked_truffle_spawn,
+                    chat,
+                    naming.as_mut().map(|n| &mut **n),
                 );
                 statics.alternate_spot = false;
                 best_x = save_x;
@@ -678,18 +711,40 @@ pub(crate) fn spawn_town_npc(
         } else if num5 > best_x {
             n.facing = -1;
         }
+        // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
+        // (`NPC.cs:80769`/`:80839-80856`): the given name + variation, under
+        // the active `Main.rand` — the walker drain threads the named streams.
+        if let Some(naming) = naming {
+            let shimmered = naming.shimmered.is_shimmered(kind.net_id());
+            crate::town_arrival_pets::spawn_town_tail_unique_data(
+                &mut n,
+                shimmered,
+                naming.rngs.stream(crate::app::RngKey::UpdateTime),
+            );
+            crate::npc_names::give_town_unique_data(
+                &mut n,
+                naming.rngs.stream(crate::app::RngKey::SpawnNpc),
+                &mut world.frame_rng,
+            );
+        }
+        // `:5575`: `GetFullNetName` (I8-4 moved the arrival here; the walker
+        // path now names him like the C# `NewNPC` does).
+        let arrival_name = crate::npc_names::full_name(&n);
         npcs.push(n);
         state.clear_can_spawn(kind); // `:5562`
         crate::chat::broadcast_death_text(
             chat,
-            &crate::lang::text_args("Announcement.HasArrived", &[kind.name().to_string()]),
+            &crate::lang::text_args("Announcement.HasArrived", &[arrival_name]),
             crate::chat::COLOR_NPC_TRAVEL,
         );
         // `:5577-5608`: the unlock switch — the two modelled flags; the
-        // other seven setters are W4-f45 Ph4's pushed claim.
+        // other seven setters are W4-f45 Ph4's pushed claim. I8-7 adds the
+        // Truffle's `unlockedTruffleSpawn` latch (`:5579-5581`), without
+        // which the flag the walker drain reads back could never be set.
         match num {
             208 => world.unlocked_party_girl = true,
             663 => world.unlocked_princess = true,
+            160 => world.unlocked_truffle_spawn = true,
             _ => {}
         }
         state.prioritized = None; // `:5610`
@@ -809,7 +864,18 @@ pub(crate) fn spawn_homeless_npc(
     // timeout and returns; every other result falls through.
     let (lx, ly) = statics.last_found_house;
     let retry = spawn_town_npc(
-        world, npcs, rooms, arrival, statics, lx, ly, true, hitbox, false, chat,
+        world,
+        npcs,
+        rooms,
+        arrival,
+        statics,
+        lx,
+        ly,
+        true,
+        hitbox,
+        world.unlocked_truffle_spawn,
+        chat,
+        None,
     );
     if retry == TownNpcSpawnResult::Successful {
         statics.homeless_spawn_timeout = 54000;
@@ -857,6 +923,7 @@ pub(crate) fn spawn_homeless_npc(
     npcs.push(n);
     let idx = npcs.len() - 1;
     // `:5199`: QuickFindHome(num15) — the three-pass scan around the anchor.
+    let unlocked_truffle_spawn = world.unlocked_truffle_spawn;
     if let Some((hx, hy)) = town::quick_find_home(
         world,
         npcs,
@@ -864,7 +931,7 @@ pub(crate) fn spawn_homeless_npc(
         best_y,
         Some(idx),
         prioritized.net_id(),
-        false,
+        unlocked_truffle_spawn,
     ) {
         npcs[idx].home = Some((hx, hy));
         npcs[idx].homeless_despawn = false;
@@ -1117,7 +1184,7 @@ mod tests {
         let mut chat = crate::chat::ChatMonitor::default();
         let out = spawn_town_npc(
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            65, 105, true, None, false, &mut chat,
+            65, 105, true, None, false, &mut chat, None,
         );
         assert_eq!(out, TownNpcSpawnResult::Successful);
         assert_eq!(npcs.len(), 1);
@@ -1143,7 +1210,7 @@ mod tests {
         let mut chat = crate::chat::ChatMonitor::default();
         let out = spawn_town_npc(
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            65, 105, true, None, false, &mut chat,
+            65, 105, true, None, false, &mut chat, None,
         );
         assert_eq!(out, TownNpcSpawnResult::FoundHouseNoSpawn);
         assert_eq!(statics.last_found_house, (65, 105));
@@ -1169,7 +1236,7 @@ mod tests {
         let nohobo = drain_town_spawn_requests(
             &[(65, 105)],
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            None, false, &mut chat,
+            None, false, &mut chat, None,
         );
         assert_eq!(nohobo, 1);
         assert_eq!(npcs.len(), 1);
@@ -1182,7 +1249,7 @@ mod tests {
         let nohobo = drain_town_spawn_requests(
             &[(95, 105)],
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            None, false, &mut chat,
+            None, false, &mut chat, None,
         );
         assert_eq!(nohobo, 0);
         assert_eq!(statics.last_found_house, (95, 105));

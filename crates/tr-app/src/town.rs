@@ -166,7 +166,7 @@ pub(crate) fn room_occupancy(
         if Some(i) == ignore {
             continue;
         }
-        if !npc.kind.is_town_npc() {
+        if !npc.kind.is_town_npc_like() {
             continue;
         }
         let Some((hx, hy)) = npc.home else {
@@ -233,8 +233,9 @@ pub fn is_room_considered_occupied_for_npc_index(
         if Some(i) == asking {
             continue; // `:5801`
         }
-        if !npc.kind.is_town_npc() {
-            continue; // `active && townNPC` (`:5804`)
+        // `active && townNPC` (`:5804`) — the full vanilla flag (I8-1).
+        if !npc.kind.is_town_npc_like() {
+            continue;
         }
         let Some((hx, hy)) = npc.home else {
             continue; // `!homeless`
@@ -261,8 +262,9 @@ pub fn is_room_considered_already_occupied(
     npc_type_to_spawn: i32,
 ) -> bool {
     for npc in npcs {
-        if !npc.kind.is_town_npc() {
-            continue; // `active && townNPC` (`:5650`)
+        // `active && townNPC` (`:5650`) — the full vanilla flag (I8-1).
+        if !npc.kind.is_town_npc_like() {
+            continue;
         }
         let Some((hx, hy)) = npc.home else {
             continue; // `!homeless`
@@ -316,8 +318,10 @@ pub fn find_npc_looking_for_home_that_can_move_in(
 pub fn find_any_homeless_town_npc(npcs: &[Npc], include_guide: bool) -> Option<usize> {
     for (i, npc) in npcs.iter().enumerate() {
         let id = npc.kind.net_id();
-        // `:5635`: active && townNPC && homeless && the exclusion ids.
-        if npc.kind.is_town_npc()
+        // `:5635`: active && townNPC && homeless && the exclusion ids. The
+        // full vanilla `townNPC` flag (I8-1) — a homeless seller is a valid
+        // relocation target.
+        if npc.kind.is_town_npc_like()
             && npc.home.is_none()
             && !matches!(id, 37 | 453 | 368 | 160)
             && (include_guide || id != 22)
@@ -520,7 +524,14 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
         // `is_town_npc` is the modelled `townNPC` set, and the Travelling
         // Merchant (368) and Old Man (37) have no ported kind — every guard
         // is satisfied or vacuous, none dropped.
-        if !npc.kind.is_town_npc() || npc.home.is_none() {
+        // `!nPC.active || !nPC.townNPC || nPC.type == 368 || nPC.type == 37 ||
+        // nPC.homeless` (`:1880-1883`). The port's live list holds only
+        // active NPCs; `is_town_npc_like` is the C#-faithful `townNPC` set
+        // (I8-1, the housing-subset `is_town_npc` missed every seller).
+        if !npc.kind.is_town_npc_like()
+            || matches!(npc.kind.net_id(), 368 | 37)
+            || npc.home.is_none()
+        {
             continue; // homeless NPCs are never re-validated
         }
         let (home_x, home_y) = npc.home.unwrap();
@@ -897,6 +908,57 @@ mod tests {
             quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false).is_some(),
             "the empty room still answers"
         );
+    }
+
+    /// I8-1 — every occupancy/relocation scan reads the vanilla `townNPC`
+    /// flag (`is_town_npc_like`), not the port's narrower housing subset, so
+    /// a housed (or homeless) seller like the Angler (369) is visible.
+    #[test]
+    fn a_housed_seller_occupies_the_room() {
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let seller = town_npc(
+            crate::npc::NpcKind::Angler,
+            65.0 * 16.0,
+            106.0 * 16.0,
+            Some((65, 106)),
+        );
+        // `ScoreRoom_IsThisRoomOccupiedBySomeone` (`:5814-5829`): a housed
+        // common-category seller conflicts with a common-category asking type.
+        let scan = check_room(&w, 65, 105).unwrap();
+        assert_eq!(
+            room_occupancy(&scan, std::slice::from_ref(&seller), None, GUIDE_ID),
+            (true, None)
+        );
+        // `IsRoomConsideredOccupiedForNPCIndex` (`:5796-5812`).
+        assert!(!is_room_considered_occupied_for_npc_index(
+            std::slice::from_ref(&seller),
+            None,
+            65,
+            106,
+            GUIDE_ID,
+        ));
+        // `IsRoomConsideredAlreadyOccupied` (`:5644-5657`).
+        assert!(is_room_considered_already_occupied(
+            std::slice::from_ref(&seller),
+            65,
+            106,
+            GUIDE_ID,
+        ));
+        // `FindAnyHomelessTownNPC` (`:5629-5642`): a homeless seller is a
+        // relocation target now.
+        let homeless = town_npc(crate::npc::NpcKind::Angler, 0.0, 0.0, None);
+        assert_eq!(find_any_homeless_town_npc(&[homeless], false), Some(0));
+        // `FixAgainstExploits` (`WorldFile.cs:1877-1898`) re-validates them.
+        let mut npcs = vec![town_npc(
+            crate::npc::NpcKind::Angler,
+            65.0 * 16.0,
+            106.0 * 16.0,
+            Some((65, 106)),
+        )];
+        let mut rooms = TownRooms::new();
+        fix_town_npc_homes(&w, &mut npcs, &mut rooms);
+        assert!(npcs[0].home.is_some(), "the intact seller room is kept");
     }
 
     #[test]
