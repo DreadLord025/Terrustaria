@@ -141,11 +141,15 @@ pub fn grid_metrics(rect: &[f32; 4]) -> (usize, usize) {
     ((rect[2] / CELL) as usize, (rect[3] / CELL) as usize)
 }
 
-/// The working-set slot under the cursor — the raw CELL lattice over the
-/// bestiary space (the draw's placement; `grid_cell_rect` pins the C#'s
-/// fractional form, exact when the space divides by 72). Returns the slot
-/// index `0..cols*rows`, NOT the entry index — the caller maps it through
-/// the page start (`_atEntryIndex`) and the working set.
+/// The working-set slot under the cursor — the same fractional placement the
+/// draw uses (`grid_cell_rect` / `FillBestiarySpaceWithEntries`, K6-1).
+/// Returns the slot index `0..cols*rows`, NOT the entry index — the caller
+/// maps it through the page start (`_atEntryIndex`) and the working set.
+///
+/// The cells are spread across the whole space (`Left = k/cols - 0.5 +
+/// 0.5/cols`), not packed on a raw 72 px lattice, so a point in the gap
+/// between two cells hits no button: `GetElementAt` returns the grid itself,
+/// which carries no click handler (`UIBestiaryEntryGrid.cs:50-66`).
 pub fn grid_slot_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
     let panel = panel_rect(screen);
     let rect = bestiary_space(&panel);
@@ -153,15 +157,15 @@ pub fn grid_slot_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
     if cols == 0 || rows == 0 {
         return None;
     }
-    if mouse.x < rect[0] || mouse.y < rect[1] {
-        return None;
+    for row in 0..rows {
+        for col in 0..cols {
+            let cell = grid_cell_rect(&rect, cols, rows, col, row);
+            if super::in_rect(mouse, cell) {
+                return Some(row * cols + col);
+            }
+        }
     }
-    let cx = ((mouse.x - rect[0]) / CELL) as usize;
-    let cy = ((mouse.y - rect[1]) / CELL) as usize;
-    if cx >= cols || cy >= rows {
-        return None;
-    }
-    Some(cy * cols + cx)
+    None
 }
 
 /// `UIBestiaryEntryGrid.GetRangeText` (`UIBestiaryEntryGrid.cs:87-93`):
@@ -200,8 +204,8 @@ pub fn offset_library_by_pages(at: usize, pages: i64, capacity: usize, total: us
 /// (`UIBestiaryEntryGrid.cs:50-66`): the button is 72x72, `HAlign/VAlign 0.5`,
 /// `Left (0, k/cols - 0.5 + 0.5/cols)`, `Top (0, j/rows - 0.5 + 0.5/rows)` —
 /// the fractional offsets centre the lattice inside the grid rect even when
-/// the space is not a whole multiple of 72. The port's draw/hit use the raw
-/// CELL lattice (the documented simplification, exact when the space divides).
+/// the space is not a whole multiple of 72. The draw (`draw_grid`) and the
+/// hit test (`grid_slot_at`) both use this same placement (K6-1).
 pub fn grid_cell_rect(
     rect: &[f32; 4],
     cols: usize,
@@ -656,6 +660,26 @@ pub fn info_item_locked_icon_rect(line: [f32; 4], tex_size: [f32; 2]) -> [f32; 4
         line[1] + (line[3] - h) * 0.5,
         w,
         h,
+    ]
+}
+
+/// The unlocked line's `UIItemIcon` box (`UIBestiaryInfoItemLine.cs:57-63`):
+/// a 32x32 box at `HAlign 0`, `Left 4` inside the row's 10 px padding, so
+/// `line.x + 14` from the row's edge. `DrawItemIcon` centres the item
+/// texture in this box (scale 1, the 32 px size limit).
+pub fn info_item_icon_rect(line: [f32; 4]) -> [f32; 4] {
+    [line[0] + 10.0 + 4.0, line[1], 32.0, 32.0]
+}
+
+/// The unlocked line's rate text position (`UIBestiaryInfoItemLine.cs:66-75`
+/// + `UITextPanel.TextDrawPosition`): the draw-panel-less `UITextPanel` is
+/// `HAlign 1`, `Top -4`, with the default 12 px padding inside the row's
+/// 10 px padding — the text's right edge sits at `line.right - 22` and its
+/// top at `line.y + 8 - 2*textScale`. Returns the text's top-left.
+pub fn info_item_rate_pos(line: [f32; 4], text_w: f32, text_scale: f32) -> [f32; 2] {
+    [
+        line[0] + line[2] - 22.0 - text_w,
+        line[1] + 8.0 - 2.0 * text_scale,
     ]
 }
 
@@ -1296,9 +1320,10 @@ fn draw_grid(
         let entry = &crate::bestiary::ENTRIES[idx];
         let col = slot % cols;
         let row = slot / cols;
-        let x = rect[0] + col as f32 * CELL;
-        let y = rect[1] + row as f32 * CELL;
-        let cell = [x, y, CELL, CELL];
+        // `FillBestiarySpaceWithEntries` (`UIBestiaryEntryGrid.cs:50-66`): the
+        // 72x72 button centred on the fractional lattice cell, so the cells
+        // spread across the whole space (K6-1).
+        let cell = grid_cell_rect(&rect, cols, rows, col, row);
         draw_card(r, lookups, cell, entry, tracker, idx, hovered == Some(slot));
     }
     // `UIBestiaryEntryButton.DrawSelf` (`UIBestiaryEntryButton.cs:142-148`):
@@ -3607,7 +3632,7 @@ enum InfoRow {
     /// `item_id`/`notes` ride the hover (`DrawMouseOver:121-126` sets
     /// `Main.HoverItem` to the line's display item, whose `BestiaryNotes`
     /// the ctor cached, `:137-156`).
-    Drop { item_id: i32, name: String, rate: String, locked: bool, notes: String },
+    Drop { item_id: i32, rate: String, locked: bool, notes: String },
     /// `FilterProviderInfoElement.ProvideUIElement` (`:55-95`) — the Misc
     /// category's spawn-condition row: the framed tag icon + the display
     /// name (`HideInPortraitInfo` rows never produce one, `:57-60`).
@@ -3632,6 +3657,30 @@ fn info_separator_height(lookups: &Lookups) -> f32 {
         .ui_separator
         .map(|s| s.height as f32)
         .unwrap_or(4.0)
+}
+
+/// The Stats category's rows (`UIBestiaryEntryInfoPage.cs:128-163` +
+/// `BestiaryEntry.cs:24-103`): the kill counter first (stable
+/// `OrderByDescending(priority)` over equal priority 0, K6-5), then the
+/// `NPCStatsReportInfoElement` **only for entries whose factory adds it** —
+/// `Enemy` does, `TownNPC`/`Critter` do not (K6-2). The kill counter gates
+/// only on `killCount >= 1` with no unlock-state check
+/// (`NPCKillCounterInfoElement.cs:24-30`), so it survives tier 0; the stats
+/// provider returns null at tier 0 (`NPCStatsReportInfoElement.cs:57-62`).
+fn stats_group_rows(
+    entry: &crate::bestiary::BestiaryEntryDef,
+    state: UnlockState,
+    kills: i32,
+) -> Vec<(InfoRow, f32)> {
+    let mut g = Vec::new();
+    if let Some(count) = kill_counter_text(kills) {
+        g.push((InfoRow::KillCounter(count), 30.0));
+    }
+    if state.known() && crate::bestiary::entry_has_stats(entry) {
+        let stats = crate::bestiary::bestiary_stats(entry);
+        g.push((InfoRow::Stats, stats_block_height(stats.value > 0.0)));
+    }
+    g
 }
 
 /// `AddInfoToList`'s row build (`UIBestiaryEntryInfoPage.cs:128-163`):
@@ -3661,25 +3710,21 @@ fn build_info_rows(
     // `BestiaryEntry.Enemy` lists the kill counter first (`BestiaryEntry.cs:
     // 24-31`) and `OrderByDescending(priority)` is stable over equal priority
     // 0 (`UIBestiaryEntryInfoPage.cs:142`, `:165-172`). K6-5.
-    if state.known() {
-        let stats = crate::bestiary::bestiary_stats(entry);
-        let mut g = Vec::new();
-        let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
-        if let Some(count) = kill_counter_text(kills) {
-            g.push((InfoRow::KillCounter(count), 30.0));
-        }
-        g.push((InfoRow::Stats, stats_block_height(stats.value > 0.0)));
-        groups.push(g);
+    let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
+    let stats_rows = stats_group_rows(entry, state, kills);
+    if !stats_rows.is_empty() {
+        groups.push(stats_rows);
     }
     // 5. ItemsFromDrops — tier 2+ (`ItemDropBestiaryInfoElement.cs:20-23`).
     if state >= UnlockState::CanShowStats {
         let rows = crate::loot_db::drop_rows(entry.net_id);
         let mut g = Vec::new();
         for row in &rows {
-            let name = crate::registry::name(row.item_id as u16);
             let rate = drop_rate_text(state, row.drop_rate, row.stack_min, row.stack_max);
             let locked = state < UnlockState::CanShowDropsWithoutDropRates;
-            let h = if locked { 32.0 } else { 22.0 };
+            // `UIBestiaryInfoItemLine`'s ctor pins `Height 32` in both arms
+            // (`:29`); the locked icon and the text row share it (K6-3).
+            let h = 32.0;
             // `SetBestiaryNotesOnItemCache` (`:137-156`): the port's
             // `DropRateInfo` carries no condition objects (the documented
             // `loot.rs:292-294` gap), so the cache joins an empty list —
@@ -3688,7 +3733,6 @@ fn build_info_rows(
             g.push((
                 InfoRow::Drop {
                     item_id: row.item_id,
-                    name: name.to_string(),
                     rate,
                     locked,
                     notes,
@@ -3935,9 +3979,12 @@ fn draw_info_row(
             if let Some(front) = lookups.ui_bestiary_portrait {
                 push_whole(r, lookups, &front, card, [1.0; 4]);
             }
-            // The rarity stars (`CreateStarsContainer`, `:106-145`).
+            // The rarity stars (`CreateStarsContainer`, `:106-145`): the
+            // container is appended to the provider's row element, a sibling of
+            // the portrait card (`Left 4`), so its origin is the row + (10, 6) —
+            // not the card + (10, 6) (`NPCPortraitInfoElement.cs:85-93`).
             if state.known() {
-                draw_stars(r, lookups, [card[0] + 10.0, card[1] + 6.0], crate::bestiary_data::rarity_stars(entry));
+                draw_stars(r, lookups, [content[0] + 10.0, ty + 6.0], crate::bestiary_data::rarity_stars(entry));
             }
         }
         InfoRow::Flavor(flavor) => {
@@ -3976,28 +4023,74 @@ fn draw_info_row(
         InfoRow::KillCounter(count) => {
             draw_kill_counter(r, lookups, content, ty, count, screen, mouse);
         }
-        InfoRow::Drop { item_id, name, rate, locked, notes } => {
-            // `UIBestiaryInfoItemLine`: below tier 3 the locked icon,
-            // tier 3 "???", tier 4 stack + rate.
+        InfoRow::Drop { item_id, rate, locked, notes } => {
+            // `UIBestiaryInfoItemLine` (`:21-76`): a `UIPanel` row —
+            // `Width (-14, 1)`, `Height 32`, `Left 5` — with the default
+            // `(63, 82, 151) * 0.7` background and the `(89, 116, 213)`
+            // border (hovered: `FancyUIFatButtonMouseOver`). Below tier 3 the
+            // row is the centred `Icon_Locked` at `ImageScale 0.55`; tier 3+
+            // shows a 32x32 `UIItemIcon` at `Left 4`, and tier 4's stack +
+            // rate as a draw-panel-less right-aligned `UITextPanel`
+            // (`HAlign 1`, `Top -4`). The item **name** is never printed —
+            // it rides the hover tooltip only. K6-3.
+            let line = info_item_line_rect([content[0], ty, content[2], 32.0]);
+            let hovered = super::in_rect(mouse, line);
+            super::panel::draw_panel(
+                r,
+                lookups,
+                lookups.ui_panel_bg,
+                line,
+                super::color::tint(uistate::TEXT_PANEL_BG),
+            );
+            super::panel::draw_panel(
+                r,
+                lookups,
+                lookups.ui_panel_border,
+                line,
+                super::color::tint(info_item_line_border(hovered)),
+            );
             if *locked {
                 if let Some(locked_sheet) = lookups.ui_bestiary_locked {
-                    let lw = locked_sheet.width as f32 * 0.55;
-                    let lh = locked_sheet.height as f32 * 0.55;
-                    push_whole(r, lookups, &locked_sheet, [tx + (content[2] - lw) * 0.5, ty + (32.0 - lh) * 0.5, lw, lh], [1.0; 4]);
+                    let dst = info_item_locked_icon_rect(
+                        line,
+                        [locked_sheet.width as f32, locked_sheet.height as f32],
+                    );
+                    push_whole(r, lookups, &locked_sheet, dst, [1.0; 4]);
                 }
             } else {
-                text::hud_text(r, lookups, tx, ty, 0.8, [1.0; 4], &format!("  {name} {rate}"));
+                // `UIItemIcon` (`HAlign 0`, `Left 4`, 32x32) inside the row's
+                // 10 px padding; `DrawItemIcon` centres the item texture at
+                // scale 1 with the 32 px limit (`:57-63`).
+                let icon_box = info_item_icon_rect(line);
+                let centre = (icon_box[0] + 16.0, icon_box[1] + 16.0);
+                if let Some((uv, iw, ih)) = lookups.item_icon(*item_id as u16) {
+                    let longest = iw.max(ih);
+                    let limit = if longest > 32.0 { 32.0 / longest } else { 1.0 };
+                    let (w, h) = (iw * limit, ih * limit);
+                    r.push_ui_sprite(
+                        [centre.0 - w * 0.5, centre.1 - h * 0.5],
+                        [w, h],
+                        uv,
+                        [1.0; 4],
+                    );
+                }
+                // The rate column's `UITextPanel` has no drawn panel and the
+                // default 12 px padding; with the row's 10 px padding and
+                // `Top -4`, `TextDrawPosition` puts the text's right edge at
+                // `line.right - 22` and its top at `line.y + 8 - 2*scale`.
+                let text_scale = 1.0;
+                let w = text::hud_text_width(r, lookups, rate, text_scale);
+                let p = info_item_rate_pos(line, w, text_scale);
+                text::hud_text(r, lookups, p[0], p[1], text_scale, [1.0; 4], rate);
             }
             // `DrawSelf:112-126`: the hovered, non-locked line sets
             // `Main.HoverItem` to its display item (a fresh
             // `SetDefaults(itemId)`, count 1 — `:23-24`) and calls
             // `MouseText("", 0, 0)`; the tooltip prints the item's rows
             // plus the cached `BestiaryNotes` (`Main.cs:21334-21342`).
-            // The line's rect is the ctor's (-14, 1) x 32 at Left 5
-            // (`:26-31`) — the locked variant's `_hideMouseOver` (`:38`)
-            // suppresses the hover.
-            let line = info_item_line_rect([content[0], ty, content[2], 32.0]);
-            if info_item_shows_tooltip(super::in_rect(mouse, line), *locked) {
+            // The locked variant's `_hideMouseOver` (`:38`) suppresses the
+            // tooltip but not the border's hover colour.
+            if info_item_shows_tooltip(hovered, *locked) {
                 let hover = crate::item::ItemSlot {
                     kind: *item_id as u16,
                     name: crate::registry::name(*item_id as u16),
@@ -4070,28 +4163,51 @@ fn draw_info_row(
     }
 }
 
-/// `NPCPortraitInfoElement.CreateStarsContainer` (`:106-145`): the 5-star
-/// row, `num4 = 14 + (-4) = 10` pitch, star `i` at `Left = 10*(i%5) -
-/// num8*0.5 + 7`, `Top = 10*(i/5) - num9*0.5 + 7` (one row: `num8 = 46`,
-/// `num9 = 6`), `HAlign/VAlign 0.5`. `Icon_Rank_Light` below the filled
-/// count, `Icon_Rank_Dim` at/above it (`:131-135`). The container's
-/// `(Left 10, Top 6)` offset is applied by the caller; `origin` here is the
-/// container's top-left.
+/// One rarity star's destination rect (`NPCPortraitInfoElement.CreateStarsContainer`,
+/// `:106-145`). `num = num2 = 14` (the star size), `num3 = -4`, so
+/// `num4 = 14 + num3 = 10` is the pitch; `num8 = num4*min(5,5) - num3 = 54`
+/// and `num9 = num4*ceil(5/5) - num3 = 14`. The container is `num8+2` wide
+/// and `num9+2` tall (the `num7 = 1` border inset), and star `i` is placed
+/// at `Left = 10*(i%5) - num8*0.5 + 7`, `Top = 10*(i/5) - num9*0.5 + 7`
+/// with `HAlign/VAlign 0.5` — i.e. `10i + 1` from the container's left edge
+/// (one row, +1 from the top). `origin` is the container's top-left
+/// (`Left 10, Top 6` inside the provider's row element), so star 0 lands at
+/// row +(11, 7); the card starts at row +4, so that is card +(7, 7) — the C#
+/// appends the container as the portrait's **sibling**, not its child
+/// (`NPCPortraitInfoElement.cs:85-93`). K6-4.
+fn star_rect(origin: [f32; 2], i: usize) -> [f32; 4] {
+    let num = 14.0;
+    let num2 = 14.0;
+    let num3 = -4.0;
+    let num4 = num + num3; // 10
+    let num6 = 5.0;
+    let num8 = num4 * 5.0_f32.min(num6) - num3; // 54
+    let num9 = num4 * (5.0_f32 / num6).ceil() - num3; // 14
+    let container_w = num8 + 2.0; // `Width = num8 + num7*2`
+    let container_h = num9 + 2.0; // `Height = num9 + num7*2`
+    let left = num4 * (i % 5) as f32 - num8 * 0.5 + num * 0.5;
+    let top = num4 * (i / 5) as f32 - num9 * 0.5 + num2 * 0.5;
+    [
+        origin[0] + left + container_w * 0.5 - num * 0.5,
+        origin[1] + top + container_h * 0.5 - num2 * 0.5,
+        num,
+        num2,
+    ]
+}
+
+/// `NPCPortraitInfoElement.CreateStarsContainer` (`:131-143`):
+/// `Icon_Rank_Light` below the filled count, `Icon_Rank_Dim` at/above it.
+/// The container's `(Left 10, Top 6)` offset is applied by the caller;
+/// `origin` here is the container's top-left.
 fn draw_stars(r: &mut SpriteRenderer, lookups: &Lookups, origin: [f32; 2], filled: i32) {
-    let num8 = 46.0; // 10 * min(5,5) - (-4)
-    let num9 = 6.0; // 10 * ceil(5/5) - (-4)
-    for i in 0..5 {
-        let sheet = if i < filled {
+    for i in 0..5usize {
+        let sheet = if (i as i32) < filled {
             lookups.ui_bestiary_star_light
         } else {
             lookups.ui_bestiary_star_dim
         };
         let Some(sheet) = sheet else { continue };
-        let left = 10.0 * (i % 5) as f32 - num8 * 0.5 + 7.0;
-        let top = 10.0 * (i / 5) as f32 - num9 * 0.5 + 7.0;
-        // HAlign/VAlign 0.5 centres the 14x14 star on (left, top).
-        let dst = [origin[0] + left - 7.0, origin[1] + top - 7.0, 14.0, 14.0];
-        push_whole(r, lookups, &sheet, dst, [1.0; 4]);
+        push_whole(r, lookups, &sheet, star_rect(origin, i), [1.0; 4]);
     }
 }
 
@@ -4501,6 +4617,15 @@ mod tests {
             info_item_locked_icon_rect(line, [40.0, 40.0]),
             [187.0, 55.0, 22.0, 22.0]
         );
+        // The unlocked row's `UIItemIcon` (`:57-63`): a 32x32 box at HAlign 0,
+        // Left 4 inside the row's 10 px padding — line.x + 14.
+        assert_eq!(info_item_icon_rect(line), [119.0, 50.0, 32.0, 32.0]);
+        // The rate's `UITextPanel` (`:66-75` + `TextDrawPosition`) is right
+        // aligned inside the row: a 30 px string at scale 1 ends at
+        // line.right - 22 = 269 and starts at y 50 + 8 - 2 = 56 (K6-3).
+        let p = info_item_rate_pos(line, 30.0, 1.0);
+        assert_eq!(p, [239.0, 56.0]);
+        assert_eq!(p[0] + 30.0, line[0] + line[2] - 22.0);
         // The border pair (`:34`, `:158-167`).
         assert_eq!(info_item_line_border(false), [89, 116, 213, 255]);
         assert_eq!(
@@ -4557,6 +4682,29 @@ mod tests {
     }
 
     #[test]
+    fn the_rarity_stars_sit_on_the_c_sharp_grid() {
+        // `CreateStarsContainer` (`NPCPortraitInfoElement.cs:106-145`):
+        // `num = num2 = 14`, `num3 = -4`, so `num4 = 10`, `num8 = 54`,
+        // `num9 = 14`; the container is 56x16 at `Left 10, Top 6`. Star `i`
+        // lands at `10i + 1` from the container's left and +1 from its top.
+        // The container is a SIBLING of the portrait card (`Left 4`) on the
+        // provider's row element (`:85-93`), so the origin is row + (10, 6):
+        // star 0 = row +(11, 7) = card +(7, 7), not card +(11, 7). K6-4.
+        let row = [100.0, 50.0];
+        let container = [row[0] + 10.0, row[1] + 6.0];
+        assert_eq!(star_rect(container, 0), [111.0, 57.0, 14.0, 14.0]);
+        assert_eq!(star_rect(container, 4), [151.0, 57.0, 14.0, 14.0]);
+        // Relative to the row the five stars run 11..65; the 56 px container
+        // starts at +10, so each 14 px star is 1 px inside it.
+        assert_eq!(star_rect(container, 0)[0] - row[0], 11.0);
+        assert_eq!(star_rect(container, 4)[0] - row[0], 51.0);
+        // The card at row +4, so star 0 is 7 px into it (the old card-relative
+        // origin put it at card +11 = row +15, 4 px right of the C#).
+        let card = [row[0] + 4.0, row[1]];
+        assert_eq!(star_rect(container, 0)[0] - card[0], 7.0);
+    }
+
+    #[test]
     fn the_sort_grid_lays_out_the_visible_steps() {
         // `BuildGrid` (`UIBestiarySortingOptionsGrid.cs:37-74`): 126 wide,
         // count*28+8 tall, buttons 114x26 at Top 5+28n, HAlign 0.5.
@@ -4607,11 +4755,33 @@ mod tests {
         let rect = bestiary_space(&panel);
         let (cols, rows) = grid_metrics(&rect);
         assert_eq!((cols, rows), (8, 4));
-        // The first cell's centre hits slot 0 — the probe rides the raw
-        // CELL lattice (no insets); the slot maps through the page start.
-        let first_x = rect[0] + CELL * 0.5;
-        let first_y = rect[1] + CELL * 0.5;
-        assert_eq!(grid_slot_at(screen, Vec2::new(first_x, first_y)), Some(0));
+        assert_eq!([rect[2], rect[3]], [634.0, 340.0], "the 1280x720 space");
+        // K6-1: `FillBestiarySpaceWithEntries` spreads the 72x72 buttons over
+        // the whole space (`Left = k/cols - 0.5 + 0.5/cols`), so the first cell
+        // sits 3.625 px in and the last column ends 558.375 px along (its right
+        // edge 3.625 px short of the space, not 58 px short like the raw
+        // lattice). Rows use the same fractional rule (+6.5 at row 0).
+        let cell0 = grid_cell_rect(&rect, cols, rows, 0, 0);
+        let cell7 = grid_cell_rect(&rect, cols, rows, 7, 0);
+        assert_eq!(cell0, [rect[0] + 3.625, rect[1] + 6.5, CELL, CELL]);
+        assert_eq!(cell7[0], rect[0] + 558.375);
+        // The hit test follows the drawn cells: the last column's centre maps
+        // to slot 7, and the gap between the spread columns 6 and 7 is dead
+        // (C# `GetElementAt` finds no button there).
+        let first_y = cell0[1] + CELL * 0.5;
+        assert_eq!(
+            grid_slot_at(screen, Vec2::new(cell0[0] + CELL * 0.5, first_y)),
+            Some(0)
+        );
+        assert_eq!(
+            grid_slot_at(screen, Vec2::new(cell7[0] + CELL * 0.5, first_y)),
+            Some(7)
+        );
+        assert_eq!(
+            grid_slot_at(screen, Vec2::new(rect[0] + 554.75, first_y)),
+            None,
+            "the 7.25 px inter-cell gap hits no card"
+        );
         // Past the space's right edge: no slot (the info page's column).
         assert_eq!(
             grid_slot_at(screen, Vec2::new(rect[0] + rect[2] + 6.0, first_y)),
@@ -5292,6 +5462,58 @@ mod tests {
         // Height = num8+4 — 70 without coins, 108 with.
         assert_eq!(stats_block_height(false), 70.0);
         assert_eq!(stats_block_height(true), 108.0);
+    }
+
+    #[test]
+    fn the_stats_grid_only_draws_for_enemy_entries() {
+        // K6-2: `BestiaryEntry.Enemy` appends `NPCStatsReportInfoElement`
+        // (`:24-31`); `TownNPC`/`Critter` do not (`:59-103`), so the town and
+        // critter pages must not get the 2x2 grid / coin row. They still keep
+        // the `NPCKillCounterInfoElement` (all three factories add it).
+        let guide = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.credit_id == "Guide")
+            .expect("the Guide row");
+        let squirrel = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 299)
+            .expect("the Squirrel row");
+        let slime = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.credit_id == "BlueSlime")
+            .expect("the Blue Slime row");
+        assert!(!crate::bestiary::entry_has_stats(guide));
+        assert!(!crate::bestiary::entry_has_stats(squirrel));
+        assert!(crate::bestiary::entry_has_stats(slime));
+
+        let known = UnlockState::CanShowStats;
+        // No kills: the whole Stats category is empty for town/critter.
+        assert!(stats_group_rows(guide, known, 0).is_empty());
+        assert!(stats_group_rows(squirrel, known, 0).is_empty());
+        // With kills the town page keeps only the kill counter — no Stats.
+        let g = stats_group_rows(guide, known, 5);
+        assert_eq!(g.len(), 1);
+        assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
+        // An enemy page gets the kill counter then the stats grid (K6-5).
+        let g = stats_group_rows(slime, known, 5);
+        assert_eq!(g.len(), 2);
+        assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
+        assert!(matches!(g[1].0, InfoRow::Stats));
+        assert_eq!(
+            g[1].1,
+            stats_block_height(crate::bestiary::bestiary_stats(slime).value > 0.0)
+        );
+        // Tier 0: `NPCKillCounterInfoElement.cs:24-30` gates only on
+        // `killCount >= 1` (no unlock-state), so a critter killed without a
+        // sight registration (tier 0, 5 kills) still shows its counter but no
+        // stats grid — the reachable tier-0-with-kills case.
+        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5);
+        assert_eq!(g.len(), 1);
+        assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
+        // An enemy at tier 0 has no kill, so nothing at all (the stats
+        // provider returns null below tier 1, `NPCStatsReportInfoElement.cs:
+        // 57-62`).
+        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0).is_empty());
     }
 
     #[test]

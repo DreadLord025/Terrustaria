@@ -1358,7 +1358,11 @@ pub fn right_row_rect(
     i: usize,
     scale: f32,
 ) -> [f32; 4] {
-    let a = right_anchor(screen, category);
+    // The hover box must follow the **drawn** label: bar rows use
+    // `right_row_anchor`'s 70 px `BAR_SHIFT` (K3-1) and every row uses its
+    // own pitch. `DrawRightSide` measures the box at that same anchor
+    // (`IngameOptions.cs:1492`).
+    let a = right_row_anchor(screen, category, i);
     let row = &page(category)[i];
     let label = row_label(row, settings, display, lookups);
     let draw_scale = scale * row_draw_scale(category, i);
@@ -1369,7 +1373,7 @@ pub fn right_row_rect(
     let (w, h) = (w * draw_scale, h * draw_scale);
     [
         (a[0] - w * 0.5) as i32 as f32,
-        (a[1] + right_pitch(category) * (1 + i) as f32 - h * 0.5) as i32 as f32,
+        (a[1] - h * 0.5) as i32 as f32,
         w as i32 as f32,
         h as i32 as f32,
     ]
@@ -3765,6 +3769,47 @@ mod tests {
         // The General pitch is 420/18 = 23.333..., the video 420/15 - 2 = 26.
         assert!((right_pitch(0) - 420.0 / 18.0).abs() < 1e-4);
         assert!((right_pitch(2) - 26.0).abs() < 1e-4);
+    }
+
+    /// K3-1: a bar row's label is **drawn** at `right_row_anchor`'s 70 px
+    /// shifted X, so its hover/click box must be measured at that same
+    /// anchor (`IngameOptions.cs:1492`). Measuring at the un-shifted
+    /// `right_anchor` left every bar label un-hoverable where it is drawn and
+    /// lit/locked the row 70 px to its right.
+    #[test]
+    fn the_bar_rows_hover_box_follows_the_drawn_label() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let screen = Vec2::new(1600.0, 900.0);
+        let lookups = Lookups::default();
+        let settings = Settings::default();
+        let display = DisplayState::default();
+        // General row 1 is the Music value bar.
+        assert_eq!(page(0)[1].act, RowAct::Bar(Bar::Music));
+        let a = right_row_anchor(screen, 0, 1);
+        let r = right_row_rect(screen, &lookups, &settings, display, 0, 1, 1.0);
+        // Centred on the drawn anchor (the C# truncates the rect to ints).
+        assert!(
+            (r[0] + r[2] * 0.5 - a[0]).abs() <= 1.0,
+            "hover box x {:?} is not on the drawn anchor {}",
+            r,
+            a[0]
+        );
+        assert!(
+            (r[1] + r[3] * 0.5 - a[1]).abs() <= 1.0,
+            "hover box y {:?} is not on the drawn anchor {}",
+            r,
+            a[1]
+        );
+        // That anchor is the bar-shifted one; the old box was 70 px right.
+        let unshifted = right_anchor(screen, 0)[0];
+        assert!((unshifted - a[0] - BAR_SHIFT).abs() < 1e-4);
+        assert!(
+            (r[0] + r[2] * 0.5 - unshifted).abs() > 60.0,
+            "the box must not sit at the un-shifted anchor"
+        );
     }
 
     /// The bar geometry: the track's right edge is
