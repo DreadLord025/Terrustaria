@@ -289,6 +289,39 @@ pub(crate) fn grid_toggle_hit(
     toggle_hover(mouse_pos, l.grid_toggle[0], l.grid_toggle[1])
 }
 
+/// `Main.DrawInventory`'s CraftToggle centre while the modern panel is CLOSED
+/// (`Main.cs:41722-41727`): `num64 = 94`, `num65 = 450 + num50` with
+/// `num50 = (screenHeight - 600) / 2` (`Main.cs:41528`, mouse mode). The guide
+/// menu variant (`300` instead of `450`) and the gamepad
+/// `(screenHeight - 508) / 2` branch are unported. Calling this function on the
+/// `NewCraftingUI.Visible` arm instead uses [`Layout::grid_toggle`] at
+/// `(42, 285)` (`NewCraftingUI.cs:484-490`).
+pub(crate) fn inventory_grid_toggle(screen: Vec2) -> [f32; 2] {
+    [94.0, (450 + (screen.y as i32 - 600) / 2) as f32]
+}
+
+/// `Main.cs:41729-41732`: the closed-state nearby-chests toggle is 40 px
+/// BELOW the grid toggle (`DrawCraftFromNearbyChestsToggle(..., num65 + 40, ...)`),
+/// unlike the open panel's horizontal `+40` (`NewCraftingUI.cs:491-494`).
+pub(crate) fn inventory_nearby_toggle(screen: Vec2) -> [f32; 2] {
+    let g = inventory_grid_toggle(screen);
+    [g[0], g[1] + 40.0]
+}
+
+/// Left-press hit test for [`inventory_grid_toggle`] — the same strict ±15 px
+/// square as the open-state toggle (`CraftingUI.cs:274`).
+pub(crate) fn inventory_grid_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool {
+    let p = inventory_grid_toggle(screen);
+    toggle_hover(mouse_pos, p[0], p[1])
+}
+
+/// Left-press hit test for [`inventory_nearby_toggle`]
+/// (`CraftingUI.cs:339`'s strict ±15 px square).
+pub(crate) fn inventory_nearby_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool {
+    let p = inventory_nearby_toggle(screen);
+    toggle_hover(mouse_pos, p[0], p[1])
+}
+
 /// Whether the filter tab `i` is under `mouse_pos`. The tab frame is 40x46 but
 /// its parent strip is only 40 px tall (`UICreativeItemsInfiniteFilteringOptions.cs:40-57`);
 /// `UIElement.GetElementAt` descends only when the parent `ContainsPoint`
@@ -631,7 +664,11 @@ pub fn clear_search() {
 /// The port already builds that same line set in
 /// [`super::tooltip::item_tooltip_lines`], so reuse it instead of the old
 /// name + flavour-tooltip-only match (a reduced recall).
-fn recipe_matches_search(recipe: usize, query: &str) -> bool {
+fn recipe_matches_search(
+    recipe: usize,
+    query: &str,
+    player: Option<&crate::player::Player>,
+) -> bool {
     let Some(recipe) = crate::craft::RECIPES.get(recipe) else {
         return false;
     };
@@ -641,16 +678,16 @@ fn recipe_matches_search(recipe: usize, query: &str) -> bool {
     };
     let q = query.to_lowercase();
     // `entry.stack = 1` (`ItemFilters.cs:36-39`): the search tooltip never shows
-    // the product's stack suffix. The default context also keeps the player /
-    // world rows off (the C#'s in-game scan reads `Main.LocalPlayer`, but the
-    // displayed line strings are the same).
-    super::tooltip::item_tooltip_lines(
-        kind,
-        def,
-        super::tooltip::TooltipContext::default(),
-    )
-    .iter()
-    .any(|(line, _)| line.to_lowercase().contains(&q))
+    // the product's stack suffix. `Main.MouseText_DrawItemTooltip_GetLinesInfo`
+    // reads `Main.LocalPlayer`, so the player-dependent rows (damage/crit/
+    // knockback/use-time) must be built with the live player too.
+    let ctx = super::tooltip::TooltipContext {
+        player,
+        ..Default::default()
+    };
+    super::tooltip::item_tooltip_lines(kind, def, ctx)
+        .iter()
+        .any(|(line, _)| line.to_lowercase().contains(&q))
 }
 
 /// `NewCraftingUI.UpdateContents`'s shown list (`:596-611`) after the
@@ -659,14 +696,18 @@ fn recipe_matches_search(recipe: usize, query: &str) -> bool {
 /// `EntryFilterer.SetSearchFilter` (`:85-94`) maps a WHITESPACE-ONLY query to
 /// "no filter" but stores a real query verbatim — it never trims it, so
 /// `" iron"` must not match `iron` (`ItemFilters.cs:42`'s `IndexOf`).
-pub fn search_shown(shown: &[usize], query: &str) -> Vec<usize> {
+pub fn search_shown(
+    shown: &[usize],
+    query: &str,
+    player: Option<&crate::player::Player>,
+) -> Vec<usize> {
     if query.trim().is_empty() {
         return shown.to_vec();
     }
     shown
         .iter()
         .copied()
-        .filter(|&r| recipe_matches_search(r, query))
+        .filter(|&r| recipe_matches_search(r, query, player))
         .collect()
 }
 
@@ -734,6 +775,9 @@ pub fn draw(
     mouse_pos: Vec2,
     craft_raw: &[usize],
     craft_shown: &[usize],
+    // `Main.LocalPlayer` — the player rows `BySearch` reads from
+    // `MouseText_DrawItemTooltip_GetLinesInfo`.
+    search_player: Option<&crate::player::Player>,
     guide_mode: bool,
     difficulty_3_and_creative_unblocked: bool,
     filter_flags: [bool; 11],
@@ -817,7 +861,7 @@ pub fn draw(
     // `EntryFilterer`'s search half (`ItemFilters.BySearch`, `ItemFilters.cs:
     // 399-415`) narrows `_filteredRecipes` (`UpdateContents` `:604-607`); the
     // search text rides the panel singleton ([`search_text`]).
-    let shown = search_shown(craft_shown, &search);
+    let shown = search_shown(craft_shown, &search, search_player);
     let scroll = clamp_scroll(scroll, &l, shown.len());
     let (start, end) = grid_cull_range(&l, shown.len(), scroll);
     r.push_clip(l.list);
@@ -1080,16 +1124,25 @@ fn draw_detail_area(
     let Some(recipe) = crate::craft::RECIPES.get(idx) else {
         return;
     };
-    let light = if selected_available {
-        [1.0; 4]
+    // `DrawRecipeSlot`'s `lightColor` = `recipeEntry.Available ? White :
+    // DisabledSlotColor` (`NewCraftingUI.cs:456,563`). Context 42 builds the
+    // cyan `Inventory_Back18` tint and then multiplies it by `lightColor`
+    // (`ItemSlot.cs:2270-2272,2340-2343`), so the BACKGROUND must be the
+    // multiplied colour too — not the plain cyan (K2-2 review).
+    let light_rgba = if selected_available {
+        [255, 255, 255, 255]
     } else {
-        color::tint(super::crafting_grid::DISABLED_SLOT_COLOR)
+        super::crafting_grid::DISABLED_SLOT_COLOR
     };
+    let light = color::tint(light_rgba);
+    let craft_back = color::tint(crate::render::special_tiles::xna_multiply_rgba(
+        color::shift_blue_to_cyan(color::mul([16, 36, 56, 180], 0.9)),
+        light_rgba,
+    ));
 
     // The craft slot (`:456`): `DrawRecipeSlot(..., recipe.createItem, 42, vector,
-    // ..., 1f)` — the `Inventory_Back18` crafting tint with `lightColor =
-    // recipeEntry.Available ? White : DisabledSlotColor` (`:563`,
-    // `ItemSlot.cs:2340-2343`), i.e. `craft_slot_tint()` as-is.
+    // ..., 1f)` — the `Inventory_Back18` crafting tint already multiplied by
+    // `lightColor` (`:563`, `ItemSlot.cs:2340-2343`).
     slot::draw_slot(
         r,
         lookups,
@@ -1100,7 +1153,7 @@ fn draw_detail_area(
         -1,
         false,
         GRID_INVENTORY_SCALE,
-        slot::craft_slot_tint(),
+        craft_back,
         pulse,
         None,
         -1,
@@ -1251,31 +1304,28 @@ fn draw_toggle_label(
     super::tooltip::draw_mouse_text_block(r, lookups, mouse_pos, &lines, screen, pulse);
 }
 
-/// `DrawChildren`'s toggles (`NewCraftingUI.cs:484-495`): the grid toggle with its
-/// selected-crafting indicator, then the nearby-chests toggle (hidden in the guide
-/// menu, `:492-494`).
-fn draw_toggles(
+/// `CraftingUI.DrawGridToggle` (`CraftingUI.cs:267-334`) for one toggle centre.
+/// `frame_base` is `4` while `NewCraftingUI.Visible` (`:281-283`) and `2` while
+/// the classic pips list owns the toggle (`Main.DrawInventory`, `:41722-41727`);
+/// `+1` when hovered (`:289`). The selected-crafting indicator always draws in
+/// the port because `Main.PipsCurrentPage == Recipes` is the only page
+/// (`:275-277`).
+fn draw_grid_toggle(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    l: &Layout,
     screen: Vec2,
     mouse_pos: Vec2,
     pulse: super::UiPulse,
-    guide_mode: bool,
-    craft_from_nearby_chests: bool,
+    x: f32,
+    y: f32,
+    frame_base: usize,
 ) {
-    // `CraftingUI.DrawGridToggle` (`CraftingUI.cs:267-334`).
-    let (gx, gy) = (l.grid_toggle[0], l.grid_toggle[1]);
-    let hover = toggle_hover(mouse_pos, gx, gy);
-    // The indicator is drawn first, when `Main.PipsCurrentPage == Recipes`
-    // (`CraftingUI.cs:275-277`) — the crafting panel's page.
-    for (rect, col) in indicator_bars(gx, gy) {
+    let hover = toggle_hover(mouse_pos, x, y);
+    for (rect, col) in indicator_bars(x, y) {
         r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], r.white_uv(), col);
     }
-    // Frame `num = 4` because `NewCraftingUI.Visible` (`CraftingUI.cs:281-283`),
-    // `+1` when hovered (`:289`); drawn centred with origin `Size()/2` (`:290`).
-    let num = 4 + hover as usize;
-    draw_centered_toggle(r, lookups, lookups.craft_toggles[num], gx, gy);
+    let num = frame_base + hover as usize;
+    draw_centered_toggle(r, lookups, lookups.craft_toggles[num], x, y);
     if hover {
         // `:293` `MouseTextNoOverride(Language.GetTextValue(CraftingWindowTextTipKey))`
         // — the modern grid's key is `GameUI.CraftingWindowTip`
@@ -1289,37 +1339,105 @@ fn draw_toggles(
             &crate::lang::text("GameUI.CraftingWindowTip"),
         );
     }
+}
+
+/// `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`) for one centre.
+fn draw_nearby_toggle(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen: Vec2,
+    mouse_pos: Vec2,
+    pulse: super::UiPulse,
+    x: f32,
+    y: f32,
+    craft_from_nearby_chests: bool,
+) {
+    let hover = toggle_hover(mouse_pos, x, y);
+    // `num = 2 - CraftFromNearbyChests.ToInt() * 2 + hover`
+    // (`CraftingUI.cs:340`): ON → 0/1 (the open chest), OFF → 2/3 (the
+    // closed chest). The setting defaults to true (`Player.cs:406`) but
+    // the toggle flips it, so the frame reads the LIVE setting — the old
+    // `num = hover` stand-in drew the open chest even when the setting
+    // was off (W4-f23 closeout item 4).
+    let num = 2 - (craft_from_nearby_chests as usize) * 2 + hover as usize;
+    draw_centered_toggle(r, lookups, lookups.chest_craft[num], x, y);
+    if hover {
+        // `:344`: `GameUI.CraftFromNearbyChestsOn` / `Off`.
+        let key = if craft_from_nearby_chests {
+            "GameUI.CraftFromNearbyChestsOn"
+        } else {
+            "GameUI.CraftFromNearbyChestsOff"
+        };
+        draw_toggle_label(
+            r,
+            lookups,
+            mouse_pos,
+            screen,
+            pulse,
+            &crate::lang::text(key),
+        );
+    }
+}
+
+/// `DrawChildren`'s toggles (`NewCraftingUI.cs:484-495`): the grid toggle with its
+/// selected-crafting indicator, then the nearby-chests toggle (hidden in the guide
+/// menu, `:492-494`).
+fn draw_toggles(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    l: &Layout,
+    screen: Vec2,
+    mouse_pos: Vec2,
+    pulse: super::UiPulse,
+    guide_mode: bool,
+    craft_from_nearby_chests: bool,
+) {
+    let (gx, gy) = (l.grid_toggle[0], l.grid_toggle[1]);
+    draw_grid_toggle(r, lookups, screen, mouse_pos, pulse, gx, gy, 4);
 
     // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`), only outside the
     // guide menu (`NewCraftingUI.cs:492-494`).
     if !guide_mode {
-        let (nx, ny) = (l.nearby_toggle[0], l.nearby_toggle[1]);
-        let hover = toggle_hover(mouse_pos, nx, ny);
-        // `num = 2 - CraftFromNearbyChests.ToInt() * 2 + hover`
-        // (`CraftingUI.cs:340`): ON → 0/1 (the open chest), OFF → 2/3 (the
-        // closed chest). The setting defaults to true (`Player.cs:406`) but
-        // the toggle flips it, so the frame reads the LIVE setting — the old
-        // `num = hover` stand-in drew the open chest even when the setting
-        // was off (W4-f23 closeout item 4).
-        let num = 2 - (craft_from_nearby_chests as usize) * 2 + hover as usize;
-        draw_centered_toggle(r, lookups, lookups.chest_craft[num], nx, ny);
-        if hover {
-            // `:344`: `GameUI.CraftFromNearbyChestsOn` / `Off`.
-            let key = if craft_from_nearby_chests {
-                "GameUI.CraftFromNearbyChestsOn"
-            } else {
-                "GameUI.CraftFromNearbyChestsOff"
-            };
-            draw_toggle_label(
-                r,
-                lookups,
-                mouse_pos,
-                screen,
-                pulse,
-                &crate::lang::text(key),
-            );
-        }
+        draw_nearby_toggle(
+            r,
+            lookups,
+            screen,
+            mouse_pos,
+            pulse,
+            l.nearby_toggle[0],
+            l.nearby_toggle[1],
+            craft_from_nearby_chests,
+        );
     }
+}
+
+/// The closed-panel toggles (`Main.cs:41722-41732`, the `else` arm of
+/// `if (NewCraftingUI.Visible)`): `Main.DrawInventory` draws the same pips
+/// CraftToggle at `(94, 450 + num50)` and the nearby-chests toggle 40 px below
+/// it while the panel is not visible. This is the K2-8 open path — the toggle
+/// the player presses to bring the panel back.
+pub fn draw_inventory_toggles(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen: Vec2,
+    mouse_pos: Vec2,
+    pulse: super::UiPulse,
+    craft_from_nearby_chests: bool,
+) {
+    let g = inventory_grid_toggle(screen);
+    // `num = 2` when the modern grid is not visible (`CraftingUI.cs:281-283`).
+    draw_grid_toggle(r, lookups, screen, mouse_pos, pulse, g[0], g[1], 2);
+    let n = inventory_nearby_toggle(screen);
+    draw_nearby_toggle(
+        r,
+        lookups,
+        screen,
+        mouse_pos,
+        pulse,
+        n[0],
+        n[1],
+        craft_from_nearby_chests,
+    );
 }
 
 /// `Main.DoStatefulTickSound(ref bool flag, bool state)` (`Main.cs:3237-3247`):
@@ -1355,10 +1473,22 @@ std::thread_local! {
 }
 
 /// `CraftingUI.cs:333`'s `DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting,
-/// flag)` for the on-screen grid toggle. Returns whether the enter-edge cue
-/// (sound 12) plays.
-pub(crate) fn grid_toggle_tick_cue(screen: Vec2, mouse: Vec2, shift: bool) -> bool {
-    let hovered = grid_toggle_hit(screen, mouse, shift);
+/// flag)` for the on-screen grid toggle. The latch runs every frame the toggle
+/// is on screen — from `NewCraftingUI.DrawChildren` while the panel is open
+/// (`(42/82, 285)`) and from `Main.DrawInventory` while it is closed (`(94,
+/// 450 + num50)`) — so `panel_open` selects the centre. Returns whether the
+/// enter-edge cue (sound 12) plays.
+pub(crate) fn grid_toggle_tick_cue(
+    screen: Vec2,
+    mouse: Vec2,
+    shift: bool,
+    panel_open: bool,
+) -> bool {
+    let hovered = if panel_open {
+        grid_toggle_hit(screen, mouse, shift)
+    } else {
+        inventory_grid_toggle_hit(screen, mouse)
+    };
     GRID_TOGGLE_MOUSE_OVER.with(|f| {
         let mut flag = f.get();
         let cue = stateful_tick_sound(&mut flag, hovered);
@@ -1367,13 +1497,17 @@ pub(crate) fn grid_toggle_tick_cue(screen: Vec2, mouse: Vec2, shift: bool) -> bo
     })
 }
 
-/// The modern panel's `OnActivate` rising edge (`NewCraftingUI.cs:901-909`):
-/// `panel_visible` is `crafting_open && inventory_open`. Returns true on the
-/// frame it becomes visible, so the caller can run the search/filter reset.
-pub(crate) fn panel_just_opened(panel_visible: bool) -> bool {
+/// The modern panel's state edges: `OnActivate` (`NewCraftingUI.cs:901-909`)
+/// and `OnDeactivate` (`:911-918`). `panel_state` is `NewCraftingUI.Visible` —
+/// the port's `crafting_open`, NOT `inventory_open`: a fullscreen-map
+/// open/close hides the inventory without deactivating the UI state, so it
+/// must not clear the query. Returns `(just_opened, just_closed)`; the open
+/// edge runs the search/tab reset and the close edge clears the station filter
+/// (`OnDeactivate`'s `_filter = null`).
+pub(crate) fn panel_transition(panel_state: bool) -> (bool, bool) {
     PANEL_WAS_VISIBLE.with(|c| {
-        let was = c.replace(panel_visible);
-        panel_visible && !was
+        let was = c.replace(panel_state);
+        (panel_state && !was, !panel_state && was)
     })
 }
 
@@ -1405,10 +1539,11 @@ pub(crate) fn hover_sound_cues(
     })
 }
 
-/// Clear the toggle/search hover latches (`OnDeactivate` has no cue state of
-/// its own; a reopen must re-arm every enter edge).
+/// Clear the search-control hover latch on `OnActivate`. The grid toggle's
+/// `Main.GridToggleMouseOverCrafting` latch intentionally SURVIVES a close
+/// (`CraftingUI.cs:333` runs only while the panel draws), so resetting it
+/// would manufacture an extra enter tick when the pointer is still on it.
 pub(crate) fn reset_hover_latches() {
-    GRID_TOGGLE_MOUSE_OVER.with(|c| c.set(false));
     UI_HOVER_LATCH.with(|c| c.set(0));
 }
 
@@ -2305,13 +2440,13 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let shown: Vec<usize> = (0..crate::craft::RECIPES.len().min(80)).collect();
         set_search_text("");
-        assert_eq!(search_shown(&shown, ""), shown, "no query passes all");
+        assert_eq!(search_shown(&shown, "", None), shown, "no query passes all");
         let name = crate::lang::item_name(crate::craft::RECIPES[shown[0]].create.0);
         let needle: String = name.chars().take(3).collect();
-        let hit = search_shown(&shown, &needle);
+        let hit = search_shown(&shown, &needle, None);
         assert!(hit.contains(&shown[0]), "the product name matches {needle:?}");
         assert!(
-            search_shown(&shown, "zzzznotanitem").is_empty(),
+            search_shown(&shown, "zzzznotanitem", None).is_empty(),
             "an impossible query shows nothing"
         );
         set_search_text("");
@@ -2390,7 +2525,7 @@ mod tests {
             "the matched row is not the product name"
         );
         assert!(
-            recipe_matches_search(idx, &query),
+            recipe_matches_search(idx, &query, None),
             "a full tooltip row must match ({:?})",
             query
         );
@@ -2408,13 +2543,43 @@ mod tests {
         let name = crate::lang::item_name(kind);
         assert!(!name.is_empty());
         assert_eq!(
-            search_shown(&[0], "   "),
+            search_shown(&[0], "   ", None),
             vec![0],
             "whitespace-only = no filter"
         );
         assert!(
-            !recipe_matches_search(0, &format!(" {name}")),
+            !recipe_matches_search(0, &format!(" {name}"), None),
             "a leading space is a real query character (no trim)"
+        );
+    }
+
+    /// K2-8 review: the closed-panel pips toggle is `Main.DrawInventory`'s
+    /// `(num64, num65) = (94, 450 + (screenHeight - 600) / 2)`
+    /// (`Main.cs:41722-41727`, `:41528`); the nearby toggle is 40 px BELOW it
+    /// (`:41729-41732`). Both hit-test the same strict ±15 px square as the
+    /// open panel's toggles.
+    #[test]
+    fn closed_panel_toggles_sit_where_draw_inventory_draws_them() {
+        let screen = Vec2::new(1600.0, 900.0);
+        assert_eq!(inventory_grid_toggle(screen), [94.0, 600.0]);
+        assert_eq!(inventory_nearby_toggle(screen), [94.0, 640.0]);
+        assert!(inventory_grid_toggle_hit(
+            screen,
+            Vec2::new(94.0, 600.0)
+        ));
+        assert!(!inventory_grid_toggle_hit(
+            screen,
+            Vec2::new(109.0, 600.0)
+        ));
+        assert!(inventory_nearby_toggle_hit(
+            screen,
+            Vec2::new(94.0, 640.0)
+        ));
+        // The gamepad `(screenHeight - 508) / 2` branch is unported, so the
+        // centre tracks the mouse-mode formula at another height too.
+        assert_eq!(
+            inventory_grid_toggle(Vec2::new(1920.0, 1080.0)),
+            [94.0, 690.0]
         );
     }
 }

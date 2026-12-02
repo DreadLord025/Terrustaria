@@ -509,7 +509,7 @@ impl App {
         // `NewCraftingUI.Draw` (`NewCraftingUI.cs:395-400`): the whole
         // `NewCraftingUI` state rect sets `Main.LocalPlayer.mouseInterface`
         // while the modern panel is open (`base.IsMouseHovering`).
-        if self.crafting_open {
+        if self.crafting_open && self.inventory_open {
             let shift = crate::ui::crafting::journey_toggle_shift(
                 self.active_player_difficulty(),
                 self.talk_npc.is_some(),
@@ -536,6 +536,20 @@ impl App {
             {
                 return true;
             }
+        } else if self.inventory_open
+            // The closed-state pips toggles (`Main.cs:41722-41732`) set
+            // `mouseInterface` inside their own draw (`CraftingUI.cs:294`,
+            // `:345`), and `Main.DrawInventory` runs them while the panel is
+            // closed — the K2-8 open path.
+            && (crate::ui::crafting::inventory_grid_toggle_hit(
+                Vec2::new(sw, sh),
+                self.mouse_pos,
+            ) || crate::ui::crafting::inventory_nearby_toggle_hit(
+                Vec2::new(sw, sh),
+                self.mouse_pos,
+            ))
+        {
+            return true;
         }
         let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
             self.open_container(),
@@ -1285,23 +1299,25 @@ impl App {
         // (`Main.cs:41706-41709`), so visibility is `crafting_open &&
         // inventory_open`.
         let panel_visible = self.crafting_open && self.inventory_open;
-        // `NewCraftingUI.OnActivate` (`:901-909`): every open starts with an
-        // empty search bar and no active tabs. `OnDeactivate` (`:911-918`)
-        // leaves the search store alone, so the reset must ride the reopen edge
-        // (K2-13).
-        if ui::crafting::panel_just_opened(panel_visible) {
+        // `NewCraftingUI.OnActivate` (`:901-909`): every UI-state re-entry
+        // starts with an empty search bar and no active tabs. The latch rides
+        // `crafting_open` (the port's `NewCraftingUI.Visible`), NOT the
+        // inventory: a fullscreen map hides the inventory without deactivating
+        // the panel, so it must not clear the query (K2-13 review).
+        // `OnDeactivate` (`:911-918`) drops the station filter (`_filter =
+        // null`), so the close edge clears it too — otherwise a close/reopen
+        // through the pips toggle would keep the old station's recipe list.
+        let (just_opened, just_closed) = ui::crafting::panel_transition(self.crafting_open);
+        if just_closed {
+            self.craft_filter = None;
+        }
+        if just_opened {
             ui::crafting::clear_search();
             ui::crafting::set_search_focused(false);
             self.journey.search.clear();
             self.journey.search_writing = false;
             self.craft_filters = Default::default();
             ui::crafting::reset_hover_latches();
-        }
-        // `Main.HoverOverCraftingItemButton` runs every held frame
-        // (`Main.cs:42252-42305`): the click edge selects the recipe, the
-        // held frames craft through the stack-split pacing.
-        if !panel_visible {
-            return false;
         }
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
@@ -1311,6 +1327,51 @@ impl App {
             self.active_player_difficulty(),
             self.talk_npc.is_some(),
         );
+        // `Main.DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting, flag)`
+        // (`CraftingUI.cs:333`) — the grid toggle's own enter cue. The C# runs it
+        // in BOTH states: `NewCraftingUI.DrawChildren` while the panel is open
+        // and `Main.DrawInventory` (`Main.cs:41722-41727`) while it is closed,
+        // so the latch follows the correct centre (K2-8 review).
+        if self.inventory_open
+            && ui::crafting::grid_toggle_tick_cue(screen, self.mouse_pos, shift, panel_visible)
+        {
+            self.audio.play("Menu_Tick");
+        }
+        if !panel_visible {
+            // `Main.DrawInventory`'s closed-state pips toggle (`Main.cs:41722-41727`):
+            // its left press runs `CraftingUI.DrawGridToggle` → `NewCraftingUI.
+            // ToggleInInventory` (`CraftingUI.cs:299-317`, `NewCraftingUI.cs:918-928`),
+            // i.e. `Open` when the panel is closed. `Open` plays sound 10 (10 →
+            // `Menu_Open`, `:926`) and `CraftingUI.cs:316` then plays 12 — the
+            // K2-8 open half that makes the close reversible.
+            if self.inventory_open
+                && self.ui_left_press
+                && ui::crafting::inventory_grid_toggle_hit(screen, self.mouse_pos)
+            {
+                self.crafting_open = true;
+                self.audio.play("Menu_Open"); // `Open` (`:926`, sound 10)
+                self.audio.play("Menu_Tick"); // `CraftingUI.cs:316` (sound 12)
+                self.ui_left_press = false;
+                return true;
+            }
+            // The closed nearby-chests toggle is drawn 40 px below the grid
+            // toggle (`Main.cs:41729-41732`) and is left-only (`:346`).
+            if self.mine_down
+                && self.inventory_open
+                && ui::crafting::inventory_nearby_toggle_hit(screen, self.mouse_pos)
+            {
+                self.settings.craft_from_nearby_chests =
+                    !self.settings.craft_from_nearby_chests;
+                self.audio.play("Menu_Tick"); // `:350`
+                let _ = self.settings.save(); // `Main.SaveSettings()` (`:351`)
+                self.ui_left_press = false;
+                return true;
+            }
+            return false;
+        }
+        // `Main.HoverOverCraftingItemButton` runs every held frame
+        // (`Main.cs:42252-42305`): the click edge selects the recipe, the
+        // held frames craft through the stack-split pacing.
         // The hover `MouseOver` cues (`UIImageButton.cs:58-62`,
         // `UIWrappedSearchBar.cs:166-169`, `UICreativeItemsInfiniteFilteringOptions.cs:58-59`):
         // vanilla plays sound 12 on the enter edge, not on the click (K2-10).
@@ -1322,11 +1383,6 @@ impl App {
             if cues & (1 << 1) != 0 {
                 self.audio.play("Menu_Tick"); // the cancel button's second handler
             }
-        }
-        // `Main.DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting, flag)`
-        // (`CraftingUI.cs:333`) — the grid toggle's own enter cue (K2-8).
-        if ui::crafting::grid_toggle_tick_cue(screen, self.mouse_pos, shift) {
-            self.audio.play("Menu_Tick");
         }
         // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
         // the magnifier and the box panel toggle text input (`Click_SearchArea`
@@ -1422,8 +1478,12 @@ impl App {
         // The right-click classic/modern switch (`:318-331`) needs the
         // unported Classic grid + settings field, so it is skipped.
         if self.ui_left_press && ui::crafting::grid_toggle_hit(screen, self.mouse_pos, shift) {
+            // `NewCraftingUI.ToggleInInventory` → `Close` plays SoundEngine 11
+            // (`NewCraftingUI.cs:860-874`, non-quiet), then the draw's own
+            // `:316` plays 12.
             self.crafting_open = false;
-            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:316`)
+            self.audio.play("Menu_Close");
+            self.audio.play("Menu_Tick");
             self.ui_left_press = false;
             return true;
         }
@@ -1495,7 +1555,8 @@ impl App {
         // `EntryFilterer` applies the active tab AND the search query
         // (`ItemFilters.BySearch`, `ItemFilters.cs:399-415`).
         let tabbed = self.craft_filters.shown(raw_available.clone());
-        let available = ui::crafting::search_shown(&tabbed, &ui::crafting::search_text());
+        let available =
+            ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player));
         // `DrawChildren`'s craft slot (`NewCraftingUI.cs:456-459`): a click inside
         // `DrawRecipeSlot(..., recipe.createItem, 42, vector, ...)`'s 52x52 hit
         // rect runs `HandleCraftSlot(recipeEntry, 42)`. The entry is the selected
@@ -1710,7 +1771,7 @@ impl App {
         // `UpdateContents` `:604-607`: the shown list is the tab narrowing THEN
         // the search query (`ItemFilters.BySearch`).
         let tabbed = self.craft_filters.shown(raw);
-        ui::crafting::search_shown(&tabbed, &ui::crafting::search_text())
+        ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player))
     }
 
     /// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the craft grid:
@@ -9778,49 +9839,141 @@ mod s1_h_7_tests {
     }
 
     /// K2-13: `NewCraftingUI.OnActivate` (`:901-909`) clears the search bar and
-    /// the active tab set on every reopen; `OnDeactivate` (`:911-918`) does not.
+    /// the active tab set when the UI state re-enters; `OnDeactivate`
+    /// (`:911-918`) leaves the store alone.
     #[test]
     fn reopening_the_panel_clears_the_search_and_tabs() {
         let mut app = craft_app();
         app.mouse_pos = Vec2::new(-100.0, -100.0);
         app.mine_down = false;
         app.ui_left_press = false;
-        // The first visible frame runs the OnActivate reset.
+        // The first frame after construction is not a reopen (the store is
+        // already empty at construction).
         app.handle_crafting_clicks();
         ui::crafting::set_search_text("torch");
         app.journey.search = "torch".to_string();
         app.craft_filters.click(3);
-        // Closing the inventory hides the panel (it is drawn inside
-        // `Main.DrawInventory`); the store survives `OnDeactivate`.
-        app.inventory_open = false;
+        // `NewCraftingUI.Close` → `OnDeactivate`: the store survives.
+        app.crafting_open = false;
         app.handle_crafting_clicks();
         assert_eq!(
             ui::crafting::search_text(),
             "torch",
             "OnDeactivate leaves the search store"
         );
-        // Reopen: the rising edge clears both the query and the tabs.
-        app.inventory_open = true;
+        // Re-entry (`Open` → `OnActivate`) clears the query and the tabs.
+        app.crafting_open = true;
         app.handle_crafting_clicks();
         assert_eq!(ui::crafting::search_text(), "");
         assert!(app.journey.search.is_empty());
         assert_eq!(app.craft_filters.active, None);
     }
 
+    /// K2-13 hygiene: a fullscreen map hides the inventory without deactivating
+    /// `NewCraftingUI` (it is not `OnDeactivate`), so the query must survive.
+    #[test]
+    fn map_hide_does_not_clear_the_crafting_search() {
+        let mut app = craft_app();
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        ui::crafting::set_search_text("torch");
+        app.journey.search = "torch".to_string();
+        app.craft_filters.click(3);
+        // `try_open_fullscreen_map` closes the inventory only.
+        app.inventory_open = false;
+        app.handle_crafting_clicks();
+        app.inventory_open = true;
+        app.handle_crafting_clicks();
+        assert_eq!(ui::crafting::search_text(), "torch", "not an OnActivate edge");
+        assert_eq!(app.craft_filters.active, Some(3));
+        ui::crafting::clear_search();
+        app.journey.search.clear();
+    }
+
     /// K2-8: `DrawGridToggle`'s left press (`CraftingUI.cs:295-317`) closes the
     /// modern panel (`Main.TryChangePipsPage(Recipes)` is false on the only
-    /// page, so `NewCraftingUI.ToggleInInventory` runs).
+    /// page, so `NewCraftingUI.ToggleInInventory` runs) and plays BOTH sound 11
+    /// (`Close`) and 12 (`:316`).
     #[test]
     fn the_grid_toggle_closes_the_modern_panel() {
         let mut app = craft_app();
         let (sw, sh) = app.screen_size();
         let l = ui::crafting::layout(Vec2::new(sw, sh), 0.0, false);
         app.mouse_pos = Vec2::new(l.grid_toggle[0], l.grid_toggle[1]);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        // Prime the toggle's enter-edge latch one frame before the click.
+        app.handle_crafting_clicks();
+        let before = app.audio.played_count();
         app.ui_left_press = true;
         app.mine_down = true;
         assert!(app.handle_crafting_clicks(), "the toggle press is consumed");
         assert!(!app.crafting_open, "NewCraftingUI.ToggleInInventory closed it");
         assert!(!app.ui_left_press);
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "Close (11) + DrawGridToggle's tick (12)"
+        );
+    }
+
+    /// K2-8 review: the close is reversible. `Main.DrawInventory` draws the
+    /// pips CraftToggle at `(94, 450 + (screenHeight - 600) / 2)` while the
+    /// panel is hidden (`Main.cs:41722-41727`); its left press runs
+    /// `NewCraftingUI.ToggleInInventory` → `Open` (`NewCraftingUI.cs:918-928`,
+    /// sound 10) and `CraftingUI.cs:316` (sound 12). Open → close → open.
+    #[test]
+    fn the_closed_pips_toggle_reopens_the_modern_panel() {
+        let mut app = craft_app();
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let l = ui::crafting::layout(screen, 0.0, false);
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17 });
+        app.handle_crafting_clicks();
+        // Open → close through the drawn toggle.
+        app.mouse_pos = Vec2::new(l.grid_toggle[0], l.grid_toggle[1]);
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks());
+        assert!(!app.crafting_open);
+        // Close → open through the CLOSED-position toggle.
+        let g = ui::crafting::inventory_grid_toggle(screen);
+        app.mouse_pos = Vec2::new(g[0], g[1]);
+        app.ui_left_press = false;
+        app.mine_down = false;
+        app.handle_crafting_clicks(); // settle the enter-edge latch at the new centre
+        assert!(
+            app.craft_filter.is_none(),
+            "OnDeactivate clears the station filter (`NewCraftingUI.cs:911-918`)"
+        );
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(
+            app.handle_crafting_clicks(),
+            "the closed toggle press is consumed"
+        );
+        assert!(app.crafting_open, "Open re-enters NewCraftingUI");
+        assert!(app.inventory_open, "returnToInventory-agnostic: still open");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "Open (10) + DrawGridToggle's tick (12)"
+        );
+        // Open → close again (the same cycle the reviewer asked for).
+        app.mouse_pos = Vec2::new(l.grid_toggle[0], l.grid_toggle[1]);
+        app.ui_left_press = false;
+        app.mine_down = false;
+        app.handle_crafting_clicks();
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks());
+        assert!(!app.crafting_open, "the open-state toggle closes it again");
     }
 
     /// K2-10: the magnifier / cancel / filter tabs play sound 12 on the

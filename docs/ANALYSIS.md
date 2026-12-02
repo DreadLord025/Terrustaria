@@ -4756,14 +4756,22 @@ the cursor stack at context 21 (`DrawInterface_38_MouseCarriedObject`,
 The modern crafting panel is ported as draw-only chrome at the source's geometry and
 z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
 
-* The detail area (craft slot + `Images/UI/Craft` arrow) is drawn without a selected
-  recipe; vanilla draws it only inside the
-  `recipeEntry = _hoveredEntry ?? SelectedEntry` block (`NewCraftingUI.cs:447-448`,
-  the `:448-482` range). With `Recipe.maxRecipes == 0` the port always renders it as
-  static chrome.
-* The panel ships open with the inventory (`NewCraftingUI.Visible`,
-  `Main.cs:41706-41709`); `TR_NOCRAFT=1` hides it and `TR_CRAFT=1` forces it on
-  (mirroring `TR_INV`).
+* The detail area (craft slot + `Images/UI/Craft` arrow + product) is drawn only
+  while a recipe is selected — the `recipeEntry != null` gate at
+  `NewCraftingUI.cs:447-449` (P2-K2 retired the old static-chrome stand-in).
+* The modern panel is the `NewCraftingUI.Visible` state (`App.crafting_open`) and
+  ships open with the inventory (`Main.cs:41706-41709`); `TR_NOCRAFT=1` hides it
+  and `TR_CRAFT=1` forces it on (mirroring `TR_INV`). The on-screen grid toggle's
+  left click closes it (sounds 11 + 12, `NewCraftingUI.cs:860-874`,
+  `CraftingUI.cs:316`). Both vanilla open paths are live, so the close is
+  reversible: the closed panel draws the pips CraftToggle at
+  `(94, 450 + (screenHeight - 600) / 2)` (`Main.DrawInventory`,
+  `Main.cs:41722-41727`) and its left press re-enters the state
+  (`ToggleInInventory` → `Open`, sound 10 + 12, `NewCraftingUI.cs:918-928`),
+  and a crafting-station click reopens it with that station's filter
+  (`OpenCloseFilter`, `NewCraftingUI.cs:932-958`; `Player.cs:33293-33298`).
+  The right-click classic/modern switch stays unported (no
+  `CraftingGridControl`/`PipsUseGrid` field and no Classic grid).
 * The recipe **filter strip** is live (S1-H-7): `craft_filter.rs` ports the eleven
   `ItemFilters` predicates (`ItemFilters.cs:71-464`), the exclusive tab toggle
   (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`) and
@@ -4775,9 +4783,12 @@ z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
   predicate is already a pure function of the item type (so is the grid's
   `_filteredRecipes`, which `FilterBoard::shown` recomputes each call вЂ” the C#
   only re-derives when the count changes, `:624-627`); and `ItemFilters.BySearch`
-  (`:16-69`) is not wired to the search box, which has no keyboard text field
-  anywhere in the port (the same reason the char/world-name screens use
-  stand-ins). The `CreativePowers.Tab*` hover label resolves through
+  (`:16-69`) is wired to the panel's search store (P2-K2): it scans the full
+  `MouseText_DrawItemTooltip_GetLinesInfo` row set with the local player
+  (`TooltipContext { player, .. }`) and keeps a real query un-trimmed
+  (`EntryFilterer.cs:85-94`), so `"material"`/`"damage"` match. The world/session
+  rows still use the tooltip defaults (the search path has no `TooltipWorld`
+  snapshot). The `CreativePowers.Tab*` hover label resolves through
   `Language.GetTextValue`, which the port's `lang::text` already serves.
 * ~~No scrollbar interaction~~ — retired by the W4-f23 doc-sweep: the grid
   scrolls (`UIList.ScrollWheel` `UIList.cs:107-114`, 120 px/notch), the
@@ -4881,6 +4892,27 @@ z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
   so an edge pixel belongs to the next cell. The hovered-cell cyan frame
   stand-in is gone — the C# hover draws no extra frame (`HandleCraftSlot`
   `:69-73` only latches the entry + tooltip).
+
+* P2-K2 sweep (audit `audit_K2.md`): the detail craft/guide slots and product
+  draw at the leftover `Main.inventoryScale = 3465/4095` (44 px on
+  `detail+(22,22)`; the hit rect stays 52), the detail background multiplies
+  the context-42 cyan by the availability `DisabledSlotColor` exactly like the
+  grid, both grid/detail draw `create.stack > 1` counts
+  (`ItemSlot.cs:2697-2706`), the Journey 40 px toggle shift is live
+  (difficulty 3 + no NPC talk), the wheel over the sibling scrollbar no longer
+  scrolls the grid, filter-tab hit/hover is clipped to the 40 px strip, the
+  grid toggle has its tooltip/`mouseInterface`/enter-tick/left-click close,
+  the two toggles show their hover labels, the magnifier/cancel/filter tabs
+  play sound 12 on the hover ENTER edge (the click is silent), the search
+  display is trimmed to the field width while the filter keeps the original
+  query, `OnActivate` clears the search/tabs on the `crafting_open`
+  re-entry edge (not on a map-hide) and the matching close edge drops the
+  station filter (`OnDeactivate`'s `_filter = null`, `NewCraftingUI.cs:911-918`).
+  K2-15 stays deferred: item animation
+  frames, `GetItemLight` pulse/disco, the `item.color` second pass and the
+  glowMask overlay require the unported `Main.itemAnimations` + item-icon
+  pipeline, so pulsating/glowing products still draw through the port's
+  tile-frame/grey fallback in both the grid and the detail slot.
 
 ### Minimap frame and boss bar (P4) (`ui/minimap.rs`, `ui/bars.rs`, `ui/chrome.rs`)
 
