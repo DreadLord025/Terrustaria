@@ -1,8 +1,4 @@
 //! The world clock (plan stage A4): `Main.time`'s day/night wrap, the `TR_DAY`
-}
-//! freeze pin and the `Main.Disco*` colour cycle.
-//! The world clock (plan stage A4): `Main.time`'s day/night wrap, the `TR_DAY`
-}
 //! freeze pin and the `Main.Disco*` colour cycle.
 
 use tr_core::{UnifiedRandom, World};
