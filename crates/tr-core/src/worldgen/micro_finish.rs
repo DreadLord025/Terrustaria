@@ -24,6 +24,7 @@ use std::collections::HashSet;
 
 use crate::edit::kill_tile;
 use crate::world::World;
+use super::noise::Rng;
 use super::pipeline::Streams;
 use super::GenOptions;
 use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
@@ -33,26 +34,26 @@ use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 /// negative, rainbow). `actuallyNoTraps` (`:603`) and the spider-cave sweep
 /// (`:688`) come earlier; the trap arm lives here and the spider-cave wall
 /// sweep runs inside the spider pass (its host), so both orderings hold.
-pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
+pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     let count = active_secret_seed_count(micro, opts.flags);
     if micro.contains(MicroSeedFlags::ACTUALLY_NO_TRAPS) {
-        actually_no_traps(world, &mut streams.pass_rng(), micro, count);
+        actually_no_traps(world, rng, micro, count);
     }
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
         coat_everything_echo(world, micro, count);
     }
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ILLUMINANT) {
-        coat_everything_illuminant(world, &mut streams.pass_rng(), micro, count);
+        coat_everything_illuminant(world, rng, micro, count);
     }
     if micro.contains(MicroSeedFlags::PAINT_EVERYTHING_GRAY) {
-        paint_everything_gray(world, &mut streams.pass_rng(), micro, count);
+        paint_everything_gray(world, rng, micro, count);
     }
     if micro.contains(MicroSeedFlags::PAINT_EVERYTHING_NEGATIVE) {
-        paint_everything_negative(world, &mut streams.pass_rng(), micro, count);
+        paint_everything_negative(world, rng, micro, count);
     }
     if micro.contains(MicroSeedFlags::RAINBOW_STUFF) {
-        rainbow_stuff(world, &mut streams.pass_rng(), micro, count);
+        rainbow_stuff(world, rng, micro, count);
     }
 }
 

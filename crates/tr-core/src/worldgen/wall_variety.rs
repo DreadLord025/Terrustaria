@@ -397,7 +397,7 @@ mod tests {
         let mut rng = Rng(0x5EED);
         // height - 190 < surface → the guard skips before any draw.
         pass_wall_variety(&mut world, 20.0, 50.0, 80, (0.0, 0.0), false, &mut rng);
-        assert_eq!(rng.0, 0x5EED, "the size guard draws nothing");
+        assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
     }
 
     #[test]

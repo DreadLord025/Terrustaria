@@ -43,11 +43,11 @@
 //!   `Spread.Gem` and `Spread.Moss` is evaluated against
 //!   [`BASELINE_WALLS`] as if the cell were unwalled; only a wall the port
 //!   actually painted (jungle/mud/hive/gem/moss/cave walls) counts.
-//! - the RNG is the port's per-pass xorshift stream
-//!   (`Streams::pass_rng("Spider Caves")` etc. — the port's model of the
-//!   vanilla per-pass re-seed `WorldGenerator.cs:497`), not the shared
-//!   `UnifiedRandom`; the draw ORDER is faithful, the byte stream is not
-//!   (the port's worldgen contract is already xorshift).
+//! - the RNG is the C# Knuth per-pass stream
+//!   (`Streams::pass_rng()` in `Spider Caves` etc. — `worldgen::noise::PassRng`,
+//!   the vanilla per-pass re-seed `WorldGenerator.cs:497`), the same
+//!   `UnifiedRandom` algorithm vanilla draws; the draw ORDER and the algorithm
+//!   both match.
 //! - `Spread.Spider`'s `AddBuriedChest` arm is the port's `place_chest`
 //!   (`structures.rs:39`) — the chest's stocked loot is the M5-CHEST-gen
 //!   work, so the tile lands without the C#'s `chestStyle 15` book.
@@ -2697,7 +2697,7 @@ mod tests {
         carve_pocket(&mut w, 290, 110, 30, 30);
         // Deep interior: no solid neighbour within the four faces.
         let mut rng = Rng(7);
-        let before = rng.0;
+        let before = rng.0.clone();
         assert!(!place_exposed_gem(&mut w, &mut rng, 305, 125, 2),
             "the deep interior has no anchor");
         assert_eq!(rng.0, before, "the refused gate draws nothing");

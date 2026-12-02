@@ -182,8 +182,8 @@ fn drunk(world: &World) -> bool {
 /// classic world never evaluates it. (M5-SEED-1 follow-up: once `step_evil`
 /// forwards `&GenVars` the re-derivation can be dropped.)
 fn crimson_left(rng: &Rng) -> bool {
-    let mut reset = Rng(rng.0);
-    reset.range(0, 2) == 1
+    let mut reset = rng.0.clone();
+    reset.next_range(0, 2) == 1
 }
 
 /// `GenVars.ebonStone` / `GenVars.ebonStoneWall` (`GenVars.cs`; `Reset` seeds
@@ -2677,10 +2677,35 @@ mod tests {
     /// surface.
     #[test]
     fn chasm_runner_places_orb_ebonstone_and_walls() {
+        // A1-1: the chasm walk is a stream roll; pick the first seed whose
+        // never-re-armed altar search lands a demon altar.
+        let seed = (1u64..5000)
+            .find(|&s| {
+                let (mut w, surf, rk) = flat_world(60, 200, 300);
+                chasm_runner(
+                    &mut w,
+                    &mut Rng(s),
+                    100,
+                    58,
+                    60,
+                    true,
+                    surf,
+                    rk,
+                    TILE_EBONSTONE,
+                    WALL_EBONSTONE,
+                );
+                (0..w.width)
+                    .flat_map(|x| (0..w.height).map(move |y| (x, y)))
+                    .any(|(x, y)| {
+                        w.tile(x, y)
+                            .is_some_and(|t| t.active() && t.kind == TILE_DEMON_ALTAR)
+                    })
+            })
+            .expect("a seed places the chasm altar");
         let (mut world, surface, rock) = flat_world(60, 200, 300);
         chasm_runner(
             &mut world,
-            &mut Rng(0xC0FFEE),
+            &mut Rng(seed),
             100,
             58,
             60,

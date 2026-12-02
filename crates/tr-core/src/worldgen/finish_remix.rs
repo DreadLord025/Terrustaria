@@ -200,12 +200,11 @@ fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
 /// world's tail — the cloud/wall evil conversions, the surface conversion
 /// band, the spawn-box clear, the underground trees, the dungeon repaint,
 /// the ash-plants restyle, the NTB hive-wall strip and the lily-pad sweep.
-pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, streams: &mut Streams, opts: &GenOptions) {
+pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
     if !flags.contains(SeedFlags::REMIX) {
         return;
     }
-    let mut rng = streams.pass_rng();
     // The tree bridge (the module note): one UnifiedRandom seeded from the
     // host stream, shared by every AddTrees growth call.
     let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);
@@ -314,7 +313,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, streams: &mut 
                             set_kind(world, k, l, TILE_HALLOWED_GRASS);
                             // SquareTileFrame rides the framer (module note).
                             if solid_tile(world, k, l) && !active_at(world, k, l - 1) {
-                                place_hallow_plant(world, &mut rng, k, l);
+                                place_hallow_plant(world, rng, k, l);
                             }
                             // `:26532-26541` — the 7×7 mud kill.
                             for m in k - 3..=k + 3 {
@@ -410,7 +409,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, streams: &mut 
     }
 
     // `:26633` — AddTrees(undergroundOnly: true) (`:31365-31447`).
-    add_trees_underground(world, &mut rng, &mut tree_rng, tenth);
+    add_trees_underground(world, rng, &mut tree_rng, tenth);
 
     // `:26634-26717` — the dungeon repaint (!tenth || ftw).
     if !tenth || ftw {
@@ -824,7 +823,7 @@ mod tests {
         put(&mut w, 450, 80, 189); // a cloud
         wall(&mut w, 460, 90, WALL_CLOUD);
         let before = w.tiles.clone();
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(0, false));
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(0, false));
         assert_eq!(w.tiles, before, "a classic world reads no REMIX flag");
     }
 
@@ -839,7 +838,7 @@ mod tests {
             put(&mut w, 450, 80, 189); // a Clouds-set kind
             put(&mut w, 460, 90, TILE_SUNPLATE);
             wall(&mut w, 470, 100, WALL_CLOUD);
-            finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(SeedFlags::REMIX, crimson));
+            finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, crimson));
             assert_eq!(kind_at(&w, 450, 80), want_tile);
             assert_eq!(kind_at(&w, 460, 90), want_tile);
             assert_eq!(wall_at(&w, 470, 100), want_wall);
@@ -854,7 +853,7 @@ mod tests {
         put(&mut w, 450, 80, 189);
         wall(&mut w, 470, 100, WALL_CLOUD);
         let o = opts(SeedFlags::REMIX | SeedFlags::TENTH_ANNIVERSARY, false);
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &o);
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &o);
         assert_eq!(kind_at(&w, 450, 80), 189, "the cloud stays");
         assert_eq!(wall_at(&w, 470, 100), WALL_CLOUD, "the cloud wall stays");
     }
@@ -876,7 +875,7 @@ mod tests {
             t.liquid = 50;
         }
         let o = opts(SeedFlags::REMIX | SeedFlags::FOR_THE_WORTHY, false);
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &o);
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &o);
         assert_eq!(w.tile(450, 100).unwrap().liquid_kind(), LiquidKind::Water);
         assert_eq!(kind_at(&w, 460, 100), TILE_LAVA_DRIP);
         assert_eq!(w.tile(460, 100).unwrap().liquid_kind(), LiquidKind::Lava);
@@ -889,7 +888,7 @@ mod tests {
         for (crimson, want) in [(false, 23u16), (true, 199)] {
             let mut w = air(900, 500, 200.0, 300.0);
             put(&mut w, 450, 50, TILE_GRASS);
-            finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(SeedFlags::REMIX, crimson));
+            finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, crimson));
             assert_eq!(kind_at(&w, 450, 50), want);
         }
     }
@@ -903,7 +902,7 @@ mod tests {
         put(&mut w, 450, 50, TILE_CORRUPT_JUNGLE);
         put(&mut w, 451, 51, TILE_MUD);
         let o = opts(SeedFlags::REMIX | SeedFlags::TENTH_ANNIVERSARY, false);
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &o);
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &o);
         assert_eq!(kind_at(&w, 450, 50), TILE_HALLOWED_GRASS);
         assert_eq!(kind_at(&w, 451, 51), TILE_DIRT, "the 7x7 mud kill fires");
     }
@@ -915,7 +914,7 @@ mod tests {
         let mut w = air(900, 500, 200.0, 300.0);
         wall(&mut w, 450, 50, WALL_MARBLE_UNSAFE);
         wall(&mut w, 460, 50, WALL_GRANITE_UNSAFE);
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(SeedFlags::REMIX, false));
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, false));
         assert_eq!(wall_at(&w, 450, 50), 0);
         assert_eq!(wall_at(&w, 460, 50), 0);
     }
@@ -930,7 +929,7 @@ mod tests {
             let t = w.tile_mut(450, 520).unwrap();
             t.liquid = 255;
         }
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(SeedFlags::REMIX, false));
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, false));
         let t = w.tile(450, 520).unwrap();
         assert_eq!(t.kind, TILE_ASH);
         assert_eq!(t.liquid, 0);
@@ -943,7 +942,7 @@ mod tests {
         let mut w = air(900, 500, 200.0, 300.0);
         put(&mut w, 450, 300, 41); // blue dungeon brick
         wall(&mut w, 460, 300, 7); // a dungeon wall
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(SeedFlags::REMIX, false));
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, false));
         assert_eq!(w.tiles[w.index(450, 300)].paint(), 22);
         assert_eq!(w.wall_paint(460, 300), 25);
     }
@@ -957,7 +956,7 @@ mod tests {
         let mut w = air(900, 500, 50.0, 300.0);
         put(&mut w, 450, 55, TILE_LILY_PAD);
         put(&mut w, 450, 60, TILE_JUNGLE_GRASS);
-        finish_remix_world(&mut w, &gv(), &mut Streams::new(7), &opts(SeedFlags::REMIX, false));
+        finish_remix_world(&mut w, &gv(), &mut Streams::new(7).pass_rng(), &opts(SeedFlags::REMIX, false));
         assert!(!active_at(&w, 450, 55), "the source cell deactivates");
         // Rows 56..59 are re-visited by the ascending y sweep, so the pad
         // settles on 59 — the last air cell above the jungle-grass floor.

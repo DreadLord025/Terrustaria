@@ -3660,7 +3660,7 @@ mod tests {
         let mut small = World::new("os".into(), 512, 300);
         let mut gvs = GenVars::default();
         let mut rng = Rng(7);
-        let state = rng.0;
+        let state = rng.0.clone();
         oasis(&mut small, &mut gvs, 200.0, &mut rng);
         assert_eq!(rng.0, state, "the width guard skips before any draw");
         assert_eq!(gvs.num_oasis, 0);

@@ -1579,7 +1579,7 @@ mod tests {
         w2.tiles[idx].kind = 1;
         w2.tiles[idx].flags |= FLAG_ACTIVE;
         let mut rng2 = Rng(0x5EED);
-        let before = rng2.0;
+        let before = rng2.0.clone();
         place_tile_glowing_mushroom(&mut w2, 20, 60, 50.0, &mut rng2);
         assert!(!w2.tile(20, 60).unwrap().active(), "the dirt below refuses");
         assert_eq!(rng2.0, before, "no draw on the refused gate");

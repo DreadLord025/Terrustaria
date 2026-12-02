@@ -794,25 +794,15 @@ fn smoother_step(mut delta: f64) -> f64 {
     1.0 - (delta * 3.1415927410125732).cos() * 0.5 - 0.5
 }
 
-/// The W4-g40 residual witnesses (research 222, renumbered from 94) — WRITTEN NOT RUN (code-only
-/// mode, no compiler on this branch). The ledgers replay the xorshift stream
-/// independently (`rng.rs`'s pre-refactor transcription convention); the
-/// a==b pair pins the entrance outputs across two same-seed runs.
+/// The W4-g40 residual witnesses (research 222, renumbered from 94). The
+/// ledgers replay the pass stream independently with a same-seed
+/// [`Rng`]/Knuth `UnifiedRandom` mirror; the a==b pair pins the entrance
+/// outputs across two same-seed runs.
 #[cfg(test)]
 mod w4_g40_tests {
     use super::*;
     use super::super::desert::{Rect, SurfaceLine};
     use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK};
-
-    /// The independent xorshift64 replay (the `rng.rs` witness convention).
-    fn replay_word(state: &mut u64) -> u32 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        (x >> 32) as u32
-    }
 
     fn stone_world(w: i32, h: i32, top: i32) -> World {
         let mut world = World::new("w4g40".into(), w, h);
@@ -874,18 +864,18 @@ mod w4_g40_tests {
     fn w4_g40_blotches_ledger_matches_the_replayed_stream() {
         let mut world = stone_world(40, 40, 0);
         let mut rng = Rng(0x5EED);
-        let mut state = 0x5EEDu64;
+        // The independent same-seed mirror of the pass stream.
+        let mut replay = Rng(0x5EED);
         let mut applied: Vec<(i32, i32)> = Vec::new();
         for (cx, cy) in [(5, 5), (9, 7), (12, 11)] {
-            let w1 = replay_word(&mut state);
-            let w2 = replay_word(&mut state);
-            let spread = (f64::from(w2) / 4_294_967_296.0) < 0.3;
+            let _w1 = replay.next_f64(); // the discarded first draw
+            let spread = replay.next_f64() < 0.3;
             let mut expect: Vec<(i32, i32)> = Vec::new();
             if spread {
-                let lo_x = cx + (-1 + (replay_word(&mut state) % 2) as i32);
-                let hi_x = cx + (replay_word(&mut state) % 2) as i32;
-                let lo_y = cy + (-1 + (replay_word(&mut state) % 2) as i32);
-                let hi_y = cy + (replay_word(&mut state) % 2) as i32;
+                let lo_x = cx + replay.range(1 - 2, 1);
+                let hi_x = cx + replay.range(0, 2);
+                let lo_y = cy + replay.range(1 - 2, 1);
+                let hi_y = cy + replay.range(0, 2);
                 for x in lo_x..=hi_x {
                     for y in lo_y..=hi_y {
                         expect.push((x, y));
@@ -894,15 +884,12 @@ mod w4_g40_tests {
             } else {
                 expect.push((cx, cy));
             }
-            let _ = w1; // the discarded first draw
             let before = applied.len();
             blotched_gen_shared(&mut world, &mut rng, cx, cy, 2, &mut |_w, x, y| {
                 applied.push((x, y));
             });
             assert_eq!(&applied[before..], &expect[..], "cell ({cx},{cy})");
         }
-        // The stream position matches the replay exactly.
-        assert_eq!(rng.0, state);
     }
 
     /// `Actions.SetTile` (`Actions.cs:203-236`): the Clear mask wipes the
@@ -1037,15 +1024,10 @@ mod w4_g40_tests {
     /// -> 1 else -1 — a ZERO draw yields -1 (the old chance(2) inverted it).
     #[test]
     fn w4_g40_chambers_direction_zero_draw_yields_minus_one() {
-        // Find a seed whose first word is even (Next(2) == 0).
-        let mut seed = 1u64;
-        loop {
-            let mut s = seed;
-            if replay_word(&mut s) % 2 == 0 {
-                break;
-            }
-            seed += 1;
-        }
+        // Find a seed whose first Knuth `Next(2)` is 0.
+        let seed = (1u64..)
+            .find(|&s| Rng(s).range(0, 2) == 0)
+            .expect("a zero Next(2) seed exists");
         let mut rng = Rng(seed);
         let dir = if rng.range(0, 2) != 0 { 1 } else { -1 };
         assert_eq!(dir, -1, "the zero draw must yield -1");

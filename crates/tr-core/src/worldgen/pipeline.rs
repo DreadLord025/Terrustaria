@@ -85,11 +85,12 @@ use crate::world::World;
 // `Main.rand = new UnifiedRandom(this._seed)` runs immediately before every
 // pass applies). Vanilla therefore gives every pass the SAME `UnifiedRandom`
 // sequence, re-started from the world seed — there is no shared cross-pass
-// stream and no name-derived seed. The port uses its xorshift64 [`Rng`] in
-// place of the Knuth subtractive algorithm (the documented algorithm deviation,
-// `docs/ANALYSIS.md`), but keeps the vanilla seeding topology exactly: a pass
-// stream is a pure function of the world seed, so every pass starts the
-// identical sequence and inserting a pass shifts no other pass's draws.
+// stream and no name-derived seed. The port now draws on the SAME Knuth
+// subtractive [`crate::UnifiedRandom`] (`PassRng` in `noise.rs`), seeded with
+// the C# `int` world seed (`WorldGenerator.cs:386`), so a pass draws the same
+// numbers as vanilla's `Main.rand` for the same call shapes. A pass stream is a
+// pure function of the world seed, so every pass starts the identical sequence
+// and inserting a pass shifts no other pass's draws.
 //
 // `Streams`/`StreamCore` therefore carry only the seed. The resumable runner
 // persists the seed (not a mid-chain stream position): re-seeding per pass is
@@ -116,20 +117,6 @@ pub(crate) struct Streams<'a> {
     pub(crate) progress: Option<&'a mut dyn GenProgressHook>,
 }
 
-/// The xorshift state a pass starts from. Vanilla's `UnifiedRandom(0)` is a
-/// normal Knuth sequence, but xorshift64 is absorbing at the all-zero state
-/// (it stays zero forever), so the valid world seed `0` is mapped onto the
-/// xorshift1024* guard constant — the same one [`crate::rng::Xorshift64::from_seed`]
-/// uses. Every non-zero seed is used verbatim.
-#[inline]
-fn pass_state(seed: u64) -> u64 {
-    if seed == 0 {
-        0x2545_F491_4F6C_DD1D
-    } else {
-        seed
-    }
-}
-
 /// The owned RNG state of the pipeline — just the world seed. No borrows, so
 /// the resumable [`GenerationRunner`] holds it across frames;
 /// [`Streams::from_core`] wraps it with the per-call borrowed hooks. Every
@@ -146,10 +133,10 @@ impl StreamCore {
     }
 
     /// The per-pass stream — vanilla's per-pass re-seed (`WorldGenerator.cs:497`)
-    /// in the port's xorshift64 stream. A pure function of the world seed, so
+    /// in the C# Knuth subtractive stream. A pure function of the world seed, so
     /// every pass starts the identical sequence. See [`Streams::pass_rng`].
     pub(crate) fn pass_rng(&self) -> Rng {
-        Rng(pass_state(self.seed))
+        Rng(self.seed)
     }
 }
 
@@ -211,24 +198,12 @@ impl<'a> Streams<'a> {
 
     /// The per-pass stream — vanilla's per-pass re-seed (`WorldGenerator.cs:497`:
     /// `Main.rand = new UnifiedRandom(this._seed)` runs before every pass
-    /// applies). The port's xorshift64 [`Rng`] stands in for the Knuth
-    /// subtractive `UnifiedRandom` (the documented algorithm deviation), but the
-    /// seed is the raw world seed: every pass starts the identical sequence,
-    /// exactly like vanilla, so no pass's draw schedule depends on another's and
-    /// a chain insertion shifts no other pass.
+    /// applies). The port uses the C#'s own Knuth subtractive `UnifiedRandom`
+    /// ([`Rng`]), seeded with the C# `int` world seed: every pass starts the
+    /// identical sequence, exactly like vanilla, so no pass's draw schedule
+    /// depends on another's and a chain insertion shifts no other pass.
     pub(crate) fn pass_rng(&self) -> Rng {
-        Rng(pass_state(self.seed))
-    }
-
-    /// The per-pass stream as a [`crate::UnifiedRandom`] — the C#'s own Knuth
-    /// subtractive algorithm, for the passes whose ported helpers already draw
-    /// on `UnifiedRandom` (the gem-tree grower
-    /// `growth::try_growing_tree_by_type`, W4-d106 R4's Stalac pass). Seeded
-    /// from the same raw world seed as [`Self::pass_rng`] (the low 32 bits
-    /// wrapped to `i32`, the `UnifiedRandom(int)` ctor), so it too starts the
-    /// vanilla per-pass sequence.
-    pub(crate) fn pass_unified(&self) -> crate::UnifiedRandom {
-        crate::UnifiedRandom::new(self.seed as u32 as i32)
+        Rng(self.seed)
     }
 }
 
@@ -2099,55 +2074,57 @@ fn step_seed_finish(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // A1-1: the seed `Finish*` tails and the `FinalizeSecretSeeds` arms are part
+    // of the ONE FinalCleanup pass (`WorldGen.cs:22141-22490`), so they continue
+    // the stream the poo scatter stashed (`gv.final_cleanup_rng`) instead of
+    // each starting a fresh per-pass stream.
+    let mut fc_rng = gv
+        .final_cleanup_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
     // The vanilla no-traps slot (`WorldGen.cs:22423-22426`): `FinishNoTraps`
     // runs FIRST of the classic tails, before the anniversary tail —
     // W4-g41's finish-gap port (the heart/statue/plate-chest re-wiring).
     if opts.flags.contains(crate::seeds::SeedFlags::NO_TRAPS) {
-        finish_no_traps::finish_no_traps(world, streams, opts);
+        finish_no_traps::finish_no_traps(world, &mut fc_rng, opts);
     }
     if opts.flags.contains(crate::seeds::SeedFlags::DRUNK) {
-        finish_seeds::finish_drunk_gen(world, streams, opts);
+        finish_seeds::finish_drunk_gen(world, &mut fc_rng, opts);
     }
     // The vanilla NTB slot (`WorldGen.cs:22435-22439`): `NotTheBees()` then
     // `FinishNotTheBees()`, BETWEEN the drunk and for-the-worthy tails —
     // W4-g41's host port (the `spider_wall_remover` wiring). Each function
     // carries its own seed/skyblock gate; a classic world reads no flag.
     if opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES) {
-        not_the_bees::not_the_bees(world, gv, streams, opts);
-        not_the_bees::finish_not_the_bees(world, gv, streams, opts);
+        not_the_bees::not_the_bees(world, gv, &mut fc_rng, opts);
+        not_the_bees::finish_not_the_bees(world, gv, &mut fc_rng, opts);
     }
     if opts.flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
-        finish_seeds::finish_get_good_world(world, streams, opts);
+        finish_seeds::finish_get_good_world(world, &mut fc_rng, opts);
     }
     // The vanilla remix slot (`WorldGen.cs:22444-22447`): `FinishRemixWorld`
     // runs LAST of the classic tails, right after for-the-worthy — W4-g41's
     // finish-gap port (d107 deferred this host; the census takes it).
     if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
-        finish_remix::finish_remix_world(world, gv, streams, opts);
+        finish_remix::finish_remix_world(world, gv, &mut fc_rng, opts);
     }
     if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
-        finish_seeds::finish_tenth_anniversary_world(world, streams, opts);
+        finish_seeds::finish_tenth_anniversary_world(world, &mut fc_rng, opts);
     }
     // M5-SEED-2: the `SecretSeed.FinalizeSecretSeeds` arms
     // (`WorldGen.cs:589-693`) — the C# calls them from `Finish()` after the
     // classic tails (`:22467`), the same order here. The paint/coat/trap
     // sweeps run before the surface conversions (the C#'s dispatch order).
-    micro_finish::run(world, streams, opts);
-    micro_surface::run(world, streams, opts);
+    micro_finish::run(world, &mut fc_rng, opts);
+    micro_surface::run(world, &mut fc_rng, opts);
     // WorldGen.cs:22472 — ShimmerCleanUp (g36's gap-fill arm, composed here
-    // per matrix-88 §6.4). Reads g36 A1's published GenVars.shimmerPosition
-    // (the zero-vector sentinel is handled inside: None / (0,0) → no-op).
-    // Draws on the THREADED Final Cleanup Rng the scatter stashed (the C#
-    // genRand at this point IS the Final Cleanup pass's re-seed — a fresh
-    // pass_rng would replay the scatter's draws; §6.4 stream note (a)).
-    if let Some(mut fc_rng) = gv.final_cleanup_rng.take() {
-        shimmer::shimmer_clean_up(
-            world,
-            gv.shimmer_position,
-            opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
-            &mut fc_rng,
-        );
-    }
+    // per matrix-88 §6.4), continuing the same FinalCleanup stream.
+    shimmer::shimmer_clean_up(
+        world,
+        gv.shimmer_position,
+        opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        &mut fc_rng,
+    );
     // WorldGen.cs:22473-22483 — the Liquid.LiquidCheck merge sweep, y-outer
     // x-inner, liquid>0 cells only, createMergeTilesDuringGen: true. Rides
     // the LiquidSystem (the f25/d106 gen core, matrix-88 §3.3); the g47
@@ -2182,29 +2159,16 @@ fn step_micro_grass(
 fn step_terrain_height_map(
     _world: &mut World,
     gv: &mut GenVars,
-    streams: &mut Streams,
+    _streams: &mut Streams,
     _opts: &GenOptions,
     noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
     let (width, height) = (_world.width, _world.height);
-    // `Reset`'s beach draws (`WorldGen.cs:11415-11440`), taken at the head of
-    // the terrain step — the first consumer of the anchors (vanilla draws
-    // them in Reset before every pass; the spans step stays the stand-in for
-    // the later jungle draw). `Next(300, 340)` per side; the tenth-anniversary
-    // fixed 340 is skipped (no seed framework, always the random branch); the
-    // dungeon side is fixed Right (M5-BIOME) so the left side always adds
-    // `beachSandDungeonExtraWidth` = 40 and the right side always takes the
-    // `beachSandJungleExtraWidth` = 20 arm (`:11194-11195`,
-    // `:11420-11427` / `:11433-11440`).
-    let (left_beach_end, right_beach_start) = {
-        let mut brng = streams.pass_rng();
-        let left = brng.range(300, 340) + 40;
-        let right = width - (brng.range(300, 340) + 20);
-        (left, right)
-    };
-    gv.left_beach_end = left_beach_end;
-    gv.right_beach_start = right_beach_start;
+    // A1-1: the Reset stand-in (`reset_genvars`) draws the beach anchors on the
+    // single Reset stream (`WorldGen.cs:11415-11440`); this step consumes them
+    // instead of re-drawing from word 0.
+    let (left_beach_end, right_beach_start) = (gv.left_beach_end, gv.right_beach_start);
     gv.map = Some(terrain::surface_height_map(
         width,
         height,
@@ -2232,10 +2196,14 @@ fn step_dunes(
     // The port rolls both colours + bounds + style quads here (the producer
     // chain, B5) and publishes them for the gated snake step. A classic
     // world draws nothing extra (the block is flag-gated).
+    // A1-1: one vanilla `Dunes` pass = one stream. The dual-dungeon setup, the
+    // `Count` roll and the dune/pyramid walk all draw from the same pass stream
+    // (WorldGenerator.cs:497), not a fresh word-0 stream each.
+    let mut rng = streams.pass_rng();
     if opts.micro_flags.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS) {
         let dungeon_location = gv.spans().dungeon_x;
         let setup = super::dungeon_genvars::setup_dual_dungeons(
-            &mut streams.pass_rng(),
+            &mut rng,
             opts.flags,
             opts.micro_flags,
             opts.crimson,
@@ -2249,7 +2217,7 @@ fn step_dunes(
     }
     let count = pass_config
         .get_range("Count")
-        .map_or(1, |r| r.get_random(&mut streams.pass_rng(), world.width, world.height));
+        .map_or(1, |r| r.get_random(&mut rng, world.width, world.height));
     let chance = pass_config
         .get_f64("ChanceOfPyramid")
         .unwrap_or(0.8);
@@ -2260,7 +2228,7 @@ fn step_dunes(
         world.world_surface,
         count,
         chance,
-        &mut streams.pass_rng(),
+        &mut rng,
     );
     // `GenVars.PyrX/PyrY/numPyr` (`GenVars.cs:156-160`): the anchors the
     // Pyramids step consumes (the append is the C#'s `:11570-11572`).
@@ -2395,33 +2363,17 @@ fn step_terrain_fill(
 fn step_plan_biome_spans(
     world: &mut World,
     gv: &mut GenVars,
-    streams: &mut Streams,
-    opts: &GenOptions,
+    _streams: &mut Streams,
+    _opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `Reset`'s jungle origin draw (`WorldGen.cs:11341-11376`): the port's
-    // Reset stand-in draws `Next(15, 30)` from a fresh "Jungle" stream — the
-    // dungeon-side sign is fixed Right because the port's dungeon sits on
-    // the right (`plan_spans`' `dungeon_x`), so the C# `Next(2)` side draw
-    // (`:11348`) is not portable. The pass consumes `jungle_origin_x`
-    // without redrawing. M5-SEED-1: the two seed range arms — remix widens
-    // the band to `Next(20, 35)` (`WorldGen.cs:11247`) and the anniversary
-    // world to `Next(25, 35)` (`:11360-11370`, remix-disabled) — replace the
-    // range only, so a classic world's draw is unchanged.
-    let jungle_origin_x = {
-        let mut origin_rng = streams.pass_rng();
-        let (lo, hi) = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
-            (20, 35)
-        } else if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
-            (25, 35)
-        } else {
-            (15, 30)
-        };
-        let percent = origin_rng.range(lo, hi);
-        (world.width as f64 * (percent as f64 * 0.01)) as i32
-    };
-    gv.jungle_origin_x = jungle_origin_x;
+    // A1-1: the Reset stand-in (`reset_genvars`) draws the jungle origin on the
+    // single Reset stream (`WorldGen.cs:11341-11376`, the Right-side arm, with
+    // the remix/anniversary band widening); this step consumes it instead of
+    // re-drawing from word 0. `plan_spans`' `dungeon_x` keeps the port's fixed
+    // Right side.
+    let jungle_origin_x = gv.jungle_origin_x;
     let (width, left_beach_end, right_beach_start) = {
         let map = gv.map();
         (world.width, map.left_beach_end, map.right_beach_start)
@@ -3110,7 +3062,7 @@ fn step_dungeon(
     // `rng → pass_rng("Dungeon")` shift is this phase's accepted world change.
     let dungeon_x = gv.spans().dungeon_x;
     let surface_row = gv.map().heights[dungeon_x as usize];
-    let mut hall = dungeon::HallSeed::new(streams.pass_rng().0);
+    let mut hall = dungeon::HallSeed::new(streams.pass_rng().next_u32() as u64);
     dungeon::generate_dungeon(world, dungeon_x, surface_row, &mut hall);
     // W4-f45: the dungeon anchor the `.wld` flags block carries
     // (`Main.dungeonX/dungeonY`, `WorldFile.cs:1279-1280`). The C# stamps the
@@ -4788,7 +4740,7 @@ fn step_stalac(
     };
     spider_gem_moss::pass_stalac(
         world,
-        &mut streams.pass_unified(),
+        &mut streams.pass_rng().0,
         world_surface,
         rock_layer,
         opts,
@@ -4924,7 +4876,7 @@ fn step_world_tail(
     // above draws AHEAD of it on `streams.rng` (the C# `:11339→:11341` order) —
     // the moon VALUE shifts behind the block (stale-by-design); the tree and
     // surface rolls ride isolated `pass_rng` slots and shift nothing.
-    world.moon_type = (tail_rng.next_u32() % 9) as u8;
+    world.moon_type = tail_rng.next_max(9) as u8;
     world.moon_phase = 0;
     // The f45 Ph6 roll copies (fn randomize_tree_style /
     // randomize_cave_backgrounds + the standalone hell/ice/jungle tail
@@ -5457,12 +5409,17 @@ pub enum GenOutcome {
 /// once, identically.
 fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     let mut gv = GenVars::default();
+    // ONE Reset stream (`WorldGen.cs:11144`: `Main.rand = new UnifiedRandom(seed)`),
+    // drawn in C# order: `:11167` jungleHut `Next(5)`, `:11216` crimsonLeft
+    // `Next(2)`, `:11246-11258` the hell-chest shuffle, `:11341-11376` the
+    // jungle origin, `:11378-11414` the snow origins, `:11415-11440` the beach
+    // anchors. The port omits the unmodelled interleaved Reset draws (the ore
+    // tiers `:11274-11296`, the WorldId `:11337`, `WorldGen.crimson` `:11305`
+    // and `Randomize*` `:11338-11341` — the last ride the world tail's own
+    // slots), so these are the port's subset of the same sequence; the later
+    // steps consume the published values instead of re-drawing from word 0.
     let mut reset_rng = core.pass_rng();
-    gv.crimson_left = reset_rng.range(0, 2) == 1;
-    // `GenVars.jungleHut` (`WorldGen.cs:11167` `Next(5)` → `:11317-11336`
-    // map). Drawn AFTER `crimson_left` so the existing Reset-stream draw
-    // stays byte-identical (the C# draws it earlier — the recorded order
-    // deviation, W4-c31 jungle residuals).
+    // `GenVars.jungleHut` (`WorldGen.cs:11167` `Next(5)` → `:11317-11336` map).
     gv.jungle_hut = match reset_rng.range(0, 5) {
         0 => 119,
         1 => 120,
@@ -5470,6 +5427,8 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         3 => 175,
         _ => 45,
     };
+    // `GenVars.crimsonLeft` (`WorldGen.cs:11216` `Next(2)`).
+    gv.crimson_left = reset_rng.range(0, 2) == 1;
     gv.flip_infections = opts.flags.flip_infections();
     // `GenVars.skyLakes = 1; if (maxTilesX > 8000) skyLakes++;
     // if (maxTilesX > 6000) skyLakes++;` (`WorldGen.cs:11182-11190`) —
@@ -5482,9 +5441,7 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         gv.sky_lakes += 1;
     }
     // The hell-chest shuffle (`WorldGen.cs:11246-11258`): the uniform
-    // pick-and-remove over the five items, once per world. The port draws
-    // it after the crimson roll on the same Reset stream (the vanilla
-    // pre-pass genRand order; W4-d103 pass 24).
+    // pick-and-remove over the five items, once per world.
     let mut list: Vec<u16> = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
         vec![274, 220, 683, 218, 3019]
     } else {
@@ -5495,20 +5452,27 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         *slot = list[index];
         list.remove(index);
     }
-    // W4-d101 pass 8: the snow-origin draws (`WorldGen.cs:11378-11414`),
-    // appended AFTER the crimson roll so every existing consumer (which
-    // re-copies the stream and reads only the first draw) is untouched.
-    // `num7 = Next(maxTilesX)` rejected into the dungeon-opposite band;
-    // the port pins dungeon Right (the beach-anchor convention), so the
-    // `DungeonSide.Right` arm `[0.6, 0.75]·width` always runs
-    // (`:11383-11389`). The drunk side-flips (`:11379`, `:11397-11400`)
-    // stay with the drunk-seed lane. Then the origin pair:
-    // `num8 = Next(50, 90)`, `num9 = maxTilesX / 4200.0`,
-    // `left = num7 - (num8 + (int)(Next(20,40)*num9) + (int)(Next(20,40)*num9))`,
-    // `right = num7 + (Next(50,90) + two scaled terms)` (`:11401-11404`),
-    // clamped to `[0, maxTilesX]` (`:11405-11412`).
+    // `GenVars.jungleOriginX` (`WorldGen.cs:11341-11376`): the port's dungeon
+    // sits on the Right, so the `DungeonSide.Right` arm runs
+    // (`width * Next(15,30) * 0.01`); the remix band widens to `Next(20,35)`
+    // and the anniversary world to `Next(25,35)` (`:11360-11370`).
+    let width = opts.width.max(512);
     {
-        let width = opts.width.max(512);
+        let (lo, hi) = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
+            (20, 35)
+        } else if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
+            (25, 35)
+        } else {
+            (15, 30)
+        };
+        let percent = reset_rng.range(lo, hi);
+        gv.jungle_origin_x = (width as f64 * (percent as f64 * 0.01)) as i32;
+    }
+    // The snow-origin draws (`WorldGen.cs:11378-11414`): `num7 = Next(maxTilesX)`
+    // rejected into the dungeon-opposite `[0.6, 0.75]·width` band (the port
+    // pins dungeon Right); then `num8 = Next(50, 90)`, `num9 = width/4200` and
+    // the two `Next(20, 40)`-scaled pairs, clamped to `[0, width]`.
+    {
         let mut num7 = reset_rng.range(0, width);
         while (num7 as f64) < width as f64 * 0.6 || (num7 as f64) > width as f64 * 0.75 {
             num7 = reset_rng.range(0, width);
@@ -5528,6 +5492,12 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         gv.snow_origin_left = left;
         gv.snow_origin_right = right;
     }
+    // The beach anchors (`WorldGen.cs:11415-11440`): `Next(300, 340)` per side
+    // (`beachSandRandomCenter ± beachSandRandomWidthRange`); the tenth-
+    // anniversary fixed 340 is skipped, the dungeon-side extra 40 applies to the
+    // left and the jungle-side extra 20 to the right (`:11194-11195`).
+    gv.left_beach_end = reset_rng.range(300, 340) + 40;
+    gv.right_beach_start = width - (reset_rng.range(300, 340) + 20);
     // The snow per-row arrays (`WorldGen.cs:11178-11179`: `new
     // int[Main.maxTilesY]`) — zero-filled until Generate Ice Biome (d101)
     // writes the spans.
@@ -7069,14 +7039,39 @@ mod tests {
             (0..8).map(|_| r.next_u32()).collect()
         };
         assert_ne!(seq(42), seq(43));
-        // Both algorithms share the per-pass seeding model (no name mixing).
-        assert_eq!(
-            Streams::new(42).pass_unified().next(),
-            Streams::new(42).pass_unified().next()
-        );
         // The stream is a pure function of the seed — the resumable runner
         // persists only the seed and still replays every step.
         assert_eq!(streams.core().pass_rng().next_u32(), first);
+    }
+
+    /// VANILLA-RNG-3 (A1-1): the pass stream is the **C# Knuth algorithm**, not
+    /// xorshift. The first words must match the independent Python reference of
+    /// `Terraria.Utilities.UnifiedRandom(42)` (`UnifiedRandom.cs:23-60/67-88`,
+    /// validated against the crate's `dotnet`-derived `GOLDEN_42`).
+    #[test]
+    fn test_pass_rng_matches_the_csharp_knuth_unified_random() {
+        let mut r = Streams::new(42).pass_rng();
+        // Python reference (decompiled UnifiedRandom.cs transcribed):
+        let golden = [
+            1434747710i32,
+            302596119,
+            269548474,
+            1122627734,
+            361709742,
+            563913476,
+            1555655117,
+            1101493307,
+        ];
+        for (i, want) in golden.iter().enumerate() {
+            assert_eq!(r.next(), *want, "seed 42 Next() draw {i}");
+        }
+        // `Next(0, 9)` / `NextDouble` match the same reference.
+        let mut r = Streams::new(42).pass_rng();
+        let ranges: [i32; 6] = [r.range(10, 20), r.range(10, 20), r.range(10, 20), r.range(10, 20), r.range(10, 20), r.range(10, 20)];
+        assert_eq!(ranges, [16, 11, 11, 15, 11, 12]);
+        let mut r = Streams::new(42).pass_rng();
+        let maxes: [i32; 6] = [r.next_max(100), r.next_max(100), r.next_max(100), r.next_max(100), r.next_max(100), r.next_max(100)];
+        assert_eq!(maxes, [66, 14, 12, 52, 16, 26]);
     }
 
     /// VANILLA-RNG-2 (A1-1): the executed pipeline is seed-deterministic — two
@@ -7481,11 +7476,10 @@ mod tests {
     /// Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_tree_cave_rolls_follow_the_per_size_branches() {
-        use crate::rng::Xorshift64;
         // Small (4200): 2 tree zones; the cave arm A pins the trailing
         // boundaries to maxTilesX without a draw (`:8198-8199`).
         let mut w = World::new("t".into(), 4200, 1200);
-        let mut rng = Xorshift64::from_seed(7);
+        let mut rng = Rng::from_seed(7);
         let (tx, ts) = crate::worldgen::bg_rolls::randomize_tree_style(&mut rng, w.width);
         w.tree_x = tx;
         w.tree_style = ts;
@@ -7501,7 +7495,7 @@ mod tests {
         assert!(w.cave_back_style[0] < 8, "Next(8)");
         // Medium (6400): 3 tree zones.
         let mut w = World::new("t".into(), 6400, 1800);
-        let mut rng = Xorshift64::from_seed(7);
+        let mut rng = Rng::from_seed(7);
         let (tx, ts) = crate::worldgen::bg_rolls::randomize_tree_style(&mut rng, w.width);
         w.tree_x = tx;
         w.tree_style = ts;
@@ -7510,7 +7504,7 @@ mod tests {
         assert!(w.tree_style[2] != w.tree_style[0] && w.tree_style[2] != w.tree_style[1]);
         // Large (8400): 4 zones, every boundary a band, 4 distinct styles.
         let mut w = World::new("t".into(), 8400, 2400);
-        let mut rng = Xorshift64::from_seed(7);
+        let mut rng = Rng::from_seed(7);
         let (tx, ts) = crate::worldgen::bg_rolls::randomize_tree_style(&mut rng, w.width);
         w.tree_x = tx;
         w.tree_style = ts;
@@ -7520,14 +7514,17 @@ mod tests {
         let mut styles: Vec<i32> = w.tree_style.to_vec();
         styles.sort_unstable();
         styles.dedup();
-        assert_eq!(styles.len(), 4, "4 distinct tree styles");
+        // The rolled styles are distinct BEFORE the 0→4 promotion
+        // (`WorldGen.cs:8133-8139`); the promotion can turn a 0 into an
+        // existing 4, so at least 3 remain distinct (never fewer).
+        assert!(styles.len() >= 3, "distinct tree styles ({})", styles.len());
         let mut caves: Vec<i32> = w.cave_back_style.to_vec();
         caves.sort_unstable();
         caves.dedup();
         assert_eq!(caves.len(), 4, "4 distinct cave styles");
         // Determinism: the same seed rolls the same tables.
-        let (ax, ast) = crate::worldgen::bg_rolls::randomize_tree_style(&mut Xorshift64::from_seed(42), 8400);
-        let (bx, bst) = crate::worldgen::bg_rolls::randomize_tree_style(&mut Xorshift64::from_seed(42), 8400);
+        let (ax, ast) = crate::worldgen::bg_rolls::randomize_tree_style(&mut Rng::from_seed(42), 8400);
+        let (bx, bst) = crate::worldgen::bg_rolls::randomize_tree_style(&mut Rng::from_seed(42), 8400);
         assert_eq!(ax, bx);
         assert_eq!(ast, bst);
     }

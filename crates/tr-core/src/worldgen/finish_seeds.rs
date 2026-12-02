@@ -55,6 +55,7 @@ use crate::seeds::SeedFlags;
 use crate::tile::{FLAG_ACTIVE, LiquidKind};
 use crate::tiledata as td;
 use crate::world::World;
+use super::noise::Rng;
 use super::pipeline::Streams;
 use super::{
     GenOptions, TILE_ASH, TILE_GRASS, TILE_HARDENED_SAND, TILE_ICE, TILE_SAND, TILE_SANDSTONE,
@@ -162,8 +163,7 @@ const WALL_SANDSTONE_BRICK: u16 = 34;
 /// whole-map repaint — the dungeon's monochrome re-roll, the jungle-grass
 /// mud smoothing, the temple/Lihzahrd band at the fixed colour 16 and the
 /// Lihzahrd wall-87 override.
-pub(crate) fn finish_drunk_gen(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    let mut rng = streams.pass_rng();
+pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let (width, height) = (world.width, world.height);
 
     // The palette re-roll (`:26228-26257`): the opener `Next(13, 25)`, then
@@ -265,8 +265,7 @@ pub(crate) fn finish_drunk_gen(world: &mut World, streams: &mut Streams, opts: &
 /// Worthy tail — the same dungeon palette re-roll (with its
 /// `color() == 14` arm), the sweep at paint 17, the ash-lava arm and the
 /// surface-grass conversion with its plant kills.
-pub(crate) fn finish_get_good_world(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    let mut rng = streams.pass_rng();
+pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     // W4-g83 contract §2: the plant kills' framing dispatch threads the
     // worldgen genRand stand-in (`UnifiedRandom(worldSeed)`, the
     // `temple.rs::pass_temple_part2` note) — the pass's xorshift stream is a
@@ -444,10 +443,9 @@ pub(crate) fn finish_get_good_world(world: &mut World, streams: &mut Streams, op
 /// boulder 138 → 665 conversion.
 pub(crate) fn finish_tenth_anniversary_world(
     world: &mut World,
-    streams: &mut Streams,
+    rng: &mut Rng,
     opts: &GenOptions,
 ) {
-    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
 
     // The guard (`:24239`) — the C#'s
@@ -852,7 +850,7 @@ mod tests {
         put(&mut world, 151, 100, TILE_SNOW);
         let flags = opts(SeedFlags::DRUNK, false);
         let streams = &mut streams(5);
-        finish_drunk_gen(&mut world, streams, &flags);
+        finish_drunk_gen(&mut world, &mut streams.pass_rng(), &flags);
 
         let blue = world.tiles[world.index(100, 60)].paint();
         let pink = world.tiles[world.index(120, 70)].paint();
@@ -894,7 +892,7 @@ mod tests {
             put(&mut world, 70, 65, TILE_GRASS); // below `num`: untouched
             let flags = opts(SeedFlags::FOR_THE_WORTHY, crimson);
             let streams = &mut streams(9);
-            finish_get_good_world(&mut world, streams, &flags);
+            finish_get_good_world(&mut world, &mut streams.pass_rng(), &flags);
 
             assert_eq!(world.tiles[world.index(50, 40)].kind, want);
             assert!(
@@ -931,7 +929,7 @@ mod tests {
         }
         let flags = opts(SeedFlags::FOR_THE_WORTHY, false);
         let streams = &mut streams(11);
-        finish_get_good_world(&mut world, streams, &flags);
+        finish_get_good_world(&mut world, &mut streams.pass_rng(), &flags);
 
         let lava = world
             .tiles
@@ -979,7 +977,7 @@ mod tests {
         put(&mut world, 150, 62, TILE_VINES);
         let flags = opts(SeedFlags::TENTH_ANNIVERSARY, false);
         let streams = &mut streams(13);
-        finish_tenth_anniversary_world(&mut world, streams, &flags);
+        finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags);
 
         assert_eq!(world.tiles[world.index(100, 60)].paint(), 24);
         assert_eq!(world.wall_paint(100, 60), 24);
@@ -1018,7 +1016,7 @@ mod tests {
         }
         let flags = opts(SeedFlags::TENTH_ANNIVERSARY, false);
         let streams = &mut streams(17);
-        finish_tenth_anniversary_world(&mut world, streams, &flags);
+        finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags);
 
         let mut converted = 0usize;
         for bx in (60..340).step_by(4) {
@@ -1140,7 +1138,7 @@ mod tests {
             put(&mut world, 60, 40, TILE_GRASS);
             let flags = opts(SeedFlags::TENTH_ANNIVERSARY | extra, false);
             let streams = &mut streams(23);
-            finish_tenth_anniversary_world(&mut world, streams, &flags);
+            finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags);
             let kind = world.tiles[world.index(60, 40)].kind;
             if converts {
                 assert_eq!(kind, 109, "the plain anniversary world converts");

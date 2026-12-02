@@ -30,12 +30,11 @@
 use super::noise::Rng;
 
 /// The draw seam the rolls run on — one `Next(min, max)` per call. Implemented
-/// for the worldgen xorshift64 [`Rng`] (the tail's `pass_rng` slots) and for
-/// [`crate::unified_random::UnifiedRandom`] (the boot re-roll's bare-`Main.rand`
-/// stand-in). Each keeps its OWN range semantics: the xorshift `range` returns
-/// `lo` without a draw on an empty band, the Knuth `next_range` draws even then
-/// (`UnifiedRandom.cs:120-132`) — the rolls are faithful to whichever stream
-/// the caller hands them.
+/// for the worldgen Knuth pass stream [`Rng`] (`PassRng`, the tail's
+/// `pass_rng` slots) and for [`crate::unified_random::UnifiedRandom`] (the boot
+/// re-roll's bare-`Main.rand` stand-in). Both are the same C# `Next(min, max)`
+/// shape: the port's `range` maps to `next_range`, so the rolls are the same
+/// algorithm on either caller.
 pub trait RollRng {
     /// `Random.Next(minValue, maxValue)` — the only draw the rolls use.
     fn roll_range(&mut self, lo: i32, hi: i32) -> i32;
@@ -321,18 +320,19 @@ pub fn boot_reroll_backgrounds(
 #[cfg(test)]
 mod tests {
     //! Witnesses for the background style rolls (W4-g71). Every expected value
-    //! is derived from an independent Python reference of the port's xorshift64
-    //! stream (`Rng(seed)`, high-32-bit word draw, `range` = `lo + word %
-    //! (hi-lo)`) fed through the verbatim C# roll logic — NOT from running this
-    //! Rust. The stream seeds match `Streams::pass_rng` — the SAME slots the
-    //! wired tail draws on (the vanilla per-pass re-seed from the raw seed).
+    //! is derived from an independent Python reference of the C# Knuth
+    //! `UnifiedRandom` (`UnifiedRandom.cs:23-60/67-88/120-141`, the same stream
+    //! the decompiled class was transcribed from) fed through the verbatim C#
+    //! roll logic — NOT from running this Rust. The stream seeds match
+    //! `Streams::pass_rng` — the SAME slots the wired tail draws on (the vanilla
+    //! per-pass `UnifiedRandom(seed)` re-seed).
     use super::*;
     
 
     /// The per-pass stream the wired tail draws on (`Streams::pass_rng`): the
-    /// raw seed, with the seed-0 xorshift guard mirrored from `pass_state`.
+    /// raw seed through the C# Knuth generator (`UnifiedRandom(0)` is valid).
     fn stream(seed: u64) -> Rng {
-        Rng(if seed == 0 { 0x2545_F491_4F6C_DD1D } else { seed })
+        Rng(seed)
     }
 
     #[test]
@@ -341,16 +341,16 @@ mod tests {
         // four distinct forest rolls, corrupt, jungle, snow, hallow, crimson,
         // desert, ocean, mushroom, underworld.
         let s = randomize_backgrounds(&mut stream(42));
-        assert_eq!(s.forest, [10, 71, 9, 4]);
-        assert_eq!(s.corrupt, 2);
-        assert_eq!(s.jungle, 6);
-        assert_eq!(s.snow, 31);
-        assert_eq!(s.hallow, 0);
-        assert_eq!(s.crimson, 1);
+        assert_eq!(s.forest, [9, 71, 10, 73]);
+        assert_eq!(s.corrupt, 1);
+        assert_eq!(s.jungle, 1);
+        assert_eq!(s.snow, 41);
+        assert_eq!(s.hallow, 1);
+        assert_eq!(s.crimson, 3);
         assert_eq!(s.desert, 0);
-        assert_eq!(s.ocean, 3);
-        assert_eq!(s.mushroom, 1);
-        assert_eq!(s.underworld, 2);
+        assert_eq!(s.ocean, 6);
+        assert_eq!(s.mushroom, 2);
+        assert_eq!(s.underworld, 1);
         // The four forest styles are pairwise distinct (the while re-rolls).
         for i in 0..4 {
             for j in (i + 1)..4 {
@@ -373,8 +373,8 @@ mod tests {
     fn w4_g71_randomize_tree_style_seed42_large_matches_the_reference() {
         // pass_rng("RandomizeTreeStyle"), seed 42, width 8400 (the else arm).
         let (tree_x, tree_style) = randomize_tree_style(&mut stream(42), 8400);
-        assert_eq!(tree_x, [850, 4193, 7316]);
-        assert_eq!(tree_style, [0, 5, 4, 2]);
+        assert_eq!(tree_x, [2523, 3295, 5356]);
+        assert_eq!(tree_style, [3, 1, 4, 2]);
         // The dividers sit inside their ±15% bands around the quartiles.
         let w = 8400.0;
         assert!((tree_x[0] as f64) >= w * 0.25 - w * 0.15 && (tree_x[0] as f64) < w * 0.25 + w * 0.15);
@@ -386,9 +386,9 @@ mod tests {
     fn w4_g71_randomize_tree_style_small_arm_pins_two_dividers() {
         // width 4200: treeX[1]/[2] pin to maxTilesX, only two styles roll.
         let (tree_x, tree_style) = randomize_tree_style(&mut stream(42), 4200);
-        assert_eq!(tree_x, [1060, 4200, 4200]);
-        assert_eq!(tree_style[0], 5);
-        assert_eq!(tree_style[1], 2);
+        assert_eq!(tree_x, [2453, 4200, 4200]);
+        assert_eq!(tree_style[0], 0);
+        assert_eq!(tree_style[1], 3);
         // The unused slots stay 0 (the C# never writes them).
         assert_eq!(tree_style[2], 0);
         assert_eq!(tree_style[3], 0);
@@ -406,11 +406,11 @@ mod tests {
             8400,
             [0; 4],
         );
-        assert_eq!(c.cave_back_x, [850, 4193, 7316, 0]);
-        assert_eq!(c.cave_back_style, [6, 3, 4, 2]);
+        assert_eq!(c.cave_back_x, [2523, 3295, 5356, 0]);
+        assert_eq!(c.cave_back_style, [4, 1, 2, 5]);
         assert_eq!(c.ice_back_style, 2);
         assert_eq!(c.hell_back_style, 0);
-        assert_eq!(c.jungle_back_style, 0);
+        assert_eq!(c.jungle_back_style, 1);
         // The four cave styles are pairwise distinct.
         for i in 0..4 {
             for j in (i + 1)..4 {
@@ -428,11 +428,11 @@ mod tests {
             512,
             [0; 4],
         );
-        assert_eq!(c.cave_back_x, [61, 262, 423, 0]);
-        assert_eq!(c.cave_back_style, [6, 3, 4, 2]);
+        assert_eq!(c.cave_back_x, [153, 200, 326, 0]);
+        assert_eq!(c.cave_back_style, [4, 1, 2, 5]);
         assert_eq!(c.ice_back_style, 2);
         assert_eq!(c.hell_back_style, 0);
-        assert_eq!(c.jungle_back_style, 0);
+        assert_eq!(c.jungle_back_style, 1);
     }
 
     #[test]
@@ -446,14 +446,14 @@ mod tests {
             4200,
             [0; 4],
         );
-        assert_eq!(c.cave_back_x, [1060, 4200, 4200, 0]);
-        assert_eq!(c.cave_back_style[0], 5);
+        assert_eq!(c.cave_back_x, [2453, 4200, 4200, 0]);
+        assert_eq!(c.cave_back_style[0], 1);
         assert_eq!(c.cave_back_style[1], 4);
         assert_eq!(c.cave_back_style[2], 0);
         assert_eq!(c.cave_back_style[3], 0);
-        assert_eq!(c.ice_back_style, 2);
-        assert_eq!(c.hell_back_style, 2);
-        assert_eq!(c.jungle_back_style, 0);
+        assert_eq!(c.ice_back_style, 0);
+        assert_eq!(c.hell_back_style, 0);
+        assert_eq!(c.jungle_back_style, 1);
     }
 
     #[test]

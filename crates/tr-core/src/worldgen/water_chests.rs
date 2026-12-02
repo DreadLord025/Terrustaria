@@ -221,7 +221,7 @@ mod tests {
         pass_water_chests(
             &mut world, &mut gv, 20.0, 50.0, ChestSeedFlags::default(), false, &mut rng, None,
         );
-        assert_eq!(rng.0, 0x5EED, "the size guard draws nothing");
+        assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
     }
 
     #[test]

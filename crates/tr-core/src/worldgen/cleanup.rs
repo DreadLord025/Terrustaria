@@ -1324,6 +1324,11 @@ fn poo_scatter(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
 pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut Streams, opts: &GenOptions) {
     let ws = gv.layers().world_surface;
     let rock_layer = gv.layers().rock_layer;
+    // A1-1: ONE FinalCleanup pass stream for the whole body (the C#
+    // `genRand` at `:22141-22490` is a single per-pass UnifiedRandom). The
+    // surface-desert head gate and the poo scatter draw from it in order; the
+    // stashed continuation feeds `step_seed_finish`.
+    let mut fc_rng = streams.pass_rng();
     // `:22143` — `Main.tileSolid[484] = false` is a load-order poke the port's
     // tile data does not model (the `desert.rs` precedent, module doc).
     // `:22144` — the wall-hole fill over the surface band.
@@ -1336,7 +1341,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
         let active = crate::seeds::active_secret_seed_count(opts.micro_flags, opts.flags);
         super::micro_surface::surface_is_desert(
             world,
-            &mut streams.pass_rng(),
+            &mut fc_rng,
             ws,
             opts.micro_flags,
             active,
@@ -1344,15 +1349,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     }
     // `:22150-22378` — the whole-world sweep.
     final_cleanup_sweep(world, ws, rock_layer, opts);
-    // `:22379-22422` — the poo-668 scatter. ONE `pass_rng("Final Cleanup")`
-    // instance threads through the whole pass tail (research-88 §6.4 stream
-    // note): the C# `genRand` is a single per-pass UnifiedRandom, so the
-    // ShimmerCleanUp ellipse jitter (`:34753`) CONTINUES the scatter's
-    // sequence — a fresh `pass_rng` at the cleanup call would replay the
-    // scatter's draws instead. (The flag-gated Finish* hosts draw their own
-    // name-seeded streams — the recorded M5-SEED-1 deviation; on a classic
-    // world nothing draws between the scatter and the cleanup.)
-    let mut fc_rng = streams.pass_rng();
+    // `:22379-22422` — the poo-668 scatter, continuing the pass stream above.
     poo_scatter(world, &mut fc_rng, opts);
     // Matrix-88 §6.4 stream note (a): stash the scatter's Rng so the
     // ShimmerCleanUp compose-hunk at `step_seed_finish`'s tail CONTINUES the

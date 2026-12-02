@@ -502,12 +502,11 @@ fn centre_strip_arm(world: &mut World, rng: &mut Rng, i: i32, j: i32, flags: See
 
 /// `WorldGen.NotTheBees` (`WorldGen.cs:25107-25360`): the hive-cluster world
 /// conversion. Draws exclusively on `pass_rng("NotTheBees")`.
-pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, streams: &mut Streams, opts: &GenOptions) {
+pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
     if flags.contains(SeedFlags::SKYBLOCK) || !flags.contains(SeedFlags::NOT_THE_BEES) {
         return;
     }
-    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
     let lava_line = gv.lava_line;
     let remix = flags.contains(SeedFlags::REMIX);
@@ -522,7 +521,7 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, streams: &mut Stream
     // `>= Right` true.
     for i in 5..width - 5 {
         for j in 5..height - 180 {
-            not_the_bees_cell(world, &mut rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual);
+            not_the_bees_cell(world, rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual);
         }
     }
 }
@@ -1150,13 +1149,12 @@ fn spider_wall_search(world: &mut World, rng: &mut Rng) {
 /// DST spider-web arm, the surface strip and `OverGrownDungeon`. Draws
 /// exclusively on `pass_rng("FinishNotTheBees")`; the tree-growth bridge
 /// seeds one `UnifiedRandom` from that stream (the module note).
-pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, streams: &mut Streams, opts: &GenOptions) {
+pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
     // `:25390-25393` — the seed/skyblock gate.
     if !flags.contains(SeedFlags::NOT_THE_BEES) || flags.contains(SeedFlags::SKYBLOCK) {
         return;
     }
-    let mut rng = streams.pass_rng();
     // The tree-growth bridge (the module note): one UnifiedRandom seeded from
     // the host stream, shared by the surface strip + OverGrownDungeon.
     let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);
@@ -1182,26 +1180,26 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, streams: &mut
     }
     // `:25407-25435` — the FTW+NTB spider-wall remover search loops.
     if ftw && !tenth {
-        spider_wall_search(world, &mut rng);
+        spider_wall_search(world, rng);
     }
     // `:25436-25630` — the main conversion sweep.
     for m in 25..width - 25 {
         for n in 25..height - 25 {
-            finish_cell(world, &mut rng, m, n, cloud_row, lava_line, flags);
+            finish_cell(world, rng, m, n, cloud_row, lava_line, flags);
         }
     }
     // `:25632-25752` — the DST spider-web arm (the noSpiderCaves short-list
     // veto reads the micro flags).
     if dst && !remix && !no_spider_caves_actually(opts.micro_flags, flags) {
-        dst_surface_seeds(world, &mut rng, flags);
-        dst_cobwebs(world, &mut rng);
+        dst_surface_seeds(world, rng, flags);
+        dst_cobwebs(world, rng);
     }
     // `:25754-25791` — the surface strip.
-    surface_strip(world, &mut rng, &mut tree_rng, cloud_row, remix);
+    surface_strip(world, rng, &mut tree_rng, cloud_row, remix);
     // `:25792` — tileSolid[379] = true (the boot table already carries it).
     // `:25793-25796` — OverGrownDungeon (!remix).
     if !remix {
-        over_grown_dungeon(world, &mut rng, &mut tree_rng);
+        over_grown_dungeon(world, rng, &mut tree_rng);
     }
 }
 
@@ -1251,7 +1249,7 @@ mod tests {
         wall(&mut w, 100, 70, WALL_MUD);
         let before = w.tiles.clone();
         let o = opts(0);
-        let s = &mut Streams::new(7);
+        let s = &mut Streams::new(7).pass_rng();
         not_the_bees(&mut w, &gv(100), s, &o);
         finish_not_the_bees(&mut w, &gv(100), s, &o);
         assert_eq!(w.tiles, before, "a classic world reads no NTB flag");
@@ -1264,7 +1262,7 @@ mod tests {
         put(&mut w, 100, 70, TILE_JUNGLE_GRASS);
         let before = w.tiles.clone();
         let o = opts(SeedFlags::NOT_THE_BEES | SeedFlags::SKYBLOCK);
-        let s = &mut Streams::new(7);
+        let s = &mut Streams::new(7).pass_rng();
         not_the_bees(&mut w, &gv(100), s, &o);
         finish_not_the_bees(&mut w, &gv(100), s, &o);
         assert_eq!(w.tiles, before, "skyblock skips the conversion");
@@ -1278,7 +1276,7 @@ mod tests {
         put(&mut w, 450, 120, TILE_VINES);
         put(&mut w, 451, 120, TILE_VINE_FLOWERS);
         let o = opts(SeedFlags::NOT_THE_BEES);
-        not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 120)].kind, TILE_JUNGLE_VINES);
         assert_eq!(w.tiles[w.index(451, 120)].kind, TILE_JUNGLE_VINES);
     }
@@ -1290,7 +1288,7 @@ mod tests {
         let mut w = air(900, 400, 100.0, 180.0);
         put(&mut w, 450, 120, TILE_SLUSH);
         let o = opts(SeedFlags::NOT_THE_BEES);
-        not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 120)].kind, TILE_HONEY_BLOCK);
     }
 
@@ -1301,7 +1299,7 @@ mod tests {
         let mut w = air(900, 400, 100.0, 180.0);
         put(&mut w, 450, 120, TILE_DIRT);
         let o = opts(SeedFlags::NOT_THE_BEES);
-        not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 120)].kind, TILE_MUD);
     }
 
@@ -1315,7 +1313,7 @@ mod tests {
         put(&mut w, 450, 120, TILE_GRASS); // above lava line 300
         put(&mut w, 450, 350, TILE_GRASS); // below lava line 300
         let o = opts(SeedFlags::NOT_THE_BEES);
-        not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 120)].kind, TILE_JUNGLE_GRASS);
         assert_eq!(w.tiles[w.index(450, 350)].kind, 70);
     }
@@ -1328,7 +1326,7 @@ mod tests {
         wall(&mut w, 450, 120, WALL_GRASS);
         wall(&mut w, 450, 130, 1); // stone wall, above num2 = (300+400-180)/2 = 260
         let o = opts(SeedFlags::NOT_THE_BEES);
-        not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 120)].wall, WALL_JUNGLE);
         assert_eq!(w.tiles[w.index(450, 130)].wall, WALL_HIVE);
     }
@@ -1346,7 +1344,7 @@ mod tests {
         let c = w.index(450, 120);
         w.tiles[c].liquid = 100; // centre strip (0.4*900 < 450 < 0.6*900)
         let o = opts(SeedFlags::NOT_THE_BEES);
-        not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[i].liquid_kind(), LiquidKind::Honey);
         assert_eq!(w.tiles[c].liquid_kind(), LiquidKind::Water);
     }
@@ -1359,7 +1357,7 @@ mod tests {
         put(&mut w, 450, 120, TILE_HELLSTONE_BRICK);
         put(&mut w, 450, 130, TILE_SPIKES);
         let o = opts(SeedFlags::NOT_THE_BEES | SeedFlags::FOR_THE_WORTHY | SeedFlags::NO_TRAPS);
-        finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 120)].kind, TILE_CRISPY_HONEY);
         assert_eq!(w.tiles[w.index(450, 130)].kind, TILE_WOODEN_SPIKES);
     }
@@ -1373,7 +1371,7 @@ mod tests {
         // at y=350 is well below it (the ±2 jitter cannot reach).
         put(&mut w, 450, 350, TILE_IRON);
         let o = opts(SeedFlags::NOT_THE_BEES);
-        finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(3), &o);
+        finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(3).pass_rng(), &o);
         assert_eq!(w.tiles[w.index(450, 350)].kind, TILE_DIRT);
     }
 
@@ -1393,7 +1391,7 @@ mod tests {
                 }
             }
             let o = opts(SeedFlags::NOT_THE_BEES | SeedFlags::FOR_THE_WORTHY);
-            finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(seed), &o);
+            finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(seed).pass_rng(), &o);
             w
         };
         let a = build(0xBEE);
@@ -1416,7 +1414,7 @@ mod tests {
             }
         }
         let o = opts(SeedFlags::NOT_THE_BEES);
-        finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(0xBEE), &o);
+        finish_not_the_bees(&mut w, &gv(300), &mut Streams::new(0xBEE).pass_rng(), &o);
         let spider_left = w.tiles.iter().filter(|t| t.wall == WALL_SPIDER).count();
         assert_eq!(spider_left, 300 * 50, "no FTW flag, no remover search");
     }

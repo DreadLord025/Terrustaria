@@ -185,12 +185,11 @@ fn place_explosives(world: &mut World, x: i32, y: i32) {
 /// world's trap re-wiring — hearts become life-crystal boulders, unwired
 /// statues grow pressure plates on red wires, unwired trapped chests grow
 /// explosives, and the leftover plate-chests become plain chests.
-pub(crate) fn finish_no_traps(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
+pub(crate) fn finish_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
     if !flags.contains(SeedFlags::NO_TRAPS) {
         return;
     }
-    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
     let tenth = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
     let remix = flags.contains(SeedFlags::REMIX);
@@ -225,7 +224,7 @@ pub(crate) fn finish_no_traps(world: &mut World, streams: &mut Streams, opts: &G
                             || (t.kind == TILE_PLATE_CHEST && (t.frame_x == 144 || t.frame_x == 162)))
                 });
             if gate {
-                statue_chest_cell(world, &mut rng, i, j, tenth, remix);
+                statue_chest_cell(world, rng, i, j, tenth, remix);
             }
             // `:26114/:26180-26183` — the row-skip: the `else` binds to the
             // 467 test, so a statue cell skips a row too, and a 467 cell
@@ -401,7 +400,7 @@ mod tests {
         framed(&mut w, 100, 100, TILE_HEART, 0, 0);
         put(&mut w, 120, 120, TILE_STATUE);
         let before = w.tiles.clone();
-        finish_no_traps(&mut w, &mut Streams::new(7), &opts(0));
+        finish_no_traps(&mut w, &mut Streams::new(7).pass_rng(), &opts(0));
         assert_eq!(w.tiles, before, "a classic world reads no NO_TRAPS flag");
         assert!(!wire_at(&w, 100, 100) && !wire_at(&w, 120, 120), "no wire draws");
     }
@@ -472,7 +471,7 @@ mod tests {
         framed(&mut w, 101, 101, TILE_PLATE_CHEST, 162, 18);
         framed(&mut w, 150, 150, TILE_PLATE_CHEST, 144, 0);
         set_wire(&mut w, 151, 151); // the second chest's 2×2 carries a wire
-        finish_no_traps(&mut w, &mut Streams::new(7), &opts(SeedFlags::NO_TRAPS));
+        finish_no_traps(&mut w, &mut Streams::new(7).pass_rng(), &opts(SeedFlags::NO_TRAPS));
         assert_eq!(kind_at(&w, 100, 100), TILE_CHEST);
         assert_eq!(w.tiles[w.index(100, 100)].frame_x, 36);
         assert_eq!(w.tiles[w.index(101, 100)].frame_x, 54);
@@ -496,7 +495,7 @@ mod tests {
                 }
             }
         }
-        finish_no_traps(&mut w, &mut Streams::new(7), &opts(SeedFlags::NO_TRAPS));
+        finish_no_traps(&mut w, &mut Streams::new(7).pass_rng(), &opts(SeedFlags::NO_TRAPS));
         assert!(wire_at(&w, 100, 100), "the statue cell wires");
         assert_eq!(kind_at(&w, 100, 100), TILE_STATUE, "no plate replaces the statue");
     }

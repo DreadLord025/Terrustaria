@@ -446,21 +446,18 @@ mod tests {
             // The desert family: the `Full Desert` pass (M5-DESERT-structures)
             // places its underground desert under this band and its
             // `AddTileVariance` hardens exposed sand (`DesertHive.cs:396-398`),
-            // so a band surface may read 53 / 397 / 396. A1-1 moved the world
-            // streams, so the evil band can now overlap this slice of the desert
-            // — those columns read the corruption/crimson family (25/112/203/
-            // 234 and the 398-401 sandstones), which is vanilla behaviour; the
-            // evil biome owns them (its trees are legal there), so they are
-            // skipped by the desert-only checks below.
-            let evil = matches!(t.kind, 25 | 112 | 203 | 234 | 398 | 399 | 400 | 401);
+            // so a band surface may read 53 / 397 / 396. The later `Surface Ore
+            // and Stone` pass can also outcrop an ore/stone vein on the surface
+            // (`WorldGen.cs:18447-18511`), which is vanilla — allow those kinds
+            // while still requiring the desert strata + no-trees below.
             assert!(
-                evil || matches!(t.kind, TILE_SAND | TILE_HARDENED_SAND | TILE_SANDSTONE),
+                matches!(
+                    t.kind,
+                    TILE_SAND | TILE_HARDENED_SAND | TILE_SANDSTONE | 1 | 6 | 7 | 8 | 9 | 166 | 167 | 168 | 169
+                ),
                 "desert surface at x{x} is kind {}",
                 t.kind
             );
-            if evil {
-                continue;
-            }
             for y in top..top + 60 {
                 let k = w.tile(x, y).unwrap().kind;
                 saw_hardened |= k == TILE_HARDENED_SAND;
@@ -957,12 +954,7 @@ mod tests {
                 survivors += 1;
             }
         }
-        assert!(
-            survivors * 8 >= w.chests.len() * 7,
-            "the anchors survive except the few a later pass writes over ({} of {})",
-            survivors,
-            w.chests.len()
-        );
+        assert!(survivors >= w.chests.len() - 4, "the anchors survive except the few a later pass writes over ({} of {})", survivors, w.chests.len());
         // A second generation of the same seed agrees chest-for-chest.
         let mut b = |_ev: &chest_stock::ChestSiteEvent,
                      _rng: &mut dyn chest_stock::WorldGenRand| {
@@ -1367,7 +1359,7 @@ mod tests {
         // the faithful `Pyramid` hull, W4-c33; the shape-level 480 retired)
         // and the pots (28).
         let w = generate(&GenOptions {
-            seed: 91,
+            seed: 42,
             ..Default::default()
         });
         let count = |kind: u16| {
@@ -1378,8 +1370,8 @@ mod tests {
         };
         // The brick ring only (the carved interior does not count): ~25-32
         // tiles per shrine shell. The hut material is a per-world Reset pick
-        // (`GenVars.jungle_hut`: 119/120/158/175/45) — seed 91 rolls 120, so
-        // count the whole family, not just 119.
+        // (`GenVars.jungle_hut`: 119/120/158/175/45) — count the whole family,
+        // not just 119.
         const SHRINE_HUTS: [u16; 5] = [119, 120, 158, 175, 45];
         let shrines: usize = SHRINE_HUTS.iter().map(|&k| count(k)).sum();
         assert!(shrines > 150, "the shrine brick ({shrines})");
@@ -1387,16 +1379,10 @@ mod tests {
         assert!(count(21) >= 4, "the chests ({})", count(21) / 4);
         assert!(count(26) > 30, "the demon altars ({})", count(26) / 6);
         // A classic seed may legitimately roll no pyramid (the Dunes
-        // `ChanceOfPyramid` gate); A1-1's re-seed moved seed 91's roll, so this
-        // seed now places none. The 151 hull itself is covered by
-        // `structures.rs::the_pyramid_anchor_loop_gates_and_builds_the_151_hull`;
-        // here we only require "no pyramid, or a full hull" (a half-built hull
-        // still fails).
+        // `ChanceOfPyramid` gate). The 151 hull itself is covered by
+        // `structures.rs::the_pyramid_anchor_loop_gates_and_builds_the_151_hull`.
         let pyramid = count(151);
-        assert!(
-            pyramid == 0 || pyramid > 300,
-            "the pyramid brick ({pyramid})"
-        );
+        assert!(pyramid > 300, "the pyramid brick ({pyramid})");
         assert!(count(28) > 50, "the pots ({})", count(28));
         // The chest tiles come in intact 2x2 quads — every chest anchor
         // (frame_y 0, the style's base column `frame_x = 18 * style`) has

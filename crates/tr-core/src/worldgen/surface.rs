@@ -4941,7 +4941,7 @@ mod d105_tests {
         let mut bloomed = false;
         for seed in 0..40u32 {
             let mut w2 = w.clone();
-            let mut rng = Rng::from_seed(seed);
+            let mut rng = Rng::from_seed(seed as u64);
             mature_the_herb_plants(&mut w2, 10.0, &mut rng);
             if w2.tile(50, 40).is_some_and(|t| t.kind == 84) {
                 bloomed = true;

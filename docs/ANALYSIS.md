@@ -14727,13 +14727,14 @@ The scaffold wraps the already-landed passes in the vanilla pipeline shape
   from there.
 - **Determinism, proven (reproducible), frozen (algorithm).** Vanilla gives every pass a fresh
   `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:497`) вЂ” pass streams are
-  independent, which is what makes its fixed chain insertion-safe. Since A1-1
-  the port mirrors that exactly: `Streams::pass_rng()` is `Rng(seed)` — the raw
-  world seed, with no `fnv1a64(name)` mix and no shared `rng`/`drng`/`srng`
-  ledgers — so every pass starts the identical seed-keyed sequence and a new
-  pass slots between existing steps without shifting any other pass's draws
-  (the port's xorshift64 core stands in for vanilla's Knuth `UnifiedRandom`;
-  that algorithm deviation is fixed). Two pins with distinct meanings: `worldgen/world_hash.rs` ports
+  independent, which is what makes its fixed chain insertion-safe. Since the
+  A1-1 rework the port mirrors that exactly: `Streams::pass_rng()` is the C#'s
+  own Knuth subtractive `UnifiedRandom(seed)` (`PassRng` in `worldgen/noise.rs`),
+  re-seeded from the raw `int` world seed — no `fnv1a64(name)` mix and no shared
+  `rng`/`drng`/`srng` ledgers — so every pass starts the identical seed-keyed
+  C# sequence and a new pass slots between existing steps without shifting any
+  other pass's draws. The Reset fragments share one Reset stream and FinalCleanup
+  threads one stream (see "The per-pass stream model" below). Two pins with distinct meanings: `worldgen/world_hash.rs` ports
   `WorldGenerator.HashWorld` (`:517-545`) вЂ” the per-column
   `rotl13(h)*5 + 3864292196` FNV fold over every stored `Tile` field. The
   **algorithm** (the fold constants and their order) is frozen by
@@ -17190,22 +17191,41 @@ dungeon passes (M5-BIOME-2's and M5-DUNGEON's rows).
   world contract: `underground jungle trees` runs before `lihzahrd
   temple` вЂ” vanilla runs the temple (`:15834`) first вЂ” and `jungle
   shrines` (`:15977`) likewise precede it in the port.
-- **The per-pass stream model (A1-1, 2026-12-02)**: every faithful pass draws
-  from its own `Streams::pass_rng() = Rng(seed)` -- the raw world seed, in the
-  port's xorshift64 core. This is the exact vanilla seeding topology
-  (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(this._seed)` before
-  every pass): every pass starts the identical seed-keyed sequence, there is no
-  name-derived seed and no shared cross-pass `rng`/`drng`/`srng` stream, so
-  inserting a pass shifts no other pass's draws. (Earlier phases had used
-  `Rng(seed ^ fnv1a64(name))` plus three shared streams as a stand-in; A1-1
-  removed both, and the passes that rode `rng`/`drng`/`srng` now start a fresh
-  seed-keyed stream each, exactly like vanilla. All generated worlds moved by
-  design; `world_hash.rs`'s `SEED42_512`/`DEFAULT_WORLD` were re-pinned.)
-- **`jungle_origin_x` is drawn in `plan biome spans`** вЂ” the port's Reset
+- **The per-pass stream model (A1-1, 2026-12-02, rework)**: every faithful pass
+  draws from its own `Streams::pass_rng()` -- the C#'s **own Knuth subtractive**
+  `UnifiedRandom(seed)` (`tr_core::UnifiedRandom`, wrapped by
+  `worldgen::noise::PassRng`), seeded with the C# `int` world seed
+  (`WorldGenerator.cs:386`; `seed as u32 as i32`). This is the exact vanilla
+  model (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(this._seed)`
+  before every pass): every pass starts the identical seed-keyed sequence, there
+  is no name-derived seed and no shared cross-pass `rng`/`drng`/`srng` stream,
+  so inserting a pass shifts no other pass's draws. The draw helpers are the C#
+  shapes (`range` = `Next(min,max)`, `chance(n)` = `Next(n)==0`, `next_f64` =
+  `NextDouble`); the old xorshift core now feeds only the wind walk. Earlier
+  phases used `Rng(seed ^ fnv1a64(name))` + three shared streams and then an
+  xorshift stand-in; the rework removed both. `world_hash.rs`'s
+  `SEED42_512`/`DEFAULT_WORLD` were re-pinned.
+- **RNG topology (A1-1)**: the Reset fragments draw on ONE Reset stream in C#
+  order -- `reset_genvars` produces jungleHut/crimsonLeft/the hell-chest
+  shuffle/the jungle origin/the snow origins/the beach anchors
+  (`WorldGen.cs:11167/11216/11246/11341/11378/11415`), and
+  `step_terrain_height_map` / `step_plan_biome_spans` consume the published
+  values instead of re-drawing from word 0. `FinalCleanup` is ONE stream:
+  `cleanup::final_cleanup` (surface-desert gate + poo scatter) stashes it in
+  `GenVars.final_cleanup_rng`, and `step_seed_finish` threads that continuation
+  through the `Finish*` / NTB / `FinalizeSecretSeeds` tails and ShimmerCleanUp.
+  `step_dunes` draws its dual-dungeon setup, `Count` and dune/pyramid walk on one
+  stream. (`step_terrain_fill`'s water/lava anchors are `TerrainPass` draws
+  (`TerrainPass.cs:211-216`), a separate pass with its own
+  `UnifiedRandom(seed)`, so they correctly ride the Terrain pass stream, not the
+  Reset stream.) The C# algorithm is proven by
+  `pipeline::tests::test_pass_rng_matches_the_csharp_knuth_unified_random`
+  against an independent Python transcription of `UnifiedRandom.cs`.
+- **`jungle_origin_x` is drawn in `reset_genvars`** вЂ” the port's Reset
   stand-in: the C# draws the jungle origin in `Reset`
   (`WorldGen.cs:11341-11376`), not inside `JunglePass`, so the port draws
-  `width В· Next(15,30) В· 0.01` from a fresh `pass_rng("Jungle")` in the
-  spans step and the pass consumes it without redrawing; `dungeonSide` is
+  `width В· Next(15,30) В· 0.01` on the single Reset stream in `reset_genvars`; the
+  spans step consumes it without redrawing; `dungeonSide` is
   fixed `Right` (the port's dungeon sits right вЂ” the C# `Next(2)` side
   draw is not portable), and the interim `BiomeSpans.jungle_*` band is
   re-derived В±700В·worldSurface around the origin so the four

@@ -574,9 +574,11 @@ mod tests {
             }
             assert!(runs <= 1, "column {x} has {runs} carved runs");
             if runs == 1 {
+                // `top`/`bottom` are independent draws; a `bottom == top + 1`
+                // corridor is 2 rows, which is legal (`for i = top; i <= bottom`).
                 assert!(
-                    (3..=77).contains(&rows),
-                    "column {x} carved {rows} rows outside the 3..=77 corridor"
+                    (1..=77).contains(&rows),
+                    "column {x} carved {rows} rows outside the 1..=77 corridor"
                 );
             }
         }

@@ -1721,7 +1721,7 @@ mod tests {
         w.micro_seeds |= MicroSeedFlags::NO_SURFACE;
         let mut gv = gv_with_lakes(4200);
         let mut rng = Rng(42);
-        let before = rng.0;
+        let before = rng.0.clone();
         assert_eq!(pass_floating_islands(&mut w, &mut gv, &mut rng, 520.0, false), 0);
         assert_eq!(rng.0, before, "the gated pass draws nothing");
 
