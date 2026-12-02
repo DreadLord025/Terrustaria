@@ -37,16 +37,24 @@ use crate::projectile::{DESERT_DJINN_CURSE, Projectile};
 /// `Main.player[(int)ai[0]]`; the port's single player is slot 0 — any
 /// other index reads an inactive slot, the orphan branch, the
 /// `ai_sharknado_bolt` single-player fold).
+///
+/// B2 confirm (review P2): TEST-ONLY adapter. The live path is the
+/// dispatch-110 arm → [`Projectile::ai_djinn_curse`] →
+/// `projectile_ai_101_110::ai_nebula_sphere`; this shim exists so the
+/// module's witnesses keep exercising the real draw order. It is
+/// `#[cfg(test)]` so no production build carries the scratch pool, and
+/// the pool is sized for the arm's ≤13 live bodies instead of
+/// `Main.dust`'s 6001.
+#[cfg(test)]
 pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng: &mut dyn DropRng) {
     if p.kind != DESERT_DJINN_CURSE {
         return;
     }
-    // Review P2 (b2) - ONE aiStyle-107 machine: the live body is
-    // `Projectile::ai_djinn_curse` (the dispatch arm). This entry point is
-    // kept for this module's witnesses only; it delegates with a scratch
-    // dust pool, so the RNG order (gates + NewDust internals) is the live
-    // one, not a second copy.
-    let mut dust = tr_core::particles::DustPool::new();
+    // ONE aiStyle-107 machine: the live body is `Projectile::ai_djinn_curse`
+    // (the dispatch arm). This entry point delegates with a scratch dust
+    // pool, so the RNG order (gates + NewDust internals) is the live one,
+    // not a second copy.
+    let mut dust = tr_core::particles::DustPool::with_slots(64);
     let ctx = tr_core::particles::SpawnCtx {
         game_menu: false,
         game_paused: false,
@@ -122,13 +130,39 @@ mod tests {
         .unwrap()
     }
 
-    /// A seed whose first three `Next(3)` rolls are all 0 (the orbit
-    /// gates pass, the homing tail runs). Found by search — the witness
-    /// pins the gate semantics, not a magic seed.
+    /// A seed whose three 596 orbit gates all pass on the LIVE draw
+    /// pattern. Since the 107 dedup the gates are interleaved with each
+    /// taken dust's six `NewDust` internals (`proj_trail_dust::trail_596`
+    /// `:1318-1332` + `Dust.cs:170-190`), so the gate sits at draws
+    /// 0/7/14 and three *consecutive* `Next(3)` rolls are the wrong
+    /// predicate (that was the pre-dedup shape; it returns seeds whose
+    /// second gate is non-zero and the three homing/flash witnesses then
+    /// never reach the tail). This replays the arm exactly —
+    /// `gate, 6 draws, gate, 6 draws, gate` — on a type-27 dust (no
+    /// ChildSafety, no per-type chain; the first slots sit under every
+    /// pressure band). Found by search — the witness pins the gate
+    /// semantics, not a magic seed.
     fn passing_seed() -> i32 {
-        for seed in 1..10000 {
+        for seed in 1..100_000 {
             let mut r = UnifiedRandom::new(seed);
-            if r.next_range(0, 3) == 0 && r.next_range(0, 3) == 0 && r.next_range(0, 3) == 0 {
+            let mut passed = true;
+            for _ in 0..3 {
+                if r.next_range(0, 3) != 0 {
+                    passed = false;
+                    break;
+                }
+                // The type-27 `Dust.NewDust` internals in port order:
+                // pos.X/pos.Y (`Next(1)`), vel.X/vel.Y (`Next(-20,21)`),
+                // frame.Y (`Next(3)`), scale (`Next(-20,21)`) — one
+                // `Sample()` each.
+                r.next_range(0, 1);
+                r.next_range(0, 1);
+                r.next_range(-20, 21);
+                r.next_range(-20, 21);
+                r.next_range(0, 3);
+                r.next_range(-20, 21);
+            }
+            if passed {
                 return seed;
             }
         }

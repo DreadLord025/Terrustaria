@@ -12707,9 +12707,14 @@ impl Projectile {
         self.pos += self.vel;
         if hit {
             if self.local_ai[1] < 1.0 {
-                self.local_ai[1] += 2.0; // `:32112`
+                self.local_ai[1] += 2.0; // `:18312` (`< 1` gate at `:18310`)
             }
-            self.vel = Vec2::ZERO; // `:32114`
+            // `:18314` — `velocity = Zero`. The C# `:18313` first adds the
+            // COLLISION-RESOLVED velocity (≈ 0 on the blocked axis); the
+            // port probes before the move and cannot know it, so it stops
+            // after the full step — the documented `kill_step`
+            // approximation (a bolt may travel up to `|v|` into the tile).
+            self.vel = Vec2::ZERO;
         }
     }
 
@@ -82434,8 +82439,11 @@ mod b2_projectile_rng_witnesses {
     }
 
     /// H3-2 (review P2) — the 596 `timeLeft < 4` flash spends 10×
-    /// (`SelectRandom(27,6)` + the six `Dust.NewDust` internals) = 70 draws
-    /// on top of the 21-draw orbit ring (`:33642-33650`).
+    /// (`SelectRandom(27,6)` + the six `Dust.NewDust` internals) = 70..80
+    /// draws on top of the 21-draw orbit ring (`:33642-33650`), i.e.
+    /// 91..101 on the live stream; the min-stream below picks type 27 every
+    /// time, so it pins the low end (91). A type-6 pick adds its per-type
+    /// `Next(-10,6)` (`Dust.cs:214-218`).
     #[test]
     fn b2_h3_2_the_596_flash_spends_the_dust_internals() {
         let mut w = world();

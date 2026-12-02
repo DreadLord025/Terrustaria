@@ -596,7 +596,11 @@ pub(crate) fn ai_spore_gas(p: &mut Projectile, local_owner: u8) {
 ///   emitting its six `Dust.NewDust` internals (`:33623`); at timeLeft < 4
 ///   ten `SelectRandom(27, 6)` picks = ten `Next(2)` (`:33644`,
 ///   `Utils.cs:2459-2462`) PLUS each picked dust's six internals
-///   (`:33645-33649`) — 3 + 3×6 + 10×(1+6) = 91 on the flash tick.
+///   (`:33645-33649`) — 3 + 3×6 + 10×(1+6) = **91** on the flash tick
+///   when every pick is type 27. A type-6 pick adds the per-type
+///   `Next(-10, 6)` (`Dust.cs:214-218`, `particles.rs:617-625`), so the
+///   flash tick costs **91..101** on the live stream (the port's witnesses
+///   use a min-stream → all-27 → 91).
 /// - 575: ZERO draws (the AddLight feeds the render layer only).
 ///
 /// This is the ONE aiStyle-107 machine: [`Projectile::ai_djinn_curse`]
@@ -1651,6 +1655,8 @@ mod tests {
     /// to 60x60 around the centre, the damage re-arms (30 / expert 22),
     /// ten SelectRandom(27,6) = Next(2) picks stay on the stream, each
     /// followed by its six `Dust.NewDust` internals (`:33645-33649`).
+    /// The min-stream picks type 27 every time → 91; a live stream's
+    /// type-6 picks add their per-type `Next(-10,6)` (91..101).
     #[test]
     fn w4_d11_107_the_curse_flashes_at_the_end() {
         let w = world();
