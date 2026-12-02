@@ -437,12 +437,19 @@ pub const TEXT_PANEL_BG: [u8; 4] = [44, 57, 105, 178];
 /// (`UICharacterSelect.cs:125`).
 pub const FADED_MOUSE_OVER_BG: [u8; 4] = [73, 94, 171, 255];
 
+/// `FadedMouseOut`'s panel background, `new Color(63, 82, 151) * 0.8f`
+/// (`UICharacterSelect.cs:129-133`, the per-screen twin used by the pack,
+/// workshop and reports screens). XNA byte truncation:
+/// `(50, 65, 120, 204)`.
+pub const FADED_MOUSE_OUT_BG: [u8; 4] = [50, 65, 120, 204];
+
 /// `UITextPanel<T>` (`UITextPanel.cs`): a 9-slice `UIPanel` (default
 /// `BackgroundColor = (63,82,151)*0.7`, `BorderColor = Black`, `UIPanel.cs:18,20`)
 /// plus the large-font label. `text_w` is the caller-measured **unscaled**
 /// string width — `Font.MeasureString(text).X` on the **Death** font when
 /// `large`, the Mouse font otherwise (`UITextPanel.cs:126-131`); every use of
 /// it applies `_textScale` exactly once, like `_textSize` does (`:132`).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextPanelStyle {
     /// `_textScale` (`UITextPanel.cs:12`).
     pub text_scale: f32,
@@ -580,6 +587,35 @@ pub fn draw_text_panel(
         );
         panel_text(r, lookups, false, tx, ty, style.text_scale, white, text);
     }
+}
+
+/// The stateful `UITextPanel` draw for the screens whose C# `FadedMouseOut`
+/// restores a different colour than the ctor default (`UIReportsPage.cs:
+/// 220-223`, `UIResourcePackSelectionMenu.cs:497-500`, `UIResourcePackInfoMenu.
+/// cs:182-185`, `UIWorkshopHub.cs:309-313`). The C# panel's `BackgroundColor`
+/// is a field: it starts at `UIPanel.cs:20`'s `(63,82,151)*0.7`, becomes
+/// `(73,94,171)` while hovered, and settles at `(63,82,151)*0.8` after the
+/// first `FadedMouseOut`. `faded` is that persisted "has left the mouse"
+/// latch; it flips on the hover edge so the pre-hover 0.7 and post-hover 0.8
+/// are both reproduced.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_faded_text_panel(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    style: &TextPanelStyle,
+    text: &str,
+    text_w: f32,
+    faded: &mut bool,
+    mouse: glam::Vec2,
+) {
+    let hover = super::in_rect(mouse, rect);
+    *faded |= hover;
+    let mut resolved = *style;
+    if *faded {
+        resolved.bg = FADED_MOUSE_OUT_BG;
+    }
+    draw_text_panel(r, lookups, rect, &resolved, text, text_w, hover);
 }
 
 // --- UIImageButton -----------------------------------------------------------
@@ -1127,6 +1163,12 @@ mod tests {
         assert_eq!(super::super::color::mul(step1, 0.9), CREATION_SEPARATOR_COLOR);
         // `UIPanel.BackgroundColor = (63, 82, 151) * 0.7f` (`UIPanel.cs:20`).
         assert_eq!(TEXT_PANEL_BG, super::super::color::mul([63, 82, 151, 255], 0.7));
+        // `FadedMouseOut`'s restore is the 0.8 twin (`UIReportsPage.cs:220`).
+        assert_eq!(
+            FADED_MOUSE_OUT_BG,
+            super::super::color::mul([63, 82, 151, 255], 0.8)
+        );
+        assert_eq!(FADED_MOUSE_OUT_BG, [50, 65, 120, 204]);
     }
 
     #[test]

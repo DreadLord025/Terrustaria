@@ -24,6 +24,8 @@
 //! `UIWorkshopHub.cs:295-300`, and the issue indicator's click,
 //! `IssueReportsIndicator.cs:64-68`).
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use glam::Vec2;
 use tr_render::SpriteRenderer;
 
@@ -34,11 +36,30 @@ use crate::assets::Lookups;
 use crate::lang;
 
 /// One `IssueReport` (`DataStructures/IssueReport.cs:5-16`) — the text
-/// plus the sort key (`timeReported`; the port keeps the insertion order,
-/// which IS the time order for a live log).
+/// plus the sort key (`timeReported`). The C# key is `DateTime.Now`; the
+/// port uses a process-global monotonic creation counter, which preserves
+/// the same relative order across every reporter without a wall clock.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
     pub text: String,
+    /// `timeReported` (`IssueReport.cs:11`) - the global creation sequence.
+    pub time_reported: u64,
+}
+
+/// The shared creation clock behind [`Report::time_reported`]. Every
+/// reporter (general + Workshop) allocates from it, so `PopulateLogs`'
+/// `orderby report.timeReported` (`UIReportsPage.cs:144-146`) interleaves
+/// the two logs exactly as they were produced.
+static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+impl Report {
+    /// `new IssueReport(text)` (`IssueReport.cs:9-15`): stamps `timeReported`.
+    pub fn new(text: String) -> Self {
+        Self {
+            text,
+            time_reported: NEXT_REPORT_SEQ.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 /// `GeneralIssueReporter` (`DataStructures/GeneralIssueReporter.cs:5-18`)
@@ -56,7 +77,7 @@ pub struct GeneralIssueReporter {
 impl GeneralIssueReporter {
     /// `AddReport` (`:9-12`) — `new IssueReport(text)` appends.
     pub fn add_report(&mut self, text: String) {
-        self.reports.push(Report { text });
+        self.reports.push(Report::new(text));
     }
 
     /// `GetReports` (`:14-17`) — the live list.
@@ -76,7 +97,7 @@ pub const WORKSHOP_MAX_REPORTS: usize = 1000;
 /// The Workshop reporter's capped append (`AddReport`, `:18-26`) over a
 /// caller-owned log — the ring rule without the Steam events.
 pub fn workshop_add_report(reports: &mut Vec<Report>, text: String) {
-    reports.push(Report { text });
+    reports.push(Report::new(text));
     while reports.len() > WORKSHOP_MAX_REPORTS {
         reports.remove(0);
     }
@@ -84,22 +105,23 @@ pub fn workshop_add_report(reports: &mut Vec<Report>, text: String) {
 
 /// `Main.OpenReportsMenu`'s reporter merge (`Main.cs:52352-52363`):
 /// `Main.IssueReporter` first, then `SocialAPI.Workshop.IssueReporter`
-/// when Steam is live; `PopulateLogs` orders the merged rows by
-/// `timeReported` (a stable sort — the append order already is it).
-/// The port passes only the general log (the `Workshop == null` arm).
+/// when Steam is live; `PopulateLogs` then orders the merged rows by
+/// `timeReported` (an interleaved global order, `UIReportsPage.cs:144-146`).
 pub fn merged_reports(general: &[Report], workshop: Option<&[Report]>) -> Vec<Report> {
     let mut out = general.to_vec();
     if let Some(w) = workshop {
         out.extend_from_slice(w);
     }
+    out.sort_by_key(|r| r.time_reported);
     out
 }
 
 /// `PopulateLogs` (`UIReportsPage.cs:142-184`): the reports ordered by
-/// `timeReported` (a stable sort — the port's Vec order is already the
-/// append order). Empty input draws the initial-message row instead.
+/// `timeReported`. Empty input draws the initial-message row instead.
 pub fn sorted_reports(reports: &[Report]) -> Vec<&Report> {
-    reports.iter().collect()
+    let mut out: Vec<&Report> = reports.iter().collect();
+    out.sort_by_key(|r| r.time_reported);
+    out
 }
 
 /// `ListPadding = 40f` (`UIReportsPage.cs:112`).
@@ -144,13 +166,14 @@ pub fn log_rect(panel: &[f32; 4]) -> [f32; 4] {
     [inner[0], inner[1] + 40.0 - 2.0, inner[2], inner[3] - 40.0]
 }
 
-/// The `UIList` inside the log area: `Width (-10, 1)` when the scrollbar
-/// is detached, `(-25, 1)` when attached (`Recalculate`, `:194`/`:200`),
-/// `Height (0, 1)`, `PaddingRight 20` (`:104-111`). The list's own
-/// `OverflowHidden` clips at its outer rect (`UIList.cs:59`).
+/// The `UIList` inside the log area: `HAlign 0.5`, `Width (-10, 1)` when
+/// the scrollbar is detached, `(-25, 1)` when attached (`BuildPage`,
+/// `:104-112`; `Recalculate`, `:194`/`:200`), `Height (0, 1)`,
+/// `PaddingRight 20`. The list centres inside the log (`UIElement.cs:319`):
+/// x = log.x + 5 detached, log.x + 12.5 attached.
 pub fn list_rect(log: &[f32; 4], scrollbar_attached: bool) -> [f32; 4] {
     let shrink = if scrollbar_attached { 25.0 } else { 10.0 };
-    [log[0], log[1], log[2] - shrink, log[3]]
+    [log[0] + shrink * 0.5, log[1], log[2] - shrink, log[3]]
 }
 
 /// The attached scrollbar: `Height (0, 1)`, `HAlign 1` of the log
@@ -373,6 +396,7 @@ pub fn draw_screen(
     screen: Vec2,
     reports: &[Report],
     scroll: f32,
+    back_faded: &mut bool,
     mouse: Vec2,
 ) {
     let container = container_rect(screen);
@@ -422,16 +446,20 @@ pub fn draw_screen(
         color::tint(LOG_HIGHLIGHT),
     );
 
-    // The rows: wrap each report at the list's inner width (the 20 px
-    // PaddingRight, `:110`), then walk the lattice from the scroll.
+    // The rows: wrap each report at the UIText width. The UIList's inner
+    // width is `list.w - 20` (PaddingRight, `:110`); each report UIText is
+    // another `(-10, 1)` narrower (`:163-172`), so it wraps at
+    // `list.w - 30`. The empty-log message is `Width (0, 1)` of the inner
+    // list (`:147-160`), i.e. `list.w - 20`.
     let rows = sorted_reports(reports);
     let provisional_list = list_rect(&log, false);
-    let wrap_w = provisional_list[2] - 20.0;
+    let report_wrap_w = provisional_list[2] - 30.0;
+    let empty_wrap_w = provisional_list[2] - 20.0;
     let wrapped: Vec<Vec<String>> = if rows.is_empty() {
-        vec![wrap_lines(r, lookups, &lang::text("Workshop.ReportLogsInitialMessage"), 1.0, wrap_w)]
+        vec![wrap_lines(r, lookups, &lang::text("Workshop.ReportLogsInitialMessage"), 1.0, empty_wrap_w)]
     } else {
         rows.iter()
-            .map(|rep| wrap_lines(r, lookups, &rep.text, 1.0, wrap_w))
+            .map(|rep| wrap_lines(r, lookups, &rep.text, 1.0, report_wrap_w))
             .collect()
     };
     let heights: Vec<f32> = wrapped.iter().map(|lines| row_height(lines.len(), lookups)).collect();
@@ -461,14 +489,15 @@ pub fn draw_screen(
                 line_y += text::line_height(lookups);
             }
             // The divider child (`UIImage`, VAlign 1, ScaleToFit,
-            // `:174-181`) — at the row's bottom, full inner width.
+            // `:174-181`) — at the row's bottom, the UIText's own width
+            // (`list.w - 30`).
             if !rows.is_empty() {
                 if let Some(sheet) = lookups.ui_divider {
                     super::push_whole(
                         r,
                         lookups,
                         &sheet,
-                        [list[0], y + h - sheet.height as f32, list[2] - 20.0, sheet.height as f32],
+                        [list[0], y + h - sheet.height as f32, list[2] - 30.0, sheet.height as f32],
                         [1.0; 4],
                     );
                 }
@@ -483,11 +512,22 @@ pub fn draw_screen(
     }
 
     // The Back panel (`UI.Back`, 0.7 large, the faded pair, `:125-134`).
+    // The C# panel starts at the ctor 0.7 and settles at 0.8 after the
+    // first mouse-out (`:220-223`).
     let back = back_rect(&container);
     let label = lang::text("UI.Back");
     let style = super::cards::fat_button_style();
     let w = text::hud_text_width(r, lookups, &label, style.text_scale);
-    uistate::draw_text_panel(r, lookups, back, &style, &label, w, in_rect(mouse, back));
+    uistate::draw_faded_text_panel(
+        r,
+        lookups,
+        back,
+        &style,
+        &label,
+        w,
+        back_faded,
+        mouse,
+    );
 }
 
 /// The renderer-free line count of [`wrap_lines`] — the wheel path's
@@ -566,9 +606,10 @@ mod tests {
         // The log: VAlign 1 of the 536 inner, Height -40, Top -2:
         // y = 242 + 536 - 496 - 2 = 280.
         assert_eq!(log_rect(&p), [562.0, 280.0, 476.0, 496.0]);
-        // Detached list -10, attached -25.
-        assert_eq!(list_rect(&log_rect(&p), false), [562.0, 280.0, 466.0, 496.0]);
-        assert_eq!(list_rect(&log_rect(&p), true), [562.0, 280.0, 451.0, 496.0]);
+        // The HAlign-0.5 list: -10 wide (centred +5) detached, -25 (+12.5)
+        // attached (`UIElement.cs:319`).
+        assert_eq!(list_rect(&log_rect(&p), false), [567.0, 280.0, 466.0, 496.0]);
+        assert_eq!(list_rect(&log_rect(&p), true), [574.5, 280.0, 451.0, 496.0]);
         assert_eq!(scrollbar_rect(&log_rect(&p)), [1018.0, 280.0, 20.0, 496.0]);
         // Back: W 240 centred; y = 230 + 670 - 95 = 805.
         assert_eq!(back_rect(&c), [680.0, 805.0, 240.0, 50.0]);
@@ -611,7 +652,7 @@ mod tests {
         assert!(!back_hit(screen, Vec2::new(800.0, 700.0)));
         // A short log: the list rect scrolls, the bar is detached.
         assert!(wheel_target(screen, Vec2::new(700.0, 400.0), 496.0, 128.0));
-        assert!(!wheel_target(screen, Vec2::new(1030.0, 400.0), 496.0, 128.0));
+        assert!(!wheel_target(screen, Vec2::new(1040.0, 400.0), 496.0, 128.0));
         // Overflowing: the bar attaches and takes the wheel.
         assert!(wheel_target(screen, Vec2::new(1030.0, 400.0), 496.0, 1000.0));
     }
@@ -630,11 +671,27 @@ mod tests {
         assert_eq!(r.get_reports()[0].text, "A resource pack failed to load Music\\Music_1.ogg!");
         // The merge: general first, workshop after; the null-Steam arm
         // passes only the general log.
-        let workshop = vec![Report { text: "w1".into() }];
+        let workshop = vec![Report::new("w1".into())];
         let merged = merged_reports(r.get_reports(), Some(&workshop));
         assert_eq!(merged.len(), 3);
         assert_eq!(merged[2].text, "w1");
         assert_eq!(merged_reports(r.get_reports(), None), r.get_reports());
+    }
+
+    /// `PopulateLogs` (`UIReportsPage.cs:144-146`): the merged reporters
+    /// are re-ordered by `timeReported`, so the two logs interleave by
+    /// creation order rather than concatenating general-then-Workshop
+    /// (K9-15).
+    #[test]
+    fn the_merge_interleaves_by_time_reported() {
+        let w1 = Report::new("w1".into());
+        let mut general = GeneralIssueReporter::default();
+        general.add_report("g1".into());
+        let w2 = Report::new("w2".into());
+        general.add_report("g2".into());
+        let merged = merged_reports(general.get_reports(), Some(&[w1, w2]));
+        let texts: Vec<&str> = merged.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["w1", "g1", "w2", "g2"]);
     }
 
     /// `IssueReportsIndicator`'s state machine (`IssueReportsIndicator.cs:

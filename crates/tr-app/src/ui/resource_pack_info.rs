@@ -34,6 +34,10 @@ pub(crate) struct PackInfoState {
     pub scroll: f32,
     /// `_resourceMenu` (`:17`) — the selection screen Back returns to.
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
+    /// The Back panel's `FadedMouseOut` latch (`:182-185`): false keeps the
+    /// ctor 0.7 until the pointer first enters, then the panel settles at
+    /// the C#-persistent 0.8.
+    pub back_faded: bool,
 }
 
 /// Every static rect of the screen (`BuildPage`, `:40-148`), resolved through
@@ -50,8 +54,9 @@ pub(crate) struct Layout {
     /// The 52 px header block (`:62-68`): name centred, author bottom-left,
     /// version bottom-right (`:69-90`).
     pub header: [f32; 4],
-    /// The divider image — `Top 52`, `SetPadding(6)`, `Width (0, 1)`,
-    /// `ScaleToFit` (`:91-100`).
+    /// The divider image — `Top 52`, full panel-inner width (`SetPadding(6)`
+    /// does not affect `UIImage.DrawSelf`), `Width (0, 1)`, `ScaleToFit`
+    /// (`:91-100`).
     pub divider: [f32; 4],
     /// `_container` — `VAlign 1`, `Height (-74, 1)` of the panel inner
     /// (`:101-109`).
@@ -93,14 +98,14 @@ pub(crate) fn layout(screen: Vec2, desc_h: f32) -> Layout {
     let panel_inner = uistate::inner(panel, [12.0; 4]);
     // `:56-61` — the fill element; `:62-68` — the 52 px header block.
     let header = [panel_inner[0], panel_inner[1], panel_inner[2], 52.0];
-    // `:91-100` — the divider at Top 52, padding 6, ScaleToFit: the image
-    // fits the (width - 12) box keeping the sheet's aspect; the port draws
-    // the sheet stretched to the box width at its own height (the 8x4
-    // divider's aspect is flat — the same convention `char_select` uses).
+    // `:91-100` — the divider at Top 52. `SetPadding(6f)` does NOT inset the
+    // draw: `UIImage.DrawSelf` uses `GetDimensions()`, not the padded inner
+    // rect (`UIImage.cs:70-85`), so the sheet spans the full panel-inner
+    // width at y = inner.Y + 52.
     let divider = [
-        panel_inner[0] + 6.0,
+        panel_inner[0],
         panel_inner[1] + 52.0,
-        panel_inner[2] - 12.0,
+        panel_inner[2],
         4.0,
     ];
     // `:101-109` — _container: HAlign 0.5, VAlign 1, Width (0, 1),
@@ -119,10 +124,18 @@ pub(crate) fn layout(screen: Vec2, desc_h: f32) -> Layout {
         [0.0; 4],
     );
     // `Recalculate` (`:150-168`): the scrollbar attaches while the content
-    // exceeds the view; the list width drops 25 when attached (`:164`).
+    // exceeds the view; the list width drops 25 when attached (`:164`). The
+    // `UIList` is `HAlign 0.5` (`:119-130`), so it centres inside the
+    // container: x = container.x detached, container.x + 12.5 attached
+    // (`UIElement.cs:319`).
     let attached = kit::list_scrollbar_attaches(container[3], desc_h);
     let list_w = container[2] - if attached { 25.0 } else { 0.0 };
-    let list = [container[0], container[1], list_w, container[3]];
+    let list = [
+        container[0] + if attached { 12.5 } else { 0.0 },
+        container[1],
+        list_w,
+        container[3],
+    ];
     let scrollbar = kit::workshop_scrollbar(container);
     // `:137-142` — the Back panel of the ROOT (not the panel).
     let back = kit::workshop_back(root);
@@ -179,7 +192,7 @@ pub(crate) fn resolved_layout(
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    state: &PackInfoState,
+    state: &mut PackInfoState,
     screen: Vec2,
     mouse: Vec2,
 ) {
@@ -248,14 +261,15 @@ pub(crate) fn draw(
         );
     }
 
-    // The Back panel (`:137-147`): 0.7 large, FadedMouseOver/Out.
+    // The Back panel (`:137-147`): 0.7 large, FadedMouseOver/Out. The C#
+    // panel starts at the ctor 0.7 and settles at 0.8 after the first
+    // mouse-out (`:188-192`), so it keeps its own latch.
     let back_text = crate::lang::text("UI.Back");
     let back_w = match &lookups.death_font {
         Some(f) => font_width(f, &back_text, 1.0),
         None => r.text_width(&back_text, 1.0),
     };
-    let hover = crate::ui::in_rect(mouse, l.back);
-    uistate::draw_text_panel(
+    uistate::draw_faded_text_panel(
         r,
         lookups,
         l.back,
@@ -268,7 +282,8 @@ pub(crate) fn draw(
         },
         &back_text,
         back_w,
-        hover,
+        &mut state.back_faded,
+        mouse,
     );
 }
 
@@ -314,6 +329,9 @@ mod tests {
         assert_eq!(l.root, [550.0, 230.0, 500.0, 670.0]);
         // The panel: Height (-110, 1) = 560.
         assert_eq!(l.panel, [550.0, 230.0, 500.0, 560.0]);
+        // The divider spans the full panel-inner width (SetPadding(6) does
+        // not inset `UIImage.DrawSelf`) at inner.Y + 52 (K9-7).
+        assert_eq!(l.divider, [562.0, 294.0, 476.0, 4.0]);
         // A narrow screen clamps to the 300 min (`:46`).
         let l = layout(Vec2::new(300.0, 900.0), 0.0);
         assert_eq!(l.root[2], 300.0);
@@ -322,14 +340,17 @@ mod tests {
 
     /// `Recalculate` (`:150-168`): a short description detaches the bar and
     /// the list keeps the full width; a tall one attaches and drops 25.
+    /// The `HAlign 0.5` list also shifts right by half the shrink (K9-8).
     #[test]
     fn the_scrollbar_attach_branch_flips_the_list_width() {
         let short = layout(Vec2::new(1600.0, 900.0), 10.0);
         assert!(!short.attached);
         assert_eq!(short.list[2], short.container[2]);
+        assert_eq!(short.list[0], short.container[0]);
         let tall = layout(Vec2::new(1600.0, 900.0), 10_000.0);
         assert!(tall.attached);
         assert_eq!(tall.list[2], tall.container[2] - 25.0);
+        assert_eq!(tall.list[0], tall.container[0] + 12.5);
     }
 
     /// `GoBackClick` (`:170-173`): only the Back panel is clickable.

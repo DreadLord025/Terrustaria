@@ -140,6 +140,10 @@ pub(crate) struct ReportsState {
     /// `_menuIdToGoBackTo` — the legacy page Back returns to when the
     /// reports opened over a menu page (`Main.menuMode` at the open).
     pub(crate) back_page: Option<menu::Page>,
+    /// The Back panel's `FadedMouseOut` latch (`UIReportsPage.cs:220-223`):
+    /// false keeps the ctor 0.7 until the pointer first enters, then the
+    /// panel settles at the C#-persistent 0.8.
+    pub(crate) back_faded: bool,
 }
 
 /// The App-side payload of `FrontScreen::Keyboard` — the plan's
@@ -498,6 +502,7 @@ pub(crate) fn next_flow_state(
                             pack: Some(pack.clone()),
                             scroll: 0.0,
                             back: Some(Box::new(current.clone())),
+                            back_faded: false,
                         }
                     })
                 }
@@ -1059,10 +1064,10 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.mouse,
                 );
             }
-            FrontScreen::WorkshopHub(_) => {
+            FrontScreen::WorkshopHub(state) => {
                 // `UIWorkshopHub.Draw` (`:341-345`): the grid, the hover
                 // description, the title, Back/Logs.
-                ui::workshop_hub::draw(d.renderer, d.lookups, d.screen, d.mouse);
+                ui::workshop_hub::draw(d.renderer, d.lookups, state, d.screen, d.mouse);
             }
             FrontScreen::Reports(state) => {
                 // `UIReportsPage.Draw` (`:226-230`, minus the gamepad snap
@@ -1074,6 +1079,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.screen,
                     &state.reports,
                     state.scroll,
+                    &mut state.back_faded,
                     d.mouse,
                 );
             }
@@ -2348,7 +2354,7 @@ impl App {
             vec![line_h]
         } else {
             let list = ui::reports::list_rect(&log, false);
-            let wrap_w = list[2] - 20.0;
+            let wrap_w = list[2] - 30.0;
             reports
                 .iter()
                 .map(|rep| {
@@ -2364,6 +2370,7 @@ impl App {
             scroll,
             back_front,
             back_page,
+            back_faded: false,
         })));
     }
 
@@ -2454,7 +2461,7 @@ impl App {
         // the C# re-wraps on Recalculate; the port approximates with the
         // detached width, documented).
         let list = ui::reports::list_rect(&log, false);
-        let wrap_w = list[2] - 20.0;
+        let wrap_w = list[2] - 30.0;
         let line_h = ui::text::line_height(&self.lookups);
         let Some(FrontScreen::Reports(state)) = self.front.as_mut() else {
             return false;
@@ -3413,6 +3420,7 @@ pub(crate) mod front_flow_tests {
             scroll: 0.0,
             back_front: Some(FrontScreen::WorldSelect),
             back_page: None,
+            back_faded: false,
         };
         let (front, backup, page) = next_flow_state(
             Some(FrontScreen::Reports(Box::new(state))),
@@ -3429,6 +3437,7 @@ pub(crate) mod front_flow_tests {
             scroll: 0.0,
             back_front: None,
             back_page: Some(P::Main),
+            back_faded: false,
         };
         let (front, _, page) = next_flow_state(
             Some(FrontScreen::Reports(Box::new(state))),
@@ -3449,6 +3458,7 @@ pub(crate) mod front_flow_tests {
             scroll: 0.0,
             back_front: Some(FrontScreen::WorldSelect),
             back_page: None,
+            back_faded: false,
         };
         let front = FrontScreen::Reports(Box::new(state));
         let mut app = flow_app(Some(front.clone()), vec![], vec![]);
@@ -4054,6 +4064,7 @@ pub(crate) mod front_flow_tests {
                 pack: None,
                 scroll: 0.0,
                 back: Some(Box::new(parent.clone())),
+                back_faded: false,
             },
         ));
         let (front, backup, page) =
@@ -4177,6 +4188,7 @@ pub(crate) mod front_flow_tests {
         assert_eq!(page, Some(P::Main));
         let parked_hub = FrontScreen::WorkshopHub(Box::new(ui::workshop_hub::HubState {
             back: Some(Box::new(FrontScreen::CharSelect)),
+            ..Default::default()
         }));
         let (front, _, page) =
             next_flow_state(Some(parked_hub), None, None, FlowClick::WorkshopHubBack);
