@@ -28,11 +28,9 @@
 //! 2. `velocity *= 0.95f` (`:24104`), `ai[0]++` (`:24105`), the
 //!    `ai[0] == 180f` kill (`:24106-24109`).
 //! 3. The one-shot `ai[1] == 0f` dust burst (`:24110-24151`): `ai[1] = 1`,
-//!    the dust type / count ladder, the loop. The dust BODIES are SKIPPED
-//!    (no dust layer); the SuperFertilizer's per-dust `Next(3)` type pick
-//!    (`:24132`) is an EXPLICIT `Main.rand` draw at the call site, so it
-//!    STAYS on the stream (the `projectile_ai_misc` convention) — 50 draws
-//!    on the first tick for the 1051 alone.
+//!    the dust type / count ladder, then `projectile_dust::style6_burst`
+//!    (B2-H6-1 — the full `Dust.NewDust` bodies run; the 1051's per-dust
+//!    `Next(3)` type pick (`:24132`) leads each dust's six internals).
 //! 4. `flag3 = Main.myPlayer == owner` (`:24152`); the fertilizer pair
 //!    overrides it to `Main.netMode != 1` (`:24153-24156`) — single-player
 //!    netMode 0, so true.
@@ -47,18 +45,19 @@
 //! (`UpdatePosition` `:20445`, style 6 is NOT on the skip list `:20435`), so
 //! `position += velocity` rides after the AI (the `ai_ice_block` shape).
 //!
-//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
-//! - 10/11/463/1019: ZERO `Main.rand` draws in the arm (the dust burst's
-//!   non-flag loop rolls nothing; the conversion / growth are rand-free at
-//!   this layer — the growth's genRand rides the deferred pass).
-//! - 1051: 50 `Next(3)` draws on the first tick (`ai[1] == 0`), one per
-//!   dust iteration (`:24132`), in loop order. ZERO on every later tick.
+//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`),
+//! per the first-tick burst (`Dust.NewDust` draws pos.X, pos.Y, vel.X,
+//! vel.Y, frame.Y, scale = 6 per dust, `Dust.cs:170-190`):
+//! - 10/11/463: 30 × 6 = 180 draws (`:24128-24134`).
+//! - 1019: 40 × 6 = 240 draws (the fertilizer pair's count, `:24119-24122`).
+//! - 1051: 50 × (1 `Next(3)` + 6 internals) = 350 draws (`:24130-24132`).
+//! - The conversion / growth are rand-free at this layer — the growth's
+//!   genRand rides the deferred pass. ZERO on every later tick.
 //!
-//! CODE-ONLY MODE (W4-d1): the witness tests at the bottom are WRITTEN NOT
-//! RUN (no compiler invoked on this branch); every expected value is
-//! hand-derived from the cited C# lines.
+//! The dust types: 10→20, 11→21, 463→231, 1019→0, 1051→309/0 per pick.
 
 use tr_core::World;
+#[cfg(test)]
 use tr_core::loot::DropRng;
 
 use crate::projectile::{
@@ -81,7 +80,7 @@ fn kill(p: &mut Projectile) {
 pub(crate) fn step(
     p: &mut Projectile,
     world: &mut World,
-    rng: &mut dyn DropRng,
+    dust: &mut crate::projectile_dust::ProjDust<'_>,
     local_owner: u8,
 ) {
     // `:24102-24103` — the SuperFertilizer flag and the fertilizer pair.
@@ -96,12 +95,13 @@ pub(crate) fn step(
     if p.ai[0] == 180.0 {
         kill(p);
     }
-    // `:24110-24151` — the one-shot dust burst.
+    // `:24110-24151` — the one-shot dust burst. B2-H6-1: the full
+    // `Dust.NewDust` BODIES run through `projectile_dust::style6_burst`
+    // (the merge-keep-one twin the d1 note anticipated), so every dust's
+    // six internals ride the same `UpdateProjectiles` stream as the C#.
     if p.ai[1] == 0.0 {
         p.ai[1] = 1.0;
-        // `:24113-24127` — the dust type / count ladder. The type feeds
-        // only the skipped dust; the count drives the loop (and the 1051's
-        // per-dust Next(3) draws).
+        // `:24113-24127` — the dust type / count ladder.
         let mut dust_type: i32 = 10 + p.kind as i32;
         let mut count: i32 = 30;
         if p.kind == VICIOUS_POWDER {
@@ -114,19 +114,7 @@ pub(crate) fn step(
         if flag {
             count = 50; // `:24124-24127`
         }
-        for _ in 0..count {
-            // `:24130-24133` — the SuperFertilizer's per-dust type pick:
-            // the EXPLICIT Next(3) stays on the stream (the dust body and
-            // its NewDust internals are SKIPPED). The non-flag kinds roll
-            // nothing here.
-            if flag {
-                dust_type = if rng.next_range(0, 3) == 0 { 309 } else { 0 };
-            }
-            // `:24134` — Dust.NewDust(...) — SKIPPED (no dust layer).
-            // `:24135-24149` — the flag2 noGravity / scale / velocity
-            // adjustments feed only the skipped dust — SKIPPED.
-            let _ = dust_type;
-        }
+        crate::projectile_dust::style6_burst(p, &*world, dust, dust_type, count, flag, flag2);
     }
     // `:24152-24156` — the owner gate; the fertilizer pair overrides it to
     // `netMode != 1` (single-player netMode 0 → true).
@@ -239,6 +227,39 @@ mod tests {
         CensusRng { ranges: Vec::new() }
     }
 
+    /// A permissive dust ctx over the whole test world (the `projectile.rs`
+    /// `fix15` shape), plus the `ProjDust` seam the rewired `step` now takes.
+    fn dust_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// Run one tick on a fresh scratch dust pool; returns it so a caller can
+    /// inspect the spawned bodies.
+    fn run(
+        p: &mut Projectile,
+        w: &mut World,
+        rng: &mut dyn DropRng,
+    ) -> tr_core::particles::DustPool {
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(w);
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut dust,
+                ctx: &c,
+                rng,
+            };
+            step(p, w, &mut d, 0);
+        }
+        dust
+    }
+
     fn world() -> World {
         World::new("t".into(), 300, 200)
     }
@@ -272,11 +293,11 @@ mod tests {
         let mut p = proj(PURIFICATION_POWDER);
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(p.ai[0], 1.0);
         assert!((p.vel.x - 2.0 * 0.95).abs() < 1e-6, "the 0.95 decay");
         assert_eq!(p.ai[1], 1.0, "the one-shot burst latched");
-        assert!(rng.ranges.is_empty(), "the 10 rolls nothing");
+        assert_eq!(rng.ranges.len(), 180, "the 10 burst: 30 × 6 internals");
     }
 
     #[test]
@@ -287,37 +308,55 @@ mod tests {
         p.ai[1] = 1.0; // past the burst
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(p.ai[0], 180.0);
         assert!(!p.active, "the 180-tick kill");
         assert_eq!(p.time_left, 0);
     }
 
     #[test]
-    fn w4_d1_the_super_fertilizer_burst_draws_50() {
-        // `:24124-24133` — the 1051's first tick: count 50, one Next(3)
-        // per iteration. Every later tick rolls nothing.
+    fn w4_d1_the_super_fertilizer_burst_draws_350() {
+        // `:24124-24134` — the 1051's first tick: count 50, one Next(3)
+        // type pick per dust PLUS the six `Dust.NewDust` internals = 350.
+        // Every later tick rolls nothing.
         let mut p = proj(SUPER_FERTILIZER);
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
-        assert_eq!(rng.ranges.len(), 50, "50 Next(3) draws on the burst");
-        assert!(rng.ranges.iter().all(|&(a, b)| (a, b) == (0, 3)));
+        let dust = run(&mut p, &mut w, &mut rng);
+        assert_eq!(rng.ranges.len(), 350, "50 × (1 pick + 6 internals)");
+        assert_eq!(rng.ranges[0], (0, 3), "the type pick leads each dust");
         rng.ranges.clear();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert!(rng.ranges.is_empty(), "no draws after the one-shot burst");
+        // The Census returns min (0) for the pick, so the `== 0` arm → 309.
+        let typed: Vec<i32> = dust
+            .slots()
+            .iter()
+            .filter(|d| d.active)
+            .map(|d| d.dust_type)
+            .collect();
+        assert_eq!(typed.len(), 50, "50 SuperFertilizer dust bodies");
+        assert!(typed.iter().all(|&t| t == 309), "pick 0 → type 309");
     }
 
     #[test]
-    fn w4_d1_the_fertilizer_burst_draws_nothing() {
-        // `:24119-24123` — the 1019's count is 40 but flag is false, so the
-        // loop rolls nothing (the Next(3) is flag-gated).
+    fn w4_d1_the_fertilizer_burst_draws_240() {
+        // `:24119-24134` — the 1019's count is 40 and flag is false (no
+        // per-dust pick), so 40 × 6 NewDust internals = 240 draws.
         let mut p = proj(FERTILIZER);
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
-        assert!(rng.ranges.is_empty(), "the 1019 burst rolls nothing");
+        let dust = run(&mut p, &mut w, &mut rng);
+        assert_eq!(rng.ranges.len(), 240, "40 × 6 internals");
         assert_eq!(p.ai[1], 1.0);
+        let typed: Vec<i32> = dust
+            .slots()
+            .iter()
+            .filter(|d| d.active)
+            .map(|d| d.dust_type)
+            .collect();
+        assert_eq!(typed.len(), 40);
+        assert!(typed.iter().all(|&t| t == 0), "the flag2 type 0");
     }
 
     #[test]
@@ -329,7 +368,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 101, 51, 23); // corrupt grass inside the 64x64 box
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(w.tile(101, 51).unwrap().kind, 2, "the corrupt grass purifies");
     }
 
@@ -341,7 +380,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 101, 51, 2); // plain grass inside the box
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(w.tile(101, 51).unwrap().kind, 23, "the grass corrupts");
     }
 
@@ -356,7 +395,7 @@ mod tests {
         put(&mut w, 101, 51, 20); // the ash sapling (CommonSapling)
         put(&mut w, 102, 51, 2); // plain grass — not a sapling
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(p.wants_sapling_grow.len(), 1, "only the sapling queues");
         let (x, y, underground, addon) = p.wants_sapling_grow[0];
         assert_eq!((x, y, addon), (101, 51, 0));
@@ -372,7 +411,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 101, 51, 20);
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(p.wants_sapling_grow.len(), 1);
         assert_eq!(p.wants_sapling_grow[0].3, 15, "the +15 addon");
     }
@@ -385,7 +424,7 @@ mod tests {
         p.ai[1] = 1.0;
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         // 0.4 * 0.95 = 0.38 < 0.5 → kill.
         assert!(!p.active, "the slow fertilizer dies");
     }
@@ -399,7 +438,7 @@ mod tests {
         p.ai[1] = 1.0;
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert!(p.active, "the powder keeps flying at low speed");
     }
 
@@ -414,7 +453,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 101, 51, 23);
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         assert_eq!(w.tile(101, 51).unwrap().kind, 23, "the non-owner scan skips");
     }
 
@@ -426,8 +465,56 @@ mod tests {
         let start = p.pos;
         let mut w = world();
         let mut rng = census();
-        step(&mut p, &mut w, &mut rng, 0);
+        run(&mut p, &mut w, &mut rng);
         let expected = start + Vec2::new(2.0 * 0.95, 0.0);
         assert!((p.pos - expected).length() < 1e-4, "the free move");
+    }
+
+    /// B2-H6-1 witness — the powder burst spends the FULL C# draw set. The
+    /// pre-fix count-only body rolled ZERO for 10/11/463 (and 50 for 1051),
+    /// so this fails on the old code. Each `Dust.NewDust` draws pos.X, pos.Y,
+    /// vel.X, vel.Y, frame.Y, scale (`Dust.cs:170-190`) = 6 per body.
+    #[test]
+    fn b2_h6_1_powder_burst_draws_and_types() {
+        for (kind, dust_type, count) in [
+            (PURIFICATION_POWDER, 20, 30),
+            (VILE_POWDER, 21, 30),
+            (VICIOUS_POWDER, 231, 30),
+            (FERTILIZER, 0, 40),
+        ] {
+            let mut p = proj(kind);
+            let mut w = world();
+            let mut rng = census();
+            let dust = run(&mut p, &mut w, &mut rng);
+            assert_eq!(rng.ranges.len(), count * 6, "{kind}: {count} × 6 internals");
+            let typed: Vec<i32> = dust
+                .slots()
+                .iter()
+                .filter(|d| d.active)
+                .map(|d| d.dust_type)
+                .collect();
+            assert_eq!(typed.len(), count, "{kind}: body count");
+            assert!(typed.iter().all(|&t| t == dust_type), "{kind}: type {dust_type}");
+        }
+    }
+
+    /// B2-H6-1 witness — the 1051's per-dust `Next(3)` pick leads the six
+    /// internals per body: 50 × 7 = 350 (the pre-fix body spent 50).
+    #[test]
+    fn b2_h6_1_super_fertilizer_burst_is_350() {
+        let mut p = proj(SUPER_FERTILIZER);
+        let mut w = world();
+        let mut rng = census();
+        let dust = run(&mut p, &mut w, &mut rng);
+        assert_eq!(rng.ranges.len(), 350, "50 × (pick + 6 internals)");
+        assert_eq!(rng.ranges[0], (0, 3), "the pick leads each dust");
+        let typed: Vec<i32> = dust
+            .slots()
+            .iter()
+            .filter(|d| d.active)
+            .map(|d| d.dust_type)
+            .collect();
+        assert_eq!(typed.len(), 50);
+        assert!(typed.iter().all(|&t| t == 309), "pick 0 → 309");
     }
 }

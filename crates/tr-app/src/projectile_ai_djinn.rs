@@ -9,9 +9,10 @@
 //!
 //! Port notes (the projectile-arm dust convention, `projectile_ai026_a`
 //! module doc): the dust VISUALS and their pool-gated `NewDust` internals
-//! are skipped — the projectile update holds no `DustPool` — but every
-//! EXPLICIT arm-level `Main.rand` draw stays on the caller's
-//! `UpdateProjectiles` stream in the C#'s order:
+//! were skipped in the first landing — the projectile update held no
+//! `DustPool` — but the live aiStyle-107 body now owns a `DustPool` (the
+//! 596 orbit ring + flash internals); every EXPLICIT arm-level `Main.rand`
+//! draw stays on the caller's `UpdateProjectiles` stream in the C#'s order:
 //! * the three `Next(3)` orbit gates (`:33619`) — a non-zero roll RETURNS
 //!   from the whole AI (the homing tail included), so the gates are
 //!   behaviour, not just census;
@@ -36,115 +37,33 @@ use crate::projectile::{DESERT_DJINN_CURSE, Projectile};
 /// `Main.player[(int)ai[0]]`; the port's single player is slot 0 — any
 /// other index reads an inactive slot, the orphan branch, the
 /// `ai_sharknado_bolt` single-player fold).
+///
+/// B2 confirm (review P2): TEST-ONLY adapter. The live path is the
+/// dispatch-110 arm → [`Projectile::ai_djinn_curse`] →
+/// `projectile_ai_101_110::ai_nebula_sphere`; this shim exists so the
+/// module's witnesses keep exercising the real draw order. It is
+/// `#[cfg(test)]` so no production build carries the scratch pool, and
+/// the pool is sized for the arm's ≤13 live bodies instead of
+/// `Main.dust`'s 6001.
+#[cfg(test)]
 pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng: &mut dyn DropRng) {
     if p.kind != DESERT_DJINN_CURSE {
         return;
     }
-    // `:33555-33557` + `:33584-33585` — the 596 overrides: inertia 10,
-    // thrust 7.5, the homing dead zone 40.
-    let num801 = 10.0f32;
-    let num802 = 7.5f32;
-    let num803 = 40.0f32;
-    // `:33586-33597` — the fade-in: −25/tick while the life stands above
-    // 30; a solid overlap pins the alpha at 128 (the curse hides in
-    // blocks until it clears them).
-    if p.time_left > 30 && p.alpha > 0 {
-        p.alpha -= 25;
-    }
-    if p.time_left > 30
-        && p.alpha < 128
-        && crate::projectile::solid_collision(world, p.pos, p.w, p.h)
-    {
-        p.alpha = 128;
-    }
-    if p.alpha < 0 {
-        p.alpha = 0;
-    }
-    // `:33598-33605` — the 4-frame strip at 5 ticks per frame.
-    p.frame_counter += 1;
-    if p.frame_counter > 4 {
-        p.frame_counter = 0;
-        p.frame += 1;
-        if p.frame >= 4 {
-            p.frame = 0;
-        }
-    }
-    // `:33606-33614` — the orbit dust's scale ladder (the dust bodies are
-    // the documented skip; the ladder feeds nothing else in the port).
-    let mut num804 = 0.5f32;
-    if p.time_left < 120 {
-        num804 = 1.1;
-    }
-    if p.time_left < 60 {
-        num804 = 1.6;
-    }
-    let _ = num804;
-    // `:33615` — the spin counter (the C#'s `num805` angle is dead code).
-    p.ai[1] += 1.0;
-    // `:33617-33630` — the three orbit dusts: each gate draws `Next(3)`;
-    // a non-zero roll RETURNS from the whole AI — the homing tail below
-    // never runs that sub-step (the C#'s own early exit).
-    for _ in 0..3 {
-        if rng.next_range(0, 3) != 0 {
-            return;
-        }
-        // `Dust.NewDust(Center, 0, 0, 27, 0, -2)` + the orbit placement /
-        // noGravity / DirectionFrom velocity / scale / fadeIn 0.5 /
-        // alpha 200 (`:33623-33629`) — the dust-body skip (module doc).
-    }
-    // `:33631-33651` — the last three ticks arm the burst: the 60×60
-    // recentre (`position = Center; width = height = 60; Center =
-    // position` — the new top-left is the OLD centre − 30), damage 30
-    // (expert 22), ten 27/6 dusts (one `Next(2)` pick each).
-    if p.time_left < 4 {
-        let expert = player.is_some_and(|pl| pl.buffs.expert_mode);
-        let num807 = if expert { 22 } else { 30 };
-        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-        p.w = 60.0;
-        p.h = 60.0;
-        p.pos = center - Vec2::splat(30.0);
-        p.damage = num807;
-        for _ in 0..10 {
-            // `Utils.SelectRandom<int>(Main.rand, 27, 6)` (`:33644`).
-            let _pick = rng.next_range(0, 2);
-            // The dust body + the `DirectionTo * 3` velocity arm
-            // (`:33645-33649`) — the dust-body skip (module doc).
-        }
-    }
-    // `:33653-33677` — the shared homing tail.
-    let num809 = p.ai[0] as i32;
-    let live_target = num809 == 0 && player.is_some_and(|pl| !pl.dead);
-    if live_target {
-        let pl = player.unwrap();
-        let (pcx, pcy) = pl.center();
-        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-        let target = Vec2::new(pcx, pcy);
-        // `base.Distance(player.Center)` — the centre-to-centre length.
-        if center.distance(target) > num803 {
-            let mut dir = target - center;
-            if dir.x.is_nan() || dir.y.is_nan() {
-                dir = Vec2::Y;
-            } else {
-                dir = dir.normalize_or_zero();
-                // `DirectionTo` normalises; a zero delta stays zero in
-                // XNA (`SafeNormalize` is NOT used here — `Vector2.
-                // Normalize` of zero yields NaN, caught by HasNaNs
-                // above). The port's normalize_or_zero yields zero; the
-                // zero-distance case cannot pass the >40 gate anyway.
-            }
-            p.vel = (p.vel * (num801 - 1.0) + dir * num802) / num801;
-        }
-    } else {
-        // `:33666-33677` — the orphan: the life caps at 30, ai[0] latches
-        // −1 once (the netUpdate rides the slot's flag).
-        if p.time_left > 30 {
-            p.time_left = 30;
-        }
-        if p.ai[0] != -1.0 {
-            p.ai[0] = -1.0;
-            p.net_update = true;
-        }
-    }
+    // ONE aiStyle-107 machine: the live body is `Projectile::ai_djinn_curse`
+    // (the dispatch arm). This entry point delegates with a scratch dust
+    // pool, so the RNG order (gates + NewDust internals) is the live one,
+    // not a second copy.
+    let mut dust = tr_core::particles::DustPool::with_slots(64);
+    let ctx = tr_core::particles::SpawnCtx {
+        game_menu: false,
+        game_paused: false,
+        generating: false,
+        screen_position: Vec2::ZERO,
+        screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
+        max_dust_to_draw: 6000,
+    };
+    p.ai_djinn_curse(world, player, rng, &mut dust, &ctx);
 }
 
 /// `Kill()`'s 596 arm (`Projectile.cs:72470-72501`): the 60×60 recentre +
@@ -211,13 +130,39 @@ mod tests {
         .unwrap()
     }
 
-    /// A seed whose first three `Next(3)` rolls are all 0 (the orbit
-    /// gates pass, the homing tail runs). Found by search — the witness
-    /// pins the gate semantics, not a magic seed.
+    /// A seed whose three 596 orbit gates all pass on the LIVE draw
+    /// pattern. Since the 107 dedup the gates are interleaved with each
+    /// taken dust's six `NewDust` internals (`proj_trail_dust::trail_596`
+    /// `:1318-1332` + `Dust.cs:170-190`), so the gate sits at draws
+    /// 0/7/14 and three *consecutive* `Next(3)` rolls are the wrong
+    /// predicate (that was the pre-dedup shape; it returns seeds whose
+    /// second gate is non-zero and the three homing/flash witnesses then
+    /// never reach the tail). This replays the arm exactly —
+    /// `gate, 6 draws, gate, 6 draws, gate` — on a type-27 dust (no
+    /// ChildSafety, no per-type chain; the first slots sit under every
+    /// pressure band). Found by search — the witness pins the gate
+    /// semantics, not a magic seed.
     fn passing_seed() -> i32 {
-        for seed in 1..10000 {
+        for seed in 1..100_000 {
             let mut r = UnifiedRandom::new(seed);
-            if r.next_range(0, 3) == 0 && r.next_range(0, 3) == 0 && r.next_range(0, 3) == 0 {
+            let mut passed = true;
+            for _ in 0..3 {
+                if r.next_range(0, 3) != 0 {
+                    passed = false;
+                    break;
+                }
+                // The type-27 `Dust.NewDust` internals in port order:
+                // pos.X/pos.Y (`Next(1)`), vel.X/vel.Y (`Next(-20,21)`),
+                // frame.Y (`Next(3)`), scale (`Next(-20,21)`) — one
+                // `Sample()` each.
+                r.next_range(0, 1);
+                r.next_range(0, 1);
+                r.next_range(-20, 21);
+                r.next_range(-20, 21);
+                r.next_range(0, 3);
+                r.next_range(-20, 21);
+            }
+            if passed {
                 return seed;
             }
         }

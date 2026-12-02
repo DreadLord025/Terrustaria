@@ -251,7 +251,18 @@ impl DustPool {
     /// `Main.dust = new Dust[6001]` with `dustIndex = j` per slot
     /// (`Main.cs:66985`, `:6686-6689`).
     pub fn new() -> Self {
-        let mut slots = vec![Dust::default(); DUST_SENTINEL + 1];
+        Self::with_slots(DUST_SENTINEL)
+    }
+
+    /// A scratch pool with `n` usable slots (+ the sentinel slot) instead
+    /// of `Main.dust`'s 6001 — for the test-only shims that run one arm on
+    /// a handful of bodies (`projectile_ai_djinn::curse_ai`, B2 confirm).
+    /// The scanners stop at `min(slots.len(), DUST_SENTINEL)`, so a small
+    /// pool is scanned fully. Callers must keep the arm under `n + 1`
+    /// bodies: an exhausted pool still returns [`DUST_SENTINEL`], which is
+    /// only a valid index in the full pool.
+    pub fn with_slots(n: usize) -> Self {
+        let mut slots = vec![Dust::default(); n + 1];
         for (i, slot) in slots.iter_mut().enumerate() {
             slot.dust_index = i;
         }
@@ -342,7 +353,7 @@ impl DustPool {
         self.snow_dust = 0;
         let mut d_count = self.d_count;
         let bottom = ctx.screen_position.y + ctx.screen_height;
-        for i in 0..DUST_SENTINEL {
+        for i in 0..self.slots.len().min(DUST_SENTINEL) {
             if i >= max {
                 // `:2393-2395` — the else arm: past-budget slots die, active or not.
                 self.slots[i].active = false;
@@ -512,7 +523,7 @@ impl DustPool {
         }
         let armed = !self.child_safety.disabled;
         let mut result = DUST_SENTINEL;
-        for i in 0..DUST_SENTINEL {
+        for i in 0..self.slots.len().min(DUST_SENTINEL) {
             if self.slots[i].active {
                 continue;
             }
