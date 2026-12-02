@@ -26,6 +26,7 @@
 
 use crate::spread;
 use crate::world::World;
+use super::noise::Rng;
 use super::pipeline::Streams;
 use super::GenOptions;
 use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
@@ -34,16 +35,16 @@ use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 /// order (`WorldGen.cs:589-693`): the order matters because the arms read
 /// the state the earlier arms write (e.g. `worldIsFrozen` re-typing the
 /// stone the desert arm just sandstoned).
-pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
+pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     let active = active_secret_seed_count(micro, opts.flags);
     if micro.contains(MicroSeedFlags::SURFACE_IS_DESERT) {
         // W4-d106 R6: the C#'s `FinalizeSecretSeeds` desert arm is
         // `DoSurfaceIsDesertFinish` only (`WorldGen.cs:591-594`); the body
         // `DoSurfaceIsDesert` runs from the Final Cleanup head
-        // (`:22146-22149`, `cleanup::final_cleanup`) on a fresh
-        // `pass_rng("DoSurfaceIsDesert")` copy — same draws, earlier slot.
-        surface_is_desert_finish(world, &mut streams.pass_rng("DoSurfaceIsDesertFinish"), micro);
+        // (`:22146-22149`, `cleanup::final_cleanup`) earlier on the same
+        // FinalCleanup stream.
+        surface_is_desert_finish(world, rng, micro);
     }
     if micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE) {
         surface_is_in_space(world);
@@ -52,35 +53,29 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
         // `FinalizeSecretSeeds` (`WorldGen.cs:607-613`): `if (!noSurface)
         // DoSurfaceIsMushrooms(); DoSurfaceIsMushrooms();` — the second call
         // ALWAYS runs, on the SAME continuing genRand stream (W4-g42 G6).
-        // The noSurface arm itself is the documented M5-SEED-2 skip (no
-        // noSurface world state), so under that flag both calls stand down.
-        // The mid-pipeline third call (`MudCavesToJungleGrass`, `:12474-
-        // 12477`) needs the step seam + a continuing stream — the documented
-        // follow-up (research/12j-g42).
         if !micro.contains(MicroSeedFlags::NO_SURFACE) {
-            let mut rng = streams.pass_rng("DoSurfaceIsMushrooms");
-            surface_is_mushrooms(world, &mut rng);
-            surface_is_mushrooms(world, &mut rng);
+            surface_is_mushrooms(world, rng);
+            surface_is_mushrooms(world, rng);
         }
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
-        world_is_frozen(world, &mut streams.pass_rng("DoWorldIsFrozen"), micro, active);
-        world_is_frozen_finish(world, &mut streams.pass_rng("DoWorldIsFrozenFinish"));
+        world_is_frozen(world, rng, micro, active);
+        world_is_frozen_finish(world, rng);
     }
     if micro.contains(MicroSeedFlags::NO_INFECTION) {
         no_infection(world, micro);
     }
     if micro.contains(MicroSeedFlags::HALLOW_ON_THE_SURFACE) {
-        hallow_on_the_surface(world, &mut streams.pass_rng("DoHallowOnSurface"), micro);
+        hallow_on_the_surface(world, rng, micro);
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_INFECTED) {
-        world_is_infected(world, &mut streams.pass_rng("DoWorldIsInfected"), micro, opts);
+        world_is_infected(world, rng, micro, opts);
     }
     if micro.contains(MicroSeedFlags::START_IN_HARDMODE) {
         start_in_hardmode(world, opts);
     }
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
-        poo_everywhere(world, &mut streams.pass_rng("DoPooEverywhere"), micro, active);
+        poo_everywhere(world, rng, micro, active);
     }
 }
 
@@ -413,7 +408,7 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     // stream.
     let drunk = opts.flags.contains(SeedFlags::DRUNK);
     let crimson_left = if drunk {
-        let mut reset = super::pipeline::Streams::new(opts.seed).pass_rng("Reset");
+        let mut reset = super::pipeline::Streams::new(opts.seed).pass_rng();
         reset.range(0, 2) == 1
     } else {
         false
@@ -636,7 +631,7 @@ mod tests {
         w.tiles[i] = crate::tile::Tile { kind: 60, ..Default::default() };
         w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
         let mut rng = super::super::Rng(0x5EED);
-        let before = rng.0;
+        let before = rng.0.clone();
         surface_is_mushrooms(&mut w, &mut rng);
         assert_eq!(rng.0, before, "no draws on skyblock");
         assert_eq!(w.tile(5, 3).unwrap().kind, 60, "no writes on skyblock");

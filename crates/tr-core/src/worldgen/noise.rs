@@ -1,10 +1,11 @@
 //! Deterministic value noise for the generation passes.
 //!
 //! The value-noise output is part of the world contract — changing a constant
-//! here changes every generated world, which `generation_is_reproducible_for_a_seed` pins. The
-//! xorshift RNG the passes draw from moved to [`crate::rng`] (the unified
-//! xorshift64 core shared with the wind walk); it stays re-exported here as
-//! `Rng` so the passes' imports and seeding contract are unchanged.
+//! here changes every generated world, which `generation_is_reproducible_for_a_seed` pins.
+//! The passes' RNG ([`PassRng`], the historical name `Rng`) is the C# Knuth
+//! subtractive [`crate::UnifiedRandom`] re-seeded per pass (`A1-1`); it is
+//! defined here so the passes' imports keep working. The xorshift64 core
+//! ([`crate::rng::Xorshift64`]) now feeds only the wind walk.
 
 /// Deterministic 2D value noise with smooth interpolation.
 pub(crate) struct Noise {
@@ -65,31 +66,92 @@ impl Noise {
     }
 }
 
-/// The xorshift64 core the passes draw from — the unified
-/// [`crate::rng::Xorshift64`] (shared with the wind walk, byte-exact),
-/// re-exported under its historical name so every pass's import and the
-/// worldgen seeding contract (`Rng(seed ^ const)`, the high-32-bit word draw)
-/// stay unchanged.
-pub(crate) use crate::rng::Xorshift64 as Rng;
+/// The worldgen pass stream — vanilla's per-pass `Main.rand`
+/// (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(this._seed)`
+/// immediately before every pass) in the C#'s own **Knuth subtractive**
+/// algorithm ([`crate::UnifiedRandom`], not xorshift). Seeded with the C# `int`
+/// world seed (`WorldGenerator.cs:386`: `private readonly int _seed`) — the
+/// stored `u64` world seed narrowed to its low 32 bits (`seed as u32 as i32`,
+/// the C# `int` bit pattern). Every pass starts the identical sequence, exactly
+/// like vanilla; the draw helpers below are the C# `Next` / `Next(min,max)` /
+/// `NextDouble` shapes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PassRng(pub crate::UnifiedRandom);
+
+impl PassRng {
+    /// A fresh per-pass stream from the world seed — the C# `new
+    /// UnifiedRandom(seed)`.
+    pub fn from_seed(seed: u64) -> Self {
+        Self(crate::UnifiedRandom::new(seed as u32 as i32))
+    }
+
+    /// `Random.Next(minValue, maxValue)` (`UnifiedRandom.cs:120-132`). Draws
+    /// one `Sample()` even on an empty band (`min == max`), like the C#.
+    pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        self.0.next_range(lo, hi)
+    }
+
+    /// `Random.Next(maxValue)` (`UnifiedRandom.cs:134-141`) — `[0, max)`.
+    pub fn next_max(&mut self, max: i32) -> i32 {
+        self.0.next_max(max)
+    }
+
+    /// `Random.Next()` (`UnifiedRandom.cs:105-108`) — a raw `InternalSample`.
+    pub fn next(&mut self) -> i32 {
+        self.0.next()
+    }
+
+    /// The raw next sample as the port's historical `next_u32` (`Next() as
+    /// u32`). Used only where the port's ledger stores a raw word (the
+    /// starter-NPC name roll) and in the no-draw witnesses.
+    pub fn next_u32(&mut self) -> u32 {
+        self.0.next() as u32
+    }
+
+    /// `Next(n) == 0` (`UnifiedRandom.cs:134-141`).
+    pub fn chance(&mut self, n: u32) -> bool {
+        self.0.next_max(n as i32) == 0
+    }
+
+    /// `Peek()` (`UnifiedRandom.cs:90-103`) — the next raw sample without
+    /// advancing the stream. Used by the no-draw witnesses.
+    pub fn peek(&self) -> i32 {
+        self.0.peek()
+    }
+
+    /// `NextDouble()` (`UnifiedRandom.cs:143-146`).
+    pub fn next_f64(&mut self) -> f64 {
+        self.0.next_double()
+    }
+}
+
+/// `Rng` stays the passes' type name (every `&mut Rng` signature keeps
+/// working); it is now the Knuth per-pass stream, not xorshift64.
+pub(crate) type Rng = PassRng;
+
+/// The tuple-style constructor the passes' tests use (`Rng(seed)`); routes to
+/// the C# `int` seed cast. (A free function and the `Rng` type alias share a
+/// name in Rust's value/type namespaces.)
+#[allow(non_snake_case)]
+pub(crate) fn Rng(seed: u64) -> PassRng {
+    PassRng::from_seed(seed)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// DW-1.1: the fraction draw is pinned — the word-scaling convention
-    /// (exact float bits), the `[0, 1)` bounds and the stream determinism.
+    /// A1-1: `next_f64` is `UnifiedRandom.NextDouble()` (`Sample()`), bounded
+    /// `[0, 1)`, deterministic over a fresh same-seed stream, and distinct from
+    /// the raw `Next()` word (the Knuth `Sample` divides by `MBIG`, not 2^32).
     #[test]
-    fn next_f64_is_bounded_deterministic_and_word_scaled() {
-        // The convention: one word per draw, scaled into [0, 1) — the k-th
-        // `next_f64` equals the k-th `next_u32` over 2^32, bit-exact.
+    fn next_f64_is_bounded_and_deterministic() {
         let mut a = Rng(0x0CEA);
         let mut b = Rng(0x0CEA);
         for _ in 0..64 {
-            let word = b.next_u32();
             let got = a.next_f64();
-            let expected = f64::from(word) / 4_294_967_296.0;
-            assert_eq!(got.to_bits(), expected.to_bits());
             assert!((0.0..1.0).contains(&got));
+            assert_eq!(got.to_bits(), b.next_f64().to_bits());
         }
         // Determinism: a fresh same-seed stream replays the sequence.
         let mut c = Rng(0x0CEA);
@@ -97,10 +159,11 @@ mod tests {
         for _ in 0..64 {
             assert_eq!(c.next_f64().to_bits(), d.next_f64().to_bits());
         }
-        // The draw never returns 1.0.
+        // The draw never returns 1.0 (nor a negative).
         let mut r = Rng(u64::MAX);
         for _ in 0..10_000 {
-            assert!(r.next_f64() < 1.0);
+            let v = r.next_f64();
+            assert!(v >= 0.0 && v < 1.0);
         }
     }
 }

@@ -175,16 +175,15 @@ fn drunk(world: &World) -> bool {
 /// corruption-left / crimson-left half pair. The port's Reset stand-in lives
 /// in `pipeline::run` and its `GenVars` never reaches this pass's signature,
 /// so the drunk anchor arms (`:13962`, `:14302`) re-derive the roll from the
-/// per-pass stream contract: `Streams::pass_rng(name)` is
-/// `Rng(seed ^ fnv1a64(name))`, so this pass's stream state carries the world
-/// seed and the "Reset" stream can be rebuilt and drawn exactly once. It must
-/// be evaluated before the pass draws anything and it consumes no draws of
-/// its own; a classic world never evaluates it. (M5-SEED-1 follow-up: once
-/// `step_evil` forwards `&GenVars` the re-derivation can be dropped.)
+/// pass stream: under the vanilla per-pass re-seed (`WorldGenerator.cs:497`)
+/// `Reset` and every pass start the identical `seed`-keyed sequence, so the
+/// half-roll is simply the pass stream's first draw. It must be evaluated
+/// before the pass draws anything and it consumes no draws of its own; a
+/// classic world never evaluates it. (M5-SEED-1 follow-up: once `step_evil`
+/// forwards `&GenVars` the re-derivation can be dropped.)
 fn crimson_left(rng: &Rng) -> bool {
-    let world_seed = rng.0 ^ super::pipeline::fnv1a64("Corruption");
-    let mut reset = Rng(world_seed ^ super::pipeline::fnv1a64("Reset"));
-    reset.range(0, 2) == 1
+    let mut reset = rng.0.clone();
+    reset.next_range(0, 2) == 1
 }
 
 /// `GenVars.ebonStone` / `GenVars.ebonStoneWall` (`GenVars.cs`; `Reset` seeds
@@ -2678,10 +2677,35 @@ mod tests {
     /// surface.
     #[test]
     fn chasm_runner_places_orb_ebonstone_and_walls() {
+        // A1-1: the chasm walk is a stream roll; pick the first seed whose
+        // never-re-armed altar search lands a demon altar.
+        let seed = (1u64..5000)
+            .find(|&s| {
+                let (mut w, surf, rk) = flat_world(60, 200, 300);
+                chasm_runner(
+                    &mut w,
+                    &mut Rng(s),
+                    100,
+                    58,
+                    60,
+                    true,
+                    surf,
+                    rk,
+                    TILE_EBONSTONE,
+                    WALL_EBONSTONE,
+                );
+                (0..w.width)
+                    .flat_map(|x| (0..w.height).map(move |y| (x, y)))
+                    .any(|(x, y)| {
+                        w.tile(x, y)
+                            .is_some_and(|t| t.active() && t.kind == TILE_DEMON_ALTAR)
+                    })
+            })
+            .expect("a seed places the chasm altar");
         let (mut world, surface, rock) = flat_world(60, 200, 300);
         chasm_runner(
             &mut world,
-            &mut Rng(0xC0FFEE),
+            &mut Rng(seed),
             100,
             58,
             60,

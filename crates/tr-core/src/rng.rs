@@ -1,27 +1,30 @@
-//! The shared xorshift64 core — the worldgen streams and the wind walk.
+//! The shared xorshift64 core — the wind walk's stream.
 //!
 //! Before `refactor-xorshift-unify` two xorshift64 cores lived apart:
-//! [`worldgen::noise`]'s `Rng` (the worldgen contract — raw-XOR seeding, the
-//! high-32-bit word draw) and `wind.rs`'s private `Rng` (splitmix64 seeding,
-//! the full word with its high half for the modulo). The triple and the word
-//! extraction are identical, so one core now carries both draw conventions
-//! **byte-exactly** — every generated world's streams and every wind history
-//! are unchanged (pinned by `generation_is_reproducible_for_a_seed`, the worldgen replay-pair
-//! tests and the wind tests).
+//! [`worldgen::noise`]'s `Rng` (then the worldgen contract — raw-XOR seeding,
+//! the high-32-bit word draw) and `wind.rs`'s private `Rng` (splitmix64
+//! seeding, the full word with its high half for the modulo). The triple and
+//! the word extraction are identical, so one core now carries both draw
+//! conventions **byte-exactly** — every wind history is unchanged.
+//!
+//! **A1-1 (2026-12-02): worldgen no longer uses this core.** The passes draw the
+//! C# Knuth subtractive [`crate::UnifiedRandom`] through
+//! `worldgen::noise::PassRng` (`WorldGenerator.cs:497` per-pass re-seed), so
+//! this xorshift64 core now feeds only the wind walk (and the frozen wind/
+//! replay tests).
 //!
 //! Determinism is a hard invariant: the step, the word extraction and the
-//! seeding below are part of the world/session contract — never "improve"
-//! them (AGENTS.md, `docs/code-standards.md`). The ported C# stream stays
+//! seeding below are part of the wind/session contract — never "improve" them
+//! (AGENTS.md, `docs/code-standards.md`). The ported C# stream stays
 //! `tile_light::palette::FastRandom` (a 48-bit LCG) and must not be confused
 //! with this core — nor with [`crate::unified_random::UnifiedRandom`], the C#
 //! `Main.rand` Knuth subtractive generator (a third, separate algorithm).
 
 /// The xorshift64 core: the 13/7/17 triple over a `u64` state.
 ///
-/// The tuple field is the raw state — the worldgen contract seeds each stream
-/// as a plain tuple construction (`Rng(seed ^ const)` for the three
-/// `pipeline::Streams`, `Rng(seed ^ fnv1a64(name))` per pass), so the
-/// constructor stays a tuple and the field stays addressable.
+/// The tuple field is the raw state — the wind walk seeds it as a plain tuple
+/// construction (`Xorshift64(state)` / `from_seed`), so the constructor stays a
+/// tuple and the field stays addressable.
 #[derive(Clone, Debug)]
 pub struct Xorshift64(pub u64);
 

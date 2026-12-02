@@ -3000,7 +3000,7 @@ mod tests {
         for seed in 1..=32u32 {
             let mut w = trap_world(900, 800, 450, 500);
             let mut protected = Vec::new();
-            let mut rng = Rng::from_seed(seed);
+            let mut rng = Rng::from_seed(seed as u64);
             if !place_mining_explosives(&mut w, 450, 500, &mut protected, &mut rng) {
                 continue;
             }
@@ -3319,7 +3319,7 @@ mod tests {
         let mut no_sweater = 0;
         for seed in 1..=12u32 {
             let mut w = dead_mans_world();
-            let mut rng = Rng::from_seed(seed);
+            let mut rng = Rng::from_seed(seed as u64);
             if !place_dead_mans_chest(&mut w, (450, 500), &mut rng) {
                 continue;
             }
@@ -3360,7 +3360,7 @@ mod tests {
         // slots copy DOWN one (the stale sources survive), slot 1 becomes
         // the sweater. Find a seed whose `Next(3)` is 0.
         let seed = (1..=60u32)
-            .find(|&s| Rng::from_seed(s).range(0, 3) == 0)
+            .find(|&s| Rng::from_seed(s as u64).range(0, 3) == 0)
             .expect("a Next(3)==0 seed exists");
         let mut w = dead_mans_world();
         w.chests[0].slots = vec![
@@ -3368,7 +3368,7 @@ mod tests {
             crate::save::ChestItem { stack: 0, kind: 0, prefix: 0 },
             crate::save::ChestItem { stack: 7, kind: 200, prefix: 0 },
         ];
-        turn_gold_into_dead_mans(&mut w, (450, 500), &mut Rng::from_seed(seed));
+        turn_gold_into_dead_mans(&mut w, (450, 500), &mut Rng::from_seed(seed as u64));
         let s = &w.chests[0].slots;
         assert_eq!(s.len(), 40, "materialized to maxItems");
         assert_eq!((s[1].stack, s[1].kind), (1, 5007), "the sweater at slot 1");

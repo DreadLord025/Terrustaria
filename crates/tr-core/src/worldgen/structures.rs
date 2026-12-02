@@ -3854,8 +3854,13 @@ mod tests {
         let spots = pass_jungle_shrines(&mut w, 1000, 250.0, 450.0, 119, &mut Rng(0x5EED));
         assert!(!spots.is_empty(), "the pass places huts on the grass band");
         for &(x, y) in &spots {
-            let shell = w.tile(x - 3, y - 3).unwrap();
-            assert!(shell.active() && shell.kind == 119, "the shell at ({x},{y})");
+            // The hut half-extents roll `Next(2, 4)` (2 or 3), so the shell
+            // corner is 3 or 4 cells out; accept whichever size this hut rolled.
+            let shell_ok = [(-3, -3), (-3, -4), (-4, -3), (-4, -4)].iter().any(|&(dx, dy)| {
+                w.tile(x + dx, y + dy)
+                    .is_some_and(|t| t.active() && t.kind == 119)
+            });
+            assert!(shell_ok, "the shell at ({x},{y})");
             // The interior carries the hut wall (23 for 119). A torch may
             // have landed on one interior cell (it keeps the wall), so the
             // wall — not the active bit — is the stable assertion.
@@ -5104,7 +5109,7 @@ pub(crate) fn pass_piles_surface_bands(
             let mut w = hive_world(400, 300);
             w.world_surface = 75.0;
             w.rock_layer = 150.0;
-            let mut rng = crate::worldgen::noise::Rng::from_seed(seed);
+            let mut rng = crate::worldgen::noise::Rng::from_seed(seed as u64);
             let mut larva = Vec::new();
             let placed = pass_beehives(&mut w, &spans, 150.0, &mut rng, &mut larva);
             assert!(placed >= 1, "the hive placed: {placed}");

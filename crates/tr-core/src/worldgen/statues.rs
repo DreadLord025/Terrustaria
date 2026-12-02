@@ -439,6 +439,6 @@ mod tests {
         let mut world = World::new("tiny".into(), 30, 100);
         let mut rng = Rng(0x5EED);
         pass_statues(&mut world, 20.0, 50.0, false, false, false, false, &mut rng);
-        assert_eq!(rng.0, 0x5EED, "the size guard draws nothing");
+        assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
     }
 }

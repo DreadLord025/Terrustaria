@@ -420,7 +420,7 @@ mod tests {
         let mut world = waterfall_edge_world(191);
         let mut rng = Rng(0x5EED);
         pass_waterfalls(&mut world, &mut rng);
-        assert_eq!(rng.0, 0x5EED, "no draws on the living-wood column");
+        assert_eq!(rng.0, Rng(0x5EED).0, "no draws on the living-wood column");
         assert!(
             world.tiles.iter().all(|t| !t.half_brick()),
             "the window refuses every pound"

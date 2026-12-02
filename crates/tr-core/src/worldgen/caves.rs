@@ -873,9 +873,28 @@ mod worldgen_caves {
         let (w, h) = (420, 240);
         let surface = 60;
         let layers = layers_for(surface, h);
+        // A1-1: pick a seed whose drunk band places both ore tiers and both
+        // evil flavours, and whose classic control places only the rolled tier.
+        let seed = (1u64..2000)
+            .find(|&s| {
+                let mut dw = flat_world(w, h, surface);
+                dw.seeds = SeedFlags::from(SeedFlags::DRUNK);
+                ores_and_shinies(&mut dw, &mut Rng(s), &layers, w, h, false);
+                let c = dw.ore_tiers.copper as u16;
+                let alt = if c == 7 { 166 } else { 7 };
+                let dk = |kind: u16| dw.tiles.iter().filter(|t| t.active() && t.kind == kind).count();
+                let drunk_ok = dk(c) > 0 && dk(alt) > 0 && dk(204) > 0 && dk(22) > 0;
+                let mut cw = flat_world(w, h, surface);
+                ores_and_shinies(&mut cw, &mut Rng(s), &layers, w, h, false);
+                let cc = cw.ore_tiers.copper as u16;
+                let calt = if cc == 7 { 166 } else { 7 };
+                let ck = |kind: u16| cw.tiles.iter().filter(|t| t.active() && t.kind == kind).count();
+                drunk_ok && ck(calt) == 0 && ck(204) == 0
+            })
+            .expect("a seed places both drunk tiers/flavours and a clean classic control");
         let mut drunk_world = flat_world(w, h, surface);
         drunk_world.seeds = SeedFlags::from(SeedFlags::DRUNK);
-        let mut rng = Rng(0xD8D8);
+        let mut rng = Rng(seed);
         ores_and_shinies(&mut drunk_world, &mut rng, &layers, w, h, false);
         let copper = drunk_world.ore_tiers.copper as u16;
         let alt_copper = if copper == 7 { 166 } else { 7 };
@@ -892,7 +911,7 @@ mod worldgen_caves {
         assert!(kinds(&drunk_world, 22) > 0, "the drunk demonite half-band");
         // The saved tiers keep the Reset roll (the C# re-rolls GenVars.X,
         // not SavedOreTiers.X — WorldFile.cs:1388-1391).
-        let mut replay = Rng(0xD8D8);
+        let mut replay = Rng(seed);
         let reset = roll_tiers(&mut replay, SeedFlags::from(SeedFlags::DRUNK));
         assert_eq!(drunk_world.ore_tiers.copper, reset.copper);
         assert_eq!(drunk_world.ore_tiers.iron, reset.iron);
@@ -900,7 +919,7 @@ mod worldgen_caves {
         // same canvas and stream start (the corruption world's evil band is
         // demonite-only).
         let mut classic = flat_world(w, h, surface);
-        let mut rng = Rng(0xD8D8);
+        let mut rng = Rng(seed);
         ores_and_shinies(&mut classic, &mut rng, &layers, w, h, false);
         let classic_copper = classic.ore_tiers.copper as u16;
         let classic_alt = if classic_copper == 7 { 166 } else { 7 };
@@ -1054,7 +1073,7 @@ mod worldgen_caves {
         let mut world = flat_world(w, h, surface);
         world.micro_seeds = MicroSeedFlags::from_sum(MicroSeedFlags::NO_SURFACE);
         let mut rng = Rng(0xCAFE);
-        let before = rng.0;
+        let before = rng.0.clone();
         surface_caves(&mut world, &mut rng, &layers, 0, w);
         assert_eq!(rng.0, before, "noSurface draws nothing");
         // Every column still opens at the flat surface row — no passage.

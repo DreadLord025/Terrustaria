@@ -200,7 +200,7 @@ pub struct ChestSiteEvent {
 /// The pass's stream, as the stocking sees it — the C#'s `genRand` draws
 /// (`Next(max)`, `Next(min, max)`) narrowed to the two shapes the stocking
 /// block and the prefix engine use. Implemented by the port's pass stream
-/// ([`Xorshift64`], the `WorldGenerator.cs:497` per-pass stand-in) and by
+/// ([`super::noise::PassRng`], the `WorldGenerator.cs:497` per-pass stand-in) and by
 /// [`UnifiedRandom`] — whose impl is the C#'s own `Next` semantics, so the
 /// Reset-window draws (the hell-chest shuffle, `WorldGen.cs:11246-11258`)
 /// ride the vanilla algorithm exactly.
@@ -221,6 +221,16 @@ impl WorldGenRand for Xorshift64 {
 
     fn range(&mut self, lo: i32, hi: i32) -> i32 {
         Xorshift64::range(self, lo, hi)
+    }
+}
+
+impl WorldGenRand for super::noise::PassRng {
+    fn next(&mut self, max: i32) -> i32 {
+        self.0.next_max(max)
+    }
+
+    fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        self.0.next_range(lo, hi)
     }
 }
 
@@ -249,7 +259,7 @@ pub type ChestStockHook<'a> =
 pub(crate) fn stock_placed_chest(
     world: &mut World,
     hook: Option<&mut ChestStockHook<'_>>,
-    rng: &mut Xorshift64,
+    rng: &mut impl WorldGenRand,
     x: i32,
     y: i32,
     chest_style: i32,

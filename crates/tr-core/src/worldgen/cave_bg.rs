@@ -6,7 +6,7 @@
 //! * the worldgen tail (`WorldGen.cs:11339`, between `RandomizeTreeStyle`
 //!   `:11338` and `RandomizeBackgrounds` `:11340`, BEFORE `RandomizeMoonState`
 //!   `:11341`'s `Next(9)`) — the port draws it in `step_world_tail` on the
-//!   shared xorshift stream (`pipeline.rs`), ahead of the moon draw;
+//!   tail's one per-pass Knuth stream (`pipeline.rs`), ahead of the moon draw;
 //! * the boot roll (`Main.cs:6603`, `Initialize_AlmostEverything`) — runs ONCE
 //!   per process after content load (the splash path `:52572`, dedServ
 //!   `:6499`), NOT per world load; at that point no world file is loaded yet,
@@ -17,11 +17,10 @@
 //!   The port fires it in `App::new` (research/64 §2 correction).
 //!
 //! Stream note (research/64 §3): `WorldGen.genRand => Main.rand`
-//! (`WorldGen.cs:4445`) is the C# Knuth `UnifiedRandom`; the port's worldgen
-//! contract streams are xorshift64, so the gen-side call draws on
-//! `streams.rng` (the established M5-BIOME / M5-ORES re-pin pattern — the
-//! `world_hash` pins move by design), while the boot call draws on the exact
-//! `UnifiedRandom` stream (the `NamedRngs::global` bare-`Main.rand` stand-in).
+//! (`WorldGen.cs:4445`) is the C# Knuth `UnifiedRandom`. Since the A1-1 rework
+//! the port's worldgen pass stream IS that same Knuth generator
+//! (`worldgen::noise::PassRng`), so the gen-side call and the boot call run the
+//! identical algorithm; the `world_hash` pins moved by design.
 //!
 //! The draw list, arm bounds and rejection-loop order follow research/64 §1
 //! verbatim. Pure helpers + one generic driver: no RNG type is named here, so
@@ -49,6 +48,15 @@ impl CaveRoll for crate::rng::Xorshift64 {
     }
     fn roll_range(&mut self, lo: i32, hi: i32) -> i32 {
         self.range(lo, hi)
+    }
+}
+
+impl CaveRoll for super::noise::PassRng {
+    fn roll(&mut self, max: i32) -> i32 {
+        self.0.next_max(max)
+    }
+    fn roll_range(&mut self, lo: i32, hi: i32) -> i32 {
+        self.0.next_range(lo, hi)
     }
 }
 
