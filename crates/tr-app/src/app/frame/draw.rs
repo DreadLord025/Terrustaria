@@ -442,6 +442,13 @@ impl App {
             // grey-out (`UIWorldSelect.cs:179`) — snapshotted before the disjoint
             // borrow below (it reads `self.session_draft`).
             let active_difficulty = self.active_player_difficulty();
+            // `NewCraftingUI.cs:486-489`'s toggle-shift gate — snapshotted here
+            // for the same reason as `active_difficulty` (a whole-`self` call
+            // inside the field destructure below is E0502).
+            let craft_toggle_shift = ui::crafting::journey_toggle_shift(
+                active_difficulty,
+                self.talk_npc.is_some(),
+            );
             // S1-G-1 wave D: the void lens's `Update` gate
             // (`TileDrawing.cs:8717`, `!Main.gamePaused`) — snapshotted before
             // the field destructuring (the pass borrows `entity_lights` mutably).
@@ -4285,18 +4292,50 @@ impl App {
                         // `:354`'s `DoStatefulTickSound(ref
                         // Main.nearbyCraftingMouseOver, flag)`): the latch
                         // follows the ±15 px hover square, the enter edge
-                        // plays sound 12 (`Main.cs:3244`). Runs only while
-                        // the panel draws — the C# runs it inside the toggle
-                        // draw; with the panel closed the latch holds its
-                        // last value until `Main.ResetInventoryState`
-                        // (`:3225`) clears it on the inventory open/close
-                        // (the port clears it in the draw's else arm below,
-                        // the same net effect: no stale enter-edge cue on
-                        // reopen). The toggle is hidden in the guide menu
-                        // (`NewCraftingUI.cs:492-494`), which the port never
-                        // enters (`guide_mode` stays false).
+                        // plays sound 12 (`Main.cs:3244`). The C# runs it in
+                        // BOTH states: `NewCraftingUI.DrawChildren` while the
+                        // panel is open and `Main.DrawInventory`
+                        // (`Main.cs:41729-41732`) while it is closed, so the
+                        // latch follows the drawn centre. The closed toggles
+                        // are hidden by the `!InReforgeMenu &&
+                        // !tileEntityAnchor.InUse && !flag9` gate
+                        // (`Main.cs:41711`); when hidden the latch clears.
+                        let tile_entity_anchor_in_use =
+                            self.net_te_anchors.contains_key(&(self.local_id as u8));
+                        // `flag9 = CreativeMenu.Enabled && !Blocked`
+                        // (`Main.cs:41711`, `CreativeUI.cs:47-65`): the
+                        // difficulty-3 player, unblocked, with the powers
+                        // window up. Inline the fields — a method taking
+                        // `&self` conflicts with the live `gpu` borrow.
+                        let journey_menu_enabled = self
+                            .session_draft
+                            .as_ref()
+                            .map_or(0, |d| d.difficulty)
+                            == 3
+                            && !ui::journey::blocked(
+                                self.talk_npc.is_some(),
+                                panel_chest >= 0,
+                                self.crafting_open,
+                            )
+                            && self.journey.enabled;
+                        let inventory_toggles_visible = self.inventory_open
+                            && !self.in_reforge_menu
+                            && !tile_entity_anchor_in_use
+                            && !journey_menu_enabled;
                         if self.crafting_open {
                             let nearby_hover = ui::crafting::nearby_toggle_hit(
+                                screen,
+                                self.mouse_pos,
+                                craft_toggle_shift,
+                            );
+                            if ui::crafting::stateful_tick_sound(
+                                &mut self.nearby_crafting_mouse_over,
+                                nearby_hover,
+                            ) {
+                                self.audio.play("Menu_Tick");
+                            }
+                        } else if inventory_toggles_visible {
+                            let nearby_hover = ui::crafting::inventory_nearby_toggle_hit(
                                 screen,
                                 self.mouse_pos,
                             );
@@ -4348,6 +4387,7 @@ impl App {
                             settings.boss_bar_text,
                             self.inventory_open,
                             self.crafting_open,
+                            tile_entity_anchor_in_use,
                             self.craft_filters.active_flags(),
                             &self.mouse_item,
                             self.mouse_pos,

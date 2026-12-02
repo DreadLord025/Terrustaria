@@ -1077,12 +1077,37 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             // resolved filter consumes the click (`flag2 = true`); a tile
             // that is neither a station nor a water source leaves it false,
             // so the place path takes over.
-            app.craft_filter = crate::craft::get_crafting_filter_for_tile(*kind);
-            if app.craft_filter.is_some() {
-                app.world_key = None;
-                return true;
+            let Some(filter) = crate::craft::get_crafting_filter_for_tile(*kind) else {
+                app.craft_filter = None;
+                return false;
+            };
+            // `NewCraftingUI.OpenCloseFilter` (`NewCraftingUI.cs:932-958`):
+            // a station click on a hidden panel OPENS it (`Open(filter)`,
+            // sound 10, playerInventory=true, `_openedWithoutFilter=false`);
+            // a different station re-filters (12); if the state was entered
+            // without a filter the same station clears the filter
+            // (`SetFilter(null)`, `:949-953`, 12); otherwise the same station
+            // closes it (`Close(returnToInventory: true)`, 11). This is the
+            // modern panel's reversible open path (K2-8 review).
+            if !app.crafting_open {
+                app.craft_filter = Some(filter);
+                app.craft_opened_without_filter = false; // `Open(filter)` → `:903`
+                app.crafting_open = true;
+                app.inventory_open = true; // `Open`: `Main.playerInventory = true` (`:885`)
+                app.audio.play("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:896`)
+            } else if app.craft_filter != Some(filter) {
+                app.craft_filter = Some(filter);
+                app.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
+            } else if app.craft_opened_without_filter {
+                // `:949-953`: `_openedWithoutFilter` → `SetFilter(null)` + 12.
+                app.craft_filter = None;
+                app.audio.play("Menu_Tick");
+            } else {
+                app.crafting_open = false;
+                app.audio.play("Menu_Close"); // `Close`: sound 11 (`:872`)
             }
-            return false;
+            app.world_key = None;
+            return true;
         }
         _ => {}
     }
@@ -2125,6 +2150,57 @@ mod tests {
         assert_eq!(p.buffs.buff_time[slot], 108000);
         assert_eq!(app.audio.played_count(), played0 + 1, "one cue played");
         assert_eq!(app.world.tile(10, 19).unwrap().kind, 125, "no world write");
+    }
+
+    /// K2-8 review: the crafting-station click is the modern panel's reversible
+    /// open path (`NewCraftingUI.OpenCloseFilter`, `NewCraftingUI.cs:932-958`).
+    /// Open → same station closes (returnToInventory) → same station reopens.
+    #[test]
+    fn the_crafting_station_click_reopens_the_closed_panel() {
+        let mut app = station_app(17); // a workbench
+        app.crafting_open = false;
+        app.inventory_open = false;
+        // Closed → `Open(filter)`: Visible=true, playerInventory=true.
+        assert!(interact_tile(&mut app, 10, 19));
+        assert!(app.crafting_open, "the station click opens the panel");
+        assert!(app.inventory_open, "Open sets Main.playerInventory (`:885`)");
+        assert_eq!(
+            app.craft_filter,
+            Some(crate::craft::CraftingFilter::Station { tile: 17 })
+        );
+        // Same station → `Close(returnToInventory: true)`.
+        assert!(interact_tile(&mut app, 10, 19));
+        assert!(!app.crafting_open, "the second click closes it");
+        assert!(app.inventory_open, "returnToInventory keeps the inventory");
+        // Closed → the next click reopens (the toggle is reversible).
+        assert!(interact_tile(&mut app, 10, 19));
+        assert!(app.crafting_open, "the same station reopens it");
+    }
+
+    /// K2 review P3: `NewCraftingUI._openedWithoutFilter` (`:949-953`). When
+    /// the state was entered with no filter (the pips toggle's `Open(null)`),
+    /// a same-station click installs the filter and the next one CLEARS it
+    /// (`SetFilter(null)` + sound 12) instead of closing the panel.
+    #[test]
+    fn the_crafting_filterless_open_cycles_the_station_filter() {
+        let mut app = station_app(17); // a workbench
+        app.crafting_open = true;
+        app.inventory_open = true;
+        app.craft_opened_without_filter = true;
+        let played0 = app.audio.played_count();
+        // `_filter == null` → `SetFilter(filter)` + 12 (`:941-947`).
+        assert!(interact_tile(&mut app, 10, 19));
+        assert!(app.crafting_open, "the first click keeps it open");
+        assert_eq!(
+            app.craft_filter,
+            Some(crate::craft::CraftingFilter::Station { tile: 17 })
+        );
+        assert_eq!(app.audio.played_count(), played0 + 1, "sound 12");
+        // `_openedWithoutFilter` → `SetFilter(null)` + 12 (`:949-953`).
+        assert!(interact_tile(&mut app, 10, 19));
+        assert!(app.crafting_open, "it does not close in this state");
+        assert_eq!(app.craft_filter, None, "the filter cleared");
+        assert_eq!(app.audio.played_count(), played0 + 2, "sound 12 again");
     }
 
     #[test]

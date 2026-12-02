@@ -4953,6 +4953,7 @@ pub(crate) mod front_flow_tests {
             ambient_lava: (0.0, -1.0, -1.0),
             ambient_counter: 0.0,
             craft_filter: None,
+            craft_opened_without_filter: true,
             craft_filters: crate::craft_filter::FilterBoard::default(),
             bestiary: tr_core::bestiary::WorldBestiary::new(),
             research: crate::research::ResearchTracker::default(),

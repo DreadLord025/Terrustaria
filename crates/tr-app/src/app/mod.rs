@@ -1489,6 +1489,12 @@ pub(crate) struct App {
     /// `Recipe.UpdateRecipeList` only while the crafting page is up
     /// (`CraftingUI.cs:112-121`) — the port reads it behind the same gate.
     pub(crate) craft_filter: Option<craft::CraftingFilter>,
+    /// `NewCraftingUI._openedWithoutFilter` (`NewCraftingUI.cs:903`, read at
+    /// `:949-953`): true when the current UI state was entered without a
+    /// station filter, so the first same-filter station click installs the
+    /// filter and the next one clears it (`SetFilter(null)` + sound 12)
+    /// instead of closing the panel.
+    pub(crate) craft_opened_without_filter: bool,
     /// `NewCraftingUI._filterer` (`NewCraftingUI.cs:216`, built at `:281-299`):
     /// the 11-tab recipe filter strip's state. `Main.focusRecipe` stays an
     /// `availableRecipe` index while the grid shows only the survivors
@@ -6527,6 +6533,9 @@ impl App {
             // inventory draw together.
             inventory_open: crate::env::inv_open() || tr_chest.is_some(),
             craft_filter: None,
+            // The panel ships open without a filter (`Open`'s `_filter == null`
+            // → `OnActivate` `_openedWithoutFilter = true`).
+            craft_opened_without_filter: true,
             craft_filters: crate::craft_filter::FilterBoard::default(),
             bestiary: app_bestiary,
             last_research_version: 0,

@@ -785,6 +785,9 @@ pub fn draw_hud(
     boss_bar_text: bool,
     inventory_open: bool,
     crafting_open: bool,
+    // `Player.tileEntityAnchor.InUse` (`Player.cs:2912`) — part of the
+    // `Main.DrawInventory` closed-crafting-toggle gate (`Main.cs:41711`).
+    tile_entity_anchor_in_use: bool,
     // `EntryFilterer.ActiveFilters` as the strip's eleven slots
     // (`UICreativeItemsInfiniteFilteringOptions.cs:104-110`).
     craft_filter_flags: [bool; 11],
@@ -1668,7 +1671,7 @@ pub fn draw_hud(
             // query (`ItemFilters.BySearch`). `crafting::draw` applies the same
             // filter internally; the hover tooltip hits the same survivors.
             let search = crafting::search_text();
-            let craft_shown_filtered = crafting::search_shown(craft_shown, &search);
+            let craft_shown_filtered = crafting::search_shown(craft_shown, &search, player);
             crafting::draw(
                 r,
                 lookups,
@@ -1676,8 +1679,13 @@ pub fn draw_hud(
                 mouse_pos,
                 craft_raw,
                 &craft_shown_filtered,
+                player,
                 false,
-                false,
+                // `NewCraftingUI.cs:486-489`: difficulty 3 + `!Blocked`. The
+                // Journey tuple is `Some` only while `CreativeUI.Draw`'s gate
+                // passes (`frame/draw.rs`'s `journey::blocked`), i.e. exactly
+                // the unblocked Journey player.
+                journey.is_some(),
                 craft_filter_flags,
                 pulse,
                 craft_selected,
@@ -1747,6 +1755,26 @@ pub fn draw_hud(
                     ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box),
                 );
             }
+        } else if reforge.is_none()
+            && !journey.is_some_and(|(menu, _, _, _)| menu.enabled)
+            && !tile_entity_anchor_in_use
+        {
+            // `Main.DrawInventory`'s `else` arm (`Main.cs:41710-41732`): with
+            // `NewCraftingUI.Visible` false the pips CraftToggle and the
+            // nearby-chests toggle draw at `(94, 450 + num50)` / 40 px below
+            // (`num50 = (screenHeight - 600) / 2`, `(screenHeight - 508) / 2`
+            // below 700 px). The C# gates the whole arm on `!InReforgeMenu &&
+            // !tileEntityAnchor.InUse && !flag9` (`:41711`) — `flag9` is the
+            // enabled, unblocked Journey powers menu. This is the closed
+            // panel's open path (K2-8 review): the left press re-enters it.
+            crafting::draw_inventory_toggles(
+                r,
+                lookups,
+                screen,
+                mouse_pos,
+                pulse,
+                craft_from_nearby_chests,
+            );
         }
     } else if !options_window_open {
         // `GUIHotbarDrawInner` (`Main.cs:43600-43639`): the closed hotbar is a row
