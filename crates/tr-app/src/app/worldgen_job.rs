@@ -147,15 +147,17 @@ impl WorldGenJob {
         let (width, height) = world_creation::size_dimensions(draft.size);
         // W4-d85: `FinishCreatingWorld`'s seed join (`UIWorldCreation.cs:
         // 991-995`) — the entered micro-seed texts prepend the base seed.
-        let seed_text = draft.effective_seed_text();
+        // K5-11/K5-12: the same trim/random-base resolution as the
+        // synchronous `create_world_in` (`finish_seed_text`).
+        let seed_text = draft.finish_seed_text(&name);
         let seed = world_creation::seed_value(&name, &seed_text);
         let (text_flags, micro_flags) = world_creation::seed_identity(&seed_text);
         // The Advanced tab's toggled options carry the classic flags the
         // seed text does not name (`WorldGenerationOptions`' live Enabled
         // states, `WorldGen.Reset()`'s read); a special seed TEXT takes
         // `SetSeedToRandomWithCurrentEvents` instead (`:983-985`) — the
-        // port keeps the typed text's hash (the deterministic stand-in)
-        // but the option flags still apply.
+        // shared `finish_seed_text` chooses the deterministic random base
+        // (K5-12) and the option flags still apply.
         let flags = text_flags | draft.option_flags();
         let crimson = match draft.evil {
             1 => false,

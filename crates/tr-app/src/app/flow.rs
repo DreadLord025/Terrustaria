@@ -1542,11 +1542,11 @@ impl FrontScreenBehaviours for FrontScreen {
                         ui::world_creation::Click::AdvancedSeed => {
                             flow = Some(FlowClick::WorldAdvancedOpen);
                         }
-                        // source's `int.MaxValue`); the icon's Advanced-tab
-                        // click degrades to the same keyboard (plan
-                        // Uncertainty 4) — its own button 12 already played.
-                        ui::world_creation::Click::Seed
-                        | ui::world_creation::Click::SeedIcon => nav = Nav::Seed(draft.clone()),
+                        // Legacy degraded arm: `click_at` now emits
+                        // `AdvancedSeed`, so only the alias can reach here.
+                        ui::world_creation::Click::SeedIcon => {
+                            nav = Nav::Seed(draft.clone())
+                        }
                         // `Click_NamingAndCreating` (`:710-724`): an empty
                         // name opens the naming keyboard (`allowEmpty: false`,
                         // 27), a filled one finishes (`:722`).
@@ -3154,7 +3154,13 @@ impl App {
             // (`:109-113` and twins) — sound 11, the same Back cue.
             if matches!(
                 click,
-                FlowClick::PackInfoBack | FlowClick::PackSelectionBack | FlowClick::PackInfo(_)
+                FlowClick::PackInfoBack
+                    | FlowClick::PackSelectionBack
+                    | FlowClick::PackInfo(_)
+                    // K5-5: the Advanced-seed icon's `GroupOptionButton` already
+                    // played its own 12 in the creator's click arm; the state
+                    // change itself is silent in C# (no generic 10).
+                    | FlowClick::WorldAdvancedOpen
             ) {
                 // no cue — the screen owns it
             } else if matches!(

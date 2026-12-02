@@ -63,13 +63,16 @@ pub fn select_world() -> String {
     crate::lang::text("UI.SelectWorld")
 }
 
-/// `UI.WorldSizeFormat` — `"{0} World"` (`UIWorldListItem.cs:522`), filled with
-/// `WorldSizeName` (`WorldFileData.cs:336-342` = `UI.WorldSizeSmall/Medium/
-/// Large`, "Small"/"Medium"/"Large"; the port's `size_id` buckets it,
-/// `save_list::size_bucket`). The three size labels resolve `Lang.menu[92..94]`
-/// (`UIWorldCreation.cs:368-370` sets the same names).
+/// `WorldFileData.WorldSizeName` (`WorldFileData.cs:329-348`):
+/// `UI.WorldSizeSmall/Medium/Large`, or `UI.WorldSizeUnknown` for any width
+/// outside the exact 4200/6400/8400 columns (K5-14). Rows 0..2 are the
+/// matching `Lang.menu[92..94]` labels the creator uses
+/// (`UIWorldCreation.cs:368-370`).
 pub fn size_name(size_id: u8) -> String {
-    crate::lang::menu(92 + size_id.min(2) as usize)
+    match size_id {
+        0..=2 => crate::lang::menu(92 + size_id as usize),
+        _ => crate::lang::text("UI.WorldSizeUnknown"),
+    }
 }
 
 // --- Card metrics ---------------------------------------------------------------
@@ -615,6 +618,48 @@ pub fn overlay_rects(icon: [f32; 4]) -> [[f32; 4]; 3] {
 
 // --- The created date ------------------------------------------------------------
 
+/// `WorldFileData.GetWorldName(allowCropping: true)`'s crop width
+/// (`WorldFileData.cs:118`): `FontAssets.MouseText.Value.CreateCroppedText(
+/// text, 494f)`.
+pub const WORLD_NAME_CROP_WIDTH: f32 = 494.0;
+
+/// `DynamicSpriteFont.CreateCroppedText` (`DynamicSpriteFont.cs:343-373`):
+/// measure the "…" suffix, subtract it from `max_width`, and — while the text
+/// is too wide and longer than one character — drop the last character and
+/// remeasure (at most 200 iterations); then append "…". A text that already
+/// fits is returned untouched. K5-15: the world card crops the name at 494 px
+/// before drawing it, so a long/foreign name cannot run into the panels.
+pub fn create_cropped_text(
+    text: &str,
+    max_width: f32,
+    measure: impl Fn(&str) -> f32,
+) -> String {
+    let suffix = '…';
+    let suffix_w = measure(&suffix.to_string());
+    let max_width = max_width - suffix_w;
+    if max_width <= suffix_w {
+        return suffix.to_string();
+    }
+    if measure(text) > max_width {
+        let mut cropped = text.to_string();
+        let mut num = 200; // the source's loop guard (`:354`)
+        while measure(&cropped) > max_width && cropped.chars().count() > 1 {
+            num -= 1;
+            if num <= 0 {
+                break;
+            }
+            cropped.pop();
+            if cropped.chars().count() == 1 {
+                cropped.clear();
+                break;
+            }
+        }
+        cropped.push(suffix);
+        return cropped;
+    }
+    text.to_string()
+}
+
 /// The English month names of `DateTime.ToString("d MMMM yyyy")`
 /// (`UIWorldListItem.cs:528`, the English-culture arm).
 const MONTHS: [&str; 12] = [
@@ -632,13 +677,21 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// The `.trwld`'s modified time in whole Unix seconds — the port's
-/// `CreationTime` stand-in (`WorldFileData.Metadata`'s `CreationTime`; the
-/// port writes no `FileMetadata`, plan Task 4's "Created: {mtime}" row).
-/// `None` without a file (a fake entry) or an unreadable clock.
+/// The `.trwld`'s filesystem **creation** time in whole Unix seconds — the
+/// port's `WorldFileData.CreationTime` stand-in (`WorldFileData.cs:21`; the
+/// metadata ctor sets `File.GetCreationTime` at `:366`, and
+/// `FromInvalidWorld` at `:370`). K5-8: the old read used `modified()`, so the
+/// "Created:" panel changed on every save/rename; the creation stamp does not.
+/// `None` without a file (a fake entry) or an unreadable clock. The date is
+/// still rendered in UTC (the shared `civil_from_days` stand-in documented in
+/// `season.rs`); vanilla's `DateTime` is local.
 pub fn creation_time(path: Option<&std::path::Path>) -> Option<u64> {
-    let modified = std::fs::metadata(path?).ok()?.modified().ok()?;
-    modified
+    let metadata = std::fs::metadata(path?).ok()?;
+    // Some filesystems do not expose a creation stamp; the C# falls back to
+    // the epoch-ish default, the port keeps the modified stamp instead of
+    // dropping the panel.
+    let stamp = metadata.created().or_else(|_| metadata.modified()).ok()?;
+    stamp
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs())
@@ -850,15 +903,21 @@ fn draw_card(
     panel::draw_panel(r, lookups, lookups.ui_panel_border, c.card, color::tint(border));
 
     // DrawSelf extras (`:494-532`).
-    // The name: `DrawBorderString` at `(num + 6, dimensions.Y - 2)`; an invalid
-    // world draws Gray (`:502-505`) — the port carries no `StatusID` name for
-    // the prefix, so like the character card the Gray arm draws the bare name.
-    let (name_tint, name) = if entry.valid {
+    // The name: `GetWorldName(allowCropping: true)` runs the 494 px
+    // `DynamicSpriteFont.CreateCroppedText` (`WorldFileData.cs:109-121`) before
+    // `Utils.DrawBorderString` at `(num + 6, dimensions.Y - 2)` (K5-15); an
+    // invalid world draws Gray (`:502-505`) — the port carries no `StatusID`
+    // name for the prefix, so like the character card the Gray arm draws the
+    // bare name.
+    let (name_tint, name_raw) = if entry.valid {
         ([1.0; 4], entry.name.as_str())
     } else {
         (color::tint(GRAY), entry.name.as_str())
     };
-    border_string(r, lookups, c.name_pos[0], c.name_pos[1], name_tint, name);
+    let name = create_cropped_text(name_raw, WORLD_NAME_CROP_WIDTH, |s| {
+        hud_text_width(r, lookups, s, 1.0)
+    });
+    border_string(r, lookups, c.name_pos[0], c.name_pos[1], name_tint, &name);
     // The `Divider` 8x4 stretched to the card's outer right (`:508`).
     if let Some(sheet) = lookups.ui_divider {
         push_whole(r, lookups, &sheet, c.divider, [1.0; 4]);
@@ -895,8 +954,9 @@ fn draw_card(
         [1.0; 4],
         &size_text,
     );
-    // Created panel (`:525-530`): `"Created: {mtime, d MMMM yyyy}"`, White —
-    // the mtime stand-in; a disk-less entry draws an empty panel text.
+    // Created panel (`:525-530`): `"Created: {CreationTime, d MMMM yyyy}"`,
+    // White — the file creation stamp (K5-8), UTC date (documented); a
+    // disk-less entry draws an empty panel text.
     draw_inner_panel(
         r,
         lookups,
@@ -1942,14 +2002,39 @@ mod tests {
         assert_eq!(format_created(1_793_404_800), "31 October 2026");
         // No time -> an empty panel text (the panel itself still draws).
         assert_eq!(created_text(None), "");
-        // The draw-facing form reads the file's mtime stand-in — a fresh
-        // file's date today, so pin the `d MMMM yyyy` shape (3 tokens).
+        // The draw-facing form reads the file's creation stamp (K5-8) — a
+        // fresh file's date today, so pin the `d MMMM yyyy` shape (3 tokens).
         let dir = crate::test_world_helpers::test_scratch("worldsel-created");
         let file = dir.join("any.trwld");
         std::fs::write(&file, b"x").unwrap();
+        assert!(creation_time(Some(&file)).is_some(), "the creation stamp reads");
         let text = created_text(Some(&file));
         assert_eq!(text.split_whitespace().count(), 3, "{text}");
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    #[test]
+    fn k5_14_unknown_size_uses_the_unknown_label() {
+        // `WorldFileData.SetWorldSize`'s default arm (`:341-343`).
+        assert_eq!(size_name(0), crate::lang::menu(92));
+        assert_eq!(size_name(1), crate::lang::menu(93));
+        assert_eq!(size_name(2), crate::lang::menu(94));
+        assert_eq!(size_name(3), crate::lang::text("UI.WorldSizeUnknown"));
+        // Past the table still resolves Unknown, never a bogus menu index.
+        assert_eq!(size_name(99), crate::lang::text("UI.WorldSizeUnknown"));
+    }
+
+    #[test]
+    fn k5_15_create_cropped_text_matches_the_csharp_loop() {
+        // `DynamicSpriteFont.CreateCroppedText` (`:343-373`): a fitting text
+        // is untouched, an over-wide one drops chars then appends "…".
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(create_cropped_text("abc", 100.0, measure), "abc");
+        // maxWidth 100 - "…" 10 = 90; 12 chars (120) overflow → drop to 9
+        // chars (90), then "…" -> 10 chars.
+        assert_eq!(create_cropped_text("abcdefghijkl", 100.0, measure), "abcdefghi…");
+        // A one-char text that still overflows becomes just the suffix.
+        assert_eq!(create_cropped_text("abc", 15.0, measure), "…");
     }
 
     #[test]

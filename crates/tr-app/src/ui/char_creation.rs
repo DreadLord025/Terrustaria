@@ -3586,8 +3586,12 @@ fn draw_info_menu(
         draw_spliced_base(r, lookups, lookups.cc_panel_border, l.info_name, [1.0; 4]);
     }
     let title_w = mouse_text_width(r, lookups, &name_title());
-    let cy = l.info_name[1] + l.info_name[3] * 0.5;
-    border_string(r, lookups, l.info_name[0] + 10.0, cy - 8.0, [1.0; 4], &name_title());
+    // `UIText`'s `VAlign 0.5` over the 16 px line box and `DrawSelf`'s
+    // `-2*scale` shift put both glyph tops at `rect.y + (40-16)/2 - 2` = +10
+    // (`UIText.cs:130-139`, `:186`); the value's `Left` is the title's inner
+    // width + the distance, with no extra `+10` for the title's own `Left`
+    // (`UICharacterNameButton.cs:98`, K5-3/O-4).
+    border_string(r, lookups, l.info_name[0] + 10.0, l.info_name[1] + 10.0, [1.0; 4], &name_title());
     let (value, tint) = if state.draft.name.is_empty() {
         (name_empty(), color::tint([128, 128, 128, 255])) // Gray (`SetContents`)
     } else {
@@ -3596,8 +3600,8 @@ fn draw_info_menu(
     border_string(
         r,
         lookups,
-        l.info_name[0] + 10.0 + title_w + 20.0,
-        cy - 8.0,
+        l.info_name[0] + title_w + 20.0,
+        l.info_name[1] + 10.0,
         tint,
         &value,
     );
