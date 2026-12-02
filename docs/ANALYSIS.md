@@ -5683,26 +5683,27 @@ Two deliberate deviations remain, recorded here rather than silently:
   pointer is the recorded deviation), and every in-world interface hit test
   reads that logical space: hotbar, inventory grid/equipment/trash, chest,
   bank, shop, crafting (incl. the scrollbar and nearby toggle), minimap,
-  Journey/Creative powers, IngameOptions and manage-controls, achievements/
-  debug/debug-loadouts overlays, the reforge button, builder/wiring toggles,
-  the bestiary button/search `grid_capacity`, the debug panel and
-  `App::main_m_h`. World-space calls stay raw (`SetZoom_World`): the
+  Journey/Creative powers, IngameOptions and manage-controls, the reforge
+  button, builder/wiring toggles, the bestiary button/search `grid_capacity`
+  (and its `on_open`/`on_resize` latch), the debug panel and `App::main_m_h`.
+  The achievements overlay draws on both regimes (`DrawMenu` on the front,
+  `IngameFancyUI` in world, both `UIScaleMatrix`) and routes click/scroll/goto
+  through `App::interface_space` (front grid + `front_pointer` vs the HUD grid
+  + `hud_pointer`). World-space calls stay raw (`SetZoom_World`): the
   chest-tile open, the housing banner kick-out and the carried housing head.
   World-anchored interface elements that draw inside the scaled `ui` range
   (chat overhead, emote/NPC/sign bubbles, breath bubbles, the world-hover ray)
   receive `zoom / UIScale` (the chat overhead's physical `-2` becomes `-2/S`),
   so the batch's `*S` reproduces the physical `Game` matrix; the style-2 map
   overlay lays out on the logical grid with its `map`/`map_back` ranges scaled
-  and its stored physical `overlay_scale` divided by `S` at the draw site
-  (`num37` then stays the unscaled C# base so the icon `*S` is physical).
+  and its stored physical `overlay_scale` divided by `S` at the draw site; the
+  icon `num37` is the C# base computed from that PHYSICAL `overlay_scale`
+  (`Main.cs:55619-55624`) so the batch's `*S` gives the physical icon size.
   The fullscreen map is a `SetZoom_Unscaled` + `Matrix.Identity` run
   (`Main.cs:62154`, `:55322-55325`), so it and the port's close-button
   post-map UI stay in physical pixels — at `S != 1` that button is a recorded
   `1:1` deviation (the C# post-map UI is logical, `:56012-56024`), because the
   whole fullscreen-map frame runs with `ui_scale = 1`.
-  `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
-  again after the tooltips/boss bar, and again in the fancy-UI arm
-  (`IngameFancyUI.cs:220-223`).
   `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
   again after the tooltips/boss bar, and again in the fancy-UI arm
   (`IngameFancyUI.cs:220-223`).

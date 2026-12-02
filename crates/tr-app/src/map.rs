@@ -84,6 +84,16 @@ pub fn overlay_scale_clamp(screen_w: f32, world_w: i32, render_zoom: f32, propos
     if s > cap { cap } else { s } // `:55555-55558`
 }
 
+/// `Main.cs:55619-55624`: the style-2 overlay icon scale
+/// `num37 = (mapOverlayScale*0.2*2+1)/3` capped at 1, then `*= Main.UIScale`.
+/// In the port the `*S` is the scaled batch's job, so this returns the
+/// **logical** base computed from the PHYSICAL `mapOverlayScale` (the review
+/// confirm P3: computing it from the divided `num5` shrinks the icons ~8% at
+/// S=1.2 / ~22% at S=1.8).
+pub fn overlay_icon_scale(overlay_scale: f32) -> f32 {
+    ((overlay_scale * 0.2 * 2.0 + 1.0) / 3.0).min(1.0)
+}
+
 /// `Main.cs:55398-55413`: X into `10..=maxTilesX-10`, Y into `10..=maxTilesY-19`.
 pub fn map_clamp_pos(pos: [f32; 2], world: &World) -> [f32; 2] {
     [
@@ -2838,6 +2848,16 @@ mod tests {
             );
         }
         assert_eq!(logical.uv, physical.uv);
+        // Logo scale: C# takes the PHYSICAL `mapOverlayScale` then `*S`. The
+        // port's logical base must be `base(physical)`; using the divided
+        // `num5=scale/S` would shrink the icons (~8% at 1.2, ~22% at 1.8).
+        let fixed = overlay_icon_scale(scale);
+        let shrunk = overlay_icon_scale(scale / s);
+        assert!(fixed > shrunk, "the physical base must win");
+        assert!(
+            (shrunk * s - fixed * s).abs() > 0.05,
+            "the old num5 base changes the physical icon size"
+        );
     }
 
     /// W4-e18 D18 draw arm (written, not run - code-only): the style-2

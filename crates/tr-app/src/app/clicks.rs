@@ -2568,8 +2568,7 @@ impl App {
             return;
         }
         if self.achievements_open {
-            let (sw, sh) = self.front_screen_size();
-            let screen = Vec2::new(sw, sh);
+            let (screen, pointer) = self.interface_space();
             // `OnActivate`'s `Main.gameMenu` arm decides the container's Top.
             let game_menu = (self.menu.is_some() || self.front.is_some());
             let panel = ui::achievements::panel_rect(screen, game_menu);
@@ -2579,7 +2578,7 @@ impl App {
                 &panel,
                 rows.len(),
                 self.achievements_scroll,
-                self.front_pointer(),
+                pointer,
             ) {
                 self.achievements_scroll = pos;
                 self.achievements_scroll_drag = drag;
@@ -2587,7 +2586,7 @@ impl App {
                 return;
             }
             // The Back panel closes the state (`GoBackClick` -> `IngameFancyUI.Close()`).
-            if ui::achievements::back_hit(&panel, self.front_pointer()) {
+            if ui::achievements::back_hit(&panel, pointer) {
                 self.achievements_open = false;
                 self.achievements_categories = [true; 4];
                 self.achievements_scroll = 0.0;
@@ -2597,7 +2596,7 @@ impl App {
                 return;
             }
             // `FilterList` — a toggle flips and the list rebuilds (`:163-175`).
-            if let Some(j) = ui::achievements::category_at(&panel, self.front_pointer()) {
+            if let Some(j) = ui::achievements::category_at(&panel, pointer) {
                 self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:165`)
                 self.achievements_categories[j] = !self.achievements_categories[j];
                 // `FilterList` does NOT reset the scroll — `Recalculate`'s
@@ -2622,11 +2621,11 @@ impl App {
         let Some(offset) = self.achievements_scroll_drag else {
             return;
         };
-        let (sw, sh) = self.front_screen_size();
-        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
+        let (screen, pointer) = self.interface_space();
+        let panel = ui::achievements::panel_rect(screen, (self.menu.is_some() || self.front.is_some()));
         let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
         self.achievements_scroll =
-            ui::achievements::scrollbar_drag(&panel, rows.len(), offset, self.front_pointer().y);
+            ui::achievements::scrollbar_drag(&panel, rows.len(), offset, pointer.y);
     }
 
     /// The achievements overlay's hover edge (`FadedMouseOver`,
@@ -2642,9 +2641,9 @@ impl App {
             self.achievements_handle_hover = false;
             return;
         }
-        let (sw, sh) = self.front_screen_size();
-        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
-        let hovered = ui::achievements::back_hit(&panel, self.front_pointer());
+        let (screen, pointer) = self.interface_space();
+        let panel = ui::achievements::panel_rect(screen, (self.menu.is_some() || self.front.is_some()));
+        let hovered = ui::achievements::back_hit(&panel, pointer);
         if ui::elements::GroupOptionButtonState::hover_sound_tick(
             hovered,
             &mut self.achievements_back_sounded,
@@ -2658,7 +2657,7 @@ impl App {
             ui::achievements::list_rect(&panel)[3],
             ui::achievements::list_content_height(rows.len()),
             self.achievements_scroll,
-            self.front_pointer(),
+            pointer,
             self.achievements_handle_hover,
         );
         self.achievements_handle_hover = hover;
@@ -2684,8 +2683,8 @@ impl App {
             .iter()
             .position(|&i| self.achievements.list[i].name == name)
             .unwrap_or(0);
-        let (sw, sh) = self.front_screen_size();
-        let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
+        let (screen, _pointer) = self.interface_space();
+        let panel = ui::achievements::panel_rect(screen, (self.menu.is_some() || self.front.is_some()));
         let list = ui::achievements::list_rect(&panel);
         // `Goto`'s `ViewPosition = _items[i].Top.Pixels` — the row's top in
         // the inner list (`row_rect`'s lattice), clamped to the scroll range.
@@ -2704,8 +2703,7 @@ impl App {
         if !self.achievements_open {
             return;
         }
-        let (sw, sh) = self.front_screen_size();
-        let screen = Vec2::new(sw, sh);
+        let (screen, pointer) = self.interface_space();
         let game_menu = self.menu.is_some() || self.front.is_some();
         let panel = ui::achievements::panel_rect(screen, game_menu);
         let list = ui::achievements::list_rect(&panel);
@@ -2713,7 +2711,7 @@ impl App {
         // (`UserInterface.cs:219-221`): only a point over the inner list
         // reaches `UIList.ScrollWheel` (`UIList.cs:107-114`); a wheel over
         // the panel or the bar bubbles past the list - no scroll.
-        if !ui::achievements::wheel_target(&panel, self.front_pointer()) {
+        if !ui::achievements::wheel_target(&panel, pointer) {
             return;
         }
         let rows = self
@@ -5722,6 +5720,50 @@ mod tests {
         assert_eq!(app.achievements_scroll_drag, None);
         assert!(app.achievements_scroll > dragged.min(1.0));
         assert!(app.achievements_scroll <= ui::achievements::max_scroll(137, &list));
+    }
+
+    /// Final-confirm P1 witness: the achievements overlay draws on the
+    /// logical `ui_screen` in world, so its clicks/scroll must read the same
+    /// grid. At S>1 the logical handle grab lands and the physical point
+    /// misses; the wheel over the logical list scrolls and the physical point
+    /// is outside it.
+    #[test]
+    fn the_in_world_achievements_hit_tests_use_the_logical_grid() {
+        let mut app = inv_app();
+        app.achievements_open = true;
+        app.settings.ui_scale = app.settings.ui_scale.max(1.5);
+        let scale = app.hud_ui_scale();
+        assert!(scale > 1.0);
+        let (lw, lh) = app.hud_screen_size();
+        let panel = ui::achievements::panel_rect(Vec2::new(lw, lh), false);
+        let rows = ui::achievements::visible_rows(&app.achievements, &app.achievements_categories);
+        let bar = ui::achievements::scrollbar_rect(&panel);
+        let list = ui::achievements::list_rect(&panel);
+        let content = ui::achievements::list_content_height(rows.len());
+        let handle = ui::panel::scrollbar_handle_at(bar, list[3], content, 0.0);
+        let logical = Vec2::new(handle[0] + 10.0, handle[1] + 4.0);
+        assert!(
+            ui::achievements::scrollbar_press(&panel, rows.len(), 0.0, logical).is_some(),
+            "the logical handle grab lands"
+        );
+        assert!(
+            ui::achievements::scrollbar_press(&panel, rows.len(), 0.0, logical * scale).is_none(),
+            "the raw physical point misses the bar"
+        );
+        app.mouse_pos = logical * scale;
+        app.ui_left_press = true;
+        app.handle_achievements_clicks();
+        assert_eq!(app.achievements_scroll_drag, Some(4.0));
+        assert!(!app.ui_left_press, "the logical bar consumed the press");
+        // The wheel surface: list right edge at logical, outside physics.
+        let list_point = Vec2::new(list[0] + list[2] - 5.0, list[1] + 40.0);
+        assert!(ui::achievements::wheel_target(&panel, list_point));
+        assert!(!ui::achievements::wheel_target(&panel, list_point * scale));
+        app.mouse_pos = list_point * scale;
+        app.achievements_scroll = 0.0;
+        app.achievements_scroll_drag = None;
+        app.scroll_achievements(-120);
+        assert!(app.achievements_scroll > 0.0, "the logical wheel scrolls");
     }
 
     /// W4-g53 witness: `FilterList` (`UIAchievementsMenu.cs:163-175`) plays

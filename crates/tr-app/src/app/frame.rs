@@ -608,8 +608,13 @@ impl App {
             // `IngameFancyUI.OpenUIState` → `UIBestiaryTest.OnOpenPage`
             // (`:63-66`): the env-driven open (`TR_BESTIARY`) builds its
             // working set on the first open frame; the click-open already
-            // ran `on_open`. Closing re-arms the latch.
-            self.bestiary_open_latch(screen);
+            // ran `on_open`. Closing re-arms the latch. The bestiary draws on
+            // the logical `ui_screen` (`SetZoom_UI`), so `on_open`/`on_resize`
+            // must build `grid_capacity`/`at` from the same grid (review
+            // confirm P3: a physical screen fired a spurious resize +
+            // deselect on the first frame and clamped `at` to a foreign box).
+            let (hud_w, hud_h) = self.hud_screen_size();
+            self.bestiary_open_latch(Vec2::new(hud_w, hud_h));
             // W4-g86 research/244 phase 1 — `Main.MouseOversClear`
             // (`Main.cs:17035` → `:46503-46513`), the FULL cursor-icon quad:
             // `enabled = false; ID = 0; Text = ""; Push = 0` (:46507-46510),
@@ -2104,8 +2109,8 @@ mod tests {
         );
         assert!(
             (app.main_m_h() - 120.0).abs() < 1e-6,
-            "App::main_m_h() clamps against screen_size()'s 720 — the twin \
-             that stays separate"
+            "App::main_m_h() is the same logical space; only the headless \
+             fallback differs (screen_size() 720 vs this setup's 1600x900)"
         );
     }
 

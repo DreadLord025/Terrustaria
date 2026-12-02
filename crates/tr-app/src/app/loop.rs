@@ -1241,7 +1241,7 @@ impl ApplicationHandler for App {
                 // The menu reads the pinned pointer when `TR_MOUSE` is set, so
                 // its hover and value-bar drags stay deterministic.
                 let pointer = if self.menu.is_some() || self.front.is_some() {
-                    self.mouse_pos
+                    self.front_pointer()
                 } else {
                     self.hud_pointer()
                 };
@@ -1435,6 +1435,21 @@ impl App {
 
     pub(crate) fn menu_pointer(&self) -> Vec2 {
         self.front_pointer()
+    }
+
+    /// The space the active interface layout lives in: the front grid +
+    /// `front_pointer` on the menu/front screens, the `SetZoom_UI` HUD grid +
+    /// `hud_pointer` in world. Used by interfaces that draw in both regimes
+    /// (the achievements overlay: `DrawMenu` on the front, `IngameFancyUI` in
+    /// world — both under `UIScaleMatrix`, `Main.cs:52295`/`:62403`).
+    pub(crate) fn interface_space(&self) -> (Vec2, Vec2) {
+        if self.menu.is_some() || self.front.is_some() {
+            let (w, h) = self.front_screen_size();
+            (Vec2::new(w, h), self.front_pointer())
+        } else {
+            let (w, h) = self.hud_screen_size();
+            (Vec2::new(w, h), self.hud_pointer())
+        }
     }
 
     /// Re-anchor the swapchain to the window's live client rect. The front-end

@@ -3740,13 +3740,12 @@ impl App {
                             // `(byte)(255*mapOverlayAlpha)` (`:55568`).
                             let (overlay_offset, num5, alpha) =
                                 m.draw_overlay(renderer, world, ui_screen, view_center, ui_scale);
-                            // `Main.cs:55619-55625`: the icon draw scale
-                            // `num37 = (num5*0.2*2+1)/3` capped at 1. The
-                            // overlay branch now rides the same logical
-                            // `ui_screen`/`ui_mouse` space as its scaled
-                            // `map`/`ui` batches, so the old `*= Main.UIScale`
-                            // compensation would double-scale (review e1 P2).
-                            let num37 = ((num5 * 0.2 * 2.0 + 1.0) / 3.0).min(1.0);
+                            // `Main.cs:55619-55624`: `num37` is computed from
+                            // the PHYSICAL `mapOverlayScale` then `*= UIScale`.
+                            // In this logical/scaled batch the `*S` is the
+                            // renderer's, so the base uses `m.overlay_scale`
+                            // (review confirm P3: `num5` is already `/S`).
+                            let num37 = map::overlay_icon_scale(m.overlay_scale);
                             let digtoise =
                                 crate::map_layers::digtoise_marker(player.as_ref(), projectiles);
                             let near_pylon = player.as_ref().is_some_and(|p| {
@@ -6570,6 +6569,16 @@ mod fix15_order_tests {
             draw_src.contains(gate_tail.as_str()),
             "the tail cursor must run only with a fancy overlay"
         );
+    }
+
+    /// Final-confirm P3: the style-2 icon scale must be computed from the
+    /// PHYSICAL `mapOverlayScale` (C# `Main.cs:55619-55624`), not from the
+    /// divided `num5`.
+    #[test]
+    fn the_style2_icon_scale_reads_the_physical_overlay_scale() {
+        let draw_src = include_str!("draw.rs");
+        let needle = ["let num37 = map::overlay_icon_scale(", "m.overlay_scale);"].concat();
+        assert!(draw_src.contains(needle.as_str()));
     }
 
     /// K10-4: the defence shield reads `Player.statDefense` (`Main.cs:42115`),
