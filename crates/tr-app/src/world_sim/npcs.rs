@@ -6416,6 +6416,253 @@ pub(crate) fn new_projectile_pos(kind: u16, x: f32, y: f32) -> (f32, f32) {
     }
 }
 
+/// I8-2 / I6-5 — stamp the town-family arm's live inputs at the NPC's own
+/// slot turn: the OTHER `Main.npc[]` slots as read-only views (danger scan,
+/// chatter partners, the Nurse target, the sitting occupancy —
+/// `NPC.cs:53483-53620` / `:55197`) and the `Collision.EmptyTile` entity
+/// snapshot the door attempts gate on. `views` excludes `slot` (the C#'s
+/// `m != whoAmI` skip), and the slot order is the live vec's order.
+fn prepare_town_live_inputs(
+    npcs: &mut [crate::npc::Npc],
+    slot: usize,
+    player: Option<&crate::player::Player>,
+    talk_npc: Option<usize>,
+) {
+    let views: Vec<(usize, crate::npc_ai_town::TownNpcView)> = npcs
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != slot)
+        .map(|(j, n)| (j, crate::npc_ai_town::TownNpcView::from_live(n)))
+        .collect();
+    // `Collision.EmptyTile` (`Collision.cs:1359-1381`) gates the entity
+    // rects on the C# `active`: NPCs `active` (the port's `hp > 0`),
+    // players `active && !dead && !ghost`. A corpse killed by a projectile
+    // this tick still sits in `main.npc[]` until the tail retain, so it
+    // must not block a door cell.
+    let mut blocked = Vec::with_capacity(npcs.len() + 1);
+    for n in npcs.iter() {
+        if n.hp <= 0 {
+            continue;
+        }
+        let (w, h) = n.size();
+        blocked.push((n.x, n.y, n.x + w, n.y + h));
+    }
+    if let Some(p) = player {
+        if !p.dead && !p.ghost {
+            blocked.push((
+                p.x,
+                p.y,
+                p.x + crate::player::WIDTH,
+                p.y + crate::player::HEIGHT,
+            ));
+        }
+    }
+    npcs[slot].town_views = views;
+    npcs[slot].town_blocked = blocked;
+    npcs[slot].town_talk_npc = talk_npc.map(|v| v as i32).unwrap_or(-1);
+}
+
+/// I8-3 / I6-3 — drain the aiStyle-7 arm's [`crate::npc_ai_town::
+/// TownOutputs`] after the tick. The C# request sites (`Projectile.
+/// NewProjectile` at `NPC.cs:54504`/`:54776`/`:54814`/`:54931-54976`, the
+/// melee `StrikeNPCNoInteraction` at `:55069-55078`, the partner writes at
+/// `:53591-53596`/`:55249-55284`, `UpdateHomeTileState` at `:52904-52914`,
+/// the saved-state flags at `:52934-52963`, the stink buff `:53419`, the
+/// waterfowl transform `:53180-53184`) apply here, in slot order. The
+/// orders inside one NPC's request lists are the arm's push order. RNG:
+/// the spawns' own draws already rode the `UpdateNPCs` stream in-arm; the
+/// door cues/mutations draw on the same stream here (the door-bash drain's
+/// post-tick placement, ANALYSIS).
+fn drain_town_outputs(app: &mut App) {
+    let mut door_drops: Vec<tr_core::edit::ObjectDrop> = Vec::new();
+    for i in 0..app.npcs.len() {
+        let Some(out) = app.npcs[i].town_out.take() else {
+            continue;
+        };
+        let blocked = std::mem::take(&mut app.npcs[i].town_blocked);
+        // Doors first (the world mutation) — the arm's inline success was
+        // predicted on the same rect snapshot at its slot turn.
+        if !out.door_ops.is_empty() {
+            let blocked_fn = |bx: i32, by: i32| {
+                crate::npc_ai_town::cell_blocked_rects(&blocked, bx, by)
+            };
+            let changed = crate::world_sim::editing::doors::apply_town_door_ops(
+                &mut app.world,
+                &mut app.audio,
+                app.rngs.stream(RngKey::UpdateNpcs),
+                &blocked_fn,
+                &out.door_ops,
+                &mut door_drops,
+            );
+            if changed {
+                app.world_key = None;
+            }
+        }
+        // `UpdateHomeTileState` (`NPC.cs:52904-52914`): the port folds
+        // homeless into `home == None`. The msg-60 room registration is
+        // the multi-player seam only (the SP SendData returns at once).
+        for u in &out.home_updates {
+            if u.homeless {
+                app.npcs[i].home = None;
+            } else if u.x >= 0 && u.y >= 0 {
+                app.npcs[i].home = Some((u.x, u.y));
+            }
+        }
+        // `AI_007_TownEntities_UpdateSavedStates` (`:52934-52963`).
+        if let Some(saved) = out.saved_state {
+            match saved {
+                crate::npc_ai_town::SavedState::Golfer => app.world.saved_golfer = true,
+                crate::npc_ai_town::SavedState::TaxCollector => {
+                    app.world.saved_tax_collector = true
+                }
+                crate::npc_ai_town::SavedState::Goblin => app.world.saved_goblin = true,
+                crate::npc_ai_town::SavedState::Wizard => app.world.saved_wizard = true,
+                crate::npc_ai_town::SavedState::Mech => app.world.saved_mech = true,
+                crate::npc_ai_town::SavedState::Stylist => app.world.saved_stylist = true,
+                crate::npc_ai_town::SavedState::Angler => app.world.saved_angler = true,
+                crate::npc_ai_town::SavedState::Bartender => app.world.saved_bartender = true,
+            }
+        }
+        // `:53304-53307` — `NPC.taxCollector = true`.
+        if out.tax_collector_present {
+            app.world.tax_collector = true;
+        }
+        // `:53419-53422` — `TryAddingRepeatedBuff(120, 180)` (the 10
+        // `lowThresholdUndeathToAllowBuff` default, `:93303`).
+        if out.repeated_stink_buff {
+            app.npcs[i]
+                .buffs
+                .try_adding_repeated_buff(120, 180, 10);
+        }
+        // `:53180-53184` — the waterfowl takeoff (`Transform(type + 1)`);
+        // the sim's Transform drain resolves `wants_transform`.
+        if let Some(ty) = out.waterfowl_takeoff {
+            app.npcs[i].wants_transform = Some(ty);
+        }
+        // The partner writes (`:53591-53596` the flee hand-off,
+        // `:55249-55284` the talk/gossip latch).
+        for w in &out.partner_writes {
+            match *w {
+                crate::npc_ai_town::TownPartnerWrite::Flee {
+                    slot,
+                    timer,
+                    direction,
+                } => {
+                    if let Some(p) = app.npcs.get_mut(slot) {
+                        p.ai[0] = 1.0;
+                        p.ai[1] = timer;
+                        p.ai[2] = 0.0;
+                        p.local_ai[3] = 0.0;
+                        p.facing = direction;
+                        p.net_update = true;
+                    }
+                }
+                crate::npc_ai_town::TownPartnerWrite::Talk {
+                    slot,
+                    state,
+                    timer,
+                    partner,
+                    direction,
+                    gossip,
+                } => {
+                    if let Some(p) = app.npcs.get_mut(slot) {
+                        p.ai[0] = state;
+                        p.ai[1] = timer;
+                        p.ai[2] = partner;
+                        p.facing = direction;
+                        p.net_update = true;
+                        if gossip {
+                            p.local_ai[2] = 0.0;
+                            p.local_ai[3] = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+        // `:55069-55078` — the melee sweep's `StrikeNPCNoInteraction` +
+        // `netUpdate` + `immune[Main.myPlayer] = ai[1] + 2`.
+        for s in &out.strikes {
+            let Some(target) = app.npcs.get_mut(s.slot) else {
+                continue;
+            };
+            let defense = target.defense();
+            let (w, _) = target.size();
+            let cx = target.x + w / 2.0;
+            // The port's strike derives the hit side from `from_x`; pick
+            // the point that yields the C#'s `spriteDirection`.
+            let from_x = if s.direction >= 0 { cx - 1.0 } else { cx + 1.0 };
+            let dmg = tr_core::damage::strike_npc_damage(s.damage, defense, false);
+            let expert = app
+                .player
+                .as_ref()
+                .is_some_and(|p| p.buffs.expert_mode);
+            if crate::npc::Npc::strike_projectile(
+                &mut app.npcs,
+                s.slot,
+                dmg,
+                from_x,
+                s.knockback,
+                false,
+                Some(255),
+                expert,
+            ) {
+                let player = (app.local_id as usize).min(255);
+                app.npcs[s.slot].immune[player] = s.immune_ticks;
+                app.npcs[s.slot].net_update = true;
+            }
+        }
+        // The friendly town shots (`Projectile.NewProjectile` with
+        // `Owner: Main.myPlayer`, `npcProj`/`noDropItem` set by the call
+        // sites — the port has no `npcProj` field; the friendly+owner
+        // pair carries the same routing).
+        for shot in &out.shots {
+            let kind = shot.kind as u16;
+            let (sx, sy) = new_projectile_pos(kind, shot.x, shot.y);
+            let spawned = app.projectiles.spawn_friendly_ai_owned(
+                kind,
+                app.local_id as u8,
+                Vec2::new(sx, sy),
+                Vec2::new(shot.vx, shot.vy),
+                shot.damage,
+                shot.knockback,
+                shot.ai0,
+                shot.ai1,
+                shot.variation_index as f32,
+            );
+            if let Some(slot) = spawned {
+                app.projectiles.set_no_drop_item(slot, true);
+                if let Some(left) = shot.time_left_override {
+                    app.projectiles.slots_mut()[slot].time_left = left;
+                }
+            }
+        }
+        // The state-25 shimmer visuals (`:53228-53248`) — the live sim
+        // routes `ai[0] == 25` town NPCs through `town_shimmer_step`
+        // instead of this arm (`world_sim/npcs.rs`), so the list is empty
+        // on the live path; drain lights for completeness.
+        for fx in out.shimmer_fx {
+            if let crate::npc_ai_town::ShimmerFx::Light { x, y, rgb } = fx {
+                app.entity_lights.add((x / 16.0) as i32, (y / 16.0) as i32, rgb);
+            }
+        }
+        if out.shimmer_town_progression {
+            let _ = app.notify_progression_net(43);
+        }
+    }
+    for d in door_drops {
+        if let Some(item) = registry::tile_drop(d.tile_kind, 0) {
+            crate::world_sim::items::spawn_item_drop(
+                &mut app.items,
+                app.rngs.stream(RngKey::UpdateNpcs),
+                item,
+                1,
+                d.x,
+                d.y,
+            );
+        }
+    }
+}
+
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // W4-c8 sweep — `Main.BestiaryTracker.Sights.ScanWorldForFinds()`
     // (`Main.cs:17912-17915`, under `netMode != 1` — the port folds
@@ -8392,6 +8639,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].find_frame();
                             npcs[i].contact(&mut *session_player, npcs_rng);
                         } else {
+                            // I8-2 / I6-5 — the town-family arm reads the
+                            // live `Main.npc[]` (danger scan, chatter,
+                            // Nurse target, sitting occupancy) and the
+                            // door-gate entity snapshot, which the per-NPC
+                            // `&mut self` step cannot see: stamp both at
+                            // the NPC's OWN slot turn (the live slot-order
+                            // read the C# makes, `NPC.cs:53483-53620`).
+                            if crate::npc::is_town_family_kind(npcs[i].kind) {
+                                prepare_town_live_inputs(
+                                    npcs,
+                                    i,
+                                    Some(&*session_player),
+                                    app.talk_npc,
+                                );
+                            }
                             npcs[i].update_rng_dust_gore(
                                 world,
                                 &mut *session_player,
@@ -9004,6 +9266,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
         }
     }
+    // I8-3 / I6-3 — the aiStyle-7 town arm's request drain (shots,
+    // strikes, partner writes, home/saved-state writes, door ops, the
+    // stink buff / waterfowl transform / shimmer visuals). Runs after the
+    // door-bash drain (the scoped `npcs_rng` borrow ends there) and before
+    // the death retain, so an NPC that died this tick still fires its
+    // same-tick request (the C# applies inside `NPC.UpdateNPC`).
+    drain_town_outputs(app);
     // S1-C-7 wave B — the contact lane's hurt modifiers (`Player.Hurt`
     // `:38396-38517`): the accepted contact hit queued its retaliate request
     // (`hurt_inner`'s tail) and possibly a dismount-on-hit; the C# rolls the
@@ -13598,6 +13867,274 @@ mod tests {
 
     use super::*;
     use tr_core::World;
+
+    // ---- D1 (I8-3 / I6-3): the TownOutputs drain -----------------------
+
+    /// D1 witness — the aiStyle-7 arm's [`crate::npc_ai_town::TownOutputs`]
+    /// land on the live world: both shots (the Guide's arrow + the Nurse's
+    /// heal bolt 584) spawn FRIENDLY projectiles, the melee strike damages
+    /// the hostile slot and stamps its immunity, the partner talk write, the
+    /// home update, the saved-state flag and the stink buff apply, and the
+    /// queued door op opens the live tile.
+    #[test]
+    fn d1_town_outputs_drain_into_the_live_world() {
+        use crate::npc_ai_town::{
+            HomeTileUpdate, SavedState, TownDoorAttempt, TownOutputs, TownPartnerWrite,
+            TownShot, TownStrike,
+        };
+        let mut world = crate::test_world_helpers::ground();
+        // A closed door (10) at (61, 117..119).
+        for y in 117..=119 {
+            let i = world.index(61, y);
+            world.tiles[i] = tr_core::tile::Tile {
+                kind: 10,
+                frame_x: 0,
+                frame_y: ((y - 117) * 18) as i16,
+                ..Default::default()
+            };
+            world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 66.0 * 16.0;
+        player.y = 112.0 * 16.0;
+        app.player = Some(player);
+        app.world = world;
+        app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+        let mut guide = Npc::new(NpcKind::Guide, 40.0, 100.0, 1, 0.0);
+        guide.home = None;
+        guide.hp = guide.max_hp;
+        guide.town_out = Some(TownOutputs {
+            home_updates: vec![HomeTileUpdate {
+                homeless: false,
+                x: 10,
+                y: 20,
+            }],
+            partner_writes: vec![TownPartnerWrite::Talk {
+                slot: 2,
+                state: 4.0,
+                timer: 100.0,
+                partner: 0.0,
+                direction: 1,
+                gossip: true,
+            }],
+            shots: vec![
+                TownShot {
+                    kind: 1,
+                    x: 40.0,
+                    y: 90.0,
+                    vx: 10.0,
+                    vy: 0.0,
+                    damage: 12,
+                    knockback: 1.0,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    time_left_override: None,
+                    variation_index: 0,
+                },
+                TownShot {
+                    kind: 584,
+                    x: 40.0,
+                    y: 90.0,
+                    vx: 8.0,
+                    vy: -8.0,
+                    damage: 0,
+                    knockback: 0.0,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    time_left_override: None,
+                    variation_index: 0,
+                },
+            ],
+            strikes: vec![TownStrike {
+                slot: 1,
+                damage: 12,
+                knockback: 0.0,
+                direction: 1,
+                immune_ticks: 5,
+            }],
+            door_ops: vec![TownDoorAttempt::Open {
+                x: 61,
+                y: 117,
+                direction: 1,
+            }],
+            saved_state: Some(SavedState::Golfer),
+            repeated_stink_buff: true,
+            ..Default::default()
+        });
+        app.npcs.push(guide);
+        let mut zomb = Npc::new(NpcKind::Zombie, 45.0, 100.0, 1, 0.0);
+        zomb.hp = zomb.max_hp;
+        let before = zomb.hp;
+        app.npcs.push(zomb);
+        app.npcs.push(Npc::new(NpcKind::Merchant, 30.0, 100.0, 1, 0.0));
+
+        drain_town_outputs(&mut app);
+
+        let shots: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.friendly && !p.hostile)
+            .map(|p| p.kind)
+            .collect();
+        assert!(shots.contains(&1), "the Guide's arrow spawned friendly: {shots:?}");
+        assert!(shots.contains(&584), "the Nurse's heal bolt spawned: {shots:?}");
+        assert!(app.npcs[1].hp < before, "the melee strike damaged the zombie");
+        assert_eq!(
+            app.npcs[1].immune[(app.local_id as usize).min(255)],
+            5,
+            "the sweep's immune latch"
+        );
+        assert_eq!(app.npcs[2].ai[0], 4.0, "the talk partner write");
+        assert_eq!(app.npcs[2].ai[2], 0.0);
+        assert_eq!(app.npcs[0].home, Some((10, 20)), "the home update");
+        assert!(app.world.saved_golfer, "the saved-state flag");
+        assert!(
+            app.npcs[0].buffs.find_buff_index(120).is_some(),
+            "the 666-tile stink buff"
+        );
+        assert_eq!(
+            app.world.tile(61, 117).map(|t| t.kind),
+            Some(11),
+            "the queued door op opened the live tile"
+        );
+    }
+
+    /// P1 (review) — a DEAD town NPC must not act as a live danger. The
+    /// port's `prepare_town_live_inputs` stamps every sibling with
+    /// `TownNpcView::active = hp > 0` (the `checkDead` → `active=false`
+    /// equivalent, `NPC.cs:81557-81561`), and the danger scan gates on it
+    /// (`:53483`). A projectile kills after the NPC pass
+    /// (`app/frame/world.rs`), so the corpse still sits in `main.npc[]`
+    /// when the next tick's town AI scans it — the live wiring must not
+    /// flee from it (the 120–240-tick corpse-flee bug).
+    ///
+    /// Goes through the REAL `update_npcs` path
+    /// (`prepare_town_live_inputs` → `ai_007_town_family` → take/restore
+    /// `town_views`), not a hand-built `TownEnv`.
+    #[test]
+    fn d1_town_dead_npc_is_not_a_danger_through_update_npcs() {
+        fn after_tick(zomb_hp: i32) -> (f32, f32, bool) {
+            let world = crate::test_world_helpers::ground();
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut player = crate::player::Player::spawn(&world);
+            player.x = 66.0 * 16.0;
+            player.y = 112.0 * 16.0;
+            app.player = Some(player);
+            app.world = world;
+            app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+            let mut guide = Npc::new(NpcKind::Guide, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+            guide.home = None;
+            guide.hp = guide.max_hp;
+            guide.ai[0] = 0.0;
+            // Keep the idle branch draw-free and walk-free so the ONLY
+            // ai[0] = 1 writer left is the danger flee: ai[1] > 0 blocks
+            // the random stroll, localAI[3] > 0 blocks the 1/80 turn.
+            guide.ai[1] = 500.0;
+            guide.local_ai[3] = 200.0;
+            guide.facing = 1;
+            app.npcs.push(guide);
+            let mut zomb = Npc::new(
+                NpcKind::Zombie,
+                60.0 * 16.0 + 48.0,
+                120.0 * 16.0 - 40.0,
+                1,
+                0.0,
+            );
+            zomb.hp = zomb_hp;
+            let want_active = zomb.hp > 0;
+            app.npcs.push(zomb);
+            update_npcs(&mut app, 1.0 / 60.0);
+            let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
+            // `prepare_town_live_inputs` stamped the sibling and the arm
+            // restored the views at its own slot turn.
+            let (_, view) = g
+                .town_views
+                .iter()
+                .find(|(s, _)| *s == 1)
+                .expect("the live sibling view survives the tick");
+            (g.facing as f32, g.ai[0], view.active == want_active)
+        }
+
+        // A live zombie is a danger: the Guide starts the flee walk and
+        // faces away (the landed `d1_town_live_views_trigger_the_flee`).
+        let (facing_live, ai_live, stamped_live) =
+            after_tick(NpcKind::Zombie.max_hp());
+        assert!(stamped_live, "the live sibling stamps active");
+        assert_eq!(ai_live, 1.0, "the live zombie starts the flee walk");
+        assert_eq!(facing_live, -1.0, "the Guide flees left, away from it");
+
+        // The SAME slot with hp = 0 (killed by a projectile this tick) is a
+        // corpse: no flee, and it must not count in the danger scan.
+        let (facing_dead, ai_dead, stamped_dead) = after_tick(0);
+        assert!(stamped_dead, "the corpse stamps active = false");
+        assert_eq!(ai_dead, 0.0, "a dead NPC does not trigger the flee");
+        assert_eq!(facing_dead, 1.0, "the Guide keeps its facing");
+    }
+
+    /// P2 (review) — the LIVE door wiring: `prepare_town_live_inputs` (the
+    /// tick-start `Collision.EmptyTile` snapshot), the arm's `PredictedTownDoors`
+    /// prediction, `out.door_ops = doors.ops`, and the post-tick
+    /// `drain_town_outputs` apply all run through the real `update_npcs`.
+    /// An open door 3 tiles from the Guide with the close latch armed
+    /// (`town_door_close`, the `NPC.cs:53833-53864` pass) must close on the
+    /// live `World` and clear the latch.
+    #[test]
+    fn d1_town_live_wiring_closes_a_door_through_update_npcs() {
+        let mut world = crate::test_world_helpers::ground();
+        // An OPEN door (tile 11) pair at columns 57-58, rows 117..=119
+        // (the `WorldGen.CloseDoor` 2x3 square, `WorldGen.cs:31866`).
+        for (row, fy) in [(117i32, 0i16), (118, 18), (119, 36)] {
+            for col in [57, 58] {
+                let i = world.index(col, row);
+                world.tiles[i] = tr_core::tile::Tile {
+                    kind: 11,
+                    frame_x: 0,
+                    frame_y: fy,
+                    ..Default::default()
+                };
+                world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 66.0 * 16.0;
+        player.y = 112.0 * 16.0;
+        app.player = Some(player);
+        app.world = world;
+        app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+        let mut guide = Npc::new(NpcKind::Guide, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        guide.home = Some((60, 120));
+        guide.hp = guide.max_hp;
+        guide.ai[0] = 1.0; // the walk state (the door passes live here)
+        guide.ai[1] = 500.0; // no walk-end reset
+        guide.facing = 1;
+        guide.town_door_close = true;
+        guide.town_door_x = 57;
+        guide.town_door_y = 117;
+        app.npcs.push(guide);
+
+        update_npcs(&mut app, 1.0 / 60.0);
+
+        assert_eq!(
+            app.world.tile(57, 117).map(|t| t.kind),
+            Some(10),
+            "the predicted close drained onto the live world"
+        );
+        let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
+        assert!(
+            !g.town_door_close,
+            "the latch cleared on the predicted success"
+        );
+        // The take/restore of the live views survives the tick (the sibling
+        // stamp ran even with no sibling), and the blocked snapshot was
+        // consumed by the drain.
+        assert!(
+            g.town_views.is_empty(),
+            "the live view stamp/restore ran (no siblings)"
+        );
+    }
 
     // ---- W4-g90: the town stat-ladder feeder (WRITTEN NOT RUN) ----------
 

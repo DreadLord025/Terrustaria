@@ -1393,6 +1393,69 @@ pub(crate) fn cell_blocked_by_entity_pub(
     cell_blocked_by_entity(player, npcs, x, y)
 }
 
+/// The post-arm apply pass for the town aiStyle-7 door attempts (I6-4 /
+/// I8-3). `PredictedTownDoors` (in `npc_ai_town`) decided each attempt's
+/// success inline off the read-only `tr_core::edit::*_would_succeed` twins
+/// (the arm only holds `&World`); this runs the real
+/// `WorldGen.{OpenDoor,CloseDoor,ShiftTallGate}` bodies and plays the
+/// pitched 8/9 cues on the caller's `UpdateNPCs` stream — the zombie
+/// door-bash drain's sanctioned post-tick placement. Returns whether any
+/// world mutation landed.
+pub(crate) fn apply_town_door_ops(
+    world: &mut tr_core::World,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::unified_random::UnifiedRandom,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+    ops: &[crate::npc_ai_town::TownDoorAttempt],
+    drops: &mut Vec<edit::ObjectDrop>,
+) -> bool {
+    use crate::npc_ai_town::TownDoorAttempt;
+    let mut changed = false;
+    for op in ops {
+        match *op {
+            TownDoorAttempt::Open { x, y, direction } => {
+                let mut local = Vec::new();
+                if edit::open_door(world, x, y, direction, &mut local, None, rng) {
+                    audio.play_door_sound(
+                        true,
+                        x as f32 * TILE_PX,
+                        y as f32 * TILE_PX,
+                        rng,
+                    );
+                    changed = true;
+                }
+                drops.append(&mut local);
+            }
+            TownDoorAttempt::Close { x, y } => {
+                let mut local = Vec::new();
+                if edit::close_door(world, x, y, false, cell_blocked, &mut local, None, rng) {
+                    audio.play_door_sound(
+                        false,
+                        x as f32 * TILE_PX,
+                        y as f32 * TILE_PX,
+                        rng,
+                    );
+                    changed = true;
+                }
+                drops.append(&mut local);
+            }
+            TownDoorAttempt::Shift { x, y, closing } => {
+                let (res, cue) =
+                    edit::shift_tall_gate(world, x, y, closing, false, cell_blocked);
+                drops.extend(res.object_drops);
+                if let Some((cx, cy)) = cue {
+                    // `:51762` — both directions play the OPEN cue.
+                    audio.play_door_sound(true, cx as f32, cy as f32, rng);
+                }
+                if res.shifted {
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
 /// The REAL `TownDoorOps` (W4-g24 doc-sweep — the W4-b3 phase-2 seam): the
 /// aiStyle-7 arm's inline door attempts (`npc_ai_town::town_npc_ai`,
 /// `NPC.cs:54047-54073`/`:53838-53854`) mutate the world through

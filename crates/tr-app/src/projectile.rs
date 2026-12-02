@@ -22900,6 +22900,45 @@ impl ProjectilePool {
     /// `ai[0] = 2f` pair (`NPC.cs:29025-29026`/`:29087-29088`). The `ai0`
     /// argument carries the throw's post-spawn write (the laser passes 0,
     /// its `NewProjectile` default, `NPC.cs:49877`).
+    /// The friendly shot the town NPCs' `AI_007_TownEntities` attack arms
+    /// fire (`NPC.cs:54504`/`:54776`/`:54814`/`:54931-54976`): the
+    /// `NewProjectile` call passes `Owner: Main.myPlayer`, so the slot is
+    /// friendly (`friendly = true`, `hostile = false`) and owner-simulated;
+    /// `ai2` is the C# signature's trailing argument (the town NPC
+    /// variation index some calls pass, `:54504`). The data path already
+    /// sets `friendly = true` for the non-coil kinds; the explicit write
+    /// keeps the contract independent of the coil exception.
+    pub fn spawn_friendly_ai_owned(
+        &mut self,
+        kind: u16,
+        owner: u8,
+        pos: Vec2,
+        vel: Vec2,
+        damage: i32,
+        knock_back: f32,
+        ai0: f32,
+        ai1: f32,
+        ai2: f32,
+    ) -> Option<usize> {
+        let slot = self.spawn_with_data_ai_owned(
+            kind,
+            owner,
+            pos.x,
+            pos.y,
+            vel.x,
+            vel.y,
+            damage,
+            knock_back,
+            ai0,
+            ai1,
+        )?;
+        let p = &mut self.slots[slot];
+        p.friendly = true;
+        p.hostile = false;
+        p.ai[2] = ai2;
+        Some(slot)
+    }
+
     pub fn spawn_hostile_timed(
         &mut self,
         kind: u16,

@@ -67,6 +67,25 @@ impl crate::npc_ai_town::TownDoorOps for NoOpTownPetDoors {
     }
 }
 
+/// The aiStyle-7 critters the focused `npc_ai_town_critter` machine claims
+/// (the axis guard's set, `NPC.AI()` `:20812-20815`). Every OTHER
+/// aiStyle-7 kind rides the full `AI_007_TownEntities` arm.
+pub(crate) fn is_town_critter_kind(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::Frog
+            | NpcKind::Duck
+            | NpcKind::DuckWhite
+            | NpcKind::ScorpionBlack
+            | NpcKind::Scorpion
+    )
+}
+
+/// The full town-family arm's kinds (aiStyle 7 minus the critter subset).
+pub(crate) fn is_town_family_kind(kind: NpcKind) -> bool {
+    kind.ai_style() == 7 && !is_town_critter_kind(kind)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NpcKind {
     Slime,
@@ -4931,6 +4950,24 @@ pub struct Npc {
     pub town_door_close: bool,
     pub town_door_x: i32,
     pub town_door_y: i32,
+    /// The tick's live `Main.npc[]` snapshot (I8-2, `NPC.cs:53483-53620`):
+    /// the aiStyle-7 arm's danger/chatter/occupancy/melee scans read the
+    /// OTHER slots' state. Stamped at the town NPC's own slot turn by
+    /// `world_sim/npcs.rs` (`(slot, view)`, the `who_am_i` slot excluded);
+    /// taken/restored around the arm by `ai_007_town_family` because the
+    /// arm borrows `&mut self`.
+    pub town_views: Vec<(usize, crate::npc_ai_town::TownNpcView)>,
+    /// `Collision.EmptyTile(ignoreTiles: true)`'s entity snapshot for the
+    /// door attempts (`x0,y0,x1,y1` per player/NPC) — the arm predicts a
+    /// door close/shift inline; the apply pass gates on the same rects.
+    pub town_blocked: Vec<(f32, f32, f32, f32)>,
+    /// `Main.player[].talkNPC` (`NPC.cs:53319`): the session player's
+    /// talk target, read by the arm's "a player is talking to me" latch.
+    pub town_talk_npc: i32,
+    /// The aiStyle-7 arm's request outputs (I8-3): set by the arm, drained
+    /// by `world_sim/npcs.rs` after the tick (shots, strikes, partner
+    /// writes, home/saved-state writes, door ops, stink/waterfowl/shimmers).
+    pub town_out: Option<crate::npc_ai_town::TownOutputs>,
     /// `NPC.nextDialogue` (`NPC.cs:6539`): the pending conditional dialogue
     /// вЂ” the port's registry carries one row (`FreeCakeDialogue`,
     /// `ConditionalDialogue.cs:51-67`), so `true` = the cake is pending.
@@ -6904,6 +6941,10 @@ impl Npc {
             town_door_close: false,
             town_door_x: 0,
             town_door_y: 0,
+            town_views: Vec::new(),
+            town_blocked: Vec::new(),
+            town_talk_npc: -1,
+            town_out: None,
             next_dialogue: false,
             taken_damage_multiplier: kind.taken_damage_multiplier(),
             wants_cursed_flame: None,
@@ -7132,8 +7173,10 @@ impl Npc {
             master_mode: false, // single-difficulty (the style31 fold)
             players: &players,
             npcs: &[], // the solo seam вЂ” the town lane threads the live list
-            dungeon_x: 0,
-            dungeon_y: 0,
+            // `Main.dungeonX/Y` (`Main.cs:1115-1117`) — carried for shape;
+            // the pets never take the Old Man's home stamp.
+            dungeon_x: world.dungeon_x,
+            dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
             party_up: false,
@@ -7406,7 +7449,7 @@ impl Npc {
             // TownCritter golds fall through to the unguarded 7 arm
             // below (the merge moved the guard FIRST вЂ” the keep-both
             // splice had it after the unguarded arm, where it was dead).
-            7 if matches!(self.kind, NpcKind::Frog | NpcKind::Duck | NpcKind::DuckWhite | NpcKind::ScorpionBlack | NpcKind::Scorpion) => {
+            7 if is_town_critter_kind(self.kind) => {
                 self.ai_007_town_critter(world, player, rng);
             }
             7 => self.ai_007_town_family(world, player, rng),
@@ -30518,39 +30561,43 @@ impl Npc {
         // module's deferred ledger) — no extra work here.
     }
 
-    /// W4-b3 wiring (phase 1) — the aiStyle-7 family arm: `NPC.AI()`'s
-    /// `if (this.aiStyle == 7)` block (`NPC.cs:20812-20815`) through the
-    /// faithful `npc_ai_town::town_npc_ai` (`AI_007_TownEntities`,
-    /// `NPC.cs:52965-55561`, the S1-D-3-town-ai re-port). The retired
-    /// `update_guide` stand-in (the 240-tick fixed flip, the constant
-    /// 0.5 px/tick, the invented −6.2 jump — none of it in the C# arm)
-    /// is GONE. This adapter owns only the seams the pure arm cannot
-    /// (the `ai_002_eye_family` precedent): this tick's `Entity.wet`,
-    /// the SOLO session-player candidate, the classic-solo `TownEnv`
-    /// (empty NPC list, the world's live flags, the unported statics
-    /// folded false — the style31 CLASSIC_SOLO convention), the kind
-    /// defaults from the port's tables, the caller-carried door latch,
-    /// a NO-OP `TownDoorOps` (phase 2 implements it over
-    /// `tr_core::edit::{open_door, close_door}` — the arm's inline
-    /// attempts all fail → the C#'s all-fail direction flip, tick-exact
-    /// against a world with no door port yet), and the generic
-    /// `UpdateNPC` tail the arm never runs (`NPC.cs:90465-90498`: the
-    /// depth-scaled 0.3 gravity + 10 fall cap, the ±0.005 double
-    /// deadband, `UpdateCollision`'s dry/wet move). The `TownOutputs`
-    /// drain (shots/strikes/partner writes/home updates/saved states)
-    /// is phase 2's — the requests are DISCARDED here but every DRAW
-    /// already ran on the caller's stream (the eye wiring's `let _ =
-    /// out` precedent).
+    /// The aiStyle-7 family arm: `NPC.AI()`'s `if (this.aiStyle == 7)`
+    /// block (`NPC.cs:20812-20815`) through the faithful
+    /// `npc_ai_town::town_npc_ai` (`AI_007_TownEntities`,
+    /// `NPC.cs:52965-55561`, the S1-D-3-town-ai re-port). This adapter
+    /// owns the seams the pure arm cannot (the `ai_002_eye_family`
+    /// precedent): this tick's `Entity.wet`, the session player's talk
+    /// target, the LIVE `Main.npc[]` views (`I8-2`/`I6-5`: the danger
+    /// scan, chatter partners, the Nurse heal target and the sitting
+    /// occupancy read the OTHER slots, `NPC.cs:53483-53620`/`:55197`), the
+    /// world's live flags, the kind defaults, the caller-carried door latch
+    /// and the real door seam ([`crate::npc_ai_town::PredictedTownDoors`],
+    /// `I6-4`: the read-only prediction feeds the arm's success branch and
+    /// the recorded mutation applies to the live `World` after the arm —
+    /// the `&World`/`&mut World` split the per-NPC update forces, exactly
+    /// the zombie door-bash drain's shape), plus the generic `UpdateNPC`
+    /// tail the arm never runs (`NPC.cs:90465-90498`: the depth-scaled 0.3
+    /// gravity + 10 fall cap, the ±0.005 double deadband,
+    /// `UpdateCollision`'s dry/wet move). The arm's requests land on
+    /// [`Npc::town_out`] (`I8-3`) for `world_sim/npcs.rs`'s post-tick
+    /// drain; every DRAW already ran on the caller's stream.
     fn ai_007_town_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         // `Entity.wet` — the port latches it pre-AI (the eye convention);
         // the wet flee/drown tails read it (`:53644`/`:53725`).
         self.wet = is_wet(world, self.x, self.y, w, h);
+        // The live sibling views + the door-gate entity snapshot are
+        // stamped at the NPC's own slot turn by the sim; taken here
+        // because the arm borrows `&mut self` (`town_npc_ai`).
+        let views = std::mem::take(&mut self.town_views);
+        let blocked = std::mem::take(&mut self.town_blocked);
+        let talk_npc = self.town_talk_npc;
+        let who_am_i = self.slot;
         let players = [crate::npc_ai_town::TownPlayer {
             candidate: crate::npc_target::session_candidate(player),
-            // `Player.talkNPC` lives on the App (`app/mod.rs:161`), not
-            // the Player — the solo seam reads nobody talking (phase 2).
-            talk_npc: -1,
+            // `Player.talkNPC` lives on the App; the sim stamps it into
+            // `town_talk_npc` (`NPC.cs:53319`).
+            talk_npc,
             // Buff 120 (stink potion) — the flee-target gate (`:53534`).
             stinky: player.buffs.buff_type.contains(&120),
             sitting: player.sitting,
@@ -30573,11 +30620,14 @@ impl Npc {
             expert_mode: player.buffs.expert_mode,
             master_mode: false, // single-difficulty (the style31 fold)
             players: &players,
-            npcs: &[], // the solo seam — phase 2 threads the live list
-            // `Main.dungeonX/Y` — no ported field; the Old Man 37 has no
-            // ported kind, so the home stamp never fires.
-            dungeon_x: 0,
-            dungeon_y: 0,
+            // The live `Main.npc[]` slot views (`who_am_i` excluded).
+            npcs: &views,
+            // `Main.dungeonX/Y` (`Main.cs:1115-1117`) — the port's
+            // `World.dungeon_x/y`. The Old Man (`NpcKind::OldMan`, net id 37)
+            // stamps this pair as his home (`NPC.cs:53351`,
+            // `UpdateHomeTileState(false, Main.dungeonX, Main.dungeonY)`).
+            dungeon_x: world.dungeon_x,
+            dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
             party_up: false,        // BirthdayParty unported
@@ -30621,16 +30671,22 @@ impl Npc {
             door_x: self.town_door_x,
             door_y: self.town_door_y,
         };
-        let mut doors = NoOpTownDoors;
+        // The real door seam: each attempt is predicted against the live
+        // world (the arm's success branch is tick-visible), the recorded
+        // mutation applies after the arm in `world_sim/npcs.rs`.
+        let mut doors = crate::npc_ai_town::PredictedTownDoors::new(world, &blocked);
         let mut out = crate::npc_ai_town::TownOutputs::default();
         crate::npc_ai_town::town_npc_ai(
-            self, &env, stats, &mut door, &mut doors, 0, rng, &mut out,
+            self, &env, stats, &mut door, &mut doors, who_am_i, rng, &mut out,
         );
+        out.door_ops = doors.ops;
         self.town_door_close = door.close_door;
         self.town_door_x = door.door_x;
         self.town_door_y = door.door_y;
-        // The out drain is phase 2's (see the fn doc); the draws ran.
-        let _ = out;
+        // The request drain (`I8-3`) reads `town_out` after the tick.
+        self.town_out = Some(out);
+        self.town_views = views;
+        self.town_blocked = blocked;
         self.integrate_town_collision(world);
     }
 
