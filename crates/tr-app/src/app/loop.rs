@@ -391,9 +391,14 @@ impl ApplicationHandler for App {
                         // the C# reads a key *state* once per 60 Hz update and
                         // arms every one-shot action behind a `release*` latch
                         // (`Player.cs:25075-25086`, `:28818-28828`,
-                        // `:24949-24965`). A repeat is therefore "still held":
-                        // not a new press edge, so no action and no text run.
+                        // `:24949-24965`). A repeat is "still held": it must
+                        // not fire an action, but the vanilla text fields
+                        // (`Main.keyString`/`GetInputText`, `Main.cs:20067-20083`)
+                        // and the chat scroll (`:18322-18330`, polled every
+                        // update) DO consume repeats. `handle_repeat` keeps
+                        // exactly those surfaces live.
                         if event.repeat {
+                            self.handle_repeat(code, event.text.as_deref());
                             return;
                         }
                         // `PlayerInput.CheckRebindingProcessKeyboard`
@@ -1584,11 +1589,12 @@ impl App {
         false
     }
 
-    /// `DoUpdate_Enter_ToggleChat`'s in-world gate (`Main.cs:18268`): the
-    /// chat opens only when not in a menu, a front screen, the in-game options
-    /// window, the capture UI or a fancy overlay, and Escape is not held.
-    /// `menuChat` has no port feature. The sign/chest keyboards are front
-    /// `Keyboard` sessions, so `front.is_none()` covers `!editSign &&
+    /// `DoUpdate_Enter_ToggleChat`'s in-world gate (`Main.cs:18266-18268`): the
+    /// chat opens only when Alt is NOT held (`!LeftAlt && !RightAlt` — Alt+Enter
+    /// is the fullscreen chord, L3-7), and not in a menu, a front screen, the
+    /// in-game options window, the capture UI or a fancy overlay, with Escape
+    /// not held. `menuChat` has no port feature. The sign/chest keyboards are
+    /// front `Keyboard` sessions, so `front.is_none()` covers `!editSign &&
     /// !editChest`.
     fn chat_can_open(&self) -> bool {
         self.menu.is_none()
@@ -1598,6 +1604,91 @@ impl App {
             && !self.achievements_open
             && !self.bestiary_open
             && !self.keys.contains(&KeyCode::Escape)
+            && !self.keys.contains(&KeyCode::AltLeft)
+            && !self.keys.contains(&KeyCode::AltRight)
+    }
+
+    /// Winit auto-repeat routing (K8/L3-3): a repeated `Pressed` is still the
+    /// held key, so it never runs a one-shot action (`Escape`/`M`/`Tab`/digits/
+    /// `C`/smart). It only feeds the surfaces the C# counts every update — the
+    /// text editors (`Main.GetInputText`/`keyString`, `Main.cs:20067-20083`)
+    /// and the chat scrollback (`Main.cs:18322-18330`, polled per update).
+    fn handle_repeat(&mut self, code: KeyCode, text: Option<&str>) {
+        if self.chat.open {
+            match code {
+                KeyCode::ArrowUp => self.chat.offset(1),
+                KeyCode::ArrowDown => self.chat.offset(-1),
+                KeyCode::Backspace => {
+                    let before = self.chat.text.clone();
+                    self.chat.text.pop();
+                    if self.chat.text != before {
+                        self.audio.play("Menu_Tick");
+                    }
+                }
+                _ => {}
+            }
+            if let Some(text) = text {
+                let before = self.chat.text.clone();
+                for ch in text.chars() {
+                    if !ch.is_control() {
+                        self.chat.text.push(ch);
+                    }
+                }
+                if self.chat.text != before {
+                    self.audio.play("Menu_Tick");
+                }
+            }
+            return;
+        }
+        if self.journey.search_writing {
+            if let Some(text) = text {
+                for ch in text.chars() {
+                    if !ch.is_control() && self.journey.search.chars().count() < 50 {
+                        self.journey.search.push(ch);
+                    }
+                }
+            }
+            return;
+        }
+        if self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text {
+            if let Some(text) = text {
+                for ch in text.chars() {
+                    if !ch.is_control() {
+                        self.bestiary_search_character(ch);
+                    }
+                }
+            }
+            return;
+        }
+        if self.menu.is_some() {
+            if let Some(text) = text {
+                if let Some(m) = self.menu.as_mut() {
+                    for ch in text.chars() {
+                        if !ch.is_control() {
+                            m.character(ch);
+                        }
+                    }
+                }
+                if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
+                    self.audio.play(cue);
+                }
+            }
+            return;
+        }
+        if self.front.is_some() {
+            // The front text box (`UIVirtualKeyboard`/`Main.GetInputText`)
+            // repeats characters and backspace; Enter/Escape stay press-edge.
+            if let Some(text) = text {
+                for ch in text.chars() {
+                    if !ch.is_control() {
+                        self.keyboard_character(ch);
+                    }
+                }
+            }
+            if code == KeyCode::Backspace {
+                self.keyboard_backspace();
+            }
+        }
     }
 
     /// The F-key diagnostic toggles (`Main.DoUpdate_F10_ToggleFPS` /
@@ -2417,6 +2508,51 @@ mod tests {
         assert!(app.chat_key(KeyCode::Escape, None));
         assert!(!app.chat.open);
         assert_eq!(app.audio.played_count(), before, "Escape plays nothing");
+    }
+
+    /// K8/L3-3 — the auto-repeat route (`handle_repeat`) keeps the text and
+    /// chat-scroll surfaces live, but never re-fires a one-shot action.
+    #[test]
+    fn repeat_keeps_text_and_chat_scroll_but_not_actions() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.chat.open = true;
+        for i in 0..15 {
+            app.chat.new_text(format!("line {i}"), crate::chat::COLOR_DEATH);
+        }
+        app.handle_repeat(KeyCode::ArrowUp, None);
+        assert_eq!(app.chat.start_line, 1, "held Up scrolls the log");
+        app.handle_repeat(KeyCode::ArrowDown, None);
+        assert_eq!(app.chat.start_line, 0);
+        let before = app.audio.played_count();
+        app.handle_repeat(KeyCode::KeyA, Some("a"));
+        assert_eq!(app.chat.text, "a", "held key repeats its character");
+        assert_eq!(app.audio.played_count(), before + 1, "the change tick");
+        // A repeat is not a press edge: the action keys stay inert.
+        app.chat.open = false;
+        let inv = app.inventory_open;
+        app.handle_repeat(KeyCode::Escape, None);
+        assert_eq!(app.inventory_open, inv, "Escape repeat does not toggle");
+        let map_open = app.map.as_ref().is_some_and(|m| m.open);
+        app.handle_repeat(KeyCode::KeyM, None);
+        assert_eq!(
+            app.map.as_ref().is_some_and(|m| m.open),
+            map_open,
+            "M repeat does not toggle"
+        );
+    }
+
+    /// L3-1 — `DoUpdate_Enter_ToggleChat` requires `!LeftAlt && !RightAlt`
+    /// (`Main.cs:18266`): Alt+Enter leaves the chat closed.
+    #[test]
+    fn alt_enter_does_not_open_the_chat() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.keys.insert(KeyCode::AltLeft);
+        assert!(!app.chat_key(KeyCode::Enter, None));
+        assert!(!app.chat.open, "Alt+Enter is the fullscreen chord");
+        app.keys.clear();
+        assert!(app.chat_key(KeyCode::Enter, None));
+        assert!(app.chat.open);
     }
 
     /// `DoUpdate_F9_ToggleLighting` (`Main.cs:18481`): the lighting cycle

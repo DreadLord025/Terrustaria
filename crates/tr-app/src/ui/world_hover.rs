@@ -203,7 +203,8 @@ pub fn npc_hover_text(npcs: &[Npc], idx: usize) -> String {
 /// `MouseTextInner`'s plain-text position (`Main.cs:20196-20243`):
 /// `mouse + 14`, `+34` X while the cursor carries an item (`:20208-20211`),
 /// then the `num2 = 40` on-screen clamp (`:20236-20243`, int-truncated).
-/// `ThickMouse` (`:20203-20207`) is unported (no thick-cursor setting).
+/// `ThickMouse` (`:20203-20207`) is not threaded here; the tooltip twin is
+/// `tooltip::mouse_text_layout`, which takes the `UiPulse` thick/held flags.
 pub fn mouse_text_pos(mouse: Vec2, carrying: bool, text_size: [f32; 2], screen: Vec2) -> [f32; 2] {
     let mut x = mouse.x + 14.0;
     let mut y = mouse.y + 14.0;

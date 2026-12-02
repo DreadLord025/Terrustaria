@@ -253,6 +253,13 @@ pub fn thick_cursor_bonus(border_color: [u8; 4]) -> Vec2 {
     }
 }
 
+/// `Main.ThickMouse` itself (`MouseBorderColor != Color.Transparent`,
+/// `Main.cs:2599`): the boolean `MouseTextInner`'s plain arm reads for its
+/// `+6/+6` offset (`:20203-20207`, K8-4).
+pub fn is_thick_mouse(border_color: [u8; 4]) -> bool {
+    border_color != [0, 0, 0, 0]
+}
+
 /// `Main.DrawCursor`'s non-gamepad branch with the thick-cursor bonus
 /// (`Main.cs:48046-48048` + the `DrawThickCursor` call at `:56039`): the same
 /// shadow + sprite as [`draw`], both shifted by the bonus the border pass

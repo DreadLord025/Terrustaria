@@ -109,11 +109,15 @@ impl ChatLine {
         }
     }
 
-    /// `ChatMessageContainer.GetSnippetWithInversedIndex`'s row (`:54-58`);
-    /// the unprepared container falls back to its flat text.
+    /// `ChatMessageContainer.GetSnippetWithInversedIndex` (`:54-58`):
+    /// `_parsedText[LineCount - 1 - snippetIndex]` — index 0 is the **last**
+    /// wrapped line (the bottom row of the container). The unprepared
+    /// container falls back to its flat text.
     fn line_text(&self, row: usize) -> &str {
         self.lines
-            .get(row)
+            .len()
+            .checked_sub(1 + row)
+            .and_then(|i| self.lines.get(i))
             .map(String::as_str)
             .unwrap_or(&self.text)
     }
@@ -300,7 +304,9 @@ impl ChatMonitor {
     /// (`!(drawingPlayerChat | CanBeShownWhenChatIsClosed)`, `:79-82`) —
     /// an old container hides the newer-window tail behind it, exactly like
     /// the source. A wrapped container contributes each of its `LineCount`
-    /// rows (`:90-96`).
+    /// rows (`:90-96`) in **inversed** order (`GetSnippetWithInversedIndex`,
+    /// `ChatMessageContainer.cs:54-58`): row 0 is the container's last wrapped
+    /// line — the bottom screen row (`chat_row_anchor` puts row 0 lowest).
     pub fn visible_lines(&self, drawing_player_chat: bool) -> impl Iterator<Item = ChatRow> {
         let mut container = 0usize;
         let mut skip = self.start_line;
@@ -934,8 +940,11 @@ mod tests {
         assert_eq!(chat.visible_lines(true).count(), 1);
         chat.prepare_wrap(None, 80);
         assert_eq!(chat.messages[0].line_count(), 2);
+        // `GetSnippetWithInversedIndex` (`ChatMessageContainer.cs:54-58`):
+        // row 0 is the LAST wrapped line (the bottom screen row), so the
+        // drawn order is bottom-up: "cccc" first, then "aaaa bbbb ".
         let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
-        assert_eq!(rows, ["aaaa bbbb ", "cccc"]);
+        assert_eq!(rows, ["cccc", "aaaa bbbb "]);
         // A wider limit folds it back to one row.
         chat.prepare_wrap(None, 400);
         assert_eq!(chat.messages[0].line_count(), 1);
@@ -955,7 +964,8 @@ mod tests {
 
     /// `RemadeChatMonitor.DrawChat` (`:55-97`): `_showCount` is a **line**
     /// window — wrapped containers contribute their rows, so three long
-    /// messages fill the ten-row window.
+    /// messages fill the ten-row window. The rows are bottom-up
+    /// (`GetSnippetWithInversedIndex`, `ChatMessageContainer.cs:54-58`).
     #[test]
     fn the_window_counts_lines_not_messages() {
         let mut chat = ChatMonitor::default();
@@ -967,7 +977,45 @@ mod tests {
         assert!(chat.total_lines() > SHOW_COUNT, "each message wraps");
         let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
         assert_eq!(shown.len(), SHOW_COUNT);
-        assert!(shown[0].starts_with("message 2"), "newest first: {:?}", shown[0]);
+        // Bottom row first: the newest container's OWN last wrapped line is
+        // row 0, then its earlier lines upward, then the older containers.
+        let newest: Vec<String> = chat.messages[0].lines.iter().rev().cloned().collect();
+        assert_eq!(&shown[..newest.len()], &newest[..], "newest container bottom-up");
+        let second: Vec<String> = chat.messages[1].lines.iter().rev().cloned().collect();
+        let take = (SHOW_COUNT - newest.len()).min(second.len());
+        assert_eq!(
+            &shown[newest.len()..newest.len() + take],
+            &second[..take],
+            "the next container follows upward"
+        );
+    }
+
+    /// `RemadeChatMonitor.DrawChat`'s skip walk (`:57-70`) indexes the
+    /// **inversed** row: `_startChatLine = 1` drops the newest container's
+    /// bottom (last) line, not its top line.
+    #[test]
+    fn scrollback_hides_the_bottom_line_first() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        // A unique last word per message so the bottom-line check cannot
+        // collide with an older container's row.
+        for i in 0..8 {
+            chat.new_text(
+                format!("message {i} several wrapping token{i}"),
+                COLOR_DEATH,
+            );
+        }
+        chat.prepare_wrap(None, 80);
+        assert!(chat.total_lines() > SHOW_COUNT + 1);
+        // Set the line offset directly (the clamp allows it for this log).
+        chat.start_line = 1;
+        let shown: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        let newest = &chat.messages[0].lines;
+        assert_eq!(shown[0], newest[newest.len() - 2], "second-to-last line");
+        assert!(
+            !shown.contains(newest.last().unwrap()),
+            "the newest bottom line is hidden"
+        );
     }
 
     /// `RemadeChatMonitor.ClampMessageIndex` (`:137-168`) walks lines: the

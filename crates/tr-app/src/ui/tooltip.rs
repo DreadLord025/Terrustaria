@@ -188,13 +188,28 @@ pub fn item_tooltip_layout(
 }
 
 /// `Main.MouseTextInner`'s plain-text arm origin (`Main.cs:20196-20243`):
-/// **no** `DrawInvBG` box, `X = mouseX + 14`, `Y = mouseY + 14`, clamped with
-/// the 40 px margin (`num2 = 40`, `:20225-20243`). The `ThickMouse` `+6/+6`
-/// and the carried-item `+34` X offset (`:20203-20211`) belong to the item
-/// tooltip path (K8-18); the port's plain texts start at `mouse + 14`.
-pub fn mouse_text_layout(mouse: Vec2, w: f32, h: f32, screen: Vec2) -> (f32, f32) {
+/// **no** `DrawInvBG` box. `X = mouseX + 14`, `Y = mouseY + 14`, then
+/// `Main.ThickMouse` adds `+6/+6` and a carried item adds `+34` X
+/// (`:20203-20211`) — those run before the `HoverItem` branch, so they apply
+/// to plain text too. Clamped with the 40 px margin (`num2 = 40`,
+/// `:20225-20243`).
+pub fn mouse_text_layout(
+    mouse: Vec2,
+    w: f32,
+    h: f32,
+    screen: Vec2,
+    thick_mouse: bool,
+    holding_item: bool,
+) -> (f32, f32) {
     let mut x = mouse.x + MOUSE_TEXT_OFFSET;
     let mut y = mouse.y + MOUSE_TEXT_OFFSET;
+    if thick_mouse {
+        x += 6.0;
+        y += 6.0;
+    }
+    if holding_item {
+        x += 34.0;
+    }
     if x + w + MOUSE_TEXT_MARGIN > screen.x {
         x = screen.x - w - MOUSE_TEXT_MARGIN;
     }
@@ -878,11 +893,12 @@ pub fn draw_mouse_text(
 
 /// `Main.MouseTextInner`'s plain-text arm (`Main.cs:20218-20319`) for several
 /// lines: **no** `DrawInvBG` (the C# only boxes the item tooltip and the sign
-/// hover), `mouse + 14` with the 40 px clamp margin. The C# measures
-/// `cursorText` and the buff tooltip separately (`:218-221`); the port takes
-/// the max over every line. One four-way-shadowed row per entry, stacked by
-/// `line_height`. The buff hover (`:43237-43251`) and the banner list
-/// (`MouseText_DrawBuffTooltip`, `:21345-21489`) ride this.
+/// hover), `mouse + 14` + the `ThickMouse`/held-item shifts (`:20203-20211`)
+/// with the 40 px clamp margin. The C# measures `cursorText` and the buff
+/// tooltip separately (`:218-221`); the port takes the max over every line.
+/// One four-way-shadowed row per entry, stacked by `line_height`. The buff
+/// hover (`:43237-43251`) and the banner list (`MouseText_DrawBuffTooltip`,
+/// `:21345-21489`) ride this.
 pub fn draw_mouse_text_block(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -900,7 +916,14 @@ pub fn draw_mouse_text_block(
         w = w.max(hud_text_width(r, lookups, text, 1.0));
     }
     let h = lh * lines.len() as f32;
-    let (tx, ty) = mouse_text_layout(mouse, w, h, screen);
+    let (tx, ty) = mouse_text_layout(
+        mouse,
+        w,
+        h,
+        screen,
+        pulse.thick_mouse,
+        pulse.holding_item,
+    );
     let tint = pulse.text;
     let mut line_y = 0.0;
     for (text, color) in lines {
@@ -1154,17 +1177,29 @@ mod tests {
     }
 
     /// K8-4 — `Main.MouseTextInner`'s plain arm (`Main.cs:20196-20243`):
-    /// `mouse + 14` and the 40 px clamp margin, with no `(8, 2)` box offset
-    /// or `(14, 9)` inset.
+    /// `mouse + 14` + `ThickMouse` `+6/+6` + carried `+34`, then the 40 px
+    /// clamp margin, with no `(8, 2)` box offset or `(14, 9)` inset.
     #[test]
     fn plain_mouse_text_sits_at_mouse_plus_14_with_a_40px_margin() {
         let screen = Vec2::new(1600.0, 900.0);
+        // No thick cursor, no held item: plain `mouse + 14`.
         assert_eq!(
-            mouse_text_layout(Vec2::new(100.0, 100.0), 50.0, 20.0, screen),
+            mouse_text_layout(Vec2::new(100.0, 100.0), 50.0, 20.0, screen, false, false),
             (114.0, 114.0)
         );
+        // Thick cursor (`Main.cs:20203-20207`): +6/+6.
         assert_eq!(
-            mouse_text_layout(Vec2::new(1590.0, 890.0), 50.0, 20.0, screen),
+            mouse_text_layout(Vec2::new(100.0, 100.0), 50.0, 20.0, screen, true, false),
+            (120.0, 120.0)
+        );
+        // Held item (`:20208-20211`): +34 X on top.
+        assert_eq!(
+            mouse_text_layout(Vec2::new(100.0, 100.0), 50.0, 20.0, screen, true, true),
+            (154.0, 120.0)
+        );
+        // The clamp keeps the 40 px margin (`num2 = 40`).
+        assert_eq!(
+            mouse_text_layout(Vec2::new(1590.0, 890.0), 50.0, 20.0, screen, false, false),
             (1600.0 - 50.0 - 40.0, 900.0 - 20.0 - 40.0)
         );
     }
