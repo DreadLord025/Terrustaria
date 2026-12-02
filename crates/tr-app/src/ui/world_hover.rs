@@ -201,13 +201,24 @@ pub fn npc_hover_text(npcs: &[Npc], idx: usize) -> String {
 }
 
 /// `MouseTextInner`'s plain-text position (`Main.cs:20196-20243`):
-/// `mouse + 14`, `+34` X while the cursor carries an item (`:20208-20211`),
-/// then the `num2 = 40` on-screen clamp (`:20236-20243`, int-truncated).
-/// `ThickMouse` (`:20203-20207`) is not threaded here; the tooltip twin is
-/// `tooltip::mouse_text_layout`, which takes the `UiPulse` thick/held flags.
-pub fn mouse_text_pos(mouse: Vec2, carrying: bool, text_size: [f32; 2], screen: Vec2) -> [f32; 2] {
+/// `mouse + 14`, `Main.ThickMouse` `+6/+6` (`:20203-20207`), `+34` X while
+/// the cursor carries an item (`:20208-20211`), then the `num2 = 40`
+/// on-screen clamp (`:20236-20243`, int-truncated). `thick_mouse` is the
+/// `UiPulse::thick_mouse` flag (the same one `tooltip::mouse_text_layout`
+/// reads).
+pub fn mouse_text_pos(
+    mouse: Vec2,
+    carrying: bool,
+    text_size: [f32; 2],
+    screen: Vec2,
+    thick_mouse: bool,
+) -> [f32; 2] {
     let mut x = mouse.x + 14.0;
     let mut y = mouse.y + 14.0;
+    if thick_mouse {
+        x += 6.0;
+        y += 6.0;
+    }
     if carrying {
         x += 34.0;
     }
@@ -237,7 +248,7 @@ pub fn draw_hover_text(
 ) {
     let w = text::hud_text_width(r, lookups, label, 1.0);
     let h = text::line_height(lookups);
-    let [x, y] = mouse_text_pos(mouse, carrying, [w, h], screen);
+    let [x, y] = mouse_text_pos(mouse, carrying, [w, h], screen, pulse.thick_mouse);
     let t = pulse.text;
     let tint = [color[0] * t, color[1] * t, color[2] * t, t];
     for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
@@ -335,23 +346,33 @@ mod tests {
     }
 
     /// `Main.cs:20196-20243`: the plain MouseText position — mouse + 14,
-    /// +34 X while carrying, the 40 px clamp int-truncated.
+    /// ThickMouse +6/+6 (`:20203-20207`), +34 X while carrying
+    /// (`:20208-20211`), the 40 px clamp int-truncated.
     #[test]
     fn g53_the_mouse_text_position_clamps_at_forty() {
         let screen = Vec2::new(1280.0, 720.0);
-        // Room on screen: mouse + 14.
+        // Room on screen: mouse + 14 (no thick cursor, no held item).
         assert_eq!(
-            mouse_text_pos(Vec2::new(100.0, 100.0), false, [50.0, 20.0], screen),
+            mouse_text_pos(Vec2::new(100.0, 100.0), false, [50.0, 20.0], screen, false),
             [114.0, 114.0]
         );
-        // Carrying shifts X by 34 (`:20210`).
+        // `Main.ThickMouse` (`:20203-20207`): +6/+6.
         assert_eq!(
-            mouse_text_pos(Vec2::new(100.0, 100.0), true, [50.0, 20.0], screen),
+            mouse_text_pos(Vec2::new(100.0, 100.0), false, [50.0, 20.0], screen, true),
+            [120.0, 120.0]
+        );
+        // Carrying shifts X by 34 (`:20210`) after the thick shift.
+        assert_eq!(
+            mouse_text_pos(Vec2::new(100.0, 100.0), true, [50.0, 20.0], screen, false),
             [148.0, 114.0]
+        );
+        assert_eq!(
+            mouse_text_pos(Vec2::new(100.0, 100.0), true, [50.0, 20.0], screen, true),
+            [154.0, 120.0]
         );
         // The clamp: 1270 + 50 + 40 > 1280 → x = (1280 − 50 − 40) = 1190.
         assert_eq!(
-            mouse_text_pos(Vec2::new(1270.0, 700.0), false, [50.0, 20.0], screen),
+            mouse_text_pos(Vec2::new(1270.0, 700.0), false, [50.0, 20.0], screen, false),
             [1190.0, 660.0]
         );
     }
