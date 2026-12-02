@@ -383,8 +383,11 @@ pub(crate) fn next_flow_state(
         FlowClick::WorldPlay(_) => (None, None, None),
         FlowClick::WorldDelete(_) => (None, backup, Some(P::ConfirmDeleteWorld)),
         // `NewWorldClick` (`UIWorldSelect.cs:110-116`): the world creator
-        // opens with the stand-in name and the active player's difficulty
-        // default (`SetDefaultOptions`, `UIWorldCreation.cs:313-326`).
+        // opens with the stand-in name and the Normal default, or Creative for
+        // a difficulty-3 active player (`SetDefaultOptions`,
+        // `UIWorldCreation.cs:313-326`: it first installs a fresh
+        // `WorldFileData`, whose plain-int `GameMode` is 0, so the
+        // `Main.GameMode` getter reads Normal before the Creative write).
         FlowClick::WorldNew(worlds, active) => {
             let mut draft = ui::world_creation::NewWorldDraft::new(worlds, active);
             if let Some(mut rng) = pinned_world_name_rng(worlds) {
@@ -1604,11 +1607,11 @@ impl FrontScreenBehaviours for FrontScreen {
                         ui::world_creation::Click::AdvancedSeed => {
                             flow = Some(FlowClick::WorldAdvancedOpen);
                         }
-                        // source's `int.MaxValue`); the icon's Advanced-tab
-                        // click degrades to the same keyboard (plan
-                        // Uncertainty 4) — its own button 12 already played.
-                        ui::world_creation::Click::Seed
-                        | ui::world_creation::Click::SeedIcon => nav = Nav::Seed(draft.clone()),
+                        // Legacy degraded arm: `click_at` now emits
+                        // `AdvancedSeed`, so only the alias can reach here.
+                        ui::world_creation::Click::SeedIcon => {
+                            nav = Nav::Seed(draft.clone())
+                        }
                         // `Click_NamingAndCreating` (`:710-724`): an empty
                         // name opens the naming keyboard (`allowEmpty: false`,
                         // 27), a filled one finishes (`:722`).
@@ -3216,7 +3219,13 @@ impl App {
             // (`:109-113` and twins) — sound 11, the same Back cue.
             if matches!(
                 click,
-                FlowClick::PackInfoBack | FlowClick::PackSelectionBack | FlowClick::PackInfo(_)
+                FlowClick::PackInfoBack
+                    | FlowClick::PackSelectionBack
+                    | FlowClick::PackInfo(_)
+                    // K5-5: the Advanced-seed icon's `GroupOptionButton` already
+                    // played its own 12 in the creator's click arm; the state
+                    // change itself is silent in C# (no generic 10).
+                    | FlowClick::WorldAdvancedOpen
             ) {
                 // no cue — the screen owns it
             } else if matches!(

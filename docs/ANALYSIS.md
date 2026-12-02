@@ -5215,16 +5215,24 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   task's ownership excluded; wiring the row to set `App.menu_server` and
   open the character select is the remaining half.
 * **World metadata stand-ins.** Favourites are a `<world>.trfav` marker file
-  (`Main.LocalFavoriteData` has no port); creation time is the file's mtime;
+  (`Main.LocalFavoriteData` has no port); the "Created:" panel reads the file's
+  **creation** stamp (`File::created`, falling back to `modified`), not its
+  mtime (K5-8); creation is rendered in UTC (the shared `civil_from_days`
+  stand-in documented in `season.rs`; vanilla's `DateTime` is local);
   the world's `GameMode` is persisted in the v19 `.trwld` header
   (`World.game_mode`, K5-1) and read into `WorldEntry::difficulty`, so the
   card/sort/Journey rejection (S1-H-10) match vanilla for port-created worlds
   (a pre-v19 file still reads Classic);
   the world card icon is a fixed `IconCrimson` (no evil data to pick the
   sprite); the playtime panel is a fixed `00:00:00` (no play-time tracking).
-  Invalid worlds bucket to Small (vanilla shows Unknown вЂ” no Unknown
-  bucket); `erase_world` deletes the orphan `.map` (vanilla leaves it,
-  plan-ordered); erases delete outright вЂ” no recycle bin
+  World sizes use `WorldFileData.SetWorldSize`'s exact 4200/6400/8400 columns
+  and report `UI.WorldSizeUnknown` for everything else, including an invalid
+  world's 1x1 (`WorldFileData.cs:329-348`, K5-14);
+  `erase_world` deletes the orphan `.map` (vanilla leaves it,
+  plan-ordered) and the port's per-file `.trfav` favourite marker (the C#
+  keeps favourites in the central `LocalFavoriteData`, so this is a
+  deliberate stand-in deviation — a same-name replacement must not inherit
+  the star, K5-13); erases delete outright — no recycle bin
   (`FileUtilities.Delete`).
 * **No cloud favourite buttons, `Rename` at card Left 52** вЂ”
   `SocialAPI.Cloud == null` in the port, exactly the branch the original

@@ -99,6 +99,16 @@ impl NewWorldDraft {
     /// inputs: `world_count` is `Main.WorldList.Count` at `NewWorldClick`
     /// (`UIWorldSelect.cs:113`), `active_difficulty` is
     /// `Main.ActivePlayerFileData.Player.difficulty` (`:319`).
+    ///
+    /// K5-6: the body's first line replaces `Main.ActiveWorldFileData` with a
+    /// fresh `WorldFileData` (`:315`), whose `GameMode` is a plain int
+    /// initialised to 0 (`WorldFileData.cs:45`). `_optionDifficulty`'s getter
+    /// (`:121-131`) proxies `Main.GameMode` → `ActiveWorldFileData.GameMode`
+    /// (`Main.cs:2615-2632`), so it reads **Normal** at that point even when a
+    /// world from another mode was just loaded; the body's only difficulty
+    /// write is the Creative arm for a difficulty-3 player (`:319-322`).
+    /// `if active_difficulty == 3 { 3 } else { 0 }` is therefore faithful to
+    /// `SetDefaultOptions`, not a stand-in for a session `Main.GameMode`.
     pub fn new(world_count: usize, active_difficulty: u8) -> Self {
         Self {
             name: Self::random_name_for_default(world_count),
@@ -129,12 +139,59 @@ impl NewWorldDraft {
 
     /// `FinishCreatingWorld`'s seed join (`UIWorldCreation.cs:991-995`):
     /// the entered micro-seed plaintexts prepend the base seed text with
-    /// `|` — the form `resolve_seed_text` re-splits.
+    /// `|` — the form `resolve_seed_text` re-splits. This is the raw join
+    /// (the music read uses it); the creation path wants
+    /// [`Self::finish_seed_text`], which applies the source's base-seed
+    /// selection (K5-11/K5-12).
     pub fn effective_seed_text(&self) -> String {
         if self.secret_texts.is_empty() {
             return self.seed.clone();
         }
         format!("{}|{}", self.secret_texts.join("|"), self.seed)
+    }
+
+    /// `FinishCreatingWorld`'s exact seed resolution (`UIWorldCreation.cs:
+    /// 983-995`, K5-11/K5-12):
+    ///
+    /// - a blank base or a classic special-seed text takes
+    ///   `SetSeedToRandomWithCurrentEvents` (`:983-985`) — the port's
+    ///   deterministic name-hash stand-in, matching the already-documented
+    ///   blank-seed rule;
+    /// - otherwise the base is the typed text, trimmed to
+    ///   `MAX_USER_SEED_TEXT_LENGTH = 40` (`Utils.TrimUserString`,
+    ///   `:828`/`WorldFileData.cs:481`);
+    /// - entered micro-seeds prepend the base with `|` (`:991-995`), so a
+    ///   blank base randomises BEFORE the join (no trailing `|`).
+    ///
+    /// A blank base with no micro-seeds keeps returning `""`: [`seed_value`]
+    /// already maps that to the same `crc32(name)` stand-in the port used
+    /// before K5-11, so existing blank-seed worlds keep their seed.
+    pub fn finish_seed_text(&self, name: &str) -> String {
+        let base = if self.seed.is_empty() {
+            if self.secret_texts.is_empty() {
+                String::new() // `seed_value`'s `crc32(name)` stand-in
+            } else {
+                random_base_seed_text(name)
+            }
+        } else if self.is_special_seed_text {
+            random_base_seed_text(name)
+        } else {
+            truncate_user_string(&self.seed, MAX_USER_SEED_TEXT_LENGTH)
+        };
+        if self.secret_texts.is_empty() {
+            base
+        } else {
+            format!("{}|{}", self.secret_texts.join("|"), base)
+        }
+    }
+
+    /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:819-828`):
+    /// `_optionSeed = seed.Trim()` then `Utils.TrimUserString(..., 40)`. The
+    /// keyboard callers store the returned text through this, so the draft
+    /// itself (and a later keyboard reopen) carries the C#-trimmed value
+    /// (K5-11 review).
+    pub fn set_seed_text(&mut self, seed: &str) {
+        self.seed = truncate_user_string(seed.trim(), MAX_USER_SEED_TEXT_LENGTH);
     }
 
     /// `AddSeedFromSeedmenu` (`:1363-1366`).
@@ -808,17 +865,12 @@ pub enum Click {
     /// (`:697-708`).
     Seed,
     /// The seed icon's `ClickAdvancedSeedMenu` (`:505-511`) — W4-d85
-    /// ports the Advanced tab, so the icon opens it (the old degradation
-    /// to the plain keyboard is gone).
+    /// ports the Advanced tab, so the icon opens it. The handler itself has
+    /// no `PlaySound`; the icon is a `GroupOptionButton` whose
+    /// `LeftMouseDown` plays 12 (`GroupOptionButton.cs:255`) — K5-5.
     AdvancedSeed,
-    /// The seed plate's `Click_SetSeed` -> `OpenSeedInputMenu`
-    /// (`:697-708`) — plays 10.
-    /// The seed icon's `ClickAdvancedSeedMenu` (`:505-511`) — the handler
-    /// itself has no `PlaySound`, but the icon is a `GroupOptionButton`
-    /// whose `LeftMouseDown` plays 12 (`GroupOptionButton.cs:255`). The
-    /// Advanced tab is out of scope (plan Uncertainty 4), so the click
-    /// degrades to the same plain seed keyboard (documented deviation);
-    /// the button's 12 stays.
+    /// Legacy alias of [`Click::AdvancedSeed`] kept for the flow's old
+    /// degraded arm; [`click_at`] no longer produces it.
     SeedIcon,
     /// A size option (`ClickSizeOption`, `:541-551`) — the `WorldSizeId`.
     Size(u8),
@@ -848,10 +900,12 @@ pub enum Click {
 /// Menu_Close, Bug 17) — a second play would double the cue.
 pub fn click_cue(click: Click) -> Option<u32> {
     Some(match click {
-        // `ClickRandomizeName` (`:497-503`) rides the button's own 12
-        // (`GroupOptionButton.cs:255`); the seed icon's degraded
-        // `ClickAdvancedSeedMenu` (`:505-511`) rides the same button 12.
-        Click::RandomName | Click::SeedIcon => 12,
+        // `ClickRandomizeName` (`:497-503`) and the seed icon's
+        // `ClickAdvancedSeedMenu` (`:505-511`) both ride their
+        // `GroupOptionButton`'s own 12 (`GroupOptionButton.cs:255`);
+        // the icon's handler itself plays nothing, so the flow must not add
+        // the generic 10 (K5-5, `app/flow.rs`'s no-cue list).
+        Click::RandomName | Click::AdvancedSeed | Click::SeedIcon => 12,
         // `ClickSizeOption`/`ClickDifficultyOption`/`ClickEvilOption`
         // (`:541-575`) — the `GroupOptionButton.LeftMouseDown` 12.
         Click::Size(_) | Click::Difficulty(_) | Click::Evil(_) => 12,
@@ -916,7 +970,6 @@ pub fn click_at(l: &Layout, mouse: Vec2) -> Click {
     }
     if in_rect(mouse, l.seed_button) {
         return Click::AdvancedSeed; // `:505-511` — the Advanced tab (W4-d85)
-        return Click::SeedIcon; // `:505-511` degraded, see `Click::SeedIcon`
     }
     if in_rect(mouse, l.name_button) {
         return Click::Name; // `:689-695`
@@ -1090,9 +1143,12 @@ pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
 /// M5-SEED-2: the combined resolution — the classic options of the base seed
 /// text plus the 37 micro seeds the `|`-separated plaintexts unlock
 /// (`TryApplyingCopiedSeed`'s tail loop, `WorldFileData.cs:292-308`, and
-/// `FinishCreatingWorld`'s join, `UIWorldCreation.cs:988-995`). The seed the
-/// worldgen hashes is unchanged: the user's typed text IS the joined form,
-/// so [`seed_value`]'s `translate_seed` hashes exactly what vanilla stores.
+/// `FinishCreatingWorld`'s join, `UIWorldCreation.cs:988-995`). The creation
+/// path no longer hashes the raw typed text: `create_world_in` /
+/// `WorldGenJob::start` run [`NewWorldDraft::finish_seed_text`] first (the
+/// 40-unit trim and the blank/special random base, K5-11/K5-12), and
+/// [`seed_value`] hashes that resolved join. This helper stays the pure
+/// splitter for the music flags and the Advanced-tab preview.
 pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::seeds::MicroSeedFlags) {
     let (micro, classic, _) = tr_core::seeds::resolve_seed_text(seed_text);
     (classic, micro)
@@ -1105,19 +1161,17 @@ pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::se
 /// evil choice stays a generation-time input (the C# also stores no evil byte —
 /// it is re-derived from the tiles). The file name goes through
 /// `Main.GetWorldPathFromName`'s sanitizer + duplicate walk
-/// (`tr_core::save::world_path_in_dir`, K5-2/D1-1). The
-/// seed text: vanilla truncates it first with `Utils.TrimUserString(
-/// this._optionSeed, 40)` (`UIWorldCreation.cs:828`;
-/// `WorldFileData.MAX_USER_SEED_TEXT_LENGTH = 40`, `WorldFileData.cs:481`) —
-/// the port's seed keyboard has no length cap, so the trim is not ported
-/// (documented deviation). Returns the saved `.trwld` path.
+/// (`tr_core::save::world_path_in_dir`, K5-2/D1-1). The seed text goes
+/// through [`NewWorldDraft::finish_seed_text`] — the 40-unit trim plus the
+/// random base for blank/special texts (K5-11/K5-12). Returns the saved
+/// `.trwld` path.
 pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Result<PathBuf> {
     let name = draft.name.trim();
     let (width, height) = size_dimensions(draft.size);
     // W4-d85: the entered micro-seed texts join the base seed
     // (`FinishCreatingWorld`, `UIWorldCreation.cs:991-995`); the Advanced
     // tab's toggled options carry the classic flags.
-    let seed_text = draft.effective_seed_text();
+    let seed_text = draft.finish_seed_text(name);
     let seed = seed_value(name, &seed_text);
     let (text_flags, micro_flags) = seed_identity(&seed_text);
     let flags = text_flags | draft.option_flags();
@@ -1239,6 +1293,32 @@ fn seed_empty() -> String { crate::lang::text("UI.WorldCreationSeedEmpty") }
 /// the seed plate's trim padding (`FillSeedContent`, `UIWorldCreation.cs:746`).
 pub const MAX_USER_SEED_TEXT_LENGTH: usize = 40;
 
+/// `Utils.TrimUserString(s, length)` (`Utils.cs:2839-2850`): keep the first
+/// `length` UTF-16 code units, backing off one when that would split a
+/// surrogate pair. K5-11: `OnFinishedSettingSeed` applies this to the typed
+/// seed (`UIWorldCreation.cs:828`).
+pub(crate) fn truncate_user_string(s: &str, length: usize) -> String {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    if units.len() <= length {
+        return s.to_string();
+    }
+    let mut len = length;
+    if len > 0 && (0xD800..=0xDBFF).contains(&units[len - 1]) {
+        len -= 1;
+    }
+    String::from_utf16_lossy(&units[..len])
+}
+
+/// `SetSeedToRandom`'s `new UnifiedRandom().Next().ToString()`
+/// (`WorldFileData.cs:398-401`) — the port's deterministic stand-in is the
+/// existing `crc32(name)` seed hash, formatted as the positive decimal text
+/// the C# stores (`Math.Abs` band, `TranslateSeed`). K5-12: a classic
+/// special-seed text (`fortheworthy`, …) generates from this random base,
+/// not from the typed text.
+fn random_base_seed_text(name: &str) -> String {
+    ((crc32(name) as u32) & 0x7FFF_FFFF).to_string()
+}
+
 /// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`) → `TrimUserString(s,
 /// s.Length - 1)` (`:2839-2850`): drop the last UTF-16 code unit, and one
 /// more when the new tail is a high surrogate (the C# never splits a pair).
@@ -1256,9 +1336,10 @@ fn trim_last_character(s: &str) -> String {
 /// passes the plate's right edge minus `padding`, drop one character
 /// (`Utils.TrimLastCharacter`); if anything was dropped, drop ONE MORE and
 /// append "…" (`:127-130`). The C# compares int-truncated rectangle edges;
-/// the value's left is `plate.x + 10 + titleWidth + distance` (`SetContents`
-/// `:98`) and its width the Mouse-font measure at scale 1. `measure` is the
-/// caller's font-width fn (the draw's `hud_text_width`, the tests' oracle).
+/// the value's left is the title's own width + `DistanceFromTitleToOption`
+/// (`SetContents` `:98` — the title's `Left 10` is not re-added) and its width
+/// the Mouse-font measure at scale 1. `measure` is the caller's font-width fn
+/// (the draw's `hud_text_width`, the tests' oracle).
 pub(crate) fn trim_plate_display(
     value: &str,
     plate: [f32; 4],
@@ -1269,7 +1350,9 @@ pub(crate) fn trim_plate_display(
 ) -> String {
     // The C# compares int-truncated rectangle edges (`:109-115`):
     // `right = (int)text.X + (int)text.Width`, the plate's right likewise.
-    let text_left = (plate[0] + 10.0 + title_w + distance) as i32;
+    // K5-3: `SetContents` sets the value's Left to `titleWidth + distance`
+    // (`:98`) — no extra `+10` for the title's own `Left`.
+    let text_left = (plate[0] + title_w + distance) as i32;
     let limit = (plate[0] as i32 + plate[2] as i32) - padding as i32;
     let mut text = value.to_string();
     let mut trimmed = false;
@@ -1292,8 +1375,12 @@ pub(crate) fn trim_plate_display(
 /// `CategoryPanel` at `White * 0.5`, the hovered `CategoryPanelBorder` white,
 /// the title at `Left 10` and the value at `titleWidth +
 /// DistanceFromTitleToOption` (`:98`; 20 default `:32`, 29 for the seed,
-/// `:270`). An empty value shows the empty text in Gray (`:88-91`).
-/// The displayed value trims to fit through
+/// `:270`). The value's `Left` is the title's inner width plus the distance —
+/// the title element's own `Left 10` is not part of it (K5-3). An empty value
+/// shows the empty text in Gray (`:88-91`). Both `UIText`s are `VAlign 0.5`
+/// with the 16 px line box and `DrawSelf`'s `-2*scale` shift, so their glyph
+/// tops sit at `rect.y + (40-16)/2 - 2 = rect.y + 10` (`UIText.cs:130-139`,
+/// `:186`). The displayed value trims to fit through
 /// [`trim_plate_display`] — `TrimDisplayIfOverElementDimensions(27)` for
 /// the name (`UIWorldCreation.cs:737`), `(40)` for the seed (`:746`);
 /// `padding` is the caller's per-plate constant.
@@ -1334,10 +1421,9 @@ pub(crate) fn draw_plate(
             [1.0; 4], // `Color.White` (`:81`)
         );
     }
-    let cy = rect[1] + rect[3] * 0.5;
     let title_w = mouse_text_width(r, lookups, title);
     // The title `UIText`: `HAlign 0, VAlign 0.5, Left 10` (`:44-49`).
-    border_string(r, lookups, rect[0] + 10.0, cy - 7.0, [1.0; 4], title);
+    border_string(r, lookups, rect[0] + 10.0, rect[1] + 10.0, [1.0; 4], title);
     let (text, tint) = if value.is_empty() {
         (empty_text.to_string(), color::tint([128, 128, 128, 255])) // `Color.Gray` (`:90`)
     } else {
@@ -1351,8 +1437,8 @@ pub(crate) fn draw_plate(
     border_string(
         r,
         lookups,
-        rect[0] + 10.0 + title_w + distance,
-        cy - 7.0,
+        rect[0] + title_w + distance,
+        rect[1] + 10.0,
         tint,
         &text,
     );
@@ -1441,12 +1527,15 @@ pub(crate) fn draw_option_button(
     // 388, 437, 482`) — `Width (-16, 1)`, `HAlign 1` — so the box ends 16px
     // short of the button's right edge and `UIText` centres the text on it
     // (`TextOriginX = 0.5`): the centre sits 8px right of the button's.
+    // The 16 px line box V-centred in 34 px, then `DrawSelf`'s
+    // `position.Y -= 2*scale` (`UIText.cs:130-139`, `:186`) puts the glyph
+    // top at `rect.y + (34-16)/2 - 2 = +7` (K5-3).
     let w = mouse_text_width(r, lookups, title);
     hud_text(
         r,
         lookups,
         rect[0] + (rect[2] - w) * 0.5 + 8.0,
-        rect[1] + (rect[3] - 14.0) * 0.5,
+        rect[1] + (rect[3] - 16.0) * 0.5 - 2.0,
         1.0,
         color::tint(title_color),
         title,
@@ -1642,12 +1731,17 @@ pub fn draw(
         mouse,
     );
     draw_icon_button(r, lookups, l.seed_button, lookups.wc_icons[1], in_rect(mouse, l.seed_button));
+    // K5-11: the plate shows `_optionSeed` after `OnFinishedSettingSeed`'s
+    // `Utils.TrimUserString(..., 40)` (`UIWorldCreation.cs:828`); the draft
+    // stores the raw keyboard text, so trim at the draw like the source's
+    // state write would.
+    let seed_display = truncate_user_string(&draft.seed, MAX_USER_SEED_TEXT_LENGTH);
     draw_plate(
         r,
         lookups,
         l.seed_plate,
         &seed_title(),
-        &draft.seed,
+        &seed_display,
         &seed_empty(),
         29.0, // `DistanceFromTitleToOption = 29f` (`UIWorldCreation.cs:270`)
         MAX_USER_SEED_TEXT_LENGTH as f32, // `FillSeedContent`'s trim (`:746`)
@@ -1729,12 +1823,20 @@ pub fn draw(
     let desc = hover_description(&l, mouse);
     let lines = description_lines(lookups, l.description, &desc);
     let line_step = super::text::line_height(lookups) * DESCRIPTION_TEXT_SCALE;
+    // `UIText`'s `TextOriginX` defaults to 0.5 (`UIText.cs:84/93`) and the
+    // description text is not wrapped in C# (`:82-90`), so vanilla centres
+    // the text inside the padded inner box (`:154`). The port wraps (bug 13);
+    // each wrapped row centres over the same `PaddingLeft/Right 20` inner
+    // width instead of hugging the left edge (K5-4).
+    let inner_left = l.description[0] + 20.0; // `PaddingLeft = 20` (`:351`)
+    let inner_w = l.description[2] - 40.0;
     r.push_clip(l.description);
     for (i, line) in lines.iter().enumerate() {
+        let w = hud_text_width(r, lookups, line, DESCRIPTION_TEXT_SCALE);
         hud_text(
             r,
             lookups,
-            l.description[0] + 20.0, // `PaddingLeft = 20` (`:351`)
+            inner_left + (inner_w - w) * 0.5,
             l.description[1] + 11.0 + i as f32 * line_step, // `Top 5` (`:349`) + `PaddingTop 6` (`:353`)
             DESCRIPTION_TEXT_SCALE,  // the `UIText` scale (`:343`)
             [1.0; 4],
@@ -1786,27 +1888,27 @@ mod tests {
     /// one drops characters until it fits, then ONE MORE plus "…"
     /// (`:127-130`). The oracle measures 8 px per char (the bitmap
     /// fallback): plate [0,0,200,40], title 40, distance 20 → text left
-    /// 70, limit 200-27 = 173 → 12 chars (96 px) fit at 166; 13 chars
-    /// (104) overflow at 174.
+    /// 60, limit 200-27 = 173 → 14 chars (112) fit at 172; 15 chars
+    /// (120) overflow at 180.
     #[test]
     fn the_plate_trim_drops_to_fit_then_one_more_plus_ellipsis() {
         let plate = [0.0, 0.0, 200.0, 40.0];
         let measure = |s: &str| s.chars().count() as f32 * 8.0;
-        // 12 chars fit — untouched.
+        // 14 chars fit — untouched.
         assert_eq!(
-            trim_plate_display("abcdefghijkl", plate, 40.0, 20.0, 27.0, measure),
-            "abcdefghijkl"
+            trim_plate_display("abcdefghijklmn", plate, 40.0, 20.0, 27.0, measure),
+            "abcdefghijklmn"
         );
-        // 20 chars overflow: the loop drops to 12, then one more + "…".
+        // 20 chars overflow: the loop drops to 14, then one more + "…".
         assert_eq!(
             trim_plate_display("abcdefghijklmnopqrst", plate, 40.0, 20.0, 27.0, measure),
-            "abcdefghijk…"
+            "abcdefghijklm…"
         );
         // The seed plate's padding is 40 (`FillSeedContent`): limit 160,
-        // 11 chars (88) fit at 158, 12 overflow → drop to 11, one more + "…".
+        // 12 chars (96) fit at 156, 13 overflow → drop to 12, one more + "…".
         assert_eq!(
             trim_plate_display("abcdefghijklmnopqrst", plate, 40.0, 20.0, 40.0, measure),
-            "abcdefghij…"
+            "abcdefghijk…"
         );
         // An empty value never reaches the trim (the draw's empty arm).
         assert_eq!(trim_plate_display("", plate, 40.0, 20.0, 27.0, measure), "");
@@ -1893,6 +1995,57 @@ mod tests {
         // The join (`FinishCreatingWorld`, `:991-995`).
         d.seed = "12345".into();
         assert_eq!(d.effective_seed_text(), "pumpkinseason|arachnophobia|12345");
+    }
+
+    /// K5-11/K5-12 — `FinishCreatingWorld`'s seed resolution
+    /// (`UIWorldCreation.cs:983-995`): the typed base is trimmed to 40 UTF-16
+    /// units; a blank base with entered micro-seeds randomises before the join
+    /// (no trailing `|`); a classic special-seed text uses a random base.
+    #[test]
+    fn k5_11_12_finish_seed_text_trims_and_randomises() {
+        // The keyboard submit stores the C#-trimmed value on the draft
+        // itself (K5-11 review): trim + cap 40 (`:819-828`).
+        let mut stored = NewWorldDraft::new(0, 0);
+        stored.set_seed_text(&format!("  {}  ", "x".repeat(50)));
+        assert_eq!(stored.seed, "x".repeat(40));
+
+        // A 50-char seed trims to exactly 40 (`Utils.TrimUserString`).
+        let mut d = NewWorldDraft::new(0, 0);
+        d.seed = "x".repeat(50);
+        assert_eq!(d.finish_seed_text("W").chars().count(), 40);
+        assert_eq!(d.finish_seed_text("W"), "x".repeat(40));
+
+        // A blank base with micro-seeds gets a random base before the join:
+        // no trailing `|`, and the base is non-empty.
+        let mut d = NewWorldDraft::new(0, 0);
+        d.seed.clear();
+        d.secret_texts = vec!["pumpkinseason".into()];
+        let joined = d.finish_seed_text("W");
+        assert!(joined.starts_with("pumpkinseason|"), "{joined}");
+        let base = joined.trim_start_matches("pumpkinseason|");
+        assert!(!base.is_empty(), "the blank base was randomised: {joined}");
+        assert!(base.chars().all(|c| c.is_ascii_digit()), "{base}");
+
+        // A special-seed text (`_isSpecialSeedText`) also randomises: the
+        // generation seed no longer hashes the typed text (K5-12).
+        let mut special = NewWorldDraft::new(0, 0);
+        special.seed = "fortheworthy".into();
+        special.is_special_seed_text = true;
+        let random_text = special.finish_seed_text("W");
+        assert_ne!(random_text, "fortheworthy");
+        assert!(random_text.chars().all(|c| c.is_ascii_digit()), "{random_text}");
+        assert_ne!(
+            seed_value("W", &random_text),
+            seed_value("W", "fortheworthy"),
+            "the created seed is no longer the typed-text hash"
+        );
+
+        // A plain non-special text is untouched (under the cap).
+        let mut plain = NewWorldDraft::new(0, 0);
+        plain.seed = "12345".into();
+        assert_eq!(plain.finish_seed_text("W"), "12345");
+        // The raw join the music read uses still keeps its old shape.
+        assert_eq!(plain.effective_seed_text(), "12345");
     }
 
     /// The full 1600x900 layout, asserted against the C#-derived table.
@@ -2406,6 +2559,9 @@ mod tests {
     #[test]
     fn doc_sweep_world_creator_click_cues() {
         assert_eq!(click_cue(Click::RandomName), Some(12));
+        // K5-5: the Advanced-seed icon plays its `GroupOptionButton` 12 (not
+        // the generic Menu_Open 10 the flow's else-arm would add).
+        assert_eq!(click_cue(Click::AdvancedSeed), Some(12));
         assert_eq!(click_cue(Click::SeedIcon), Some(12));
         for s in 0..=2u8 {
             assert_eq!(click_cue(Click::Size(s)), Some(12), "size {s}");

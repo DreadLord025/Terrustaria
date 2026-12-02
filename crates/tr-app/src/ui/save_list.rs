@@ -119,8 +119,9 @@ pub struct WorldEntry {
     /// header carries it (`save.rs`'s writer after the size block); a pre-v19
     /// file reads 0 (Classic), which was the old hard-code.
     pub difficulty: u8,
-    /// 0/1/2 from the header width (`size_bucket`; `Main.cs:50990-51000`'s
-    /// 4200/6400/8400 buckets).
+    /// 0/1/2/3 from the header width (`size_bucket`;
+    /// `WorldFileData.SetWorldSize`'s exact 4200/6400/8400 columns, else the
+    /// `UI.WorldSizeUnknown` id 3 — K5-14).
     pub size_id: u8,
     /// `FileData.IsFavorite` (`FileData.cs:23`); the port reads a
     /// `<world>.trfav` marker (the stand-in for `Main.LocalFavoriteData`,
@@ -144,18 +145,18 @@ const HEADER_READ_CAP: u64 = 8192;
 /// `Directory.GetFiles` cap (`Main.cs:3969`, `:4006`).
 const MAX_LOAD: usize = 1000;
 
-/// The world-size bucket (`Main.cs:50990/50994/50998`'s `maxTilesX` 4200, 6400,
-/// 8400 — Small, Medium, Large; the plan's `Main.cs:50975-50985` section).
-/// Vanilla matches the exact widths and falls back to "Unknown"
-/// (`WorldFileData.cs:329-347`); the port buckets instead so every width has a
-/// size row — documented deviation.
+/// The world-size id (`WorldFileData.SetWorldSize`, `WorldFileData.cs:329-348`):
+/// `WorldSizeId` 0 Small / 1 Medium / 2 Large, and 3 for
+/// `UI.WorldSizeUnknown` when the width is not one of the exact vanilla
+/// 4200/6400/8400 columns. K5-14: the port used to bucket neighbours into the
+/// next size and called every width above 6400 Large; vanilla only accepts the
+/// exact sizes and reports everything else Unknown.
 pub fn size_bucket(width: i32) -> u8 {
-    if width <= 4200 {
-        0 // Main.cs:50990 Small
-    } else if width <= 6400 {
-        1 // Main.cs:50994 Medium
-    } else {
-        2 // Main.cs:50998 Large
+    match width {
+        4200 => 0, // `WorldFileData.cs:332-334` Small
+        6400 => 1, // `:335-337` Medium
+        8400 => 2, // `:338-340` Large
+        _ => 3,    // `:341-343` `UI.WorldSizeUnknown`
     }
 }
 
@@ -218,9 +219,9 @@ fn world_entry(path: &Path) -> WorldEntry {
         // the invalid entries read 0 (Classic), like `FromInvalidWorld`
         // (`WorldFileData.cs:352`).
         difficulty: header.game_mode,
-        // `FromInvalidWorld` reports the size of a 1x1 world
-        // (`WorldFileData.cs:357`), which buckets to 0.
-        size_id: if header.valid { size_bucket(header.width) } else { 0 },
+        // `FromInvalidWorld` calls `SetWorldSize(1, 1)` (`WorldFileData.cs:357`),
+        // which is not one of the exact columns -> Unknown (`:341-343`, K5-14).
+        size_id: size_bucket(header.width),
         is_favorite: path.with_extension("trfav").exists(),
         valid: header.valid,
         // `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
@@ -341,15 +342,20 @@ pub fn list_players(
 }
 
 /// `Main.EraseWorld` (`Main.cs:4796-4813`; the mode-9 Yes branch calls it,
-/// `Main.cs:49681-49683`): removes `<path>`, `<path>.trplayer` and
-/// `<path>.map` (the port's sidecars, `persist.rs:19-28`). Missing files are
-/// ignored. Vanilla moves the `.wld` and its `.bak`/`.bak2..9` files to the
-/// recycle bin (`Main.cs:4799-4808`) — the port has neither, documented
-/// deviation.
+/// `Main.cs:49681-49683`): removes `<path>`, `<path>.trplayer`, `<path>.map`
+/// and the port's `<path>.trfav` favourite stand-in (`persist.rs:19-28`).
+/// Missing files are ignored. Vanilla moves the `.wld` and its `.bak`/`.bak2..9`
+/// files to the recycle bin (`Main.cs:4799-4808`) — the port has neither,
+/// documented deviation. Vanilla's favourites live in the central
+/// `LocalFavoriteData` (so erasing a world does not touch another world's
+/// favourite), but the port's stand-in is a per-file marker: dropping it with
+/// the world prevents a same-named replacement from inheriting the star and
+/// the blocked delete click (K5-13).
 pub fn erase_world(path: &Path) -> std::io::Result<()> {
     delete_if_exists(path)?;
     delete_if_exists(&persist::player_path(path))?;
     delete_if_exists(&persist::map_path(path))?;
+    delete_if_exists(&path.with_extension("trfav"))?;
     Ok(())
 }
 
@@ -609,18 +615,18 @@ mod tests {
 
     #[test]
     fn size_buckets_match_the_vanilla_widths() {
-        // `Main.cs:50990` (4200 -> Small), `:50994` (6400 -> Medium),
-        // `:50998` (8400 -> Large); the plan's oracles: 4200/6400/8400/1200.
+        // `WorldFileData.SetWorldSize` (`:329-348`) matches the three exact
+        // columns; every other width is Unknown (K5-14).
         assert_eq!(size_bucket(4200), 0);
         assert_eq!(size_bucket(6400), 1);
         assert_eq!(size_bucket(8400), 2);
-        assert_eq!(size_bucket(1200), 0);
-        // The bucket bounds (vanilla matches exact widths instead — the
-        // documented plan deviation).
-        assert_eq!(size_bucket(4201), 1);
-        assert_eq!(size_bucket(6401), 2);
+        assert_eq!(size_bucket(1200), 3, "not an exact column -> Unknown");
+        assert_eq!(size_bucket(4201), 3, "neighbour is not Small");
+        assert_eq!(size_bucket(5000), 3, "custom width -> Unknown");
+        assert_eq!(size_bucket(6401), 3, "neighbour is not Large");
+        assert_eq!(size_bucket(9000), 3, "above 8400 is not Large");
         // `FromInvalidWorld`'s 1x1 size (`WorldFileData.cs:357`).
-        assert_eq!(size_bucket(1), 0);
+        assert_eq!(size_bucket(1), 3);
     }
 
     #[test]
@@ -650,7 +656,7 @@ mod tests {
         let beta = &worlds[1];
         assert!(!beta.valid, "garbage fails the header reader");
         assert_eq!(beta.name, "Beta", "the stem stands in for the name");
-        assert_eq!(beta.size_id, 0, "FromInvalidWorld's 1x1 size buckets to 0");
+        assert_eq!(beta.size_id, 3, "FromInvalidWorld's 1x1 size is Unknown");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -962,9 +968,10 @@ mod tests {
         assert!(!world.exists());
         assert!(!dir.join("gone.trplayer").exists());
         assert!(!dir.join("gone.map").exists());
-        // The favourite marker stands in for `Main.LocalFavoriteData`
-        // (`FileData.cs:22-24`), which `EraseWorld` does not touch.
-        assert!(dir.join("gone.trfav").exists());
+        // K5-13: the port's `<stem>.trfav` stands in for the central
+        // `Main.LocalFavoriteData`; dropping it with the world stops a
+        // same-named replacement from inheriting the star.
+        assert!(!dir.join("gone.trfav").exists());
         // Missing files are ignored.
         erase_world(&world).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
