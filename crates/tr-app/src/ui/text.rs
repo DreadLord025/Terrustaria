@@ -246,8 +246,27 @@ pub(crate) fn draw_border_string(
     color: [f32; 4],
     text: &str,
 ) {
+    draw_border_string_shadow(r, lookups, font, x, y, scale, ring, BORDER_BLACK, color, text);
+}
+
+/// [`draw_border_string`] with an explicit border colour — `UIText.ShadowColor`
+/// (`UIText.cs:68-75`) can be swapped at runtime (the creative sliders'
+/// `Button_OnMouseOver` sets `Main.OurFavoriteColor`, `CreativePowers.cs:952`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_border_string_shadow(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    font: BorderFont,
+    x: f32,
+    y: f32,
+    scale: f32,
+    ring: &[[f32; 2]],
+    shadow: [f32; 4],
+    color: [f32; 4],
+    text: &str,
+) {
     for [dx, dy] in ring {
-        push_border_pass(font, r, lookups, x + dx, y + dy, scale, BORDER_BLACK, text);
+        push_border_pass(font, r, lookups, x + dx, y + dy, scale, shadow, text);
     }
     push_border_pass(font, r, lookups, x, y, scale, color, text);
 }

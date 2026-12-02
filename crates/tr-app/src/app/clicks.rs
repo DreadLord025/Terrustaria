@@ -2639,12 +2639,18 @@ impl App {
     pub(crate) fn achievements_hover_tick(&mut self) {
         if !self.achievements_open {
             self.achievements_back_sounded = false;
+            self.achievements_back_faded = false;
             self.achievements_handle_hover = false;
             return;
         }
         let (sw, sh) = self.front_screen_size();
         let panel = ui::achievements::panel_rect(Vec2::new(sw, sh), (self.menu.is_some() || self.front.is_some()));
         let hovered = ui::achievements::back_hit(&panel, self.front_pointer());
+        // `FadedMouseOut` is persistent: once the panel leaves hover it keeps
+        // the *0.8 restore for the rest of the state's life.
+        if self.achievements_back_sounded && !hovered {
+            self.achievements_back_faded = true;
+        }
         if ui::elements::GroupOptionButtonState::hover_sound_tick(
             hovered,
             &mut self.achievements_back_sounded,
@@ -2678,6 +2684,7 @@ impl App {
         self.achievements_categories = [true; 4];
         self.achievements_scroll_drag = None;
         self.achievements_back_sounded = false;
+        self.achievements_back_faded = false;
         self.achievements_handle_hover = false;
         let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
         let idx = rows
@@ -5426,6 +5433,7 @@ impl App {
                 self.achievements_categories = [true; 4];
                 self.achievements_scroll_drag = None;
                 self.achievements_back_sounded = false;
+                self.achievements_back_faded = false;
                 self.achievements_handle_hover = false;
                 // The menu row's `SoundEngine.PlaySound(10)` already fired in
                 // `Menu::click`.

@@ -641,7 +641,37 @@ pub(crate) fn draw_slot(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
+    );
+}
+
+/// [`draw_slot`] with `ItemSlot.DrawNewAndShinyHighlightOverride`
+/// (`UICreativeItemGrid.cs:31-33`): a newly researched cell swaps to the
+/// `Inventory_Back15` frame and scales `Main.inventoryBack` by
+/// `mouseTextColor/255*0.2 + 0.8` (`ItemSlot.cs:2160-2165`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot_new_shiny(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    x: f32,
+    y: f32,
+    context: i32,
+    index: i32,
+    selected: bool,
+    scale: f32,
+    tint: [f32; 4],
+    pulse: super::UiPulse,
+    coin_slot: Option<&mut CoinSlotState>,
+    vanilla_slot: i32,
+    mouse_air: bool,
+    mouse_is_dye: bool,
+    mouse_text_color: u8,
+) {
+    draw_slot_flagged(
+        r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
+        Some(mouse_text_color),
     );
 }
 
@@ -666,7 +696,7 @@ pub(crate) fn draw_slot_shared_ghost(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
-        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, None,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, None, None,
     );
 }
 
@@ -695,6 +725,7 @@ pub(crate) fn draw_slot_dimmed(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
         Some(dim_fade),
+        None,
     );
 }
 
@@ -722,6 +753,7 @@ pub(crate) fn draw_closed_hotbar_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count, None,
+        None,
     );
 }
 
@@ -796,7 +828,7 @@ pub(crate) fn draw_slot_favorited(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
-        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
     );
 }
 
@@ -829,7 +861,7 @@ pub(crate) fn draw_slot_glow(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
-        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
+        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
     );
 }
 
@@ -859,7 +891,7 @@ pub(crate) fn draw_slot_grid_glow(
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
-        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
+        pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
     );
 }
 
@@ -1000,6 +1032,9 @@ fn draw_slot_flagged(
     // K1-4: a caller-computed `itemFade` (the equip rows know the mouse item +
     // player); `None` falls back to `dim_slot_item_fade`.
     dim_override: Option<f32>,
+    // K7-12: `ItemSlot.DrawNewAndShinyHighlightOverride` (the duplication grid
+    // sets it from the tracker); `Some(mouseTextColor)` swaps to Back15.
+    new_shiny: Option<u8>,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -1047,6 +1082,19 @@ fn draw_slot_flagged(
         (back, tint)
     };
     // `ItemSlot.cs:2499`: cell = `value.Size()`, the chosen sheet's native size
+    // `ItemSlot.cs:2160-2165`: the new-and-shiny arm (the duplication grid's
+    // override). It sits in the same if/else chain as the context pick, so the
+    // context 29/34 tint is skipped and `color2` is `Main.inventoryBack`
+    // (White during the inventory) scaled by `mouseTextColor/255*0.2 + 0.8`.
+    let (back, tint) = if let Some(mouse_text_color) = new_shiny {
+        let n = mouse_text_color as f32 / 255.0 * 0.2 + 0.8;
+        (
+            lookups.ui_back15,
+            super::color::tint(super::color::mul([255, 255, 255, 255], n)),
+        )
+    } else {
+        (back, tint)
+    };
     // (the retail `Inventory_Back*` sheets are 52x52; the 56 px is the layout
     // pitch, `Main.cs:41026`). Contexts 14/21/37 (`flag3`, `ItemSlot.cs:2236-2240`)
     // draw no background at all — the mouse item rides on them — but still centre

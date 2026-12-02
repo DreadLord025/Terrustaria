@@ -1184,6 +1184,8 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `ItemSlot.cs:2154`: the gold frame a *favorited* stack draws
         // (`Main.OurFavoriteColor` is only the tooltip tint).
         "Inventory_Back10",
+        // K7-12: `ItemSlot.cs:2160-2165` — the new-and-shiny duplication cell.
+        "Inventory_Back15",
         // `Main.DrawNPCHousesInUI`'s empty housing cell (`:42080`) and the head
         // sheets it fills them with — one per town NPC the port ships
         // (`NPC.TypeToDefaultHeadIndex`, `NPC.cs:7510-7553`).
@@ -3882,6 +3884,9 @@ pub struct Lookups {
     /// `Inventory_Back11`: the empty cell of the housing page
     /// (`Main.cs:42080`).
     pub ui_back11: Option<tr_render::SheetRect>,
+    /// `Inventory_Back15`: the new-and-shiny frame
+    /// (`ItemSlot.cs:2160-2165`, the duplication grid's override).
+    pub ui_back15: Option<tr_render::SheetRect>,
     /// `TextureAssets.NpcHead[head]`, indexed by the vanilla head id
     /// (`NPCHeadID`): the town heads the housing page draws. Absent entries are
     /// heads the port ships no NPC for.
@@ -4596,6 +4601,7 @@ impl Lookups {
             ui_back_hotbar: atlas.sheet("Inventory_Back9").copied(),
             ui_back10: atlas.sheet("Inventory_Back10").copied(),
             ui_back11: atlas.sheet("Inventory_Back11").copied(),
+            ui_back15: atlas.sheet("Inventory_Back15").copied(),
             npc_heads: (0..crate::ui::housing::HEAD_COUNT)
                 .map(|h| atlas.sheet(&format!("NPC_Head_{h}")).copied())
                 .collect(),

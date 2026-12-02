@@ -3085,3 +3085,6 @@ crates/tr-app/src/app/loop.rs|pub(crate) fn alt_enter_key|f2 L3-5 - DoUpdate_Alt
 crates/tr-app/src/app/mod.rs|fn seeded_banner_kills|f2 L1-1 - the single .wld/.trwld banner seed (no shadowing duplicate)
 crates/tr-app/src/app/loop.rs|fn exclusive_fullscreen_state|f2 L3-4 - exclusive fullscreen vs borderless (internal-grid stretch gate)
 crates/tr-app/src/ui/ingame_options.rs|pub fn live_exclusive_fullscreen|f2 L3-4 - sync_display persists the exclusive bit, not winit borderless-fullscreen
+crates/tr-app/src/ui/slot.rs|pub(crate) fn draw_slot_new_shiny|P2-K7 journey/creative sweep - ItemSlot.DrawNewAndShinyHighlightOverride (ItemSlot.cs:2160-2165): the duplication grid's newly-researched cell swaps to Inventory_Back15 and scales Main.inventoryBack by mouseTextColor/255*0.2+0.8
+crates/tr-app/src/ui/journey.rs|fn creative_group_order|P2-K7 journey/creative sweep - ContentSamples.GetItemGroup (ContentSamples.cs:118-703) port: the ByCreativeSortingId (group, order-in-group) sort step between ByUnlockStatus and Alphabetical (SortingSteps.cs:116-134)
+crates/tr-app/src/ui/achievements.rs|pub const DRAW_LAYERS|P2-K7 achievements - UIAchievementsMenu.Draw order: the hovered-category tooltip is painted after base.Draw's list/scrollbar (UIAchievementsMenu.cs:105-137)

@@ -592,6 +592,10 @@ pub(crate) struct App {
     /// The Back panel's hover-sound latch (`FadedMouseOver` fires sound 12
     /// once per hover edge, `UIAchievementsMenu.cs:150-155`).
     pub(crate) achievements_back_sounded: bool,
+    /// Whether the Back panel has completed a hover→out cycle (`FadedMouseOut`
+    /// sets its `(63,82,151)*0.8` restore; before the first out it keeps the
+    /// `UIPanel` default `*0.7`, `UIAchievementsMenu.cs:157-161`).
+    pub(crate) achievements_back_faded: bool,
     /// The scrollbar handle's hover latch (`UIScrollbar._isHoveringOverHandle`,
     /// `UIScrollbar.cs:25`/`:113-120`): sound 12 fires on the false→true edge,
     /// and `DrawSelf`'s handle tint reads `dragging || hovering` (`:122`).
@@ -6584,6 +6588,7 @@ impl App {
             },
             achievements_scroll_drag: None,
             achievements_back_sounded: false,
+            achievements_back_faded: false,
             achievements_handle_hover: false,
             // `InGameNotificationsTracker`'s static list starts empty
             // (`InGameNotificationsTracker.cs:109-112`).
