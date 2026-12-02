@@ -7173,8 +7173,10 @@ impl Npc {
             master_mode: false, // single-difficulty (the style31 fold)
             players: &players,
             npcs: &[], // the solo seam вЂ” the town lane threads the live list
-            dungeon_x: 0,
-            dungeon_y: 0,
+            // `Main.dungeonX/Y` (`Main.cs:1115-1117`) — carried for shape;
+            // the pets never take the Old Man's home stamp.
+            dungeon_x: world.dungeon_x,
+            dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
             party_up: false,
@@ -30620,10 +30622,12 @@ impl Npc {
             players: &players,
             // The live `Main.npc[]` slot views (`who_am_i` excluded).
             npcs: &views,
-            // `Main.dungeonX/Y` — no ported field; the Old Man 37 has no
-            // ported kind, so the home stamp never fires.
-            dungeon_x: 0,
-            dungeon_y: 0,
+            // `Main.dungeonX/Y` (`Main.cs:1115-1117`) — the port's
+            // `World.dungeon_x/y`. The Old Man (`NpcKind::OldMan`, net id 37)
+            // stamps this pair as his home (`NPC.cs:53351`,
+            // `UpdateHomeTileState(false, Main.dungeonX, Main.dungeonY)`).
+            dungeon_x: world.dungeon_x,
+            dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
             party_up: false,        // BirthdayParty unported

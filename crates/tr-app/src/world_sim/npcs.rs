@@ -6434,18 +6434,28 @@ fn prepare_town_live_inputs(
         .filter(|(j, _)| *j != slot)
         .map(|(j, n)| (j, crate::npc_ai_town::TownNpcView::from_live(n)))
         .collect();
+    // `Collision.EmptyTile` (`Collision.cs:1359-1381`) gates the entity
+    // rects on the C# `active`: NPCs `active` (the port's `hp > 0`),
+    // players `active && !dead && !ghost`. A corpse killed by a projectile
+    // this tick still sits in `main.npc[]` until the tail retain, so it
+    // must not block a door cell.
     let mut blocked = Vec::with_capacity(npcs.len() + 1);
     for n in npcs.iter() {
+        if n.hp <= 0 {
+            continue;
+        }
         let (w, h) = n.size();
         blocked.push((n.x, n.y, n.x + w, n.y + h));
     }
     if let Some(p) = player {
-        blocked.push((
-            p.x,
-            p.y,
-            p.x + crate::player::WIDTH,
-            p.y + crate::player::HEIGHT,
-        ));
+        if !p.dead && !p.ghost {
+            blocked.push((
+                p.x,
+                p.y,
+                p.x + crate::player::WIDTH,
+                p.y + crate::player::HEIGHT,
+            ));
+        }
     }
     npcs[slot].town_views = views;
     npcs[slot].town_blocked = blocked;
@@ -13900,6 +13910,141 @@ mod tests {
             app.world.tile(61, 117).map(|t| t.kind),
             Some(11),
             "the queued door op opened the live tile"
+        );
+    }
+
+    /// P1 (review) — a DEAD town NPC must not act as a live danger. The
+    /// port's `prepare_town_live_inputs` stamps every sibling with
+    /// `TownNpcView::active = hp > 0` (the `checkDead` → `active=false`
+    /// equivalent, `NPC.cs:81557-81561`), and the danger scan gates on it
+    /// (`:53483`). A projectile kills after the NPC pass
+    /// (`app/frame/world.rs`), so the corpse still sits in `main.npc[]`
+    /// when the next tick's town AI scans it — the live wiring must not
+    /// flee from it (the 120–240-tick corpse-flee bug).
+    ///
+    /// Goes through the REAL `update_npcs` path
+    /// (`prepare_town_live_inputs` → `ai_007_town_family` → take/restore
+    /// `town_views`), not a hand-built `TownEnv`.
+    #[test]
+    fn d1_town_dead_npc_is_not_a_danger_through_update_npcs() {
+        fn after_tick(zomb_hp: i32) -> (f32, f32, bool) {
+            let world = crate::test_world_helpers::ground();
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut player = crate::player::Player::spawn(&world);
+            player.x = 66.0 * 16.0;
+            player.y = 112.0 * 16.0;
+            app.player = Some(player);
+            app.world = world;
+            app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+            let mut guide = Npc::new(NpcKind::Guide, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+            guide.home = None;
+            guide.hp = guide.max_hp;
+            guide.ai[0] = 0.0;
+            // Keep the idle branch draw-free and walk-free so the ONLY
+            // ai[0] = 1 writer left is the danger flee: ai[1] > 0 blocks
+            // the random stroll, localAI[3] > 0 blocks the 1/80 turn.
+            guide.ai[1] = 500.0;
+            guide.local_ai[3] = 200.0;
+            guide.facing = 1;
+            app.npcs.push(guide);
+            let mut zomb = Npc::new(
+                NpcKind::Zombie,
+                60.0 * 16.0 + 48.0,
+                120.0 * 16.0 - 40.0,
+                1,
+                0.0,
+            );
+            zomb.hp = zomb_hp;
+            let want_active = zomb.hp > 0;
+            app.npcs.push(zomb);
+            update_npcs(&mut app, 1.0 / 60.0);
+            let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
+            // `prepare_town_live_inputs` stamped the sibling and the arm
+            // restored the views at its own slot turn.
+            let (_, view) = g
+                .town_views
+                .iter()
+                .find(|(s, _)| *s == 1)
+                .expect("the live sibling view survives the tick");
+            (g.facing as f32, g.ai[0], view.active == want_active)
+        }
+
+        // A live zombie is a danger: the Guide starts the flee walk and
+        // faces away (the landed `d1_town_live_views_trigger_the_flee`).
+        let (facing_live, ai_live, stamped_live) =
+            after_tick(NpcKind::Zombie.max_hp());
+        assert!(stamped_live, "the live sibling stamps active");
+        assert_eq!(ai_live, 1.0, "the live zombie starts the flee walk");
+        assert_eq!(facing_live, -1.0, "the Guide flees left, away from it");
+
+        // The SAME slot with hp = 0 (killed by a projectile this tick) is a
+        // corpse: no flee, and it must not count in the danger scan.
+        let (facing_dead, ai_dead, stamped_dead) = after_tick(0);
+        assert!(stamped_dead, "the corpse stamps active = false");
+        assert_eq!(ai_dead, 0.0, "a dead NPC does not trigger the flee");
+        assert_eq!(facing_dead, 1.0, "the Guide keeps its facing");
+    }
+
+    /// P2 (review) — the LIVE door wiring: `prepare_town_live_inputs` (the
+    /// tick-start `Collision.EmptyTile` snapshot), the arm's `PredictedTownDoors`
+    /// prediction, `out.door_ops = doors.ops`, and the post-tick
+    /// `drain_town_outputs` apply all run through the real `update_npcs`.
+    /// An open door 3 tiles from the Guide with the close latch armed
+    /// (`town_door_close`, the `NPC.cs:53833-53864` pass) must close on the
+    /// live `World` and clear the latch.
+    #[test]
+    fn d1_town_live_wiring_closes_a_door_through_update_npcs() {
+        let mut world = crate::test_world_helpers::ground();
+        // An OPEN door (tile 11) pair at columns 57-58, rows 117..=119
+        // (the `WorldGen.CloseDoor` 2x3 square, `WorldGen.cs:31866`).
+        for (row, fy) in [(117i32, 0i16), (118, 18), (119, 36)] {
+            for col in [57, 58] {
+                let i = world.index(col, row);
+                world.tiles[i] = tr_core::tile::Tile {
+                    kind: 11,
+                    frame_x: 0,
+                    frame_y: fy,
+                    ..Default::default()
+                };
+                world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 66.0 * 16.0;
+        player.y = 112.0 * 16.0;
+        app.player = Some(player);
+        app.world = world;
+        app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+        let mut guide = Npc::new(NpcKind::Guide, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        guide.home = Some((60, 120));
+        guide.hp = guide.max_hp;
+        guide.ai[0] = 1.0; // the walk state (the door passes live here)
+        guide.ai[1] = 500.0; // no walk-end reset
+        guide.facing = 1;
+        guide.town_door_close = true;
+        guide.town_door_x = 57;
+        guide.town_door_y = 117;
+        app.npcs.push(guide);
+
+        update_npcs(&mut app, 1.0 / 60.0);
+
+        assert_eq!(
+            app.world.tile(57, 117).map(|t| t.kind),
+            Some(10),
+            "the predicted close drained onto the live world"
+        );
+        let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
+        assert!(
+            !g.town_door_close,
+            "the latch cleared on the predicted success"
+        );
+        // The take/restore of the live views survives the tick (the sibling
+        // stamp ran even with no sibling), and the blocked snapshot was
+        // consumed by the drain.
+        assert!(
+            g.town_views.is_empty(),
+            "the live view stamp/restore ran (no siblings)"
         );
     }
 

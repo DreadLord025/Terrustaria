@@ -552,6 +552,13 @@ pub struct TownPlayer {
 #[derive(Clone, Copy, Debug)]
 pub struct TownNpcView {
     pub net_id: i32,
+    /// `NPC.active` (`NPC.cs:53483`/`:55072`/`:55241`/`:55428`/`:52855`).
+    /// The port's liveness is `hp > 0` (the NPC list carries no `active`
+    /// field): a corpse killed by a projectile in the SAME tick still sits
+    /// in `main.npc[]` until the tick-tail retain, so without this gate the
+    /// siblings would scan it as a live town NPC (the `checkDead` →
+    /// `active=false` immediate C# flip, `NPC.cs:81557-81561`).
+    pub active: bool,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -593,6 +600,8 @@ impl TownNpcView {
         let town_like = n.kind.is_town_npc_like() && n.kind.ai_style() == 7;
         Self {
             net_id: n.kind.net_id(),
+            // `NPC.active` — the port's `checkDead` equivalent (`hp > 0`).
+            active: n.hp > 0,
             x: n.x,
             y: n.y,
             width,
@@ -767,9 +776,10 @@ impl TownEnvFlags {
     /// The App town-tick feeder's world-flag half (the b3 phase-1
     /// `ai_007_town_family` env shape, scalar fields only): the live
     /// `World` flags, the unported statics folded false (the style31
-    /// CLASSIC_SOLO convention — storming/party/skyblock/xMas/dungeon
-    /// coordinates have no ported fields), the host net path and the
-    /// Classic damage multiplier. `expert_mode` is the session player's
+    /// CLASSIC_SOLO convention — storming/party/skyblock/xMas), the
+    /// live `Main.dungeonX/Y` (`World.dungeon_x/y`, the Old Man's home,
+    /// `NPC.cs:53351`), the host net path and the Classic damage
+    /// multiplier. `expert_mode` is the session player's
     /// buff mirror (`Main.expertMode`'s standing-in, the b3 feeder's
     /// `player.buffs.expert_mode` read).
     ///
@@ -795,8 +805,8 @@ impl TownEnvFlags {
             net_mode: 0,
             expert_mode,
             master_mode: false,
-            dungeon_x: 0,
-            dungeon_y: 0,
+            dungeon_x: world.dungeon_x,
+            dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
             party_up: false,
@@ -1551,7 +1561,7 @@ pub fn find_good_resting_spot(
     }
     // `:52853-52859` — a sitting NPC on the seat refuses it.
     for (_, other) in env_npcs {
-        if other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == best {
+        if other.active && other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == best {
             return (floor_x, floor_y);
         }
     }
@@ -1593,7 +1603,7 @@ pub fn try_forcing_sitting(
     let my_seat = ((npc.x + w / 2.0) as i32 / 16, (npc.y + h - 2.0) as i32 / 16);
     if flag {
         for (_, other) in env_npcs {
-            if other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == my_seat {
+            if other.active && other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == my_seat {
                 flag = false;
                 break;
             }
@@ -1682,7 +1692,11 @@ pub fn get_walk_prediction(
             // intersecting it keeps the walk going.
             let hitbox = (npc.x - 20.0, npc.y, w + 40.0, h);
             for (_, other) in env_npcs {
-                if other.friendly && other.vx == 0.0 && rect_intersects(hitbox, (other.x, other.y, other.width, other.height)) {
+                if other.active
+                    && other.friendly
+                    && other.vx == 0.0
+                    && rect_intersects(hitbox, (other.x, other.y, other.width, other.height))
+                {
                     keepwalking = true;
                     break;
                 }
@@ -2672,7 +2686,10 @@ pub fn town_npc_ai(
     let mut num16 = -1i32; // the chaseable RIGHT target slot
     if !flag9 && env.net_mode != 1 {
         for (m, other) in env.npcs {
-            // `:53483` — the skip chain.
+            // `:53483` — the skip chain starts with `!Main.npc[m].active`.
+            if !other.active {
+                continue;
+            }
             if critter_turns_on_players(other.net_id)
                 || other.net_id == 690
                 || ((other.friendly || other.damage <= 0) && !other.stinky)
@@ -3040,7 +3057,12 @@ pub fn town_npc_ai(
             // within 1200 px lacks the ward (buff 165).
             flag32 = false;
             for (_, other) in env.npcs {
-                if other.town_ai7 && other.distance(cx, cy) <= 1200.0 && !other.has_buff_165 {
+                // `:55224` — `nPC3.active && nPC3.townNPC`.
+                if other.active
+                    && other.town_ai7
+                    && other.distance(cx, cy) <= 1200.0
+                    && !other.has_buff_165
+                {
                     flag32 = true;
                     break;
                 }
@@ -3062,7 +3084,8 @@ pub fn town_npc_ai(
                 // the centre points; the shared seam walks centre to
                 // centre, so the port passes the boxes through the
                 // projectile seam's box form.
-                if other.town_ai7
+                if other.active
+                    && other.town_ai7
                     && other.life != other.life_max
                     && (num116 == -1 || other.life_max - other.life > worst)
                     && crate::projectile::can_hit_line(
@@ -3817,7 +3840,9 @@ fn town_social_ladder(
                 || (other.ai[0] == 1.0 && other.ai[1] > 200.0)
                 || other.ai[0] > 1.0
                 || other.wet;
-            if other.can_be_talked_to
+            // `:55241` — `nPC.active`.
+            if other.active
+                && other.can_be_talked_to
                 && !busy
                 && other.distance(cx, cy) < 100.0
                 && other.distance(cx, cy) > 20.0
@@ -3853,7 +3878,9 @@ fn town_social_ladder(
                 || (other.ai[0] == 1.0 && other.ai[1] > 200.0)
                 || other.ai[0] > 1.0
                 || other.wet;
-            if other.can_be_talked_to
+            // `:55268` — `nPC.active`.
+            if other.active
+                && other.can_be_talked_to
                 && !is_town_pet(other.net_id)
                 && !busy
                 && other.distance(cx, cy) < 100.0
@@ -3969,7 +3996,7 @@ fn town_social_ladder(
         let mut flag35 = in_world_fluff(world, point.0, point.1, 1);
         if flag35 {
             for (_, other) in env.npcs {
-                if other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == point {
+                if other.active && other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == point {
                     flag35 = false;
                     break;
                 }
@@ -4561,7 +4588,8 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         tweak_swing_stats(&mut rect, swing_max, swing_current, npc.sprite_dir);
         // `:55069-55078` — the sweep.
         for (m, other) in env.npcs {
-            if other.immune_to_me
+            if other.active
+                && other.immune_to_me
                 && !other.dont_take_damage
                 && !other.friendly
                 && other.damage > 0
@@ -5301,6 +5329,7 @@ mod tests {
         // A talkable Merchant 40 px to the right, idle, grounded.
         let partner = TownNpcView {
             net_id: 17,
+            active: true,
             x: 60.0 * 16.0 + 40.0,
             y: 120.0 * 16.0 - 40.0,
             width: 18.0,
