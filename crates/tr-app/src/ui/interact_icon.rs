@@ -197,6 +197,13 @@ pub(crate) fn draw(
             {
                 if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind) {
                     let (pos, size) = preview_rect(mouse, offset, iw, ih, cursor_scale);
+                    // `:45099` passes the same `effects` as the main icon;
+                    // mirror the preview UV too when `cursorItemIconReversed`.
+                    let uv = if icon_reversed {
+                        [uv[2], uv[1], uv[0], uv[3]]
+                    } else {
+                        uv
+                    };
                     // `ammoItem.GetAlpha(ammoColor)` — white at alpha 0
                     // (`Item.cs:49324-49339`, the previewed paint takes the
                     // default arm).

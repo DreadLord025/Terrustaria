@@ -5670,18 +5670,28 @@ Two deliberate deviations remain, recorded here rather than silently:
   display), so a headless boot starts at 1.0; the user can still set any scale
   from the bar.
 * **The in-world HUD is scaled; the front end keeps its own path.** The
-  `draw_hud` / minimap / fancy-UI layout now divides the backbuffer by
+  `draw_hud` / minimap / fancy-UI layout divides the backbuffer by
   `applied_ui_scale` (`PlayerInput.SetZoom_UI`'s `screenWidth/Height`) and the
   renderer applies `Main.UIScaleMatrix` through a dedicated scaled UI globals
   buffer (`SpriteRenderer::ui_scale_globals`: `zoom = S`, `cam = screen/2S`, so a
   logical `p` lands on `p*S` physical pixels); HUD `OverflowHidden` scissor rects
-  scale with it. The minimap tile/backdrop ranges follow the HUD scale.
-  Two halves remain outside this fix (both tracked against their own units, not
-  silently dropped): the **fullscreen map** still lays out in physical pixels
-  (`Main.DrawMap` is a separate run under `UIScaleMatrix`), and the **click
-  hit-tests** in `app/clicks.rs` still use the physical pointer/screen, so a
-  non-1.0 UI scale currently draws the scaled HUD but the click grid is stale
-  (the systemic fix spans K1/K3/K4/K5/J10).
+  scale with it.
+  The **input half matches** (`PlayerInput.SetZoom_UI`/`SetZoom_Scaled`):
+  `App::hud_ui_scale`/`hud_screen_size`/`hud_pointer` divide and truncate the
+  pointer, and the in-world HUD hit tests (hotbar, inventory/chest/bank/craft,
+  shop, minimap, achievements/debug, builder toggles, craft scrollbar) plus
+  `App::main_m_h` read that logical space. World-space calls stay raw
+  (`SetZoom_World`): the fullscreen map, the chest-tile open, the housing
+  banner kick-out and the carried housing head. World-anchored interface
+  elements that draw inside the scaled `ui` range (chat overhead,
+  emote/NPC/sign bubbles, breath bubbles, the world-hover ray) receive
+  `zoom / UIScale`, so the batch's `*S` reproduces the physical `Game` matrix;
+  the style-2 map overlay lays out on the logical grid with its
+  `map`/`map_back` ranges scaled too. The fullscreen map remains a physical
+  run (its own `UIScaleMatrix` call site).
+  `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
+  again after the tooltips/boss bar, and again in the fancy-UI arm
+  (`IngameFancyUI.cs:220-223`).
 
 ## Scroll wheel (S1-H-4, 2026-11-13)
 

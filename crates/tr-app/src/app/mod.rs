@@ -2563,7 +2563,47 @@ impl App {
         let minimap_live = self.settings.map_enabled
             && self.map.as_ref().is_some_and(|m| !m.open)
             && self.map_style == 1;
-        crate::ui::minimap::main_m_h(minimap_live, self.screen_size().1)
+        // `Main.cs:45771-45783`: `mH` clamps against `Main.screenHeight`,
+        // which `PlayerInput.SetZoom_UI` leaves at `original / Main.UIScale`
+        // while the interface is live. Read the same logical height the
+        // draw passes to `draw_hud`, or the equip pages/icons and their hit
+        // tests disagree at UIScale != 1 (review e1 P1-b).
+        crate::ui::minimap::main_m_h(minimap_live, self.hud_screen_size().1)
+    }
+
+    /// `Main.UIScale` for the in-world HUD/interface space (`PlayerInput.
+    /// SetZoom_UI`, `:2502-2505`): 1.0 on the front screens and the
+    /// fullscreen map (a separate physical run), the applied scale otherwise.
+    pub(crate) fn hud_ui_scale(&self) -> f32 {
+        if self.menu.is_some() || self.front.is_some() {
+            return 1.0;
+        }
+        if self.map.as_ref().is_some_and(|m| m.open) {
+            return 1.0;
+        }
+        let (sw, sh) = self.screen_size();
+        self.settings.applied_ui_scale(sw, sh)
+    }
+
+    /// The logical (`screen / Main.UIScale`) HUD screen — the space every
+    /// in-world HUD hit test and the scaled UI draw use.
+    pub(crate) fn hud_screen_size(&self) -> (f32, f32) {
+        let (sw, sh) = self.screen_size();
+        let s = self.hud_ui_scale();
+        (sw / s, sh / s)
+    }
+
+    /// The logical HUD pointer (`PlayerInput.SetZoom_Scaled`, `:2544-2552`):
+    /// `Main.UIScale` for the interface, the raw pointer for the world.
+    pub(crate) fn hud_pointer(&self) -> Vec2 {
+        if crate::env::mouse_pin().is_some() {
+            self.mouse_pos
+        } else {
+            // `PlayerInput.SetZoom_Scaled` (`:2544-2552`) divides the pointer;
+            // keep the fractional value (the float round-trip at a clamped
+            // scale loses a pixel to `int` truncation otherwise).
+            self.mouse_pos / self.hud_ui_scale()
+        }
     }
 
     /// `ChildSafety.Disabled = GoreVisualsAllowed` — the settings load/store

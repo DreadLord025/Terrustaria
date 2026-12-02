@@ -40,14 +40,14 @@ impl App {
     // `UIScrollbar.cs:109-112`): while the thumb is grabbed and the left
     // button is held, the view follows the pointer. W4-e23 remainder.
     if self.bestiary_open && self.mine_down && self.bestiary_ui.info_scroll_drag.is_some() {
-        let (sw, sh) = self.screen_size();
-        self.bestiary_info_scrollbar_drag(Vec2::new(sw, sh), self.mouse_pos.y);
+        let (sw, sh) = self.hud_screen_size();
+        self.bestiary_info_scrollbar_drag(Vec2::new(sw, sh), self.hud_pointer().y);
     }
     // The bestiary's hover-sound ticks (W4-e23 remainder 4): the
     // `GroupOptionButton.DrawSelf:212-223` / `UIImageButton.MouseOver:61`
     // per-hover `PlaySound(12)` edges, once per open frame.
     if self.bestiary_open {
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let options = self.bestiary_ui.options;
         let at = self.bestiary_ui.at;
@@ -62,11 +62,12 @@ impl App {
             ui::bestiary::info_page_set_view(view_h, content_h, self.bestiary_ui.info_scroll);
         let bar = ui::bestiary::info_page_scrollbar_rect(page, 20.0);
         let handle = ui::panel::scrollbar_handle_at(bar, view, content_h, pos);
-        let info_handle_hovered = crate::ui::in_rect(self.mouse_pos, handle);
+        let hud_mouse = self.hud_pointer();
+        let info_handle_hovered = crate::ui::in_rect(hud_mouse, handle);
         let fired = crate::ui::bestiary_hover::tick(
             &mut self.bestiary_ui.hover_sounds,
             screen,
-            self.mouse_pos,
+            hud_mouse,
             options,
             &self.bestiary,
             &self.bestiary_ui.working,
@@ -82,7 +83,7 @@ impl App {
     // `DrawBestiaryIcon`'s `Main.DoStatefulTickSound(ref Main.bestiaryMouseOver,
     // flag)` (`Main.cs:42463`, K6-22): the inventory button's rising-edge cue.
     if self.inventory_open {
-        let hovered = ui::bestiary::button_hit(self.mouse_pos);
+        let hovered = ui::bestiary::button_hit(self.hud_pointer());
         if hovered && !self.bestiary_button_mouse_over {
             self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
         }
@@ -295,7 +296,7 @@ impl App {
         // draw-side state folds into the same suppression stand-in.
         || self.wires_radial.hovering
         || (self.inventory_open && {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             let m_h = self.main_m_h();
             let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
@@ -305,7 +306,7 @@ impl App {
                 self.crafting_open,
             );
             ui::inventory::equip_cell_at(
-                self.mouse_pos,
+                self.hud_pointer(),
                 screen,
                 m_h,
                 self.equip_page,
@@ -313,7 +314,7 @@ impl App {
                 ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
             )
             .is_some()
-                || ui::inventory::trash_slot_at(self.mouse_pos, trash_shifted)
+                || ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         });
     self.drop_right_edge =
         self.place_down && !self.place_prev_down && !over_ui_slot;

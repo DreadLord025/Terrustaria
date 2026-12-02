@@ -1004,7 +1004,16 @@ pub fn draw_hud(
     // pass it sets this so the layer-36 draw is skipped here (otherwise the
     // cursor would be composited under the fancy screen).
     suppress_cursor: bool,
+    // K10-6 review P2: the HUD draws on the logical grid, but the
+    // world-anchored interface elements (chat overheads, emote/NPC/sign
+    // bubbles, breath bubbles, the world hover ray) must keep the physical
+    // `GameViewMatrix.Zoom` transform. Dividing the zoom by `Main.UIScale`
+    // before feeding them into the scaled `ui` batch yields exactly the
+    // physical result: `(world-cam)*(zoom/S) + logical/2` scales by S to
+    // `(world-cam)*zoom + physical/2`.
+    ui_scale: f32,
 ) {
+    let zoom = zoom / ui_scale.max(1e-6);
     // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
     // overheads draw under `UIScaleMatrix` before the combat text — the
     // port's local-player half (`ui::chat_overhead`, W4-d121).
@@ -1019,6 +1028,11 @@ pub fn draw_hud(
             emote_local_id, emote_remote_players, npcs, emote_projectiles,
         );
         npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
+        // `Main.DrawPendingMouseText` (`:45021-45035`) runs after the layer-8
+        // stop too: the cursor still draws while F11 hides the interface.
+        if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
+            cursor::draw(r, lookups, cursor_state, mouse_pos);
+        }
         return;
     }
     // `Main.ingameOptionsWindow`: layer 11 returns `false` while the window is
@@ -2314,6 +2328,18 @@ pub fn draw_hud(
             tooltip::draw_mouse_text(r, lookups, mouse_pos, icon_text, screen, pulse);
         }
     }
+    // `Main.DrawPendingMouseText` (`Main.cs:45021-45035`): after the pending
+    // mouse text (`MouseTextInner`) the tail re-runs `DrawInterface_36_Cursor`,
+    // so the cursor rides over tooltips and the boss bar (layer 15 < 36). K10-2
+    // is not broken: the layer-36 cursor above still sits under the carried
+    // mouse item (38); this is vanilla's second pass, not the only one. With a
+    // fancy overlay open the caller owns the later pass (`draw.rs`), so this
+    // one is skipped rather than left under a translucent overlay.
+    if !suppress_cursor {
+        if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
+            cursor::draw(r, lookups, cursor_state, mouse_pos);
+        }
+    }
 }
 
 /// The hovered panel's `ItemSlot.Draw` context (`ItemSlot.MouseHover`,
@@ -2434,6 +2460,12 @@ pub(crate) fn interact_icon_kind(
     mouse_kind_air: bool,
     icon_cache: (u16, i32),
 ) -> Option<u16> {
+    // `:45087` gate: a negative `cursorItemIconID` (`-1` sign sentinel) never
+    // draws even when the linger arm would otherwise supply a cached kind —
+    // production `interact_icon::draw` returns before the cache arm.
+    if icon_id < 0 {
+        return None;
+    }
     // `:45057-45060` — the override.
     let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
     // `:45061` — the live gate.

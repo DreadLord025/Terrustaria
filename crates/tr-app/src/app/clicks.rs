@@ -422,7 +422,7 @@ pub(crate) fn coin_ammo_at_mouse_fields(
 impl App {
     /// The slot under the cursor, using the same geometry as `draw_hud`.
     pub(crate) fn slot_at_mouse(&self) -> Option<usize> {
-        let m = self.mouse_pos;
+        let m = self.hud_pointer();
         if self.inventory_open {
             let s = 0.85;
             let i = ((m.x - 20.0) / (56.0 * s)).floor() as i32;
@@ -471,7 +471,7 @@ impl App {
             return None;
         }
         let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
-        ui::inventory::shop_slot_at(self.mouse_pos, cell)
+        ui::inventory::shop_slot_at(self.hud_pointer(), cell)
     }
 
     /// W4-g56 — `Player.mouseInterface`'s hover surfaces (`Main.cs:61811-
@@ -494,10 +494,10 @@ impl App {
         // bounding rect — not only the individual cells — sets
         // `Main.player[Main.myPlayer].mouseInterface`. Every cell hit test
         // still runs below (the per-cell `:41030-41037` arm).
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let _ = sh;
         let grid_rect = [20.0, 20.0, 20.0 + 560.0 * 0.85, 20.0 + 280.0 * 0.85];
-        if crate::ui::in_rect(self.mouse_pos, grid_rect) {
+        if crate::ui::in_rect(self.hud_pointer(), grid_rect) {
             return true;
         }
         if self.slot_at_mouse().is_some()
@@ -515,7 +515,7 @@ impl App {
                 crate::ui::crafting::title_width_for(&self.lookups),
                 false,
             );
-            if crate::ui::in_rect(self.mouse_pos, l.state) {
+            if crate::ui::in_rect(self.hud_pointer(), l.state) {
                 return true;
             }
         }
@@ -524,13 +524,13 @@ impl App {
             self.shop_npc.is_some(),
             self.crafting_open,
         );
-        if ui::inventory::trash_slot_at(self.mouse_pos, trash_shifted) {
+        if ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted) {
             return true;
         }
         if let Some(bi) = crate::bank::bank_for_chest(self.open_container()) {
             let _ = bi;
-            if ui::inventory::bank_slot_at(self.mouse_pos).is_some()
-                || ui::inventory::bank_button_at(self.mouse_pos).is_some()
+            if ui::inventory::bank_slot_at(self.hud_pointer()).is_some()
+                || ui::inventory::bank_button_at(self.hud_pointer()).is_some()
             {
                 return true;
             }
@@ -539,7 +539,7 @@ impl App {
         // `mouseInterface` (not only the cells).
         if ui::chest::panel_visible(self.open_container(), self.crafting_open) {
             let r = [73.0, 258.0, (10.0 * 56.0 * 0.755) as f32, (4.0 * 56.0 * 0.755) as f32];
-            if crate::ui::in_rect(self.mouse_pos, r) {
+            if crate::ui::in_rect(self.hud_pointer(), r) {
                 return true;
             }
         }
@@ -551,7 +551,7 @@ impl App {
     /// `ui::inventory::coin_ammo_hit` geometry. Closed inventory: nothing.
     pub(crate) fn coin_ammo_at_mouse(&self) -> Option<(i32, usize)> {
         coin_ammo_at_mouse_fields(
-            self.mouse_pos,
+            self.hud_pointer(),
             self.inventory_open,
             self.bestiary_open,
             self.lookups.ui_back.map_or(52.0, |b| b.width as f32),
@@ -1003,7 +1003,7 @@ impl App {
             self.minimap_hover = None;
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         // `Main.MapScale` (`Main.cs:67297`, clamp `:4494`) — the same value the
         // draw branch reads (`app/frame.rs`): the panel is laid out in the scaled
@@ -1019,7 +1019,7 @@ impl App {
         let sizes = ui::minimap::button_sizes(&self.lookups, s);
         // `Main.mouseLeft` is the held state (`MinimapFrame.cs:169`).
         let action = ui::minimap::update(
-            self.mouse_pos / map_scale,
+            self.hud_pointer() / map_scale,
             frame_pos,
             &ui::minimap::FRAME_STYLES[s],
             sizes,
@@ -1269,7 +1269,7 @@ impl App {
         if !self.crafting_open {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
         // the magnifier and the box panel toggle text input (`Click_SearchArea`
@@ -1278,11 +1278,11 @@ impl App {
         // seam (`app/loop.rs`, `UISearchBar.DrawSelf` `:145-167`) writes the
         // typed characters into `journey.search` — the port's live text buffer —
         // so the panel mirrors it into `crafting`'s singleton search store.
-        let over_search = ui::crafting::search_button_hit(screen, &self.lookups, self.mouse_pos)
-            || ui::crafting::search_box_hit(screen, &self.lookups, self.mouse_pos)
-            || ui::crafting::search_cancel_hit(screen, &self.lookups, self.mouse_pos);
+        let over_search = ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
+            || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
+            || ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer());
         if self.ui_left_press || self.ui_right_press {
-            if ui::crafting::search_cancel_hit(screen, &self.lookups, self.mouse_pos) {
+            if ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer()) {
                 // `:155-163`: non-empty clears + sound 11, empty is sound 12.
                 let had = !ui::crafting::search_text().is_empty();
                 ui::crafting::clear_search();
@@ -1294,14 +1294,14 @@ impl App {
                 self.ui_right_press = false;
                 return true;
             }
-            if ui::crafting::search_button_hit(screen, &self.lookups, self.mouse_pos)
-                || ui::crafting::search_box_hit(screen, &self.lookups, self.mouse_pos)
+            if ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
+                || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
             {
                 // `:222-237`: a click on the magnifier/box toggles the input;
                 // the box's right click also clears (`SearchBox_OnRightClick`
                 // `:230-237`).
                 if self.ui_right_press
-                    && ui::crafting::search_box_hit(screen, &self.lookups, self.mouse_pos)
+                    && ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
                 {
                     ui::crafting::clear_search();
                     self.journey.search.clear();
@@ -1346,7 +1346,7 @@ impl App {
         if !press_edge && self.stack_split > 1 {
             return true; // the held frame between repeats
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         // The filter strip's tabs (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`):
         // a click toggles the tab, exclusive across the strip, and queues the
@@ -1354,7 +1354,7 @@ impl App {
         // `ResetRecipes` (`NewCraftingUI.cs:391`) is the shown list itself,
         // which re-derives every frame, so nothing is cached here.
         if self.ui_left_press {
-            if let Some(i) = ui::crafting::filter_hit(screen, self.mouse_pos) {
+            if let Some(i) = ui::crafting::filter_hit(screen, self.hud_pointer()) {
                 self.craft_filters.click(i);
                 self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
                 self.ui_left_press = false;
@@ -1366,7 +1366,7 @@ impl App {
         // reach the recipe cells. The toggle reads `Main.mouseLeft &&
         // Main.mouseLeftRelease` (`:346`) — LEFT only, unlike the recipe
         // cells' either-button arms.
-        if self.mine_down && ui::crafting::nearby_toggle_hit(screen, self.mouse_pos) {
+        if self.mine_down && ui::crafting::nearby_toggle_hit(screen, self.hud_pointer()) {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
             // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349`): the shown
             // list re-derives every frame in the port, so the refresh is a
@@ -1437,7 +1437,7 @@ impl App {
         // recipe (`recipeEntry = _hoveredEntry ?? SelectedEntry`, `:448`), so the
         // craft slot crafts the focused row; with no selection it is inert
         // (`:449` skips the whole block).
-        let detail_click = ui::crafting::detail_slot_hit(screen, &self.lookups, self.mouse_pos);
+        let detail_click = ui::crafting::detail_slot_hit(screen, &self.lookups, self.hud_pointer());
         let (idx, available_index) = if detail_click {
             let Some(focus) = (self.focus_recipe >= 0).then_some(self.focus_recipe as usize)
             else {
@@ -1457,7 +1457,7 @@ impl App {
             let Some(idx) = ui::crafting::hit_test(
                 screen,
                 &self.lookups,
-                self.mouse_pos,
+                self.hud_pointer(),
                 &available,
                 self.craft_scroll,
             )
@@ -1465,7 +1465,7 @@ impl App {
                 // `NewCraftingUI.Draw`'s `mouseInterface` (`:395-400`): a press
                 // on the panel that hit no recipe cell is swallowed, never the
                 // world's.
-                return ui::crafting::panel_hit(screen, &self.lookups, self.mouse_pos);
+                return ui::crafting::panel_hit(screen, &self.lookups, self.hud_pointer());
             };
             // `HandleCraftSlot` (`NewCraftingUI.cs:499-528`): the click on an
             // unfocused cell selects it — `_selectedRecipeIndex = entry.index`
@@ -1659,14 +1659,14 @@ impl App {
         if !self.crafting_open {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let l = ui::crafting::layout(
             Vec2::new(sw, sh),
             ui::crafting::title_width_for(&self.lookups),
             false,
         );
         let n = self.craft_shown_list().len();
-        if ui::crafting::wheel_target(&l, n, self.mouse_pos) {
+        if ui::crafting::wheel_target(&l, n, self.hud_pointer()) {
             self.craft_scroll = ui::crafting::scroll_wheel(self.craft_scroll, delta, &l, n);
         }
         true
@@ -1680,7 +1680,7 @@ impl App {
         if !self.crafting_open || !self.ui_left_press {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let l = ui::crafting::layout(
             Vec2::new(sw, sh),
             ui::crafting::title_width_for(&self.lookups),
@@ -1688,7 +1688,7 @@ impl App {
         );
         let n = self.craft_shown_list().len();
         let Some((scroll, drag)) =
-            ui::crafting::scrollbar_press(&l, n, self.craft_scroll, self.mouse_pos)
+            ui::crafting::scrollbar_press(&l, n, self.craft_scroll, self.hud_pointer())
         else {
             return false;
         };
@@ -1737,7 +1737,7 @@ impl App {
             // open's hover-change edge, `:157-160`, reads it).
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         // `ReportHappiness.Condition` (`NPCInteractions.cs:291-298`).
         let happiness = !crate::happiness::can_show_homeless_text(
@@ -1776,7 +1776,7 @@ impl App {
             ui::npc_chat::interaction_rects(&self.lookups, screen, &self.npc_chat_text, &labels);
         let hovered = rects
             .iter()
-            .position(|r| ui::in_rect(self.mouse_pos, *r))
+            .position(|r| ui::in_rect(self.hud_pointer(), *r))
             .map_or(-1i32, |i| i as i32);
         // `:157-160` — the hover-change tick (no gamepad in the port, so the
         // `!UsingGamepad || num2 != -1` gate always passes).
@@ -1848,9 +1848,9 @@ impl App {
             return;
         }
         if self.bestiary_open {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
-            let mouse = self.mouse_pos;
+            let mouse = self.hud_pointer();
             // The search box's right-click (`SearchBox_OnRightClick:230-237`):
             // clear (forced) + start taking input.
             let bar = ui::bestiary_screen::search_bar_rect(screen);
@@ -2026,7 +2026,7 @@ impl App {
         }
         // The inventory button (`DrawBestiaryIcon`'s click arm): open the
         // bestiary, close the inventory (`IngameFancyUI.OpenUIState`).
-        if self.inventory_open && ui::bestiary::button_hit(self.mouse_pos) {
+        if self.inventory_open && ui::bestiary::button_hit(self.hud_pointer()) {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42458`) — AFTER the
             // `SetTalkNPC(-1)`/`npcChatCornerItem = 0`/`npcChatText = ""`
             // clears (no port state) + `mouseLeftRelease = false`, BEFORE
@@ -2038,7 +2038,7 @@ impl App {
             self.bestiary_selected = None;
             // `OnOpenPage` (`UIBestiaryTest.cs:63-66`): the open rebuilds
             // the working set.
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             self.bestiary_ui.on_open(&self.bestiary, Vec2::new(sw, sh));
             self.ui_left_press = false;
             return;
@@ -2048,9 +2048,9 @@ impl App {
         // closes) the in-game options window — `IngameOptions.Open` /
         // `Close` (`IngameOptions.cs:56`/`:84`).
         if self.ingame_options.open {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
-            if ui::ingame_options::click(self, screen, self.mouse_pos) {
+            if ui::ingame_options::click(self, screen, self.hud_pointer()) {
                 self.ui_left_press = false;
                 // HUD #26 — `IngameOptions.Close` (`IngameOptions.cs:89-101`)
                 // sets `Main.playerInventory = true` (`:98`) unconditionally,
@@ -2066,7 +2066,7 @@ impl App {
                 let _ = self.settings.save();
                 return;
             }
-        } else if self.inventory_open && self.ingame_options.button_layout.hit(self.mouse_pos) {
+        } else if self.inventory_open && self.ingame_options.button_layout.hit(self.hud_pointer()) {
             // `IngameOptions.Open` (`IngameOptions.cs:56-82`): close the chat,
             // clear `Main.chatText`, drop `Main.playerInventory`, then
             // `PlaySound(10)` and reset the page/scales/hovers.
@@ -2081,7 +2081,7 @@ impl App {
         }
         // `DrawEmoteBubblesButton`'s click arm (`Main.cs:42400-42405`):
         // open the emotes wheel.
-        if self.inventory_open && ui::bestiary::emote_button_hit(self.mouse_pos) {
+        if self.inventory_open && ui::bestiary::emote_button_hit(self.hud_pointer()) {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42403`) — AFTER the
             // `SetTalkNPC(-1)`/`npcChatCornerItem = 0`/`npcChatText = ""`
             // clears (no port state) + `mouseLeftRelease = false`, BEFORE
@@ -2102,7 +2102,7 @@ impl App {
         // and closes (`EmoteButton.LeftClick`, `:90-95`); the Back panel just
         // closes (`UIEmotesMenu.GoBackClick`, `:305-309`).
         if self.emotes.menu_open {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             let panel = ui::emotes::panel_rect(screen, true);
             // The scrollbar first (`UIScrollbar.LeftMouseDown`,
@@ -2119,7 +2119,7 @@ impl App {
                     content,
                     self.emotes.scroll,
                 );
-                let m = self.mouse_pos;
+                let m = self.hud_pointer();
                 if m.x >= sb[0] && m.x <= sb[0] + sb[2] && m.y >= sb[1] && m.y <= sb[1] + sb[3] {
                     let max = ui::emotes::max_scroll(&self.emotes.groups, &list);
                     if m.x >= handle[0]
@@ -2144,7 +2144,7 @@ impl App {
                 }
             }
             if let Some(id) =
-                ui::emotes::card_at(screen, self.mouse_pos, &self.emotes.groups, self.emotes.scroll)
+                ui::emotes::card_at(screen, self.hud_pointer(), &self.emotes.groups, self.emotes.scroll)
             {
                 // `MakeLocalPlayerEmote`'s dead gate (`:280`):
                 // `Main.netMode == 2 || !Main.LocalPlayer.dead` — the port's
@@ -2163,7 +2163,7 @@ impl App {
             // not the bestiary's panel it used to borrow (`Top(-25)` on a
             // different container) — the same BUG-18 mis-box the draw side
             // fixed and the click side kept.
-            if ui::emotes::back_hit(&panel, self.mouse_pos) {
+            if ui::emotes::back_hit(&panel, self.hud_pointer()) {
                 self.emotes.close();
                 self.ui_left_press = false;
             }
@@ -2180,12 +2180,12 @@ impl App {
         if !self.ui_left_press || !self.debug_commands_open {
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let rows = ui::debug_commands::visible_commands(&self.debug_commands_search);
         let click = ui::debug_commands::click_at(
             screen,
-            self.mouse_pos,
+            self.hud_pointer(),
             self.debug_commands_scroll,
             &rows,
         );
@@ -2247,7 +2247,7 @@ impl App {
         if !self.bestiary_open {
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let content_h = self.bestiary_info_content_height(screen);
         let page = ui::bestiary::info_page_rect(&ui::bestiary::panel_rect(screen));
@@ -2276,13 +2276,13 @@ impl App {
         if !self.ui_left_press || !self.debug_loadouts_open {
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let rows =
             ui::debug_loadouts::visible_loadouts(&self.debug_loadouts, &self.debug_loadouts_search);
         let click = ui::debug_loadouts::click_at(
             screen,
-            self.mouse_pos,
+            self.hud_pointer(),
             self.debug_loadouts_scroll,
             &rows,
         );
@@ -2397,14 +2397,14 @@ impl App {
         if !self.debug_loadouts_open {
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let rows = ui::debug_loadouts::visible_loadouts(
             &self.debug_loadouts,
             &self.debug_loadouts_search,
         )
         .len();
-        if !ui::debug_loadouts::wheel_target(screen, self.mouse_pos, rows) {
+        if !ui::debug_loadouts::wheel_target(screen, self.hud_pointer(), rows) {
             return;
         }
         let container = ui::debug_loadouts::container_rect(screen);
@@ -2425,9 +2425,9 @@ impl App {
         if !self.debug_commands_open {
             return;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
-        if !ui::debug_commands::wheel_target(screen, self.mouse_pos, ui::debug_commands::visible_commands(&self.debug_commands_search).len()) {
+        if !ui::debug_commands::wheel_target(screen, self.hud_pointer(), ui::debug_commands::visible_commands(&self.debug_commands_search).len()) {
             return;
         }
         let container = ui::debug_commands::container_rect(screen);
@@ -2776,7 +2776,8 @@ impl App {
             return;
         }
         // `:45232-45236`: the click's world tile — `Main.MouseScreen` through
-        // the zoom, plus the screen position, over 16.
+        // the zoom, plus the screen position, over 16. `PlayerInput.
+        // SetZoom_World` (`:45232`): the RAW pointer/screen, not the HUD grid.
         let (sw, sh) = self.screen_size();
         let world_x = self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom;
         let world_y = self.camera.y + (self.mouse_pos.y - sh * 0.5) / self.zoom;
@@ -3177,7 +3178,7 @@ impl App {
             && self.equip_page == 1
             && (self.mouse_item.kind == 0 || self.mouse_item.count == 0)
         {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             let base_y = ui::inventory::equip_page_base_y(
                 screen.y,
@@ -3191,7 +3192,7 @@ impl App {
                 0.85,
             );
             if let Some((head, npc)) =
-                ui::housing::hover(&cells, [self.mouse_pos.x, self.mouse_pos.y], 0.85)
+                ui::housing::hover(&cells, [self.hud_pointer().x, self.hud_pointer().y], 0.85)
             {
                 self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:42060`)
                 if head == ui::housing::HOUSING_QUERY {
@@ -3231,7 +3232,7 @@ impl App {
         // `Player.TeamChangeAllowed()` (a `return true` stub in 1.4.5.8,
         // `Player.cs:4517-4520`, kept as the gate it is).
         if left && self.inventory_open {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             // `Main.mH` as `frame()` hands it to the draw (`Main.cs:45771-45783`).
             let m_h = self.main_m_h();
@@ -3258,7 +3259,7 @@ impl App {
                 if let Some(i) = ui::inventory::accessory_tick_click(
                     screen,
                     base_y,
-                    self.mouse_pos,
+                    self.hud_pointer(),
                     tick,
                     air,
                     ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
@@ -3280,7 +3281,7 @@ impl App {
                 self.equip_page,
                 m_h,
                 &state,
-                self.mouse_pos,
+                self.hud_pointer(),
                 ui::chrome::pvp_team_cell(&self.lookups),
             ) {
                 // The gate chain (`:42689-42694`, `:42753-42767`) is
@@ -3345,7 +3346,7 @@ impl App {
             if let Some(tab) = ui::chrome::page_tab_hit(
                 screen,
                 num20 - 32.0,
-                self.mouse_pos,
+                self.hud_pointer(),
                 (self.mouse_item.kind, self.mouse_item.count),
                 false,
                 ui::chrome::page_tab_sizes(&self.lookups),
@@ -3370,15 +3371,15 @@ impl App {
         // `PlaySound(10)/(12)` (`:41100,41109-41119`) — the cues ARE loaded
         // (`audio.rs`'s Menu_Open/Menu_Tick, `SoundID.cs` 10/12).
         if left && self.inventory_open && self.settings.map_enabled {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             for k in 0..4usize {
                 let [x, y] = ui::chrome::map_icon_rect(k, screen);
                 // `Main.cs:41087`: inclusive on all four edges.
-                if self.mouse_pos.x >= x
-                    && self.mouse_pos.x <= x + ui::chrome::MAP_ICON_HIT[0]
-                    && self.mouse_pos.y >= y
-                    && self.mouse_pos.y <= y + ui::chrome::MAP_ICON_HIT[1]
+                if self.hud_pointer().x >= x
+                    && self.hud_pointer().x <= x + ui::chrome::MAP_ICON_HIT[0]
+                    && self.hud_pointer().y >= y
+                    && self.hud_pointer().y <= y + ui::chrome::MAP_ICON_HIT[1]
                 {
                     if k == 0 {
                         // `Main.cs:41095-41104`: close the inventory, open the
@@ -3421,7 +3422,7 @@ impl App {
                 .ui_back
                 .map(|b| b.width as f32)
                 .unwrap_or(52.0);
-            let (mx, my) = (self.mouse_pos.x, self.mouse_pos.y);
+            let (mx, my) = (self.hud_pointer().x, self.hud_pointer().y);
             let mouse = Vec2::new(mx, my);
             if left && ui::inventory::reforge_slot_hit(mouse, cell) {
                 self.reforge_slot_click();
@@ -3455,7 +3456,7 @@ impl App {
                 .map(|p| p.chest)
                 .unwrap_or(crate::bank::CHEST_CLOSED);
             if let Some(bi) = crate::bank::bank_for_chest(chest_open) {
-                if let Some(id) = ui::inventory::bank_button_at(self.mouse_pos) {
+                if let Some(id) = ui::inventory::bank_button_at(self.hud_pointer()) {
                     if left {
                         let Some(p) = self.player.as_mut() else {
                             return;
@@ -3610,7 +3611,7 @@ impl App {
                 .map(|p| p.chest)
                 .unwrap_or(crate::bank::CHEST_CLOSED);
             if let Some(bank_idx) = (crate::bank::bank_for_chest(chest_open)).and_then(|_| {
-                ui::inventory::bank_slot_at(self.mouse_pos)
+                ui::inventory::bank_slot_at(self.hud_pointer())
             }) {
                 let bi = crate::bank::bank_for_chest(chest_open).unwrap();
                 // W4-g56 — the void vault's Alt+left favorite toggle
@@ -3770,7 +3771,7 @@ impl App {
                     .and_then(|s| s.as_ref())
                     .map(|s| (s.width as f32, s.height as f32))
                     .unwrap_or((30.0, 30.0));
-                if ui::inventory::quick_stack_button_hit(self.mouse_pos, stack_size) {
+                if ui::inventory::quick_stack_button_hit(self.hud_pointer(), stack_size) {
                     if left {
                         self.quick_stack_all_click();
                         return;
@@ -3780,7 +3781,7 @@ impl App {
                         return;
                     }
                 }
-                if left && ui::inventory::sort_button_hit(self.mouse_pos) {
+                if left && ui::inventory::sort_button_hit(self.hud_pointer()) {
                     self.sort_inventory_click();
                     return;
                 }
@@ -3802,7 +3803,7 @@ impl App {
         );
         if left
             && self.inventory_open
-            && ui::inventory::trash_slot_at(self.mouse_pos, trash_shifted)
+            && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         {
             self.trash_swap();
             if self.mouse_item.count > 0 || self.equip.trash.count > 0 {
@@ -3818,7 +3819,7 @@ impl App {
         // are checked before the misc slot grid — the C# tick box sits over the
         // slot's right edge (`flag3`, `:41284`), gated on `mouseItem.IsAir`.
         if left && self.inventory_open && self.equip_page == ui::inventory::EQUIP_PAGE_MISC {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let base_y = ui::inventory::equip_page_base_y(
                 sh,
                 self.main_m_h(),
@@ -3833,7 +3834,7 @@ impl App {
             let air = self.mouse_item.kind == 0 || self.mouse_item.count == 0;
             let unlocked = self.player.as_ref().is_some_and(|p| p.unlocked_super_cart);
             if let Some((m, super_cart)) = ui::inventory::misc_tick_click(
-                sw, base_y, self.mouse_pos, tick, air, unlocked,
+                sw, base_y, self.hud_pointer(), tick, air, unlocked,
             ) {
                 if let Some(p) = self.player.as_mut() {
                     if super_cart {
@@ -3857,14 +3858,14 @@ impl App {
         // only on the equipment page (`EquipPage == 0`, `Main.cs:41394`), and
         // sit right of the armour column, so they are probed before the slots.
         if left && self.inventory_open && self.equip_page == 0 {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let base_y = ui::inventory::equip_page_base_y(
                 sh,
                 self.main_m_h(),
                 ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
             );
             if let Some(i) =
-                ui::loadout::button_hit(sw, base_y, [self.mouse_pos.x, self.mouse_pos.y])
+                ui::loadout::button_hit(sw, base_y, [self.hud_pointer().x, self.hud_pointer().y])
             {
                 // `TrySwitchingLoadout` plays the 12 cue + consumes the press
                 // itself (`Player.cs:5671-5673`); the press is already consumed
@@ -3879,14 +3880,14 @@ impl App {
         // press is resolved through the same `equip_cell_at` geometry the
         // hover uses.
         if self.inventory_open {
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             let m_h = self.main_m_h();
             let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
             // The housing page owns its own cells — `equip_cell_at` answers
             // `None` there, so it falls through to the grid probe below.
             if let Some((ctx, idx)) = ui::inventory::equip_cell_at(
-                self.mouse_pos,
+                self.hud_pointer(),
                 screen,
                 m_h,
                 self.equip_page,
@@ -3928,14 +3929,14 @@ impl App {
                 self.player.as_ref().is_some_and(|p| p.auto_paint),
                 self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches),
             ) >= 10;
-            if ui::chrome::hotbar_lock_hit(&self.lookups, push_up, self.mouse_pos) {
+            if ui::chrome::hotbar_lock_hit(&self.lookups, push_up, self.hud_pointer()) {
                 if let Some(p) = self.player.as_mut() {
                     p.hb_locked = !p.hb_locked; // `:42507`
                 }
                 self.audio.play("Unlock"); // `SoundEngine.PlaySound(22)` (`:42506`)
                 return;
             }
-            if ui::chrome::block_replace_hit(&self.lookups, push_up, self.mouse_pos) {
+            if ui::chrome::block_replace_hit(&self.lookups, push_up, self.hud_pointer()) {
                 if let Some(p) = self.player.as_mut() {
                     // `:42545`: `builderAccStatus[10] = enabled ? 1 : 0`.
                     let enabled = p.builder_acc_status[10] == 0;
@@ -3945,7 +3946,7 @@ impl App {
                 return;
             }
             if self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches)
-                && ui::chrome::torch_biome_hit(&self.lookups, push_up, self.mouse_pos)
+                && ui::chrome::torch_biome_hit(&self.lookups, push_up, self.hud_pointer())
             {
                 if let Some(p) = self.player.as_mut() {
                     // `:42585`: `builderAccStatus[11] = enabled ? 1 : 0`.
@@ -4438,7 +4439,7 @@ impl App {
             if left {
                 if let Some(id) = ui::chest::chest_button_hit(
                     &self.lookups,
-                    self.mouse_pos,
+                    self.hud_pointer(),
                     &self.chest_button_scales,
                     &self.chest_button_hovered,
                     self.open_container(),
@@ -4457,7 +4458,7 @@ impl App {
                     return true;
                 }
             }
-            if let Some(abs) = ui::chest::slot_at(self.mouse_pos, self.chest_scroll_row) {
+            if let Some(abs) = ui::chest::slot_at(self.hud_pointer(), self.chest_scroll_row) {
                 self.chest_slot_click(abs, left, right_held);
                 self.ui_left_press = false;
                 self.ui_right_press = false;
@@ -4469,6 +4470,8 @@ impl App {
         // `ChestUI.cs:382`, the inventory grid's hit test) and on the right
         // press. The left button stays the mine input.
         if right_edge && self.slot_at_mouse().is_none() {
+            // The world tile is `PlayerInput.SetZoom_World`'s RAW pointer (the
+            // interface pass above ran in the scaled space).
             let (sw, sh) = self.screen_size();
             let world_pos = Vec2::new(
                 self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom,
@@ -4528,7 +4531,7 @@ impl App {
             // (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`); the other banks
             // (4) are not in the table.
             if self.open_container() == -5 {
-                if let Some(idx) = ui::inventory::bank_slot_at(self.mouse_pos) {
+                if let Some(idx) = ui::inventory::bank_slot_at(self.hud_pointer()) {
                     let stocked = self
                         .player
                         .as_ref()
@@ -4552,11 +4555,11 @@ impl App {
             // (8/9/10/11/12) are `canLoadoutShareAt`, not `canFavoriteAt` —
             // Alt+hover lights the same cursor-3, and the click toggles the
             // loadout share (`ToggleLoadoutShare`) instead of the favourite.
-            let (sw, sh) = self.screen_size();
+            let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
             if let Some((ctx, idx)) = ui::inventory::equip_cell_at(
-                self.mouse_pos,
+                self.hud_pointer(),
                 screen,
                 self.main_m_h(),
                 self.equip_page,
@@ -4610,7 +4613,7 @@ impl App {
         // While a shop is open the shop grid owns the (73, 258) rect, so the
         // chest-cell probe stands down (the chest panel does not draw).
         if chest >= 0 && !self.crafting_open && self.shop_npc.is_none() {
-            if let Some(abs) = ui::chest::slot_at(self.mouse_pos, self.chest_scroll_row) {
+            if let Some(abs) = ui::chest::slot_at(self.hud_pointer(), self.chest_scroll_row) {
                 if let Some(s) = chest::chest_slot(&self.world_chests, chest as usize, abs) {
                     if s.kind != 0 && s.count > 0 && chest::inventory_has_room_for(self, s.kind) {
                         self.cursor_override = CURSOR_FROM_CHEST;
@@ -7377,6 +7380,42 @@ mod tests {
         app.inventory_open = true;
         app.player = Some(crate::player::Player::spawn(&app.world));
         app
+    }
+
+    /// K10-6 review P1-a: at an applied `Main.UIScale > 1` the HUD pointer
+    /// is `physical / scale`, so the hit tests follow the drawn (logical)
+    /// grid instead of the raw backbuffer pixels. 1600x900 clamps the slider
+    /// to 1.5 (the same clamp `settings::ui_scale_max` applies at 1920x1080
+    /// for S=1.8).
+    #[test]
+    fn the_hud_hit_tests_follow_the_scaled_pointer() {
+        let mut app = inv_app();
+        app.settings.ui_scale = app.settings.ui_scale.max(1.5);
+        let scale = app.hud_ui_scale();
+        assert!(
+            scale > 1.0,
+            "the headless screen must clamp to an applied scale above 1"
+        );
+        let logical = Vec2::new(60.0, 30.0);
+        app.mouse_pos = logical * scale;
+        let mapped = app.hud_pointer();
+        assert!(
+            (mapped.x - logical.x).abs() < 1e-3 && (mapped.y - logical.y).abs() < 1e-3,
+            "hud_pointer must invert the physical pointer ({mapped:?})"
+        );
+        // (60, 30) is the right edge of inventory slot 0; at scale > 1 the raw
+        // physical point falls into slot 1, so this witnesses the conversion
+        // rather than only the default 1:1 identity.
+        assert_eq!(app.slot_at_mouse(), Some(0));
+        assert_ne!(
+            slot_at_mouse_fields(app.mouse_pos, true, &app.hotbar_scales),
+            Some(0),
+            "the raw physical pointer must not hit slot 0"
+        );
+        let (pw, ph) = app.screen_size();
+        let (sw, sh) = app.hud_screen_size();
+        assert!((sw - pw / scale).abs() < 1e-3);
+        assert!((sh - ph / scale).abs() < 1e-3);
     }
 
     /// W4-d85 row 7 — `UIDebugCommandItem.LeftClick` (`:106-112`): the row
