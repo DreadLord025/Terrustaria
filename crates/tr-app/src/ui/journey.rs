@@ -19,7 +19,7 @@ use super::color;
 use super::in_rect;
 use super::panel;
 use super::slot;
-use super::text::{draw_border_string, hud_text_width, line_height, BorderFont};
+use super::text::{draw_border_string, draw_border_string_shadow, hud_text_width, line_height, BorderFont};
 use super::uistate::draw_spliced_panel;
 use crate::assets;
 use crate::craft_filter::FilterBoard;
@@ -134,6 +134,22 @@ pub struct JourneyMenu {
     /// (`Main.GetInputText`, `Main.cs:20010-20121` — the port's chat-style
     /// `event.text` seam, `app/loop.rs`).
     pub search_writing: bool,
+    /// `UITextBox._frameCount` (`UITextBox.cs:87-107`): the blink phase of the
+    /// input caret, advanced while `ShowInputTicker` is on. `% 40 <= 20` draws.
+    pub caret_frames: u32,
+    /// The hovered filter tab's index for the `button_OnMouseOver` sound edge
+    /// (`UICreativeItemsInfiniteFilteringOptions.cs:75-78`); -1 none.
+    pub hovered_filter: i32,
+    /// `UIImageButton.MouseOver`'s sound-12 edge (`UIImageButton.cs:58-62`) for
+    /// the duplication search's magnifier / cancel buttons.
+    pub search_button_hovered: bool,
+    pub search_cancel_hovered: bool,
+    /// The hovered slider label (0/1/2) for the `Button_OnMouseOver` sound edge
+    /// (`CreativePowers.cs:953-957`); -1 none. Only one slider is open at a time.
+    pub hovered_slider_label: i32,
+    /// `UIScrollbar._isHoveringOverHandle` (`UIScrollbar.cs:25,113-120`) for the
+    /// duplication scrollbar's handle tint + hover sound.
+    pub scroll_hover: bool,
 }
 
 impl Default for JourneyMenu {
@@ -160,6 +176,12 @@ impl Default for JourneyMenu {
             spawn_rate_cache: 0.5,
             search: String::new(),
             search_writing: false,
+            caret_frames: 0,
+            hovered_filter: -1,
+            search_button_hovered: false,
+            search_cancel_hovered: false,
+            hovered_slider_label: -1,
+            scroll_hover: false,
         }
     }
 }
@@ -188,6 +210,9 @@ pub struct Layout {
     pub cogs_box: [f32; 4],
     /// The `Research_Slots` plate (`:221-227`): centred, Top -20.
     pub plate: [f32; 4],
+    /// The `Research_FramedPistons` frame (`:229-239`): its own sheet frame
+    /// (124x114 as shipped), centred in the panel's inner rect, Top -20.
+    pub piston: [f32; 4],
     /// The sacrifice slot's 48x48 element box (`UIItemSlot.cs:20-21`,
     /// `UICreativeInfiniteItemsDisplay.cs:248-254`): centred in the plate,
     /// Top -15.
@@ -248,6 +273,7 @@ pub fn layout(
     enabled: bool,
     toggle_size: [f32; 2],
     plate_size: [f32; 2],
+    piston_size: [f32; 2],
 ) -> Layout {
     // `CreativeUI.Draw` (`:104-112`): location (28, 267), shifted right by
     // 52*inventoryScale on a short screen while the menu is open.
@@ -274,8 +300,10 @@ pub fn layout(
         170.0,
         170.0,
     ];
-    // The cog container (`:310-317`): 280x170, same vertical centre.
-    let cogs_box = [window[0], research_panel[1], 280.0, 170.0];
+    // The cog container (`:310-317`): 280x170, appended to the *panel* with no
+    // HAlign, so its X is the panel's inner X (panel + 12); VAlign .5 with a
+    // 170 px height in the 146 px inner rect cancels the 12 px inset on Y.
+    let cogs_box = [research_panel[0] + 12.0, research_panel[1], 280.0, 170.0];
     // The plate (`:221-227`): HAlign/VAlign 0.5, Top -20 in the panel
     // (padding 0 — the plate is a UIImage child of the *panel*, whose inner
     // rect is inset 12: `UIPanel.cs:32`).
@@ -290,6 +318,15 @@ pub fn layout(
         rp_inner[1] + (146.0 - plate_size[1]) * 0.5 - 20.0,
         plate_size[0],
         plate_size[1],
+    ];
+    // The piston frame (`:229-239`): a UIImageFramed centred in the same inner
+    // rect with Top -20, but sized by its OWN frame — the port used the plate's
+    // top-left before, which skewed the arms/particles by the size delta.
+    let piston = [
+        rp_inner[0] + (146.0 - piston_size[0]) * 0.5,
+        rp_inner[1] + (146.0 - piston_size[1]) * 0.5 - 20.0,
+        piston_size[0],
+        piston_size[1],
     ];
     // The slot element (`:248-254`): 48x48 (`UIItemSlot.cs:20-21`), centred
     // in the plate (a UIImage, padding 0), Top -15.
@@ -348,6 +385,7 @@ pub fn layout(
         research_panel,
         cogs_box,
         plate,
+        piston,
         slot: slot_box,
         slot_draw,
         confirm,
@@ -360,13 +398,17 @@ pub fn layout(
 }
 
 /// The sheet sizes the layout needs, with the retail fallbacks.
-pub fn sheet_sizes(lookups: &assets::Lookups) -> ([f32; 2], [f32; 2]) {
+pub fn sheet_sizes(lookups: &assets::Lookups) -> ([f32; 2], [f32; 2], [f32; 2]) {
     let size = |s: Option<SheetRect>, dw: f32, dh: f32| {
         s.map_or([dw, dh], |s| [s.width as f32, s.height as f32])
     };
     (
         size(lookups.ui_journey_toggle, 36.0, 36.0),
         size(lookups.ui_research_slots, 74.0, 74.0),
+        // `Research_FramedPistons` is a 1x9 strip: the frame is one row.
+        lookups.ui_research_pistons.map_or([124.0, 114.0], |s| {
+            [s.width as f32, s.height as f32 / 9.0]
+        }),
     )
 }
 
@@ -493,6 +535,12 @@ pub fn tick_animation(
     rng: &mut tr_core::UnifiedRandom,
     play: &mut dyn FnMut(&str),
 ) {
+    // `UpdateSacrificeAnimation` (`:487-493`) decrements in the display's
+    // `OnUpdate`; the panel child's `OnUpdate` (`:325-328`) then computes the
+    // visual frame against the ALREADY-decremented timer (`UpdateVisualFrame`).
+    if m.anim_left > 0 {
+        m.anim_left -= 1;
+    }
     if research_page {
         // The cog rotations (`:332-340`).
         let step = cog_step(m.anim_left);
@@ -541,10 +589,6 @@ pub fn tick_animation(
             p.scale -= 1.0 / 60.0;
         }
         m.sparks.retain(|p| p.scale > 0.0);
-    }
-    // `UpdateSacrificeAnimation` (`:487-493`) — outside the page gate.
-    if m.anim_left > 0 {
-        m.anim_left -= 1;
     }
 }
 
@@ -605,16 +649,518 @@ pub fn sacrifice_confirm(m: &mut JourneyMenu, tracker: &mut ResearchTracker) -> 
 
 // ---- the duplication grid (Phase 2) ------------------------------------------
 
+// ---- `ContentSamples.CreativeHelper` (the sorting id) -------------------------
+
+/// `ItemGroup` values (`ContentSamples.cs:32-93`).
+const GROUP_COIN: i32 = 10;
+const GROUP_CRAFTING_OBJECTS: i32 = 11;
+const GROUP_TORCHES: i32 = 20;
+const GROUP_GLOWSTICKS: i32 = 25;
+const GROUP_WOOD: i32 = 30;
+const GROUP_BOMBS: i32 = 40;
+const GROUP_LIFE_POTIONS: i32 = 50;
+const GROUP_MANA_POTIONS: i32 = 51;
+const GROUP_BUFF_POTION: i32 = 52;
+const GROUP_FLASK: i32 = 53;
+const GROUP_FOOD: i32 = 54;
+const GROUP_CRATES: i32 = 60;
+const GROUP_BOSS_BAGS: i32 = 70;
+const GROUP_GOODIE_BAGS: i32 = 80;
+const GROUP_ALCHEMY_PLANTS: i32 = 83;
+const GROUP_ALCHEMY_SEEDS: i32 = 84;
+const GROUP_DYE_MATERIAL: i32 = 87;
+const GROUP_BOSS_ITEM: i32 = 90;
+const GROUP_EVENT_ITEM: i32 = 91;
+const GROUP_CONSUMABLE_NON_DAMAGE: i32 = 94;
+const GROUP_SOLUTIONS: i32 = 95;
+const GROUP_AMMO: i32 = 96;
+const GROUP_CONSUMABLE_DAMAGES: i32 = 97;
+const GROUP_PLACEABLE_OBJECTS: i32 = 100;
+const GROUP_BLOCKS: i32 = 120;
+const GROUP_WANDS: i32 = 130;
+const GROUP_ROPE: i32 = 140;
+const GROUP_WALLS: i32 = 150;
+const GROUP_WIRING: i32 = 200;
+const GROUP_PICKAXE: i32 = 500;
+const GROUP_AXE: i32 = 510;
+const GROUP_HAMMER: i32 = 520;
+const GROUP_MELEE_WEAPON: i32 = 530;
+const GROUP_RANGED_WEAPON: i32 = 540;
+const GROUP_MAGIC_WEAPON: i32 = 550;
+const GROUP_SUMMON_WEAPON: i32 = 560;
+const GROUP_HEADGEAR: i32 = 600;
+const GROUP_TORSO: i32 = 610;
+const GROUP_PANTS: i32 = 620;
+const GROUP_ACCESSORIES: i32 = 630;
+const GROUP_HOOK: i32 = 700;
+const GROUP_MOUNT: i32 = 710;
+const GROUP_MINECART: i32 = 720;
+const GROUP_VANITY_PET: i32 = 800;
+const GROUP_GOLF: i32 = 900;
+const GROUP_DYE: i32 = 910;
+const GROUP_HAIR_DYE: i32 = 920;
+const GROUP_PAINT: i32 = 930;
+const GROUP_FISHING_RODS: i32 = 1000;
+const GROUP_FISHING_QUEST_FISH: i32 = 1010;
+const GROUP_FISHING_BAIT: i32 = 1020;
+const GROUP_CRITTERS: i32 = 1030;
+const GROUP_KEYS: i32 = 2000;
+const GROUP_REMAINING_USE_ITEMS: i32 = 5000;
+const GROUP_MATERIAL: i32 = 10000;
+const GROUP_EVERYTHING_ELSE: i32 = 11000;
+
+/// `CreativeHelper._manualEventItemsOrder` (`ContentSamples.cs:740`).
+const MANUAL_EVENT_ITEMS: [u16; 6] = [361, 1315, 2767, 602, 1844, 1958];
+/// `_manualBossSpawnItemsOrder` (`:741-745`).
+const MANUAL_BOSS_SPAWN_ITEMS: [u16; 18] = [
+    43, 560, 70, 1331, 1133, 5120, 1307, 267, 3828, 4988, 5334, 544, 557, 556, 1293, 2673, 4961,
+    3601,
+];
+/// `_manualCraftingStations` (`:746-752`).
+const MANUAL_CRAFTING_STATIONS: [u16; 34] = [
+    33, 35, 716, 221, 524, 1221, 525, 1220, 3549, 398, 1120, 1430, 1551, 345, 1791, 5008, 332,
+    352, 487, 995, 363, 2172, 2196, 2194, 2198, 2204, 998, 2197, 996, 4142, 2193, 2192, 2203,
+    2195,
+];
+/// `_manualGolfItemsOrder` (`:753-759`).
+const MANUAL_GOLF_ITEMS: [u16; 39] = [
+    4095, 4596, 4597, 4595, 4598, 4592, 4593, 4591, 4594, 4092, 4093, 4039, 4094, 4588, 4589,
+    4587, 4590, 3989, 4242, 4243, 4244, 4245, 4246, 4247, 4248, 4249, 4250, 4251, 4252, 4253,
+    4254, 4255, 4040, 4086, 4085, 4088, 4084, 4083, 4087,
+];
+/// `ItemID.Sets.SortingPriorityPainting` (`ItemID.cs:1346`).
+const PAINTING_PRIORITY: [(u16, i32); 6] = [
+    (1543, 100),
+    (1544, 99),
+    (1545, 98),
+    (1071, 97),
+    (1072, 96),
+    (1100, 95),
+];
+
+fn painting_priority(t: u16) -> i32 {
+    PAINTING_PRIORITY
+        .iter()
+        .find_map(|&(k, v)| (k == t).then_some(v))
+        .unwrap_or(-1)
+}
+
+/// `CreativeHelper.GetItemGroup` (`ContentSamples.cs:118-703`): the item's
+/// creative `(Group, OrderInGroup)` pair. The duplication sorter's middle step
+/// (`SortingSteps.cs:116-134`) compares Group then OrderInGroup; identical
+/// pairs fall through to the alphabetical step.
+fn creative_group_order(kind: u16) -> (i32, i32) {
+    let d = &crate::itemdata::ITEMS[kind as usize];
+    let t = kind;
+    // `_manualBossSpawnItemsOrder` (`:121-126`).
+    if let Some(pos) = MANUAL_BOSS_SPAWN_ITEMS.iter().position(|&x| x == t) {
+        return (GROUP_BOSS_ITEM, pos as i32);
+    }
+    // `_manualGolfItemsOrder` (`:127-132`).
+    if let Some(pos) = MANUAL_GOLF_ITEMS.iter().position(|&x| x == t) {
+        return (GROUP_GOLF, pos as i32);
+    }
+    // `ItemID.Sets.SortingPriorityWiring` (`:133-138`).
+    let wiring = crate::sortdata::SORTING_PRIORITY_WIRING.get(t);
+    if wiring != -1 {
+        return (GROUP_WIRING, -wiring);
+    }
+    if t == 3620 {
+        return (GROUP_WIRING, 0);
+    }
+    if matches!(
+        t,
+        327 | 329 | 1141 | 1533 | 1537 | 1536 | 1534 | 1535 | 3092 | 3091 | 4714
+    ) {
+        return (GROUP_KEYS, -d.rare);
+    }
+    if matches!(t, 985 | 3079 | 3005 | 3080) {
+        return (GROUP_ROPE, 0);
+    }
+    if matches!(t, 781 | 783 | 780 | 782 | 784) {
+        return (GROUP_SOLUTIONS, 0);
+    }
+    // `ItemID.Sets.Glowsticks` (`ItemID.cs:1374`).
+    if matches!(t, 282 | 286 | 3112 | 3002 | 4776 | 5643) {
+        return (GROUP_GLOWSTICKS, if t == 282 { -1 } else { 0 });
+    }
+    if matches!(
+        t,
+        166 | 3115
+            | 235
+            | 167
+            | 3547
+            | 2896
+            | 3196
+            | 4908
+            | 4909
+            | 4827
+            | 4826
+            | 4825
+            | 4423
+            | 4824
+    ) {
+        return (GROUP_BOMBS, 0);
+    }
+    if d.tile == Some(376) {
+        return (GROUP_CRATES, 0);
+    }
+    if matches!(t, 1774 | 1869 | 4345 | 3093 | 4410 | 6142) {
+        return (GROUP_GOODIE_BAGS, 0);
+    }
+    // `ItemID.Sets.BossBag` (`ItemID.cs:1383`).
+    if matches!(
+        t,
+        3318 | 3319
+            | 3320
+            | 3321
+            | 3322
+            | 3323
+            | 3324
+            | 3325
+            | 3326
+            | 3327
+            | 3328
+            | 3329
+            | 3330
+            | 3331
+            | 3332
+            | 3860
+            | 3861
+            | 3862
+            | 4782
+            | 4957
+            | 5111
+    ) {
+        return (GROUP_BOSS_BAGS, 0);
+    }
+    if matches!(
+        t,
+        1115 | 1114 | 1110 | 1112 | 1108 | 1107 | 1116 | 1109 | 1111 | 1118 | 1117 | 1113 | 1119
+    ) {
+        return (GROUP_DYE_MATERIAL, 0);
+    }
+    if matches!(t, 3385 | 3386 | 3387 | 3388) {
+        return (GROUP_DYE_MATERIAL, -1);
+    }
+    if d.dye != 0 {
+        return (GROUP_DYE, 0);
+    }
+    if d.hair_dye != -1 {
+        return (GROUP_HAIR_DYE, 0);
+    }
+    if (71..=74).contains(&t) {
+        let order = match t {
+            71 => 4,
+            72 => 3,
+            73 => 2,
+            _ => 1,
+        };
+        return (GROUP_COIN, order);
+    }
+    if d.wall.is_some_and(|w| w > 0) {
+        return (GROUP_WALLS, 0);
+    }
+    if d.tile == Some(82) {
+        return (GROUP_ALCHEMY_SEEDS, 0);
+    }
+    if matches!(t, 315 | 313 | 316 | 318 | 314 | 2358 | 317) {
+        return (GROUP_ALCHEMY_PLANTS, 0);
+    }
+    if let Some(ct) = d.tile {
+        if matches!(ct, 30 | 321 | 322 | 157 | 158 | 208 | 159 | 253 | 311 | 635) {
+            let order = if ct == 30 {
+                0
+            } else if ct == 311 {
+                100
+            } else {
+                50
+            };
+            return (GROUP_WOOD, order);
+        }
+    }
+    // `item.createTile >= 0` (`:245`).
+    if let Some(ct) = d.tile {
+        if t == 213 {
+            return (GROUP_WANDS, 0);
+        }
+        if t == 5295 {
+            return (GROUP_WANDS, 5);
+        }
+        if d.tile_wand >= 0 {
+            return (GROUP_WANDS, 10);
+        }
+        if matches!(ct, 213 | 353 | 365 | 366 | 214) {
+            return (GROUP_ROPE, 0);
+        }
+        if !tr_core::tiledata::TILE_SOLID.has(ct)
+            || tr_core::tiledata::TILE_SOLID_TOP.has(ct)
+            || ct == 10
+        {
+            if let Some(pos) = MANUAL_CRAFTING_STATIONS.iter().position(|&x| x == t) {
+                return (GROUP_CRAFTING_OBJECTS, pos as i32);
+            }
+            if tr_core::tiledata::SET_TORCHES.has(ct) {
+                return (GROUP_TORCHES, if ct == 4 && d.place_style == 0 { 5 } else { 10 });
+            }
+            let order = if ct == 178 {
+                5
+            } else if ct == 239 {
+                7
+            } else if matches!(
+                t,
+                27 | 4857 | 4852 | 4856 | 4854 | 4855 | 4853 | 4851
+            ) {
+                8
+            } else if tr_core::tiledata::SET_PLATFORMS.has(ct) {
+                if d.place_style == 0 {
+                    19
+                } else {
+                    20
+                }
+            } else if ct == 18 {
+                if d.place_style == 0 {
+                    29
+                } else {
+                    30
+                }
+            } else if ct == 16 || ct == 134 {
+                if d.place_style == 0 {
+                    39
+                } else {
+                    40
+                }
+            } else if ct == 133 || ct == 17 {
+                if d.place_style == 0 {
+                    49
+                } else {
+                    50
+                }
+            } else if ct == 10 {
+                if d.place_style == 0 {
+                    59
+                } else {
+                    60
+                }
+            } else if ct == 15 {
+                if d.place_style == 0 {
+                    69
+                } else {
+                    70
+                }
+            } else if ct == 497 {
+                72
+            } else if ct == 79 {
+                if d.place_style == 0 {
+                    74
+                } else {
+                    75
+                }
+            } else if ct == 14 {
+                if d.place_style == 0 {
+                    79
+                } else {
+                    80
+                }
+            } else if ct == 469 {
+                90
+            } else if ct == 21 {
+                if d.place_style == 0 {
+                    99
+                } else {
+                    100
+                }
+            } else if ct == 467 {
+                110
+            } else if ct == 441 {
+                120
+            } else if ct == 468 {
+                130
+            } else {
+                ct as i32 + 1000
+            };
+            return (GROUP_PLACEABLE_OBJECTS, order);
+        }
+        // The solid-block arm (`:422-467`): `TileID.Sets.Conversion.Grass`
+        // (2, 23, 199, 109, 477, 492) plus the special dirt id 194.
+        let mut order = if matches!(ct, 2 | 23 | 199 | 109 | 477 | 492) || t == 194 {
+            5
+        } else {
+            10000
+        };
+        order = match t {
+            2 => 10,
+            3 => 20,
+            133 => 30,
+            424 => 40,
+            1103 => 50,
+            169 => 60,
+            170 => 70,
+            176 | 276 => 80,
+            _ => order,
+        };
+        return (GROUP_BLOCKS, order);
+    }
+    if d.mount_type != -1 {
+        let cart = crate::sortdata::MOUNT_CART.get(d.mount_type as u16);
+        return (if cart { GROUP_MINECART } else { GROUP_MOUNT }, 0);
+    }
+    if d.bait > 0 {
+        return (GROUP_FISHING_BAIT, -(d.bait as i32));
+    }
+    if d.make_npc > 0 {
+        return (GROUP_CRITTERS, 0);
+    }
+    if d.fishing_pole > 1 {
+        return (GROUP_FISHING_RODS, -d.fishing_pole);
+    }
+    if d.quest_item {
+        return (GROUP_FISHING_QUEST_FISH, 0);
+    }
+    if (2297..=2321).contains(&t) || matches!(t, 4402 | 4401 | 2290) {
+        return (GROUP_FISHING_QUEST_FISH, -d.rare);
+    }
+    let paint = painting_priority(t);
+    if paint != -1 || d.paint > 0 || d.paint_coating > 0 {
+        return (GROUP_PAINT, -paint);
+    }
+    if let Some(pos) = MANUAL_EVENT_ITEMS.iter().position(|&x| x == t) {
+        return (GROUP_EVENT_ITEM, pos as i32);
+    }
+    if d.projectile.is_some_and(|p| crate::sortdata::PROJ_HOOK.get(p)) {
+        return (GROUP_HOOK, 0);
+    }
+    if matches!(t, 2756 | 2351 | 4870 | 2350 | 2997 | 2352 | 2353) {
+        return (GROUP_BUFF_POTION, 0);
+    }
+    if d.buff_type != 0 {
+        if crate::buffs::is_well_fed(d.buff_type) {
+            return (
+                GROUP_FOOD,
+                -d.buff_type * 10_000_000 - d.buff_time,
+            );
+        }
+        // `BuffID.Sets.IsAFlaskBuff` (`BuffID.cs:49`).
+        if (71..=79).contains(&d.buff_type) {
+            return (GROUP_FLASK, 0);
+        }
+        if crate::buffs::is_vanity_pet(d.buff_type) || crate::buffs::is_light_pet(d.buff_type) {
+            return (GROUP_VANITY_PET, 0);
+        }
+        if d.damage == -1 {
+            return (GROUP_BUFF_POTION, 0);
+        }
+    }
+    if d.head_slot >= 0 {
+        let mut order = -(d.defense as i32) - d.rare * 1000;
+        if d.vanity {
+            order += 100_000;
+        }
+        return (GROUP_HEADGEAR, order);
+    }
+    if d.body_slot >= 0 {
+        let mut order = -(d.defense as i32) - d.rare * 1000;
+        if d.vanity {
+            order += 100_000;
+        }
+        return (GROUP_TORSO, order);
+    }
+    if d.leg_slot >= 0 {
+        let mut order = -(d.defense as i32) - d.rare * 1000;
+        if d.vanity {
+            order += 100_000;
+        }
+        return (GROUP_PANTS, order);
+    }
+    if d.accessory {
+        let mut order = d.vanity as i32 - d.expert as i32;
+        if (3293..=3308).contains(&t) {
+            order -= 200_000;
+        } else if (3309..=3314).contains(&t) {
+            order -= 100_000;
+        }
+        order -= d.rare * 10_000;
+        if d.vanity {
+            order += 100_000;
+        }
+        return (GROUP_ACCESSORIES, order);
+    }
+    if d.pick > 0 {
+        return (GROUP_PICKAXE, -(d.pick as i32));
+    }
+    if d.axe > 0 {
+        return (GROUP_AXE, -(d.axe as i32));
+    }
+    if d.hammer > 0 {
+        return (GROUP_HAMMER, -(d.hammer as i32));
+    }
+    if d.heal_life > 0 {
+        let order = match t {
+            3544 => 0,
+            5496 => 1,
+            499 => 2,
+            188 => 3,
+            28 => 4,
+            _ => -d.heal_life + 1000,
+        };
+        return (GROUP_LIFE_POTIONS, order);
+    }
+    if d.heal_mana > 0 {
+        return (GROUP_MANA_POTIONS, -d.heal_mana);
+    }
+    if d.ammo != 0 && !d.not_ammo && t != 23 && t != 75 {
+        return (GROUP_AMMO, -d.ammo * 10_000 - d.damage);
+    }
+    if d.consumable {
+        if d.damage > 0 {
+            let order = if matches!(t, 422 | 423 | 3477) {
+                -100_000
+            } else {
+                -d.damage
+            };
+            return (GROUP_CONSUMABLE_DAMAGES, order);
+        }
+        let order = if matches!(t, 4910 | 4829 | 4830) {
+            10
+        } else if matches!(t, 66 | 2886 | 67) {
+            -10
+        } else if (1874..=1905).contains(&t) {
+            5
+        } else {
+            0
+        };
+        return (GROUP_CONSUMABLE_NON_DAMAGE, order);
+    }
+    if d.damage > 0 {
+        if d.melee {
+            return (GROUP_MELEE_WEAPON, -d.damage);
+        }
+        if d.ranged {
+            return (GROUP_RANGED_WEAPON, -d.damage);
+        }
+        if d.magic {
+            return (GROUP_MAGIC_WEAPON, -d.damage);
+        }
+        if d.summon {
+            return (GROUP_SUMMON_WEAPON, -d.damage);
+        }
+    }
+    let order = -d.rare;
+    if d.use_style != 0 {
+        return (GROUP_REMAINING_USE_ITEMS, order);
+    }
+    if d.material {
+        return (GROUP_MATERIAL, order);
+    }
+    (GROUP_EVERYTHING_ELSE, order)
+}
+
 /// `UpdateContents` (`UICreativeInfiniteItemsDisplay.cs:536-549`) + the
 /// sorter (`:96-102`): every kind with positive progress that passes the
-/// filterer — the search filter FIRST (`EntryFilterer.FitsFilter`,
-/// `EntryFilterer.cs:30-35`), then the active tab — sorted `ByUnlockStatus`
-/// (newly-researched first, then fully researched — `SortingSteps.cs:91-113`),
+/// filterer - the search filter FIRST (`EntryFilterer.FitsFilter`,
+/// `EntryFilterer.cs:30-35`), then the active tab - sorted `ByUnlockStatus`
+/// (newly-researched first, then fully researched - `SortingSteps.cs:91-113`),
 /// then `ByCreativeSortingId`, then `Alphabetical` (`:143-146`).
-///
-/// Deviation (docs/ANALYSIS.md): `ContentSamples.ItemCreativeSortingId`
-/// (`SortingSteps.cs:125-131`) is a generated group/order table the port does
-/// not carry; the middle step falls through to the alphabetical tie-break.
 pub fn grid_items(
     tracker: &ResearchTracker,
     filters: &FilterBoard,
@@ -637,6 +1183,7 @@ pub fn grid_items(
         };
         rank(a)
             .cmp(&rank(b))
+            .then_with(|| creative_group_order(a).cmp(&creative_group_order(b)))
             .then_with(|| crate::lang::item_name(a).cmp(&crate::lang::item_name(b)))
     });
     items
@@ -787,6 +1334,33 @@ fn ui_text(
         y - 2.0 * scale,
         scale,
         &[[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]],
+        tint,
+        text,
+    );
+}
+
+/// [`ui_text`] with `UIText.ShadowColor` swapped (`UIText.cs:138,158`) — the
+/// creative sliders recolour it to `Main.OurFavoriteColor` on hover.
+#[allow(clippy::too_many_arguments)]
+fn ui_text_shadow(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    shadow: [f32; 4],
+    tint: [f32; 4],
+    text: &str,
+) {
+    draw_border_string_shadow(
+        r,
+        lookups,
+        BorderFont::Ui,
+        x,
+        y - 2.0 * scale,
+        scale,
+        &[[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]],
+        shadow,
         tint,
         text,
     );
@@ -971,43 +1545,10 @@ fn draw_research_page(
     if let Some(s) = lookups.ui_research_slots {
         super::push_whole(r, lookups, &s, l.plate, [1.0; 4]);
     }
-    // The piston strip (`:229-239`): Frame(1, 9, 0, frameY) at the plate's
-    // position.
-    if let Some(s) = lookups.ui_research_pistons {
-        let fh = s.height as f32 / 9.0;
-        let fy = piston_frame(m.anim_left);
-        push_sheet_rect(
-            r,
-            lookups,
-            Some(&s),
-            [l.plate[0], l.plate[1], s.width as f32, fh],
-            [0.0, fh * fy as f32, s.width as f32, fh],
-            [1.0; 4],
-        );
-        // The sparks (`UIParticleLayer` anchored at the piston frame's
-        // centre, `:240-247`; `CreativeSacrificeParticle.Draw`, `:52-55`:
-        // origin frame/2, `Lerp(White, transparent, GetLerpValue(0.1, 0.5,
-        // scale))` — Color.Lerp clamps).
-        if let Some(spark) = lookups.ui_research_spark {
-            let anchor = [l.plate[0] + s.width as f32 * 0.5, l.plate[1] + fh * 0.5];
-            let (sw, sh) = (spark.width as f32, spark.height as f32);
-            if let Some(uv) = lookups.hud_uv(Some(&spark)) {
-                for p in &m.sparks {
-                    let t = ((p.scale - 0.1) / (0.5 - 0.1)).clamp(0.0, 1.0);
-                    let alpha = 1.0 - t;
-                    let (dw, dh) = (sw * p.scale, sh * p.scale);
-                    r.push_ui_sprite(
-                        [anchor[0] + p.pos[0] - dw * 0.5, anchor[1] + p.pos[1] - dh * 0.5],
-                        [dw, dh],
-                        uv,
-                        [1.0, 1.0, 1.0, alpha],
-                    );
-                }
-            }
-        }
-    }
-    // The sacrifice slot (`UIItemSlot.DrawSelf`, `:33-38`): context 30 draws
-    // NO background (`ItemSlot.cs:2261-2263`, flag3 = !flag2 with no gamepad).
+    // The sacrifice slot (`UIItemSlot.DrawSelf`, `:33-38`): a CHILD of the
+    // plate (`:248-254`), so it draws before the piston sibling (`:238`).
+    // Context 30 draws NO background (`ItemSlot.cs:2261-2263`, flag3 = !flag2
+    // with no gamepad).
     slot::draw_slot(
         r,
         lookups,
@@ -1027,6 +1568,44 @@ fn draw_research_page(
         true,
         false,
     );
+    // The piston strip (`:229-239`): Frame(1, 9, 0, frameY) at its OWN frame
+    // box (centred in the panel inner rect, Top -20).
+    if let Some(s) = lookups.ui_research_pistons {
+        let fh = s.height as f32 / 9.0;
+        let fy = piston_frame(m.anim_left);
+        push_sheet_rect(
+            r,
+            lookups,
+            Some(&s),
+            l.piston,
+            [0.0, fh * fy as f32, s.width as f32, fh],
+            [1.0; 4],
+        );
+        // The sparks (`UIParticleLayer` anchored at the piston frame's
+        // centre, `:240-247`; `CreativeSacrificeParticle.Draw`, `:52-55`:
+        // origin frame/2, `Lerp(White, transparent, GetLerpValue(0.1, 0.5,
+        // scale))` — Color.Lerp clamps).
+        if let Some(spark) = lookups.ui_research_spark {
+            let anchor = [
+                l.piston[0] + s.width as f32 * 0.5,
+                l.piston[1] + fh * 0.5,
+            ];
+            let (sw, sh) = (spark.width as f32, spark.height as f32);
+            if let Some(uv) = lookups.hud_uv(Some(&spark)) {
+                for p in &m.sparks {
+                    let t = ((p.scale - 0.1) / (0.5 - 0.1)).clamp(0.0, 1.0);
+                    let alpha = 1.0 - t;
+                    let (dw, dh) = (sw * p.scale, sh * p.scale);
+                    r.push_ui_sprite(
+                        [anchor[0] + p.pos[0] - dw * 0.5, anchor[1] + p.pos[1] - dh * 0.5],
+                        [dw, dh],
+                        uv,
+                        [1.0, 1.0, 1.0, alpha],
+                    );
+                }
+            }
+        }
+    }
     // The progress text (`:255-264`): scale 0.8, Top 10, centred in the
     // panel's inner rect.
     let label = progress_text(&m.sacrifice, m.remembered, tracker);
@@ -1079,6 +1658,7 @@ fn draw_duplication_page(
     tracker: &ResearchTracker,
     mouse: Vec2,
     player: Option<&crate::player::Player>,
+    pulse: super::UiPulse,
 ) {
     let bg = color::tint(color::mul(color::mul([63, 82, 151, 255], 0.7), 0.8));
     let border = color::tint(color::mul([0, 0, 0, 255], 0.8));
@@ -1133,6 +1713,15 @@ fn draw_duplication_page(
             &m.search,
         );
     }
+    if m.search_writing {
+        // `UITextBox.DrawSelf` (`UITextBox.cs:88-107`): the blinking caret at
+        // `_frameCount % 40 <= 20`, offset by the measured prefix + 6 - 4*scale.
+        if m.caret_frames % 40 <= 20 {
+            let w = hud_text_width(r, lookups, &m.search, 0.8);
+            let x = search_box[0] + 12.0 + w + 6.0 - 4.0 * 0.8;
+            ui_text(r, lookups, x, search_box[1] + 5.6, 0.8, [1.0; 4], "|");
+        }
+    }
     let cancel = search_cancel_rect(l);
     let cancel_tint = if in_rect(mouse, cancel) {
         [1.0; 4]
@@ -1164,28 +1753,59 @@ fn draw_duplication_page(
             count: 1,
             prefix: 0,
         };
-        slot::draw_slot(
-            r,
-            lookups,
-            &item,
-            cell[0],
-            cell[1],
-            ctx,
-            i as i32,
-            false,
-            GRID_SCALE,
-            grid_tint(ctx),
-            super::UiPulse::default(),
-            None,
-            -1,
-            true,
-            false,
-        );
+        if tracker.is_newly_researched(kind) {
+            // `UICreativeItemGrid.DrawSlot` (`:31-33`): the new-item shimmer
+            // override (Inventory_Back15 + the mouseTextColor-scale tint).
+            slot::draw_slot_new_shiny(
+                r,
+                lookups,
+                &item,
+                cell[0],
+                cell[1],
+                ctx,
+                i as i32,
+                false,
+                GRID_SCALE,
+                grid_tint(ctx),
+                super::UiPulse::default(),
+                None,
+                -1,
+                true,
+                false,
+                (pulse.text * 255.0) as u8,
+            );
+        } else {
+            slot::draw_slot(
+                r,
+                lookups,
+                &item,
+                cell[0],
+                cell[1],
+                ctx,
+                i as i32,
+                false,
+                GRID_SCALE,
+                grid_tint(ctx),
+                super::UiPulse::default(),
+                None,
+                -1,
+                true,
+                false,
+            );
+        }
     }
     r.pop_clip();
     // The scrollbar (`UIScrollbar.DrawSelf`): AutoHide is NOT set here
-    // (unlike crafting) — the bar always draws.
-    panel::draw_scrollbar(r, lookups, l.scrollbar, view, max_view, m.scroll, false);
+    // (unlike crafting) — the bar always draws. The handle brightens to
+    // `White` while dragging or hovered (`:122`).
+    let alpha = if m.scroll_drag.is_some() || m.scroll_hover {
+        1.0
+    } else {
+        0.85
+    };
+    panel::draw_scrollbar_handle_alpha(
+        r, lookups, l.scrollbar, view, max_view, m.scroll, false, alpha,
+    );
 
     // The Blue filter strip (`UICreativeItemsInfiniteFilteringOptions`,
     // `:46-49` — Infinite_Tabs_B, not the crafting Cyan _2). The frame/icon
@@ -1253,13 +1873,14 @@ pub fn draw(
     powers: &CreativePowers,
     inventory_open: bool,
     pulse: super::UiPulse,
+    wind_current: f32,
     wind_target: f32,
     cloud_alpha: f32,
     max_raining: f32,
     player: Option<&crate::player::Player>,
 ) -> Hover {
-    let (toggle_size, plate_size) = sheet_sizes(lookups);
-    let l = layout(screen, m.enabled, toggle_size, plate_size);
+    let (toggle_size, plate_size, piston_size) = sheet_sizes(lookups);
+    let l = layout(screen, m.enabled, toggle_size, plate_size, piston_size);
     let mut hover = Hover { item: None, context: 34, text_drawn: false };
     let toggle_hover = in_rect(mouse, l.toggle);
     draw_toggle(r, lookups, &l, toggle_hover);
@@ -1317,7 +1938,7 @@ pub fn draw(
             }
         }
         CATEGORY_DUPLICATION => {
-            draw_duplication_page(r, lookups, &l, m, tracker, mouse, player);
+            draw_duplication_page(r, lookups, &l, m, tracker, mouse, player, pulse);
             let items = grid_items(tracker, &m.filters, &m.search, player, 3);
             if let Some(i) = grid_hit(l.list, m.scroll, items.len(), mouse) {
                 let kind = items[i];
@@ -1341,7 +1962,8 @@ pub fn draw(
         }
         CATEGORY_TIME => draw_time_strip(r, lookups, &l, m, powers, mouse, screen, pulse, &mut hover),
         CATEGORY_WEATHER => draw_weather_strip(
-            r, lookups, &l, m, powers, wind_target, cloud_alpha, max_raining, mouse, screen, pulse, &mut hover,
+            r, lookups, &l, m, powers, wind_current, wind_target, cloud_alpha, max_raining, mouse,
+            screen, pulse, &mut hover,
         ),
         CATEGORY_PERSONAL => draw_personal_strip(r, lookups, &l, m, powers, mouse, screen, pulse, &mut hover),
         _ => {
@@ -1630,11 +2252,22 @@ fn draw_time_slider(
     let rects = time_label_rects(panel, sizes);
     for i in 0..3 {
         // The hovered label's shadow turns OurFavoriteColor
-        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:944-960`) — the port
-        // keeps the black shadow (the shadow-colour seam is a recorded
-        // cosmetic gap) and draws the white text.
-        let _ = in_rect(mouse, rects[i]);
-        ui_text(r, lookups, rects[i][0], rects[i][1], 1.0, [1.0; 4], labels[i]);
+        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:944-960`).
+        let shadow = if in_rect(mouse, rects[i]) {
+            color::tint(FAVORITE)
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
+        ui_text_shadow(
+            r,
+            lookups,
+            rects[i][0],
+            rects[i][1],
+            1.0,
+            shadow,
+            [1.0; 4],
+            labels[i],
+        );
     }
 }
 
@@ -1689,8 +2322,23 @@ fn draw_slider_labels(
     });
     let rects = slider_label_rects(panel, sizes);
     for i in 0..3 {
-        let _ = in_rect(mouse, rects[i]);
-        ui_text(r, lookups, rects[i][0], rects[i][1], 1.0, [1.0; 4], labels[i]);
+        // The hovered label's shadow turns OurFavoriteColor
+        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:944-960`).
+        let shadow = if in_rect(mouse, rects[i]) {
+            color::tint(FAVORITE)
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
+        ui_text_shadow(
+            r,
+            lookups,
+            rects[i][0],
+            rects[i][1],
+            1.0,
+            shadow,
+            [1.0; 4],
+            labels[i],
+        );
     }
 }
 
@@ -1843,6 +2491,14 @@ fn draw_time_strip(
     }
     if m.time_sub == 1 {
         draw_time_slider(r, lookups, l, m, mouse);
+        // The rate bar's hover text (`UpdateSliderAndShowMultiplierMouseOver`,
+        // `CreativePowers.cs:991-998`): "x" + TargetTimeRate.
+        let bar = slider_bar(time_slider_panel(l));
+        if in_rect(mouse, slider_hit_rect(bar)) {
+            let text = format!("x{}", time_rate_from_cache(m.time_rate_cache) as i32);
+            super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
+            hover.text_drawn = true;
+        }
     }
 }
 
@@ -1857,6 +2513,7 @@ fn draw_weather_strip(
     l: &Layout,
     m: &JourneyMenu,
     powers: &CreativePowers,
+    wind_current: f32,
     wind_target: f32,
     cloud_alpha: f32,
     max_raining: f32,
@@ -1900,7 +2557,9 @@ fn draw_weather_strip(
             // mph, East when negative / West when positive, nothing at 0.
             let bar = slider_bar(weather_slider_panel(l));
             if in_rect(mouse, slider_hit_rect(bar)) {
-                let num = (wind_target * 50.0) as i32;
+                // The C# reads `Main.windSpeedCurrent` (the lagging value),
+                // while the fill above reads the target (`:1295`/`:1196`).
+                let num = (wind_current * 50.0) as i32;
                 let text = if num < 0 {
                     crate::lang::text_args("GameUI.EastWind", &[num.abs().to_string()])
                 } else if num > 0 {
@@ -1994,7 +2653,7 @@ mod tests {
     const SCREEN: Vec2 = Vec2::new(1600.0, 900.0);
 
     fn lay() -> Layout {
-        layout(SCREEN, false, [36.0, 36.0], [74.0, 74.0])
+        layout(SCREEN, false, [36.0, 36.0], [74.0, 74.0], [124.0, 114.0])
     }
 
     #[test]
@@ -2010,9 +2669,11 @@ mod tests {
         assert_eq!(l.window, [80.0, 314.0, 480.0, 522.0]);
         // The research panel: 170x170 centred → y = 314 + (522-170)/2.
         assert_eq!(l.research_panel, [80.0, 490.0, 170.0, 170.0]);
-        assert_eq!(l.cogs_box, [80.0, 490.0, 280.0, 170.0]);
+        assert_eq!(l.cogs_box, [92.0, 490.0, 280.0, 170.0]);
         // The plate: inner (92,502,146,146), centred 74x74, Top -20.
         assert_eq!(l.plate, [128.0, 518.0, 74.0, 74.0]);
+        // The piston: its own 124x114 frame centred in the same inner rect.
+        assert_eq!(l.piston, [103.0, 498.0, 124.0, 114.0]);
         // The slot box: centred 48x48 in the plate, Top -15.
         assert_eq!(l.slot, [141.0, 516.0, 48.0, 48.0]);
         // The draw origin: centre - 26*0.85.
@@ -2030,9 +2691,9 @@ mod tests {
     #[test]
     fn the_short_screen_shifts_the_open_toggle() {
         // `CreativeUI.cs:108-111`: +52*0.85 while Enabled on screenH < 650.
-        let l = layout(Vec2::new(1280.0, 600.0), true, [36.0, 36.0], [74.0, 74.0]);
+        let l = layout(Vec2::new(1280.0, 600.0), true, [36.0, 36.0], [74.0, 74.0], [124.0, 114.0]);
         assert_eq!(l.toggle[0], 28.0 + 52.0 * 0.85);
-        let closed = layout(Vec2::new(1280.0, 600.0), false, [36.0, 36.0], [74.0, 74.0]);
+        let closed = layout(Vec2::new(1280.0, 600.0), false, [36.0, 36.0], [74.0, 74.0], [124.0, 114.0]);
         assert_eq!(closed.toggle[0], 28.0);
     }
 
@@ -2114,16 +2775,17 @@ mod tests {
     #[test]
     fn the_animation_ticks_the_timer_and_fires_the_cues() {
         let mut m = JourneyMenu::default();
-        m.anim_left = 57;
+        m.anim_left = 58;
         m.research_complete = true;
         let mut rng = tr_core::UnifiedRandom::new(7);
         let cues = std::cell::RefCell::new(Vec::new());
         let mut play = |c: &str| cues.borrow_mut().push(c.to_string());
-        // 57 → 56: no cue yet (the check reads the pre-decrement value).
+        // 58 -> 57: no cue yet (the visual pass sees the decremented timer,
+        // `UpdateSacrificeAnimation` runs before the panel's `OnUpdate`).
         tick_animation(&mut m, true, &mut rng, &mut play);
         assert!(cues.borrow().is_empty());
-        assert_eq!(m.anim_left, 56);
-        // 56: the thunk (one of Research_1..3) + 15 sparks.
+        assert_eq!(m.anim_left, 57);
+        // 57 -> 56: the thunk (one of Research_1..3) + 15 sparks.
         tick_animation(&mut m, true, &mut rng, &mut play);
         assert_eq!(cues.borrow().len(), 1);
         assert!(["Research_1", "Research_2", "Research_3"].contains(&cues.borrow()[0].as_str()));
@@ -2149,7 +2811,7 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_sorts_unlocked_first_then_alphabetical() {
+    fn the_grid_sorts_unlocked_then_creative_id_then_alphabetical() {
         let mut t = ResearchTracker::default();
         t.register_sacrifice(8, 100); // Torch, fully + newly
         t.clear_newly_researched(8);
@@ -2158,6 +2820,12 @@ mod tests {
         let items = grid_items(&t, &FilterBoard::default(), "", None, 3);
         // Newly first (Musket Ball), then fully (Torch), then partial.
         assert_eq!(items, vec![97, 8, 2]);
+        // Same unlock rank: `ByCreativeSortingId` (Torches 20) beats the
+        // alphabetical order (Mushroom is a LifePotion at 50), so Torch leads.
+        let mut same = ResearchTracker::default();
+        same.register_sacrifice(8, 5);
+        same.register_sacrifice(5, 5);
+        assert_eq!(grid_items(&same, &FilterBoard::default(), "", None, 3), vec![8, 5]);
         // The filter narrows (`UpdateContents`' FitsFilter, `:542`).
         let mut f = FilterBoard::default();
         f.click(0); // Weapon

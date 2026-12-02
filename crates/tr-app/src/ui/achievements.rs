@@ -18,9 +18,9 @@
 //! the `UIToggleImage` frame polarity, the row's real inner-panel origins
 //! and the centre-out `ColorBar` progress bar (d81's pure halves wired in).
 //!
-//! The port adds the same overlay treatment the bestiary uses: the state
-//! draws over the menu/world backdrop, dimmed, with its own scroll and
-//! category-filter state.
+//! The port keeps the state's own scroll and category-filter state; the C#
+//! state draws over the live menu/world (no black dim — that was the port's
+//! former overlay treatment, removed in K7-20).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -163,9 +163,10 @@ const LARGE_LEFT: f32 = 6.0;
 /// `num3 = _large.ToInt() * 12` — the icon's top offset.
 const LARGE_TOP: f32 = 12.0;
 
-/// The dark backdrop behind the menu (the port's overlay treatment — the C#
-/// state draws over the live world with `IngameFancyUI`'s blur).
-const BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 0.5];
+/// `UIPanel`'s default blue (`UIPanel.cs:20`). `UIAchievementsMenu` never
+/// calls `FadedMouseOut` in `InitializePage`, so the Back panel starts at the
+/// *0.7 default; *0.8 is the restore colour after the first mouse-out.
+const BACK_BLUE: [u8; 4] = [63, 82, 151, 255];
 
 // The panel colour pairs draw through `color::mul`/`color::tint` at the draw
 // sites now (the byte-truncating XNA multiply — the old float constants
@@ -488,7 +489,8 @@ pub fn visible_rows(manager: &AchievementManager, categories: &[bool; 4]) -> Vec
         .collect()
 }
 
-/// `UIAchievementsMenu.Draw`, with the port's overlay treatment.
+/// `UIAchievementsMenu.Draw` (no black backdrop - the C# state draws over the
+/// live menu/world, K7-20 removed the port's former dim).
 /// `mouse_text_color` is `Main.mouseTextColor` (the cycling 225±30 grey the
 /// category tooltip draws with, `UIAchievementsMenu.cs:132`); `dragging` is
 /// the scrollbar's `_isDragging` latch (`UIScrollbar.cs:122`'s handle-tint
@@ -506,9 +508,10 @@ pub fn draw_screen(
     game_menu: bool,
     mouse_text_color: u8,
     dragging: bool,
+    handle_hover: bool,
+    back_faded: bool,
 ) {
     let panel = panel_rect(screen, game_menu);
-    r.push_ui_sprite([0.0, 0.0], [screen.x, screen.y], r.white_uv(), BACKDROP);
 
     // The `UIPanel` body — `BackgroundColor = (33, 43, 79) * 0.8f`
     // (`UIAchievementsMenu.cs:48`) through the 9-slice, plus the `UIPanel`
@@ -527,7 +530,39 @@ pub fn draw_screen(
 
     draw_title(r, lookups, &panel);
     draw_categories(r, lookups, &panel, categories, mouse);
-    draw_back(r, lookups, &panel, mouse);
+    // `UIAchievementsMenu.Draw` (`:107-135`): the hovered category toggle's
+    // name at `mouse + 16`, clamped to `screenHeight-30` / `screenWidth-460`
+    // (only the X clamp differs) and drawn in `mouseTextColor` with the black
+    // four-way border (`Utils.DrawBorderStringFourWay`).
+    for (j, rect) in category_rects(&panel).iter().enumerate() {
+        if !in_rect(*rect, mouse) {
+            continue;
+        }
+        let label = lang::text(Category::FILTERS[j].tooltip_key());
+        let w = text::ui_font_width(lookups, &label, 1.0)
+            .unwrap_or(8.0 * label.len() as f32);
+        let mut pos = mouse + Vec2::new(16.0, 16.0);
+        if pos.y > screen.y - 30.0 {
+            pos.y = screen.y - 30.0;
+        }
+        if pos.x > screen.x - w {
+            pos.x = screen.x - 460.0;
+        }
+        let t = mouse_text_color as f32 / 255.0;
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            pos.x,
+            pos.y,
+            1.0,
+            &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
+            [t, t, t, t],
+            &label,
+        );
+        break;
+    }
+    draw_back(r, lookups, &panel, mouse, back_faded);
     draw_list(r, lookups, &panel, manager, categories, scroll, mouse);
     // The `UIScrollbar` panel child (`UIAchievementsMenu.cs:81-87`): appended
     // unconditionally and `AutoHide` defaults false (`UIScrollbar.cs:29`), so
@@ -537,7 +572,8 @@ pub fn draw_screen(
     // (`UIList.cs:130-137`): the list's inner height over the content total.
     let list = list_rect(&panel);
     let content = list_content_height(visible_rows(manager, categories).len());
-    super::panel::draw_scrollbar(
+    let alpha = if dragging || handle_hover { 1.0 } else { 0.85 };
+    super::panel::draw_scrollbar_handle_alpha(
         r,
         lookups,
         scrollbar_rect(&panel),
@@ -545,6 +581,7 @@ pub fn draw_screen(
         content,
         scroll,
         false,
+        alpha,
     );
 }
 
@@ -686,11 +723,19 @@ fn draw_category_frame_scaled(
 /// `(73, 94, 171)` / `Colors.FancyUIFatButtonMouseOver`, idle
 /// `(63, 82, 151) * 0.8f` / Black — note the 0.8, not the shared
 /// fat-button style's 0.7.
-fn draw_back(r: &mut SpriteRenderer, lookups: &Lookups, panel: &[f32; 4], mouse: Vec2) {
+fn draw_back(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    panel: &[f32; 4],
+    mouse: Vec2,
+    faded: bool,
+) {
     let rect = back_rect(panel);
     let label = lang::text(BACK_KEY);
     let mut style = super::cards::fat_button_style();
-    style.bg = super::color::mul([63, 82, 151, 255], 0.8); // `:159`
+    // UIPanel's default is *0.7 (`UIPanel.cs:20`); *0.8 is the FadedMouseOut
+    // restore, so the panel only reaches it after the first mouse-out.
+    style.bg = super::color::mul(BACK_BLUE, if faded { 0.8 } else { 0.7 });
     // `SetText` measures through the LARGE (Death) font and stores
     // `_textSize = MeasureString * textScale` (`UITextPanel.cs:132`);
     // `TextDrawPosition` then centres that ALREADY-SCALED width
@@ -1128,7 +1173,27 @@ fn draw_progress(
     r.push_ui_sprite([tip[0], y], [rest_w, BAR_H], r.white_uv(), [0.0, 0.0, 0.0, 1.0]);
     // The readout at `vector5.X -= num4 * 1.4f + stringSize2.X` (`:150-151`).
     let x = anchor_x - BAR_W * 1.4 - readout_w;
-    text::hud_item_text(r, lookups, x, anchor_y, 0.75, name_color, &readout);
+    hud_item_text_shadow(r, lookups, x, anchor_y, 0.75, name_color, &readout);
+}
+
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`):
+/// four black copies at `shadowDirection * spread` (`spread = 2`) under the
+/// text (`UIAchievementListItem.cs:124,151`). `shadow = baseColor * Black`
+/// keeps only the alpha channel.
+fn hud_item_text_shadow(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    text: &str,
+) {
+    let shadow = [0.0, 0.0, 0.0, color[3]];
+    for (dx, dy) in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+        text::hud_item_text(r, lookups, x + dx, y + dy, scale, shadow, text);
+    }
+    text::hud_item_text(r, lookups, x, y, scale, color, text);
 }
 
 /// The name row's clamp (`ChatManager.DrawColorCodedStringWithShadow(…,
@@ -1154,10 +1219,10 @@ fn push_clipped_text(
         // Shrink to fit rather than overflowing the row — the name-row
         // stand-in only; the description wraps through `description_layout`.
         let scale = (scale * max_w / w).max(0.4);
-        text::hud_item_text(r, lookups, x, y, scale, color, text);
+        hud_item_text_shadow(r, lookups, x, y, scale, color, text);
         return;
     }
-    text::hud_item_text(r, lookups, x, y, scale, color, text);
+    hud_item_text_shadow(r, lookups, x, y, scale, color, text);
 }
 
 /// The description's wrap + vertical clamp (`UIAchievementListItem.cs:

@@ -4922,6 +4922,7 @@ pub(crate) mod front_flow_tests {
             issue_indicator: ui::reports::IssueIndicator::default(),
             achievements_scroll_drag: None,
             achievements_back_sounded: false,
+            achievements_back_faded: false,
             achievements_handle_hover: false,
             notifications: ui::notifications::NotificationsTracker::default(),
             emotes: crate::emotes::EmoteSystem::default(),

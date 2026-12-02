@@ -929,8 +929,8 @@ pub fn draw_hud(
         &journey::JourneyMenu,
         &crate::research::ResearchTracker,
         &crate::creative::CreativePowers,
-        // (windSpeedTarget, cloudAlpha, maxRaining)
-        (f32, f32, f32),
+        // (windSpeedCurrent, windSpeedTarget, cloudAlpha, maxRaining)
+        (f32, f32, f32, f32),
     )>,
     // `Player.CurrentLoadoutIndex` (`Player.cs:3207`) — the equipment-slot
     // palette + the loadout buttons' active frame.
@@ -1806,7 +1806,7 @@ pub fn draw_hud(
     // panel never coexists — opening the powers menu closes crafting,
     // `CreativeUI.cs:206`).
     let mut journey_hover: Option<journey::Hover> = None;
-    if let Some((jm, tracker, powers, (wind_target, cloud_alpha, max_raining))) = journey {
+    if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining))) = journey {
         journey_hover = Some(journey::draw(
             r,
             lookups,
@@ -1817,6 +1817,7 @@ pub fn draw_hud(
             powers,
             inventory_open,
             pulse,
+            wind_current,
             wind_target,
             cloud_alpha,
             max_raining,

@@ -4580,6 +4580,7 @@ impl App {
                                         &self.research,
                                         &self.creative_powers,
                                         (
+                                            wind.speed_current,
                                             wind.speed_target,
                                             rain.cloud_alpha(),
                                             rain.max_raining(),
@@ -4837,6 +4838,8 @@ impl App {
                             menu.is_some() || front.is_some(),
                             self.mouse_text_color,
                             self.achievements_scroll_drag.is_some(),
+                            self.achievements_handle_hover,
+                            self.achievements_back_faded,
                         );
                     }
                     // `UIDebugCommandsList` (W4-d85 row 7): the same overlay

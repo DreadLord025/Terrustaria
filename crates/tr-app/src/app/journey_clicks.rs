@@ -142,15 +142,22 @@ impl App {
             j::tick_animation(&mut self.journey, research_page, rng, &mut play);
         }
         // `descriptionText_OnUpdate`'s forget (`:409-412`): a non-air cursor
-        // clears the remembered numbers every update.
+        // clears the remembered numbers every update; a non-air SLOT does the
+        // same at `:425` (before the live numbers print).
         if self.mouse_item.count > 0 {
             self.journey.remembered = (0, 0, 0);
+        } else if self.journey.sacrifice.count > 0 {
+            self.journey.remembered = (0, 0, 0);
+        }
+        // `UITextBox._frameCount++` while the ticker shows (`UITextBox.cs:95`).
+        if self.journey.search_writing {
+            self.journey.caret_frames = self.journey.caret_frames.wrapping_add(1);
         }
         // The toggle button's stateful tick (`DoStatefulTickSound`,
         // `CreativeUI.cs:171`): sound 12 on the hover-enter edge.
         let (sw, sh) = self.screen_size();
-        let (ts, ps) = j::sheet_sizes(&self.lookups);
-        let l = j::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps);
+        let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
+        let l = j::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
         let hovered = crate::ui::in_rect(self.mouse_pos, l.toggle);
         if hovered && !self.journey.toggle_hovered {
             self.audio.play("Menu_Tick");
@@ -164,6 +171,22 @@ impl App {
                 self.audio.play("Menu_Tick");
             }
             self.journey.hovered_button = button;
+        }
+        // The slider labels' `Button_OnMouseOver` edge (sound 12).
+        let label = self.journey_slider_label_at(&l);
+        if label != self.journey.hovered_slider_label {
+            if label >= 0 {
+                self.audio.play("Menu_Tick");
+            }
+            self.journey.hovered_slider_label = label;
+        }
+        if self.journey.category != j::CATEGORY_DUPLICATION {
+            // Leaving the page destroys the search/filter/scroll elements, so
+            // their hover latches restart on re-entry.
+            self.journey.hovered_filter = -1;
+            self.journey.search_button_hovered = false;
+            self.journey.search_cancel_hovered = false;
+            self.journey.scroll_hover = false;
         }
         // The duplication grid's hover (`UICreativeItemGrid.cs:22-29`): the
         // hovered cell clears its newly-researched status; the scrollbar
@@ -191,6 +214,45 @@ impl App {
                     self.journey.scroll_drag = None;
                 }
             }
+            // `UIScrollbar.DrawSelf`'s handle hover update (`:113-120`): the
+            // truncated-pointer handle hit-test + the sound-12 edge.
+            let cols = j::grid_cols(l.list);
+            let view = l.list[3];
+            let max_view = j::grid_height(items.len(), cols).max(view);
+            let (hover, edge) = crate::ui::panel::scrollbar_hover_tick(
+                l.scrollbar,
+                view,
+                max_view,
+                self.journey.scroll,
+                self.mouse_pos,
+                self.journey.scroll_hover,
+            );
+            if edge {
+                self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
+            }
+            self.journey.scroll_hover = hover;
+            // `button_OnMouseOver` (`UICreativeItemsInfiniteFilteringOptions.cs:
+            // 75-78`) and the two `UIImageButton.MouseOver` overrides
+            // (`UIImageButton.cs:58-62`): sound 12 on each hover-enter edge.
+            let filter = j::filter_hit(&l, self.mouse_pos)
+                .map(|i| i as i32)
+                .unwrap_or(-1);
+            if filter != self.journey.hovered_filter {
+                if filter >= 0 {
+                    self.audio.play("Menu_Tick");
+                }
+                self.journey.hovered_filter = filter;
+            }
+            let button = crate::ui::in_rect(self.mouse_pos, j::search_button_rect(&l));
+            if button && !self.journey.search_button_hovered {
+                self.audio.play("Menu_Tick");
+            }
+            self.journey.search_button_hovered = button;
+            let cancel = crate::ui::in_rect(self.mouse_pos, j::search_cancel_rect(&l));
+            if cancel && !self.journey.search_cancel_hovered {
+                self.audio.play("Menu_Tick");
+            }
+            self.journey.search_cancel_hovered = cancel;
         }
         // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
         // the left button holds over the bar, the value follows the pointer.
@@ -288,6 +350,50 @@ impl App {
         }
     }
 
+    /// The hovered creative slider label (0/1/2) for the `Button_OnMouseOver`
+    /// sound edge (`CreativePowers.cs:953-957`); -1 none. Uses the same
+    /// measured-rect fallbacks as the click path.
+    fn journey_slider_label_at(&self, l: &j::Layout) -> i32 {
+        let (panel, labels): ([f32; 4], [String; 3]) = match (self.journey.category, self.journey.time_sub, self.journey.weather_sub, self.journey.personal_sub) {
+            (j::CATEGORY_TIME, 1, _, _) => (
+                j::time_slider_panel(l),
+                ["x24".into(), "x12".into(), "x1".into()],
+            ),
+            (j::CATEGORY_WEATHER, _, 1, _) => (
+                j::weather_slider_panel(l),
+                [
+                    crate::lang::text("CreativePowers.WindWest"),
+                    crate::lang::text("CreativePowers.WindNone"),
+                    crate::lang::text("CreativePowers.WindEast"),
+                ],
+            ),
+            (j::CATEGORY_WEATHER, _, 2, _) => (
+                j::weather_slider_panel(l),
+                [
+                    crate::lang::text("CreativePowers.WeatherMonsoon"),
+                    crate::lang::text("CreativePowers.WeatherDrizzle"),
+                    crate::lang::text("CreativePowers.WeatherClearSky"),
+                ],
+            ),
+            (j::CATEGORY_PERSONAL, _, _, 1) => (
+                j::spawn_slider_panel(l),
+                ["x10".into(), "x1".into(), "x0".into()],
+            ),
+            _ => return -1,
+        };
+        let sizes: [[f32; 2]; 3] = std::array::from_fn(|k| {
+            let w = crate::ui::text::ui_font_width(&self.lookups, &labels[k], 1.0)
+                .unwrap_or(8.0 * labels[k].len() as f32);
+            let h = crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0);
+            [w, h]
+        });
+        let rects = j::slider_label_rects(panel, sizes);
+        (0..3)
+            .find(|&k| crate::ui::in_rect(self.mouse_pos, rects[k]))
+            .map(|k| k as i32)
+            .unwrap_or(-1)
+    }
+
     /// The hovered strip button's global id: main 0..6, time 10..15,
     /// weather 20..23, personal 30..32; -1 none. (One button can be hovered
     /// at a time — the strips never overlap.)
@@ -324,8 +430,8 @@ impl App {
         let right = self.ui_right_press || self.place_down;
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
-        let (ts, ps) = j::sheet_sizes(&self.lookups);
-        let l = j::layout(screen, self.journey.enabled, ts, ps);
+        let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
+        let l = j::layout(screen, self.journey.enabled, ts, ps, pis);
         // The toggle button (`DrawToggleButton`, `CreativeUI.cs:153-170`):
         // the press edge flips the menu, hovered or not enabled.
         if left && crate::ui::in_rect(self.mouse_pos, l.toggle) {
@@ -898,9 +1004,13 @@ impl App {
             return false;
         }
         let (sw, sh) = self.screen_size();
-        let (ts, ps) = j::sheet_sizes(&self.lookups);
-        let l = j::layout(Vec2::new(sw, sh), true, ts, ps);
-        if !crate::ui::in_rect(self.mouse_pos, l.dup_panel) {
+        let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
+        let l = j::layout(Vec2::new(sw, sh), true, ts, ps, pis);
+        // `UserInterface.Update` dispatches to `GetElementAt`: only the list
+        // (or its grid child) consumes the wheel. The search bar and the
+        // scrollbar are panel children, so a wheel over them bubbles past the
+        // list (`UserInterface.cs:219-221`, `UIList.cs:107-114`).
+        if !crate::ui::in_rect(self.mouse_pos, l.list) {
             return false;
         }
         let items = j::grid_items(
@@ -913,11 +1023,11 @@ impl App {
         let cols = j::grid_cols(l.list);
         let view = l.list[3];
         let max_view = j::grid_height(items.len(), cols).max(view);
-        // The C# accumulator is 120 per notch (`Mouse.GetState`'s wheel
-        // delta); the port's achievements scroll uses the row pitch — the
-        // grid's pitch is 44.
-        self.journey.scroll =
-            (self.journey.scroll - notches as f32 * 44.0).clamp(0.0, (max_view - view).max(0.0));
+        // `ViewPosition -= evt.ScrollWheelValue`: the raw XNA delta, 120 per
+        // notch (`PlayerInput` copies `ScrollWheelValue - Old`).
+        self.journey.scroll = (self.journey.scroll
+            - notches as f32 * crate::ui::char_select::WHEEL_STEP)
+            .clamp(0.0, (max_view - view).max(0.0));
         true
     }
 
@@ -961,8 +1071,8 @@ mod tests {
 
     fn lay(app: &App) -> j::Layout {
         let (sw, sh) = app.screen_size();
-        let (ts, ps) = j::sheet_sizes(&app.lookups);
-        j::layout(Vec2::new(sw, sh), app.journey.enabled, ts, ps)
+        let (ts, ps, pis) = j::sheet_sizes(&app.lookups);
+        j::layout(Vec2::new(sw, sh), app.journey.enabled, ts, ps, pis)
     }
 
     fn centre(rect: [f32; 4]) -> Vec2 {
@@ -1159,7 +1269,8 @@ mod tests {
         let l = lay(&app);
         app.mouse_pos = centre(l.list);
         assert!(app.journey_wheel(-3));
-        assert_eq!(app.journey.scroll, 132.0);
+        // One notch is the raw XNA `ScrollWheelValue` delta, 120 (`:107-114`).
+        assert_eq!(app.journey.scroll, 360.0);
         assert!(app.journey_wheel(10));
         assert_eq!(app.journey.scroll, 0.0, "clamped at the top");
     }
