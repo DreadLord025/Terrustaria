@@ -1319,6 +1319,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_Head_Boss_38",
         "NPC_Head_Boss_39",
         "Heart",
+        // `TextureAssets.Heart2` (`AssetInitializer.cs`): the gold Life-Fruit
+        // hearts beyond the 400 base max (`ClassicPlayerResourcesDisplaySet.
+        // DrawLife`, `:112-119`).
+        "Heart2",
         "Bubble",
         // `TextureAssets.Flame` (`AssetInitializer.cs:496`): the lava-budget
         // meter's flame (`Main.DrawInterface_Resources_Breath`, `Main.cs:43511`).
@@ -3993,6 +3997,9 @@ pub struct Lookups {
     /// `Logo` (menu title) as UV plus native size.
     pub logo: Option<([f32; 4], f32, f32)>,
     pub ui_heart: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Heart2` (`Images/Heart2`): the gold hearts drawn for
+    /// every Life-Fruit heart (`ClassicPlayerResourcesDisplaySet.cs:112-119`).
+    pub ui_heart2: Option<tr_render::SheetRect>,
     pub ui_bubble: Option<tr_render::SheetRect>,
     /// `TextureAssets.Flame` (`Images/Flame`, `AssetInitializer.cs:496`): the
     /// lava-budget meter's flame (`Main.DrawInterface_Resources_Breath`,
@@ -4671,6 +4678,7 @@ impl Lookups {
             moon_explosion: MOON_EXPLOSION_SHEETS.map(|name| atlas.sheet(name).copied()),
             sunflare_lens: SUNFLARE_LENS_SHEETS.map(|name| atlas.sheet(name).copied()),
             ui_heart: atlas.sheet("Heart").copied(),
+            ui_heart2: atlas.sheet("Heart2").copied(),
             ui_bubble: atlas.sheet("Bubble").copied(),
             ui_flame: atlas.sheet("Flame").copied(),
             ui_health_bar1: atlas.sheet("HealthBar1").copied(),

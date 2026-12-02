@@ -979,7 +979,9 @@ pub fn draw_hud(
     // cache linger. `icon_enabled` is `Player.cursorItemIconEnabled`; the
     // union's duplicate `_icon_cache_linger` alias was folded into the
     // canonical `icon_cache` above (the same `(kind, time)` pair, `:45063`).
-    icon_enabled: bool,
+    // K10-1: the gate now lives inside `interact_icon::draw`, so `draw_hud`
+    // itself no longer reads it.
+    _icon_enabled: bool,
     // W4-g86 research/244 phase 1 — the layer-40 ID override's state:
     // `Player.cursorItemIconID/Text/Push/Reversed` (`Player.cs:1852-1858`).
     // `(id, push, reversed, text)` — the C# field order of the draw reads
@@ -996,6 +998,12 @@ pub fn draw_hud(
     emote_local_id: u32,
     emote_remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     emote_projectiles: &crate::projectile::ProjectilePool,
+    // K10-7: `fancy UIs` (achievements / debug screens) are drawn by
+    // `IngameFancyUI` AFTER the interface and re-paint the cursor last
+    // (`IngameFancyUI.cs:220-223`). When the caller owns that later cursor
+    // pass it sets this so the layer-36 draw is skipped here (otherwise the
+    // cursor would be composited under the fancy screen).
+    suppress_cursor: bool,
 ) {
     // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
     // overheads draw under `UIScaleMatrix` before the combat text — the
@@ -1212,8 +1220,11 @@ pub fn draw_hud(
         // (`Main.cs:46148-46158`) returns false for it, stopping the layer loop
         // before layer 36's cursor. `IngameFancyUI.Draw` draws the cursor itself
         // after the state (`IngameFancyUI.cs:220-223`, `Main.DrawCursor`), so the
-        // early return must not skip the cursor pass.
-        cursor::draw(r, lookups, cursor_state, mouse_pos);
+        // early return must not skip the cursor pass. K10-7: unless the caller
+        // owns the later fancy-UI cursor pass.
+        if !suppress_cursor {
+            cursor::draw(r, lookups, cursor_state, mouse_pos);
+        }
         return;
     }
 
@@ -1373,10 +1384,13 @@ pub fn draw_hud(
         // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:41154`).
         chrome::draw_page_icons(r, lookups, screen, equip_page, num20 - 32.0, mouse_pos);
         // `Main.DrawDefenseCounter(num39, num40)` (`Main.cs:41421-41424`): drawn
-        // beside the last accessory row, only on the equipment pages. Defence is
-        // `Player.statDefense`, not modelled yet, so a fresh character's 0.
+        // beside the last accessory row, only on the equipment pages.
+        // `Player.statDefense` (accessory + buff systems, `Main.cs:42115`).
         if let Some((dx, dy)) = hit.defense_anchor {
-            chrome::draw_defense_counter(r, lookups, dx, dy, 0, 0.85);
+            // `Main.cs:42115`: `int statDefense = Main.player[Main.myPlayer].
+            // statDefense` — the accessory/buff-computed value, not a literal.
+            let defense = player.map_or(0, |p| p.stat_defense);
+            chrome::draw_defense_counter(r, lookups, dx, dy, defense, 0.85);
         }
         // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`) is drawn
         // only inside `Main.InGuideCraftMenu && !NewCraftingUI.Visible`
@@ -1823,18 +1837,19 @@ pub fn draw_hud(
             player,
         ));
     }
-    // Selected item name, centred on x=236 at y=0 like the original
-    // (`GUIHotbarDrawInner`, `Main.cs:43593-43595`): `FontAssets.MouseText` at
-    // scale 1, tinted `Color(Main.mouseTextColor x4)` — no shadow pass.
-    // `Main.DrawInterface_30_Hotbar`'s selected-item name (layer 30) is skipped
-    // by the same layer-11 stop as the row above.
-    let item = &inventory[selected.min(HOTBAR - 1)];
-    if item.count > 0 && !inventory_open && !options_window_open {
-        // `Lang.GetItemNameValue` via the `ItemName.<const>` key.
-        let label = crate::lang::item_name(item.kind);
-        let tw = text::hud_text_width(r, lookups, &label, 1.0);
-        let t = pulse.text;
-        text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
+    // K10-3: the selected-item name (`Main.DrawInterface_30_Hotbar` layer 30)
+    // is drawn ONCE, in the closed-hotbar arm above
+    // (`GUIHotbarDrawInner`, `Main.cs:43593-43595`). The duplicate
+    // unconditional block that used to sit here is gone.
+    //
+    // K10-2: the cursor is interface layer 36 (`Main.cs:44889`), BEFORE the
+    // carried mouse item at layer 38 (`:44899`) and the layer-40 interact
+    // icon — so the hand never paints over the item it carries. The old
+    // cursor block at the HUD tail (after 38/40) is moved here.
+    if !suppress_cursor {
+        if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
+            cursor::draw(r, lookups, cursor_state, mouse_pos);
+        }
     }
 
     // `Main.mouseItem`: `DrawInterface_38_MouseCarriedObject` (`Main.cs:45173-45195`)
@@ -1881,20 +1896,28 @@ pub fn draw_hud(
     // the held tool's cursor icon while a tile-interaction gate arms
     // `cursorItemIconEnabled` (the paint-tool gates), plus the paint
     // preview riding it (`TryGetAmmo`'s brush/roller arm through
-    // `item::paint_tool_preview`).
-    interact_icon::draw(
-        r,
-        lookups,
-        inventory,
-        equip,
-        selected,
-        player,
-        world,
-        mouse_item,
-        [mouse_pos.x, mouse_pos.y],
-        pulse.cursor_scale,
-        icon_cache,
-    );
+    // `item::paint_tool_preview`). K10-1: this is the ONE layer-40 pass —
+    // the old inline sprite compose was dropped, and the
+    // `HoveringOverAnNPC || mouseInterface` gate is applied here.
+    if !icon_suppressed {
+        let (icon_id, icon_push, icon_reversed, _icon_text) = icon_override;
+        interact_icon::draw(
+            r,
+            lookups,
+            inventory,
+            equip,
+            selected,
+            player,
+            world,
+            mouse_item,
+            [mouse_pos.x, mouse_pos.y],
+            pulse.cursor_scale,
+            icon_cache,
+            icon_id,
+            icon_push,
+            icon_reversed,
+        );
+    }
 
     // Boss bar: `BigProgressBarHelper.DrawFancyBar` (`BigProgressBarHelper.cs:25-57`,
     // the 4-arg overload via `CommonBossBigProgressBar`) — the 456x22 bar at the
@@ -2232,13 +2255,7 @@ pub fn draw_hud(
         }
     }
 
-    // `Main.DrawPendingMouseText()` then `Main.DrawCursor(...)` are the last
-    // things `Main.DrawInterface` draws (`Main.cs:44939`); the OS pointer is
-    // hidden while the vanilla `Cursor_0` is on screen. The override arm
-    // (`Main.cs:45269-45310`) replaces the normal cursor while an id is lit.
-    if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-        cursor::draw(r, lookups, cursor_state, mouse_pos);
-    }
+    // (K10-2: the cursor is drawn at layer 36 above, before the mouse item.)
 
     // `DrawInterface_39_MouseOver` -> `DrawMouseOver`'s sign arm
     // (`Main.cs:44904-44908`, `:42940-42986`): the hovered sign's text
@@ -2286,50 +2303,13 @@ pub fn draw_hud(
             ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box),
         );
     }
+    // K10-1: the layer-40 ICON is drawn exactly once, by
+    // `interact_icon::draw` above (the old inline sprite compose here drew
+    // the same icon a second time). Only the `cursorItemIconText` arm
+    // (`Main.cs:45102-45105`) remains inline — the container/dresser hover
+    // NAME.
     if !icon_suppressed {
-        let (icon_id, icon_push, icon_reversed, icon_text) = icon_override;
-        let held_kind = inventory[selected.min(INV - 1)].kind;
-        if let Some(kind) = interact_icon_kind(
-            icon_enabled,
-            icon_id,
-            held_kind,
-            // `MouseDisplayItem.IsAir` (`Main.cs:2955-2965` → `Item.cs:385`:
-            // `type <= 0 || stack <= 0`; the FakeCursorItem arm has no port
-            // — the gamepad stand-in cursor, parked).
-            mouse_item.kind == 0 || mouse_item.count == 0,
-            // The linger's own gate (`:45063`): `mouseItem.type < 1`.
-            mouse_item.kind < 1,
-            icon_cache,
-        ) {
-            if let Some((uv, iw, ih)) = lookups.item_icon(kind) {
-                let s = pulse.cursor_scale;
-                // `:45089` — `num3 = 10 + cursorItemIconPush`.
-                let off = 10.0 + icon_push as f32;
-                let center = [
-                    mouse_pos.x + off + iw * s * 0.5,
-                    mouse_pos.y + off + ih * s * 0.5,
-                ];
-                let w = iw * s;
-                let h = ih * s;
-                // `:45083-45086` — Reversed mirrors the UV quad
-                // (`SpriteEffects.FlipHorizontally`, the player_layers.rs
-                // mirror precedent).
-                let uv = if icon_reversed {
-                    [uv[2], uv[1], uv[0], uv[3]]
-                } else {
-                    uv
-                };
-                r.push_ui_sprite(
-                    [center[0] - w * 0.5, center[1] - h * 0.5],
-                    [w, h],
-                    uv,
-                    [1.0; 4],
-                );
-            }
-        }
-        // `:45102-45105` — `cursorItemIconText != ""` → MouseText(Text, 0, 0)
-        // (the container/dresser hover NAME; no feed arms Text yet, the
-        // clear-quad keeps it "").
+        let (_icon_id, _icon_push, _icon_reversed, icon_text) = icon_override;
         if !icon_text.is_empty() {
             tooltip::draw_mouse_text(r, lookups, mouse_pos, icon_text, screen, pulse);
         }
@@ -2442,6 +2422,10 @@ pub struct ShopTooltipState<'a> {
 /// the live flag; `mouse_kind_air` is the linger's own `mouseItem.type < 1`
 /// (`:45063` — kind only, so an empty stack of a real kind passes IsAir but
 /// REFUSES the linger).
+// K10-1: the production layer-40 selection now lives in
+// `interact_icon::draw`; this helper is kept as the witness of the
+// override/linger maths.
+#[cfg(test)]
 pub(crate) fn interact_icon_kind(
     icon_enabled: bool,
     icon_id: i32,

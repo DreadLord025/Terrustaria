@@ -113,6 +113,14 @@ pub fn draw(
     draw_mana(r, lookups, screen, p, pulse);
 }
 
+/// `ClassicPlayerResourcesDisplaySet.cs:44-48`: `num2 = (statLifeMax - 400) /
+/// 5`, floored at 0 — the number of gold `Heart2` draws at the head of the
+/// heart row (`:112-119`). Integer division truncates toward zero exactly
+/// like the C#.
+pub(crate) fn gold_heart_count(life_max: i32) -> i32 {
+    ((life_max - 400) / 5).max(0)
+}
+
 /// `ClassicPlayerResourcesDisplaySet.DrawLife` (lines 33-123).
 fn draw_life(
     r: &mut SpriteRenderer,
@@ -127,6 +135,12 @@ fn draw_life(
     let Some(heart_uv) = lookups.hud_uv(lookups.ui_heart.as_ref()) else {
         return;
     };
+    // `TextureAssets.Heart2` (`ClassicPlayerResourcesDisplaySet.cs:112-119`):
+    // the gold Life-Fruit heart. Vanilla draws it with the SAME source rect /
+    // geometry as `Heart` (`:115`), so only the texture changes.
+    let heart2_uv = lookups
+        .hud_uv(lookups.ui_heart2.as_ref())
+        .unwrap_or(heart_uv);
     let heart_w = heart_rect.width as f32;
     let heart_h = heart_rect.height as f32;
     // `new Color(Main.mouseTextColor, ..., Main.mouseTextColor)` (line 37).
@@ -136,10 +150,7 @@ fn draw_life(
     // `statLifeMax` and `statLifeMax2` both map to `p.max_hp` (the port has no separate
     // base/bonus max). Lines 43-59:
     let life_max = p.max_hp;
-    let mut num2 = (life_max - 400) / 5;
-    if num2 < 0 {
-        num2 = 0;
-    }
+    let mut num2 = gold_heart_count(life_max);
     let mut life_per_heart = 20.0f32; // UIDisplay_LifePerHeart (line 38)
     if num2 > 0 {
         // `num` (line 51) only feeds the `(statLifeMax2-statLifeMax)/num` term, which is
@@ -209,7 +220,16 @@ fn draw_life(
         let pos = [center[0] - size[0] / 2.0, center[1] - size[1] / 2.0];
         let t = num4 as f32 / 255.0;
         // `a = (int)(num4 * 0.9)` (line 109).
-        r.push_ui_sprite(pos, size, heart_uv, [t, t, t, t * 0.9]);
+        // `if (num2 > 0) { num2--; Draw(Heart2) } else Draw(Heart)`
+        // (`:112-119`): the first `num2` hearts are the gold Life-Fruit
+        // hearts, the remainder the red base hearts.
+        let uv = if num2 > 0 {
+            num2 -= 1;
+            heart2_uv
+        } else {
+            heart_uv
+        };
+        r.push_ui_sprite(pos, size, uv, [t, t, t, t * 0.9]);
     }
 }
 
@@ -440,6 +460,23 @@ mod tests {
         assert_eq!(mana_star_count(0), 0);
         assert_eq!(mana_star_count(-10), 0);
         assert_eq!(mana_star_count(40), 2);
+    }
+
+    /// K10-5 (`ClassicPlayerResourcesDisplaySet.cs:44-48`): 400 HP is the
+    /// red-heart ceiling; every 5 HP of Life Fruit above it adds one gold
+    /// `Heart2` draw, and a base character gets none.
+    #[test]
+    fn life_fruit_adds_gold_heart2_draws() {
+        assert_eq!(gold_heart_count(100), 0);
+        assert_eq!(gold_heart_count(400), 0, "the base max");
+        assert_eq!(gold_heart_count(405), 1);
+        assert_eq!(gold_heart_count(420), 4);
+        assert_eq!(gold_heart_count(500), 20, "500 HP = a full gold row");
+        assert_eq!(
+            gold_heart_count(600),
+            40,
+            "600 HP leaves 20 gold available after the 20 drawn hearts"
+        );
     }
 }
 

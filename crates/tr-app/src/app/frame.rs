@@ -320,7 +320,11 @@ impl App {
         let minimap_live = self.settings.map_enabled
             && self.map.as_ref().is_some_and(|m| !m.open)
             && self.map_style == 1;
-        let m_h = ui::minimap::main_m_h(minimap_live, screen.y);
+        // `Main.screenHeight` is the LOGICAL height after
+        // `PlayerInput.SetZoom_UI` (`original / Main.UIScale`), so the `+600`
+        // push-up clamp must divide by the applied UI scale (K10-6).
+        let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);
+        let m_h = ui::minimap::main_m_h(minimap_live, hud_h);
 
         // `FocusHelper.cs:160-163`: while the focused window draws the game's own
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
