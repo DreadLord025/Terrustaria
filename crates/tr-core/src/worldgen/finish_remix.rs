@@ -205,7 +205,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, streams: &mut 
     if !flags.contains(SeedFlags::REMIX) {
         return;
     }
-    let mut rng = streams.pass_rng("FinishRemixWorld");
+    let mut rng = streams.pass_rng();
     // The tree bridge (the module note): one UnifiedRandom seeded from the
     // host stream, shared by every AddTrees growth call.
     let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);

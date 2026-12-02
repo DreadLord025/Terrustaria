@@ -507,7 +507,7 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, streams: &mut Stream
     if flags.contains(SeedFlags::SKYBLOCK) || !flags.contains(SeedFlags::NOT_THE_BEES) {
         return;
     }
-    let mut rng = streams.pass_rng("NotTheBees");
+    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
     let lava_line = gv.lava_line;
     let remix = flags.contains(SeedFlags::REMIX);
@@ -1156,7 +1156,7 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, streams: &mut
     if !flags.contains(SeedFlags::NOT_THE_BEES) || flags.contains(SeedFlags::SKYBLOCK) {
         return;
     }
-    let mut rng = streams.pass_rng("FinishNotTheBees");
+    let mut rng = streams.pass_rng();
     // The tree-growth bridge (the module note): one UnifiedRandom seeded from
     // the host stream, shared by the surface strip + OverGrownDungeon.
     let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);

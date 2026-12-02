@@ -50,7 +50,7 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
     let runner_opts = TileRunnerOpts::for_world(world);
     let world_surface = world.world_surface;
     let count = (world.width as f64 * 0.1) as i32;
-    let mut rng = streams.pass_rng("DigExtraHoles");
+    let mut rng = streams.pass_rng();
     for _ in 0..count {
         let i = rng.range(50, world.width - 50);
         let j = rng.range(50, world.height - 50);
@@ -157,12 +157,12 @@ mod tests {
         let mut classic = solid_world(512, 512);
         let before = classic.tiles.clone();
         let mut streams = super::super::pipeline::Streams::new(seed);
-        let untouched = streams.pass_rng("DigExtraHoles");
+        let untouched = streams.pass_rng();
         run(&mut classic, &mut streams, &opts);
         assert_eq!(classic.tiles, before, "the classic world is untouched");
         // The pass stream advanced not at all: re-deriving it from the seed
         // yields the same state as the stream the untouched call left.
-        let after = streams.pass_rng("DigExtraHoles");
+        let after = streams.pass_rng();
         let mut expected = untouched;
         let mut got = after;
         for _ in 0..8 {

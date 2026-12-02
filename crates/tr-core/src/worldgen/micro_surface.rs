@@ -43,7 +43,7 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
         // `DoSurfaceIsDesert` runs from the Final Cleanup head
         // (`:22146-22149`, `cleanup::final_cleanup`) on a fresh
         // `pass_rng("DoSurfaceIsDesert")` copy — same draws, earlier slot.
-        surface_is_desert_finish(world, &mut streams.pass_rng("DoSurfaceIsDesertFinish"), micro);
+        surface_is_desert_finish(world, &mut streams.pass_rng(), micro);
     }
     if micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE) {
         surface_is_in_space(world);
@@ -58,29 +58,29 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
         // 12477`) needs the step seam + a continuing stream — the documented
         // follow-up (research/12j-g42).
         if !micro.contains(MicroSeedFlags::NO_SURFACE) {
-            let mut rng = streams.pass_rng("DoSurfaceIsMushrooms");
+            let mut rng = streams.pass_rng();
             surface_is_mushrooms(world, &mut rng);
             surface_is_mushrooms(world, &mut rng);
         }
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
-        world_is_frozen(world, &mut streams.pass_rng("DoWorldIsFrozen"), micro, active);
-        world_is_frozen_finish(world, &mut streams.pass_rng("DoWorldIsFrozenFinish"));
+        world_is_frozen(world, &mut streams.pass_rng(), micro, active);
+        world_is_frozen_finish(world, &mut streams.pass_rng());
     }
     if micro.contains(MicroSeedFlags::NO_INFECTION) {
         no_infection(world, micro);
     }
     if micro.contains(MicroSeedFlags::HALLOW_ON_THE_SURFACE) {
-        hallow_on_the_surface(world, &mut streams.pass_rng("DoHallowOnSurface"), micro);
+        hallow_on_the_surface(world, &mut streams.pass_rng(), micro);
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_INFECTED) {
-        world_is_infected(world, &mut streams.pass_rng("DoWorldIsInfected"), micro, opts);
+        world_is_infected(world, &mut streams.pass_rng(), micro, opts);
     }
     if micro.contains(MicroSeedFlags::START_IN_HARDMODE) {
         start_in_hardmode(world, opts);
     }
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
-        poo_everywhere(world, &mut streams.pass_rng("DoPooEverywhere"), micro, active);
+        poo_everywhere(world, &mut streams.pass_rng(), micro, active);
     }
 }
 
@@ -413,7 +413,7 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     // stream.
     let drunk = opts.flags.contains(SeedFlags::DRUNK);
     let crimson_left = if drunk {
-        let mut reset = super::pipeline::Streams::new(opts.seed).pass_rng("Reset");
+        let mut reset = super::pipeline::Streams::new(opts.seed).pass_rng();
         reset.range(0, 2) == 1
     } else {
         false

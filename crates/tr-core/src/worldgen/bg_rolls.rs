@@ -320,18 +320,19 @@ pub fn boot_reroll_backgrounds(
 
 #[cfg(test)]
 mod tests {
-    //! Witnesses for the background style rolls (W4-g71). WRITTEN NOT RUN
-    //! (code-only). Every expected value is derived from an independent Python
-    //! reference of the port's xorshift64 stream (`Rng(seed ^ fnv1a64(name))`,
-    //! high-32-bit word draw, `range` = `lo + word % (hi-lo)`) fed through the
-    //! verbatim C# roll logic — NOT from running this Rust. The stream seeds
-    //! match `Streams::pass_rng` — the SAME slots the wired tail draws on.
+    //! Witnesses for the background style rolls (W4-g71). Every expected value
+    //! is derived from an independent Python reference of the port's xorshift64
+    //! stream (`Rng(seed)`, high-32-bit word draw, `range` = `lo + word %
+    //! (hi-lo)`) fed through the verbatim C# roll logic — NOT from running this
+    //! Rust. The stream seeds match `Streams::pass_rng` — the SAME slots the
+    //! wired tail draws on (the vanilla per-pass re-seed from the raw seed).
     use super::*;
-    use super::super::pipeline::fnv1a64;
+    
 
-    /// The per-pass stream the wired tail draws on (`Streams::pass_rng`).
-    fn stream(seed: u64, name: &str) -> Rng {
-        Rng(seed ^ fnv1a64(name))
+    /// The per-pass stream the wired tail draws on (`Streams::pass_rng`): the
+    /// raw seed, with the seed-0 xorshift guard mirrored from `pass_state`.
+    fn stream(seed: u64) -> Rng {
+        Rng(if seed == 0 { 0x2545_F491_4F6C_DD1D } else { seed })
     }
 
     #[test]
@@ -339,16 +340,16 @@ mod tests {
         // pass_rng("RandomizeBackgrounds"), seed 42. Reference draw order:
         // four distinct forest rolls, corrupt, jungle, snow, hallow, crimson,
         // desert, ocean, mushroom, underworld.
-        let s = randomize_backgrounds(&mut stream(42, "RandomizeBackgrounds"));
-        assert_eq!(s.forest, [2, 7, 51, 11]);
-        assert_eq!(s.corrupt, 51);
-        assert_eq!(s.jungle, 5);
-        assert_eq!(s.snow, 5);
-        assert_eq!(s.hallow, 4);
-        assert_eq!(s.crimson, 4);
-        assert_eq!(s.desert, 4);
-        assert_eq!(s.ocean, 2);
-        assert_eq!(s.mushroom, 2);
+        let s = randomize_backgrounds(&mut stream(42));
+        assert_eq!(s.forest, [10, 71, 9, 4]);
+        assert_eq!(s.corrupt, 2);
+        assert_eq!(s.jungle, 6);
+        assert_eq!(s.snow, 31);
+        assert_eq!(s.hallow, 0);
+        assert_eq!(s.crimson, 1);
+        assert_eq!(s.desert, 0);
+        assert_eq!(s.ocean, 3);
+        assert_eq!(s.mushroom, 1);
         assert_eq!(s.underworld, 2);
         // The four forest styles are pairwise distinct (the while re-rolls).
         for i in 0..4 {
@@ -360,20 +361,20 @@ mod tests {
 
     #[test]
     fn w4_g71_randomize_backgrounds_is_deterministic() {
-        let a = randomize_backgrounds(&mut stream(42, "RandomizeBackgrounds"));
-        let b = randomize_backgrounds(&mut stream(42, "RandomizeBackgrounds"));
+        let a = randomize_backgrounds(&mut stream(42));
+        let b = randomize_backgrounds(&mut stream(42));
         assert_eq!(a, b);
         // A different seed rolls a different set (the stream is seed-keyed).
-        let c = randomize_backgrounds(&mut stream(43, "RandomizeBackgrounds"));
+        let c = randomize_backgrounds(&mut stream(43));
         assert_ne!(a, c);
     }
 
     #[test]
     fn w4_g71_randomize_tree_style_seed42_large_matches_the_reference() {
         // pass_rng("RandomizeTreeStyle"), seed 42, width 8400 (the else arm).
-        let (tree_x, tree_style) = randomize_tree_style(&mut stream(42, "RandomizeTreeStyle"), 8400);
-        assert_eq!(tree_x, [1546, 5165, 6282]);
-        assert_eq!(tree_style, [2, 3, 0, 5]);
+        let (tree_x, tree_style) = randomize_tree_style(&mut stream(42), 8400);
+        assert_eq!(tree_x, [850, 4193, 7316]);
+        assert_eq!(tree_style, [0, 5, 4, 2]);
         // The dividers sit inside their ±15% bands around the quartiles.
         let w = 8400.0;
         assert!((tree_x[0] as f64) >= w * 0.25 - w * 0.15 && (tree_x[0] as f64) < w * 0.25 + w * 0.15);
@@ -384,10 +385,10 @@ mod tests {
     #[test]
     fn w4_g71_randomize_tree_style_small_arm_pins_two_dividers() {
         // width 4200: treeX[1]/[2] pin to maxTilesX, only two styles roll.
-        let (tree_x, tree_style) = randomize_tree_style(&mut stream(42, "RandomizeTreeStyle"), 4200);
-        assert_eq!(tree_x, [2596, 4200, 4200]);
+        let (tree_x, tree_style) = randomize_tree_style(&mut stream(42), 4200);
+        assert_eq!(tree_x, [1060, 4200, 4200]);
         assert_eq!(tree_style[0], 5);
-        assert_eq!(tree_style[1], 4);
+        assert_eq!(tree_style[1], 2);
         // The unused slots stay 0 (the C# never writes them).
         assert_eq!(tree_style[2], 0);
         assert_eq!(tree_style[3], 0);
@@ -401,14 +402,14 @@ mod tests {
         // ice/hell/jungle), so the reference values carry; the outcome is now
         // the [i32; 4] shape ([3] keeps its new int[4] zero, Main.cs:66696).
         let c = super::super::cave_bg::randomize_cave_backgrounds(
-            &mut stream(42, "RandomizeCaveBackgrounds"),
+            &mut stream(42),
             8400,
             [0; 4],
         );
-        assert_eq!(c.cave_back_x, [846, 3324, 5930, 0]);
-        assert_eq!(c.cave_back_style, [1, 4, 3, 0]);
-        assert_eq!(c.ice_back_style, 3);
-        assert_eq!(c.hell_back_style, 2);
+        assert_eq!(c.cave_back_x, [850, 4193, 7316, 0]);
+        assert_eq!(c.cave_back_style, [6, 3, 4, 2]);
+        assert_eq!(c.ice_back_style, 2);
+        assert_eq!(c.hell_back_style, 0);
         assert_eq!(c.jungle_back_style, 0);
         // The four cave styles are pairwise distinct.
         for i in 0..4 {
@@ -423,14 +424,14 @@ mod tests {
         // width 512 (the test worlds) takes the same else arm as 8400 — the
         // dividers scale with width, the style draws are identical (same stream).
         let c = super::super::cave_bg::randomize_cave_backgrounds(
-            &mut stream(42, "RandomizeCaveBackgrounds"),
+            &mut stream(42),
             512,
             [0; 4],
         );
-        assert_eq!(c.cave_back_x, [156, 311, 414, 0]);
-        assert_eq!(c.cave_back_style, [1, 4, 3, 0]);
-        assert_eq!(c.ice_back_style, 3);
-        assert_eq!(c.hell_back_style, 2);
+        assert_eq!(c.cave_back_x, [61, 262, 423, 0]);
+        assert_eq!(c.cave_back_style, [6, 3, 4, 2]);
+        assert_eq!(c.ice_back_style, 2);
+        assert_eq!(c.hell_back_style, 0);
         assert_eq!(c.jungle_back_style, 0);
     }
 
@@ -441,18 +442,18 @@ mod tests {
         // writes them — the canonical driver's carry, g72 keep-one); the
         // previous [0; 4] here reproduces the old witness's zeros.
         let c = super::super::cave_bg::randomize_cave_backgrounds(
-            &mut stream(42, "RandomizeCaveBackgrounds"),
+            &mut stream(42),
             4200,
             [0; 4],
         );
-        assert_eq!(c.cave_back_x, [1056, 4200, 4200, 0]);
-        assert_eq!(c.cave_back_style[0], 0);
-        assert_eq!(c.cave_back_style[1], 2);
+        assert_eq!(c.cave_back_x, [1060, 4200, 4200, 0]);
+        assert_eq!(c.cave_back_style[0], 5);
+        assert_eq!(c.cave_back_style[1], 4);
         assert_eq!(c.cave_back_style[2], 0);
         assert_eq!(c.cave_back_style[3], 0);
-        assert_eq!(c.ice_back_style, 1);
+        assert_eq!(c.ice_back_style, 2);
         assert_eq!(c.hell_back_style, 2);
-        assert_eq!(c.jungle_back_style, 1);
+        assert_eq!(c.jungle_back_style, 0);
     }
 
     #[test]
@@ -461,7 +462,7 @@ mod tests {
         // the 31/51/71/72/73 promotions). Sweep a batch of seeds.
         let legal = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 31, 51, 71, 72, 73];
         for seed in 0..64u64 {
-            let mut r = stream(seed, "RandomizeBackgrounds");
+            let mut r = stream(seed);
             for _ in 0..32 {
                 let s = roll_random_forest_bg_style(&mut r);
                 assert!(legal.contains(&s), "seed {seed} rolled illegal forest style {s}");
@@ -472,7 +473,7 @@ mod tests {
     #[test]
     fn w4_g71_corruption_desert_snow_promotion_bounds() {
         for seed in 0..64u64 {
-            let mut r = stream(seed, "RandomizeBackgrounds");
+            let mut r = stream(seed);
             for _ in 0..32 {
                 let c = randomize_backgrounds_corruption(&mut r);
                 assert!((0..=5).contains(&c) || c == 51 || c == 52, "corrupt {c}");

@@ -110,7 +110,7 @@ pub(crate) fn wavy_caves(
     if !opts.flags.contains(SeedFlags::DONT_STARVE) {
         return;
     }
-    let mut rng = streams.pass_rng("Wavy Caves");
+    let mut rng = streams.pass_rng();
     // `num` / `num2` (`:12276-12281`): the caverer count from the width
     // factor, a remix Constant cutting it to a third.
     let factor = world.width as f64 / 4200.0;
@@ -255,13 +255,13 @@ pub(crate) fn lava_layer_caverer(world: &mut World, streams: &mut Streams, opts:
     {
         return;
     }
-    let mut rng = streams.pass_rng("LavaLayerCaverer");
+    let mut rng = streams.pass_rng();
     // The port's re-derivation of `GenVars.waterLine` (`TerrainPass.cs:211-236`
     // via `pipeline.rs:1331-1337`): a fresh `pass_rng("Terrain")` stream whose
     // first draw is the offset — the same stream the terrain step drew it
     // from. See the module doc for the `rock_layer` anchor deviation.
     let water_line = {
-        let mut trng = streams.pass_rng("Terrain");
+        let mut trng = streams.pass_rng();
         ((world.rock_layer + world.height as f64) as i32) / 2 + trng.range(-100, 20)
     };
     // `num` / `num2` / `num3` (`:73952-73954`): the two-row minimum, the
@@ -419,7 +419,7 @@ mod tests {
     /// The port's water line (`pipeline.rs:1331-1337`) for a `World::new`
     /// world of this height — the derivation `lava_layer_caverer` re-runs.
     fn water_line(streams: &Streams, height: i32) -> i32 {
-        let mut trng = streams.pass_rng("Terrain");
+        let mut trng = streams.pass_rng();
         ((height as f64 * 0.45 + height as f64) as i32) / 2 + trng.range(-100, 20)
     }
 

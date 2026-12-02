@@ -19,8 +19,8 @@
 /// The xorshift64 core: the 13/7/17 triple over a `u64` state.
 ///
 /// The tuple field is the raw state — the worldgen contract seeds each stream
-/// as a plain tuple construction (`Rng(seed ^ const)` for the three
-/// `pipeline::Streams`, `Rng(seed ^ fnv1a64(name))` per pass), so the
+/// as a plain tuple construction (`Rng(seed)` — the raw world seed, every pass
+/// re-seeded exactly like vanilla's `WorldGenerator.cs:497`), so the
 /// constructor stays a tuple and the field stays addressable.
 #[derive(Clone, Debug)]
 pub struct Xorshift64(pub u64);

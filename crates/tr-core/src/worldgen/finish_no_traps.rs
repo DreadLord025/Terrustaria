@@ -190,7 +190,7 @@ pub(crate) fn finish_no_traps(world: &mut World, streams: &mut Streams, opts: &G
     if !flags.contains(SeedFlags::NO_TRAPS) {
         return;
     }
-    let mut rng = streams.pass_rng("FinishNoTraps");
+    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
     let tenth = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
     let remix = flags.contains(SeedFlags::REMIX);

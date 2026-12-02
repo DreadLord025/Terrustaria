@@ -14727,12 +14727,13 @@ The scaffold wraps the already-landed passes in the vanilla pipeline shape
   from there.
 - **Determinism, proven (reproducible), frozen (algorithm).** Vanilla gives every pass a fresh
   `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:497`) вЂ” pass streams are
-  independent, which is what makes its fixed chain insertion-safe. The port
-  keeps its three contract streams (main `seed ^ 0xA076_1D64_78BD_642F`,
-  detail `seed ^ 0x5DEE_CE66_D1A4_9B5F`, structures
-  `seed ^ 0x9E37_79B9_7F4A_7C15`); a FUTURE pass slots between existing
-  steps only with its own stream (`Rng(seed ^ fnv(pass_name))`), never by
-  joining these. Two pins with distinct meanings: `worldgen/world_hash.rs` ports
+  independent, which is what makes its fixed chain insertion-safe. Since A1-1
+  the port mirrors that exactly: `Streams::pass_rng()` is `Rng(seed)` — the raw
+  world seed, with no `fnv1a64(name)` mix and no shared `rng`/`drng`/`srng`
+  ledgers — so every pass starts the identical seed-keyed sequence and a new
+  pass slots between existing steps without shifting any other pass's draws
+  (the port's xorshift64 core stands in for vanilla's Knuth `UnifiedRandom`;
+  that algorithm deviation is fixed). Two pins with distinct meanings: `worldgen/world_hash.rs` ports
   `WorldGenerator.HashWorld` (`:517-545`) вЂ” the per-column
   `rotl13(h)*5 + 3864292196` FNV fold over every stored `Tile` field. The
   **algorithm** (the fold constants and their order) is frozen by
@@ -17189,16 +17190,17 @@ dungeon passes (M5-BIOME-2's and M5-DUNGEON's rows).
   world contract: `underground jungle trees` runs before `lihzahrd
   temple` вЂ” vanilla runs the temple (`:15834`) first вЂ” and `jungle
   shrines` (`:15977`) likewise precede it in the port.
-- **The per-pass stream model**: every faithful pass draws from its own
-  `Streams::pass_rng(name) = Rng(seed ^ fnv1a64(name))` вЂ” the port's
-  stand-in for vanilla's per-pass re-seed
-  `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:497`): insertions are
-  stream-isolated and the vanilla re-seed shape is represented without
-  disturbing the three shared contract streams' remaining consumers. The
-  trees step moved off `drng` onto `pass_rng("Jungle Trees")` and the
-  temple off `srng` onto `pass_rng("Jungle Temple")` вЂ” their later
-  shared-stream consumers shifted draw positions (accepted world change;
-  the pins re-pinned per phase).
+- **The per-pass stream model (A1-1, 2026-12-02)**: every faithful pass draws
+  from its own `Streams::pass_rng() = Rng(seed)` -- the raw world seed, in the
+  port's xorshift64 core. This is the exact vanilla seeding topology
+  (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(this._seed)` before
+  every pass): every pass starts the identical seed-keyed sequence, there is no
+  name-derived seed and no shared cross-pass `rng`/`drng`/`srng` stream, so
+  inserting a pass shifts no other pass's draws. (Earlier phases had used
+  `Rng(seed ^ fnv1a64(name))` plus three shared streams as a stand-in; A1-1
+  removed both, and the passes that rode `rng`/`drng`/`srng` now start a fresh
+  seed-keyed stream each, exactly like vanilla. All generated worlds moved by
+  design; `world_hash.rs`'s `SEED42_512`/`DEFAULT_WORLD` were re-pinned.)
 - **`jungle_origin_x` is drawn in `plan biome spans`** вЂ” the port's Reset
   stand-in: the C# draws the jungle origin in `Reset`
   (`WorldGen.cs:11341-11376`), not inside `JunglePass`, so the port draws
@@ -38921,7 +38923,7 @@ partyGirl@2030/princess@2035; block 2200 bytes).
 `ROADMAP` S1-A-7 asks for a comparison against a **C#-generated world**, not the
 self-consistency replay (`generation_is_reproducible_for_a_seed`). The obstacle is
 the deliberate stream divergence (research/35 #5): the port's worldgen draws
-**xorshift64** per-pass streams (`Rng(seed ^ fnv(pass_name))`) where vanilla draws
+**xorshift64** per-pass streams (`Rng(seed)` since A1-1) where vanilla draws
 one **Knuth subtractive `UnifiedRandom`** (`WorldGen.genRand => Main.rand`,
 `WorldGen.cs:4445`, re-seeded `new UnifiedRandom(worldSeed)` per pass,
 `WorldGenerator.cs:497`). A full generated world is therefore **not** byte-comparable

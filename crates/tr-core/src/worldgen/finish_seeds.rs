@@ -163,7 +163,7 @@ const WALL_SANDSTONE_BRICK: u16 = 34;
 /// mud smoothing, the temple/Lihzahrd band at the fixed colour 16 and the
 /// Lihzahrd wall-87 override.
 pub(crate) fn finish_drunk_gen(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    let mut rng = streams.pass_rng("FinishDrunkGen");
+    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
 
     // The palette re-roll (`:26228-26257`): the opener `Next(13, 25)`, then
@@ -266,7 +266,7 @@ pub(crate) fn finish_drunk_gen(world: &mut World, streams: &mut Streams, opts: &
 /// `color() == 14` arm), the sweep at paint 17, the ash-lava arm and the
 /// surface-grass conversion with its plant kills.
 pub(crate) fn finish_get_good_world(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    let mut rng = streams.pass_rng("FinishGetGoodWorld");
+    let mut rng = streams.pass_rng();
     // W4-g83 contract §2: the plant kills' framing dispatch threads the
     // worldgen genRand stand-in (`UnifiedRandom(worldSeed)`, the
     // `temple.rs::pass_temple_part2` note) — the pass's xorshift stream is a
@@ -447,7 +447,7 @@ pub(crate) fn finish_tenth_anniversary_world(
     streams: &mut Streams,
     opts: &GenOptions,
 ) {
-    let mut rng = streams.pass_rng("FinishTenthAnniversaryWorld");
+    let mut rng = streams.pass_rng();
     let (width, height) = (world.width, world.height);
 
     // The guard (`:24239`) — the C#'s

@@ -462,7 +462,7 @@ mod tests {
     // shifts; a == b stays green. Re-pin DEFERRED to the merge gate.
     // W4-d106 R4 (2026-11-21, code-only): the `Stalac` pass
     // (`WorldGen.cs:22038-22120`) lands after `water plants` on a fresh
-    // name-seeded `UnifiedRandom` (`pass_unified("Stalac")`) — the gem-tree
+    // name-seeded `UnifiedRandom` (`pass_unified() (Stalac)`) — the gem-tree
     // scatter (583-589) and the stalactite/stalagmite placement move tile
     // bytes BY DESIGN. The pass draws only its own stream; a == b stays
     // green. Re-pin DEFERRED to the merge gate.
@@ -1041,7 +1041,17 @@ mod tests {
     // Re-pinned 2026-11-30: the Spreading Grass + Planting Trees water gates
     // (underwater surface dirt stays dirt, no underwater tree) move the
     // generated tile stream by design.
-    const SEED42_512: u32 = 3430045981;
+    // A1-1 (vanilla RNG model): the pipeline now re-seeds EVERY pass from the
+    // raw world seed (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(
+    // this._seed)` immediately before each pass) instead of the old
+    // `Rng(seed ^ fnv1a64(name))` per-pass-name mix and the three shared
+    // xorshift streams (`rng`/`drng`/`srng`). Every pass starts the identical
+    // seed-keyed sequence; removing the shared ledgers re-starts each consumer
+    // pass from the seed. Every generated world changes by design. Old -> new:
+    // 3430045981 -> 1045057277 (measured on this branch; the `a == b`
+    // determinism half below proves the stream is still a pure function of the
+    // seed).
+    const SEED42_512: u32 = 1045057277;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1353,7 +1363,7 @@ mod tests {
     // green. Re-pin DEFERRED to the merge gate.
     // W4-d106 R4 (code-only): `Stalac` (see SEED42_512 above) — the gem
     // trees + speleothems move this pin BY DESIGN on the fresh
-    // `pass_unified("Stalac")` stream; a == b stays green. Re-pin DEFERRED
+    // `pass_unified() (Stalac)` stream; a == b stays green. Re-pin DEFERRED
     // to the merge gate.
     // W4-d106 R5 (code-only): `Remove Broken Traps` (see SEED42_512 above)
     // — the broken-circuit strip moves this pin BY DESIGN (no RNG draw);
@@ -1705,7 +1715,11 @@ mod tests {
     // Re-pinned 2026-11-29 for the same plant frame-important fix (see the
     // SEED42_512 note above): the generated plant frame fields are now the
     // C#-faithful ones, so this generator-output tripwire moves by design.
-    const DEFAULT_WORLD: u32 = 2059662516;
+    // A1-1 (vanilla RNG model): see the SEED42_512 A1-1 note above — the
+    // per-pass re-seed from the raw world seed replaces the fnv-name mix and
+    // the three shared streams. Old -> new: 2059662516 -> 3598273446
+    // (measured on this branch; the `a == b` half below proves determinism).
+    const DEFAULT_WORLD: u32 = 3598273446;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

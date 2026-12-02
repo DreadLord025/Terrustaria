@@ -1336,7 +1336,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
         let active = crate::seeds::active_secret_seed_count(opts.micro_flags, opts.flags);
         super::micro_surface::surface_is_desert(
             world,
-            &mut streams.pass_rng("DoSurfaceIsDesert"),
+            &mut streams.pass_rng(),
             ws,
             opts.micro_flags,
             active,
@@ -1352,7 +1352,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // scatter's draws instead. (The flag-gated Finish* hosts draw their own
     // name-seeded streams — the recorded M5-SEED-1 deviation; on a classic
     // world nothing draws between the scatter and the cleanup.)
-    let mut fc_rng = streams.pass_rng("Final Cleanup");
+    let mut fc_rng = streams.pass_rng();
     poo_scatter(world, &mut fc_rng, opts);
     // Matrix-88 §6.4 stream note (a): stash the scatter's Rng so the
     // ShimmerCleanUp compose-hunk at `step_seed_finish`'s tail CONTINUES the

@@ -68,8 +68,8 @@ impl Noise {
 /// The xorshift64 core the passes draw from — the unified
 /// [`crate::rng::Xorshift64`] (shared with the wind walk, byte-exact),
 /// re-exported under its historical name so every pass's import and the
-/// worldgen seeding contract (`Rng(seed ^ const)`, the high-32-bit word draw)
-/// stay unchanged.
+/// worldgen seeding contract (`Rng(seed)`, the high-32-bit word draw) stay
+/// unchanged.
 pub(crate) use crate::rng::Xorshift64 as Rng;
 
 #[cfg(test)]

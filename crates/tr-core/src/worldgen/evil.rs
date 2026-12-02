@@ -175,15 +175,14 @@ fn drunk(world: &World) -> bool {
 /// corruption-left / crimson-left half pair. The port's Reset stand-in lives
 /// in `pipeline::run` and its `GenVars` never reaches this pass's signature,
 /// so the drunk anchor arms (`:13962`, `:14302`) re-derive the roll from the
-/// per-pass stream contract: `Streams::pass_rng(name)` is
-/// `Rng(seed ^ fnv1a64(name))`, so this pass's stream state carries the world
-/// seed and the "Reset" stream can be rebuilt and drawn exactly once. It must
-/// be evaluated before the pass draws anything and it consumes no draws of
-/// its own; a classic world never evaluates it. (M5-SEED-1 follow-up: once
-/// `step_evil` forwards `&GenVars` the re-derivation can be dropped.)
+/// pass stream: under the vanilla per-pass re-seed (`WorldGenerator.cs:497`)
+/// `Reset` and every pass start the identical `seed`-keyed sequence, so the
+/// half-roll is simply the pass stream's first draw. It must be evaluated
+/// before the pass draws anything and it consumes no draws of its own; a
+/// classic world never evaluates it. (M5-SEED-1 follow-up: once `step_evil`
+/// forwards `&GenVars` the re-derivation can be dropped.)
 fn crimson_left(rng: &Rng) -> bool {
-    let world_seed = rng.0 ^ super::pipeline::fnv1a64("Corruption");
-    let mut reset = Rng(world_seed ^ super::pipeline::fnv1a64("Reset"));
+    let mut reset = Rng(rng.0);
     reset.range(0, 2) == 1
 }
 

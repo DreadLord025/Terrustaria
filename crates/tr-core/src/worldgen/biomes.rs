@@ -3056,7 +3056,7 @@ mod tests {
         };
         let world = crate::worldgen::generate(&opts);
         // The origin replay (the spans step's draw, `WorldGen.cs:11371-11375`).
-        let mut origin_rng = crate::worldgen::pipeline::Streams::new(opts.seed).pass_rng("Jungle");
+        let mut origin_rng = crate::worldgen::pipeline::Streams::new(opts.seed).pass_rng();
         let percent = origin_rng.range(15, 30);
         let origin = (world.width as f64 * (percent as f64 * 0.01)) as i32;
         // The band (the `plan_spans` formula).
@@ -3064,7 +3064,7 @@ mod tests {
         let reach = (700.0 * ws) as i32;
         // The band (the `plan_spans` formula) over the Reset beach draws
         // (`WorldGen.cs:11415-11440` — the terrain step's stand-in, replayed).
-        let mut brng = crate::worldgen::pipeline::Streams::new(opts.seed).pass_rng("Beaches");
+        let mut brng = crate::worldgen::pipeline::Streams::new(opts.seed).pass_rng();
         let left_beach_end = brng.range(300, 340) + 40;
         let _right_beach_start = world.width - (brng.range(300, 340) + 20);
         let jungle_start = (origin - reach).max(left_beach_end + 40).max(20);

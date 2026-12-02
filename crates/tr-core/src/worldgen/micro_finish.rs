@@ -37,22 +37,22 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
     let micro = opts.micro_flags;
     let count = active_secret_seed_count(micro, opts.flags);
     if micro.contains(MicroSeedFlags::ACTUALLY_NO_TRAPS) {
-        actually_no_traps(world, &mut streams.pass_rng("DoActuallyNoTraps"), micro, count);
+        actually_no_traps(world, &mut streams.pass_rng(), micro, count);
     }
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
         coat_everything_echo(world, micro, count);
     }
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ILLUMINANT) {
-        coat_everything_illuminant(world, &mut streams.pass_rng("DoCoatEverythingIlluminant"), micro, count);
+        coat_everything_illuminant(world, &mut streams.pass_rng(), micro, count);
     }
     if micro.contains(MicroSeedFlags::PAINT_EVERYTHING_GRAY) {
-        paint_everything_gray(world, &mut streams.pass_rng("DoPaintEverythingGray"), micro, count);
+        paint_everything_gray(world, &mut streams.pass_rng(), micro, count);
     }
     if micro.contains(MicroSeedFlags::PAINT_EVERYTHING_NEGATIVE) {
-        paint_everything_negative(world, &mut streams.pass_rng("DoPaintEverythingNegative"), micro, count);
+        paint_everything_negative(world, &mut streams.pass_rng(), micro, count);
     }
     if micro.contains(MicroSeedFlags::RAINBOW_STUFF) {
-        rainbow_stuff(world, &mut streams.pass_rng("DoRainbowStuff"), micro, count);
+        rainbow_stuff(world, &mut streams.pass_rng(), micro, count);
     }
 }
 
