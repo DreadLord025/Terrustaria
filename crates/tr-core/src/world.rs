@@ -791,6 +791,9 @@ pub struct World {
     /// The morning roll's `StartInvasion` request — the app resolves it
     /// wholesale (the players' life-max gate + the size/position assign).
     pub invasion_arm_pending: bool,
+    /// The pending invasion's type (`Main.StartInvasion(type)`): 1 for the
+    /// goblin dawn roll, 3 for the pirate roll (`Main.cs:65462-65465`).
+    pub invasion_arm_pending_type: i32,
     /// `Main.wofDrawAreaTop`/`Bottom` (`Main.cs:757`/`:759`): the WoF's
     /// underworld draw band — INTs in the C#, written by the wall's
     /// aiStyle-27 arm (`npc_ai_style27::style27_step`, the ease + clamps +
@@ -1310,6 +1313,7 @@ impl World {
             invasion_warn: 0,
             invasion_delay: 0,
             invasion_arm_pending: false,
+            invasion_arm_pending_type: 0,
             wof_draw_top: -1,
             wof_draw_bottom: -1,
             wof_npc_index: -1,
@@ -1697,29 +1701,67 @@ impl World {
         self.moon_event_kill_walk(npc_type, Self::pumpkin_moon_points)
     }
 
-    /// `UpdateTime_StartDay`'s invasion roll (`Main.cs:65439-65462`): the
-    /// smashed orb arms the goblin rolls — 1/3 before the first defeat,
-    /// 1/30 (hardmode) / 1/30-1/60 (the classic) after. `rng01` is the
-    /// deterministic day-roll (the caller's stream).
-    pub fn roll_morning_invasion(&mut self, rng01: f64) {
-        if !self.shadow_orb_smashed {
+    /// `UpdateTime_StartDay`'s invasion cluster (`Main.cs:65442-65466`), the
+    /// C# `else` arm of the solar-eclipse branch. A running moon event or an
+    /// ongoing DD2 event refuses the whole block (`:65444-65447`) **before
+    /// any draw**. The smashed orb arms the goblin roll — `Next(3)` before
+    /// the first defeat, `Next(60)` (hardmode) / `Next(30)` (classic) after.
+    /// The pirate roll (`StartInvasion(3)`, `:65462`) then draws its
+    /// `Next(60)`/`Next(30)` while `Main.invasionType == 0`: the C# goblin
+    /// `StartInvasion` runs inline but only sets the type when
+    /// `can_start_invasion` (a living 200-life player, `:64445-64453`), so
+    /// the roll DRAWS even when no invasion can start and the type stays 0.
+    /// `can_start_invasion` therefore gates the ARM only, never the draw.
+    pub fn roll_morning_invasion(
+        &mut self,
+        rng: &mut crate::UnifiedRandom,
+        can_start_invasion: bool,
+    ) {
+        // `:65444-65447`: `snowMoon || pumpkinMoon || DD2Event.Ongoing` ->
+        // return (0 draws).
+        if self.snow_moon || self.pumpkin_moon || self.dd2_event_ongoing {
             return;
         }
-        if !self.downed_goblins {
-            if rng01 < 1.0 / 3.0 {
-                self.invasion_delay = 0;
-                self.invasion_arm_pending = true;
-            }
-        } else if rng01
-            < if self.hard_mode {
-                1.0 / 60.0
+        // `:65448-65461`: the goblin roll. `StartInvasion` arms the march
+        // only on a successful life census; the `Next(3/60/30)` draws either
+        // way (the port defers the arm to the next NPC pass).
+        if self.shadow_orb_smashed {
+            if !self.downed_goblins {
+                if rng.next_max(3) == 0 && can_start_invasion {
+                    self.arm_morning_invasion(1);
+                }
             } else {
-                1.0 / 30.0
+                let max = if self.hard_mode { 60 } else { 30 };
+                if rng.next_max(max) == 0 && can_start_invasion {
+                    self.arm_morning_invasion(1);
+                }
             }
-        {
-            self.invasion_delay = 0;
-            self.invasion_arm_pending = true;
         }
+        // `:65462-65465`: the pirate roll — `invasionType == 0 &&
+        // hardMode && (altarCount > 0 || Skyblock.lowTiles)`. The draw is
+        // unconditional on the life census; only the arm is gated (a hit
+        // with no qualifying player leaves `invasionType` at 0, exactly the
+        // C# `StartInvasion` no-op).
+        if self.invasion_type == 0
+            && !self.invasion_arm_pending
+            && self.hard_mode
+            && (self.altars_smashed > 0 || self.skyblock_low_tiles)
+        {
+            let max = if self.downed_pirates { 60 } else { 30 };
+            if rng.next_max(max) == 0 && can_start_invasion {
+                self.arm_morning_invasion(3);
+            }
+        }
+    }
+
+    /// The `StartInvasion(type)` request (`Main.cs:64435-64486`): the app
+    /// resolves it at the next NPC pass (the players' 200-life gate + the
+    /// size/position assign). `invasionDelay` is force-cleared like the
+    /// pre-fix dawn roll did — `StartInvasion` never reads it.
+    fn arm_morning_invasion(&mut self, invasion_type: i32) {
+        self.invasion_delay = 0;
+        self.invasion_arm_pending = true;
+        self.invasion_arm_pending_type = invasion_type;
     }
 
     /// `Star.NightSetup` (`Star.cs:41-60`, called from
@@ -1785,11 +1827,12 @@ impl World {
     }
 
     /// `UpdateTime_StartDay`'s solar-eclipse roll (`Main.cs:65421-65430`):
-    /// 1-in-20 at every dawn, hardmode with any mech boss down, then the
-    /// same dial-cooldown force-reset (`:65423-65426`).
+    /// the caller passes `Main.rand.Next(20)`; a zero raises the eclipse,
+    /// hardmode with any mech boss down, and force-resets both dial
+    /// cooldowns (`:65423-65426`).
     pub fn roll_eclipse(
         &mut self,
-        rng01: f64,
+        roll: i32,
         hard_mode: bool,
         downed_mech_boss_any: bool,
     ) -> bool {
@@ -1797,13 +1840,37 @@ impl World {
         if !(hard_mode && downed_mech_boss_any) {
             return false;
         }
-        if rng01 >= 1.0 / 20.0 {
+        if roll != 0 {
             return false;
         }
         self.eclipse = true;
         self.sundial_cooldown = 0;
         self.moondial_cooldown = 0;
         true
+    }
+
+    /// `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`):
+    /// an `if/else`. On a hardmode dawn with any mech boss down the eclipse
+    /// roll (`Next(20)`, one draw) runs first; a hit ends the block, a miss
+    /// falls through to the invasion rolls. Elsewhere (classic / no mech)
+    /// the eclipse roll draws nothing and only the invasion cluster runs.
+    /// Returns whether an eclipse started. `can_start_invasion` is
+    /// `Main.CanStartInvasion`'s 200-life census (`:64425-64432`); it gates
+    /// only the `StartInvasion` arm, never the `UpdateTime` draws.
+    pub fn roll_dawn_events(
+        &mut self,
+        rng: &mut crate::UnifiedRandom,
+        can_start_invasion: bool,
+    ) -> bool {
+        if self.hard_mode && self.downed_mech_boss_any() {
+            // `:65420`: `Next(20) == 0`.
+            if self.roll_eclipse(rng.next_max(20), true, true) {
+                return true;
+            }
+        }
+        // `:65442-65466` — the `else` arm.
+        self.roll_morning_invasion(rng, can_start_invasion);
+        false
     }
 
     /// `NPC.downedMechBossAny` — any of the three mech bosses down.
@@ -2861,14 +2928,14 @@ mod tests {
         w.sundial_cooldown = 8;
         w.hard_mode = true;
         w.downed_mech_boss2 = true;
-        assert!(w.roll_eclipse(1.0 / 40.0, true, w.downed_mech_boss_any()));
+        assert!(w.roll_eclipse(0, true, w.downed_mech_boss_any()));
         assert!(w.eclipse);
         assert_eq!((w.sundial_cooldown, w.moondial_cooldown), (0, 0));
         // Early mode, or no mechs: never.
         let mut w = World::new("t".into(), 40, 40);
         w.hard_mode = true;
-        assert!(!w.roll_eclipse(0.0, true, false));
-        assert!(!w.roll_eclipse(0.0, false, true));
+        assert!(!w.roll_eclipse(0, true, false));
+        assert!(!w.roll_eclipse(0, false, true));
     }
 
     use super::*;
