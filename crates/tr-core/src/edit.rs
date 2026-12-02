@@ -1691,6 +1691,161 @@ pub fn close_door(
     true
 }
 
+/// Read-only `WorldGen.ValidateTileSquareIsActiveAndOfType`
+/// (`WorldGen.cs:37869-37917`): `true` when every cell is in-world, active
+/// and of `kind`. The mutating [`validate_tile_square`] additionally kills
+/// mismatched cells; the caller-side prediction only needs the bool (the
+/// real call runs right after and owns the cleanup).
+fn square_is_active_and_of_kind(world: &World, x: i32, y: i32, width: i32, height: i32, kind: u16) -> bool {
+    for i in 0..width {
+        for jj in 0..height {
+            let (cx, cy) = (x + i, y + jj);
+            if !world.in_bounds(cx, cy) {
+                return false;
+            }
+            if !world.tile(cx, cy).is_some_and(|t| t.active() && t.kind == kind) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The read-only twin of [`open_door`] — the town-NPC arm calls
+/// `WorldGen.OpenDoor` INLINE (`NPC.cs:54049-54073`) while it only holds
+/// `&World`, so the port's adapter predicts the result here and applies the
+/// mutation right after the arm returns (the `TownDoorOps` seam). Every
+/// gate the real body tests before its first write is mirrored exactly; the
+/// cleanup kills of the real body are side effects the apply pass performs.
+pub fn open_door_would_succeed(world: &World, i: i32, j: i32, direction: i32) -> bool {
+    let Some(tile) = world.tile(i, j) else {
+        return false;
+    };
+    if tile.kind != 10 || is_locked_door(tile) {
+        return false; // :37645-37652
+    }
+    // The frame decode (:37653-37668) — only the row matters to the gates.
+    let mut num3 = i32::from(tile.frame_y);
+    while num3 >= 54 {
+        num3 -= 54;
+    }
+    let num = j - num3 / 18;
+    if !square_is_active_and_of_kind(world, i, num, 1, 3, 10) {
+        return false; // :37672-37675
+    }
+    let (num6, num7) = if direction == -1 {
+        (i - 1, i - 1) // :37698-37702
+    } else {
+        (i, i + 1) // :37703-37706
+    };
+    for k in num..num + 3 {
+        let Some(t) = world.tile(num7, k) else {
+            return false;
+        };
+        if t.active()
+            && !crate::tileobject::tile_cut(t.kind)
+            && t.kind != 165
+            && !crate::tileobject::is_drip_tile(t.kind)
+        {
+            return false; // :37702-37710
+        }
+    }
+    // :37718-37723 — the fail-neutral world-edge guard.
+    world.in_bounds(num6, num) && world.in_bounds(num6 + 1, num + 2)
+}
+
+/// The read-only twin of [`close_door`] — see [`open_door_would_succeed`].
+/// Mirrors the frame decode + the entity gate + the intact 2×3 pair
+/// (`:31816-31869`); the real call re-runs them before the write.
+pub fn close_door_would_succeed(
+    world: &World,
+    i: i32,
+    j: i32,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+) -> bool {
+    let Some(tile) = world.tile(i, j) else {
+        return false;
+    };
+    if tile.kind != 11 {
+        return false; // :31818-31820
+    }
+    let frame_x = i32::from(tile.frame_x);
+    let mut num4 = i32::from(tile.frame_y);
+    while num4 >= 54 {
+        num4 -= 54;
+    }
+    let num3 = j - num4 / 18;
+    let (mut num2, mut num) = (i, 0i32);
+    match frame_x % 72 {
+        0 => {
+            num2 = i;
+            num = 1;
+        }
+        18 => {
+            num2 = i - 1;
+            num = 1;
+        }
+        36 => {
+            num2 = i + 1;
+            num = -1;
+        }
+        54 => {
+            num2 = i;
+            num = -1;
+        }
+        _ => {}
+    }
+    let num7 = if num == -1 { num2 - 1 } else { num2 };
+    for k in num3..num3 + 3 {
+        if cell_blocked(num2, k) {
+            return false; // :31856-31864
+        }
+    }
+    square_is_active_and_of_kind(world, num7, num3, 2, 3, 11) // :31866-31869
+}
+
+/// The read-only twin of [`shift_tall_gate`] — see
+/// [`open_door_would_succeed`]. Mirrors the source-kind gate, the style/row
+/// decode, the intact source square and the entity-free rows
+/// (`WorldGen.cs:51728-51761`).
+pub fn shift_tall_gate_would_succeed(
+    world: &World,
+    x: i32,
+    y: i32,
+    closing: bool,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+) -> bool {
+    let source: u16 = if closing { 389 } else { 388 };
+    let Some(tile) = world.tile(x, y) else {
+        return false;
+    };
+    if tile.kind != source {
+        return false; // :51728-51731
+    }
+    let style_x = i32::from(tile.frame_x) / 18;
+    let Some(data) = crate::tileobject::def_for_tile(388) else {
+        return false;
+    };
+    let full_h = data.coordinate_full_height();
+    let mut row = 0usize;
+    let mut num2 = i32::from(tile.frame_y) % full_h;
+    while row < data.coordinate_heights.len() && num2 - data.coordinate_heights[row] >= 0 {
+        num2 -= data.coordinate_heights[row];
+        row += 1;
+    }
+    let gy = y - row as i32;
+    let _ = style_x;
+    if !square_is_active_and_of_kind(world, x, gy, data.width, data.height, source) {
+        return false; // :51744-51747
+    }
+    for k in 0..data.height {
+        if cell_blocked(x, gy + k) {
+            return false; // :51755-51761
+        }
+    }
+    true
+}
+
 /// `WorldGen.ValidateTileSquareIsActiveAndOfType` (`WorldGen.cs:37869-37917`):
 /// `true` when every cell of the `width`×`height` square at `(x, y)` is
 /// active and of `kind`. Otherwise every matching cell is `KillTile`d (full

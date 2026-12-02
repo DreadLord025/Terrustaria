@@ -94152,3 +94152,29 @@ strips biome backgrounds to slot 0 (that was a pure visual loss) and wgpu report
 `max_texture_dimension_2d` well above 16384 on the target GPUs. A multi-page atlas
 (research/113) remains the long-term form and is tracked as debt.
 
+### The live town AI environment, request drain and doors (2026-12-02, D1)
+
+`ai_007_town_family` now threads the live `Main.npc[]` slot views (I8-2 /
+I6-5): `world_sim/npcs.rs::prepare_town_live_inputs` stamps every OTHER slot as
+a read-only `TownNpcView` (plus the `Collision.EmptyTile` entity rects) at the
+town NPC's own slot turn, so earlier slots carry this tick's writes and later
+slots the previous tick's — the C# `Main.npc[]` read order
+(`NPC.cs:53483-53620`). `who_am_i` is the real slot (`Npc::slot`), not 0.
+
+`TownOutputs` (I8-3 / I6-3) drain after the NPC tick in
+`world_sim/npcs.rs::drain_town_outputs`: friendly town shots (`Owner:
+Main.myPlayer`, incl. the Nurse 584), the melee sweep's
+`StrikeNPCNoInteraction` + `immune[]` latch, partner flee/talk writes,
+`UpdateHomeTileState`, the saved-state flags, the stink buff, the waterfowl
+`wants_transform` and the door ops. The C# applies them inside `NPC.UpdateNPC`;
+the port's placement is the sanctioned post-tick drain (the zombie door-bash
+precedent), before the death retain.
+
+Doors (I6-4): the arm holds `&World` only, so `PredictedTownDoors` answers the
+inline success branch with the read-only `tr_core::edit::{open_door,close_door,
+shift_tall_gate}_would_succeed` twins and records the successful attempts;
+`world_sim::editing::doors::apply_town_door_ops` runs the real bodies + the
+pitched 8/9 cues on the `UpdateNPCs` stream after the arm. The predicate and the
+real body share the same world state within the tick, so the branch result
+matches the applied mutation.
+

@@ -585,6 +585,43 @@ pub struct TownNpcView {
 }
 
 impl TownNpcView {
+    /// Stamps a live `Main.npc[]` slot into the read-only view the arm
+    /// scans (I8-2 / I6-5: the danger/chatter/occupancy/melee loops read
+    /// `Main.npc[]` live, `NPC.cs:53483-53620` / `:55197`).
+    pub fn from_live(n: &Npc) -> Self {
+        let (width, height) = n.size();
+        let town_like = n.kind.is_town_npc_like() && n.kind.ai_style() == 7;
+        Self {
+            net_id: n.kind.net_id(),
+            x: n.x,
+            y: n.y,
+            width,
+            height,
+            vx: n.vx,
+            vy: n.vy,
+            ai: n.ai,
+            wet: n.wet,
+            friendly: n.friendly,
+            damage: n.damage_override.unwrap_or_else(|| n.kind.contact_damage()),
+            stinky: n.buffs.find_buff_index(120).is_some(),
+            chaseable: n.chaseable,
+            dont_take_damage: n.dont_take_damage,
+            immortal: n.immortal,
+            no_tile_collide: n.kind.no_tile_collide(),
+            life: n.hp,
+            life_max: n.max_hp,
+            town_ai7: town_like,
+            // `NPC.CanBeTalkedTo` (`NPC.cs:6645-6655`): `isLikeATownNPC &&
+            // aiStyle == 7` and vertical rest.
+            can_be_talked_to: town_like && n.vy == 0.0,
+            close_door: n.town_door_close,
+            has_buff_165: n.buffs.find_buff_index(165).is_some(),
+            // `immune[Main.myPlayer] == 0` (the melee sweep gate,
+            // `NPC.cs:55072`); the port's session player is 0.
+            immune_to_me: n.immune[0] == 0,
+        }
+    }
+
     fn center(&self) -> (f32, f32) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
@@ -913,12 +950,18 @@ pub struct TownStrike {
 }
 
 /// Everything the arm produces besides the NPC's own field writes.
-#[derive(Default)]
+#[derive(Default, Clone, Debug)]
 pub struct TownOutputs {
     pub home_updates: Vec<HomeTileUpdate>,
     pub partner_writes: Vec<TownPartnerWrite>,
     pub shots: Vec<TownShot>,
     pub strikes: Vec<TownStrike>,
+    /// The door mutations the arm's inline attempts succeeded on (the
+    /// [`PredictedTownDoors`] recorder) — the caller applies them to the
+    /// live `World` after the arm returns (the `&World`/`&mut World`
+    /// split the per-NPC update forces). The arm's own branch saw the
+    /// same success bool from the read-only predicates.
+    pub door_ops: Vec<TownDoorAttempt>,
     /// `NPC.savedGolfer` etc. (`AI_007_TownEntities_UpdateSavedStates`,
     /// `NPC.cs:52934-52963`) — the world flags the arm sets.
     pub saved_state: Option<SavedState>,
@@ -1025,6 +1068,85 @@ pub trait TownDoorOps {
     /// merge work — until it lands the wiring's impl returns false (the
     /// arm takes the all-fail flip).
     fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool;
+}
+
+/// One door mutation the arm's inline attempt succeeded on. The arm can
+/// only hold `&World`, so the real `WorldGen.{OpenDoor,CloseDoor,
+/// ShiftTallGate}` body runs after the arm returns (the same-tick
+/// borrow-split drain, the zombie door-bash precedent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TownDoorAttempt {
+    /// `WorldGen.OpenDoor(x, y, direction)` (`WorldGen.cs:37630`).
+    Open { x: i32, y: i32, direction: i32 },
+    /// `WorldGen.CloseDoor(x, y)` (`WorldGen.cs:31805`).
+    Close { x: i32, y: i32 },
+    /// `WorldGen.ShiftTallGate(x, y, closing)` (`WorldGen.cs:51723`).
+    Shift { x: i32, y: i32, closing: bool },
+}
+
+/// The live door seam: predicts each `WorldGen.{OpenDoor,CloseDoor,
+/// ShiftTallGate}` result with the read-only `tr_core::edit` twins (the
+/// arm's branch needs the bool inline, e.g. the all-fail direction flip,
+/// `NPC.cs:54047-54078`) and records the successful attempt for the
+/// caller's post-arm apply. `blocked` is the tick-start
+/// `Collision.EmptyTile(ignoreTiles: true)` entity snapshot — the same
+/// rects the apply pass gates on.
+pub struct PredictedTownDoors<'a> {
+    pub world: &'a World,
+    pub blocked: &'a [(f32, f32, f32, f32)],
+    pub ops: Vec<TownDoorAttempt>,
+}
+
+impl<'a> PredictedTownDoors<'a> {
+    pub fn new(world: &'a World, blocked: &'a [(f32, f32, f32, f32)]) -> Self {
+        Self {
+            world,
+            blocked,
+            ops: Vec::new(),
+        }
+    }
+}
+
+/// `Collision.EmptyTile(ignoreTiles: true)`'s entity half (`Collision.cs:
+/// 1359-1378`) over the pre-stamped rect list (`x0, y0, x1, y1`).
+pub fn cell_blocked_rects(rects: &[(f32, f32, f32, f32)], x: i32, y: i32) -> bool {
+    let (x0, y0) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
+    let (x1, y1) = (x0 + TILE_PX, y0 + TILE_PX);
+    rects
+        .iter()
+        .any(|&(rx0, ry0, rx1, ry1)| x0 < rx1 && x1 > rx0 && y0 < ry1 && y1 > ry0)
+}
+
+impl TownDoorOps for PredictedTownDoors<'_> {
+    fn open_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
+        let ok = tr_core::edit::open_door_would_succeed(self.world, x, y, direction);
+        if ok {
+            self.ops.push(TownDoorAttempt::Open { x, y, direction });
+        }
+        ok
+    }
+
+    fn close_door(&mut self, x: i32, y: i32) -> bool {
+        let blocked = self.blocked;
+        let ok = tr_core::edit::close_door_would_succeed(self.world, x, y, &|bx, by| {
+            cell_blocked_rects(blocked, bx, by)
+        });
+        if ok {
+            self.ops.push(TownDoorAttempt::Close { x, y });
+        }
+        ok
+    }
+
+    fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool {
+        let blocked = self.blocked;
+        let ok = tr_core::edit::shift_tall_gate_would_succeed(self.world, x, y, closing, &|bx, by| {
+            cell_blocked_rects(blocked, bx, by)
+        });
+        if ok {
+            self.ops.push(TownDoorAttempt::Shift { x, y, closing });
+        }
+        ok
+    }
 }
 
 /// The door latch the caller keeps on the NPC (the C#'s
@@ -5084,6 +5206,89 @@ mod tests {
         assert_eq!((door2.door_x, door2.door_y), (61, 117));
         assert_eq!(n2.ai[1], 579.0, "500 − 1 (the walk decrement) + 80");
         assert_eq!(n2.facing, 1, "no flip on success");
+    }
+
+    /// D1 (I6-4) — the live door seam: the read-only prediction the arm
+    /// branches on matches the REAL `WorldGen.OpenDoor`/`CloseDoor` on the
+    /// same world, and the recorded attempts are what the apply pass runs.
+    #[test]
+    fn d1_town_predicted_doors_open_and_close_the_live_world() {
+        let mut w = ground();
+        for y in 117..=119 {
+            let i = w.index(61, y);
+            w.tiles[i] = Tile {
+                kind: 10,
+                frame_x: 0,
+                frame_y: ((y - 117) * 18) as i16,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut rec = PredictedTownDoors::new(&w, &[]);
+        assert!(rec.open_door(61, 117, 1), "the closed door predicts open");
+        assert_eq!(
+            rec.ops,
+            vec![TownDoorAttempt::Open { x: 61, y: 117, direction: 1 }]
+        );
+        let mut rng = UnifiedRandom::new(0);
+        let mut drops = Vec::new();
+        assert!(tr_core::edit::open_door(
+            &mut w,
+            61,
+            117,
+            1,
+            &mut drops,
+            None,
+            &mut rng
+        ));
+        assert_eq!(w.tile(61, 117).map(|t| t.kind), Some(11));
+        // The opened pair predicts + closes again.
+        let mut rec2 = PredictedTownDoors::new(&w, &[]);
+        assert!(rec2.close_door(61, 117), "the open door predicts close");
+        assert_eq!(rec2.ops, vec![TownDoorAttempt::Close { x: 61, y: 117 }]);
+        assert!(tr_core::edit::close_door(
+            &mut w,
+            61,
+            117,
+            false,
+            &|_: i32, _: i32| false,
+            &mut drops,
+            None,
+            &mut rng
+        ));
+        assert_eq!(w.tile(61, 117).map(|t| t.kind), Some(10));
+    }
+
+    /// D1 (I8-2) — `TownNpcView::from_live` stamps a real hostile slot with
+    /// the fields the danger scan reads (`NPC.cs:53483-53620`): the Guide
+    /// sees the zombie, starts the flee walk and faces away.
+    #[test]
+    fn d1_town_live_views_trigger_the_flee() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let mut zomb = Npc::new(
+            NpcKind::Zombie,
+            60.0 * 16.0 + 48.0,
+            120.0 * 16.0 - 40.0,
+            -1,
+            0.0,
+        );
+        zomb.hp = zomb.max_hp;
+        let views = vec![(1usize, TownNpcView::from_live(&zomb))];
+        assert!(!views[0].1.friendly, "the zombie is hostile");
+        assert!(views[0].1.damage > 0, "the contact damage is live");
+        assert!(views[0].1.chaseable, "the zombie is chaseable");
+        let e = env(&w, &players, &views);
+        let mut n = guide(60.0 * 16.0, 120.0 * 16.0 - 40.0, None);
+        n.ai[0] = 0.0;
+        n.facing = 1;
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(7);
+        town_npc_ai(&mut n, &e, stats(), &mut door, &mut doors, 0, &mut rng, &mut out);
+        assert_eq!(n.facing, -1, "flees left, away from the right-hand zombie");
+        assert_eq!(n.ai[0], 1.0, "the flee walk starts");
     }
 
     /// `NPC.cs:55231-55256` — the talk latch: the Next(300) gate, the
