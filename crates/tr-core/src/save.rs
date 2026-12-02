@@ -288,7 +288,7 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v19) and rewrites its header
+/// `.trwld` buffer written by the current writer (v20) and rewrites its header
 /// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
 /// `24 + name_len + 8`, right after the size block) and patches the version
 /// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
@@ -1234,7 +1234,7 @@ fn read_creative_powers_v20(
 ) -> Result<crate::wld::sections::creative_powers::WldCreativePowers> {
     use crate::wld::sections::creative_powers::{WldCreativePowers, WldCreativeValue};
     let count = r.u32()? as usize;
-    let mut records = Vec::with_capacity(count.min(64));
+    let mut records = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
         let id = r.u16()?;
         let value = match r.u8()? {
@@ -1426,7 +1426,7 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// Rewrites a buffer written by the current writer (v19) as a pre-v19
+    /// Rewrites a buffer written by the current writer (v20) as a pre-v19
     /// file through the shared [`super::downgrade_trwld_header`] helper. The
     /// older-tail tests below pin the byte layout, so the reader must not
     /// mistake the GameMode bytes for `spawn_x`.
@@ -1511,8 +1511,8 @@ mod tests {
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
         assert_eq!(
             &buf[8..12],
-            &[19, 0, 0, 0],
-            "the writer emits the current v19"
+            VERSION.to_le_bytes(),
+            "the writer emits the current version"
         );
         let (back, _chests) = parse(&buf).unwrap();
         assert_eq!(back.sundial_cooldown, 5);
@@ -1555,8 +1555,12 @@ mod tests {
         let w = World::new("Test".into(), 32, 32);
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        buf[8..12].copy_from_slice(&20u32.to_le_bytes());
-        assert!(parse(&buf).is_err(), "version 20 is unsupported");
+        buf[8..12].copy_from_slice(&(VERSION + 1).to_le_bytes());
+        assert!(
+            parse(&buf).is_err(),
+            "version {} is unsupported",
+            VERSION + 1
+        );
     }
 
     #[test]
@@ -1845,11 +1849,18 @@ mod tests {
     /// is 0 and no `(i32, u16)` records follow.
     const EMPTY_CLAIMABLE_TRAILER: usize = 4;
 
+    /// The v20 creative-powers trailer's size for an empty bag: the u32 count
+    /// (the `.trwld` writer always emits the section). The tests that use
+    /// [`back_flags`]/[`back_micro`] write `WorldSide::default()`, so no
+    /// records follow and the section is exactly four bytes.
+    const EMPTY_CREATIVE_TRAILER: usize = 4;
+
     fn back_flags(buf: &[u8]) -> u16 {
         let end = buf.len()
             - EMPTY_V16_TAIL
             - v18_tail_len(buf)
-            - EMPTY_CLAIMABLE_TRAILER;
+            - EMPTY_CLAIMABLE_TRAILER
+            - EMPTY_CREATIVE_TRAILER;
         u16::from_le_bytes([buf[end - 10], buf[end - 9]])
     }
 
@@ -1859,7 +1870,8 @@ mod tests {
         let end = buf.len()
             - EMPTY_V16_TAIL
             - v18_tail_len(buf)
-            - EMPTY_CLAIMABLE_TRAILER;
+            - EMPTY_CLAIMABLE_TRAILER
+            - EMPTY_CREATIVE_TRAILER;
         u64::from_le_bytes(buf[end - 8..end].try_into().unwrap())
     }
 
@@ -2231,8 +2243,8 @@ mod tests {
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
         assert_eq!(
             &buf[8..12],
-            &[19, 0, 0, 0],
-            "the writer emits the current v19"
+            VERSION.to_le_bytes(),
+            "the writer emits the current version"
         );
         let (back, side) = parse(&buf).unwrap();
         let back_chests = side.chests;
@@ -2910,7 +2922,7 @@ mod tests {
         }
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        assert_eq!(&buf[8..12], &[19, 0, 0, 0], "the writer emits v19");
+        assert_eq!(&buf[8..12], VERSION.to_le_bytes(), "the writer emits the current version");
         let (back, _) = parse(&buf).unwrap();
         assert!(back.variants_from_save, "a v18 load arms the reuse seam");
         assert_eq!(back.variants, w.variants, "the packed bits round-trip");
@@ -2925,7 +2937,11 @@ mod tests {
         // claimable trailer (an empty u32 count here).
         assert_eq!(v18_tail_len(&buf), 16 * 12);
         assert_eq!(
-            &buf[buf.len() - EMPTY_CLAIMABLE_TRAILER - 16 * 12..buf.len() - EMPTY_CLAIMABLE_TRAILER],
+            &buf[buf.len()
+                - EMPTY_CLAIMABLE_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - 16 * 12
+                ..buf.len() - EMPTY_CLAIMABLE_TRAILER - EMPTY_CREATIVE_TRAILER],
             w.variants.as_slice()
         );
     }

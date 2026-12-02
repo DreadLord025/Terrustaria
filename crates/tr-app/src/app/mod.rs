@@ -1323,6 +1323,11 @@ pub(crate) struct App {
     /// full screen; this wires the parked element halves to the live job).
     pub(crate) worldgen_debug_open: bool,
     pub(crate) keys: HashSet<KeyCode>,
+    /// The raw physical key-down set (`Main.keyState`): unlike [`Self::keys`]
+    /// it is NOT pruned by the chat's `WritingText` arm, so Alt+Enter still
+    /// works with the chat open (`DoUpdate_AltEnter_ToggleFullscreen` reads
+    /// the raw state, `Main.cs:18385-18400`).
+    pub(crate) physical_keys: HashSet<KeyCode>,
     /// `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`): the live gameplay
     /// bind table, mirrored from `settings.keybinds` so a rebind in the
     /// settings screen changes the input pass without a relaunch
@@ -6828,6 +6833,7 @@ impl App {
             house_banners: Vec::new(),
             worldgen_debug_open: false,
             keys: HashSet::new(),
+            physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
             mount_prev: false,

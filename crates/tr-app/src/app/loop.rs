@@ -82,10 +82,11 @@ fn window_size_pin() -> Option<PhysicalSize<u32>> {
 
 /// Whether the live window is vanilla's *exclusive* fullscreen (the internal
 /// backbuffer stretch) rather than its borderless form — both are winit
-/// `Fullscreen::Borderless`. `Main.screenBorderless` (`WindowBorderless`)
-/// distinguishes them; `TR_FORCE_FULLSCREEN` keeps the QA stretch capture.
-/// (`SetDisplayMode`, `Main.cs:66268-66392`, `SetDisplayModeAsBorderless`,
-/// `:52315-52338`.)
+/// `Fullscreen::Borderless`. The persisted `settings.fullscreen`
+/// (`Main.startFullscreen`/`graphics.IsFullScreen`) distinguishes them, not
+/// the winit surface state; `TR_FORCE_FULLSCREEN` keeps the QA stretch
+/// capture. (`SetDisplayMode`, `Main.cs:66268-66392`,
+/// `SetDisplayModeAsBorderless`, `:52315-52338`.)
 fn exclusive_fullscreen_state(has_fullscreen: bool, persisted_fullscreen: bool, forced: bool) -> bool {
     has_fullscreen && (persisted_fullscreen || forced)
 }
@@ -449,6 +450,7 @@ impl ApplicationHandler for App {
                             return;
                         }
                         self.keys.insert(code);
+                        self.physical_keys.insert(code);
                         // `PlayerInput.WritingText` clears the pressed-key list
                         // (`PlayerInput.cs:1495-1497`), so the chat input never
                         // feeds the movement triggers. Drop the key here for the
@@ -719,6 +721,7 @@ impl ApplicationHandler for App {
                         self.world_key(code);
                     } else {
                         self.keys.remove(&code);
+                        self.physical_keys.remove(&code);
                         // The Alt+Enter latch re-arms on any key-up (the C#
                         // else-arm runs on every frame without the chord).
                         self.alt_enter_key(code, false);
@@ -1742,22 +1745,27 @@ impl App {
     /// Alt+Enter chord toggles fullscreen once while held (`toggleFullscreen`
     /// `Main.cs:1853` is the press-edge latch) and clears `chatRelease` so the
     /// same Enter never opens the chat. `pressed` is the winit edge; the latch
-    /// re-arms whenever the chord is not held. Returns `true` for a consumed
-    /// toggle (the caller stops before the chat/world routes).
+    /// re-arms only when the chord is NOT held (the C# else-arm), and the Alt
+    /// state comes from the raw [`App::physical_keys`] set so an open chat
+    /// (which prunes [`App::keys`]) cannot hide it. Returns `true` for a
+    /// consumed Enter press (the caller stops before the chat/world routes).
     pub(crate) fn alt_enter_key(&mut self, code: KeyCode, pressed: bool) -> bool {
-        let enter = matches!(code, KeyCode::Enter | KeyCode::NumpadEnter);
-        let alt = self.keys.contains(&KeyCode::AltLeft) || self.keys.contains(&KeyCode::AltRight);
-        if pressed && enter && alt {
-            if self.alt_enter_latch {
+        let is_enter = matches!(code, KeyCode::Enter | KeyCode::NumpadEnter);
+        let alt = self.physical_keys.contains(&KeyCode::AltLeft)
+            || self.physical_keys.contains(&KeyCode::AltRight);
+        let enter = self.physical_keys.contains(&KeyCode::Enter)
+            || self.physical_keys.contains(&KeyCode::NumpadEnter);
+        if alt && enter {
+            if pressed && is_enter && self.alt_enter_latch {
                 // `Main.ToggleFullScreen()` (`Main.cs:66253-66261`); the
                 // window/display helpers own the live state.
                 crate::ui::ingame_options::toggle_fullscreen(self);
             }
             // `Main.cs:18394`: `Main.toggleFullscreen = false` while held.
             self.alt_enter_latch = false;
-            return true;
+            return pressed && is_enter;
         }
-        // `Main.cs:18398`: the else-arm re-arms the latch.
+        // `Main.cs:18398`: the else-arm re-arms only when the chord is clear.
         self.alt_enter_latch = true;
         false
     }
@@ -2712,8 +2720,8 @@ mod tests {
     #[test]
     fn f2_l3_5_alt_enter_toggles_fullscreen_once_per_press() {
         let mut app = flow_app(None, vec![], vec![]);
-        app.keys.insert(KeyCode::AltLeft);
-        app.keys.insert(KeyCode::Enter);
+        app.physical_keys.insert(KeyCode::AltLeft);
+        app.physical_keys.insert(KeyCode::Enter);
         let before = app.ingame_options.display.fullscreen;
         assert!(
             app.alt_enter_key(KeyCode::Enter, true),
@@ -2730,17 +2738,37 @@ mod tests {
             app.ingame_options.display.fullscreen, toggled,
             "held Alt+Enter never re-toggles"
         );
-        // Releasing any key re-arms; the next press flips back.
-        app.keys.remove(&KeyCode::Enter);
+        // An unrelated key while the chord is held does NOT re-arm the latch.
+        app.alt_enter_key(KeyCode::KeyW, true);
+        assert!(app.alt_enter_key(KeyCode::Enter, true));
+        assert_eq!(
+            app.ingame_options.display.fullscreen, toggled,
+            "the latch stays disarmed while Alt+Enter is held"
+        );
+        // Releasing Enter clears the chord and re-arms; the next press flips.
+        app.physical_keys.remove(&KeyCode::Enter);
         app.alt_enter_key(KeyCode::Enter, false);
-        app.keys.insert(KeyCode::Enter);
+        app.physical_keys.insert(KeyCode::Enter);
         assert!(app.alt_enter_key(KeyCode::Enter, true));
         assert_eq!(
             app.ingame_options.display.fullscreen, before,
             "the re-armed press flips back"
         );
-        // Plain Enter (no Alt) falls through to the chat route.
+        // The raw physical set survives the chat's `keys` prune: with the
+        // chat open Alt+Enter still toggles (and the Enter is consumed).
+        app.chat.open = true;
+        app.physical_keys.insert(KeyCode::AltLeft);
         app.keys.remove(&KeyCode::AltLeft);
+        app.physical_keys.remove(&KeyCode::Enter);
+        app.alt_enter_key(KeyCode::Enter, false);
+        app.physical_keys.insert(KeyCode::Enter);
+        assert!(app.alt_enter_key(KeyCode::Enter, true));
+        assert_eq!(
+            app.ingame_options.display.fullscreen, toggled,
+            "Alt+Enter works with the chat open"
+        );
+        // Plain Enter (no Alt) falls through to the chat route.
+        app.physical_keys.remove(&KeyCode::AltLeft);
         assert!(!app.alt_enter_key(KeyCode::Enter, true));
     }
 

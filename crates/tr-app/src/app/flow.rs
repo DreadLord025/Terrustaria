@@ -5246,6 +5246,7 @@ pub(crate) mod front_flow_tests {
             house_banners: Vec::new(),
             worldgen_debug_open: false,
             keys: HashSet::new(),
+            physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
             mount_prev: false,

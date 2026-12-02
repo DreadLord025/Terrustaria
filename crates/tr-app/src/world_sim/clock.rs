@@ -110,6 +110,9 @@ fn start_day(world: &mut World, rng: &mut UnifiedRandom, date: (u32, u32)) -> bo
     // cooldown ticks down.
     world.fast_forward_to_dawn = false;
     world.sundial_cooldown = world.sundial_cooldown.saturating_sub(1);
+    // `Main.cs:65376-65379`: `invasionDelay--` at dawn (the post-invasion
+    // cooldown).
+    world.invasion_delay = world.invasion_delay.saturating_sub(1);
     // W4-f39: `UpdateTime_StartDay`'s season trio (`Main.cs:65389-65391`)
     // — `CheckForMoonEventsStartingTemporarySeasons()` + `checkXMas()` +
     // `checkHalloween()`, BEFORE `stopMoonEvent` (`:65392`) clears the moon
@@ -172,6 +175,15 @@ pub(crate) fn advance_time_with_events(
 ) -> (bool, bool) {
     let eclipse_was_up = app.world.eclipse;
     let blood_moon_was_up = app.world.blood_moon;
+    // `Main.CheckForMoonEventsScoreDisplay` (`Main.cs:10939-10951`) reads the
+    // live moon event before `UpdateTime_StartDay`'s `stopMoonEvent` clears
+    // it; the port snapshots the pair here because `start_day` stops the event
+    // before the app-level tail.
+    let moon_score = (
+        app.world.pumpkin_moon,
+        app.world.snow_moon,
+        app.world.total_invasion_points,
+    );
     let was_day = app.world.day_time;
     // W4-f39: the runtime wall-clock date for the dawn season checks — read
     // ONCE per call (the C# reads `DateTime.Now` inside each check; the port
@@ -185,6 +197,7 @@ pub(crate) fn advance_time_with_events(
         apply_start_night(app, eclipse_was_up, blood_moon_started);
     } else if !was_day && app.world.day_time {
         apply_start_day(app, blood_moon_was_up, eclipse_started);
+        moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
     }
     // W4-g52 audit — the boundary `SendData(7)` re-pushes
     // (`UpdateTime_StartNight` `Main.cs:65358-65361`, `UpdateTime_StartDay`
@@ -230,15 +243,17 @@ fn apply_start_night(app: &mut App, eclipse_was_up: bool, blood_moon_started: bo
     // then, else the latch dies here (ahead of the event pair, beside
     // `ResetBadgerHatTime`).
     app.world_events.free_cake = false;
-    // `Star.NightSetup()` (`Main.cs:65223`, W4-g70 lane 8): the night's
-    // starfall boost rolls on the same UpdateTime stream, ahead of the event
-    // pair below (the C# order: NightSetup :65223 < setFireFlyChance :65224 <
-    // BirthdayParty.CheckNight :65225 < LanternNight :65226).
-    let anniversary = app
-        .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    app.stars.night_setup(rng, anniversary);
+    // `Main.cs:65222`: `NPC.freeCake = false` — BEFORE the event pair
+    // (`:65225-65226`), so the cake condition dies with the dusk even when no
+    // party was up to broadcast the farewell.
+    app.world_events.free_cake = false;
+    // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
+    // (`Main.cs:65228-65229`): the daily town-spawn scheduler restarts. The
+    // starfall boost was already rolled by `start_night` (`Star.NightSetup`,
+    // `:65223`) into `World.starfall_boost` — the app-side `StarField` copy
+    // was a dead second roll (never read) and is gone (review P2).
+    app.town_arrival.prioritized = None;
+    app.town_arrival.check_for_spawns = 0;
     // `UpdateTime_StartNight`'s event pair (`Main.cs:65225-65226`):
     // `BirthdayParty.CheckNight()` then `LanternNight.CheckNight()` — S1-F-14.
     let gates = crate::world_events::LanternGates::from_world(&app.world, &app.npcs);
@@ -271,6 +286,10 @@ fn apply_start_day(app: &mut App, blood_moon_was_up: bool, eclipse_started: bool
     let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
     // StartDay: the blood-moon row cleared above, then the world clear.
     app.world.blood_moon = false;
+    // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
+    // (`Main.cs:65380-65381`).
+    app.town_arrival.prioritized = None;
+    app.town_arrival.check_for_spawns = 0;
     // `UpdateTime_StartDay`'s event pair (`Main.cs:65374-65375`):
     // `BirthdayParty.CheckMorning()` then `LanternNight.CheckMorning()`.
     let party_girl = app
@@ -338,6 +357,22 @@ fn apply_start_day(app: &mut App, blood_moon_was_up: bool, eclipse_started: bool
     crate::world_events::check_morning_lanterns(&mut app.world_events);
 }
 
+/// `Main.CheckForMoonEventsScoreDisplay` (`Main.cs:10939-10951`): the dawn
+/// farewell line for a running Pumpkin/Frost Moon, in `ChatColors
+/// .BossOrEvent`. The event was already stopped by the world half, so the
+/// caller passes the pre-boundary snapshot.
+fn moon_event_score(app: &mut App, pumpkin_moon: bool, snow_moon: bool, points: f32) {
+    let key = if snow_moon {
+        "Misc.FrostMoonScore"
+    } else if pumpkin_moon {
+        "Misc.PumpkinMoonScore"
+    } else {
+        return;
+    };
+    let text = crate::lang::text_args(key, &[format!("{points}")]);
+    crate::chat::broadcast_death_text(&mut app.chat, &text, crate::chat::COLOR_BOSS_OR_EVENT);
+}
+
 /// `Main.SkipToTime` (`Main.cs:65178-65197`) — the Journey Set-Dawn/Noon/
 /// Dusk/Midnight buttons (`CreativePowers.cs:769-860`): `while (setIsDayTime !=
 /// Main.dayTime) UpdateTime_StartNight/StartDay`, then `Main.time = timeToSet`.
@@ -353,6 +388,11 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
         let any_over_120 = app.player.as_ref().is_some_and(|p| p.max_hp > 120);
         let eclipse_was_up = app.world.eclipse;
         let blood_moon_was_up = app.world.blood_moon;
+        let moon_score = (
+            app.world.pumpkin_moon,
+            app.world.snow_moon,
+            app.world.total_invasion_points,
+        );
         if app.world.day_time {
             let blood_moon_started = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
@@ -374,6 +414,7 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                 start_day(&mut app.world, rng, date)
             };
             apply_start_day(app, blood_moon_was_up, eclipse_started);
+            moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
             // `UpdateTime_StartDay`'s eclipse broadcast
             // (`Main.cs:65428-65436`, `Lang.misc[20]` / `LegacyMisc.20`).
             if eclipse_started {
