@@ -547,6 +547,15 @@ pub(super) fn start_use_timers(app: &mut App, held: ItemSlot) {
 /// carries the item's `useStyle` and the current aim angle — the per-style
 /// body dispatch and the held-item draw read both.
 pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
+    // Every successful use start (`start_use_timers` and the direct
+    // `ApplyItemAnimation` callers) funnels through here; `ItemCheck_TryStartUse`
+    // returned true, so the 13 comparison field arms now. `update_editing`
+    // pre-clears it to false on the press-edge attempt, and the refusal
+    // arms return without reaching this seam, so this is the per-ItemCheck
+    // recompute's true half rather than a latch (Player.cs:42743-42751).
+    if let Some(p) = app.player.as_mut() {
+        p.last_item_use_attempt_success = true;
+    }
     app.swing_style = crate::item::use_style(held_kind);
     let (sw, sh) = app.screen_size();
     let mouse_world = Vec2::new(
@@ -2402,12 +2411,18 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // The animation-only zeroing (not `itemTime`) is deliberate: the source
     // zeroes just `itemAnimation`, so a running volley's `itemTime` re-arm
     // survives into the reuse hold exactly like the C#.
+    // `ItemCheck_AutoReuseLogic` re-arms `releaseUseItem = true` on the
+    // auto-reuse end tick (`Player.cs:52885`), so the C# attempt block runs
+    // once more that tick even though the button is held. Mirror that for
+    // the `lastItemUseAttemptSuccess` recompute below.
+    let mut auto_reuse_attempt = false;
     {
         let held = app.inventory[app.selected];
         let auto = registry::get(held.kind).is_some_and(|d| d.auto_reuse)
             || shooter_auto_reuse(held.kind);
         if auto && held.count > 0 && ticks_of(app.swing) == 1 {
             app.swing = 0.0;
+            auto_reuse_attempt = true;
         }
     }
     // `Player.itemAnimationMax = 0` when the animation ends (`:42664-42667`).
@@ -3357,6 +3372,22 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
+    // `Player.cs:42733-42751`: on the press-edge ItemCheck attempt
+    // (`controlUseItem && releaseUseItem && itemAnimation == 0 && useStyle
+    // != 0`) the C# recomputes `lastItemUseAttemptSuccess` from
+    // `ItemCheck_TryStartUse` EVERY tick - a refusal writes `false` and
+    // sends the `13`. The port defaults to `false` at this seam; the use
+    // tail below writes the true half from the armed swing - a recompute,
+    // not a success-only latch (L6-9 review).
+    let use_attempt = app.mine_down
+        && (app.mine_released || auto_reuse_attempt)
+        && app.swing <= 0.0
+        && crate::item::use_style(held.kind) != 0;
+    if use_attempt {
+        if let Some(p) = app.player.as_mut() {
+            p.last_item_use_attempt_success = false;
+        }
+    }
     // `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52140-
     // 52148`) inside `ItemCheck_TryStartUse` (`:52023`): a Cursed (23) or
     // transformation-mount item lock refuses EVERY use start — weapons,
@@ -4293,6 +4324,16 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         screen,
         player_in_reach,
     );
+    // Success paths that return early (food/potions/permanent items/fishing)
+    // already armed the field through `start_swing_extras`; this tail only
+    // ADDS the true half for the block-swap `SetItemAnimation` arm, which
+    // writes `swing` without passing through that seam. It never writes
+    // false, so it cannot clobber an early-return success (review blocker).
+    if use_attempt && app.swing > 0.0 {
+        if let Some(p) = app.player.as_mut() {
+            p.last_item_use_attempt_success = true;
+        }
+    }
 }
 /// S1-P-i35 — the fishing rod's use chain (`Player.ItemCheck_TryStartUse` →
 /// `ItemCheck_PullFishingBobbers` `Player.cs:52368-52399` → `ItemCheck_Shoot`
@@ -15797,6 +15838,10 @@ mod tests {
         assert!(p.set_mount(10, false)); // the Unicorn does NOT dismount on use
         p.no_items = true;
         p.cursed = true;
+        // A prior successful use left the net-sync latch set; the refused
+        // press-edge attempt must recompute it to false (`Player.cs:42743-
+        // 42751`, L6-9 review).
+        p.last_item_use_attempt_success = true;
         app.swing = 0.0;
         app.mine_released = true;
         app.mine_prev_down = false;
@@ -15805,6 +15850,65 @@ mod tests {
         assert!(p.mount.is_active(), "the Cursed lock keeps the mount");
         assert!(app.swing <= 0.0, "the use never started");
         assert!(app.mine_target.is_none());
+        assert!(
+            !p.last_item_use_attempt_success,
+            "the refused attempt clears the 13-field"
+        );
+    }
+
+    #[test]
+    fn s1_p_i41_a_successful_food_use_arms_the_13_field() {
+        // A food consume calls `start_use_timers` and then returns from
+        // `update_editing` early, so a tail-only finalizer never runs. The
+        // successful-start seam must set the field - and the `13` compare /
+        // body must carry it (review blocker).
+        let mut app = mining_app(World::new("eat".into(), 64, 128), 30, 60);
+        app.inventory[app.selected] = ItemSlot {
+            kind: 969, // Cooked Marshmallow, buff 26
+            name: "Cooked Marshmallow",
+            count: 1,
+            prefix: 0,
+        };
+        if let Some(p) = app.player.as_mut() {
+            p.well_fed = false;
+            p.last_item_use_attempt_success = false;
+        }
+        app.swing = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        app.mine_down = true;
+        app.mine_released = true;
+        app.mine_prev_down = false;
+        let (sw, sh) = app.screen_size();
+        update_editing(&mut app, 1.0 / 60.0, Vec2::new(sw, sh));
+        let p = app.player.as_ref().unwrap();
+        assert!(
+            p.last_item_use_attempt_success,
+            "the successful eat arms the 13 field"
+        );
+        assert_eq!(
+            app.inventory[app.selected].kind, 0,
+            "the marshmallow was consumed"
+        );
+        // `TrySyncingInput` sees the change (`Player.cs:6902`) and the `13`
+        // body packs `flagsD` bit 6 (`NetMessage.cs:450-490`).
+        use crate::app::net_player_sync::{
+            apply_control_bits, try_syncing_input, ControlState,
+        };
+        let now = ControlState {
+            last_use_success: p.last_item_use_attempt_success,
+            ..Default::default()
+        };
+        assert!(
+            try_syncing_input(&now, &ControlState::default(), 1),
+            "the 13 comparison fires"
+        );
+        let mut ps = crate::net::PlayerState::default();
+        apply_control_bits(&mut ps, &now);
+        assert!(
+            ps.flags_d.get(6),
+            "the 13 body carries lastItemUseAttemptSuccess"
+        );
     }
 
     #[test]

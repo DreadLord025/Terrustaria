@@ -1970,6 +1970,11 @@ pub struct Player {
     /// and `CheckDrowning`'s reed probe gate on `itemAnimation == 0`
     /// (`Player.cs:3860`/`:23199`).
     pub item_animation_active: bool,
+    /// `Player.lastItemUseAttemptSuccess` (`Player.cs:1812`): the
+    /// `ItemCheck_TryStartUse` latch (`:42743-42750`), compared by the
+    /// `13` body's `TrySyncingInput` (`:6902`) and copied by
+    /// `clientClone` (`:54455`). NOT "mid-swing" (L6-9).
+    pub last_item_use_attempt_success: bool,
     /// `Player.canFloatInWater` (`Player.cs:1086`): the Water Strider's
     /// (buff 265) float grant (`:9895-9898`) or the mount item 4404
     /// (`GrantArmorBenefits` `:13265-13267`); `ResetEffects` clears
@@ -5638,6 +5643,7 @@ impl Player {
             acc_merman: false,
             acc_diving_helm: false,
             item_animation_active: false,
+            last_item_use_attempt_success: false,
             wolf_acc: false,
             time_since_last_dash_started: 0,
             cart_mount: 13,

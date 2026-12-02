@@ -3094,3 +3094,7 @@ crates/tr-app/src/projectile.rs|fn vortex_bolt_step|B2 - the 580 ritual bolt's U
 crates/tr-app/src/projectile.rs|pub fn drain_vortex_bolt_forks|B2 - the 580 wand's 1-in-4 fork drain (Projectile.cs:32251-32258): the child 580 payloads (pos/speed/ai0+1000/ai1) resolved into the pool, the Next(4)+Next(-3,4) shared draws on the wand tick
 crates/tr-app/src/projectile_dust.rs|pub(crate) fn style112_dandelion_burst_836|B2 - the 836 DandelionSeed's first-tick 3x dust-31 latch burst wired live from the aiStyle-112 dispatch (Projectile.cs:34118-34126, 18 NewDust internals; latent until the Dandelion NPC lands)
 crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn pass_rng(&self) -> Rng|B1-A1-1 - vanilla per-pass UnifiedRandom worldgen model: every pass re-seeded from the raw world seed (WorldGenerator.cs:497), no fnv name mix, shared rng/drng/srng streams removed
+crates/tr-app/src/net.rs|pub struct BlockChest|L7-3/L7-4 - the 10 TileBlock chest/sign/tile-entity trailer (NetMessage.cs:2208-2230) and the removed non-C# wall-frame record byte
+crates/tr-app/src/net.rs|pub struct PlayLegacySound|L7-9 - the 132 PlayLegacySound NetSoundInfo codec (position, SoundByIndex key, gated style/volume/pitch)
+crates/tr-app/src/app/netmodules.rs|pub const BANNERS|L7-10 - NetModule ids 11-14 (banners / crafting requests / leashed entities / unbreakable-wall scan) wire bodies + dispatch
+crates/tr-app/src/app/net_player_sync.rs|pub(crate) fn stealth_hit_reset|L6-13 - the unconditional 3106 stealth-hit 84 send (Player.cs:44134-44141/44469-44476)

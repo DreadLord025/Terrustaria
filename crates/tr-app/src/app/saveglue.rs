@@ -683,7 +683,9 @@ impl App {
         // (`WorldGen.cs:6689-6699`, the `LegacySoundPlayer.cs:1257`/:1287
         // `x == -1 || y == -1` stop arms).
         self.audio.stop_waterfall_ambience();
-        self.audio.play_menu("Menu_Close");
+        // The C# plays cue 11 exactly ONCE here (`WorldGen.cs:6703`); the
+        // callback's later cue is 10 (`:6676`). L6-10: the second
+        // `Menu_Close` play is gone.
         // `WorldGen.cs:6705-6708`: the invasion bar resets.
         self.invasion_progress = -1;
         self.invasion_progress_display_left = 0;
@@ -708,6 +710,11 @@ impl App {
         // save funnel below still snapshots the live event.
         self.rain.clear_rain();
         self.save_world();
+        // `Player.ClearPlayerTempInfo` (`Player.cs:55026-55034`, called at
+        // `WorldGen.cs:6671`): the held cursor item, the reforge slot, the
+        // creative sacrifice slot and the fake cursor item return to air, so
+        // nothing survives onto the menu / next world (L6-12).
+        self.clear_player_temp_info();
         // `WorldGen.cs:6676`: `SoundEngine.PlaySound(10)` after the world write.
         self.audio.play_menu("Menu_Open");
         // `WorldGen.cs:6678-6679`: both fast-forward flags drop.
@@ -741,6 +748,18 @@ impl App {
                 self.player_name.clone(),
             ));
         }
+    }
+
+    /// `Player.ClearPlayerTempInfo` (`Player.cs:55026-55034`): `Main.mouseItem`,
+    /// `Main.reforgeItem`, `Main.CreativeMenu.GetItemByIndex(0)` and
+    /// `FakeCursorItem` turn to air; `CraftingRequests.Clear()` has no port
+    /// store. `Main.guideItem` lives in the crafting UI state, not the App
+    /// (recorded in ANALYSIS). L6-12.
+    pub(crate) fn clear_player_temp_info(&mut self) {
+        self.mouse_item = crate::item::EMPTY_SLOT;
+        self.reforge_slot = crate::item::EMPTY_SLOT;
+        self.journey.sacrifice = crate::item::EMPTY_SLOT;
+        self.fake_cursor.reset();
     }
 
     /// `WorldGen.JustQuit` (`WorldGen.cs:6627-6662`): exit the world WITHOUT

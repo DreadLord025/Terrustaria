@@ -10450,6 +10450,10 @@ What landed:
   47` loopback's net effect, the chest `31` precedent). The client's `47`
   open arm (`MessageBuffer.cs:2400-2403` — sender == myPlayer, the record
   survived `TextSign`, `!flags[0]`) lands in `netglue.rs`'s `S2c::SignData`.
+- **Residual (pre-existing):** `S2c::SignData`/case `47` still addresses the
+  dense `world.signs` Vec by the host's `Main.sign` slot index, so a sign
+  whose slot has a gap/splice can land on the wrong record; the `10`
+  trailer already resolves by `x/y` (`find_or_create` + `text_sign`).
 - **`Player.OpenSign`/`CloseSign`** (`Player.cs:33542-33551`/`:33528-33540`) —
   `signs::open_sign`/`close_sign`: `IngameUIWindows.CloseAll(quiet)`'s live
   pieces (map/options/emotes/bestiary/talk), sound 10/11, the `player.sign`
