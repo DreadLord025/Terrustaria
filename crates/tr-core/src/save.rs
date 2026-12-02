@@ -78,6 +78,13 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// it first, `WorldFile.cs:1238-1240`, and `LoadWorldFlags` reads it back,
 /// `:1985`) to the fixed header after the size block; a pre-v19 file reads as
 /// 0/Classic, which is exactly what the port used to hard-code (K5-1).
+/// v20 appended the per-world Journey powers (`IPersistentPerWorldContent`
+/// `SaveToWorld`/`LoadFromWorld` — the `.wld`'s section 11,
+/// `WorldFile.SaveCreativePowers:3412`): freeze-time/freeze-rain/freeze-wind/
+/// stop-biome-spread toggles, the time-rate and difficulty sliders. The
+/// `.trwld` save path used to drop them (only the `.wld` wrote the section),
+/// so a reload reset every per-world power; a pre-v20 file loads none
+/// (`CreativePowers::new` defaults) — exactly the pre-section vanilla arm.
 ///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
@@ -88,7 +95,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` —
 /// no writer or loader site in `WorldFile.cs`) reset on load by design, so
 /// the port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -108,6 +115,11 @@ pub struct WorldSide {
     /// tiers; `None` for a file written before v11, whose World carries the
     /// static defaults (the C#'s own reset arm, `WorldFile.cs:796-814`).
     pub ore_tiers: Option<[i32; 7]>,
+    /// The per-world Journey powers — the same derived records the `.wld`'s
+    /// section 11 carries (`tr-app/src/creative.rs::persistent_powers`), kept
+    /// here so a `.trwld` reload restores them (v20). The default empty bag
+    /// is the pre-section/no-powers arm (`CreativePowers::new`).
+    pub creative_powers: crate::wld::sections::creative_powers::WldCreativePowers,
 }
 
 /// One town NPC — the C# `SaveNPCs` block-B record (`active`, `netID`,
@@ -276,7 +288,7 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v19) and rewrites its header
+/// `.trwld` buffer written by the current writer (v20) and rewrites its header
 /// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
 /// `24 + name_len + 8`, right after the size block) and patches the version
 /// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
@@ -720,6 +732,25 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     for c in &side.banner_claimable {
         w.write_all(&c.banner.to_le_bytes())?;
         w.write_all(&c.count.to_le_bytes())?;
+    }
+    // v20: the per-world Journey powers — the C#'s section 11
+    // (`WorldFile.SaveCreativePowers:3412` / `CreativePowerManager
+    // .SaveToWorld:125-137`). Port-native shape: a u32 count, then per record
+    // the registration-order id (u16), a payload-kind byte (0 = `bool`,
+    // 1 = `f32`) and the *derived* value the state owner carries (the `.wld`
+    // codec's remap is that module's seam). A pre-v20 file loads none.
+    w.write_all(&(side.creative_powers.records.len() as u32).to_le_bytes())?;
+    for (id, value) in &side.creative_powers.records {
+        w.write_all(&id.to_le_bytes())?;
+        match value {
+            crate::wld::sections::creative_powers::WldCreativeValue::Bool(v) => {
+                w.write_all(&[0, u8::from(*v)])?;
+            }
+            crate::wld::sections::creative_powers::WldCreativeValue::F32(v) => {
+                w.write_all(&[1])?;
+                w.write_all(&v.to_le_bytes())?;
+            }
+        }
     }
     Ok(())
 }
@@ -1188,8 +1219,33 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 18 {
         side.banner_claimable = read_banner_claimable_v18(&mut r)?;
     }
+    // v20: the per-world Journey powers (see the writer's citation). A pre-v20
+    // file keeps the empty bag — the pre-section vanilla arm.
+    if version >= 20 {
+        side.creative_powers = read_creative_powers_v20(&mut r)?;
+    }
     world.revision = 0;
     Ok((world, side))
+}
+
+/// The v20 creative-powers reader — the exact inverse of the v20 write.
+fn read_creative_powers_v20(
+    r: &mut Reader<'_>,
+) -> Result<crate::wld::sections::creative_powers::WldCreativePowers> {
+    use crate::wld::sections::creative_powers::{WldCreativePowers, WldCreativeValue};
+    let count = r.u32()? as usize;
+    let mut records = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        let id = r.u16()?;
+        let value = match r.u8()? {
+            0 => WldCreativeValue::Bool(r.u8()? != 0),
+            1 => WldCreativeValue::F32(r.f32()?),
+            // A kind the writer never emits: reject rather than guess.
+            _ => bail!("creative power {id} has an unknown payload kind"),
+        };
+        records.push((id, value));
+    }
+    Ok(WldCreativePowers { records })
 }
 
 /// The v18 banner-claimable reader — the exact inverse of the v18 write.
@@ -1370,7 +1426,7 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// Rewrites a buffer written by the current writer (v19) as a pre-v19
+    /// Rewrites a buffer written by the current writer (v20) as a pre-v19
     /// file through the shared [`super::downgrade_trwld_header`] helper. The
     /// older-tail tests below pin the byte layout, so the reader must not
     /// mistake the GameMode bytes for `spawn_x`.
@@ -1455,8 +1511,8 @@ mod tests {
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
         assert_eq!(
             &buf[8..12],
-            &[19, 0, 0, 0],
-            "the writer emits the current v19"
+            VERSION.to_le_bytes(),
+            "the writer emits the current version"
         );
         let (back, _chests) = parse(&buf).unwrap();
         assert_eq!(back.sundial_cooldown, 5);
@@ -1499,8 +1555,12 @@ mod tests {
         let w = World::new("Test".into(), 32, 32);
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        buf[8..12].copy_from_slice(&20u32.to_le_bytes());
-        assert!(parse(&buf).is_err(), "version 20 is unsupported");
+        buf[8..12].copy_from_slice(&(VERSION + 1).to_le_bytes());
+        assert!(
+            parse(&buf).is_err(),
+            "version {} is unsupported",
+            VERSION + 1
+        );
     }
 
     #[test]
@@ -1744,6 +1804,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         }
     }
 
@@ -1788,11 +1849,18 @@ mod tests {
     /// is 0 and no `(i32, u16)` records follow.
     const EMPTY_CLAIMABLE_TRAILER: usize = 4;
 
+    /// The v20 creative-powers trailer's size for an empty bag: the u32 count
+    /// (the `.trwld` writer always emits the section). The tests that use
+    /// [`back_flags`]/[`back_micro`] write `WorldSide::default()`, so no
+    /// records follow and the section is exactly four bytes.
+    const EMPTY_CREATIVE_TRAILER: usize = 4;
+
     fn back_flags(buf: &[u8]) -> u16 {
         let end = buf.len()
             - EMPTY_V16_TAIL
             - v18_tail_len(buf)
-            - EMPTY_CLAIMABLE_TRAILER;
+            - EMPTY_CLAIMABLE_TRAILER
+            - EMPTY_CREATIVE_TRAILER;
         u16::from_le_bytes([buf[end - 10], buf[end - 9]])
     }
 
@@ -1802,7 +1870,8 @@ mod tests {
         let end = buf.len()
             - EMPTY_V16_TAIL
             - v18_tail_len(buf)
-            - EMPTY_CLAIMABLE_TRAILER;
+            - EMPTY_CLAIMABLE_TRAILER
+            - EMPTY_CREATIVE_TRAILER;
         u64::from_le_bytes(buf[end - 8..end].try_into().unwrap())
     }
 
@@ -2174,8 +2243,8 @@ mod tests {
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
         assert_eq!(
             &buf[8..12],
-            &[19, 0, 0, 0],
-            "the writer emits the current v19"
+            VERSION.to_le_bytes(),
+            "the writer emits the current version"
         );
         let (back, side) = parse(&buf).unwrap();
         let back_chests = side.chests;
@@ -2287,6 +2356,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2320,6 +2390,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2344,6 +2415,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2375,6 +2447,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -2413,6 +2486,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2439,6 +2513,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2463,6 +2538,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2490,6 +2566,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -2533,6 +2610,7 @@ mod tests {
             ],
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2565,6 +2643,7 @@ mod tests {
             }],
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2598,6 +2677,7 @@ mod tests {
             }],
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2637,6 +2717,7 @@ mod tests {
             ],
             banner_claimable: Vec::new(),
             ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -2659,6 +2740,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2684,6 +2766,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: Some([166, 6, 9, 8, 107, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2705,6 +2788,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -2723,6 +2807,7 @@ mod tests {
             npcs: Vec::new(),
             banner_claimable: Vec::new(),
             ore_tiers: Some([13, 6, 9, 8, -1, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -2837,7 +2922,7 @@ mod tests {
         }
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        assert_eq!(&buf[8..12], &[19, 0, 0, 0], "the writer emits v19");
+        assert_eq!(&buf[8..12], VERSION.to_le_bytes(), "the writer emits the current version");
         let (back, _) = parse(&buf).unwrap();
         assert!(back.variants_from_save, "a v18 load arms the reuse seam");
         assert_eq!(back.variants, w.variants, "the packed bits round-trip");
@@ -2852,7 +2937,11 @@ mod tests {
         // claimable trailer (an empty u32 count here).
         assert_eq!(v18_tail_len(&buf), 16 * 12);
         assert_eq!(
-            &buf[buf.len() - EMPTY_CLAIMABLE_TRAILER - 16 * 12..buf.len() - EMPTY_CLAIMABLE_TRAILER],
+            &buf[buf.len()
+                - EMPTY_CLAIMABLE_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - 16 * 12
+                ..buf.len() - EMPTY_CLAIMABLE_TRAILER - EMPTY_CREATIVE_TRAILER],
             w.variants.as_slice()
         );
     }
@@ -3117,5 +3206,42 @@ mod tests {
         let (back, _) = parse(&buf).unwrap();
         assert_eq!(back.game_mode, 0, "a v18 file loads Classic (K5-1)");
         assert_eq!(back.name, "Diff", "the rest of the header still parses");
+    }
+
+    /// f2 L1-6 — the `.trwld` v20 per-world Journey powers. The side section
+    /// carries the same `(registration id, derived value)` records the `.wld`
+    /// section 11 holds; a pre-v20 file loads the empty bag (the state owner's
+    /// `CreativePowers::new` defaults).
+    #[test]
+    fn f2_l1_6_the_per_world_creative_powers_round_trip_in_v20() {
+        use crate::wld::sections::creative_powers::{WldCreativePowers, WldCreativeValue};
+        let records = vec![
+            (0, WldCreativeValue::Bool(true)),   // FreezeTime
+            (8, WldCreativeValue::F32(12.0)),    // ModifyTimeRate
+            (9, WldCreativeValue::Bool(true)),   // FreezeRain
+            (10, WldCreativeValue::Bool(false)), // FreezeWind
+            (12, WldCreativeValue::F32(1.5)),    // Difficulty
+            (13, WldCreativeValue::Bool(true)),  // StopBiomeSpread
+        ];
+        let w = World::new("Journey".into(), 32, 32);
+        let side = WorldSide {
+            creative_powers: WldCreativePowers {
+                records: records.clone(),
+            },
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side).unwrap();
+        let (_, back) = parse(&buf).unwrap();
+        assert_eq!(back.creative_powers.records, records, "v20 round trip");
+        // A pre-v20 file: keep the v19 `GameMode` header field (only the v20
+        // tail is what a 19 reader must not read), patch the version, and the
+        // reader stops before the tail and keeps the empty default.
+        buf[8..12].copy_from_slice(&19u32.to_le_bytes());
+        let (_, old) = parse(&buf).unwrap();
+        assert!(
+            old.creative_powers.records.is_empty(),
+            "a v19 file loads no per-world powers"
+        );
     }
 }

@@ -871,6 +871,14 @@ impl DisplayState {
     }
 }
 
+/// The persisted `graphics.IsFullScreen` readback: winit reports the borderless
+/// form as a `Fullscreen` state too, so only a winit-fullscreen window whose
+/// persisted `Fullscreen` flag is set is vanilla's exclusive mode
+/// (`Main.cs:4111`/`:66253-66261`, `SetDisplayModeAsBorderless` `:52315-52338`).
+pub fn live_exclusive_fullscreen(winit_fullscreen: bool, persisted_fullscreen: bool) -> bool {
+    winit_fullscreen && persisted_fullscreen
+}
+
 /// `Main.IsBorderlessDisplayAvailable()` (`Main.cs:52305-52312`): the vanilla
 /// gate is `Platform.IsWindows`. The in-game page has no borderless row in
 /// 1.4.5.8; `menu::Page::Resolution`'s three rows consume this pair (the
@@ -893,19 +901,28 @@ pub fn sync_display(app: &mut crate::app::App) {
         return;
     };
     let size = window.inner_size();
-    let fullscreen = window.fullscreen();
+    let winit_fullscreen = window.fullscreen();
     let maximized = window.is_maximized();
     let persisted = (
         app.settings.display_width.max(1) as u32,
         app.settings.display_height.max(1) as u32,
     );
     let persisted_borderless = app.settings.window_borderless;
+    // `Main.SaveSettings` persists `graphics.IsFullScreen` (`Main.cs:4111`),
+    // NOT the winit state: XNA's exclusive fullscreen is `IsFullScreen`, while
+    // the borderless form is a windowed decoration mode that winit reports as
+    // `Fullscreen::Borderless`. Reading the raw winit flag would persist a
+    // borderless boot as `Fullscreen=true` and the next launch would stretch
+    // the saved internal grid (L3-4 regression). The exclusive bit therefore
+    // comes from the persisted `settings.fullscreen` (updated by
+    // [`toggle_fullscreen`]/[`apply_display`]).
+    let exclusive = live_exclusive_fullscreen(winit_fullscreen.is_some(), app.settings.fullscreen);
     let d = &mut app.ingame_options.display;
-    d.fullscreen = fullscreen.is_some();
-    if fullscreen.is_some() {
+    d.fullscreen = exclusive;
+    if winit_fullscreen.is_some() {
         // `PendingResolutionWidth/Height` outlive a world load; the port's
         // `ingame_options` is rebuilt by `App::new`, so the persisted block is
-        // the surviving source while fullscreen.
+        // the surviving source while fullscreen (exclusive or borderless).
         d.width = persisted.0;
         d.height = persisted.1;
         d.borderless = persisted_borderless;
@@ -916,12 +933,12 @@ pub fn sync_display(app: &mut crate::app::App) {
     // pending bit is kept (entering/leaving fullscreen must not rewrite the
     // windowed borderless preference); windowed reads the real form style
     // (`FormBorderStyle.None`, `Main.cs:66281`/`:66404-66412`).
-    if fullscreen.is_none() {
+    if winit_fullscreen.is_none() {
         d.borderless = live_borderless(false, window.is_decorated(), d.borderless);
     }
     // The pending resolution only tracks the *windowed* size (the C# keeps
     // `PendingResolutionWidth/Height` while fullscreen).
-    if fullscreen.is_none() && size.width > 0 && size.height > 0 {
+    if winit_fullscreen.is_none() && size.width > 0 && size.height > 0 {
         d.width = size.width;
         d.height = size.height;
     }
@@ -1002,12 +1019,21 @@ pub fn toggle_fullscreen(app: &mut crate::app::App) {
     let Some(window) = app.window.as_ref() else {
         // Headless: the visible state still flips so a test/screenshot can
         // exercise the label + the row machinery.
-        app.ingame_options.display.fullscreen = !app.ingame_options.display.fullscreen;
+        let want = !app.settings.fullscreen;
+        app.ingame_options.display.fullscreen = want;
         let snapshot = app.ingame_options.display;
         snapshot.write_to(&mut app.settings);
         return;
     };
-    if window.fullscreen().is_some() {
+    // `Main.ToggleFullScreen` flips `graphics.IsFullScreen`
+    // (`Main.cs:66253-66261`), not the winit surface state: a borderless boot
+    // is a winit fullscreen window with `IsFullScreen == false`, and Alt+Enter
+    // there must enter EXCLUSIVE fullscreen (the internal-resolution stretch).
+    let exclusive_now = window.fullscreen().is_some() && app.settings.fullscreen;
+    let want_fullscreen = !exclusive_now;
+    if want_fullscreen {
+        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+    } else {
         window.set_fullscreen(None);
         // Back to the pending windowed form (`SetDisplayMode`'s
         // `FormBorderStyle.Sizable` / `None` arms, `Main.cs:66404-66412`).
@@ -1017,11 +1043,8 @@ pub fn toggle_fullscreen(app: &mut crate::app::App) {
             app.ingame_options.display.height,
         );
         let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
-    } else {
-        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
     }
-    let now_fullscreen = window.fullscreen().is_some();
-    app.ingame_options.display.fullscreen = now_fullscreen;
+    app.ingame_options.display.fullscreen = want_fullscreen;
     let snapshot = app.ingame_options.display;
     snapshot.write_to(&mut app.settings);
 }
@@ -4345,5 +4368,26 @@ mod tests {
         // Windowed: the form style is the truth.
         assert!(live_borderless(false, false, false));
         assert!(!live_borderless(false, true, true));
+    }
+
+    /// f2 review P1 — `sync_display` must not persist a borderless boot as
+    /// `Fullscreen=true` (`Main.SaveSettings` reads `graphics.IsFullScreen`,
+    /// `Main.cs:4111`; the borderless form is winit-fullscreen but not
+    /// exclusive). A saved `true` would make the next launch stretch the
+    /// internal 1600×900 grid (L3-4 regression).
+    #[test]
+    fn f2_review_a_borderless_boot_is_not_persisted_as_fullscreen() {
+        assert!(
+            !live_exclusive_fullscreen(true, false),
+            "winit borderless-fullscreen is not the exclusive bit"
+        );
+        assert!(
+            live_exclusive_fullscreen(true, true),
+            "a persisted exclusive fullscreen stays exclusive"
+        );
+        assert!(!live_exclusive_fullscreen(false, true), "windowed");
+        // The default first-run block: borderless/maximized, fullscreen=false.
+        let d = DisplayState::from_settings(&Settings::default());
+        assert!(!d.fullscreen && d.borderless);
     }
 }

@@ -24091,6 +24091,13 @@ form (`full_seed_text` is parked) вЂ” recorded as the one deviation. The
 v18->v19 `.trwld` bump adds `GameMode` to the fixed header (K5-1): a pre-v19
 file still loads as Classic, but an older build refuses a v19 file
 (one-way migration - reopen from a `.bak`/backup to go back).
+**v19->v20** appends the per-world Journey powers (`IPersistentPerWorldContent`,
+the `.wld` section 11 shape): a u32 count, then one record per power
+(registration-order `u16` id + payload-kind byte + the derived `bool`/`f32`).
+A pre-v20 `.trwld` loads the empty bag and `CreativePowers::new` supplies the
+defaults — the `.wld` path already wrote/read the section, but the native save
+used to drop it, so FreezeTime/time-rate/freezes/difficulty/biome-spread reset
+on every reload (f2 L1-6).
 
 ### World path naming (K5-2/D1-1)
 
@@ -25719,6 +25726,39 @@ ported from the same `CreativePowers.cs` classes:
   (it had been hardcoded `true`) and `world_sim::growth::update_growth`
   feeds it to both `update_world` and `spread::hard_update_world`, which
   already carried it.
+
+The four time buttons (`StartDayImmediately`/`StartNightImmediately`/
+`StartNoonImmediately`/`StartMidnightImmediately`, `CreativePowers.cs:769-860`)
+now route through `world_sim::clock::skip_to_time`, the port of
+`Main.SkipToTime` (`Main.cs:65178-65197`): a day/night flip replays the same
+`UpdateTime_StartDay`/`UpdateTime_StartNight` halves the natural boundary runs
+(moon phase, blood/eclipse clear and rolls, angler request, party/lantern,
+dawn season trio, town-spawn reset, `invasionDelay--`, the Pumpkin/Frost Moon
+score line), instead of only writing `(dayTime, time)` (f2 L1-5). The
+per-world half of the registry (`IPersistentPerWorldContent`) is restored on a
+native load too — `.trwld` v20 carries the `.wld` section-11 records (f2 L1-6).
+The single `Star.NightSetup` roll lives in the world half
+(`World.starfall_boost`, read by growth); the app-side `StarField` duplicate —
+which drew from the `UpdateTime` stream and was never read — is gone (review
+P2).
+
+Deliberate deferrals of the C# boundary halves (review f2 P2 #5; all need
+state the port does not model yet, and adding only the RNG draws would
+desynchronise the shared `UpdateTime` stream without a consumer):
+
+- `NPC.setFireFlyChance` (`NPC.cs:93352-93399`) — no firefly/butterfly
+  chance statics in the port; the ambient spawner does not read them.
+- `WorldGen.mysticLogsEvent.StartNight/StartDay` (`WorldGen.cs:3332`) — the
+  Mystic Log Fairies event is unported.
+- the meteor `Next(50)` roll (`Main.cs:65230-65237`) — `World.spawn_meteor`
+  and `HandleMeteorFall` exist, but the draw sits between the eye/mech rolls
+  below and the blood roll; adding it alone would move the blood roll relative
+  to the deferred draws. The live `weather.rs` bookend gate is also documented
+  dead there.
+- the eye/mech `spawnEye`/`spawnHardBoss` rolls (`Main.cs:65251-65332`) — the
+  port has no `WorldGen.spawnEye`/`spawnHardBoss` consumers.
+- the per-`Next(n)` invasion rolls (`Main.cs:65448-65465`) — the port keeps
+  the single-roll `roll_morning_invasion` approximation.
 
 Deliberate deviations:
 
@@ -94175,8 +94215,16 @@ cycle_resolution, toggle_borderless, apply_display, sync_display}`), and the
 first `settings.save()` after a click persists them. `DisplayState` keeps the
 *pending windowed* resolution across a fullscreen excursion, exactly like
 `Main.PendingResolutionWidth/Height`. The boot application (creating the window
-fullscreen/borderless/at the persisted size) lives in `app/loop.rs::resumed`
-and is a hand-off to that file's owner.
+fullscreen/borderless/at the persisted size) lives in `app/loop.rs::resumed`.
+`SetDisplayModeAsBorderless` (`Main.cs:52315-52338`) sizes the borderless arm
+to the monitor bounds (the saved pair is the restore size), and
+`sync_surface_size` only stretches the internal `DisplayWidth/Height` for the
+exclusive-fullscreen arm — winit reports the borderless form through the same
+`Fullscreen` state, so the persisted `WindowBorderless` flag distinguishes
+them (f2 L3-4/L3-5). `DoUpdate_AltEnter_ToggleFullscreen`
+(`Main.cs:18385-18400`) is wired in the key path (single press-edge latch), and
+the close/Quit routes run `sync_display` + `SaveSettings` first (`Main.QuitGame`,
+`Main.cs:47849-47856`) so the live size/maximize survives a relaunch (f2 P2).
 
 ### The full armor family and the single-page atlas (2026-11-29)
 

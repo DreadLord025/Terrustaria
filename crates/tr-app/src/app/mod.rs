@@ -1291,6 +1291,11 @@ pub(crate) struct App {
     pub(crate) net_release: bool,
     /// `Main.frameRelease` (`Main.cs:989`): the F10 press-edge latch.
     pub(crate) frame_release: bool,
+    /// `Main.toggleFullscreen` (`Main.cs:1853`): the Alt+Enter press-edge
+    /// latch (`DoUpdate_AltEnter_ToggleFullscreen`, `Main.cs:18385-18400`).
+    /// The C# starts it false but its per-frame else-arm arms it before any
+    /// key arrives; the event-driven port starts armed.
+    pub(crate) alt_enter_latch: bool,
     /// `Main.allChestStackHover` (`Main.cs:1297`): the quick-stack button's
     /// hover latch (`DoStatefulTickSound`, `Main.cs:41865`, W4-g21 batch 3).
     pub(crate) all_chest_stack_hover: bool,
@@ -1318,6 +1323,11 @@ pub(crate) struct App {
     /// full screen; this wires the parked element halves to the live job).
     pub(crate) worldgen_debug_open: bool,
     pub(crate) keys: HashSet<KeyCode>,
+    /// The raw physical key-down set (`Main.keyState`): unlike [`Self::keys`]
+    /// it is NOT pruned by the chat's `WritingText` arm, so Alt+Enter still
+    /// works with the chat open (`DoUpdate_AltEnter_ToggleFullscreen` reads
+    /// the raw state, `Main.cs:18385-18400`).
+    pub(crate) physical_keys: HashSet<KeyCode>,
     /// `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`): the live gameplay
     /// bind table, mirrored from `settings.keybinds` so a rebind in the
     /// settings screen changes the input pass without a relaunch
@@ -3585,27 +3595,22 @@ impl App {
     }
 
     /// `StartDayImmediately`/`StartNightImmediately`/`SetNoon`/`SetMidnight`
-    /// (`CreativePowers.cs:769-860`): the clock jumps to the target — the
-    /// (dayTime, time) pair from `button_target`. The boundary events (the
-    /// moon-phase roll, the event rolls) land with their tasks — EXCEPT
-    /// `Star.NightSetup`: the C# `SkipToTime` (`Main.cs`) loops
-    /// `UpdateTime_StartNight` on a day→night flip, so the starfall-boost
-    /// roll fires here too (W4-d15 final — the boost's writers are
-    /// NightSetup-only, `Star.cs:41-60`).
+    /// (`CreativePowers.cs:769-860`): their `UsePower` calls
+    /// `Main.SkipToTime(time, isDayTime)` (`Main.cs:65178-65197`), which loops
+    /// `UpdateTime_StartNight`/`UpdateTime_StartDay` until the day flag flips —
+    /// so every boundary side effect lands (moon phase, the blood/eclipse
+    /// rolls and clears, the angler swap, the party/lantern pair, the dawn
+    /// season checks) — then sets `Main.time`. The gate is `netMode != 1`
+    /// (`CreativePowers.cs:782`/`:807`/`:832`/`:857`); the clock helper owns
+    /// the shared boundary halves.
     pub(crate) fn set_time_of_day(&mut self, id: crate::creative::PowerId) -> bool {
         let Some((day, time)) = self.creative_powers.button_target(id) else {
             return false;
         };
-        if self.world.day_time && !day {
-            let tenth = self
-                .world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-            let rng = self.rngs.stream(crate::app::RngKey::UpdateTime);
-            self.world.roll_starfall_night_setup(tenth, rng);
+        if self.is_client() {
+            return false;
         }
-        self.world.day_time = day;
-        self.world.time = time;
+        crate::world_sim::clock::skip_to_time(self, day, time);
         true
     }
 
@@ -6166,30 +6171,7 @@ impl App {
         // them inside the world-flags block. W4-f45: a `.wld` load reads the
         // dense kill array out of the flags block (`World.banner_kill_counts`)
         // and re-sparsifies it (the non-zero entries, ascending banner id).
-        let seeded_banners: Vec<(i32, i32)> = if sections.from_wld {
-            world
-                .banner_kill_counts
-                .iter()
-                .enumerate()
-                .filter_map(|(banner, &kills)| {
-                    (kills != 0).then_some((banner as i32, kills))
-                })
-                .collect()
-        } else {
-            sections
-                .native
-                .banners
-                .iter()
-                .map(|b| (b.banner, b.kills))
-                .collect()
-        };
-        // them inside the world-flags block.
-        let seeded_banners: Vec<(i32, i32)> = sections
-            .native
-            .banners
-            .iter()
-            .map(|b| (b.banner, b.kills))
-            .collect();
+        let seeded_banners: Vec<(i32, i32)> = seeded_banner_kills(&world, &sections);
         // W4-e24: `BannerSystem.Load`'s `version >= 289` claimable half
         // (`BannerSystem.cs:203-211`) — the v18 section's recorded claimable
         // counts restore the pool the milestone fills.
@@ -6245,6 +6227,10 @@ impl App {
         let mut creative_powers = crate::creative::CreativePowers::new();
         if sections.from_wld {
             crate::creative::apply_persistent(&mut creative_powers, &sections.data.creative_powers);
+        } else {
+            // L1-6: the `.trwld` v20 side carries the same per-world records
+            // (the port's own section — the C# only has the `.wld` shape).
+            crate::creative::apply_persistent(&mut creative_powers, &sections.native.creative_powers);
         }
         // `Main.mouseColor`'s stored colour seeds the cursor tint
         // (`Main.cs:67199`); `frame.rs`'s per-frame sync replaces it from the
@@ -6841,6 +6827,7 @@ impl App {
             draw_release: false,
             net_release: false,
             frame_release: false,
+            alt_enter_latch: true,
             all_chest_stack_hover: false,
             inventory_sort_hover: false,
             hotbar_lock_hover: false,
@@ -6848,6 +6835,7 @@ impl App {
             house_banners: Vec::new(),
             worldgen_debug_open: false,
             keys: HashSet::new(),
+            physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
             mount_prev: false,
@@ -7215,6 +7203,30 @@ impl WorldSections {
             native,
             ..Self::default()
         }
+    }
+}
+
+/// `BannerSystem.Load` (`BannerSystem.cs:188-212`) — the sparse `(banner,
+/// kills)` pairs `App.banners` restores from. A `.wld` reads the dense array
+/// the flags block handed the world and re-sparsifies it; a `.trwld`/fresh
+/// world reads the native v8 side section. The two are exclusive — an earlier
+/// duplicate binding took the native arm for `.wld` and shadowed the world
+/// branch, so a retail save loaded zero banners (f2 L1-1).
+fn seeded_banner_kills(world: &World, sections: &WorldSections) -> Vec<(i32, i32)> {
+    if sections.from_wld {
+        world
+            .banner_kill_counts
+            .iter()
+            .enumerate()
+            .filter_map(|(banner, &kills)| (kills != 0).then_some((banner as i32, kills)))
+            .collect()
+    } else {
+        sections
+            .native
+            .banners
+            .iter()
+            .map(|b| (b.banner, b.kills))
+            .collect()
     }
 }
 
@@ -8964,6 +8976,35 @@ pub(crate) mod tr_hooks {
 
         assert!(!world.fast_forward_to_dawn && !world.fast_forward_to_dusk);
         assert_eq!((world.sundial_cooldown, world.moondial_cooldown), (0, 0));
+    }
+
+    /// f2 L1-1 — `WorldFile.cs:2203` hands the dense kill array to
+    /// `BannerSystem.Load`, so an App's banner seed for a `.wld` must read
+    /// `World.banner_kill_counts`, NOT the (empty) native side section. The
+    /// duplicate binding this pins used to shadow the world branch, so a
+    /// retail save loaded zero banners.
+    #[test]
+    fn f2_l1_1_a_wld_banner_array_reaches_the_banner_seed() {
+        let mut world = World::new("banners".into(), 32, 32);
+        world.banner_kill_counts[5] = 12;
+        world.banner_kill_counts[7] = 3;
+        let mut sections = WorldSections::default();
+        sections.from_wld = true;
+        sections.native = save::WorldSide {
+            banners: vec![save::BannerKill {
+                banner: 1,
+                kills: 99,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            seeded_banner_kills(&world, &sections),
+            vec![(5, 12), (7, 3)],
+            "the .wld world array is the source (the native record is shadowed out)"
+        );
+        // A `.trwld` world reads the native side section instead.
+        sections.from_wld = false;
+        assert_eq!(seeded_banner_kills(&world, &sections), vec![(1, 99)]);
     }
 }
 

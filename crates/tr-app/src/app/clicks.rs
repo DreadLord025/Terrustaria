@@ -5283,6 +5283,10 @@ impl App {
         match action {
             Action::None => {}
             Action::Quit => {
+                // `Main.QuitGame` (`Main.cs:47849-47856`): `SaveSettings()`
+                // (the live display block) then the exit.
+                crate::ui::ingame_options::sync_display(self);
+                let _ = self.settings.save();
                 self.save_world();
                 event_loop.exit();
             }
@@ -5339,13 +5343,10 @@ impl App {
             }
             Action::ToggleFullscreen => {
                 crate::ui::ingame_options::toggle_fullscreen(self);
-                // With a live window the helper flips the window only; read
-                // `IsFullScreen` back (the in-game page relies on
-                // `sync_display` for this). Copy just the bit so a pending
-                // borderless edit survives.
-                if let Some(window) = self.window.as_ref() {
-                    self.ingame_options.display.fullscreen = window.fullscreen().is_some();
-                }
+                // The helper writes the EXCLUSIVE bit (`IsFullScreen`) into
+                // `display.fullscreen`; do not overwrite it from the winit
+                // surface state — a borderless window is winit-fullscreen but
+                // not exclusive (`Main.cs:66253-66261`).
                 self.copy_display_to_menu();
             }
             Action::ApplyDisplay => {
