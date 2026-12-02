@@ -530,38 +530,6 @@ pub fn draw_screen(
 
     draw_title(r, lookups, &panel);
     draw_categories(r, lookups, &panel, categories, mouse);
-    // `UIAchievementsMenu.Draw` (`:107-135`): the hovered category toggle's
-    // name at `mouse + 16`, clamped to `screenHeight-30` / `screenWidth-460`
-    // (only the X clamp differs) and drawn in `mouseTextColor` with the black
-    // four-way border (`Utils.DrawBorderStringFourWay`).
-    for (j, rect) in category_rects(&panel).iter().enumerate() {
-        if !in_rect(*rect, mouse) {
-            continue;
-        }
-        let label = lang::text(Category::FILTERS[j].tooltip_key());
-        let w = text::ui_font_width(lookups, &label, 1.0)
-            .unwrap_or(8.0 * label.len() as f32);
-        let mut pos = mouse + Vec2::new(16.0, 16.0);
-        if pos.y > screen.y - 30.0 {
-            pos.y = screen.y - 30.0;
-        }
-        if pos.x > screen.x - w {
-            pos.x = screen.x - 460.0;
-        }
-        let t = mouse_text_color as f32 / 255.0;
-        text::draw_border_string(
-            r,
-            lookups,
-            text::BorderFont::Ui,
-            pos.x,
-            pos.y,
-            1.0,
-            &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
-            [t, t, t, t],
-            &label,
-        );
-        break;
-    }
     draw_back(r, lookups, &panel, mouse, back_faded);
     draw_list(r, lookups, &panel, manager, categories, scroll, mouse);
     // The `UIScrollbar` panel child (`UIAchievementsMenu.cs:81-87`): appended
@@ -583,6 +551,68 @@ pub fn draw_screen(
         false,
         alpha,
     );
+    // `UIAchievementsMenu.Draw` (`:107-135`): the hovered category toggle's
+    // name at `mouse + 16`, clamped to `screenHeight-30` / `screenWidth-460`
+    // (only the X clamp differs) and drawn in `mouseTextColor` with the black
+    // four-way border (`Utils.DrawBorderStringFourWay`). This runs AFTER
+    // `base.Draw`'s children (Back, UIList, scrollbar): the list starts at
+    // `panel.y + 50` and covers the tooltip of a lower-half button if drawn
+    // earlier, so the tooltip is the topmost layer.
+    if let Some((j, pos)) = category_tooltip(&panel, screen, mouse, lookups) {
+        let label = lang::text(Category::FILTERS[j].tooltip_key());
+        let t = mouse_text_color as f32 / 255.0;
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            pos.x,
+            pos.y,
+            1.0,
+            &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
+            [t, t, t, t],
+            &label,
+        );
+    }
+}
+
+/// The `UIAchievementsMenu.Draw` layer order: the panel body, then `base.Draw`'s
+/// children (the title, category toggles, Back, `UIList`, scrollbar) and only
+/// then the hovered-category tooltip (`:105-137`). The tooltip must stay the
+/// last layer: the list's top (`panel.y + 50`, `UIList.cs:177-184`) overlaps
+/// the tooltip of a lower-half category hover.
+pub const DRAW_LAYERS: [&str; 7] = [
+    "panel",
+    "title",
+    "categories",
+    "back",
+    "list",
+    "scrollbar",
+    "category_tooltip",
+];
+
+/// `UIAchievementsMenu.Draw`'s category tooltip (`:107-135`): the hovered
+/// toggle's index and its `mouse + 16` position, clamped to
+/// `screen.y - 30` and — only when the text would overhang — `screen.x - 460`
+/// (`:117-134`). Pure so the tooltip/list overlap is test-pinned.
+fn category_tooltip(
+    panel: &[f32; 4],
+    screen: Vec2,
+    mouse: Vec2,
+    lookups: &Lookups,
+) -> Option<(usize, Vec2)> {
+    let j = category_rects(panel)
+        .iter()
+        .position(|rect| in_rect(*rect, mouse))?;
+    let label = lang::text(Category::FILTERS[j].tooltip_key());
+    let w = text::ui_font_width(lookups, &label, 1.0).unwrap_or(8.0 * label.len() as f32);
+    let mut pos = mouse + Vec2::new(16.0, 16.0);
+    if pos.y > screen.y - 30.0 {
+        pos.y = screen.y - 30.0;
+    }
+    if pos.x > screen.x - w {
+        pos.x = screen.x - 460.0;
+    }
+    Some((j, pos))
 }
 
 /// The `UITextPanel` title — `UI.Achievements` at scale 1.0 through the
@@ -1357,6 +1387,26 @@ mod tests {
         assert_eq!((bar[1], bar[3]), (list[1], list[3]));
         // The list's -25 leaves the 20 px bar a 5 px gap.
         assert_eq!(bar[0] - (list[0] + list[2]), 5.0);
+    }
+
+    #[test]
+    fn the_category_tooltip_is_the_topmost_draw_layer() {
+        // `UIAchievementsMenu.Draw`: `base.Draw` renders every child (Back,
+        // UIList, scrollbar) and the tooltip follows. Pin the order and the
+        // overlap that makes it matter.
+        let at = |name: &str| DRAW_LAYERS.iter().position(|l| *l == name).unwrap();
+        assert_eq!(at("category_tooltip"), DRAW_LAYERS.len() - 1);
+        assert!(at("category_tooltip") > at("list"));
+        assert!(at("category_tooltip") > at("scrollbar"));
+        // A lower-half hover puts `mouse + 16` inside the list rect
+        // (`panel.y + 50`), so drawing the tooltip before the list hides it.
+        let p = panel_rect(screen(), false);
+        let btn = category_rects(&p)[0];
+        let mouse = Vec2::new(btn[0] + btn[2] * 0.5, btn[1] + btn[3] - 1.0);
+        let (j, pos) = category_tooltip(&p, screen(), mouse, &Lookups::default()).unwrap();
+        assert_eq!(j, 0);
+        let list = list_rect(&p);
+        assert!(pos.y > list[1], "tooltip y {} must reach into the list {}", pos.y, list[1]);
     }
 
     #[test]

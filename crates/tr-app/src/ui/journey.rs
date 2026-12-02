@@ -728,21 +728,11 @@ const MANUAL_GOLF_ITEMS: [u16; 39] = [
     4587, 4590, 3989, 4242, 4243, 4244, 4245, 4246, 4247, 4248, 4249, 4250, 4251, 4252, 4253,
     4254, 4255, 4040, 4086, 4085, 4088, 4084, 4083, 4087,
 ];
-/// `ItemID.Sets.SortingPriorityPainting` (`ItemID.cs:1346`).
-const PAINTING_PRIORITY: [(u16, i32); 6] = [
-    (1543, 100),
-    (1544, 99),
-    (1545, 98),
-    (1071, 97),
-    (1072, 96),
-    (1100, 95),
-];
-
+/// `ItemID.Sets.SortingPriorityPainting` (`ItemID.cs:1346`) lives in the shared
+/// generated `sortdata` table (`SORTING_PRIORITY_PAINTING`); read it there
+/// rather than keeping a second copy.
 fn painting_priority(t: u16) -> i32 {
-    PAINTING_PRIORITY
-        .iter()
-        .find_map(|&(k, v)| (k == t).then_some(v))
-        .unwrap_or(-1)
+    crate::sortdata::SORTING_PRIORITY_PAINTING.get(t)
 }
 
 /// `CreativeHelper.GetItemGroup` (`ContentSamples.cs:118-703`): the item's
@@ -1772,7 +1762,9 @@ fn draw_duplication_page(
                 -1,
                 true,
                 false,
-                (pulse.text * 255.0) as u8,
+                // `Main.mouseTextColor` is a u8; `pulse.text` is that /255,
+                // so round back instead of truncating (±1 LSB otherwise).
+                (pulse.text * 255.0).round() as u8,
             );
         } else {
             slot::draw_slot(

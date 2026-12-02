@@ -172,10 +172,14 @@ impl App {
             }
             self.journey.hovered_button = button;
         }
-        // The slider labels' `Button_OnMouseOver` edge (sound 12).
+        // The slider labels' `Button_OnMouseOver/Out` edges
+        // (`CreativePowers.cs:944-960`): sound 12 on both the enter and the
+        // leave edge, so a direct move between two labels ticks twice.
         let label = self.journey_slider_label_at(&l);
         if label != self.journey.hovered_slider_label {
-            if label >= 0 {
+            let ticks = i32::from(self.journey.hovered_slider_label >= 0)
+                + i32::from(label >= 0);
+            for _ in 0..ticks {
                 self.audio.play("Menu_Tick");
             }
             self.journey.hovered_slider_label = label;
@@ -238,21 +242,34 @@ impl App {
                 .map(|i| i as i32)
                 .unwrap_or(-1);
             if filter != self.journey.hovered_filter {
-                if filter >= 0 {
+                // `button_OnMouseOver`/`OnMouseOut` (sound 12 both ways).
+                let ticks =
+                    i32::from(self.journey.hovered_filter >= 0) + i32::from(filter >= 0);
+                for _ in 0..ticks {
                     self.audio.play("Menu_Tick");
                 }
                 self.journey.hovered_filter = filter;
             }
+            // `UIImageButton.MouseOver`/`MouseOut` (`UIImageButton.cs:58-63`):
+            // sound 12 on both edges of the magnifier / cancel buttons.
             let button = crate::ui::in_rect(self.mouse_pos, j::search_button_rect(&l));
-            if button && !self.journey.search_button_hovered {
-                self.audio.play("Menu_Tick");
+            if button != self.journey.search_button_hovered {
+                let ticks = i32::from(self.journey.search_button_hovered)
+                    + i32::from(button);
+                for _ in 0..ticks {
+                    self.audio.play("Menu_Tick");
+                }
+                self.journey.search_button_hovered = button;
             }
-            self.journey.search_button_hovered = button;
             let cancel = crate::ui::in_rect(self.mouse_pos, j::search_cancel_rect(&l));
-            if cancel && !self.journey.search_cancel_hovered {
-                self.audio.play("Menu_Tick");
+            if cancel != self.journey.search_cancel_hovered {
+                let ticks = i32::from(self.journey.search_cancel_hovered)
+                    + i32::from(cancel);
+                for _ in 0..ticks {
+                    self.audio.play("Menu_Tick");
+                }
+                self.journey.search_cancel_hovered = cancel;
             }
-            self.journey.search_cancel_hovered = cancel;
         }
         // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
         // the left button holds over the bar, the value follows the pointer.
