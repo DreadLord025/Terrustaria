@@ -7,11 +7,11 @@
 //!
 //! The C# call order inside `NPCLoot` (`:78830-78899`):
 //! `NPCLoot_DropItems` → `DoDeathEvents` (whose `this.boss` tail at
-//! `:79505-79507` runs the boss potions) → `NPCLoot_DropMoney` →
-//! `NPCLoot_DropHeals`. The port's death retain runs `spawn_coins`
-//! BEFORE `spawn_loot` (the recorded pre-existing order fold); the
-//! heal feed lands AFTER `spawn_loot`, keeping the C#'s
-//! loot-before-heals relative order on the shared `UpdateNPCs` stream.
+//! `:79505-79513` runs the boss potions/hearts + the announcement) →
+//! `NPCLoot_DropMoney` → `NPCLoot_DropHeals`. The port's death retain now
+//! runs exactly that: `spawn_loot` → `spawn_boss_potions_tail` →
+//! `spawn_coins` → `spawn_heals`, all on the shared `UpdateNPCs` stream
+//! (b3/I5-2 fixed the old coins-before-boss-tail fold).
 //!
 //! Every drop is an `Item.NewItem` at the NPC's `(int)position.X/Y`
 //! box — the port's `spawn_loot` drop convention (the velocity triplet

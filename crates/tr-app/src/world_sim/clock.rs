@@ -120,19 +120,15 @@ pub(crate) fn advance_time(
         // in the C#'s StartDay; the port arms the request and the app
         // pass rolls it (the clock carries no RNG).
         world.angler_swap_pending = true;
-        // `UpdateTime_StartDay`'s invasion roll (`Main.cs:65439-65462`):
-        // the smashed orb arms the goblin rolls; the `StartInvasion`
-        // request resolves in the app pass (the players' gate).
-        // `UpdateTime_StartDay`'s solar-eclipse roll (`Main.cs:65421-65430`),
-        // after the `stopEvents` gate — the port has no stop-events system, so
-        // the hardmode + mechs roll always applies.
-        // `UpdateTime_StartDay`'s solar-eclipse and invasion rolls draw once at the
-        // boundary from the same `UpdateTime` stream (the port keeps the C#'s
-        // single-roll approximation for the invasion cluster until M4 ports the
-        // per-`Next(n)` chain).
-        let roll = rng.next_double();
-        eclipse_started = world.roll_eclipse(roll, world.hard_mode, world.downed_mech_boss_any());
-        world.roll_morning_invasion(roll);
+        // `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`,
+        // the C# `if/else`): on hardmode-with-a-mech the eclipse roll is
+        // one `Next(20)`; a hit ends the block, a miss falls through to
+        // the invasion rolls (`Next(3)` or `Next(60)`/`Next(30)`, then the
+        // pirates' `Next(60)`/`Next(30)`). Classic / no-mech worlds draw
+        // nothing for the eclipse and run only the invasion cluster. The
+        // `StartInvasion` request resolves in the app pass (the players'
+        // 200-life gate). The port has no stop-events system (I9-17).
+        eclipse_started = world.roll_dawn_events(rng);
     }
     world.time = t;
     (blood_moon_started, eclipse_started)
@@ -470,8 +466,8 @@ mod tests {
         w.hard_mode = true;
         w.downed_mech_boss1 = true;
         w.sundial_cooldown = 6;
-        // The roll in the 1-in-20 window.
-        let mut rng = stream_with_first_roll(|r| r < 1.0 / 20.0);
+        // The roll in the 1-in-20 window (`Next(20) == 0`).
+        let mut rng = stream_with_first_maxes(&[20], &[0]);
         let (blood, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
         assert!(!blood);
         assert!(eclipse);
@@ -542,19 +538,6 @@ mod tests {
             (w.wave_number, w.wave_kills, w.total_invasion_points),
             (0, 0.0, 0.0)
         );
-    }
-
-    /// A stream whose first `NextDouble()` satisfies `pred` — the DAWN
-    /// boundary's roll draws exactly once with no prefix
-    /// (`Main.cs:65421-65430`), so a fresh `UnifiedRandom` from the
-    /// found seed reproduces that value.
-    fn stream_with_first_roll(pred: impl Fn(f64) -> bool) -> UnifiedRandom {
-        for seed in 0..10_000 {
-            if pred(UnifiedRandom::new(seed).next_double()) {
-                return UnifiedRandom::new(seed);
-            }
-        }
-        panic!("no seed in 0..10_000 has a first roll matching the predicate");
     }
 
     /// The DUSK twin: the boundary's blood-moon draw sits AFTER the
@@ -1132,5 +1115,137 @@ mod tests {
         advance_time(&mut w, 1.0, &mut UnifiedRandom::new(7), false, (6, 1));
         assert!(w.day_time);
         assert_eq!(w.starfall_boost, boost, "StartDay leaves the boost");
+    }
+
+    // ---- b3 / I9-14: the dawn eclipse/invasion `if/else` (RNG order) ----
+
+    /// A fresh stream whose successive `next_max(widths[i])` results equal
+    /// `wants[i]` — the witness pins the C# `Next(n)` draw shape.
+    fn stream_with_first_maxes(widths: &[i32], wants: &[i32]) -> UnifiedRandom {
+        assert_eq!(widths.len(), wants.len());
+        'seed: for seed in 0..200_000 {
+            let mut r = UnifiedRandom::new(seed);
+            for (i, &w) in widths.iter().enumerate() {
+                if r.next_max(w) != wants[i] {
+                    continue 'seed;
+                }
+            }
+            return UnifiedRandom::new(seed);
+        }
+        panic!("no seed reproduces the shape {widths:?} -> {wants:?}");
+    }
+
+    /// The same stream after replaying `widths` worth of `Next(n)` draws.
+    fn replayed(stream: &UnifiedRandom, widths: &[i32]) -> UnifiedRandom {
+        let mut r = stream.clone();
+        for &w in widths {
+            let _ = r.next_max(w);
+        }
+        r
+    }
+
+    /// `Main.cs:65420-65430`: a hardmode dawn with a mech down spends ONE
+    /// `Next(20)`. On a hit (`== 0`) the eclipse fires and the C# `if/else`
+    /// skips the invasion cluster entirely — even with a smashed orb and an
+    /// eligible pirate roll, the port must not arm an invasion too.
+    #[test]
+    fn i9_14_a_hardmode_eclipse_hit_draws_once_and_blocks_the_invasion_rolls() {
+        let mut w = night_at_dawn_edge();
+        w.hard_mode = true;
+        w.downed_mech_boss1 = true;
+        w.shadow_orb_smashed = true;
+        w.altars_smashed = 1; // the pirate gate would otherwise pass
+        let mut rng = stream_with_first_maxes(&[20], &[0]);
+        let before = rng.clone();
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
+        assert!(eclipse && w.eclipse, "the 1/20 hit raises the eclipse");
+        assert!(
+            !w.invasion_arm_pending,
+            "C# cannot start an eclipse and an invasion on one dawn"
+        );
+        assert_eq!(rng, replayed(&before, &[20]), "one Next(20) only");
+        assert_eq!((w.sundial_cooldown, w.moondial_cooldown), (0, 0));
+    }
+
+    /// `Main.cs:65420-65466`: a hardmode eclipse MISS falls through to the
+    /// C# `else` arm — the goblin `Next(3)` then the pirate `Next(30)`.
+    #[test]
+    fn i9_14_a_hardmode_eclipse_miss_falls_through_to_the_invasion_rolls() {
+        let mut w = night_at_dawn_edge();
+        w.hard_mode = true;
+        w.downed_mech_boss1 = true;
+        w.shadow_orb_smashed = true;
+        w.altars_smashed = 1;
+        let mut rng = stream_with_first_maxes(&[20, 3, 30], &[1, 1, 1]);
+        let before = rng.clone();
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, (6, 1));
+        assert!(!eclipse && !w.eclipse);
+        assert!(!w.invasion_arm_pending, "both rolls missed");
+        assert_eq!(
+            rng,
+            replayed(&before, &[20, 3, 30]),
+            "Next(20), then goblin Next(3), then pirate Next(30)"
+        );
+    }
+
+    /// A classic world draws NOTHING for the eclipse (`hardMode` gate) and
+    /// exactly the one goblin `Next(3)` — the old single shared
+    /// `next_double()` (applied to both gates) is gone.
+    #[test]
+    fn i9_14_a_classic_dawn_draws_only_the_goblin_roll() {
+        let mut w = night_at_dawn_edge();
+        w.shadow_orb_smashed = true; // classic, no hardmode
+        let mut rng = stream_with_first_maxes(&[3], &[1]);
+        let before = rng.clone();
+        let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        assert!(!eclipse && !w.eclipse, "classic never eclipses");
+        assert!(!w.invasion_arm_pending, "the 1/3 miss");
+        assert_eq!(rng, replayed(&before, &[3]), "one Next(3) only");
+    }
+
+    /// The classic 1/3 hit arms a GOBLIN (type 1) — one draw, no pirate.
+    #[test]
+    fn i9_14_a_classic_goblin_hit_arms_the_goblin_type() {
+        let mut w = night_at_dawn_edge();
+        w.shadow_orb_smashed = true;
+        let mut rng = stream_with_first_maxes(&[3], &[0]);
+        let before = rng.clone();
+        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        assert!(w.invasion_arm_pending);
+        assert_eq!(w.invasion_arm_pending_type, 1);
+        assert_eq!(rng, replayed(&before, &[3]));
+    }
+
+    /// `Main.cs:65462-65465`: the pirate roll draws `Next(30)` (classic
+    /// bounds) on a hardmode world with a smashed altar when no invasion is
+    /// armed, and arms type 3 on a hit.
+    #[test]
+    fn i9_14_the_hardmode_pirate_roll_draws_and_arms_type_three() {
+        let mut w = night_at_dawn_edge();
+        w.hard_mode = true; // no mech down -> no eclipse draw
+        w.altars_smashed = 1;
+        let mut rng = stream_with_first_maxes(&[30], &[0]);
+        let before = rng.clone();
+        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        assert!(w.invasion_arm_pending);
+        assert_eq!(w.invasion_arm_pending_type, 3, "the pirates");
+        assert_eq!(rng, replayed(&before, &[30]));
+    }
+
+    /// `Main.cs:65444-65447`: a running DD2 event refuses the invasion
+    /// cluster before any draw (the moon flags are already cleared by
+    /// `stopMoonEvent` above, so DD2 is the live gate).
+    #[test]
+    fn i9_14_an_ongoing_dd2_event_skips_the_invasion_rolls() {
+        let mut w = night_at_dawn_edge();
+        w.hard_mode = true; // no mech down -> the eclipse roll is skipped too
+        w.shadow_orb_smashed = true;
+        w.altars_smashed = 1;
+        w.dd2_event_ongoing = true;
+        let mut rng = UnifiedRandom::new(1234);
+        let before = rng.clone();
+        advance_time(&mut w, 5.0, &mut rng, false, (6, 1));
+        assert_eq!(rng, before, "the DD2 gate draws nothing");
+        assert!(!w.invasion_arm_pending);
     }
 }

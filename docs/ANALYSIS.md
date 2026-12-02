@@ -12295,6 +12295,12 @@ Deliberate deviations:
   (DropMoney) → `spawn_heals` (DropHeals) → the draw-free invasion/moon
   reports (`NPC.cs:78830-78899` + the `checkDead` tail `:78230-78275`). The
   DW-3.2 twin replay and the King-death witness are re-pinned to the order.
+  b3/I5-2: the pre-fix code still ran `spawn_coins` before the boss tail
+  (the potion/heart draws landed after the money draws). The boss tail now
+  has its own `spawn_boss_potions_tail` call between `do_death_events_switch`
+  and `spawn_coins`, so the `UpdateNPCs` consumption is
+  DropItems → boss potions/hearts + celebrate → DropMoney → DropHeals
+  (witness `i5_2_a_boss_death_drops_the_potion_before_the_coins`).
 - **The heart/star scatter now uses the real C# draws** (W4-f32 DOC-SWEEP).
   The earlier "ItemDrop triplet stand-in" deviation is RETIRED for the heals
   tail: `spawn_heals` draws `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`
@@ -14068,11 +14074,17 @@ Deviations, all deliberate:
 - **The transition discards the overshoot** (`time = 0.0`, `Main.cs:65357-65358`
   and `:65382`) вЂ” replacing the former wrap-the-overshoot-into-the-new-half
   carry; vanilla restarts each half at 0 the same way.
-- **No transition event rolls.** Blood moon at dusk (`Main.cs:65342-65351`) and
-  solar eclipse at dawn (`:65419-65430`) roll from `Main.rand` and force-reset
-  both cooldowns when they fire (`:65350-65351`, `:65422-65423`); the rolls are
-  M4 territory, the arms carry citation hooks, and the force-resets stay
-  unreachable until then.
+- **The transition event rolls are ported** (the old "M4 territory" note is
+  retired). Blood moon at dusk (`Main.cs:65333-65352`) and the dawn cluster
+  (`:65420-65466`) roll from the named `UpdateTime` stream and force-reset both
+  cooldowns when they fire. b3/I9-14 made the dawn cluster the C# `if/else`:
+  hardmode-with-a-mech spends one `Next(20)` for the eclipse, a hit ends the
+  block, a miss falls through to the invasion `Next(3)` / `Next(60)`/`Next(30)`
+  draws plus the pirates' `Next(60)`/`Next(30)`; classic/no-mech worlds draw
+  nothing for the eclipse and run only the invasion cluster. The old shared
+  `next_double()` (one roll reused for both gates) could start an eclipse and an
+  invasion on the same dawn and diverged the `UpdateTime` stream. The
+  `stopEvents` early return (`:65416`, I9-17) is still unmodelled.
 - **The dials render as plain tiles.** They have no `TileObjectData` def in the
   port's registry (the trigger arms are literal kinds 356/663, the same shape
   `place_item_tile`'s legacy route produces), so a placed dial is a single
