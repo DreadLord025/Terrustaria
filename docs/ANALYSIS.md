@@ -83493,14 +83493,17 @@ The `UIReportsPage` port (`ui/reports.rs`, table row 10):
 - **Scrollbar**: attaches only on overflow (`Recalculate`, `:186-204`)
   and opens at the bottom (`GoToBottom`, `:124`); the wheel path
   re-derives the content height through the renderer-free
-  `wrap_line_count` (the detached-list wrap width — the C# re-wraps on
-  the attach flip, a 15 px difference the port approximates).
+  `wrap_line_count`; the draw, the wheel and `open_reports` share
+  `log_content`'s two-pass `Recalculate` (the detached list decides the
+  attach, the attached list then re-wraps 15 px narrower,
+  `UIReportsPage.cs:194/:200`).
 - **The reporter pipeline landed 2026-11-21 (DOC-SWEEP lane 30)**:
   `GeneralIssueReporter` (`GeneralIssueReporter.cs:5-18`) ports as
   `ui::reports::GeneralIssueReporter` on the App (`Main.IssueReporter`,
   `Main.cs:2169/:10832`); `open_reports` runs `OpenReportsMenu`'s merge
-  (`merged_reports` — general first, Workshop after when live) and the
-  `GoToBottom` over the merged rows. The Workshop reporter's 1000-entry
+  (`merged_reports` — the reporters' rows ordered by `timeReported`, a
+  process-global monotonic counter standing in for `DateTime.Now`) and
+  the `GoToBottom` over the merged rows. The Workshop reporter's 1000-entry
   ring (`WorkshopIssueReporter.cs:10/:18-26`) is pinned as
   `workshop_add_report` + `WORKSHOP_MAX_REPORTS` (Steam-only, never
   constructed — the port's `SocialAPI.Workshop == null` state).

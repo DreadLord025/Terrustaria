@@ -170,10 +170,27 @@ pub fn log_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// the scrollbar is detached, `(-25, 1)` when attached (`BuildPage`,
 /// `:104-112`; `Recalculate`, `:194`/`:200`), `Height (0, 1)`,
 /// `PaddingRight 20`. The list centres inside the log (`UIElement.cs:319`):
-/// x = log.x + 5 detached, log.x + 12.5 attached.
+/// x = log.x + 5 detached, log.x + 12.5 attached. C#'s detach arm also
+/// resets the width to `(0, 1)` (`:194`), but that only fires on an
+/// attached→detached transition; the reports log is a snapshot taken at
+/// open (`ReportsState.reports`), so the port never takes it and the
+/// detached state stays the ctor `(-10, 1)`.
 pub fn list_rect(log: &[f32; 4], scrollbar_attached: bool) -> [f32; 4] {
     let shrink = if scrollbar_attached { 25.0 } else { 10.0 };
     [log[0] + shrink * 0.5, log[1], log[2] - shrink, log[3]]
+}
+
+/// One report `UIText`'s wrap width: the list's inner width (`PaddingRight
+/// 20`, `:110`) less the item's own `Width (-10, 1)` (`:163-172`) —
+/// `UIText.cs:178` wraps at `GetInnerDimensions().Width`.
+pub fn report_wrap_w(list: &[f32; 4]) -> f32 {
+    list[2] - 30.0
+}
+
+/// The empty-log message's wrap width: `Width (0, 1)` of the list inner
+/// (`:147-160`), so only the 20 px `PaddingRight` narrows it.
+pub fn empty_wrap_w(list: &[f32; 4]) -> f32 {
+    list[2] - 20.0
 }
 
 /// The attached scrollbar: `Height (0, 1)`, `HAlign 1` of the log
@@ -240,6 +257,41 @@ pub fn scrollbar_attaches(view_h: f32, content_h: f32) -> bool {
     // (content < view) pins the view to the content, so the bar detaches.
     let view = view_h.clamp(0.0, content_h);
     content_h != view
+}
+
+/// The wrapped log's attach state and content height with
+/// `UIReportsPage.Recalculate`'s two passes: the initial detached `UIList`
+/// (`Width (-10, 1)`, `:104-112`) decides whether the bar attaches; once
+/// it does, the C# re-lays the list out at `(-25, 1)` (`:194`/`:200`) and
+/// the narrower `UIText` can grow a line, so the content is re-measured at
+/// the attached width (`UIList.cs:116-128`). Renderer-free — the draw, the
+/// wheel and `open_reports` share one answer.
+pub(crate) fn log_content(log: &[f32; 4], rows: &[&Report], lookups: &Lookups) -> (bool, f32) {
+    let measure = |list: [f32; 4]| -> f32 {
+        if rows.is_empty() {
+            let lines = wrap_line_count(
+                &lang::text("Workshop.ReportLogsInitialMessage"),
+                empty_wrap_w(&list),
+                lookups,
+            );
+            content_height(&[row_height(lines, lookups)])
+        } else {
+            let heights: Vec<f32> = rows
+                .iter()
+                .map(|rep| {
+                    let lines = wrap_line_count(&rep.text, report_wrap_w(&list), lookups);
+                    row_height(lines, lookups)
+                })
+                .collect();
+            content_height(&heights)
+        }
+    };
+    let content = measure(list_rect(log, false));
+    if scrollbar_attaches(log[3], content) {
+        (true, measure(list_rect(log, true)))
+    } else {
+        (false, content)
+    }
 }
 
 // --- The issue indicator (`IssueReportsIndicator.cs:10-80`) ------------------
@@ -450,22 +502,27 @@ pub fn draw_screen(
     // width is `list.w - 20` (PaddingRight, `:110`); each report UIText is
     // another `(-10, 1)` narrower (`:163-172`), so it wraps at
     // `list.w - 30`. The empty-log message is `Width (0, 1)` of the inner
-    // list (`:147-160`), i.e. `list.w - 20`.
+    // list (`:147-160`), i.e. `list.w - 20`. `Recalculate` resolves the
+    // attach two-pass: the detached list decides, then the attached list
+    // re-wraps 15 px narrower (`:194`/`:200`).
     let rows = sorted_reports(reports);
-    let provisional_list = list_rect(&log, false);
-    let report_wrap_w = provisional_list[2] - 30.0;
-    let empty_wrap_w = provisional_list[2] - 20.0;
+    let (attached, _) = log_content(&log, &rows, lookups);
+    let list = list_rect(&log, attached);
     let wrapped: Vec<Vec<String>> = if rows.is_empty() {
-        vec![wrap_lines(r, lookups, &lang::text("Workshop.ReportLogsInitialMessage"), 1.0, empty_wrap_w)]
+        vec![wrap_lines(
+            r,
+            lookups,
+            &lang::text("Workshop.ReportLogsInitialMessage"),
+            1.0,
+            empty_wrap_w(&list),
+        )]
     } else {
         rows.iter()
-            .map(|rep| wrap_lines(r, lookups, &rep.text, 1.0, report_wrap_w))
+            .map(|rep| wrap_lines(r, lookups, &rep.text, 1.0, report_wrap_w(&list)))
             .collect()
     };
     let heights: Vec<f32> = wrapped.iter().map(|lines| row_height(lines.len(), lookups)).collect();
     let content = content_height(&heights);
-    let attached = scrollbar_attaches(log[3], content);
-    let list = list_rect(&log, attached);
 
     r.push_clip(list);
     // The lattice: the leading empty element (0 + 40), then the rows.
@@ -481,7 +538,7 @@ pub fn draw_screen(
             for line in lines {
                 let lw = text::hud_text_width(r, lookups, line, 1.0);
                 let x = if rows.is_empty() {
-                    list[0] + (list[2] - 20.0 - lw) * 0.5
+                    list[0] + (empty_wrap_w(&list) - lw) * 0.5
                 } else {
                     list[0]
                 };
@@ -497,7 +554,12 @@ pub fn draw_screen(
                         r,
                         lookups,
                         &sheet,
-                        [list[0], y + h - sheet.height as f32, list[2] - 30.0, sheet.height as f32],
+                        [
+                            list[0],
+                            y + h - sheet.height as f32,
+                            report_wrap_w(&list),
+                            sheet.height as f32,
+                        ],
                         [1.0; 4],
                     );
                 }
@@ -630,6 +692,49 @@ mod tests {
         assert_eq!(content_height(&[h]), 128.0);
         // Two 2-line reports: [0, 16, 16, 0] → 4*40 + 32 = 192.
         assert_eq!(content_height(&[16.0, 16.0]), 192.0);
+    }
+
+    /// K9-10: the report `UIText` wraps at the list inner width less its own
+    /// `(-10, 1)` (`list.w - 30`); the attached list is 15 px narrower
+    /// (`(-25, 1)` re-lay), so the wrap and divider follow the attached
+    /// width (`UIReportsPage.cs:163-181`; `UIText.cs:178`).
+    #[test]
+    fn the_report_wrap_and_divider_follow_the_attached_list() {
+        let log = log_rect(&panel_rect(&container_rect(Vec2::new(1600.0, 900.0))));
+        let detached = list_rect(&log, false);
+        let attached = list_rect(&log, true);
+        assert_eq!(report_wrap_w(&detached), log[2] - 40.0);
+        assert_eq!(report_wrap_w(&attached), log[2] - 55.0);
+        assert_eq!(empty_wrap_w(&attached), log[2] - 45.0);
+        // 436 vs 421 at 1600x900 — the 15 px the review flagged.
+        assert_eq!(report_wrap_w(&detached), 436.0);
+        assert_eq!(report_wrap_w(&attached), 421.0);
+    }
+
+    /// K9-10 (two-pass `Recalculate`): the detached list decides the attach,
+    /// then the attached list re-wraps 15 px narrower, so the content is
+    /// re-measured at the attached width.
+    #[test]
+    fn the_attached_pass_re_wraps_the_report_rows() {
+        let log = log_rect(&panel_rect(&container_rect(Vec2::new(1600.0, 900.0))));
+        let lookups = Lookups::default();
+        // 52 chars + " b" = 432 px at the fallback's 8 px advance: one line
+        // at the detached 436, two at the attached 421.
+        let text = format!("{} b", "a".repeat(52));
+        let one = vec![Report::new(text.clone())];
+        let rows: Vec<&Report> = one.iter().collect();
+        let (attached, content) = log_content(&log, &rows, &lookups);
+        assert!(!attached);
+        assert_eq!(content, 128.0); // [0, 8, 0] -> 3*40 + 8
+
+        // Twelve one-line rows overflow the 496 px view (656), so the bar
+        // attaches; at the attached width each row wraps to two lines and
+        // the second pass measures 752, not the detached 656.
+        let many: Vec<Report> = (0..12).map(|_| Report::new(text.clone())).collect();
+        let rows: Vec<&Report> = many.iter().collect();
+        let (attached, content) = log_content(&log, &rows, &lookups);
+        assert!(attached);
+        assert_eq!(content, 752.0);
     }
 
     /// `GoToBottom` (`:124`) and the attach rule (`Recalculate`,

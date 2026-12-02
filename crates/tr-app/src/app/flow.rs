@@ -2347,23 +2347,12 @@ impl App {
         let container = ui::reports::container_rect(screen);
         let panel = ui::reports::panel_rect(&container);
         let log = ui::reports::log_rect(&panel);
-        let line_h = ui::text::line_height(&self.lookups);
-        // The content height: the wrapped rows, or the single
-        // initial-message row when the log is empty (`PopulateLogs`).
-        let heights: Vec<f32> = if reports.is_empty() {
-            vec![line_h]
-        } else {
-            let list = ui::reports::list_rect(&log, false);
-            let wrap_w = list[2] - 30.0;
-            reports
-                .iter()
-                .map(|rep| {
-                    let lines = ui::reports::wrap_line_count(&rep.text, wrap_w, &self.lookups);
-                    ui::reports::row_height(lines, &self.lookups)
-                })
-                .collect()
-        };
-        let content = ui::reports::content_height(&heights);
+        // The content height: the wrapped rows (or the wrapped
+        // initial-message row when empty) through the same two-pass
+        // `Recalculate` the draw uses — `log_content` resolves the attach
+        // from the detached list, then re-measures the attached one.
+        let rows: Vec<&ui::reports::Report> = reports.iter().collect();
+        let (_attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
         let scroll = ui::reports::go_to_bottom(log[3], content);
         self.enter_front(FrontScreen::Reports(Box::new(ReportsState {
             reports,
@@ -2454,31 +2443,15 @@ impl App {
         let container = ui::reports::container_rect(screen);
         let panel = ui::reports::panel_rect(&container);
         let log = ui::reports::log_rect(&panel);
-        // The content height needs the wrapped line counts — the draw's
-        // wrap runs at the list's inner width; the bitmap fallback's 8 px
-        // line height keeps the headless math font-free. The wrap width
-        // uses the detached list (the attach flip changes it by 15 px —
-        // the C# re-wraps on Recalculate; the port approximates with the
-        // detached width, documented).
-        let list = ui::reports::list_rect(&log, false);
-        let wrap_w = list[2] - 30.0;
-        let line_h = ui::text::line_height(&self.lookups);
+        // The content height needs the wrapped line counts — the shared
+        // renderer-free `log_content` runs the same two-pass `Recalculate`
+        // (the detached list decides the attach; the attached list re-wraps
+        // 15 px narrower) as the draw.
         let Some(FrontScreen::Reports(state)) = self.front.as_mut() else {
             return false;
         };
-        let heights: Vec<f32> = if state.reports.is_empty() {
-            vec![line_h]
-        } else {
-            state
-                .reports
-                .iter()
-                .map(|rep| {
-                    let lines = ui::reports::wrap_line_count(&rep.text, wrap_w, &self.lookups);
-                    ui::reports::row_height(lines, &self.lookups)
-                })
-                .collect()
-        };
-        let content = ui::reports::content_height(&heights);
+        let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
+        let (_attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
         if ui::reports::wheel_target(screen, mouse, log[3], content) {
             state.scroll = ui::char_select::scroll_wheel(state.scroll, delta, log[3], content);
         }
