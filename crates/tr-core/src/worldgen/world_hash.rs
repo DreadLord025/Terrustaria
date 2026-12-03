@@ -1053,6 +1053,9 @@ mod tests {
     // Old -> new: 3430045981 -> 3613081019 (measured on this branch; the
     // `a == b` determinism half below proves the stream is still a pure
     // function of the seed).
+    // b4 A4-1 (2026-12-03): UNCHANGED — the 512-wide world rolls
+    // `Next(0, 1) == 0` and plants no living tree, so the new width draws
+    // never run there.
     const SEED42_512: u32 = 3613081019;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
@@ -1722,7 +1725,15 @@ mod tests {
     // fragments share one Reset stream and FinalCleanup threads one stream.
     // Old -> new: 2059662516 -> 2251680203 (measured on this branch; the
     // `a == b` half below proves determinism).
-    const DEFAULT_WORLD: u32 = 2251680203;
+    // b4 A4-1 (2026-12-03): `living_tree_trunk_edges` now spends the C# width
+    // ledger (two `Next(2,3)` base draws before the taper, the patch pair
+    // after it), so every full-size world's living trees — and every
+    // downstream tile write — move BY DESIGN. `SEED42_512` stays UNCHANGED:
+    // the 512-wide world rolls `Next(0, 1) == 0` and plants no living tree, so
+    // the new draws never run there. Old -> new DEFAULT_WORLD:
+    // 2251680203 -> 263777136 (measured on this branch; the a == b half below
+    // proves determinism).
+    const DEFAULT_WORLD: u32 = 263777136;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

@@ -21,7 +21,6 @@
 
 use glam::Vec2;
 use tr_core::particles::Color;
-use tr_core::tile_light::FastRandom;
 use tr_core::{TILE_PX, edit};
 
 use crate::app::App;
@@ -199,10 +198,13 @@ fn coating_colors(app: &App, tx: i32, ty: i32, block: bool) -> Vec<Color> {
 /// `:44090-44106`): `Dust.NewDust((x*16, y*16), 16, 16, 143, 0, 0, 50,
 /// newColor)` then the `genRand.Next(2)` arm — noGravity + ×1.2 scale, else
 /// ×0.5. The pool's own rolls ride the `UpdatePlayers` stream (the paint
-/// runs in `Player.ItemCheck` under the `Main.cs:17754` swap); the
-/// `genRand.Next(2)` takes the one-throw-seeded `FastRandom` stand-in (the
-/// `break_tile` palm-roll precedent). `new_color` is this dust's resolved
-/// colour (the id-0 coating arm picks per dust, `Main.rand.Next(count)`).
+/// runs in `Player.ItemCheck` under the `Main.cs:17754` swap), and so does
+/// the arm: `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4445`), i.e. the
+/// same `UpdatePlayers` stream. It is exactly ONE draw per dust — no seeded
+/// `FastRandom` stand-in (C5-3: the old stand-in spent a stream word to
+/// seed a xorshift, which changed the branch value). `new_color` is this
+/// dust's resolved colour (the id-0 coating arm picks per dust,
+/// `Main.rand.Next(count)`).
 fn one_paint_dust(app: &mut App, tx: i32, ty: i32, new_color: Color) {
     let ctx = app.spawn_ctx();
     let idx = app.dust.new_dust(
@@ -222,13 +224,14 @@ fn one_paint_dust(app: &mut App, tx: i32, ty: i32, new_color: Color) {
     if idx == tr_core::particles::DUST_SENTINEL {
         return;
     }
-    let mut rng = FastRandom::new(
-        app.rngs
-            .stream(crate::app::RngKey::UpdatePlayers)
-            .next() as u64,
-    );
+    // `WorldGen.cs:44075` / `:44098`: `WorldGen.genRand.Next(2)` against the
+    // `UpdatePlayers` stream (the `genRand == Main.rand` indirection).
+    let roll = app
+        .rngs
+        .stream(crate::app::RngKey::UpdatePlayers)
+        .next_max(2);
     let slot = app.dust.slot_mut(idx);
-    if rng.next(2) == 0 {
+    if roll == 0 {
         slot.no_gravity = true;
         slot.scale *= 1.2;
     } else {
@@ -856,5 +859,50 @@ mod tests {
         assert!(w.tile(10, 20).unwrap().fullbright_block(), "kind 6 Glow");
         super::super::apply_edit(&mut w, 10, 20, 7, 2);
         assert!(w.invisible_wall(10, 20), "kind 7 Echo wall");
+    }
+
+    /// C5-3 witness: the `paintEffect` arm is `WorldGen.genRand.Next(2)` and
+    /// `genRand` IS `Main.rand` (`WorldGen.cs:4445`), i.e. ONE `UpdatePlayers`
+    /// draw per dust. The old code spent that draw seeding a `FastRandom` and
+    /// branched on its xorshift value instead, so the arm disagreed with the
+    /// stream. The oracle advances a scratch pool through the same `NewDust`
+    /// ledger and reads the very next `Next(2)`.
+    #[test]
+    fn c5_3_the_paint_dust_arm_is_the_update_players_next_2() {
+        let color = paint_dust_color(1);
+        for seed in 0..64i32 {
+            let mut app = paint_app(1071);
+            app.equip.ammo[0] = slot(1073, 1);
+            *app.rngs.stream(crate::app::RngKey::UpdatePlayers) =
+                tr_core::UnifiedRandom::new(seed);
+
+            // Oracle: the same NewDust ledger on a scratch pool, then Next(2).
+            let ctx = app.spawn_ctx();
+            let mut probe_stream = tr_core::UnifiedRandom::new(seed);
+            let mut probe_pool = tr_core::particles::DustPool::new();
+            let pos = Vec2::new(10.0 * TILE_PX, 20.0 * TILE_PX);
+            probe_pool.new_dust(
+                &mut probe_stream,
+                &ctx,
+                &app.world,
+                pos,
+                16,
+                16,
+                143,
+                0.0,
+                0.0,
+                50,
+                color,
+                1.0,
+            );
+            let expected_no_gravity = probe_stream.next_max(2) == 0;
+
+            one_paint_dust(&mut app, 10, 20, color);
+            let d = app.dust.slot(0);
+            assert_eq!(
+                d.no_gravity, expected_no_gravity,
+                "seed {seed}: the dust arm must be the stream's Next(2)"
+            );
+        }
     }
 }

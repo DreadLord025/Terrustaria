@@ -21188,6 +21188,33 @@ reads it during generation, `Item.cs:506-508, :528`), so the worldgen and the ga
 draws interleave on **one** stream. The port does not model that single stream
 (`research/35` deviation 4); worldgen uses its own `Streams` contract rng.
 
+### b4 worldgen/RNG corrections (2026-12-03)
+
+Three audited P0 draw-ledger defects were closed (audit units A4/A6/C5):
+
+- **A4-1 `GrowLivingTree` trunk width** (`WorldGen.cs:28025-28069`): the C# spends two
+  `Next(2, 3)` words before the taper and draws the patch `Next(1, 3)` pair AFTER the
+  taper; the port hard-coded the four-tile base and drew the patch pair twice around
+  the taper. `living_trees::living_tree_trunk_edges` now reproduces the block verbatim:
+  the unconditional base pair, the skyblock / `extraLivingTrees` / `notTheBees && !drunk`
+  widening arms (the latter two spend `Next(0, 3)`×2 / `Next(0, 2)`×2), the
+  `Next(5)`/`Next(2)` taper, and the post-taper patch pair, with `flag = num5 >= 4` read
+  from the PRE-patch width. The old code also derived the hollow-passage flag from the
+  narrow patch width (A4-4), so patch trees lost their interior passage; the same block
+  fixes that.
+- **A6-1 `Sand Patches` remix origin** (`WorldGen.cs:11703-11713`): the classic
+  `Next(worldSurface, rockLayer)` y draw is unconditional; the remix arm OVERWRITES it
+  with a second draw. The port's `if remix … else …` skipped the classic word, shifting
+  every later blob on a remix world. `passes1::sand_patch_origin` now spends both words.
+- **C5-3 paint dust arm** (`WorldGen.cs:44075`/`:44098`): the audit called
+  `WorldGen.genRand` a stream separate from `Main.rand`; it is not — `genRand` IS
+  `Main.rand` (`WorldGen.cs:4445`, already recorded above), which under
+  `Player.ItemCheck` is the `UpdatePlayers` swap stream. The old `FastRandom`-seed
+  stand-in spent the same one stream word but branched on a xorshift value, so every
+  dust's `noGravity`/scale disagreed with vanilla. `one_paint_dust` now reads
+  `UpdatePlayers.Next(2)` directly (one draw per dust, the exact C# value). No
+  extra-draw "shift" existed — the defect was the branch value, not the count.
+
 ### The contract
 
 Any task that adds, moves or touches a random draw must state вЂ” in the task row and in
