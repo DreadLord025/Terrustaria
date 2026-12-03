@@ -94364,3 +94364,31 @@ pitched 8/9 cues on the `UpdateNPCs` stream after the arm. The predicate and the
 real body share the same world state within the tick, so the branch result
 matches the applied mutation.
 
+## c-world-p1 — world-growth + paint (C1/C2/C3/C5)
+
+- **C2-14 (`SpreadGrass` colour/reframe)**: the runtime path
+  (`growth::grass::spread_grass_colored`) copies `BlockColorAndCoating` from the
+  spread source and re-frames the converted cell. The port's solid-tile reframe
+  lives in `framing::reframe_area(world, x, y, 1, true)` (the same seam the moss
+  conversion arm uses), not `edit::square_tile_frame` — the latter is the
+  object/plant `TileFrameImportant` cascade and skips plain solids. The
+  worldgen/legacy `spread_grass` wrapper keeps the port's historical
+  `frame_important[grass] = true` write because the pinned `world_hash`
+  constants depend on `frame_world` leaving generated grass frames alone; only
+  the runtime coloured path omits the flag (C# never writes
+  `Main.tileFrameImportant` in `SpreadGrass`).
+- **C2-1 (`PlantAlch`)**: `growth::herbs::plant_alch` is the runtime twin of the
+  worldgen pass's `worldgen/surface.rs::plant_alch` (different RNG type:
+  `UnifiedRandom` vs the pass `Rng`). The remix depth arm (`Main.remixWorld`) is
+  omitted — secret seeds the port does not generate.
+- **C3-1 (`generatingWorld`)**: `Liquid.LavaCheck`'s underground-desert strip is
+  strict `generatingWorld`. `LiquidSystem::set_generating` (used by every
+  worldgen liquid pass) now arms `generating_world`; the world-LOAD settle sets
+  `generating` directly and leaves `generating_world` down, so the strip is
+  load-silent. `gen_water_line` stays pinned at `maxTilesY` in the gen passes,
+  so the classic `waterLine` re-type stays inert (`C3-4`'s documented shape).
+- **C5-1/C5-2 (paint input)**: the Paintbrush/Roller/Scraper ride
+  `controlUseItem` = the port's `mine_down` (not the right-button
+  `place_down`); their `autoReuse: true` re-arms the swing on the same held
+  button.
+

@@ -3110,3 +3110,7 @@ crates/tr-app/src/ui/mod.rs|Main.DrawPendingMouseText|K10-6 review P2 - the pend
 crates/tr-app/src/app/loop.rs|pub(crate) fn interface_space|e1 final confirm - the shared front/hud logical space the achievements overlay (front DrawMenu vs in-world IngameFancyUI) reads for click/scroll/goto
 crates/tr-app/src/map.rs|pub fn overlay_icon_scale|e1 final confirm - the style-2 icon num37 from the physical mapOverlayScale (C# *UIScale is the scaled batch), not the divided num5
 crates/tr-app/src/projectile.rs|fn evp_pen_tail|H1 damage-immunity arms - the 317/866 penetrate exclusion, the 866 bounce retarget, the Stardust head local-immunity sharing, the myPlayer PVE gate, the 514/582/451 immunity arms and the Damage_EVP 961/435/436/437/682/681 tails
+crates/tr-core/src/growth/herbs.rs|pub fn plant_alch|C2-1 - the runtime PlantAlch sprinkle behind the alch-seed gate (the gate no longer skips the pick)
+crates/tr-core/src/vine_growth.rs|pub fn grow_underground_post_wall_vines|C2-3 - the underground post-wall vine chain (61->74 / 60-226-62 / 633-638 / 70-528)
+crates/tr-core/src/growth/grass.rs|spread_grass_colored|C2-14 - the runtime SpreadGrass colour copy + SquareTileFrame reframe
+crates/tr-app/src/world_sim/editing/paint.rs|!app.mine_down|C5-1 - the paint/scrape tools ride controlUseItem (left button), autoReuse keeps painting while held

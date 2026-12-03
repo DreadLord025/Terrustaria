@@ -535,11 +535,12 @@ pub(super) fn use_paint_tool(
     let Some(tool) = paint_tool(held.kind) else {
         return false;
     };
-    // The port maps the C# `controlUseItem` placement family to the
-    // right-button `place_down` (the `update_editing` place-route
-    // convention, `Player.cs:39580`'s `PlaceThing` runs under the use
-    // button in the source).
-    if held.count == 0 || app.mouse_interface_now() || !app.place_down {
+    // `Player.PlaceThing` runs under `controlUseItem` = the LEFT mouse button
+    // (`Player.cs:41920`/`:41902`/`:41878`/`:41978`; `TriggersSet.cs:837-842`).
+    // The port maps `controlUseItem` to `mine_down` (the same mapping the
+    // mining/weapon route uses), NOT the right-button `place_down` this arm
+    // used to require.
+    if held.count == 0 || app.mouse_interface_now() || !app.mine_down {
         return true;
     }
     // `:41810`/`:41893`/`:41911` — the reach gate answers before anything
@@ -635,7 +636,7 @@ mod tests {
         app.player = Some(p);
         app.camera = Vec2::new(10.0 * TILE_PX + 8.0, 20.0 * TILE_PX + 8.0);
         app.inventory[app.selected] = slot(tool, 1);
-        app.place_down = true;
+        app.mine_down = true;
         // The full dust budget — the default 0 would put every slot past
         // the pressure bands (`Dust.cs:114-152`).
         app.gfx_quality.max_dust_to_draw = 6000;
@@ -773,6 +774,65 @@ mod tests {
         assert!(use_paint_tool(&mut app, 10, 20, true, false));
         assert!(!app.player.as_ref().unwrap().cursor_item_icon_enabled);
         assert_eq!(app.item_time, 0.0);
+    }
+
+    /// The paint tools ride the LEFT use button (`controlUseItem`,
+    /// `Player.cs:41920`/`:41902`/`:41878`/`:41978`): a held right button
+    /// (the placement route) never paints; the left button does.
+    #[test]
+    fn c5_1_paint_tools_use_the_left_button_not_the_placement_button() {
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 1);
+        app.mine_down = false;
+        app.place_down = true;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(
+            app.world.tile(10, 20).unwrap().paint(),
+            0,
+            "the right (placement) button never paints"
+        );
+        app.place_down = false;
+        app.mine_down = true;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(
+            app.world.tile(10, 20).unwrap().paint(),
+            1,
+            "the left (controlUseItem) button paints"
+        );
+    }
+
+    /// C5-2: Paintbrush/Roller/Scraper are `autoReuse: true`
+    /// (`Item.cs:13373-13392`; `itemdata.rs:1261`), so holding the use button
+    /// must keep the swing alive and paint a fresh cell each cadence. The old
+    /// right-button gate left a held button with at most two actions (press +
+    /// one mid-swing). Driving the real `update_editing` loop with a held
+    /// left button and a fresh colour each tick must consume several paints.
+    #[test]
+    fn c5_2_a_held_paintbrush_keeps_painting() {
+        let mut app = paint_app(1071);
+        let screen = Vec2::new(800.0, 600.0);
+        // Park the cursor on the target cell through the camera projection
+        // (`world_pos = camera + (mouse - screen/2) / zoom`).
+        app.mouse_pos = (Vec2::new(10.0 * TILE_PX + 8.0, 20.0 * TILE_PX + 8.0) - app.camera)
+            * app.zoom
+            + screen * 0.5;
+        app.equip.ammo[0] = slot(1073, 200);
+        // One idle tick arms the press edge, then hold the left button.
+        app.mine_down = false;
+        super::super::update_editing(&mut app, 1.0 / 60.0, screen);
+        app.mine_down = true;
+        let before = app.equip.ammo[0].count;
+        for t in 0..60 {
+            // A fresh colour each tick so every action tick lands a write
+            // (the same-colour refusal would otherwise stall the cadence).
+            app.equip.ammo[0].kind = 1073 + (t % 8) as u16;
+            super::super::update_editing(&mut app, 1.0 / 60.0, screen);
+        }
+        let used = before - app.equip.ammo[0].count;
+        assert!(
+            used >= 4,
+            "a held autoReuse paintbrush keeps painting (used {used}, expected >= 4)"
+        );
     }
 
     /// The LongMoss harvest (`Player.cs:41822-41868`): the 184 cell breaks,

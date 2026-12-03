@@ -1324,7 +1324,11 @@ impl LiquidSystem {
     /// `Liquid.LavaCheck` (`Liquid.cs:1445-1459`): the generation-only
     /// underground-desert lava strip, then the merge check.
     fn lava_check(&mut self, world: &mut World, x: i32, y: i32, rng: &mut crate::UnifiedRandom) {
-        if self.generating
+        // `Liquid.cs:1447` — the strip is strict `generatingWorld`-gated
+        // (`WorldGen.generatingWorld`), NOT `isGeneratingOrLoadingWorld`: the
+        // world-LOAD settle (`generating` up, `generating_world` down) never
+        // runs it. The port's struct doc (`:145-154`) already said so.
+        if self.generating_world
             && !self.remix_world_gen
             && !world
                 .micro_seeds
@@ -1441,7 +1445,12 @@ impl LiquidSystem {
             if this_liquid_type != 0 && crate::tileobject::tile_cut(down.kind) {
                 // W4-g83: the cascade's framing dispatch rides the liquid
                 // tick's ACTIVE genRand stream (the UpdateLiquid swap).
-                crate::edit::kill_tile(world, x, y + 1, false, rng);
+                // C1-2: `WorldGen.KillTile(x, y + 1)` drops the cut plant's
+                // items inline (`KillTile_DropItems`); the port's record rides
+                // the same `edit_kills` seam `add_water`/`water_check` use.
+                if let Some(kill) = crate::edit::kill_tile(world, x, y + 1, false, rng) {
+                    self.edit_kills.push(kill);
+                }
                 // `Main.netMode == 2` → `NetMessage.SendData(17, …)` (`:1309`)
                 // — no multiplayer in the port.
             }
@@ -1539,7 +1548,12 @@ impl LiquidSystem {
             if here.active() {
                 // W4-g83: the cascade's framing dispatch rides the liquid
                 // tick's ACTIVE genRand stream (the UpdateLiquid swap).
-                crate::edit::kill_tile(world, x, y, false, rng);
+                // C1-2: `WorldGen.KillTile(x, y)` drops the object's items
+                // inline (`KillTile_DropItems`) — the record rides the
+                // `edit_kills` loot seam instead of being discarded.
+                if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+                    self.edit_kills.push(kill);
+                }
             }
             crate::edit::place_tile(world, x, y, liquid_merge_tile_type);
             // `WorldGen.SquareTileFrame(x, y)` (`:1366`) — the port's
@@ -2347,6 +2361,12 @@ impl LiquidSystem {
     /// `Liquid.cs:1447`). The per-pass instance stands in for the C# statics.
     pub fn set_generating(&mut self, remix: bool) {
         self.generating = true;
+        // Generation is `WorldGen.generatingWorld` in the C#; arm the STRICT
+        // flag too so the `generatingWorld`-only arms (the underground-desert
+        // lava strip, `Liquid.cs:1447`) run on every worldgen liquid pass.
+        // The world-LOAD settle never calls this seam (it sets `generating`
+        // directly, leaving `generating_world` down).
+        self.generating_world = true;
         self.remix_world_gen = remix;
     }
 
@@ -5773,6 +5793,117 @@ mod liquid_downarm_live {
         assert!(w.tiles[w.index(10, 11)].active(), "water burns no plant");
         assert_eq!(w.tiles[w.index(10, 10)].liquid, 30, "the gate refused");
         assert_eq!(w.tiles[w.index(10, 11)].kind, 549, "no merge tile");
+    }
+}
+
+/// c-world-p1 witnesses (C1-2 loot on the two inline kills; C3-1 the strict
+/// `generatingWorld` gate on the underground-desert lava strip).
+#[cfg(test)]
+mod cworld_p1_liquid_tests {
+    use super::*;
+    use crate::tile::FLAG_ACTIVE;
+
+    fn rng() -> crate::UnifiedRandom {
+        crate::UnifiedRandom::new(0)
+    }
+
+    /// C1-2 (`Liquid.cs:1278-1285`): the down-arm cut-plant burn drops the
+    /// plant's items inline in the C#; the port must queue the `TileKill`
+    /// record on `edit_kills` instead of discarding it.
+    #[test]
+    fn c1_2_the_cut_plant_burn_queues_its_loot() {
+        let mut w = World::new("c1_burn".into(), 40, 40);
+        // The checking cell: lava, empty, non-solid.
+        let here = w.index(10, 10);
+        w.tiles[here].liquid = 100;
+        w.tiles[here].set_liquid_kind(LiquidKind::Lava);
+        // Below: a cut plant (519, outside the obsidian-kill set) under water.
+        let below = w.index(10, 11);
+        w.tiles[below] = Tile {
+            kind: 519,
+            liquid: 100,
+            ..Default::default()
+        };
+        w.tiles[below].flags |= FLAG_ACTIVE;
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.liquid_check(&mut w, 10, 10, 1, false, &mut rng());
+        assert_eq!(
+            w.tiles[below].kind, 56,
+            "the burned plant's cell took the merge tile"
+        );
+        assert_eq!(
+            sys.drain_edit_kills().len(),
+            1,
+            "the cut-plant burn queued its loot record"
+        );
+    }
+
+    /// C1-2 (`Liquid.cs:1361-1364`): the merge-tile fallback kills the object
+    /// in the cell (`KillTile(x, y)`) and drops its items. The port must queue
+    /// the kill record instead of discarding it.
+    #[test]
+    fn c1_2_the_merge_tile_kill_queues_its_loot() {
+        let mut w = World::new("c1_merge".into(), 40, 40);
+        // The checking cell: an obsidian-kill object (28) holding lava.
+        let here = w.index(10, 10);
+        w.tiles[here] = Tile {
+            kind: 28,
+            liquid: 100,
+            ..Default::default()
+        };
+        w.tiles[here].flags |= FLAG_ACTIVE;
+        w.tiles[here].set_liquid_kind(LiquidKind::Lava);
+        // The different-type pool beside it.
+        let right = w.index(11, 10);
+        w.tiles[right].liquid = 100;
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.liquid_check(&mut w, 10, 10, 1, false, &mut rng());
+        assert_eq!(w.tiles[here].kind, 56, "the lava merged into obsidian");
+        assert_eq!(
+            sys.drain_edit_kills().len(),
+            1,
+            "the object kill queued its loot record"
+        );
+    }
+
+    /// C3-1 (`Liquid.cs:1447`): the 7×7 underground-desert lava strip is
+    /// gated on the STRICT `WorldGen.generatingWorld`, not the
+    /// `isGeneratingOrLoadingWorld` load flag. A load settle
+    /// (`generating` up, `generating_world` down) must never run it.
+    #[test]
+    fn c3_1_the_desert_lava_strip_is_generation_only() {
+        fn fixture() -> World {
+            let mut w = World::new("desert".into(), 40, 40);
+            let i = w.index(10, 10);
+            w.tiles[i].wall = 187; // hardened sand wall
+            w
+        }
+        // Load settle: generating up, generating_world down.
+        let mut w = fixture();
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.generating = true;
+        assert!(!sys.generating_world, "load is not generation");
+        sys.lava_check(&mut w, 10, 10, &mut rng());
+        for x in 7..=13 {
+            for y in 7..=13 {
+                assert_ne!(
+                    w.tiles[w.index(x, y)].liquid_kind(),
+                    LiquidKind::Lava,
+                    "the load settle never re-types the strip ({x},{y})"
+                );
+            }
+        }
+        // Generation: generating_world up -> the strip is pre-typed lava.
+        let mut w = fixture();
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.set_gen_settle_context(0, 0, false);
+        assert!(sys.generating_world, "the gen context arms generatingWorld");
+        sys.lava_check(&mut w, 10, 10, &mut rng());
+        assert_eq!(
+            w.tiles[w.index(10, 10)].liquid_kind(),
+            LiquidKind::Lava,
+            "generation re-types the 7x7 strip"
+        );
     }
 }
 
