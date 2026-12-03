@@ -462,6 +462,12 @@ pub struct DungeonLightStyles {
     pub wall_variants: [u16; 3],
     pub lantern: [i32; 3],
     pub chandelier_style: i32,
+    /// `shelfStyles` (`DungeonCrawler.cs:256-267`) — drawn FIRST in the C#
+    /// `SetupDungeonDataVariables` order.
+    pub shelf: [i32; 3],
+    /// `useSkewedDungeonEntranceHalls = genRand.Next(4) == 0`
+    /// (`DungeonCrawler.cs:287`), drawn after the two style arrays.
+    pub use_skewed: bool,
 }
 
 impl DungeonLightStyles {
@@ -477,6 +483,9 @@ impl DungeonLightStyles {
             9 => 29,
             _ => 27,
         };
+        // `:256-267` — shelf styles first.
+        let shelf = super::dungeon_room_content::roll_shelf_styles(r);
+        // `:268-279` — lantern styles.
         let mut lantern = [0i32; 3];
         lantern[0] = r.next(7) as i32;
         lantern[1] = r.next(7) as i32;
@@ -487,10 +496,14 @@ impl DungeonLightStyles {
         while lantern[2] == lantern[0] || lantern[2] == lantern[1] {
             lantern[2] = r.next(7) as i32;
         }
+        // `:287` — the skewed-entrance flag.
+        let use_skewed = r.next(4) == 0;
         DungeonLightStyles {
             wall_variants,
             lantern,
             chandelier_style,
+            shelf,
+            use_skewed,
         }
     }
 }
@@ -1793,7 +1806,13 @@ mod tests {
             .iter()
             .filter(|t| t.kind == PRESSURE_PLATE && t.active())
             .count();
-        assert_eq!(plates, darts, "one plate per dart ({plates} vs {darts})");
+        // A later trap's plate can land on an earlier trap's dart cell (the
+        // C# has no cross-trap protection either), so every dart comes from a
+        // plate but a plate may outlive its dart.
+        assert!(
+            plates >= darts && darts > 0,
+            "each dart has a plate ({plates} vs {darts})"
+        );
     }
 
 
@@ -2023,7 +2042,7 @@ mod tests {
     fn w4_f24_r3_the_redraw_empty_range_guard_is_draw_free() {
         let (mut w, fp) = room(4200, 80);
         let mut r = HallSeed::new(0xB0B);
-        let mut untouched = r;
+        let mut untouched = r.clone();
         assert_eq!(
             place_spikes(&mut w, &fp, 40.0, 1.0, false, true, false, 60, &mut r),
             0

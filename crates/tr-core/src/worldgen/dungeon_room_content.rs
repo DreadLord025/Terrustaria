@@ -85,6 +85,11 @@ impl CrackedSolidity {
 /// entrance/dual pins to 0.0 (`DungeonCrawler.cs:538/:758/:768`).
 pub const CRACKED_BRICK_CHANCE: f64 = 0.166;
 
+/// `DungeonHallSettings.ZigzagChance` (`DungeonHallSettings.cs:19`) — the
+/// default 0.66 the legacy halls roll against (the vertical direction-selection
+/// zigzag arm and the `:346` arm).
+pub const ZIGZAG_CHANCE: f64 = 0.66;
+
 /// `LegacyDungeonHall.cs:79-82` — `flag = unifiedRandom.NextDouble() <=
 /// CrackedBrickChance`, gated on `chance > 0.0` (the 0.0 pins skip the
 /// draw entirely — the stream must NOT advance). `r` is the per-hall
@@ -574,11 +579,11 @@ fn platform_item_style(item: i32) -> i32 {
 /// (`DungeonGenerationStyleData.cs:150-158`): empty/null list → −1 with
 /// NO draw; else `PlatformItemTypes[genRand.Next(len)]` → its
 /// `DerivedPlacementDetails.tileStyle`.
-pub(crate) fn get_platform_style(s: &RoomStyle, r: &mut Rng) -> i32 {
+pub(crate) fn get_platform_style(s: &RoomStyle, r: &mut HallSeed) -> i32 {
     if s.platform_items.is_empty() {
         return -1;
     }
-    let item = s.platform_items[r.range(0, s.platform_items.len() as i32) as usize];
+    let item = s.platform_items[r.range_i(0, s.platform_items.len() as i32) as usize];
     if item >= 0 {
         platform_item_style(item)
     } else {
@@ -1015,16 +1020,16 @@ pub(crate) fn generate_dungeon_book_waterbolt(world: &mut World, x: i32, y: i32,
 /// `DungeonCrawler.SetupDungeonDataVariables`'s shelfStyles rolls
 /// (`DungeonCrawler.cs:256-267`): three distinct `Next(9, 13)` picks with
 /// the C#'s dedupe while-loops (slot 1 ≠ slot 0; slot 2 ≠ both).
-pub(crate) fn roll_shelf_styles(r: &mut Rng) -> [i32; 3] {
+pub(crate) fn roll_shelf_styles(r: &mut HallSeed) -> [i32; 3] {
     let mut shelf = [0i32; 3];
-    shelf[0] = r.range(9, 13);
-    shelf[1] = r.range(9, 13);
+    shelf[0] = r.range_i(9, 13);
+    shelf[1] = r.range_i(9, 13);
     while shelf[1] == shelf[0] {
-        shelf[1] = r.range(9, 13);
+        shelf[1] = r.range_i(9, 13);
     }
-    shelf[2] = r.range(9, 13);
+    shelf[2] = r.range_i(9, 13);
     while shelf[2] == shelf[0] || shelf[2] == shelf[1] {
-        shelf[2] = r.range(9, 13);
+        shelf[2] = r.range_i(9, 13);
     }
     shelf
 }
@@ -1083,7 +1088,7 @@ pub(crate) struct BookshelfData<'a> {
 /// `frameX` as-is; the C#'s platform merge-frame chain
 /// `WorldGen.cs:85368-85471` is unported), so the shelf keeps its written
 /// frame; the `data.dungeonEntrance` discard (`:26`) is a no-op.
-pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'_>) -> i32 {
+pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfData<'_>) -> i32 {
     let mut num = 0; // attempts since the last placed run
     let num2 = 1000; // the attempt budget
     let mut num3 = 0; // runs placed
@@ -1101,14 +1106,14 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
     let is_tile = |t: u16| is_considered_dungeon_tile(data.sets, data.current, t, false);
     while num3 < world.width / 20 {
         num += 1;
-        let mut num5 = r.range(data.bounds.left(), data.bounds.right());
-        let num6 = r.range(data.bounds.top(), data.bounds.bottom());
+        let mut num5 = r.range_i(data.bounds.left(), data.bounds.right());
+        let num6 = r.range_i(data.bounds.top(), data.bounds.bottom());
         let mut flag = true;
         let wall0 = world.tile(num5, num6).map(|t| t.wall).unwrap_or(0);
         let active0 = world.tile(num5, num6).is_some_and(|t| t.active());
         if is_wall(wall0) && !active0 {
             // `:48-52`: the walk direction.
-            let num7 = if r.range(0, 2) == 0 { -1 } else { 1 };
+            let num7 = if r.range_i(0, 2) == 0 { -1 } else { 1 };
             // `:53-64`: walk until an active cell (or the world margin).
             while flag && !world.tile(num5, num6).is_some_and(|t| t.active()) {
                 num5 -= num7;
@@ -1167,7 +1172,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
                         }
                         let k = (num5 - k).abs();
                         let mut flag2 = true;
-                        let mut flag3 = r.range(0, 2) == 0;
+                        let mut flag3 = r.range_i(0, 2) == 0;
                         if k > 5 {
                             let mut num9 = -1i32;
                             let mut min = 1;
@@ -1187,7 +1192,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
                                 }
                             }
                             // `:110-141`: the shelf run.
-                            let mut num10 = r.range(min, max);
+                            let mut num10 = r.range_i(min, max);
                             while num10 > 0 {
                                 num10 -= 1;
                                 let wall_here =
@@ -1226,7 +1231,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
                                     // (the helper's order is roll-first; this
                                     // arm is verbatim its own).
                                     place_object_1x1(world, num5, num6 - 1, 50);
-                                    let roll = r.range(0, 50) == 0;
+                                    let roll = r.range_i(0, 50) == 0;
                                     let depth_ok = (num6 as f64)
                                         > (world.world_surface + world.rock_layer) / 2.0;
                                     let took = world
@@ -1243,11 +1248,11 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
                             num = 0;
                             num3 += 1;
                             // `:144-196`: the bottle/candle tail.
-                            if !flag3 && r.range(0, 2) == 0 {
+                            if !flag3 && r.range_i(0, 2) == 0 {
                                 num5 = num8;
                                 let ty = num6 - 1;
                                 if flag2 {
-                                    let mut num12 = if r.range(0, 4) == 0 { 1 } else { 0 };
+                                    let mut num12 = if r.range_i(0, 4) == 0 { 1 } else { 0 };
                                     if num4 > 0 {
                                         num12 = 1;
                                     }
@@ -1258,7 +1263,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
                                     place_object_1x1(world, num5, ty, kind);
                                     let t = world.tile(num5, ty).copied();
                                     if t.is_some_and(|t| t.kind == 13) {
-                                        let fx = if r.range(0, 2) == 0 { 18 } else { 36 };
+                                        let fx = if r.range_i(0, 2) == 0 { 18 } else { 36 };
                                         if let Some(cell) = world.tile_mut(num5, ty) {
                                             cell.frame_x = fx;
                                         }
@@ -1269,7 +1274,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut Rng, data: &BookshelfData<'
                                 } else {
                                     place_object_1x1(world, num5, ty, 13);
                                     if world.tile(num5, ty).is_some_and(|t| t.kind == 13) {
-                                        let fx = if r.range(0, 2) == 0 { 18 } else { 36 };
+                                        let fx = if r.range_i(0, 2) == 0 { 18 } else { 36 };
                                         if let Some(cell) = world.tile_mut(num5, ty) {
                                             cell.frame_x = fx;
                                         }
@@ -2013,7 +2018,7 @@ mod tests {
     #[test]
     fn w4_f24_shelf_styles_are_distinct_and_deterministic() {
         let roll = || {
-            let mut r = Rng::from_seed(7);
+            let mut r = HallSeed::new(7);
             roll_shelf_styles(&mut r)
         };
         let a = roll();
@@ -2030,12 +2035,12 @@ mod tests {
     #[test]
     fn w4_f24_platform_style_maps_the_item_rows() {
         let style0 = current_dungeon_style(41, 481, 7, 91, 96, 8);
-        let mut a = Rng::from_seed(7);
-        let mut b = Rng::from_seed(7);
+        let mut a = HallSeed::new(7);
+        let mut b = HallSeed::new(7);
         assert_eq!(get_platform_style(&style0, &mut a), -1);
-        assert_eq!(a.range(0, 1000), b.range(0, 1000)); // no draw consumed
+        assert_eq!(a.range_i(0, 1000), b.range_i(0, 1000)); // no draw consumed
         // Cavern's [94, 4416] → styles {0, 43}.
-        let mut r = Rng::from_seed(3);
+        let mut r = HallSeed::new(3);
         for _ in 0..16 {
             let s = get_platform_style(&CAVERN, &mut r);
             assert!(s == 0 || s == 43, "got {s}");
@@ -2227,7 +2232,7 @@ mod tests {
             };
             let styles = vec![current_dungeon_style(41, 481, 7, 91, 96, 8)];
             let sets = vec![DungeonTileSets::build(&styles, true)];
-            let mut r = Rng::from_seed(23);
+            let mut r = HallSeed::new(23);
             let shelf_styles = roll_shelf_styles(&mut r);
             let data = BookshelfData {
                 bounds: &bounds,
