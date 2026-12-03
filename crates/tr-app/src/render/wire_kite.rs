@@ -12,8 +12,9 @@
 //! to (50,50,50,255).
 //!
 //! The colour mix (`:31629-31658`) is XNA byte arithmetic: `num246`
-//! starts at 1 and increments per enabled channel (Red, Blue, Green —
-//! in THAT order), each `Lerp(color47, channelColor, 1f / num246)`; the
+//! starts at 0 (`Main.cs:31632` `float num246 = 0f;`) and increments
+//! BEFORE each enabled channel in the order Red, Blue, Green, each
+//! `Lerp(color47, channelColor, 1f / num246)`; the
 //! Yellow lerp uses `1f / (num246 + 1f)` WITHOUT incrementing (verbatim
 //! quirk). `color47.A = 0` at the end (`:31657`) — the C# batch is
 //! `BlendState.AlphaBlend` (premultiplied `One, OneMinusSrcAlpha`,
@@ -53,7 +54,7 @@ use crate::projectile::Projectile;
 pub fn ghost_colors(tool_mode: u8) -> ([u8; 4], [u8; 4]) {
     let mut color46 = [255u8, 255, 255, 0];
     let mut color47 = [127u8, 127, 127, 0];
-    let mut num246 = 1.0f32;
+    let mut num246 = 0.0f32;
     if tool_mode & mode::RED != 0 {
         num246 += 1.0;
         color47 = lerp_bytes(color47, [255, 0, 0, 255], 1.0 / num246);
@@ -333,36 +334,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_single_channel_mix_is_the_half_lerp() {
-        // `:31635-31639`: Red only — num246 = 2, Lerp((127..), Red, 1/2):
-        // 127 + (255-127)*0.5 = 191, 127 + (0-127)*0.5 = 63.5 → 63.
+    fn the_single_channel_mix_is_a_full_lerp() {
+        // `:31635-31639`: Red only - num246 starts at 0 then ++ before the
+        // lerp, so t = 1/1: 127 + (255-127)*1 = 255, 127 + (0-127)*1 = 0.
         // `:31657` resets color47.A to 0 (the additive ghost); color46
         // keeps alpha 0 without the cutter.
         let (c47, c46) = ghost_colors(mode::RED);
-        assert_eq!(c47, [191, 63, 63, 0]);
+        assert_eq!(c47, [255, 0, 0, 0]);
         assert_eq!(c46, [255, 255, 255, 0], "no cutter keeps the white grey, alpha 0");
     }
 
     #[test]
     fn the_multi_channel_mix_walks_the_running_count() {
-        // Red+Blue+Green: num246 2→3→4. After Red (191,63,63); Blue at
-        // 1/3: (127.33→127, 42, 127.66→127); Green at 1/4: (95.25→95,
-        // 42+(255-42)*0.25 = 95.25→95, 127+(0-127)*0.25 = 95.25→95).
+        // Red+Blue+Green: num246 1->2->3. Red 1/1: (255,0,0); Blue at
+        // 1/2: 255+(0-255)/2 = 127 -> (127,0,127); Green at 1/3:
+        // 127+(0-127)/3 = 84, 0+(255-0)/3 = 85, 127+(0-127)/3 = 84.
         let (c47, _) = ghost_colors(mode::RED | mode::BLUE | mode::GREEN);
-        assert_eq!(c47, [95, 95, 95, 0]);
+        assert_eq!(c47, [84, 85, 84, 0]);
     }
 
     #[test]
     fn the_yellow_lerp_does_not_increment_the_count() {
-        // `:31650-31653`: Yellow alone — num246 stays 1, the lerp is
-        // 1/(1+1) = 0.5: (191, 191, 63).
+        // `:31650-31653`: Yellow alone - num246 stays 0, the lerp is
+        // 1/(0+1) = 1: the grey goes all the way to (255,255,0).
         let (c47, _) = ghost_colors(mode::YELLOW);
-        assert_eq!(c47, [191, 191, 63, 0]);
-        // Red+Yellow: num246 = 2 after Red, Yellow at 1/3:
-        // 191 + (255-191)/3 = 212.33 → 212; 63 + (255-63)/3 = 127;
-        // 63 + (0-63)/3 = 42.
+        assert_eq!(c47, [255, 255, 0, 0]);
+        // Red+Yellow: num246 = 1 after Red (pure red), Yellow at 1/2:
+        // 255 + (255-255)/2 = 255; 0 + (255-0)/2 = 127; 0.
+        //
         let (c47, _) = ghost_colors(mode::RED | mode::YELLOW);
-        assert_eq!(c47, [212, 127, 42, 0]);
+        assert_eq!(c47, [255, 127, 0, 0]);
     }
 
     #[test]

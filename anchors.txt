@@ -3122,3 +3122,10 @@ crates/tr-core/src/wld/sections/flags.rs|world.banner_claimable|D5-2/L1-10 - the
 crates/tr-core/src/worldgen/living_trees.rs|fn living_tree_trunk_edges|b4 A4-1 - the GrowLivingTree trunk-width ledger (WorldGen.cs:28025-28069): the two unconditional Next(2,3) base draws BEFORE the taper, the skyblock/extraLivingTrees/not-the-bees widening arms, the Next(5)/Next(2) taper, and the patch Next(1,3) pair AFTER the taper with flag = num5 >= 4 from the PRE-patch width
 crates/tr-core/src/worldgen/passes1.rs|fn sand_patch_origin|b4 A6-1 - the Sand Patches origin ledger (WorldGen.cs:11703-11713): the classic Next(worldSurface, rockLayer) y draw is UNCONDITIONAL and remix OVERWRITES it with Next(rockLayer-100, maxTilesY-350), so each remix blob spends both words
 crates/tr-app/src/world_sim/editing/paint.rs|fn one_paint_dust|b4 C5-3 - the paintEffect/paintCoatEffect arm is WorldGen.genRand.Next(2); genRand IS Main.rand (WorldGen.cs:4445), i.e. ONE UpdatePlayers draw per dust, not a seeded FastRandom stand-in
+crates/tr-app/src/render/entities.rs|// The Goldfish (55) and Piranha (58) have NO NPCAddHeight arm|J3-1 - NPCAddHeight 87-92 -> 56, Goldfish/Piranha -> 0
+crates/tr-app/src/render/entities.rs|fn npc_rotation_origin|J3-3 - the halfSize rotation pivot (107/77/21/+4/+8 + the MoonLord dedicated origins)
+crates/tr-app/src/npc/data.rs|pub fn hide_default|J3-4 - NPC.hide SetDefaults rows (396/397/398/401/548; 492 documented omission)
+crates/tr-app/src/render/entities.rs|pub(crate) enum NpcDrawPass|J3-4 - the NPC draw-cache layers (MoonMoon / BehindNonSolid / hide)
+crates/tr-app/src/render/tiles.rs|draw_phase("npcs_moon_moon")|J3-4 - the MoonMoon cache before the walls (Main.cs:63271)
+crates/tr-app/src/render/tiles.rs|draw_phase("npcs_behind_non_solid")|J3-4 - the BehindNonSolidTiles cache for 548 (Main.cs:63279)
+crates/tr-app/src/render/wire_kite.rs|let mut num246 = 0.0f32|J9-1 - the wire-kite ghost channel-mix counter starts at 0 (Main.cs:31632)

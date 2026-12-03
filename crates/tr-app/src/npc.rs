@@ -4450,6 +4450,11 @@ pub struct Npc {
     /// `NPC.behindTiles` (`NPC.cs:6517`, default false, reset `:8520`): drawn
     /// only in the behind-tiles pass (`Main.cs:22320,22336`).
     pub behind_tiles: bool,
+    /// `NPC.hide` (`NPC.cs:6519` + the `SetDefaults` rows): hidden in the
+    /// normal `DrawNPCs` passes. The Moon Lord parts and the Eternia Crystal
+    /// are drawn by their dedicated cache layers instead
+    /// (`Main.CacheNPCDraws`, `Main.cs:38080-38146`).
+    pub hide: bool,
     /// `NPC.chaseable` (`NPC.cs:6261`, the `SetDefaults` default `true`) — the
     /// `CanBeChasedBy` gate's inner term: false = untargetable by minions and
     /// sentries. The C#'s only `chaseable = false` writers are the case-345
@@ -6663,8 +6668,11 @@ impl Npc {
                 kind,
                 NpcKind::TruffleWorm | NpcKind::TruffleWormDigger
             ),
-            // NPC.cs:6517,8520 — behindTiles defaults false; per-type SetDefaults sets true (e.g. 10355).
+            // NPC.cs:6517,8520 - behindTiles defaults false; per-type SetDefaults sets true (e.g. 10355).
             behind_tiles: kind.behind_tiles(),
+            // NPC.cs:6519 + the SetDefaults `hide = true` rows (Moon Lord
+            // 396/397/398/401, Eternia Crystal 548).
+            hide: kind.hide_default(),
             // The `CanBeChasedBy` slice (`NPC.cs:6261`/`:6259`/`:6563`):
             // `chaseable`'s stock true (the false writers are the unported
             // case-345 family), `immortal`'s stock false, `friendly` the town
@@ -11784,6 +11792,7 @@ impl Npc {
             0
         };
         self.behind_tiles = new_kind.behind_tiles();
+        self.hide = new_kind.hide_default();
         // W4-c8 sweep — the SetDefaults hostile-refusal row refreshes
         // with the kind (`NPC.cs:8501` reset + the 374/375 rows
         // `:13775`/`:13794`): the 374→375 dig keeps true on both sides.
