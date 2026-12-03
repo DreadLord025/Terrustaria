@@ -24,10 +24,11 @@
 //!   exclusions: drunk is barred from the `notTheBees && tenthAnniversaryWorldGen`
 //!   branches of the anchor ground-type test (`:15554`'s
 //!   `(notTheBees && type == 60) || (notTheBees && anniversary && !drunk)`)
-//!   and of `GrowLivingTree`'s trunk widening (`:28037`, `:28063`). The port
-//!   carries neither not-the-bees branch, so its generic tests already are the
-//!   drunk behaviour and nothing is written for them (deferred whole: the
-//!   bees/anniversary seed arms belong to their own seeds).
+//!   and of `GrowLivingTree`'s trunk widening (`:28037`, `:28063`). The
+//!   `GrowLivingTree` widening arms ARE carried (A4-1): `extraLivingTrees`
+//!   spends `Next(0, 3)` twice per trunk and `notTheBees && !drunk` spends
+//!   `Next(0, 2)` twice. The anchor ground-type test arm remains deferred with
+//!   the rest of the bees/anniversary seed arms.
 //! * The hollow room's furniture (door style 7, chair style 5, Living Loom,
 //!   the buried Living Wood Chest) needs `TileObjectData` (M1.4-TO), which the
 //!   port does not have yet — the room is carved with wall 244 but left empty.
@@ -323,6 +324,75 @@ fn nearby_living(world: &World, x: i32, y: i32, radius: i32) -> bool {
     false
 }
 
+/// `WorldGen.cs:28025-28069`: the trunk width. Two `Next(2, 3)` draws (always
+/// 2) give a four-tile base; the seed arms then widen it, a 1-in-5 taper
+/// widens one side once, and `flag = num5 >= 4` is captured BEFORE the patch
+/// pair reassigns the edges (so a patch tree still keeps the hollow passage).
+///
+/// The draw ledger, in C# order:
+/// * `Next(2, 3)` ×2 — unconditional, **before** the taper.
+/// * the skyblock arm widens one tile a side and draws nothing; otherwise the
+///   `extraLivingTrees` `Next(0, 3)`×2 or the `notTheBees && !drunk`
+///   `Next(0, 2)`×2 arm.
+/// * `Next(5)` and, inside it, `Next(2)` — the taper.
+/// * patch only: `Next(1, 3)`×2 **after** the taper (the old port drew this
+///   pair both before and after), plus the not-the-bees pair again.
+fn living_tree_trunk_edges(
+    world: &World,
+    rng: &mut Rng,
+    i: i32,
+    patch: bool,
+) -> (i32, i32, bool) {
+    let mut left = i - rng.range(2, 3);
+    let mut right = i + rng.range(2, 3);
+    let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+    let extra_living = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
+    let not_the_bees = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    if skyblock {
+        // `WorldGen.cs:28027-28031`: skyblock widens by one on each side,
+        // drawing nothing.
+        left -= 1;
+        right += 1;
+    } else if extra_living {
+        // `WorldGen.cs:28032-28036`.
+        left -= rng.range(0, 3);
+        right += rng.range(0, 3);
+    } else if not_the_bees {
+        // `WorldGen.cs:28037-28041`.
+        left -= rng.range(0, 2);
+        right += rng.range(0, 2);
+    }
+    if rng.chance(5) {
+        if rng.chance(2) {
+            left -= 1;
+        } else {
+            right += 1;
+        }
+    }
+    let width_pre = right - left;
+    let mut hollow = width_pre >= 4;
+    if patch {
+        // `WorldGen.cs:28057-28068`: the patch pair is drawn AFTER the taper
+        // and overwrites the edges; `flag` is re-read from the pre-patch width.
+        left = i - rng.range(1, 3);
+        right = i + rng.range(1, 3);
+        if not_the_bees {
+            left -= rng.range(0, 2);
+            right += rng.range(0, 2);
+        }
+        hollow = width_pre >= 4;
+    }
+    if skyblock {
+        hollow = false;
+    }
+    (left, right, hollow)
+}
+
 /// `WorldGen.GrowLivingTree` (`WorldGen.cs:27973-28627`).
 pub(crate) fn grow_living_tree(
     world: &mut World,
@@ -352,28 +422,10 @@ pub(crate) fn grow_living_tree(
         return false;
     }
 
-    // `WorldGen.cs:28025-28054`: the trunk width. `Next(2, 3)` yields 2, so the
-    // base trunk spans four tiles; one side widens by 1 with p=1/5.
-    let (mut left, mut right) = (i - 2, i + 2);
-    if patch {
-        // `WorldGen.cs:28046-28049`: patch trees are narrower.
-        left = i - rng.range(1, 3);
-        right = i + rng.range(1, 3);
-    }
-    if rng.chance(5) {
-        if rng.chance(2) {
-            left -= 1;
-        } else {
-            right += 1;
-        }
-    }
-    if patch {
-        left = i - rng.range(1, 3);
-        right = i + rng.range(1, 3);
-    }
+    // `WorldGen.cs:28025-28069`: the trunk edges and the hollow flag (the RNG
+    // ledger lives in [`living_tree_trunk_edges`]).
+    let (left, right, hollow) = living_tree_trunk_edges(world, rng, i, patch);
     let width = right - left;
-    // `flag = num5 >= 4`: only wide trunks get the hollow passage.
-    let hollow = width >= 4;
 
     // `WorldGen.cs:28080-28101`: the clearance scan (50 tiles wide, 20 tall).
     //
@@ -1212,5 +1264,51 @@ mod tests {
             grow_living_tree(&mut extra, &mut Rng(1), x, anchor_y, false),
             "the extraLivingTrees world must accept it"
         );
+    }
+
+    /// A4-1 witness: the trunk-width block must spend the C# ledger — two
+    /// `Next(2, 3)` draws BEFORE the taper, then (patch only) the `Next(1, 3)`
+    /// pair AFTER it. The pre-fix port drew no base pair and drew the patch
+    /// pair twice around the taper, so both the resulting edges and the
+    /// post-block stream position diverge here (the reference below is the
+    /// literal `WorldGen.cs:28025-28069` classic ledger).
+    #[test]
+    fn a4_1_the_trunk_edges_consume_the_csharp_width_ledger() {
+        let w = World::new("lt".into(), 4200, 1200);
+        for seed in [1u64, 7, 42, 5162020] {
+            for patch in [false, true] {
+                let mut got = Rng(seed);
+                let (l, r, hollow) = living_tree_trunk_edges(&w, &mut got, 2100, patch);
+
+                // The C# ledger, draw for draw, for a flag-free (classic) world.
+                let mut want = Rng(seed);
+                let mut wl = 2100 - want.range(2, 3);
+                let mut wr = 2100 + want.range(2, 3);
+                if want.chance(5) {
+                    if want.chance(2) {
+                        wl -= 1;
+                    } else {
+                        wr += 1;
+                    }
+                }
+                let width_pre = wr - wl;
+                let mut whollow = width_pre >= 4;
+                if patch {
+                    wl = 2100 - want.range(1, 3);
+                    wr = 2100 + want.range(1, 3);
+                    whollow = width_pre >= 4;
+                }
+
+                assert_eq!(
+                    (l, r, hollow),
+                    (wl, wr, whollow),
+                    "seed {seed} patch {patch}: the edges"
+                );
+                assert_eq!(
+                    got, want,
+                    "seed {seed} patch {patch}: the width block's stream ledger"
+                );
+            }
+        }
     }
 }

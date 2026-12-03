@@ -1235,9 +1235,75 @@ mod tests {
         file
     }
 
+    /// [`synthetic_file`] with a caller-supplied pointer-6 section body: the
+    /// legacy dummies fixtures need bytes the shared empty chunk cannot express.
+    fn synthetic_file_with_tile_entities(
+        version: i32,
+        importance_types: &[usize],
+        importance_count: usize,
+        present: usize,
+        te_section: Vec<u8>,
+    ) -> Vec<u8> {
+        let mut file = Vec::new();
+        file.extend_from_slice(&version.to_le_bytes());
+        if version >= 135 {
+            file.extend_from_slice(&[0u8; 20]);
+        }
+        file.extend_from_slice(&(present as i16).to_le_bytes());
+        let ptr_at = file.len();
+        file.extend_from_slice(&vec![0u8; 4 * present]);
+        file.extend_from_slice(&(importance_count as u16).to_le_bytes());
+        file.extend(importance_bitmap(importance_types, importance_count));
+
+        let mut pointers = [0usize; 11];
+        pointers[0] = file.len();
+        file.extend(header_section(version));
+        pointers[1] = file.len();
+        file.extend(tile_section(importance_types));
+        pointers[2] = file.len();
+        for (i, mut chunk) in empty_section_chunks(version, present)
+            .into_iter()
+            .enumerate()
+        {
+            if i == 3 {
+                chunk = te_section.clone(); // pointer 6: tile entities / dummies
+            }
+            file.extend(chunk);
+            pointers[3 + i] = file.len();
+        }
+        for (i, p) in pointers.iter().take(present).enumerate() {
+            file[ptr_at + 4 * i..ptr_at + 4 * i + 4].copy_from_slice(&(*p as i32).to_le_bytes());
+        }
+        file.push(1);
+        file.extend(cs_string("TileFixture"));
+        file.extend_from_slice(&3i32.to_le_bytes());
+        file
+    }
+
     /// The default fixture: v326, 11 pointers.
     fn fixture() -> Vec<u8> {
         synthetic_file(VER, &[2, 144], 160, 11)
+    }
+
+    /// D1-3 / D2-1 — a 116..121 world's pointer-6 section is the dummies list
+    /// (`LoadDummies:2874-2882`). One dummy must consume exactly, or the
+    /// mandatory `Position == positions[6]` check (`WorldFile.cs:1801`) rejects
+    /// the whole world; the pre-fix port always ran the modern reader here.
+    #[test]
+    fn d1_3_a_v116_world_with_dummies_loads() {
+        let dummies = [
+            &1i32.to_le_bytes()[..],
+            &17i16.to_le_bytes()[..],
+            &23i16.to_le_bytes()[..],
+        ]
+        .concat();
+        let data = synthetic_file_with_tile_entities(116, &[2, 144], 160, 7, dummies);
+        let world = parse(&data).expect("a v116 world with one dummy loads");
+        assert_eq!((world.width, world.height), (8, 6));
+        assert!(
+            world.tile_entities.live_entities().next().is_none(),
+            "legacy dummies are discarded, as in C#"
+        );
     }
 
     #[test]
@@ -3987,9 +4053,10 @@ mod tests {
         // exactly (a field-by-field walk in SaveWorldFlags order), so a future
         // change that owns one of these fields — or breaks an owned one — is
         // caught. The documented divergences (ANALYSIS "The C#-written golden
-        // fixture"): the banner kill/claimable counts (no .wld store), the
-        // tree-top variations (no store) and the world-gen manifest JSON (the
-        // port writes the empty string). S1-J-3b closed CreationTime,
+        // fixture"): the tree-top variations (no store) and the world-gen
+        // manifest JSON (the port writes the empty string). The banner
+        // kill/claimable arrays are owned now (`World.banner_kill_counts` /
+        // `World.banner_claimable`). S1-J-3b closed CreationTime,
         // spawnTileY, the seven ore tiers (`World.creation_time`, the
         // file-faithful spawn read, `World.ore_tiers`), the saved-NPC flags
         // (wizard/mech/angler/stylist/taxCollector/golfer), the angler quest
@@ -4098,10 +4165,10 @@ mod tests {
         // The exact divergence set — the unowned fields, nothing else.
         assert_eq!(
             diffs,
-            // `killCount` is owned now (W4-f45 claims the BannerSystem kill
-            // counts), so it no longer diverges; the claimable half, the
-            // tree-top table and the manifest are still unowned.
-            vec!["claimable[1]", "treeTop[0]", "manifest",],
+            // Both BannerSystem arrays are owned now (the kill counts from
+            // W4-f45, the claimable pool from D5-2/L1-10), so neither
+            // diverges; the tree-top table and the manifest are still unowned.
+            vec!["treeTop[0]", "manifest",],
             "the header/flags divergences must be exactly the documented unowned fields"
         );
     }

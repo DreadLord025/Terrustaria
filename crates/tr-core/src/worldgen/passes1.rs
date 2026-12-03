@@ -21,8 +21,40 @@ use crate::world::World;
 /// of the width AND above `worldSurface + 150` re-rolls both coordinates
 /// (the re-roll always uses the CLASSIC band, even in remix — the C#'s
 /// `:11711-11712` keeps the non-remix `Next` there; kept verbatim).
-/// Draw order per blob: x → y → (rejections) → strength `Next(15, 70)` →
+/// Draw order per blob: x → classic y (ALWAYS, the remix arm overwrites it
+/// with a second draw) → (rejections) → strength `Next(15, 70)` →
 /// steps `Next(20, 130)` → the runner's own ledger.
+fn sand_patch_origin(
+    rng: &mut Rng,
+    width: i32,
+    world_surface: f64,
+    world_surface_i: i32,
+    rock_layer_i: i32,
+    remix_lo: i32,
+    remix_hi: i32,
+    remix: bool,
+) -> (i32, i32) {
+    let mut x = rng.range(0, width);
+    // `WorldGen.cs:11704`: the classic `y` draw is UNCONDITIONAL — it is
+    // spent even in remix worlds.
+    let mut y = rng.range(world_surface_i, rock_layer_i);
+    if remix {
+        // `WorldGen.cs:11705-11708`: remix OVERWRITES the classic draw with
+        // a second one, so each remix blob consumes BOTH words.
+        y = rng.range(remix_lo, remix_hi);
+    }
+    // The spawn-middle rejection (`:11709-11713`) re-rolls on the CLASSIC band
+    // even in remix.
+    while (x as f64) > width as f64 * 0.46
+        && (x as f64) < width as f64 * 0.54
+        && (y as f64) < world_surface + 150.0
+    {
+        x = rng.range(0, width);
+        y = rng.range(world_surface_i, rock_layer_i);
+    }
+    (x, y)
+}
+
 pub(crate) fn pass_sand_patches(world: &mut World, rng: &mut Rng, layers: &Layers) {
     let (width, height) = (world.width, world.height);
     let remix = world.seeds.contains(SeedFlags::REMIX);
@@ -35,25 +67,22 @@ pub(crate) fn pass_sand_patches(world: &mut World, rng: &mut Rng, layers: &Layer
     }
     // The remix band's upper bound can fall below its lower bound on a
     // sub-vanilla test world (the C# throws there; vanilla never generates
-    // below 4200×1200) — the empty band collapses to `lo` without a draw,
-    // the `rng.range` empty-range convention (`rng.rs:67-73`).
+    // below 4200×1200) — the band collapses to `lo`, and `next_range` still
+    // spends its one `Sample()` on the empty range (the C# `Next(min, min)`
+    // shape).
     let remix_lo = rock_layer as i32 - 100;
     let remix_hi = (height - 350).max(remix_lo);
     for _ in 0..num {
-        let mut x = rng.range(0, width);
-        let mut y = if remix {
-            rng.range(remix_lo, remix_hi)
-        } else {
-            rng.range(world_surface as i32, rock_layer as i32)
-        };
-        // The spawn-middle rejection (`:11709-11713`).
-        while (x as f64) > width as f64 * 0.46
-            && (x as f64) < width as f64 * 0.54
-            && (y as f64) < world_surface + 150.0
-        {
-            x = rng.range(0, width);
-            y = rng.range(world_surface as i32, rock_layer as i32);
-        }
+        let (x, y) = sand_patch_origin(
+            rng,
+            width,
+            world_surface,
+            world_surface as i32,
+            rock_layer as i32,
+            remix_lo,
+            remix_hi,
+            remix,
+        );
         // `TileRunner(num2, num3, Next(15, 70), Next(20, 130), 53)` (`:11714`)
         // — named-argument evaluation order: strength before steps.
         let strength = rng.range(15, 70);
@@ -655,6 +684,36 @@ mod tests {
             world.tiles
         };
         assert_eq!(run(), run());
+    }
+
+    /// A6-1 witness: remix Sand Patches must spend the classic `y` draw FIRST
+    /// and then overwrite it (`WorldGen.cs:11704-11708`). Width 1 keeps the
+    /// spawn-middle rejection inert (`x == 0` is never inside `(0.46, 0.54)`),
+    /// so the ledger is exactly x → classic y → remix y. The old
+    /// `if remix { remix } else { classic }` form skipped the classic word and
+    /// shifted every later blob.
+    #[test]
+    fn a6_1_remix_sand_patch_origin_spends_both_y_draws() {
+        for seed in [1u64, 7, 42, 5162020] {
+            // Remix: x, classic y, remix y.
+            let mut got = Rng(seed);
+            let (rx, ry) = sand_patch_origin(&mut got, 1, 65.0, 65, 105, 5, 850, true);
+            let mut want = Rng(seed);
+            let wx = want.range(0, 1);
+            let _classic = want.range(65, 105);
+            let wy = want.range(5, 850);
+            assert_eq!((rx, ry), (wx, wy), "seed {seed}: remix origin");
+            assert_eq!(got, want, "seed {seed}: remix spends BOTH y draws");
+
+            // Classic: x, y — one y draw only.
+            let mut got = Rng(seed);
+            let (cx, cy) = sand_patch_origin(&mut got, 1, 65.0, 65, 105, 5, 850, false);
+            let mut want = Rng(seed);
+            let wx = want.range(0, 1);
+            let wy = want.range(65, 105);
+            assert_eq!((cx, cy), (wx, wy), "seed {seed}: classic origin");
+            assert_eq!(got, want, "seed {seed}: classic spends one y draw");
+        }
     }
 
     /// Mount Caves: on the vanilla-width canvas the pass raises dirt above
