@@ -4450,6 +4450,11 @@ pub struct Npc {
     /// `NPC.behindTiles` (`NPC.cs:6517`, default false, reset `:8520`): drawn
     /// only in the behind-tiles pass (`Main.cs:22320,22336`).
     pub behind_tiles: bool,
+    /// `NPC.hide` (`NPC.cs:6519` + the `SetDefaults` rows): hidden in the
+    /// normal `DrawNPCs` passes. The Moon Lord parts and the Eternia Crystal
+    /// are drawn by their dedicated cache layers instead
+    /// (`Main.CacheNPCDraws`, `Main.cs:38080-38146`).
+    pub hide: bool,
     /// `NPC.chaseable` (`NPC.cs:6261`, the `SetDefaults` default `true`) — the
     /// `CanBeChasedBy` gate's inner term: false = untargetable by minions and
     /// sentries. The C#'s only `chaseable = false` writers are the case-345
@@ -6117,19 +6122,99 @@ impl Npc {
     /// (`NPC.cs:77826` — `CheckActive` returns before the decrement,
     /// `:77895-77898`): its timeLeft never ticks; only the orphan strike
     /// ends it (S1-D-3-wire-plantera-minions).
-    pub(crate) fn tick_despawn(&mut self) {
-        if self.kind == NpcKind::PlanterasHook {
+    ///
+    /// The full `CheckActive` half: the town / `DoesntDespawnToInactivity`
+    /// / type-668 early returns, the NPC-centred screen-rect `timeLeft`
+    /// refresh for every active player and the once-per-tick decrement
+    /// (`NPC.cs:77904-77999`). The player must be passed even while dead
+    /// (`player.active` stays true - I5-4).
+    pub(crate) fn tick_despawn(
+        &mut self,
+        players: Option<&[(f32, f32, f32, f32)]>,
+        found_134: bool,
+        found_548: bool,
+    ) {
+        // `:77896-77898` - the early return (`type == 690 && ai[0] == 0` is
+        // the shrouded-figure arm; no ported kind carries 690). The town
+        // NPCs and the `DoesntDespawnToInactivity` list return before the
+        // decrement (`:77788-77892`).
+        let type_id = data::wire_net_id(self.kind) as i32;
+        if (type_id == 690 && self.ai[0] == 0.0)
+            || self.kind.is_town_resident()
+            || self.doesnt_despawn_to_inactivity(found_134, found_548)
+        {
             return;
         }
-        if self.despawn_timer > 0 {
-            self.despawn_timer -= 1;
+        // `:77900` `flag = DoesntDespawnToInactivityAndCountsNPCSlots()`
+        // (type 668, the Deerclops): the loop `continue`s it and `:77982`
+        // returns before the decrement. The slot census itself is the sim's
+        // `nearby_active_npcs` pass.
+        if type_id == 668 {
+            return;
         }
+        // The port's `-1` is the unmanaged sentinel (internal parts that
+        // never carried a `NewNPC` window) and `0` is its `active = false`
+        // request: both return before the refresh so a cull armed elsewhere
+        // is not revived by an on-screen player.
+        if self.despawn_timer <= 0 {
+            return;
+        }
+        // `:77903` `rectangle2`: the NPC-centred `sWidth x sHeight` screen
+        // box inflated by its own hitbox twice.
+        if let Some(players) = players {
+            let (w, h) = self.size();
+            let (cx, cy) = self.center();
+            let left = cx - crate::spawner::S_WIDTH as f32 * 0.5 - w;
+            let top = cy - crate::spawner::S_HEIGHT as f32 * 0.5 - h;
+            let right = left + crate::spawner::S_WIDTH as f32 + w * 2.0;
+            let bottom = top + crate::spawner::S_HEIGHT as f32 + h * 2.0;
+            for &(px, py, pw, ph) in players {
+                // `Rectangle.Intersects` (`:77930`).
+                if px + pw > left && px < right && py + ph > top && py < bottom {
+                    // `:77932-77933` - `timeLeft = activeTime`.
+                    self.despawn_timer = Self::ACTIVE_TIME;
+                }
+            }
+        }
+        // `:77986` `this.timeLeft--`; `:77987-77989` `<= 0` clears `flag2`,
+        // which deactivates the NPC on that same update.
+        self.despawn_timer -= 1;
     }
+
+    /// `NPC.activeTime` (`NPC.cs:95186`): the on-screen `timeLeft` reset
+    /// (`CheckActive`'s `:77932`).
+    pub(crate) const ACTIVE_TIME: i32 = 750;
+
+    /// `NewNPC`'s stock window (`NPC.cs:80772`): `(int)(activeTime * 1.25)`
+    /// = 937 at `activeTime = 750` (`:95186`).
+    pub(crate) const NEW_NPC_TIME_LEFT: i32 = 937;
 
     /// `NPC.cs:77987-77996`: `timeLeft <= 0` sets `flag2 = false`, which
     /// deactivates the NPC on that same update.
     pub(crate) fn despawn_expired(&self) -> bool {
         self.despawn_timer == 0
+    }
+
+    /// `NPC.DoesntDespawnToInactivity` (`NPC.cs:77788-77892`): the kinds
+    /// whose `CheckActive` returns before the `timeLeft--` decrement. The
+    /// two dynamic arms read the `npcsFoundForCheckActive` flags built at
+    /// the top of `UpdateNPCs` (`:7223-7246`): 139 stays while a Destroyer
+    /// segment (134) lives, and the 552-578 Stardust family stays while 548
+    /// lives.
+    fn doesnt_despawn_to_inactivity(&self, found_134: bool, found_548: bool) -> bool {
+        // `wire_net_id` is the kind's OWN vanilla `NPC.type` (the bestiary
+        // fallback in `cs_id` folds the EoW body/tail onto the head, which
+        // would hide the 14/15 rows).
+        match data::wire_net_id(self.kind) as i32 {
+            8 | 9 | 11 | 12 | 14 | 15 | 36 | 40 | 41 | 88 | 89 | 90 | 91 | 92 | 96 | 97 | 99
+            | 100 | 113 | 114 | 115 | 118 | 119 | 128 | 129 | 130 | 131 | 134 | 135 | 136
+            | 246 | 247 | 248 | 249 | 263 | 267 | 328 | 379 | 380 | 392 | 393 | 394 | 396
+            | 397 | 398 | 400 | 422 | 437 | 438 | 439 | 440 | 488 | 492 | 493 | 507 | 517
+            | 548 | 549 | 551 | 564 | 565 => true,
+            139 => found_134,
+            552..=563 | 566..=578 => found_548,
+            _ => false,
+        }
     }
 
     /// `NPC.CanBeChasedBy` (`NPC.cs:90030-90041`): the gate every minion and
@@ -6663,8 +6748,11 @@ impl Npc {
                 kind,
                 NpcKind::TruffleWorm | NpcKind::TruffleWormDigger
             ),
-            // NPC.cs:6517,8520 — behindTiles defaults false; per-type SetDefaults sets true (e.g. 10355).
+            // NPC.cs:6517,8520 - behindTiles defaults false; per-type SetDefaults sets true (e.g. 10355).
             behind_tiles: kind.behind_tiles(),
+            // NPC.cs:6519 + the SetDefaults `hide = true` rows (Moon Lord
+            // 396/397/398/401, Eternia Crystal 548).
+            hide: kind.hide_default(),
             // The `CanBeChasedBy` slice (`NPC.cs:6261`/`:6259`/`:6563`):
             // `chaseable`'s stock true (the false writers are the unported
             // case-345 family), `immortal`'s stock false, `friendly` the town
@@ -11576,6 +11664,16 @@ impl Npc {
     /// (`world_sim/npcs.rs`'s tick closure) runs the identical block
     /// ahead of `style75_step` — the family machine is a POOL step.
     pub fn update_preamble(&mut self, dt: f32) {
+        // I1-1 - `UpdateNPC`'s pre-AI latch (`NPC.cs:90393-90395`):
+        // `oldTarget = target; oldDirection = direction; oldDirectionY =
+        // directionY`. The constructor seeds these and, without this latch,
+        // they stay at their spawn values for the whole life of the NPC, so
+        // `TargetClosest`'s facing-inheritance gate (`:77748-77749`, the
+        // `oldTarget in 0..=254` test) and the net-change test (`:77776`)
+        // can never see the previous tick.
+        self.old_target = self.target;
+        self.old_direction = self.facing;
+        self.old_direction_y = self.direction_y;
         // `base.oldPosition = base.position` (`NPC.cs:92605`, right before the
         // position integration) — the switch-tile bridge reads it.
         self.old_x = self.x;
@@ -11784,6 +11882,7 @@ impl Npc {
             0
         };
         self.behind_tiles = new_kind.behind_tiles();
+        self.hide = new_kind.hide_default();
         // W4-c8 sweep — the SetDefaults hostile-refusal row refreshes
         // with the kind (`NPC.cs:8501` reset + the 374/375 rows
         // `:13775`/`:13794`): the 374→375 dig keeps true on both sides.
@@ -33464,7 +33563,7 @@ mod tests {
         // The sim's per-tick `timeLeft--` + cull (`world_sim/npcs.rs`) drops
         // it once the window expires — mirrored here.
         for _ in 0..10 {
-            zombie.tick_despawn();
+            zombie.tick_despawn(None, false, false);
         }
         assert!(zombie.despawn_expired(), "the 10-tick window expired");
     }
@@ -35420,14 +35519,14 @@ mod tests {
         // The night arm leaves it alone: no despawn, however long it idles.
         for _ in 0..40 {
             stay.update_rng(&night, &mut player, 1.0 / 60.0, &mut rng);
-            stay.tick_despawn();
+            stay.tick_despawn(None, false, false);
         }
         assert!(!stay.despawn_expired(), "the night keeps the boss");
         // Dawn arms the 10-tick window; the boss climbs and is then removed.
         let start_y = away.y;
         for _ in 0..10 {
             away.update_rng(&day, &mut player, 1.0 / 60.0, &mut rng);
-            away.tick_despawn();
+            away.tick_despawn(None, false, false);
         }
         assert!(away.y < start_y, "the dawn flee rises");
         assert!(away.despawn_expired(), "the dawn removes the boss");
@@ -48548,7 +48647,7 @@ mod s1_d_3_wire_plantera_minions_tests {
         let mut h = Npc::new(NpcKind::PlanterasHook, 0.0, 0.0, 1, 0.0);
         h.despawn_timer = 937;
         for _ in 0..2000 {
-            h.tick_despawn();
+            h.tick_despawn(None, false, false);
         }
         assert_eq!(h.despawn_timer, 937, "the hook is on the exempt list");
         assert!(!h.despawn_expired());
@@ -48556,9 +48655,97 @@ mod s1_d_3_wire_plantera_minions_tests {
         let mut t = Npc::new(NpcKind::PlanterasTentacle, 0.0, 0.0, 1, 0.0);
         t.despawn_timer = 3;
         for _ in 0..3 {
-            t.tick_despawn();
+            t.tick_despawn(None, false, false);
         }
         assert!(t.despawn_expired());
+    }
+
+    /// I1-1 - `UpdateNPC`'s pre-AI latch (`NPC.cs:90393-90395`): every tick
+    /// copies the previous `target`/`direction`/`directionY` into the
+    /// `old*` fields BEFORE the AI. Without it they stay at the constructor
+    /// values and `TargetClosest`'s facing-inheritance gate never fires.
+    #[test]
+    fn i1_1_update_preamble_latches_old_target_and_direction() {
+        let mut n = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        n.target = 4;
+        n.facing = -1;
+        n.direction_y = -1;
+        n.update_preamble(1.0 / 60.0);
+        assert_eq!(
+            (n.old_target, n.old_direction, n.old_direction_y),
+            (4, -1, -1),
+            "the pre-AI latch copies the current values"
+        );
+        n.target = 7;
+        n.facing = 1;
+        n.direction_y = 1;
+        n.update_preamble(1.0 / 60.0);
+        assert_eq!(
+            (n.old_target, n.old_direction, n.old_direction_y),
+            (7, 1, 1),
+            "each tick sees the previous tick's values"
+        );
+    }
+
+    /// I7-5 - `CheckActive`'s on-screen refresh (`NPC.cs:77930-77938`):
+    /// every tick a player hitbox overlaps the NPC-centred screen rect resets
+    /// `timeLeft` to `activeTime` (750), so a boss fight never reaches 0.
+    #[test]
+    fn i7_5_the_on_screen_player_refreshes_the_despawn_window() {
+        let far = [(0.0f32, 0.0f32, 20.0f32, 42.0f32)];
+        let mut off = Npc::new(NpcKind::Zombie, 5000.0, 1000.0, 1, 0.0);
+        off.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
+        for _ in 0..Npc::NEW_NPC_TIME_LEFT {
+            off.tick_despawn(Some(&far), false, false);
+        }
+        assert!(off.despawn_expired(), "the off-screen 937 window drains");
+
+        let near = [(980.0f32, 980.0f32, 20.0f32, 42.0f32)];
+        let mut on = Npc::new(NpcKind::Zombie, 1000.0, 1000.0, 1, 0.0);
+        on.despawn_timer = 40;
+        for _ in 0..5000 {
+            on.tick_despawn(Some(&near), false, false);
+        }
+        assert_eq!(
+            on.despawn_timer,
+            Npc::ACTIVE_TIME - 1,
+            "the refresh pins it at 750 then the tick decrements"
+        );
+        assert!(!on.despawn_expired());
+    }
+
+    /// I7-5 - `DoesntDespawnToInactivity` (`NPC.cs:77788-77892`): the
+    /// stamped window never ticks for the exempt kinds, including the
+    /// dynamic Destroyer-segment (139) and Stardust (552-578) arms.
+    #[test]
+    fn i7_5_doesnt_despawn_to_inactivity_exempts_the_kinds() {
+        let far = [(0.0f32, 0.0f32, 20.0f32, 42.0f32)];
+        // The EoW body (14) / tail (15) are on the list; the head (13) is
+        // not (it stays alive through the boss flag).
+        for kind in [NpcKind::EaterOfWorldsBody, NpcKind::EaterOfWorldsTail] {
+            let mut n = Npc::new(kind, 1000.0, 1000.0, 1, 0.0);
+            n.despawn_timer = 7;
+            for _ in 0..1000 {
+                n.tick_despawn(Some(&far), false, false);
+            }
+            assert_eq!(n.despawn_timer, 7, "{kind:?} is exempt");
+        }
+        // The Probe (139) is exempt only while a 134 lives.
+        let mut probe = Npc::new(NpcKind::Probe, 1000.0, 1000.0, 1, 0.0);
+        probe.despawn_timer = 7;
+        probe.tick_despawn(Some(&far), false, false);
+        assert_eq!(probe.despawn_timer, 6, "living alone the probe ticks");
+        probe.tick_despawn(Some(&far), true, false);
+        assert_eq!(probe.despawn_timer, 6, "with a living 134 it is exempt");
+        // The town NPC and the Deerclops (668) are exempt.
+        let mut guide = Npc::new(NpcKind::Guide, 1000.0, 1000.0, 1, 0.0);
+        guide.despawn_timer = 7;
+        guide.tick_despawn(Some(&far), false, false);
+        assert_eq!(guide.despawn_timer, 7, "townNPC");
+        let mut deer = Npc::new(NpcKind::Deerclops, 1000.0, 1000.0, 1, 0.0);
+        deer.despawn_timer = 7;
+        deer.tick_despawn(Some(&far), false, false);
+        assert_eq!(deer.despawn_timer, 7, "668 counts slots but never ticks");
     }
 
     /// The pool pass: an orphan hook (no live Plantera) dies through the

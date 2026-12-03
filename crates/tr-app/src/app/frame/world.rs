@@ -1272,11 +1272,6 @@ impl App {
             self.projectiles_phase(dt);
             self.items_phase(dt);
             self.dust_phase(dt);
-            self.time_phase(dt);
-            self.wiring_phase(dt);
-            self.tile_entities_phase(dt);
-            self.liquids_phase(dt);
-            self.growth_phase(dt);
         }
         self.waterfalls_phase(dt, screen);
         // `Main.AnimateTiles` (`Main.cs:17150`) — the pre-gate Animate
@@ -1284,8 +1279,20 @@ impl App {
         // waterfall pass above stands in for the walls animator's slot.
         self.animate_tiles_phase(dt);
         self.animate_backgrounds_phase();
+        // E3-1: C# runs `Rain.MakeRain` + every `UpdateWeather` iteration
+        // (`Main.cs:17220-17231`) BEFORE `Main.UpdateWorld_Time`'s
+        // `Main.time += Main.dayRate` (`Main.cs:64961-64962`, reached via
+        // `DoUpdateInWorld_Inner` at `:17797`). The weather tick therefore
+        // sees the PRE-add clock; the clock and the world-gen walk follow.
         if !paused {
             self.weather_cluster(dt, screen);
+        }
+        if step_allowed {
+            self.time_phase(dt);
+            self.wiring_phase(dt);
+            self.tile_entities_phase(dt);
+            self.liquids_phase(dt);
+            self.growth_phase(dt);
         }
         self.windy_day_phase();
         if !paused {

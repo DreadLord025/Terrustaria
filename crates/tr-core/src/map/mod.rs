@@ -245,6 +245,7 @@ pub fn create_map_tile(
             i,
             j,
             tile,
+            world,
             &mut new_color,
             &mut new_light,
             &mut base_type,

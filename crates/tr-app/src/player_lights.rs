@@ -629,6 +629,13 @@ mod tests {
             cage_mode: [[0u8; tr_core::tile_light::CAGE_FRAMES]; 3],
             rng_seed: 0,
             draw_invisible_walls: false,
+            water_style: 0,
+            air_light_decay: 1.0,
+            solid_light_decay: 1.0,
+            night_vision: false,
+            blind: false,
+            blackout: false,
+            headcovered: false,
         }
     }
 
