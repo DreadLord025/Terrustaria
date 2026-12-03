@@ -233,13 +233,22 @@ impl App {
         self.world.lantern_night_next_night_is_genuine =
             self.world_events.next_night_is_lantern_night;
         self.world.wind_speed_target = self.wind.speed_target;
-        // W4-f45 Ph4 — `BannerSystem.Save` (`BannerSystem.cs:172-186`): the
-        // sparse kill map densifies into the C#'s 293-entry array (the banner
-        // ids ARE the array indices — `bestiary::npc_to_banner` mirrors
-        // `NPCtoBanner`). The claimable array stays unowned.
+        // W4-f45 Ph4 — `BannerSystem.Save` (`BannerSystem.cs:172-186`): both
+        // sparse banner maps densify into the C#'s 293-entry arrays (the
+        // banner ids ARE the array indices — `bestiary::npc_to_banner`
+        // mirrors `NPCtoBanner`).
         for (banner, kills) in self.banners.pairs() {
             if banner >= 0 && (banner as usize) < self.world.banner_kill_counts.len() {
                 self.world.banner_kill_counts[banner as usize] = kills;
+            }
+        }
+        // `BannerSystem.Save`'s claimable half (`:180-185`): the sparse pool
+        // densifies into the C#'s 293-entry array the `.wld` flags block
+        // writes (L1-10); a claimed-to-zero entry is still a pair, so the
+        // dense slot clears with it.
+        for (banner, count) in self.banners.claimable_pairs() {
+            if banner >= 0 && (banner as usize) < self.world.banner_claimable.len() {
+                self.world.banner_claimable[banner as usize] = count;
             }
         }
         // `Main.anglerWhoFinishedToday` (`WorldFile.cs:1329-1333`): the port's

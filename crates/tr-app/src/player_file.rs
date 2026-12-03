@@ -2323,6 +2323,12 @@ pub fn write_player_file(path: &Path, file: &PlayerFileWrite) -> Result<(), Play
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    // `InternalSavePlayerFile:54730-54733`: before `new FileStream(path,
+    // FileMode.Create)`, an existing character is copied to `<path>.bak`
+    // (`FileUtilities.Copy`) — the previous save is the recovery net.
+    if path.exists() {
+        std::fs::copy(path, backup_path(path))?;
+    }
     std::fs::write(path, write_player_bytes(file))?;
     Ok(())
 }
@@ -4636,6 +4642,37 @@ mod tests {
             ..sample()
         };
         write_player_file(&path, &stamped).unwrap();
+        let file = read_player_file(&path).unwrap();
+        assert_eq!(file.last_saved_binary, 0x48DF_4506_E391_C000);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D3-1 — `InternalSavePlayerFile:54730-54733`: an existing `.plr` is
+    /// copied to `<path>.bak` before the overwrite. The first write has no
+    /// previous file, so no `.bak`; the second leaves the first bytes there.
+    #[test]
+    fn d3_1_writing_a_plr_copies_the_previous_file_to_bak() {
+        let dir = crate::test_world_helpers::test_scratch("plr-bak");
+        let path = dir.join("Backup.plr");
+        // No previous file on disk: nothing to copy.
+        write_player_file(&path, &sample()).unwrap();
+        assert!(
+            !backup_path(&path).exists(),
+            "the first write has no previous file"
+        );
+        let first = std::fs::read(&path).unwrap();
+        // A second write (different timestamp bytes) must keep the first file.
+        let second = PlayerFileWrite {
+            last_saved_binary: 0x48DF_4506_E391_C000,
+            ..sample()
+        };
+        write_player_file(&path, &second).unwrap();
+        assert_eq!(
+            std::fs::read(backup_path(&path)).unwrap(),
+            first,
+            "the previous .plr becomes <path>.bak"
+        );
+        // The live file is the new write.
         let file = read_player_file(&path).unwrap();
         assert_eq!(file.last_saved_binary, 0x48DF_4506_E391_C000);
         crate::test_world_helpers::remove_scratch(&dir);

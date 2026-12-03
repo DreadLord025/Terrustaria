@@ -1045,6 +1045,11 @@ pub struct World {
     /// owner is `App.banners` (the sparse map); the save densifies it here,
     /// the load reads it back and the App re-sparsifies (`app/mod.rs`).
     pub banner_kill_counts: Vec<i32>,
+    /// `BannerSystem.claimableBanners[]` (`BannerSystem.cs:172-186`'s `Save`,
+    /// read at `:203-211`): the per-banner unclaimed pool as the C#'s dense
+    /// 293-entry array. The live owner is `App.banners` (the sparse map); the
+    /// save densifies it here and the load reads it back (`app/mod.rs`).
+    pub banner_claimable: Vec<u16>,
     /// `NPC.unlockedMerchantSpawn` (`WorldGen.cs:5585`): the Merchant's
     /// arrival unlock — overrides his 5000-copper gate (`NPC.cs:7177`).
     pub unlocked_merchant_spawn: bool,
@@ -1374,6 +1379,7 @@ impl World {
             // zero (`BannerSystem.cs:1454`'s cctor); the angler list empty;
             // the spawn unlocks false.
             banner_kill_counts: vec![0; 293],
+            banner_claimable: vec![0; 293],
             unlocked_merchant_spawn: false,
             unlocked_demolitionist_spawn: false,
             unlocked_dye_trader_spawn: false,
