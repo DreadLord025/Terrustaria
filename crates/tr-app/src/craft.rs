@@ -924,6 +924,23 @@ pub(crate) fn craftable(
         })
 }
 
+/// `Recipe.GetAvailableItemCount` (`Recipe.cs:313-320`) over the folded group
+/// count (`AddFakeCountsForItemGroups`, `Recipe.cs:409-416`): the modern
+/// crafting detail's per-material owned number and its `enough` flag
+/// (`NewCraftingUI.cs:469-480`).
+pub(crate) fn available_item_count(req: &Requirement, owned: &HashMap<u16, u32>) -> u32 {
+    if req.group != NO_GROUP {
+        group(req.group).map_or(0, |g| {
+            g.members
+                .iter()
+                .map(|m| owned.get(m).copied().unwrap_or(0))
+                .sum()
+        })
+    } else {
+        owned.get(&req.item).copied().unwrap_or(0)
+    }
+}
+
 /// The panel's recipe list — `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`):
 /// the guide-item branch replaces the whole list with the recipes naming the
 /// held item (`CollectGuideRecipes`, `:262-284`); otherwise the station
@@ -3582,5 +3599,41 @@ mod tests {
         // No reason (the recipe is available / no hover) appends nothing.
         add_crafting_tooltip_lines(None, false, &mut lines);
         assert_eq!(lines.len(), 1);
+    }
+
+    /// K2-1 — `Recipe.GetAvailableItemCount` (`Recipe.cs:313-320`): the plain
+    /// requirement reads its own kind, a group requirement folds every member
+    /// (`AddFakeCountsForItemGroups`, `:409-416`), and a missing kind is 0.
+    #[test]
+    fn available_item_count_reads_plain_and_group_requirements() {
+        let mut owned = HashMap::new();
+        owned.insert(9u16, 5u32);
+        let plain = Requirement {
+            item: 9,
+            stack: 3,
+            group: NO_GROUP,
+        };
+        assert_eq!(available_item_count(&plain, &owned), 5);
+        let missing = Requirement {
+            item: 23,
+            stack: 1,
+            group: NO_GROUP,
+        };
+        assert_eq!(available_item_count(&missing, &owned), 0);
+
+        // A group requirement folds its members' counts.
+        let g = group(RecipeGroups::BIRDS).expect("the BIRDS group");
+        let mut group_owned = HashMap::new();
+        group_owned.insert(g.members[0], 2u32);
+        if g.members.len() > 1 {
+            group_owned.insert(g.members[1], 3u32);
+        }
+        let req = Requirement {
+            item: 0,
+            stack: 5,
+            group: RecipeGroups::BIRDS,
+        };
+        let expect = 2 + if g.members.len() > 1 { 3 } else { 0 };
+        assert_eq!(available_item_count(&req, &group_owned), expect);
     }
 }

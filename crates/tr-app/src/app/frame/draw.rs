@@ -521,15 +521,15 @@ impl App {
             // method call inside the destructure block would conflict with the
             // live `&mut` field bindings (E0502). The owned results are used
             // inside the block (W4-f23 closeout).
-            let craft_raw_pre = if self.inventory_open
+            let (craft_raw_pre, craft_owned_pre) = if self.inventory_open
                 && self.menu.is_none()
                 && self.front.is_none()
                 && !crate::env::no_hud()
                 && !(self.settings.map_enabled && self.map.as_ref().is_some_and(|m| m.open))
             {
-                self.craft_raw_list()
+                self.craft_raw_and_owned()
             } else {
-                Vec::new()
+                (Vec::new(), std::collections::HashMap::new())
             };
             let worldgen_debug_pre = self.worldgen_debug_feed();
 
@@ -4448,6 +4448,7 @@ impl App {
                             &self.cursor,
                             &craft_available,
                             &craft_shown,
+                            &craft_owned_pre,
                             craft_selected,
                             // `Main.inventoryBack` when the crafting grid
                             // draws: Interface Logic 2 pulses `invAlpha`
@@ -5977,6 +5978,17 @@ impl App {
     }
 
     pub(super) fn craft_raw_list(&self) -> Vec<usize> {
+        self.craft_raw_and_owned().0
+    }
+
+    /// [`Self::craft_raw_list`] plus the folded `Recipe._ownedItems` map
+    /// (`Recipe.cs:313-320`, `CollectItemsToCraftWithFrom` `:366-373`): the
+    /// modern crafting detail's material row reads it for the owned number and
+    /// `enough` flag (`NewCraftingUI.cs:469-480`, K2-1). Computed once per
+    /// frame next to the available list so both see the same inventory.
+    pub(super) fn craft_raw_and_owned(
+        &self,
+    ) -> (Vec<usize>, std::collections::HashMap<u16, u32>) {
         // The reach (`Player.tileRangeX/Y` + `TileReachCheckSettings.Simple`):
         // the Extendo Grip / the Architect's Gizmo Pack, the held Toolbox,
         // the Journey mode's Far Placement Range power and the artisan loaf.
@@ -6031,7 +6043,13 @@ impl App {
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         };
-        craft::available_with_gates(
+        let owned = craft::collect_owned(
+            &self.inventory,
+            &self.equip,
+            &self.world_chests,
+            &in_range,
+        );
+        let available = craft::available_with_gates(
             &self.inventory,
             &self.equip,
             &self.world_chests,
@@ -6041,7 +6059,8 @@ impl App {
             self.craft_filter.as_ref(),
             None,
             &gates,
-        )
+        );
+        (available, owned)
     }
 }
 

@@ -781,6 +781,11 @@ pub fn draw(
     mouse_pos: Vec2,
     craft_raw: &[usize],
     craft_shown: &[usize],
+    // `Recipe._ownedItems` (`Recipe.cs:313-320`, filled by
+    // `CollectItemsToCraftWithFrom` `:366-373`): the folded per-requirement
+    // counts the detail's material row reads for its owned number + `enough`
+    // flag (`NewCraftingUI.cs:469-480`, K2-1).
+    craft_owned: &std::collections::HashMap<u16, u32>,
     // `Main.LocalPlayer` — the player rows `BySearch` reads from
     // `MouseText_DrawItemTooltip_GetLinesInfo`.
     search_player: Option<&crate::player::Player>,
@@ -870,6 +875,11 @@ pub fn draw(
     let shown = search_shown(craft_shown, &search, search_player);
     let scroll = clamp_scroll(scroll, &l, shown.len());
     let (start, end) = grid_cull_range(&l, shown.len(), scroll);
+    // `NewCraftingUI.DrawChildren:431` clears `_hoveredEntry`, then
+    // `ItemGrid.DrawSlot:69-73` sets it for the hovered cell (K2-2). Kept
+    // alongside the draw walk so the detail block below sees the SAME frame's
+    // hover.
+    let mut hovered_entry: Option<super::crafting_grid::RecipeEntry> = None;
     r.push_clip(l.list);
     for i in start..end {
         let recipe_idx = shown[i];
@@ -891,6 +901,10 @@ pub fn draw(
                 false,
             );
         let d = super::crafting_grid::draw_slot(&entry, selected_recipe_index, false, 0, hovering);
+        // `:69-73`: `if (hovering) { _hoveredEntry = entry; ... }`.
+        if d.hovered {
+            hovered_entry = Some(entry);
+        }
         // `ItemSlot.Draw`'s context-41 background (`ItemSlot.cs:2298-2302`,
         // `:2340-2343`, `:2355`): `Inventory_Back18` at the hitbox's TopLeft,
         // tint `ShiftBlueToCyanTheme((16,36,56,180)*0.9f)` × lightColor — the
@@ -981,6 +995,7 @@ pub fn draw(
                 GRID_INVENTORY_SCALE,
                 super::crafting_grid::slot_tint(&entry),
                 recipe.create.1,
+                41,
             );
         }
     }
@@ -1016,16 +1031,16 @@ pub fn draw(
     //    `recipeEntry.Available` drives the White-vs-DisabledSlotColor tint
     //    (`:456`, `:563`); the shown entry's availableIndex is its position in
     //    the RAW list (`UpdateContents` `:610`).
-    let selected_available = selected_recipe_index
-        .is_some_and(|idx| super::crafting_grid::available_position(craft_raw, idx) >= 0);
+    let detail_entry =
+        detail_recipe_entry(hovered_entry, selected_recipe_index, craft_raw);
     draw_detail_area(
         r,
         lookups,
         &l,
         guide_mode,
         pulse,
-        selected_recipe_index,
-        selected_available,
+        detail_entry,
+        craft_owned,
     );
 
     // 9. The toggles (`:484-495`).
@@ -1059,8 +1074,54 @@ fn draw_grid_selection_overlay(
     super::push_whole(r, lookups, &sheet, cell, inventory_back);
 }
 
-/// `DrawChildren`'s detail area (`NewCraftingUI.cs:438-482`): the craft slot and
-/// the `Images/UI/Craft` icon, plus the guide-mode slot and label.
+/// `NewCraftingUI.cs:448`: `RecipeEntry recipeEntry = this._hoveredEntry ??
+/// this.SelectedEntry;` — the hovered grid cell wins over the selected entry,
+/// with the selected one as the fallback (K2-2). The fallback entry's
+/// `availableIndex` is resolved against the RAW `availableRecipe` list the
+/// same way `UpdateContents:610` stamps it (`>= 0` ⇒ `Available`).
+pub(crate) fn detail_recipe_entry(
+    hovered: Option<super::crafting_grid::RecipeEntry>,
+    selected: Option<usize>,
+    available: &[usize],
+) -> Option<super::crafting_grid::RecipeEntry> {
+    hovered.or_else(|| {
+        selected.map(|idx| {
+            let mut entry = super::crafting_grid::RecipeEntry::new(idx);
+            entry.available_index = super::crafting_grid::available_position(available, idx);
+            entry
+        })
+    })
+}
+
+/// `DrawRecipeSlot`'s material-row placement (`NewCraftingUI.cs:464-473`):
+/// after the product slot the origin becomes `detail + (72, 22)`, then
+/// `num = Math.Min(11f / (float)i, 1f)` and each material sits at
+/// `origin + (j*34, -16) * num`; returns the position and `num` (the slot
+/// scale is `0.7 * num`, the owned-count scale is `num`). Pure so the geometry
+/// can be pinned behaviourally.
+pub(crate) fn material_slot_placement(
+    detail: [f32; 2],
+    material_count: usize,
+    j: usize,
+) -> ([f32; 2], f32) {
+    // `Math.Min(11f / i, 1f)`: i == 0 divides by zero (infinity), which the
+    // clamp maps to 1 without ever running the loop body.
+    let num = if material_count == 0 {
+        1.0
+    } else {
+        (11.0 / material_count as f32).min(1.0)
+    };
+    (
+        [
+            detail[0] + 72.0 + (j as f32 * 34.0) * num,
+            detail[1] + 22.0 - 16.0 * num,
+        ],
+        num,
+    )
+}
+
+/// `DrawChildren`'s detail area (`NewCraftingUI.cs:438-482`): the craft slot,
+/// the `Images/UI/Craft` icon, the material row and the guide-mode slot/label.
 ///
 /// `DrawRecipeSlot` (`:557-567`) multiplies `Main.inventoryScale` by its `scale`
 /// argument. Every detail-area call passes `1f`, and the item grid's
@@ -1075,8 +1136,8 @@ fn draw_detail_area(
     l: &Layout,
     guide_mode: bool,
     pulse: super::UiPulse,
-    selected_recipe_index: Option<usize>,
-    selected_available: bool,
+    detail_entry: Option<super::crafting_grid::RecipeEntry>,
+    craft_owned: &std::collections::HashMap<u16, u32>,
 ) {
     let (dx, dy) = (l.detail[0], l.detail[1]);
 
@@ -1123,11 +1184,12 @@ fn draw_detail_area(
 
     // `:447-460`: `recipeEntry = _hoveredEntry ?? SelectedEntry`; vanilla draws
     // the craft slot, the product and the craft arrow only when `recipeEntry !=
-    // null` (`:449`). With no selected entry the area stays empty (K2-14).
-    let Some(idx) = selected_recipe_index else {
+    // null` (`:449`). With no hovered/selected entry the area stays empty
+    // (K2-14).
+    let Some(entry) = detail_entry else {
         return;
     };
-    let Some(recipe) = crate::craft::RECIPES.get(idx) else {
+    let Some(recipe) = crate::craft::RECIPES.get(entry.index) else {
         return;
     };
     // `DrawRecipeSlot`'s `lightColor` = `recipeEntry.Available ? White :
@@ -1135,7 +1197,7 @@ fn draw_detail_area(
     // cyan `Inventory_Back18` tint and then multiplies it by `lightColor`
     // (`ItemSlot.cs:2270-2272,2340-2343`), so the BACKGROUND must be the
     // multiplied colour too — not the plain cyan (K2-2 review).
-    let light_rgba = if selected_available {
+    let light_rgba = if entry.available() {
         [255, 255, 255, 255]
     } else {
         super::crafting_grid::DISABLED_SLOT_COLOR
@@ -1187,6 +1249,7 @@ fn draw_detail_area(
             GRID_INVENTORY_SCALE,
             light,
             recipe.create.1,
+            42,
         );
     }
 
@@ -1201,6 +1264,117 @@ fn draw_detail_area(
             );
         }
     }
+
+    // `:461-482`: the material row — every non-air `recipe.requiredItem[i]`
+    // drawn at context 43 with `flag = InGuideCraftMenu || owned >= stack`,
+    // followed by `DrawOwnedItemCount` (`:551-555`).
+    let material_count = recipe
+        .required
+        .len()
+        .min(crate::craft::MAX_REQUIREMENTS);
+    for j in 0..material_count {
+        let req = &recipe.required[j];
+        let owned = crate::craft::available_item_count(req, craft_owned);
+        let enough = guide_mode || owned >= req.stack;
+        let (pos, num) = material_slot_placement(l.detail, material_count, j);
+        // `DrawRecipeSlot` multiplies the leftover GRID_INVENTORY_SCALE by its
+        // `scale` argument (`:561-563`), so context 43 draws at
+        // `GRID_INVENTORY_SCALE * (0.7 * num)`.
+        let scale = GRID_INVENTORY_SCALE * 0.7 * num;
+        let mat_light_rgba = if enough {
+            [255, 255, 255, 255]
+        } else {
+            super::crafting_grid::DISABLED_SLOT_COLOR
+        };
+        let mat_light = color::tint(mat_light_rgba);
+        // Context 43 overwrites `color2` with the same cyan Back18 tint as 42
+        // (`ItemSlot.cs:2264-2277`) and then applies `* lightColor`
+        // (`:2340-2343`). `Main.inventoryBack`'s 191-gray is NOT used here.
+        let mat_back = color::tint(crate::render::special_tiles::xna_multiply_rgba(
+            color::shift_blue_to_cyan(color::mul([16, 36, 56, 180], 0.9)),
+            mat_light_rgba,
+        ));
+        // The background only: the icon + required stack are drawn manually so
+        // their tint is `lightColor` (White / DisabledSlotColor) — context 43
+        // multiplies the ICON by `lightColor` too (`ItemSlot.cs:2111-2114`),
+        // while `slot::draw_slot` hardcodes White for non-hotbar contexts.
+        slot::draw_slot(
+            r,
+            lookups,
+            &empty_slot(),
+            pos[0],
+            pos[1],
+            43,
+            -1,
+            false,
+            scale,
+            mat_back,
+            pulse,
+            None,
+            -1,
+            true,
+            false,
+        );
+        let mat_cell = [pos[0], pos[1], 52.0 * scale, 52.0 * scale];
+        draw_recipe_product(r, lookups, req.item, mat_cell, scale, mat_light);
+        // `ItemSlot.Draw`'s context-43 stack text (`ItemSlot.cs:2697-2706`):
+        // the authored requirement count lives on `requiredItem[j].stack`.
+        if req.stack > 1 {
+            draw_stack_count(
+                r,
+                lookups,
+                pos[0],
+                pos[1],
+                scale,
+                mat_light,
+                req.stack,
+                43,
+            );
+        }
+        // `DrawOwnedItemCount` (`NewCraftingUI.cs:551-555`): the inventory
+        // stock at `pos + (3, 32) * num`, `ItemStack` at `0.8 * num`, green
+        // when enough / pink when short, `"999+"` above 999. Skipped in guide
+        // mode (`:478-481`).
+        if !guide_mode {
+            draw_owned_item_count(r, lookups, pos, num, owned, enough);
+        }
+    }
+}
+
+/// `DrawOwnedItemCount` (`NewCraftingUI.cs:551-555`): `mpos += (3, 32) *
+/// mscale`, the green `(144,238,144)` / pink `(255,140,160)` count (clamped to
+/// `"999+"`), `ItemStack` at `0.8 * mscale`, spread 1.
+fn draw_owned_item_count(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    pos: [f32; 2],
+    mscale: f32,
+    owned: u32,
+    enough: bool,
+) {
+    let x = pos[0] + 3.0 * mscale;
+    let y = pos[1] + 32.0 * mscale;
+    let color = if enough {
+        [144.0 / 255.0, 238.0 / 255.0, 144.0 / 255.0, 1.0]
+    } else {
+        [255.0 / 255.0, 140.0 / 255.0, 160.0 / 255.0, 1.0]
+    };
+    let text = if owned > 999 {
+        "999+".to_string()
+    } else {
+        owned.to_string()
+    };
+    draw_border_string(
+        r,
+        lookups,
+        BorderFont::Item,
+        x,
+        y,
+        0.8 * mscale,
+        &[[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]],
+        color,
+        &text,
+    );
 }
 
 /// `ItemSlot.DrawItemIcon`'s `DrawSlot` product half (`ItemSlot.cs:2515`,
@@ -1260,8 +1434,8 @@ fn draw_recipe_product(
 /// `position + (10, 26 + LineSpacing) * inventoryScale`, origin `(0,
 /// LineSpacing)`, scale `inventoryScale * stackTextScale` and spread the same
 /// scale. At rest (`stackTextScale = 1`, contexts 41/42) the origin cancels:
-/// the glyph top-left is `(x + 10s, y + 26s)`. Context 43's `(-5,+7)` / ×1.2
-/// ride the material row (outside this task's detail product).
+/// the glyph top-left is `(x + 10s, y + 26s)`. Context 43 adds `(-5,+7)` and
+/// scales by 1.2 (`:2701-2704`), the material row.
 fn draw_stack_count(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1270,9 +1444,25 @@ fn draw_stack_count(
     scale: f32,
     light: [f32; 4],
     count: u32,
+    context: i32,
 ) {
-    let tx = x + 10.0 * scale;
-    let ty = y + 26.0 * scale;
+    let line_spacing = lookups
+        .item_font
+        .as_ref()
+        .map(|f| f.line_spacing)
+        .unwrap_or(0.0);
+    let (mut ox, mut oy) = (10.0, 26.0 + line_spacing);
+    let mut text_scale = scale;
+    if context == 43 {
+        ox += -5.0;
+        oy += 7.0;
+        text_scale *= 1.2;
+    }
+    // `position + (ox, oy) * inventoryScale`, origin `(0, LineSpacing)` —
+    // `DrawString` scales the origin, so the net top-left subtracts
+    // `line_spacing * text_scale`.
+    let tx = x + ox * scale;
+    let ty = y + oy * scale - line_spacing * text_scale;
     let text = count.to_string();
     draw_border_string(
         r,
@@ -1280,12 +1470,12 @@ fn draw_stack_count(
         BorderFont::Item,
         tx,
         ty,
-        scale,
+        text_scale,
         &[
-            [-scale, 0.0],
-            [scale, 0.0],
-            [0.0, -scale],
-            [0.0, scale],
+            [-text_scale, 0.0],
+            [text_scale, 0.0],
+            [0.0, -text_scale],
+            [0.0, text_scale],
         ],
         light,
         &text,
@@ -2587,5 +2777,66 @@ mod tests {
             inventory_grid_toggle(Vec2::new(1920.0, 1080.0)),
             [94.0, 690.0]
         );
+    }
+
+    /// K2-1 — `NewCraftingUI.cs:464-473`: the material row origin is
+    /// `detail + (72, 22)`, the pitch `(j*34, -16) * num` with
+    /// `num = Math.Min(11f / i, 1f)`; the slot scale is `0.7 * num`.
+    #[test]
+    fn the_material_row_geometry_matches_the_source() {
+        let detail = [44.0f32, 385.0];
+        // One material: origin = detail + (72,22) = (116,407), then the row's
+        // `(j*34, -16) * num` applies at j = 0 too -> (116, 391).
+        let (p, n) = material_slot_placement(detail, 1, 0);
+        assert_eq!(p, [116.0, 391.0], "detail + (72,22) + (0,-16)");
+        assert_eq!(n, 1.0);
+        // Two to eleven materials all clamp num to 1.
+        for count in 2..=11 {
+            let (p0, n) = material_slot_placement(detail, count, 0);
+            assert_eq!(p0, [116.0, 391.0]);
+            assert_eq!(n, 1.0, "count {count}");
+            let (p1, _) = material_slot_placement(detail, count, 1);
+            assert_eq!(p1, [116.0 + 34.0, 391.0]);
+        }
+        // Twelve materials: num = 11/12; the whole row tightens.
+        let (p0, n) = material_slot_placement(detail, 12, 0);
+        assert!((n - 11.0 / 12.0).abs() < 1e-6);
+        assert!((p0[0] - (116.0)).abs() < 1e-6);
+        assert!((p0[1] - (407.0 - 16.0 * 11.0 / 12.0)).abs() < 1e-6);
+        let (p1, _) = material_slot_placement(detail, 12, 1);
+        assert!((p1[0] - (116.0 + 34.0 * 11.0 / 12.0)).abs() < 1e-6);
+        // Zero materials: the divide-by-zero clamp is 1, but the loop is empty.
+        let (_, n) = material_slot_placement(detail, 0, 0);
+        assert_eq!(n, 1.0);
+    }
+
+    /// K2-2 — `NewCraftingUI.cs:448`: `_hoveredEntry ?? SelectedEntry`.
+    /// Hovering a grid cell swaps the detail to that entry; without a hover it
+    /// falls back to the selected one, whose `Available` comes from the RAW
+    /// list (`UpdateContents:610`). Both null draws nothing.
+    #[test]
+    fn the_detail_follows_the_hovered_entry_with_a_selected_fallback() {
+        use super::super::crafting_grid::RecipeEntry;
+        let available = [7usize, 3, 12];
+        // Hovered wins over selected.
+        let hovered = RecipeEntry {
+            index: 12,
+            available_index: 2,
+            grid_index: 0,
+        };
+        let picked = detail_recipe_entry(Some(hovered), Some(7), &available).unwrap();
+        assert_eq!(picked.index, 12);
+        assert!(picked.available());
+        // No hover -> selected, `availableIndex` resolved from the raw list.
+        let picked = detail_recipe_entry(None, Some(3), &available).unwrap();
+        assert_eq!(picked.index, 3);
+        assert_eq!(picked.available_index, 1);
+        assert!(picked.available());
+        // A selected recipe absent from the raw list greys to disabled.
+        let picked = detail_recipe_entry(None, Some(99), &available).unwrap();
+        assert_eq!(picked.available_index, -1);
+        assert!(!picked.available());
+        // No hover and no selection -> the area stays empty (`:449`).
+        assert!(detail_recipe_entry(None, None, &available).is_none());
     }
 }

@@ -83,7 +83,15 @@ impl App {
     // `DrawBestiaryIcon`'s `Main.DoStatefulTickSound(ref Main.bestiaryMouseOver,
     // flag)` (`Main.cs:42463`, K6-22): the inventory button's rising-edge cue.
     if self.inventory_open {
-        let hovered = ui::bestiary::button_hit(self.hud_pointer());
+        // K1-1: the hover follows the chest/shop + `Main.editChest` shift
+        // (`Main.cs:42434-42463`), in logical input space.
+        let chest_or_shop_ui = ui::inventory::chest_or_shop_ui_visible(
+            self.open_container(),
+            self.shop_npc.is_some(),
+            self.crafting_open,
+        );
+        let hovered =
+            ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, self.chest_editing());
         if hovered && !self.bestiary_button_mouse_over {
             self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
         }
