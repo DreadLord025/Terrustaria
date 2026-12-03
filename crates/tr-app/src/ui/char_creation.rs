@@ -1275,6 +1275,14 @@ pub const DIFFICULTY_COLORS: [[u8; 4]; 4] = [
     uistate::CREATIVE_MODE_COLOR, // `Main.creativeModeColor` (`:910`)
 ];
 
+/// The colour palette for build row `k`: the table above is in **difficulty-id
+/// order**, but `MakeInfoMenu` appends the rows in `DIFFICULTY_IDS` order
+/// (Journey, Classic, Mediumcore, Hardcore at `:929-932`), so the row must look
+/// its colour up by id (K4-1).
+pub fn difficulty_row_color(k: usize) -> [u8; 4] {
+    DIFFICULTY_COLORS[DIFFICULTY_IDS[k] as usize]
+}
+
 /// The difficulty descriptions, in `UpdateDifficultyDescription`'s
 /// difficulty order 0..=3 (`:946-965`): `Lang.menu[31/30/29]` and
 /// `UI.CreativeDescriptionPlayer`.
@@ -3284,9 +3292,19 @@ pub fn click_at_scrolled(
             }
         }
         MiddleMenu::Hairstyles => {
-            for (i, hair) in HAIRSTYLES.iter().enumerate() {
-                if in_rect(mouse, hair_button_scrolled(l, hair_scroll, i)) {
-                    return Click::Hair(*hair); // `UIHairStyleButton.cs:66-70`
+            // `UIElement.GetElementAt` (`UIElement.cs:324-352`) only descends
+            // into a child whose `ContainsPoint` is true, and the hair buttons
+            // live under the `UIList` whose own rect is the gate
+            // (`UIList.cs:54-61`): a press outside the list (below the visible
+            // rows, or above them after scrolling) never reaches the buttons.
+            // The draw scissor uses the list's inner rect (K4-2); the hit test
+            // is the list's dimensions, matching `_dimensions` in
+            // `UIElement.ContainsPoint` (`:354-357`).
+            if in_rect(mouse, l.hair_list) {
+                for (i, hair) in HAIRSTYLES.iter().enumerate() {
+                    if in_rect(mouse, hair_button_scrolled(l, hair_scroll, i)) {
+                        return Click::Hair(*hair); // `UIHairStyleButton.cs:66-70`
+                    }
                 }
             }
         }
@@ -3866,7 +3884,12 @@ fn draw_info_menu(
     // 26.75 tall, so 5), the hovered `CategoryPanelBorder`.
     for (k, id) in DIFFICULTY_IDS.iter().enumerate() {
         let rect = l.difficulty_buttons[k];
-        let color = DIFFICULTY_COLORS[k];
+        // The colour table is keyed by the difficulty id, not the build index
+        // (`UICharacterCreation.cs:889-910` constructs each `UIDifficultyButton`
+        // with that difficulty's colour; the append order is 3,0,1,2 at
+        // `:929-932`). Indexing it with `k` paints every row with the next
+        // difficulty's colour (K4-1).
+        let color = difficulty_row_color(k);
         let selected = state.draft.difficulty == *id;
         let hovered = in_rect(mouse, rect);
         let fill = color::mul(lerp_rgb([0, 0, 0, 255], color, 0.8), 0.5);
@@ -4079,11 +4102,11 @@ fn draw_hsl_menu(
 /// scrollbar. The grid is a `UIList` child (`:284-289`), so its rows are clipped
 /// by the list's `OverflowHidden` (`UIElement.cs:222-237`) — the scissor is
 /// [`Layout::hair_list`]'s inner rect, and a row straddling the bottom edge is
-/// half-painted, exactly as the C# device scissor cuts it. Clicks on rows past
-/// the edge stay valid where they overlap the view: `UIElement.GetElementAt`
-/// descends through any child that contains the point (`:327-341`) and does not
-/// cull by the clip rect, so the two halves stay independent (the artifact the
-/// old break-gate guessed at is now the real clip).
+/// half-painted, exactly as the C# device scissor cuts it. Hits also need the
+/// list rect itself (`UIElement.GetElementAt` only descends into a child whose
+/// `ContainsPoint` is true, `UIElement.cs:324-352`), so rows past the list do
+/// not click even though their rects exist; within the list a straddling row is
+/// clickable where it overlaps.
 fn draw_hairstyles_menu(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -4797,6 +4820,45 @@ mod tests {
         assert!(straddler[1] + 44.0 > mid_row[1] + mid_row[3]);
     }
 
+    /// K4-2: `UIElement.GetElementAt` only descends into a child whose
+    /// `ContainsPoint` is true (`UIElement.cs:324-352`), and the hair buttons
+    /// live under the `UIList` whose rect gates the descent (`UIList.cs:54-61`).
+    /// The audit repro: at 1600x900, row 4 (button index 40) is painted at
+    /// y 532-576, below the list's bottom 486; a press there, and a row above
+    /// the list after scrolling, must not select an invisible hairstyle. The
+    /// hover path already clips (`hover_element_scrolled`), so hit and draw
+    /// now agree.
+    #[test]
+    fn k4_hair_clicks_outside_the_list_rect_do_not_select_rows() {
+        let l = layout(SCREEN, 40.0);
+        let below = Vec2::new(600.0, 575.0);
+        assert!(
+            below.y > l.hair_list[1] + l.hair_list[3],
+            "the audit's point is below the list rect"
+        );
+        assert_eq!(click_at(&l, 2, below), Click::None);
+        assert_eq!(hover_element(&l, 2, below), None, "hover agrees");
+
+        // After scrolling 48 px, row 0 sits at 292-336 — above the list top
+        // (335/339). It must not be selectable either.
+        let above = Vec2::new(690.0, 325.0);
+        assert!(
+            above.y < l.hair_list[1],
+            "the audit's scrolled point is above the list rect"
+        );
+        assert_eq!(click_at_scrolled(&l, 2, above, 48.0), Click::None);
+        assert_eq!(hover_element_scrolled(&l, 2, above, 48.0), None);
+
+        // A point inside the list still hits the painted row.
+        let view = super::super::uistate::inner(l.hair_list, HAIR_LIST_PADDING);
+        let inside = Vec2::new(view[0] + 10.0, view[1] + 10.0);
+        assert_eq!(
+            click_at(&l, 2, inside),
+            Click::Hair(HAIRSTYLES[0]),
+            "the first visible row is live"
+        );
+    }
+
     #[test]
     fn cloth_menu_lands_the_buttons_and_rows() {
         let l = layout(SCREEN, 40.0);
@@ -4930,7 +4992,19 @@ mod tests {
         // Hairstyles: the first grid cell is hair 0 (`UIHairStyleButton.cs:66-70`).
         assert_eq!(click_at(&l, 2, centre(hair_button(l.hair_grid, 0))), Click::Hair(0));
         assert_eq!(click_at(&l, 2, centre(hair_button(l.hair_grid, 12))), Click::Hair(12));
-        assert_eq!(click_at(&l, 2, centre(hair_button(l.hair_grid, 70))), Click::Hair(51));
+        // K4-2: a row below the list's rect is not hittable; scrolling it into
+        // the list makes the same row clickable (`UIElement.GetElementAt`).
+        let hidden = hair_button(l.hair_grid, 70);
+        assert!(
+            hidden[1] > l.hair_list[1] + l.hair_list[3],
+            "row 70 starts below the list"
+        );
+        assert_eq!(click_at(&l, 2, centre(hidden)), Click::None);
+        let scroll = hidden[1] - l.hair_list[1];
+        assert_eq!(
+            click_at_scrolled(&l, 2, centre(hair_button_scrolled(&l, scroll, 70)), scroll),
+            Click::Hair(51)
+        );
         // ClothStyles: the buttons map through `_validClothStyles` (`:1284-1287`).
         assert_eq!(click_at(&l, 1, centre(l.cloth_buttons[0])), Click::ClothStyle(0));
         assert_eq!(click_at(&l, 1, centre(l.cloth_buttons[5])), Click::ClothStyle(9));
@@ -5583,6 +5657,13 @@ mod tests {
         assert_eq!(DIFFICULTY_COLORS[1], uistate::MC_COLOR);
         assert_eq!(DIFFICULTY_COLORS[2], uistate::HC_COLOR);
         assert_eq!(DIFFICULTY_COLORS[3], uistate::CREATIVE_MODE_COLOR);
+        // K4-1: the live draw reads the table by difficulty id. Row 0 is
+        // Journey (id 3) — creative pink, not the old `DIFFICULTY_COLORS[0]`
+        // cyan; Classic keeps cyan, Mediumcore mc, Hardcore hc.
+        assert_eq!(difficulty_row_color(0), uistate::CREATIVE_MODE_COLOR);
+        assert_eq!(difficulty_row_color(1), [0, 255, 255, 255]);
+        assert_eq!(difficulty_row_color(2), uistate::MC_COLOR);
+        assert_eq!(difficulty_row_color(3), uistate::HC_COLOR);
         assert_eq!(
             difficulty_descriptions(0),
             "Classic characters drop money on death."
