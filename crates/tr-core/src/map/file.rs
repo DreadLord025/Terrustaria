@@ -33,7 +33,9 @@ const FILE_TYPE_MAP: u64 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapHeader {
     pub version: u32,
-    pub seed: i32,
+    /// The world's `WorldId` slot (`MapHelper.cs:3053` writes `Main.worldID`,
+    /// `Main.cs:2786` = `ActiveWorldFileData.WorldId`), NOT the worldgen seed.
+    pub world_id: i32,
     pub height: i32,
     pub width: i32,
     pub tile_count: i16,   // TileID.Count, written
@@ -54,7 +56,7 @@ pub struct MapPrefix {
     pub body_offset: usize,    // where the deflate stream starts
 }
 
-/// `InternalSaveMap` 3050-3061 — version, `FileMetadata`, name, seed, sizes, six i16.
+/// `InternalSaveMap` 3050-3061 — version, `FileMetadata`, name, worldID, sizes, six i16.
 pub fn write_map_header(world: &World) -> Vec<u8> {
     let mut w = Writer::new();
     w.u32(MAP_FORMAT_VERSION);
@@ -64,7 +66,9 @@ pub fn write_map_header(world: &World) -> Vec<u8> {
     w.u32(1);
     w.u64(0);
     w.cs_string(&world.name);
-    w.i32(world.seed as i32);
+    // `MapHelper.cs:3053`: the header's worldID slot is `Main.worldID`
+    // (`ActiveWorldFileData.WorldId`), not the worldgen seed (D4-1).
+    w.i32(world.world_id);
     w.i32(world.height);
     w.i32(world.width);
     for count in [
@@ -342,7 +346,7 @@ pub fn read_map_prefix(bytes: &[u8]) -> std::io::Result<Option<MapPrefix>> {
     let Some(world_name) = r.cs_string() else {
         return Ok(None);
     };
-    let Some(seed) = r.i32() else {
+    let Some(world_id) = r.i32() else {
         return Ok(None);
     };
     let Some(height) = r.i32() else {
@@ -384,7 +388,7 @@ pub fn read_map_prefix(bytes: &[u8]) -> std::io::Result<Option<MapPrefix>> {
     Ok(Some(MapPrefix {
         header: MapHeader {
             version,
-            seed,
+            world_id,
             height,
             width,
             tile_count,
@@ -606,7 +610,11 @@ mod tests {
 
     fn map_test_world() -> World {
         let mut w = World::new("Terrustaria".into(), 40, 40);
+        // D4-1: the `.map` header's worldID slot is the separate `WorldId`,
+        // not the worldgen `seed`; set both so the header test can prove the
+        // right one is written.
         w.seed = 0x1234_5678_9abc_def0;
+        w.world_id = 0x1234_5678;
         w.world_surface = 10.0;
         w.rock_layer = 18.0;
         w
@@ -615,7 +623,7 @@ mod tests {
     fn map_test_header(world: &World) -> MapHeader {
         MapHeader {
             version: MAP_FORMAT_VERSION,
-            seed: world.seed as i32,
+            world_id: world.world_id,
             height: world.height,
             width: world.width,
             tile_count: TILE_COUNT as i16,
@@ -759,7 +767,12 @@ mod tests {
             .expect("read must not error")
             .expect("prefix must parse");
         assert_eq!(prefix.header.version, 326);
-        assert_eq!(prefix.header.seed, world.seed as i32);
+        assert_eq!(prefix.header.world_id, world.world_id);
+        assert_ne!(
+            prefix.header.world_id,
+            world.seed as i32,
+            "the worldID slot is not the truncated seed (D4-1)"
+        );
         assert_eq!(prefix.header.width, world.width);
         assert_eq!(prefix.header.height, world.height);
         assert_eq!(prefix.world_name, "Terrustaria");

@@ -135,17 +135,16 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.saved_golfer); // savedGolfer
     w.i32(world.invasion_size_start);
     w.i32(world.cultist_delay); // _tempCultistDelay (W4-f45; App.world_events snapshots it)
-    // WorldFile.cs:1341: `BannerSystem.Save` — W4-f45 claims the kill counts
-    // (`App.banners` densifies into `World.banner_kill_counts` at save). The
-    // claimable array stays unowned (the port spawns the banner item at the
-    // death spot instead of queueing a claim), so it is written all zero.
+    // WorldFile.cs:1341: `BannerSystem.Save` — `App.banners` densifies both
+    // arrays into `World.banner_kill_counts` (i32) and `World.banner_claimable`
+    // (u16) at save (`BannerSystem.cs:172-186`).
     w.i16(MAX_BANNER_TYPES);
     for i in 0..MAX_BANNER_TYPES as usize {
         w.i32(world.banner_kill_counts.get(i).copied().unwrap_or(0)); // killCount
     }
     w.i16(MAX_BANNER_TYPES);
-    for _ in 0..MAX_BANNER_TYPES {
-        w.u16(0); // claimableBanners — unowned
+    for i in 0..MAX_BANNER_TYPES as usize {
+        w.u16(world.banner_claimable.get(i).copied().unwrap_or(0)); // claimableBanners
     }
     // WorldFile.cs:1342-1362: the dial fast-forward, the event bosses and
     // the lunar towers. `downedMartians`, the cultist/Moon Lord kills, the
@@ -570,9 +569,8 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         return Ok(());
     }
     // WorldFile.cs:2203 — `BannerSystem.Load` (`BannerSystem.cs:188-212`):
-    // the kill counts land in the dense array (only the entries the array
-    // carries, `i < killCount.Length`); the claimable array (289+) stays
-    // unowned, skip-read. W4-f45 claims the kill counts.
+    // both dense arrays land (only the entries the arrays carry, `i <
+    // Length`); the claimable half is read from `version >= 289` on.
     let kill_counts = r.i16()? as i32;
     for i in 0..kill_counts.max(0) as usize {
         let count = r.i32()?;
@@ -582,7 +580,12 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     }
     if version >= 289 {
         let claimable = r.i16()? as i32;
-        r.skip((claimable.max(0) as usize) * 2)?; // claimableBanners — unowned
+        for j in 0..claimable.max(0) as usize {
+            let count = r.u16()?;
+            if j < world.banner_claimable.len() {
+                world.banner_claimable[j] = count;
+            }
+        }
     }
     if version < 128 {
         return Ok(());

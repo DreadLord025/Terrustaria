@@ -1572,7 +1572,7 @@ pub fn save_map_file(
 /// Loads a `.map` sidecar into `map`.
 ///
 /// `Ok(false)` when the file is absent, unreadable, truncated, has a foreign
-/// version, or its world seed/size do not match `world` (`MapHelper.cs:3763`).
+/// version, or its world id/size do not match `world` (`MapHelper.cs:3763`).
 pub fn load_map_file(
     world: &World,
     map: &mut [MapTile],
@@ -1586,7 +1586,9 @@ pub fn load_map_file(
         return Ok(false);
     };
     let header = &prefix.header;
-    if header.seed != world.seed as i32
+    // `MapHelper.cs:3763` compares `Main.worldID` (`ActiveWorldFileData.WorldId`),
+    // not the worldgen seed (D4-1).
+    if header.world_id != world.world_id
         || header.width != world.width
         || header.height != world.height
     {
@@ -1709,7 +1711,8 @@ mod tests {
         save_map_file(&world, &original, &path).unwrap();
 
         let mut other = World::new("Other".into(), 40, 40);
-        other.seed = world.seed ^ 0xff;
+        // `MapHelper.cs:3763` compares `Main.worldID` (D4-1), not the seed.
+        other.world_id = world.world_id ^ 0xff;
         let mut loaded = vec![MapTile::default(); original.len()];
         assert!(!load_map_file(&other, &mut loaded, &path).unwrap());
         std::fs::remove_dir_all(&dir).ok();
@@ -1789,7 +1792,7 @@ mod tests {
             prefix.header.width,
             prefix.header.height,
         );
-        world.seed = prefix.header.seed as u32 as u64;
+        world.world_id = prefix.header.world_id;
         // Only used for the sky/dirt/rock bands; irrelevant to the revealed count.
         world.world_surface = 300.0;
         world.rock_layer = 600.0;
@@ -3517,7 +3520,7 @@ mod tests {
         let t = color_table();
         let header = tr_core::map::MapHeader {
             version: tr_core::map::MAP_FORMAT_VERSION,
-            seed: 0,
+            world_id: 0,
             height: h as i32,
             width: w as i32,
             tile_count: tr_core::mapdata::TILE_COUNT as i16,
