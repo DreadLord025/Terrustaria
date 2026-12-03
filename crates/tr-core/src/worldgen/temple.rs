@@ -328,18 +328,20 @@ pub(crate) fn make_temple_rooms(
     } else if seeds.contains(crate::seeds::SeedFlags::REMIX) {
         num2 *= 2;
     }
-    let num3 = if rng.range(0, 2) == 0 { -1 } else { 1 };
+    let mut num3 = if rng.range(0, 2) == 0 { -1 } else { 1 };
     let mut num4 = num3;
     let (mut num7, mut num8) = (x, y);
     let mut num9 = rng.range(1, 3);
     let mut num10 = 0;
     let mut num13 = 0;
-    let mut num19 = -10;
     let start_dir = num3;
     let mut rooms: Vec<TempleRoom> = Vec::new();
     let mut i = 0;
     while i < num2 {
         num10 += 1;
+        // `:33478` — `num19` is declared INSIDE the room loop (reset to -10
+        // every room); the old port let it accumulate across rooms.
+        let mut num19 = -10;
         let mut num14 = num4;
         let mut num15 = num7;
         let mut num16 = num8;
@@ -376,6 +378,7 @@ pub(crate) fn make_temple_rooms(
             if num10 > num9 {
                 num16 += rng.range(num18 + 1, num18 + 3) + num19;
                 num15 += rng.range(-5, 6);
+                // `:33508` — flip the CURRENT direction.
                 num14 = num3 * -1;
             } else {
                 num15 += (rng.range(num17 + 1, num17 + 3) + num19) * num14;
@@ -415,6 +418,9 @@ pub(crate) fn make_temple_rooms(
         }
         rooms.push(TempleRoom { rect, depth });
         num4 = num14;
+        // `:33541` — the direction persists into the next room (the old port
+        // kept flipping the initial direction, making later flips no-ops).
+        num3 = num14;
         num7 = num15;
         num8 = num16;
         i += 1;
@@ -2939,8 +2945,11 @@ mod tests {
         assert_eq!(rooms.len(), 13, "the walk's room count");
         // A1-1: the stream is the C# Knuth UnifiedRandom (the old 15/geometry
         // were the xorshift stream); the ledger is the next raw sample,
-        // re-pinned on this branch from the Knuth run.
-        assert_eq!(rng.peek(), -454729488, "the draw ledger");
+        // re-pinned on this branch from the Knuth run. a-dungeon-p1
+        // (A2-21/A2-22): `num3` now flips the CURRENT direction (so later
+        // flips are real) and `num19` resets per room, which moves the walk's
+        // draws — re-pinned -454729488 -> 13600941.
+        assert_eq!(rng.peek(), 13600941, "the draw ledger");
         let first = rooms[0].rect;
         assert_eq!(
             (first.x, first.y, first.w, first.h),
@@ -2951,7 +2960,7 @@ mod tests {
         let last = rooms[rooms.len() - 1].rect;
         assert_eq!(
             (last.x, last.y, last.w, last.h),
-            (2314, 392, 96, 63),
+            (1784, 395, 100, 64),
             "the resized altar room"
         );
         assert_eq!(rooms[rooms.len() - 1].depth, 4);

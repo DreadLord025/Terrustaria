@@ -1738,7 +1738,7 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
-    const DEFAULT_WORLD: u32 = 14954520;
+    const DEFAULT_WORLD: u32 = 1248998849;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1874,8 +1874,11 @@ mod tests {
     // `genRand.Next()`, the `LegacyDungeonHall`/`LegacyDungeonRoom` walks,
     // the setup order and the doors/platforms/chests/bookshelves tail replace
     // the old splitmix/static-rect approximation, so every dungeon moves.
+    // The same round fixes the temple walk (A2-21/A2-22: `num3` flips the
+    // current direction and `num19` resets per room), which moves the default
+    // world's temple but not the 512/seed-42 world (no temple there).
     // Re-pinned on the b4-merged base: SEED42_512 3613081019 -> 2711645576,
-    // DEFAULT_WORLD 263777136 -> 14954520.
+    // DEFAULT_WORLD 263777136 -> 1248998849.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {
