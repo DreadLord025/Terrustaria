@@ -2398,13 +2398,13 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
             RowAct::Header => {}
         }
     }
-    // Anywhere else on the panel is swallowed (the vanilla's `mouseInterface`
-    // set over `_GUIHover`, `:135-138`); off the panel the window closes.
-    if contains(mouse, panel_rect(screen)) {
-        return true;
-    }
-    app.ingame_options.close();
-    true
+    // Anywhere else on the padded panel is swallowed — this is the vanilla's
+    // `mouseInterface` zone (`IngameOptions._GUIHover`, `:128-129`/`:135-138`).
+    // Off the panel the window does **not** close: `IngameOptions.Close` has no
+    // click-outside caller (only the six rows `:259-301`, the Settings button
+    // `Main.cs:45535` and `Player.cs:4994`/`:17284`), so the press is left
+    // un-consumed for the world/UI router (K3-2).
+    contains(mouse, panel_rect(screen))
 }
 
 // ---------------------------------------------------------------------------
@@ -3061,6 +3061,33 @@ mod tests {
         // The right anchor is the 3/4 mark; a bar row hangs 70 px left of it
         // (`vector6.X -= num`, `:417`).
         assert_eq!(right_anchor(screen, 0)[0], 625.0 + PANEL_W * 0.75);
+    }
+
+    /// K3-2: a left press outside the padded panel does not close the window
+    /// and is not consumed as a close. `IngameOptions._GUIHover`
+    /// (`:128-138`) only sets `Main.playerInventory.mouseInterface`; no
+    /// `Close()` caller fires on an off-panel click (`:259-301`,
+    /// `Main.cs:45535`, `Player.cs:4994/17284`).
+    #[test]
+    fn k3_a_click_outside_the_panel_keeps_the_window_open() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.menu = None;
+        app.ingame_options.open = true;
+        let screen = Vec2::new(1600.0, 900.0);
+        assert!(
+            !click(&mut app, screen, Vec2::new(10.0, 10.0)),
+            "the off-panel press is left un-consumed for the world/UI router"
+        );
+        assert!(app.ingame_options.open, "vanilla keeps the window open");
+        // A press on the padded border is still inside `_GUIHover` and is
+        // swallowed (the `mouseInterface` zone).
+        let r = panel_rect(screen);
+        assert!(click(&mut app, screen, Vec2::new(r[0] + 2.0, r[1] + 2.0)));
+        assert!(app.ingame_options.open);
     }
 
     /// The left pitch is `(480 - 100) / (num7 + 1) = 380 / 8 = 47.5` —

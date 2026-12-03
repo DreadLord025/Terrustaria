@@ -1257,8 +1257,17 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
             height: h,
         });
         let rows_top = group_top + GROUP_TITLE_H + GROUP_TITLE_H / 5.0;
-        let full_w = list[2];
-        let half_w = ((list[2] - ROW_PADDING) * 0.5).max(0.0);
+        // The rows are children of the group `UIPanel`'s inner `UIList`
+        // (`UIManageControls.cs:323-335`): `UIPanel.SetPadding(12)` in its ctor
+        // (`UIPanel.cs:32`) shrinks the row parent to the panel's **inner**
+        // rect, so the row origin/width come from there, not from the outer
+        // list rect (`:418-431`). `Width.Set(-5f, 0.5f)` is `0.5*W - 5` over
+        // that inner width; the half-single-line branch is a bare `0.5*W`
+        // (`:400-406`).
+        let rows_x = list[0] + PANEL_PADDING;
+        let row_w = (list[2] - PANEL_PADDING * 2.0).max(0.0);
+        let thin_w = (row_w * 0.5 - ROW_PADDING).max(0.0);
+        let single_w = (row_w * 0.5).max(0.0);
         let mut line = 0usize;
         let mut i = 0usize;
         while i < group.rows.len() {
@@ -1272,11 +1281,18 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
                 line
             };
             let y = rows_top + row_line as f32 * (ROW_H + ROW_PADDING);
-            let (x, w) = match (placed.h_align, placed.width.pct) {
-                (1.0, _) => (list[0] + half_w + ROW_PADDING, half_w),
-                (0.5, _) => (list[0] + (full_w - half_w) * 0.5, half_w),
-                _ if (placed.width.pct - 0.5).abs() < 1e-6 => (list[0], half_w),
-                _ => (list[0], full_w),
+            let (x, w) = match (placed.h_align, placed.width.px) {
+                // `_BindingsHalfSingleLine`: `Width.Set(0f, 0.5f)`, HAlign 0.5
+                // (`:400-406`) — a bare half-width element centred in the inner
+                // rect.
+                (0.5, 0.0) => (rows_x + (row_w - single_w) * 0.5, single_w),
+                // Thin partner: `HAlign = 1f` right-aligns `0.5W - 5`
+                // (`:425-430`).
+                (1.0, _) => (rows_x + row_w - thin_w, thin_w),
+                // Thin first half: default HAlign 0 (`:417-421`).
+                (_, p) if p < 0.0 => (rows_x, thin_w),
+                // Full line: `Width.Set(0f, 1f)` (`:408-415`).
+                _ => (rows_x, row_w),
             };
             out.rows.push(PlacedBindRow {
                 group: group.element_index,
@@ -2423,16 +2439,18 @@ mod tests {
         assert_eq!(c.groups[0].index, 0);
         assert_eq!(c.rows[0].bind, "MouseLeft");
         assert_eq!(c.rows[1].bind, "MouseRight");
-        let half = (l.list[2] - ROW_PADDING) * 0.5;
-        assert_eq!(c.rows[0].rect, [l.list[0], l.list[1] + 36.0, half, ROW_H]);
+        // K3-9: the rows are the group panel's inner list, not the outer list
+        // (`UIPanel.SetPadding(12)`, `UIManageControls.cs:323-335`): 527 wide
+        // at x 524 for the 1600x900 [512,182,551,596] list.
+        let rows_x = l.list[0] + PANEL_PADDING;
+        let row_w = l.list[2] - PANEL_PADDING * 2.0;
+        let thin = row_w * 0.5 - ROW_PADDING;
+        assert_eq!(rows_x, 524.0);
+        assert_eq!(row_w, 527.0);
+        assert_eq!(c.rows[0].rect, [rows_x, l.list[1] + 36.0, thin, ROW_H]);
         assert_eq!(
             c.rows[1].rect,
-            [
-                l.list[0] + half + ROW_PADDING,
-                l.list[1] + 36.0,
-                half,
-                ROW_H
-            ]
+            [rows_x + row_w - thin, l.list[1] + 36.0, thin, ROW_H]
         );
         // The group pitch is its height + the outer list's 20 px padding.
         assert!(
