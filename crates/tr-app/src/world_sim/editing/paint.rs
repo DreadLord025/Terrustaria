@@ -201,8 +201,8 @@ fn coating_colors(app: &App, tx: i32, ty: i32, block: bool) -> Vec<Color> {
 /// runs in `Player.ItemCheck` under the `Main.cs:17754` swap), and so does
 /// the arm: `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4445`), i.e. the
 /// same `UpdatePlayers` stream. It is exactly ONE draw per dust — no seeded
-/// `FastRandom` stand-in (C5-3: the old stand-in spent a stream word to
-/// seed a xorshift, which changed the branch value). `new_color` is this
+/// `FastRandom` stand-in (C5-3: the old stand-in spent a stream word to seed
+/// a 48-bit LCG, which changed the branch value). `new_color` is this
 /// dust's resolved colour (the id-0 coating arm picks per dust,
 /// `Main.rand.Next(count)`).
 fn one_paint_dust(app: &mut App, tx: i32, ty: i32, new_color: Color) {
@@ -221,15 +221,19 @@ fn one_paint_dust(app: &mut App, tx: i32, ty: i32, new_color: Color) {
         new_color,
         1.0,
     );
-    if idx == tr_core::particles::DUST_SENTINEL {
-        return;
-    }
     // `WorldGen.cs:44075` / `:44098`: `WorldGen.genRand.Next(2)` against the
-    // `UpdatePlayers` stream (the `genRand == Main.rand` indirection).
+    // `UpdatePlayers` stream (the `genRand == Main.rand` indirection). It is
+    // drawn UNCONDITIONALLY: C#'s `Dust.NewDust` may return the 6000 sentinel,
+    // but `Main.dust[6000]` is a valid slot, so the word is always spent. The
+    // port's sentinel slot is never scanned, so consume the draw first and
+    // then drop the write.
     let roll = app
         .rngs
         .stream(crate::app::RngKey::UpdatePlayers)
         .next_max(2);
+    if idx == tr_core::particles::DUST_SENTINEL {
+        return;
+    }
     let slot = app.dust.slot_mut(idx);
     if roll == 0 {
         slot.no_gravity = true;
@@ -863,10 +867,10 @@ mod tests {
 
     /// C5-3 witness: the `paintEffect` arm is `WorldGen.genRand.Next(2)` and
     /// `genRand` IS `Main.rand` (`WorldGen.cs:4445`), i.e. ONE `UpdatePlayers`
-    /// draw per dust. The old code spent that draw seeding a `FastRandom` and
-    /// branched on its xorshift value instead, so the arm disagreed with the
-    /// stream. The oracle advances a scratch pool through the same `NewDust`
-    /// ledger and reads the very next `Next(2)`.
+    /// draw per dust. The old code spent that draw seeding a `FastRandom`
+    /// (48-bit LCG) and branched on its value instead, so the arm disagreed
+    /// with the stream. The oracle advances a scratch pool through the same
+    /// `NewDust` ledger and reads the very next `Next(2)`.
     #[test]
     fn c5_3_the_paint_dust_arm_is_the_update_players_next_2() {
         let color = paint_dust_color(1);
@@ -904,5 +908,42 @@ mod tests {
                 "seed {seed}: the dust arm must be the stream's Next(2)"
             );
         }
+    }
+
+    /// Review P2: the arm draw runs even when `NewDust` returns the sentinel.
+    /// C# `Dust.NewDust` returns 6000 on a cull/refusal but `paintEffect`
+    /// STILL calls `genRand.Next(2)` and writes `Main.dust[6000]` (a valid
+    /// slot), so every dust spends its word. Park the camera far away so
+    /// `new_dust` culls before any of its own rolls, then assert the arm
+    /// advanced `UpdatePlayers` by exactly one draw.
+    #[test]
+    fn c5_3_the_arm_draw_survives_the_dust_sentinel() {
+        let color = paint_dust_color(1);
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 1);
+        // Off-screen: NewDust's cull returns DUST_SENTINEL with zero draws.
+        app.camera = Vec2::new(100_000.0, 100_000.0);
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) =
+            tr_core::UnifiedRandom::new(0);
+        let before = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        let mut want = before.clone();
+        let _ = want.next_max(2);
+
+        one_paint_dust(&mut app, 10, 20, color);
+
+        assert!(
+            !app.dust.slot(0).active,
+            "the off-screen cull must drop the dust"
+        );
+        assert_eq!(
+            app.rngs
+                .stream(crate::app::RngKey::UpdatePlayers)
+                .clone(),
+            want,
+            "the arm draw must run even on the sentinel path"
+        );
     }
 }

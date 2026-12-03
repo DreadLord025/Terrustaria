@@ -25,9 +25,10 @@
 //!   branches of the anchor ground-type test (`:15554`'s
 //!   `(notTheBees && type == 60) || (notTheBees && anniversary && !drunk)`)
 //!   and of `GrowLivingTree`'s trunk widening (`:28037`, `:28063`). The
-//!   `GrowLivingTree` widening arms ARE carried (A4-1, they consume two
-//!   `Next(0, 2)` draws per trunk); the anchor ground-type test arm remains
-//!   deferred with the rest of the bees/anniversary seed arms.
+//!   `GrowLivingTree` widening arms ARE carried (A4-1): `extraLivingTrees`
+//!   spends `Next(0, 3)` twice per trunk and `notTheBees && !drunk` spends
+//!   `Next(0, 2)` twice. The anchor ground-type test arm remains deferred with
+//!   the rest of the bees/anniversary seed arms.
 //! * The hollow room's furniture (door style 7, chair style 5, Living Loom,
 //!   the buried Living Wood Chest) needs `TileObjectData` (M1.4-TO), which the
 //!   port does not have yet — the room is carved with wall 244 but left empty.

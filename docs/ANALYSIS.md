@@ -21210,10 +21210,13 @@ Three audited P0 draw-ledger defects were closed (audit units A4/A6/C5):
   `WorldGen.genRand` a stream separate from `Main.rand`; it is not — `genRand` IS
   `Main.rand` (`WorldGen.cs:4445`, already recorded above), which under
   `Player.ItemCheck` is the `UpdatePlayers` swap stream. The old `FastRandom`-seed
-  stand-in spent the same one stream word but branched on a xorshift value, so every
-  dust's `noGravity`/scale disagreed with vanilla. `one_paint_dust` now reads
+  stand-in (a 48-bit LCG) spent the same one stream word but branched on its value,
+  so every dust's `noGravity`/scale disagreed with vanilla. `one_paint_dust` now reads
   `UpdatePlayers.Next(2)` directly (one draw per dust, the exact C# value). No
-  extra-draw "shift" existed — the defect was the branch value, not the count.
+  extra-draw "shift" existed — the defect was the branch value, not the count. The
+  draw is unconditional: `Dust.NewDust` may return the 6000 sentinel, but C# still
+  calls `genRand.Next(2)` and writes `Main.dust[6000]`, so the port consumes the word
+  before its own sentinel return.
 
 ### The contract
 

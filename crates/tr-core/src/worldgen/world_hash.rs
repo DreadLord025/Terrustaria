@@ -1053,9 +1053,13 @@ mod tests {
     // Old -> new: 3430045981 -> 3613081019 (measured on this branch; the
     // `a == b` determinism half below proves the stream is still a pure
     // function of the seed).
-    // b4 A4-1 (2026-12-03): UNCHANGED — the 512-wide world rolls
-    // `Next(0, 1) == 0` and plants no living tree, so the new width draws
-    // never run there.
+    // b4 A4-1 (2026-12-03): UNCHANGED, but not because the count is zero —
+    // `living_tree_count`'s first draw really is 0 and the `Next(2)` rescue
+    // gives `count = 1` (`WorldGen.cs:15486-15489`). The single anchor still
+    // never grows: on a 512-wide world `plant_living_trees` swaps the inverted
+    // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
+    // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
+    // and the new width draws, never run.
     const SEED42_512: u32 = 3613081019;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
@@ -1729,8 +1733,9 @@ mod tests {
     // ledger (two `Next(2,3)` base draws before the taper, the patch pair
     // after it), so every full-size world's living trees — and every
     // downstream tile write — move BY DESIGN. `SEED42_512` stays UNCHANGED:
-    // the 512-wide world rolls `Next(0, 1) == 0` and plants no living tree, so
-    // the new draws never run there. Old -> new DEFAULT_WORLD:
+    // the 512-wide world's inverted beach anchors all land inside the
+    // exclusion band, so no `grow_living_tree` runs and the new draws never
+    // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
     const DEFAULT_WORLD: u32 = 263777136;
