@@ -103,11 +103,23 @@ pub(crate) fn draw_darkness_front(r: &mut SpriteRenderer, screen: Vec2, state: &
     }
 }
 
+/// `MoonlordDeathDrama.DrawWhite`'s tint (`MoonlordDeathDrama.cs:223`):
+/// `Color.White * MoonlordDeathDrama.whitening`. XNA's `Color * float` scales
+/// **every** channel, so `Color.White * w` is `(w, w, w, w)` — not a full
+/// `[1, 1, 1]` rgb with an `w` alpha. The renderer blends premultiplied
+/// `(One, OneMinusSrcAlpha)` (`tr-render/src/sprite.rs:103-113`), so the
+/// pre-fix `[1, 1, 1, w]` added unscaled white and the screen snapped to pure
+/// white the moment `whitening > 0`; `[w, w, w, w]` fades correctly
+/// (`w + dest*(1-w)`).
+fn white_flash_tint(whitening: f32) -> [f32; 4] {
+    [whitening, whitening, whitening, whitening]
+}
+
 /// `MoonlordDeathDrama.DrawWhite` (`MoonlordDeathDrama.cs:219-225`): the
 /// death-drama flash, a white quad at `whitening` alpha.
 pub(crate) fn draw_white(r: &mut SpriteRenderer, screen: Vec2, state: &SceneState) {
     if state.moonlord_whitening != 0.0 {
-        full_screen(r, screen, [1.0, 1.0, 1.0, state.moonlord_whitening]);
+        full_screen(r, screen, white_flash_tint(state.moonlord_whitening));
     }
 }
 
@@ -917,6 +929,22 @@ mod tests {
         assert_eq!(pw + inflate_x * 2.0, num);
         assert_eq!(ph + inflate_y * 2.0, num + num2);
         assert_eq!(y, 106.0, "200 - 84 - 10");
+    }
+
+    /// J6-1: `Color.White * w` scales all four channels (`MoonlordDeathDrama.cs:223`).
+    /// Under the premultiplied `(One, OneMinusSrcAlpha)` blend the quad must be
+    /// `(w, w, w, w)`: at `w = 0.5` over black it lands on grey 0.5, not white.
+    #[test]
+    fn the_death_flash_is_premultiplied_white() {
+        assert_eq!(white_flash_tint(0.0), [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(white_flash_tint(1.0), [1.0, 1.0, 1.0, 1.0]);
+        let t = white_flash_tint(0.5);
+        assert_eq!(t, [0.5, 0.5, 0.5, 0.5]);
+        // Premultiplied AlphaBlend: src.rgb + dst.rgb * (1 - src.a).
+        let dst = 0.0f32;
+        assert!((t[0] + dst * (1.0 - t[3]) - 0.5).abs() < 1e-6);
+        // The pre-fix [1,1,1,w] gave 1.0 (pure white) — this is the regression guard.
+        assert!((1.0 + dst * (1.0 - 0.5) - 0.5).abs() > 0.4);
     }
 }
 

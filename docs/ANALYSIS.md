@@ -1581,6 +1581,15 @@ advances the `TileDrawing.Update` counters per frame вЂ” `_treeWindCounter`
   sway is skipped when the marker tile sits in front of a wall
   (`flag = tile.wall > 0`, line 8073). The renderer gained
   `push_sprite_origin_rot` (a `SpriteBatch.Draw` origin emulation).
+  **J7-1 (2026-12-03):** the glowing-mushroom trees (`treeStyle == 14`, ground
+  kind 70) now emit their per-marker `Lighting.AddLight(x, y, 0.1,
+  0.2 + n/2, 0.7 + n)` (`n = _rand.Next(28,42)*0.005 + (270 −
+  Main.mouseTextColor)/1000`, painted tiles use `WorldGen.paintColor/255`)
+  from all three arms (`TileDrawing.cs:8122-8134/8167-8179/8215-8227`). The
+  sources ride `DrawScratch::tree_lights` into the next frame's light compute
+  (DrawTrees runs after `LightTiles`, so the engine applies them one frame
+  late, like the waterfall list). The `_rand` roll always fires; only
+  `AddLight` is gated on `!Main.gamePaused` (`Lighting.cs:159`).
 - `TileDrawing.EmitTreeLeaves` (`TileDrawing.cs:7779-7891`): every visible
   top/branch rolls `1/leafFrequency` per frame for a leaf
   (`UpdateLeafFrequency`'s |wind| table Г— 7, halved for hallowed trees, Г—3
@@ -36268,6 +36277,20 @@ Deliberate deviations, recorded rather than guessed:
   `Main.rand` stream. Deviation: the dust-storm's dust fan + the inner
   `Dust.NewDust` streams stay unmodelled (the dust engine), only the
   unconditional top-level draws + the explosion spot are consumed.
+* **J6-1/J6-2 premultiply + fx origin anchor** (2026-12-03): `draw_white` now
+  tints the full-screen quad `Color.White * whitening = (w,w,w,w)` — the
+  renderer blends premultiplied `(One, OneMinusSrcAlpha)`, so the old
+  `[1,1,1,w]` added unscaled white and snapped to pure white at any
+  `whitening > 0` (`MoonlordDeathDrama.cs:223`). The fx-range origin helper
+  `push_fx_sprite_origin_rot` now uses the XNA `position` convention
+  `tl = position − R(rot)·origin` (its six `screen_fx` callers pass the C#
+  `position`; the old `position + origin − R·origin` placed the top-left AT
+  the anchor, e.g. `+200*num4*zoom` on the inferno rings). The WORLD-range
+  `push_sprite_origin_rot` keeps the pre-rotation-top-left convention
+  (`TileDrawing.cs:8181/8197` passes `cell*16 − (40,24)`).
+  **Still open (audit J6-3, out of this lane):** the fx callers pass the
+  UNSCALED texture centre as `origin` while `size` is scaled, so at
+  `scale != 1` the pivot is not `size/2` (lens/arc/sparkle/glint).
 
 ## S1-E-35 - weather control rows (deviation record)
 

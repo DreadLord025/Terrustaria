@@ -42,6 +42,22 @@ pub fn ui_scale_globals(screen: [f32; 2], scale: f32, time: f32, texel: [f32; 2]
     }
 }
 
+/// J6-2: the instance-pipeline top-left for an XNA `spriteBatch.Draw` whose
+/// `position` is the ORIGIN anchor. XNA places the sprite so `origin` lands on
+/// `position` and rotates about it; a point at un-rotated offset `q` from the
+/// top-left maps to `position + R·(q − origin)`. The pipeline rotates about the
+/// instance top-left `tl` (`tl + R·q`), so `tl = position − R·origin`. Pure so
+/// the anchor math is test-pinned without a GPU. (The WORLD-range helper
+/// `push_sprite_origin_rot` keeps the other convention: its callers pass the
+/// pre-rotation top-left, `TileDrawing.cs:8181/8197`.)
+pub fn fx_origin_top_left(pos: [f32; 2], origin: [f32; 2], rot: f32) -> [f32; 2] {
+    let (s, c) = rot.sin_cos();
+    [
+        pos[0] - (origin[0] * c - origin[1] * s),
+        pos[1] - (origin[0] * s + origin[1] * c),
+    ]
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct SpriteInstance {
@@ -1436,9 +1452,17 @@ impl SpriteRenderer {
     /// (W4-d70): the fx-range analogue of [`Self::push_sprite_origin_rot`]
     /// for the `Main.EntitySpriteDraw`/`spriteBatch.Draw` calls that anchor
     /// on `origin` (`DrawPaladinsShieldBoundary`, `DrawInfernoRings`,
-    /// `DrawPrettyStarSparkle`). `pos` is the C# `position` anchor (the
-    /// origin texel's screen point), `origin` the sprite-local pivot in
-    /// screen pixels; the top-left is shifted by `origin − R(rot)·origin`.
+    /// `DrawPrettyStarSparkle`).
+    ///
+    /// J6-2: `pos` is the C# `position` — XNA draws the sprite so its `origin`
+    /// texel lands on `position`, then rotates about it. The instance pipeline
+    /// rotates about the instance's TOP-LEFT, so the top-left is
+    /// `pos − R(rot)·origin` (at `rot = 0` that is `pos − origin`). The old
+    /// `pos + origin − R·origin` treated `pos` as the un-rotated top-left
+    /// (the *world*-range convention in [`Self::push_sprite_origin_rot`], which
+    /// `TileDrawing.cs:8181/8197` passes as `cell*16 − (40,24)`); every
+    /// `screen_fx` caller instead passes the C# `position`, so that formula
+    /// displaced each sprite by `+origin` (inferno: `+200*num4*zoom`).
     pub fn push_fx_sprite_origin_rot(
         &mut self,
         pos: [f32; 2],
@@ -1448,11 +1472,7 @@ impl SpriteRenderer {
         rot: f32,
         origin: [f32; 2],
     ) {
-        let (s, c) = rot.sin_cos();
-        let tl = [
-            pos[0] + origin[0] - (origin[0] * c - origin[1] * s),
-            pos[1] + origin[1] - (origin[0] * s + origin[1] * c),
-        ];
+        let tl = fx_origin_top_left(pos, origin, rot);
         self.push_fx_sprite_rot(tl, size, uv, color, rot);
     }
 
@@ -2290,6 +2310,26 @@ fn probe(pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// J6-2: the C# `position` is the ORIGIN anchor. At `rot = 0` the top-left
+    /// is `position − origin` (e.g. the inferno ring's 400-wide quad centred on
+    /// the player: `pos − (200,200)`); at `rot = π/2` the sprite is rotated
+    /// about `position`, so its top-left sits a quarter turn away:
+    /// `pos − R(π/2)·origin = pos − (−oy, ox)`.
+    #[test]
+    fn fx_origin_anchor_centres_the_sprite_on_the_csharp_position() {
+        let pos = [500.0f32, 400.0];
+        let origin = [200.0f32, 200.0];
+        assert_eq!(fx_origin_top_left(pos, origin, 0.0), [300.0, 200.0]);
+        let quarter = fx_origin_top_left(pos, origin, std::f32::consts::FRAC_PI_2);
+        // R(π/2)·(200,200) = (−200, 200) → tl = (700, 200).
+        assert!((quarter[0] - 700.0).abs() < 1e-4, "{quarter:?}");
+        assert!((quarter[1] - 200.0).abs() < 1e-4, "{quarter:?}");
+        // The pre-fix `pos + origin − R·origin` put the top-left AT `pos`
+        // (rot 0), i.e. +origin off — the inferno ring's +200*num4*zoom shift.
+        assert_eq!(pos[0] + origin[0] - origin[0], 500.0);
+        assert_ne!(fx_origin_top_left(pos, origin, 0.0)[0], pos[0]);
+    }
 
     /// fix/player-motion-blur — the sampler-state pin: the atlas sampler is
     /// XNA `PointClamp` (`Camera.cs:44` → `Main.DefaultSamplerState`,

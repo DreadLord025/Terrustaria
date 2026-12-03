@@ -83,16 +83,23 @@ impl EntityLights {
     /// cell and colour of the list the pass will read. Two frames with the same
     /// key produce the same map.
     pub(crate) fn key(&self) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for l in &self.previous {
-            for v in [l.x as u32, l.y as u32, l.rgb[0].to_bits(), l.rgb[1].to_bits(), l.rgb[2].to_bits()] {
-                for b in v.to_le_bytes() {
-                    h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-                }
+        lights_key(&self.previous)
+    }
+}
+
+/// FNV-1a over every `(x, y, rgb)` of a `Lighting.AddLight` source list — the
+/// shared cache key for the engine's per-frame lists ([`EntityLights`] and the
+/// tree-canopy `DrawTrees` sources, `TileDrawing.cs:8122-8133`).
+pub(crate) fn lights_key(lights: &[DynamicLight]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for l in lights {
+        for v in [l.x as u32, l.y as u32, l.rgb[0].to_bits(), l.rgb[1].to_bits(), l.rgb[2].to_bits()] {
+            for b in v.to_le_bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
             }
         }
-        h
     }
+    h
 }
 
 /// Where the C# reads the light's tile x from. The forms are **not**
