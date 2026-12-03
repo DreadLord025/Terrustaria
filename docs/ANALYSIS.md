@@ -14892,7 +14892,7 @@ liquids to keep its shafts dry):
   spawn converts to the evil set вЂ” the corruption (the corrupt grass 23 /
   the ebonstone 25 / the walls 3) or the crimson (199/203/192) by
   `GenOptions.crimson`, fed from the UI's `_optionEvil` (the Random choice
-  rolls from the seed's high bit, `roll_crimson`). The chasms: 3-4
+  replays `WorldGen.Reset`'s `genRand.Next(2) == 0` — `roll_crimson`). The chasms: 3-4
   wandering widening shafts with the evil-stone sheaths, cut down past the
   rock layer.
 - **The mushroom patches** (`GlowingMushroomPatches`): 1-2 domes in the
@@ -17353,12 +17353,14 @@ dungeon passes (M5-BIOME-2's and M5-DUNGEON's rows).
   re-derived В±700В·worldSurface around the origin so the four
   still-shape-level consumers (shrines, beehives, mushroom patches;
   underground trees until phase 5) stay aligned.
-- **`roll_crimson` stands**: the evil flavour remains the deterministic
-  seed-high-bit draw (`mod.rs::roll_crimson`, `(seed >> 56) & 1`) feeding
-  the UI `_optionEvil` Random choice вЂ” the C# rolls `WorldGen.crimson` at
-  menu/Reset time (`WorldGen.cs:11305-11315`); the port's
-  seed-side draw is the recorded stand-in, consumed by
-  `GenOptions.crimson` for the crimson twins.
+- **`roll_crimson`**: the Random evil replays `WorldGen.Reset`'s
+  `WorldGen.crimson = genRand.Next(2) == 0` (`WorldGen.cs:11305`) on the
+  `UnifiedRandom(seed)` stream after the Reset draws (jungleHut,
+  crimsonLeft, RandomizeWeather, the hell-chest shuffle, slime-rain, cloud
+  and ore tiers) — A5-2/A10-3. The retired `(seed >> 56) & 1` high-bit
+  stand-in was constant false for the zero-extended 32-bit seed. The
+  generation-time `world.seed` is also stamped before the passes (A5-3), so
+  the seed-keyed pass bodies read the real seed.
 - **The research correction (altars)**: the `Next(10,15)` altar scatter is
   crimson-branch-only (`:14186-14234`, `Place3x2(вЂ¦, 26, 1)` behind the
   crimstone-ground check) вЂ” the corruption branch has none; its altars
