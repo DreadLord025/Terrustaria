@@ -27686,6 +27686,15 @@ impl ProjectilePool {
         }
     }
 
+    /// `Projectile.FindStardustDragonHeadOfOwner()` (`Projectile.cs:43082-
+    /// 43093`): the first active 625 owned by `owner`, in slot order — the
+    /// 626/627/628 segments share its `localNPCImmunity` array.
+    fn stardust_dragon_head_slot(&self, owner: u8) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|s| s.active && s.owner == owner && s.kind == STARDUST_DRAGON_HEAD)
+    }
+
     /// The target-selection gate of `Damage_PVE` (`:12577-12583`): the slot's
     /// immunity system must allow a hit on NPC `npc` right now.
     fn target_allowed(&self, slot: usize, p: &Projectile, npc: u16) -> bool {
@@ -27693,7 +27702,18 @@ impl ProjectilePool {
             return true;
         }
         if p.uses_local_immunity {
-            return self.local_immunity[slot * 256 + npc as usize] == 0;
+            // `Projectile.cs:12563-12571` — the Stardust Dragon segments
+            // (626/627/628) substitute the HEAD's (625) array, so head +
+            // bodies + tail share one per-NPC 7-tick window.
+            let arr_slot = if matches!(
+                p.kind,
+                STARDUST_DRAGON_BODY_1 | STARDUST_DRAGON_BODY_2 | STARDUST_DRAGON_TAIL
+            ) {
+                self.stardust_dragon_head_slot(p.owner).unwrap_or(slot)
+            } else {
+                slot
+            };
+            return self.local_immunity[arr_slot * 256 + npc as usize] == 0;
         }
         match self.id_static.get(&(p.id_static_key(), npc)) {
             Some(stamp) => *stamp <= self.update_count,
@@ -27893,6 +27913,18 @@ impl ProjectilePool {
             )
         };
         let mut kb = kb;
+        // `Projectile.cs:12563-12571` — the Stardust Dragon segments
+        // (626/627/628) read AND write the HEAD's (625) `localNPCImmunity`
+        // array, so the whole chain shares one per-NPC window.
+        let immune_slot = if matches!(
+            self.slots[slot].kind,
+            STARDUST_DRAGON_BODY_1 | STARDUST_DRAGON_BODY_2 | STARDUST_DRAGON_TAIL
+        ) {
+            self.stardust_dragon_head_slot(self.slots[slot].owner)
+                .unwrap_or(slot)
+        } else {
+            slot
+        };
         // `Damage()`'s head (`Projectile.cs:12497`): `Damage_CanDealDamage()`
         // wraps the whole PVE/PVP/EVP triple, so every walk refuses the same
         // kinds. The boxed walk already carries the gate (`:27939`); this is
@@ -28935,54 +28967,141 @@ impl ProjectilePool {
             // `penetrate` (not maxPenetrate) with the single-hit override
             // (`:13969`); the −1 cooldown wraps to the u32::MAX block-forever
             // sentinel via `GameUpdateCount + (uint)cooldown` (`:13972`).
-            let p = &self.slots[slot];
+            let (pkind, ppen, papplies, puses_local, plocal_cd, pid_key, pid_cd) = {
+                let p = &self.slots[slot];
+                (
+                    p.kind,
+                    p.penetrate,
+                    p.applies_immunity_time_on_single_hits,
+                    p.uses_local_immunity,
+                    p.local_hit_cooldown,
+                    p.id_static_key(),
+                    p.id_static_hit_cooldown,
+                )
+            };
+            // 451's `return` (`:14064`) and 866's zero-pen reset (`:14089`)
+            // skip `numHits++` and the chain arms; the scan stops too.
+            let mut stop_hit = false;
             if uses_id_static {
-                if p.penetrate != 1 || p.applies_immunity_time_on_single_hits {
+                if ppen != 1 || papplies {
                     npcs[idx].immune[owner_idx] = 0;
                     // The key is the GROUP identity (`immunityIdentity`,
                     // `:13972` — the bees 181/566 share 181, S1-P-i20), not
                     // the raw kind; `target_allowed` reads the same key.
                     self.id_static.insert(
-                        (p.id_static_key(), idx as u16),
-                        self.update_count
-                            .wrapping_add(p.id_static_hit_cooldown as u32 as u64),
+                        (pid_key, idx as u16),
+                        self.update_count.wrapping_add(pid_cd as u32 as u64),
                     );
                 }
-            } else if p.kind == LAST_PRISM_LASER {
+            } else if pkind == LAST_PRISM_LASER {
                 // `:13992-13995` — the Last Prism laser (632):
                 // `GetSlowMagicUseTime(5)`; the `slowMagicUse` state is
                 // unported (`Player.cs:47019-47026` returns the original
                 // time when the flag is false), so the window is 5.
                 npcs[idx].immune[owner_idx] = 5;
-            } else if matches!(p.kind, NEBULA_BLAZE_1 | NEBULA_BLAZE_2 | SPIRIT_FLAME) {
+            } else if matches!(pkind, NEBULA_BLAZE_1 | NEBULA_BLAZE_2 | SPIRIT_FLAME) {
                 // `:14016-14023` — the 634/635/659 per-type arm: 5 ticks.
                 npcs[idx].immune[owner_idx] = 5;
-            } else if matches!(p.kind, 246 | 249) {
+            } else if matches!(pkind, 246 | 249) {
                 // `:14024-14031` — the Stynger bolt 246 / shrapnel 249: 7.
                 npcs[idx].immune[owner_idx] = 7;
-            } else if p.kind == MAGIC_MISSILE {
+            } else if pkind == MAGIC_MISSILE {
                 // `:14032-14035` — the Magic Missile (16): 8 ticks.
                 npcs[idx].immune[owner_idx] = 8;
-            } else if p.kind == TYPHOON {
+            } else if pkind == TYPHOON {
                 // `:14036-14039` — the Razorblade Typhoon (409): 6 ticks.
                 npcs[idx].immune[owner_idx] = 6;
-            } else if p.kind == ELECTROSPHERE {
+            } else if pkind == ELECTROSPHERE {
                 // W4-g3 DOC-SWEEP — `:14008-14011`: the 443 Electrosphere
                 // sphere (and the unrowed 1110 Sky Dragon's Fury sibling):
                 // 8 ticks. The C# arm sits between the 927 (4) and the
                 // 424-426 (5) arms; the port's chain keeps the relative
                 // order (after the 409's 6, before the local pair).
                 npcs[idx].immune[owner_idx] = 8;
-            } else if uses_local && p.local_hit_cooldown != -2 {
+            } else if pkind == NAIL_FRIENDLY {
+                // `:13996-13999` — the Nail Gun's nail (514): ONE tick,
+                // not the stock 10.
+                npcs[idx].immune[owner_idx] = 1;
+            } else if pkind == MECHANIC_WRENCH || pkind == 902 {
+                // `:14040-14048` — the Mechanic/Combat Wrench (582/902):
+                // a 7-tick window and the latched `ai[0] = 1` (the port's
+                // `mechanic_wrench_latched` seam) with the net update.
+                npcs[idx].immune[owner_idx] = 7;
+                let pj = &mut self.slots[slot];
+                if pj.ai[0] != 1.0 {
+                    pj.ai[0] = 1.0;
+                    pj.net_update = true;
+                }
+            } else if pkind == INFLUX_WAVER {
+                // `:14051-14065` — the Influx Waver (451): the AI counter
+                // absorbs the penetrate instead of spending it; `ai[1] = 0`,
+                // then `keepIterating = false; return;`.
+                let pj = &mut self.slots[slot];
+                if pj.ai[0] == 0.0 {
+                    pj.ai[0] += pj.penetrate as f32;
+                } else {
+                    pj.ai[0] -= pj.penetrate as f32 + 1.0;
+                }
+                pj.ai[1] = 0.0;
+                pj.net_update = true;
+                stop_hit = true;
+            } else if pkind == BOUNCING_SHIELD {
+                // `:14077-14105` — the 866 Bouncing Shield: the local −1
+                // window (the just-hit NPC becomes un-chaseable), one
+                // penetrate spend; at 0 it resets inert and returns; else
+                // it re-targets to the next visible NPC and points its
+                // velocity there (owner == Main.myPlayer only, `:14091`).
+                npcs[idx].immune[owner_idx] = 0;
+                self.local_immunity[immune_slot * 256 + idx] = plocal_cd;
+                let pj = &mut self.slots[slot];
+                pj.penetrate -= 1;
+                if pj.penetrate == 0 {
+                    pj.penetrate = 1;
+                    pj.damage = 0;
+                    pj.ai[1] = -1.0;
+                    pj.net_update = true;
+                    stop_hit = true;
+                } else if pj.owner == 0 {
+                    let (px, py, pw, ph) = (pj.pos.x, pj.pos.y, pj.w, pj.h);
+                    let row: Vec<i32> =
+                        self.local_immunity[immune_slot * 256..immune_slot * 256 + 256]
+                            .to_vec();
+                    let target = find_target_with_line_of_sight(
+                        world,
+                        npcs,
+                        Vec2::new(px, py),
+                        pw,
+                        ph,
+                        800.0,
+                        &row,
+                    );
+                    let prev = pj.ai[1];
+                    pj.ai[1] = target as f32;
+                    if pj.ai[1] != prev {
+                        pj.net_update = true;
+                    }
+                    if target != -1 {
+                        let (nx, ny) = npcs[target as usize].center();
+                        let dir = Vec2::new(nx - (px + pw * 0.5), ny - (py + ph * 0.5));
+                        pj.vel = dir.normalize_or_zero() * pj.vel.length();
+                    }
+                }
+            } else if puses_local && plocal_cd != -2 {
                 // `:14111-14115` — the local pair.
                 npcs[idx].immune[owner_idx] = 0;
-                self.local_immunity[slot * 256 + idx] = p.local_hit_cooldown;
-            } else if p.penetrate != 1 || p.applies_immunity_time_on_single_hits {
+                self.local_immunity[immune_slot * 256 + idx] = plocal_cd;
+            } else if ppen != 1 || papplies {
                 // `:14116-14119` — the stock per-owner window, gated on the
                 // CURRENT penetrate with the single-hit override (the i18
                 // canonical condition — the gate's bare `max_penetrate != 1`
                 // was the pre-i18 form).
                 npcs[idx].immune[owner_idx] = OWNER_IMMUNE_TICKS;
+            }
+            if stop_hit {
+                // `Projectile.cs:14063-14064` / `:14088-14089` — the early
+                // `return` skips the 710 fan, the penetrate block, the
+                // post-hit chain and `numHits++`, and ends the NPC scan.
+                break;
             }
             // W4-g3 DOC-SWEEP — `Damage_PVE_Inner`'s type-710 BetsySharpnel
             // (`Projectile.cs:14121-14124` → `:53964-53979`): the Betsy Arrow
@@ -29276,29 +29395,16 @@ impl ProjectilePool {
                 // the decrement. The port's penetrate-- is inside the landed
                 // gate (the recorded deviation); the 357 decay rides the same
                 // block so it reads the pre-decrement penetrate (the C# order).
-                if p.penetrate > 0 {
-                    if p.kind == BOUNCING_SHIELD {
-                        // `:14077-14090` — the 866's own spend: the local
-                        // window (-1) + owner clear ride the immunity chain
-                        // above (`:14079-14080`); at 0 it resets to 1,
-                        // zeroes the damage and stamps `ai[1] = -1` (the
-                        // return skips the generic block).
-                        p.penetrate -= 1;
-                        if p.penetrate == 0 {
-                            p.penetrate = 1;
-                            p.damage = 0;
-                            p.ai[1] = -1.0;
-                            p.net_update = true;
-                            spent_pen = true;
-                        }
-                    } else {
-                        if p.kind == 357 {
-                            p.damage = (p.damage as f64 * 0.8) as i32;
-                        }
-                        p.penetrate -= 1;
-                        if p.penetrate == 0 {
-                            spent_pen = true;
-                        }
+                // `:14125` — the generic spend EXCLUDES 317 (the Raven keeps
+                // its `penetrate = 1` and lives; C# never spends it) and 866
+                // (which spent in its own arm above).
+                if p.penetrate > 0 && p.kind != 317 && p.kind != BOUNCING_SHIELD {
+                    if p.kind == 357 {
+                        p.damage = (p.damage as f64 * 0.8) as i32;
+                    }
+                    p.penetrate -= 1;
+                    if p.penetrate == 0 {
+                        spent_pen = true;
                     }
                 }
             // `:14142-14164` — the chain-weapon return arms: the aiStyle-7
@@ -29635,27 +29741,41 @@ impl ProjectilePool {
                 let p = &mut self.slots[slot];
                 // `:14125` — the spend only when `penetrate > 0`; a stock
                 // −1/0 shot keeps its value (the death-blast resizes set
-                // −1 and the hit must not drive it to −2).
-                if p.penetrate > 0 {
-                    if p.kind == BOUNCING_SHIELD {
-                        // `:14077-14090` — the 866 spend/reset (see the plain
-                        // walk for the full note).
-                        p.penetrate -= 1;
-                        if p.penetrate == 0 {
-                            p.penetrate = 1;
-                            p.damage = 0;
-                            p.ai[1] = -1.0;
-                            p.net_update = true;
-                            break;
-                        }
-                    } else {
-                        p.penetrate -= 1;
-                        if p.penetrate == 0 {
-                            break;
-                        }
+                // −1 and the hit must not drive it to −2). The same 317/866
+                // exclusions as the plain walk (`:14125`): the Raven keeps
+                // its penetrate and the 866 owns its spend in its chain arm.
+                if p.penetrate > 0 && p.kind != 317 && p.kind != BOUNCING_SHIELD {
+                    p.penetrate -= 1;
+                    if p.penetrate == 0 {
+                        break;
                     }
                 }
             }
+        }
+    }
+
+    /// `Damage_EVP`'s post-hit state tail (`Projectile.cs:14850-14899`), run
+    /// unconditionally on a contact: the 961 Deerclops ice spike decays, the
+    /// 435/436/437/682 penetrate spends and the 681 DD2 goblin bomb's
+    /// `timeLeft = 0` detonation. The 961 arm (C# `:14850-14861`):
+    /// `penetrate == 1 -> damage = 0, penetrate = -1`, else
+    /// `damage = (int)((double)damage * 0.7)`.
+    fn evp_pen_tail(&mut self, slot: usize) {
+        let p = &mut self.slots[slot];
+        match p.kind {
+            DEERCLOPS_ICE_SPIKE => {
+                if p.penetrate == 1 {
+                    p.damage = 0;
+                    p.penetrate = -1;
+                } else {
+                    p.damage = (p.damage as f64 * 0.7) as i32;
+                }
+            }
+            // `:14883-14898` — the penetration spends.
+            435 | 436 | 437 | 682 => p.penetrate -= 1,
+            // `:14891-14894` — the goblin bomb detonates on player contact.
+            DD2_BOMB => p.time_left = 0,
+            _ => {}
         }
     }
 
@@ -29805,6 +29925,9 @@ impl ProjectilePool {
         // integer centre X sign with `player.direction`.
         let enemy_cx = p.pos.x as i32 + p.w as i32 / 2;
         if player.can_parry_against(enemy_cx, p.vel.x, p.vel.y) {
+            // `Projectile.cs:14881-14899` — the tail block runs even on a
+            // parried contact (it sits outside the `!flag2` branch).
+            self.evp_pen_tail(slot);
             return;
         }
         let cx = p.pos.x + p.w * 0.5;
@@ -29858,6 +29981,10 @@ impl ProjectilePool {
         } else {
             player.hurt_with_source(dmg, cx, rng, p.is_damage_dodgeable(), p.kind)
         };
+        // `:14850-14899` — `Damage_EVP`'s post-hit state tail (the 961 ice
+        // spike decay, the 435/436/437/682 pen spends and 681's detonation),
+        // unconditional after the hit.
+        self.evp_pen_tail(slot);
         // `:14671-14676` — the friendly PvP lane's Spectre healing orb:
         // `num2 > 0 && Main.player[owner].ghostHeal && friendly && !hostile`.
         // The hostile EVP lane (this function's normal caller) fails the
@@ -31502,6 +31629,9 @@ impl ProjectilePool {
         );
         // `StatusPlayer` (`:14870`) has no arm for the blast kinds — the
         // `landed && !dead` gate is a no-op here (the census above).
+        // `:14850-14899` — `Damage_EVP`'s post-hit state tail (the 961
+        // decay, the 435/436/437/682 spends, 681's detonation).
+        self.evp_pen_tail(slot);
     }
 
     /// W4-f42 — `Kill()`'s 596 arm (`Projectile.cs:72470-72501`): the
@@ -40482,7 +40612,13 @@ impl ProjectilePool {
                 // The AI may have killed the slot this sub-step (`Kill()` in
                 // the C# precedes `Update`'s `Damage()` arm); a dead slot
                 // must not run the live-contact walk.
-                if self.slots[i].active {
+                // `Projectile.cs:12505-12510` — `Damage_PVE`/`Damage_PVP` run
+                // ONLY when `owner == Main.myPlayer`; the NPC-fired hostile
+                // shots (the port's `spawn_hostile*` writes owner 255) thus
+                // damage no NPC and spend none of the PVE crit/tag/DamageVar
+                // draws. `Damage_EVP` below still runs for EVERY owner
+                // (`:12511-12514`).
+                if self.slots[i].active && self.slots[i].owner == local_owner {
                     self.damage_pve(world, i, npcs, Some(flail_inputs), owner, player.as_deref_mut(), rng);
                 }
                 // The hostile shots' player contact (`Damage_PVP`'s
@@ -45489,17 +45625,21 @@ mod tests {
             true,
         );
         assert_eq!(npcs[0].hp, hp, "flag2 false — the hostile hit refuses");
-        // The same carrier WITHOUT the flag takes the hostile hit
-        // (flag2 true — the C# hostile shots damage friendly critters).
+        // The same carrier WITHOUT the flag, hit by a `Main.myPlayer`-owned
+        // hostile shot, takes the hit (flag2 true — `Damage_PVE` only runs
+        // for `owner == Main.myPlayer`, `Projectile.cs:12505`).
         let mut plain = Npc::new(NpcKind::Worm, 100.0, 100.0, 1, 0.0);
         plain.friendly = true;
         plain.catchable_immunity = 0;
         assert!(!plain.dont_take_damage_from_hostiles);
         let mut npcs2 = vec![plain];
         let mut pool2 = ProjectilePool::new();
-        pool2
+        let slot2 = pool2
             .spawn_hostile(SHURIKEN, Vec2::new(103.0, 100.0), Vec2::ZERO, 10, 5.0)
             .expect("the hostile slot");
+        // Force the local-owner identity: the C# gate then lets the PVE walk
+        // run and flag2 admits the friendly critter.
+        pool2.slots_mut()[slot2].owner = 0;
         let hp2 = npcs2[0].hp;
         pool2.update(
             &mut w.clone(),
@@ -45514,6 +45654,32 @@ mod tests {
             true,
         );
         assert!(npcs2[0].hp < hp2, "flag2 true — the hostile hit lands");
+        // H1-4 — an NPC-fired shot (the port's `spawn_hostile` owner 255)
+        // NEVER runs `Damage_PVE`, so it cannot touch the friendly critter at
+        // all (`Projectile.cs:12505-12510`).
+        let mut plain2 = Npc::new(NpcKind::Worm, 100.0, 100.0, 1, 0.0);
+        plain2.friendly = true;
+        plain2.catchable_immunity = 0;
+        let mut npcs3 = vec![plain2];
+        let mut pool3 = ProjectilePool::new();
+        let slot3 = pool3
+            .spawn_hostile(SHURIKEN, Vec2::new(103.0, 100.0), Vec2::ZERO, 10, 5.0)
+            .expect("the hostile slot");
+        assert_eq!(pool3.slots()[slot3].owner, 255, "the NPC shot owner");
+        let hp3 = npcs3[0].hp;
+        pool3.update(
+            &mut w.clone(),
+            &mut npcs3,
+            None,
+            None,
+            Some(&mut player),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        assert_eq!(npcs3[0].hp, hp3, "owner 255 — no PVE walk at all");
     }
 
     /// BUG-23: the friendly refusal on the player's shots —
@@ -80606,11 +80772,10 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
         assert_eq!(pool.slots()[slot].ai[1], -1.0, "the dive re-arm (`:13595`)");
     }
 
-    /// O — the 954 Spark's hit-age jump: `ai[0] += (60 - ai[0]) / 2`
+    /// O - the 954 Spark's hit-age jump: `ai[0] += (60 - ai[0]) / 2`
     /// (`Projectile.cs:13018-13022`).
     #[test]
-    fn w4_g3_ds_the_spark_hit_jumps_its_age() {
-        let w = air();
+    fn w4_g3_ds_the_spark_hit_jumps_its_age() {        let w = air();
         let mut pool = ProjectilePool::new();
         let slot = pool.spawn_with_data(SPARK, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
             .expect("the 954 row");
@@ -80635,6 +80800,241 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
         let p = &pool.slots()[slot];
         assert!(!p.friendly, "the hit flips friendly false (`:13003`)");
         assert_eq!(p.ai[1], 1000.0, "the hit arms the fade-out (`:13004`)");
+    }
+
+    /// H1-1 — `:14125` excludes the Raven (317) from the generic
+    /// `penetrate--`: its `penetrate = 1` survives the hit, so the lifetime
+    /// block (`penetrate == 0`) never kills the minion.
+    #[test]
+    fn h1_1_the_raven_keeps_its_penetrate_on_an_npc_hit() {
+        let w = air();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(317, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 317 row");
+        assert_eq!(pool.slots()[slot].penetrate, 1, "the row's penetrate 1");
+        let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
+        hit(&mut pool, &w, slot, &mut npc);
+        let p = &pool.slots()[slot];
+        assert!(p.active, "the Raven lives");
+        assert_eq!(p.penetrate, 1, "`type != 317` never spends (`:14125`)");
+    }
+
+    /// H1-2 — the 866 Bouncing Shield re-targets on every bounce:
+    /// `FindTargetWithLineOfSight() -> ai[1]` and the velocity points at the
+    /// new target (`Projectile.cs:14091-14104`). The just-hit NPC carries the
+    /// local −1 stamp and is skipped, so the shield homes to the next one.
+    #[test]
+    fn h1_2_the_bouncing_shield_retargets_each_bounce() {
+        let w = air();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(BOUNCING_SHIELD, 500.0, 500.0, 4.0, 0.0, 100, 0.0)
+            .expect("the 866 row");
+        let mut npcs = vec![
+            npc_at(NpcKind::Slime, 500.0, 500.0),
+            npc_at(NpcKind::Slime, 600.0, 500.0),
+        ];
+        pool.damage_pve(
+            &w,
+            slot,
+            &mut npcs,
+            None,
+            None,
+            None,
+            &mut tr_core::tile_light::FastRandom::new(7),
+        );
+        assert!(npcs[0].hp < 10_000, "the first NPC takes the bounce");
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[1], 1.0, "the retarget picks the NEXT visible NPC");
+        assert!(p.vel.x > 3.9, "the velocity points at the target: {:?}", p.vel);
+        assert!(p.vel.y.abs() < 0.5, "roughly level with the target: {:?}", p.vel);
+        assert!((p.vel.length() - 4.0).abs() < 1e-4, "the speed is preserved");
+    }
+
+    /// H1-3 — the Stardust Dragon segments share the HEAD's
+    /// `localNPCImmunity` array (`Projectile.cs:12563-12571`): one 7-tick
+    /// window across head + body + tail, not one per segment.
+    #[test]
+    fn h1_3_the_dragon_segments_share_the_head_window() {
+        let w = air();
+        let mut pool = ProjectilePool::new();
+        let head = pool
+            .spawn_with_data(STARDUST_DRAGON_HEAD, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 625 row");
+        let body = pool
+            .spawn_with_data(STARDUST_DRAGON_BODY_1, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 626 row");
+        let tail = pool
+            .spawn_with_data(STARDUST_DRAGON_TAIL, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 628 row");
+        let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
+        hit(&mut pool, &w, body, &mut npc);
+        assert!(npc.hp < 10_000, "the body lands the first hit");
+        assert_eq!(pool.local_immunity[head * 256], 7, "the write lands on the head");
+        assert_eq!(pool.local_immunity[body * 256], 0, "not the body's own array");
+        let hp = npc.hp;
+        hit(&mut pool, &w, tail, &mut npc);
+        assert_eq!(npc.hp, hp, "the tail is blocked by the head's window");
+        hit(&mut pool, &w, head, &mut npc);
+        assert_eq!(npc.hp, hp, "the head is blocked by the same window");
+    }
+
+    /// H1-9 — the Nail Gun (514) stamps `targetNPC.immune[owner] = 1`
+    /// (`Projectile.cs:13996-13999`), not the generic 10.
+    #[test]
+    fn h1_9_the_nail_gun_stamps_a_one_tick_window() {
+        let w = air();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(NAIL_FRIENDLY, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 514 row");
+        let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
+        hit(&mut pool, &w, slot, &mut npc);
+        assert!(npc.hp < 10_000, "the nail lands");
+        assert_eq!(npc.immune[0], 1, "one-tick window (`:13998`)");
+    }
+
+    /// H1-10 — the Mechanic Wrench (582) applies `immune = 7` and latches
+    /// `ai[0] = 1` with a net update (`Projectile.cs:14040-14048`).
+    #[test]
+    fn h1_10_the_mechanic_wrench_latches_and_uses_seven_ticks() {
+        let w = air();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(MECHANIC_WRENCH, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 582 row");
+        assert_eq!(pool.slots()[slot].ai[0], 0.0, "unlatched");
+        let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
+        hit(&mut pool, &w, slot, &mut npc);
+        let p = &pool.slots()[slot];
+        assert_eq!(npc.immune[0], 7, "the 7-tick window (`:14042`)");
+        assert_eq!(p.ai[0], 1.0, "the latch (`:14045`)");
+        assert!(p.net_update, "the net update (`:14046`)");
+    }
+
+    /// H1-12 — the Influx Waver (451) absorbs its penetrate into `ai[0]`,
+    /// zeroes `ai[1]` and stops the scan (`Projectile.cs:14051-14065`): the
+    /// wave never spends penetrate and hits only one NPC per pass.
+    #[test]
+    fn h1_12_the_influx_waver_absorbs_penetrate_and_stops() {
+        let w = air();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(INFLUX_WAVER, 500.0, 500.0, 0.0, 0.0, 20, 0.0)
+            .expect("the 451 row");
+        assert_eq!(pool.slots()[slot].penetrate, 3, "the row's penetrate 3");
+        let mut npcs = vec![
+            npc_at(NpcKind::Slime, 500.0, 500.0),
+            npc_at(NpcKind::Slime, 500.0, 500.0),
+        ];
+        pool.damage_pve(
+            &w,
+            slot,
+            &mut npcs,
+            None,
+            None,
+            None,
+            &mut tr_core::tile_light::FastRandom::new(7),
+        );
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[0], 3.0, "`ai[0] += penetrate` (`:14055`)");
+        assert_eq!(p.ai[1], 0.0, "`ai[1] = 0` (`:14061`)");
+        assert_eq!(p.penetrate, 3, "the wave never spends penetrate");
+        assert!(npcs[0].hp < 10_000, "the first NPC takes the hit");
+        assert_eq!(npcs[1].hp, 10_000, "`keepIterating = false` stops the scan");
+    }
+
+    /// H1-15 — the 961 Deerclops ice spike's `Damage_EVP` tail
+    /// (`Projectile.cs:14850-14861`): penetrate 1 → inert, else ×0.7.
+    #[test]
+    fn h1_15_the_ice_spike_spends_or_decays_on_the_player() {
+        let w = air();
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut player = crate::player::Player::spawn(&w);
+        player.immune = false;
+        player.immune_time = 0;
+        player.hurt_cd = 0.0;
+        let (pcx, pcy) = player.center();
+        let mut pool = ProjectilePool::new();
+        pool.slots[0] = Projectile {
+            active: true,
+            kind: DEERCLOPS_ICE_SPIKE,
+            friendly: false,
+            damage: 5,
+            penetrate: 1,
+            w: 32.0,
+            h: 32.0,
+            pos: Vec2::new(pcx - 10.0, pcy - 10.0),
+            time_left: 100,
+            ..Default::default()
+        };
+        pool.damage_player(0, Some(&mut player), &mut rng, 0);
+        assert_eq!(pool.slots[0].damage, 0, "penetrate 1 → damage 0");
+        assert_eq!(pool.slots[0].penetrate, -1, "penetrate 1 → −1");
+
+        let mut player2 = crate::player::Player::spawn(&w);
+        player2.immune = false;
+        player2.immune_time = 0;
+        player2.hurt_cd = 0.0;
+        let (pcx2, pcy2) = player2.center();
+        let mut pool2 = ProjectilePool::new();
+        pool2.slots[0] = Projectile {
+            active: true,
+            kind: DEERCLOPS_ICE_SPIKE,
+            friendly: false,
+            damage: 10,
+            penetrate: 3,
+            w: 32.0,
+            h: 32.0,
+            pos: Vec2::new(pcx2 - 10.0, pcy2 - 10.0),
+            time_left: 100,
+            ..Default::default()
+        };
+        pool2.damage_player(0, Some(&mut player2), &mut rng, 0);
+        assert_eq!(pool2.slots[0].damage, 7, "10 × 0.7 truncates to 7");
+        assert_eq!(pool2.slots[0].penetrate, 3, "the else arm does not spend");
+    }
+
+    /// H1-15 — the 435/436/437/682 `penetrate--` (`:14883-14898`) and the
+    /// 681 DD2 bomb's `timeLeft = 0` (`:14891-14894`). The bomb check calls
+    /// the tail directly so the port's non-trap kill convention does not
+    /// mask the `timeLeft` write.
+    #[test]
+    fn h1_15_the_evp_pen_tail_spends_and_detonates() {
+        let w = air();
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        for kind in [435u16, 436, 437, 682] {
+            let mut player = crate::player::Player::spawn(&w);
+            player.immune = false;
+            player.immune_time = 0;
+            player.hurt_cd = 0.0;
+            let (pcx, pcy) = player.center();
+            let mut pool = ProjectilePool::new();
+            pool.slots[0] = Projectile {
+                active: true,
+                kind,
+                friendly: false,
+                damage: 5,
+                penetrate: 4,
+                w: 10.0,
+                h: 10.0,
+                pos: Vec2::new(pcx - 5.0, pcy - 5.0),
+                time_left: 100,
+                ..Default::default()
+            };
+            pool.damage_player(0, Some(&mut player), &mut rng, 0);
+            assert_eq!(pool.slots[0].penetrate, 3, "kind {kind} spends one");
+        }
+        let mut pool = ProjectilePool::new();
+        pool.slots[0] = Projectile {
+            active: true,
+            kind: DD2_BOMB,
+            time_left: 100,
+            ..Default::default()
+        };
+        pool.evp_pen_tail(0);
+        assert_eq!(pool.slots[0].time_left, 0, "the goblin bomb detonates");
     }
 }
 
