@@ -316,6 +316,43 @@ pub(crate) fn emit_liquid_drops_area(
     }
 }
 
+/// J7-1: the glowing-mushroom tree (`treeStyle == 14`, ground kind 70) light
+/// arm. C# `TileDrawing.cs:8122-8134` (top), `:8167-8179` (branch L) and
+/// `:8215-8227` (branch R) are identical:
+/// `n = _rand.Next(28,42) * 0.005 + (270 - Main.mouseTextColor) / 1000`;
+/// `AddLight(x, y, 0.1, 0.2 + n/2, 0.7 + n)` when `tile.color() == 0`, else
+/// `WorldGen.paintColor(tile.color()) / 255` per channel.
+///
+/// The `_rand.Next(28,42)` fires on every DrawTrees pass (the arm is NOT inside
+/// `EmitTreeLeaves`' `_isActiveAndNotPaused` gate); only the `AddLight` call
+/// itself is gated on `!Main.gamePaused` (`Lighting.cs:159`).
+#[allow(clippy::too_many_arguments)]
+fn tree_marker_light(
+    rng: &mut FastRandom,
+    x: i32,
+    y: i32,
+    paint: u8,
+    style: usize,
+    mouse_text_color: u8,
+    emit_effects: bool,
+    tree_lights: &mut Vec<tr_core::lighting::DynamicLight>,
+) {
+    if style != 14 {
+        return;
+    }
+    let n = rng.next_range(28, 42) as f32 * 0.005
+        + (270i32 - mouse_text_color as i32) as f32 / 1000.0;
+    if !emit_effects {
+        return;
+    }
+    let rgb = if paint == 0 {
+        [0.1, 0.2 + n / 2.0, 0.7 + n]
+    } else {
+        tr_core::tile_light::paint_color(paint)
+    };
+    tree_lights.push(tr_core::lighting::DynamicLight { x, y, rgb });
+}
+
 /// `TileDrawing.DrawTrees`: canopy and branch sprites anchored to the transparent
 /// marker tiles of a tree. The pass scans a slightly larger rect than the tile loop
 /// because an 80x80 canopy sticks out above and beside its anchor. The sway is
@@ -337,11 +374,22 @@ pub(crate) fn draw_tree_foliage(
     gore: &mut GorePool,
     // `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:7781-7784`).
     emit_effects: bool,
+    // `Main.mouseTextColor` (`TileDrawing.cs:8124`): the treeStyle-14 glow
+    // pulse. J7-1.
+    mouse_text_color: u8,
+    // J7-1: the `DrawTrees` `Lighting.AddLight` sources, consumed by the next
+    // frame's light compute (the engine's swap, `LightingEngine.cs:228-233`).
+    tree_lights: &mut Vec<tr_core::lighting::DynamicLight>,
     x0: i32,
     y0: i32,
     x1: i32,
     y1: i32,
 ) -> u32 {
+    // `Lighting.AddLight` is skipped while paused (`Lighting.cs:159`) and the
+    // engine keeps its last list, so only rebuild on a live frame.
+    if emit_effects {
+        tree_lights.clear();
+    }
     let fx0 = (x0 - 4).max(0);
     let fx1 = (x1 + 4).min(world.width - 1);
     let fy0 = (y0 - 5).max(0);
@@ -443,6 +491,10 @@ pub(crate) fn draw_tree_foliage(
                         emit_tree_leaves(
                             world, wind, tx, ty, tx, rng, main_rand, gore, emit_effects,
                         );
+                        tree_marker_light(
+                            rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
+                            tree_lights,
+                        );
                     }
                 }
                 tree::TreePart::BranchLeft => {
@@ -462,6 +514,10 @@ pub(crate) fn draw_tree_foliage(
                         emit_tree_leaves(
                             world, wind, tx, ty, tx + 1, rng, main_rand, gore, emit_effects,
                         );
+                        tree_marker_light(
+                            rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
+                            tree_lights,
+                        );
                     }
                 }
                 tree::TreePart::BranchRight => {
@@ -478,6 +534,10 @@ pub(crate) fn draw_tree_foliage(
                         // the left (`TileDrawing.cs:8207-8214`).
                         emit_tree_leaves(
                             world, wind, tx, ty, tx - 1, rng, main_rand, gore, emit_effects,
+                        );
+                        tree_marker_light(
+                            rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
+                            tree_lights,
                         );
                     }
                 }
@@ -763,6 +823,52 @@ mod tests {
     use super::*;
 
     const EPS: f32 = 1e-4;
+
+    /// J7-1: the glowing-mushroom (`treeStyle == 14`) marker light
+    /// (`TileDrawing.cs:8122-8134`): `n = _rand.Next(28,42)*0.005 +
+    /// (270 - mouseTextColor)/1000`, `AddLight(x,y,0.1,0.2+n/2,0.7+n)` for an
+    /// unpainted tile, `WorldGen.paintColor` bytes/255 otherwise. The `_rand`
+    /// roll always fires; `AddLight` only while not paused.
+    #[test]
+    fn the_mushroom_tree_marker_emits_add_light() {
+        // A non-mushroom style neither rolls nor lights.
+        let mut rng = FastRandom::new(7);
+        let mut ref_rng = FastRandom::new(7);
+        let mut lights = Vec::new();
+        tree_marker_light(&mut rng, 10, 20, 0, 13, 225, true, &mut lights);
+        assert!(lights.is_empty());
+        assert_eq!(rng.next_range(0, 1000), ref_rng.next_range(0, 1000));
+
+        // Style 14, unpainted, live: the light lands on the marker cell.
+        let mut rng = FastRandom::new(7);
+        let mut ref_rng = FastRandom::new(7);
+        let n = ref_rng.next_range(28, 42) as f32 * 0.005 + (270.0 - 225.0) / 1000.0;
+        let mut lights = Vec::new();
+        tree_marker_light(&mut rng, 10, 20, 0, 14, 225, true, &mut lights);
+        assert_eq!(lights.len(), 1);
+        let l = lights[0];
+        assert_eq!((l.x, l.y), (10, 20));
+        assert!((l.rgb[0] - 0.1).abs() < EPS, "{:?}", l.rgb);
+        assert!((l.rgb[1] - (0.2 + n / 2.0)).abs() < EPS, "{:?}", l.rgb);
+        assert!((l.rgb[2] - (0.7 + n)).abs() < EPS, "{:?}", l.rgb);
+
+        // Painted: `WorldGen.paintColor(1)` = red (255,0,0)/255.
+        let mut rng = FastRandom::new(7);
+        let mut lights = Vec::new();
+        tree_marker_light(&mut rng, 1, 2, 1, 14, 225, true, &mut lights);
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].rgb, [1.0, 0.0, 0.0]);
+
+        // Paused: `AddLight` is skipped (`Lighting.cs:159`) but the roll still
+        // advances `_rand` (DrawTrees is not inside the emit gate).
+        let mut rng = FastRandom::new(7);
+        let mut ref_rng = FastRandom::new(7);
+        let _ = ref_rng.next_range(28, 42);
+        let mut lights = Vec::new();
+        tree_marker_light(&mut rng, 1, 2, 0, 14, 225, false, &mut lights);
+        assert!(lights.is_empty());
+        assert_eq!(rng.next_range(0, 1000), ref_rng.next_range(0, 1000));
+    }
 
     /// `WorldGen.GetGemTreeFoliageData` / `GetVanityTreeFoliageData` /
     /// `GetAshTreeFoliageData` (`WorldGen.cs:62801-62879`): the style, canopy

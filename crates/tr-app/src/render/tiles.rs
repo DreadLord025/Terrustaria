@@ -56,6 +56,11 @@ pub(crate) struct DrawScratch {
     /// (`LightingEngine.cs:215-225` walks one list; the port concatenates the
     /// two already-swapped source lists here). Rebuilt each world pass.
     pub(crate) all_lights: Vec<tr_core::lighting::DynamicLight>,
+    /// J7-1: the `DrawTrees` `Lighting.AddLight` sources (glowing-mushroom
+    /// treeStyle 14, `TileDrawing.cs:8122-8133` / `:8167-8178` / `:8215-8226`).
+    /// DrawTrees runs after `LightTiles`, so — exactly like the waterfall
+    /// list — the previous frame's sources feed the next light compute.
+    pub(crate) tree_lights: Vec<tr_core::lighting::DynamicLight>,
     /// The waterfall quads walked this frame (`WaterfallManager.draw`), consumed
     /// by the tile pass below.
     pub(crate) waterfall_quads: Vec<tr_core::waterfall::WaterfallDraw>,
@@ -674,6 +679,9 @@ pub(crate) fn draw_tiles(
     scratch.all_lights.clear();
     scratch.all_lights.extend_from_slice(&scratch.waterfall_lights);
     scratch.all_lights.extend_from_slice(entity_lights.visible());
+    // J7-1: the tree-canopy sources `DrawTrees` emitted last frame
+    // (`TileDrawing.cs:8122-8133`).
+    scratch.all_lights.extend_from_slice(&scratch.tree_lights);
     // S1-E-19: in the legacy modes the frame pass already ran the legacy
     // engine's `ProcessArea` and published its presented colours into this
     // map (`Lighting.LightTiles`, `Main.cs:62145`); the modern blur compute
@@ -687,7 +695,9 @@ pub(crate) fn draw_tiles(
             y1,
             params,
             &scratch.all_lights,
-            waterfall.lights_key() ^ entity_lights.key().rotate_left(17),
+            waterfall.lights_key()
+                ^ entity_lights.key().rotate_left(17)
+                ^ crate::entity_lights::lights_key(&scratch.tree_lights).rotate_left(31),
         );
     }
     let light_ms = t_light.elapsed().as_secs_f32() * 1000.0;
@@ -2517,6 +2527,11 @@ pub(crate) fn draw_tiles(
             main_rand,
             gore,
             emit_effects,
+            // J7-1: `Main.mouseTextColor` feeds the treeStyle-14 light pulse
+            // (`TileDrawing.cs:8124`), and the sources ride the scratch list
+            // the next light compute consumes.
+            params.mouse_text_color,
+            &mut scratch.tree_lights,
             x0,
             y0,
             x1,
