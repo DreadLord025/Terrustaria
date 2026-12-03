@@ -312,8 +312,8 @@ impl App {
     /// visible would show both (and put the arrow in F11 screenshots). The
     /// fullscreen map also keeps it hidden (`Main.cs:56037-56040`,
     /// `:62160-62164`).
-    fn in_world_os_cursor_hidden(&self) -> bool {
-        self.menu.is_none() && self.front.is_none() && !crate::env::no_hud()
+    fn in_world_os_cursor_hidden(&self, no_hud: bool) -> bool {
+        self.menu.is_none() && self.front.is_none() && !no_hud
     }
 
     fn frame_shared_setup(&mut self, dt: f32) -> (Vec2, f32) {
@@ -351,7 +351,7 @@ impl App {
         // pointer is hidden exactly while that draw runs and restored on the
         // mouse-driven screens; the C# read of `Main.instance.IsMouseVisible`
         // itself is focus-only (`FocusHelper.cs:160-163`), not fullscreen-only.
-        let in_world_cursor = self.in_world_os_cursor_hidden();
+        let in_world_cursor = self.in_world_os_cursor_hidden(crate::env::no_hud());
         // `FocusHelper.UpdateFocus` hides the OS pointer only while the window
         // is the selected application (`:152-163`); unfocused it comes back
         // (`:156`). The front arm keeps that focus gate (the in-world arm's
@@ -819,13 +819,13 @@ mod tests {
         let mut app = in_world_app();
         app.hide_ui = true;
         assert!(
-            app.in_world_os_cursor_hidden(),
+            app.in_world_os_cursor_hidden(false),
             "F11 must keep the OS arrow hidden"
         );
         app.hide_ui = false;
-        assert!(app.in_world_os_cursor_hidden());
+        assert!(app.in_world_os_cursor_hidden(false));
         app.front = Some(FrontScreen::CharSelect);
-        assert!(!app.in_world_os_cursor_hidden(), "front screens restore it");
+        assert!(!app.in_world_os_cursor_hidden(false), "front screens restore it");
     }
 
     /// The world-branch sequence, transcribed from the C#:
