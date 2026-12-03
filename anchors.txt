@@ -3109,3 +3109,10 @@ crates/tr-app/src/app/mod.rs|pub(crate) fn hud_ui_scale|K10-6 review P1 - the lo
 crates/tr-app/src/ui/mod.rs|Main.DrawPendingMouseText|K10-6 review P2 - the pending mouse-text tail cursor (drawn over tooltips/boss bar) plus the fancy-UI re-paint
 crates/tr-app/src/app/loop.rs|pub(crate) fn interface_space|e1 final confirm - the shared front/hud logical space the achievements overlay (front DrawMenu vs in-world IngameFancyUI) reads for click/scroll/goto
 crates/tr-app/src/map.rs|pub fn overlay_icon_scale|e1 final confirm - the style-2 icon num37 from the physical mapOverlayScale (C# *UIScale is the scaled batch), not the divided num5
+crates/tr-app/src/render/entities.rs|// The Goldfish (55) and Piranha (58) have NO NPCAddHeight arm|J3-1 - NPCAddHeight 87-92 -> 56, Goldfish/Piranha -> 0
+crates/tr-app/src/render/entities.rs|fn npc_rotation_origin|J3-3 - the halfSize rotation pivot (107/77/21/+4/+8 + the MoonLord dedicated origins)
+crates/tr-app/src/npc/data.rs|pub fn hide_default|J3-4 - NPC.hide SetDefaults rows (396/397/398/401/548; 492 documented omission)
+crates/tr-app/src/render/entities.rs|pub(crate) enum NpcDrawPass|J3-4 - the NPC draw-cache layers (MoonMoon / BehindNonSolid / hide)
+crates/tr-app/src/render/tiles.rs|draw_phase("npcs_moon_moon")|J3-4 - the MoonMoon cache before the walls (Main.cs:63271)
+crates/tr-app/src/render/tiles.rs|draw_phase("npcs_behind_non_solid")|J3-4 - the BehindNonSolidTiles cache for 548 (Main.cs:63279)
+crates/tr-app/src/render/wire_kite.rs|let mut num246 = 0.0f32|J9-1 - the wire-kite ghost channel-mix counter starts at 0 (Main.cs:31632)

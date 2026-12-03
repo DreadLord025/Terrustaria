@@ -13,8 +13,8 @@
 //!
 //! The colour mix (`:31629-31658`) is XNA byte arithmetic: `num246`
 //! starts at 0 (`Main.cs:31632` `float num246 = 0f;`) and increments
-//! BEFORE each enabled channel (Red, Blue, Green, in THAT order), each —
-//! in THAT order), each `Lerp(color47, channelColor, 1f / num246)`; the
+//! BEFORE each enabled channel in the order Red, Blue, Green, each
+//! `Lerp(color47, channelColor, 1f / num246)`; the
 //! Yellow lerp uses `1f / (num246 + 1f)` WITHOUT incrementing (verbatim
 //! quirk). `color47.A = 0` at the end (`:31657`) — the C# batch is
 //! `BlendState.AlphaBlend` (premultiplied `One, OneMinusSrcAlpha`,

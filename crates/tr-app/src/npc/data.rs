@@ -9176,11 +9176,16 @@ impl NpcKind {
         )
     }
 
-    /// `NPC.hide` (`NPC.cs:6519`, the `SetDefaults` rows at `:14098`/
-    /// `:14116`/`:14138`/`:14173` for the Moon Lord parts and `:16010` for
-    /// the Eternia Crystal): hidden in the normal `DrawNPCs` passes. The
-    /// Moon Lord trio is drawn by `DrawCacheNPCsMoonMoon` before the walls
-    /// (`Main.cs:63271`); the 548 crystal by
+    /// `NPC.hide` (`NPC.cs:6519`) static `SetDefaults` rows. The C# has SIX:
+    /// `:14098`/`:14116`/`:14138`/`:14173` (the Moon Lord 396/397/398/401),
+    /// `:14663` (the Flying Dutchman Cannon 492) and `:16010` (the Eternia
+    /// Crystal 548). This port models five of them. 492 is deliberately
+    /// omitted: C# draws it INSIDE the 491 ship arm (`Main.cs:24684-24688`),
+    /// while the port draws it through its own dedicated arm, so hiding it
+    /// here would erase the sprite (moving it into the 491 arm is a
+    /// follow-up, docs/ANALYSIS.md).
+    /// The Moon Lord trio is drawn by `DrawCacheNPCsMoonMoon` before the
+    /// walls (`Main.cs:63271`); the 548 crystal by
     /// `DrawCacheNPCsBehindNonSolidTiles` (`Main.cs:63279`); the 401 leech
     /// blob has no draw arm at all. The AI-driven `hide` rows (421
     /// `ai[0] == 5` and 415 while its rider 416 exists) are not modelled

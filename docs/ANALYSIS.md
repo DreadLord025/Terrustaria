@@ -94364,3 +94364,39 @@ pitched 8/9 cues on the `UpdateNPCs` stream after the arm. The predicate and the
 real body share the same world state within the tick, so the branch result
 matches the applied mutation.
 
+
+
+## The NPC draw-cache layers + hide (j-render-npc, J3-3/J3-4, 2026-12-03)
+
+Ported:
+- `NPC.hide` static `SetDefaults` rows 396/397/398/401 (`NPC.cs:14098/14117/14138/14174`)
+  and 548 (`:16010`) through `NpcKind::hide_default`; `Npc::hide` is set by the
+  ctor and refreshed by `set_kind`.
+- The cache order (`Main.cs:63265-63308`): `DrawCacheNPCsMoonMoon` (core 398 +
+  both 397 hands + 396 head, the `CacheNPCDraws` all-parts-found search
+  `:38090-38131`) before the walls; `DrawCacheNPCsBehindNonSolidTiles` (548)
+  after the walls and before the non-solid tiles; the normal `DrawNPCs` passes
+  last. `NpcDrawPass` selects the bucket; MoonMoon membership uses the port's
+  `carrier_uid` link to the core.
+- The `halfSize` rotation pivot (`npc_rotation_origin`): the generic XNA
+  `origin = halfSize` (frame centre, with the C# overrides 4/125/126 = 107,
+  264 = 21, 63/64/103 = +4, 69 = +8) plus the dedicated MoonLord head
+  (191,130), hand (120,180 / width-120,180) and free-eye (40,40) origins.
+
+Deliberate residuals (not regressions):
+- 421/415 dynamic hide is not modelled: `421.hide = ai[0] == 5`
+  (`NPC.cs:37195`) should draw in `DrawCacheNPCsOverPlayers`
+  (`Main.cs:38127-38131`, over the player), and 415 is hidden while its rider
+  416 exists (`NPC.cs:58424-58429`). Both still draw in the normal front pass
+  (as before); the OverPlayers layer is a separate follow-up (J3-12/J3-4).
+- 492 FlyingDutchmanCannon has `hide = true` in C# (`NPC.cs:14663`) and is
+  drawn inside the 491 ship arm (`Main.cs:24684-24688`). The port draws 492
+  through its own arm, so `hide_default` omits it on purpose; moving it into
+  the 491 arm is a follow-up.
+- The chunk-capture path (`capture_entities.rs`) uses
+  `NpcDrawPass::CaptureBehind/CaptureFront`, which ignore `hide` and the cache
+  layers and keep the pre-J3-4 buckets; the main frame path owns the layer
+  order.
+- `NpcKind::behind_tiles` has no 398 row although C# sets `behindTiles = true`
+  (`NPC.cs:14137`); 398 is always `hide`, so the normal passes are unaffected
+  (only the capture buckets / a future `DrawNPCs(true)` parity would see it).

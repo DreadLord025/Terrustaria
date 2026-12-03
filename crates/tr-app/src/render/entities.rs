@@ -1628,8 +1628,10 @@ fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
         NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => Some(107.0),
         // `:23077` - the Plantera head's absolute 77.
         NpcKind::Plantera => Some(77.0),
-        // `:23082` - the Golem head's absolute 21 (types 246/249 = 264).
-        NpcKind::GolemHead | NpcKind::GolemHeadFree => Some(21.0),
+        // `:23087-23090` - type 264 (PlanterasTentacle) `halfSize.Y = 21`.
+        // NB: 246/249 (GolemHead/GolemHeadFree) are NOT in the C# switch
+        // (`Main.cs:23048-23100`), so they keep the frame centre.
+        NpcKind::PlanterasTentacle => Some(21.0),
         // `:23070` - the 63/64/103 jellyfish's halfSize.Y += 4
         // (`BlueJellyfish`/`PinkJellyfish`/`GreenJellyfish`).
         NpcKind::BlueJellyfish | NpcKind::PinkJellyfish | NpcKind::GreenJellyfish => {
@@ -1766,8 +1768,14 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // `:23077-23091` — the `num47` adds of the same switch.
         Plantera => num47 += 26.0,
         BrainOfCthulhu => num47 += 50.0 * n.scale,
-        // `:23086` — the Golem head's `num47 += 16`.
-        GolemHead | GolemHeadFree => num47 += 16.0,
+        // `:23087-23090` - type 264 (PlanterasTentacle) `num47 += 2`.
+        PlanterasTentacle => num47 += 2.0,
+        // `:23094-23096` - type 268 (IchorSticker) `num47 += 16`. NB: the
+        // old `GolemHead | GolemHeadFree` arm was a mis-key; 246/249 have
+        // no `num47` row.
+        IchorSticker => num47 += 16.0,
+        // `:23097-23099` - type 288 (DungeonSpirit) `num47 += 6`.
+        DungeonSpirit => num47 += 6.0,
         // `:23214-23243` — the DD2 support group's `num47` OVERWRITES: the
         // javelineers' -8, the bombers' -5, the kobold walkers' -4 and the
         // Wither Beasts' -3. (The drakins' -2 and the goblin attackers' own
@@ -9387,8 +9395,9 @@ mod anchor_tests {
     /// J3-3: `halfSize` is the rotation PIVOT, not an anchor shift. The
     /// C# starts at the sheet frame centre and overrides some kinds: EoC
     /// 107 over its 166-px row's 83, the Twins 107 over 200's 100,
-    /// Plantera 77 over the real 154-px row's 77 (no pivot change), the
-    /// Golem head 21, the jellyfish +4 and the Antlion +8.
+    /// Plantera 77 over the real 154-px row's 77 (no pivot change),
+    /// PlanterasTentacle (264) 21 (NOT the Golem head: 246/249 have no
+    /// override), the jellyfish +4 and the Antlion +8.
     #[test]
     fn the_half_size_override_sets_the_rotation_pivot() {
         let eoc = bare(NpcKind::EyeOfCthulhu);
@@ -9396,11 +9405,23 @@ mod anchor_tests {
         assert_eq!(npc_rotation_origin(&eoc, 166.0, [110.0, 166.0]), [55.0, 107.0]);
         assert_eq!(boss_half_size(NpcKind::Retinazer, 200.0), Some(107.0));
         assert_eq!(boss_half_size(NpcKind::Plantera, 154.0), Some(77.0));
-        assert_eq!(boss_half_size(NpcKind::GolemHead, 118.0), Some(21.0));
-        assert_eq!(boss_half_size(NpcKind::GolemHeadFree, 138.0), Some(21.0));
+        // `case 264` is PlanterasTentacle; 246/249 (Golem heads) are absent
+        // from `Main.cs:23048-23100`.
+        assert_eq!(boss_half_size(NpcKind::PlanterasTentacle, 34.0), Some(21.0));
+        assert_eq!(boss_half_size(NpcKind::GolemHead, 118.0), None);
+        assert_eq!(boss_half_size(NpcKind::GolemHeadFree, 138.0), None);
+        let tent = bare(NpcKind::PlanterasTentacle);
+        assert_eq!(npc_rotation_origin(&tent, 34.0, [34.0, 34.0]), [17.0, 21.0]);
+        let golem = bare(NpcKind::GolemHead);
+        assert_eq!(npc_rotation_origin(&golem, 118.0, [112.0, 118.0]), [56.0, 59.0]);
         assert_eq!(boss_half_size(NpcKind::BlueJellyfish, 42.0), Some(25.0));
         assert_eq!(boss_half_size(NpcKind::Antlion, 24.0), Some(20.0));
         assert_eq!(boss_half_size(NpcKind::Slime, 48.0), None);
+        // The `case 264/268/288` `num47` rows.
+        assert_eq!(npc_anchor_nudge(&tent), 2.0, "264 num47 += 2");
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::IchorSticker)), 16.0, "268 num47 += 16");
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DungeonSpirit)), 6.0, "288 num47 += 6");
+        assert_eq!(npc_anchor_nudge(&golem), 0.0, "246 has no row");
         // The default pivot is the frame centre.
         let s = bare(NpcKind::Slime);
         assert_eq!(npc_rotation_origin(&s, 48.0, [32.0, 48.0]), [16.0, 24.0]);
@@ -9769,6 +9790,13 @@ mod hide_layer_tests {
             assert!(!kind.hide_default(), "{kind:?}: visible");
             assert!(!mk(kind, 1).hide, "{kind:?}: ctor default false");
         }
+        // The C# has a sixth `hide = true` row (492, `NPC.cs:14663`), but
+        // the port draws 492 through its own arm instead of inside the 491
+        // ship arm, so hiding it would erase it (docs/ANALYSIS.md).
+        assert!(
+            !NpcKind::FlyingDutchmanCannon.hide_default(),
+            "492 has the C# hide row but is drawn by its own port arm"
+        );
     }
 
     /// J3-4: `Main.cs:38090-38131` - the Moon Moon list needs an active
