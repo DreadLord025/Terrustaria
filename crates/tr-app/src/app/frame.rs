@@ -920,7 +920,14 @@ mod tests {
         // (`:62256`) → the dropped items (`:62278`).
         assert_eq!(
             draw_phase_calls(tiles),
-            ["npcs_behind_tiles", "npcs", "player", "items"],
+            [
+                "npcs_moon_moon",
+                "npcs_behind_non_solid",
+                "npcs_behind_tiles",
+                "npcs",
+                "player",
+                "items"
+            ],
             "the entities must follow Main.cs:62249-62326"
         );
         // The frame's draw passes: the sky (`:62080`) → the world pass

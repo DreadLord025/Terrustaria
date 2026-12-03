@@ -87,7 +87,8 @@ pub(crate) fn draw_capture_mid_entities(
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         crate::render::entities::draw_npcs(
             r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
-            camera, 1.0, screen, true,
+            camera, 1.0, screen,
+            crate::render::entities::NpcDrawPass::CaptureBehind,
             // No empress/party/glow context exists for the chunk render.
             None,
             None,
@@ -176,7 +177,8 @@ pub(crate) fn draw_capture_entity_tail(
         }
         crate::render::entities::draw_npcs(
             r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
-            camera, 1.0, screen, false,
+            camera, 1.0, screen,
+            crate::render::entities::NpcDrawPass::CaptureFront,
             // No empress/party/glow context exists for the chunk render.
             None,
             None,
