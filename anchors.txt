@@ -3098,3 +3098,14 @@ crates/tr-app/src/net.rs|pub struct BlockChest|L7-3/L7-4 - the 10 TileBlock ches
 crates/tr-app/src/net.rs|pub struct PlayLegacySound|L7-9 - the 132 PlayLegacySound NetSoundInfo codec (position, SoundByIndex key, gated style/volume/pitch)
 crates/tr-app/src/app/netmodules.rs|pub const BANNERS|L7-10 - NetModule ids 11-14 (banners / crafting requests / leashed entities / unbreakable-wall scan) wire bodies + dispatch
 crates/tr-app/src/app/net_player_sync.rs|pub(crate) fn stealth_hit_reset|L6-13 - the unconditional 3106 stealth-hit 84 send (Player.cs:44134-44141/44469-44476)
+crates/tr-app/src/ui/mod.rs|interact_icon::draw(|K10-1 - the layer-40 interact icon is a single pass (the inline duplicate dropped + the HoveringOverAnNPC/mouseInterface gate applied)
+crates/tr-app/src/ui/mod.rs|if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override)|K10-2 - the cursor (layer 36) precedes the carried mouse item (layer 38)
+crates/tr-app/src/ui/mod.rs|// K10-3: the selected-item name|K10-3 - the selected-item name draws once (the duplicate post-journey block dropped)
+crates/tr-app/src/ui/mod.rs|chrome::draw_defense_counter(r, lookups, dx, dy, defense, 0.85)|K10-4 - the defence shield reads Player.stat_defense instead of a literal 0
+crates/tr-app/src/ui/resources.rs|ui_heart2|K10-5 - the gold Heart2 Life-Fruit hearts (ClassicPlayerResourcesDisplaySet.cs:112-119)
+crates/tr-render/src/sprite.rs|pub fn ui_scale_globals|K10-6 - Main.UIScale transforms the HUD/interface and minimap ranges (globals zoom=S, cam=screen/2S; scaled clip)
+crates/tr-app/src/app/frame/draw.rs|// K10-7: the vanilla|K10-7 - the cursor is re-painted after the fancy-UI overlays and layer-13 popups
+crates/tr-app/src/app/mod.rs|pub(crate) fn hud_ui_scale|K10-6 review P1 - the logical HUD input space (SetZoom_UI pointer/screen, fractional hud_pointer) drives every in-world HUD hit test and main_m_h
+crates/tr-app/src/ui/mod.rs|Main.DrawPendingMouseText|K10-6 review P2 - the pending mouse-text tail cursor (drawn over tooltips/boss bar) plus the fancy-UI re-paint
+crates/tr-app/src/app/loop.rs|pub(crate) fn interface_space|e1 final confirm - the shared front/hud logical space the achievements overlay (front DrawMenu vs in-world IngameFancyUI) reads for click/scroll/goto
+crates/tr-app/src/map.rs|pub fn overlay_icon_scale|e1 final confirm - the style-2 icon num37 from the physical mapOverlayScale (C# *UIScale is the scaled batch), not the divided num5

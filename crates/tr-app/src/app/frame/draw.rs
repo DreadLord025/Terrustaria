@@ -271,9 +271,42 @@ impl App {
             // lays out on the logical grid, and the physical pointer divides
             // back into it. `screen` here is the renderer's logical backbuffer
             // (already the chosen internal resolution while fullscreen).
-            let ui_scale = self.front_ui_scale();
+            let is_front = self.menu.is_some() || self.front.is_some();
+            // The fullscreen map lays out in physical pixels (it is a
+            // separate `UIScaleMatrix` run, ANALYSIS "UI scale"); the HUD and
+            // its overlays only ride `Main.UIScale` while the map is shut.
+            let fullscreen_map_open = self.map.as_ref().is_some_and(|m| m.open);
+            // K10-6: in-world the HUD lays out on the `Main.UIScale` logical
+            // grid (`PlayerInput.SetZoom_UI`'s `screenWidth/Height =
+            // original / UIScale`); the renderer scales the UI/map ranges by
+            // the same factor. The front end keeps its own `front_ui_scale`
+            // + `screen_override` path.
+            let ui_scale = if is_front {
+                self.front_ui_scale()
+            } else if fullscreen_map_open {
+                1.0
+            } else {
+                self.settings.applied_ui_scale(screen.x, screen.y)
+            };
             let ui_screen = screen / ui_scale;
-            let ui_mouse = self.front_pointer();
+            let ui_mouse = if crate::env::mouse_pin().is_some() {
+                self.mouse_pos
+            } else {
+                self.mouse_pos / ui_scale
+            };
+            // K10-7: the fancy-UI overlays (achievements / debug) are drawn
+            // AFTER the HUD and re-paint the cursor over them; only then is
+            // the layer-36 cursor suppressed and the tail pass emitted. In
+            // normal play the cursor stays at layer 36, under the carried
+            // mouse item (layer 38, K10-2).
+            let fancy_ui_open = self.achievements_open
+                || self.debug_commands_open
+                || self.debug_loadouts_open;
+            // K10-6 review P2: `Player.mouseInterface` includes the open
+            // inventory/chest/bank/craft panels, not only the closed hotbar.
+            // Snapshot it before the field destructure (a whole-`self` call
+            // cannot run inside the borrow region).
+            let mouse_interface_now = self.mouse_interface_now();
             // S1-G-13: `Main.Draw`'s `EnsureRenderTargetContent` head call
             // (`Main.cs:61644`, `:58152-58158`) — allocate/refresh the
             // render-target family (`Main.InitTargets`, `:58160-58216`)
@@ -579,6 +612,29 @@ impl App {
                 } = self;
 
                 if let (Some(gpu), Some(renderer)) = (gpu.as_ref(), renderer.as_mut()) {
+                    // K10-6: the UI/map ranges ride `Main.UIScale` for the
+                    // in-world HUD; the minimap's tile/backdrop ranges are
+                    // part of that HUD, the fullscreen map is not (it keeps
+                    // the physical coordinate space, a separate unit).
+                    let fullscreen_map_now = map.as_ref().is_some_and(|m| m.open);
+                    renderer.set_ui_scale(if is_front || fullscreen_map_now {
+                        1.0
+                    } else {
+                        ui_scale
+                    });
+                    let minimap_scaled = !is_front
+                        && settings.map_enabled
+                        && map.as_ref().is_some_and(|m| !m.open && m.map_ready)
+                        && self.map_style == 1;
+                    // K10-6 review P2: the style-2 overlay branch now lays out
+                    // on the same logical grid, so its tile/backdrop batches
+                    // must ride the scaled UI transform too (the icons already
+                    // do); otherwise tiles stay physical while icons scale.
+                    let overlay_scaled = !is_front
+                        && settings.map_enabled
+                        && map.as_ref().is_some_and(|m| !m.open && m.map_ready)
+                        && self.map_style == 2;
+                    renderer.set_map_ui_scale(minimap_scaled || overlay_scaled);
                     // `Main.PreDrawMenu`'s logical grid was computed before the
                     // field destructure (`ui_screen` / `ui_scale`).
                     // `TR_DAY` overrides the time of day (0 = midnight, 1 = noon) so a
@@ -3310,6 +3366,11 @@ impl App {
                         && !self.bestiary_open
                         && self.map_style == 1
                     {
+                        // K10-6: the minimap is interface layer 16 under
+                        // `Main.UIScaleMatrix`; lay it out on the logical grid
+                        // and read the logical pointer. The renderer scales its
+                        // `ui`/`map`/`map_back` ranges by the same factor.
+                        let screen = ui_screen;
                         if let Some(m) = map.as_ref().filter(|m| m.map_ready) {
                             // `Main.DrawMap`'s second gate (`Main.cs:55283`):
                             // `!Main.mapEnabled || !Main.mapReady` — no map
@@ -3365,7 +3426,7 @@ impl App {
                                     near_pylon,
                                     map: Some(m),
                                     team_based_spawns,
-                                    mouse: self.mouse_pos,
+                                    mouse: ui_mouse,
                                     map_fullscreen: false,
                                     pylon_tile: m.pylon_tile,
                                     screen,
@@ -3420,7 +3481,7 @@ impl App {
                                 Some(mm_panel),
                                 misc_scale,
                                 num46 * map_scale,
-                                self.mouse_pos,
+                                ui_mouse,
                             );
                             let golf_ball = self.golf_state.last_hit_golf_ball().and_then(|stored| {
                                 let live = projectiles.slots().get(stored.who_am_i).map(|q| {
@@ -3445,7 +3506,7 @@ impl App {
                                 &crate::map_player_icons::MiscIconInputs {
                                     player: player.as_ref(),
                                     golf_ball,
-                                    mouse: self.mouse_pos,
+                                    mouse: ui_mouse,
                                 },
                                 misc_top_left,
                                 misc_offset,
@@ -3497,7 +3558,7 @@ impl App {
                                     // `b/255` (`Main.cs:55709` → the live
                                     // minimap alpha, D17 — research/140 §8.3).
                                     alpha: m.minimap_alpha,
-                                    mouse: self.mouse_pos,
+                                    mouse: ui_mouse,
                                     global_time: anim_time % 3600.0,
                                 },
                             );
@@ -3559,7 +3620,7 @@ impl App {
                                         if crate::map_player_icons::minimap_death_gate(dp, mm_panel)
                                             && crate::map_player_icons::draw_death_marker(
                                                 // `White * b/255` (`:55754`, D17).
-                                                renderer, lookups, dp, mm_hs, m.minimap_alpha, self.mouse_pos,
+                                                renderer, lookups, dp, mm_hs, m.minimap_alpha, ui_mouse,
                                                 // `:55755-55758`: the minimap
                                                 // inline copy's extra -4/-4
                                                 // hover shift (W4-f29 F5).
@@ -3607,7 +3668,7 @@ impl App {
                                     draw_player_map_icon(renderer, player_assets, &pp, pin, mm_hs, border, m.minimap_alpha);
                                     // `:55730-55740`: the peer hover rect.
                                     let hr = crate::map_player_icons::head_hover_rect(pin, mm_hs);
-                                    if crate::map_player_icons::hover_inclusive(hr, self.mouse_pos) {
+                                    if crate::map_player_icons::hover_inclusive(hr, ui_mouse) {
                                         pin_hover = Some(rp.name.clone());
                                     }
                                 }
@@ -3627,8 +3688,8 @@ impl App {
                                 crate::ui::text::hud_text(
                                     renderer,
                                     lookups,
-                                    self.mouse_pos.x + 12.0,
-                                    self.mouse_pos.y + 12.0,
+                                    ui_mouse.x + 12.0,
+                                    ui_mouse.y + 12.0,
                                     0.85,
                                     [1.0; 4],
                                     &t,
@@ -3642,7 +3703,7 @@ impl App {
                                         renderer,
                                         lookups,
                                         self.revenge_markers[i].coins_value,
-                                        self.mouse_pos,
+                                        ui_mouse,
                                         num46 * map_scale,
                                     );
                                 }
@@ -3685,20 +3746,13 @@ impl App {
                             // in the prepare block above; the tile pass tints
                             // `(byte)(255*mapOverlayAlpha)` (`:55568`).
                             let (overlay_offset, num5, alpha) =
-                                m.draw_overlay(renderer, world, screen, view_center);
-                            // `Main.cs:55619-55625`: the icon draw scale
-                            // `num37 = (num5*0.2*2+1)/3` capped at 1, then
-                            // `*= Main.UIScale`. The layer walk is the SAME
-                            // `MapIcons.Draw` as the fullscreen/minimap arms
-                            // at the overlay transform: `mapPosition =
-                            // Vector2.Zero`, no clip (`null`), `b` opacity.
-                            // The `:55626-55694` icon block below is the f29
-                            // tip's overlay pick inserted INTO this re-folded
-                            // branch (research/84 §10.3 step 2 / research/140
-                            // §11.1) — never a second tile pass, num37 walk
-                            // or hover tail.
-                            let num37 = ((num5 * 0.2 * 2.0 + 1.0) / 3.0).min(1.0)
-                                * settings.applied_ui_scale(screen.x, screen.y);
+                                m.draw_overlay(renderer, world, ui_screen, view_center, ui_scale);
+                            // `Main.cs:55619-55624`: `num37` is computed from
+                            // the PHYSICAL `mapOverlayScale` then `*= UIScale`.
+                            // In this logical/scaled batch the `*S` is the
+                            // renderer's, so the base uses `m.overlay_scale`
+                            // (review confirm P3: `num5` is already `/S`).
+                            let num37 = map::overlay_icon_scale(m.overlay_scale);
                             let digtoise =
                                 crate::map_layers::digtoise_marker(player.as_ref(), projectiles);
                             let near_pylon = player.as_ref().is_some_and(|p| {
@@ -3729,10 +3783,10 @@ impl App {
                                     near_pylon,
                                     map: Some(m),
                                     team_based_spawns,
-                                    mouse: self.mouse_pos,
+                                    mouse: ui_mouse,
                                     map_fullscreen: false,
                                     pylon_tile: (-1, -1),
-                                    screen,
+                                    screen: ui_screen,
                                     left_press: false,
                                 },
                                 [0.0, 0.0],
@@ -3757,7 +3811,7 @@ impl App {
                                 None,
                                 num5,
                                 num37,
-                                self.mouse_pos,
+                                ui_mouse,
                             );
                             let ov_golf_ball = self.golf_state.last_hit_golf_ball().and_then(|stored| {
                                 let live = projectiles.slots().get(stored.who_am_i).map(|q| {
@@ -3782,7 +3836,7 @@ impl App {
                                 &crate::map_player_icons::MiscIconInputs {
                                     player: player.as_ref(),
                                     golf_ball: ov_golf_ball,
-                                    mouse: self.mouse_pos,
+                                    mouse: ui_mouse,
                                 },
                                 [0.0, 0.0],
                                 overlay_offset,
@@ -3800,7 +3854,7 @@ impl App {
                                     renderer,
                                     lookups,
                                     self.revenge_markers[i].coins_value,
-                                    self.mouse_pos,
+                                    ui_mouse,
                                     num37,
                                 );
                             }
@@ -3811,7 +3865,7 @@ impl App {
                                 renderer,
                                 lookups,
                                 npcs,
-                                map::map_origin(m.pos, num5, screen),
+                                map::map_origin(m.pos, num5, ui_screen),
                                 &crate::map_npc_icons::NpcIconView {
                                     map_position: [0.0, 0.0],
                                     sub_offset: [0.0, 0.0],
@@ -3819,7 +3873,7 @@ impl App {
                                     map_scale: num5,
                                     head_scale: num37,
                                     alpha,
-                                    mouse: self.mouse_pos,
+                                    mouse: ui_mouse,
                                     global_time: anim_time % 3600.0,
                                 },
                             );
@@ -3837,7 +3891,7 @@ impl App {
                             };
                             let ov_local_team = player.as_ref().map_or(0, |p| p.team);
                             let ov_local_hostile = player.as_ref().is_some_and(|p| p.hostile);
-                            let ov_origin = map::map_origin(m.pos, num5, screen);
+                            let ov_origin = map::map_origin(m.pos, num5, ui_screen);
                             let mut ov_death_hover: Option<String> = None;
                             for rp in remote_players.values() {
                                 if !crate::map_player_icons::player_map_icon_can_be_seen(
@@ -3878,7 +3932,7 @@ impl App {
                                             [10.0 * num5, 10.0 * num5],
                                         );
                                         if crate::map_player_icons::draw_death_marker(
-                                            renderer, lookups, dp, num37, alpha, self.mouse_pos,
+                                            renderer, lookups, dp, num37, alpha, ui_mouse,
                                             true,
                                         ) {
                                             if let Some(t) = p.last_death_time {
@@ -3904,8 +3958,8 @@ impl App {
                                 crate::ui::text::hud_text(
                                     renderer,
                                     lookups,
-                                    self.mouse_pos.x + 12.0,
-                                    self.mouse_pos.y + 12.0,
+                                    ui_mouse.x + 12.0,
+                                    ui_mouse.y + 12.0,
                                     0.85,
                                     [1.0; 4],
                                     &t,
@@ -4027,13 +4081,13 @@ impl App {
                             // (the destructure holds `renderer`/`lookups` —
                             // a whole-`self` method call would conflict).
                             let over_ui_slot = crate::app::clicks::slot_at_mouse_fields(
-                                self.mouse_pos,
+                                ui_mouse,
                                 self.inventory_open,
                                 &self.hotbar_scales,
                             )
                             .is_some()
                                 || crate::app::clicks::coin_ammo_at_mouse_fields(
-                                    self.mouse_pos,
+                                    ui_mouse,
                                     self.inventory_open,
                                     self.bestiary_open,
                                     lookups.ui_back.map_or(52.0, |b| b.width as f32),
@@ -4041,8 +4095,8 @@ impl App {
                                 .is_some()
                                 || self.wires_radial.hovering;
                             let inp = ui::wires_ui::RadialInputs {
-                                mouse: self.mouse_pos,
-                                screen,
+                                mouse: ui_mouse,
+                                screen: ui_screen,
                                 held_kind: held.kind,
                                 held_count: held.count,
                                 dead: player.as_ref().is_some_and(|p| p.dead),
@@ -4204,8 +4258,8 @@ impl App {
                                 lookups,
                                 p,
                                 &ui::builder_toggles::ToggleInputs {
-                                    mouse: self.mouse_pos,
-                                    screen,
+                                    mouse: ui_mouse,
+                                    screen: ui_screen,
                                     left_press: self.mine_down && !self.mine_prev_down,
                                     inventory_open: self.inventory_open,
                                     pulse: ui::UiPulse {
@@ -4252,7 +4306,7 @@ impl App {
                         // (`AutoHide`'s `CanScroll` gate, `:105`).
                         if self.crafting_open {
                             let cl = ui::crafting::layout(
-                                screen,
+                                ui_screen,
                                 ui::crafting::title_width_for(lookups),
                                 false,
                             );
@@ -4269,7 +4323,7 @@ impl App {
                                         &cl,
                                         craft_shown.len(),
                                         offset,
-                                        self.mouse_pos.y,
+                                        ui_mouse.y,
                                     );
                                 }
                                 let handle = ui::panel::scrollbar_handle_at(
@@ -4278,7 +4332,7 @@ impl App {
                                     content_h,
                                     self.craft_scroll,
                                 );
-                                let hovering = ui::in_rect(self.mouse_pos, handle);
+                                let hovering = ui::in_rect(ui_mouse, handle);
                                 if hovering && !self.craft_scroll_hover {
                                     self.audio.play("Menu_Tick"); // `:119`
                                 }
@@ -4324,8 +4378,8 @@ impl App {
                             && !journey_menu_enabled;
                         if self.crafting_open {
                             let nearby_hover = ui::crafting::nearby_toggle_hit(
-                                screen,
-                                self.mouse_pos,
+                                ui_screen,
+                                ui_mouse,
                                 craft_toggle_shift,
                             );
                             if ui::crafting::stateful_tick_sound(
@@ -4336,8 +4390,8 @@ impl App {
                             }
                         } else if inventory_toggles_visible {
                             let nearby_hover = ui::crafting::inventory_nearby_toggle_hit(
-                                screen,
-                                self.mouse_pos,
+                                ui_screen,
+                                ui_mouse,
                             );
                             if ui::crafting::stateful_tick_sound(
                                 &mut self.nearby_crafting_mouse_over,
@@ -4356,7 +4410,7 @@ impl App {
                             crate::debug_panel::draw(
                                 renderer,
                                 lookups,
-                                screen,
+                                ui_screen,
                                 &self.debug_panel,
                                 npcs,
                                 world,
@@ -4370,7 +4424,7 @@ impl App {
                             renderer,
                             *camera,
                             *zoom,
-                            screen,
+                            ui_screen,
                             lookups,
                             inventory,
                             &self.favorite_slots,
@@ -4390,7 +4444,7 @@ impl App {
                             tile_entity_anchor_in_use,
                             self.craft_filters.active_flags(),
                             &self.mouse_item,
-                            self.mouse_pos,
+                            ui_mouse,
                             &self.cursor,
                             &craft_available,
                             &craft_shown,
@@ -4725,15 +4779,11 @@ impl App {
                             // The layer-40 head gate (`Main.cs:45039`): the
                             // NPC-hover bubble pick (`Main.HoveringOverAnNPC`
                             // via the port's `npc_chat::bubble_npc` stand-in)
-                            // OR the over-UI state — the minimap button
-                            // (`MinimapFrame.cs:164`), the closed hotbar
-                            // hover (`ItemSlot.Handle`'s `mouseInterface`,
-                            // the same read `update_editing`'s HUD gate
-                            // uses). The open-panel slot hover has no
-                            // pre-draw resolution on the port (the panel
-                            // hit-tests inside `inventory::draw`); recorded
-                            // deviation — the C# suppresses the icon there
-                            // too.
+                            // OR `Player.mouseInterface` — the minimap button
+                            // (`MinimapFrame.cs:164`), the closed hotbar hover
+                            // (`ItemSlot.Handle`) and the OPEN panels
+                            // (inventory grid/chest/bank/craft, the review e1
+                            // P2 gap) via `mouse_interface_now()`.
                             {
                                 let mouse_world = Vec2::new(
                                     (self.mouse_pos.x - screen.x * 0.5) / *zoom + camera.x,
@@ -4741,10 +4791,10 @@ impl App {
                                 );
                                 ui::npc_chat::bubble_npc(&npcs[..], player.as_ref(), mouse_world)
                                     .is_some()
-                                    || self.minimap_hover.is_some()
+                                    || mouse_interface_now
                                     || (!self.inventory_open
                                         && ui::tooltip::hovered_slot(
-                                            self.mouse_pos,
+                                            ui_mouse,
                                             false,
                                             *selected,
                                             &self.hotbar_scales,
@@ -4758,6 +4808,14 @@ impl App {
                             self.local_id,
                             remote_players,
                             projectiles,
+                            // K10-7: with a fancy overlay open the cursor is
+                            // re-painted at the end of the interface pass
+                            // (vanilla's `IngameFancyUI.Draw` /
+                            // `Main.DrawCursor` tail).
+                            fancy_ui_open,
+                            // K10-6: the world-anchored HUD elements divide
+                            // their zoom by this (see `draw_hud`'s `ui_scale`).
+                            ui_scale,
                         );
                         // S1-W4-g81 residuals — `Main.ItemIconCacheVerification`
                         // (`Main.cs:45062` inside `DrawInterface_40`): the
@@ -4821,7 +4879,7 @@ impl App {
                                 ui::draw_death_screen(
                                     renderer,
                                     lookups,
-                                    screen,
+                                    ui_screen,
                                     &self.death_text,
                                     self.lost_coins,
                                     &self.lost_coin_string,
@@ -4842,7 +4900,7 @@ impl App {
                             ui::draw_invasion_progress(
                                 renderer,
                                 lookups,
-                                screen,
+                                ui_screen,
                                 self.invasion_progress,
                                 self.invasion_progress_max,
                                 self.invasion_progress_icon,
@@ -4966,9 +5024,9 @@ impl App {
                         if let Some(name) = ui::notifications::draw(
                             renderer,
                             lookups,
-                            screen,
+                            ui_screen,
                             &mut self.notifications,
-                            self.mouse_pos,
+                            ui_mouse,
                             self.mouse_text_color,
                             left_release,
                         ) {
@@ -4979,6 +5037,31 @@ impl App {
                             // `ViewPosition = item.Top.Pixels`) — applied
                             // after the gpu block releases the field borrows.
                             popup_goto = Some(name);
+                        }
+                    }
+                    // K10-7: the vanilla `IngameFancyUI.Draw` re-paints the
+                    // cursor after the fancy state (`IngameFancyUI.cs:220-223`)
+                    // and `DrawInterface`'s cursor is the last interface layer
+                    // (`Main.cs:44889`/`:44939`) — so the cursor must sit over
+                    // the achievements/debug screens. `draw_hud` skips its
+                    // layer-36 draw only for those overlays (`fancy_ui_open`);
+                    // in normal play the layer-36 cursor stays under the
+                    // carried item (K10-2).
+                    if fancy_ui_open
+                        && menu.is_none()
+                        && front.is_none()
+                        && !fullscreen_map
+                        && !self.hide_ui
+                        && !crate::env::no_hud()
+                    {
+                        if !ui::cursor::draw_override(
+                            renderer,
+                            lookups,
+                            &self.cursor,
+                            ui_mouse,
+                            self.cursor_override,
+                        ) {
+                            ui::cursor::draw(renderer, lookups, &self.cursor, ui_mouse);
                         }
                     }
                     // W4-f46 salvage (research/84 §3): the section-draw
@@ -6389,22 +6472,185 @@ mod fix15_order_tests {
         );
     }
 
-    /// The cursor is drawn exactly once: `draw_override` either paints the
-    /// override or the normal cursor, and the stray duplicate call is gone.
+    /// The cursor is drawn twice, like vanilla: layer 36 under the carried
+    /// item (K10-2) and again at `DrawPendingMouseText`'s tail
+    /// (`Main.cs:45029-45032`), over the tooltips/boss bar; the F11 arm also
+    /// keeps a cursor (`:45021` runs after the layer-8 stop).
     #[test]
-    fn the_hud_draws_the_cursor_once() {
+    fn the_hud_draws_the_cursor_at_layer_36_and_at_the_pending_tail() {
         let ui_src = include_str!("../../ui/mod.rs");
-        // `draw_hud` has one cursor site (plus the bestiary early-return
-        // state's own, `IngameFancyUI.cs:220-223`). At the HUD tail the
-        // override arm must fall back to exactly ONE plain draw.
-        let tail = &ui_src[ui_src
-            .find("if !cursor::draw_override(")
-            .expect("the cursor tail")..];
+        let override_sites = ui_src.matches("if !cursor::draw_override(").count();
         assert_eq!(
-            tail.matches("cursor::draw(r, lookups, cursor_state, mouse_pos);")
+            override_sites, 3,
+            "expected the F11 arm, the layer-36 cursor and the pending tail"
+        );
+        let layer36 = ui_src
+            .find("K10-2: the cursor is interface layer 36")
+            .expect("the layer-36 cursor");
+        let pending = ui_src
+            .rfind("Main.DrawPendingMouseText")
+            .expect("the pending mouse text");
+        let tail_cursor = ui_src
+            .rfind("cursor::draw(r, lookups, cursor_state, mouse_pos);")
+            .expect("the pending tail cursor");
+        let tooltip = ui_src
+            .rfind("tooltip::draw_mouse_text(")
+            .expect("the pending mouse text draw");
+        assert!(pending > layer36, "the pending-text tail follows layer 36");
+        assert!(
+            tail_cursor > tooltip,
+            "the tail cursor must follow the pending mouse text"
+        );
+    }
+
+    /// K10-2: the cursor is layer 36, the carried mouse item layer 38
+    /// (`Main.cs:44889`/`:44899`) — the cursor must be emitted first.
+    #[test]
+    fn the_cursor_is_drawn_before_the_carried_mouse_item() {
+        let ui_src = include_str!("../../ui/mod.rs");
+        let cursor = ui_src
+            .find("K10-2: the cursor is interface layer 36")
+            .expect("the cursor site");
+        let mouse_item = ui_src
+            .find("// `Main.mouseItem`: `DrawInterface_38_MouseCarriedObject`")
+            .expect("the mouse-item site");
+        assert!(cursor < mouse_item, "the cursor must precede the carried item");
+    }
+
+    /// K10-1: `DrawInterface_40_InteractItemIcon` is a single pass — the
+    /// module draws the icon, the inline block only the `cursorItemIconText`
+    /// (`Main.cs:45102-45105`).
+    #[test]
+    fn the_interact_icon_is_drawn_once() {
+        let ui_src = include_str!("../../ui/mod.rs");
+        assert_eq!(
+            ui_src.matches("interact_icon::draw(").count(),
+            1,
+            "the layer-40 icon pass is duplicated"
+        );
+        assert_eq!(
+            ui_src.matches("lookups.item_icon(kind)").count(),
+            0,
+            "the dropped inline icon compose still paints"
+        );
+    }
+
+    /// K10-3: the selected-item name is drawn once (`GUIHotbarDrawInner`,
+    /// `Main.cs:43593-43595`), not again after the journey block.
+    #[test]
+    fn the_selected_item_name_is_drawn_once() {
+        let ui_src = include_str!("../../ui/mod.rs");
+        assert_eq!(
+            ui_src
+                .matches("text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0")
                 .count(),
             1,
-            "the cursor draw call is duplicated"
+            "the selected-item name is drawn twice"
+        );
+    }
+
+    /// K10-6: the in-world HUD lays out on `screen / Main.UIScale` and the
+    /// renderer applies the same transform. The needles are assembled at run
+    /// time because `include_str!("draw.rs")` also contains this test's own
+    /// literals (review e1 P2: the old `contains` checks were tautological).
+    #[test]
+    fn the_hud_wires_main_ui_scale() {
+        let draw_src = include_str!("draw.rs");
+        let logical_screen = ["let ui_screen = screen ", "/ ui_scale;"].concat();
+        assert!(
+            draw_src.contains(logical_screen.as_str()),
+            "the HUD must lay out on the logical screen"
+        );
+        let set_scale = ["renderer.", "set_ui_scale("].concat();
+        assert!(
+            draw_src.contains(set_scale.as_str()),
+            "the renderer must apply the UI scale"
+        );
+        let set_map_scale = ["renderer.", "set_map_ui_scale("].concat();
+        assert!(
+            draw_src.contains(set_map_scale.as_str()),
+            "the minimap/overlay tile ranges follow the HUD scale"
+        );
+        let applied = ["self.settings.", "applied_ui_scale(screen.x, screen.y)"].concat();
+        assert!(
+            draw_src.contains(applied.as_str()),
+            "the applied Main.UIScale value"
+        );
+        let frame_src = include_str!("../frame.rs");
+        let mh = [
+            "let hud_h = screen.y / self.settings.",
+            "applied_ui_scale(screen.x, screen.y);",
+        ]
+        .concat();
+        assert!(
+            frame_src.contains(mh.as_str()),
+            "mH must clamp against the logical screen height"
+        );
+    }
+
+    /// K10-7: the fancy-UI states draw after the HUD, so the cursor is
+    /// re-painted once after them (`IngameFancyUI.cs:220-223`); that tail is
+    /// gated on a fancy overlay so normal play keeps the layer-36 cursor
+    /// under the carried item (K10-2).
+    #[test]
+    fn the_cursor_is_repainted_after_the_fancy_ui() {
+        let draw_src = include_str!("draw.rs");
+        // Runtime-assembled needles: the test file itself is part of
+        // `draw_src`, so plain literals would match this test's own source.
+        let ach = ["ui::achievements::", "draw_screen("].concat();
+        let dbg = ["ui::debug_commands::", "draw_screen("].concat();
+        let pops = ["ui::notifications::", "draw("].concat();
+        let cursor_needle = ["ui::cursor::draw(renderer, lookups, &self.", "cursor, ui_mouse);"].concat();
+        let achievements = draw_src.find(ach.as_str()).expect("the achievements overlay");
+        let debug = draw_src.find(dbg.as_str()).expect("the debug overlay");
+        let popups = draw_src.find(pops.as_str()).expect("the popups");
+        let cursor = draw_src
+            .rfind(cursor_needle.as_str())
+            .expect("the final cursor");
+        assert!(cursor > achievements && cursor > debug && cursor > popups);
+        // The overlay gate is wired both ways: `draw_hud` only skips its
+        // layer-36 cursor when an overlay is open, and the tail pass only
+        // runs then. Build the needles at run time so this test's own source
+        // (which `include_str!` also sees) cannot satisfy them.
+        let gate_let = ["let fancy_ui_open = self.", "achievements_open"].concat();
+        assert!(
+            draw_src.contains(gate_let.as_str()),
+            "the fancy-overlay gate"
+        );
+        let gate_arg = ["fancy_ui_open", ","].concat();
+        assert!(
+            draw_src.contains(gate_arg.as_str()),
+            "draw_hud must receive the fancy-overlay gate"
+        );
+        let gate_tail = ["if ", "fancy_ui_open"].concat();
+        assert!(
+            draw_src.contains(gate_tail.as_str()),
+            "the tail cursor must run only with a fancy overlay"
+        );
+    }
+
+    /// Final-confirm P3: the style-2 icon scale must be computed from the
+    /// PHYSICAL `mapOverlayScale` (C# `Main.cs:55619-55624`), not from the
+    /// divided `num5`.
+    #[test]
+    fn the_style2_icon_scale_reads_the_physical_overlay_scale() {
+        let draw_src = include_str!("draw.rs");
+        let needle = ["let num37 = map::overlay_icon_scale(", "m.overlay_scale);"].concat();
+        assert!(draw_src.contains(needle.as_str()));
+    }
+
+    /// K10-4: the defence shield reads `Player.statDefense` (`Main.cs:42115`),
+    /// not the old literal 0.
+    #[test]
+    fn the_defense_shield_reads_stat_defense() {
+        let ui_src = include_str!("../../ui/mod.rs");
+        assert!(
+            ui_src.contains("let defense = player.map_or(0, |p| p.stat_defense);"),
+            "the shield must read Player.stat_defense"
+        );
+        assert!(
+            !ui_src.contains("draw_defense_counter(r, lookups, dx, dy, 0,"),
+            "the literal 0 is still passed"
         );
     }
 }

@@ -228,8 +228,12 @@ impl App {
         // visible (`playerInventory || ingameOptionsWindow || dead`) because the
         // inventory's accessory column reads the latch.
         if self.inventory_open || self.ingame_options.open {
-            let (sw, sh) = self.screen_size();
-            let (m_h, mouse) = (self.main_m_h(), self.mouse_pos);
+            // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
+            // (`Main.cs:62403` -> `DrawInterface`): the button layout and
+            // hover read the logical interface screen/pointer, not the raw
+            // backbuffer (review confirm P1).
+            let (sw, sh) = self.hud_screen_size();
+            let (m_h, mouse) = (self.main_m_h(), self.hud_pointer());
             let dead = self.player.as_ref().is_some_and(|p| p.dead);
             // W4-g22 — the previous frame's `Main.mouseExit` latch: the C#'s
             // `ref mouseOver` reads last frame's value at `:45599`.
@@ -301,6 +305,17 @@ impl App {
     /// never shows).
     ///
     /// Yields `(screen, m_h)` — both are consumed deep in the draw half.
+    /// `FocusHelper`'s OS-pointer rule for the in-world frame: hidden while
+    /// the game draws its own pointer. `Main.hideUI` does NOT restore the OS
+    /// pointer — `Main.DrawPendingMouseText` (`Main.cs:45021-45035`) still
+    /// draws the game cursor after the layer-8 stop, so keeping the OS arrow
+    /// visible would show both (and put the arrow in F11 screenshots). The
+    /// fullscreen map also keeps it hidden (`Main.cs:56037-56040`,
+    /// `:62160-62164`).
+    fn in_world_os_cursor_hidden(&self) -> bool {
+        self.menu.is_none() && self.front.is_none() && !crate::env::no_hud()
+    }
+
     fn frame_shared_setup(&mut self, dt: f32) -> (Vec2, f32) {
         // The fullscreen map's pylon marker click reads the left-press edge
         // in the DRAW (`TeleportPylonsMapLayer.cs:83`), which runs after the
@@ -320,7 +335,11 @@ impl App {
         let minimap_live = self.settings.map_enabled
             && self.map.as_ref().is_some_and(|m| !m.open)
             && self.map_style == 1;
-        let m_h = ui::minimap::main_m_h(minimap_live, screen.y);
+        // `Main.screenHeight` is the LOGICAL height after
+        // `PlayerInput.SetZoom_UI` (`original / Main.UIScale`), so the `+600`
+        // push-up clamp must divide by the applied UI scale (K10-6).
+        let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);
+        let m_h = ui::minimap::main_m_h(minimap_live, hud_h);
 
         // `FocusHelper.cs:160-163`: while the focused window draws the game's own
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
@@ -332,16 +351,7 @@ impl App {
         // pointer is hidden exactly while that draw runs and restored on the
         // mouse-driven screens; the C# read of `Main.instance.IsMouseVisible`
         // itself is focus-only (`FocusHelper.cs:160-163`), not fullscreen-only.
-        let in_world_cursor = self.menu.is_none()
-            && self.front.is_none()
-            && !crate::env::no_hud()
-            // `Main.hideUI` hides the game cursor (layer 36 is after the
-            // layer-8 check) — the OS pointer stays hidden while focused
-            // (`FocusHelper.cs:160-163`), so the screenshot has no cursor.
-            // The fullscreen map is NOT excluded: `Main.Draw` draws the game
-            // cursor over it (`Main.cs:56037-56040`, `:62160-62164`), so the
-            // OS pointer must stay hidden there too (the bug's twin cursors).
-            && !self.hide_ui;
+        let in_world_cursor = self.in_world_os_cursor_hidden();
         // `FocusHelper.UpdateFocus` hides the OS pointer only while the window
         // is the selected application (`:152-163`); unfocused it comes back
         // (`:156`). The front arm keeps that focus gate (the in-world arm's
@@ -598,8 +608,13 @@ impl App {
             // `IngameFancyUI.OpenUIState` → `UIBestiaryTest.OnOpenPage`
             // (`:63-66`): the env-driven open (`TR_BESTIARY`) builds its
             // working set on the first open frame; the click-open already
-            // ran `on_open`. Closing re-arms the latch.
-            self.bestiary_open_latch(screen);
+            // ran `on_open`. Closing re-arms the latch. The bestiary draws on
+            // the logical `ui_screen` (`SetZoom_UI`), so `on_open`/`on_resize`
+            // must build `grid_capacity`/`at` from the same grid (review
+            // confirm P3: a physical screen fired a spurious resize +
+            // deselect on the first frame and clamped `at` to a foreign box).
+            let (hud_w, hud_h) = self.hud_screen_size();
+            self.bestiary_open_latch(Vec2::new(hud_w, hud_h));
             // W4-g86 research/244 phase 1 — `Main.MouseOversClear`
             // (`Main.cs:17035` → `:46503-46513`), the FULL cursor-icon quad:
             // `enabled = false; ID = 0; Text = ""; Push = 0` (:46507-46510),
@@ -794,6 +809,23 @@ mod tests {
             Some(&FrontScreen::CharSelect),
             false
         ));
+    }
+
+    /// The confirm P2 witness: F11 (`hideUI`) must NOT restore the OS
+    /// pointer — the game cursor still draws in `DrawPendingMouseText`, so
+    /// both would show (and the arrow would land in F11 screenshots).
+    #[test]
+    fn the_f11_hide_ui_keeps_hiding_the_os_pointer() {
+        let mut app = in_world_app();
+        app.hide_ui = true;
+        assert!(
+            app.in_world_os_cursor_hidden(),
+            "F11 must keep the OS arrow hidden"
+        );
+        app.hide_ui = false;
+        assert!(app.in_world_os_cursor_hidden());
+        app.front = Some(FrontScreen::CharSelect);
+        assert!(!app.in_world_os_cursor_hidden(), "front screens restore it");
     }
 
     /// The world-branch sequence, transcribed from the C#:
@@ -2077,8 +2109,8 @@ mod tests {
         );
         assert!(
             (app.main_m_h() - 120.0).abs() < 1e-6,
-            "App::main_m_h() clamps against screen_size()'s 720 — the twin \
-             that stays separate"
+            "App::main_m_h() is the same logical space; only the headless \
+             fallback differs (screen_size() 720 vs this setup's 1600x900)"
         );
     }
 

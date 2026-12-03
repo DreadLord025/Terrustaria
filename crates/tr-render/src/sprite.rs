@@ -23,6 +23,25 @@ pub struct Globals {
     pub texel: [f32; 2],
 }
 
+/// K10-6: the `Main.UIScale` UI globals. `SpriteBatch.Begin(...,
+/// Main.UIScaleMatrix)` scales every interface coordinate by `UIScale` from
+/// the top-left origin; the shader computes
+/// `screen = (world - cam) * zoom + screen * 0.5`, so `zoom = S` and
+/// `cam = screen / (2S)` yields exactly `screen = world * S`. Pure so the
+/// geometry is test-pinned without a GPU.
+pub fn ui_scale_globals(screen: [f32; 2], scale: f32, time: f32, texel: [f32; 2]) -> Globals {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    Globals {
+        screen,
+        cam: [screen[0] * 0.5 / s, screen[1] * 0.5 / s],
+        zoom: s,
+        time,
+        aberration: 0.0,
+        _pad: 0.0,
+        texel,
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct SpriteInstance {
@@ -212,6 +231,21 @@ pub struct SpriteRenderer {
     map_size: (u32, u32),
     globals_world: wgpu::Buffer,
     globals_ui: wgpu::Buffer,
+    /// K10-6: the `Main.UIScale` transform for the HUD/interface range. The
+    /// shader with `zoom = S` and `cam = screen / (2S)` maps a logical
+    /// coordinate `p` to `p * S` physical pixels (top-left anchored, the
+    /// `SpriteBatch.Begin(..., Main.UIScaleMatrix)` convention).
+    globals_ui_scaled: wgpu::Buffer,
+    bind_ui_scaled: wgpu::BindGroup,
+    /// The minimap tile `map` bind group under the scaled UI globals (the
+    /// fullscreen map stays physical). Built with the map texture.
+    bind_map_scaled: Option<wgpu::BindGroup>,
+    /// `Main.UIScale` applied to the UI range; 1.0 = identity (front screens
+    /// use `screen_override` instead).
+    ui_scale: f32,
+    /// The minimap `map`/`map_back` ranges ride `ui_scale` too (its frame is
+    /// UI); the fullscreen map does not.
+    map_uses_ui_scale: bool,
     /// The dye pass-parameter table (`set_dye_params`); bound in every sprite
     /// bind group, read by `sprite.wgsl`'s dye dispatch.
     pub(crate) dye_table: wgpu::Buffer,
@@ -430,6 +464,13 @@ impl SpriteRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // K10-6: the scaled HUD globals (see `ui_scale_globals`).
+        let globals_ui_scaled = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals-ui-scaled"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let dye_table = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dye-table"),
             size: (DYE_TABLE_LEN * std::mem::size_of::<DyeParam>()) as u64,
@@ -523,6 +564,17 @@ impl SpriteRenderer {
             &font_view,
             &view,
             "bg-ui",
+        );
+        let bind_ui_scaled = Self::mk_bind_atlas(
+            device,
+            &layout,
+            &sampler,
+            &globals_ui_scaled,
+            &page0_view,
+            &dye_table,
+            &font_view,
+            &view,
+            "bg-ui-scaled",
         );
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -664,6 +716,11 @@ impl SpriteRenderer {
             map_size: (0, 0),
             globals_world,
             globals_ui,
+            globals_ui_scaled,
+            bind_ui_scaled,
+            bind_map_scaled: None,
+            ui_scale: 1.0,
+            map_uses_ui_scale: false,
             dye_table,
             screen_override: None,
             instances,
@@ -876,6 +933,17 @@ impl SpriteRenderer {
             &self.dye_table,
             &self.font_view,
             "bg-map",
+        ));
+        // K10-6: the minimap tile pass under the scaled UI globals.
+        self.bind_map_scaled = Some(Self::mk_bind(
+            &gpu.device,
+            &self.bgl,
+            &self.sampler,
+            &self.globals_ui_scaled,
+            &view,
+            &self.dye_table,
+            &self.font_view,
+            "bg-map-scaled",
         ));
         self.map_tex = Some(tex);
         self.map_size = (width, height);
@@ -1639,6 +1707,18 @@ impl SpriteRenderer {
         self.screen_override = size;
     }
 
+    /// K10-6: `Main.UIScale` for the HUD/interface range. `1.0` is the
+    /// identity (the front screens use `set_screen_override` instead).
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        self.ui_scale = if scale > 0.0 { scale } else { 1.0 };
+    }
+
+    /// K10-6: the minimap tile ranges (`map`/`map_back`) follow the same
+    /// `UIScale` transform as its UI frame.
+    pub fn set_map_ui_scale(&mut self, scaled: bool) {
+        self.map_uses_ui_scale = scaled;
+    }
+
     /// G6: clear only the UI range and keep the previous frame's world instances. The
     /// caller must have proven that camera, zoom, screen size, sky tint and world
     /// contents are unchanged (see `WorldFrameKey` in the app), otherwise the kept
@@ -1655,11 +1735,18 @@ impl SpriteRenderer {
     /// enclosing one (`:265-268`) — and every sprite pushed until the matching
     /// [`pop_clip`](Self::pop_clip) is discarded outside it.
     ///
-    /// `rect` is in framebuffer pixels with a top-left origin: the UI camera is
-    /// identity (`Globals`'s `cam = screen/2`, `zoom = 1`), so
-    /// `GetClippingRectangle`'s `Vector2.Transform(..., Main.UIScaleMatrix)` is
-    /// the identity at UI scale 1 (`:256-258`).
+    /// `rect` is in framebuffer pixels with a top-left origin at UI scale 1.
+    /// K10-6: under `Main.UIScale` the clip rect is a logical-space element
+    /// rect, so it is multiplied by the same scale before the fragment
+    /// scissor test (`GetClippingRectangle`'s `Vector2.Transform(...,
+    /// Main.UIScaleMatrix)`).
     pub fn push_clip(&mut self, rect: ClipRect) {
+        let s = self.ui_scale;
+        let rect = if (s - 1.0).abs() > 1e-6 {
+            [rect[0] * s, rect[1] * s, rect[2] * s, rect[3] * s]
+        } else {
+            rect
+        };
         self.clip.push(rect);
     }
 
@@ -1859,6 +1946,16 @@ impl SpriteRenderer {
                 ],
             }),
         );
+        // K10-6: the HUD/interface range's `Main.UIScale` transform.
+        let texel = [
+            1.0 / self.page_size.0.max(1) as f32,
+            1.0 / self.page_size.1.max(1) as f32,
+        ];
+        gpu.queue.write_buffer(
+            &self.globals_ui_scaled,
+            0,
+            bytemuck::bytes_of(&ui_scale_globals([w, h], self.ui_scale, time, texel)),
+        );
 
         let total = self.back.len()
             + self.world.len()
@@ -2010,12 +2107,22 @@ impl SpriteRenderer {
             }
             if ui_half && !self.map_back.is_empty() {
                 let start = (self.back.len() + self.world.len() + self.fx.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui, &[]);
+                let bind = if self.map_uses_ui_scale {
+                    &self.bind_ui_scaled
+                } else {
+                    &self.bind_ui
+                };
+                pass.set_bind_group(0, bind, &[]);
                 stats.draw_calls +=
                     draw_blend_runs(&mut pass, &self.pipelines, &self.map_back, start);
             }
             if ui_half && !self.map.is_empty() {
-                if let Some(bind_map) = &self.bind_map {
+                let bind_map = if self.map_uses_ui_scale {
+                    self.bind_map_scaled.as_ref().or(self.bind_map.as_ref())
+                } else {
+                    self.bind_map.as_ref()
+                };
+                if let Some(bind_map) = bind_map {
                     let start =
                         (self.back.len() + self.world.len() + self.fx.len() + self.map_back.len())
                             as u32;
@@ -2030,7 +2137,7 @@ impl SpriteRenderer {
                     + self.fx.len()
                     + self.map_back.len()
                     + self.map.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui, &[]);
+                pass.set_bind_group(0, &self.bind_ui_scaled, &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.ui, start);
             }
         }
@@ -2202,6 +2309,34 @@ mod tests {
         );
         assert_eq!(d.address_mode_u, wgpu::AddressMode::ClampToEdge);
         assert_eq!(d.address_mode_v, wgpu::AddressMode::ClampToEdge);
+    }
+
+    /// K10-6: `Main.UIScale` maps a logical HUD coordinate to
+    /// `logical * UIScale` physical pixels from the top-left origin — the
+    /// `SpriteBatch.Begin(..., Main.UIScaleMatrix)` convention. The shader
+    /// applies `screen = (world - cam) * zoom + screen * 0.5`; pin the
+    /// `ui_scale_globals` values that make it land on `world * S`.
+    #[test]
+    fn ui_scale_globals_maps_logical_coords_to_physical_top_left() {
+        let project = |g: Globals, x: f32, y: f32| {
+            (
+                (x - g.cam[0]) * g.zoom + g.screen[0] * 0.5,
+                (y - g.cam[1]) * g.zoom + g.screen[1] * 0.5,
+            )
+        };
+        let screen = [1920.0, 1080.0];
+        let g = ui_scale_globals(screen, 2.0, 0.0, [1.0 / 512.0, 1.0 / 512.0]);
+        // Top-left stays put.
+        assert_eq!(project(g, 0.0, 0.0), (0.0, 0.0));
+        // The logical screen's bottom-right maps to the physical backbuffer.
+        assert_eq!(project(g, 960.0, 540.0), (1920.0, 1080.0));
+        // A hotbar cell at logical (20, 20) lands at physical (40, 40).
+        assert_eq!(project(g, 20.0, 20.0), (40.0, 40.0));
+        // Scale 1 (and a non-positive guard) is the identity.
+        let one = ui_scale_globals(screen, 1.0, 0.0, [0.0, 0.0]);
+        assert_eq!(project(one, 100.0, 200.0), (100.0, 200.0));
+        let zero = ui_scale_globals(screen, 0.0, 0.0, [0.0, 0.0]);
+        assert_eq!(zero.zoom, 1.0, "a zero scale is guarded back to 1");
     }
 
     // ---- G6 keep-world clear policy (J9-2 review guard) ----

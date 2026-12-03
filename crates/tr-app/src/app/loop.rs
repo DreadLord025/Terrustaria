@@ -696,7 +696,7 @@ impl ApplicationHandler for App {
                 // (`UIList.ScrollWheel`, `UIList.cs:107-114`).
                 if self.ingame_options.open && self.ingame_options.controls_open {
                     if d != 0.0 {
-                        let (sw, sh) = self.screen_size();
+                        let (sw, sh) = self.hud_screen_size();
                         let screen = Vec2::new(sw, sh);
                         let l = crate::ui::manage_controls::layout(
                             screen,
@@ -718,7 +718,7 @@ impl ApplicationHandler for App {
                 // The F3 workbench's list scroll (the panel consumes the wheel
                 // while it is open and the pointer is over it).
                 #[cfg(feature = "debug")]
-                if tr_debug::in_rect(self.mouse_pos, self.debug_panel.layout(Vec2::ZERO).panel)
+                if tr_debug::in_rect(self.hud_pointer(), self.debug_panel.layout(Vec2::ZERO).panel)
                     && crate::debug_panel::handle_scroll(self, d)
                 {
                     return;
@@ -748,12 +748,12 @@ impl ApplicationHandler for App {
                     let step = d.round() as i32;
                     self.pointer.queue_scroll(step);
                     let hit = if step != 0 {
-                        let (sw, sh) = self.screen_size();
+                        let (sw, sh) = self.hud_screen_size();
                         let panel = crate::ui::achievements::panel_rect(
                             Vec2::new(sw, sh),
                             self.menu.is_some(),
                         );
-                        crate::ui::achievements::wheel_target(&panel, self.mouse_pos)
+                        crate::ui::achievements::wheel_target(&panel, self.hud_pointer())
                             .then_some(SCROLL_UI)
                     } else {
                         None
@@ -865,7 +865,7 @@ impl ApplicationHandler for App {
                         && self.front.is_none()
                         && self.emotes.menu_open
                     {
-                        let (sw, sh) = self.screen_size();
+                        let (sw, sh) = self.hud_screen_size();
                         let screen = Vec2::new(sw, sh);
                         let panel = crate::ui::emotes::panel_rect(screen, true);
                         let list = crate::ui::emotes::list_rect(&panel, true);
@@ -882,7 +882,7 @@ impl ApplicationHandler for App {
                         && self.front.is_none()
                         && self.inventory_open
                     {
-                        crate::ui::chest::scroll(self, ui_delta, self.mouse_pos);
+                        crate::ui::chest::scroll(self, ui_delta, self.hud_pointer());
                     }
                     if step != 0 && self.hotbar_wheel_allowed() {
                         // S1-P-i54 — `HandleHotbarControls` (`Player.cs:
@@ -1132,7 +1132,7 @@ impl ApplicationHandler for App {
                             // cheat-sheet — the panel consumes the clicks
                             // inside its rect).
                             #[cfg(feature = "debug")]
-                            crate::debug_panel::handle_click(self, self.mouse_pos);
+                            crate::debug_panel::handle_click(self, self.hud_pointer());
                         }
                     }
                     MouseButton::Right => {
@@ -1196,16 +1196,20 @@ impl ApplicationHandler for App {
                 // while the manage-controls panel holds a latch, the value
                 // follows the pointer every move.
                 if self.ingame_options.open && self.ingame_options.controls_open {
-                    let (sw, sh) = self.screen_size();
+                    let (sw, sh) = self.hud_screen_size();
                     self.ingame_options.controls.drag(
                         Vec2::new(sw, sh),
-                        self.mouse_pos,
+                        self.hud_pointer(),
                         self.mouse_down,
                     );
                 }
                 // The menu reads the pinned pointer when `TR_MOUSE` is set, so
                 // its hover and value-bar drags stay deterministic.
-                let pointer = self.mouse_pos;
+                let pointer = if self.menu.is_some() || self.front.is_some() {
+                    self.front_pointer()
+                } else {
+                    self.hud_pointer()
+                };
                 let menu_pointer = self.menu_pointer();
                 if let Some(m) = self.menu.as_mut() {
                     let before = m.hover;
@@ -1251,10 +1255,10 @@ impl ApplicationHandler for App {
                 // cue the front screens fire. The highlight itself is
                 // draw-derived (`ui::emotes::draw`'s `card_at`).
                 if self.emotes.menu_open && self.menu.is_none() && self.front.is_none() {
-                    let (sw, sh) = self.screen_size();
+                    let (sw, sh) = self.hud_screen_size();
                     let hit = crate::ui::emotes::card_at(
                         Vec2::new(sw, sh),
-                        self.mouse_pos,
+                        self.hud_pointer(),
                         &self.emotes.groups,
                         self.emotes.scroll,
                     );
@@ -1273,7 +1277,7 @@ impl ApplicationHandler for App {
                 // (`front_scrollbar_drag`).
                 if let Some(offset) = self.emote_scroll_drag {
                     if self.emotes.menu_open {
-                        let (sw, sh) = self.screen_size();
+                        let (sw, sh) = self.hud_screen_size();
                         let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
                         let sb = crate::ui::emotes::scrollbar_rect(&panel);
                         let list = crate::ui::emotes::list_rect(&panel, true);
@@ -1396,6 +1400,21 @@ impl App {
 
     pub(crate) fn menu_pointer(&self) -> Vec2 {
         self.front_pointer()
+    }
+
+    /// The space the active interface layout lives in: the front grid +
+    /// `front_pointer` on the menu/front screens, the `SetZoom_UI` HUD grid +
+    /// `hud_pointer` in world. Used by interfaces that draw in both regimes
+    /// (the achievements overlay: `DrawMenu` on the front, `IngameFancyUI` in
+    /// world — both under `UIScaleMatrix`, `Main.cs:52295`/`:62403`).
+    pub(crate) fn interface_space(&self) -> (Vec2, Vec2) {
+        if self.menu.is_some() || self.front.is_some() {
+            let (w, h) = self.front_screen_size();
+            (Vec2::new(w, h), self.front_pointer())
+        } else {
+            let (w, h) = self.hud_screen_size();
+            (Vec2::new(w, h), self.hud_pointer())
+        }
     }
 
     /// Re-anchor the swapchain to the window's live client rect. The front-end

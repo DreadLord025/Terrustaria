@@ -4667,8 +4667,9 @@ The deviations below are deliberate and are the places the port is **not** pixel
   `breathMax/20` count with the `i > 10` wrap, and the lava **flame** meter
   (`TextureAssets.Flame`, `lavaMax/10` per flame). The old deviations (no `+32`,
   alpha 1.0, fixed 10 bubbles, no lava meter) are resolved. The `UIScale` divide
-  (`:43431`) cancels the C#'s `UIScaleMatrix` batch; the port's whole HUD is
-  unscaled (the S1-H-3 deviation above), so the anchor stays raw.
+  (`:43431`) is now consistent with the HUD patch: `draw_hud` receives the
+  logical screen and the renderer scales the UI range by the same factor
+  (`SpriteRenderer::ui_scale_globals`), so the anchor is in logical units.
 * `Main.statLifeMax`-driven heart *count* and the per-heart scale/alpha/`Main.cursorScale`
   pulse are ported exactly.
 
@@ -5716,12 +5717,44 @@ Two deliberate deviations remain, recorded here rather than silently:
   is available at settings-load time in this port (no `IWindowService`, no
   display), so a headless boot starts at 1.0; the user can still set any scale
   from the bar.
-* **The scale is applied at the render sites the port has, not to the UI root
-  dimensions.** Vanilla divides `UserInterface.GetDimensions()` by `Main.UIScale`
-  (`UserInterface.cs:335`) and gives `GameInterfaceLayer` three scale spaces; the
-  port's screens derive their rects straight from the swapchain, so scaling the
-  whole UI is still open (the M-sized follow-up noted against S1-H-3 in
-  `docs/research/18-ui-framework.md`).
+* **The in-world HUD is scaled; the front end keeps its own path.** The
+  `draw_hud` / minimap / fancy-UI layout divides the backbuffer by
+  `applied_ui_scale` (`PlayerInput.SetZoom_UI`'s `screenWidth/Height`) and the
+  renderer applies `Main.UIScaleMatrix` through a dedicated scaled UI globals
+  buffer (`SpriteRenderer::ui_scale_globals`: `zoom = S`, `cam = screen/2S`, so a
+  logical `p` lands on `p*S` physical pixels); HUD `OverflowHidden` scissor rects
+  scale with it.
+  The **input half matches** (`PlayerInput.SetZoom_UI`/`SetZoom_Scaled`):
+  `App::hud_ui_scale`/`hud_screen_size`/`hud_pointer` divide the pointer (the
+  fraction is kept: C# casts `SetZoom_Scaled` to `int`, but the port's f32
+  round-trip loses a whole pixel at a clamped scale, so the fractional logical
+  pointer is the recorded deviation), and every in-world interface hit test
+  reads that logical space: hotbar, inventory grid/equipment/trash, chest,
+  bank, shop, crafting (incl. the scrollbar and nearby toggle), minimap,
+  Journey/Creative powers, IngameOptions and manage-controls, the reforge
+  button, builder/wiring toggles, the bestiary button/search `grid_capacity`
+  (and its `on_open`/`on_resize` latch), the debug panel and `App::main_m_h`.
+  The achievements overlay draws on both regimes (`DrawMenu` on the front,
+  `IngameFancyUI` in world, both `UIScaleMatrix`) and routes click/scroll/goto
+  through `App::interface_space` (front grid + `front_pointer` vs the HUD grid
+  + `hud_pointer`). World-space calls stay raw (`SetZoom_World`): the
+  chest-tile open, the housing banner kick-out and the carried housing head.
+  World-anchored interface elements that draw inside the scaled `ui` range
+  (chat overhead, emote/NPC/sign bubbles, breath bubbles, the world-hover ray)
+  receive `zoom / UIScale` (the chat overhead's physical `-2` becomes `-2/S`),
+  so the batch's `*S` reproduces the physical `Game` matrix; the style-2 map
+  overlay lays out on the logical grid with its `map`/`map_back` ranges scaled
+  and its stored physical `overlay_scale` divided by `S` at the draw site; the
+  icon `num37` is the C# base computed from that PHYSICAL `overlay_scale`
+  (`Main.cs:55619-55624`) so the batch's `*S` gives the physical icon size.
+  The fullscreen map is a `SetZoom_Unscaled` + `Matrix.Identity` run
+  (`Main.cs:62154`, `:55322-55325`), so it and the port's close-button
+  post-map UI stay in physical pixels — at `S != 1` that button is a recorded
+  `1:1` deviation (the C# post-map UI is logical, `:56012-56024`), because the
+  whole fullscreen-map frame runs with `ui_scale = 1`.
+  `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
+  again after the tooltips/boss bar, and again in the fancy-UI arm
+  (`IngameFancyUI.cs:220-223`).
 
 ## Scroll wheel (S1-H-4, 2026-11-13)
 

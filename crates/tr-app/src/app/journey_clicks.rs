@@ -155,17 +155,17 @@ impl App {
         }
         // The toggle button's stateful tick (`DoStatefulTickSound`,
         // `CreativeUI.cs:171`): sound 12 on the hover-enter edge.
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
         let l = j::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
-        let hovered = crate::ui::in_rect(self.mouse_pos, l.toggle);
+        let hovered = crate::ui::in_rect(self.hud_pointer(), l.toggle);
         if hovered && !self.journey.toggle_hovered {
             self.audio.play("Menu_Tick");
         }
         self.journey.toggle_hovered = hovered;
         // `GroupOptionButton.DrawSelf`'s hover cue (`:212-223`): one latch —
         // the hovered button id changes → sound 12.
-        let button = self.journey_button_at(&l, self.mouse_pos);
+        let button = self.journey_button_at(&l, self.hud_pointer());
         if button != self.journey.hovered_button {
             if button >= 0 {
                 self.audio.play("Menu_Tick");
@@ -203,7 +203,7 @@ impl App {
                 self.player.as_ref(),
                 self.active_player_difficulty(),
             );
-            if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.mouse_pos) {
+            if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
                 self.research.clear_newly_researched(items[i]);
             }
             if let Some(offset) = self.journey.scroll_drag {
@@ -212,7 +212,7 @@ impl App {
                     let view = l.list[3];
                     let max_view = j::grid_height(items.len(), cols).max(view);
                     self.journey.scroll = crate::ui::panel::scrollbar_drag_value(
-                        l.scrollbar, view, max_view, offset, self.mouse_pos.y,
+                        l.scrollbar, view, max_view, offset, self.hud_pointer().y,
                     );
                 } else {
                     self.journey.scroll_drag = None;
@@ -275,8 +275,8 @@ impl App {
             && self.mine_down
         {
             let bar = j::time_slider_bar(j::time_slider_panel(&l));
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 if v != self.journey.time_rate_cache {
                     self.journey.time_rate_cache = v;
                     self.creative_powers.set(
@@ -294,8 +294,8 @@ impl App {
         if self.journey.category == j::CATEGORY_WEATHER && self.mine_down {
             let panel = j::weather_slider_panel(&l);
             let bar = j::slider_bar(panel);
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 match self.journey.weather_sub {
                     1 => {
                         let target = crate::creative::wind_target_from_cache(v);
@@ -328,8 +328,8 @@ impl App {
             && self.mine_down
         {
             let bar = j::slider_bar(j::spawn_slider_panel(&l));
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 if v != self.journey.spawn_rate_cache {
                     self.journey.spawn_rate_cache = v;
                     self.creative_powers
@@ -342,8 +342,8 @@ impl App {
         // `:1018-1028`).
         if self.journey.category == 5 && self.mine_down {
             let bar = j::slider_bar(j::difficulty_slider_panel(&l));
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 if v != self.journey.difficulty_cache {
                     self.journey.difficulty_cache = v;
                     self.creative_powers.set(
@@ -358,7 +358,7 @@ impl App {
         // the bar stops the input.
         if self.journey.search_writing
             && (self.ui_left_press || self.ui_right_press)
-            && !crate::ui::in_rect(self.mouse_pos, j::search_bar_rect(&l))
+            && !crate::ui::in_rect(self.hud_pointer(), j::search_bar_rect(&l))
         {
             self.journey.search_writing = false;
         }
@@ -442,13 +442,13 @@ impl App {
         }
         let left = self.ui_left_press;
         let right = self.ui_right_press || self.place_down;
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
         let l = j::layout(screen, self.journey.enabled, ts, ps, pis);
         // The toggle button (`DrawToggleButton`, `CreativeUI.cs:153-170`):
         // the press edge flips the menu, hovered or not enabled.
-        if left && crate::ui::in_rect(self.mouse_pos, l.toggle) {
+        if left && crate::ui::in_rect(self.hud_pointer(), l.toggle) {
             self.journey_toggle_menu();
             self.ui_left_press = false;
             return true;
@@ -460,7 +460,7 @@ impl App {
         // `UICreativePowersMenu.cs:265-269`).
         if left {
             for i in 0..j::MAIN_BUTTONS {
-                if !crate::ui::in_rect(self.mouse_pos, j::strip_button(l.main_strip, i)) {
+                if !crate::ui::in_rect(self.hud_pointer(), j::strip_button(l.main_strip, i)) {
                     continue;
                 }
                 self.ui_left_press = false;
@@ -500,7 +500,7 @@ impl App {
     /// The research page: the sacrifice slot (context 30) and the confirm
     /// button (`sacrificeButton_OnClick`, `UICreativeInfiniteItemsDisplay.cs:436-439`).
     fn journey_research_clicks(&mut self, l: &j::Layout, left: bool, right: bool) -> bool {
-        if left && crate::ui::in_rect(self.mouse_pos, l.confirm) {
+        if left && crate::ui::in_rect(self.hud_pointer(), l.confirm) {
             self.ui_left_press = false;
             // `SacrificeWhatYouCan` (`:441-458`): the confirm plays no cue
             // of its own — the thunk/chime ride the animation.
@@ -516,7 +516,7 @@ impl App {
         // context 30 forces movement action 0 (`ItemSlot.cs:1629-1632`) —
         // the whole-stack swap/merge (`LeftClick` case 0, `:934-1017`),
         // sound 7 when either side holds an item.
-        if (left || right) && crate::ui::in_rect(self.mouse_pos, l.slot) {
+        if (left || right) && crate::ui::in_rect(self.hud_pointer(), l.slot) {
             if left {
                 self.ui_left_press = false;
                 let mut held = self.mouse_item;
@@ -594,7 +594,7 @@ impl App {
         // 95-151`): the magnifier / box click toggles the input, the cancel
         // button clears (sound 11 with contents, 12 without, `:153-164`),
         // the box's right click clears + starts writing (`:230-237`).
-        if left && crate::ui::in_rect(self.mouse_pos, j::search_cancel_rect(l)) {
+        if left && crate::ui::in_rect(self.hud_pointer(), j::search_cancel_rect(l)) {
             self.ui_left_press = false;
             if !self.journey.search.trim().is_empty() {
                 self.journey.search.clear();
@@ -605,8 +605,8 @@ impl App {
             return true;
         }
         if left
-            && (crate::ui::in_rect(self.mouse_pos, j::search_button_rect(l))
-                || crate::ui::in_rect(self.mouse_pos, j::search_box_rect(l)))
+            && (crate::ui::in_rect(self.hud_pointer(), j::search_button_rect(l))
+                || crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)))
         {
             self.ui_left_press = false;
             // `Click_SearchArea` (`:222-228`): the toggle. The cancel button
@@ -615,7 +615,7 @@ impl App {
             self.journey.search_writing = !self.journey.search_writing;
             return true;
         }
-        if right && crate::ui::in_rect(self.mouse_pos, j::search_box_rect(l)) {
+        if right && crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)) {
             // `SearchBox_OnRightClick` (`:230-237`): clear + start writing.
             if self.ui_right_press {
                 self.ui_right_press = false;
@@ -627,7 +627,7 @@ impl App {
         // The filter tabs (`singleFilterButtonClick`,
         // `UICreativeItemsInfiniteFilteringOptions.cs:80-100`).
         if left {
-            if let Some(i) = j::filter_hit(l, self.mouse_pos) {
+            if let Some(i) = j::filter_hit(l, self.hud_pointer()) {
                 self.journey.filters.click(i);
                 self.audio.play("Menu_Tick");
                 self.ui_left_press = false;
@@ -646,22 +646,22 @@ impl App {
         let max_view = j::grid_height(items.len(), cols).max(view);
         // The scrollbar (`UIScrollbar.LeftMouseDown`, `:127-145`): the handle
         // arms the drag, the track jumps.
-        if left && crate::ui::in_rect(self.mouse_pos, l.scrollbar) {
+        if left && crate::ui::in_rect(self.hud_pointer(), l.scrollbar) {
             self.ui_left_press = false;
             let handle = crate::ui::panel::scrollbar_handle_at(
                 l.scrollbar, view, max_view, self.journey.scroll,
             );
-            if crate::ui::in_rect(self.mouse_pos, handle) {
-                self.journey.scroll_drag = Some(self.mouse_pos.y - handle[1]);
+            if crate::ui::in_rect(self.hud_pointer(), handle) {
+                self.journey.scroll_drag = Some(self.hud_pointer().y - handle[1]);
             } else {
                 self.journey.scroll = crate::ui::panel::scrollbar_jump_value(
-                    l.scrollbar, view, max_view, handle[3], self.mouse_pos.y,
+                    l.scrollbar, view, max_view, handle[3], self.hud_pointer().y,
                 );
             }
             return true;
         }
         // The grid cells (`UICreativeItemGrid.DrawSlot` → `ItemSlot.Handle`).
-        if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.mouse_pos) {
+        if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
             let kind = items[i];
             let ctx = j::grid_context(&self.research, kind);
             if left && self.ui_left_press {
@@ -731,7 +731,7 @@ impl App {
         }
         let strip = j::time_strip(l);
         for i in 0..j::TIME_BUTTONS {
-            if !crate::ui::in_rect(self.mouse_pos, j::strip_button(strip, i)) {
+            if !crate::ui::in_rect(self.hud_pointer(), j::strip_button(strip, i)) {
                 continue;
             }
             self.ui_left_press = false;
@@ -772,7 +772,7 @@ impl App {
             });
             let rects = j::time_label_rects(panel, sizes);
             for (k, v) in [(0, 1.0f32), (1, 0.5), (2, 0.0)] {
-                if crate::ui::in_rect(self.mouse_pos, rects[k]) {
+                if crate::ui::in_rect(self.hud_pointer(), rects[k]) {
                     self.ui_left_press = false;
                     self.audio.play("Menu_Tick");
                     self.journey.time_rate_cache = v;
@@ -784,10 +784,10 @@ impl App {
                 }
             }
             let bar = j::time_slider_bar(panel);
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
                 self.ui_left_press = false;
                 self.audio.play("Menu_Tick");
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 self.journey.time_rate_cache = v;
                 self.creative_powers.set(
                     PowerId::TimeRate,
@@ -809,7 +809,7 @@ impl App {
         }
         let strip = j::weather_strip(l);
         for i in 0..j::WEATHER_BUTTONS {
-            if !crate::ui::in_rect(self.mouse_pos, j::strip_button(strip, i)) {
+            if !crate::ui::in_rect(self.hud_pointer(), j::strip_button(strip, i)) {
                 continue;
             }
             self.ui_left_press = false;
@@ -859,7 +859,7 @@ impl App {
             });
             let rects = j::slider_label_rects(panel, sizes);
             for (k, v) in [(0, 1.0f32), (1, 0.5), (2, 0.0)] {
-                if crate::ui::in_rect(self.mouse_pos, rects[k]) {
+                if crate::ui::in_rect(self.hud_pointer(), rects[k]) {
                     self.ui_left_press = false;
                     self.audio.play("Menu_Tick");
                     self.journey_set_weather_slider(wind, v);
@@ -867,10 +867,10 @@ impl App {
                 }
             }
             let bar = j::slider_bar(panel);
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
                 self.ui_left_press = false;
                 self.audio.play("Menu_Tick");
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 self.journey_set_weather_slider(wind, v);
                 return true;
             }
@@ -906,7 +906,7 @@ impl App {
         }
         let strip = j::personal_strip(l);
         for i in 0..j::PERSONAL_BUTTONS {
-            if !crate::ui::in_rect(self.mouse_pos, j::strip_button(strip, i)) {
+            if !crate::ui::in_rect(self.hud_pointer(), j::strip_button(strip, i)) {
                 continue;
             }
             self.ui_left_press = false;
@@ -939,7 +939,7 @@ impl App {
             });
             let rects = j::slider_label_rects(panel, sizes);
             for (k, v) in [(0, 1.0f32), (1, 0.5), (2, 0.0)] {
-                if crate::ui::in_rect(self.mouse_pos, rects[k]) {
+                if crate::ui::in_rect(self.hud_pointer(), rects[k]) {
                     self.ui_left_press = false;
                     self.audio.play("Menu_Tick");
                     self.journey.spawn_rate_cache = v;
@@ -949,10 +949,10 @@ impl App {
                 }
             }
             let bar = j::slider_bar(panel);
-            if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
+            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
                 self.ui_left_press = false;
                 self.audio.play("Menu_Tick");
-                let v = j::slider_value_at(bar, self.mouse_pos.y);
+                let v = j::slider_value_at(bar, self.hud_pointer().y);
                 self.journey.spawn_rate_cache = v;
                 self.creative_powers
                     .set(PowerId::SpawnRate, PowerState::Slider(v));
@@ -979,7 +979,7 @@ impl App {
             .unwrap_or([32.0, 32.0]);
         let rects = j::difficulty_icon_rects(panel, icon_size);
         for (i, &v) in j::DIFFICULTY_ICON_CACHES.iter().enumerate() {
-            if crate::ui::in_rect(self.mouse_pos, rects[i]) {
+            if crate::ui::in_rect(self.hud_pointer(), rects[i]) {
                 self.ui_left_press = false;
                 self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:1052`)
                 self.journey_set_difficulty(v);
@@ -987,10 +987,10 @@ impl App {
             }
         }
         let bar = j::slider_bar(panel);
-        if crate::ui::in_rect(self.mouse_pos, j::slider_hit_rect(bar)) {
+        if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
             self.ui_left_press = false;
             self.audio.play("Menu_Tick");
-            let v = j::slider_value_at(bar, self.mouse_pos.y);
+            let v = j::slider_value_at(bar, self.hud_pointer().y);
             self.journey_set_difficulty(v);
             return true;
         }
@@ -1017,14 +1017,14 @@ impl App {
         {
             return false;
         }
-        let (sw, sh) = self.screen_size();
+        let (sw, sh) = self.hud_screen_size();
         let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
         let l = j::layout(Vec2::new(sw, sh), true, ts, ps, pis);
         // `UserInterface.Update` dispatches to `GetElementAt`: only the list
         // (or its grid child) consumes the wheel. The search bar and the
         // scrollbar are panel children, so a wheel over them bubbles past the
         // list (`UserInterface.cs:219-221`, `UIList.cs:107-114`).
-        if !crate::ui::in_rect(self.mouse_pos, l.list) {
+        if !crate::ui::in_rect(self.hud_pointer(), l.list) {
             return false;
         }
         let items = j::grid_items(
@@ -1084,9 +1084,36 @@ mod tests {
     }
 
     fn lay(app: &App) -> j::Layout {
-        let (sw, sh) = app.screen_size();
+        let (sw, sh) = app.hud_screen_size();
         let (ts, ps, pis) = j::sheet_sizes(&app.lookups);
         j::layout(Vec2::new(sw, sh), app.journey.enabled, ts, ps, pis)
+    }
+
+    /// K10-6 confirm P1-a: the Journey/Creative layout runs under
+    /// `SetZoom_UI` (the `DrawInterface` grid), so at `Main.UIScale > 1` it
+    /// must read the logical screen. At the 1280x720 headless frame with
+    /// S=1.2 the logical height is 600, taking the `screen.y < 650` compact
+    /// branch; the raw physical 720 would take the other one.
+    #[test]
+    fn the_journey_layout_uses_the_logical_screen_under_ui_scale() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.ui_scale = 1.8; // clamps to the headless applied scale
+        app.journey.enabled = true;
+        app.inventory_open = true;
+        let scale = app.hud_ui_scale();
+        assert!(scale > 1.0, "the headless applied scale must exceed 1");
+        let (pw, ph) = app.screen_size();
+        let (lw, lh) = app.hud_screen_size();
+        assert!(ph >= 650.0 && lh < 650.0, "720 physical vs 600 logical");
+        let (ts, ps, pis) = j::sheet_sizes(&app.lookups);
+        let logical = j::layout(Vec2::new(lw, lh), true, ts, ps, pis);
+        let physical = j::layout(Vec2::new(pw, ph), true, ts, ps, pis);
+        assert!(
+            (logical.toggle[0] - (28.0 + 52.0 * j::INVENTORY_SCALE)).abs() < 1e-4,
+            "the logical 600 takes the compact branch"
+        );
+        assert_eq!(physical.toggle[0], 28.0, "physical 720 does not");
+        assert_eq!(logical.toggle, lay(&app).toggle, "the hit helper matches");
     }
 
     fn centre(rect: [f32; 4]) -> Vec2 {

@@ -8,20 +8,22 @@
 //!
 //! Recorded deviations (ANALYSIS "Tile paint use paths (W4-g79)"):
 //! * `Main.HoveringOverAnNPC` / `Player.mouseInterface` (`:45039`) have no
-//!   ported fields — the suppression is unported; the pass draws whenever
-//!   the enable flag rides.
-//! * `cursorItemIconID`/`Text`/`Push`/`Reversed` (`Player.cs:1852-1858`)
-//!   have no ported setters yet (the tile-interaction icon arms are
-//!   unported), so the drawn kind is always the held/biome-converted kind,
-//!   the push is 0, the text arm (`:45102-45105`) and the rarity-colour
-//!   second draw (`:45106-45110`, `item.color`) never fire.
+//!   ported fields — the suppression is applied by the caller (`draw_hud`'s
+//!   `icon_suppressed`, the NPC-hover bubble / minimap / hotbar stand-ins);
+//!   this module draws only when the caller lets it through.
+//! * `cursorItemIconID`/`Text`/`Push`/`Reversed` (`Player.cs:1852-1858`) ARE
+//!   threaded in: the ID override replaces the held/biome kind (`:45057-45060`),
+//!   a negative id fails the `:45087 num > 0` gate, `Push` shifts the icon
+//!   (`:45089`), `Reversed` mirrors the UV quad (`:45083-45086`). The text arm
+//!   (`:45102-45105`) and the rarity-colour second draw (`:45106-45110`,
+//!   `item.color`) stay in `draw_hud` / unported.
 //! * The `_itemIconCacheTime` linger (`ItemIconCacheUpdate`/`Verification`,
 //!   `Main.cs:46515-46540`) IS ported (S1-W4-g81: the wiring/mining in-reach
 //!   latch writes the cache, `app/mod.rs::item_icon_cache_update`; the
 //!   verification decays it in `app/frame/draw.rs` after this pass) — the
 //!   batch-H keep-one compose feeds the `(kind, time)` pair in and the
 //!   `flag | cache` gate (`:45063-45066`) draws the lingered kind when the
-//!   flag is down (the C# `Utils.Swap` arm; the icon-ID override stays 0).
+//!   flag is down (the C# `Utils.Swap` arm).
 //! * `Item.GetAlpha`'s spectre gFade arm (`Item.cs:49246-49252`) needs
 //!   `Main.gFade` (unported); every tint here is `GetAlpha`'s default arm
 //!   at alpha 0 — white (`Item.cs:49324-49339`). `ItemSlot.GetItemLight`'s
@@ -81,9 +83,10 @@ pub(crate) fn interact_icon_gate(enabled: bool, kind: u16, mouse_item: &ItemSlot
     enabled && kind != 0 && mouse_air
 }
 
-/// The main icon's centre (`Main.cs:45089-45092`): `(mouseX + num3,
-/// mouseY + num3) + GetDrawHitbox(num).Size() * cursorScale * 0.5`, where
-/// `num3 = 10 + cursorItemIconPush` — the push has no ported setter, 0.
+/// The main icon's centre (`Main.cs:45089-45092`): `(mouseX + num3, mouseY +
+/// num3) + GetDrawHitbox(num).Size() * cursorScale * 0.5`, where `num3 =
+/// 10 + cursorItemIconPush`. The caller applies the push to `mouse` first
+/// (`draw`'s `pushed`), so this helper only adds the constant 10.
 pub(crate) fn icon_center(
     mouse: [f32; 2],
     icon_w: f32,
@@ -133,12 +136,27 @@ pub(crate) fn draw(
     mouse: [f32; 2],
     cursor_scale: f32,
     icon_cache: (u16, i32),
+    // `Player.cursorItemIconID/Push/Reversed` (`Player.cs:1852-1858`): the
+    // layer-40 ID override (`Main.cs:45057-45060`, `:45089`, `:45083-45086`).
+    // `id == 0` = no override.
+    icon_id: i32,
+    icon_push: i32,
+    icon_reversed: bool,
 ) {
     let Some(p) = player else {
         return;
     };
     let held = inventory[selected];
-    let kind = interact_icon_kind(held.kind, p, world);
+    let mut kind = interact_icon_kind(held.kind, p, world);
+    // `:45057-45060` — the ID override REPLACES the held/biome kind. A
+    // negative id (the sign arm's -1 sentinel) fails the `:45087 num > 0`
+    // draw gate; the text arm still runs in `draw_hud`.
+    if icon_id < 0 {
+        return;
+    }
+    if icon_id != 0 {
+        kind = icon_id as u16;
+    }
     let flag = interact_icon_gate(p.cursor_item_icon_enabled, kind, mouse_item);
     // `:45063-45066` — `flag | (_itemIconCacheTime > 0 && mouseItem.type < 1)`.
     let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
@@ -153,13 +171,23 @@ pub(crate) fn draw(
     // `:45072-45081` — the tint chain reduces to white (module note: the
     // gFade/GetItemLight arms are unported, the icon-ID override never
     // fires). `:45087-45092` — the main icon at cursorScale, sizeLimit
-    // 9999 (no clamp).
+    // 9999 (no clamp), pushed by `cursorItemIconPush`.
     if draw_kind > 0 {
-        if let Some((_, iw, ih)) = slot::item_icon_rect(lookups, draw_kind) {
-            let center = icon_center(mouse, iw, ih, cursor_scale);
+        if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, draw_kind) {
+            let pushed = [mouse[0] + icon_push as f32, mouse[1] + icon_push as f32];
+            let center = icon_center(pushed, iw, ih, cursor_scale);
             let icon = ItemSlot { kind: draw_kind, ..held };
-            // The cursor icon's fade half is unported (white tint, no fade).
-            slot::draw_item_icon(r, lookups, &icon, center, cursor_scale, [1.0; 4], 9999.0, 1.0);
+            if icon_reversed {
+                // `:45083-45086` — `SpriteEffects.FlipHorizontally` mirrors
+                // the UV quad (the player_layers.rs mirror precedent).
+                let s = cursor_scale;
+                let (w, h) = (iw * s, ih * s);
+                let mirrored = [uv[2], uv[1], uv[0], uv[3]];
+                r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], mirrored, [1.0; 4]);
+            } else {
+                // The cursor icon's fade half is unported (white tint, no fade).
+                slot::draw_item_icon(r, lookups, &icon, center, cursor_scale, [1.0; 4], 9999.0, 1.0);
+            }
         }
         // `:45093-45100` — the ammo preview, only while the drawn kind IS
         // the held kind (the icon-ID override would skip it): the paint
@@ -169,6 +197,13 @@ pub(crate) fn draw(
             {
                 if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind) {
                     let (pos, size) = preview_rect(mouse, offset, iw, ih, cursor_scale);
+                    // `:45099` passes the same `effects` as the main icon;
+                    // mirror the preview UV too when `cursorItemIconReversed`.
+                    let uv = if icon_reversed {
+                        [uv[2], uv[1], uv[0], uv[3]]
+                    } else {
+                        uv
+                    };
                     // `ammoItem.GetAlpha(ammoColor)` — white at alpha 0
                     // (`Item.cs:49324-49339`, the previewed paint takes the
                     // default arm).
