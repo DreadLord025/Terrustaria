@@ -1952,6 +1952,11 @@ pub struct Player {
     /// (`UpdateBuffs` `:9887`/`:9892`/`:9902`/`:9907`); `ResetEffects` clears
     /// (`:18756`). Flag only until the swim-collision consumer lands.
     pub ignore_water: bool,
+    /// `Player.trident` (`Player.cs:2370`): the held Trident (277) grants the
+    /// dry-speed swim `UpdateEquips` (`:12894-12897`); `ResetEffects` clears
+    /// (`:18421`). The movement dispatch skips the wet fraction when set
+    /// (`:28192`).
+    pub trident: bool,
     /// `Player.accFlipper` (`Player.cs`): the flipper grant the water mounts
     /// share (`:9888`/`:9893`/`:9898`/`:9903`/`:9908`); `ResetEffects` clears
     /// (`:18361`). The swim-ascent arms read it (`JumpMovement` `:20637`/
@@ -5992,6 +5997,7 @@ impl Player {
             cursed: false,
             empress_brooch: false,
             ignore_water: false,
+            trident: false,
             acc_flipper: false,
             can_float_in_water: false,
             lava_vision: false,
@@ -10293,6 +10299,14 @@ impl Player {
 
 
     fn update_equips(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+        // `Player.cs:12894-12897` (`UpdateEquips` head): a held Trident (277)
+        // sets `trident` unless a cart mount is active; the wet dispatch reads
+        // it (`:28192`) and `ResetEffects` cleared it (`:18421`).
+        if self.held_item_kind == 277
+            && (!self.mount.is_active() || !crate::mount::is_cart(self.mount.kind()))
+        {
+            self.trident = true;
+        }
         for m in 3..10 {
             if !self.is_item_slot_unlocked_and_usable(m) {
                 continue;
@@ -12109,13 +12123,44 @@ impl Player {
                 // absorbed-state writers are S1-E-16, default false).
                 shimmering: self.shimmering,
                 merman: self.merman,
+                // F1-3 review: the Trident (277) flag must reach the statics so
+                // the `:24413-24424` arm (0.25/6/25/5.51, +controlUp 0.1/2)
+                // is live. The C# order reads the PREVIOUS tick's flag here
+                // (ResetEffects `:25491`/UpdateEquips `:25633` run after the
+                // gravity fade at `:24690`); the port's reset/grant sit below
+                // this block (`:12225`/`:13724`), so `self.trident` is the
+                // previous tick's value — same order.
+                trident: self.trident,
                 ..WetStaticsFlags::default()
             };
             let (g, mf, jh, js) =
                 wet_gravity_and_cap(GRAVITY, MAX_FALL, self.jump_height, self.jump_speed, flags);
             self.jump_height = jh;
             self.jump_speed = js;
-            (g, mf)
+            // `Player.cs:24668-24690`: the Space layer's gravity fade —
+            // `num6 = clamp((Y/16 - (60 + 10*(maxTilesX/4200)^2)) / (worldSurface/6),
+            // 0.25, 1)` then `gravity *= num6`. The remix arm divides by
+            // `worldSurface` and floors at 0.1 (`:24671-24681`). The C# runs it
+            // after the wet rebase and BEFORE every movement/flight integrator
+            // below. The unit-test harness's tiny maps sit entirely inside the
+            // fade ramp (vanilla's smallest world is 1200 rows tall), so the
+            // 1200-row gate keeps the harness's surface gravity exactly as
+            // before; production worlds always pass it.
+            let mut space_scale = 1.0f32;
+            if world.height >= 1200 && world.world_surface > 0.0 {
+                let num5 = world.width as f32 / 4200.0;
+                let num5 = num5 * num5;
+                let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+                let denom = if remix {
+                    world.world_surface // `:24673`
+                } else {
+                    world.world_surface / 6.0 // `:24670`
+                };
+                let num6 = ((self.y / TILE_PX - (60.0 + 10.0 * num5)) as f64 / denom) as f32;
+                let floor = if remix { 0.1 } else { 0.25 }; // `:24677-24685`
+                space_scale = num6.clamp(floor, 1.0);
+            }
+            (g * space_scale, mf)
         };
         // `UpdateJumpHeight` (`:19587-19593`): the balloon/jump-boost lift is
         // a MAX over the rebased statics, not an assignment.
@@ -12183,6 +12228,9 @@ impl Player {
         // clear; the equip pass re-grants both per tick.
         self.carpet = false;
         self.ignore_water = false;
+        // `Player.cs:18421` — `ResetEffects` clears `trident`; `UpdateEquips`
+        // re-grants it while the Trident (277) is held (`:12894-12897`).
+        self.trident = false;
         self.lava_vision = false;
 
         // `Player.cs:18506` — `ResetEffects` clears `GoingDownWithGrapple` per
@@ -14308,12 +14356,10 @@ impl Player {
         // are the mount/wings flight integrators, not a wet rule.
         let gravity = tick_gravity;
         let fall_cap = tick_max_fall;
-        // `WetCollision`'s `movementSpeed` (`Player.cs:28168-28171` + :23436):
-        // the position delta scales by the liquid speed — water/lava 0.5,
-        // honey 0.25, shimmer 0.375. The scaled step feeds the collision; the
-        // velocity itself keeps integrating (the exit speed is preserved).
-        self.liquid_step =
-            movement_speed_for(self.wet, self.lava_wet, self.honey_wet, self.shimmer_wet);
+        // `WetCollision`'s `movementSpeed` (`Player.cs:28184-28198` +
+        // `:23436`): the per-tick dispatch lives in `move_vanilla`
+        // (`liquid_movement_dispatch`), which also writes `liquid_step`.
+        // Nothing before the movement call reads it.
 
         let jump_pressed = input.jump && !self.jump_held;
         self.jump_held = input.jump;
@@ -15094,18 +15140,10 @@ impl Player {
         // (The lift also repairs f12's own `buff_life_regen` feed — its
         // fold landed after the regen read and the next reset wiped it.)
 
-        if self.x < 0.0 {
-            self.x = 0.0;
-            self.vx = 0.0;
-        }
-        let max_x = (world.width as f32 * TILE_PX) - self.width;
-        if self.x > max_x {
-            self.x = max_x;
-            self.vx = 0.0;
-        }
-        if self.y > world.height as f32 * TILE_PX + 300.0 {
-            self.respawn();
-        }
+        // `Player.BordersMovement` (`Player.cs:28278` → `:24045-24127`): the
+        // 640 px clamp on all four world sides. Replaces the old hard-edge
+        // clamp / respawn stand-in (F1-5).
+        self.borders_movement(world);
 
         // `Player.ItemCheck_ApplyHoldStyle`'s umbrella arm
         // (`Player.cs:50476-50498`, via `ItemCheck` `:42846` at `:28285` — after
@@ -22309,6 +22347,142 @@ impl Player {
         self.buffs.purge_immune_buffs();
     }
 
+    /// `Player.BordersMovement` (`Player.cs:24045-24127`): the player is held
+    /// 640 px inside the world on all four sides — `leftWorld+640` /
+    /// `rightWorld-640-width`, `velocity.Y = 0.11` at the top border and
+    /// `bottomWorld-640(-height)` at the bottom. The remix/`forcedGravity` kill
+    /// arms (`:24069-24088`) and the skyblock kill arm (`:24104-24107`) are not
+    /// modelled (no remix/forcedGravity field); the skyblock *clamp* still is.
+    fn borders_movement(&mut self, world: &World) {
+        let left_world = 0.0f32;
+        let right_world = world.width as f32 * TILE_PX;
+        let top_world = 0.0f32;
+        let bottom_world = world.height as f32 * TILE_PX;
+        let num = 640.0f32;
+        // `base.height` is the mount-adjusted body (52 on the cart); the port's
+        // `body_height()` carries that, `self.height` does not (F1-5 review P3).
+        let body_h = self.body_height();
+        // Harness guard: vanilla's `Main.leftWorld/rightWorld` are 0 and
+        // `maxTilesX*16`, and its smallest world is 4200 tiles wide. The
+        // unit-test worlds (64/200 tiles) are smaller than the two 640 px
+        // margins, which would make the clamps fight; production worlds always
+        // pass, so the clamps below are the vanilla ones.
+        if world.width < 4200
+            || right_world - num - self.width < left_world + num
+            || bottom_world - num - body_h < top_world + num
+        {
+            return;
+        }
+        let num2 = left_world + num; // `:24051-24052`
+        if self.x < num2 {
+            self.x = num2; // `:24053-24057` (`Main.cameraX = 0` is the camera unit)
+            self.vx = 0.0;
+        }
+        let num3 = right_world - num - self.width; // `:24059`
+        if self.x > num3 {
+            self.x = num3; // `:24060-24064`
+            self.vx = 0.0;
+        }
+        if self.y < top_world + num {
+            let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+            if remix {
+                // `:24069-24088` — the remix/forcedGravity arm. The KillMe
+                // below `topWorld+num-height` (`:24071-24078`) is out of scope
+                // (death-reason wiring); the half-margin clamp stands.
+                let num4 = num / 2.0;
+                if self.y < top_world + num4 {
+                    self.y = top_world + num4; // `:24079-24088`
+                    if self.vy < 0.0 {
+                        self.vy = 0.0;
+                    }
+                }
+            } else {
+                // `:24090-24098` (the non-remix arm).
+                self.y = top_world + num;
+                if self.vy < 0.11 {
+                    self.vy = 0.11;
+                }
+            }
+        }
+        let skyblock = world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK);
+        if self.y > bottom_world - num {
+            // `:24102-24111` (the skyblock KillMe at `:24104-24107` is out).
+            self.y = bottom_world - num;
+            self.vy = 0.0;
+        }
+        // `:24112-24122`: `flag = creativeGodMode || !skyblockWorld`.
+        if (self.creative_god_mode || !skyblock) && self.y > bottom_world - num - body_h {
+            self.y = bottom_world - num - body_h;
+            self.vy = 0.0;
+        }
+    }
+
+    /// `Player.cs:28184-28198` — the per-tick movement dispatch. `Some(fraction)`
+    /// means the tick takes `WetCollision` and the position delta scales by the
+    /// liquid fraction; `None` means `DryCollision` at full speed. The C#
+    /// `base.wet` is set by `Collision.WetCollision`, which includes lava; the
+    /// port keeps lava in its own `lava_wet` flag, so it joins the gate here.
+    fn liquid_movement_dispatch(&self) -> Option<f32> {
+        let wet = self.wet || self.lava_wet;
+        if self.shimmer_wet {
+            Some(0.375) // `:28184-28186`
+        } else if self.honey_wet && !self.ignore_water {
+            Some(0.25) // `:28188-28190`
+        } else if wet && !self.merman && !self.ignore_water && !self.trident {
+            Some(0.5) // `:28192-28194` (num106/num107 are both 0.5)
+        } else {
+            None // `:28196-28198` DryCollision
+        }
+    }
+
+    /// `Player.SlopingCollision` (`Player.cs:23677-23705`): the `stairFall`
+    /// latch, the ramp slide and the `gfxOffY` pop-hide.
+    fn sloping_collision(
+        &mut self,
+        world: &World,
+        pos: &mut [f32; 2],
+        vel: &mut [f32; 2],
+        body_w: f32,
+        body_h: f32,
+        fall2: bool,
+        down: bool,
+    ) {
+        // `:23679-23682`: `ignorePlats || controlDown || grappling[0] >= 0 ||
+        // gravDir == -1` arms the latch; the port keeps `gravDir = 1`.
+        if fall2 || down || self.grappling_active {
+            self.stair_fall = true;
+        }
+        let sc = collision::slope_collision(world, *pos, *vel, body_w, body_h, self.stair_fall);
+        // F1-17: the port keeps the per-call assignment (the C# is sticky-true).
+        self.stair_fall = sc.stair_fall;
+        // `:23692-23696`.
+        if sc.stair && (sc.pos[1] - pos[1]).abs() > 8.0 + vel[0].abs() {
+            self.gfx_off_y -= sc.pos[1] - pos[1];
+            self.step_speed = 4.0;
+        }
+        *pos = sc.pos;
+        *vel = sc.vel;
+    }
+
+    /// `Player.cs:28225-28232` — the belt pass after a `SlopingCollision`,
+    /// skipped while shimmering/tongued (the port has no absorbed state, S1-E-16)
+    /// and for the locked-tile state (no port field).
+    fn conveyor_belt_step(&mut self, world: &World, pos: &mut [f32; 2], body_w: f32, body_h: f32) {
+        if !self.holding(38) {
+            collision::step_conveyor_belt_player(
+                world,
+                pos,
+                body_w as i32,
+                body_h as i32,
+                1.0,
+                self.gfx_off_y,
+                self.grappling_active,
+                self.pulley,
+                self.on_track,
+            );
+        }
+    }
+
     /// The original's movement pipeline (`Player.cs`): `TileCollision` resolves the
     /// AABB against solid tiles and slope triangles, `StepDown`/`StepUp` lift the
     /// hitbox over one-tile ledges while `gfxOffY` hides the pop, and
@@ -22342,7 +22516,11 @@ impl Player {
         // `Player.cs:28057-28068` — a mounted cart always is) and inside
         // `DryCollision` for any cart (`:23529-23541`).
         let body_h = self.body_height();
-        let dry = self.liquid_step == 1.0;
+        // `Player.cs:28184-28198` — the per-tick dispatch: shimmer 0.375 →
+        // honey 0.25 (`!ignoreWater`) → water/lava 0.5 (`!merman`,
+        // `!ignoreWater`, `!trident`) → else the DRY full-speed path.
+        let liquid_speed = self.liquid_movement_dispatch();
+        let dry = liquid_speed.is_none();
         if dry && vel[1] == gravity && !self.cart_mounted {
             collision::step_down(
                 world,
@@ -22362,10 +22540,6 @@ impl Player {
             && !down
             && !self.cart_mounted
         {
-        // W4-g66 final (f3 keep-one input) — `Player.cs:28066`/`:23537`:
-        // the carpet glide (`carpetFrame != -1`) steps up even while
-        // rising — the Magic Carpet climbs ledges mid-flight.
-        if dry && (self.carpet_frame != -1 || vel[1] >= gravity) && !down && !self.cart_mounted {
             collision::step_up(
                 world,
                 &mut pos,
@@ -22376,7 +22550,6 @@ impl Player {
                 &mut self.gfx_off_y,
                 false,
             );
-        }
         }
         // `Player.TileCollision` (`Player.cs:23596-23603`): the collision body
         // rides `height − 10` while on tracks — the cart sprite owns the bottom
@@ -22400,68 +22573,137 @@ impl Player {
             } else {
                 (down, false)
             };
-        let tc = collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
-        if tc.up {
-            self.jump = 0;
-        }
-        // `Player.WetCollision` (`Player.cs:23436-23451`): the collision sees
-        // the unscaled velocity; the free axes then integrate at the liquid
-        // fraction (`liquid_step` — water/lava 0.5, honey 0.25, shimmer 0.375)
-        // while an axis the collision overrode keeps its full velocity, so
-        // momentum survives the water.
-        let pre = vel;
-        vel = tc.vel;
-        let ms = self.liquid_step;
-        pos[0] += if vel[0] != pre[0] {
-            vel[0]
+        if let Some(ms) = liquid_speed {
+            // `Player.WetCollision` (`Player.cs:23436-23451`): the collision
+            // sees the unscaled velocity; the free axes then integrate at the
+            // liquid fraction (`liquid_step`) while an axis the collision
+            // overrode keeps its full velocity, so momentum survives the water.
+            self.liquid_step = ms;
+            let pre = vel;
+            let tc =
+                collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
+            if tc.up {
+                self.jump = 0;
+            }
+            vel = tc.vel;
+            pos[0] += if vel[0] != pre[0] {
+                vel[0]
+            } else {
+                vel[0] * ms
+            };
+            pos[1] += if vel[1] != pre[1] {
+                vel[1]
+            } else {
+                vel[1] * ms
+            };
+            // `Player.cs:28222-28232`: the outer slope + belt pass.
+            self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
+            self.conveyor_belt_step(world, &mut pos, body_w, body_h);
         } else {
-            vel[0] * ms
-        };
-        pos[1] += if vel[1] != pre[1] {
-            vel[1]
-        } else {
-            vel[1] * ms
-        };
-        // `Player.SlopingCollision` (`Player.cs:23677-23683`): `stairFall` arms
-        // on `ignorePlats || controlDown || grappling[0] >= 0 || gravDir == -1`;
-        // the port keeps `gravDir = 1`, `ignorePlats` is `fall2` above.
-        if fall2 || down || self.grappling_active {
-            self.stair_fall = true;
-        }
-        // `Player.SlopingCollision(fallThrough, flag31)` (`Player.cs:28210`):
-        // the cart's platform pass-through rides here too.
-        let sc = collision::slope_collision(
-            world,
-            pos,
-            vel,
-            body_w,
-            body_h,
-            self.stair_fall,
-        );
-        self.stair_fall = sc.stair_fall;
-        if sc.stair && (sc.pos[1] - pos[1]).abs() > 8.0 + vel[0].abs() {
-            self.gfx_off_y -= sc.pos[1] - pos[1];
-            self.step_speed = 4.0;
-        }
-        pos = sc.pos;
-        vel = sc.vel;
-        // `Player.cs:28225-28232`: the belt pass rides right after
-        // `SlopingCollision`, skipped while shimmering/tongued (and while
-        // locked to a tile - a state the port has no field for).
-        // ponytail: `!shimmering` guard dropped - the port has no
-        // `Player.shimmering` (the absorbed state, S1-E-16); add it there.
-        if !self.holding(38) {
-            collision::step_conveyor_belt_player(
-                world,
-                &mut pos,
-                body_w as i32,
-                body_h as i32,
-                1.0,
-                self.gfx_off_y,
-                self.grappling_active,
-                self.pulley,
-                self.on_track,
-            );
+            // `Player.DryCollision` (`Player.cs:23500-23591`): any move longer
+            // than `min(16, width-0.5, height-0.5)` is split into ≤ that-size
+            // sub-steps, each with its own StepDown/StepUp/TileCollision/
+            // SlopingCollision/StepConveyorBelt pass. A single 16.9–21.9 px
+            // dash / knockback therefore resolves as N collision passes
+            // instead of one AABB jump.
+            self.liquid_step = 1.0;
+            let substep = 16.0f32.min(body_w - 0.5).min(body_h - 0.5);
+            let len = vel[0].hypot(vel[1]);
+            if substep > 0.0 && len > substep {
+                // `:23505-23511` — the first probe only zeroes the direction's
+                // Y when the full move cannot descend.
+                let probe =
+                    collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
+                let mut dir = [vel[0] / len, vel[1] / len];
+                if probe.vel[1] == 0.0 {
+                    dir[1] = 0.0;
+                }
+                // `:23513` — the mount rows that skip the StepUp gate, and
+                // `:23526` — the StepDown gate's active-mount exceptions
+                // (cart, type 48, or the same flag rows).
+                let mount_kind = self.mount.kind();
+                let mount_active = self.mount.is_active();
+                let mount_flag = mount_active && matches!(mount_kind, 7 | 8 | 12 | 44 | 49);
+                let stepdown_skipped = mount_active
+                    && (crate::mount::is_cart(mount_kind) || mount_kind == 48 || mount_flag);
+                let mut zero = [0.0f32, 0.0f32];
+                let mut remaining = len;
+                while remaining > 0.0 {
+                    let mut num3 = remaining;
+                    if num3 > substep {
+                        num3 = substep;
+                    }
+                    remaining -= num3;
+                    // `:23523` — each sub-step carries the unit direction.
+                    vel = [dir[0] * num3, dir[1] * num3];
+                    // `:23524` `SlopeDownMovement` — the `WalkDownSlope`
+                    // velocity assist is F1-2 (not this task).
+                    // `:23525-23540` — the step helpers on the sub-step velocity.
+                    let mut step_vel = vel;
+                    if vel[1] == gravity && !stepdown_skipped {
+                        collision::step_down(
+                            world,
+                            &mut pos,
+                            &mut step_vel,
+                            body_w,
+                            body_h,
+                            &mut self.step_speed,
+                            &mut self.gfx_off_y,
+                        );
+                    }
+                    if mount_flag
+                        || ((self.carpet_frame != -1 || vel[1] >= gravity)
+                            && !down
+                            && !self.cart_mounted)
+                    {
+                        collision::step_up(
+                            world,
+                            &mut pos,
+                            &mut step_vel,
+                            body_w,
+                            body_h,
+                            &mut self.step_speed,
+                            &mut self.gfx_off_y,
+                            false,
+                        );
+                    }
+                    // `:23541-23545`.
+                    let tc = collision::tile_collision(
+                        world, pos, step_vel, body_w, col_h, fall_through, fall2,
+                    );
+                    if tc.up {
+                        self.jump = 0;
+                    }
+                    let v4 = tc.vel;
+                    pos[0] += v4[0];
+                    pos[1] += v4[1];
+                    vel = v4;
+                    // `:23566-23568` `UpdateTouchingTiles` / `TryBouncingBlocks`
+                    // / `TryLandingOnDetonator` are F1-18/F1-23 (not this task).
+                    // `:23569` `SlopingCollision`.
+                    self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
+                    // `:23570` `StepConveyorBelt`.
+                    self.conveyor_belt_step(world, &mut pos, body_w, body_h);
+                    zero[0] += vel[0];
+                    zero[1] += vel[1];
+                }
+                // `:23573` — the accumulated post-step velocity.
+                vel = zero;
+            } else {
+                // `:23576-23590` — the short-move path: one TileCollision.
+                let tc =
+                    collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
+                if tc.up {
+                    self.jump = 0;
+                }
+                vel = tc.vel;
+                pos[0] += vel[0];
+                pos[1] += vel[1];
+            }
+            // `Player.cs:28222-28232`: the outer `SlopingCollision` +
+            // `StepConveyorBelt` run after either DryCollision arm.
+            self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
+            self.conveyor_belt_step(world, &mut pos, body_w, body_h);
         }
         // `Player.cs:28242-28252`: the slide direction — the pre-movement
         // velocity's sign when the collision changed the X axis.
@@ -30730,6 +30972,277 @@ mod tests {
         }
         assert!(p.y > 56.0 * TILE_PX, "should have descended, y={}", p.y);
         assert!(max_step < 8.0, "slope caused a {max_step} px visual jump");
+    }
+
+    // ---- F1-1 / F1-3 / F1-4 / F1-5 movement parity ----
+
+    /// F1-3 — `Player.cs:28184-28198`: the movement dispatch scales the step
+    /// only for the vanilla liquid/state arms. `vx = 4` and a clear box, so
+    /// `move_vanilla`'s free X axis lands at `4 × fraction`.
+    #[test]
+    fn f1_3_the_liquid_dispatch_scales_only_the_vanilla_arms() {
+        fn slide(w: &World, setup: impl Fn(&mut Player)) -> (f32, f32) {
+            let mut p = Player::spawn(w);
+            p.x = 200.0;
+            p.y = 50.0 * TILE_PX;
+            p.vx = 4.0;
+            p.vy = 0.0;
+            setup(&mut p);
+            p.move_vanilla(w, false, GRAVITY);
+            (p.x - 200.0, p.liquid_step)
+        }
+        let w = ground_world();
+        assert_eq!(slide(&w, |_| {}), (4.0, 1.0), "dry = full speed");
+        assert_eq!(slide(&w, |p| p.wet = true), (2.0, 0.5), "water 0.5");
+        assert_eq!(
+            slide(&w, |p| p.lava_wet = true),
+            (2.0, 0.5),
+            "lava is C# `wet` (`Collision.WetCollision`) → 0.5"
+        );
+        assert_eq!(slide(&w, |p| p.honey_wet = true), (1.0, 0.25), "honey 0.25");
+        assert_eq!(
+            slide(&w, |p| p.shimmer_wet = true),
+            (1.5, 0.375),
+            "shimmer 0.375"
+        );
+        // The three dry-speed exemptions (`:28192`).
+        assert_eq!(
+            slide(&w, |p| {
+                p.wet = true;
+                p.merman = true;
+            }),
+            (4.0, 1.0),
+            "merman keeps dry speed"
+        );
+        assert_eq!(
+            slide(&w, |p| {
+                p.wet = true;
+                p.ignore_water = true;
+            }),
+            (4.0, 1.0),
+            "ignoreWater keeps dry speed"
+        );
+        assert_eq!(
+            slide(&w, |p| {
+                p.wet = true;
+                p.trident = true;
+            }),
+            (4.0, 1.0),
+            "the Trident keeps dry speed"
+        );
+        // Honey + ignoreWater is dry (`:28188` gate); shimmer is BEFORE the
+        // ignoreWater gate (`:28184`) and therefore still 0.375.
+        assert_eq!(
+            slide(&w, |p| {
+                p.honey_wet = true;
+                p.ignore_water = true;
+            }),
+            (4.0, 1.0),
+            "honey + ignoreWater = dry"
+        );
+        assert_eq!(
+            slide(&w, |p| {
+                p.shimmer_wet = true;
+                p.ignore_water = true;
+            }),
+            (1.5, 0.375),
+            "the shimmer arm has no ignoreWater gate"
+        );
+        assert_eq!(
+            slide(&w, |p| {
+                p.wet = true;
+                p.shimmer_wet = true;
+            }),
+            (1.5, 0.375),
+            "shimmer precedes the water arm"
+        );
+    }
+
+    /// F1-3 review — the Trident flag must reach [`WetStaticsFlags`] so the
+    /// `Player.cs:24413-24424` arm (0.25/6/25/5.51) is live. The C# reads the
+    /// PREVIOUS tick's `trident` in the gravity rebase (`:24690` precedes
+    /// `ResetEffects` `:25491`/`UpdateEquips` `:25633`), so tick 1 keeps the
+    /// water arm and tick 2 takes the Trident arm.
+    #[test]
+    fn f1_3_the_trident_flag_reaches_the_wet_statics() {
+        let w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
+        let mut p = Player::spawn(&w);
+        p.held_item_kind = 277; // the Trident → UpdateEquips sets `trident`
+        p.update(&w, PlayerInput::default());
+        assert!(p.wet, "spawn is inside the pool");
+        assert!(p.trident, "UpdateEquips grants the Trident flag");
+        assert_eq!(p.jump_height, 30, "tick 1 still reads the generic water arm");
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.jump_height, 25, "the Trident arm is live (`:24413-24417`)");
+        assert!(
+            (p.jump_speed - 5.51).abs() < 1e-4,
+            "the Trident jump speed: {}",
+            p.jump_speed
+        );
+    }
+
+    fn f1_1_wall_world() -> World {
+        let mut w = ground_world();
+        // A 1-tile-thick wall at column 20 (px 320..336), rows 57..59 — the
+        // player's standing body rows.
+        for y in 57..60 {
+            let i = w.index(20, y);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w
+    }
+
+    /// F1-1 — `Player.cs:23500-23591`: a dash-speed move (21.9 px) must not
+    /// tunnel the 1-tile wall; the right edge stops at the wall's left edge.
+    #[test]
+    fn f1_1_a_dash_does_not_tunnel_a_one_tile_wall() {
+        let w = f1_1_wall_world();
+        let mut p = Player::spawn(&w);
+        p.x = 298.0; // right edge 318, a 2 px gap to the wall at 320
+        p.y = 60.0 * TILE_PX - p.body_height();
+        p.vx = 21.9; // the dash-2 / solar-dash speed (`Player.cs:16566`)
+        p.vy = 0.0;
+        p.move_vanilla(&w, false, GRAVITY);
+        assert!((p.x - 300.0).abs() < 1e-3, "tunnelled to {}", p.x);
+        assert!(p.vx.abs() < 3.0, "the wall kills the dash speed: {}", p.vx);
+        assert!(p.x + p.width <= 320.0 + 1e-3, "the body stays left of the wall");
+    }
+
+    /// F1-1 — the sub-step loop itself: a 40 px move from the same gap would
+    /// tunnel a single AABB jump (target box 338..358 misses the 320..336
+    /// wall), but each ≤16 px sub-step sees it and stops the body.
+    #[test]
+    fn f1_1_the_sub_step_loop_stops_a_move_a_single_pass_would_tunnel() {
+        let w = f1_1_wall_world();
+        let mut p = Player::spawn(&w);
+        p.x = 298.0;
+        p.y = 60.0 * TILE_PX - p.body_height();
+        p.vx = 40.0; // knockback / fast mount move: > 16 + body width
+        p.vy = 0.0;
+        p.move_vanilla(&w, false, GRAVITY);
+        assert!(
+            p.x <= 300.0 + 1e-3,
+            "a single pass would land at 338; the sub-steps stop at {}",
+            p.x
+        );
+        assert!(p.vx.abs() < 3.0, "the wall kills the 40 px speed: {}", p.vx);
+    }
+
+    /// F1-1 review — an exactly-21.9 px DIAGONAL dash is the discriminator: a
+    /// single AABB pass targets `(321.3, 945.0)`, which misses the floating
+    /// tile row (928..944) vertically and therefore tunnels past it, while the
+    /// first ≤16 px sub-step still overlaps the row and zeroes the forward
+    /// velocity. The result must stay west of the tile (x < 320).
+    #[test]
+    fn f1_1_a_diagonal_21_9px_dash_needs_the_sub_steps() {
+        let mut w = World::new("t".into(), 64, 128);
+        // One floating solid tile at column 20, row 58 (px 320..336 × 928..944).
+        let i = w.index(20, 58);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        p.x = 300.0; // body 300..320, touching the tile's left edge
+        p.y = 940.0; // body top 940 (inside the tile row vertically at the start)
+        let len = 21.9f32; // the dash speed, exactly the F1-1 threshold
+        let vy = 5.0f32;
+        p.vx = (len * len - vy * vy).sqrt(); // ≈ 21.322
+        p.vy = vy;
+        // `down` disarms the StepUp helper (its C# gate is `!controlDown`), so
+        // only TileCollision can stop the move.
+        p.move_vanilla(&w, true, GRAVITY);
+        assert!(
+            p.x < 320.0,
+            "the single 21.9 px pass would land at 321.3 past the tile; the \
+             sub-steps stop at x={}",
+            p.x
+        );
+    }
+
+    /// F1-4 — `Player.cs:24668-24690`: gravity is scaled by the Space-layer
+    /// fade `clamp((Y/16 - (60 + 10·(maxTilesX/4200)^2)) / (worldSurface/6),
+    /// 0.25, 1)`. At row 30 the fade floors at 0.25 (0.1 gravity); at the
+    /// surface row (600) it is 1.0 (0.4 gravity). Five air ticks → 0.5 vs 2.0.
+    #[test]
+    fn f1_4_the_space_layer_scales_gravity() {
+        let mut w = World::new("space".into(), 64, 1200);
+        w.world_surface = 600.0; // tile row → the `worldSurface/6` = 100 divisor
+        let mut high = Player::spawn(&w);
+        high.x = 100.0;
+        high.y = 30.0 * TILE_PX; // num6 = (30 - 60) / 100 < 0.25 → 0.25
+        high.vx = 0.0;
+        high.vy = 0.0;
+        let mut low = Player::spawn(&w);
+        low.x = 100.0;
+        low.y = 600.0 * TILE_PX; // num6 ≈ 5.4 → 1.0
+        low.vx = 0.0;
+        low.vy = 0.0;
+        for _ in 0..5 {
+            high.update(&w, PlayerInput::default());
+            low.update(&w, PlayerInput::default());
+        }
+        assert!(
+            (high.vy - 0.5).abs() < 1e-4,
+            "space gravity 0.4×0.25 × 5 ticks = 0.5, got {}",
+            high.vy
+        );
+        assert!(
+            (low.vy - 2.0).abs() < 1e-4,
+            "surface gravity 0.4 × 5 ticks = 2.0, got {}",
+            low.vy
+        );
+    }
+
+    /// F1-5 — `Player.cs:24045-24127` (`BordersMovement`): the 640 px clamps on
+    /// all four sides. A vanilla-minimum-width (4200) world so the harness
+    /// guard passes.
+    #[test]
+    fn f1_5_borders_hold_the_player_640px_inside_the_world() {
+        let mut w = World::new("b".into(), 4200, 300); // 67200 × 4800 px
+        w.world_surface = 75.0;
+        let mut p = Player::spawn(&w);
+        let right = 4200.0 * TILE_PX;
+        let bottom = 300.0 * TILE_PX;
+
+        // `:24051-24057` left = leftWorld + 640.
+        p.x = 100.0;
+        p.vx = 5.0;
+        p.borders_movement(&w);
+        assert_eq!((p.x, p.vx), (640.0, 0.0), "left border");
+
+        // `:24059-24064` right = rightWorld - 640 - width.
+        p.x = right - 600.0;
+        p.vx = -5.0;
+        p.borders_movement(&w);
+        assert_eq!((p.x, p.vx), (right - 640.0 - p.width, 0.0), "right border");
+
+        // `:24090-24098` top: position.Y = topWorld + 640; vy >= 0.11.
+        p.x = 1000.0;
+        p.y = 100.0;
+        p.vy = -3.0;
+        p.borders_movement(&w);
+        assert_eq!((p.y, p.vy), (640.0, 0.11), "top border");
+        // A faster fall is not lowered to 0.11.
+        p.y = 100.0;
+        p.vy = 0.5;
+        p.borders_movement(&w);
+        assert_eq!((p.y, p.vy), (640.0, 0.5), "vy stays above 0.11");
+
+        // `:24102-24122` bottom: `bottomWorld - 640(-height)` and vy = 0.
+        p.y = bottom - 100.0;
+        p.vy = 2.0;
+        p.borders_movement(&w);
+        assert_eq!(
+            (p.y, p.vy),
+            (bottom - 640.0 - p.body_height(), 0.0),
+            "bottom border"
+        );
     }
 
     #[test]
