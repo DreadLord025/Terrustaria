@@ -12123,6 +12123,14 @@ impl Player {
                 // absorbed-state writers are S1-E-16, default false).
                 shimmering: self.shimmering,
                 merman: self.merman,
+                // F1-3 review: the Trident (277) flag must reach the statics so
+                // the `:24413-24424` arm (0.25/6/25/5.51, +controlUp 0.1/2)
+                // is live. The C# order reads the PREVIOUS tick's flag here
+                // (ResetEffects `:25491`/UpdateEquips `:25633` run after the
+                // gravity fade at `:24690`); the port's reset/grant sit below
+                // this block (`:12225`/`:13724`), so `self.trident` is the
+                // previous tick's value — same order.
+                trident: self.trident,
                 ..WetStaticsFlags::default()
             };
             let (g, mf, jh, js) =
@@ -22351,6 +22359,9 @@ impl Player {
         let top_world = 0.0f32;
         let bottom_world = world.height as f32 * TILE_PX;
         let num = 640.0f32;
+        // `base.height` is the mount-adjusted body (52 on the cart); the port's
+        // `body_height()` carries that, `self.height` does not (F1-5 review P3).
+        let body_h = self.body_height();
         // Harness guard: vanilla's `Main.leftWorld/rightWorld` are 0 and
         // `maxTilesX*16`, and its smallest world is 4200 tiles wide. The
         // unit-test worlds (64/200 tiles) are smaller than the two 640 px
@@ -22358,7 +22369,7 @@ impl Player {
         // pass, so the clamps below are the vanilla ones.
         if world.width < 4200
             || right_world - num - self.width < left_world + num
-            || bottom_world - num - self.height < top_world + num
+            || bottom_world - num - body_h < top_world + num
         {
             return;
         }
@@ -22400,8 +22411,8 @@ impl Player {
             self.vy = 0.0;
         }
         // `:24112-24122`: `flag = creativeGodMode || !skyblockWorld`.
-        if (self.creative_god_mode || !skyblock) && self.y > bottom_world - num - self.height {
-            self.y = bottom_world - num - self.height;
+        if (self.creative_god_mode || !skyblock) && self.y > bottom_world - num - body_h {
+            self.y = bottom_world - num - body_h;
             self.vy = 0.0;
         }
     }
@@ -22607,9 +22618,14 @@ impl Player {
                 if probe.vel[1] == 0.0 {
                     dir[1] = 0.0;
                 }
-                // `:23513` — the mount rows that skip the StepUp gate.
-                let mount_flag =
-                    self.mount.is_active() && matches!(self.mount.kind(), 7 | 8 | 12 | 44 | 49);
+                // `:23513` — the mount rows that skip the StepUp gate, and
+                // `:23526` — the StepDown gate's active-mount exceptions
+                // (cart, type 48, or the same flag rows).
+                let mount_kind = self.mount.kind();
+                let mount_active = self.mount.is_active();
+                let mount_flag = mount_active && matches!(mount_kind, 7 | 8 | 12 | 44 | 49);
+                let stepdown_skipped = mount_active
+                    && (crate::mount::is_cart(mount_kind) || mount_kind == 48 || mount_flag);
                 let mut zero = [0.0f32, 0.0f32];
                 let mut remaining = len;
                 while remaining > 0.0 {
@@ -22624,7 +22640,7 @@ impl Player {
                     // velocity assist is F1-2 (not this task).
                     // `:23525-23540` — the step helpers on the sub-step velocity.
                     let mut step_vel = vel;
-                    if vel[1] == gravity && !self.cart_mounted {
+                    if vel[1] == gravity && !stepdown_skipped {
                         collision::step_down(
                             world,
                             &mut pos,
@@ -31042,6 +31058,29 @@ mod tests {
         );
     }
 
+    /// F1-3 review — the Trident flag must reach [`WetStaticsFlags`] so the
+    /// `Player.cs:24413-24424` arm (0.25/6/25/5.51) is live. The C# reads the
+    /// PREVIOUS tick's `trident` in the gravity rebase (`:24690` precedes
+    /// `ResetEffects` `:25491`/`UpdateEquips` `:25633`), so tick 1 keeps the
+    /// water arm and tick 2 takes the Trident arm.
+    #[test]
+    fn f1_3_the_trident_flag_reaches_the_wet_statics() {
+        let w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
+        let mut p = Player::spawn(&w);
+        p.held_item_kind = 277; // the Trident → UpdateEquips sets `trident`
+        p.update(&w, PlayerInput::default());
+        assert!(p.wet, "spawn is inside the pool");
+        assert!(p.trident, "UpdateEquips grants the Trident flag");
+        assert_eq!(p.jump_height, 30, "tick 1 still reads the generic water arm");
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.jump_height, 25, "the Trident arm is live (`:24413-24417`)");
+        assert!(
+            (p.jump_speed - 5.51).abs() < 1e-4,
+            "the Trident jump speed: {}",
+            p.jump_speed
+        );
+    }
+
     fn f1_1_wall_world() -> World {
         let mut w = ground_world();
         // A 1-tile-thick wall at column 20 (px 320..336), rows 57..59 — the
@@ -31091,6 +31130,39 @@ mod tests {
             p.x
         );
         assert!(p.vx.abs() < 3.0, "the wall kills the 40 px speed: {}", p.vx);
+    }
+
+    /// F1-1 review — an exactly-21.9 px DIAGONAL dash is the discriminator: a
+    /// single AABB pass targets `(321.3, 945.0)`, which misses the floating
+    /// tile row (928..944) vertically and therefore tunnels past it, while the
+    /// first ≤16 px sub-step still overlaps the row and zeroes the forward
+    /// velocity. The result must stay west of the tile (x < 320).
+    #[test]
+    fn f1_1_a_diagonal_21_9px_dash_needs_the_sub_steps() {
+        let mut w = World::new("t".into(), 64, 128);
+        // One floating solid tile at column 20, row 58 (px 320..336 × 928..944).
+        let i = w.index(20, 58);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        p.x = 300.0; // body 300..320, touching the tile's left edge
+        p.y = 940.0; // body top 940 (inside the tile row vertically at the start)
+        let len = 21.9f32; // the dash speed, exactly the F1-1 threshold
+        let vy = 5.0f32;
+        p.vx = (len * len - vy * vy).sqrt(); // ≈ 21.322
+        p.vy = vy;
+        // `down` disarms the StepUp helper (its C# gate is `!controlDown`), so
+        // only TileCollision can stop the move.
+        p.move_vanilla(&w, true, GRAVITY);
+        assert!(
+            p.x < 320.0,
+            "the single 21.9 px pass would land at 321.3 past the tile; the \
+             sub-steps stop at x={}",
+            p.x
+        );
     }
 
     /// F1-4 — `Player.cs:24668-24690`: gravity is scaled by the Space-layer
@@ -31168,7 +31240,7 @@ mod tests {
         p.borders_movement(&w);
         assert_eq!(
             (p.y, p.vy),
-            (bottom - 640.0 - p.height, 0.0),
+            (bottom - 640.0 - p.body_height(), 0.0),
             "bottom border"
         );
     }
