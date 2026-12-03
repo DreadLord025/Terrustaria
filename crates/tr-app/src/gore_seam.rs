@@ -17,6 +17,9 @@
 //!   returns the same pair as struct fields. The port's `gravity` parameter is
 //!   not carried (the C# `Gore.cs` passes `0f` at `:1037` and `1f` at `:1170`,
 //!   where it only scales the slope push-down — see the note below).
+//! * `player_rect_probe` / `solid_collision` → the J8-2 gore death probes
+//!   (`Gore.cs:794-806`, `:850-864`): the local player's box snapshot and
+//!   [`crate::player::Player::solid_collision`] (`Collision.cs:2700-2734`).
 //!
 //! W4-d79 PITCH SEAL — the case-39 Drip SOUND seam
 //! (`tr_core::gore::GoreSound`) rides the same injection: [`AppGoreSound`]
@@ -47,7 +50,24 @@ impl GoreSound for AppGoreSound<'_> {
 }
 
 /// The App-side implementation handed to [`tr_core::gore::GorePool::update`].
-pub(crate) struct AppGoreCollision;
+pub(crate) struct AppGoreCollision {
+    /// The local `Main.player[0]` box/velocity snapshot, read at the C#'
+    /// statement position inside the gore walk (J8-2). `None` = no player
+    /// (menu / no session): the player-rect probes then never hit.
+    pub player: Option<GorePlayerRect>,
+}
+
+/// `Main.player[i]`'s fields the gore probes read (`Gore.cs:796-802`,
+/// `:852-855`): the top-left position, the live box and `velocity`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GorePlayerRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
 
 impl GoreCollision for AppGoreCollision {
     fn tile_collision(
@@ -103,6 +123,35 @@ impl GoreCollision for AppGoreCollision {
         );
         (Vec2::new(s.pos[0], s.pos[1]), Vec2::new(s.vel[0], s.vel[1]))
     }
+
+    fn player_rect_probe(&self, position: Vec2, width: i32, height: i32) -> Option<f32> {
+        // `Gore.cs:794-806`/`:850-863`: the gore rectangle is
+        // `Rectangle((int)position.X, (int)position.Y, (int)(Width*scale),
+        // (int)(Height*scale))`; each player rectangle is
+        // `(int)position.X, (int)position.Y, width, height`. XNA
+        // `Rectangle.Intersects` is the strict `<` on both axes.
+        let p = self.player?;
+        let gx = position.x as i32;
+        let gy = position.y as i32;
+        let px = p.x as i32;
+        let py = p.y as i32;
+        let pw = p.width as i32;
+        let ph = p.height as i32;
+        if gx < px + pw && px < gx + width && gy < py + ph && py < gy + height {
+            // `num19 = Main.player[i].velocity.Length()` — XNA widens the
+            // f32 squared sum to double for the sqrt, then truncates.
+            Some((((p.vx * p.vx + p.vy * p.vy) as f64).sqrt()) as f32)
+        } else {
+            None
+        }
+    }
+
+    fn solid_collision(&self, world: &World, position: Vec2, width: i32, height: i32) -> bool {
+        // `Collision.SolidCollision(this.position, (int)(Width*scale),
+        // (int)(Height*scale))` (`Gore.cs:860`) — the 3-arg overload
+        // (`Collision.cs:2700-2734`), i.e. solid blocks only (no platforms).
+        crate::player::Player::solid_collision(world, position.x, position.y, width as f32, height as f32)
+    }
 }
 
 #[cfg(test)]
@@ -114,7 +163,7 @@ mod tests {
     #[test]
     fn the_seam_forwards_an_empty_world_untouched() {
         let world = World::new("test".into(), 64, 64);
-        let seam = AppGoreCollision;
+        let seam = AppGoreCollision { player: None };
         let pos = Vec2::new(100.0, 100.0);
         let vel = Vec2::new(1.5, -2.5);
         assert_eq!(seam.tile_collision(&world, pos, vel, 16.0, 14.0), vel);
@@ -122,5 +171,58 @@ mod tests {
         let (p, v) = seam.slope_collision(&world, pos, vel, 4.0, 4.0, 0.0, true);
         assert_eq!(p, pos);
         assert_eq!(v, vel);
+    }
+
+    /// J8-2 — the player probe is the C# `Rectangle.Intersects` strict `<`
+    /// on both axes (`Gore.cs:796-799`) and returns `velocity.Length()`
+    /// (`num19`). Touching edges never intersect.
+    #[test]
+    fn j8_2_the_player_probe_matches_xna_rectangle_intersects() {
+        let seam = AppGoreCollision {
+            player: Some(GorePlayerRect {
+                x: 100.0,
+                y: 100.0,
+                width: 20.0,
+                height: 42.0,
+                vx: 3.0,
+                vy: 4.0,
+            }),
+        };
+        assert_eq!(
+            seam.player_rect_probe(Vec2::new(110.0, 120.0), 16, 16),
+            Some(5.0),
+            "player velocity (3,4) → num19 = 5"
+        );
+        assert_eq!(
+            seam.player_rect_probe(Vec2::new(120.0, 100.0), 16, 16),
+            None,
+            "right edge touches — XNA's strict `<` rejects"
+        );
+        assert_eq!(
+            seam.player_rect_probe(Vec2::new(80.0, 142.0), 16, 16),
+            None,
+            "bottom edge touches"
+        );
+        assert_eq!(
+            AppGoreCollision { player: None }.player_rect_probe(Vec2::new(110.0, 120.0), 16, 16),
+            None,
+            "no player — no hit"
+        );
+    }
+
+    /// J8-2 — the pages arm's solid kill forwards to
+    /// `Collision.SolidCollision` (`Collision.cs:2700-2734`).
+    #[test]
+    fn j8_2_the_solid_probe_forwards_to_the_collision_port() {
+        let mut world = World::new("seed".into(), 64, 64);
+        let i = world.index(3, 3);
+        world.tiles[i] = tr_core::tile::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let seam = AppGoreCollision { player: None };
+        assert!(seam.solid_collision(&world, Vec2::new(48.0, 48.0), 16, 16));
+        assert!(!seam.solid_collision(&world, Vec2::new(200.0, 200.0), 16, 16));
     }
 }
