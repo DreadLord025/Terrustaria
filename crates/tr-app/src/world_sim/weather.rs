@@ -914,9 +914,15 @@ pub(crate) fn spawn_travel_npc(
             let tx = (n.x / tr_core::TILE_PX) as i32;
             let ty = (n.y / tr_core::TILE_PX) as i32;
             // `ScoreRoom`'s `ignoreNPC` — the asking NPC is not an occupant.
-            if let Some(h) =
-                crate::town::quick_find_home(world, npcs, tx, ty, Some(i), n.kind.net_id(), false)
-            {
+            if let Some(h) = crate::town::quick_find_home(
+                world,
+                npcs,
+                tx,
+                ty,
+                Some(i),
+                n.kind.net_id(),
+                world.unlocked_truffle_spawn,
+            ) {
                 homes.push((i, h));
             }
         }

@@ -9509,10 +9509,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let mut homed = 0;
         for (i, tx, ty, net_id) in asking {
             // `ScoreRoom`'s `ignoreNPC` — the asking NPC is not an occupant.
-            // `NPC.unlockedTruffleSpawn` has no ported field yet (no Truffle
-            // kind), so the special-conditions gate reads false.
+            // `NPC.unlockedTruffleSpawn` is the world flag now (I8-7).
             if let Some((hx, hy)) =
-                crate::town::quick_find_home(world, npcs, tx, ty, Some(i), net_id, false)
+                crate::town::quick_find_home(world, npcs, tx, ty, Some(i), net_id, world.unlocked_truffle_spawn)
             {
                 // `QuickFindHome`'s success arm (`WorldGen.cs:5776-5780`):
                 // homeTileX/Y = bestX/bestY, homeless = false,
@@ -9589,7 +9588,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let mut asking: Vec<(usize, i32, i32, i32)> = Vec::new();
             for (i, n) in npcs.iter().enumerate() {
                 let id = n.kind.net_id();
-                if !n.kind.is_town_npc() || n.home.is_none() || matches!(id, 368 | 37 | 453) {
+                if !n.kind.is_town_npc_like() || n.home.is_none() || matches!(id, 368 | 37 | 453) {
                     continue;
                 }
                 let (hx, hy) = n.home.unwrap();
@@ -9604,7 +9603,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
             for (i, hx, hy, id) in asking {
                 // `QuickFindHome(k)` scans around the NPC's own home tile.
-                match crate::town::quick_find_home(world, npcs, hx, hy, Some(i), id, false) {
+                match crate::town::quick_find_home(
+                    world,
+                    npcs,
+                    hx,
+                    hy,
+                    Some(i),
+                    id,
+                    world.unlocked_truffle_spawn,
+                ) {
                     Some((nx, ny)) => {
                         npcs[i].home = Some((nx, ny));
                         npcs[i].homeless_despawn = false;
@@ -9667,15 +9674,28 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let princess_flag9 = crate::town_arrival_pets::princess_flag9(&tail, &|t| {
             crate::town_arrival_pets::resident_count_by_id(&app.npcs, t)
         });
-        let no_dyes: [crate::item::ItemSlot; 0] = [];
+        // `NPC.SpawnAllowed_DyeTrader`'s equipped half (`NPC.cs:7138-7153`):
+        // `GetEffectiveDye(0..10)` + `miscDyes[0..5]`. The review's P2.3 note:
+        // the `dye > 0` predicate now has a LIVE feed instead of the old
+        // empty `&[]` (miscDyes is modelled in `EquipSlots`).
+        let equipped_dyes: Vec<crate::item::ItemSlot> = app
+            .player
+            .as_ref()
+            .map(|p| {
+                let mut v: Vec<crate::item::ItemSlot> =
+                    (0..crate::inv::DYE).map(|k| p.get_effective_dye(k).0).collect();
+                v.extend(app.equip.misc_dyes.iter().copied());
+                v
+            })
+            .unwrap_or_default();
         // `Main.GetBestiaryProgressReport()` (`Main.cs:65770`) — the
         // Zoologist's `CompletionPercent >= 0.1f` gate (W4-d119 phase 2b).
         let bestiary_completion = crate::bestiary::completion_percent(&app.bestiary.kills);
-        let chosen = {
+        let _chosen = {
             let ctx = crate::town_arrival::ArrivalContext {
                 world: &app.world,
                 inventory: &app.inventory,
-                equipped_dyes: &no_dyes,
+                equipped_dyes: &equipped_dyes,
                 max_hp,
                 party_roll,
                 residents,
@@ -9699,108 +9719,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 &|kind| kind.is_town_npc_like(),
             )
         };
-        if let Some(kind) = chosen {
-            if let Some(player) = app.player.as_ref() {
-                let xt = (player.x / TILE_PX) as i32;
-                let yt = (player.y / TILE_PX) as i32;
-                if let Some((hx, hy)) = crate::town::quick_find_home(
-                    &app.world,
-                    &app.npcs,
-                    xt,
-                    yt,
-                    None,
-                    kind.net_id(),
-                    false,
-                ) {
-                    // `WorldGen.SpawnTownNPC`'s relocation arm
-                    // (`WorldGen.cs:5428` `FindNPCLookingForHomeThatCanMoveIn`
-                    // → `:5453-5463`): an already-live homeless NPC of this
-                    // kind (and not on a `kickOut` cooldown, `:5621`) takes the
-                    // room instead of a second copy spawning. That is what
-                    // `moveRoom` (`:4843-4855`) relies on.
-                    let existing = app.npcs.iter().position(|n| {
-                        n.kind == kind && n.home.is_none() && n.look_for_home_timeout == 0
-                    });
-                    if let Some(idx) = existing {
-                        let mut rooms = std::mem::take(&mut app.town_rooms);
-                        let npc = &mut app.npcs[idx];
-                        crate::town::move_room(&mut rooms, npc, (hx, hy));
-                        app.town_rooms = rooms;
-                        // `:5460`: the relocation fires NO_HOBO (progression 8).
-                        let _ = app.notify_progression_net(8);
-                    } else if let Some(mut n) = Npc::spawn_town_at(&app.world, hx, hy, kind) {
-                        // `WorldGen.cs:5564-5565`: the arrival writes its room.
-                        n.home = Some((hx, hy));
-                        // W4-f43b: `NPC.NewNPC`'s
-                        // `GiveTownUniqueDataToNPCsThatNeedIt`
-                        // (`NPC.cs:80769` → `:80839-80856`) — the given
-                        // name + the profile variation roll (the license
-                        // pets' `Main.rand.Next(6)`, `Profiles.cs:216`) +
-                        // the variant name draw + the shimmer override.
-                        // The whole chain runs under the `UpdateTime` swap
-                        // here (`Main.cs:65153`), and `WorldGen.genRand`
-                        // aliases that same active `Main.rand`
-                        // (`WorldGen.cs:4445`) — ONE stream for both slots.
-                        let shimmered = app.shimmered_npcs.is_shimmered(kind.net_id());
-                        crate::town_arrival_pets::spawn_town_tail_unique_data(
-                            &mut n,
-                            shimmered,
-                            app.rngs.stream(RngKey::UpdateTime),
-                        );
-                        // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
-                        // (`NPC.cs:80769`): the arrival names himself — the
-                        // name draws ride `WorldGen.genRand` (the port's
-                        // `frame_rng` stand-in), the pet variation roll rides
-                        // the `SpawnNPC` SwapRandom wrapper's stream.
-                        crate::npc_names::give_town_unique_data(
-                            &mut n,
-                            app.rngs.stream(RngKey::SpawnNpc),
-                            &mut app.world.frame_rng,
-                        );
-                        // `WorldGen.cs:5575`: the arrival announcement —
-                        // `Announcement.HasArrived` ("{0} has arrived!") with
-                        // `GetFullNetName` in `ChatColors.NPCTravel`
-                        // (`ChatColors.cs:25`, 50/125/255), BEFORE the
-                        // progression event (`:5576`).
-                        let announcement = crate::lang::text_args(
-                            "Announcement.HasArrived",
-                            &[crate::npc_names::full_name(&n)],
-                        );
-                        app.chat
-                            .new_text(announcement, crate::chat::COLOR_NPC_TRAVEL);
-                        app.npcs.push(n);
-                        // `WorldGen.cs:5576`: the arrival fires NO_HOBO
-                        // (progression 8) — the Truffle's IT_CAN_TALK (18,
-                        // `:5580`) waits on the d120 Truffle kind's merge
-                        // (NOTIFY-SYNC (4): the kind IS on d120 4b17a2cf1;
-                        // the notify hunk is published in research/30).
-                        let _ = app.notify_progression_net(8);
-                        // W4-c36 DOC-SWEEP — `WorldGen.cs:5609`: the
-                        // successful arrival runs the roster check
-                        // (REAL_ESTATE_AGENT 17 / ALL_TOWN_SLIMES 26). The
-                        // port's roster is partial — the check is faithful
-                        // but unreachable until the missing kinds land
-                        // (`achievement_hooks.rs`'s module note).
-                        crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
-                        // W4-f45 — `WorldGen.cs:5577-5608`: the arrival's
-                        // per-type unlock switch. The six ported kinds latch
-                        // their `unlocked*Spawn` flag (the `SpawnAllowed_*`
-                        // overrides read them back); the Truffle (160) and
-                        // the town slimes wait on their unported kinds.
-                        match kind {
-                            NpcKind::Merchant => app.world.unlocked_merchant_spawn = true, // case 17
-                            NpcKind::Nurse => app.world.unlocked_nurse_spawn = true, // case 18
-                            NpcKind::ArmsDealer => app.world.unlocked_arms_dealer_spawn = true, // case 19
-                            NpcKind::Demolitionist => app.world.unlocked_demolitionist_spawn = true, // case 38
-                            NpcKind::DyeTrader => app.world.unlocked_dye_trader_spawn = true, // case 207
-                            NpcKind::PartyGirl => app.world.unlocked_party_girl = true, // case 208
-                            NpcKind::Princess => app.world.unlocked_princess = true, // case 663
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
+        // I8-4 — the check ONLY writes `WorldGen.prioritizedTownNPCType`
+        // (`Main.cs:65957-66114`), exactly like the C#. The arrival itself
+        // rides the walker's `WorldGen.TrySpawningTownNPC` hit →
+        // `SpawnTownNPC` (`WorldGen.cs:74878`), drained in the growth phase
+        // (`world_sim/growth.rs`, `town_spawn::drain_town_spawn_requests`):
+        // that path runs `IsThereASpawnablePrioritizedTownNPC` (the net-id
+        // order + `HasRoomQuick`) and EVERY `SpawnTownNPC` room gate
+        // (`Main.wallHouse`, the stinkbug block, `hiScore`, the occupied
+        // gate and the 500-step safe-spot spiral). The old immediate spawn
+        // here bypassed all of them and placed the ladder winner at the
+        // player tile instead of the walker tile.
+        let _ = _chosen;
     }
     if app.town_look_timer == 0.0 {
         // The Sleeping Angler's world spawn (`NPC.cs:1775`/`:1925`):
@@ -12181,6 +12111,24 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // arms read (`NPC.cs:4727-4735`/`:5644-5651`).
                     halloween: app.world.halloween,
                     xmas: app.world.xmas,
+                    // I8-16: the snow-rain rate/cap pair (`NPC.cs:582-586`)
+                    // and the fairy calm (`:744-748`).
+                    zone_snow: app.scene_metrics.zone_snow,
+                    cloud_alpha: app.rain.cloud_alpha(),
+                    near_fairy: app.npcs.iter().any(|n| {
+                        n.hp > 0
+                            && matches!(
+                                n.kind,
+                                NpcKind::FairyCritterPink
+                                    | NpcKind::FairyCritterGreen
+                                    | NpcKind::FairyCritterBlue
+                            )
+                            && {
+                                let (cx, cy) = n.center();
+                                ((cx - pcx).powi(2) + (cy - pcy).powi(2)).sqrt()
+                                    < spawner::S_WIDTH as f32
+                            }
+                    }),
                     ..spawner::SpawnFlags::default()
                 },
                 world: &app.world,
@@ -14881,6 +14829,9 @@ mod tests {
         // the streams so the roll is deterministic for the fixture.
         app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
         update_npcs(&mut app, 1.0 / 60.0);
+        // I8-4: the check parks the kind; the walker drain places it.
+        app.town_spawn_requests.push((66, 106));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::DyeTrader),
             "the dye material opens the gate"
@@ -14928,6 +14879,14 @@ mod tests {
         app.town_arrival.check_for_spawns = 7199;
         app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
         update_npcs(&mut app, 1.0 / 60.0);
+        // I8-4: the check parks the kind; the walker drain places it.
+        assert_eq!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::DyeTrader),
+            "the ladder winner is parked"
+        );
+        app.town_spawn_requests.push((66, 106));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
         let trader = app
             .npcs
             .iter()
@@ -14974,6 +14933,7 @@ mod tests {
             None,
             false,
             &mut app.chat,
+            None,
         );
         app.town_rooms = rooms;
         assert_eq!(
@@ -14993,6 +14953,55 @@ mod tests {
                 .iter()
                 .any(|m| m.text.contains("has arrived")),
             "the relocation arm is silent (`WorldGen.cs:5453-5462`)"
+        );
+    }
+
+    /// P2.2 (review) — the Truffle's walker arrival fires IT_CAN_TALK
+    /// (progression event 18, `WorldGen.cs:5580`) beside its NO_HOBO and
+    /// latches `unlockedTruffleSpawn` (`:5579-5583`).
+    #[test]
+    fn the_walker_truffle_arrival_fires_event_eighteen() {
+        let mut world = crate::test_world_helpers::ground();
+        // `Main.NoFunctionalSurface` (`worldSurface <= 30`) skips the Truffle's
+        // surface gate (`WorldGen.cs:4974`), leaving only the mushroom count.
+        world.world_surface = 30.0;
+        crate::test_world_helpers::build_furnished_room(&mut world, 60, 105, 12, 9);
+        // 100 glowing-mushroom blocks inside the tested-room window
+        // (`CheckSpecialTownNPCSpawningConditions`, threshold 100).
+        let mut placed = 0;
+        'outer: for x in 16..116 {
+            for y in 66..100 {
+                let i = world.index(x, y);
+                if !world.tiles[i].active() {
+                    world.tiles[i] = tr_core::Tile {
+                        kind: 71,
+                        ..Default::default()
+                    };
+                    world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                    placed += 1;
+                    if placed == tr_core::housing::MUSHROOM_TILE_THRESHOLD {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = world;
+        app.town_arrival.prioritized = Some(NpcKind::Truffle);
+        app.town_arrival.set_can_spawn(NpcKind::Truffle);
+        app.town_spawn_requests.push((65, 108));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::Truffle),
+            "the walker drain places the Truffle"
+        );
+        assert!(app.world.unlocked_truffle_spawn, "`:5581` latches");
+        assert!(
+            app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == "IT_CAN_TALK" && a.completed),
+            "`:5580` fires progression 18"
         );
     }
 
@@ -15076,6 +15085,14 @@ mod tests {
         // (`Main.cs:65548-65555`), so the next update is a check.
         app.town_arrival.check_for_spawns = 7199;
         update_npcs(&mut app, 1.0 / 60.0);
+        // I8-4: the check parks the Party Girl; the walker drain places her.
+        assert_eq!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::PartyGirl),
+            "the override opens her spawn table entry"
+        );
+        app.town_spawn_requests.push((66, 106));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::PartyGirl),
             "the override opens her"
@@ -15138,6 +15155,10 @@ mod tests {
         // (`Main.cs:65548-65555`), so the next update is a check.
         app.town_arrival.check_for_spawns = 7199;
         update_npcs(&mut app, 1.0 / 60.0);
+        // I8-4: the check parks Golfer; the walker drain places him.
+        assert_eq!(app.town_arrival.prioritized, Some(NpcKind::Golfer));
+        app.town_spawn_requests.push((66, 106));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Golfer),
             "he arrives"
@@ -15455,6 +15476,9 @@ mod tests {
         player.y = 112.0 * 16.0;
         app.player = Some(player);
         app.world = world;
+        // A second room for the next check's arrival (a same-category
+        // resident blocks room 1, `WorldGen.cs:5868-5873`).
+        crate::test_world_helpers::build_furnished_room(&mut app.world, 90, 105, 12, 9);
         app.world.saved_wizard = true;
         app.world.saved_mech = true;
         // One town pass.
@@ -15469,6 +15493,22 @@ mod tests {
         // (`Main.cs:65548-65555`), so the next update is a check.
         app.town_arrival.check_for_spawns = 7199;
         update_npcs(&mut app, 1.0 / 60.0);
+        // I8-4: the check ONLY parks `prioritizedTownNPCType` — the arrival
+        // is the walker's `TrySpawningTownNPC` hit (`WorldGen.cs:74878`), so
+        // nothing has spawned yet.
+        assert_eq!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::Wizard),
+            "the ladder winner is parked, not placed"
+        );
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::Wizard),
+            "the check itself never spawns"
+        );
+        // One walker request inside the room drains through the full
+        // `SpawnTownNPC` (the wallHouse/stinkbug/hiScore/occupied gates).
+        app.town_spawn_requests.push((66, 106));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
         // One arrival per check (`Main.cs:65957`: the ladder picks a single
         // type), and the ladder puts the Wizard ahead of the Mechanic.
         assert!(
@@ -15482,6 +15522,9 @@ mod tests {
         // The next check (the 7200-tick gate re-armed) takes the Mechanic.
         app.town_arrival.check_for_spawns = 7199;
         update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(app.town_arrival.prioritized, Some(NpcKind::Mechanic));
+        app.town_spawn_requests.push((95, 106));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Mechanic),
             "the Mechanic arrives on the next check"

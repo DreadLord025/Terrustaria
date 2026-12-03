@@ -1362,7 +1362,7 @@ impl App {
                         h.home_y as i32,
                         Some(idx),
                         self.npcs[idx].kind.net_id(),
-                        false,
+                        self.world.unlocked_truffle_spawn,
                     ) {
                         let mut rooms = std::mem::take(&mut self.town_rooms);
                         crate::town::move_room(&mut rooms, &mut self.npcs[idx], spot);

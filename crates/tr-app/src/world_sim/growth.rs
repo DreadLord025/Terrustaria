@@ -98,7 +98,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             &mut app.town_rooms,
             &mut app.town_arrival,
             player_center,
-            false,
+            app.world.unlocked_truffle_spawn,
             rng,
         )
         .is_some()
@@ -220,11 +220,21 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
     // after the borrow releases (the same seam).
     let requests = std::mem::take(&mut app.town_spawn_requests);
     if !requests.is_empty() {
+        // `NPC.unlockedTruffleSpawn` (`WorldGen.cs:4974`) — the saved world
+        // flag gates the Truffle's underground-room bypass (I8-7).
+        let unlocked_truffle_spawn = app.world.unlocked_truffle_spawn;
         let player = app
             .player
             .as_ref()
             .map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
-        let nohobo = crate::town_spawn::drain_town_spawn_requests(
+        // `NPC.NewNPC`'s naming seam (`NPC.cs:80769`): the walker drain is
+        // the App-side caller, so a natural arrival names himself and
+        // announces the FULL name (I8-4 moved the arrival here).
+        let mut naming = crate::town_spawn::TownSpawnNaming {
+            rngs: &mut app.rngs,
+            shimmered: &app.shimmered_npcs,
+        };
+        let drained = crate::town_spawn::drain_town_spawn_requests(
             &requests,
             &mut app.world,
             &mut app.npcs,
@@ -232,11 +242,25 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             &mut app.town_arrival,
             &mut app.town_spawn,
             player,
-            false,
+            unlocked_truffle_spawn,
             &mut app.chat,
+            Some(&mut naming),
         );
-        for _ in 0..nohobo {
+        // `:5576`: one NO_HOBO (8) per Successful/RelocatedHomeless arrival.
+        for _ in 0..drained.nohobo {
             let _ = app.notify_progression_net(8);
+        }
+        // `:5580`: the Truffle's arrival fires IT_CAN_TALK (event 18) beside
+        // its NO_HOBO. `:5609`: every Successful arrival re-runs the roster
+        // achievement (`CheckAchievement_RealEstateAndTownSlimes`); the
+        // relocation-only arm does not.
+        for kind in &drained.arrivals {
+            if *kind == crate::npc::NpcKind::Truffle {
+                let _ = app.notify_progression_net(18);
+            }
+        }
+        if !drained.arrivals.is_empty() {
+            crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
         }
     }
 }

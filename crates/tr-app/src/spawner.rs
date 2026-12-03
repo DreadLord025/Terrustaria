@@ -111,6 +111,17 @@ pub struct SpawnFlags {
     /// open them too.
     pub halloween: bool,
     pub xmas: bool,
+    /// `Player.ZoneSnow` — `GetSpawnRate`'s surface-snow arm (`NPC.cs:582`):
+    /// with `Main.cloudAlpha` it spreads the cap and thins the rate while it
+    /// rains. I8-16: both modifiers were missing.
+    pub zone_snow: bool,
+    /// `Main.cloudAlpha` (0..1) — the rain's cloud cover, the snow arm's
+    /// other input (`NPC.cs:584-585`). The port's `Rain` state carries it.
+    pub cloud_alpha: f32,
+    /// `player.isNearFairy()` (`Player.cs:53852-53864`): a fairy critter
+    /// (583/584/585) within `NPC.sWidth` pacifies spawning (`NPC.cs:744-748`,
+    /// I8-16). A pure player-state flag like `invis`/`calmed`.
+    pub near_fairy: bool,
     /// `Main.infectedSeed` (`WorldGen.cs`'s `worldIsInfected` micro seed →
     /// `MicroSeedFlags::WORLD_IS_INFECTED`): clears the town gate's
     /// corrupt/crimson `flag` (`NPC.cs:795-798`) — the explicit
@@ -155,6 +166,9 @@ impl Default for SpawnFlags {
             journey_spawn_rate: 1.0,
             halloween: false,
             xmas: false,
+            zone_snow: false,
+            cloud_alpha: 0.0,
+            near_fairy: false,
             infected_seed: false,
         }
     }
@@ -854,7 +868,9 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         max_spawns: DEFAULT_MAX_SPAWNS,
         // `SetSpawnFlags`' per-attempt reset (`NPC.cs:373` — `spawnFriendly
         // = false`; `noWorms` takes the player-position wall-house write
-        // `:410`, unmodelled — the port has no `wallHouse` table).
+        // `:410`, which is still unmodelled — I8-17. The `wallHouse` table
+        // itself exists (`tr_core::edit::wall_house`, read by I8-14/I8-15);
+        // only this `:410` latch is missing).
         no_worms: false,
         spawn_friendly: false,
     };
@@ -877,8 +893,16 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.4) as i32;
         rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
     } else if pos_y > surface_px {
-        rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
-        rate.max_spawns = (rate.max_spawns as f32 * 1.7) as i32;
+        // `NPC.cs:507-524`: the below-surface arm splits on hardmode
+        // (`:514-518` ×0.45/×1.8) vs classic (`:519-523` ×0.5/×1.7).
+        // I8-13: the hardmode sub-branch was missing.
+        if f.hard_mode {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.45) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
+        } else {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.7) as i32;
+        }
     } else if !ctx.day_time {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.6) as i32;
         rate.max_spawns = (rate.max_spawns as f32 * 1.3) as i32;
@@ -893,6 +917,15 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     } else if ctx.day_time && f.eclipse {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.2) as i32;
         rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
+    }
+    // `NPC.cs:582-586` — surface snow under rain cover: the cap grows by
+    // `cloudAlpha` of itself, the rate thins by `(1 - cloudAlpha + 1)/2`.
+    // I8-16 wired the two missing modifiers.
+    if f.zone_snow && (ctx.player_pos.1 as f64 / 16.0) < ctx.world.world_surface {
+        rate.max_spawns =
+            (rate.max_spawns as f32 + rate.max_spawns as f32 * f.cloud_alpha) as i32;
+        rate.spawn_rate =
+            (rate.spawn_rate as f32 * (1.0 - f.cloud_alpha + 1.0) / 2.0) as i32;
     }
     // The biome/zone branches — the dungeon group is an if, the desert family
     // an else-if ladder, jungle by the town count, then the rest
@@ -998,6 +1031,11 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     }
     if f.zone_water_candle && tile_y < ctx.world.world_surface * 0.349_999_994 {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
+    }
+    // `NPC.cs:744-748` — `player.isNearFairy()`: rate ×1.2, cap ×0.8 (I8-16).
+    if f.near_fairy {
+        rate.spawn_rate = (rate.spawn_rate as f32 * 1.2) as i32;
+        rate.max_spawns = (rate.max_spawns as f32 * 0.8) as i32;
     }
     // The caps (`:741-751`): the rate floors at 10 % of the default, the cap
     // at 3x the default.
@@ -1282,11 +1320,46 @@ fn find_ground_tile(world: &World, x: i32, y: i32) -> i32 {
     y
 }
 
-/// `Spawner.PostCheckChosenSpawnTile` (NPC.cs:1022-1048), minus the dual-dungeon
-/// and invasion-tile cases this app does not model: reject dungeon walls
-/// without dungeon ground and submerged (non-lava) spawn points.
-fn post_check_chosen_spawn_tile(world: &World, x: i32, y: i32, ground_y: i32) -> bool {
-    let _ = ground_y;
+/// `Main.tileDungeon` (`Main.cs:7992-7997`): the six dungeon bricks.
+fn main_tile_dungeon(kind: u16) -> bool {
+    matches!(kind, 41 | 43 | 44 | 677..=679)
+}
+
+/// `Spawner.GetSpawnWallType` (`NPC.cs:1012-1020`): the wall above the spawn
+/// tile, with the 244 (living-tree) override from the cell above it or the
+/// spawn tile itself.
+fn get_spawn_wall_type(world: &World, x: i32, y: i32) -> u16 {
+    let mut result = world.tile(x, y - 1).map(|t| t.wall).unwrap_or(0);
+    if world.tile(x, y - 2).is_some_and(|t| t.wall == 244)
+        || world.tile(x, y).is_some_and(|t| t.wall == 244)
+    {
+        result = 244;
+    }
+    result
+}
+
+/// `Spawner.PostCheckChosenSpawnTile` (`NPC.cs:1022-1048`). The dual-dungeon
+/// arm (`:1028-1031`) is constants-off (no dual-dungeon seed). I8-15 lands
+/// the two previously missing gates: the dungeon-tile/wall gate (`:1024-1027`)
+/// and the 477/492 10 % rejection (`:1043-1046`, including its `Next(100)`
+/// draw so the spawn stream matches).
+fn post_check_chosen_spawn_tile(
+    ctx: &SpawnContext,
+    x: i32,
+    y: i32,
+    ground_y: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    let world = ctx.world;
+    // `:329-330`: `tileType` is the GROUND tile's type, `wallType` the
+    // `GetSpawnWallType` probe around the spawn tile.
+    let tile_type = world.tile(x, ground_y).map(|t| t.kind).unwrap_or(0);
+    let wall_type = get_spawn_wall_type(world, x, y);
+    // `:1024-1027`: a Dungeon-zone spawn needs a dungeon ground brick AND a
+    // wall.
+    if ctx.flags.zone_dungeon && (!main_tile_dungeon(tile_type) || wall_type == 0) {
+        return false;
+    }
     // `PostCheckChosenSpawnTile` (`NPC.cs:1032-1042`): the two liquid tiles
     // above the ground reject SHIMMER and HONEY only — plain water passes
     // (the water spawns ride it: `waterTile` in `SetSpawnFlagsForChosenTile`
@@ -1307,6 +1380,18 @@ fn post_check_chosen_spawn_tile(world: &World, x: i32, y: i32, ground_y: i32) ->
         ) {
             return false;
         }
+    }
+    // `:1043-1046`: the 477/492 (marble/granite) 10 % rejection; the draw
+    // runs only when every event gate is clear (`:1043`'s short-circuit).
+    if (tile_type == 477 || tile_type == 492)
+        && !ctx.flags.blood_moon
+        && !ctx.flags.eclipse
+        && ctx.invasion_type <= 0
+        && !ctx.flags.moon_event
+        && !world.slime_rain
+        && rng.next_max(100) < 10
+    {
+        return false;
     }
     true
 }
@@ -1533,10 +1618,15 @@ pub fn spawn_on_player_tile(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Opti
         for _ in 0..num13 {
             let num15 = rng.next_range(spawn_area.left, spawn_area.right); // `:80587`.
             let num16 = rng.next_range(spawn_area.top, spawn_area.bottom); // `:80588`.
-            // `:80589` — the solid / house-wall refusal (the wallHouse arm
-            // unmodelled; the type-50 `Main.tile[num16, num16]` quirk arm is
-            // type-gated out).
-            if solid(num15, num16) {
+            // `:80589` — the solid / house-wall refusal. The house-wall arm
+            // refuses every non-final round (I8-14: `Main.wallHouse`, the
+            // `edit::wall_house` table); the type-50 `Main.tile[num16, num16]`
+            // quirk arm is type-gated out.
+            let house_wall = ctx
+                .world
+                .tile(num15, num16)
+                .is_some_and(|t| tr_core::edit::wall_house(t.wall));
+            if solid(num15, num16) || (house_wall && !flag2) {
                 continue;
             }
             // `:80593-80603` — descend to the first solid cell.
@@ -1607,12 +1697,18 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         if !ctx.world.in_bounds(num, j) {
             continue;
         }
-        // Skip solid ground and (indoor) house walls.
+        // Skip solid ground and (indoor) house walls (`NPC.cs:976`: the
+        // `nactive && tileSolid` cell OR a `Main.wallHouse` wall — I8-14 now
+        // refuses player-built house cells, so enemies cannot spawn indoors).
         let solid = ctx
             .world
             .tile(num, j)
             .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
-        if solid {
+        let house_wall = ctx
+            .world
+            .tile(num, j)
+            .is_some_and(|t| tr_core::edit::wall_house(t.wall));
+        if solid || house_wall {
             continue;
         }
         // The skyMob detection (`:981-987`): the deep-sky band
@@ -1620,8 +1716,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         // else the 0.45-band's hardmode Next(10) roll — both behind
         // `!invaders && !spawnFriendly` (`:980/:984`, the town block's
         // carry-out); the roll consumes only where the vanilla's
-        // short-circuit reaches it. The house-wall arm of the solid check
-        // is unmodelled (the port has no `wallHouse` table).
+        // short-circuit reaches it.
         if !ctx.invaders
             && (j as f64) < ctx.world.world_surface * 0.3499999940395355
             && !spawn_friendly
@@ -1664,7 +1759,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         }
         // `FindGroundTile` + `PostCheckChosenSpawnTile`.
         let ground_y = find_ground_tile(ctx.world, num, j);
-        if !post_check_chosen_spawn_tile(ctx.world, num, j, ground_y) {
+        if !post_check_chosen_spawn_tile(ctx, num, j, ground_y, rng) {
             continue;
         }
         // `SpawnAnNPC` default selection for the implemented kinds. `y`
@@ -3817,6 +3912,96 @@ mod tests {
         let w = ground();
         let r = get_spawn_rate(&ctx(&w, 25.0 * 16.0, false), &mut UnifiedRandom::new(1));
         assert_eq!((r.spawn_rate, r.max_spawns), (360, 6));
+    }
+
+    /// I8-13 — `NPC.cs:507-524`: the below-surface band splits on hardmode
+    /// (`×0.45/×1.8`) vs classic (`×0.5/×1.7`). The ground fixture puts the
+    /// band at 1680..1840 px (`worldSurface*16 + sHeight` .. `rockLayer*16 +
+    /// sHeight`), so 1750 px is inside it.
+    #[test]
+    fn hardmode_below_surface_uses_the_hardmode_arm() {
+        let w = ground();
+        let mut classic = ctx(&w, 1750.0, true);
+        classic.flags.hard_mode = false;
+        let rc = get_spawn_rate(&classic, &mut UnifiedRandom::new(1));
+        assert_eq!((rc.spawn_rate, rc.max_spawns), (300, 8), "600×0.5 / 5×1.7");
+        let mut hard = ctx(&w, 1750.0, true);
+        hard.flags.hard_mode = true;
+        let rh = get_spawn_rate(&hard, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (rh.spawn_rate, rh.max_spawns),
+            (243, 10),
+            "540×0.45 / 6×1.8 (I8-13)"
+        );
+    }
+
+    /// I8-16 — `NPC.cs:582-586`: surface snow under rain cover grows the cap
+    /// by `cloudAlpha` and thins the rate by `(1 - cloudAlpha + 1)/2`;
+    /// `:744-748`: a nearby fairy calms spawning (×1.2 rate, ×0.8 cap).
+    #[test]
+    fn snow_cloud_alpha_and_fairy_modify_the_rate() {
+        let w = ground();
+        let mut snow = ctx(&w, 25.0 * 16.0, true);
+        snow.flags.zone_snow = true;
+        snow.flags.cloud_alpha = 0.5;
+        let r = get_spawn_rate(&snow, &mut UnifiedRandom::new(1));
+        assert_eq!((r.spawn_rate, r.max_spawns), (450, 7), "600×1.5/2, 5+2.5");
+        let mut fairy = ctx(&w, 25.0 * 16.0, true);
+        fairy.flags.near_fairy = true;
+        let r = get_spawn_rate(&fairy, &mut UnifiedRandom::new(1));
+        assert_eq!((r.spawn_rate, r.max_spawns), (720, 4), "600×1.2, 5×0.8");
+    }
+
+    /// I8-15 — `NPC.cs:1024-1047`: a Dungeon-zone spawn needs a dungeon
+    /// ground brick AND a wall; the 477/492 tiles draw `Next(100)` and reject
+    /// under 10, but only while every event gate is clear.
+    #[test]
+    fn post_check_spawn_tile_dungeon_and_marble_gates() {
+        let mut w = ground_tall();
+        {
+            let mut c = ctx(&w, 300.0 * 16.0, true);
+            c.flags.zone_dungeon = true;
+            let mut rng = UnifiedRandom::new(1);
+            // Stone floor, no wall → the dungeon gate refuses.
+            assert!(!post_check_chosen_spawn_tile(&c, 200, 300, 300, &mut rng));
+        }
+        // A dungeon brick floor + a non-zero wall passes (the wall is the
+        // air cell above the ground tile, `GetSpawnWallType` `[x, y-1]`).
+        let wall_i = w.index(200, 299);
+        w.tiles[wall_i].wall = 1;
+        let floor_i = w.index(200, 300);
+        w.tiles[floor_i].kind = 41;
+        {
+            let mut c = ctx(&w, 300.0 * 16.0, true);
+            c.flags.zone_dungeon = true;
+            let mut rng = UnifiedRandom::new(1);
+            assert!(post_check_chosen_spawn_tile(&c, 200, 300, 300, &mut rng));
+        }
+
+        // The 477/492 arm: the draw rejects some seeds and passes others.
+        let mut w2 = ground_tall();
+        let wall2 = w2.index(200, 299);
+        w2.tiles[wall2].wall = 1;
+        let floor2 = w2.index(200, 300);
+        w2.tiles[floor2].kind = 477;
+        let mut c2 = ctx(&w2, 300.0 * 16.0, true);
+        c2.flags.zone_dungeon = false;
+        let (mut rejected, mut passed) = (0, 0);
+        for seed in 1..200 {
+            if post_check_chosen_spawn_tile(&c2, 200, 300, 300, &mut UnifiedRandom::new(seed)) {
+                passed += 1;
+            } else {
+                rejected += 1;
+            }
+        }
+        assert!(rejected > 0 && passed > 0, "the 10% arm draws Next(100)");
+        // A blood moon closes the arm BEFORE the draw — the stream is intact.
+        let mut cm = ctx(&w2, 300.0 * 16.0, true);
+        cm.flags.blood_moon = true;
+        let mut stream = UnifiedRandom::new(7);
+        let before = stream.clone();
+        assert!(post_check_chosen_spawn_tile(&cm, 200, 300, 300, &mut stream));
+        assert_eq!(stream, before, "no draw when the event gate is closed");
     }
 
     #[test]

@@ -42,20 +42,19 @@ use crate::town_arrival::ArrivalState;
 /// `WorldGen.prioritizedTownNPCType`. The C# writes the static every call; the
 /// port parks the kind on [`ArrivalState::prioritized`].
 ///
-/// The port's `is_town_npc` set is the housing subset (the ten kinds the room
-/// scan can place); the C#'s `townNPC` flag is wider, but the excluded sellers
-/// (Angler, Wizard, …) are not homeless-relocatable until their own housing
-/// arms land, so the narrower set is the reachable one. RNG-free.
+/// The C# reads the vanilla `townNPC` flag; [`NpcKind::is_town_npc_like`] is
+/// the port's C#-faithful set (I8-1 — the housing subset used to miss every
+/// homeless seller, so the relocator never targeted them). RNG-free.
 pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState) {
     // `:71629-71632`: `prioritizedTownNPCType == 37` returns. The port has no
     // Old Man kind, so `prioritized` is never 37 — the guard is vacuous.
     for n in npcs {
         // `:71635`: active && homeless && townNPC && timeout == 0 && type
         // != 368 && type != 160. The live list holds only active NPCs.
-        if n.kind.is_town_npc()
+        if n.kind.is_town_npc_like()
             && n.home.is_none()
             && n.look_for_home_timeout == 0
-            && !matches!(n.kind.net_id(), 368 | 160)
+            && !matches!(n.kind.net_id(), 368 | 160 | 453)
         {
             state.prioritized = Some(n.kind);
             return;
