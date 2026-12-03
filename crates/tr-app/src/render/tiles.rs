@@ -854,6 +854,31 @@ pub(crate) fn draw_tiles(
         }
     }
 
+    // `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
+    // (`Main.cs:63271`) - the Moon Lord core (398), its two hands (397) and
+    // the head (396) are `hide = true` (`NPC.cs:14098/14116/14138`) and are
+    // drawn here, BEFORE `DoDraw_WallsAndBlacks` (`:63272`), so the walls
+    // and tiles cover them. The 401 leech blob is hidden but has no draw arm
+    // and is absent from every cache (`Main.cs:38080-38146`).
+    if matches!(tile_filter, TileFilter::All | TileFilter::ScreenExtras) {
+        draw_phase("npcs_moon_moon");
+        stats.quads += draw_npcs(
+            r,
+            npc_assets,
+            npcs,
+            light,
+            style,
+            anim_time,
+            camera,
+            zoom,
+            screen,
+            crate::render::entities::NpcDrawPass::MoonMoon,
+            None,
+            None,
+            latest_filter_strength,
+        );
+    }
+
     // `Main.DrawWalls`: the whole wall layer is drawn before the tile layer. Each
     // frame is a 32x32 sprite placed 8 px up/left of the cell, so neighbouring walls
     // join without seams; drawing it interleaved with tiles would let the overhang
@@ -984,6 +1009,30 @@ pub(crate) fn draw_tiles(
         gore, r, lookups, light, style, anim_time,
     );
 
+    // `DrawCachedNPCs(this.DrawCacheNPCsBehindNonSolidTiles, behindTiles:
+    // true)` (`Main.cs:63279`) - the Eternia Crystal (548, `hide = true`
+    // `NPC.cs:16010`) is drawn after the walls and before the non-solid
+    // tiles. The C# draw arg is `behindTiles: true`, so the black-out scan
+    // applies.
+    if matches!(tile_filter, TileFilter::All | TileFilter::ScreenExtras) {
+        draw_phase("npcs_behind_non_solid");
+        stats.quads += draw_npcs(
+            r,
+            npc_assets,
+            npcs,
+            light,
+            style,
+            anim_time,
+            camera,
+            zoom,
+            screen,
+            crate::render::entities::NpcDrawPass::BehindNonSolid,
+            None,
+            None,
+            latest_filter_strength,
+        );
+    }
+
     // S1-G-13 consumers: the direct-screen extras block (`ScreenExtras`)
     // owns the behind-tiles NPC pass at its `DoDraw_DrawNPCsBehindTiles`
     // site (`Main.cs:63293/63298`, between the tile2 and tile composites);
@@ -1000,7 +1049,7 @@ pub(crate) fn draw_tiles(
             camera,
             zoom,
             screen,
-            true,
+            crate::render::entities::NpcDrawPass::BehindTiles,
             empress_ctx,
             None,
             latest_filter_strength,
@@ -2644,7 +2693,7 @@ pub(crate) fn draw_tiles(
         camera,
         zoom,
         screen,
-        false,
+        crate::render::entities::NpcDrawPass::Front,
         empress_ctx,
         Some((party_is_up, world.moon_phase, world.day_time, lookups)),
         latest_filter_strength,

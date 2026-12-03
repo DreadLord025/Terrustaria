@@ -589,12 +589,12 @@ fn npc_tex(atlas: &Atlas, name: &str) -> Option<BgTex> {
     sky_tex(atlas, name, None)
 }
 
-/// The draw's rotation gate: the C#'s generic draw rotates EVERY NPC by
-/// `npc.rotation` (`Main.cs:26632`), but the port admits only the kinds
-/// whose ported AI/FindFrame machines actually WRITE `rotation` — the
-/// census per wave is in `docs/ANALYSIS.md`. Extracted from the draw's
-/// inline `matches!` (behaviour unchanged) so the W4-d38 crossnote
-/// witnesses can pin the gate's membership per kind.
+/// The PumpkingBlade chain gate (and the census witnesses): the C#'s generic
+/// draw rotates EVERY NPC by `npc.rotation` (`Main.cs:25512`), and the body
+/// does too (J3-2 removed the old second whitelist). This list survives as
+/// the gate on the blade's two-link chain arm (`Main.cs:22669-22700`, drawn
+/// ahead of the body) and as the per-wave rotation census pinned by the
+/// W4-d38/W4-d42 tests. The census itself lives in `docs/ANALYSIS.md`.
 pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -1550,10 +1550,12 @@ fn npc_add_height(n: &Npc) -> f32 {
         WallOfFlesh => -2.0,
         // `:22107` 83/84 (the Skeletron's hands + the other hand id).
         SkeletronHand => 20.0,
-        // `:22129-22132` 87-92 (the C#'s wyvern-band ids — the port's
-        // Goldfish/Piranha keep their pre-existing 56 row, the BUG-07
-        // sweep's claim; the bat trio's real 150/151/158 row is above).
-        Goldfish | Piranha => 56.0,
+        // `Main.cs:22129-22132` - the C#'s wyvern band 87-92 is `num = 56f`.
+        // The Goldfish (55) and Piranha (58) have NO NPCAddHeight arm
+        // (`Main.cs:22004` default 0; neither id appears in the chain).
+        WyvernHead | WyvernLegs | WyvernBody | WyvernBody2 | WyvernBody3 | WyvernTail => {
+            56.0
+        }
         // `:22133-22136` 134-136 (the Destroyer's segments).
         TheDestroyer | TheDestroyerBody | TheDestroyerTail => 30.0,
         // `:22133` 169 (the DD2 Kobold Flyer — the port's 572-575).
@@ -1616,38 +1618,60 @@ fn npc_add_height(n: &Npc) -> f32 {
     shift * n.scale
 }
 
-/// `Main.cs:22992-22994`'s three anchor terms for the generic NPC draw:
-/// `halfSize` (the `Main.cs:25453` sheet-derived frame centre, overridden
-/// per kind by the `:23048` switch), `halfSize.Y += …` (`:23070`/`:23074`)
-/// and a dedicated `halfSize.Y = …` (`:23077`, `:23082`).
-///
-/// Returned as the single vertical shift the C#'s formula
-/// `pos.Y + height + 4 + halfSize.Y + num47 + num46` produces relative to
-/// the port's old sheet-centred `bottom + 4 - frame_h/2` anchor — i.e.
-/// `(height + 4 + halfSize.Y + num47 + num46) - frame_h/2`.
-fn boss_half_size(kind: NpcKind, frame_h: f32) -> f32 {
+/// `Main.cs:23048-23090`'s `halfSize` overrides. The C# starts from
+/// `halfSize = (Width/2, Height/frameCount/2)` and only the Y is
+/// overridden; the returned value is in SOURCE pixels (the draw's
+/// `origin`), or `None` when the C# keeps the frame-centre default.
+fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
     match kind {
-        // `:23051-23056` — the boss trio's `halfSize = (55, 107)`.
-        NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => 107.0,
-        // `:23077` — the Plantera head's absolute 77.
-        NpcKind::Plantera => 77.0,
-        // `:23082` — the Golem head's absolute 21.
-        NpcKind::GolemHead => 21.0,
-        // `:23070` — the `halfSize.Y += 4` group (the goblin townsfolk and
-        // the javelin T3, whose frame rows are 56 px tall like every
-        // humanoid: the shift lifts the art 4 px off the ground so the
-        // spawn animation clears it).
-        NpcKind::BoundGoblin | NpcKind::GoblinTinkerer | NpcKind::DD2JavelinT3 => {
-            frame_h * 0.5 + 4.0
+        // `:23052-23059` - the Eye of the Cthulhu / the Twins halfSize = (55, 107).
+        NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => Some(107.0),
+        // `:23077` - the Plantera head's absolute 77.
+        NpcKind::Plantera => Some(77.0),
+        // `:23087-23090` - type 264 (PlanterasTentacle) `halfSize.Y = 21`.
+        // NB: 246/249 (GolemHead/GolemHeadFree) are NOT in the C# switch
+        // (`Main.cs:23048-23100`), so they keep the frame centre.
+        NpcKind::PlanterasTentacle => Some(21.0),
+        // `:23070` - the 63/64/103 jellyfish's halfSize.Y += 4
+        // (`BlueJellyfish`/`PinkJellyfish`/`GreenJellyfish`).
+        NpcKind::BlueJellyfish | NpcKind::PinkJellyfish | NpcKind::GreenJellyfish => {
+            Some(frame_h * 0.5 + 4.0)
         }
-        // `:23074` — the Gray Grunt's `halfSize.Y += 8`.
-        NpcKind::GrayGrunt => frame_h * 0.5 + 8.0,
-        // `:23060` — the moon/slug pair's `num46` (`626`/`627` are absent
-        // from the port) and `692`'s wet switch (`:23066`): `num46` 10 dry /
-        // 6 wet, folded into `npc_anchor_nudge` because it is a `num46`
-        // term rather than a `halfSize` one.
-        _ => frame_h * 0.5,
+        // `:23074` - type 69 (the Antlion)'s halfSize.Y += 8.
+        NpcKind::Antlion => Some(frame_h * 0.5 + 8.0),
+        // Every other kind keeps the sheet's frame centre.
+        _ => None,
     }
+}
+
+/// The XNA `origin = halfSize` pivot for the rotated body draw, in the
+/// same (already scaled) units as `size`. X is always the frame centre
+/// (the C# never overrides `halfSize.X` for a ported kind); Y is the
+/// override from [`boss_half_size`] or the frame centre.
+fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
+    // The dedicated `DrawNPCDirect` arms pass their own XNA origin (the
+    // `halfSize` override only feeds the generic `:23048` path):
+    // MoonLordHead `:24926` origin (191,130), MoonLordHand `:24775` origin
+    // (120,180) mirrored to `(width-120,180)`, MoonLordFreeEye `:24970`
+    // origin (40,40).
+    match n.kind {
+        NpcKind::MoonLordHead => return [191.0, 130.0],
+        NpcKind::MoonLordHand => {
+            let ox = if n.ai[2] != 0.0 {
+                size[0] - 120.0
+            } else {
+                120.0
+            };
+            return [ox, 180.0];
+        }
+        NpcKind::MoonLordFreeEye => return [40.0, 40.0],
+        _ => {}
+    }
+    let half_y = match boss_half_size(n.kind, frame_h) {
+        Some(v) => v * n.scale,
+        None => size[1] * 0.5,
+    };
+    [size[0] * 0.5, half_y]
 }
 
 /// `Main.cs:22991-23115`'s `num45` / `num46` / `num47` terms for the
@@ -1744,8 +1768,14 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // `:23077-23091` — the `num47` adds of the same switch.
         Plantera => num47 += 26.0,
         BrainOfCthulhu => num47 += 50.0 * n.scale,
-        // `:23086` — the Golem head's `num47 += 16`.
-        GolemHead | GolemHeadFree => num47 += 16.0,
+        // `:23087-23090` - type 264 (PlanterasTentacle) `num47 += 2`.
+        PlanterasTentacle => num47 += 2.0,
+        // `:23094-23096` - type 268 (IchorSticker) `num47 += 16`. NB: the
+        // old `GolemHead | GolemHeadFree` arm was a mis-key; 246/249 have
+        // no `num47` row.
+        IchorSticker => num47 += 16.0,
+        // `:23097-23099` - type 288 (DungeonSpirit) `num47 += 6`.
+        DungeonSpirit => num47 += 6.0,
         // `:23214-23243` — the DD2 support group's `num47` OVERWRITES: the
         // javelineers' -8, the bombers' -5, the kobold walkers' -4 and the
         // Wither Beasts' -3. (The drakins' -2 and the goblin attackers' own
@@ -4258,8 +4288,6 @@ pub(crate) fn draw_player_map_icon(
     quads
 }
 
-/// NPC draw pass. `behind_tiles` selects the pass (`Main.cs:22320,22336`):
-/// `DrawNPCs(true)` draws only `npc.behindTiles`, `DrawNPCs(false)` the rest.
 #[allow(clippy::too_many_arguments)]
 // The frame arms below must stay a single `match`: an appended arm never
 // reaches the GPU when an earlier arm already covers the kind, and the compiler
@@ -4457,6 +4485,83 @@ pub(crate) struct EmpressDrawCtx {
     pub expert: bool,
 }
 
+/// The z-layer a `draw_npcs` call paints (`Main.CacheNPCDraws`,
+/// `Main.cs:38080-38146` + the frame order at `:63265-63308`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NpcDrawPass {
+    /// `DrawCacheNPCsMoonMoon` (`Main.cs:63271`, before walls/tiles):
+    /// the Moon Lord core + both hands + the head, gated on the C#'s
+    /// all-parts-found search (`:38090-38131`).
+    MoonMoon,
+    /// `DrawCacheNPCsBehindNonSolidTiles` (`Main.cs:63279`, after the
+    /// walls and before the non-solid tiles): the Eternia Crystal (548).
+    BehindNonSolid,
+    /// `DrawNPCs(behindTiles: true)` (`Main.cs:22336`): the normal
+    /// behind-tiles kinds.
+    BehindTiles,
+    /// `DrawNPCs(behindTiles: false)` (`Main.cs:63305`): the normal
+    /// front pass.
+    Front,
+    /// The chunk-capture path's behind bucket (`capture_entities.rs`):
+    /// keeps the pre-J3-4 "all behind-tiles kinds" behaviour.
+    CaptureBehind,
+    /// The chunk-capture path's front bucket.
+    CaptureFront,
+}
+
+impl NpcDrawPass {
+    /// The C#'s `behindTiles` argument to `DrawNPC` (the black-out scan
+    /// runs for every behind bucket).
+    fn is_behind(self) -> bool {
+        !matches!(self, NpcDrawPass::Front | NpcDrawPass::CaptureFront)
+    }
+}
+
+/// `Main.CacheNPCDraws`'s Moon Moon membership (`Main.cs:38090-38131`):
+/// for every active core (398) with `ai[0] >= 0`, find the two hands
+/// (`397`, `ai[2]` 0/1) and the head (`396`) whose carrier is that core;
+/// only when all three are found do the core and the three parts draw.
+fn moon_moon_mask(npcs: &[Npc]) -> Vec<bool> {
+    let mut mask = vec![false; npcs.len()];
+    for (ci, core) in npcs.iter().enumerate() {
+        if core.kind != NpcKind::MoonLordCore || core.ai[0] < 0.0 {
+            continue;
+        }
+        let (mut hand0, mut hand1, mut head) = (None, None, None);
+        for (i, n) in npcs.iter().enumerate() {
+            if i == ci || n.carrier_uid != core.uid {
+                continue;
+            }
+            match n.kind {
+                NpcKind::MoonLordHand if n.ai[2] == 0.0 && hand0.is_none() => hand0 = Some(i),
+                NpcKind::MoonLordHand if n.ai[2] == 1.0 && hand1.is_none() => hand1 = Some(i),
+                NpcKind::MoonLordHead if head.is_none() => head = Some(i),
+                _ => {}
+            }
+        }
+        if let (Some(a), Some(b), Some(c)) = (hand0, hand1, head) {
+            mask[ci] = true;
+            mask[a] = true;
+            mask[b] = true;
+            mask[c] = true;
+        }
+    }
+    mask
+}
+
+/// The C# selection for one `draw_npcs` pass. `hide` is the
+/// `!Main.npc[num].hide` term in `DrawNPCs` (`Main.cs:22333`).
+fn npc_in_pass(npc: &Npc, moon_moon: &[bool], idx: usize, pass: NpcDrawPass) -> bool {
+    match pass {
+        NpcDrawPass::Front => !npc.hide && !npc.behind_tiles,
+        NpcDrawPass::BehindTiles => !npc.hide && npc.behind_tiles,
+        NpcDrawPass::MoonMoon => moon_moon.get(idx).copied().unwrap_or(false),
+        NpcDrawPass::BehindNonSolid => npc.kind == NpcKind::DD2EterniaCrystal,
+        NpcDrawPass::CaptureBehind => npc.behind_tiles,
+        NpcDrawPass::CaptureFront => !npc.behind_tiles,
+    }
+}
+
 pub(crate) fn draw_npcs(
     r: &mut SpriteRenderer,
     assets: &NpcAssets,
@@ -4467,7 +4572,7 @@ pub(crate) fn draw_npcs(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
-    behind_tiles: bool,
+    pass: NpcDrawPass,
     // W4-d125 draw phase: the HallowBoss arm's `NPC.ShouldEmpressBeEnraged`
     // inputs (`Main.dayTime`/`remixWorld`/`empressRageMode`/`worldSurface`)
     // + the arm-frame picker's `Main.expertMode` (the player-buff mirror,
@@ -4483,9 +4588,17 @@ pub(crate) fn draw_npcs(
     latest_filter_strength: f32,
 ) -> u32 {
     let mut quads = 0;
-    for npc in npcs {
-        // Main.cs:22336 — filter to the requested pass.
-        if npc.behind_tiles != behind_tiles {
+    // `Main.CacheNPCDraws`'s Moon Moon list is rebuilt once per frame;
+    // compute it once here (only when this pass needs it).
+    let moon_moon = if pass == NpcDrawPass::MoonMoon {
+        moon_moon_mask(npcs)
+    } else {
+        Vec::new()
+    };
+    for (idx, npc) in npcs.iter().enumerate() {
+        // `Main.cs:22333-22336` - the `hide` + `behindTiles` filter, plus
+        // the cache-layer membership (`CacheNPCDraws`, `:38080-38146`).
+        if !npc_in_pass(npc, &moon_moon, idx, pass) {
             continue;
         }
         // The C# wraps the whole NPC draw with `position += offset`
@@ -4511,7 +4624,7 @@ pub(crate) fn draw_npcs(
         // 113/114 Wall of Flesh pair is exempt). This is the C# order the
         // tint chain then runs on (a blacked-out ichored NPC still goes
         // yellow — the chain's ichor REPLACE lifts it).
-        let c = if behind_tiles
+        let c = if pass.is_behind()
             && !matches!(n.kind, NpcKind::WallOfFlesh | NpcKind::WallOfFleshEye)
         {
             let (bw, bh) = n.size();
@@ -7595,334 +7708,42 @@ pub(crate) fn draw_npcs(
             }
         }
         }
-        if n.rotation != 0.0
-            && matches!(
-                n.kind,
-                NpcKind::DemonEye
-                    | NpcKind::WanderingEye
-                    | NpcKind::GolemFistLeft
-                    | NpcKind::GolemFistRight
-                    | NpcKind::Goldfish
-                    | NpcKind::Piranha
-                    | NpcKind::Shark
-                    | NpcKind::CaveBat
-                    | NpcKind::JungleBat
-                    | NpcKind::Hellbat
-                    | NpcKind::VoodooDemon
-                    | NpcKind::DevourerHead
-                    | NpcKind::DevourerBody
-                    | NpcKind::DevourerTail
-                    | NpcKind::GiantWormHead
-                    | NpcKind::GiantWormBody
-                    | NpcKind::GiantWormTail
-                    | NpcKind::EaterOfWorldsHead
-                    | NpcKind::EaterOfWorldsBody
-                    | NpcKind::EaterOfWorldsTail
-                    // The wyvern chain (`AI_006`'s `:51878` follower /
-                    // `:52201` head rotations — the same atan2 tilt).
-                    | NpcKind::WyvernHead
-                    | NpcKind::WyvernLegs
-                    | NpcKind::WyvernBody
-                    | NpcKind::WyvernBody2
-                    | NpcKind::WyvernBody3
-                    | NpcKind::WyvernTail
-                    // W4-d41 — the Dune Splicer chain's trail/head
-                    // rotations (the same `AI_006` atan2 tilt) and the
-                    // antlion swarmer's velocity tilt (`NPC.cs:30963`,
-                    // `velocity.X * 0.1`).
-                    | NpcKind::DuneSplicerHead
-                    | NpcKind::DuneSplicerBody
-                    | NpcKind::DuneSplicerTail
-                    // W4-d41 — the Tomb Crawler chain's trail/head
-                    // rotations, the Solar Flare's spin
-                    // (`NPC.cs:21499`, `0.1 * direction`) and the Solar
-                    // Goop's velocity aim (`:39953`, `ToRotation - π/2`).
-                    | NpcKind::TombCrawlerHead
-                    | NpcKind::TombCrawlerBody
-                    | NpcKind::TombCrawlerTail
-                    | NpcKind::SolarGoop
-                    // W4-d41 — the Ancient Light's velocity aim
-                    // (`NPC.cs:40012`, `ToRotation - π/2`) and the
-                    // Ancient Doom's scale/alpha ramp (the rotation
-                    // stays 0 — the orb pulses, it does not spin).
-                    | NpcKind::AncientLight
-                    | NpcKind::AncientDoom
-                    // W4-d41 — the sand poacher's wall form rotates with
-                    // its flight (`NPC.cs:29810-29815`, the atan2 aim +
-                    // π/2).
-                    | NpcKind::DesertScorpionWall
-                    // W4-d41 — the tumbler's roll rotation
-                    // (`NPC.cs:62921`, `velocity.X * 0.05`).
-                    // The saucer family (`Main.cs:24586-24612`) rotates
-                    // about its CENTRE (the `origin = halfSize` draw point
-                    // — the quad the anchors computed sits at that centre,
-                    // the turret's 8 px lower), and the drone rides the
-                    // velocity's folded rotation (`NPC.cs:35220-35229`).
-                    | NpcKind::MartianSaucer
-                    | NpcKind::MartianSaucerTurret
-                    | NpcKind::MartianSaucerCannon
-                    | NpcKind::MartianSaucerCore
-                    | NpcKind::MartianDrone
-                    // The Prime family (`AI_032`'s `rotation = velocity.X / 15`
-                    // and its limbs' dock/aim rotations, `NPC.cs:27689`/
-                    // `:28151`/`:28350`/`:28656`/`:28891`): the head rolls
-                    // with its drift and the limbs aim their "up" along the
-                    // dock or the player.
-                    | NpcKind::SkeletronPrime
-                    | NpcKind::PrimeCannon
-                    | NpcKind::PrimeSaw
-                    | NpcKind::PrimeVice
-                    | NpcKind::PrimeLaser
-                    // The Skeletron hand's dock/strike aim (`AI()`'s
-                    // aiStyle-12 rotation writes, `NPC.cs:22500`/
-                    // `:22508`/`:22559` — B-1 H8, the prime-limb v2
-                    // precedent).
-                    | NpcKind::SkeletronHand
-                    // fix12-boss-draw (#38) — the Skeletron head's
-                    // hover/spin roll (`update_skeletron`'s
-                    // `rotation = vx / 15` / `+= facing * 0.3`) and the
-                    // Dungeon Guardian, which rides the same machine
-                    // (`NPC.cs:21919-22299`). The gate already admitted
-                    // the guardian; the body draw was missing both.
-                    | NpcKind::SkeletronHead
-                    | NpcKind::DungeonGuardian
-                    // fix12-boss-draw (#40) — the Plantera head's aim
-                    // roll (`npc_ai_plantera`'s atan2 write,
-                    // `NPC.cs:31864-31865`), the hook/tentacle aim
-                    // (`:32238`/`:32359`), and the eye trio's target
-                    // aim (`:19982`/`:26412`/`:27022`).
-                    | NpcKind::Plantera
-                    | NpcKind::PlanterasHook
-                    | NpcKind::PlanterasTentacle
-                    | NpcKind::EyeOfCthulhu
-                    | NpcKind::ServantOfCthulhu
-                    | NpcKind::Retinazer
-                    | NpcKind::Spazmatism
-                    // Betsy's body roll (`AI_110_Betsy`'s `AngleTowards`
-                    // tail, `NPC.cs:62256-62301`) — the C#'s generic draw
-                    // rotates every NPC by `npc.rotation` (`Main.cs:26632`).
-                    | NpcKind::DD2Betsy
-                    // The Destroyer family (`AI_037`'s follower snap +
-                    // velocity tilt, `NPC.cs:50021-50033`/`:50206`) and the
-                    // Probe's sprite-aim (`AI_005` `:50633-50641`).
-                    | NpcKind::TheDestroyer
-                    | NpcKind::TheDestroyerBody
-                    | NpcKind::TheDestroyerTail
-                    | NpcKind::Probe
-                    // S1-D-3 W-9 fishron wiring — the boss's charge aim /
-                    // spin rotation (`AI_069`'s rotation tracking,
-                    // `NPC.cs:48888-48975`) and the Sharkron pair's dash
-                    // tilt (`NPC.cs:35018-35022`/`:35073-35077`).
-                    | NpcKind::DukeFishron
-                    | NpcKind::Sharkron
-                    | NpcKind::Sharkron2
-                    // The small-kinds wiring wave: the BlazingWheel's spin
-                    // (`NPC.cs:24626`/`:24645`, ±0.13/tick) and the Dungeon
-                    // Spirit's aim (`NPC.cs:32753`, the atan2 - 1.57).
-                    | NpcKind::BlazingWheel
-                    | NpcKind::HellButterfly
-                    | NpcKind::QueenSlimeMinionPurple
-                    | NpcKind::EmpressButterfly
-                    | NpcKind::PirateGhost
-                    | NpcKind::TorchGod
-                    | NpcKind::ScarletMacaw
-                    | NpcKind::BlueMacaw
-                    | NpcKind::Toucan
-                    | NpcKind::YellowCockatiel
-                    | NpcKind::GrayCockatiel
-                    | NpcKind::OwlMimic
-                    | NpcKind::DungeonSpirit
-                    // W4-c10 — the waterfowl swimmers' flight tilt
-                    // (`FindFrame`'s `rotation = velocity.X * 0.1f`,
-                    // `NPC.cs:73802`/`:73870`); the walkers never rotate.
-                    | NpcKind::Duck2
-                    | NpcKind::DuckWhite2
-                    | NpcKind::Seagull2
-                    | NpcKind::Grebe2
-                    // W4-c10 roster tail — the GoldBird's flight tilt
-                    // (`NPC.cs:73634`, vx * 0.1f), the GoldButterfly's
-                    // flap tilt (`:72745`, vx * 0.3f) and the crawlers'
-                    // airborne tilt + slope rotations (`:72801-72827`/
-                    // `:72856-72882`, direction * 0.1f / ±0.785f). The
-                    // bunnies/frogs/grasshoppers/mouse never rotate.
-                    | NpcKind::GoldBird
-                    | NpcKind::GoldButterfly
-                    | NpcKind::Worm
-                    | NpcKind::GoldWorm
-                    | NpcKind::EnchantedNightcrawler
-                    | NpcKind::Grubby
-                    | NpcKind::Sluggy
-                    | NpcKind::Buggy
-                    // W4-c4: the swimmers' velocity tilts — the antlions'
-                    // `velocity.X * 0.1` AI write (`NPC.cs:30963`/`:30996`)
-                    // and the fish's ±`velocity.Y * 0.2` FindFrame write
-                    // (`:74768`/`:74773`).
-                    | NpcKind::FlyingFish
-                    | NpcKind::GiantFlyingAntlion
-                    | NpcKind::FlyingAntlion
-                    | NpcKind::EyeballFlyingFish
-                    // W4-c4: the style-16 swimmers' velocity tilts — the
-                    // generic `vy * direction * 0.1` AI write
-                    // (`NPC.cs:24008-24019`), the Dolphin's leap tilt
-                    // (`:23607-23615`/`:23648-23656`) and the Orca's aim
-                    // (`:23990-24007`).
-                    | NpcKind::CorruptGoldfish
-                    | NpcKind::Arapaima
-                    | NpcKind::BloodFeeder
-                    | NpcKind::CrimsonGoldfish
-                    | NpcKind::GoldGoldfish
-                    | NpcKind::Pupfish
-                    | NpcKind::Dolphin
-                    | NpcKind::Pufferfish
-                    | NpcKind::Orca
-                    // W4-c6 style-59 wiring: the blade's hover/dive/sweep
-                    // aim rotation (`npc_ai_style59`'s atan2 + 1.57 writes,
-                    // `NPC.cs:33294-33297`/`:33304`/`:33341`) — the C#'s
-                    // generic draw rotates by `npc.rotation`
-                    // (`Main.cs:26632`).
-                    // W4-d25 STYLE-26 wiring: the Tumbleweed's roll
-                    // (`AI_026_Unicorns`' rotation tail, `NPC.cs:62919-62923`:
-                    // `rotation += vx * 0.05`).
-                    | NpcKind::Tumbleweed
-                    // W4-d125: the Lacewing's `rotation = vx * 0.3`
-                    // (`FindFrame` case 661, `NPC.cs:72747`).
-                    | NpcKind::PrismaticLacewing
-                    // W4-g8 lane 1 batch 1 — the kinds whose FindFrame/AI
-                    // writes a rotation: the Vulture/Pixie/Wraith's vx*0.1
-                    // tilt (`NPC.cs:73540`/`:74122`/`:74858`), the Antlion's
-                    // aim (`:24419`), the possessed weapons' spin (`:25268`/
-                    // `:25304`).
-                    | NpcKind::Antlion
-                    // W4-g8 lane 1 batch 2 — the Gastropod's vx*0.05 tilt
-                    // (`NPC.cs:73609`), the IceElemental's aim (`:24881`),
-                    // the FloatyGross's vx*0.1 tilt (`:74858`), the
-                    // WallCreeperWall's aim (`:29810`), the CrimsonAxe's
-                    // spin (`:25304`).
-                    | NpcKind::Gastropod
-                    | NpcKind::IceElemental
-                    | NpcKind::FloatyGross
-                    | NpcKind::WallCreeperWall
-                    | NpcKind::CrimsonAxe
-                    // W4-g8 lane 1 batch 3 — the bat/flyer family's vx*0.1
-                    // tilt (`NPC.cs:73891`/`:74811`/`:74858`).
-                    // W4-g8 lane 1 batch 4 — the Harpy/RedDevil's vx*0.1
-                    // tilt (`NPC.cs:74858`/`:73906`).
-                    // W4-d33 wiring — the fairy critters' FindFrame tilt
-                    // (`NPC.cs:69838`, rotation = vx * 0.1) and the windy
-                    // balloon's cruise tilt (`NPC.cs:47919`, vx * 0.05 —
-                    // the dedicated arm rotates about (fw/2, 0), the
-                    // Top anchor; the port's centre-rotation stand-in
-                    // is the documented granularity, the bat shape).
-                    | NpcKind::FairyCritterPink
-                    | NpcKind::FairyCritterGreen
-                    | NpcKind::FairyCritterBlue
-                    | NpcKind::WindyBalloon
-                    // W4-f42 — the Tumbleweed's roll (`NPC.cs:62921`,
-                    // rotation += vx * 0.05), the Vulture's flight tilt
-                    // (`:73540`, vx * 0.1), the Antlion's aim (`:24421`),
-                    // the FlyingAntlion's tilt (`:30996`, vx * 0.1).
-                    // W4-d39: the Butterfly's vx*0.3 tilt
-                    // (`NPC.cs:72745`) — the C#'s generic draw rotates
-                    // every NPC by `npc.rotation` (`Main.cs:26632`).
-                    | NpcKind::Butterfly
-                    | NpcKind::PumpkingBlade
-                    // The man-eater family (W4-d23): the aiStyle-13 aim
-                    // writes `rotation` every tick (`NPC.cs:22734-22750` —
-                    // the bulbs' atan2+1.57, the others' atan2/+3.14 face).
-                    | NpcKind::ManEater
-                    | NpcKind::Snatcher
-                    | NpcKind::Clinger
-                    | NpcKind::AngryTrapper
-                    | NpcKind::FungiBulb
-                    | NpcKind::GiantFungiBulb
-                    // The Solar Flare's homing steer writes `rotation +=
-                    // 0.1 * direction` every tick (`NPC.cs:21499`, W4-d23).
-                    | NpcKind::SolarFlare
-                    // The aiStyle-14 flyer family (W4-d23): the FindFrame
-                    // machines write the vx×0.1 tilt every tick
-                    // (`NPC.cs:74858`/`:73891`/`:73906`/`:74811`). The
-                    // Slimer/QueenSlimeMinion pair's rotation branches
-                    // are DEAD in the C# (`:74019-74043` — neither list
-                    // holds 121/660 after the shadowed second if), so
-                    // they stay OFF the whitelist; the Vampire is a
-                    // walker (no rotation write).
-                    | NpcKind::Harpy
-                    | NpcKind::Demon
-                    | NpcKind::GiantBat
-                    | NpcKind::IlluminantBat
-                    | NpcKind::IceBat
-                    | NpcKind::Lavabat
-                    | NpcKind::GiantFlyingFox
-                    | NpcKind::RedDevil
-                    | NpcKind::VampireBat
-                    | NpcKind::FlyingSnake
-                    | NpcKind::SporeBat
-                    // W4-f18 first-20 port — batch 1's critters: the
-                    // butterfly's velocity tilt (`NPC.cs:72745`, vx*0.3),
-                    // the worm's airborne tilt (`:72804`, direction*0.1)
-                    // and the snail's wall-crawl quadrant rotation
-                    // (`:34525-34619`, the ±0.1 ease).
-                    // W4-f18 batch 2 — the GlowingSnail's wall-crawl
-                    // rotation (the Snail's machine) and the Duck2's fly
-                    // tilt (`NPC.cs:73802`, vx*0.1).
-                    // W4-f18 batch 3 — the DuckWhite2's fly tilt, the
-                    // TruffleWorm's airborne tilt (`NPC.cs:71144`) and the
-                    // TruffleWormDigger's burrow rotation (`:52201`, the
-                    // atan2 + PI/2).
-                    // W4-c9 — the Shimmerfly's `rotation = vx * 0.3` tilt
-                    // (`NPC.cs:34234-34237`). The snail trio's quadrant
-                    // rotation rows stay c9's (the merge dedupes).
-                    // W4-d36 hover batch: the Crimera's aim tilt
-                    // (`NPC.cs:50643-50645`) and the Moss Hornet / Moth
-                    // velocity-X roll (`:50647-50650`) — the generic draw
-                    // rotates by npc.rotation (`Main.cs:26632`).
-                    | NpcKind::Crimera
-                    | NpcKind::MossHornet
-                    | NpcKind::Moth
-                    // W4-d36 E4 batch 3: the pigron trio's velocity tilt
-                    // (`NPC.cs:52358`, `rotation = vy * 0.1 * direction`)
-                    // — the generic draw rotates by npc.rotation
-                    // (`Main.cs:26632`).
-                    | NpcKind::PigronCorruption
-                    | NpcKind::PigronHallow
-                    | NpcKind::PigronCrimson
-                    // W4-d36 E4 batch 4: the Snow Flinx's air roll
-                    // (`NPC.cs:58829`, `rotation += vx * 0.05` behind the
-                    // localAI[0] hit latch) — the generic draw rotates by
-                    // npc.rotation (`Main.cs:26632`).
-                    | NpcKind::SnowFlinx
-                    | NpcKind::DuckWhite2
-                    | NpcKind::TruffleWorm
-                    | NpcKind::TruffleWormDigger
-                    // W4-f42 — the Tumbleweed's roll (`NPC.cs:62921`,
-                    // rotation += vx * 0.05), the Vulture's flight tilt
-                    // (`:73540`, vx * 0.1), the Antlion's aim (`:24421`),
-                    // the FlyingAntlion's tilt (`:30996`, vx * 0.1).
-                    | NpcKind::Tumbleweed
-                    | NpcKind::Vulture
-                    | NpcKind::Antlion
-                    | NpcKind::FlyingAntlion
-            )
-        {
-            // `Main.DrawNPC` draws every NPC at its centre with
-            // `origin = frame size / 2` and `rotation = npc.rotation`
-            // (`NPC.cs` draw pass); the demon eye aims along its flight
-            // (`NPC.cs:74019-74031`). The mirrored quad's corners are
-            // symmetric about the centre, so flipping does not move them —
-            // rotate the quad about its centre, exactly like XNA does.
-            let center = snap_to_screen(
+        // J3-2: `Main.cs:25512` draws EVERY NPC with
+        // `rotation = rCurrentNPC.rotation` (origin `halfSize`); the C#
+        // has no per-kind gate. The body's old second whitelist diverged
+        // from `npc_rotation_allowed` by ~50 kinds each way and left
+        // CursedSkull/GiantCursedSkull/BloodSquid/Pumpking/IceQueen/
+        // Flocko/ElfCopter upright. The body now rotates on the vanilla
+        // condition alone; `npc_rotation_allowed` remains only the
+        // PumpkingBlade chain gate (and its census witnesses).
+        if n.rotation != 0.0 {
+            // `Main.cs:25512` passes `origin = halfSize` (the sheet frame
+            // centre, overridden per kind by `Main.cs:23048-23090`) and
+            // `rotation = rCurrentNPC.rotation`. XNA rotates about that
+            // origin, so the pivot is the drawn top-left + halfSize: the
+            // default is the frame centre, but the boss trio (107 vs 83),
+            // the Golem head (21) and the jellyfish/Antlion (+4/+8) rotate
+            // about their overridden halfSize (J3-3).
+            let origin = if n.kind.is_martian() {
+                [size[0] * 0.5, size[1] * 0.5]
+            } else {
+                npc_rotation_origin(n, frame_h, size)
+            };
+            let pivot = snap_to_screen(
                 if n.kind.is_martian() {
                     [n.x + w * 0.5, n.y + h * 0.5]
                 } else {
-                    [pos[0] + size[0] * 0.5, pos[1] + size[1] * 0.5]
+                    [pos[0] + origin[0], pos[1] + origin[1]]
                 },
                 camera,
                 zoom,
                 screen,
             );
-            let (hw, hh) = (size[0] * 0.5, size[1] * 0.5);
             let (s, co) = n.rotation.sin_cos();
-            let top_left = [center[0] - hw * co + hh * s, center[1] - hw * s - hh * co];
+            let top_left = [
+                pivot[0] - (origin[0] * co - origin[1] * s),
+                pivot[1] - (origin[0] * s + origin[1] * co),
+            ];
             r.push_sprite_rot(top_left, size, uv, tint, n.rotation);
         } else {
             r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, uv, tint);
@@ -9496,7 +9317,13 @@ mod anchor_tests {
             (NpcKind::SkeletronHead, -4.0),
             (NpcKind::WallOfFlesh, -2.0),
             (NpcKind::SkeletronHand, 20.0),
-            (NpcKind::Goldfish, 56.0),
+            // J3-1: `Main.cs:22129-22132` maps 87-92 (Wyvern) to 56;
+            // Goldfish (55) / Piranha (58) have no arm (default 0,
+            // `Main.cs:22004`).
+            (NpcKind::WyvernHead, 56.0),
+            (NpcKind::WyvernTail, 56.0),
+            (NpcKind::Goldfish, 0.0),
+            (NpcKind::Piranha, 0.0),
             (NpcKind::TheDestroyer, 30.0),
             (NpcKind::GoblinArcher, 14.0),
             // The town rows: the Clothier's 2 (`:22015` — it is a 2-px
@@ -9565,25 +9392,51 @@ mod anchor_tests {
         assert_eq!(npc_anchor_nudge(&orca), 6.0, "the Orca wet 6");
     }
 
-    /// The `halfSize` override's effect on the anchor: the EoC's 107 over its
-    /// 166-px row's 83 pushes the frame 24 px lower; the Twins' 107 over the
-    /// 200-px row's 100 pushes it 7; the Plantera head's absolute 77 over its
-    /// 86-px row's 43 pushes it 34.
+    /// J3-3: `halfSize` is the rotation PIVOT, not an anchor shift. The
+    /// C# starts at the sheet frame centre and overrides some kinds: EoC
+    /// 107 over its 166-px row's 83, the Twins 107 over 200's 100,
+    /// Plantera 77 over the real 154-px row's 77 (no pivot change),
+    /// PlanterasTentacle (264) 21 (NOT the Golem head: 246/249 have no
+    /// override), the jellyfish +4 and the Antlion +8.
     #[test]
-    fn the_half_size_override_shifts_the_anchor() {
-        for (kind, fh, want) in [
-            (NpcKind::EyeOfCthulhu, 166.0, 24.0),
-            (NpcKind::Retinazer, 200.0, 7.0),
-            (NpcKind::Spazmatism, 200.0, 7.0),
-            (NpcKind::Plantera, 86.0, 34.0),
-            (NpcKind::Slime, 48.0, 0.0),
-        ] {
-            assert_eq!(
-                boss_half_size(kind, fh) - fh * 0.5,
-                want,
-                "{kind:?}'s halfSize shift"
-            );
-        }
+    fn the_half_size_override_sets_the_rotation_pivot() {
+        let eoc = bare(NpcKind::EyeOfCthulhu);
+        assert_eq!(boss_half_size(NpcKind::EyeOfCthulhu, 166.0), Some(107.0));
+        assert_eq!(npc_rotation_origin(&eoc, 166.0, [110.0, 166.0]), [55.0, 107.0]);
+        assert_eq!(boss_half_size(NpcKind::Retinazer, 200.0), Some(107.0));
+        assert_eq!(boss_half_size(NpcKind::Plantera, 154.0), Some(77.0));
+        // `case 264` is PlanterasTentacle; 246/249 (Golem heads) are absent
+        // from `Main.cs:23048-23100`.
+        assert_eq!(boss_half_size(NpcKind::PlanterasTentacle, 34.0), Some(21.0));
+        assert_eq!(boss_half_size(NpcKind::GolemHead, 118.0), None);
+        assert_eq!(boss_half_size(NpcKind::GolemHeadFree, 138.0), None);
+        let tent = bare(NpcKind::PlanterasTentacle);
+        assert_eq!(npc_rotation_origin(&tent, 34.0, [34.0, 34.0]), [17.0, 21.0]);
+        let golem = bare(NpcKind::GolemHead);
+        assert_eq!(npc_rotation_origin(&golem, 118.0, [112.0, 118.0]), [56.0, 59.0]);
+        assert_eq!(boss_half_size(NpcKind::BlueJellyfish, 42.0), Some(25.0));
+        assert_eq!(boss_half_size(NpcKind::Antlion, 24.0), Some(20.0));
+        assert_eq!(boss_half_size(NpcKind::Slime, 48.0), None);
+        // The `case 264/268/288` `num47` rows.
+        assert_eq!(npc_anchor_nudge(&tent), 2.0, "264 num47 += 2");
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::IchorSticker)), 16.0, "268 num47 += 16");
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DungeonSpirit)), 6.0, "288 num47 += 6");
+        assert_eq!(npc_anchor_nudge(&golem), 0.0, "246 has no row");
+        // The default pivot is the frame centre.
+        let s = bare(NpcKind::Slime);
+        assert_eq!(npc_rotation_origin(&s, 48.0, [32.0, 48.0]), [16.0, 24.0]);
+        // The dedicated arms carry their own XNA origin.
+        let head = bare(NpcKind::MoonLordHead);
+        assert_eq!(
+            npc_rotation_origin(&head, 268.0, [382.0, 536.0]),
+            [191.0, 130.0]
+        );
+        let eye = bare(NpcKind::MoonLordFreeEye);
+        assert_eq!(npc_rotation_origin(&eye, 40.0, [78.0, 40.0]), [40.0, 40.0]);
+        // Pivot-only: the unrotated top shift never sees the override.
+        let (w, h) = eoc.size();
+        assert_eq!(generic_anchor_shift_y(&eoc, h, 166.0), (h - 166.0) * 0.5 + 4.0);
+        let _ = w;
     }
 }
 
@@ -9905,5 +9758,124 @@ mod d38_sheet_tests {
             assert!(!npc_rotation_allowed(kind), "{kind:?}: OUT");
         }
         assert_eq!(STRIPS.iter().filter(|&&(k, _, _, _)| npc_rotation_allowed(k)).count(), 8);
+    }
+}
+
+#[cfg(test)]
+mod hide_layer_tests {
+    use super::*;
+
+    fn mk(kind: NpcKind, uid: u32) -> Npc {
+        let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+        n.uid = uid;
+        n
+    }
+
+    /// J3-4: the `hide = true` `SetDefaults` rows (`NPC.cs:14098`/
+    /// `:14116`/`:14138`/`:14173`/`:16010`).
+    #[test]
+    fn hidden_kinds_match_the_csharp_set_defaults() {
+        use NpcKind::*;
+        for kind in [
+            MoonLordHead,
+            MoonLordHand,
+            MoonLordCore,
+            MoonLordLeechBlob,
+            DD2EterniaCrystal,
+        ] {
+            assert!(kind.hide_default(), "{kind:?}: the C# hide row");
+            assert!(mk(kind, 1).hide, "{kind:?}: ctor carries it");
+        }
+        for kind in [Slime, Zombie, Antlion, WallOfFlesh, MoonLordFreeEye] {
+            assert!(!kind.hide_default(), "{kind:?}: visible");
+            assert!(!mk(kind, 1).hide, "{kind:?}: ctor default false");
+        }
+        // The C# has a sixth `hide = true` row (492, `NPC.cs:14663`), but
+        // the port draws 492 through its own arm instead of inside the 491
+        // ship arm, so hiding it would erase it (docs/ANALYSIS.md).
+        assert!(
+            !NpcKind::FlyingDutchmanCannon.hide_default(),
+            "492 has the C# hide row but is drawn by its own port arm"
+        );
+    }
+
+    /// J3-4: `Main.cs:38090-38131` - the Moon Moon list needs an active
+    /// core (`ai[0] >= 0`) plus BOTH hands (`ai[2]` 0/1) and the head,
+    /// all carrying the core's `ai[3]` link.
+    #[test]
+    fn moon_moon_needs_the_core_and_all_three_parts() {
+        use NpcKind::*;
+        let mut core = mk(MoonLordCore, 7);
+        core.ai[0] = 0.0;
+        let mut h0 = mk(MoonLordHand, 8);
+        h0.ai[2] = 0.0;
+        h0.carrier_uid = 7;
+        let mut h1 = mk(MoonLordHand, 9);
+        h1.ai[2] = 1.0;
+        h1.carrier_uid = 7;
+        let mut head = mk(MoonLordHead, 10);
+        head.carrier_uid = 7;
+        let all = vec![core.clone(), h0.clone(), h1.clone(), head.clone()];
+        let mask = moon_moon_mask(&all);
+        assert!(mask.iter().all(|b| *b), "all four parts draw");
+        // The spawn-in (`ai[0] == -1`) holds the parts back.
+        let mut spawning = core.clone();
+        spawning.ai[0] = -1.0;
+        let mask = moon_moon_mask(&[spawning, h0.clone(), h1.clone(), head.clone()]);
+        assert!(mask.iter().all(|b| !*b), "ai[0] < 0 draws nothing");
+        // A missing head leaves the core out (`num4 == -1`).
+        let mask = moon_moon_mask(&[core.clone(), h0.clone(), h1.clone()]);
+        assert!(mask.iter().all(|b| !*b), "no head: no Moon Moon list");
+        // A hand linked to a different core does not qualify.
+        let mut stray = h1.clone();
+        stray.carrier_uid = 99;
+        let mask = moon_moon_mask(&[core, h0, stray, head]);
+        assert!(mask.iter().all(|b| !*b), "foreign carrier");
+        // A uid-less core (the lunar.rs push / a debug spawn) still links:
+        // the spawn drain copies the core's 0 uid into every part's
+        // carrier_uid, and there is only one Moon Lord.
+        let mut c0 = mk(MoonLordCore, 0);
+        c0.ai[0] = 0.0;
+        let mut p0 = mk(MoonLordHand, 11);
+        p0.ai[2] = 0.0;
+        p0.carrier_uid = 0;
+        let mut p1 = mk(MoonLordHand, 12);
+        p1.ai[2] = 1.0;
+        p1.carrier_uid = 0;
+        let mut ph = mk(MoonLordHead, 13);
+        ph.carrier_uid = 0;
+        let mask = moon_moon_mask(&[c0, p0, p1, ph]);
+        assert!(mask.iter().all(|b| *b), "uid-less core still draws");
+    }
+
+    /// J3-4: the per-pass membership (`!hide` + `behindTiles` + the cache
+    /// classification).
+    #[test]
+    fn npc_draw_pass_membership() {
+        use NpcKind::*;
+        let crystal = mk(DD2EterniaCrystal, 1);
+        assert!(npc_in_pass(&crystal, &[], 0, NpcDrawPass::BehindNonSolid));
+        assert!(!npc_in_pass(&crystal, &[], 0, NpcDrawPass::Front));
+        assert!(!npc_in_pass(&crystal, &[], 0, NpcDrawPass::BehindTiles));
+        let leech = mk(MoonLordLeechBlob, 2);
+        for pass in [
+            NpcDrawPass::Front,
+            NpcDrawPass::BehindTiles,
+            NpcDrawPass::BehindNonSolid,
+        ] {
+            assert!(!npc_in_pass(&leech, &[], 0, pass), "401 draws nowhere");
+        }
+        let zombie = mk(Zombie, 3);
+        assert!(npc_in_pass(&zombie, &[], 0, NpcDrawPass::Front));
+        assert!(!npc_in_pass(&zombie, &[], 0, NpcDrawPass::BehindTiles));
+        let wof = mk(WallOfFlesh, 4);
+        assert!(npc_in_pass(&wof, &[], 0, NpcDrawPass::BehindTiles));
+        assert!(!npc_in_pass(&wof, &[], 0, NpcDrawPass::Front));
+        // The chunk-capture buckets keep the pre-J3-4 all-behind split.
+        assert!(npc_in_pass(&wof, &[], 0, NpcDrawPass::CaptureBehind));
+        assert!(npc_in_pass(&zombie, &[], 0, NpcDrawPass::CaptureFront));
+        assert!(NpcDrawPass::MoonMoon.is_behind());
+        assert!(!NpcDrawPass::Front.is_behind());
+        assert!(!NpcDrawPass::CaptureFront.is_behind());
     }
 }
