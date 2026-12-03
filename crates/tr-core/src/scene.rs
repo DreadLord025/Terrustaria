@@ -463,6 +463,21 @@ pub fn is_valid_for_ore_finder(tile: &crate::tile::Tile) -> bool {
 }
 
 impl SceneMetrics {
+    /// `SceneMetrics.WithinRangeOfNPC` (`SceneMetrics.cs:905-913`): the
+    /// nearest active NPC of `npc_type` (stored in world pixels) within
+    /// `range` of the scan centre.
+    pub fn within_range_of_npc(&self, npc_type: usize, range: f64) -> bool {
+        let Some(pos) = self.closest_npc_position.get(npc_type) else {
+            return false;
+        };
+        if *pos == [0.0, 0.0] {
+            return false;
+        }
+        let dx = pos[0] - self.center[0];
+        let dy = pos[1] - self.center[1];
+        (dx * dx + dy * dy) as f64 <= range * range
+    }
+
     /// `SceneMetrics.Reset` — zeroed counts and flags.
     pub fn new() -> Self {
         Self {
@@ -1631,6 +1646,10 @@ pub struct SceneState {
     /// `Main.bloodMoon` — the only M1 reader is the phase-3 BloodMoon filter;
     /// set through [`SceneState::force`].
     pub blood_moon: bool,
+    /// `Main.getGoodWorld` (`SceneState.cs:261`): the FTW seed flag
+    /// (`SeedFlags::FOR_THE_WORTHY`), fed by the scene-scan glue each frame.
+    /// Gates the `UpdateLightDecay` 0.6/0.88/0.94 arms.
+    pub for_the_worthy: bool,
     /// The `TR_SANDSTORM` pin, mirrored by `Sandstorm::force_severity` at the
     /// `tr-app` glue so the driver can also skip the storm update entirely.
     pub forced_severity: Option<f32>,
@@ -1665,6 +1684,7 @@ impl SceneState {
             moonlord_explosions: Vec::new(),
             moonlord_light_sources: Vec::new(),
             blood_moon: false,
+            for_the_worthy: false,
             forced_severity: None,
             forced_graveyard: None,
         };
@@ -1685,6 +1705,7 @@ impl SceneState {
         self.blizzard_sound_volume = 0.0;
         self.skip_transitions = true;
         self.blood_moon = false;
+        self.for_the_worthy = false;
         self.forced_severity = None;
         self.forced_graveyard = None;
     }
@@ -1719,9 +1740,33 @@ impl SceneState {
         }
         // `SceneState.cs:74` → `UpdateLightDecay` (`:255-281`): the targets are
         // `1 - shimmerAlpha * {0, 0.3}` with the `getGoodWorld` NPC terms —
-        // shimmer and FTW seeds are not ported, so both targets are 1.
-        move_towards_impl(skip, &mut self.air_light_decay, 1.0, 0.005, 0.005);
-        move_towards_impl(skip, &mut self.solid_light_decay, 1.0, 0.005, 0.005);
+        // shimmer arm is `1 - Main.shimmerAlpha * 0.3` (`:260`); the port has
+        // and the `getGoodWorld` FTW arms `0.6/0.88/0.94` on both.
+        // `Main.getGoodWorld` is `SeedFlags::FOR_THE_WORTHY`, fed per frame
+        // by the scene-scan glue.
+        let shimmer = self.shimmer_alpha;
+        let mut air_target = 1.0;
+        let mut solid_target = 1.0 - shimmer * 0.3;
+        if self.for_the_worthy {
+            if metrics.within_range_of_npc(245, 2000.0) {
+                air_target *= 0.6;
+                solid_target *= 0.6;
+            } else if metrics.zone_lihzhard_temple {
+                air_target *= 0.88;
+                solid_target *= 0.88;
+            } else if metrics.zone_dungeon {
+                air_target *= 0.94;
+                solid_target *= 0.94;
+            }
+        }
+        move_towards_impl(skip, &mut self.air_light_decay, air_target, 0.005, 0.005);
+        move_towards_impl(
+            skip,
+            &mut self.solid_light_decay,
+            solid_target,
+            0.005,
+            0.005,
+        );
         // `SceneState.cs:134-135`: the backing value chases -0.1 behind a
         // backwall, 1.1 in the open; the intensity clamps it to 0..1.
         move_towards_impl(
@@ -3597,6 +3642,45 @@ mod tests {
         state.update(&metrics); // skip=true: snap to target
         assert_eq!(state.air_light_decay, 1.0);
         assert_eq!(state.solid_light_decay, 1.0);
+    }
+
+    #[test]
+    fn e1_3_ftw_light_decay_arms() {
+        // `SceneState.cs:261-278`: with `Main.getGoodWorld` the targets take
+        // 0.6 near NPC 245 (2000 px), else 0.88 in the temple, else 0.94 in
+        // the dungeon; both air and solid. A fresh state has skip=true, so
+        // `update` snaps to the target.
+        fn decay(state: &mut SceneState, m: &SceneMetrics) -> (f32, f32) {
+            state.skip_transitions = true;
+            state.update(m);
+            (state.air_light_decay, state.solid_light_decay)
+        }
+        let mut state = SceneState::new();
+        state.for_the_worthy = true;
+
+        let mut m = SceneMetrics::new();
+        m.zone_dungeon = true;
+        assert_eq!(decay(&mut state, &m), (0.94, 0.94));
+
+        m.zone_dungeon = false;
+        m.zone_lihzhard_temple = true;
+        assert_eq!(decay(&mut state, &m), (0.88, 0.88));
+
+        // NPC 245 (`WithinRangeOfNPC`, `SceneMetrics.cs:905-913`) wins over
+        // the zones when within 2000 px of the scan centre.
+        m.zone_lihzhard_temple = false;
+        m.center = [1000.0, 1000.0];
+        m.closest_npc_position[245] = [1500.0, 1000.0];
+        assert_eq!(decay(&mut state, &m), (0.6, 0.6));
+
+        // Out of range: no arm, target stays 1.
+        m.closest_npc_position[245] = [4000.0, 1000.0];
+        assert_eq!(decay(&mut state, &m), (1.0, 1.0));
+
+        // Without the FTW seed the arms never run.
+        state.for_the_worthy = false;
+        m.closest_npc_position[245] = [1500.0, 1000.0];
+        assert_eq!(decay(&mut state, &m), (1.0, 1.0));
     }
 
     // --- TR_ forces - DW-1.4 ---

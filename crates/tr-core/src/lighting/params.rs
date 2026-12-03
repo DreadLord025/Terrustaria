@@ -56,9 +56,15 @@ pub struct LightStyle {
     pub sliced_blocks: bool,
     /// Collapse the light colour to luminance ("White").
     pub grayscale: bool,
-    /// Quantise light into this many steps (0/1 = off). Gives "Retro" its banding.
+    /// Quantise light into this many steps (0/1 = off). There is **no**
+    /// quantisation in C# (`Lighting.cs:49-56` only selects the legacy
+    /// engine); kept at 0 for every mode so `LightStyle::shade` is a
+    /// pass-through for the legacy engines' subtractive banding.
     pub levels: u8,
-    /// Position/time-dependent channel mixing ("Trippy").
+    /// Position/time-dependent channel mixing. C# Trippy is exactly
+    /// `LegacyLighting.Mode = 3` (per-channel subtractive decay,
+    /// `LegacyLighting.cs:1331-1435`); the engine already produces the
+    /// effect, so this stays 0 instead of inventing an RGB rotation.
     pub perturb: f32,
     /// Screen-space RGB split in pixels ("Trippy"); consumed by the shader.
     pub aberration_px: f32,
@@ -91,7 +97,10 @@ impl LightStyle {
                 mode,
                 sliced_blocks: false,
                 grayscale: false,
-                levels: 16,
+                // `Lighting.cs:49-52` selects `LegacyLighting.Mode = 2`; the
+                // 0.04/0.16/0.08 subtractive falloff is the whole effect.
+                // There is no light quantisation anywhere in C# (E1-4).
+                levels: 0,
                 perturb: 0.0,
                 aberration_px: 0.0,
                 brightness: GLOBAL_BRIGHTNESS,
@@ -101,7 +110,10 @@ impl LightStyle {
                 sliced_blocks: false,
                 grayscale: false,
                 levels: 0,
-                perturb: 0.65,
+                // `Lighting.cs:53-56` selects `LegacyLighting.Mode = 3`
+                // (per-channel subtractive decay, `LegacyLighting.cs:1331-
+                // 1435`); no RGB rotation/sine term exists in C# (E1-5).
+                perturb: 0.0,
                 // The shader hook exists (`Globals::aberration`), but applying it to
                 // full-screen sky quads would sample past their atlas sheet. Enable
                 // it only once instances carry a per-sprite flag.
@@ -194,6 +206,25 @@ pub struct LightParams {
     /// `scene::should_show_invisible_blocks_and_walls`;
     /// `TR_SHOW_INVISIBLE=1` still pins it for A/B shots.
     pub draw_invisible_walls: bool,
+    /// `Main.waterStyle` (`LightingEngine.cs:147-182`): the new engine's
+    /// water attenuation depends on the style. The frame feeds the current
+    /// `DrawWaters`/`RenderWater` value (`Main.cs:57378`), read by
+    /// `LightTiles` at `:62145`.
+    pub water_style: u8,
+    /// `Main.SceneState.airLightDecay` (`SceneState.cs:279`): the ramped
+    /// post-shimmer/FTW multiplier applied to the air decay.
+    pub air_light_decay: f32,
+    /// `Main.SceneState.solidLightDecay` (`SceneState.cs:280`).
+    pub solid_light_decay: f32,
+    /// `Main.SceneMetrics.PerspectivePlayer.nightVision`
+    /// (`LightingEngine.cs:183-188`): the Night Owl per-frame x1.03.
+    pub night_vision: bool,
+    /// `...blind` (`LightingEngine.cs:189-193`): Darkness x0.95.
+    pub blind: bool,
+    /// `...blackout` (`LightingEngine.cs:194-198`): x0.85.
+    pub blackout: bool,
+    /// `...headcovered` (`LightingEngine.cs:199-203`): x0.85.
+    pub headcovered: bool,
 }
 
 impl Default for LightParams {
@@ -216,6 +247,13 @@ impl Default for LightParams {
             cage_mode: [[0; crate::tile_light::CAGE_FRAMES]; 3],
             rng_seed: 0,
             draw_invisible_walls: false,
+            water_style: 0,
+            air_light_decay: 1.0,
+            solid_light_decay: 1.0,
+            night_vision: false,
+            blind: false,
+            blackout: false,
+            headcovered: false,
         }
     }
 }
@@ -247,6 +285,13 @@ impl LightParams {
             cage_mode: self.cage_mode,
             rng_seed: self.rng_seed,
             draw_invisible_walls: self.draw_invisible_walls,
+            water_style: self.water_style,
+            air_light_decay: self.air_light_decay.to_bits(),
+            solid_light_decay: self.solid_light_decay.to_bits(),
+            night_vision: self.night_vision,
+            blind: self.blind,
+            blackout: self.blackout,
+            headcovered: self.headcovered,
             world_revision,
         }
     }
@@ -286,6 +331,13 @@ pub(super) struct LightKey {
     cage_mode: [[u8; crate::tile_light::CAGE_FRAMES]; 3],
     rng_seed: u64,
     draw_invisible_walls: bool,
+    water_style: u8,
+    air_light_decay: u32,
+    solid_light_decay: u32,
+    night_vision: bool,
+    blind: bool,
+    blackout: bool,
+    headcovered: bool,
     world_revision: u64,
 }
 
@@ -297,19 +349,38 @@ mod tests {
     fn light_styles_transform_samples() {
         let color = LightStyle::for_mode(LightMode::Color);
         let white = LightStyle::for_mode(LightMode::White);
-        let retro = LightStyle::for_mode(LightMode::Retro);
         let c = [0.8, 0.4, 0.2];
         let col = color.shade(c, 0, 0, 0.0);
         let wht = white.shade(c, 0, 0, 0.0);
         assert!(wht[0] == wht[1] && wht[1] == wht[2], "white {wht:?}");
         assert!(col[0] > col[1] && col[1] > col[2], "color {col:?}");
-        let r = retro.shade([0.13, 0.13, 0.13], 0, 0, 0.0);
+    }
+
+    #[test]
+    fn e1_4_retro_has_no_light_quantisation() {
+        // C# has no light quantisation anywhere (`Lighting.cs:49-52` just
+        // selects the legacy engine); Retro's banding is the subtractive
+        // 0.04/0.16/0.08 falloff in `LegacyLighting`. The port must not add
+        // a 1/15-step round on top (`E1-4`).
+        let retro = LightStyle::for_mode(LightMode::Retro);
+        assert_eq!(retro.levels, 0);
         let raw = 0.13 * GLOBAL_BRIGHTNESS;
-        let quant = (raw * 15.0).round() / 15.0;
-        assert!((r[0] - quant).abs() < 1e-5, "retro {r:?} vs {quant}");
-        assert!(
-            (r[0] - raw).abs() > 0.01,
-            "retro should quantise, got {r:?}"
-        );
+        let r = retro.shade([0.13, 0.13, 0.13], 0, 0, 0.0);
+        assert!((r[0] - raw).abs() < 1e-6, "retro must pass through: {r:?}");
+    }
+
+    #[test]
+    fn e1_5_trippy_has_no_invented_rgb_rotation() {
+        // C# Trippy is `LegacyLighting.Mode = 3`: per-channel subtractive
+        // decay. No position/time RGB mixing exists (`E1-5`).
+        let trippy = LightStyle::for_mode(LightMode::Trippy);
+        assert_eq!(trippy.perturb, 0.0);
+        let a = trippy.shade([0.7, 0.4, 0.2], 0, 0, 0.0);
+        let b = trippy.shade([0.7, 0.4, 0.2], 1234, 567, 91.0);
+        assert_eq!(a, b, "shade must be position/time independent");
+        let raw = [0.7 * GLOBAL_BRIGHTNESS, 0.4 * GLOBAL_BRIGHTNESS, 0.2 * GLOBAL_BRIGHTNESS];
+        for i in 0..3 {
+            assert!((a[i] - raw[i]).abs() < 1e-6, "trippy pass-through {a:?}");
+        }
     }
 }

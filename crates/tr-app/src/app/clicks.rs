@@ -4453,7 +4453,12 @@ impl App {
             {
                 continue;
             }
-            let value = crate::itemdata::ITEMS[entry.item as usize].value;
+            // `ItemSlot.cs:2064-2073` reads the STOCK INSTANCE's
+            // `inv[slot].value` (the `104` wire value included), not the
+            // kind default (`Item.GetStoreValue`'s input).
+            let value = entry
+                .value
+                .unwrap_or(crate::itemdata::ITEMS[entry.item as usize].value);
             if !self.buy_shop_item(slot) {
                 continue; // `:2060-2063` — the purse gate / the depleted row
             }

@@ -160,6 +160,30 @@ fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
 /// Headless sessions (no gpu/renderer) tick too: the old draw-block wind tick
 /// never ran there, the accumulator does. `frame()` calls this once per frame
 /// with the raw dt, before `update_rain`.
+/// `Main.cs:65122`: the crossing predicate `num4 < boundary && Main.time >=
+/// boundary`, where `num4` is the pre-add value and `Main.time` the post-add
+/// one.
+#[inline]
+fn crossed_boundary(pre_add: f64, post_add: f64, boundary: f64) -> bool {
+    pre_add < boundary && post_add >= boundary
+}
+
+/// The `Main.time` value the clock will hold after `time_phase` runs this
+/// frame: `Main.time += dt * timeRate * 60 * dayRate` (`Main.cs:64960-64962`,
+/// `UpdateTimeRate`). The weather tick runs before that add (E3-1), so the
+/// post-add comparisons the C# makes inside `Main.UpdateTime` need this
+/// predicted value. A pinned/frozen clock does not advance.
+fn post_tick_time(app: &App, dt: f32) -> f64 {
+    if crate::env::day_pinned() {
+        return app.world.time;
+    }
+    let rate = app.creative_powers.time_rate();
+    if rate <= 0.0 {
+        return app.world.time;
+    }
+    app.world.time + dt as f64 * rate as f64 * 60.0 * app.world.day_rate() as f64
+}
+
 pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
     // The lightning chain's cross-system inputs (vanilla reads Main statics
     // live per call; the port snapshots them per frame like `update_rain`).
@@ -183,10 +207,12 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
     // every event flag the weather reads.
     app.wind.lanterns_up = crate::world_events::lanterns_up(&app.world_events);
     // The crossing samples: the Deerclops's midnight (`Main.cs:65121`'s
-    // `num4 < 16200 && time >= 16200`) and the night bookend's dusk
-    // (`Main.cs:65230`'s `UpdateTime_StartDay` at 32400).
+    // `num4 < 16200 && time >= 16200`) and the night bookend's 54000
+    // StartNight crossing (`Main.cs:65149` -> `:65230`).
+    // E3-2: `Main.time` is the PRE-add value here (the frame runs the weather
+    // tick before `time_phase`, `Main.cs:17220-17231` vs `:64961-64962`);
+    // both crossings compare it with the POST-add `Main.time`.
     let night_pre = app.world.time < 16200.0;
-    let dusk_pre = app.world.time < 32400.0;
     let mut night_raining = false;
     // W4-g52 audit — `Main.oldMaxRaining` (`Main.cs:64952-64958`): the
     // strength-change detector for the `SendData(7)` re-push.
@@ -628,8 +654,16 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
     }
     // (6) The Deerclops arm (`Main.cs:65121-65134`): the tick that steps
     // past 16200 while raining; the roll + the player gates ride
-    // `deerclops_roll`, the spawn `SpawnOnPlayer`'s shape.
-    let crossed = night_pre && app.world.time >= 16200.0 && night_raining;
+    // `deerclops_roll`, the spawn `SpawnOnPlayer`'s shape. The whole arm sits
+    // inside `if (!Main.dayTime)` (`Main.cs:65064`) and under
+    // `if (Main.netMode != 1)` (`:65120`), so a day-time 16200 pass or a
+    // client never spawns it.
+    let post = post_tick_time(app, dt);
+    let crossed = !app.world.day_time
+        && !app.is_client()
+        && night_pre
+        && crossed_boundary(app.world.time, post, 16200.0)
+        && night_raining;
     // W4-g52 audit — the maxRaining-change `SendData(7)` (`Main.cs:64954-64957`,
     // `netMode == 2`): one header re-push per changed tick batch (after the
     // destructured `world` borrow's last read above).
@@ -652,27 +686,26 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
         }
     }
     // The meteorite trio (`Main.cs:65230`'s night bookend roll +
-    // `:65490-65501`'s dusk resolution): the flag raises on the dusk
-    // crossing (the `Next(50)` after the boss-2 downing), the resolution
-    // lands the ore at the 16200 morning boundary (the fn self-gates on
-    // the tick's time).
-    // W4-g85 final — the bookend gate census is in `meteor_night_bookend`
-    // (the raise half; the crossing arm is the recorded dead-arm — the
-    // clock advances in `time_phase`, not this tick, ANALYSIS S1-A-10's
-    // follow-up row; the helper keeps the gate faithful + witnessable).
+    // `:65490-65501`'s resolution): the flag raises on the 54000
+    // `UpdateTime_StartNight` crossing (the `Next(50)` after the boss-2
+    // downing); the resolution lands the ore at the 16200 morning
+    // boundary (the fn self-gates on the tick's time).
     if !app.world.spawn_meteor {
-        let dusk = dusk_pre && app.world.time >= 32400.0;
+        // E3-3 half-close: the roll lives in `UpdateTime_StartNight`
+        // (`Main.cs:65230`), called by the day branch when `Main.time >
+        // 54000` (`:65149`); compare the pre-add clock with the post-add one.
+        let dusk = app.world.day_time && crossed_boundary(app.world.time, post, 54000.0);
         if dusk {
             meteor_night_bookend(app);
         }
     } else {
         // `HandleMeteorFall` runs inside `Main.UpdateTime` (`Main.cs:65141`)
-        // — the resolution draws `UpdateTime`. LIVE: the boss-death flag
-        // (npcs.rs's orb-boss arm) resolves here on the next morning.
-        let now = app.world.time;
+        // after the time add; the resolution draws `UpdateTime`. LIVE: the
+        // boss-death flag (npcs.rs's orb-boss arm) resolves on the next
+        // morning.
         tr_core::worldgen::meteor::resolve(
             &mut app.world,
-            now,
+            post,
             app.rngs.stream(crate::app::RngKey::UpdateTime),
         );
     }
@@ -1132,6 +1165,36 @@ mod tests {
     fn arm_sandstorm(app: &mut App, time_left: i32) {
         app.sandstorm.happening = true;
         app.sandstorm.time_left = time_left;
+    }
+
+    /// A snow-biome player above the surface at `Main.time = 16199`, raining.
+    /// `day_time` toggles the C# `if (!Main.dayTime)` gate (`Main.cs:65064`).
+    fn deerclops_crossing_app(day_time: bool) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut big = tr_core::World::new("t".into(), 64, 200);
+        for x in 0..64 {
+            for y in 120..200 {
+                let i = big.index(x, y);
+                big.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                big.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        big.compute_column_surface();
+        big.world_surface = 120.0;
+        big.day_time = day_time;
+        big.time = 16199.0;
+        let mut player = crate::player::Player::spawn(&big);
+        player.x = 30.0 * 16.0;
+        player.y = 100.0 * 16.0;
+        player.max_hp = 200;
+        app.player = Some(player);
+        app.world = big;
+        app.scene_metrics.zone_snow = true;
+        app.rain.arm_raining_for_test(5000, 0.8);
+        app
     }
 
     /// The drop-sim inputs the pin-materializing ticks run under (the values
@@ -1961,6 +2024,57 @@ mod tests {
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         assert!(app.world.downed_deerclops, "the death flag");
     }
+    #[test]
+    fn e3_2_the_crossing_predicate_reads_pre_and_post_add_time() {
+        // `Main.cs:65122-65123`: `num4 < 16200 && Main.time >= 16200`, where
+        // `num4` is sampled before the add (`:64961`) and `Main.time` after
+        // it (`:64962`). A same-value comparison (the pre-fix port) could
+        // never fire; the two halves must straddle the boundary.
+        assert!(crossed_boundary(16199.0, 16200.0, 16200.0));
+        assert!(!crossed_boundary(16200.0, 16200.0, 16200.0), "pre is strict <");
+        assert!(!crossed_boundary(16199.0, 16199.0, 16200.0), "post must reach it");
+        assert!(!crossed_boundary(16201.0, 16202.0, 16200.0), "missed crossing");
+        // E3-3 half-close: the night bookend rolls on the 54000
+        // `UpdateTime_StartNight` crossing (`Main.cs:65149` -> `:65230`).
+        assert!(crossed_boundary(53999.0, 54000.0, 54000.0));
+        assert!(!crossed_boundary(54000.0, 54000.0, 54000.0));
+    }
+
+    #[test]
+    fn e3_2_the_weather_tick_sees_pre_add_time_and_spawns_on_the_crossing() {
+        // Drive the real tick with the clock one step before midnight
+        // (`Main.time` is pre-add because E3-1 puts the weather tick before
+        // `time_phase`). The predicted post-add `Main.time` crosses 16200,
+        // so the raining Deerclops arm must run.
+        let mut app = deerclops_crossing_app(false);
+        assert!(app.rain.is_raining());
+        update_world_tick(&mut app, STEP);
+        assert_eq!(
+            app.world.time, 16199.0,
+            "the tick itself must not advance the clock"
+        );
+        assert!(
+            app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::Deerclops),
+            "the pre->post 16200 crossing must run the Deerclops arm"
+        );
+    }
+
+    #[test]
+    fn e3_2_the_deerclops_arm_is_night_gated() {
+        // `Main.cs:65064`: the whole arm lives in `if (!Main.dayTime)`. The
+        // same 16200 crossing at day time (~8 am) must not spawn it.
+        let mut app = deerclops_crossing_app(true);
+        update_world_tick(&mut app, STEP);
+        assert!(
+            !app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::Deerclops),
+            "day-time 16200 must not run the Deerclops arm"
+        );
+    }
+
     #[test]
     fn the_world_tick_writes_any_player_120_life_into_wind() {
         // `Main.cs:58863-58871`: the target-walk scan writes the
