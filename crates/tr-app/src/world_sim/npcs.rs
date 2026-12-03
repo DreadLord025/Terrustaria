@@ -9402,7 +9402,20 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let princess_flag9 = crate::town_arrival_pets::princess_flag9(&tail, &|t| {
             crate::town_arrival_pets::resident_count_by_id(&app.npcs, t)
         });
-        let no_dyes: [crate::item::ItemSlot; 0] = [];
+        // `NPC.SpawnAllowed_DyeTrader`'s equipped half (`NPC.cs:7138-7153`):
+        // `GetEffectiveDye(0..10)` + `miscDyes[0..5]`. The review's P2.3 note:
+        // the `dye > 0` predicate now has a LIVE feed instead of the old
+        // empty `&[]` (miscDyes is modelled in `EquipSlots`).
+        let equipped_dyes: Vec<crate::item::ItemSlot> = app
+            .player
+            .as_ref()
+            .map(|p| {
+                let mut v: Vec<crate::item::ItemSlot> =
+                    (0..crate::inv::DYE).map(|k| p.get_effective_dye(k).0).collect();
+                v.extend(app.equip.misc_dyes.iter().copied());
+                v
+            })
+            .unwrap_or_default();
         // `Main.GetBestiaryProgressReport()` (`Main.cs:65770`) — the
         // Zoologist's `CompletionPercent >= 0.1f` gate (W4-d119 phase 2b).
         let bestiary_completion = crate::bestiary::completion_percent(&app.bestiary.kills);
@@ -9410,7 +9423,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let ctx = crate::town_arrival::ArrivalContext {
                 world: &app.world,
                 inventory: &app.inventory,
-                equipped_dyes: &no_dyes,
+                equipped_dyes: &equipped_dyes,
                 max_hp,
                 party_roll,
                 residents,
@@ -14315,6 +14328,55 @@ mod tests {
                 .iter()
                 .any(|m| m.text.contains("has arrived")),
             "the relocation arm is silent (`WorldGen.cs:5453-5462`)"
+        );
+    }
+
+    /// P2.2 (review) — the Truffle's walker arrival fires IT_CAN_TALK
+    /// (progression event 18, `WorldGen.cs:5580`) beside its NO_HOBO and
+    /// latches `unlockedTruffleSpawn` (`:5579-5583`).
+    #[test]
+    fn the_walker_truffle_arrival_fires_event_eighteen() {
+        let mut world = crate::test_world_helpers::ground();
+        // `Main.NoFunctionalSurface` (`worldSurface <= 30`) skips the Truffle's
+        // surface gate (`WorldGen.cs:4974`), leaving only the mushroom count.
+        world.world_surface = 30.0;
+        crate::test_world_helpers::build_furnished_room(&mut world, 60, 105, 12, 9);
+        // 100 glowing-mushroom blocks inside the tested-room window
+        // (`CheckSpecialTownNPCSpawningConditions`, threshold 100).
+        let mut placed = 0;
+        'outer: for x in 16..116 {
+            for y in 66..100 {
+                let i = world.index(x, y);
+                if !world.tiles[i].active() {
+                    world.tiles[i] = tr_core::Tile {
+                        kind: 71,
+                        ..Default::default()
+                    };
+                    world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                    placed += 1;
+                    if placed == tr_core::housing::MUSHROOM_TILE_THRESHOLD {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = world;
+        app.town_arrival.prioritized = Some(NpcKind::Truffle);
+        app.town_arrival.set_can_spawn(NpcKind::Truffle);
+        app.town_spawn_requests.push((65, 108));
+        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::Truffle),
+            "the walker drain places the Truffle"
+        );
+        assert!(app.world.unlocked_truffle_spawn, "`:5581` latches");
+        assert!(
+            app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == "IT_CAN_TALK" && a.completed),
+            "`:5580` fires progression 18"
         );
     }
 

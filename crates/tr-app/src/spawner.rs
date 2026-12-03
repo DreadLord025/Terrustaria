@@ -868,7 +868,9 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         max_spawns: DEFAULT_MAX_SPAWNS,
         // `SetSpawnFlags`' per-attempt reset (`NPC.cs:373` — `spawnFriendly
         // = false`; `noWorms` takes the player-position wall-house write
-        // `:410`, unmodelled — the port has no `wallHouse` table).
+        // `:410`, which is still unmodelled — I8-17. The `wallHouse` table
+        // itself exists (`tr_core::edit::wall_house`, read by I8-14/I8-15);
+        // only this `:410` latch is missing).
         no_worms: false,
         spawn_friendly: false,
     };

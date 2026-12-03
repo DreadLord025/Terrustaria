@@ -166,7 +166,9 @@ pub(crate) fn room_occupancy(
         if Some(i) == ignore {
             continue;
         }
-        if !npc.kind.is_town_npc_like() {
+        // `:5818` reads the vanilla `townNPC` flag (I8-1); 453 is
+        // `isLikeATownNPC` only (C# `townNPC == false`).
+        if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
         }
         let Some((hx, hy)) = npc.home else {
@@ -233,8 +235,9 @@ pub fn is_room_considered_occupied_for_npc_index(
         if Some(i) == asking {
             continue; // `:5801`
         }
-        // `active && townNPC` (`:5804`) — the full vanilla flag (I8-1).
-        if !npc.kind.is_town_npc_like() {
+        // `active && townNPC` (`:5804`) — the full vanilla flag (I8-1), minus
+        // 453 (`isLikeATownNPC` only, C# `townNPC == false`).
+        if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
         }
         let Some((hx, hy)) = npc.home else {
@@ -262,8 +265,9 @@ pub fn is_room_considered_already_occupied(
     npc_type_to_spawn: i32,
 ) -> bool {
     for npc in npcs {
-        // `active && townNPC` (`:5650`) — the full vanilla flag (I8-1).
-        if !npc.kind.is_town_npc_like() {
+        // `active && townNPC` (`:5650`) — the full vanilla flag (I8-1), minus
+        // 453 (`isLikeATownNPC` only).
+        if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
         }
         let Some((hx, hy)) = npc.home else {
@@ -520,16 +524,11 @@ impl Default for ShimmeredTownNpcs {
 pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms) {
     for npc in npcs.iter_mut() {
         // `!nPC.active || !nPC.townNPC || nPC.type == 368 || nPC.type == 37 ||
-        // nPC.homeless` (`:1881`). The port's live list holds only active NPCs,
-        // `is_town_npc` is the modelled `townNPC` set, and the Travelling
-        // Merchant (368) and Old Man (37) have no ported kind — every guard
-        // is satisfied or vacuous, none dropped.
-        // `!nPC.active || !nPC.townNPC || nPC.type == 368 || nPC.type == 37 ||
         // nPC.homeless` (`:1880-1883`). The port's live list holds only
         // active NPCs; `is_town_npc_like` is the C#-faithful `townNPC` set
         // (I8-1, the housing-subset `is_town_npc` missed every seller).
         if !npc.kind.is_town_npc_like()
-            || matches!(npc.kind.net_id(), 368 | 37)
+            || matches!(npc.kind.net_id(), 368 | 37 | 453)
             || npc.home.is_none()
         {
             continue; // homeless NPCs are never re-validated

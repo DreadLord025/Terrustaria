@@ -54,7 +54,7 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
         if n.kind.is_town_npc_like()
             && n.home.is_none()
             && n.look_for_home_timeout == 0
-            && !matches!(n.kind.net_id(), 368 | 160)
+            && !matches!(n.kind.net_id(), 368 | 160 | 453)
         {
             state.prioritized = Some(n.kind);
             return;

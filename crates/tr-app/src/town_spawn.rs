@@ -294,15 +294,23 @@ pub(crate) fn try_spawning_town_npc_gate(
     wall != 34 || rng.next_max(4) == 0
 }
 
+/// The walker drain's result: the NO_HOBO (8) count (one per
+/// `Successful`/`RelocatedHomeless`) and the freshly-arrived kinds
+/// (`Successful` only) so the caller can fire the per-type event (`:5580`
+/// Truffle → 18) and the roster achievement (`:5609`) once its `&mut App`
+/// borrow releases.
+pub(crate) struct TownSpawnDrain {
+    pub(crate) nohobo: u32,
+    pub(crate) arrivals: Vec<NpcKind>,
+}
+
 /// The app drain of the walkers' `TrySpawningTownNPC` spawn-request queue
 /// (W4-d119 escalation 1): each queued `(x, y)` runs the FULL
 /// [`spawn_town_npc`] (`WorldGen.cs:5409-5615`) — the C#'s inline call at
 /// `:74878`, deferred to the `UpdateWorldGen` slot because the tr-core
-/// walkers have no NPC store. Returns the NO_HOBO (8) count (one per
-/// `Successful`/`RelocatedHomeless`); the caller fires the progression
-/// events after the borrow releases (the `notify_progression_net` seam).
-/// The `tileSolid[379]` window (`:74876-74879`) needs no toggle — the
-/// generated `TILE_SOLID` base table already carries 379.
+/// walkers have no NPC store. The `tileSolid[379]` window
+/// (`:74876-74879`) needs no toggle — the generated `TILE_SOLID` base table
+/// already carries 379.
 pub(crate) fn drain_town_spawn_requests(
     requests: &[(i32, i32)],
     world: &mut World,
@@ -314,11 +322,15 @@ pub(crate) fn drain_town_spawn_requests(
     unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
     mut naming: Option<&mut TownSpawnNaming<'_>>,
-) -> u32 {
-    let mut nohobo = 0u32;
+) -> TownSpawnDrain {
+    let mut drained = TownSpawnDrain {
+        nohobo: 0,
+        arrivals: Vec::new(),
+    };
     for &(x, y) in requests {
         // `:74878`: `WorldGen.SpawnTownNPC(x, y)` — the default
         // `canSpawnNewTownNPC: true`.
+        let before = npcs.len();
         let out = spawn_town_npc(
             world,
             npcs,
@@ -333,11 +345,18 @@ pub(crate) fn drain_town_spawn_requests(
             chat,
             naming.as_mut().map(|n| &mut **n),
         );
-        if matches!(out, TownNpcSpawnResult::Successful | TownNpcSpawnResult::RelocatedHomeless) {
-            nohobo += 1;
+        match out {
+            TownNpcSpawnResult::Successful => {
+                drained.nohobo += 1;
+                if let Some(n) = npcs.get(before) {
+                    drained.arrivals.push(n.kind);
+                }
+            }
+            TownNpcSpawnResult::RelocatedHomeless => drained.nohobo += 1,
+            _ => {}
         }
     }
-    nohobo
+    drained
 }
 
 /// The roofline span around a home tile (`WorldGen.cs:5097-5107`, the
@@ -491,16 +510,6 @@ fn new_town_npc(kind: NpcKind, bottom_x: i32, bottom_y: i32) -> Npc {
     n
 }
 
-/// The full `WorldGen.SpawnTownNPC(x, y, canSpawnNewTownNPC = true)`
-/// (`WorldGen.cs:5409-5615`). `player` is the one active player's hitbox
-/// `(x, y, w, h)`; the NO_HOBO progression events (`:5460`, `:5576`) are the
-/// CALLER's seam (`notify_progression_net` needs `&mut App`) — fire one per
-/// `Successful`/`RelocatedHomeless` result. The unlock switch
-/// (`:5577-5608`) writes the three modelled flags (`unlockedPartyGirlSpawn`,
-/// `unlockedPrincessSpawn`, `unlockedTruffleSpawn` — the last added by I8-7);
-/// the other six setters are the W4-f45 Ph4 lane's claim (pushed, `8c28a7ae`). `CheckAchievement_RealEstateAndTownSlimes`
-/// (`:5609`) waits on the full town-slime roster (d119 note).
-///
 /// `naming` is the `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` seam
 /// (`NPC.cs:80769`/`:80839-80856`): the walker drain (the only caller with an
 /// `App`) threads the named RNG streams + the shimmer table so a natural
@@ -511,6 +520,16 @@ pub(crate) struct TownSpawnNaming<'a> {
     pub shimmered: &'a crate::town::ShimmeredTownNpcs,
 }
 
+/// The full `WorldGen.SpawnTownNPC(x, y, canSpawnNewTownNPC = true)`
+/// (`WorldGen.cs:5409-5615`). `player` is the one active player's hitbox
+/// `(x, y, w, h)`; the NO_HOBO progression events (`:5460`, `:5576`) are the
+/// CALLER's seam (`notify_progression_net` needs `&mut App`) — fire one per
+/// `Successful`/`RelocatedHomeless` result. The unlock switch
+/// (`:5577-5608`) latches all nine modelled flags (`160` Truffle, `17`
+/// Merchant, `207` Dye Trader, `18` Nurse, `19` Arms Dealer, `38`
+/// Demolitionist, `208` Party Girl, `663` Princess, `678` Green Slime);
+/// `CheckAchievement_RealEstateAndTownSlimes` (`:5609`) and the Truffle's
+/// `NotifyProgressionEvent(18)` (`:5580`) are the caller's (`&mut App`) seam.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_town_npc(
     world: &mut World,
@@ -737,14 +756,21 @@ pub(crate) fn spawn_town_npc(
             &crate::lang::text_args("Announcement.HasArrived", &[arrival_name]),
             crate::chat::COLOR_NPC_TRAVEL,
         );
-        // `:5577-5608`: the unlock switch — the two modelled flags; the
-        // other seven setters are W4-f45 Ph4's pushed claim. I8-7 adds the
-        // Truffle's `unlockedTruffleSpawn` latch (`:5579-5581`), without
-        // which the flag the walker drain reads back could never be set.
+        // `:5577-5608`: the unlock switch. All nine modelled cases latch here,
+        // in the C# case order (`WorldGen.cs:5579-5608`); the previous
+        // immediate-arrival writer (`world_sim/npcs.rs`, removed with I8-4)
+        // carried five of them, so restoring all nine keeps the arrival's
+        // save bytes and the SpawnAllowed_* overrides C#-faithful.
         match num {
-            208 => world.unlocked_party_girl = true,
-            663 => world.unlocked_princess = true,
-            160 => world.unlocked_truffle_spawn = true,
+            160 => world.unlocked_truffle_spawn = true, // `:5579-5583`
+            17 => world.unlocked_merchant_spawn = true, // `:5584-5586`
+            207 => world.unlocked_dye_trader_spawn = true, // `:5587-5589`
+            18 => world.unlocked_nurse_spawn = true,    // `:5590-5592`
+            19 => world.unlocked_arms_dealer_spawn = true, // `:5593-5595`
+            38 => world.unlocked_demolitionist_spawn = true, // `:5596-5598`
+            208 => world.unlocked_party_girl = true,    // `:5599-5601`
+            663 => world.unlocked_princess = true,      // `:5602-5604`
+            678 => world.unlocked_slime_green_spawn = true, // `:5605-5607`
             _ => {}
         }
         state.prioritized = None; // `:5610`
@@ -1168,6 +1194,113 @@ mod tests {
         assert_eq!(statics.npc_spawn_delay, before);
     }
 
+    /// The Truffle's room gate helper: 100 glowing-mushroom blocks inside
+    /// the tested-room window (`CheckSpecialTownNPCSpawningConditions`,
+    /// `WorldGen.cs:4978-4990`, threshold 100), outside the room so the
+    /// score/room scan is untouched.
+    fn room_with_mushrooms() -> World {
+        let mut w = ground();
+        // `Main.NoFunctionalSurface` (`worldSurface <= 30`) skips the Truffle's
+        // surface gate (`WorldGen.cs:4974`), leaving only the mushroom count.
+        w.world_surface = 30.0;
+        build_furnished_room(&mut w, 60, 105, 12, 9);
+        // 100 glowing mushrooms anywhere inside the tested-room window
+        // (`check_special_town_npc_spawning_conditions`, threshold 100). They
+        // sit above the room so the flood-fill/score is untouched.
+        let mut placed = 0;
+        'outer: for x in 16..116 {
+            for y in 66..100 {
+                let i = w.index(x, y);
+                if !w.tiles[i].active() {
+                    w.tiles[i] = tr_core::Tile {
+                        kind: 71,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                    placed += 1;
+                    if placed == tr_core::housing::MUSHROOM_TILE_THRESHOLD {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        // Sanity: the fixture must clear the Truffle's mushroom gate.
+        let scan = tr_core::housing::check_room(&w, 65, 108).unwrap();
+        assert!(
+            tr_core::housing::check_special_town_npc_spawning_conditions(&w, &scan, 160, false),
+            "room_with_mushrooms: placed {placed}, gate closed; scan x {}..{} y {}..{}",
+            scan.x1,
+            scan.x2,
+            scan.y1,
+            scan.y2
+        );
+        w
+    }
+
+    fn unlock_flag(w: &World, kind: NpcKind) -> bool {
+        match kind {
+            NpcKind::Merchant => w.unlocked_merchant_spawn,
+            NpcKind::Nurse => w.unlocked_nurse_spawn,
+            NpcKind::ArmsDealer => w.unlocked_arms_dealer_spawn,
+            NpcKind::Demolitionist => w.unlocked_demolitionist_spawn,
+            NpcKind::DyeTrader => w.unlocked_dye_trader_spawn,
+            NpcKind::PartyGirl => w.unlocked_party_girl,
+            NpcKind::Princess => w.unlocked_princess,
+            NpcKind::TownSlimeGreen => w.unlocked_slime_green_spawn,
+            NpcKind::Truffle => w.unlocked_truffle_spawn,
+            _ => false,
+        }
+    }
+
+    /// P1 (review) — every `Successful` arrival latches its `unlocked*Spawn`
+    /// flag (`WorldGen.cs:5577-5608`, all nine cases). Before the arrival the
+    /// flag is false; after it, true. The removed immediate-arrival path in
+    /// `world_sim/npcs.rs` carried five of these writers, so this pins the
+    /// restored switch.
+    #[test]
+    fn every_town_arrival_latches_its_unlock_flag() {
+        for kind in [
+            NpcKind::Merchant,
+            NpcKind::DyeTrader,
+            NpcKind::Nurse,
+            NpcKind::ArmsDealer,
+            NpcKind::Demolitionist,
+            NpcKind::PartyGirl,
+            NpcKind::Princess,
+            NpcKind::TownSlimeGreen,
+            NpcKind::Truffle,
+        ] {
+            let mut w = room_with_mushrooms();
+            let mut npcs: Vec<Npc> = Vec::new();
+            let mut rooms = TownRooms::new();
+            let mut state = ArrivalState::new();
+            state.prioritized = Some(kind);
+            state.set_can_spawn(kind);
+            let mut statics = TownSpawnStatics::default();
+            let mut chat = crate::chat::ChatMonitor::default();
+            assert!(!unlock_flag(&w, kind), "{kind:?}: the flag starts false");
+            let out = spawn_town_npc(
+                &mut w,
+                &mut npcs,
+                &mut rooms,
+                &mut state,
+                &mut statics,
+                65,
+                108,
+                true,
+                None,
+                false,
+                &mut chat,
+                None,
+            );
+            assert_eq!(out, TownNpcSpawnResult::Successful, "{kind:?} arrives");
+            assert!(
+                unlock_flag(&w, kind),
+                "{kind:?}: the arrival latches its unlock flag (`:5577-5608`)"
+            );
+        }
+    }
+
     /// `WorldGen.cs:5409-5615`: a house-wall pick with an open canSpawn
     /// entry and a furnished room spawns the prioritized type, writes the
     /// room home, clears the entry + prioritized and broadcasts HasArrived.
@@ -1233,12 +1366,13 @@ mod tests {
         let mut statics = TownSpawnStatics::default();
         let mut chat = crate::chat::ChatMonitor::default();
         // One request at the furnished room: the Guide arrives (NO_HOBO 1).
-        let nohobo = drain_town_spawn_requests(
+        let drained = drain_town_spawn_requests(
             &[(65, 105)],
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
             None, false, &mut chat, None,
         );
-        assert_eq!(nohobo, 1);
+        assert_eq!(drained.nohobo, 1);
+        assert_eq!(drained.arrivals, vec![NpcKind::Guide]);
         assert_eq!(npcs.len(), 1);
         assert_eq!(npcs[0].kind, NpcKind::Guide);
         // A second request at the OTHER room with the prioritized slot now
@@ -1246,12 +1380,13 @@ mod tests {
         // writes, NO_HOBO stays 0. (The first room would be `Blocked`: an
         // occupied same-category room scores -1, `WorldGen.cs:5868-5873`
         // -> `:5436-5439`, which never reaches the `:5613` write.)
-        let nohobo = drain_town_spawn_requests(
+        let drained = drain_town_spawn_requests(
             &[(95, 105)],
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
             None, false, &mut chat, None,
         );
-        assert_eq!(nohobo, 0);
+        assert_eq!(drained.nohobo, 0);
+        assert!(drained.arrivals.is_empty());
         assert_eq!(statics.last_found_house, (95, 105));
         assert_eq!(npcs.len(), 1, "no second copy spawned");
     }
