@@ -3579,7 +3579,7 @@ static D_49: TileObjectDef = TileObjectDef {
     alternates: &[],
     subtiles: &[],
     frame_important: true,
-    interaction: Interaction::None,
+    interaction: Interaction::Candle,
 };
 
 static D_50: TileObjectDef = TileObjectDef {
@@ -7879,7 +7879,7 @@ static D_174: TileObjectDef = TileObjectDef {
     alternates: &[],
     subtiles: &[],
     frame_important: true,
-    interaction: Interaction::None,
+    interaction: Interaction::Candle,
 };
 
 static D_178_A1: TileObjectDef = TileObjectDef {
@@ -13297,7 +13297,7 @@ static D_372: TileObjectDef = TileObjectDef {
     alternates: &[],
     subtiles: &[],
     frame_important: true,
-    interaction: Interaction::None,
+    interaction: Interaction::Candle,
 };
 
 static D_373: TileObjectDef = TileObjectDef {
@@ -23187,7 +23187,7 @@ static D_646: TileObjectDef = TileObjectDef {
     alternates: &[],
     subtiles: &[],
     frame_important: true,
-    interaction: Interaction::None,
+    interaction: Interaction::Candle,
 };
 
 static D_647: TileObjectDef = TileObjectDef {
