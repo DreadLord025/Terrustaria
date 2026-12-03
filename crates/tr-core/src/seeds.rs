@@ -581,9 +581,11 @@ mod tests {
 // the port needs the real hash, not a word list.
 // Storage is a 64-bit bitset beside the classic `SeedFlags` (whose `u16` is
 // the `serializedSeedsSum` mirror and must stay byte-identical, M5-SEED-1).
-// `activeSecretSeedCount` (`WorldGen.cs:425-427`, maintained by `Enable`/
-// `Disable`) is every `Variations` gate's input and counts the classic
-// options too - [`active_secret_seed_count`] takes them.
+// `activeSecretSeedCount` (`WorldGen.cs:425-427`, maintained by
+// `SecretSeed.Enable`/`Disable`) is every `Variations` gate's input and
+// counts ONLY the 37 micro objects - the classic options are a separate
+// registry (`WorldGenerationOptions`) and never touch it (A5-1/A10-4):
+// [`active_secret_seed_count`] takes just the micro bitset.
 
 /// The 37 micro-seed flags as a 64-bit bitset, beside the classic
 /// `SeedFlags`. `Default` = a classic world, so every existing generated
@@ -861,11 +863,14 @@ pub fn micro_flags_for_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Mi
     flags
 }
 
-/// `SecretSeed.Variations`'s count gate - `activeSecretSeedCount` includes
-/// the classic options (`Enable` is the counter for both registries), so a
-/// caller passes the classic `SeedFlags` alongside.
-pub fn active_secret_seed_count(micro: MicroSeedFlags, classic: SeedFlags) -> u32 {
-    micro.count() + classic.sum().count_ones()
+/// `SecretSeed.Variations`'s count gate - `activeSecretSeedCount`
+/// (`WorldGen.cs:425`) is incremented ONLY by `SecretSeed.Enable`/
+/// decremented by `Disable` (`:527-551`) for the 37 micro objects. The nine
+/// classic `WorldSeedOption_*` flags are a SEPARATE registry
+/// (`WorldBuilding/WorldGenerationOptions.cs:27-40`) and never touch the
+/// counter, so this takes only the micro bitset (A5-1/A10-4).
+pub fn active_secret_seed_count(micro: MicroSeedFlags) -> u32 {
+    micro.count()
 }
 
 /// `TryApplyingCopiedSeed`'s seed-text grammar (`WorldFileData.cs:219-274`,
@@ -925,7 +930,7 @@ mod micro_tests {
         assert!(f.contains(MicroSeedFlags::NO_SPIDER_CAVES));
         assert_eq!(f.count(), 2);
         assert_eq!(MicroSeedFlags::from_sum(f.sum()), f);
-        assert_eq!(active_secret_seed_count(f, SeedFlags::from(SeedFlags::DRUNK)), 3);
+        assert_eq!(active_secret_seed_count(f), 2);
     }
 
     #[test]
