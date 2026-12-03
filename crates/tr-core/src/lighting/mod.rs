@@ -494,7 +494,7 @@ impl LightMap {
 
         // `LightMap.Blur` (`LightMap.cs:86-91`): two passes, then advance the
         // blur random once (the water-jitter stream, S1-A-6).
-        blur::blur(self, parallel);
+        blur::blur(self, params, parallel);
     }
 }
 
@@ -1086,7 +1086,7 @@ mod tests {
         map.h = 4;
         map.colors = vec![[0.0; 3]; 16];
         map.mask = vec![blur::Mask::Air; 16];
-        blur::blur(&mut map, false);
+        blur::blur(&mut map, &LightParams::default(), false);
         assert_ne!(map.blur_rng.seed, before, "Blur must advance NextSeed once");
         let once = map.blur_rng.seed;
         let mut expected = FastRandom::new(0);

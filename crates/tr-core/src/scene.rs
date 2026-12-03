@@ -1719,9 +1719,17 @@ impl SceneState {
         }
         // `SceneState.cs:74` → `UpdateLightDecay` (`:255-281`): the targets are
         // `1 - shimmerAlpha * {0, 0.3}` with the `getGoodWorld` NPC terms —
-        // shimmer and FTW seeds are not ported, so both targets are 1.
+        // shimmer arm is `1 - Main.shimmerAlpha * 0.3` (`:260`); the port has
+        // no FTW world flag, so the `getGoodWorld` arms stay 1.
+        let shimmer = self.shimmer_alpha;
         move_towards_impl(skip, &mut self.air_light_decay, 1.0, 0.005, 0.005);
-        move_towards_impl(skip, &mut self.solid_light_decay, 1.0, 0.005, 0.005);
+        move_towards_impl(
+            skip,
+            &mut self.solid_light_decay,
+            1.0 - shimmer * 0.3,
+            0.005,
+            0.005,
+        );
         // `SceneState.cs:134-135`: the backing value chases -0.1 behind a
         // backwall, 1.1 in the open; the intensity clamps it to 0..1.
         move_towards_impl(

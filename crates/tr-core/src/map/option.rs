@@ -23,9 +23,9 @@ fn map_type_at(world: &World, map: &[MapTile], x: i32, y: i32) -> u16 {
 
 /// `MapHelper.GetTileType` (`MapHelper.cs:1925-1985`).
 ///
-/// Our `Tile` has a single 8-bit `flags` byte: `invisibleBlock()`
-/// (`bTileHeader3 & 0x20`) is not representable (ruling 1), `fullbrightBlock()`
-/// (`bTileHeader3 & 0x80`) maps to [`FLAG_FULLBRIGHT`] (ruling 2) and
+/// `fullbrightBlock()` (`bTileHeader3 & 0x80`) maps to [`FLAG_FULLBRIGHT`]
+/// (ruling 2); `invisibleBlock()` (`bTileHeader3 & 0x20`) lives in
+/// `World.extras` (`World::invisible_block`), and
 /// `DebugOptions.ShowUnbreakableWall` is a debug toggle treated as `false`.
 pub(super) fn get_tile_type(
     i: i32,
@@ -47,7 +47,10 @@ pub(super) fn get_tile_type(
         .get(tile.kind as usize)
         .copied()
         .unwrap_or(0) as i32;
-    let invisible = false; // tile.invisibleBlock() — ruling 1.
+    // `MapHelper.cs:1933` `tile.invisibleBlock()` lives in `World.extras`.
+    let invisible = world.invisible_block(i, j);
+    // `MapHelper.cs:1934`: glow-coated Echo blocks must NOT force full light.
+
     if tile.flags & FLAG_FULLBRIGHT != 0 && !invisible {
         *new_light = 255;
     }
@@ -646,22 +649,25 @@ pub fn get_tile_base_option(
 
 /// `MapHelper.GetWallType` (`MapHelper.cs:1987-2025`).
 ///
-/// `invisibleWall()` (`bTileHeader3 & 0x40`, ruling 1) and `fullbrightWall()`
-/// (`sTileHeader & 0x8000`, ruling 3 — a *separate* wall flag we do not store)
-/// are both absent, so the `newLight = 255` branch is unreachable.
+/// `invisibleWall()` (`bTileHeader3 & 0x40`) and `fullbrightWall()`
+/// (`sTileHeader & 0x8000`) both ride `World.extras` (`World::invisible_wall`
+/// / `World::fullbright_wall`), so Echo walls hide and Glow walls force light.
 pub(super) fn get_wall_type(
     i: i32,
-    _j: i32,
+    j: i32,
     tile: &Tile,
+    world: &World,
     new_color: &mut i32,
-    _new_light: &mut i32,
+    new_light: &mut i32,
     base_type: &mut i32,
     base_option: &mut i32,
 ) {
-    // `tile.invisibleWall()` (`MapHelper.cs:1990`, ruling 1): the Echo bit
-    // lives in `World.extras`; the caller can pass it via `world` when the
-    // map grows Echo awareness. Unreachable gating stays as ruling 1.
-    let invisible = false;
+    // `MapHelper.cs:1989` `tileCache.invisibleWall()`.
+    let invisible = world.invisible_wall(i, j);
+    // `MapHelper.cs:1990-1993`: only a shown wall can force full light.
+    if tile.wall > 0 && world.fullbright_wall(i, j) && !invisible {
+        *new_light = 255;
+    }
     if tile.liquid > 32 {
         // Tile.liquidType() -> LIQUID_COLORS slot (MapHelper.cs:1996-1998).
         *base_type = color_table().liquid_position as i32 + liquid_index(tile.liquid_kind()) as i32;
@@ -713,7 +719,7 @@ pub(super) fn get_background_type(world: &World, map: &[MapTile], i: i32, j: i32
 mod tests {
     use super::*;
     use crate::map::{color_table, create_map_tile, MapTile};
-    use crate::tile::FLAG_ACTIVE;
+    use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
 
     // ---- Task 3b: GetTileBaseOption ----
 
@@ -820,5 +826,77 @@ mod tests {
         let map = blank_map(&world);
         let mt = create_map_tile(&world, &map, 5, 5, 255, 0);
         assert_eq!(mt.ty, color_table().tile_lookup[518] + 1);
+    }
+
+    #[test]
+    fn e4_1_echo_blocks_are_hidden_from_the_map() {
+        // `MapHelper.cs:1933,1938-1942`: an Echo-coated block returns with
+        // `baseType = 0`, so the map falls through to the wall/background.
+        let mut world = World::new("test".into(), 20, 20);
+        {
+            let t = world.tile_mut(5, 5).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+        }
+        let map = blank_map(&world);
+        // Control: a normal block maps at its tile colour type.
+        let visible = create_map_tile(&world, &map, 5, 5, 255, 0);
+        assert_eq!(visible.ty, color_table().tile_lookup[1]);
+
+        world.set_invisible_block(5, 5, true);
+        // A nonzero background override lets us see the fall-through.
+        let hidden = create_map_tile(&world, &map, 5, 5, 200, 7);
+        assert_eq!(hidden.ty, 7, "echo block must fall through to background");
+        assert_eq!(hidden.light, 200, "background resets the ambient light");
+    }
+
+    #[test]
+    fn e4_1_glow_coated_echo_block_does_not_force_full_light() {
+        // `MapHelper.cs:1934`: `fullbrightBlock() && !flag`.
+        let mut world = World::new("test".into(), 20, 20);
+        {
+            let t = world.tile_mut(5, 5).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE | FLAG_FULLBRIGHT;
+        }
+        let map = blank_map(&world);
+        let glow = create_map_tile(&world, &map, 5, 5, 77, 0);
+        assert_eq!(glow.light, 255, "a visible glow block forces full light");
+
+        world.set_invisible_block(5, 5, true);
+        let echo_glow = create_map_tile(&world, &map, 5, 5, 77, 7);
+        assert_eq!(
+            echo_glow.light, 77,
+            "the echo coating must veto the fullbright force"
+        );
+    }
+
+    #[test]
+    fn e4_1_echo_and_glow_walls_follow_invisible_block_gates() {
+        // `MapHelper.cs:1989-2001`: echo walls hide, glow walls force 255.
+        let mut world = World::new("test".into(), 20, 20);
+        world.tile_mut(5, 5).unwrap().wall = 1;
+        let map = blank_map(&world);
+
+        let normal = create_map_tile(&world, &map, 5, 5, 100, 7);
+        assert_eq!(normal.ty, color_table().wall_lookup[1] as u16);
+        assert_eq!(normal.light, 100);
+
+        world.set_invisible_wall(5, 5, true);
+        let hidden = create_map_tile(&world, &map, 5, 5, 100, 7);
+        assert_eq!(hidden.ty, 7, "echo wall must fall through to background");
+
+        world.set_invisible_wall(5, 5, false);
+        world.set_fullbright_wall(5, 5, true);
+        let glow = create_map_tile(&world, &map, 5, 5, 100, 7);
+        assert_eq!(glow.light, 255, "a shown glow wall forces full light");
+
+        world.set_invisible_wall(5, 5, true);
+        let echo_glow = create_map_tile(&world, &map, 5, 5, 100, 7);
+        assert_eq!(echo_glow.ty, 7, "echo wall must stay hidden");
+        assert_eq!(
+            echo_glow.light, 100,
+            "the echo coating must veto the wall fullbright force"
+        );
     }
 }

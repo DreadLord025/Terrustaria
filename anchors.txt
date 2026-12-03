@@ -3110,3 +3110,9 @@ crates/tr-app/src/ui/mod.rs|Main.DrawPendingMouseText|K10-6 review P2 - the pend
 crates/tr-app/src/app/loop.rs|pub(crate) fn interface_space|e1 final confirm - the shared front/hud logical space the achievements overlay (front DrawMenu vs in-world IngameFancyUI) reads for click/scroll/goto
 crates/tr-app/src/map.rs|pub fn overlay_icon_scale|e1 final confirm - the style-2 icon num37 from the physical mapOverlayScale (C# *UIScale is the scaled batch), not the divided num5
 crates/tr-app/src/projectile.rs|fn evp_pen_tail|H1 damage-immunity arms - the 317/866 penetrate exclusion, the 866 bounce retarget, the Stardust head local-immunity sharing, the myPlayer PVE gate, the 514/582/451 immunity arms and the Damage_EVP 961/435/436/437/682/681 tails
+crates/tr-core/src/lighting/blur.rs|fn e1_1_water_decay_follows_the_water_style|e-lighting-p1 - modern water decay follows Main.waterStyle (LightingEngine.cs:147-182)
+crates/tr-core/src/lighting/blur.rs|fn e1_3_buff_multipliers_and_scene_decay_reach_air_and_solid|e-lighting-p1 - NightOwl/Darkness/Blackout/headcovered + SceneState air/solid decay on Air+Solid (LightingEngine.cs:183-205)
+crates/tr-core/src/lighting/params.rs|fn e1_4_retro_has_no_light_quantisation|e-lighting-p1 - Retro is only the legacy subtractive falloff (no 1/15 quantisation)
+crates/tr-core/src/lighting/params.rs|fn e1_5_trippy_has_no_invented_rgb_rotation|e-lighting-p1 - Trippy is only LegacyLighting.Mode 3 (no sine RGB rotation)
+crates/tr-app/src/world_sim/weather.rs|fn e3_2_the_weather_tick_sees_pre_add_time_and_spawns_on_the_crossing|e-lighting-p1 - weather before time add; Deerclops crossing compares pre-add num4 to post-add Main.time (Main.cs:17220-17231, 64961-64962, 65122-65123)
+crates/tr-core/src/map/option.rs|fn e4_1_echo_blocks_are_hidden_from_the_map|e-lighting-p1 - Echo blocks/walls hidden, Glow-coated Echo not fullbright (MapHelper.cs:1933-1942,1989-1993)
