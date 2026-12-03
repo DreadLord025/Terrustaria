@@ -815,17 +815,25 @@ pub(crate) fn hotbar_ammo_count(
     // `:2664-2671` - `TryGetFlexibleWandAvailableUsageCount` picks the
     // first accepted non-air item (slots 50..53 skipped) and counts that
     // kind; when no option exists the `ShowsHoverAmmoIcon` else-arm sets 0.
-    if let Some(types) = flexible_wand_consumables(kind) {
+    if let Some((types, shows_hover_icon)) = flexible_wand_consumables(kind) {
         let chosen = inventory58(inv, coins, ammo)
             .enumerate()
             .find(|(i, s)| !(50..54).contains(i) && s.count > 0 && types.contains(&s.kind))
             .map(|(_, s)| s.kind);
-        num22 = chosen.map_or(0, |t| {
-            inventory58(inv, coins, ammo)
-                .filter(|s| s.kind == t)
-                .map(|s| s.count as i64)
-                .sum()
-        });
+        match chosen {
+            Some(t) => {
+                num22 = inventory58(inv, coins, ammo)
+                    .filter(|s| s.kind == t)
+                    .map(|s| s.count as i64)
+                    .sum();
+            }
+            // `:2668-2671` - the `ShowsHoverAmmoIcon` else-arm only zeroes
+            // the count for icon-showing wands. The SandCastle Bucket (4460)
+            // is `.WithoutAmmoIcon()` (`FlexibleTileWand.cs:382`), so a miss
+            // leaves the sentinel (no printed count).
+            None if shows_hover_icon => num22 = 0,
+            None => {}
+        }
     }
     // `:2672-2680` - the paint tools (1071/1072/1543/1544) count the first
     // paint/coating stack.
@@ -891,15 +899,17 @@ const PORTABLE_KILN_ITEMS: [u16; 12] =
 
 /// `Item.GetFlexibleTileWand()` (`Item.cs:49506-49541`) narrowed to the
 /// wands that consume an ammo item; their accepted item-type sets feed
-/// `TryGetFlexibleWandAvailableUsageCount` (`Player.cs:41555-41573`).
-fn flexible_wand_consumables(kind: u16) -> Option<&'static [u16]> {
+/// `TryGetFlexibleWandAvailableUsageCount` (`Player.cs:41555-41573`), and
+/// the bool is `ShowsHoverAmmoIcon` (`ItemSlot.cs:2668-2671`'s else arm).
+fn flexible_wand_consumables(kind: u16) -> Option<(&'static [u16], bool)> {
     match kind {
-        5324 => Some(&RUBBLE_SMALL_ITEMS),
-        5329 => Some(&RUBBLE_MEDIUM_ITEMS),
-        5330 => Some(&RUBBLE_LARGE_ITEMS),
-        5464 => Some(&MITEY_TITEY_ITEMS),
-        4460 => Some(&[169]), // `CreateSingleTileWand(169, 552, ...)`
-        5481 => Some(&PORTABLE_KILN_ITEMS),
+        5324 => Some((&RUBBLE_SMALL_ITEMS, true)),
+        5329 => Some((&RUBBLE_MEDIUM_ITEMS, true)),
+        5330 => Some((&RUBBLE_LARGE_ITEMS, true)),
+        5464 => Some((&MITEY_TITEY_ITEMS, true)),
+        // SandCastleBucket: `WithoutAmmoIcon()` (`FlexibleTileWand.cs:382`).
+        4460 => Some((&[169], false)),
+        5481 => Some((&PORTABLE_KILN_ITEMS, true)),
         _ => None,
     }
 }
@@ -1664,10 +1674,17 @@ mod tests {
         assert_eq!(hotbar_ammo_count(5324, &plain, &none, &none), 0);
         // A non-consuming wand (Garden Gnome 4609) leaves the sentinel.
         assert_eq!(hotbar_ammo_count(4609, &plain, &none, &none), -1);
-        // SandCastleBucket (4460) consumes 169 (Sand Block).
+        // SandCastleBucket (4460) consumes 169 (Sand Block) but is
+        // `.WithoutAmmoIcon()`: with sand it prints the count, without sand
+        // it prints NOTHING (the sentinel stays -1).
         let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
         inv[3] = slot(169, 33);
         assert_eq!(hotbar_ammo_count(4460, &inv, &none, &none), 33);
+        assert_eq!(
+            hotbar_ammo_count(4460, &plain, &none, &none),
+            -1,
+            "no sand + ShowsHoverAmmoIcon=false => no count"
+        );
         // PortableKiln (5481) accepts 133 (Clay Block).
         let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
         inv[4] = slot(133, 77);

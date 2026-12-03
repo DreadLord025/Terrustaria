@@ -3639,8 +3639,13 @@ pub fn add_shop_lines(
     // for both halves (`Player.cs:35361-35365` -> `CustomCurrencySystem.cs:
     // 265-270`): no discount, no mood, no buyOnce divide.
     // `GetPriceText(price: num * EstimateDisplayStack)` writes the
-    // "Buy price: <raw> <currency>" line; the caller stamps it white
-    // (`Main.cs:20458-20459`). Only the Defender Medals currency is
+    // "Buy price: <raw> <currency>" line. `Main.cs:20459` stamps lineColors
+    // white, but `CustomCurrencySingleCoin.cs:103-107` wraps the text in a
+    // `[c/RRGGBB:...]` tag whose RGB is `CurrencyTextColor (240,100,120) *
+    // mouseTextColor/255`; the markup wins in the C# renderer. The port's
+    // tooltip does not parse inline colour tags, so the effective base colour
+    // is `CurrencyTextColor` and `draw_item_tooltip` applies the
+    // `mouseTextColor` pulse on top. Only the Defender Medals currency is
     // registered (`custom_currency.rs`).
     if ctx.shop_special_currency != crate::custom_currency::CURRENCY_NONE {
         let price = store as i64
@@ -3652,7 +3657,7 @@ pub fn add_shop_lines(
                 price,
                 crate::lang::text("Currency.DefenderMedals_PriceText")
             ),
-            color: [1.0, 1.0, 1.0, 1.0],
+            color: [240.0 / 255.0, 100.0 / 255.0, 120.0 / 255.0, 1.0],
         });
     }
     let (calc_for_selling, calc_for_buying) = get_item_expected_price(
@@ -6190,7 +6195,13 @@ mod s1_p_i44_tests {
         ctx.discount_available = true;
         let row = add_shop_lines(88, 1, true, ctx).expect("the medal row");
         assert_eq!(row.text, format!("{} 5 {}", crate::lang::tip(50), currency));
-        assert_eq!(row.color, [1.0, 1.0, 1.0, 1.0]);
+        // The `[c/...]` markup colour is `CurrencyTextColor` (240,100,120)
+        // (`CustomCurrencySingleCoin.cs:103-107`); the tooltip applies the
+        // `mouseTextColor` pulse to this base (`ui/tooltip.rs:815/847`).
+        assert_eq!(
+            row.color,
+            [240.0 / 255.0, 100.0 / 255.0, 120.0 / 255.0, 1.0]
+        );
         // `EstimateDisplayStack` still multiplies: isAShopItem + Shift -> x10.
         ctx.shift_in_use = true;
         let row = add_shop_lines(88, 1, true, ctx).expect("the bulk medal row");
