@@ -2177,7 +2177,18 @@ impl App {
         }
         // The inventory button (`DrawBestiaryIcon`'s click arm): open the
         // bestiary, close the inventory (`IngameFancyUI.OpenUIState`).
-        if self.inventory_open && ui::bestiary::button_hit(self.hud_pointer()) {
+        // K1-1: the hover/click rect follows `Main.ChestOrShopUIVisible` and
+        // `Main.editChest` (`Main.cs:42434-42444`), so it moves out of the
+        // chest/shop panel's way before this earlier handler runs.
+        let chest_or_shop_ui = ui::inventory::chest_or_shop_ui_visible(
+            self.open_container(),
+            self.shop_npc.is_some(),
+            self.crafting_open,
+        );
+        let edit_chest = self.chest_editing();
+        if self.inventory_open
+            && ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+        {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42458`) — AFTER the
             // `SetTalkNPC(-1)`/`npcChatCornerItem = 0`/`npcChatText = ""`
             // clears (no port state) + `mouseLeftRelease = false`, BEFORE
@@ -2232,7 +2243,9 @@ impl App {
         }
         // `DrawEmoteBubblesButton`'s click arm (`Main.cs:42400-42405`):
         // open the emotes wheel.
-        if self.inventory_open && ui::bestiary::emote_button_hit(self.hud_pointer()) {
+        if self.inventory_open
+            && ui::bestiary::emote_button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+        {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42403`) — AFTER the
             // `SetTalkNPC(-1)`/`npcChatCornerItem = 0`/`npcChatText = ""`
             // clears (no port state) + `mouseLeftRelease = false`, BEFORE

@@ -799,6 +799,9 @@ pub fn draw_hud(
     // `:596-611`); with no filter tab the two are equal.
     craft_raw: &[usize],
     craft_shown: &[usize],
+    // `Recipe._ownedItems` (`Recipe.cs:313-320`): the folded per-requirement
+    // counts the modern crafting detail's material row reads (K2-1).
+    craft_owned: &std::collections::HashMap<u16, u32>,
     // `NewCraftingUI._selectedRecipeIndex` (`:196`): the raw recipe index the
     // grid's selection overlay marks (`OnActivate` `:904` derives it from
     // `Main.availableRecipe[Main.focusRecipe]`; W4-f23 wiring).
@@ -1219,8 +1222,23 @@ pub fn draw_hud(
 
     // `Main.DrawBestiaryIcon(num, num2)` (`Main.cs:41013`): the button rides
     // the open inventory's top row, before the slots.
+    // K1-1: both buttons follow `Main.ChestOrShopUIVisible` (`:42434-42444`,
+    // `:42379-42389`) — the same predicate the trash slot shift uses — and the
+    // `Main.editChest` +24 y. Captured before `chest::draw` moves the panel.
+    let chest_or_shop_ui_visible = inventory::chest_or_shop_ui_visible(
+        chest_panel.chest,
+        shop.is_some(),
+        crafting_open,
+    );
+    let edit_chest = chest_panel.editing;
     if inventory_open {
-        bestiary::draw_inventory_button(r, lookups, mouse_pos);
+        bestiary::draw_inventory_button(
+            r,
+            lookups,
+            mouse_pos,
+            chest_or_shop_ui_visible,
+            edit_chest,
+        );
     }
 
     // `Main.DrawSettingButton` (`Main.cs:45532-45580`): the Settings button
@@ -1348,12 +1366,11 @@ pub fn draw_hud(
                 shop.is_some(),
             ),
             // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the
-            // crafting early-return): the trash/button shift (K1-18).
-            inventory::chest_or_shop_ui_visible(
-                chest_panel.chest,
-                shop.is_some(),
-                crafting_open,
-            ),
+            // crafting early-return): the trash/button shift (K1-18). The
+            // bestiary/emote buttons use the same captured value (K1-1).
+            chest_or_shop_ui_visible,
+            // `Main.editChest` (`Main.cs:1747`): the buttons' +24 y (K1-1).
+            edit_chest,
             // `Player.hideVisibleAccessory` + `Main.mouseItem.IsAir`: the
             // accessory visible/hidden ticks (`Main.cs:41425-41460`).
             hide_visible_accessory,
@@ -1707,6 +1724,7 @@ pub fn draw_hud(
                 mouse_pos,
                 craft_raw,
                 &craft_shown_filtered,
+                craft_owned,
                 player,
                 false,
                 // `NewCraftingUI.cs:486-489`: difficulty 3 + `!Blocked`. The
@@ -2266,7 +2284,9 @@ pub fn draw_hud(
     // `DrawBestiaryIcon` (`Main.cs:42473-42476`): `MouseTextNoOverride(
     // "GameUI.Bestiary")` while the inventory's bestiary button is hovered
     // (K6-22). The hover tick lives in the update pass (`world.rs`).
-    if inventory_open && bestiary::button_hit(mouse_pos) {
+    if inventory_open
+        && bestiary::button_hit(mouse_pos, chest_or_shop_ui_visible, edit_chest)
+    {
         tooltip::draw_mouse_text(
             r,
             lookups,

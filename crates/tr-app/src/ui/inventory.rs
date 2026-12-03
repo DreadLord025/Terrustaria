@@ -753,6 +753,9 @@ pub fn draw(
     // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the crafting
     // early-return): the trash/button shift (K1-18).
     trash_shifted: bool,
+    // `Main.editChest` (`Main.cs:1747`) — the bestiary/emote buttons' +24 y
+    // shift while the chest-rename editor is live (K1-1).
+    edit_chest: bool,
     // `Player.hideVisibleAccessory` — the per-accessory visual-hide flags the
     // ticks beside the accessory column read and flip (`Main.cs:41425-41460`).
     hide: &[bool; 10],
@@ -821,7 +824,7 @@ pub fn draw(
     // button lives here — its draw call was missing entirely until §14
     // (`BUG_REPORT.md`: the button had a hitbox and a click handler but no
     // sprite, so it was invisible).
-    bestiary::draw_emote_button(r, lookups, mouse);
+    bestiary::draw_emote_button(r, lookups, mouse, trash_shifted, edit_chest);
 
     // `ItemSlot.cs:2499`: cell = `InventoryBack.Size() * inventoryScale`.
     let cell = lookups

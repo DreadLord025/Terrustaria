@@ -27,19 +27,47 @@ pub const CELL: f32 = 72.0;
 /// (`Main.cs:42369-42408`: num=534, num2=244+30+4=278, the 30x30 box).
 pub const EMOTE_BUTTON_RECT: [f32; 4] = [534.0, 278.0, 30.0, 30.0];
 
-/// `true` while the cursor is over the emote button (`:42397`'s inclusive
-/// `rectangle.Contains`).
-pub fn emote_button_hit(mouse: Vec2) -> bool {
-    mouse.x >= EMOTE_BUTTON_RECT[0]
-        && mouse.x <= EMOTE_BUTTON_RECT[0] + EMOTE_BUTTON_RECT[2]
-        && mouse.y >= EMOTE_BUTTON_RECT[1]
-        && mouse.y <= EMOTE_BUTTON_RECT[1] + EMOTE_BUTTON_RECT[3]
+/// `DrawEmoteBubblesButton`'s live rect (`Main.cs:42370-42389`): the base
+/// `(534, 278)` box, then `if (Main.ChestOrShopUIVisible) { num2 += 168;
+/// num += 5; }` and `if (Main.editChest) { num2 += 24; }`. K1-1.
+pub fn emote_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
+    let (mut x, mut y) = (EMOTE_BUTTON_RECT[0], EMOTE_BUTTON_RECT[1]);
+    if chest_or_shop {
+        x += 5.0; // `num += 5` (`:42383`)
+        y += 168.0; // `num2 += 168` (`:42381`)
+    }
+    if edit_chest {
+        y += 24.0; // `num2 += 24` (`:42388`)
+    }
+    [x, y, EMOTE_BUTTON_RECT[2], EMOTE_BUTTON_RECT[3]]
 }
 
-/// The inventory button's hover rect — `DrawBestiaryIcon`'s
+/// `true` while the cursor is over the emote button (`:42397`'s inclusive
+/// `rectangle.Contains`), in the live chest/shop/edit-shifted rect.
+pub fn emote_button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
+    let r = emote_button_rect(chest_or_shop, edit_chest);
+    mouse.x >= r[0] && mouse.x <= r[0] + r[2] && mouse.y >= r[1] && mouse.y <= r[1] + r[3]
+}
+
+/// The inventory button's base hover rect — `DrawBestiaryIcon`'s
 /// `rectangle = new Rectangle(num, num2, 30, 30)` with the sheet-position
 /// constants resolved (`Main.cs:42438-42442`: num=498, num2=244+30+4=278).
 pub const BUTTON_RECT: [f32; 4] = [498.0, 278.0, 30.0, 30.0];
+
+/// `DrawBestiaryIcon`'s live rect (`Main.cs:42434-42444`): the base
+/// `(498, 278)` box with the same chest/shop + edit shift as the emote button
+/// (`num += 5`, `num2 += 168`, `num2 += 24`). K1-1.
+pub fn bestiary_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
+    let (mut x, mut y) = (BUTTON_RECT[0], BUTTON_RECT[1]);
+    if chest_or_shop {
+        x += 5.0; // `num += 5` (`:42438`)
+        y += 168.0; // `num2 += 168` (`:42436`)
+    }
+    if edit_chest {
+        y += 24.0; // `num2 += 24` (`:42443`)
+    }
+    [x, y, BUTTON_RECT[2], BUTTON_RECT[3]]
+}
 
 /// `BuildPage`'s outer container (`UIBestiaryTest.cs:71-79`), resolved through
 /// the layout pass (`UIElement.cs:306-322`) instead of by hand:
@@ -1115,22 +1143,33 @@ pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
 }
 
 /// `true` while the cursor is over the inventory's bestiary button
-/// (`Main.cs:42441`'s `rectangle.Contains(mouse)` — inclusive edges).
-pub fn button_hit(mouse: Vec2) -> bool {
-    mouse.x >= BUTTON_RECT[0]
-        && mouse.x <= BUTTON_RECT[0] + BUTTON_RECT[2]
-        && mouse.y >= BUTTON_RECT[1]
-        && mouse.y <= BUTTON_RECT[1] + BUTTON_RECT[3]
+/// (`Main.cs:42441`'s `rectangle.Contains(mouse)` — inclusive edges), in the
+/// live chest/shop/edit-shifted rect (K1-1).
+pub fn button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
+    let r = bestiary_button_rect(chest_or_shop, edit_chest);
+    mouse.x >= r[0] && mouse.x <= r[0] + r[2] && mouse.y >= r[1] && mouse.y <= r[1] + r[3]
 }
 
 /// `DrawBestiaryIcon` (`Main.cs:42423-42485`): the 2-frame `Images/UI/Bestiary`
 /// sheet drawn frame-hover, inset 2 px per side, centred in the 30x30 rect.
-pub fn draw_inventory_button(r: &mut SpriteRenderer, lookups: &Lookups, mouse: Vec2) {
+pub fn draw_inventory_button(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    mouse: Vec2,
+    chest_or_shop: bool,
+    edit_chest: bool,
+) {
     let Some(sheet) = lookups.ui_bestiary_button else {
         return;
     };
     // `value.Frame(2, 1, flag ? 1 : 0)`, `rectangle2.Width -= 2` (`:42464-42467`).
-    draw_two_frame_button(r, lookups, &sheet, BUTTON_RECT, button_hit(mouse));
+    draw_two_frame_button(
+        r,
+        lookups,
+        &sheet,
+        bestiary_button_rect(chest_or_shop, edit_chest),
+        button_hit(mouse, chest_or_shop, edit_chest),
+    );
 }
 
 /// `DrawEmoteBubblesButton` (`Main.cs:42369-42408`): the same two-frame
@@ -1139,7 +1178,13 @@ pub fn draw_inventory_button(r: &mut SpriteRenderer, lookups: &Lookups, mouse: V
 /// pointer is inside `rectangle` (`:42397`), inset 2 px per side
 /// (`:42402-42406`). The draw call was missing entirely before §14: the
 /// button had a hitbox and a click handler but no sprite.
-pub fn draw_emote_button(r: &mut SpriteRenderer, lookups: &Lookups, mouse: Vec2) {
+pub fn draw_emote_button(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    mouse: Vec2,
+    chest_or_shop: bool,
+    edit_chest: bool,
+) {
     let Some(sheet) = lookups.ui_emote_button else {
         return;
     };
@@ -1147,8 +1192,8 @@ pub fn draw_emote_button(r: &mut SpriteRenderer, lookups: &Lookups, mouse: Vec2)
         r,
         lookups,
         &sheet,
-        EMOTE_BUTTON_RECT,
-        emote_button_hit(mouse),
+        emote_button_rect(chest_or_shop, edit_chest),
+        emote_button_hit(mouse, chest_or_shop, edit_chest),
     );
 }
 
@@ -4792,8 +4837,8 @@ mod tests {
         assert!(back[1] + back[3] <= panel[1] + panel[3]);
         assert!(back_hit(screen, Vec2::new(back[0] + 10.0, back[1] + 10.0)));
         // The inventory button's hover rect matches the vanilla constants.
-        assert!(button_hit(Vec2::new(498.0, 278.0)));
-        assert!(!button_hit(Vec2::new(490.0, 278.0)));
+        assert!(button_hit(Vec2::new(498.0, 278.0), false, false));
+        assert!(!button_hit(Vec2::new(490.0, 278.0), false, false));
     }
 
     #[test]
@@ -5186,10 +5231,39 @@ mod tests {
         ] {
             let m = Vec2::new(x, 290.0);
             assert!(
-                !(button_hit(m) && emote_button_hit(m)),
+                !(button_hit(m, false, false) && emote_button_hit(m, false, false)),
                 "x {x} hits both buttons"
             );
         }
+    }
+
+    /// K1-1: `Main.ChestOrShopUIVisible` moves both buttons `(+5, +168)`
+    /// (`Main.cs:42381-42383`, `:42436-42438`) and `Main.editChest` adds
+    /// `+24` y (`:42388`, `:42443`) — draw AND hit use the shifted rect.
+    #[test]
+    fn chest_shop_and_edit_shift_move_both_buttons() {
+        assert_eq!(emote_button_rect(false, false), [534.0, 278.0, 30.0, 30.0]);
+        assert_eq!(bestiary_button_rect(false, false), [498.0, 278.0, 30.0, 30.0]);
+        // Chest/shop open: y 278 -> 446, x +5.
+        assert_eq!(emote_button_rect(true, false), [539.0, 446.0, 30.0, 30.0]);
+        assert_eq!(bestiary_button_rect(true, false), [503.0, 446.0, 30.0, 30.0]);
+        // Rename editor: +24 y on top.
+        assert_eq!(emote_button_rect(false, true), [534.0, 302.0, 30.0, 30.0]);
+        assert_eq!(bestiary_button_rect(true, true), [503.0, 470.0, 30.0, 30.0]);
+        // The hit test follows: the old (534,278) point misses while shifted,
+        // and the shifted point hits.
+        let old = Vec2::new(549.0, 293.0);
+        let shifted = Vec2::new(554.0, 461.0);
+        assert!(emote_button_hit(old, false, false));
+        assert!(!emote_button_hit(old, true, false));
+        assert!(emote_button_hit(shifted, true, false));
+        assert!(!emote_button_hit(shifted, false, false));
+        assert!(button_hit(Vec2::new(518.0, 461.0), true, false));
+        assert!(!button_hit(Vec2::new(512.0, 293.0), true, false));
+        // The shifted row clears the chest grid's bottom (427) so the buttons
+        // are no longer drawn under `ui::chest::draw`.
+        assert!(emote_button_rect(true, false)[1] > 427.0);
+        assert!(bestiary_button_rect(true, false)[1] > 427.0);
     }
 
     #[test]
