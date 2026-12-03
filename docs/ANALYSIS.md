@@ -94480,3 +94480,35 @@ Deliberate residuals (not regressions):
 - `NpcKind::behind_tiles` has no 398 row although C# sets `behindTiles = true`
   (`NPC.cs:14137`); 398 is always `hide`, so the normal passes are unaffected
   (only the capture buckets / a future `DrawNPCs(true)` parity would see it).
+### The G4 shop pricing/anim/count remainder (2026-12-03, g-shop-items)
+
+G4-1/G4-3/G4-4/G4-6 are landed: `row_prices` uses the stock instance
+`entry.value` (the 104 ShopOverride wire) instead of the kind default, the
+sold-stack clone keeps a prefix-scaled value, the tooltip's special-currency
+arm prints the raw medal price in `CurrencyTextColor (240,100,120)`, and the
+closed-hotbar `num22` covers the DD2 crystals, ammo/bait/tile-wand totals,
+flexible-wand/count, paint/coating and Wire over the full 58-slot inventory
+(grid 50 + coin 4 + ammo 4).
+
+Two residuals remain, both pre-existing:
+
+- **The MP/in-game tooltip still ignores `entry.value`.** `ui/tooltip.rs:718`
+  overwrites `shop_ctx.instance_value` with the hover's `stats.value`, and
+  `ui/mod.rs` builds the shop-grid hover from kind + prefix + stack. A
+  `104`-rebuilt stock row therefore shows the kind/prefix price while
+  `buy_shop_item` charges `entry.value`. G4-1 fixed the price path, not this
+  display path; the follow-up is to thread `entry.value` through
+  `ShopLineContext`/`item_tooltip_rows`.
+- **`ItemSlot` carries no `value`.** `add_item_to_shop`/`sell_item` recompute
+  `prefixed_instance_value(kind, prefix)`, so a sold stack whose value was
+  set by the wire loses it (C# `Clone` is a `MemberwiseClone` and keeps it).
+  Adding `value` to `ItemSlot` would make the sell/restock round-trip exact.
+
+Currency colour note: `Main.cs:20459` stamps `lineColors` white, but
+`CustomCurrencySingleCoin.cs:103-107` wraps the text in a `[c/...]` tag whose
+RGB is `CurrencyTextColor * mouseTextColor/255`; the markup wins. The port
+does not parse inline tags, so `ShopPriceLine.color` is the base
+`CurrencyTextColor` and the tooltip applies the `mouseTextColor` pulse.
+SandCastle Bucket (4460) is `.WithoutAmmoIcon()` (`FlexibleTileWand.cs:382`),
+so with no sand it prints nothing (sentinel -1), not `0`.
+
