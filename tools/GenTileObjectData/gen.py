@@ -921,6 +921,10 @@ INTERACTION = {
     79: "Bed",             # Player.cs:32654-32692
     104: "Clock",          # Player.cs:32725-32759
     33: "Candle",          # Player.cs:32378-32390
+    49: "Candle",          # Player.cs:32378-32390 (same family arm)
+    174: "Candle",         # Player.cs:32378-32390 (same family arm)
+    372: "Candle",         # Player.cs:32378-32390 (same family arm)
+    646: "Candle",         # Player.cs:32378-32390 (same family arm)
     219: "Extractinator",  # Player.cs:41665-41697
     642: "Extractinator",  # Player.cs:41665-41697
 }

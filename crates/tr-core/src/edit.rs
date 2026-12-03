@@ -2277,6 +2277,28 @@ mod tests {
         assert_eq!(w.tile(11, 17).unwrap().frame_x, 0);
     }
 
+    /// B4-1 — the candle family is five ids in the C# right-click arm
+    /// (`Player.cs:32378-32390`: 33/49/174/372/646). The registry's
+    /// `Interaction::Candle` overlay must carry all five, so each one flips
+    /// its `frameX` by ±18 instead of falling into `StationInteract`.
+    #[test]
+    fn b4_1_every_candle_family_member_toggles() {
+        for kind in [33u16, 49, 174, 372, 646] {
+            let mut w = object_world();
+            set_object_cell(&mut w, 11, 17, kind, 0, 0);
+            let blocked = |_: i32, _: i32| false;
+            let hit = interact_at(&mut w, 11, 17, 1, &blocked, &mut rng());
+            assert!(
+                matches!(hit, TileInteraction::CandleToggled),
+                "kind {kind} dispatched as {hit:?}"
+            );
+            assert_eq!(w.tile(11, 17).unwrap().frame_x, 18, "kind {kind} on");
+            let hit = interact_at(&mut w, 11, 17, 1, &blocked, &mut rng());
+            assert!(matches!(hit, TileInteraction::CandleToggled));
+            assert_eq!(w.tile(11, 17).unwrap().frame_x, 0, "kind {kind} off");
+        }
+    }
+
     /// W4-f41 — the party monolith dispatch (`Player.cs:32278-32284`): the
     /// kind-literal arm answers `PartyMonolithToggle` for any active 455
     /// cell and writes NO world state (the mech cue, the manual-party
