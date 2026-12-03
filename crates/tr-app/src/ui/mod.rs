@@ -1824,7 +1824,12 @@ pub fn draw_hud(
                 let (y, advance, _) = slot::closed_hotbar_metrics(scale);
                 // K1-12: the `num22` remaining ammo / placeable count over the
                 // whole inventory (`ItemSlot.cs:2612-2696`).
-                let hotbar_count = slot::hotbar_ammo_count(inventory[i].kind, inventory);
+                let hotbar_count = slot::hotbar_ammo_count(
+                    inventory[i].kind,
+                    inventory,
+                    &equip.coins,
+                    &equip.ammo,
+                );
                 slot::draw_closed_hotbar_slot(
                     r,
                     lookups,
@@ -2200,6 +2205,11 @@ pub fn draw_hud(
             // Filled by `item_tooltip_lines` from the prefixed instance.
             instance_value: 0,
             shop_custom_price: entry.and_then(|e| e.shop_custom_price),
+            // `hoverItem.shopSpecialCurrency` (`Item.cs:289`): the stock
+            // row's currency id; every other hover carries the default -1.
+            shop_special_currency: entry.map_or(crate::custom_currency::CURRENCY_NONE, |e| {
+                e.shop_special_currency
+            }),
             shift_in_use: st.shift_in_use,
             discount_available: shop.map_or(false, |(_, _, d)| d),
             price_adjustment: shop.map_or(1.0, |(_, m, _)| m),

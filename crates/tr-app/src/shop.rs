@@ -3318,6 +3318,17 @@ pub fn get_store_value(instance_value: i32, shop_custom_price: Option<i32>) -> i
     shop_custom_price.unwrap_or(instance_value)
 }
 
+/// The instance's current `Item.value` for a `kind` + `prefix`: the kind
+/// default scaled by the prefix's value multiplier (`Item.Prefix`,
+/// `Item.cs:614-615`; the port's `ItemSlot` keeps no value field). This is
+/// what `Clone()` preserves when a sold stack re-enters the shop
+/// (`Chest.cs:699-703`, `Item.cs:49837-49840`).
+pub fn prefixed_instance_value(kind: u16, prefix: u16) -> i32 {
+    crate::prefix::prefixed_stats(kind, prefix)
+        .map(|s| s.value)
+        .unwrap_or(ITEMS[kind as usize].value)
+}
+
 /// `Player.GetItemExpectedPrice` (`Player.cs:35359-35396`) — the
 /// `(calc_for_selling, calc_for_buying)` pair. The `shopSpecialCurrency
 /// != -1` early return (`:35361-35365`) lives in [`row_prices`] (the
@@ -3362,8 +3373,9 @@ pub fn get_item_expected_price(
 
 /// The stock row's `(selling, buying)` pair: the row prices its store
 /// value — `GetStoreValue` over the `shopCustomPrice` override and the
-/// kind default (`SetupShop` rows are fresh `SetDefaults` instances,
-/// prefix 0). A special-currency row (the Tavernkeep's medals) takes the
+/// instance `value` (the `104` wire value or the kind default; `SetupShop`
+/// rows are fresh `SetDefaults` instances, prefix 0). A special-currency
+/// row (the Tavernkeep's medals) takes the
 /// `:35361-35365` early return: `CustomCurrencySystem.GetItemExpectedPrice`
 /// (`CustomCurrencySystem.cs:265-270`) stamps BOTH halves with the raw
 /// store value — no discount, no mood, no buyOnce divide.
@@ -3372,7 +3384,6 @@ fn row_prices(entry: &ShopEntry, discount_available: bool, price_adjustment: f32
     // (`Item.value`); `shopCustomPrice` still wins over both.
     let instance_value = entry.value.unwrap_or(ITEMS[entry.item as usize].value);
     let store = get_store_value(instance_value, entry.shop_custom_price);
-    let store = get_store_value(ITEMS[entry.item as usize].value, entry.shop_custom_price);
     if entry.shop_special_currency != crate::custom_currency::CURRENCY_NONE {
         return (store as i64, store as i64);
     }
@@ -3589,6 +3600,11 @@ pub struct ShopLineContext {
     pub is_a_shop_item: bool,
     pub instance_value: i32,
     pub shop_custom_price: Option<i32>,
+    /// `hoverItem.shopSpecialCurrency` (`Item.shopSpecialCurrency`,
+    /// `Item.cs:289`); `-1` = the plain coin purse. The Tavernkeep's medal
+    /// rows stamp `0` (`Chest.cs:2987`+), which takes the raw-currency
+    /// price arm (`Main.cs:20456-20460`).
+    pub shop_special_currency: i32,
     pub shift_in_use: bool,
     pub discount_available: bool,
     pub price_adjustment: f32,
@@ -3601,9 +3617,9 @@ pub struct ShopLineContext {
 /// (`:20450-20453`): no shop / negative value / the coin kinds 71-74 append
 /// nothing. The custom-currency arm (`:20456-20460`, `shopSpecialCurrency
 /// != -1`) needs the `CustomCurrencyManager` — unported; the port's stock
-/// carries no special-currency rows (the Tavernkeep's medal rows are gated
-/// off, see `get_item_expected_price`'s doc), so the arm is a documented
-/// skip.
+/// carries the Tavernkeep's medal rows (currency 0), so the raw-currency
+/// arm prints their price in white with no discount/mood math (only the
+/// Defender Medals currency is registered, `custom_currency.rs`).
 pub fn add_shop_lines(
     kind: u16,
     stack: u32,
@@ -3618,6 +3634,27 @@ pub fn add_shop_lines(
     // `:20454` — `GetItemExpectedPrice` reads `GetStoreValue` (the
     // shopCustomPrice override wins over the instance value).
     let store = get_store_value(ctx.instance_value, ctx.shop_custom_price);
+    // `:20456-20460` - the special-currency arm runs BEFORE the `num > 0`
+    // gate. `Player.GetItemExpectedPrice` early-returns the RAW store value
+    // for both halves (`Player.cs:35361-35365` -> `CustomCurrencySystem.cs:
+    // 265-270`): no discount, no mood, no buyOnce divide.
+    // `GetPriceText(price: num * EstimateDisplayStack)` writes the
+    // "Buy price: <raw> <currency>" line; the caller stamps it white
+    // (`Main.cs:20458-20459`). Only the Defender Medals currency is
+    // registered (`custom_currency.rs`).
+    if ctx.shop_special_currency != crate::custom_currency::CURRENCY_NONE {
+        let price = store as i64
+            * display_stack(ctx.buy_once, ctx.is_a_shop_item, stack, ctx.shift_in_use) as i64;
+        return Some(ShopPriceLine {
+            text: format!(
+                "{} {} {}",
+                crate::lang::tip(50),
+                price,
+                crate::lang::text("Currency.DefenderMedals_PriceText")
+            ),
+            color: [1.0, 1.0, 1.0, 1.0],
+        });
+    }
     let (calc_for_selling, calc_for_buying) = get_item_expected_price(
         store,
         ctx.buy_once,
@@ -3869,7 +3906,11 @@ pub fn add_item_to_shop(
         is_a_shop_item: false,
         prefix: item.prefix,
         stack: num2,
-        value: None,
+        // `Item.Clone()` (`Item.cs:49837-49840`) is a `MemberwiseClone`,
+        // so the sold stack keeps its instance `value` (prefix-scaled by
+        // `Item.Prefix`, `Item.cs:614-615`). The port's `ItemSlot` does not
+        // carry a value, so recompute the prefixed value the seller prices.
+        value: Some(prefixed_instance_value(item.kind, item.prefix)),
     };
     if let Some(e) = stock.iter_mut().take(39).find(|e| e.item == 0 || e.stack == 0) {
         *e = clone;
@@ -5103,6 +5144,26 @@ mod tests {
         assert_eq!(display_price_row(&once, false, 0.75), 10666);
     }
 
+    /// G4-1 - `Item.value` from the `104` `ShopOverride`
+    /// (`MessageBuffer.cs:3727-3732`) is the instance value the buy charge
+    /// must price; `shopCustomPrice` still wins (`Item.cs:49901-49908`).
+    #[test]
+    fn g4_1_the_wire_instance_value_reaches_the_buy_charge() {
+        let wire = ShopEntry {
+            value: Some(1234),
+            ..row(88, StockWhen::Always)
+        };
+        assert_eq!(buy_price_row(&wire, false, 1.0), 1234);
+        // The kind default (40000) must NOT leak past the instance value.
+        assert_ne!(buy_price_row(&wire, false, 1.0), 40000);
+        // `shopCustomPrice` still overrides the wire value.
+        let custom = ShopEntry {
+            shop_custom_price: Some(7),
+            ..wire
+        };
+        assert_eq!(buy_price_row(&custom, false, 1.0), 7);
+    }
+
     /// The Tavernkeep's shop (`case 21`, W4-d123, `Chest.cs:2963-3154`):
     /// the two-tier gates, the mug's price ladder and the medal rows'
     /// raw pricing (`Player.cs:35361-35365`'s early return).
@@ -5899,6 +5960,29 @@ mod s1_p_i44_tests {
         assert_eq!((stock[2].stack, stock[2].prefix), (2, 5));
     }
 
+    /// G4-3 - `Chest.AddItemToShop`'s `newItem.Clone()` is a
+    /// `MemberwiseClone` (`Item.cs:49837-49840`), so a sold prefixed stack
+    /// keeps its prefix-scaled instance value; the re-buy price reads it.
+    #[test]
+    fn g4_3_the_sold_stack_keeps_its_prefixed_value() {
+        let mut stock = vec![row(88, StockWhen::Always)];
+        let mut memo = SellbackHelper::default();
+        // Mining Helmet (88, base value 40000) with prefix 65: the prefix
+        // value multiplier is squared (`Item.cs:1046-1078`), so the clone's
+        // value must leave the kind default.
+        add_item_to_shop(&mut stock, &mut memo, &held(88, 1, 65));
+        let e = stock[1];
+        let expected = prefixed_instance_value(88, 65);
+        assert_eq!(e.value, Some(expected));
+        assert_ne!(expected, ITEMS[88].value, "the prefix moved the value");
+        // A buyOnce row buys at the store value / 5 (`Player.cs:35390-35396`).
+        assert_eq!(buy_price_row(&e, false, 1.0), expected as i64 / 5);
+        // An unprefixed sell keeps the plain kind value.
+        let mut stock = vec![row(88, StockWhen::Always)];
+        add_item_to_shop(&mut stock, &mut SellbackHelper::default(), &held(88, 1, 0));
+        assert_eq!(stock[1].value, Some(ITEMS[88].value));
+    }
+
     #[test]
     fn the_memoed_resell_adds_nothing_back() {
         // `Chest.cs:672-676`: `Remove` eats the bought units first — a
@@ -5991,6 +6075,7 @@ mod s1_p_i44_tests {
             is_a_shop_item: false,
             instance_value: 0,
             shop_custom_price: None,
+            shop_special_currency: -1,
             shift_in_use: false,
             discount_available: false,
             price_adjustment: 1.0,
@@ -6066,6 +6151,56 @@ mod s1_p_i44_tests {
             row.text,
             format!("{} 5 {} ", crate::lang::tip(50), crate::lang::inter(17))
         );
+    }
+
+    /// G4-2 - a `SetupShop` row carries `isAShopItem = true`
+    /// (`Chest.cs:3538-3541`), so the tooltip displays the BUYING value
+    /// (`Main.cs:20455`), not the selling mirror.
+    #[test]
+    fn g4_2_the_stock_row_tooltip_shows_the_buying_value() {
+        let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut ctx = line_ctx(true);
+        ctx.is_a_shop_item = true;
+        ctx.instance_value = 40_000;
+        ctx.price_adjustment = 0.75;
+        // Buying = 40000 * 0.75 = 30000 = 3 Gold. Selling would be
+        // 40000 / 0.75 = 53333 (5 gold 33 silver 33 copper).
+        let row = add_shop_lines(88, 1, true, ctx).expect("the stock buy row");
+        assert_eq!(
+            row.text,
+            format!("{} 3 {} ", crate::lang::tip(50), crate::lang::inter(16))
+        );
+    }
+
+    /// G4-4 - the special-currency arm (`Main.cs:20456-20460`) runs before
+    /// the `num > 0` gate and prints the RAW medal price in white
+    /// (`GetPriceText` via `CustomCurrencySingleCoin.cs:103-107`), with no
+    /// discount/mood math.
+    #[test]
+    fn g4_4_the_medal_row_prints_the_raw_currency_price_in_white() {
+        let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let currency = crate::lang::text("Currency.DefenderMedals_PriceText");
+        let mut ctx = line_ctx(true);
+        ctx.is_a_shop_item = true;
+        ctx.shop_special_currency = crate::custom_currency::DEFENDER_MEDALS;
+        ctx.shop_custom_price = Some(5);
+        ctx.instance_value = 40_000; // the override wins
+        // The mood/discount are ignored by the currency arm.
+        ctx.price_adjustment = 0.75;
+        ctx.discount_available = true;
+        let row = add_shop_lines(88, 1, true, ctx).expect("the medal row");
+        assert_eq!(row.text, format!("{} 5 {}", crate::lang::tip(50), currency));
+        assert_eq!(row.color, [1.0, 1.0, 1.0, 1.0]);
+        // `EstimateDisplayStack` still multiplies: isAShopItem + Shift -> x10.
+        ctx.shift_in_use = true;
+        let row = add_shop_lines(88, 1, true, ctx).expect("the bulk medal row");
+        assert_eq!(row.text, format!("{} 50 {}", crate::lang::tip(50), currency));
+        // The currency arm ignores the sell side (`!hoverItem.buy`): the
+        // label is tip[50] and the raw price is not divided by 5.
+        ctx.shift_in_use = false;
+        ctx.buy = false;
+        let row = add_shop_lines(88, 1, true, ctx).expect("the medal sell-side row");
+        assert_eq!(row.text, format!("{} 5 {}", crate::lang::tip(50), currency));
     }
 
     /// The SELL row (`Main.cs:20469-20483`): the non-shop hover under an

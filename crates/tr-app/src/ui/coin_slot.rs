@@ -543,4 +543,24 @@ mod tests {
         assert_eq!(d.fade_item, 71, "the copper fades out, not snaps");
         assert!(d.fade_scale <= 1.0);
     }
+
+    /// G4-5 - `CoinSlot.UpdateSlotAnims` (`Main.cs:44936`) is the per-frame
+    /// step; after the clocks drain, `UpdateAnim` clears `FadeItemType`
+    /// (`CoinSlot.cs:178-186`) so a vacated cell stops drawing the ghost.
+    #[test]
+    fn g4_5_update_slot_anims_drains_and_clears_the_coin_fade() {
+        let mut st = CoinSlotState::new();
+        let slot = crate::inv::coin_slot_index(0) as i32;
+        // Warm the cell, then raise the stack so the vacate arms the fade.
+        let _ = st.update_draw_state(slot, 1, 71, 5);
+        let _ = st.update_draw_state(slot, 1, 71, 9);
+        let d = st.update_draw_state(slot, 1, 0, 0);
+        assert_eq!(d.fade_item, 71, "the fade arms on the vacate");
+        // The frame step drains text/jump/hold; the fade then clears.
+        for _ in 0..200 {
+            st.update_slot_anims();
+        }
+        let d = st.update_draw_state(slot, 1, 0, 0);
+        assert_eq!(d.fade_item, 0, "the drained fade clears");
+    }
 }

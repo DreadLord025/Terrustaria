@@ -760,16 +760,34 @@ pub(crate) fn draw_closed_hotbar_slot(
 /// `ItemSlot.cs:2612-2696`: the closed-hotbar `num22` — the remaining
 /// `useAmmo` total, the bait total, the tile-wand total, or the wire count
 /// (`509|851|850|3612|3625|3611` are the wrenches, `530` is Wire). `-1` when
-/// no arm applies (the C# leaves it at its initial value). The DD2-tower,
-/// flexible-wand and paint/coating arms need player/item systems the port does
-/// not carry and stay out.
-pub(crate) fn hotbar_ammo_count(kind: u16, inv: &[ItemSlot]) -> i64 {
+/// no arm applies (the C# leaves it at its initial value). The arms run in
+/// the C#'s order (DD2 -> useAmmo -> fishingPole -> tileWand -> flexible ->
+/// paint/coating -> Wire); each overwrites the previous value.
+pub(crate) fn hotbar_ammo_count(
+    kind: u16,
+    inv: &[ItemSlot],
+    coins: &[ItemSlot],
+    ammo: &[ItemSlot],
+) -> i64 {
     let def = crate::registry::get(kind);
     let mut num22: i64 = -1;
+    // `:2615-2628` - the DD2 sentry summon counts the 3822 crystals, then
+    // the `num22 >= 0` arm adds the `+1` (the initial -1 makes one stack of
+    // N read N, and no stack read -1).
+    if DD2_SUMMON_KINDS.contains(&kind) {
+        for slot in inventory58(inv, coins, ammo) {
+            if slot.kind == 3822 {
+                num22 += slot.count as i64;
+            }
+        }
+        if num22 >= 0 {
+            num22 += 1;
+        }
+    }
     if let Some(d) = def {
         if d.use_ammo > 0 {
             num22 = 0;
-            for slot in inv.iter().take(58) {
+            for slot in inventory58(inv, coins, ammo) {
                 if crate::itemdata::ITEMS[slot.kind as usize].ammo == d.use_ammo {
                     num22 += slot.count as i64;
                 }
@@ -777,7 +795,7 @@ pub(crate) fn hotbar_ammo_count(kind: u16, inv: &[ItemSlot]) -> i64 {
         }
         if d.fishing_pole > 0 {
             num22 = 0;
-            for slot in inv.iter().take(58) {
+            for slot in inventory58(inv, coins, ammo) {
                 let b = crate::itemdata::ITEMS[slot.kind as usize].bait;
                 if b > 0 {
                     num22 += slot.count as i64;
@@ -787,22 +805,125 @@ pub(crate) fn hotbar_ammo_count(kind: u16, inv: &[ItemSlot]) -> i64 {
         if d.tile_wand > 0 {
             let tile_wand = d.tile_wand;
             num22 = 0;
-            for slot in inv.iter().take(58) {
+            for slot in inventory58(inv, coins, ammo) {
                 if slot.kind as i32 == tile_wand {
                     num22 += slot.count as i64;
                 }
             }
         }
     }
+    // `:2664-2671` - `TryGetFlexibleWandAvailableUsageCount` picks the
+    // first accepted non-air item (slots 50..53 skipped) and counts that
+    // kind; when no option exists the `ShowsHoverAmmoIcon` else-arm sets 0.
+    if let Some(types) = flexible_wand_consumables(kind) {
+        let chosen = inventory58(inv, coins, ammo)
+            .enumerate()
+            .find(|(i, s)| !(50..54).contains(i) && s.count > 0 && types.contains(&s.kind))
+            .map(|(_, s)| s.kind);
+        num22 = chosen.map_or(0, |t| {
+            inventory58(inv, coins, ammo)
+                .filter(|s| s.kind == t)
+                .map(|s| s.count as i64)
+                .sum()
+        });
+    }
+    // `:2672-2680` - the paint tools (1071/1072/1543/1544) count the first
+    // paint/coating stack.
+    if matches!(kind, 1071 | 1072 | 1543 | 1544) {
+        if let Some(count) = find_paint_or_coating(inv, coins, ammo) {
+            num22 = count as i64;
+        }
+    }
+    // `:2681-2691` - the wrenches count the Wire (530) stack.
     if matches!(kind, 509 | 851 | 850 | 3612 | 3625 | 3611) {
         num22 = 0;
-        for slot in inv.iter().take(58) {
+        for slot in inventory58(inv, coins, ammo) {
             if slot.kind == 530 {
                 num22 += slot.count as i64;
             }
         }
     }
     num22
+}
+
+/// The C# scans `Player.inventory[0..58]` (`ItemSlot.cs:2617`+): the port
+/// splits that array as the 50-slot grid + 4 coin rows + 4 ammo rows
+/// (`inv.rs`'s `EquipSlots`), so stitch them back in the vanilla order.
+fn inventory58<'a>(
+    inv: &'a [ItemSlot],
+    coins: &'a [ItemSlot],
+    ammo: &'a [ItemSlot],
+) -> impl Iterator<Item = &'a ItemSlot> {
+    inv.iter()
+        .take(crate::item::INV)
+        .chain(coins.iter())
+        .chain(ammo.iter())
+}
+
+/// `Item.DD2Summon` (`Item.cs:33804-33831`): the twelve DD2 sentry-summon
+/// weapons. Kept as a kind set because the generated `ItemDef` rows do not
+/// carry the flag.
+const DD2_SUMMON_KINDS: [u16; 12] =
+    [3818, 3819, 3820, 3824, 3825, 3826, 3829, 3830, 3831, 3832, 3833, 3834];
+
+/// The consumable item types the *consuming* flexible wands accept
+/// (`FlexibleTileWand.cs`'s `CreateRubblePlacer*` / `CreateMiteyTitey` /
+/// `CreateSingleTileWand(169, ...)` (SandCastleBucket) / `CreatePortableKiln`
+/// `AddVariations` keys). Non-consuming wands (`WithoutAmmoConsumption`)
+/// never take the arm because `TryGetFlexibleWandAvailableUsageCount` returns
+/// false and their `ShowsHoverAmmoIcon` is false.
+const RUBBLE_SMALL_ITEMS: [u16; 19] = [
+    3, 2, 154, 9, 593, 664, 150, 3271, 3086, 3081, 62, 169, 276, 5114, 5333, 208, 331, 223,
+    165,
+];
+const RUBBLE_MEDIUM_ITEMS: [u16; 24] = [
+    195, 62, 331, 3, 154, 71, 72, 73, 181, 180, 177, 179, 178, 182, 593, 9, 150, 3271, 3086,
+    3081, 169, 276, 1291, 5667,
+];
+const RUBBLE_LARGE_ITEMS: [u16; 24] = [
+    154, 3, 71, 72, 73, 9, 593, 183, 195, 174, 4144, 150, 989, 1101, 3271, 3086, 3081, 62,
+    331, 501, 276, 369, 2171, 59,
+];
+const MITEY_TITEY_ITEMS: [u16; 13] =
+    [664, 3, 1124, 409, 61, 836, 3271, 3086, 3081, 834, 833, 835, 150];
+const PORTABLE_KILN_ITEMS: [u16; 12] =
+    [133, 664, 4564, 154, 173, 61, 150, 836, 3272, 1101, 3081, 3271];
+
+/// `Item.GetFlexibleTileWand()` (`Item.cs:49506-49541`) narrowed to the
+/// wands that consume an ammo item; their accepted item-type sets feed
+/// `TryGetFlexibleWandAvailableUsageCount` (`Player.cs:41555-41573`).
+fn flexible_wand_consumables(kind: u16) -> Option<&'static [u16]> {
+    match kind {
+        5324 => Some(&RUBBLE_SMALL_ITEMS),
+        5329 => Some(&RUBBLE_MEDIUM_ITEMS),
+        5330 => Some(&RUBBLE_LARGE_ITEMS),
+        5464 => Some(&MITEY_TITEY_ITEMS),
+        4460 => Some(&[169]), // `CreateSingleTileWand(169, 552, ...)`
+        5481 => Some(&PORTABLE_KILN_ITEMS),
+        _ => None,
+    }
+}
+
+/// `Player.FindPaintOrCoating` (`Player.cs:41927-41944`): the first
+/// `stack > 0` slot whose item is `PaintOrCoating` (`Item.cs:353-362`), ammo
+/// slots 54..57 first. Returns the slot's stack, if any.
+fn find_paint_or_coating(
+    inv: &[ItemSlot],
+    coins: &[ItemSlot],
+    ammo: &[ItemSlot],
+) -> Option<u32> {
+    let paint_item = |slot: &ItemSlot| {
+        slot.count > 0
+            && (crate::itemdata::ITEMS[slot.kind as usize].paint > 0
+                || crate::itemdata::ITEMS[slot.kind as usize].paint_coating > 0)
+    };
+    // `:41929-41942` - the ammo rows first, then the 0..57 sweep
+    // (grid 0..49, coin rows 50..53).
+    ammo.iter()
+        .chain(inv.iter().take(crate::item::INV))
+        .chain(coins.iter())
+        .find(|s| paint_item(s))
+        .map(|s| s.count)
 }
 
 /// [`draw_slot`] with the favorite flag the C# reads from the item
@@ -1474,14 +1595,83 @@ mod tests {
         inv[0] = ItemSlot { kind: 39, name: "", count: 1, prefix: 0 };
         inv[1] = ItemSlot { kind: 40, name: "", count: 100, prefix: 0 };
         inv[2] = ItemSlot { kind: 40, name: "", count: 23, prefix: 0 };
-        assert_eq!(hotbar_ammo_count(39, &inv), 123);
+        assert_eq!(hotbar_ammo_count(39, &inv, &[], &[]), 123);
         // A wrench (509) counts the `530` Wire stack.
         inv[3] = ItemSlot { kind: 530, name: "", count: 7, prefix: 0 };
-        assert_eq!(hotbar_ammo_count(509, &inv), 7);
+        assert_eq!(hotbar_ammo_count(509, &inv, &[], &[]), 7);
         // A plain item keeps the sentinel and falls back to the stack count.
-        assert_eq!(hotbar_ammo_count(9, &inv), -1);
+        assert_eq!(hotbar_ammo_count(9, &inv, &[], &[]), -1);
         // Air is -1.
-        assert_eq!(hotbar_ammo_count(0, &inv), -1);
+        assert_eq!(hotbar_ammo_count(0, &inv, &[], &[]), -1);
+    }
+
+    /// G4-6 - `ItemSlot.cs:2615-2691`: the DD2 crystal, paint/coating and
+    /// flexible-wand arms (the ammo/bait/tile-wand/Wire arms above).
+    #[test]
+    fn g4_6_hotbar_num22_counts_dd2_paint_and_flexible_wands() {
+        let slot = |kind: u16, count: u32| ItemSlot {
+            kind,
+            name: "",
+            count,
+            prefix: 0,
+        };
+        let none = [crate::item::EMPTY_SLOT; 4];
+        // DD2 sentry summon (3818): -1 + (2 + 3) + 1 = 5 crystals.
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        inv[0] = slot(3818, 1);
+        inv[1] = slot(3822, 2);
+        inv[2] = slot(3822, 3);
+        assert_eq!(hotbar_ammo_count(3818, &inv, &none, &none), 5);
+        // No crystals: the initial -1 stays.
+        inv[1] = crate::item::EMPTY_SLOT;
+        inv[2] = crate::item::EMPTY_SLOT;
+        assert_eq!(hotbar_ammo_count(3818, &inv, &none, &none), -1);
+
+        // The ammo rows (54..57) are part of the C#'s 0..58 scan: a bow
+        // (39, `useAmmo = 40`) counts an arrow stack in an ammo cell.
+        let mut ammo = none;
+        ammo[1] = slot(40, 77);
+        assert_eq!(hotbar_ammo_count(39, &[], &none, &ammo), 77);
+
+        // A paint tool (1071) counts the first paint item's stack (1073 Red
+        // Paint, `paint > 0`); the ammo rows are swept FIRST.
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        inv[0] = slot(1073, 17);
+        assert_eq!(hotbar_ammo_count(1071, &inv, &none, &none), 17);
+        let mut ammo = none;
+        ammo[2] = slot(1073, 42);
+        assert_eq!(
+            hotbar_ammo_count(1071, &inv, &none, &ammo),
+            42,
+            "the ammo-row paint wins the first sweep"
+        );
+        inv[0] = crate::item::EMPTY_SLOT;
+        assert_eq!(
+            hotbar_ammo_count(1543, &inv, &none, &none),
+            -1,
+            "no paint/coating anywhere"
+        );
+
+        // The Rubblemaker Small (5324) accepts 9 (Wood) and 3 (Dirt): the
+        // first accepted slot wins and the whole kind's count prints.
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        inv[0] = slot(9, 4); // accepted first (Wood)
+        inv[1] = slot(3, 60); // accepted but later
+        inv[2] = slot(9, 6); // the second Wood stack counts too
+        assert_eq!(hotbar_ammo_count(5324, &inv, &none, &none), 10);
+        // No accepted item: the `ShowsHoverAmmoIcon` else-arm sets 0.
+        let plain = [crate::item::EMPTY_SLOT; crate::item::INV];
+        assert_eq!(hotbar_ammo_count(5324, &plain, &none, &none), 0);
+        // A non-consuming wand (Garden Gnome 4609) leaves the sentinel.
+        assert_eq!(hotbar_ammo_count(4609, &plain, &none, &none), -1);
+        // SandCastleBucket (4460) consumes 169 (Sand Block).
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        inv[3] = slot(169, 33);
+        assert_eq!(hotbar_ammo_count(4460, &inv, &none, &none), 33);
+        // PortableKiln (5481) accepts 133 (Clay Block).
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        inv[4] = slot(133, 77);
+        assert_eq!(hotbar_ammo_count(5481, &inv, &none, &none), 77);
     }
 
     /// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1361`): the dye contexts
