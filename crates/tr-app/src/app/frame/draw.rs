@@ -853,6 +853,32 @@ impl App {
                                 .as_ref()
                                 .is_some_and(|p| p.can_see_invisible_blocks),
                         );
+                    // `Main.ForcedMinimumZoom` (`Main.cs:61989-61994`) splits
+                    // the two view matrices (S1-B-5). Hoisted above the light
+                    // params because `Main.waterStyle` is written by
+                    // `RenderWater`/`DrawWaters` BEFORE `LightTiles`
+                    // (`Main.cs:57378`, `:62145`), so the engine reads the
+                    // CURRENT frame's style, not the previous one.
+                    let bg_zoom = App::forced_minimum_zoom((screen.x, screen.y));
+                    let world_zoom = bg_zoom * *zoom;
+                    let draw_cam = (*camera * world_zoom).round() / world_zoom;
+                    let mut water_style_now = crate::biome::calculate_water_style_with_fountain(
+                        world,
+                        draw_cam,
+                        self.scene_metrics.active_fountain_color,
+                    );
+                    // `TR_WATER_STYLE=<n>`: the debug pin the tile pass and the
+                    // legacy engine already honour (`render/tiles.rs:666`,
+                    // `draw.rs:1628`) so A/B shots keep the light engine in
+                    // step with the pinned water pass.
+                    if let Some(n) = crate::env::water_style() {
+                        water_style_now = n.min(14);
+                    }
+                    // `Main.waterStyle = Main.CalculateWaterStyle()`
+                    // (`Main.cs:57475`): the STORED static the
+                    // `TeleportEffect` style-5 arm reads (research/116
+                    // gap 4) — written here at the C# position.
+                    *water_style = water_style_now as i32;
                     let params = LightParams {
                         sky: sky_light,
                         // `TileLightScanner.cs:3245`:
@@ -896,6 +922,22 @@ impl App {
                         // W4-g78 wired — the EchoMonolith scan + the 4409/5345
                         // grants above; `TR_SHOW_INVISIBLE=1` still pins it on.
                         draw_invisible_walls: show_invisible,
+                        // `Main.waterStyle` (`LightingEngine.cs:147`): the
+                        // current frame's `DrawWaters`/`RenderWater` write
+                        // (`Main.cs:57378`), read by `LightTiles` at
+                        // `Main.cs:62145`.
+                        water_style: water_style_now as u8,
+                        // `SceneState.UpdateLightDecay` (`:255-281`).
+                        air_light_decay: scene_state.air_light_decay,
+                        solid_light_decay: scene_state.solid_light_decay,
+                        // `SceneMetrics.PerspectivePlayer` buff flags
+                        // (`LightingEngine.cs:183-203`). `blackout` is buff 80
+                        // and `headcovered` buff 163, both wired into the
+                        // player tick (`buff_frame_wiring.rs:380/384`).
+                        night_vision: player.as_ref().is_some_and(|p| p.night_vision),
+                        blind: player.as_ref().is_some_and(|p| p.blind),
+                        blackout: player.as_ref().is_some_and(|p| p.blackout),
+                        headcovered: player.as_ref().is_some_and(|p| p.headcovered),
                     };
                     // S1-G-13 consumers: park the frame's ambient light
                     // parameters for the capture chunk render
@@ -1461,31 +1503,18 @@ impl App {
                     // `:61998`) and the world chain multiplies it by the clamped
                     // `GameZoomTarget` (`GameViewMatrix.Zoom`, `:61999`) — the
                     // port's `zoom` is that clamp (S1-B-5, S1-G-7).
-                    let bg_zoom = App::forced_minimum_zoom((screen.x, screen.y));
-                    let world_zoom = bg_zoom * *zoom;
-                    // Snap the render camera so integer world coordinates land on whole
-                    // screen pixels at any zoom. With a fractional camera, nearest-neighbour
-                    // sampling makes every tile texture crawl sub-pixel as the camera moves
-                    // while the player (drawn with `snap_to_screen`) stayed crisp, so the
-                    // world appeared to slide under the character. Rounding `cam * zoom`
-                    // keeps the step at one screen pixel even at 1.5x / 2x.
-                    let draw_cam = (*camera * world_zoom).round() / world_zoom;
+                    // `bg_zoom`/`world_zoom`/`draw_cam` were hoisted above the
+                    // light params (the water style they feed is read there).
                     let surface_px = world.world_surface as f32 * TILE_PX;
                     // `Main.DrawWaters` (`Main.cs:57473-57489`): the `liquidAlpha`
                     // cross-fade ramps per frame while the current water style is a
                     // plain water style — lava (1), honey (11) and shimmer (14) sit
                     // outside the ramp. The style carries the fountain head arm
                     // (`CalculateWaterStyle`, `:57390-57393`) like `Main.waterStyle`.
-                    let water_style_now = crate::biome::calculate_water_style_with_fountain(
-                        world,
-                        draw_cam,
-                        self.scene_metrics.active_fountain_color,
-                    );
                     // `Main.waterStyle = Main.CalculateWaterStyle()`
                     // (`Main.cs:57475`): the STORED static the
                     // `TeleportEffect` style-5 arm reads (research/116
                     // gap 4) — written here at the C# position.
-                    *water_style = water_style_now as i32;
                     if crate::render::liquids::is_liquid_style_water(water_style_now) {
                         for (i, a) in liquid_alpha.iter_mut().enumerate() {
                             *a = if i == water_style_now {
@@ -1610,12 +1639,13 @@ impl App {
                             render_phases: self.gfx_quality.render_phases,
                             water_style: legacy_water_style as u8,
                             // NightOwl (buff 12) arms `nightVision` per tick
-                            // (`Player.cs:9999`, S1-E-7 wave A); blackout /
-                            // headcovered have no ported sources yet.
+                            // (`Player.cs:9999`, S1-E-7 wave A); `blackout` is
+                            // buff 80 and `headcovered` buff 163, both live in
+                            // the player tick (`buff_frame_wiring.rs:380/384`).
                             night_vision: player.as_ref().is_some_and(|p| p.night_vision),
                             blind: player.as_ref().is_some_and(|p| p.blind),
-                            blackout: false,
-                            headcovered: false,
+                            blackout: player.as_ref().is_some_and(|p| p.blackout),
+                            headcovered: player.as_ref().is_some_and(|p| p.headcovered),
                             game_paused: self.game_paused,
                             // `GameViewMatrix.Translation`
                             // (`SpriteViewMatrix.cs:149-153`): the zoom

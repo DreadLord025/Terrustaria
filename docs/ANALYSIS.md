@@ -2116,6 +2116,33 @@ c40 sandstorm, g69 cloud draw, g68 wind sim, c39 lantern grafts), gate
 command `cargo test --workspace -- --skip
 migrates_version_2_kinds_to_item_ids`.
 
+**e-lighting-p1 (2026-12-03, E1/E3/E4).** Lighting: the new engine's water
+attenuation now follows `Main.waterStyle` (`LightingEngine.cs:147-182`, 10
+styles + the `LightMap()` default), the per-frame Night Owl/Darkness/Blackout/
+head-covered multipliers and the ramped `SceneState.airLightDecay`/
+`solidLightDecay` are applied to Air/Solid before the blur
+(`LightingEngine.cs:183-205`; `solidLightDecay` now gets the
+`1 - shimmerAlpha * 0.3` target, `SceneState.cs:259-260`), and `LightStyle`
+no longer adds a 1/15 quantisation to Retro or a sine RGB rotation to Trippy —
+both modes are exactly the legacy engine (`Lighting.cs:49-56`). Weather: the
+frame now runs `Rain.MakeRain` + `UpdateWeather` before `Main.UpdateTime`'s
+time add, so the tick reads the pre-add clock (`Main.cs:17220-17231` vs
+`:64961-64962`); the Deerclops crossing compares that pre-add `num4` against
+the predicted post-add `Main.time` (`:65122-65123`). The prediction is the
+same `dt * timeRate * 60 * dayRate` expression the clock applies later in the
+frame, so a frame where `time_phase` is step-gated can in principle cross one
+frame early (the port still runs the weather body outside that gate). The
+Deerclops arm is inside `!Main.dayTime` + `netMode != 1` (`Main.cs:65064`,
+`:65120`), and the meteor bookend now uses the real 54000
+`UpdateTime_StartNight` crossing (E3-3 half closed; `meteor::resolve` still
+runs outside the `!Main.dayTime` arm, E3-4). The FTW `UpdateLightDecay` arms
+(0.6 near NPC 245 / 0.88 temple / 0.94 dungeon) are live via
+`SeedFlags::FOR_THE_WORTHY`; both the modern params and the legacy inputs read
+the player's live `blackout`/`headcovered`; and `TR_WATER_STYLE` now pins the
+new engine's water style too. Map: Echo-coated blocks/walls are hidden and
+Glow-coated Echo cells no longer force `newLight = 255`
+(`MapHelper.cs:1933-1942,1989-1993`).
+
 **W4-g67 FINAL fn-census (2026-11-21)** — `Rain.cs` is 6 methods + 7 fields; the
 port covers every one: `ClearRain` → `clear_rain` (`rain.rs:325`, the packed-Vec
 `clear()` = deactivate-all), `MakeRain` → `spawn` (`:1052`), `GetRainFallVelocity`
