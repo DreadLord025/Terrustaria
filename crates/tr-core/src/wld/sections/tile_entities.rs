@@ -106,6 +106,11 @@ pub fn implemented() -> bool {
 /// `LoadTileEntities:3316-3333`: the count and the records. `TileEntity.Clear`
 /// and the post-loop passes need the world and live in [`apply_loaded`].
 pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldTileEntity>> {
+    // `LoadWorld_Version2:1796-1813`: a 116..121 file carries the legacy
+    // Dummies section at pointer 6, not the modern record stream.
+    if version < 122 {
+        return read_dummies(r);
+    }
     let count = r.i32()?;
     if count < 0 {
         return None; // a hostile count (the C# `ByID.Count` is never negative)
@@ -115,6 +120,21 @@ pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldTileEntity>> {
         entities.push(read_entity(r, version)?);
     }
     Some(entities)
+}
+
+/// `LoadDummies:2874-2882` (format 116..121): `i32 count`, then
+/// `count × (i16 X, i16 Y)`. The C# reads the pairs into locals and lets them
+/// fall out of scope — the legacy dummy book has no home in the modern
+/// `TileEntity` store — so the section decodes to no records after consuming
+/// the whole payload. The negative arm matches the C# `for (i = 0; i < num;
+/// i++)`: a negative count simply runs zero iterations.
+fn read_dummies(r: &mut Reader) -> Option<Vec<WldTileEntity>> {
+    let count = r.i32()?;
+    for _ in 0..count.max(0) {
+        r.i16()?;
+        r.i16()?;
+    }
+    Some(Vec::new())
 }
 
 /// One record: the head, then the kind's extra data
@@ -241,6 +261,12 @@ fn read_item(r: &mut Reader) -> Option<WldTeItem> {
 /// `ByID` set the caller's `from_world` collected (the C# writes
 /// `TileEntity.ByID.Count`).
 pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
+    // Legacy 116..121 save half: the dummies list (`LoadDummies:2874-2882`'s
+    // inverse). Production always writes 326, so this is the test/legacy path.
+    if version < 122 {
+        write_dummies(w, data);
+        return;
+    }
     // `writer.Write(TileEntity.ByID.Count)` (`:3305`).
     w.i32(data.tile_entities.len() as i32);
     for entity in &data.tile_entities {
@@ -250,6 +276,23 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
         w.i16(entity.x);
         w.i16(entity.y);
         write_extra(w, &entity.extra, version);
+    }
+}
+
+/// The legacy 116..121 write half: the training dummies' positions in the
+/// `i32 count` + `(i16 X, i16 Y)` shape `LoadDummies:2874-2882` reads. Only
+/// the modern `TrainingDummy` records map onto the old list; the other kinds
+/// postdate the format and cannot be represented.
+fn write_dummies(w: &mut Writer, data: &SectionData) {
+    let dummies: Vec<&WldTileEntity> = data
+        .tile_entities
+        .iter()
+        .filter(|e| e.ty == TeKind::TrainingDummy as u8)
+        .collect();
+    w.i32(dummies.len() as i32);
+    for entity in dummies {
+        w.i16(entity.x);
+        w.i16(entity.y);
     }
 }
 
@@ -591,6 +634,61 @@ mod tests {
     fn read_at(bytes: &[u8], version: i32) -> (Option<Vec<WldTileEntity>>, usize) {
         let mut r = Reader::new(bytes);
         (read(&mut r, version), r.pos())
+    }
+
+    /// D1-3 / D2-1 — `WorldFile.cs:1796-1805` → `LoadDummies:2874-2882`:
+    /// format 116..121 stores `i32 count` + `count × (i16 X, i16 Y)` at
+    /// pointer 6. A non-empty list must consume exactly (the old port fed
+    /// these bytes to the modern reader and failed the end-offset check).
+    #[test]
+    fn legacy_116_121_sections_carry_dummies_not_tile_entities() {
+        let bytes = [
+            &2i32.to_le_bytes()[..],
+            &10i16.to_le_bytes()[..],
+            &20i16.to_le_bytes()[..],
+            &30i16.to_le_bytes()[..],
+            &40i16.to_le_bytes()[..],
+        ]
+        .concat();
+        for version in [116, 117, 118, 119, 120, 121] {
+            let (parsed, pos) = read_at(&bytes, version);
+            assert_eq!(parsed.map(|v| v.len()), Some(0), "v{version} discards dummies");
+            assert_eq!(pos, bytes.len(), "v{version} consumes the whole dummies payload");
+        }
+        // 122 is the split version (`:1798`): the modern record reader.
+        let modern = section(&[entity(0, 0, 10, 20, WldTeExtra::Dummy { npc: -1 })]);
+        let (parsed, pos) = read_at(&modern, 122);
+        assert_eq!(pos, modern.len(), "v122 reads a modern record, not dummies");
+        assert_eq!(parsed.map(|v| v.len()), Some(1), "v122 is the modern side");
+    }
+
+    /// The write half of the same split: a legacy write emits only the
+    /// training dummies' positions, and the matching read consumes every byte
+    /// (discarding them, exactly like `LoadDummies`).
+    #[test]
+    fn legacy_116_121_dummy_write_matches_its_read() {
+        let entities = vec![
+            entity(0, 0, 10, 20, WldTeExtra::Dummy { npc: -1 }),
+            entity(1, 1, 3, 4, WldTeExtra::None), // an item frame is not a dummy
+            entity(0, 2, 30, 40, WldTeExtra::Dummy { npc: -1 }),
+        ];
+        let expected = [
+            &2i32.to_le_bytes()[..],
+            &10i16.to_le_bytes()[..],
+            &20i16.to_le_bytes()[..],
+            &30i16.to_le_bytes()[..],
+            &40i16.to_le_bytes()[..],
+        ]
+        .concat();
+        for version in [116, 121] {
+            let mut w = Writer::new();
+            write(&mut w, &data(entities.clone()), version);
+            let bytes = w.into_inner();
+            assert_eq!(bytes, expected, "v{version} writes the two dummies' positions");
+            let (parsed, pos) = read_at(&bytes, version);
+            assert_eq!(parsed.map(|v| v.len()), Some(0), "the read discards them (C#)");
+            assert_eq!(pos, bytes.len(), "the write/read lengths agree at v{version}");
+        }
     }
 
     /// A 32×32 world with an item frame tile (395) at (10, 10) whose anchor

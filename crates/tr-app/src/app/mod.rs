@@ -6150,6 +6150,12 @@ impl App {
             .map(|f| f.name.clone())
             .or_else(crate::env::player_name)
             .unwrap_or_else(|| menu::random_name());
+        // `WorldGen.cs:6833-6836` (`Main.netMode == 0`): after `LoadWorld`, a
+        // world whose `anglerWhoFinishedToday` already names this player has
+        // today's quest marked finished; the port's SP collapse also sets
+        // `angler_quest_turned_in`, which the save uses to rebuild the list, so
+        // the hand-in survives the next save (D5-1).
+        derive_angler_finished_from_list(&mut world, &player_name);
         let join_target = crate::env::join_target()
             .map(|addr| (addr, crate::env::join_password().unwrap_or_default()));
         let auto_host = crate::env::auto_host();
@@ -6222,15 +6228,11 @@ impl App {
         // dense kill array out of the flags block (`World.banner_kill_counts`)
         // and re-sparsifies it (the non-zero entries, ascending banner id).
         let seeded_banners: Vec<(i32, i32)> = seeded_banner_kills(&world, &sections);
-        // W4-e24: `BannerSystem.Load`'s `version >= 289` claimable half
-        // (`BannerSystem.cs:203-211`) — the v18 section's recorded claimable
-        // counts restore the pool the milestone fills.
-        let seeded_claimable: Vec<(i32, u16)> = sections
-            .native
-            .banner_claimable
-            .iter()
-            .map(|b| (b.banner, b.count))
-            .collect();
+        // W4-e24 / L1-10: `BannerSystem.Load`'s `version >= 289` claimable
+        // half (`BannerSystem.cs:203-211`) — a `.wld` reads the dense array
+        // the flags block handed the world (`World.banner_claimable`), a
+        // `.trwld` the v18 side section; both re-sparsify here.
+        let seeded_claimable: Vec<(i32, u16)> = seeded_banner_claimable(&world, &sections);
         let world_chests = if sections.from_wld {
             let mut loaded = crate::chest::from_wld(&sections.data.chests);
             // `LoadChests:2801-2804`: the pre-115 dresser pass runs after the
@@ -7280,6 +7282,45 @@ fn seeded_banner_kills(world: &World, sections: &WorldSections) -> Vec<(i32, i32
             .banners
             .iter()
             .map(|b| (b.banner, b.kills))
+            .collect()
+    }
+}
+
+/// `WorldGen.cs:6833-6836` (`Main.netMode == 0`): after `LoadWorld`, a world
+/// whose `anglerWhoFinishedToday` already names this player has today's quest
+/// marked finished. The port's single-player collapse also sets
+/// `angler_quest_turned_in`, which the save uses to rebuild the name list, so
+/// the loaded hand-in survives the next save (D5-1).
+fn derive_angler_finished_from_list(world: &mut World, player_name: &str) {
+    if world
+        .angler_who_finished_today
+        .iter()
+        .any(|n| n == player_name)
+    {
+        world.angler_quest_finished = true;
+        world.angler_quest_turned_in = true;
+    }
+}
+
+/// `BannerSystem.Load`'s claimable half (`BannerSystem.cs:203-211`) — the
+/// sparse `(banner, count)` pairs `App.banners` restores from. A `.wld` reads
+/// the dense `claimableBanners` array the flags block handed the world
+/// (`World.banner_claimable`, L1-10); a `.trwld`/fresh world reads the native
+/// v18 side section.
+fn seeded_banner_claimable(world: &World, sections: &WorldSections) -> Vec<(i32, u16)> {
+    if sections.from_wld {
+        world
+            .banner_claimable
+            .iter()
+            .enumerate()
+            .filter_map(|(banner, &count)| (count != 0).then_some((banner as i32, count)))
+            .collect()
+    } else {
+        sections
+            .native
+            .banner_claimable
+            .iter()
+            .map(|b| (b.banner, b.count))
             .collect()
     }
 }
@@ -9059,6 +9100,27 @@ pub(crate) mod tr_hooks {
         // A `.trwld` world reads the native side section instead.
         sections.from_wld = false;
         assert_eq!(seeded_banner_kills(&world, &sections), vec![(1, 99)]);
+    }
+
+    /// D5-1 — `WorldGen.cs:6833-6836`: the loaded `anglerWhoFinishedToday`
+    /// list marks the quest finished for the named player; the SP collapse
+    /// also sets `angler_quest_turned_in` so the next save keeps the list.
+    #[test]
+    fn d5_1_the_loaded_angler_list_marks_the_quest_finished() {
+        let mut world = World::new("Angler".into(), 32, 32);
+        world.angler_who_finished_today = vec!["Steve".into()];
+        derive_angler_finished_from_list(&mut world, "Steve");
+        assert!(world.angler_quest_finished, "the named player finished today");
+        assert!(
+            world.angler_quest_turned_in,
+            "the SP collapse keeps the name across a save"
+        );
+        // A different character's name does not mark this player's quest.
+        let mut other = World::new("Angler".into(), 32, 32);
+        other.angler_who_finished_today = vec!["Alex".into()];
+        derive_angler_finished_from_list(&mut other, "Steve");
+        assert!(!other.angler_quest_finished);
+        assert!(!other.angler_quest_turned_in);
     }
 }
 

@@ -3109,3 +3109,8 @@ crates/tr-app/src/app/mod.rs|pub(crate) fn hud_ui_scale|K10-6 review P1 - the lo
 crates/tr-app/src/ui/mod.rs|Main.DrawPendingMouseText|K10-6 review P2 - the pending mouse-text tail cursor (drawn over tooltips/boss bar) plus the fancy-UI re-paint
 crates/tr-app/src/app/loop.rs|pub(crate) fn interface_space|e1 final confirm - the shared front/hud logical space the achievements overlay (front DrawMenu vs in-world IngameFancyUI) reads for click/scroll/goto
 crates/tr-app/src/map.rs|pub fn overlay_icon_scale|e1 final confirm - the style-2 icon num37 from the physical mapOverlayScale (C# *UIScale is the scaled batch), not the divided num5
+crates/tr-core/src/wld/sections/tile_entities.rs|fn read_dummies|D1-3/D2-1 - the legacy 116..121 dummies section codec (WorldFile.cs:1796-1805, LoadDummies:2874-2882)
+crates/tr-app/src/player_file.rs|fn d3_1_writing_a_plr_copies_the_previous_file_to_bak|D3-1 - the .plr .bak copy before the overwrite (Player.cs:54730-54733)
+crates/tr-core/src/map/file.rs|pub world_id: i32|D4-1 - the .map header's worldID slot is WorldId, not the truncated seed (MapHelper.cs:3053/3763)
+crates/tr-app/src/app/mod.rs|fn derive_angler_finished_from_list|D5-1 - anglerQuestFinished derives from the loaded anglerWhoFinishedToday list (WorldGen.cs:6833-6836)
+crates/tr-core/src/wld/sections/flags.rs|world.banner_claimable|D5-2/L1-10 - the claimable-banner pool round-trips through the .wld flags block (BannerSystem.cs:172-212)
