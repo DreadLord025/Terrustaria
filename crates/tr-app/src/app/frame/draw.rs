@@ -862,11 +862,18 @@ impl App {
                     let bg_zoom = App::forced_minimum_zoom((screen.x, screen.y));
                     let world_zoom = bg_zoom * *zoom;
                     let draw_cam = (*camera * world_zoom).round() / world_zoom;
-                    let water_style_now = crate::biome::calculate_water_style_with_fountain(
+                    let mut water_style_now = crate::biome::calculate_water_style_with_fountain(
                         world,
                         draw_cam,
                         self.scene_metrics.active_fountain_color,
                     );
+                    // `TR_WATER_STYLE=<n>`: the debug pin the tile pass and the
+                    // legacy engine already honour (`render/tiles.rs:666`,
+                    // `draw.rs:1628`) so A/B shots keep the light engine in
+                    // step with the pinned water pass.
+                    if let Some(n) = crate::env::water_style() {
+                        water_style_now = n.min(14);
+                    }
                     // `Main.waterStyle = Main.CalculateWaterStyle()`
                     // (`Main.cs:57475`): the STORED static the
                     // `TeleportEffect` style-5 arm reads (research/116
@@ -924,13 +931,13 @@ impl App {
                         air_light_decay: scene_state.air_light_decay,
                         solid_light_decay: scene_state.solid_light_decay,
                         // `SceneMetrics.PerspectivePlayer` buff flags
-                        // (`LightingEngine.cs:183-203`). blackout/headcovered
-                        // have no ported writers yet (see the legacy input
-                        // below), so they stay false.
+                        // (`LightingEngine.cs:183-203`). `blackout` is buff 80
+                        // and `headcovered` buff 163, both wired into the
+                        // player tick (`buff_frame_wiring.rs:380/384`).
                         night_vision: player.as_ref().is_some_and(|p| p.night_vision),
                         blind: player.as_ref().is_some_and(|p| p.blind),
-                        blackout: false,
-                        headcovered: false,
+                        blackout: player.as_ref().is_some_and(|p| p.blackout),
+                        headcovered: player.as_ref().is_some_and(|p| p.headcovered),
                     };
                     // S1-G-13 consumers: park the frame's ambient light
                     // parameters for the capture chunk render
@@ -1632,12 +1639,13 @@ impl App {
                             render_phases: self.gfx_quality.render_phases,
                             water_style: legacy_water_style as u8,
                             // NightOwl (buff 12) arms `nightVision` per tick
-                            // (`Player.cs:9999`, S1-E-7 wave A); blackout /
-                            // headcovered have no ported sources yet.
+                            // (`Player.cs:9999`, S1-E-7 wave A); `blackout` is
+                            // buff 80 and `headcovered` buff 163, both live in
+                            // the player tick (`buff_frame_wiring.rs:380/384`).
                             night_vision: player.as_ref().is_some_and(|p| p.night_vision),
                             blind: player.as_ref().is_some_and(|p| p.blind),
-                            blackout: false,
-                            headcovered: false,
+                            blackout: player.as_ref().is_some_and(|p| p.blackout),
+                            headcovered: player.as_ref().is_some_and(|p| p.headcovered),
                             game_paused: self.game_paused,
                             // `GameViewMatrix.Translation`
                             // (`SpriteViewMatrix.cs:149-153`): the zoom

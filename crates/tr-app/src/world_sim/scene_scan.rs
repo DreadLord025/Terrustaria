@@ -558,6 +558,10 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // manage calls read is the pre-update value — vanilla flips it at `:62`,
     // after `ApplyVisuals` inside `Update`.
     let skip = scene_state.skip_transitions;
+    // `Main.getGoodWorld` (`SceneState.cs:261`): the FTW seed gate.
+    scene_state.for_the_worthy = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     scene_state.update(&metrics);
     // M6-AUDIO-1: the SceneState blizzard loops' sound half
     // (`SceneState.cs:189-253`, inside `ApplyVisuals` — hence inside the
