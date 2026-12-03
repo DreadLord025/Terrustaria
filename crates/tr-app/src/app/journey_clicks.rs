@@ -203,14 +203,20 @@ impl App {
                 self.player.as_ref(),
                 self.active_player_difficulty(),
             );
+            let cols = j::grid_cols(l.list);
+            let view = l.list[3];
+            let max_view = j::grid_height(items.len(), cols).max(view);
+            // `UIList.DrawSelf` re-clamps every frame (`UIList.cs:130-137,
+            // 177-184` → `UIScrollbar.SetView`, `UIScrollbar.cs:72-78`): a
+            // filter tab or a search edit can shrink the list under a stale
+            // wheel/drag scroll, which would cull the whole grid (K7-2).
+            self.journey.scroll =
+                j::effective_scroll(items.len(), l.list, self.journey.scroll);
             if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
                 self.research.clear_newly_researched(items[i]);
             }
             if let Some(offset) = self.journey.scroll_drag {
                 if self.mine_down {
-                    let cols = j::grid_cols(l.list);
-                    let view = l.list[3];
-                    let max_view = j::grid_height(items.len(), cols).max(view);
                     self.journey.scroll = crate::ui::panel::scrollbar_drag_value(
                         l.scrollbar, view, max_view, offset, self.hud_pointer().y,
                     );
@@ -220,9 +226,6 @@ impl App {
             }
             // `UIScrollbar.DrawSelf`'s handle hover update (`:113-120`): the
             // truncated-pointer handle hit-test + the sound-12 edge.
-            let cols = j::grid_cols(l.list);
-            let view = l.list[3];
-            let max_view = j::grid_height(items.len(), cols).max(view);
             let (hover, edge) = crate::ui::panel::scrollbar_hover_tick(
                 l.scrollbar,
                 view,
@@ -629,6 +632,9 @@ impl App {
         if left {
             if let Some(i) = j::filter_hit(l, self.hud_pointer()) {
                 self.journey.filters.click(i);
+                // `UIList.DrawSelf`'s SetView clamp: the new filter shrinks
+                // the list under a possibly large wheel scroll (K7-2).
+                self.journey_reclamp_duplication_scroll(l);
                 self.audio.play("Menu_Tick");
                 self.ui_left_press = false;
                 return true;
@@ -1007,6 +1013,22 @@ impl App {
         );
     }
 
+    /// The per-frame `UIList.DrawSelf` clamp (`UIScrollbar.SetView`,
+    /// `UIList.cs:130-137,177-184` → `UIScrollbar.cs:72-78`) for the current
+    /// duplication contents — the filter-tab arm needs it before the next
+    /// tick (K7-2: shrink the list under a worn wheel scroll).
+    fn journey_reclamp_duplication_scroll(&mut self, l: &j::Layout) {
+        let items = j::grid_items(
+            &self.research,
+            &self.journey.filters,
+            &self.journey.search,
+            self.player.as_ref(),
+            self.active_player_difficulty(),
+        );
+        self.journey.scroll =
+            j::effective_scroll(items.len(), l.list, self.journey.scroll);
+    }
+
     /// The duplication grid's wheel scroll (`UIList.ScrollWheel`,
     /// `UIList.cs:107-114`: `ViewPosition -= ScrollWheelValue`). Returns
     /// true when the notch was consumed.
@@ -1314,6 +1336,54 @@ mod tests {
         assert_eq!(app.journey.scroll, 360.0);
         assert!(app.journey_wheel(10));
         assert_eq!(app.journey.scroll, 0.0, "clamped at the top");
+    }
+
+    /// K7-2: a filter tab shrinks the list under a stale wheel/drag scroll.
+    /// `UIList.DrawSelf` re-clamps via `SetView` every frame
+    /// (`UIList.cs:130-137,177-184` → `UIScrollbar.cs:72-78`); the click arm
+    /// must do it immediately or the grid culls every cell.
+    #[test]
+    fn the_filter_click_reclamps_the_duplication_scroll() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        for k in 0..200u16 {
+            app.research.register_sacrifice(k + 1, 100);
+        }
+        let l = lay(&app);
+        let total = j::grid_items(&app.research, &app.journey.filters, "", None, 3).len();
+        assert!(total > 90, "need a scrollable unfiltered grid, got {total}");
+        // A valid tail scroll for the unfiltered list.
+        app.journey.scroll = j::effective_scroll(total, l.list, 9999.0);
+        assert!(app.journey.scroll > 0.0);
+        // The tab that leaves the fewest items (data-driven, so the test does
+        // not pin a registry-dependent count).
+        let mut best = (0usize, usize::MAX);
+        for i in 0..11 {
+            let mut fb = app.journey.filters;
+            fb.click(i);
+            let n = j::grid_items(&app.research, &fb, "", None, 3).len();
+            if n < best.1 {
+                best = (i, n);
+            }
+        }
+        let (idx, narrowed) = best;
+        assert!(narrowed < total, "no filter narrows the seeded list");
+        app.mouse_pos = centre(crate::ui::crafting::filter_button_rect(
+            l.filter_strip,
+            idx,
+        ));
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(
+            app.journey.scroll,
+            j::effective_scroll(narrowed, l.list, 9999.0),
+            "the view clamps to the narrowed list's max"
+        );
+        // The surviving first cell is inside the visible list, not culled.
+        if narrowed > 0 {
+            let first = j::grid_cell(l.list, app.journey.scroll, 0);
+            assert!(first[1] < l.list[1] + l.list[3]);
+        }
     }
 
     // ---- W4-c24 phase 4: the weather / spawn-rate / difficulty sliders ------
