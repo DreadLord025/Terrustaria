@@ -666,9 +666,11 @@ mod tests {
     #[test]
     fn w4_g69_the_hardmode_v_reads_the_live_world_evil() {
         use tr_core::tile::{FLAG_ACTIVE, Tile};
-        // A seed whose high bit rolls CORRUPTION (`roll_crimson` false).
+        // The point is the V reads the LIVE `World.crimson` (the C#
+        // `GERunner` static), not a seed-derived roll — `roll_crimson` is the
+        // Random menu choice (now the C# Reset stream, A5-2/A10-3) and is
+        // irrelevant once the flavour is on the world.
         let seed: u64 = 0x00AB_CDEF_0123_4567;
-        assert!(!tr_core::worldgen::roll_crimson(seed));
         let grass_world = |crimson: bool| {
             let mut w = World::new("evil".into(), 400, 300);
             w.seed = seed;

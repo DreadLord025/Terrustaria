@@ -1437,6 +1437,36 @@ pub(crate) fn skyblock_deny_some_generation(opts: &GenOptions) -> bool {
     !m.contains(M::EXTRA_LIVING_TREES)
 }
 
+/// `WorldGen.cs:11786` — the Mount Caves gate
+/// `!Skyblock.denyAllGeneration && !SecretSeed.noSurface.Enabled &&
+/// !SecretSeed.surfaceIsDesert.Enabled` (A6-2). True = skip the pass (and its
+/// `mCaveX/mCaveY` anchors, which feed Mountain Caves / Webs).
+pub(crate) fn mount_caves_gate_closed(opts: &GenOptions) -> bool {
+    use crate::seeds::{MicroSeedFlags as M, SeedFlags};
+    opts.flags.contains(SeedFlags::SKYBLOCK)
+        || opts.micro_flags.contains(M::NO_SURFACE)
+        || opts.micro_flags.contains(M::SURFACE_IS_DESERT)
+}
+
+/// `WorldGen.cs:11860` — the Dirt Wall Backgrounds gate
+/// `!Skyblock.denyAllGeneration && !SecretSeed.noSurface.Enabled` (A6-3).
+/// True = skip the surface-band wall sweep.
+pub(crate) fn dirt_wall_backgrounds_gate_closed(opts: &GenOptions) -> bool {
+    use crate::seeds::{MicroSeedFlags as M, SeedFlags};
+    opts.flags.contains(SeedFlags::SKYBLOCK) || opts.micro_flags.contains(M::NO_SURFACE)
+}
+
+/// `WorldGen.cs:15169` — the Ocean Caves gate
+/// `!Skyblock.denyAllGeneration && !SecretSeed.roundLandmasses.Enabled &&
+/// !SecretSeed.noSurface.Enabled` (A6-4). True = skip the ocean-cave walk
+/// (its whole draw stream lives inside the C# `if`).
+pub(crate) fn ocean_caves_gate_closed(opts: &GenOptions) -> bool {
+    use crate::seeds::{MicroSeedFlags as M, SeedFlags};
+    opts.flags.contains(SeedFlags::SKYBLOCK)
+        || opts.micro_flags.contains(M::ROUND_LANDMASSES)
+        || opts.micro_flags.contains(M::NO_SURFACE)
+}
+
 /// The conditional-registration gate (`WorldGen.cs:14753-14755`): the
 /// `DitherSnakePass` is only `AddGenerationPass`ed when
 /// `SecretSeed.dualDungeons.Enabled` (and `!Skyblock.denyAllGeneration` — the
@@ -1620,22 +1650,23 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // `pass_rng("Mountain Caves")` stream; a no-op until d101's Mount
     // Caves producer writes the mCave anchors.
     step!("mountain caves", "Mountain Caves", step_mountain_caves),
-    // The vanilla Beaches + Gravitating Sand slots (`WorldGen.cs:14888`,
-    // `:15138`): after Dungeon (`:14757`) and before Create Ocean Caves
-    // (`:15167`) — the M5-OCEAN phase-2 insertion.
+    // The vanilla Beaches / Gems / Gravitating Sand slots (`WorldGen.cs:14888`,
+    // `:15050`, `:15138`): after Dungeon (`:14757`) and before Create Ocean
+    // Caves (`:15167`) — the M5-OCEAN phase-2 insertion. The C# order is
+    // Gems (`:15050`) BEFORE GravitatingSandCleanup (`:15138`, A6-6): the
+    // gem sand-edge slide (`:15114-15130`) moves the sand first, then the
+    // cleanup fills the falling-sand columns (`ResetToType`, `:15157`);
+    // running Gems after the fill would move the freshly filled sand and
+    // change the desert/ocean layout (the streams are isolated either way).
     step!("beaches", "Beaches", step_beaches),
+    // The vanilla Gems slot (`WorldGen.cs:15050`): own `pass_rng("Gems")`
+    // stream.
+    step!("gems", "Gems", step_gems),
     step!(
         "gravitating sand",
         "Gravitating Sand",
         step_gravitating_sand
     ),
-    // The vanilla Gems slot (`WorldGen.cs:15050`): the lane plan groups it
-    // after the port's `gravitating sand` step (the GravitatingSandCleanup
-    // `:15138`) and before `ocean caves` (`:15167`) — W4-d102 pass 5. (The
-    // C# anchor order is Gems `:15050` < sand cleanup `:15138`; the port's
-    // grouping keeps the sand family together, and the isolated stream
-    // makes the relative order RNG-neutral.) Own `pass_rng("Gems")` stream.
-    step!("gems", "Gems", step_gems),
     step!("ocean caves", "Create Ocean Caves", step_ocean_caves),
     // The vanilla Shimmer slot (`WorldGen.cs:15195`): immediately after
     // Create Ocean Caves (`:15167`), before Clean Up Dirt (`:15246`,
@@ -2733,10 +2764,16 @@ fn step_mount_caves(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `!Skyblock.denyAllGeneration && !noSurface && !surfaceIsDesert`
+    // (`WorldGen.cs:11786`, A6-2) — the predicate keeps the C# guard in one
+    // place; the anchors are skipped with the pass.
+    if mount_caves_gate_closed(opts) {
+        return;
+    }
     let layers = *gv.layers();
     passes1::pass_mount_caves(world, gv, &mut streams.pass_rng(), &layers);
 }
@@ -2747,10 +2784,15 @@ fn step_dirt_wall_backgrounds(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `!Skyblock.denyAllGeneration && !noSurface` (`WorldGen.cs:11860`,
+    // A6-3).
+    if dirt_wall_backgrounds_gate_closed(opts) {
+        return;
+    }
     let layers = *gv.layers();
     passes1::pass_dirt_wall_backgrounds(world, &mut streams.pass_rng(), &layers);
 }
@@ -3083,10 +3125,15 @@ fn step_ocean_caves(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `!Skyblock.denyAllGeneration && !roundLandmasses && !noSurface`
+    // (`WorldGen.cs:15169`, A6-4).
+    if ocean_caves_gate_closed(opts) {
+        return;
+    }
     // The faithful `WorldGen.oceanCave` walker (`WorldGen.cs:76452-76713`)
     // on its own fresh per-pass stream — the shape-level placeholder
     // (`biome_detail::pass_ocean_caves`) retired with this move. The stream
@@ -5660,6 +5707,10 @@ impl GenerationRunner {
         let width = opts.width.max(512);
         let height = opts.height.max(512);
         let mut world = World::new(opts.name.clone(), width, height);
+        // A5-3: the seed is live through the whole pass loop (`World::new`
+        // defaults it to 0). Keep the resumable runner identical to the
+        // one-shot entries.
+        world.seed = opts.seed;
         world.seeds = opts.flags;
         world.micro_seeds = opts.micro_flags;
         // `WorldGen.crimson` — the world evil type (W4-g69; the one-shot
@@ -5977,8 +6028,8 @@ mod tests {
                 "constant lava layer",
                 "mountain caves",
                 "beaches",
-                "gravitating sand",
                 "gems",
+                "gravitating sand",
                 "ocean caves",
                 "shimmer",
                 "clean up dirt",
@@ -6305,9 +6356,13 @@ mod tests {
         // W4-f24 B6: the gated dither snake sits between slush (W4-d102) and dungeon.
         assert_eq!(pos("dither snake"), pos("dungeon") - 1);
         assert_eq!(pos("dither snake"), pos("slush") + 1);
-        assert_eq!(pos("gravitating sand"), pos("beaches") + 1);
-        assert_eq!(names[pos("gravitating sand") + 1], "gems");
-        assert_eq!(names[pos("gems") + 1], "ocean caves");
+        assert_eq!(pos("gravitating sand"), pos("beaches") + 2);
+        // A6-6: C# order is Gems (`:15050`) BEFORE GravitatingSandCleanup
+        // (`:15138`), so the gem sand-edge slide moves the sand before the
+        // cleanup fills the falling-sand columns.
+        assert_eq!(names[pos("beaches") + 1], "gems");
+        assert_eq!(names[pos("gems") + 1], "gravitating sand");
+        assert_eq!(names[pos("gravitating sand") + 1], "ocean caves");
         // The vanilla chain carries the same relative order.
         let chain: Vec<&str> = VANILLA_CHAIN
             .iter()
@@ -6319,8 +6374,58 @@ mod tests {
         assert!(cpos("Ocean Sand") < cpos("Sand Patches"));
         assert!(cpos("Sand Patches") < cpos("Tunnels"));
         assert!(cpos("Dungeon") < cpos("Beaches"));
-        assert!(cpos("Beaches") < cpos("Gravitating Sand"));
+        assert!(cpos("Beaches") < cpos("Gems"));
+        assert!(cpos("Gems") < cpos("Gravitating Sand"));
         assert!(cpos("Gravitating Sand") < cpos("Create Ocean Caves"));
+    }
+
+    /// A6-2/A6-3/A6-4: the three seed-gated passes' C# guards
+    /// (`WorldGen.cs:11786`, `:11860`, `:15169`) — skyblock always closes,
+    /// and the listed micro seeds close their pass. Red-before: the port
+    /// only pruned these on SKYBLOCK, so a `noSurface`/`surfaceIsDesert`/
+    /// `roundLandmasses` world still ran them.
+    #[test]
+    fn a6_gates_close_for_their_micro_seeds() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags};
+
+        let classic = GenOptions::default();
+        assert!(!mount_caves_gate_closed(&classic));
+        assert!(!dirt_wall_backgrounds_gate_closed(&classic));
+        assert!(!ocean_caves_gate_closed(&classic));
+
+        // Skyblock (`WorldGen.cs:3131` denyAllGeneration).
+        let sky = GenOptions {
+            flags: SeedFlags::from(SeedFlags::SKYBLOCK),
+            ..Default::default()
+        };
+        assert!(mount_caves_gate_closed(&sky));
+        assert!(dirt_wall_backgrounds_gate_closed(&sky));
+        assert!(ocean_caves_gate_closed(&sky));
+
+        // Mount Caves: `!noSurface && !surfaceIsDesert`.
+        let mount_ns = GenOptions {
+            micro_flags: M::from(M::NO_SURFACE),
+            ..Default::default()
+        };
+        assert!(mount_caves_gate_closed(&mount_ns));
+        let mount_desert = GenOptions {
+            micro_flags: M::from(M::SURFACE_IS_DESERT),
+            ..Default::default()
+        };
+        assert!(mount_caves_gate_closed(&mount_desert));
+        // Dirt Wall Backgrounds: `!noSurface` only.
+        assert!(dirt_wall_backgrounds_gate_closed(&mount_ns));
+        assert!(!dirt_wall_backgrounds_gate_closed(&mount_desert));
+
+        // Ocean Caves: `!roundLandmasses && !noSurface`.
+        let round = GenOptions {
+            micro_flags: M::from(M::ROUND_LANDMASSES),
+            ..Default::default()
+        };
+        assert!(ocean_caves_gate_closed(&round));
+        assert!(ocean_caves_gate_closed(&mount_ns));
+        // The desert flag alone does NOT close Ocean Caves.
+        assert!(!ocean_caves_gate_closed(&mount_desert));
     }
 
     /// DW-4.4 / M5-TEMPLE: the late steps sit in their vanilla positions тАФ
@@ -6874,6 +6979,13 @@ mod tests {
         let direct = super::super::generate(&opts);
         let mut via_pipeline =
             World::new(opts.name.clone(), opts.width.max(512), opts.height.max(512));
+        // Mirror `generate_with_chest_stock`'s boot exactly (A5-3: the seed
+        // is live through the pass loop, and the flag fields ride the world).
+        via_pipeline.seed = opts.seed;
+        via_pipeline.seeds = opts.flags;
+        via_pipeline.micro_seeds = opts.micro_flags;
+        via_pipeline.crimson = opts.crimson;
+        via_pipeline.game_mode = opts.game_mode;
         boot_statics(&mut via_pipeline);
         let noise = Noise { seed: opts.seed };
         let config = WorldGenConfig::parse();

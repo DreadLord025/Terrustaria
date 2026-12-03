@@ -71,9 +71,11 @@ fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bo
 
 /// `SecretSeed.Variations.errorWorldAdjustment(double)`
 /// (`WorldGen.cs:329-336`) — `< 1` active seeds returns 4, else
-/// `(int)(value * ((count + 3) / 4))` (integer division).
-pub(crate) fn error_world_adjustment(value: f64, micro: MicroSeedFlags, classic: SeedFlags) -> i32 {
-    let count = active_secret_seed_count(micro, classic);
+/// `(int)(value * ((count + 3) / 4))` (integer division). The count is the
+/// micro-only `activeSecretSeedCount` (A5-1/A10-4), so the classic flags a
+/// world carries never scale this ladder.
+pub(crate) fn error_world_adjustment(value: f64, micro: MicroSeedFlags) -> i32 {
+    let count = active_secret_seed_count(micro);
     if count < 1 {
         return 4;
     }
@@ -162,7 +164,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
     let max_x = world.width;
     let max_y = world.height;
     let skyblock = flags.contains(SeedFlags::SKYBLOCK);
-    let adj = error_world_adjustment(1.0, micro, flags);
+    let adj = error_world_adjustment(1.0, micro);
     // `:1098-1117`: the random-block replacement loop.
     let mut num3 = max_x * 10 / adj;
     if skyblock {
@@ -360,7 +362,7 @@ pub(crate) fn do_poo_everywhere(
 ) {
     let num = 40;
     let mut count = ((world.width * world.height) as f64 * 0.0002) as i32;
-    let mut div = (2 + active_secret_seed_count(micro, flags)) as i32 / 3;
+    let mut div = (2 + active_secret_seed_count(micro)) as i32 / 3;
     if div < 1 {
         div = 1;
     }
@@ -528,11 +530,10 @@ mod tests {
     #[test]
     fn w4_f24_error_world_adjustment_ladder() {
         let none = MicroSeedFlags::none();
-        let classic = SeedFlags::none();
-        assert_eq!(error_world_adjustment(1.0, none, classic), 4);
+        assert_eq!(error_world_adjustment(1.0, none), 4);
         // One micro-seed: (1+3)/4 = 1.
         let one = MicroSeedFlags::from(MicroSeedFlags::POO_EVERYWHERE);
-        assert_eq!(error_world_adjustment(1.0, one, classic), 1);
+        assert_eq!(error_world_adjustment(1.0, one), 1);
         // Five micro-seeds: (5+3)/4 = 2.
         let five = MicroSeedFlags::from(
             MicroSeedFlags::POO_EVERYWHERE
@@ -541,7 +542,12 @@ mod tests {
                 | MicroSeedFlags::EXTRA_LIQUID
                 | MicroSeedFlags::RANDOM_SPAWN,
         );
-        assert_eq!(error_world_adjustment(1.0, five, classic), 2);
+        assert_eq!(error_world_adjustment(1.0, five), 2);
+        // A5-1/A10-4 red-before: the retired classic-flag argument counted
+        // the nine `WorldSeedOption_*` bits, so `one` + all classic flags
+        // scaled to 3 (count 9 → (9+3)/4). C# `activeSecretSeedCount` is
+        // micro-only, so the ladder stays at 1.
+        assert_eq!(active_secret_seed_count(one), 1);
     }
 
     /// `DoErrorWorldGetRandomBlock` never returns a solidTop/frameImportant/

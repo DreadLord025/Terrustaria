@@ -457,7 +457,7 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
     let mut num2 = rng.range(5, 17);
     let micro = world.micro_seeds;
     if micro.contains(crate::seeds::MicroSeedFlags::ERROR_WORLD) {
-        let active = crate::seeds::active_secret_seed_count(micro, world.seeds);
+        let active = crate::seeds::active_secret_seed_count(micro);
         // `Variations.errorWorldAdjustment(3.0)` (`:329-336`).
         let adj = if active < 1 { 4 } else { (3.0 * ((active + 3) / 4) as f64) as i32 };
         if rng.next(adj) == 0 {
@@ -780,7 +780,7 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
     {
-        let active = crate::seeds::active_secret_seed_count(world.micro_seeds, world.seeds);
+        let active = crate::seeds::active_secret_seed_count(world.micro_seeds);
         // `Variations.errorWorldAdjustment(2.0)` (`WorldGen.cs:329-336`).
         let adj = if active < 1 { 4 } else { (2.0 * ((active + 3) / 4) as f64) as i32 };
         if rng.next(adj) == 0 {

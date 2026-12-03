@@ -131,10 +131,61 @@ impl Default for GenOptions {
 }
 
 /// The world's evil flavour roll for the `_optionEvil = Random` choice —
-/// the C# menu rolls `WorldGen.crimson` from the seed; the port derives it
-/// deterministically from the seed's high bit.
-pub fn roll_crimson(seed: u64) -> bool {
-    (seed >> 56) & 1 == 1
+/// `WorldGen.Reset`'s `WorldGen.crimson = WorldGen.genRand.Next(2) == 0`
+/// (`WorldGen.cs:11305`). `Main.rand` is `new UnifiedRandom(seed)`
+/// (`:11144`); by `:11305` it has consumed the Reset draws `jungleHut`
+/// (`:11167`), `crimsonLeft` (`:11216`), `RandomizeWeather` (`:11229`), the
+/// hell-chest shuffle (`:11252-11258`), the slime-rain (`:11260`), the
+/// cloud-background (`:11265`) and the ore-tier (`:11274-11296`) rolls.
+/// Replaying that exact sequence through the same Knuth `UnifiedRandom` the
+/// pipeline runs, seeded with the C# `int` seed, makes the Random evil match
+/// vanilla's `Next(2) == 0` for the seed instead of a fixed bit.
+///
+/// A5-2/A10-3: the retired `(seed >> 56) & 1` stand-in read bit 56 of the
+/// zero-extended 32-bit seed (`seed_value`'s `as u32 as u64`), so it was
+/// constant `false` and every Random-evil world was Corruption.
+pub fn roll_crimson(seed: u64, flags: crate::seeds::SeedFlags) -> bool {
+    use crate::seeds::SeedFlags;
+    let mut rand = crate::UnifiedRandom::new(seed as i32);
+    // `:11167` `GenVars.jungleHut = (ushort)genRand.Next(5)`.
+    let _ = rand.next_range(0, 5);
+    // `:11216` `GenVars.crimsonLeft = genRand.Next(2) != 0`.
+    let _ = rand.next_range(0, 2);
+    // `:11229` `RandomizeWeather`: `numClouds = genRand.Next(10, 200)`, then
+    // `while (windSpeedCurrent == 0f) windSpeedCurrent = genRand.NextFloat()
+    // * 0.35f * (float)(genRand.Next(2) * 2 - 1);` — the loop draws
+    // `NextFloat()` + `Next(2)` per iteration.
+    let _ = rand.next_range(10, 200);
+    loop {
+        let speed =
+            rand.next_float() * 0.35 * ((rand.next_range(0, 2) * 2 - 1) as f32);
+        if speed != 0.0 {
+            break;
+        }
+    }
+    // `:11252-11258` the hell-chest pick-and-remove: `Next(5)`, `Next(4)`, …
+    // `Next(1)` (the list shrinks by one each pass).
+    for n in (1..=5).rev() {
+        let _ = rand.next_range(0, n);
+    }
+    // `:11260` `Main.slimeRainTime = -genRand.Next(86400*2, 86400*3)`.
+    let _ = rand.next_range(172_800, 259_200);
+    // `:11265` `Main.cloudBGActive = -genRand.Next(8640, 86400)`.
+    let _ = rand.next_range(8_640, 86_400);
+    // `:11274` copper tier `genRand.Next(2)`.
+    let _ = rand.next_range(0, 2);
+    // `:11280` iron tier — the draw is inside `(!dontStarve || drunk) && …`.
+    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
+        let _ = rand.next_range(0, 2);
+    }
+    // `:11286` silver tier `genRand.Next(2)`.
+    let _ = rand.next_range(0, 2);
+    // `:11292` gold tier — same gate as the iron draw.
+    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
+        let _ = rand.next_range(0, 2);
+    }
+    // `:11305` `WorldGen.crimson = genRand.Next(2) == 0`.
+    rand.next_range(0, 2) == 0
 }
 
 /// The vanilla tile/wall ids the generator paints with.
@@ -188,6 +239,13 @@ pub fn generate_with_progress<'a>(
     let width = opts.width.max(512);
     let height = opts.height.max(512);
     let mut world = World::new(opts.name.clone(), width, height);
+    // A5-3: the C# `Main.ActiveWorldFileData.Seed` is live for the whole
+    // generation (`WorldFileData.SetSeed` runs before `Reset`), so every
+    // pass that keys off the world seed (the desert hive `DesertHive.cs:226`,
+    // the granite stalactites `GraniteBiome.cs:298`, the final `LiquidCheck`
+    // `WorldGen.cs:22472`) reads the real seed. `World::new` defaults it to
+    // 0; set it before any step applies (the app used to stamp it after).
+    world.seed = opts.seed;
     world.seeds = opts.flags;
     world.micro_seeds = opts.micro_flags;
     // `WorldGen.crimson` — the world evil type the passes generate with
@@ -225,6 +283,9 @@ pub fn generate_with_chest_stock<'a>(
     let width = opts.width.max(512);
     let height = opts.height.max(512);
     let mut world = World::new(opts.name.clone(), width, height);
+    // A5-3: stamp the real seed before any pass applies (C#
+    // `Main.ActiveWorldFileData.Seed` is live through `Reset`/the pass loop).
+    world.seed = opts.seed;
     // The seed flags ride the generated world so the runtime readers (the
     // loot/fishing/variant/wind conditions, the save layers) see the same
     // special-world identity the passes generated with.
@@ -1567,5 +1628,80 @@ mod tests {
         // A terminal result is sticky.
         assert_eq!(runner.advance(Some(&mut hook), None), pipeline::GenStep::Aborted);
         assert_eq!(hook.steps.len(), 2, "no further step applied");
+    }
+
+    /// A direct transcription of `WorldGen.Reset`'s draw walk up to
+    /// `WorldGen.crimson` (`WorldGen.cs:11144..11305`) — the oracle
+    /// [`roll_crimson`] must replay (same `UnifiedRandom`, same order, same
+    /// conditional ore draws).
+    fn reset_walk_to_crimson(seed: i32, dont_starve: bool, drunk: bool) -> bool {
+        let mut r = crate::UnifiedRandom::new(seed);
+        let _ = r.next_range(0, 5); // `:11167` jungleHut
+        let _ = r.next_range(0, 2); // `:11216` crimsonLeft
+        let _ = r.next_range(10, 200); // `:11229` RandomizeWeather numClouds
+        loop {
+            let v = r.next_float() * 0.35 * ((r.next_range(0, 2) * 2 - 1) as f32);
+            if v != 0.0 {
+                break;
+            }
+        }
+        for n in (1..=5).rev() {
+            let _ = r.next_range(0, n); // `:11252-11258` hell-chest shuffle
+        }
+        let _ = r.next_range(172_800, 259_200); // `:11260` slime rain
+        let _ = r.next_range(8_640, 86_400); // `:11265` cloud bg
+        let _ = r.next_range(0, 2); // `:11274` copper
+        if !dont_starve || drunk {
+            let _ = r.next_range(0, 2); // `:11280` iron
+        }
+        let _ = r.next_range(0, 2); // `:11286` silver
+        if !dont_starve || drunk {
+            let _ = r.next_range(0, 2); // `:11292` gold
+        }
+        r.next_range(0, 2) == 0 // `:11305`
+    }
+
+    /// A5-2/A10-3: the Random evil is `genRand.Next(2) == 0` over the
+    /// `UnifiedRandom(seed)` stream after the Reset draws — seed-dependent,
+    /// not the retired constant-false high-bit. Red-before: every app seed
+    /// (`translate_seed` → non-negative i32, zero-extended) yielded
+    /// `roll_crimson == false`, so no world was ever crimson.
+    #[test]
+    fn a5_2_a10_3_roll_crimson_replays_the_reset_stream() {
+        use crate::seeds::SeedFlags;
+        let none = SeedFlags::none();
+        let mut seen_true = false;
+        let mut seen_false = false;
+        let mut starve_sensitive = false;
+        let starve = SeedFlags::from(SeedFlags::DONT_STARVE);
+        for seed in 1..=200i32 {
+            let got = roll_crimson(seed as u64, none);
+            assert_eq!(
+                got,
+                reset_walk_to_crimson(seed, false, false),
+                "seed {seed} must match the C# Reset walk"
+            );
+            seen_true |= got;
+            seen_false |= !got;
+            if roll_crimson(seed as u64, starve) != got {
+                starve_sensitive = true;
+            }
+        }
+        assert!(seen_true, "some seeds roll crimson");
+        assert!(seen_false, "some seeds roll corruption");
+        assert!(
+            starve_sensitive,
+            "the dont-starve conditional ore draws shift the stream"
+        );
+
+        // The drunk override makes both conditional ore draws run.
+        let drunk = SeedFlags::from(SeedFlags::DONT_STARVE | SeedFlags::DRUNK);
+        for seed in [1i32, 7, 42, 91] {
+            assert_eq!(
+                roll_crimson(seed as u64, drunk),
+                reset_walk_to_crimson(seed, true, true),
+                "seed {seed} drunk walk"
+            );
+        }
     }
 }

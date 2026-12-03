@@ -628,7 +628,7 @@ fn flood_cloud_walls_bbox(world: &mut World, bounds: (i32, i32, i32, i32)) {
 /// `< 1` active seeds → 4, else `(int)(value * ((count + 3) / 4))` — the
 /// C#'s INTEGER division inside the cast.
 pub(crate) fn error_world_adjustment(value: f64, world: &World) -> i32 {
-    let count = crate::seeds::active_secret_seed_count(world.micro_seeds, world.seeds);
+    let count = crate::seeds::active_secret_seed_count(world.micro_seeds);
     if count < 1 {
         return 4;
     }
@@ -677,7 +677,7 @@ fn extra_floating_islands_reduced_amount(world: &World) -> bool {
     if !world
         .micro_seeds
         .contains(MicroSeedFlags::EXTRA_FLOATING_ISLANDS)
-        || crate::seeds::active_secret_seed_count(world.micro_seeds, world.seeds) < 6
+        || crate::seeds::active_secret_seed_count(world.micro_seeds) < 6
     {
         world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE)
     } else {
@@ -1694,7 +1694,7 @@ mod tests {
             | MicroSeedFlags::RANDOM_SPAWN
             | MicroSeedFlags::ADD_TELEPORTERS;
         assert_eq!(
-            crate::seeds::active_secret_seed_count(crowded.micro_seeds, crowded.seeds),
+            crate::seeds::active_secret_seed_count(crowded.micro_seeds),
             6
         );
         let mut gv2 = gv_with_lakes(4200);

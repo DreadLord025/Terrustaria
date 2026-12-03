@@ -162,7 +162,7 @@ impl WorldGenJob {
         let crimson = match draft.evil {
             1 => false,
             2 => true,
-            _ => tr_core::worldgen::roll_crimson(seed),
+            _ => tr_core::worldgen::roll_crimson(seed, flags),
         };
         let opts = tr_core::worldgen::GenOptions {
             name: name.clone(),

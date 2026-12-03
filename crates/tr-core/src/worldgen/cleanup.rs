@@ -1338,7 +1338,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     if opts.micro_flags.contains(MicroSeedFlags::SURFACE_IS_DESERT)
         && !opts.micro_flags.contains(MicroSeedFlags::NO_SURFACE)
     {
-        let active = crate::seeds::active_secret_seed_count(opts.micro_flags, opts.flags);
+        let active = crate::seeds::active_secret_seed_count(opts.micro_flags);
         super::micro_surface::surface_is_desert(
             world,
             &mut fc_rng,

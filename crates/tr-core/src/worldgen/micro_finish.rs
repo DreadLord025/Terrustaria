@@ -13,7 +13,8 @@
 //! The `Variations` gates (`WorldGen.cs:43-337`) are the derived
 //! predicates below — none of them is a stored flag, they read the seed
 //! flags plus `activeSecretSeedCount`, which the port computes with
-//! [`active_secret_seed_count`] (the classic flags count too).
+//! [`active_secret_seed_count`] (micro objects only; the classic
+//! `WorldSeedOption_*` registry never touches the C# counter — A5-1/A10-4).
 //!
 //! Deviations: the chest rows the C# adds inside these passes (echo's
 //! 1-in-25 item 4409, the frozen finish's Present 1869, the portal-gun
@@ -27,7 +28,7 @@ use crate::world::World;
 use super::noise::Rng;
 use super::pipeline::Streams;
 use super::GenOptions;
-use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
+use crate::seeds::{MicroSeedFlags, active_secret_seed_count};
 
 /// The `FinalizeSecretSeeds` paint/coat/trap arms, in the C#'s dispatch
 /// order (`WorldGen.cs:639-662`: echo and illuminant first, then gray,
@@ -36,7 +37,7 @@ use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 /// sweep runs inside the spider pass (its host), so both orderings hold.
 pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
-    let count = active_secret_seed_count(micro, opts.flags);
+    let count = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::ACTUALLY_NO_TRAPS) {
         actually_no_traps(world, rng, micro, count);
     }
@@ -71,19 +72,12 @@ fn gray_just_the_surface(micro: MicroSeedFlags) -> bool {
 /// `Variations.paintEverythingGrayJustTreasure` (`:61-71`) — the ore/gem/178
 /// subset when ≥ 4 secrets are active.
 fn gray_just_treasure(micro: MicroSeedFlags) -> bool {
-    gray_just_treasure_count(micro, active_secret_seed_count(micro, micro_classic_of(micro)))
+    gray_just_treasure_count(micro, active_secret_seed_count(micro))
 }
 
 /// The same member with the caller's count (the dispatch computes it once).
 fn gray_just_treasure_count(micro: MicroSeedFlags, count: u32) -> bool {
     micro.contains(MicroSeedFlags::PAINT_EVERYTHING_GRAY) && count >= 4
-}
-
-/// The classic flags a world carries — the `Variations` count's other half.
-/// The sweeps run at worldgen time, where the world itself carries them.
-fn micro_classic_of(micro: MicroSeedFlags) -> SeedFlags {
-    let _ = micro;
-    SeedFlags::none()
 }
 
 /// `Variations.paintEverythingGrayUseWhite` (`:73-83`).

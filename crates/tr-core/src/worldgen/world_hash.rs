@@ -1060,7 +1060,13 @@ mod tests {
     // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
     // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
     // and the new width draws, never run.
-    const SEED42_512: u32 = 3613081019;
+    // a-seeds-p1 (A5-3/A6-6): the generation-time `world.seed` is now the
+    // real seed instead of `World::new`'s 0, so every seed-keyed pass (the
+    // desert hive `DesertHive.cs:226`, the granite stalactites
+    // `GraniteBiome.cs:298`, the final `LiquidCheck` `WorldGen.cs:22472`)
+    // runs with the actual seed; the Gems → GravitatingSand order swap
+    // (A6-6) also moves the sand. Old -> new: 3613081019 -> 1503847669.
+    const SEED42_512: u32 = 1503847669;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1738,7 +1744,11 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
-    const DEFAULT_WORLD: u32 = 263777136;
+    // a-seeds-p1 (A5-3/A6-6): the generation-time `world.seed` is live (the
+    // desert-hive/granite/final-cleanup seed-keyed passes) and the Gems →
+    // GravitatingSand order swap moves the sand — see the SEED42_512 note
+    // above. Old -> new: 263777136 -> 2016108298.
+    const DEFAULT_WORLD: u32 = 2016108298;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
