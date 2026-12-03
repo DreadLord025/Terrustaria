@@ -108,6 +108,11 @@ impl GfxQuality {
         self.max_dust_to_draw = max_dust;
         // `:17075` — `Gore.goreTime`.
         self.gore_time = (600.0 * self.quality) as i32;
+        // J8-1: the pool's static (`Gore.goreTime`) — the value `NewGore`'s
+        // sticky/timeLeft chain and its 411-430 `goreTime == 0` arm read
+        // (`Gore.cs:1341-1359`, `:1415-1420`, `:1439`). C# writes the field
+        // every update (`Main.cs:17075`); the port's pool must follow.
+        app.gore.gore_time = self.gore_time;
         // `:17077-17091` — the liquid budgets (the runtime pair S1-A-8 walks).
         app.liquids.set_cycles((17.0 - 10.0 * self.quality) as usize);
         let max_liquid = app.liquids.max_active();
@@ -172,6 +177,7 @@ mod tests {
         );
         assert_eq!(gfx.render_phases, 4, "the >= 0.8 phases (`:17085-17101`)");
         assert_eq!(gfx.gore_time, 600);
+        assert_eq!(app.gore.gore_time, 600, "J8-1: the pool static follows");
         assert_eq!(gfx.map_time_max, 0, "the map refresh lives above 0.8");
 
         app.settings.quality = 2;
@@ -189,6 +195,7 @@ mod tests {
         );
         assert_eq!(gfx.render_phases, 6, "the 0.4..0.6 phases");
         assert_eq!(gfx.gore_time, 300);
+        assert_eq!(app.gore.gore_time, 300);
         // `mapTimeMax` is the per-second block's own product (`:16995-17000`)
         // — the qaStyle arms do not touch it; the adaptive test below pins
         // the formula through `count_frame`.
@@ -206,6 +213,50 @@ mod tests {
         );
         assert_eq!(gfx.render_phases, 8, "the < 0.2 phases");
         assert_eq!(gfx.gore_time, 0);
+        assert_eq!(app.gore.gore_time, 0, "J8-1: q=0 → goreTime 0");
+    }
+
+    /// J8-1 — `Main.cs:17075` `Gore.goreTime = (int)(600f * gfxQuality)`
+    /// feeds `NewGore` (`Gore.cs:1341-1359`, `:1415-1420`, `:1439`). The
+    /// behavioural witness: after `apply`, the pool's static is the new
+    /// value, the `goreTime == 0` spawn arm makes the gore NON-sticky, and a
+    /// half-quality tick writes `timeLeft = 300` into the sticky chain.
+    #[test]
+    fn j8_1_the_pool_static_drives_the_spawn_chain() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut gfx = GfxQuality::default();
+        app.settings.quality = 3; // q = 0 → goreTime 0
+        gfx.apply(&mut app);
+        assert_eq!(app.gore.gore_time, 0, ":17075 at q=0");
+        let mut rng = tr_core::UnifiedRandom::new(11);
+        let n = app.gore.new_gore(
+            &mut rng,
+            &app.world,
+            glam::Vec2::new(16.0, 16.0),
+            glam::Vec2::ZERO,
+            1,
+            1.0,
+        );
+        assert_ne!(n, tr_core::gore::GORE_SENTINEL);
+        assert!(
+            !app.gore.slot(n).sticky,
+            "the `goreTime == 0` arm (`Gore.cs:1341-1344`) runs"
+        );
+        app.gore.slot_mut(n).active = false;
+        app.settings.quality = 2; // q = 0.5 → goreTime 300
+        gfx.apply(&mut app);
+        assert_eq!(app.gore.gore_time, 300, ":17075 at q=0.5");
+        let mut rng2 = tr_core::UnifiedRandom::new(12);
+        let n2 = app.gore.new_gore(
+            &mut rng2,
+            &app.world,
+            glam::Vec2::new(16.0, 16.0),
+            glam::Vec2::ZERO,
+            1,
+            1.0,
+        );
+        assert!(app.gore.slot(n2).sticky, "the sticky chain (`:1350-1354`)");
+        assert_eq!(app.gore.slot(n2).time_left, 300, "`timeLeft = goreTime`");
     }
 
     /// S1-B-6 — the adaptive loop (`Main.cs:16965-17001`): 60 fps climbs

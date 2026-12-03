@@ -523,6 +523,19 @@ impl App {
             let ctx = self.spawn_ctx();
             let rng = self.rngs.stream(crate::app::RngKey::UpdateGores);
             let wind_for_visuals = self.wind.speed_current;
+            // J8-2: the player-rect probe (`Gore.cs:794-806`, `:850-864`)
+            // reads the live player box/velocity at the UpdateGores position;
+            // snapshot it before the mutable borrows.
+            let player_rect = self.player.as_ref().filter(|p| !p.dead).map(|p| {
+                crate::gore_seam::GorePlayerRect {
+                    x: p.x,
+                    y: p.y,
+                    width: p.width,
+                    height: p.height,
+                    vx: p.vx,
+                    vy: p.vy,
+                }
+            });
             // W4-d79 PITCH SEAL — the case-39 Drip seam: the pool draws
             // the `Next(2)` style argument and the façade's pitch draw on
             // the SAME `UpdateGores` stream, at the C# statement position
@@ -536,7 +549,7 @@ impl App {
             self.gore.update(
                 rng,
                 &self.world,
-                &crate::gore_seam::AppGoreCollision,
+                &crate::gore_seam::AppGoreCollision { player: player_rect },
                 wind_for_visuals,
                 &mut sound,
                 Some((dust, &ctx)),

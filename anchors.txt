@@ -3129,3 +3129,7 @@ crates/tr-app/src/render/entities.rs|pub(crate) enum NpcDrawPass|J3-4 - the NPC 
 crates/tr-app/src/render/tiles.rs|draw_phase("npcs_moon_moon")|J3-4 - the MoonMoon cache before the walls (Main.cs:63271)
 crates/tr-app/src/render/tiles.rs|draw_phase("npcs_behind_non_solid")|J3-4 - the BehindNonSolidTiles cache for 548 (Main.cs:63279)
 crates/tr-app/src/render/wire_kite.rs|let mut num246 = 0.0f32|J9-1 - the wire-kite ghost channel-mix counter starts at 0 (Main.cs:31632)
+
+crates/tr-app/src/world_sim/gfx_quality.rs|app.gore.gore_time = self.gore_time;|J8-1 - the goreTime static follows gfxQuality every update (Main.cs:17075): 0 at q=0, 300 at 0.5, 600 at 1; drives NewGore's sticky/timeLeft chain and the goreTime==0 spawn arm
+crates/tr-core/src/gore.rs|fn loaded_probe_box|J8-2 - the recovered per-tick dust bursts and their probes: 411-430 pages (Gore.cs:883-911) with the player/solid kill gate (:850-864), SpecialAI-2 (:825-841) with its player probe (:794-806), and the 1218 coin sparkle (:744-747), all on the UpdateGores stage stream
+crates/tr-app/src/gore_seam.rs|fn player_rect_probe|J8-2 - the App player-rect probe (XNA Rectangle.Intersects, velocity.Length as num19) and the pages solid probe (Collision.SolidCollision, Collision.cs:2700-2734)
