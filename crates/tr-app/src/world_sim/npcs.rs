@@ -9394,36 +9394,43 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             app.local_id as u8,
         );
     }
-    // fix15 H33 — the boss retreat when no LIVING player remains. Each
-    // boss AI's invalid/dead-target arm lowers `timeLeft` through
-    // `EncourageDespawn` (King Slime `:43150-43174`, Eye of Cthulhu
-    // `:20071-20074`, the Empress case 1 `:46090-46098`/case 13
-    // `:46844-46917`); the port mirrors that at the `CheckActive` seam
-    // (`:77894-77999`) for every boss kind so an event/debug-spawned boss
-    // cannot outlive the only player. The nearest-living-player target is
-    // the `TargetClosest` gate (`:77658-77664` skips `dead`/inactive
-    // slots); with a living player this pass does nothing.
-    let any_living_player = app.player.as_ref().is_some_and(|p| !p.dead)
-        || app.remote_players.values().any(|p| p.hp > 0);
-    if !any_living_player {
-        for n in app.npcs.iter_mut() {
-            // The King Slime and the Empress run their own faithful retreat
-            // arms (the shrink/teleport `:43150-43174`, the alpha fade
-            // `:46844-46917`) — a blanket timer shortens those animations.
-            if n.kind.is_boss_kind()
-                && n.hp > 0
-                && !matches!(n.kind, NpcKind::KingSlime | NpcKind::EmpressOfLight)
-            {
-                n.encourage_despawn(10);
-            }
-        }
+    // I5-4: there is deliberately NO blanket boss retreat here. The C#
+    // `CheckActive` player loop tests `Main.player[i].active` (`:77906`),
+    // which stays true while the player is dead, so the remaining bosses
+    // keep fighting through the respawn timer; only the handful of AIs with
+    // an explicit `Main.player[target].dead` arm (King Slime
+    // `:43150-43174`, Eye of Cthulhu `:20071-20074`, the Empress
+    // `:46844-46917`) encourage their own despawn. The old fix15 `H33`
+    // pass armed `EncourageDespawn(10)` on every other boss and killed it
+    // ~10 ticks after the only player died - a P1 behaviour break.
+    //
+    // `NPC.cs:77904-77938` + `:77986-77999`: the `CheckActive` player loop
+    // reads every ACTIVE player (dead does not clear `active`), refreshes
+    // `timeLeft` to `activeTime` while the NPC-centred screen rect
+    // intersects that player's hitbox, then decrements. The local player is
+    // always passed (dead included - I5-4); the peers follow their net
+    // position.
+    let mut player_hitboxes: Vec<(f32, f32, f32, f32)> =
+        Vec::with_capacity(1 + app.remote_players.len());
+    if let Some(p) = app.player.as_ref() {
+        player_hitboxes.push((p.x, p.y, p.width, p.height));
     }
-    // `NPC.cs:77986-77996`: `this.timeLeft--` once per NPC update, and
-    // `timeLeft <= 0` deactivates it — no distance gate. The aiStyle-4
-    // day/dead arm (`:20071-20074`) is the only writer so far, so this is the
-    // Eye of Cthulhu leaving 10 ticks after dawn.
+    for p in app.remote_players.values() {
+        player_hitboxes.push((p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+    }
+    // `npcsFoundForCheckActive` (`NPC.cs:7223-7246`): the two dynamic
+    // `DoesntDespawnToInactivity` arms read the live Destroyer segment
+    // (134) and the Stardust Dragon head (548) flags.
+    let found_134 = app
+        .npcs
+        .iter()
+        .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 134);
+    let found_548 = app
+        .npcs
+        .iter()
+        .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 548);
     for n in app.npcs.iter_mut() {
-        n.tick_despawn();
+        n.tick_despawn(Some(&player_hitboxes), found_134, found_548);
     }
     app.npcs.retain(|n| !n.despawn_expired());
     // W4-e26 — `NPC.CheckActive`'s ladybug window (`NPC.cs:77930-77938`):
@@ -12273,7 +12280,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.spawn_no_cycle = false; // the latch is consumed by one call
         spawned = spawn;
     }
-    if let Some(n) = spawned {
+    if let Some(mut n) = spawned {
+        // I1-3 - `NewNPC`'s stock `timeLeft = (int)(activeTime * 1.25)`
+        // (`NPC.cs:80772`, 937) for every natural spawn. Without it the
+        // spawner's `Npc::new` default (-1) let wild NPCs live forever, so
+        // `CheckActive`'s inactivity window never ran.
+        n.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
         app.npcs.push(n);
     }
     app.npc_timer = 1.0 / 60.0;
@@ -18340,9 +18352,9 @@ mod probe_tests {
     /// the two 328s: LEFT first (`ai[0] = -1`), RIGHT second (`ai[0] = 1`,
     /// `ai[3] = 150`), Bottom-placed at the carrier's TRUNCATED centre
     /// (`NewNPC`, `:80770`), uid-linked, target copied, `timeLeft` 937
-    /// (`:80772` — the drain runs after the tick's despawn pass, so the
-    /// first decrement lands on the NEXT tick). The next tick's carrier
-    /// pre-pass resolves the link (`ai[1]` slot write-through +
+    /// (`:80772`; 328 is on `DoesntDespawnToInactivity` so the window never
+    /// decrements). The next tick's carrier pre-pass resolves the link
+    /// (`ai[1]` slot write-through +
     /// `PumpkingCarrier` stamp) and both blades live. WRITTEN, NOT RUN.
     #[test]
     fn w4_c6_the_pumpking_init_drains_the_blade_pair() {
@@ -18391,7 +18403,10 @@ mod probe_tests {
             assert_eq!(b.ai[1], 0.0, "the slot write-through (:33201)");
             let c = b.pumpking_blade_carrier.expect("the pre-pass stamped");
             assert_eq!((c.center_x, c.center_y), (pcx, pcy));
-            assert_eq!(b.despawn_timer, 936, "the next tick's decrement");
+            // I7-5: type 328 is on `DoesntDespawnToInactivity`
+            // (`NPC.cs:77828`), so `CheckActive` returns before the
+            // decrement - the 937 window never ticks.
+            assert_eq!(b.despawn_timer, 937, "328 is exempt from the decrement");
         }
     }
 
@@ -33796,7 +33811,11 @@ mod fix15_boss_regression {
             update_npcs(&mut app, 1.0 / 60.0);
             app.player.as_mut().unwrap().dead = true;
             app.player.as_mut().unwrap().hp = 0;
-            for _ in 0..64 {
+            // 60 shrink/teleport ticks + the 10-tick off-screen window:
+            // `CheckActive`'s on-screen refresh (`:77930-77932`) keeps the
+            // timer at 750 until the boss teleports away, so the old 64-tick
+            // bound was too short.
+            for _ in 0..120 {
                 update_npcs(&mut app, 1.0 / 60.0);
             }
             assert!(
@@ -33824,6 +33843,45 @@ mod fix15_boss_regression {
             let king = Npc::spawn_king_slime(&app.world, 100).expect("the surface spawn");
             app.npcs.push(king);
         });
+    }
+
+    /// I5-4 - `CheckActive`'s player loop tests `Main.player[i].active`
+    /// (`NPC.cs:77906`), which stays true while the player is dead. There is
+    /// no blanket boss retreat; a boss whose own AI has no
+    /// `Main.player[target].dead` arm keeps fighting through the respawn
+    /// timer. The old fix15 `H33` pass armed `EncourageDespawn(10)` on every
+    /// boss except King Slime/Empress and killed this one in ~10 ticks.
+    #[test]
+    fn i5_4_a_dead_player_does_not_blanket_despawn_a_boss() {
+        let mut app = flat_app();
+        let mut boss = Npc::new(
+            NpcKind::Plantera,
+            100.0 * TILE_PX,
+            100.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        boss.hp = boss.max_hp;
+        boss.boss = true;
+        boss.despawn_timer = 400;
+        app.npcs.push(boss);
+        // The opening tick arms the target; then the only player dies.
+        update_npcs(&mut app, 1.0 / 60.0);
+        app.player.as_mut().unwrap().dead = true;
+        app.player.as_mut().unwrap().hp = 0;
+        for _ in 0..64 {
+            update_npcs(&mut app, 1.0 / 60.0);
+        }
+        let left = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Plantera)
+            .expect("the boss survives the dead player (no blanket retreat)");
+        assert!(
+            left.despawn_timer > 10,
+            "no EncourageDespawn(10) blanket: timer {}",
+            left.despawn_timer
+        );
     }
 
     /// The Empress's despawn is a silent flee: case 13 ramps `alpha`

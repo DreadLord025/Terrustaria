@@ -1247,8 +1247,12 @@ pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
     let safe_range_x = (S_WIDTH / 16 * 52) / 100;
     let safe_range_y = (S_HEIGHT / 16 * 52) / 100;
     let (cx, cy) = player_center;
-    let rect_x = cx - num as f32 - safe_range_x as f32 * TILE_PX;
-    let rect_y = cy - num2 as f32 - safe_range_y as f32 * TILE_PX;
+    // I7-6 - `safeRangeX`/`safeRangeY` are PIXEL paddings even though they
+    // are derived from `sWidth/sHeight / 16` (`NPC.cs:935-936` yields
+    // 62/39): `:5444` spends them raw. Multiplying by 16 here inflated the
+    // "on screen" rect from 2044x1278 px to 3904x2448 px.
+    let rect_x = cx - num as f32 - safe_range_x as f32;
+    let rect_y = cy - num2 as f32 - safe_range_y as f32;
     let tile_px = x as f32 * TILE_PX;
     let tile_py = y as f32 * TILE_PX;
     // Rectangle.Intersects between the 16×16 tile and the inflated screen rect.
@@ -5487,6 +5491,22 @@ mod tests {
             }
         }
         assert!(saw_slime, "day selection never produced a slime");
+    }
+
+    /// I7-6 - `NPC.CheckNotSpawningOnScreen` (`NPC.cs:5444`) spends
+    /// `safeRangeX`/`safeRangeY` (62/39) RAW as pixel paddings. The port
+    /// multiplied them by 16, inflating the screen rect from 2044x1278 to
+    /// 3904x2448 px.
+    #[test]
+    fn i7_6_safe_range_is_a_pixel_pad_not_tiles() {
+        let (cx, cy) = (1000.0f32, 1000.0f32);
+        // 1000 px right of centre: inside `sWidth/2 + 62` (1022) -> on screen.
+        assert!(!not_on_player_screen((cx, cy), 125, 62));
+        // 1096 px right of centre: outside 1022, inside the buggy 1952.
+        assert!(
+            not_on_player_screen((cx, cy), 131, 62),
+            "the safe range is a raw 62-px pad, not 62 tiles"
+        );
     }
 
     #[test]
