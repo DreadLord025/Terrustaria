@@ -1060,7 +1060,7 @@ mod tests {
     // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
     // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
     // and the new width draws, never run.
-    const SEED42_512: u32 = 3613081019;
+    const SEED42_512: u32 = 2711645576;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1738,7 +1738,7 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
-    const DEFAULT_WORLD: u32 = 263777136;
+    const DEFAULT_WORLD: u32 = 14954520;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1869,6 +1869,13 @@ mod tests {
     // Re-pinned: SEED42_512 1332016755 -> 3430045981, DEFAULT_WORLD
     // 1812501322 -> 2059662516.
 
+    // a-dungeon-p1 (2026-12-03): the A2 dungeon rewrite — `HallSeed` now wraps
+    // the exact Knuth `UnifiedRandom` and every hall/room re-seeds from
+    // `genRand.Next()`, the `LegacyDungeonHall`/`LegacyDungeonRoom` walks,
+    // the setup order and the doors/platforms/chests/bookshelves tail replace
+    // the old splitmix/static-rect approximation, so every dungeon moves.
+    // Re-pinned on the b4-merged base: SEED42_512 3613081019 -> 2711645576,
+    // DEFAULT_WORLD 263777136 -> 14954520.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {
