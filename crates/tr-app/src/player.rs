@@ -25134,7 +25134,10 @@ mod tests {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         // Crystal Assassin (4982/4983/4984): +10% every damage, +10 every crit,
-        // `dashType = 5`. The crit bases are 4 (`ResetEffects`), so 14.
+        // `dashType = 5`. The crit bases are 4 (`ResetEffects`); the 4982
+        // helmet itself also grants +5 to all three crits
+        // (`Player.cs:13621-13626`), so 4 + 5 + 10 = 19. (The pre-f4 test
+        // expected 14 because the per-piece crit rows were still missing.)
         p.equipped[0] = 4982;
         p.equipped[1] = 4983;
         p.equipped[2] = 4984;
@@ -25144,27 +25147,31 @@ mod tests {
         // row) read as 1.15.
         assert!((p.melee_damage - 1.15).abs() < 1e-4);
         assert!((p.minion_damage - 1.15).abs() < 1e-4);
-        assert_eq!((p.melee_crit, p.ranged_crit, p.magic_crit), (14, 14, 14));
+        assert_eq!((p.melee_crit, p.ranged_crit, p.magic_crit), (19, 19, 19));
         assert_eq!(p.dash_type, 5);
-        // Swapping to the Ninja set (256/257/258) keeps only its own row:
-        // `moveSpeed += 0.2f`.
+        // Swapping to the Ninja set (256/257/258) keeps only its own rows:
+        // `moveSpeed += 0.2f` and +3 to each crit per piece
+        // (`Player.cs:13312-13318`), so 4 + 9 = 13 (the pre-f4 test expected 4
+        // because the per-piece crit rows were still missing).
         p.equipped[0] = 256;
         p.equipped[1] = 257;
         p.equipped[2] = 258;
         p.update(&w, PlayerInput::default());
         assert!((p.melee_damage - 1.0).abs() < 1e-4, "the base 1.0, no add");
-        assert_eq!(p.melee_crit, 4);
+        assert_eq!(p.melee_crit, 13);
         assert!((p.move_speed - 1.2).abs() < 1e-4);
-        // The Mining set (88/410/411) is the `pickSpeed -= 0.1f` negation.
+        // The Mining set (88/410/411): the set bonus is `pickSpeed -= 0.1f`
+        // (`Benefits.Mining`), and 410/411 each add their own `-0.1f`
+        // (`Player.cs:13844-13847`), so the signed bonus is 0.3.
         p.equipped[0] = 88;
         p.equipped[1] = 410;
         p.equipped[2] = 411;
         p.update(&w, PlayerInput::default());
-        assert!((p.pick_speed_bonus - 0.1).abs() < 1e-4);
-        // A partial set grants nothing.
+        assert!((p.pick_speed_bonus - 0.3).abs() < 1e-4);
+        // A partial set drops the set bonus but keeps the 410 piece row.
         p.equipped[2] = 0;
         p.update(&w, PlayerInput::default());
-        assert!((p.pick_speed_bonus - 0.0).abs() < 1e-4);
+        assert!((p.pick_speed_bonus - 0.1).abs() < 1e-4);
     }
 
     #[test]
