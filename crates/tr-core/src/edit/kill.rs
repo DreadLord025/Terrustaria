@@ -1320,18 +1320,21 @@ pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70185`): an
-/// active, solid or solidTop, non-halfBrick tile whose top is not a slope.
-/// Out-of-world and never-initialized cells count as solid (`InWorld`/null →
-/// `true` — vanilla quirk, kept 1:1). The `PlatformProperTopFrame`
-/// refinement only reaches platforms with a top slope, which cannot occur.
+/// active, non-actuated, solid or solidTop, non-halfBrick tile whose top is
+/// not a slope — except a platform whose frame is a proper top
+/// (`PlatformProperTopFrame`). Out-of-world and never-initialized cells count
+/// as solid (`InWorld`/null → `true` — vanilla quirk, kept 1:1).
 pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
     t.active()
         && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
-        && !t.top_slope()
+        && (!t.top_slope()
+            || (td::SET_PLATFORMS.has(t.kind)
+                && crate::torch::platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
+        && !t.inactive()
 }
 
 /// `WorldGen.SolidTileAllowTopSlope` (`WorldGen.cs:70320-70338`): an active,
@@ -1508,11 +1511,14 @@ fn check_object(
         // is 4, `:52803-52807`).
         34 | 454 => check_chandelier(world, x, y, kind),
         // M7-EXTRACT-1: the extractinators ride `Check3x3`'s bottom-support
-        // arm (`WorldGen.cs:53114-53127`, the group the C# lists 219/642 in).
-        // W4-c31: the larva 231 rides the same group (`:53114`) — the break
-        // records `item: None` (the `:53230-53257` case spawns gore + the
-        // Queen Bee app-side, never an item).
-        219 | 231 | 642 => check_3x3_bottom(world, x, y, kind),
+        // arm; W4-c31: the larva 231 rides the same group. B3-11: the C#
+        // group is the full `WorldGen.cs:53114` literal list — the other 24
+        // members (106/212/220/228/243/247/283, 300-308, 354/355, 499,
+        // 406/412/452/455/491, 733) previously fell through to `None` and
+        // floated when their floor broke. The break records `item: None` for
+        // 231 (the `:53230-53257` case spawns gore + the Queen Bee app-side).
+        106 | 212 | 219 | 220 | 228 | 231 | 243 | 247 | 283 | 300..=308 | 354 | 355 | 499
+        | 406 | 412 | 452 | 455 | 491 | 642 | 733 => check_3x3_bottom(world, x, y, kind),
         // `Check1x2Top` (`WorldGen.cs:46706`, dispatch :85752-85759): the
         // hanging lantern 42, the critter bottles 270/271/581/660, the soul
         // bottles 572 and the Dead-Cells display jar 698.
@@ -2635,7 +2641,10 @@ fn check_orb(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
             let expected_x = (if k == ox { 0 } else { 18 }) + if crimson { 36 } else { 0 };
             let expected_y = if l == oy { 0 } else { 18 };
             let ok = world.tile(k, l).is_some_and(|c| {
+                // `:54194` — `!tile.nactive()`: an actuated (active bit set,
+                // `inActive` set) cell is broken, not intact.
                 c.active()
+                    && !c.inactive()
                     && c.kind == kind
                     && c.frame_x as i32 == expected_x
                     && c.frame_y as i32 == expected_y
@@ -2643,6 +2652,16 @@ fn check_orb(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
             if !ok {
                 broken = true;
             }
+        }
+        // `:54204-54208` — the Life (12) / Mana (639) Crystal needs
+        // `SolidTileAllowBottomSlope` under EACH of its two columns; the C#
+        // checks this inside the `k` loop after the 2-cell integrity scan.
+        if (kind == 12 || kind == 639)
+            && world
+                .tile(k, oy + 2)
+                .is_some_and(|_| !solid_tile_allow_bottom_slope(world, k, oy + 2))
+        {
+            broken = true;
         }
     }
     if !broken {
@@ -3396,14 +3415,11 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
             }
         }
     }
-    // `:53116-53127` — the three cells below the object.
+    // `:53116-53127` — the three cells below the object, each judged by
+    // `SolidTileAllowBottomSlope` (`:70180`: solid OR solidTop, active,
+    // non-actuated, non-halfBrick, top slope only for a proper platform top).
     for n in ox..ox + 3 {
-        let supported = world.tile(n, oy + 3).is_some_and(|c| {
-            (c.active() || c.has_any_liquid())
-                && td::TILE_SOLID.has(c.kind)
-                && !td::TILE_SOLID_TOP.has(c.kind)
-        });
-        if !supported {
+        if !solid_tile_allow_bottom_slope(world, n, oy + 3) {
             broken = true;
             break;
         }
@@ -9027,6 +9043,104 @@ mod tests {
         let _ = super::kill_tile(&mut w, 139, 99, false, &mut rng()).expect("the orb break");
         assert!(!w.orb_smash_crimson, "the orb smash is the EoW half");
         assert_eq!(w.shadow_orb_count, 2, "both 31 breaks counted");
+    }
+
+    /// B3-8 — `WorldGen.CheckOrb` (`WorldGen.cs:54189-54209`): the Life (12)
+    /// and Mana (639) crystals need `SolidTileAllowBottomSlope` under each
+    /// column, and the integrity scan uses `nactive()` (an actuated cell is
+    /// broken). The port used to scan only the four object cells, leaving a
+    /// floating crystal that never dropped.
+    #[test]
+    fn b3_8_crystals_need_ground_and_use_nactive() {
+        fn place_2x2(w: &mut World, kind: u16) {
+            for (dx, dy, fx, fy) in
+                [(0, 0, 0i16, 0i16), (1, 0, 18, 0), (0, 1, 0, 18), (1, 1, 18, 18)]
+            {
+                set_object_cell(w, 9 + dx, 18 + dy, kind, fx, fy);
+            }
+        }
+        // Grounded: intact (no plan).
+        for kind in [12u16, 639] {
+            let mut w = object_world();
+            place_2x2(&mut w, kind);
+            assert!(check_orb(&mut w, 9, 18).is_none(), "kind {kind} grounded");
+        }
+        // Ground removed under one column → the whole 2x2 breaks and drops.
+        for (kind, item) in [(12u16, 29i32), (639, 109)] {
+            let mut w = object_world();
+            place_2x2(&mut w, kind);
+            *w.tile_mut(9, 20).unwrap() = Tile::default();
+            let plan = check_orb(&mut w, 9, 18).expect("floating crystal breaks");
+            assert_eq!(plan.drop.unwrap().item, Some(item), "kind {kind} drop");
+        }
+        // An actuated support cell is NOT support (`!tile.inActive()`).
+        let mut w = object_world();
+        place_2x2(&mut w, 12);
+        w.tile_mut(9, 20).unwrap().flags |= crate::tile::FLAG_INACTIVE;
+        assert!(check_orb(&mut w, 9, 18).is_some(), "actuated ground breaks");
+        // An actuated OBJECT cell is broken too (`!tile.nactive()`).
+        let mut w = object_world();
+        place_2x2(&mut w, 639);
+        w.tile_mut(10, 19).unwrap().flags |= crate::tile::FLAG_INACTIVE;
+        assert!(check_orb(&mut w, 9, 18).is_some(), "actuated crystal cell breaks");
+    }
+
+    /// B3-11 — `WorldGen.Check3x3`'s bottom-support arm (`:53114-53127`):
+    /// every member of the literal group must pop when its floor dies, and
+    /// the support judge is `SolidTileAllowBottomSlope` — solid-top and a
+    /// proper platform top count, actuation does not.
+    #[test]
+    fn b3_11_the_full_3x3_bottom_group_needs_ground() {
+        fn place_3x3(w: &mut World, kind: u16) {
+            for (l, fy) in [(17, 0i16), (18, 18), (19, 36)] {
+                for (k, fx) in [(9, 0i16), (10, 18), (11, 36)] {
+                    set_object_cell(w, k, l, kind, fx, fy);
+                }
+            }
+        }
+        // A previously-unrouted group member (283) and the party monolith
+        // 455: supported → no plan; broken floor → the object drops.
+        for (kind, item) in [(283u16, None::<i32>), (455, Some(3747i32))] {
+            let mut w = object_world();
+            place_3x3(&mut w, kind);
+            // Dispatch: before B3-11 these kinds returned `None` here even
+            // with the floor gone.
+            assert!(
+                check_object(&mut w, 9, 17, &|_, _| false).is_none(),
+                "kind {kind} supported"
+            );
+            // Solid-top platform counts as support (`tileSolidTop` ground).
+            let mut w2 = object_world();
+            place_3x3(&mut w2, kind);
+            *w2.tile_mut(10, 20).unwrap() =
+                Tile { kind: 19, frame_x: 0, ..Default::default() };
+            w2.tile_mut(10, 20).unwrap().flags |= crate::tile::FLAG_ACTIVE;
+            assert!(
+                check_object(&mut w2, 9, 17, &|_, _| false).is_none(),
+                "kind {kind} on a solid-top platform"
+            );
+            // A platform's proper top frame survives its top slope
+            // (`:70180` platform arm).
+            w2.tile_mut(10, 20).unwrap().set_slope(1);
+            assert!(
+                solid_tile_allow_bottom_slope(&w2, 10, 20),
+                "kind {kind}: a proper platform top supports"
+            );
+            // Actuated ground is not support (`!tile.inActive()`).
+            w2.tile_mut(10, 20).unwrap().set_slope(0);
+            w2.tile_mut(10, 20).unwrap().flags |= crate::tile::FLAG_INACTIVE;
+            assert!(
+                !solid_tile_allow_bottom_slope(&w2, 10, 20),
+                "kind {kind}: actuated ground does not support"
+            );
+            // Floor actually removed → dispatch produces the break plan.
+            let mut w3 = object_world();
+            place_3x3(&mut w3, kind);
+            *w3.tile_mut(10, 20).unwrap() = Tile::default();
+            let plan = check_object(&mut w3, 9, 17, &|_, _| false)
+                .unwrap_or_else(|| panic!("kind {kind} must break with no floor"));
+            assert_eq!(plan.drop.unwrap().item, item, "kind {kind} drop");
+        }
     }
 
     /// Bug 21 — `PlantCheck` (`WorldGen.cs:80541-80607`): breaking the dirt

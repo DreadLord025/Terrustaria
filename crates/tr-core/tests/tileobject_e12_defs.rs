@@ -118,9 +118,17 @@ fn check(kind: u16, want: &Want) {
     assert_eq!(d.alternates.len(), want.nalts, "kind {kind}: alternate count");
     assert_eq!(d.subtiles.len(), want.nsubs, "kind {kind}: sub-tile count");
     // The range's per-TYPE overlays: every kind is frame-important
-    // (Main.tileFrameImportant) and only 642 carries the Extractinator tag.
+    // (Main.tileFrameImportant), 642 carries the Extractinator tag and the
+    // candle family (33/49/174/372/646, `Player.cs:32378-32390`) the Candle
+    // tag.
     assert!(d.frame_important, "kind {kind}: frame important");
-    let inter = if kind == 642 { Interaction::Extractinator } else { Interaction::None };
+    let inter = if kind == 642 {
+        Interaction::Extractinator
+    } else if matches!(kind, 33 | 49 | 174 | 372 | 646) {
+        Interaction::Candle
+    } else {
+        Interaction::None
+    };
     assert_eq!(d.interaction, inter, "kind {kind}: interaction overlay");
     // GetTileData(kind, 0, 0) resolves to the base def itself (:5126-5160).
     let base = get_tile_data(d, 0, 0).expect("base resolves");
