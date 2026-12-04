@@ -206,10 +206,10 @@ impl App {
             let cols = j::grid_cols(l.list);
             let view = l.list[3];
             let max_view = j::grid_height(items.len(), cols).max(view);
-            // `UIList.DrawSelf` re-clamps every frame (`UIList.cs:130-137,
-            // 177-184` → `UIScrollbar.SetView`, `UIScrollbar.cs:72-78`): a
-            // filter tab or a search edit can shrink the list under a stale
-            // wheel/drag scroll, which would cull the whole grid (K7-2).
+            // `UIList.DrawSelf` re-clamps every frame (`UIList.cs:177-184` →
+            // `:101-105` → `:130-137` → `UIScrollbar.cs:72-78`): a filter tab
+            // or a search edit can shrink the list under a stale wheel/drag
+            // scroll, which would cull the whole grid (K7-2).
             self.journey.scroll =
                 j::effective_scroll(items.len(), l.list, self.journey.scroll);
             if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
@@ -1013,8 +1013,8 @@ impl App {
         );
     }
 
-    /// The per-frame `UIList.DrawSelf` clamp (`UIScrollbar.SetView`,
-    /// `UIList.cs:130-137,177-184` → `UIScrollbar.cs:72-78`) for the current
+    /// The per-frame `UIList.DrawSelf` clamp (`UIList.cs:177-184` →
+    /// `:101-105` → `:130-137` → `UIScrollbar.cs:72-78`) for the current
     /// duplication contents — the filter-tab arm needs it before the next
     /// tick (K7-2: shrink the list under a worn wheel scroll).
     fn journey_reclamp_duplication_scroll(&mut self, l: &j::Layout) {
@@ -1340,8 +1340,9 @@ mod tests {
 
     /// K7-2: a filter tab shrinks the list under a stale wheel/drag scroll.
     /// `UIList.DrawSelf` re-clamps via `SetView` every frame
-    /// (`UIList.cs:130-137,177-184` → `UIScrollbar.cs:72-78`); the click arm
-    /// must do it immediately or the grid culls every cell.
+    /// (`UIList.cs:177-184` → `:101-105` → `:130-137` →
+    /// `UIScrollbar.cs:72-78`); the click arm must do it immediately or the
+    /// grid culls every cell.
     #[test]
     fn the_filter_click_reclamps_the_duplication_scroll() {
         let mut app = journey_app();
@@ -1353,8 +1354,9 @@ mod tests {
         let total = j::grid_items(&app.research, &app.journey.filters, "", None, 3).len();
         assert!(total > 90, "need a scrollable unfiltered grid, got {total}");
         // A valid tail scroll for the unfiltered list.
-        app.journey.scroll = j::effective_scroll(total, l.list, 9999.0);
-        assert!(app.journey.scroll > 0.0);
+        let old_max = j::effective_scroll(total, l.list, 9999.0);
+        app.journey.scroll = old_max;
+        assert!(old_max > 0.0);
         // The tab that leaves the fewest items (data-driven, so the test does
         // not pin a registry-dependent count).
         let mut best = (0usize, usize::MAX);
@@ -1368,6 +1370,11 @@ mod tests {
         }
         let (idx, narrowed) = best;
         assert!(narrowed < total, "no filter narrows the seeded list");
+        let new_max = j::effective_scroll(narrowed, l.list, 9999.0);
+        // The regression is real only when the shrink actually lowers the
+        // max: otherwise the old stale scroll would still be valid and the
+        // assertion below would pass on the buggy code too.
+        assert_ne!(old_max, new_max, "the filter must lower the scroll max");
         app.mouse_pos = centre(crate::ui::crafting::filter_button_rect(
             l.filter_strip,
             idx,
@@ -1376,7 +1383,7 @@ mod tests {
         assert!(app.handle_journey_clicks());
         assert_eq!(
             app.journey.scroll,
-            j::effective_scroll(narrowed, l.list, 9999.0),
+            new_max,
             "the view clamps to the narrowed list's max"
         );
         // The surviving first cell is inside the visible list, not culled.

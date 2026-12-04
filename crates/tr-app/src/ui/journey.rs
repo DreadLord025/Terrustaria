@@ -1242,8 +1242,8 @@ pub fn grid_height(count: usize, cols: usize) -> f32 {
 
 /// `UIScrollbar.SetView`'s clamp (`UIScrollbar.cs:72-78`) as the list
 /// reapplies it on **every** draw: `UIList.DrawSelf` (`UIList.cs:177-184`)
-/// runs `Recalculate` (`:130-137`) → `UpdateScrollbar` → `SetView(innerHeight,
-/// innerListHeight)`, which keeps `_viewPosition` in
+/// runs `Recalculate` (`:101-105`) → `UpdateScrollbar` (`:130-137`) →
+/// `SetView(innerHeight, innerListHeight)`, which keeps `_viewPosition` in
 /// `[0, max(0, maxViewSize - viewSize)]`. K7-2: a filter tab or a search edit
 /// can shrink the list without a wheel/drag, so the effective scroll must be
 /// derived, never read raw.
@@ -1375,7 +1375,7 @@ fn ui_text_shadow(
 /// `CreativePowersHelper.cs:101-112`) whose `Color` stays `Color.White`
 /// (`UIImageFramed.cs:14-22`) and whose `DrawSelf` draws exactly that colour
 /// (`:45-48`). The button ctor is passed `iconTexturePath: null`
-/// (`CreativePowersHelper.cs:121,132,149`), so `GroupOptionButton._iconTexture`
+/// (`CreativePowersHelper.cs:116,128,139`), so `GroupOptionButton._iconTexture`
 /// is null and the `Lerp(color, White, 0.7) * opacity` tint arm
 /// (`GroupOptionButton.cs:242-250`) never runs. K7-1: the icon is always white,
 /// independent of hover/selected.
@@ -1749,9 +1749,10 @@ fn draw_duplication_page(
     let cols = grid_cols(l.list);
     let view = l.list[3];
     let max_view = grid_height(items.len(), cols).max(view);
-    // `UIList.DrawSelf`'s per-frame SetView clamp (`UIList.cs:130-137,
-    // 177-184` → `UIScrollbar.cs:72-78`): a filter/search shrink must not
-    // leave a stale scroll (K7-2). Draw, hover and the handle all use it.
+    // `UIList.DrawSelf`'s per-frame SetView clamp (`UIList.cs:177-184` →
+    // `:101-105` → `:130-137` → `UIScrollbar.cs:72-78`): a filter/search
+    // shrink must not leave a stale scroll (K7-2). Draw, hover and the handle
+    // all use it.
     let scroll = effective_scroll(items.len(), l.list, m.scroll);
     r.push_clip(l.list);
     for (i, &kind) in items.iter().enumerate() {
@@ -2926,9 +2927,10 @@ mod tests {
     }
 
     /// K7-2: `UIList.DrawSelf` runs `SetView` every frame
-    /// (`UIList.cs:130-137,177-184` → `UIScrollbar.cs:72-78`), so shrinking
-    /// the list under a stale wheel/drag scroll collapses the view to the
-    /// clamped tail instead of culling every cell.
+    /// (`UIList.cs:177-184` → `:101-105` → `:130-137` →
+    /// `UIScrollbar.cs:72-78`), so shrinking the list under a stale
+    /// wheel/drag scroll collapses the view to the clamped tail instead of
+    /// culling every cell.
     #[test]
     fn the_effective_scroll_clamps_after_a_filter_shrink() {
         let list = lay().list; // 9 cols, view 432

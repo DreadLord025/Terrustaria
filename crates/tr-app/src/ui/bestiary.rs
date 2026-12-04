@@ -42,7 +42,7 @@ pub fn emote_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
     [x, y, EMOTE_BUTTON_RECT[2], EMOTE_BUTTON_RECT[3]]
 }
 
-/// `true` while the cursor is over the emote button (`:42397`'s
+/// `true` while the cursor is over the emote button (`:42393`'s
 /// `rectangle.Contains` — half-open: left/top inclusive, right/bottom
 /// excluded), in the live chest/shop/edit-shifted rect.
 pub fn emote_button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
@@ -1144,7 +1144,7 @@ pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
 }
 
 /// `true` while the cursor is over the inventory's bestiary button
-/// (`Main.cs:42441`'s `rectangle.Contains(mouse)` — half-open edges), in the
+/// (`Main.cs:42448`'s `rectangle.Contains(mouse)` — half-open edges), in the
 /// live chest/shop/edit-shifted rect (K1-1).
 pub fn button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
     let r = bestiary_button_rect(chest_or_shop, edit_chest);
@@ -1176,7 +1176,7 @@ pub fn draw_inventory_button(
 /// `DrawEmoteBubblesButton` (`Main.cs:42369-42408`): the same two-frame
 /// button treatment at `EMOTE_BUTTON_RECT` — `TextureAssets.EmoteMenuButton`
 /// (`AssetInitializer.cs:313`: `Images\UI\Emotes`), frame 1 while the
-/// pointer is inside `rectangle` (`:42397`), inset 2 px per side
+/// pointer is inside `rectangle` (`:42393`), inset 2 px per side
 /// (`:42402-42406`). The draw call was missing entirely before §14: the
 /// button had a hitbox and a click handler but no sprite.
 pub fn draw_emote_button(
@@ -4856,7 +4856,7 @@ mod tests {
     }
 
     /// K1-24: both inventory buttons test the rect with XNA
-    /// `Rectangle.Contains` (`Main.cs:42397`, `:42441`) — half-open, so the
+    /// `Rectangle.Contains` (`Main.cs:42393`, `:42448`) — half-open, so the
     /// right/bottom edge pixels belong to neither button (the old inclusive
     /// edges made them 1 px larger than vanilla).
     #[test]

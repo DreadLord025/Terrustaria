@@ -87492,6 +87492,18 @@ tests are WRITTEN, NOT RUN.** Deliberate deviations:
   the merger keep-one table (f30's free-fn check + App latch DROP onto
   c24c's manager-owned shape; f44's hydrate is the canonical
   character-load, this branch keeps the Journey lines + the carry).
+### k-ui-p2 K7-2 - the one-frame clamp lead (2026-12-04)
+`UIList.DrawSelf` (`UIList.cs:177-184`) first sets `_innerList.Top =
+-scrollbar.GetValue()` from the *pre-clamp* `_viewPosition`, and only then runs
+`Recalculate` (`:101-105`) → `UpdateScrollbar` (`:130-137`) →
+`UIScrollbar.SetView` (`:72-78`), which clamps the position. On the frame a
+filter tab or a search edit shrinks the list, the C# therefore paints one
+frame with the old, too-large offset (an empty/clipped grid) before the next
+frame uses the clamped tail. The port derives the effective scroll before
+drawing (`ui/journey.rs::effective_scroll`, applied in `journey_tick` and the
+draw path), so it never paints that empty frame: a deliberate, harmless
+one-frame lead over the C# (better than vanilla; the clamped state is the
+same once it lands). K7-2, review 2026-12-04.
 ## The buff HUD verbatim round (W4-c26, 2026-11-20)
 Code-only follow-up on S1-E-6 + S1-P-i53 (`task/W4-c26-buff-hud`).
 ### The three verbatim draw deltas (fixed)
