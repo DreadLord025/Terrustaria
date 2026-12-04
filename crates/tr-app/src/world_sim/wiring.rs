@@ -257,10 +257,14 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     y,
                     choices,
                     cap_ids,
+                    cap_x,
+                    cap_y,
                 } => {
                     // `Wiring.cs:2351-2355`: `CheckMech(30)` (engine) →
-                    // `NPC.MechSpawn(74)` (here) → `Utils.SelectRandom` (here).
-                    // The engine defers the roll, so a blocked cap consumes no
+                    // `NPC.MechSpawn(num140,num141,74)` (here) →
+                    // `Utils.SelectRandom` (here). The cap measures from the
+                    // body anchor, NOT the `-12` spawn point. The engine
+                    // defers the roll, so a blocked cap consumes no
                     // wiring-stream draw.
                     let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
                     let request_id = choices.first().copied().unwrap_or(0).max(0) as u16;
@@ -268,8 +272,8 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         app.npcs.iter().map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
                         request_id,
-                        x as f32,
-                        y as f32,
+                        cap_x as f32,
+                        cap_y as f32,
                     ) {
                         continue;
                     }
@@ -660,6 +664,34 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         };
                         decided.push((req, vx, vy));
                     } else {
+                        // `Wiring.cs:1977-1981`: the shared tail spawns once
+                        // whenever `num95 != 0`. The `-7` arm sets
+                        // `num95 = 185` BEFORE its cap (`:1944`), so a BLOCKED
+                        // cap still spawns one degenerate artifact — the
+                        // untouched `vector3 = (0,0)`, `speedX = speedY = 0`,
+                        // `damage4 = 0` — through that tail. One pair member
+                        // reaches this arm (the identical second is
+                        // `blocked.contains` above).
+                        if matches!(
+                            req,
+                            tr_core::wiring::TrapRequest::Spear {
+                                deferred_roll: true,
+                                ..
+                            }
+                        ) {
+                            let _ = spawn_device_kind(
+                                app,
+                                crate::projectile::TRAP_SPIKY_BALL,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0.0,
+                                0,
+                                2.0,
+                                0.0,
+                                0.0,
+                            );
+                        }
                         blocked.push(req);
                     }
                     allow
@@ -786,6 +818,12 @@ fn statue_npc(npc_id: i16, x: i32, y: i32) -> Option<Npc> {
         55 => NpcKind::Goldfish,
         58 => NpcKind::Piranha,
         65 => NpcKind::Shark,
+        // The style-28 `Utils.SelectRandom({74,297,298})` trio
+        // (`Wiring.cs:2354`): `NPCID.Bird`/`BirdBlue`/`BirdRed`
+        // (`NPCID.cs:10825/11271/11273`).
+        74 => NpcKind::Bird,
+        297 => NpcKind::BirdBlue,
+        298 => NpcKind::BirdRed,
         _ => return None,
     };
     let (w, h) = kind.size();
@@ -1938,6 +1976,73 @@ mod tests {
     }
 
     #[test]
+    fn e5_1_the_style_28_statue_spawns_a_bird_after_the_cap() {
+        // `Wiring.cs:2351-2355`: style 28 = `CheckMech(30)` → `MechSpawn(74)`
+        // → `Utils.SelectRandom({74,297,298})`. The bird trio is ported, so
+        // the deferred roll's result is an observable spawn.
+        let mut app = app_with(105, 28 * 36, 0);
+        trip_and_tick(&mut app);
+        assert_eq!(app.npcs.len(), 1, "the bird spawns");
+        let npc = &app.npcs[0];
+        assert!(
+            matches!(npc.kind, NpcKind::Bird | NpcKind::BirdBlue | NpcKind::BirdRed),
+            "style 28 rolls only the bird trio, got {:?}",
+            npc.kind
+        );
+        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+    }
+
+    #[test]
+    fn e5_1_the_style_28_cap_blocks_the_eleventh_bird() {
+        // `NPC.MechSpawn`'s bird group (74/297/298, `NPC.cs:7443-7449`): ten
+        // live birds hit the global cap; the deferred roll never runs and no
+        // new bird spawns (`Wiring.cs:2352`).
+        let mut app = app_with(105, 28 * 36, 0);
+        for i in 0..10 {
+            let mut npc = npc_of(NpcKind::Bird, 400.0 + i as f32 * 4.0, 400.0);
+            npc.spawned_from_statue = true;
+            app.npcs.push(npc);
+        }
+        trip_and_tick(&mut app);
+        assert_eq!(app.npcs.len(), 10, "the bird-group cap blocks the 11th");
+    }
+
+    #[test]
+    fn e5_2_a_blocked_ceiling_cap_still_emits_the_zero_artifact() {
+        // `Wiring.cs:1977-1981`: `num95 = 185` is set before the cap (`:1944`),
+        // so a blocked cap still spawns the tail once with the untouched
+        // `vector3 = (0,0)`, speed 0 and damage 0.
+        let mut app = app_with(137, 0, -126); // kind 137, frameY −126 → variant −7
+        // Four 185s within 50 px of the cap anchor `(10*16+8, 20*18+8)`:
+        // 200 − 4*50 = 0, the cap blocks.
+        for k in 0..4 {
+            app.projectiles.spawn_with_data(
+                crate::projectile::TRAP_SPIKY_BALL,
+                168.0 + k as f32,
+                368.0,
+                0.0,
+                0.0,
+                0,
+                2.0,
+            );
+        }
+        trip_and_tick(&mut app);
+        let artifacts: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| {
+                p.active
+                    && p.kind == crate::projectile::TRAP_SPIKY_BALL
+                    && p.pos.x.abs() < 0.01
+                    && p.pos.y.abs() < 0.01
+            })
+            .collect();
+        assert_eq!(artifacts.len(), 1, "the vanilla tail artifact spawns once");
+        assert_eq!(artifacts[0].damage, 0, "damage4 stayed 0");
+    }
+
+    #[test]
     fn dw_4_3_the_item_caps_filter_by_type() {
         // `Item.MechSpawn` (`Item.cs:49385-49406`) counts only the requested
         // type: ten unrelated items must not block the heart statue.
@@ -2261,7 +2366,26 @@ mod tests {
             .iter()
             .filter(|p| p.active && p.kind == crate::projectile::TRAP_SPIKY_BALL)
             .count();
-        assert_eq!(live, 4, "both ceiling requests are blocked by the cap");
+        assert_eq!(
+            live, 5,
+            "both requests are blocked, but the shared tail still emits the (0,0) artifact"
+        );
+        let artifact = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| {
+                p.active
+                    && p.kind == crate::projectile::TRAP_SPIKY_BALL
+                    && p.pos.x.abs() < 0.01
+                    && p.pos.y.abs() < 0.01
+            })
+            .expect("the blocked-cap artifact at the untouched vector3 (0,0)");
+        assert_eq!(artifact.damage, 0, "damage4 stayed 0 (`:1766`)");
+        assert!(
+            artifact.vel.x.abs() < 0.01 && artifact.vel.y.abs() < 0.01,
+            "speedX/speedY stayed 0"
+        );
     }
 
     #[test]
@@ -2337,7 +2461,10 @@ mod tests {
             .iter()
             .filter(|p| p.active && p.kind == crate::projectile::TRAP_SPIKY_BALL)
             .count();
-        assert_eq!(live, 4, "the verbatim anchor + Center reading blocks both");
+        assert_eq!(
+            live, 5,
+            "the verbatim anchor + Center reading blocks both; the tail still emits the artifact"
+        );
     }
 
     #[test]

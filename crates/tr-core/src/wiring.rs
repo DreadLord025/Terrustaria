@@ -66,6 +66,12 @@ pub enum StatueSpawn {
         y: i32,
         choices: &'static [i16],
         cap_ids: &'static [i16],
+        /// The `NPC.MechSpawn` measurement anchor: `(num140, num141)` — the
+        /// body's bottom edge BEFORE the `NewNPC` `-12` spawn offset
+        /// (`Wiring.cs:2352`). `x`/`y` above are the spawn anchor
+        /// (`num140, num141-12`).
+        cap_x: i32,
+        cap_y: i32,
     },
     /// `Item.NewItem`: the dropped id plus the seasonal cap ids the C# checks but never
     /// drops (`Wiring.cs:2383`/`:2402`/`:2408` — the heart's {58, 1734, 1867}, the star's
@@ -1367,6 +1373,10 @@ impl Wiring {
                     y: anchor_y - 12,
                     choices: STATUE_28_CHOICES,
                     cap_ids: &[74],
+                    // `NPC.MechSpawn(num140, num141, 74)` — the undiminished
+                    // body anchor (`:2352`), not the `-12` spawn point.
+                    cap_x: anchor_x,
+                    cap_y: anchor_y,
                 });
             }
                 34 => {
@@ -6233,6 +6243,10 @@ mod statue_tests {
                 y: ANCHOR_Y - 12,
                 choices: &[74, 297, 298],
                 cap_ids: &[74],
+                // `NPC.MechSpawn` measures from `(num140, num141)` before the
+                // `-12` spawn offset (`Wiring.cs:2352`).
+                cap_x: ANCHOR_X,
+                cap_y: ANCHOR_Y,
             }]
         );
         // The flood consumed no roll: the app runs `MechSpawn(74)` first.

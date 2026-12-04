@@ -1489,6 +1489,14 @@ chain's last link, closeout item 3).
 `the_tile_pass_water_style_carries_the_fountain_head_arm`) + anchors row.
 The stale "no consumer yet" S1-L-1 note below is superseded by this record.
 
+**Superseded by e-water-wiring-p1 (E6).** The camera-derived biome walk noted
+above is gone: `biome::calculate_water_style{,_with_fountain}` now take
+`&SceneMetrics` + the live `Main.bgStyle` and reproduce `Main.cs:57388-57454`
+verbatim (fountain head → blood-moon night 9 → the bgStyle switch → the
+`TileCenter.Y`/`BelowSurface` default bands). The scene scan's `ZoneSnow`/
+`ZoneDesert`/`ZoneBeach` come from the 169×124 tile counts / `oceanDepths`,
+not the old five surface probes.
+
 ### FALLS SEAL (W4-g73 seal phase, 2026-11-21, code-only)
 
 The family contract (`docs/UNION-CONTRACT-waterfalls.md`) is SEALED. The
@@ -13061,8 +13069,8 @@ the mushroom swap 34, the teleporting statues 40/41, the mushroom statue 349
 ShootFromCannon :50586-50697`, 212 snowball `:1345-1420`), the fireworks
 (216/335/338), the explosives/mine/geyser (141/210/443, the latter two in
 `HitSwitch` too, `:288-296`), the toilets (497/15) and the volcano traps
-(593/594). The requests: `StatueSpawn::{Npc, Item, Teleport, Boulder}`,
-`TrapRequest::{Shot, Spear{count_kind}}` and `DeviceShot{kind, x, y, vx, vy,
+(593/594). The requests: `StatueSpawn::{Npc, NpcSelect, Item, Teleport, Boulder}`,
+`TrapRequest::{Shot, Spear{count_kind, deferred_roll}}` and `DeviceShot{kind, x, y, vx, vy,
 damage, knock_back, ai0, ai1}`.
 
 Deviations:
@@ -13070,15 +13078,18 @@ Deviations:
 - **The ported statue kinds**: the app spawns the statue NPC styles whose C#
   id has a ported `NpcKind` — 1 BlueSlime, 2 DemonEye, 6 EaterofSouls,
   21 Zombie, 24 FireImp, 42 Hornet, 46 Bunny, 540 PartyBunny, 49 CaveBat,
-  55 Goldfish, 58 Piranha, 65 Shark — at the verbatim bottom-center anchor
-  (`NPC.NewNPC`'s `Bottom = (X, Y)`, `NPC.cs:80770`). The rest (the critters
-  51-62, the birds 74/297/298, the WallCreeper 164/165, the Crab 67,
-  the BlueJellyfish 63, the Mimic 85, the dragonflies, the macaws,
+  55 Goldfish, 58 Piranha, 65 Shark, 74 Bird, 297 BirdBlue, 298 BirdRed — at
+  the verbatim bottom-center anchor (`NPC.NewNPC`'s `Bottom = (X, Y)`,
+  `NPC.cs:80770`). The rest (the critters 51-62, the WallCreeper 164/165,
+  the Crab 67, the BlueJellyfish 63, the Mimic 85, the dragonflies, the macaws,
   UndeadViking 167, Pigrons 170/171/180, Medusa 480, GraniteGolem 482, … )
   emit their id and drop at the drain with one note; each kind's family
   lands the arm. **W4-e21**: the Bunny 46 / PartyBunny 540 pair landed
   (the bunny statue's style-9 arm, `Wiring.cs:2301-2313`) — see "The bunny
-  statue's pair" below.
+  statue's pair" below. **e-water-wiring-p1**: the style-28 bird trio
+  (`Utils.SelectRandom({74,297,298})`, `Wiring.cs:2354`) landed with the
+  deferred-roll fix below, so the statue's observable effect is no longer
+  latent.
 - **The projectile families that dropped** (requests emitted verbatim, the
   app spawn drops them вЂ” `proj_data` has no row): the fireworks rockets
   167-174 and 415-418 (aiStyle 34), the fountains 419-422 (aiStyle 73), the
@@ -13090,19 +13101,39 @@ Deviations:
   99 (the boulder statue, aiStyle 25 — W4-d3, "The boulder family").
 - **The cap/dedupe gates run app-side (decision D1)**: the spear's
   proximity scan, `BunnyCannonCanFire` and the fountain's anchored-projectile
-  dedupe read the app's pools, so the engine emits the request with its roll
-  results and the app gates the spawn. Consequence: a blocked spawn still
-  consumes the engine's rolls (the C# evaluates its cap before its rolls) вЂ”
-  invisible outside the port's RNG stream, which is the exact `UnifiedRandom`
-  generator but seeded deterministically per world rather than from the clock
-  and not interleaved with the other consumers' draws (ANALYSIS "Wiring engine
-  (M7-WIRE-1)", S1-L-6c). The cannon's
-  static/per-tile cooldowns are assigned before the app-side gate, as in the
-  C#, so a bunny-blocked shot still leaves them standing.
-- **The ceiling spiky ball's shared cap decision**: the C# evaluates the cap
-  once and spawns the projectile twice (in-case `:1961` and in the shared
-  tail `:1977-1981`); the port emits two identical `Spear` requests and the
-  drain applies one cap decision to both.
+  dedupe read the app's pools, so the engine emits the request and the app
+  gates the spawn. The cannon's static/per-tile cooldowns are assigned before
+  the app-side gate, as in the C#, so a bunny-blocked shot still leaves them
+  standing. **e-water-wiring-p1 (E5)**: the two arms whose C# order is
+  cap-BEFORE-roll defer the roll instead — `TrapRequest::Spear{deferred_roll}`
+  for the ceiling `-7` spread (`Next(-20,21)`, `Next(0,21)`) and
+  `StatueSpawn::NpcSelect` for style 28's `Utils.SelectRandom({74,297,298})`.
+  The app resolves both only after `spear_cap_allows`/`npc_mech_spawn`
+  passes, so a blocked cap consumes **zero** wiring draws, matching the C#
+  count. The rolls run in the app drain, after the tick's inline rolls, so the
+  order *between* wiring devices differs from vanilla (the draw count and the
+  relative order among the deferred requests are preserved). Invisible outside
+  the port's RNG stream, which is the exact `UnifiedRandom` generator but
+  seeded deterministically per world rather than from the clock
+  (ANALYSIS "Wiring engine (M7-WIRE-1)", S1-L-6c). The cannon/fountain arms
+  keep their inline roll (their caps cannot block the RNG on the floor, and
+  the fountain dedupe is a spawn-only gate).
+- **The ceiling spiky ball's shared cap decision + the blocked-cap artifact
+  (E5-2)**: the C# evaluates the cap once, rolls only inside `if (num107 > 0)`
+  (`:1954-1957`), spawns in-case (`:1961`) and again in the shared tail
+  (`:1977-1981`); the port defers the pair's one roll past the cap. When the
+  cap BLOCKS, `num95 = 185` was already assigned (`:1944`) and the tail still
+  fires once with the untouched `vector3 = (0,0)`, `speedX = speedY = 0`,
+  `damage4 = 0`; the port reproduces that degenerate artifact (one kind-185
+  projectile at `(0,0)`, damage 0, knockback 2) instead of dropping both
+  requests — a verbatim vanilla quirk.
+- **The style-28 cap anchor (E5-1)**: `NPC.MechSpawn(num140, num141, 74)`
+  (`:2352`) measures the rings from the body anchor `(num140, num141)`, NOT
+  from the `NPC.NewNPC(..., num141 - 12, ...)` spawn point. `NpcSelect` carries
+  both: `cap_x/cap_y = (anchor_x, anchor_y)` for the cap and `x/y =
+  (anchor_x, anchor_y - 12)` for the spawn. (The older `StatueSpawn::Npc`
+  variants still share one anchor — style 27's `x - 9` is the inherited
+  pattern; fixing all of them is a separate census.)
 - **The floor spiky ball's cap is a verbatim no-op (F1)**: the C#'s cap loop
   counts `type == num95` with `num95` still 0 (`Wiring.cs:1815-1822`) вЂ”
   `ProjectileID.None`, which no live slot can hold. The request carries

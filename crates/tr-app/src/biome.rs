@@ -114,19 +114,11 @@ fn calculate_water_style_impl(
     }
 }
 
-/// True near either ocean edge. The generator's beach is 140 tiles wide; 200 leaves
-/// room for the blend into the background.
-///
-/// NOTE (E6): the water path no longer uses these three probes — it reads
+/// NOTE (E6): the water path no longer uses these probes — it reads
 /// `Main.bgStyle` + the `SceneMetrics` zone flags (the C#
 /// `Main.CalculateWaterStyle`, `Main.cs:57388-57454`). The map's
 /// `map_bg_index` (E4) still calls the two below; replacing them there is an
 /// E4 change with its own tests. Kept here so this branch stays within E6.
-pub(crate) fn is_ocean_biome(world: &World, camera: Vec2) -> bool {
-    let x = (camera.x / TILE_PX) as i32;
-    x < 200 || x > world.width - 200
-}
-
 /// Sand at the surface away from the beaches marks the inland desert.
 pub(crate) fn is_desert_biome(world: &World, camera: Vec2) -> bool {
     let cam_tile = (camera.x / TILE_PX) as i32;
@@ -407,9 +399,14 @@ mod water_style_tests {
         let mut m = metrics_at(150);
         m.skyblock_low_tiles = false;
         m.snow_tile_count = 1500;
-        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        m.tile_center.0 = 500; // inland for a 1000-wide scan (no beach band)
+        m.calculate_zones(200.0, 600, 360.0, 1000, 800, false, false);
         assert!(m.zone_snow, "1500 snow tiles = snow band");
         assert_eq!(calculate_water_style(&w, &m, 7), 5);
+        // The non-vacuous link: the zone picks the bgStyle the sheet reads.
+        let mut probe = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        probe.scene_metrics = m;
+        assert_eq!(probe.preferred_bg_style(), 7, "zone_snow -> bgStyle 7");
 
         let mut m = metrics_at(150);
         m.snow_tile_count = 1499;
@@ -429,12 +426,15 @@ mod water_style_tests {
         // the value from the raw counts (witnessed in tr-core's `scene` tests).
         let mut m = metrics_at(150);
         m.desert_sand_tile_count = 1500;
-        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        m.tile_center.0 = 500; // inland
+        m.calculate_zones(200.0, 600, 360.0, 1000, 800, false, false);
         assert!(m.zone_desert, "1500 desert sand tiles = desert band");
         assert_eq!(calculate_water_style(&w, &m, 2), 6);
+        probe.scene_metrics = m;
+        assert_eq!(probe.preferred_bg_style(), 2, "pure zone_desert -> bgStyle 2");
         let mut m = metrics_at(150);
         m.desert_sand_tile_count = 1499;
-        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        m.calculate_zones(200.0, 600, 360.0, 1000, 800, false, false);
         assert!(!m.zone_desert, "1499 < 1500 normal");
     }
 
