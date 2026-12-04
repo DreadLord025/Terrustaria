@@ -662,8 +662,12 @@ impl App {
             // phase-boundary achievements and flag clears
             // (`Main.cs:65242-65246`, `:65383-65387`, `:65415`).
             let any_over_120 = self.player.as_ref().is_some_and(|p| p.max_hp > 120);
-            let (blood_moon, eclipse) =
+            let (blood_moon, eclipse, boss_events) =
                 advance_time_with_events(self, dt * rate, any_over_120);
+            // The `UpdateTime_StartNight` natural-roll lines land before the
+            // blood-moon row (`Main.cs:65282`/`:65303-65326`, `:65353`).
+            crate::world_sim::clock::broadcast_night_boss_events(self, boss_events);
+            crate::world_sim::clock::spawn_pending_night_bosses(self);
             if blood_moon {
                 crate::chat::broadcast_death_text(
                     &mut self.chat,

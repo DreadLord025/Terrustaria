@@ -27,7 +27,7 @@ use crate::npc::{Npc, NpcKind};
 
 /// The three schedulers' state, zeroed per world (`WorldClear`,
 /// `Main.cs:52245-52247`'s family).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct WorldEvents {
     // --- LanternNight (`LanternNight.cs`) ---
     /// `LanternNight.ManualLanterns`.
@@ -62,6 +62,31 @@ pub(crate) struct WorldEvents {
     pub cultist_delay: i32,
     /// `CultistRitual.recheck`.
     pub cultist_recheck: i32,
+}
+
+impl Default for WorldEvents {
+    /// `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1013`) — a fresh
+    /// world's cultist delay is `CultistRitual.delayStart` (86400), NOT 0:
+    /// the 0 would let the ritual window open on the world's first tick
+    /// (I9-27). `World::new`/`reset_event_schedulers` carry the same value;
+    /// a save with no scheduler block re-derives it on load.
+    fn default() -> Self {
+        Self {
+            manual_lanterns: false,
+            genuine_lanterns: false,
+            next_night_is_lantern_night: false,
+            lantern_nights_on_cooldown: 0,
+            was_lantern_night: false,
+            manual_party: false,
+            genuine_party: false,
+            free_cake: false,
+            party_days_on_cooldown: 0,
+            celebrating_npcs: Vec::new(),
+            was_celebrating: false,
+            cultist_delay: 86400,
+            cultist_recheck: 0,
+        }
+    }
 }
 
 /// `LanternNight.LanternsUp` (`LanternNight.cs:20-26`).
@@ -375,10 +400,143 @@ pub(crate) fn update_time_party(
     edge
 }
 
-/// `CultistRitual.UpdateTime` (`CultistRitual.cs:23-45`): the delay/recheck
+/// The gate snapshot `CultistRitual.TrySpawning`/`CheckRitual`
+/// (`CultistRitual.cs:61-100`) reads: `CultistRitual.delay`,
+/// `Main.hardMode`, `NPC.downedGolemBoss` and `NPC.downedBoss3`
+/// (Skeletron).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CultistGates {
+    pub delay: i32,
+    pub hard_mode: bool,
+    pub downed_golem: bool,
+    pub downed_skeletron: bool,
+}
+
+/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:69957-69974`): `nactive() &&
+/// tileSolid[type] && !tileSolidTop[type] && !halfBrick && slope() == 0`.
+fn cultist_solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+    })
+}
+
+/// `CultistRitual.CheckFloor` (`CultistRitual.cs:102-131`): the 4-point
+/// ritual-floor scan. The C# walks `i = -5,-3,3,5` (skipping ±1) and inside
+/// each column the `j = -5..11` rows; a solid/platform cell with the
+/// head-room carve passes and the column advances. All four columns must
+/// find a row. The `out spawnPoints` array is unused by `TrySpawning`
+/// (only the success boolean matters), so the points are not returned.
+fn cultist_check_floor(world: &tr_core::World, center_x: f32, center_y: f32) -> bool {
+    let point_x = (center_x / 16.0) as i32;
+    let point_y = (center_y / 16.0) as i32;
+    let mut found = 0;
+    for i in [-5i32, -3, 3, 5] {
+        for j in -5..12 {
+            let x = point_x + i * 2;
+            let y = point_y + j;
+            let floor = cultist_solid_tile(world, x, y)
+                || world.tile(x, y).is_some_and(|t| {
+                    t.active() && tr_core::tiledata::SET_PLATFORMS.has(t.kind)
+                });
+            if !floor {
+                continue;
+            }
+            // `!Collision.SolidTiles(x-1,x+1,y-3,y-1) || (!SolidTiles(x,x,
+            // y-3,y-1) && !SolidTiles(x+1,x+1,y-3,y-2) &&
+            // !SolidTiles(x-1,x-1,y-3,y-2))`.
+            let wide = !tr_core::tree::solid_tiles(world, x - 1, x + 1, y - 3, y - 1);
+            let carve = !tr_core::tree::solid_tiles(world, x, x, y - 3, y - 1)
+                && !tr_core::tree::solid_tiles(world, x + 1, x + 1, y - 3, y - 2)
+                && !tr_core::tree::solid_tiles(world, x - 1, x - 1, y - 3, y - 2);
+            if wide || carve {
+                found += 1;
+                break;
+            }
+        }
+    }
+    found == 4
+}
+
+/// `CultistRitual.CheckRitual` (`CultistRitual.cs:79-100`), the `force =
+/// false` arm: the delay/hardmode/Golem/Skeletron gates, the `y < 7` and
+/// the tile-above-head solid test, the existing-tablet (`AnyNPCs(437)`)
+/// test, then the floor scan.
+fn cultist_check_ritual(
+    world: &tr_core::World,
+    npcs: &[Npc],
+    gates: CultistGates,
+    x: i32,
+    y: i32,
+) -> bool {
+    if gates.delay != 0
+        || !gates.hard_mode
+        || !gates.downed_golem
+        || !gates.downed_skeletron
+    {
+        return false;
+    }
+    if y < 7 || cultist_solid_tile(world, x, y - 7) {
+        return false;
+    }
+    if npcs
+        .iter()
+        .any(|n| n.hp > 0 && n.kind == NpcKind::CultistTablet)
+    {
+        return false;
+    }
+    // `Vector2 center = new Vector2(x * 16 + 8, y * 16 - 64 - 8 - 27)`.
+    let center_x = x as f32 * 16.0 + 8.0;
+    let center_y = y as f32 * 16.0 - 64.0 - 8.0 - 27.0;
+    cultist_check_floor(world, center_x, center_y)
+}
+
+/// `CultistRitual.TrySpawning` (`CultistRitual.cs:61-77`): the bounds guard,
+/// the `PlayerLOS(x ± 6, y)` refusal, `CheckRitual`, then the type-437
+/// Cultist Tablet spawn at `(x * 16 + 8, (y - 4) * 16 - 8)` (NewNPC's
+/// bottom-centre anchor). `players` is the `PlayerLOS` roster snapshot
+/// `(active, x, y, width, height)` ([`tr_core::tree::player_los`]).
+pub(crate) fn try_spawning_cultist(
+    world: &tr_core::World,
+    npcs: &[Npc],
+    players: &[(bool, f32, f32, f32, f32)],
+    gates: CultistGates,
+) -> Option<Npc> {
+    let x = world.dungeon_x;
+    let y = world.dungeon_y;
+    if x < 0 || y < 0 || x >= world.width as i32 || y >= world.height as i32 {
+        return None;
+    }
+    if tr_core::tree::player_los(x - 6, y, players)
+        || tr_core::tree::player_los(x + 6, y, players)
+    {
+        return None;
+    }
+    if !cultist_check_ritual(world, npcs, gates, x, y) {
+        return None;
+    }
+    let (w, h) = NpcKind::CultistTablet.size();
+    let anchor_x = x as f32 * 16.0 + 8.0;
+    let anchor_y = (y - 4) as f32 * 16.0 - 8.0;
+    let mut tablet = Npc::new(
+        NpcKind::CultistTablet,
+        anchor_x - w * 0.5,
+        anchor_y - h,
+        1,
+        0.0,
+    );
+    tablet.hp = tablet.max_hp;
+    Some(tablet)
+}
+
+/// `CultistRitual.UpdateTime` (`CultistRitual.cs:21-49`): the delay/recheck
 /// decay and the `delay == 0 && recheck == 0` window — the window opens the
 /// ritual attempt (`recheck = 600 * 6` under `AnyDanger`, else 600). The
-/// caller drives `TrySpawning`'s floor/LOS gates and the spawn.
+/// caller runs `TrySpawning` only in the non-danger arm (see
+/// [`try_spawning_cultist`]).
 pub(crate) fn update_time_cultist(
     ev: &mut WorldEvents,
     day_rate: i32,
@@ -630,6 +788,61 @@ mod tests {
         ev.cultist_recheck = 0;
         update_time_cultist(&mut ev, 1, true);
         assert_eq!(ev.cultist_recheck, 3600);
+    }
+
+    /// I9-27 — a fresh world's scheduler starts at `CultistRitual.delayStart`
+    /// (86400), not 0 (`WorldFile.cs:1013`): otherwise the ritual window
+    /// opens on the first tick.
+    #[test]
+    fn i9_27_the_default_cultist_delay_is_the_csharp_delay_start() {
+        assert_eq!(WorldEvents::default().cultist_delay, 86400);
+        assert_eq!(tr_core::World::new("t".into(), 8, 8).cultist_delay, 86400);
+    }
+
+    /// I9-3/I9-4 — `CultistRitual.TrySpawning`'s gates: the bounds/hardmode/
+    /// Golem/Skeletron/delay ladder, the `PlayerLOS(x ± 6, y)` refusal, the
+    /// 4-column floor scan, and the 437 Cultist Tablet spawn.
+    #[test]
+    fn i9_3_the_ritual_tablet_respawns_on_a_clear_floor() {
+        use tr_core::tile::FLAG_ACTIVE;
+        let mut w = tr_core::World::new("t".into(), 40, 120);
+        w.dungeon_x = 12;
+        w.dungeon_y = 18;
+        w.hard_mode = true;
+        // The ritual floor: one solid row at y = 10 spanning every scanned
+        // column (12 ± 10 → 2..22).
+        for x in 0..40 {
+            let t = w.tile_mut(x, 10).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+        }
+        let gates = CultistGates {
+            delay: 0,
+            hard_mode: true,
+            downed_golem: true,
+            downed_skeletron: true,
+        };
+        assert!(cultist_solid_tile(&w, 2, 10), "the floor row is solid");
+        assert!(
+            cultist_check_floor(&w, 12.0 * 16.0 + 8.0, 18.0 * 16.0 - 64.0 - 8.0 - 27.0),
+            "the 4-column floor scan"
+        );
+        let tablet = try_spawning_cultist(&w, &[], &[], gates)
+            .expect("the clear floor spawns the tablet");
+        assert_eq!(tablet.kind, NpcKind::CultistTablet);
+        // The delay gate: a live delay refuses (`CheckRitual`).
+        let delayed = CultistGates {
+            delay: 86400,
+            ..gates
+        };
+        assert!(try_spawning_cultist(&w, &[], &[], delayed).is_none());
+        // The PlayerLOS(x ± 6, y) refusal (`CultistRitual.cs:67-70`).
+        let players = [(true, 5.0 * 16.0, 18.0 * 16.0, 20.0, 42.0)];
+        assert!(try_spawning_cultist(&w, &[], &players, gates).is_none());
+        // The existing-tablet (`AnyNPCs(437)`) refusal.
+        let mut live = Npc::new(NpcKind::CultistTablet, 120.0, 120.0, 1, 0.0);
+        live.hp = live.max_hp;
+        assert!(try_spawning_cultist(&w, &[live], &[], gates).is_none());
     }
 
     #[test]

@@ -337,6 +337,46 @@ fn unlock_door(app: &mut App, i: i32, j: i32) {
 }
 
 pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
+    // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
+    // (`Player.cs:32401-32422`): a click on tile 466 always consumes the
+    // press (`flag2 = true`); while the Old One's Army runs it asks to skip
+    // the wave break (`DD2Event.RequestToSkipWaitTime` — I9-21), otherwise
+    // the held-3828 summon arm owns the use (`use_etherian_crystal`).
+    if app
+        .world
+        .tile(tx, ty)
+        .is_some_and(|t| t.active() && t.kind == 466)
+    {
+        if app.world.dd2_event_ongoing {
+            // `DD2Event.IsStandActive(x, y)` (`DD2Event.cs:1765-1777`): the
+            // FIRST live 548's Bottom within 36 px of the clicked tile's
+            // centre.
+            if let Some(crystal) = app.npcs.iter().find(|n| {
+                n.hp > 0 && n.kind == crate::npc::NpcKind::DD2EterniaCrystal
+            }) {
+                let (cx, cy) = crystal.center();
+                let (_, h) = crystal.size();
+                let bottom = (cx, cy + h * 0.5);
+                if tr_core::dd2_victory::is_stand_active(bottom, (tx, ty)) {
+                    // `DD2Event.RequestToSkipWaitTime` (`:1779-1793`): the
+                    // `> 60` gate (strict), the NPCDeath7 cue, then the SP
+                    // `AttemptToSkipWaitTime` (`SetEnemySpawningOnHold(60)`).
+                    if let Some(hold) =
+                        tr_core::dd2_victory::attempt_skip_wait_time(app.world.dd2_spawn_hold)
+                    {
+                        app.audio.play_at(
+                            "NPC_Killed_7",
+                            tx as f32 * 16.0 + 8.0,
+                            ty as f32 * 16.0 + 8.0,
+                            1.0,
+                        );
+                        app.world.dd2_spawn_hold = hold;
+                    }
+                }
+            }
+        }
+        return true;
+    }
     // S1-P-i55 — the golf tee's right-click arm (`TileInteractionsUse`'s
     // `type == 494` branch, `Player.cs:32342-32354`): EVERY owned golf ball
     // dies (the C# loop tests type+owner only — no `active` gate), then the
@@ -3230,5 +3270,44 @@ mod tests {
         // The close: tile 11 → 10, the DoorClosed cue → the action-1 send arm.
         assert!(interact_tile(&mut app, 10, 18), "the close consumed the click");
         assert_eq!(app.world.tile(10, 18).map(|t| t.kind), Some(10), "the door closed");
+    }
+
+    /// I9-21 — `Player.cs:32401-32422` + `DD2Event.cs:1765-1801`: a
+    /// right-click on the Eternia Crystal Stand (466) consumes the press and,
+    /// during the Old One's Army, a live 548 whose Bottom is within 36 px of
+    /// the clicked tile shortens the wave break (`TimeLeftBetweenWaves > 60`
+    /// → 60).
+    #[test]
+    fn i9_21_the_eternia_stand_click_skips_the_wave_break() {
+        let mut app = flow_app(None, vec![], vec![]);
+        {
+            let t = app.world.tile_mut(5, 5).unwrap();
+            t.kind = 466;
+            t.flags |= FLAG_ACTIVE;
+        }
+        let (w, h) = crate::npc::NpcKind::DD2EterniaCrystal.size();
+        let target = (5.0 * 16.0 + 8.0, 5.0 * 16.0 + 8.0);
+        let mut crystal = crate::npc::Npc::new(
+            crate::npc::NpcKind::DD2EterniaCrystal,
+            target.0 - w * 0.5,
+            target.1 - h,
+            1,
+            0.0,
+        );
+        crystal.hp = crystal.max_hp;
+        app.npcs.push(crystal);
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_spawn_hold = 500;
+        assert!(interact_tile(&mut app, 5, 5), "the stand consumes the press");
+        assert_eq!(app.world.dd2_spawn_hold, 60, "the break was shortened");
+        // The strict `> 60` gate refuses at exactly 60.
+        app.world.dd2_spawn_hold = 60;
+        assert!(interact_tile(&mut app, 5, 5));
+        assert_eq!(app.world.dd2_spawn_hold, 60, "60 is not > 60");
+        // Without the event the click still consumes but never skips.
+        app.world.dd2_event_ongoing = false;
+        app.world.dd2_spawn_hold = 500;
+        assert!(interact_tile(&mut app, 5, 5));
+        assert_eq!(app.world.dd2_spawn_hold, 500);
     }
 }

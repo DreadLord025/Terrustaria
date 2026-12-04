@@ -367,6 +367,17 @@ impl SeedFlags {
     pub fn mechdusa(self) -> bool {
         self.contains(Self::REMIX) && self.contains(Self::FOR_THE_WORTHY)
     }
+
+    /// `SpecialSeedFeatures.BossesKeepSpawning`
+    /// (`SpecialSeedFeatures.cs:79-89`): `getGoodWorld && dontStarveWorld
+    /// && !tenthAnniversaryWorld` — the For-the-Worthy + Don't-Starve pair
+    /// but not on the anniversary seed. The night-start EoC/mech rolls read
+    /// it as the "already defeated still respawns" overrides.
+    pub fn bosses_keep_spawning(self) -> bool {
+        self.contains(Self::FOR_THE_WORTHY)
+            && self.contains(Self::DONT_STARVE)
+            && !self.contains(Self::TENTH_ANNIVERSARY)
+    }
 }
 
 /// `GetFullSeedText`'s serialised-seeds suffix (`WorldFileData.cs:123-155`)

@@ -619,6 +619,15 @@ pub struct World {
     pub pumpkin_moon: bool,
     /// `Main.snowMoon` (`AmbienceServer.cs:52`). Runtime-only, not saved.
     pub snow_moon: bool,
+    /// `WorldGen.spawnEye` (`Main.cs:65069`/`:65281`): the Eye of Cthulhu
+    /// was armed by a night-start roll and spawns at `Main.time > 4860`
+    /// (cleared at day start, `Main.cs:65146`). Runtime-only, not saved.
+    pub spawn_eye: bool,
+    /// `WorldGen.spawnHardBoss` (`Main.cs:65081`): 0 none, 1 Destroyer,
+    /// 2 Twins, 3 Skeletron Prime — the night-start mech roll's pending
+    /// boss, spawned at `Main.time > 4860` and cleared at day start
+    /// (`Main.cs:65145`). Runtime-only, not saved.
+    pub spawn_hard_boss: i32,
     /// `NPC.waveNumber` (`NPC.cs:6051`, no initializer — 0 until an event
     /// starts, 1 at the start, 20 terminal): the running moon event's
     /// current wave. Runtime-only, not saved.
@@ -1069,6 +1078,18 @@ pub struct World {
     pub unlocked_nurse_spawn: bool,
 }
 
+/// The per-kill event-walk result (`CheckProgressFrostMoon`/
+/// `CheckProgressPumpkinMoon`, `NPC.cs:78445-78719`): the wave-text
+/// broadcast owed on an advance, the `ReportInvasionProgress` tuple
+/// `(progress, max, icon, wave)` owed on a scored kill, and the
+/// advance-to-wave-15 achievement hook.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoonEventTick {
+    pub advanced_to_15: bool,
+    pub wave_text: Option<(i32, &'static [u16])>,
+    pub report: Option<(i32, i32, i32, i32)>,
+}
+
 impl World {
     /// Records the `.wld` seed text (`WorldFileData.SetSeed`): the text is
     /// authoritative and is written back verbatim (`WorldFile.cs:1224`), even
@@ -1263,6 +1284,8 @@ impl World {
             all_players_asleep: false,
             pumpkin_moon: false,
             snow_moon: false,
+            spawn_eye: false,
+            spawn_hard_boss: 0,
             wave_number: 0,
             wave_kills: 0.0,
             total_invasion_points: 0.0,
@@ -1362,7 +1385,10 @@ impl World {
             // W4-f45: the event snapshots start at their `World::new` zeros
             // (the C# temps' file-absent defaults, `WorldFile.cs:1030-1037`);
             // the cultist delay's pre-108 load fallback is 86400 (`:2193`).
-            cultist_delay: 0,
+            // I9-27: a NEW world's `_tempCultistDelay` is `delayStart`
+            // (86400, `WorldFile.cs:1013`), so the fresh world payload
+            // starts there too (the runtime scheduler is `WorldEvents`).
+            cultist_delay: 86400,
             party_manual: false,
             party_genuine: false,
             party_cooldown: 0,
@@ -1537,6 +1563,65 @@ impl World {
         1550, 2000, 0,
     ];
 
+    /// `CheckProgressFrostMoon`'s wave-text table (`NPC.cs:78454-78512`):
+    /// `(display_wave, npc ids)` indexed by the PRE-advance `waveNumber`
+    /// (1..=19). The C# builds `Lang.GetInvasionWaveText(display, ids)`.
+    pub const FROST_WAVE_TEXT: [(i32, &'static [u16]); 19] = [
+        (2, &[338, 350]),
+        (3, &[338, 350, 342, 348]),
+        (4, &[344, 338, 350, 342]),
+        (5, &[344, 338, 350, 348]),
+        (6, &[344, 350, 348, 347]),
+        (7, &[346, 342, 350, 338]),
+        (8, &[346, 347, 350, 348, 351]),
+        (9, &[346, 344, 348, 347, 342]),
+        (10, &[346, 344, 351, 338, 347]),
+        (11, &[345, 352, 338, 342]),
+        (12, &[345, 344, 342, 343, 338]),
+        (13, &[345, 346, 342, 352, 343, 347]),
+        (14, &[345, 346, 344, 343, 351]),
+        (15, &[345, 346, 344, 343, 347]),
+        (16, &[345, 346, 344, 343, 352]),
+        (17, &[345, 346, 344, 343, 351, 347]),
+        (18, &[345, 346, 344, 343, 348, 351]),
+        (19, &[345, 346, 344, 343]),
+        (-1, &[345, 346, 344]),
+    ];
+
+    /// `CheckProgressPumpkinMoon`'s wave-text table (`NPC.cs:78597-78655`).
+    pub const PUMPKIN_WAVE_TEXT: [(i32, &'static [u16]); 19] = [
+        (2, &[326, 305]),
+        (3, &[329, 326]),
+        (4, &[330, 326, 305]),
+        (5, &[315, 329]),
+        (6, &[325, 326, 305]),
+        (7, &[325, 330, 329]),
+        (8, &[315, 330, 329]),
+        (9, &[325, 330, 329, 326, 305]),
+        (10, &[327, 329, 326]),
+        (11, &[325, 330, 326]),
+        (12, &[327, 330]),
+        (13, &[325, 315, 330, 329, 326]),
+        (14, &[327, 325, 315, 330, 329, 326, 305]),
+        (15, &[327, 325, 330, 326, 305]),
+        (16, &[327, 315, 330, 329, 326]),
+        (17, &[327, 325, 315, 330, 329]),
+        (18, &[327, 325, 315, 330]),
+        (19, &[327, 325, 315]),
+        (-1, &[327, 325, 315]),
+    ];
+
+    /// The wave text for a pre-advance `wave_number` (1..=19), if the C#
+    /// switch has a row.
+    fn moon_wave_text(table: &'static [(i32, &'static [u16]); 19], wave: i32) -> Option<(i32, &'static [u16])> {
+        if (1..=19).contains(&wave) {
+            let (display, ids) = table[(wave - 1) as usize];
+            Some((display, ids))
+        } else {
+            None
+        }
+    }
+
     /// `Main.startPumpkinMoon` (`Main.cs:10979-10996`): the flag, the twin's
     /// clear, the blood moon's clear, then the single-player arm — the points
     /// reset and `waveNumber = 1`. The wave-1 broadcast and the damage
@@ -1659,31 +1744,46 @@ impl World {
     /// The shared walk body — `CheckProgressFrostMoon`/`CheckProgressPumpkinMoon`
     /// (`NPC.cs:78472-78586`, `:78600-78719`): the requirement read at the
     /// kill's wave, the points added, the advance when the requirement is met
-    /// and non-zero. The wave-text broadcast and the
-    /// `ReportInvasionProgress` bar are UI/MP — out. Draws nothing.
-    /// W4-c36: returns true when the advance lands ON wave 15 — the C# fires
-    /// progression 14 (frost, `:78569-78572`) / 15 (pumpkin, `:78703-78706`)
-    /// inside the wave-text branch; the caller notifies.
-    fn moon_event_kill_walk(&mut self, npc_type: u16, points: fn(u16) -> f32) -> bool {
+    /// and non-zero, then the wave text (`Lang.GetInvasionWaveText` of the
+    /// PRE-advance wave) and the per-kill `ReportInvasionProgress` payload.
+    /// Draws nothing.
+    fn moon_event_kill_walk(
+        &mut self,
+        npc_type: u16,
+        points: fn(u16) -> f32,
+        table: &'static [(i32, &'static [u16]); 19],
+        icon: i32,
+    ) -> MoonEventTick {
         // `MoonEventRequiredPointsPerWaveLookup[NPC.waveNumber]` — the C# index
         // runs 0..20 (the start's 1 and the stop's 0 are both valid, the table
         // has 21 rows); an out-of-range wave reads the terminal 0 rather than
         // panicking.
-        let requirement = Self::MOON_WAVE_REQUIREMENTS
+        let mut requirement = Self::MOON_WAVE_REQUIREMENTS
             .get(self.wave_number as usize)
             .copied()
             .unwrap_or(0);
         let gained = points(npc_type) * Self::MOON_POINT_SCALAR;
+        let before = self.wave_kills;
         self.wave_kills += gained;
         self.total_invasion_points += gained;
+        let mut out = MoonEventTick::default();
         if self.wave_kills >= requirement as f32 && requirement != 0 {
-            // `NPC.waveKills = 0f; NPC.waveNumber++;` — the C# recomputes the
-            // requirement right after for the broadcast (out of scope).
+            // The C# builds `networkText` from the PRE-advance wave, then
+            // zeroes the kills and increments; `num` is re-read for the
+            // report below.
+            out.wave_text = Self::moon_wave_text(table, self.wave_number);
             self.wave_kills = 0.0;
             self.wave_number += 1;
-            return self.wave_number == 15;
+            requirement = Self::MOON_WAVE_REQUIREMENTS
+                .get(self.wave_number as usize)
+                .copied()
+                .unwrap_or(0);
+            out.advanced_to_15 = self.wave_number == 15;
         }
-        false
+        if self.wave_kills != before && gained != 0.0 {
+            out.report = Some((self.wave_kills as i32, requirement, icon, self.wave_number));
+        }
+        out
     }
 
     /// `NPC.CheckProgressFrostMoon` (`NPC.cs:78445-78586`) on the kill of
@@ -1691,20 +1791,36 @@ impl World {
     /// state (or another event's family) scores nothing. Returns true when
     /// the walk advanced onto wave 15 (the progression-14 hook).
     pub fn report_frost_moon_kill(&mut self, npc_type: u16) -> bool {
+        self.report_frost_moon_kill_full(npc_type).advanced_to_15
+    }
+
+    /// The full [`MoonEventTick`] form (wave text + progress payload) the
+    /// app layer consumes for the HUD/broadcast (I9-19).
+    pub fn report_frost_moon_kill_full(&mut self, npc_type: u16) -> MoonEventTick {
         if !self.snow_moon {
-            return false;
+            return MoonEventTick::default();
         }
-        self.moon_event_kill_walk(npc_type, Self::frost_moon_points)
+        self.moon_event_kill_walk(npc_type, Self::frost_moon_points, &Self::FROST_WAVE_TEXT, 1)
     }
 
     /// `NPC.CheckProgressPumpkinMoon` (`NPC.cs:78588-78719`) on the kill of
     /// `npc_type` — self-gates on `Main.pumpkinMoon`. Returns true when the
     /// walk advanced onto wave 15 (the progression-15 hook).
     pub fn report_pumpkin_moon_kill(&mut self, npc_type: u16) -> bool {
+        self.report_pumpkin_moon_kill_full(npc_type).advanced_to_15
+    }
+
+    /// The full [`MoonEventTick`] form for the Pumpkin Moon (icon 2).
+    pub fn report_pumpkin_moon_kill_full(&mut self, npc_type: u16) -> MoonEventTick {
         if !self.pumpkin_moon {
-            return false;
+            return MoonEventTick::default();
         }
-        self.moon_event_kill_walk(npc_type, Self::pumpkin_moon_points)
+        self.moon_event_kill_walk(
+            npc_type,
+            Self::pumpkin_moon_points,
+            &Self::PUMPKIN_WAVE_TEXT,
+            2,
+        )
     }
 
     /// `UpdateTime_StartDay`'s invasion cluster (`Main.cs:65442-65466`), the
@@ -3384,5 +3500,56 @@ mod w4_d15_starfall_boost_tests {
         let want = if small { twin.next_range(100, 151) as f32 * 0.01 } else { 1.0 };
         assert_eq!(w.starfall_boost, want);
         assert_eq!(rng, twin);
+    }
+
+    /// I9-13 — the natural pirate invasion roll (`Main.cs:65462-65465`):
+    /// hardmode + a smashed altar + `invasionType == 0` draws `Next(30)`
+    /// (no pirates down yet) and arms type 3.
+    #[test]
+    fn i9_13_the_natural_pirate_roll_arms_type_three() {
+        let seed = (0..20_000i32)
+            .find(|s| UnifiedRandom::new(*s).next_max(30) == 0)
+            .expect("a Next(30) hit seed");
+        let mut w = World::new("t".into(), 8, 8);
+        w.hard_mode = true;
+        w.altars_smashed = 1;
+        let mut rng = UnifiedRandom::new(seed);
+        w.roll_morning_invasion(&mut rng, true);
+        assert!(w.invasion_arm_pending, "the pirate march armed");
+        assert_eq!(w.invasion_arm_pending_type, 3, "`StartInvasion(3)`");
+        // The draw still happens with no qualifying player; the arm does not.
+        let mut w2 = World::new("t".into(), 8, 8);
+        w2.hard_mode = true;
+        w2.altars_smashed = 1;
+        let mut rng2 = UnifiedRandom::new(seed);
+        w2.roll_morning_invasion(&mut rng2, false);
+        assert!(!w2.invasion_arm_pending, "the census gates the arm only");
+        assert_eq!(w2.invasion_type, 0);
+    }
+
+    /// I9-19 — the Frost Moon wave advance carries the C# wave text
+    /// (`Lang.GetInvasionWaveText`) and the `ReportInvasionProgress`
+    /// payload on the same kill.
+    #[test]
+    fn i9_19_the_frost_moon_wave_advance_broadcasts_and_reports() {
+        let mut w = World::new("t".into(), 8, 8);
+        w.snow_moon = true;
+        w.wave_number = 1;
+        w.wave_kills = 24.0;
+        // 338 (Zombie) scores 1 → 25 reaches the wave-1 requirement.
+        let tick = w.report_frost_moon_kill_full(338);
+        assert_eq!(w.wave_number, 2, "the wave advanced");
+        let (display, ids) = tick.wave_text.expect("the wave-2 broadcast");
+        assert_eq!(display, 2, "`GetInvasionWaveText(2, ...)`");
+        assert_eq!(ids, &[338, 350]);
+        assert_eq!(
+            tick.report,
+            Some((0, 40, 1, 2)),
+            "waveKills 0 against wave 2's 40, icon 1 (frost)"
+        );
+        // A non-scoring kind draws no report and advances nothing.
+        let tick = w.report_frost_moon_kill_full(1);
+        assert!(tick.report.is_none());
+        assert!(tick.wave_text.is_none());
     }
 }

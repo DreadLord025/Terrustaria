@@ -24654,7 +24654,7 @@ pub(crate) fn use_pumpkin_moon_medallion(app: &mut App) -> bool {
         return false;
     }
     apply_moon_item(app, 1844);
-    app.world.start_pumpkin_moon();
+    crate::world_sim::clock::begin_pumpkin_moon(app);
     true
 }
 
@@ -24669,7 +24669,7 @@ pub(crate) fn use_naughty_present(app: &mut App) -> bool {
         return false;
     }
     apply_moon_item(app, 1958);
-    app.world.start_snow_moon();
+    crate::world_sim::clock::begin_snow_moon(app);
     true
 }
 

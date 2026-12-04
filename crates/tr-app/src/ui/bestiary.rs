@@ -1377,7 +1377,7 @@ fn draw_grid(
     // `:209-221`).
     if let Some(idx) = hovered.and_then(|s| ui.entry_at_slot(s)) {
         let entry = &crate::bestiary::ENTRIES[idx];
-        let state = crate::bestiary::unlock_state_world(entry, tracker);
+        let state = crate::bestiary::unlock_state_gate(entry, tracker);
         super::tooltip::draw_mouse_text(
             r,
             lookups,
@@ -1408,7 +1408,7 @@ fn draw_card(
     hover: bool,
 ) {
     let inner = inner_box(cell);
-    let state = crate::bestiary::unlock_state_world(entry, tracker);
+    let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The inner container is `OverflowHidden = true`
     // (`UIBestiaryEntryButton.cs:30-38`): the back, the portrait and the
     // locked icon are its children and clip to the 68 px box; the overlay /
@@ -3843,7 +3843,7 @@ pub fn info_page_content_height(
     let page = info_page_rect(&panel_rect(screen));
     let content_w = page[2] - 4.0 - 20.0;
     let entry = &crate::bestiary::ENTRIES[idx];
-    let state = crate::bestiary::unlock_state_world(entry, tracker);
+    let state = crate::bestiary::unlock_state_gate(entry, tracker);
     let rows = build_info_rows(r, lookups, entry, state, tracker, content_w);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]).1
@@ -3911,7 +3911,7 @@ fn draw_info_page(
         return;
     };
     let entry = &crate::bestiary::ENTRIES[idx];
-    let state = crate::bestiary::unlock_state_world(entry, tracker);
+    let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The list content box: padding (2, 4, 2, 4) + the scrollbar's -20 width.
     let content = [page[0] + 2.0, page[1] + 4.0, page[2] - 4.0 - 20.0, page[3] - 8.0];
     let rows = build_info_rows(r, lookups, entry, state, tracker, content[2]);

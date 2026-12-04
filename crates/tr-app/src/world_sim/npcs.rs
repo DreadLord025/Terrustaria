@@ -950,9 +950,56 @@ pub(crate) fn spawn_on_player(app: &mut App, plr: u8, npc_type: i32) {
     crate::chat::broadcast_death_text(&mut app.chat, &text, crate::chat::COLOR_BOSS_OR_EVENT);
 }
 
+/// `NPC.SpawnMechQueen` (`NPC.cs:19783-19808`): the Mechdusa spawn — the
+/// Skeletron Prime body first (`SpawnOnPlayer(127)`), then Retinazer 125,
+/// Spazmatism 126, the Destroyer 134 and two probes 139 at the Prime's
+/// centre (`NewNPC`'s bottom-centre anchor). The probes carry
+/// `ai[2] = <destroyer slot>` and `ai[3] = -1/1`. The `NPC.mechQueen`
+/// static has no port state (`Main.cs` only).
+pub(crate) fn spawn_mech_queen(app: &mut App) {
+    spawn_on_player(app, 0, 127);
+    let Some(prime_idx) = app
+        .npcs
+        .iter()
+        .rposition(|n| n.kind == NpcKind::SkeletronPrime && n.hp > 0)
+    else {
+        return;
+    };
+    let (cx, cy) = app.npcs[prime_idx].center();
+    let mut spawn_kind = |app: &mut App, kind: NpcKind, ai2: f32, ai3: f32| -> usize {
+        let (w, h) = kind.size();
+        let mut n = Npc::new(kind, cx - w * 0.5, cy - h * 0.5, 1, 0.0);
+        n.hp = n.max_hp;
+        n.net_update = true;
+        n.ai[2] = ai2;
+        n.ai[3] = ai3;
+        app.npcs.push(n);
+        app.npcs.len() - 1
+    };
+    spawn_kind(app, NpcKind::Retinazer, 0.0, 0.0);
+    spawn_kind(app, NpcKind::Spazmatism, 0.0, 0.0);
+    // `NPC.NewNPC(..., 134, 1)` — the Destroyer head (the worm segments
+    // arrive through the head's own spawn machine).
+    let (w, h) = NpcKind::TheDestroyer.size();
+    let mut destroyer = Npc::spawn_worm_head(
+        &app.world,
+        (cx / TILE_PX) as i32,
+        (cy / TILE_PX) as i32,
+        NpcKind::TheDestroyer,
+    );
+    destroyer.x = cx - w * 0.5;
+    destroyer.y = cy - h * 0.5;
+    destroyer.hp = destroyer.max_hp;
+    destroyer.worm_left = 80; // TheDestroyer's segment budget
+    destroyer.net_update = true;
+    app.npcs.push(destroyer);
+    let destroyer_idx = app.npcs.len() - 1;
+    spawn_kind(app, NpcKind::Probe, destroyer_idx as f32, -1.0);
+    spawn_kind(app, NpcKind::Probe, destroyer_idx as f32, 1.0);
+}
+
 /// The `61` selector's vanilla boss type → the port kind. `None` = unported.
-fn boss_kind_of(npc_type: i32) -> Option<NpcKind> {
-    Some(match npc_type {
+fn boss_kind_of(npc_type: i32) -> Option<NpcKind> {    Some(match npc_type {
         4 => NpcKind::EyeOfCthulhu,
         13 => NpcKind::EaterOfWorldsHead,
         50 => NpcKind::KingSlime,
@@ -1247,9 +1294,31 @@ fn give_angler_reward(app: &mut App, angler_idx: usize) {
     // The turn-in is the player's item-use interaction (`Player.ItemCheck`
     // under the `UpdatePlayers` swap) — the reward rolls ride
     // `stream(UpdatePlayers)`.
+    let expert_mode = {
+        // `Main.expertMode => Main.Difficulty >= GameDifficultyLevel.Expert`
+        // (`Main.cs:2700-2727`): the world GameMode (Expert/Master) or the
+        // creative override, PLUS the For-the-Worthy `getGoodWorld` bump.
+        let base = app.game_mode_difficulty_override.unwrap_or(match app.world.game_mode {
+            1 => 1.0,
+            2 => 2.0,
+            _ => 0.0,
+        });
+        let difficulty = base
+            + if app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            {
+                1.0
+            } else {
+                0.0
+            };
+        difficulty >= 1.0
+    };
     let lines = crate::angler::angler_reward(
         quests_done,
         hard_mode,
+        expert_mode,
         quest_item,
         adjustment,
         &owned,
@@ -6663,6 +6732,28 @@ fn drain_town_outputs(app: &mut App) {
     }
 }
 
+/// The pillar attack gates' `NPC.CountNPCS` census (`npc_ai_pillar::
+/// PillarRoster`): the Stardust family (405+406 / 402 / 407) and the Vortex
+/// family (426 / 427 / 428), counted live before the slot loop.
+fn pillar_roster(npcs: &[Npc]) -> crate::npc_ai_pillar::PillarRoster {
+    let mut r = crate::npc_ai_pillar::PillarRoster::default();
+    for n in npcs {
+        if n.hp <= 0 {
+            continue;
+        }
+        match n.kind {
+            NpcKind::StardustCellBig | NpcKind::StardustCellSmall => r.stardust_cells += 1,
+            NpcKind::StardustWormHead => r.stardust_worm += 1,
+            NpcKind::StardustJellyfishBig => r.stardust_jellyfish += 1,
+            NpcKind::VortexHunter => r.vortex_queen += 1,
+            NpcKind::VortexAlien => r.vortex_hornet += 1,
+            NpcKind::VortexHeadcrab => r.vortex_larva += 1,
+            _ => {}
+        }
+    }
+    r
+}
+
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // W4-c8 sweep — `Main.BestiaryTracker.Sights.ScanWorldForFinds()`
     // (`Main.cs:17912-17915`, under `netMode != 1` — the port folds
@@ -8654,6 +8745,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     app.talk_npc,
                                 );
                             }
+                            if crate::npc_ai_pillar::pillar_vanilla_id(npcs[i].kind).is_some() {
+                                let roster = pillar_roster(npcs);
+                                npcs[i].pillar_roster = roster;
+                            }
                             npcs[i].update_rng_dust_gore(
                                 world,
                                 &mut *session_player,
@@ -9697,7 +9792,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             .unwrap_or_default();
         // `Main.GetBestiaryProgressReport()` (`Main.cs:65770`) — the
         // Zoologist's `CompletionPercent >= 0.1f` gate (W4-d119 phase 2b).
-        let bestiary_completion = crate::bestiary::completion_percent(&app.bestiary.kills);
+        let bestiary_completion = crate::bestiary::completion_percent_gate(&app.bestiary);
         let _chosen = {
             let ctx = crate::town_arrival::ArrivalContext {
                 world: &app.world,
@@ -9867,12 +9962,35 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         // W4-c36 — the wave-15 hooks (`NPC.cs:78569-78572` frost → progression
         // 14 ICE_SCREAM, `:78703-78706` pumpkin → 15 BALEFUL_HARVEST): the
-        // walk returns true when the advance lands on wave 15.
-        if app.world.report_frost_moon_kill(npc.kind.to_u16()) {
+        // full tick also carries the wave text + the HUD progress payload
+        // (I9-19, `Lang.GetInvasionWaveText` / `ReportInvasionProgress`).
+        let frost = app.world.report_frost_moon_kill_full(npc.kind.to_u16());
+        let pumpkin = app.world.report_pumpkin_moon_kill_full(npc.kind.to_u16());
+        if let Some((wave, ids)) = frost.wave_text {
+            crate::chat::broadcast_death_text(
+                &mut app.chat,
+                &crate::lang::invasion_wave_text(wave, ids),
+                crate::chat::COLOR_BOSS_OR_EVENT,
+            );
+        }
+        if frost.advanced_to_15 {
             let _ = app.notify_progression_net(14);
         }
-        if app.world.report_pumpkin_moon_kill(npc.kind.to_u16()) {
+        if let Some((progress, max, icon, wave)) = frost.report {
+            crate::world_sim::clock::report_invasion_progress(app, progress, max, icon, wave);
+        }
+        if let Some((wave, ids)) = pumpkin.wave_text {
+            crate::chat::broadcast_death_text(
+                &mut app.chat,
+                &crate::lang::invasion_wave_text(wave, ids),
+                crate::chat::COLOR_BOSS_OR_EVENT,
+            );
+        }
+        if pumpkin.advanced_to_15 {
             let _ = app.notify_progression_net(15);
+        }
+        if let Some((progress, max, icon, wave)) = pumpkin.report {
+            crate::world_sim::clock::report_invasion_progress(app, progress, max, icon, wave);
         }
         // W4-g59 — the death DUST feed: the kind's `HitEffect` death-half
         // burst (`npc_death_dust.rs`, batches 1-16: every dust-first clean
@@ -11398,6 +11516,42 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         app.next_npc_uid = next;
         app.npcs.extend(new_fragments);
+    }
+    // I9-24 — the Vortex 578/579 and Stardust 540 projectile requests the
+    // aiStyle-94 arms set (`NPC.cs:39294`/`:39298`/`:43887`): the C#
+    // `Projectile.NewProjectile` spawns, zero velocity except the 540
+    // marks (which carry the BFS launch vector). The LAST 540 of a mark
+    // tree carries the picked kind in `localAI[0]` (`:43901`).
+    {
+        let mut vortex: Vec<crate::npc_ai_pillar::VortexShotSpawn> = Vec::new();
+        let mut marks: Vec<crate::npc_ai_pillar::StardustMarkRequest> = Vec::new();
+        for n in app.npcs.iter_mut() {
+            if let Some(s) = n.wants_vortex_shot.take() {
+                vortex.push(s);
+            }
+            if let Some(m) = n.wants_stardust_mark_tree.take() {
+                marks.push(m);
+            }
+        }
+        let owner = app.local_id as u8;
+        for s in vortex {
+            app.projectiles.spawn_with_data_ai_owned(
+                s.kind, owner, s.x, s.y, 0.0, 0.0, 0, 0.0, 0.0, s.ai1,
+            );
+        }
+        for m in marks {
+            let mut last = None;
+            for sp in m.spawns {
+                last = app.projectiles.spawn_with_data_ai_owned(
+                    540, owner, sp.x, sp.y, sp.vx, sp.vy, 0, 0.0, sp.ai0, sp.ai1,
+                );
+            }
+            if let Some(idx) = last {
+                if let Some(p) = app.projectiles.slots_mut().get_mut(idx) {
+                    p.local_ai[0] = m.carrier as f32;
+                }
+            }
+        }
     }
     // The aiStyle-75 carrier-gone Transform requests (`NPC.cs:36056-36063`:
     // 390 → 382 RayGunner, 416 → 518 SolarSpearman) + the W4-c9 snail
@@ -13495,25 +13649,25 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
             app.world.downed_tower_solar = true;
             app.world.tower_active_solar = false;
             crate::world_sim::lunar::update_lunar_apocalypse(app);
-            crate::world_sim::lunar::message_lunar_apocalypse(app);
+            crate::world_sim::lunar::message_lunar_apocalypse(&app.world, &mut app.chat);
         }
         NpcKind::VortexTower => {
             app.world.downed_tower_vortex = true;
             app.world.tower_active_vortex = false;
             crate::world_sim::lunar::update_lunar_apocalypse(app);
-            crate::world_sim::lunar::message_lunar_apocalypse(app);
+            crate::world_sim::lunar::message_lunar_apocalypse(&app.world, &mut app.chat);
         }
         NpcKind::NebulaTower => {
             app.world.downed_tower_nebula = true;
             app.world.tower_active_nebula = false;
             crate::world_sim::lunar::update_lunar_apocalypse(app);
-            crate::world_sim::lunar::message_lunar_apocalypse(app);
+            crate::world_sim::lunar::message_lunar_apocalypse(&app.world, &mut app.chat);
         }
         NpcKind::StardustTower => {
             app.world.downed_tower_stardust = true;
             app.world.tower_active_stardust = false;
             crate::world_sim::lunar::update_lunar_apocalypse(app);
-            crate::world_sim::lunar::message_lunar_apocalypse(app);
+            crate::world_sim::lunar::message_lunar_apocalypse(&app.world, &mut app.chat);
         }
         // `:79345-79347` - case 245: `SetEventFlagCleared(downedGolemBoss, 6)`.
         NpcKind::Golem => {
@@ -13598,6 +13752,7 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                 &mut app.world,
                 &mut app.npcs,
                 rng,
+                &mut app.chat,
             );
         }
         // `:79397-79404` - case 398: the core's death clears the lunar
@@ -27541,7 +27696,13 @@ mod pillar_mob_tests {
     #[test]
     fn w4c2_the_idle_pillar_tick_draws_the_four_ambient_gates() {
         let mut app = base_app();
-        app.player = Some(Player::spawn(&app.world));
+        let mut spawned = Player::spawn(&app.world);
+        // Park the player outside BOTH Vortex attack arms (3240 px), so the
+        // tick is the idle ambient-dust shape this witness pins (the live
+        // arms' draws are covered by the I9-24 witnesses).
+        spawned.x = -10_000.0;
+        spawned.y = -10_000.0;
+        app.player = Some(spawned);
         raise_tower_shield(&mut app.world);
         let mut n = Npc::new(
             NpcKind::VortexTower,
@@ -31614,6 +31775,9 @@ mod w4_d31_style83_wiring_tests {
     fn app_arena() -> App {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = arena();
+        // The ritual wiring witnesses assert "no TabletDestroyed", so the
+        // fresh-world delayStart (86400) is parked at 0 for the fixture.
+        app.world_events.cultist_delay = 0;
         app
     }
     /// A tablet-shaped placeholder (the 54x54 box, 400 HP - the roster has

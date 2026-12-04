@@ -4576,7 +4576,7 @@ pub fn completion_percent_world(bestiary: &WorldBestiary) -> f32 {
     }
     let seen = ENTRIES
         .iter()
-        .filter(|e| unlock_state_world(e, bestiary).known())
+        .filter(|e| unlock_state_gate(e, bestiary).known())
         .count();
     seen as f32 / ENTRIES.len() as f32
 }
@@ -5133,11 +5133,19 @@ pub(crate) fn credit_id_for_net(net_id: i32) -> &'static str {
 /// the data-driven `bestiary_data::gate` table is the C# populator's
 /// override walk (`BestiaryDatabaseNPCsPopulator.cs:649-730`).
 pub fn unlock_state_gate(entry: &BestiaryEntryDef, tracker: &WorldBestiary) -> UnlockState {
-    eval_gate(
-        crate::bestiary_data::gate(entry.net_id),
-        entry.quick_unlock,
-        tracker,
-    )
+    let gate = crate::bestiary_data::gate(entry.net_id);
+    // The generic sight provider covers critter rows the explicit gate table
+    // routes as a plain `Common` ladder or does not list at all (e.g.
+    // Maggot): the populator registers the `CountsAsACritter` sight provider
+    // for those. Town/override/fold rows keep the dispatcher's provider (a
+    // union with the kill ladder would wrongly unlock town rows on kills and
+    // minions on their own credit).
+    if let crate::bestiary_data::Gate::Common { credit_net, .. } = gate {
+        if credit_net == entry.net_id && is_critter_entry(entry) {
+            return critter_unlock_state(entry.credit_id, tracker);
+        }
+    }
+    eval_gate(gate, entry.quick_unlock, tracker)
 }
 
 /// batch-J (e23/c37) completion over the gate providers (kept beside main's
@@ -6627,5 +6635,31 @@ mod w4_c7_seal_tests {
         assert!(!fairy_torch_available(&b), "kills are not sights");
         b.set_was_seen_directly("FairyCritterPink");
         assert!(fairy_torch_available(&b), "all three sighted");
+    }
+
+    /// I10-1 — the completion percent reads the gate dispatcher: a town NPC
+    /// entry counts after chatting (the old kill-only path could never reach
+    /// 100 %, so the BOOK_WORM/Zoologist gates never fired).
+    #[test]
+    fn i10_1_completion_uses_the_gate_dispatcher() {
+        let guide = ENTRIES
+            .iter()
+            .find(|e| e.credit_id == "Guide")
+            .expect("the Guide entry");
+        let mut tracker = tr_core::bestiary::WorldBestiary::new();
+        assert_eq!(
+            unlock_state_gate(guide, &tracker),
+            UnlockState::NotKnownAtAll
+        );
+        let before = completion_percent_world(&tracker);
+        tracker.set_was_chat_with_directly("Guide");
+        assert_eq!(
+            unlock_state_gate(guide, &tracker),
+            UnlockState::CanShowDropsWithDropRates
+        );
+        assert!(
+            completion_percent_world(&tracker) > before,
+            "the town entry now counts toward completion"
+        );
     }
 }
