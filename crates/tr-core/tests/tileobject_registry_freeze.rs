@@ -23,7 +23,12 @@ use std::path::PathBuf;
 
 /// FNV-1a (64-bit) over the concatenated trimmed non-comment lines, joined by
 /// `\n` (the `itemdata_freeze` pattern).
-const DATA_FNV1A64: u64 = 0x9422_c4ed_f6e8_a3e1;
+///
+/// Re-pinned after the `b-tiles-p1a` (B1/B3/B4 framing) merge: `gen.py`
+/// regenerated `registry.rs` (the generator `--check` reports it current at
+/// 389 tiles / 604 defs) but the originating task did not update this pin.
+/// Old -> new: 0x9422_c4ed_f6e8_a3e1 -> 0xe5f9_289f_e5d3_1df9.
+const DATA_FNV1A64: u64 = 0xe5f9_289f_e5d3_1df9;
 /// The registered tile count (`addTile` calls of `Initialize`, distinct kinds).
 const TILES: usize = 389;
 /// Total emitted defs (top-level + alternates + sub-tiles).
