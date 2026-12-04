@@ -334,7 +334,96 @@ pub fn grow_underground_jungle_thorn(
     }
 }
 
-// (`grow_spike`'s own `SquareTileFrame` seam threads the same `rng` — the
+/// The 10-row look-up through two accepted kinds (`WorldGen.cs:73849`'s
+/// `type == 60 || type == 226`).
+fn lookup_two(world: &World, i: i32, j: i32, a: u16, b: u16) -> bool {
+    let mut n = j;
+    while n > j - 10 {
+        let Some(t) = world.tile(i, n) else {
+            n -= 1;
+            continue;
+        };
+        if t.bottom_slope() {
+            return false;
+        }
+        if t.active() && !t.bottom_slope() && (t.kind == a || t.kind == b) {
+            return true;
+        }
+        n -= 1;
+    }
+    false
+}
+
+/// `WorldGen.UpdateWorld_UndergroundTile`'s POST-WALL vine chain
+/// (`WorldGen.cs:73814-73947`): after `if (!nactive) return;`, a SECOND
+/// vine pass runs for every nactive pick — the lily 61 → 74 conversion
+/// (`Next(3)`/`Next(4)`/`Next(8)`), then the 60/226/62 (`Next(30)`/`Next(10)`),
+/// 633/638 (`Next(70)`/`Next(7)`) and else 70/528 (`Next(70)`/`Next(7)`)
+/// arms. C2-3 (the chain was absent entirely).
+///
+/// RNG order: the C# `if (cond && GrowMoreVines)` calls `GrowMoreVines`
+/// before the odds, and the free-below/lava gate is folded into the SAME
+/// `if` as the odds (`Next != 0 || active || anyLava → return`), so the
+/// draw happens before the gate read.
+pub fn grow_underground_post_wall_vines(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+) {
+    // `:73818-73828` — the lily 61 → 74 conversion.
+    let kind = world.tile(i, j).map(|t| t.kind).unwrap_or(0);
+    if kind == 61 && rng.next_max(3) == 0 {
+        let below226 = world.tile(i, j + 1).map(|t| t.kind).unwrap_or(0) == 226;
+        let frame_x = world.tile(i, j).map(|t| t.frame_x).unwrap_or(0);
+        if !below226 && frame_x < 144 {
+            if rng.next_max(4) == 0 {
+                if let Some(t) = world.tile_mut(i, j) {
+                    t.frame_x = (162 + rng.next_max(8) * 18) as i16;
+                }
+            }
+            if let Some(t) = world.tile_mut(i, j) {
+                t.kind = 74;
+            }
+        }
+    }
+    // `:73830-73867` — the jungle arm; the look-up accepts 60/226 only (the
+    // C# source-cell 62 is not a look-up target).
+    let kind = world.tile(i, j).map(|t| t.kind).unwrap_or(0);
+    if matches!(kind, 60 | 226 | 62) && grow_more_vines(world, i, j) {
+        let odds = if kind == 62 { 10 } else { 30 };
+        if rng.next_max(odds) != 0 || !below_clear(world, i, j) {
+            return;
+        }
+        if lookup_two(world, i, j, 60, 226) {
+            plant_vine(world, i, j, 62, j, rng);
+        }
+    } else if matches!(kind, 633 | 638) && grow_more_vines(world, i, j) {
+        // `:73868-73905` — the ash family.
+        let odds = if kind == 638 { 7 } else { 70 };
+        if rng.next_max(odds) != 0 || !below_clear(world, i, j) {
+            return;
+        }
+        if lookup_grass(world, i, j, 633, None) {
+            plant_vine(world, i, j, 638, j, rng);
+        }
+    } else {
+        // `:73906-73947` — the mushroom family; the kind gate runs BEFORE
+        // `GrowMoreVines` (the C# `||` short-circuit).
+        if !matches!(kind, 70 | 528) || !grow_more_vines(world, i, j) {
+            return;
+        }
+        let odds = if kind == 528 { 7 } else { 70 };
+        if rng.next_max(odds) != 0 || !below_clear(world, i, j) {
+            return;
+        }
+        if lookup_grass(world, i, j, 70, None) {
+            plant_vine(world, i, j, 528, j, rng);
+        }
+    }
+}
+
+// (`grow_spike`'s own `SquareTileFrame` seam threads the same `rng` - the
 // spike write's framing dispatch runs on the caller's active stream.)
 
 /// The thorn down-merge frame (`WorldGen.cs:82043-82066`) — the W4-g83

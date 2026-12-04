@@ -114,7 +114,7 @@ use decorations::{grow_web, try_growing_abigails_flower};
 // stay on `growth` (verbatim move, behaviour frozen).
 pub use herbs::{
     alch_seed_skips, grow_alch, is_alchemy_plant_harvestable,
-    is_harvestable_herb_with_seed, WeatherCtx, TILE_ALCH,
+    is_harvestable_herb_with_seed, plant_alch, WeatherCtx, TILE_ALCH,
 };
 
 
@@ -662,12 +662,19 @@ pub(crate) fn grow_more_vines(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
+#[cfg(test)]
+pub(crate) static VINE_ARM_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// `UpdateWorld_UndergroundTile`'s vine arms (`:73310-73470`): the jungle,
 /// mushroom, corrupt, crimson and ash families grow their vine one row below
 /// at the vanilla odds (the 1/5 jungle arm, the 70/7 odds for the rest,
 /// 7 when the tile is already the vine kind), behind the free-below gate, the
 /// 10-row look-up through the family grass and `GrowMoreVines`' density.
 pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
+    // C2-2 witness: count the arm invocations per pick (test-only seam).
+    #[cfg(test)]
+    VINE_ARM_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let kind = world.tile(i, j).map(|t| (t.active(), t.kind, t.bottom_slope()));
     let Some((active, kind, bottom_slope)) = kind else {
         return;
@@ -886,7 +893,10 @@ fn overworld_mushroom_growth(
             let _ = crate::growth::try_growing_tree_by_type(world, 5, i, j, rng);
         }
     }
-    // The 3×3 mud→mushroom-grass scan (`:74731-74745`).
+    // The 3×3 mud→mushroom-grass scan (`:74729-74745`). `color5` is the
+    // growth cell's colour cache (`:74730`); the converted cell takes it and
+    // re-frames (`:74740`).
+    let color = grass::block_color_at(world, i, j);
     for num23 in min_i..max_i {
         for num24 in min_j..max_j {
             if (i != num23 || j != num24)
@@ -894,7 +904,7 @@ fn overworld_mushroom_growth(
                     .tile(num23, num24)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                spread_grass(world, num23, num24, 59, 70);
+                grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng);
             }
         }
     }
@@ -927,7 +937,7 @@ pub fn update_world_overground_tile_ts(
     max_raining: f32,
     wind_speed: f32,
     rng: &mut UnifiedRandom,
-    ts: Option<&mut TownSpawnWalker<'_>>,
+    mut ts: Option<&mut TownSpawnWalker<'_>>,
 ) {
     // The clamped window (`:72032-72051`, fdedf9776:710-721): the C# clamps
     // the +/-1 box to the 10-tile margin BEFORE any arm.
@@ -935,97 +945,30 @@ pub fn update_world_overground_tile_ts(
     let max_i = (x + 2).min(world.width - 10);
     let min_j = (y - 1).max(10);
     let max_j = (y + 2).min(world.height - 10);
-    let kind = world.tile(x, y).map(|t| (t.active(), t.inactive(), t.kind));
-    let Some((active, inactive, kind)) = kind else {
+    let Some((active, inactive, kind)) =
+        world.tile(x, y).map(|t| (t.active(), t.inactive(), t.kind))
+    else {
         return;
     };
-    if !active {
-        // The beach-shells arm (`:72073`): an inactive beach cell under the
-        // surface grows a shell pile behind the wind/rain odds.
-        grow_shell_pile(world, x, y, wind_speed, max_raining, raining, rng);
-        // `WorldGen.cs:72491-72498` — the inactive-tile `else`: the web arm
-        // (`:72493-72496`, wall 62 + no liquid) then `TrySpawningTownNPC`
-        // (`:72497`). The web arm is parked (the overground slice); the
-        // town-NPC gate rides the seam.
-        if let Some(ts) = ts {
-            try_spawning_town_npc(world, x, y, ts, rng);
-        }
-        return;
-    }
-    if inactive {
-        // `:72216`'s `nactive()` gate: an ACTUATED tile (active bit set,
-        // inActive bit set) skips the whole growth chain — actuated grass
-        // grows no grass. The else arm (`:72491-72498`) runs the web arm
-        // (wall 62, dry), then the wall arms below (W4-g42 GROWTH FINAL,
-        // the D6 census verdict). The type-keyed head arms (`:72146-72215`
-        // vanity-kill/bamboo/lily/cattail/liquid) on actuated cells stay
-        // parked (ANALYSIS).
-        if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
-            grow_web(world, x, y, rng);
-        }
-        if world.allowed_to_spread_infections {
-            spread_grass_walls(world, 3, x, y, rng);
-            spread_desert_walls(world, 3, x, y, rng);
-        }
-        return;
-    }
-    // `:72218`: the hard-mode infection arm on every ACTIVE overground pick
-    // (the `hardModeWorldUpdates` gate inside reads the `:71501` derivation).
-    // Deviation: the C# reaches this arm only through the final
-    // `else if (nactive())` (`:72216` — the 518/519/liquid>32 arms take the
-    // earlier branches); the port's dispatcher runs it on every active pick
-    // ahead of the type arms. The infection kinds never overlap 518/519, so
-    // the divergence is the liquid>32 grass cells and the post-Plantera
-    // `Next(2)` draw on the earlier-branch kinds — the dispatcher's existing
-    // approximation shape (the dye head sits ahead of the alch arm too).
-    crate::spread::hard_update_world_gated(
-        world,
-        x,
-        y,
-        hard_mode_world_updates(world),
-        world.downed_plant_boss,
-        true,
-        rng,
-    );
-    // `:72063-72067`: the tombstone arm — a grave cell rolls
-    // `TryGrowingAbigailsFlower` once per update, ahead of the alch/beach
-    // chain the C# walks next.
+    // ---- Pre-`nactive` chain (`:72056-72157`) ----
+    // `:72056-72063`: the 655 life fruit kill parks (the NPC store).
     if kind == 85 {
+        // `:72064-72066`: the tombstone `TryGrowingAbigailsFlower`.
         try_growing_abigails_flower(world, x, y, rng);
-    }
-    // `:72219-72228`: the dye-plant head — one `Main.rand.Next(3000)` behind
-    // every `nactive` pick, the exotic arm at `Next(15000)` when the cell
-    // stands outside the middle 40..60 % of the world and hardmode is on.
-    if rng.next_max(3000) == 0 {
-        plant_dye(world, x, y, false, rng);
-    } else if world.hard_mode
-        && ((x as f64) < world.width as f64 * 0.4 || (x as f64) > world.width as f64 * 0.6)
-        && rng.next_max(15000) == 0
-    {
-        plant_dye(world, x, y, true, rng);
-    }
-    if TILE_ALCH.contains(&kind) {
+    } else if TILE_ALCH.contains(&kind) {
+        // `:72068-72071`: `GrowAlch`; the walk continues (the tile is
+        // `nactive`, so the nactive block below still runs — the C#
+        // `else if` only gates the pre-chain against the beach arm).
         grow_alch(world, x, y, day_time, raining, rng);
-        // The C# alch arm (`:72068`) does NOT return — the walk reaches the
-        // wall arms (`:72499`). No later arm matches 82/83/84, so the port
-        // falls through (W4-g42 GROWTH FINAL).
+    } else if !active {
+        // `:72072-72145`: the beach shell pile. `grow_shell_pile` carries the
+        // `j < worldSurface+10` / beach-x / inactive gates itself, so a
+        // non-beach cell draws nothing.
+        grow_shell_pile(world, x, y, wind_speed, max_raining, raining, rng);
     }
-    // The sapling arm (:72430-72449): the kind-20 sapling at `Next(20)`,
-    // the beach palm saplings 595/615 at `Next(5)` (the settings profiles
-    // land with the vanity trees). The C# arms do NOT return — the walk
-    // continues (the tile is no grass, so the tail arms skip it).
-    if kind == 20 && rng.next_max(20) == 0 {
-        attempt_grow_tree_from_sapling(world, x, y, false, rng);
-    }
-    if (kind == 595 || kind == 615) && rng.next_max(5) == 0 {
-        // `AttemptToGrowTreeFromSapling`'s 595/615 arms (`:72438-72449`)
-        // — the Sakura/Willow settings profiles.
-        attempt_grow_tree_from_sapling(world, x, y, false, rng);
-    }
-    // The vanilla/KillTile arm (:72146-72152): the sakura/willow sapling or
-    // its grown tile standing on the evil grass is killed (the trees do not
-    // take root in the corruption/crimson). The C# below-gate reads the
-    // TYPE only — no active check (an actuated evil grass still kills).
+    // `:72146-72152`: the sakura/willow sapling or its grown tile standing on
+    // evil grass is killed (the TYPE-only below-gate — an actuated evil grass
+    // still kills). C# does NOT return; a killed cell is inactive below.
     if matches!(kind, 595 | 615 | 596 | 616)
         && world
             .tile(x, y + 1)
@@ -1034,11 +977,8 @@ pub fn update_world_overground_tile_ts(
         if let Some(t) = world.tile_mut(x, y) {
             t.flags &= !FLAG_ACTIVE;
         }
-        // The C# KillTile (`:72148`) does NOT return — the killed cell's
-        // walk reaches the wall arms (W4-g42 GROWTH FINAL). No later arm
-        // matches 595/615/596/616.
     }
-    // The bamboo arm (:72154-72156): the bamboo 571 or the jungle grass 60
+    // `:72154-72156`: the bamboo arm — the bamboo 571 or the jungle grass 60
     // with liquid above, at `Next(5)`, when the cell above is free and — for
     // the jungle grass — at `Next(30)`.
     let above_kind = world.tile(x, y - 1).map(|t| (t.active(), t.kind, t.liquid));
@@ -1056,175 +996,286 @@ pub fn update_world_overground_tile_ts(
             place_bamboo(world, x, y - 1, rng);
         }
     }
-    // The cactus arm (:72227-72233): the cactus 80 itself rolls `Next(15)`
-    // and grows the stack. The C# `else if` chain: 80 → 529 → Conversion.Sand
-    // → 530, each mutually exclusive. The chain fall-through reaches the
-    // wall arms (W4-g42 GROWTH FINAL — the C# arms do not return; no later
-    // chain arm matches these kinds, so the port's early return is
-    // equivalent for the chain and the wall arms below still run — see the
-    // tail: the wall arms are OUTSIDE the chain).
-    if kind == 80 {
-        if rng.next_max(15) == 0 {
-            grow_cactus(world, x, y, rng);
-        }
-    } else if kind == 529 {
-        // The sea-oat arm (:72234-72240): the 529 oat checks its water and rolls
-        // `Next(20)` to advance a stage (`CheckSeaOat && Next(20)==0 → GrowSeaOat`).
-        if check_sea_oat_runtime(world, x, y) && rng.next_max(20) == 0 {
-            grow_sea_oat_runtime(world, x, y);
-        }
-    } else if crate::tiledata::SET_CONVERSION_SAND.has(kind) {
-        // The Conversion.Sand arm (:72241-72288): the cell ABOVE (`num3 = j-1`,
-        // clamped to ≥10 at :72044-72046) must be inactive. Then the oasis plant
-        // (`Next(25)`), the sea oat (`Next(20)`), and — only when the oat did NOT
-        // plant — the coral band (ocean edge, `Next(500)`) or the inland cactus
-        // (`beachDistance+20` bounds, `Next(300)`). The `num3` clamp is the
-        // overground window's top edge (:72034/:72044).
-        let num3 = (y - 1).max(10);
-        if world.tile(x, num3).is_some_and(|t| !t.active()) {
-            // `:72245-72252` — the oasis plant at Next(25).
-            if rng.next_max(25) == 0 {
-                place_oasis_plant_runtime(world, x, num3, 530, rng);
-            }
-            // `:72253` — the sea oat at Next(20); the coral/cactus arms run
-            // only when the oat roll misses OR the plant refuses.
-            if rng.next_max(20) != 0 || !plant_sea_oat_runtime(world, x, num3, rng) {
-                if x < OCEAN_DISTANCE || x > world.width - OCEAN_DISTANCE {
-                    // `:72255-72281` — the coral band: Next(500), the 15×15
-                    // coral-count < 6 gate, the 5-deep full-water column.
-                    if rng.next_max(500) == 0 {
-                        let num9 = 7;
-                        let num10 = 6;
-                        let mut num11 = 0;
-                        for n in (x - num9)..=(x + num9) {
-                            for m in (num3 - num9)..=(num3 + num9) {
-                                if world.tile(n, m).is_some_and(|t| t.active() && t.kind == 81) {
-                                    num11 += 1;
-                                }
-                            }
-                        }
-                        let full_water = (0..5).all(|d| {
-                            world
-                                .tile(x, num3 - d)
-                                .is_some_and(|t| t.liquid == u8::MAX)
-                        });
-                        if num11 < num10 && full_water {
-                            // `:72274` — PlaceTile(i, num3, 81, mute). The
-                            // coral 1×1 slice (`:59431-59448`): the cell above
-                            // inactive, the floor below active + tileSolid +
-                            // !halfBrick + slope==0 (the solid_tile_2 shape —
-                            // NOT the solidTop-excluding SolidTile). The
-                            // coral cell keeps its liquid (the full-water
-                            // column gate above already requires it).
-                            let above_free =
-                                world.tile(x, num3 - 1).is_some_and(|t| !t.active());
-                            let below_ok = world.tile(x, num3 + 1).is_some_and(|t| {
-                                t.active()
-                                    && crate::tiledata::TILE_SOLID.has(t.kind)
-                                    && t.slope() == 0
-                                    && !t.half_brick()
-                            });
-                            if above_free && below_ok {
-                                if let Some(t) = world.tile_mut(x, num3) {
-                                    t.flags |= FLAG_ACTIVE;
-                                    t.kind = 81;
-                                    t.frame_x = 0;
-                                    t.frame_y = 0;
-                                    t.set_slope(0);
-                                }
-                            }
-                        }
-                    }
-                } else if x > BEACH_DISTANCE + 20
-                    && x < world.width - BEACH_DISTANCE - 20
-                    && rng.next_max(300) == 0
-                {
-                    // `:72282-72285` — the inland cactus at Next(300).
-                    grow_cactus(world, x, y, rng);
-                }
-            }
-        }
-    } else if kind == 530 {
-        // The oasis-plant arm (:72289-72298): the 530 plant kills itself when the
-        // boosted water check fails (`OasisPlantWaterCheck(i, j, boost: true)`).
-        if !oasis_plant_water_check(world, x, y, true) {
-            let _ = crate::edit::kill_tile_legacy(world, x, y, false);
-        }
-    }
-    // The grass-growth pass (:72357 + :73282): the spread-overground grasses
-    // with the plant windows (minI/maxI = i±1, minJ/maxJ = j±1 per :72350-
-    // 72356's window).
-    // `TileID.Sets.SpreadOverground` (`TileID.cs:621`) = 2/23/661/32/60/70/
-    // 109/199/662/352/477/492/633/226 — the 32/352 thorns and the golf-grass
-    // 477/492 were missing, which left the thorn arm below unreachable for
-    // the tiles it actually grows on (M5-SPREAD-2c).
-    let grass_pass = matches!(
-        kind,
-        2 | 23 | 199 | 60 | 70 | 109 | 226 | 633 | 661 | 662 | 32 | 352 | 477 | 492
-    );
-    // The moss families (`:72371`'s gate) — the next else-if after the
-    // `SpreadOverground` grass pass.
-    if (crate::tiledata::TILE_MOSS.has(kind) || crate::tiledata::SET_TILE_MOSS_BRICK.has(kind))
-        && active
-    {
-        grow_moss_arm(world, x, y, min_i, max_i, min_j, max_j, rng);
-        // The C# moss else-if (`:72371`) does not return — the walk reaches
-        // the wall arms (W4-g42 GROWTH FINAL). No later arm matches a moss.
-    }
-    if grass_pass {
-        // W4-g42 dispatcher follow-up D2: the OVERGROUND caller passes
-        // `underground: false` (`:72357`), so every grass kind rides the
-        // OVERWORLD `switch (num10)` (`:74510-74866`) — NOT the underground
-        // slice (`update_world_grass_growth`, which returns at `:74508`).
-        // The old port routed everything but 70 through the underground
-        // slice, so the overworld plant rolls / spread ladder never ran
-        // (the case-70 find, T-3). Routing through both would double the
-        // plant rolls. `AllowedToSpreadInfections` rides the World field
-        // (the `update_world` caller sets it from the journey power).
-        let allowed = world.allowed_to_spread_infections;
-        match kind {
-            70 => overworld_mushroom_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
-            60 => overworld::overworld_jungle_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
-            226 => overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng),
-            633 => overworld::overworld_ash_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
-            _ => overworld::overworld_grass_growth(
+
+    // Re-read after the pre-arms (`:72158` reads the live type/active).
+    let kind_now = world.tile(x, y).map(|t| t.kind).unwrap_or(0);
+    let active_now = world.tile(x, y).is_some_and(|t| t.active());
+    let liquid_now = world.tile(x, y).map(|t| t.liquid).unwrap_or(0);
+
+    // `:72158-72214`: the 518/519 / liquid>32 / nactive if-else chain.
+    if kind_now == 518 {
+        // `:72160-72171`: the lily-pad self-check. Kill when the cell dried,
+        // when the water is deep and the cell above is solid, or when the
+        // cell above is a wet active tile; else `CheckLilyPad`.
+        let solid_above = crate::edit::solid_tile(world, x, y - 1);
+        let above = world.tile(x, y - 1).copied().unwrap_or_default();
+        if liquid_now == 0
+            || (liquid_now / 16 >= 9 && solid_above)
+            || (above.liquid > 0 && above.active())
+        {
+            let _ = crate::edit::kill_tile(world, x, y, false, rng);
+        } else {
+            // `WorldGen.CheckLilyPad` (`:59203-59310`): the raw-table solid
+            // closure is the C# `tileSolid`/`solidTop` walk. The growth path
+            // has no loot queue — the record is dropped (the growth-kill
+            // convention).
+            let _ = crate::edit::check_lily_pad(
                 world,
                 x,
                 y,
-                min_i,
-                max_i,
-                min_j,
-                max_j,
-                allowed,
+                |k| crate::tiledata::TILE_SOLID.has(k),
                 rng,
-            ),
+            );
         }
-        // The thorn arms (:72362-72370): the corruption thorn 32 grows into
-        // the corrupt grass 23 and the crimson thorn 352 into the crimson
-        // grass 199, both at `Next(3)` — the C# triggers on the THORN tile,
-        // not the grass (the grass keys are `landType`'s density map).
-        if (kind == 32 || kind == 352) && rng.next_max(3) == 0 {
-            if kind == 32 {
-                grow_spike(world, x, y, 32, 23, rng);
-            } else {
-                grow_spike(world, x, y, 352, 199, rng);
+    } else if kind_now == 519 {
+        // `:72173-72180`: `CheckCatTail`, then (still active) a `Next(8)`
+        // roll runs one `GrowCatTail` step and a second validity sweep.
+        check_cat_tail(world, x, y, rng);
+        if world.tile(x, y).is_some_and(|t| t.active()) && rng.next_max(8) == 0 {
+            grow_cat_tail(world, x, y, rng);
+            check_cat_tail(world, x, y, rng);
+        }
+    } else if liquid_now > 32 {
+        // `:72182-72214`: the liquid arm.
+        if active_now {
+            if crate::tiledata::SET_SLOWLY_DIES_IN_WATER.has(kind_now) {
+                // `:72186-72193`: the water-death kill.
+                let _ = crate::edit::kill_tile(world, x, y, false, rng);
+            } else if kind_now == 60 {
+                // `:72194-72197`: `UpdateWorld_GrassGrowth(underground: false)`.
+                overworld::overworld_jungle_growth(
+                    world, x, y, min_i, max_i, min_j, max_j, rng,
+                );
+            } else if kind_now == 226 {
+                overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng);
+            }
+        } else if rng.next_max(600) == 0 {
+            // `:72199-72205`: `PlaceTile(i, j, 518)` → `PlaceLilyPad`
+            // (`:59631-59638`, `:59086-59200`): the depth/wall/density
+            // validation, the `Next(2)`+style frame rolls and the pad on the
+            // water-surface cell (not the pick cell).
+            let _ = crate::worldgen::place_lily_pad(world, x, y, rng);
+        } else if rng.next_max(600) == 0 {
+            // `:72207-72213`: `PlaceTile(i, j, 519)` → `PlaceCatTail`
+            // (`:58629-58742`): the column/depth/wall validation and the
+            // stalk on the ground cell.
+            let _ = underground_tail::place_cat_tail(world, x, y);
+        }
+    } else if active_now && !inactive {
+        // ---- The `nactive` block (`:72216-72470`) ----
+        // `:72218`: the hard-mode infection arm (`hardUpdateWorld`).
+        crate::spread::hard_update_world_gated(
+            world,
+            x,
+            y,
+            hard_mode_world_updates(world),
+            world.downed_plant_boss,
+            true,
+            rng,
+        );
+        // `:72219-72226`: the dye-plant head — one `Main.rand.Next(3000)` on
+        // every `nactive` pick, the exotic arm at `Next(15000)`.
+        if rng.next_max(3000) == 0 {
+            plant_dye(world, x, y, false, rng);
+        } else if world.hard_mode
+            && ((x as f64) < world.width as f64 * 0.4 || (x as f64) > world.width as f64 * 0.6)
+            && rng.next_max(15000) == 0
+        {
+            plant_dye(world, x, y, true, rng);
+        }
+        // `:72227-72470`: the type chain (an `else if` ladder).
+        if kind_now == 80 {
+            // `:72227-72233`.
+            if rng.next_max(15) == 0 {
+                grow_cactus(world, x, y, rng);
+            }
+        } else if kind_now == 529 {
+            // `:72234-72240`: the sea-oat water check + `Next(20)`.
+            if check_sea_oat_runtime(world, x, y) && rng.next_max(20) == 0 {
+                grow_sea_oat_runtime(world, x, y);
+            }
+        } else if crate::tiledata::SET_CONVERSION_SAND.has(kind_now) {
+            // The Conversion.Sand arm (:72241-72288).
+            let num3 = (y - 1).max(10);
+            if world.tile(x, num3).is_some_and(|t| !t.active()) {
+                if rng.next_max(25) == 0 {
+                    place_oasis_plant_runtime(world, x, num3, 530, rng);
+                }
+                if rng.next_max(20) != 0 || !plant_sea_oat_runtime(world, x, num3, rng) {
+                    if x < OCEAN_DISTANCE || x > world.width - OCEAN_DISTANCE {
+                        if rng.next_max(500) == 0 {
+                            let num9 = 7;
+                            let num10 = 6;
+                            let mut num11 = 0;
+                            for n in (x - num9)..=(x + num9) {
+                                for m in (num3 - num9)..=(num3 + num9) {
+                                    if world
+                                        .tile(n, m)
+                                        .is_some_and(|t| t.active() && t.kind == 81)
+                                    {
+                                        num11 += 1;
+                                    }
+                                }
+                            }
+                            let full_water = (0..5).all(|d| {
+                                world
+                                    .tile(x, num3 - d)
+                                    .is_some_and(|t| t.liquid == u8::MAX)
+                            });
+                            if num11 < num10 && full_water {
+                                let above_free =
+                                    world.tile(x, num3 - 1).is_some_and(|t| !t.active());
+                                let below_ok = world.tile(x, num3 + 1).is_some_and(|t| {
+                                    t.active()
+                                        && crate::tiledata::TILE_SOLID.has(t.kind)
+                                        && t.slope() == 0
+                                        && !t.half_brick()
+                                });
+                                if above_free && below_ok {
+                                    if let Some(t) = world.tile_mut(x, num3) {
+                                        t.flags |= FLAG_ACTIVE;
+                                        t.kind = 81;
+                                        t.frame_x = 0;
+                                        t.frame_y = 0;
+                                        t.set_slope(0);
+                                    }
+                                }
+                            }
+                        }
+                    } else if x > BEACH_DISTANCE + 20
+                        && x < world.width - BEACH_DISTANCE - 20
+                        && rng.next_max(300) == 0
+                    {
+                        grow_cactus(world, x, y, rng);
+                    }
+                }
+            }
+        } else if kind_now == 530 {
+            // `:72289-72298`: the oasis plant kills itself on a failed check.
+            if !oasis_plant_water_check(world, x, y, true) {
+                let _ = crate::edit::kill_tile_legacy(world, x, y, false);
+            }
+        } else if matches!(kind_now, 147 | 161 | 163 | 164 | 200) {
+            // `:72300-72335`: the tight ice/snow plants.
+            if rng.next_max(10) == 0
+                && !world.tile(x, y + 1).is_some_and(|t| t.active())
+                && !world.tile(x, y + 2).is_some_and(|t| t.active())
+            {
+                let mut num15 = 0;
+                for num16 in (x - 3)..(x + 4) {
+                    for row in [y, y + 1, y + 2, y + 3] {
+                        if world
+                            .tile(num16, row)
+                            .is_some_and(|t| t.active() && t.kind == 165)
+                        {
+                            num15 += 1;
+                        }
+                    }
+                }
+                if num15 < 2 {
+                    crate::worldgen::place_tight(world, rng, x, y + 1, false);
+                    crate::edit::square_tile_frame_default(world, x, y + 1, rng);
+                }
+            }
+        } else if kind_now == 254 {
+            // `:72337-72342`: the pumpkin growth behind `Next((frameX+10)/10)`.
+            let frame_x = world.tile(x, y).map(|t| t.frame_x).unwrap_or(0) as i32;
+            let denom = ((frame_x + 10) / 10).max(1);
+            if rng.next_max(denom) == 0 {
+                grow_pumpkin(world, x, y);
+            }
+        } else if matches!(kind_now, 78 | 380 | 579) {
+            // `:72344-72354`: the free cell above takes `PlaceTile(i, num3, 3)`
+            // (`:59507-59581`): `IsFitToPlaceFlowerIn` (the pot is directly
+            // below, so the 78/380/579 planter arm), the `NextFromList` style
+            // (+`Next(3)` multiples) and `frameX = style*18`.
+            let above = (y - 1).max(10);
+            if !world.tile(x, above).is_some_and(|t| t.active()) && rng.next_max(2) == 0 {
+                overworld::place_flower_tile(world, x, above, 3, rng);
             }
         }
-        // W4-g83: the dead overground-69 arm is DELETED here (contract §3 —
-        // it sat inside `if grass_pass`, 69 is not a member, it never fired;
-        // the genuine arm is the UNDERGROUND one, wired below after
-        // `grow_vine_arm`). Keeping both would double-fire if the grass set
-        // ever grows.
+        // The grass-growth pass (:72355-72370) — `TileID.Sets.SpreadOverground`.
+        let grass_pass = matches!(
+            kind_now,
+            2 | 23 | 199 | 60 | 70 | 109 | 226 | 633 | 661 | 662 | 32 | 352 | 477 | 492
+        );
+        if grass_pass {
+            let allowed = world.allowed_to_spread_infections;
+            match kind_now {
+                70 => overworld_mushroom_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
+                60 => {
+                    overworld::overworld_jungle_growth(world, x, y, min_i, max_i, min_j, max_j, rng)
+                }
+                226 => overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng),
+                633 => overworld::overworld_ash_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
+                _ => overworld::overworld_grass_growth(
+                    world, x, y, min_i, max_i, min_j, max_j, allowed, rng,
+                ),
+            }
+            // The thorn arms (:72359-72369): thorns grow at `Next(3)`.
+            if (kind_now == 32 || kind_now == 352) && rng.next_max(3) == 0 {
+                if kind_now == 32 {
+                    grow_spike(world, x, y, 32, 23, rng);
+                } else {
+                    grow_spike(world, x, y, 352, 199, rng);
+                }
+            }
+        }
+        // The moss arm (`:72371-72429`) — after the grass pass.
+        if crate::tiledata::TILE_MOSS.has(kind_now)
+            || crate::tiledata::SET_TILE_MOSS_BRICK.has(kind_now)
+        {
+            grow_moss_arm(world, x, y, min_i, max_i, min_j, max_j, rng);
+        }
+        // The sapling arms (`:72431-72450`).
+        if kind_now == 20 && rng.next_max(20) == 0 {
+            attempt_grow_tree_from_sapling(world, x, y, false, rng);
+        }
+        if (kind_now == 595 || kind_now == 615) && rng.next_max(5) == 0 {
+            attempt_grow_tree_from_sapling(world, x, y, false, rng);
+        }
+        // `:72452-72461`: the plain grass 3 blooms into the plant 73.
+        if kind_now == 3 && rng.next_max(20) == 0 {
+            if world.tile(x, y).map(|t| t.frame_x).unwrap_or(0) != 144 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.kind = 73;
+                }
+            }
+        }
+        // `:72463-72469`: the hallowed grass 110 blooms into 113.
+        if kind_now == 110 && rng.next_max(20) == 0 {
+            if world.tile(x, y).map(|t| t.frame_x).unwrap_or(0) < 144 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.kind = 113;
+                }
+            }
+        }
+    } else {
+        // `:72491-72498`: the inactive/actuated `else` — the web arm (wall 62,
+        // dry) then `TrySpawningTownNPC`.
+        if !active_now {
+            if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
+                grow_web(world, x, y, rng);
+            }
+            if let Some(ts) = ts.as_deref_mut() {
+                try_spawning_town_npc(world, x, y, ts, rng);
+            }
+        } else if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
+            // Actuated: the web arm (the town-NPC arm on actuated picks is a
+            // separate C2-17 finding, out of this task's scope).
+            grow_web(world, x, y, rng);
+        }
     }
-    // W4-g83 (contract §3): `UpdateWorld_OvergroundTile`'s vine chain
-    // (`WorldGen.cs:72504-72802`) — the fresh `if (tile.nactive())` block
-    // AFTER the grass/moss arms, at the fn tail. The port's early returns
-    // (alch/saplings/cactus/moss) skip it faithfully: none of those kinds is
-    // a vine-chain source (192 takes no early return). The lily-61 `else if`
-    // between the two chains is the jungle-plant lane's; when the overground
-    // wall-spread lands it goes BEFORE this call (`:72499-72503`). The arm
-    // draws the caller's ACTIVE genRand (the UpdateWorldGen stream).
-    crate::vine_growth::grow_overground_vines(world, x, y, rng);
+    // `:72499-72503`: the infection wall arms run for EVERY pick (C2-6).
+    if world.allowed_to_spread_infections {
+        spread_grass_walls(world, 3, x, y, rng);
+        spread_desert_walls(world, 3, x, y, rng);
+    }
+    // `:72504-72802`: the overground vine chain — `nactive`-only, on the live
+    // cell (a prior arm may have killed or replaced it).
+    if world.tile(x, y).is_some_and(|t| t.active() && !t.inactive()) {
+        crate::vine_growth::grow_overground_vines(world, x, y, rng);
+    }
 }
 
 /// The crystal-shard PLACEMENT body of `hardUpdateWorld`
@@ -1345,8 +1396,12 @@ pub fn update_world_ts(
         overground_count *= 1.5;
     }
     for _ in 0..overground_count as i32 {
+        // `:71570-71573`: the alch-seed gate calls `PlantAlch()` and then
+        // CONTINUES the iteration — it never skips the pick or the tile
+        // update (the old `continue` dropped the herb sprinkle, both picks
+        // and the tile walk, desynchronising the stream on every hit).
         if alch_seed_skips(world, rng) {
-            continue;
+            plant_alch(world, rng);
         }
         let x = rng.next_range(10, world.width - 10);
         let y = rng.next_range(10, world.world_surface as i32 - 1);
@@ -2614,6 +2669,275 @@ pub(super) mod tests {
         assert_eq!(n69, 2, "the dead overground-69 arm stays dead");
     }
 
+    // ==== c-world-p1: C2-1 / C2-2 / C2-3 / C2-5 / C2-6 ======================
+
+    /// A 1-wide shelf world for the overground arms: `width`-wide, surface at
+    /// row 20, one active dirt shelf row at 21 (air above).
+    fn shelf_world(width: i32) -> World {
+        let mut w = World::new("c2".into(), width, 41);
+        w.world_surface = 20.0;
+        w.rock_layer = 30.0;
+        for x in 0..width {
+            let i = w.index(x, 21);
+            w.tiles[i] = Tile {
+                kind: 0,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    /// C2-1 (`WorldGen.cs:71570-71573`): the alch-seed gate calls `PlantAlch()`
+    /// and then CONTINUES — the pick and the tile update still run. The old
+    /// `continue` skipped both, so a gate-firing seed produced zero picks and
+    /// no herb.
+    #[test]
+    fn c2_1_the_alch_gate_plants_and_still_runs_the_pick() {
+        let w = shelf_world(41);
+        let mut found = false;
+        for seed in 0..200_000i32 {
+            let mut probe = UnifiedRandom::new(seed);
+            if !alch_seed_skips(&w, &mut probe) {
+                continue;
+            }
+            let mut w2 = w.clone();
+            let mut rng = UnifiedRandom::new(seed);
+            let picks = update_world(&mut w2, 24, false, false, true, true, 0.0, 0.0, &mut rng);
+            assert_eq!(picks, 1, "the gate must not skip the pick (seed {seed})");
+            assert!(
+                w2.tile(20, 20).is_some_and(|t| t.active() && t.kind == 82),
+                "PlantAlch planted a herb on the shelf (seed {seed})"
+            );
+            found = true;
+            break;
+        }
+        assert!(found, "some seed fires the alch gate");
+    }
+
+    /// C2-2 (`WorldGen.cs:73311-73482`): a vine-family pick runs the arm at
+    /// most ONCE (the duplicate unconditional call is deleted).
+    #[test]
+    fn c2_2_the_vine_arm_runs_at_most_once_per_pick() {
+        let mut w = world();
+        w.world_surface = 100.0;
+        put(&mut w, 100, 199, 60, 0); // the jungle grass above
+        put(&mut w, 100, 200, 62, 0); // the vine-family pick (air below)
+        super::VINE_ARM_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+        let mut rng = UnifiedRandom::new(5);
+        update_world_underground_tile(&mut w, 100, 200, 3, true, true, false, &mut rng);
+        assert_eq!(
+            super::VINE_ARM_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the vine arm runs exactly once per pick"
+        );
+    }
+
+    /// C2-3 (`WorldGen.cs:73814-73947`): the post-wall second chain — a 70
+    /// mushroom pick (SpreadUnderground, so the pre-wall vine arm never fires)
+    /// grows a 528 vine below at the `Next(70)` odds.
+    #[test]
+    fn c2_3_the_post_wall_chain_grows_an_underground_vine() {
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 100, 200, 70, 0);
+        let mut grew = false;
+        for seed in 1u64..4000 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_underground_tile(&mut w, 100, 200, 3, true, true, false, &mut rng);
+            if w.tile(100, 201)
+                .is_some_and(|t| t.active() && t.kind == 528)
+            {
+                grew = true;
+                break;
+            }
+        }
+        assert!(grew, "the post-wall 70 -> 528 arm grew a vine");
+    }
+
+    /// C2-5 (`WorldGen.cs:72182-72469`): the overground arms that were absent
+    /// — the `liquid > 32` lily/cattail (inactive), the 147 family's
+    /// `PlaceTight`, the 78/380/579 above-PlaceTile(3), and the 3 -> 73 /
+    /// 110 -> 113 bloom conversions.
+    #[test]
+    fn c2_5_the_overground_liquid_tight_leaf_and_bloom_arms() {
+        // (1) liquid > 32 on an inactive water cell: the two Next(600) draws
+        // run `PlaceLilyPad` (pad on the water-surface cell) or `PlaceCatTail`
+        // (stalk on the ground cell). The column is valid for BOTH: a 6-deep
+        // water column over grass 2 (lily depth 3..12, cattail depth 2..7).
+        let mut base = World::new("liquid".into(), 1000, 200);
+        base.world_surface = 50.0;
+        base.rock_layer = 80.0;
+        for y in 100..=105 {
+            let i = base.index(500, y);
+            base.tiles[i].liquid = 255;
+        }
+        let floor = base.index(500, 106);
+        base.tiles[floor] = Tile {
+            kind: 2,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        base.compute_column_surface();
+        base.compute_chunks();
+        let mut saw_lily = false;
+        let mut saw_stalk = false;
+        for seed in 0..5000u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_overground_tile(&mut w, 500, 103, true, false, 0.0, 0.0, &mut rng);
+            if w.tile(500, 100).map(|t| t.kind) == Some(518) {
+                saw_lily = true;
+            }
+            if w.tile(500, 105).map(|t| t.kind) == Some(519) {
+                saw_stalk = true;
+            }
+            if saw_lily && saw_stalk {
+                break;
+            }
+        }
+        assert!(saw_lily, "the liquid>32 arm placed a lily pad 518 on the surface");
+        assert!(
+            saw_stalk,
+            "the liquid>32 arm placed a cattail 519 on the ground cell"
+        );
+
+        // (2) 147 -> PlaceTight (165 on the free cell below).
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 500, 200, 147, 0);
+        let mut tight = false;
+        for seed in 0..4000u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_overground_tile(&mut w, 500, 200, true, false, 0.0, 0.0, &mut rng);
+            if w.tile(500, 201)
+                .is_some_and(|t| t.active() && t.kind == 165)
+            {
+                tight = true;
+                break;
+            }
+        }
+        assert!(tight, "the 147 arm placed a tight stalactite");
+
+        // (3) 78 -> PlaceTile(3) one row above.
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 500, 200, 78, 0);
+        let mut leaf = false;
+        for seed in 0..20u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_overground_tile(&mut w, 500, 200, true, false, 0.0, 0.0, &mut rng);
+            if w.tile(500, 199).is_some_and(|t| t.active() && t.kind == 3) {
+                leaf = true;
+                break;
+            }
+        }
+        assert!(leaf, "the 78 arm placed grass 3 above");
+
+        // (4) 3 -> 73 and (5) 110 -> 113 (Next(20) blooms).
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 500, 200, 3, 0);
+        let mut bloom73 = false;
+        for seed in 0..200u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_overground_tile(&mut w, 500, 200, true, false, 0.0, 0.0, &mut rng);
+            if w.tile(500, 200).is_some_and(|t| t.kind == 73) {
+                bloom73 = true;
+                break;
+            }
+        }
+        assert!(bloom73, "the tile-3 arm bloomed into 73");
+
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 500, 200, 110, 0);
+        let mut bloom113 = false;
+        for seed in 0..200u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_overground_tile(&mut w, 500, 200, true, false, 0.0, 0.0, &mut rng);
+            if w.tile(500, 200).is_some_and(|t| t.kind == 113) {
+                bloom113 = true;
+                break;
+            }
+        }
+        assert!(bloom113, "the tile-110 arm bloomed into 113");
+    }
+
+    /// C2-6 (`WorldGen.cs:73809-73813` / `:72499-72503`): the infection wall
+    /// arms run for EVERY pick, including an AIR cell with an evil wall. The
+    /// old port reached them only on the nactive/actuated paths, so an air
+    /// pick never spread.
+    #[test]
+    fn c2_6_the_wall_arms_run_for_air_picks() {
+        fn fixture() -> World {
+            let mut w = World::new("walls".into(), 120, 120);
+            w.world_surface = 30.0;
+            // A wall field around the pick.
+            for x in 96..110 {
+                for y in 60..70 {
+                    set_wall(&mut w, x, y, 63);
+                }
+            }
+            // The corruption source tile inside the wallDist box.
+            put(&mut w, 104, 65, 23, 0);
+            // The air pick: corruption wall, no tile.
+            set_wall(&mut w, 102, 65, 69);
+            w
+        }
+        // Underground: the air pick's wall arms convert a NEIGHBOUR (the pick
+        // cell itself carries the corruption wall 69 and must be excluded —
+        // otherwise the predicate is satisfied before any arm runs).
+        let converted = |w: &World| {
+            (96..110).any(|x| {
+                (60..70).any(|y| {
+                    (x, y) != (102, 65)
+                        && w.tile(x, y).is_some_and(|t| t.wall != 63)
+                })
+            })
+        };
+        let mut converted_by_arm = false;
+        for seed in 0..200u64 {
+            let mut w = fixture();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_underground_tile(&mut w, 102, 65, 3, true, true, false, &mut rng);
+            assert_eq!(w.tile(102, 65).map(|t| t.wall), Some(69), "the pick wall is untouched");
+            if converted(&w) {
+                converted_by_arm = true;
+                break;
+            }
+        }
+        assert!(
+            converted_by_arm,
+            "the underground air pick spread the evil wall to a neighbour"
+        );
+
+        // Overground: same fixture, the overground dispatcher.
+        let mut converted_by_arm = false;
+        for seed in 0..200u64 {
+            let mut w = fixture();
+            w.allowed_to_spread_infections = true;
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_overground_tile(&mut w, 102, 65, true, false, 0.0, 0.0, &mut rng);
+            assert_eq!(w.tile(102, 65).map(|t| t.wall), Some(69), "the pick wall is untouched");
+            if converted(&w) {
+                converted_by_arm = true;
+                break;
+            }
+        }
+        assert!(
+            converted_by_arm,
+            "the overground air pick spread the evil wall to a neighbour"
+        );
+    }
+
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile` (`WorldGen.cs:73214-73614`): the
@@ -2656,7 +2980,7 @@ pub fn update_world_underground_tile_ts(
     day_time: bool,
     raining: bool,
     rng: &mut UnifiedRandom,
-    ts: Option<&mut TownSpawnWalker<'_>>,
+    mut ts: Option<&mut TownSpawnWalker<'_>>,
 ) {
     // The clamped box (`:73216-73231`).
     let min_i = (i - 1).max(10);
@@ -2667,40 +2991,28 @@ pub fn update_world_underground_tile_ts(
         return;
     };
     let (kind, active, actuated) = (tile.kind, tile.active(), tile.inactive());
-    // The 655 life-fruit kill parks (`:73239-73246`).
-    // The wall arms (`:73809-73813`) sit OUTSIDE the alch/active if-else —
-    // the C# walks every path into them (W4-g42 GROWTH FINAL, the D6
-    // residual). The inactive path's own copy is below; the actuated
-    // (`nactive()` false, `:73252`) path takes the else arm's web + walls.
+    // `:73239-73246`: the 655 life-fruit kill parks (the NPC store).
+    // `:73248-73251`: the alch arm is the if-chain head; it does NOT consume
+    // the pick — the C# then runs the wall arms for every path (C2-6).
     if TILE_ALCH.contains(&kind) {
         grow_alch(world, i, j, day_time, raining, rng);
-        return;
-    }
-    if !active {
-        // The hard-mode infection arm (`:73252`) and the tail `else`'s web arm
-        // (`:73803-73806`: wall 62, no liquid). The dye/seaweed and 444/396
-        // arms park; the town-NPC gate (`:73807`) rides the seam.
+    } else if !active {
+        // The `else` arm (`:73803-73807`): the web, then the town-NPC gate.
+        // The dye/seaweed and 444/396 arms park.
         crate::spread::hard_update_world(world, i, j, false, allowed_to_spread, rng);
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
         }
-        if let Some(ts) = ts {
+        if let Some(ts) = ts.as_deref_mut() {
             try_spawning_town_npc(world, i, j, ts, rng);
         }
-        return;
     } else if actuated {
         // `:73252`'s `nactive()` gate: an ACTUATED tile skips the growth
-        // chain — the else arm (`:73801-73808`) runs the web, then the
-        // wall arms. Actuated grass grows no grass, but its evil WALL
-        // still spreads (W4-g42 GROWTH FINAL, the D6 census verdict).
+        // chain — the else arm (`:73801-73808`) runs the web. Actuated grass
+        // grows no grass, but its evil WALL still spreads (C2-6).
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
         }
-        if allowed_to_spread {
-            spread_grass_walls(world, wall_dist, i, j, rng);
-            spread_desert_walls(world, wall_dist, i, j, rng);
-        }
-        return;
     } else {
         underground_nactive_arms(
             world,
@@ -2715,13 +3027,20 @@ pub fn update_world_underground_tile_ts(
             rng,
         );
     }
-    // The wall arms (`:73809-73813`, behind `AllowedToSpreadInfections`) —
-    // AFTER the whole chain, for every kind (the old port ran them
-    // only on the vine-arm fall-through). The web and town-NPC arms park.
+    // C2-6 / `:73809-73813`: the infection wall arms sit OUTSIDE the whole
+    // alch/nactive if-else and run for EVERY pick (alch, air, actuated and
+    // active alike). `SpreadGrassWalls` gates on the pick cell's own wall, so
+    // an AIR cell with an ebonstone/pearlstone wall spreads.
     if allowed_to_spread {
         spread_grass_walls(world, wall_dist, i, j, rng);
         spread_desert_walls(world, wall_dist, i, j, rng);
     }
+    // `:73814-73817`: the post-wall vine chain is `nactive`-only. Re-read the
+    // cell (an alch grow or a web write may have changed it).
+    if !world.tile(i, j).is_some_and(|t| t.active() && !t.inactive()) {
+        return;
+    }
+    crate::vine_growth::grow_underground_post_wall_vines(world, i, j, rng);
 }
 
 /// `UpdateWorld_UndergroundTile`'s `nactive()` body (`:73252-73800`): the
@@ -2844,8 +3163,10 @@ fn underground_nactive_arms(
         grow_vine_arm(world, i, j, rng);
     }
     // The five vine families (`:73311-73482`) — the port's one-fn arm. The
-    // 444/396 moss and oyster arms park.
-    grow_vine_arm(world, i, j, rng);
+    // 444/396 moss and oyster arms park. C2-2: the arm runs at most ONCE per
+    // pick (the duplicate unconditional call the audit found is deleted; the
+    // post-wall second chain `:73830-73947` is its own pass in the
+    // dispatcher, `vine_growth::grow_underground_post_wall_vines`).
     // W4-g83 (contract §3): the jungle-thorn arm (`:73658-73661`) — a 69
     // tile runs `GrowSpike(69, 60)` with NO roll, right after the vine
     // families and BEFORE the wall block. Faithful despite the C# `else if`:
@@ -2862,5 +3183,6 @@ fn underground_nactive_arms(
         attempt_grow_tree_from_sapling(world, i, j, true, rng);
     }
 }
+
 
 

@@ -6,7 +6,7 @@
 //! (`:74884-74982`) and `SpreadDesertWalls` (`:74984-75123`). The public
 //! seams stay re-exported from `growth`.
 
-use crate::tile::FLAG_ACTIVE;
+use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
 use crate::UnifiedRandom;
 use crate::world::World;
 
@@ -117,8 +117,10 @@ pub fn update_world_grass_growth(
             }
         }
     }
-    // The 3x3 soil scan (:74381-74404).
+    // The 3x3 soil scan (:74381-74404). The `color` cache is the growth
+    // cell's `BlockColorAndCoating()` (`:74380`), captured once.
     if soil != -1 {
+        let color = block_color_at(world, i, j);
         for k in min_i..max_i {
             for l in min_j..max_j {
                 if k < 10
@@ -138,9 +140,9 @@ pub fn update_world_grass_growth(
                     continue;
                 }
                 if n.kind == soil as u16 {
-                    spread_grass(world, k, l, soil as u16, grass as u16);
+                    spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng);
                 } else if soil2 > -1 && grass2 > -1 && n.kind == soil2 as u16 {
-                    spread_grass(world, k, l, soil2 as u16, grass2 as u16);
+                    spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng);
                 }
             }
         }
@@ -162,21 +164,80 @@ pub fn update_world_grass_growth(
     }
 }
 
-/// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75257`), the runtime slice
-/// (`repeat: false` — the growth tick never recurses): the `InWorld(10)` and
-/// dirt-type guards (`:75150`), the surface rule with the infection-grass
-/// exemption (`:75154-75165`), the 3×3 enclosure scan with the lava exception
-/// (`:75186-75201`), the `CanBeClearedDuringGeneration` gate (`:75202`), the
-/// flower-27 exclusions (`:75202-75205`) and the conversion dispatch / plain
-/// write (`:75206-75225`). RNG-free: every guard reads tiles only, so the
-/// caller's draw count/order never depends on whether a cell converts.
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75257`) — the runtime slice
+/// (`repeat: false`; the growth tick never recurses) lives in
+/// [`spread_grass_impl`]: the `InWorld(10)` and dirt-type guards (`:75150`),
+/// the surface rule with the infection-grass exemption (`:75154-75165`), the
+/// 3×3 enclosure scan with the lava exception (`:75186-75201`), the
+/// `CanBeClearedDuringGeneration` gate (`:75202`), the flower-27 exclusions
+/// (`:75202-75205`) and the conversion dispatch / plain write (`:75206-75229`).
 ///
-/// The generation-time branch (`isGeneratingOrLoadingWorld`, the beach/centre
-/// exclusion for 23/199) rides the worldgen-local copies
-/// (`worldgen/evil.rs::spread_evil_grass`, `worldgen/biomes.rs::
-/// spread_jungle_grass`); the paint/coating `color` argument and the
-/// `SquareTileFrame` re-frame are the port's documented deviations (ANALYSIS).
+/// `TileColorCache`'s block half (`Tile.BlockColorAndCoating`, `Tile.cs:345`):
+/// the paint colour plus the Glow (fullbright) and Echo (invisible) coating
+/// bits of a cell.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BlockColor {
+    pub paint: u8,
+    pub glow: bool,
+    pub echo: bool,
+}
+
+/// Snapshot a cell's `BlockColorAndCoating()`.
+pub(crate) fn block_color_at(world: &World, x: i32, y: i32) -> BlockColor {
+    let Some(t) = world.tile(x, y) else {
+        return BlockColor::default();
+    };
+    BlockColor {
+        paint: t.paint(),
+        glow: t.fullbright_block(),
+        echo: world.invisible_block(x, y),
+    }
+}
+
+/// `Main.tile[i, j].UseBlockColors(color)` (`WorldGen.cs:75228`): the block
+/// paint + Glow + Echo bits (the wall fields are untouched).
+fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockColor) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.set_paint(color.paint);
+        if color.glow {
+            t.flags |= FLAG_FULLBRIGHT;
+        } else {
+            t.flags &= !FLAG_FULLBRIGHT;
+        }
+    }
+    world.set_invisible_block(x, y, color.echo);
+}
+
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75257`), the worldgen/legacy
+/// entry: no `color` cache and no `SquareTileFrame` re-frame (the worldgen
+/// passes and the frozen unit fixtures call this; the runtime growth path
+/// uses [`spread_grass_colored`]).
 pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
+    spread_grass_impl(world, i, j, dirt, grass, None);
+}
+
+/// [`spread_grass`] with the C# runtime tail: `SquareTileFrame(i, j)` after
+/// the plain write and `UseBlockColors(color)` for every branch (C2-14).
+pub(crate) fn spread_grass_colored(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    dirt: u16,
+    grass: u16,
+    color: BlockColor,
+    _rng: &mut crate::UnifiedRandom,
+) {
+    spread_grass_impl(world, i, j, dirt, grass, Some(color));
+}
+
+fn spread_grass_impl(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    dirt: u16,
+    grass: u16,
+    color: Option<BlockColor>,
+) {
     // `!InWorld(i, j, 10)` (`:75150`).
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
         return;
@@ -274,10 +335,33 @@ pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
         // The active bit is already set (the entry gate proved it).
         let idx = world.index(i, j);
         world.tiles[idx].kind = grass;
-        if world.frame_important.len() <= grass as usize {
-            world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+        if color.is_none() {
+            // Legacy/worldgen callers keep the port's historical
+            // `frame_important[grass]` write (the pinned world-hash depends on
+            // `frame_world` leaving generated grass frames alone). The runtime
+            // path ([`spread_grass_colored`]) does NOT set it — C#
+            // `SpreadGrass` never touches `Main.tileFrameImportant`, and the
+            // flag would route the converted grass away from `reframe_area`.
+            if world.frame_important.len() <= grass as usize {
+                world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+            }
+            world.frame_important[grass as usize] = true;
         }
-        world.frame_important[grass as usize] = true;
+        // `WorldGen.SquareTileFrame(i, j)` (`:75224`) — the runtime path only
+        // ([`spread_grass_colored`]). The port's solid-tile reframe lives in
+        // `framing::reframe_area` (the `SquareTileFrame` object cascade in
+        // `edit::square_tile_frame` only handles object/plant cells); this is
+        // the same `reframe_area(world, x, y, 1, true)` the moss conversion
+        // arm uses, so spread grass merges with the surrounding fringe.
+        if color.is_some() {
+            crate::framing::reframe_area(world, i, j, 1, true);
+        }
+    }
+    // `Main.tile[i, j].UseBlockColors(color)` (`:75228`) — runs for EVERY
+    // conversion branch (the plain write and the flavour converts): the
+    // converted cell inherits the spread source's paint + coatings.
+    if let Some(color) = color {
+        use_block_colors(world, i, j, color);
     }
 }
 
@@ -419,6 +503,8 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
         return;
     };
     let this_type = tile.kind;
+    // `:72377` / `:73706`: the `TileColorCache` the conversions inherit.
+    let color = block_color_at(world, i, j);
     for m in min_i..max_i {
         for n in min_j..max_j {
             if i == m && j == n {
@@ -434,7 +520,7 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             if converted == 0 {
                 continue;
             }
-            spread_grass(world, m, n, neighbour.kind, converted);
+            spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng);
             if world.tile(m, n).is_some_and(|t| t.kind == converted) {
                 // `SquareTileFrame(num17, num18)` (`:72396-72398` /
                 // `:73714`) — the converted cell's frames re-derive.
@@ -1634,5 +1720,47 @@ mod tests {
             let _dir = mirror.next_max(4);
         }
         assert_eq!(rng, mirror, "the dispatcher draws exactly this prefix");
+    }
+
+    /// C2-14 (`WorldGen.cs:75223-75228`): the plain `type = grass` write is
+    /// followed by `SquareTileFrame(i, j)` and `UseBlockColors(color)` — the
+    /// converted cell inherits the spread source's paint + Glow/Echo coatings
+    /// and re-derives its frames.
+    #[test]
+    fn c2_14_spread_grass_copies_the_source_colour_and_reframes() {
+        let mut w = World::new("c2_14".into(), 200, 200);
+        w.world_surface = 150.0;
+        // A solid support below so the grass frame survives the reframe.
+        let below = w.index(100, 101);
+        w.tiles[below] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        // The dirt target with a stale frame.
+        let i = w.index(100, 100);
+        w.tiles[i] = Tile {
+            kind: 0,
+            frame_x: 234,
+            frame_y: 234,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let color = BlockColor {
+            paint: 7,
+            glow: true,
+            echo: true,
+        };
+        let mut rng = UnifiedRandom::new(5);
+        spread_grass_colored(&mut w, 100, 100, 0, 2, color, &mut rng);
+        let t = *w.tile(100, 100).unwrap();
+        assert_eq!(t.kind, 2, "the dirt converted");
+        assert_eq!(t.paint(), 7, "UseBlockColors copied the source paint");
+        assert!(t.fullbright_block(), "the Glow coating copied");
+        assert!(w.invisible_block(100, 100), "the Echo coating copied");
+        assert!(
+            t.frame_x != 234 || t.frame_y != 234,
+            "SquareTileFrame re-derived the stale frame"
+        );
     }
 }

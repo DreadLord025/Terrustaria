@@ -1345,7 +1345,7 @@ fn plant_alch(world: &mut World, world_surface: f64, rock_layer: f64, remix: boo
 /// the evil family 3, sand/pearlsand (inland of the beaches) 4, ash 5, the
 /// snow/ice family 6. The C# runs every `if` (no else), but the soil sets
 /// are disjoint, so at most one fires.
-fn place_suitable_herb_here(world: &mut World, x: i32, y: i32) {
+pub(crate) fn place_suitable_herb_here(world: &mut World, x: i32, y: i32) {
     let Some(kind) = world.tile(x, y).map(|t| t.kind) else {
         return;
     };
