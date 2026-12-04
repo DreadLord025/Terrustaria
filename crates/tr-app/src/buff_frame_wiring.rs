@@ -471,6 +471,13 @@ fn fold_orb(p: &mut Player, e: &OrbEffects) {
     p.magic_damage += e.magic_damage;
     p.minion_damage += e.minion_damage;
     p.buff_life_regen += e.life_regen;
+    // F4-5 — the nebula tier bridge: the g27 writer stores the tiers on
+    // `orb_scan` (zeroed in `ResetEffects`); the `Player` fields the regen /
+    // mana consumers read are the ASSIGN copies the C# scan writes
+    // (`Player.cs:10446-10456`). The `0.15 * level` damage add is `e` above.
+    p.nebula_level_mana = p.orb_scan.nebula_level_mana;
+    p.nebula_level_life = p.orb_scan.nebula_level_life;
+    p.nebula_level_damage = p.orb_scan.nebula_level_damage;
 }
 
 fn fold_booster(p: &mut Player, e: &BoosterEffects, s: &BoosterState) {

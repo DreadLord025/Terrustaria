@@ -18,12 +18,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_recipes  # noqa: E402
 
-# The executed Add* sites of `Recipe.SetupRecipes` (1.4.5.8) — 2 895 rows.
-# The count was 2 480 until S1-L-11d: the generator's tail branch dropped the
-# 414 rows that sit between the last expansion mark and
-# `Recipe.CreateReverseWallRecipes()` (`Recipe.cs:15148`), and the
-# `needTorchGodsFavor` / `needMechdusa` rows were skipped on top of that.
-GOLDEN_AUTHORED = 2895
+# The executed Add* sites of `Recipe.SetupRecipes` (1.4.5.8) — 3 294 rows:
+# 2 895 authored rows plus the 21 `Recipe.AddStandardFurnitureSetRecipes(...)`
+# calls x 19 pieces = 399 furniture-set rows (G2-1; Pine calls the helper
+# twice). The count was 2 895 until the generator started expanding the
+# parametric helper; it was 2 480 until S1-L-11d (the tail branch dropped the
+# 414 rows between the last expansion mark and the reverse tail).
+GOLDEN_AUTHORED = 3294
 GOLDEN_REVERSE = 311
 
 
@@ -74,6 +75,58 @@ def main():
 
     rows = gen_recipes.validate(gen_recipes.parse_all(ctx), ctx)
     check(len(rows) == GOLDEN_AUTHORED, f"authored rows {len(rows)} != {GOLDEN_AUTHORED}")
+
+    # G2-1 — the parametric furniture-set helper. The C# calls it 21 times
+    # (`Recipe.cs:16446-16542`, Pine twice) and its body holds 19
+    # `Recipe.AddRecipe();` (`Recipe.cs:16545-16607`); all 399 rows must be in
+    # the table, not silently dropped by the old zero-arg-only splice.
+    call_sites = len(
+        re.findall(r"Recipe\.AddStandardFurnitureSetRecipes\(", ctx.recipe_cs)
+    )
+    per_set = ctx.helper_defs["AddStandardFurnitureSetRecipes"][1].count(
+        "Recipe.AddRecipe();"
+    )
+    check(call_sites == 21, f"AddStandardFurnitureSetRecipes calls {call_sites} != 21")
+    check(per_set == 19, f"per-set recipe count {per_set} != 19")
+    check(
+        len(rows) == 2895 + call_sites * per_set,
+        f"authored rows {len(rows)} != 2895 + {call_sites}x{per_set}",
+    )
+
+    by_create = {}
+    for row in rows:
+        by_create.setdefault(row.create[0], []).append(row)
+
+    def has_recipe(cid, item, stack, tile):
+        return any(
+            row.required == [[item, stack, None]] and row.tile == tile
+            for row in by_create.get(cid, [])
+        )
+
+    # Bathtub rows (primaryMaterial x14) across the override arms:
+    # Feywood (Living Loom 304), Hallowed (default Sawmill 106),
+    # Gothic (Bone Welder 300), Boulder (Heavy Work Bench 283).
+    check(has_recipe(5689, 5710, 14, 304), "missing Feywood Bathtub 5689")
+    check(has_recipe(5712, 5733, 14, 106), "missing Hallowed Bathtub 5712")
+    check(has_recipe(5739, 5922, 14, 300), "missing Gothic Bathtub 5739")
+    check(has_recipe(6111, 6132, 14, 283), "missing Boulder Bathtub 6111")
+    # Pine calls the helper twice with two primary materials for the same 19
+    # result ids (`Recipe.cs:16486-16487`).
+    check(has_recipe(5840, 1872, 14, 106), "missing Pine Bathtub from Pine Wood")
+    check(has_recipe(5840, 5930, 14, 106), "missing Pine Bathtub from Pine (2nd)")
+    # A default (overrideStation = -1) workbench gets NO station; the override
+    # sets emit `SetCraftingStation(overrideStation)` for the workbench arm.
+    fey_bench = [r for r in by_create.get(5707, []) if r.required == [[5710, 10, None]]]
+    check(bool(fey_bench) and fey_bench[0].tile == 304, "Feywood Workbench 5707 station")
+    pine_bench = [r for r in by_create.get(5856, []) if r.required == [[1872, 10, None]]]
+    check(bool(pine_bench) and pine_bench[0].tile is None, "Pine Workbench 5856 station")
+    # The chest's IronBar group binds to the authored 22 slot (`:16582`).
+    fey_chest = [r for r in by_create.get(5697, []) if r.required and r.required[0][0] == 5710]
+    check(
+        bool(fey_chest)
+        and fey_chest[0].required[1] == [22, 2, "IRON_BAR"],
+        "Feywood Chest 5697 IronBar group",
+    )
 
     # The two gated rows the C# marks (`Recipe.cs:1706`/`:14895`/
     # `:15046`) must be present with their flags.

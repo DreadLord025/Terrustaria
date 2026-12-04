@@ -29963,6 +29963,11 @@ impl ProjectilePool {
         dmg = (dmg as f32 * difficulty) as i32;
         // `:14844` — the EVP double.
         dmg *= 2;
+        // F4-13 — `:14845-14847`: the Dead Man's Sweater halves a TRAP
+        // projectile's damage (and caps it at 300).
+        if player.dead_mans_sweater && p.trap {
+            dmg = ((dmg as f32 * 0.5) as i32).min(300);
+        }
         // `Projectile.cs:14862-14870` — `bool dodgeable =
         // this.IsDamageDodgeable();` feeds the player's `Hurt(.., dodgeable)`
         // with `Crit: false` and `PlayerDeathReason.ByProjectile` — the port
@@ -48157,6 +48162,30 @@ mod tests {
         let mut rng4 = DodgeScript::with_rolls(&[]);
         pool4.damage_player(s4, Some(&mut player4), &mut rng4, 0);
         assert!(player4.hp < player4.max_hp, "the stationary shot lands");
+    }
+
+    /// F4-13 — `Projectile.cs:14845-14847`: the Dead Man's Sweater halves a
+    /// TRAP projectile's player damage (and caps it at 300). 980 is the
+    /// Venom Dart Trap (`trap = true`); the deterministic DodgeScript makes
+    /// `DamageVar(20) = 23`, the EVP double → 46, the sweater half → 23.
+    #[test]
+    fn f4_13_dead_mans_sweater_halves_trap_damage() {
+        let w = ground();
+        let hit = |sweater: bool| {
+            let mut player = crate::player::Player::spawn(&w);
+            player.dead_mans_sweater = sweater;
+            let (cx, cy) = player.center();
+            let mut pool = ProjectilePool::new();
+            let s = pool
+                .spawn_hostile(980, Vec2::new(cx + 2.0, cy - 5.0), Vec2::new(-2.0, 0.0), 20, 0.0)
+                .expect("the venom dart trap spawns");
+            assert!(pool.slots()[s].trap, "980 is a trap projectile");
+            let mut rng = DodgeScript::with_rolls(&[]);
+            pool.damage_player(s, Some(&mut player), &mut rng, 0);
+            player.max_hp - player.hp
+        };
+        assert_eq!(hit(false), 46, "plain trap hit: DamageVar(20)=23, ×2");
+        assert_eq!(hit(true), 23, "sweater halves the trap damage");
     }
 
     /// W4-f48 lane 20 — the Star Veil's star DEALS damage: the retaliate

@@ -186,6 +186,45 @@ mod tests {
         assert_eq!(necro.whip_range, 0.0);
         assert_eq!(necro.whip_use_time_mult, 1.0);
     }
+
+    /// F4-8/F4-9/F4-12/F4-16 — the regenerated per-piece rows and the
+    /// Chlorophyte melee set carry the C# scalars.
+    #[test]
+    fn f4_armor_stats_carry_crit_damage_and_multipliers() {
+        // F4-8 — Solar Flare Helmet (2763) +26 melee crit (`Player.cs:13885`).
+        assert_eq!(armor_stats(2763).unwrap().melee_crit, 26);
+        // F4-8 — a sample of the restored crit rows.
+        assert_eq!(armor_stats(231).unwrap().melee_crit, 7);
+        assert_eq!(armor_stats(373).unwrap().ranged_crit, 10);
+        assert_eq!(armor_stats(371).unwrap().magic_crit, 9);
+        assert_eq!(armor_stats(685).unwrap().melee_crit, 11);
+        assert_eq!(armor_stats(1001).unwrap().melee_crit, 6);
+        // F4-9 — the missing damage/speed rows.
+        assert_eq!(armor_stats(124).unwrap().magic_damage, 0.09);
+        assert_eq!(armor_stats(152).unwrap().ranged_damage, 0.05);
+        assert_eq!(armor_stats(793).unwrap().minion_damage, 0.03);
+        assert_eq!(armor_stats(961).unwrap().magic_damage, 0.06);
+        assert_eq!(armor_stats(1160).unwrap().minion_damage, 0.1);
+        assert_eq!(armor_stats(2371).unwrap().minion_damage, 0.05);
+        assert_eq!(armor_stats(5001).unwrap().move_speed, 0.25);
+        // F4-12 — the Shroomite ammo multipliers + ranged crit.
+        let head = armor_stats(1546).unwrap();
+        assert_eq!(head.ranged_crit, 5);
+        assert!((head.arrow_damage - 1.12).abs() < 1e-6);
+        assert!((head.bullet_damage - 1.0).abs() < 1e-6);
+        assert!((armor_stats(1547).unwrap().bullet_damage - 1.12).abs() < 1e-6);
+        assert!((armor_stats(1548).unwrap().rocket_damage - 1.12).abs() < 1e-6);
+        // F4-16 — Chlorophyte melee: +5% endurance.
+        let (name, ch) = set_stats(1001, 1004, 1005).expect("the ChlorophyteMelee triple");
+        assert_eq!(name, "ChlorophyteMelee");
+        assert!((ch.endurance - 0.05).abs() < 1e-6);
+        // Sanity: no duplicate ids in the table.
+        let mut ids: Vec<u16> = ARMOR_STATS.iter().map(|(id, _)| *id).collect();
+        let len = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), len, "ARMOR_STATS has no duplicate ids");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -233,6 +272,13 @@ pub struct SetStats {
     /// `Player.whipUseTimeMultiplier *= x` — a MULTIPLIER (1.0 = no change),
     /// the Obsidian Outlaw set's `1/1.15` (`ArmorSetBonuses.cs:124`).
     pub whip_use_time_mult: f32,
+    /// `Player.arrowDamage *= x` (Shroomite Headgear 1546, `Player.cs:13699`).
+    /// A MULTIPLIER (1.0 = no change).
+    pub arrow_damage: f32,
+    /// `Player.bulletDamage *= x` (Shroomite Mask 1547, `Player.cs:13704`).
+    pub bullet_damage: f32,
+    /// `Player.rocketDamage *= x` (Shroomite Helmet 1548, `Player.cs:13709`).
+    pub rocket_damage: f32,
 }
 
 const fn stats() -> SetStats {
@@ -257,6 +303,9 @@ const fn stats() -> SetStats {
         turtle_thorns: false,
         cactus_thorns: false,
         whip_use_time_mult: 1.0,
+        arrow_damage: 1.0,
+        bullet_damage: 1.0,
+        rocket_damage: 1.0,
     }
 }
 
@@ -557,12 +606,20 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
     ),
     // S1-P-i25 — `:448` Benefits.ChlorophyteSummon (`:134-139`):
     // `maxMinions += 2` (the `AddBuff(60,5)` leaf-crystal half and the
-    // `setChlorophyte` flag have no port consumer). The concrete triple
-    // (5524 chlorophyte headgear, 1004 shirt, 1005 greaves).
+    // `setChlorophyte` flag ride the app-side set seam, `apply_armor_set_bonuses`).
+    // The concrete triple (5524 chlorophyte headgear, 1004 shirt, 1005 greaves).
     (
         "ChlorophyteSummon",
         (5524, 1004, 1005),
         SetStats { max_minions: 2, ..stats() },
+    ),
+    // F4-16 — `:447`/`ArmorSetBonuses.cs:127-132` Benefits.ChlorophyteMelee:
+    // `AddBuff(60, 5); setChlorophyte = true; endurance += 0.05f`. The buff +
+    // flag ride the app seam; the 5% damage reduction is this scalar row.
+    (
+        "ChlorophyteMelee",
+        (1001, 1004, 1005),
+        SetStats { endurance: 0.05, ..stats() },
     ),
     // `:476` Benefits.Spooky — `minionDamage += 0.25f`.
     (
@@ -727,119 +784,174 @@ pub fn set_stats(head: i32, body: i32, legs: i32) -> Option<(&'static str, SetSt
 /// match (they predate this table) and the `maxMinions` rows belong to
 /// `grant_summon_caps`, so neither appears here.
 pub const ARMOR_STATS: &[(u16, SetStats)] = &[
+    // F4-8/F4-9 — regenerated verbatim from `Player.GrantArmorBenefits`'
+    // `switch (armorPiece.type)` (`Player.cs:13127-13951`): the per-piece
+    // damage/crit/speed rows the equip fold consumes. `manaCost`/`statManaMax2`
+    // and `maxMinions`/`maxTurrets` stay in their own seams; `pickSpeed -= 0.1`
+    // is stored as the positive port bonus (+0.1). The three Shroomite ammo
+    // rows carry the `*Damage *= 1.12` multiplier halves.
+    (100, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (101, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (102, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
     (123, SetStats { magic_damage: 0.09, ..stats() }),
+    (124, SetStats { magic_damage: 0.09, ..stats() }),
+    (125, SetStats { magic_damage: 0.09, ..stats() }),
     (151, SetStats { ranged_damage: 0.05, ..stats() }),
+    (152, SetStats { ranged_damage: 0.05, ..stats() }),
+    (153, SetStats { ranged_damage: 0.05, ..stats() }),
+    (228, SetStats { magic_crit: 6, ..stats() }),
     (229, SetStats { magic_damage: 0.06, ..stats() }),
+    (230, SetStats { magic_crit: 6, ..stats() }),
+    (231, SetStats { melee_crit: 7, ..stats() }),
     (232, SetStats { melee_damage: 0.07, ..stats() }),
     (233, SetStats { melee_speed: 0.07, ..stats() }),
     (238, SetStats { magic_damage: 0.05, ..stats() }),
-    (371, SetStats { magic_damage: 0.1, ..stats() }),
-    (372, SetStats { move_speed: 0.1, melee_damage: 0.15, ..stats() }),
-    (373, SetStats { ranged_damage: 0.1, ..stats() }),
-    (375, SetStats { ranged_damage: 0.03, melee_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, move_speed: 0.1, ..stats() }),
+    (256, SetStats { melee_crit: 3, ranged_crit: 3, magic_crit: 3, ..stats() }),
+    (257, SetStats { melee_crit: 3, ranged_crit: 3, magic_crit: 3, ..stats() }),
+    (258, SetStats { melee_crit: 3, ranged_crit: 3, magic_crit: 3, ..stats() }),
+    (371, SetStats { magic_damage: 0.1, magic_crit: 9, ..stats() }),
+    (372, SetStats { melee_damage: 0.15, move_speed: 0.1, ..stats() }),
+    (373, SetStats { ranged_damage: 0.1, ranged_crit: 10, ..stats() }),
+    (374, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (375, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, move_speed: 0.1, ..stats() }),
     (376, SetStats { magic_damage: 0.15, ..stats() }),
-    (377, SetStats { melee_damage: 0.1, ..stats() }),
-    (378, SetStats { ranged_damage: 0.12, ..stats() }),
-    (379, SetStats { ranged_damage: 0.07, melee_damage: 0.07, magic_damage: 0.07, minion_damage: 0.07, ..stats() }),
-    (400, SetStats { magic_damage: 0.12, ..stats() }),
-    (401, SetStats { melee_damage: 0.14, ..stats() }),
-    (402, SetStats { ranged_damage: 0.14, ..stats() }),
-    (403, SetStats { ranged_damage: 0.08, melee_damage: 0.08, magic_damage: 0.08, minion_damage: 0.08, ..stats() }),
-    (404, SetStats { move_speed: 0.05, ..stats() }),
-    (552, SetStats { ranged_damage: 0.07, melee_damage: 0.07, magic_damage: 0.07, minion_damage: 0.07, move_speed: 0.08, ..stats() }),
-    (553, SetStats { ranged_damage: 0.15, ..stats() }),
-    (558, SetStats { magic_damage: 0.12, ..stats() }),
-    (559, SetStats { melee_damage: 0.1, melee_speed: 0.1, ..stats() }),
-    (684, SetStats { ranged_damage: 0.16, melee_damage: 0.16, ..stats() }),
+    (377, SetStats { melee_damage: 0.1, melee_crit: 8, ..stats() }),
+    (378, SetStats { ranged_damage: 0.12, ranged_crit: 7, ..stats() }),
+    (379, SetStats { melee_damage: 0.07, ranged_damage: 0.07, magic_damage: 0.07, minion_damage: 0.07, ..stats() }),
+    (380, SetStats { melee_crit: 10, ranged_crit: 10, magic_crit: 10, ..stats() }),
+    (400, SetStats { magic_damage: 0.12, magic_crit: 12, ..stats() }),
+    (401, SetStats { melee_damage: 0.14, melee_crit: 7, ..stats() }),
+    (402, SetStats { ranged_damage: 0.14, ranged_crit: 10, ..stats() }),
+    (403, SetStats { melee_damage: 0.08, ranged_damage: 0.08, magic_damage: 0.08, minion_damage: 0.08, ..stats() }),
+    (404, SetStats { melee_crit: 7, ranged_crit: 7, magic_crit: 7, move_speed: 0.05, ..stats() }),
+    (410, SetStats { pick_speed: 0.1, ..stats() }),
+    (411, SetStats { pick_speed: 0.1, ..stats() }),
+    (551, SetStats { melee_crit: 7, ranged_crit: 7, magic_crit: 7, ..stats() }),
+    (552, SetStats { melee_damage: 0.07, ranged_damage: 0.07, magic_damage: 0.07, minion_damage: 0.07, move_speed: 0.08, ..stats() }),
+    (553, SetStats { ranged_damage: 0.15, ranged_crit: 8, ..stats() }),
+    (558, SetStats { magic_damage: 0.12, magic_crit: 12, ..stats() }),
+    (559, SetStats { melee_damage: 0.1, melee_crit: 10, melee_speed: 0.1, ..stats() }),
+    (684, SetStats { melee_damage: 0.16, ranged_damage: 0.16, ..stats() }),
+    (685, SetStats { melee_crit: 11, ranged_crit: 11, ..stats() }),
     (686, SetStats { move_speed: 0.08, melee_speed: 0.1, ..stats() }),
     (792, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, ..stats() }),
-    (1001, SetStats { melee_damage: 0.16, ..stats() }),
+    (793, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, ..stats() }),
+    (794, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, ..stats() }),
+    (956, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (957, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (958, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (959, SetStats { ranged_damage: 0.05, ..stats() }),
+    (960, SetStats { magic_crit: 6, ..stats() }),
+    (961, SetStats { magic_damage: 0.06, ..stats() }),
+    (962, SetStats { magic_crit: 6, ..stats() }),
+    (1001, SetStats { melee_damage: 0.16, melee_crit: 6, ..stats() }),
     (1002, SetStats { ranged_damage: 0.16, ..stats() }),
     (1003, SetStats { magic_damage: 0.16, ..stats() }),
-    (1004, SetStats { melee_damage: 0.05, magic_damage: 0.05, ranged_damage: 0.05, minion_damage: 0.05, ..stats() }),
-    (1005, SetStats { move_speed: 0.05, ..stats() }),
-    (1159, SetStats { minion_damage: 0.15, whip_range: 0.1, ..stats() }),
+    (1004, SetStats { melee_damage: 0.05, ranged_damage: 0.05, magic_damage: 0.05, minion_damage: 0.05, melee_crit: 7, ranged_crit: 7, magic_crit: 7, ..stats() }),
+    (1005, SetStats { melee_crit: 8, ranged_crit: 8, magic_crit: 8, move_speed: 0.05, ..stats() }),
+    (1159, SetStats { minion_damage: 0.1, whip_range: 0.1, ..stats() }),
+    (1160, SetStats { minion_damage: 0.1, ..stats() }),
+    (1161, SetStats { minion_damage: 0.1, ..stats() }),
     (1205, SetStats { melee_damage: 0.12, melee_speed: 0.12, ..stats() }),
-    (1206, SetStats { ranged_damage: 0.09, ..stats() }),
-    (1207, SetStats { magic_damage: 0.09, ..stats() }),
-    (1208, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, ..stats() }),
-    (1209, SetStats { melee_damage: 0.02, ranged_damage: 0.02, magic_damage: 0.02, minion_damage: 0.02, ..stats() }),
-    (1210, SetStats { melee_damage: 0.11, melee_speed: 0.11, move_speed: 0.07, ..stats() }),
-    (1211, SetStats { move_speed: 0.08, ..stats() }),
-    (1214, SetStats { move_speed: 0.11, melee_damage: 0.08, ranged_damage: 0.08, magic_damage: 0.08, minion_damage: 0.08, ..stats() }),
-    (1215, SetStats { melee_damage: 0.09, melee_speed: 0.09, ..stats() }),
-    (1216, SetStats { ranged_damage: 0.16, ..stats() }),
-    (1217, SetStats { magic_damage: 0.16, ..stats() }),
-    (1218, SetStats { melee_damage: 0.04, ranged_damage: 0.04, magic_damage: 0.04, minion_damage: 0.04, ..stats() }),
-    (1219, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, move_speed: 0.06, ..stats() }),
+    (1206, SetStats { ranged_damage: 0.09, ranged_crit: 9, ..stats() }),
+    (1207, SetStats { magic_damage: 0.09, magic_crit: 9, ..stats() }),
+    (1208, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, melee_crit: 2, ranged_crit: 2, magic_crit: 2, ..stats() }),
+    (1209, SetStats { melee_damage: 0.02, ranged_damage: 0.02, magic_damage: 0.02, minion_damage: 0.02, melee_crit: 1, ranged_crit: 1, magic_crit: 1, ..stats() }),
+    (1210, SetStats { melee_damage: 0.11, move_speed: 0.07, melee_speed: 0.11, ..stats() }),
+    (1211, SetStats { ranged_crit: 15, move_speed: 0.08, ..stats() }),
+    (1212, SetStats { magic_crit: 18, ..stats() }),
+    (1213, SetStats { melee_crit: 6, ranged_crit: 6, magic_crit: 6, ..stats() }),
+    (1214, SetStats { melee_damage: 0.08, ranged_damage: 0.08, magic_damage: 0.08, minion_damage: 0.08, move_speed: 0.11, ..stats() }),
+    (1215, SetStats { melee_damage: 0.09, melee_crit: 9, melee_speed: 0.09, ..stats() }),
+    (1216, SetStats { ranged_damage: 0.16, ranged_crit: 7, ..stats() }),
+    (1217, SetStats { magic_damage: 0.16, magic_crit: 7, ..stats() }),
+    (1218, SetStats { melee_damage: 0.04, ranged_damage: 0.04, magic_damage: 0.04, minion_damage: 0.04, melee_crit: 3, ranged_crit: 3, magic_crit: 3, ..stats() }),
+    (1219, SetStats { melee_damage: 0.03, ranged_damage: 0.03, magic_damage: 0.03, minion_damage: 0.03, melee_crit: 3, ranged_crit: 3, magic_crit: 3, move_speed: 0.06, ..stats() }),
     (1316, SetStats { melee_damage: 0.06, ..stats() }),
-    (1317, SetStats { melee_damage: 0.08, ..stats() }),
-    (1504, SetStats { magic_damage: 0.07, ..stats() }),
+    (1317, SetStats { melee_damage: 0.08, melee_crit: 8, ..stats() }),
+    (1318, SetStats { melee_crit: 4, ..stats() }),
+    (1504, SetStats { magic_damage: 0.07, magic_crit: 7, ..stats() }),
     (1505, SetStats { magic_damage: 0.08, move_speed: 0.08, ..stats() }),
-    (1549, SetStats { ranged_damage: 0.13, ..stats() }),
-    (1550, SetStats { move_speed: 0.12, ..stats() }),
+    (1546, SetStats { ranged_crit: 5, arrow_damage: 1.12, ..stats() }),
+    (1547, SetStats { ranged_crit: 5, bullet_damage: 1.12, ..stats() }),
+    (1548, SetStats { ranged_crit: 5, rocket_damage: 1.12, ..stats() }),
+    (1549, SetStats { ranged_damage: 0.13, ranged_crit: 13, ..stats() }),
+    (1550, SetStats { ranged_crit: 7, move_speed: 0.12, ..stats() }),
     (1832, SetStats { minion_damage: 0.11, ..stats() }),
     (1833, SetStats { minion_damage: 0.11, ..stats() }),
-    (1834, SetStats { move_speed: 0.2, minion_damage: 0.11, ..stats() }),
-    (2189, SetStats { magic_damage: 0.1, ..stats() }),
+    (1834, SetStats { minion_damage: 0.11, move_speed: 0.2, ..stats() }),
+    (2189, SetStats { magic_damage: 0.1, magic_crit: 10, ..stats() }),
     (2199, SetStats { melee_damage: 0.06, ..stats() }),
-    (2200, SetStats { melee_damage: 0.08, melee_speed: 0.06, move_speed: 0.06, ..stats() }),
-    (2201, SetStats { melee_damage: 0.05, ..stats() }),
-    (2202, SetStats { melee_speed: 0.06, move_speed: 0.06, ..stats() }),
-    (2275, SetStats { magic_damage: 0.06, ..stats() }),
-    (2277, SetStats { magic_damage: 0.05, melee_damage: 0.05, ranged_damage: 0.05, minion_damage: 0.05, melee_speed: 0.1, move_speed: 0.1, ..stats() }),
-    (2279, SetStats { magic_damage: 0.06, ..stats() }),
+    (2200, SetStats { melee_damage: 0.08, melee_crit: 8, move_speed: 0.06, melee_speed: 0.06, ..stats() }),
+    (2201, SetStats { melee_damage: 0.05, melee_crit: 5, ..stats() }),
+    (2202, SetStats { move_speed: 0.06, melee_speed: 0.06, ..stats() }),
+    (2275, SetStats { magic_damage: 0.06, magic_crit: 6, ..stats() }),
+    (2277, SetStats { melee_damage: 0.05, ranged_damage: 0.05, magic_damage: 0.05, minion_damage: 0.05, melee_crit: 5, ranged_crit: 5, magic_crit: 5, move_speed: 0.1, melee_speed: 0.1, ..stats() }),
+    (2279, SetStats { magic_damage: 0.06, magic_crit: 6, ..stats() }),
     (2361, SetStats { minion_damage: 0.04, ..stats() }),
     (2362, SetStats { minion_damage: 0.04, ..stats() }),
     (2363, SetStats { minion_damage: 0.05, ..stats() }),
+    (2370, SetStats { minion_damage: 0.05, ..stats() }),
+    (2371, SetStats { minion_damage: 0.05, ..stats() }),
     (2372, SetStats { minion_damage: 0.06, ..stats() }),
-    (2757, SetStats { ranged_damage: 0.16, ..stats() }),
-    (2758, SetStats { ranged_damage: 0.12, ..stats() }),
-    (2759, SetStats { ranged_damage: 0.08, move_speed: 0.1, ..stats() }),
-    (2760, SetStats { magic_damage: 0.07, ..stats() }),
-    (2761, SetStats { magic_damage: 0.09, ..stats() }),
-    (2762, SetStats { move_speed: 0.1, magic_damage: 0.1, ..stats() }),
+    (2757, SetStats { ranged_damage: 0.16, ranged_crit: 7, ..stats() }),
+    (2758, SetStats { ranged_damage: 0.12, ranged_crit: 12, ..stats() }),
+    (2759, SetStats { ranged_damage: 0.08, ranged_crit: 8, move_speed: 0.1, ..stats() }),
+    (2760, SetStats { magic_damage: 0.07, magic_crit: 7, ..stats() }),
+    (2761, SetStats { magic_damage: 0.09, magic_crit: 9, ..stats() }),
+    (2762, SetStats { magic_damage: 0.1, move_speed: 0.1, ..stats() }),
+    (2763, SetStats { melee_crit: 26, ..stats() }),
     (2764, SetStats { melee_damage: 0.29, ..stats() }),
-    (2765, SetStats { melee_speed: 0.15, move_speed: 0.15, ..stats() }),
+    (2765, SetStats { move_speed: 0.15, melee_speed: 0.15, ..stats() }),
     (3266, SetStats { minion_damage: 0.08, ..stats() }),
     (3268, SetStats { minion_damage: 0.08, ..stats() }),
+    (3374, SetStats { ranged_crit: 4, ..stats() }),
     (3375, SetStats { ranged_damage: 0.05, ..stats() }),
+    (3376, SetStats { ranged_crit: 4, ..stats() }),
     (3381, SetStats { minion_damage: 0.22, ..stats() }),
     (3382, SetStats { minion_damage: 0.22, whip_range: 0.15, ..stats() }),
-    // `Player.cs:13876-13881` — the Stardust legs share the body's row
-    // (`minionDamage += 0.22f`, `whipRangeMultiplier += 0.15f`); the
-    // `maxMinions += 2` half rides `grant_summon_caps`.
     (3383, SetStats { minion_damage: 0.22, whip_range: 0.15, ..stats() }),
     (3776, SetStats { magic_damage: 0.15, minion_damage: 0.15, ..stats() }),
     (3777, SetStats { minion_damage: 0.1, ..stats() }),
     (3778, SetStats { magic_damage: 0.1, ..stats() }),
     (3797, SetStats { magic_damage: 0.1, ..stats() }),
     (3798, SetStats { magic_damage: 0.1, minion_damage: 0.2, ..stats() }),
-    (3799, SetStats { minion_damage: 0.1, move_speed: 0.2, ..stats() }),
+    (3799, SetStats { minion_damage: 0.1, magic_crit: 20, move_speed: 0.2, ..stats() }),
     (3801, SetStats { melee_damage: 0.15, minion_damage: 0.15, ..stats() }),
-    (3802, SetStats { minion_damage: 0.15, move_speed: 0.15, ..stats() }),
+    (3802, SetStats { minion_damage: 0.15, melee_crit: 15, move_speed: 0.15, ..stats() }),
+    (3803, SetStats { ranged_crit: 10, ..stats() }),
     (3804, SetStats { ranged_damage: 0.2, minion_damage: 0.2, ..stats() }),
     (3805, SetStats { minion_damage: 0.1, move_speed: 0.2, ..stats() }),
     (3806, SetStats { melee_speed: 0.2, ..stats() }),
     (3807, SetStats { melee_damage: 0.2, minion_damage: 0.2, ..stats() }),
-    (3808, SetStats { minion_damage: 0.1, move_speed: 0.2, ..stats() }),
+    (3808, SetStats { minion_damage: 0.1, melee_crit: 15, move_speed: 0.2, ..stats() }),
     (3871, SetStats { melee_damage: 0.1, minion_damage: 0.1, ..stats() }),
     (3872, SetStats { minion_damage: 0.3, ..stats() }),
-    (3873, SetStats { minion_damage: 0.2, move_speed: 0.2, ..stats() }),
+    (3873, SetStats { minion_damage: 0.2, melee_crit: 20, move_speed: 0.2, ..stats() }),
     (3874, SetStats { magic_damage: 0.15, minion_damage: 0.15, ..stats() }),
-    (3875, SetStats { minion_damage: 0.25, magic_damage: 0.1, ..stats() }),
-    (3876, SetStats { minion_damage: 0.2, move_speed: 0.2, ..stats() }),
-    (3877, SetStats { minion_damage: 0.1, ..stats() }),
-    (3878, SetStats { minion_damage: 0.25, ranged_damage: 0.25, ..stats() }),
-    (3879, SetStats { minion_damage: 0.25, move_speed: 0.2, ..stats() }),
-    (3880, SetStats { minion_damage: 0.2, melee_damage: 0.2, ..stats() }),
-    (3881, SetStats { melee_speed: 0.2, minion_damage: 0.2, ..stats() }),
-    (3882, SetStats { minion_damage: 0.2, move_speed: 0.3, ..stats() }),
+    (3875, SetStats { magic_damage: 0.1, minion_damage: 0.25, ..stats() }),
+    (3876, SetStats { minion_damage: 0.2, magic_crit: 25, move_speed: 0.2, ..stats() }),
+    (3877, SetStats { minion_damage: 0.1, ranged_crit: 10, ..stats() }),
+    (3878, SetStats { ranged_damage: 0.25, minion_damage: 0.25, ..stats() }),
+    (3879, SetStats { minion_damage: 0.25, ranged_crit: 10, move_speed: 0.2, ..stats() }),
+    (3880, SetStats { melee_damage: 0.2, minion_damage: 0.2, ..stats() }),
+    (3881, SetStats { minion_damage: 0.2, melee_crit: 5, melee_speed: 0.2, ..stats() }),
+    (3882, SetStats { minion_damage: 0.2, melee_crit: 20, move_speed: 0.3, ..stats() }),
     (4873, SetStats { minion_damage: 0.1, ..stats() }),
-    (4983, SetStats { ranged_damage: 0.05, melee_damage: 0.05, magic_damage: 0.05, minion_damage: 0.05, ..stats() }),
-    (4984, SetStats { melee_speed: 0.1, move_speed: 0.2, ..stats() }),
+    (4896, SetStats { melee_damage: 0.1, melee_crit: 10, melee_speed: 0.1, ..stats() }),
+    (4897, SetStats { ranged_damage: 0.15, ranged_crit: 8, ..stats() }),
+    (4898, SetStats { magic_damage: 0.12, magic_crit: 12, ..stats() }),
+    (4899, SetStats { minion_damage: 0.1, ..stats() }),
+    (4900, SetStats { melee_crit: 7, ranged_crit: 7, magic_crit: 7, ..stats() }),
+    (4901, SetStats { melee_damage: 0.07, ranged_damage: 0.07, magic_damage: 0.07, minion_damage: 0.07, move_speed: 0.08, ..stats() }),
+    (4982, SetStats { melee_crit: 5, ranged_crit: 5, magic_crit: 5, ..stats() }),
+    (4983, SetStats { melee_damage: 0.05, ranged_damage: 0.05, magic_damage: 0.05, minion_damage: 0.05, ..stats() }),
+    (4984, SetStats { move_speed: 0.2, melee_speed: 0.1, ..stats() }),
+    (5001, SetStats { move_speed: 0.25, ..stats() }),
     (5068, SetStats { minion_damage: 0.05, ..stats() }),
     (5524, SetStats { minion_damage: 0.16, ..stats() }),
+    (5589, SetStats { pick_speed: 0.1, ..stats() }),
+    (5590, SetStats { pick_speed: 0.1, ..stats() }),
 ];
 
 /// The worn piece's [`ARMOR_STATS`] row, if any.

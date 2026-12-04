@@ -38,6 +38,9 @@ Handled C# forms (everything else in the body is tail bookkeeping and skipped):
   int[,] array = new int[N, 2] { ... } + for (j < array.GetLength(0)) - expanded
   Recipe.AddCritterStatueRecipe(a[, b[, RecipeGroups.X]]) - synthesized rows
   Recipe.Add*Furniture()                       - the helper body spliced in place
+  Recipe.AddStandardFurnitureSetRecipes(...)    - the parametric helper body
+    spliced with the call's arguments bound (the 21 furniture-set calls, 399
+    rows: 20 families x 19 pieces, Pine twice)
   CreateReversePlatformRecipes/CreateReverseWallRecipes - emitted by this script
     (the C# derives them from the finished table + the per-item `createTile`/
     `createWall` of `Item.SetDefaults`, and inserts each reverse right after its
@@ -297,11 +300,36 @@ class Ctx:
                         if v is not None:
                             table[iid] = int(v)
 
-        self.helper_bodies = {}
-        for name in set(re.findall(r"private static void (Add\w+)\(\)", recipe_cs)):
-            self.helper_bodies[name] = method_body(
-                recipe_cs, rf"private static void {name}\(\)\s*\n\t\{{"
-            )
+        # Every `private static void AddX(...)` helper: the zero-arg furniture
+        # bodies plus the parametric `AddStandardFurnitureSetRecipes(...)`
+        # (`Recipe.cs:16545-16607`). A helper whose parameters include a
+        # non-int type (`AddCritterStatueRecipe`'s `RecipeGroup`) is left out —
+        # the statue form is synthesized separately by STATUE_RE.
+        self.helper_defs = {}
+        for hm in re.finditer(
+            r"private static void (Add\w+)\(([^)]*)\)\s*\n\t\{", recipe_cs
+        ):
+            name = hm.group(1)
+            ob = recipe_cs.index("{", hm.end() - 1)
+            cb = span_of(recipe_cs, ob)
+            if cb is None:
+                continue
+            params = []
+            ok = True
+            for raw in hm.group(2).split(","):
+                raw = raw.strip()
+                if not raw:
+                    continue
+                pm = re.fullmatch(r"(\w+)\s+(\w+)\s*(?:=\s*(-?\d+))?", raw)
+                if not pm or pm.group(1) != "int":
+                    ok = False
+                    break
+                params.append(
+                    (pm.group(2), int(pm.group(3)) if pm.group(3) is not None else None)
+                )
+            if not ok:
+                continue
+            self.helper_defs[name] = (params, recipe_cs[ob + 1 : cb])
         self.recipe_cs = recipe_cs
 
 
@@ -565,8 +593,85 @@ FOR_LT_RE = re.compile(r"for \(int (\w+) = (-?\d+); \1 < (\d+); \1\+\+\)\s*\n\s*
 FOR_ARR_RE = re.compile(r"for \(int (\w+) = 0; \1 < array\.GetLength\(0\); \1\+\+\)\s*\n\s*\{")
 ARRAY_RE = re.compile(r"int\[,\] array = new int\[\d+, ?2\]\s*\n\s*\{(.*?)\n\s*\};", re.S)
 STATUE_RE = re.compile(r"Recipe\.AddCritterStatueRecipe\(([^)]*)\);")
-HELPER_RE = re.compile(r"Recipe\.(Add(?!Recipe)\w+)\(\);")
+# The zero-arg furniture helpers and the parametric furniture-set helper. The
+# statue form is matched by STATUE_RE, `AddRecipe` is the row terminator, and
+# `AddCustomShimmerResult` lives verbatim in `shimmer.rs`; all three are kept
+# out (otherwise `min(marks)` would pick this branch on a tie).
+HELPER_RE = re.compile(
+    r"Recipe\.(Add(?!Recipe\b|CritterStatueRecipe\b|CustomShimmerResult\b)\w+)"
+    r"\(([^()]*)\);"
+)
 TAIL_RE = re.compile(r"Recipe\.CreateReverseWallRecipes\(\);")
+
+
+def splice_helper(name, argtext, ctx, origin):
+    """`Recipe.AddX(args);` with the helper's body spliced in and the call's
+    arguments bound to the parameters (`Recipe.cs:16545-16607`). The helper
+    body's only control flow is the `(overrideStation >= 0) ? overrideStation :
+    106` ternary and the matching `if (overrideStation >= 0)` block; both are
+    resolved while the body is flat, so the emitted text is the exact AddRecipe
+    block sequence the C# executes."""
+    params, body = ctx.helper_defs[name]
+    raw_args = [a.strip() for a in argtext.split(",")] if argtext.strip() else []
+    env = {}
+    for k, (pname, dflt) in enumerate(params):
+        if k < len(raw_args):
+            v = peel_numeric_casts(raw_args[k])
+            if not re.fullmatch(r"-?\d+", v):
+                ctx.warnings.append(
+                    f"{origin}: helper `{name}` arg `{raw_args[k]}` is not an int"
+                )
+                return ""
+            env[pname] = int(v)
+        elif dflt is not None:
+            env[pname] = dflt
+    for pname, v in env.items():
+        body = re.sub(rf"\b{re.escape(pname)}\b", str(v), body)
+    body = resolve_ternaries(body)
+    body = resolve_if_blocks(body)
+    return expand_body(body, ctx, name)
+
+
+_CMP = {
+    ">=": lambda a, b: a >= b,
+    "<=": lambda a, b: a <= b,
+    "==": lambda a, b: a == b,
+    "!=": lambda a, b: a != b,
+    ">": lambda a, b: a > b,
+    "<": lambda a, b: a < b,
+}
+TERNARY_RE = re.compile(
+    r"\((-?\d+)\s*(>=|<=|==|!=|>|<)\s*(-?\d+)\)\s*\?\s*(-?\d+)\s*:\s*(-?\d+)"
+)
+IF_BLOCK_RE = re.compile(r"if \((-?\d+)\s*(>=|<=|==|!=|>|<)\s*(-?\d+)\)\s*\n\s*\{")
+
+
+def resolve_ternaries(text):
+    """`(A op B) ? X : Y` -> the chosen literal (the helper bodies only use
+    this for the `overrideStation >= 0` station default)."""
+    while True:
+        m = TERNARY_RE.search(text)
+        if not m:
+            return text
+        a, op, b = int(m.group(1)), m.group(2), int(m.group(3))
+        x, y = int(m.group(4)), int(m.group(5))
+        text = text[: m.start()] + str(x if _CMP[op](a, b) else y) + text[m.end() :]
+
+
+def resolve_if_blocks(text):
+    """`if (A op B) { ... }` -> the block's text when true, else nothing (the
+    helper bodies only guard the `overrideStation >= 0` station arm)."""
+    while True:
+        m = IF_BLOCK_RE.search(text)
+        if not m:
+            return text
+        ob = text.index("{", m.start())
+        cb = span_of(text, ob)
+        if cb is None:
+            return text
+        a, op, b = int(m.group(1)), m.group(2), int(m.group(3))
+        inner = text[ob + 1 : cb]
+        text = text[: m.start()] + (inner if _CMP[op](a, b) else "") + text[cb + 1 :]
 
 
 def expand_body(body, ctx, origin):
@@ -629,9 +734,8 @@ def expand_body(body, ctx, origin):
             i = st.end()
         else:  # helper
             name = hp.group(1)
-            hbody = ctx.helper_bodies.get(name)
-            if hbody:
-                out.append(expand_body(hbody, ctx, name))
+            if name in ctx.helper_defs:
+                out.append(splice_helper(name, hp.group(2), ctx, origin))
             else:
                 ctx.warnings.append(f"{origin}: helper `{name}` body not found")
             i = hp.end()

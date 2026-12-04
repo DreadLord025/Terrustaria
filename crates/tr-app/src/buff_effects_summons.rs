@@ -96,8 +96,6 @@ pub struct SummonEffects {
     pub flags: u32, // one bit per `MinionFlag` discriminant
     /// `iceBarrier = true` (62, `:10467`) — only below half life.
     pub ice_barrier: bool,
-    /// `endurance += 0.25f` (62, `:10468`) — per kept slot.
-    pub endurance: f32,
     /// `Lighting.AddLight(Center/16, 0.1, 0.2, 0.45)` (62, `:10466`) — the
     /// RGB request; tile coords come from the caller (the wave-B pattern).
     pub ice_barrier_light: Option<[f32; 3]>,
@@ -204,7 +202,9 @@ pub fn apply_summon_effect_arm(
         if (ctx.stat_life as f32) <= (ctx.stat_life_max2 as f32) * 0.5 {
             e.ice_barrier_light = Some([0.1, 0.2, 0.45]); // `:10466`
             e.ice_barrier = true; // `:10467`
-            e.endurance += 0.25; // `:10468`
+            // F4-1 keep-one: the `endurance += 0.25f` half (`:10468`) is
+            // owned by `buff_frame_wiring`'s `ice_barrier_arm`; this dead
+            // chain must not carry a second copy.
             e.ice_barrier_frame_steps += 1; // `:10469-10478`
             return SummonArmOutcome::Kept; // NO timer refresh in this arm
         }
@@ -471,8 +471,9 @@ mod tests {
     }
 
     /// 62 Ice Barrier (`:10462-10485`): at-or-below half life keeps the
-    /// slot WITHOUT a refresh, adds 0.25 endurance, the flag, the light and
-    /// one frame step; above half DelBuff's. Boundary: exactly half keeps.
+    /// slot WITHOUT a refresh, adds the flag, the light and one frame step;
+    /// above half DelBuff's. Boundary: exactly half keeps. (The `:10468`
+    /// endurance half is `buff_frame_wiring`'s, F4-1 keep-one.)
     #[test]
     fn s1_e_7d_ice_barrier_half_life_gate_and_frame() {
         let c = counts();
@@ -482,7 +483,6 @@ mod tests {
         cc.stat_life = 200; // == 400 * 0.5 — the <= gate keeps
         run_summon_buff_chain(&mut s, &mut e, &cc);
         assert!(e.ice_barrier);
-        assert_eq!(e.endurance, 0.25);
         assert_eq!(e.ice_barrier_light, Some([0.1, 0.2, 0.45]));
         assert_eq!(e.ice_barrier_frame_steps, 1);
         assert_eq!(s.buff_time[0], 100, "62 writes NO 18000 refresh");
@@ -493,13 +493,11 @@ mod tests {
         run_summon_buff_chain(&mut s2, &mut e2, &cc);
         assert_eq!(s2.buff_type[0], 0, ":10482 DelBuff");
         assert!(!e2.ice_barrier);
-        assert_eq!(e2.endurance, 0.0);
-        // Two kept slots stack the endurance + frame steps per slot.
+        // Two kept slots stack the frame steps per slot.
         let mut e3 = SummonEffects::default();
         let mut s3 = slots_with(&[(62, 100), (62, 100)]);
         cc.stat_life = 100;
         run_summon_buff_chain(&mut s3, &mut e3, &cc);
-        assert_eq!(e3.endurance, 0.5);
         assert_eq!(e3.ice_barrier_frame_steps, 2);
     }
 
