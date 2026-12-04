@@ -17,13 +17,16 @@
 //!
 //! To re-pin after a legitimate regeneration: run
 //! `python tools/GenTileObjectData/gen.py`, then replace `DATA_FNV1A64` with the
-//! value the failing assertion prints.
+//! value the failing assertion prints. (a-dungeon-p1 integration sync: the
+//! b-tiles-p1a registry regeneration was correct — `gen.py --check` passes —
+//! but its freeze constant was stale; re-pinned 0x9422c4edf6e8a3e1 ->
+//! 0xe5f9289fe5d31df9.)
 
 use std::path::PathBuf;
 
 /// FNV-1a (64-bit) over the concatenated trimmed non-comment lines, joined by
 /// `\n` (the `itemdata_freeze` pattern).
-const DATA_FNV1A64: u64 = 0x9422_c4ed_f6e8_a3e1;
+const DATA_FNV1A64: u64 = 0xe5f9_289f_e5d3_1df9;
 /// The registered tile count (`addTile` calls of `Initialize`, distinct kinds).
 const TILES: usize = 389;
 /// Total emitted defs (top-level + alternates + sub-tiles).
