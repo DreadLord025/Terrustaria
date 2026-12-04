@@ -1060,6 +1060,12 @@ mod tests {
     // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
     // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
     // and the new width draws, never run.
+    // b-tiles-p1a (2026-12-04): the B1-1 pre-merge block / B1-2 variant-3 /
+    // B3 support fixes change the post-generation reframe (`pipeline.rs`
+    // calls framing at worldgen end), so the bare-integration pin moved
+    // 3613081019 -> 3055080160. This branch also carries the a-dungeon-p1 A2
+    // dungeon/temple rewrite, so its own merged-base measurement is
+    // 3055080160 -> 2302476051.
     const SEED42_512: u32 = 2302476051;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
@@ -1738,6 +1744,10 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
+    // b-tiles-p1a (2026-12-04): the same framing move puts the bare-integration
+    // DEFAULT_WORLD at 263777136 -> 2622780948. With this branch's A2
+    // dungeon/temple rewrite the merged-base value is 1429533305 (measured
+    // here; the a == b half below proves determinism).
     const DEFAULT_WORLD: u32 = 1429533305;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
