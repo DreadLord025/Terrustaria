@@ -336,6 +336,10 @@ mod npc_ai_bat;
 mod npc_ai_eye;
 mod npc_ai_golem;
 mod npc_ai_slime;
+// I1-2 — the `UpdateNPC` post-AI friendly block: NPC-vs-NPC hostile damage
+// (`GetHurtByOtherNPCs`/`BeHurtByOtherNPC` + the Dryad ward/bee reflect),
+// `CheckLifeRegen` and `CheckDrowning`.
+mod npc_ai_other;
 // S1-D-3 cultist / W4-c1: WIRED Lunatic Cultist machine (AI_084, 439) -
 // the aiStyle-84 axis arm (npc.rs::ai_084_cultist) claims the dispatch;
 // the old update_lunatic_cultist stub is retired. The 440 clone has no

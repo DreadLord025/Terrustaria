@@ -3159,3 +3159,9 @@ crates/tr-app/src/world_sim/editing/paint.rs|!app.mine_down|C5-1 - the paint/scr
 crates/tr-core/src/worldgen/ocean.rs|pub(crate) fn place_lily_pad|C2-5 - PlaceLilyPad (WorldGen.cs:59086-59200) for the overground liquid>32 arm
 crates/tr-core/src/growth/underground_tail.rs|pub(super) fn place_cat_tail|C2-5 - PlaceCatTail (WorldGen.cs:58629-58742) for the overground liquid>32 arm
 crates/tr-core/src/growth/overworld.rs|pub(super) fn place_flower_tile|C2-5 - PlaceTile case 3 (WorldGen.cs:59507-59581) for the 78/380/579 arm
+crates/tr-app/src/npc_ai_other.rs|fn hostile_regen_drown_pass|I1-2 - the UpdateNPC post-AI friendly block: GetHurtByOtherNPCs/BeHurtByOtherNPC (Dryad ward + bee reflect), CheckLifeRegen, CheckDrowning
+crates/tr-app/src/npc.rs|fn ai_000_bound|I1-4 - the aiStyle-0 block: homeless, AI_000_TransformBoundNPC talk transforms, TargetClosest, the 376/579 water float + X damp
+crates/tr-app/src/npc.rs|fn update_slime_family|I2-4 - the live slime family + GoldGrasshopper ride the faithful AI_001_Slimes machine (ai[0] cadence, TargetClosest, no sin stand-in)
+crates/tr-app/src/npc.rs|fn apply_depth_gravity|I2-5 - the depth-scaled 0.3 gravity / 10 fall cap (NPC.cs:90880-90881,90926-90936) replacing the invented 0.4/8
+crates/tr-app/src/world_sim/npcs.rs|I2-6|I2-6 - the NPC.UpdateNPC life<=0 early return (NPC.cs:90385-90392): no extra AI tick/RNG/contact for a projectile-killed slot
+crates/tr-app/src/npc.rs|spazmatism_ai|I3-5 - Spazmatism's style-31 arm feeds the live twin timeLefts/expert/getGood env (matching Retinazer)

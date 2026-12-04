@@ -94571,3 +94571,54 @@ so with no sand it prints nothing (sentinel -1), not `0`.
   `place_down`); their `autoReuse: true` re-arms the swing on the same held
   button.
 
+## I1/I2/I3 NPC AI (task `i-npc-ai`)
+
+- **I1-2 (`GetHurtByOtherNPCs`/`CheckLifeRegen`/`CheckDrowning`)**:
+  `npc_ai_other.rs` runs the whole `NPC.UpdateNPC` post-AI friendly block
+  (`NPC.cs:90477-90489`) once over the NPC list at the sim tail, after the
+  slot loop and before the death retain. The C# interleaves it per slot;
+  the port's per-NPC `&mut self` step cannot see `Main.npc[]`. Within one
+  NPC the RNG order is the C# order (`GetHurtByOtherNPCs`'s
+  `DamageVar` draw, then the bee lane); only the phase is shifted. The
+  Dryad's ward is read live from buff 165 (no stored field), matching
+  `BuffSetFlags` (`NPC.cs:92073-92076`/`:92174`). `CheckDrowning` keeps
+  the `Main.rand.Next(20)` draw; the dust-34 body is the cosmetic dust
+  seam.
+- **I1-4 (aiStyle 0)**: `Npc::ai_000_bound` ports the C# block
+  (`NPC.cs:19821-19943`): `homeless` (the port's `home = None` model),
+  the seven `AI_000_TransformBoundNPC` talk transforms, `TargetClosest` +
+  `spriteDirection`, and the 376/579 water float / generic X damp. The
+  transform completes one tick later through the existing
+  `wants_transform` drain (`NPC.Transform`), because the port's kind swap
+  is a sim-drain post-pass; the transform table + `town_talk_npc` stamp
+  live in `world_sim/npcs.rs`.
+- **I2-4 (aiStyle 1)**: the live slime group and the GoldGrasshopper now
+  dispatch through `Npc::update_slime_family` →
+  `npc_ai_slime::ai_001_slimes` (the faithful machine that was already
+  written but unwired), replacing the `hop_timer`/`sin(anim*7)`/60-tile
+  stand-in. The wrapper owns the `UpdateNPC` tail: the depth-scaled
+  0.3/10 gravity (with the shimmer/honey/water merges), the dead-band X
+  snap and `UpdateCollision`; the 184 spike volleys drain through
+  `wants_hostile_shot`. **Remaining:** the item-content init (`ai[1]`,
+  `SlimeCanContainItems` + `GenerateItemInsideBody`, the A1-5 census in
+  the module header) is still the module's documented deferred slice, so
+  slimes carry no in-body item and the `ai[1] > 0` content rows stay off.
+- **I2-5 (gravity)**: `npc::GRAVITY`/`MAX_FALL` are the vanilla base
+  0.3 / cap 10 (`NPC.cs:90880-90881`) instead of the invented 0.4 / 8.
+  The arms that hold a `&World` call `Npc::apply_depth_gravity`
+  (`npc_ai_golem::body_gravity`), i.e. the depth factor
+  `[0.25, 1]` (`:90926-90936`). Arms that pass `GRAVITY` to a module
+  helper still use the flat base (no depth term) — the pre-existing
+  `body_gravity` users (golem, fishron, waterfowl, etc.) were already
+  exact.
+- **I2-6 (dead-NPC tick)**: `world_sim/npcs.rs` returns before the AI
+  dispatch when `hp <= 0` (`NPC.cs:90385-90392`), after the pre-AI
+  blocks that vanilla also runs first (idle sounds, cast lights, teleport
+  visuals). A projectile kill in `projectiles_phase` no longer gets an
+  extra AI tick, extra `UpdateNPCs` draws or contact damage.
+- **I3-5 (Spazmatism)**: the style-31 arm builds the live `Style31Env`
+  (twin `timeLeft`s from `twin_time_lefts`, the player's expert flag and
+  the world's FTW seed) instead of `CLASSIC_SOLO`, matching the
+  Retinazer style-30 arm and the C# `Main.expertMode`/`getGoodWorld`/
+  twin-scan branches (`NPC.cs:27080-27088` etc.).
+
