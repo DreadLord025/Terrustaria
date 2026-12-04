@@ -4544,17 +4544,26 @@ impl App {
             // rode in from the opener (null for the menu row, the hub for
             // `Click_OpenResourcePacksMenu`).
             FrontScreen::ResourcePackSelection(ref mut state) => {
-                let dir = crate::resource_pack::resource_packs_dir();
-                state.packs = match dir {
-                    Some(dir) => crate::resource_pack::ResourcePackList::from_config(
-                        &self.settings.resource_packs,
-                        &dir,
-                    ),
-                    None => crate::resource_pack::ResourcePackList::default(),
-                };
-                state.populate();
-                state.available_scroll = 0.0;
-                state.enabled_scroll = 0.0;
+                // L2-4 — `UIResourcePackSelectionMenu` has NO `OnActivate`
+                // override (verified: the class declaration at `:17`), so the
+                // `SetState(this._resourceMenu)` from the info screen's Back
+                // (`:170-173`) must NOT re-run the ctor's
+                // `CreateResourcePackList`/`PopulatePackList`. `restored` is
+                // the parked-copy marker: keep the live store (unapplied
+                // enable/disable/reorder edits) and both scroll positions.
+                if !state.restored {
+                    let dir = crate::resource_pack::resource_packs_dir();
+                    state.packs = match dir {
+                        Some(dir) => crate::resource_pack::ResourcePackList::from_config(
+                            &self.settings.resource_packs,
+                            &dir,
+                        ),
+                        None => crate::resource_pack::ResourcePackList::default(),
+                    };
+                    state.populate();
+                    state.available_scroll = 0.0;
+                    state.enabled_scroll = 0.0;
+                }
             }
             // `UIWorkshopSelectResourcePackToPublish.OnActivate` (`:128-135`)
             // → `PopulateEntries` (`:137-151`): the publishable list (no
@@ -6317,6 +6326,9 @@ impl App {
         }
         let mut app = App {
             window: None,
+            // `Player.cs:37648` `SetTalkNPC(-1)` on the Spawn tail: a fresh
+            // `App::new` starts with no dialog; the persistent-App net client
+            // install resets the field explicitly (`netglue.rs:6889`).
             talk_npc: None,
             npc_chat_text: String::new(),
             npc_chat_last_hovered: -1,

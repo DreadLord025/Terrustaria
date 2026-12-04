@@ -501,10 +501,20 @@ pub(crate) fn next_flow_state(
             let info = match &current {
                 FrontScreen::ResourcePackSelection(state) => {
                     state.packs.packs.get(index).map(|pack| {
+                        // L2-4 — the C# parks the SAME live selection
+                        // instance (`_resourceMenu = this`), whose class has
+                        // no `OnActivate`; mark the Rust clone so
+                        // `enter_front` skips the ctor re-list and keeps the
+                        // unapplied enable/disable/reorder edits + both
+                        // scroll positions.
+                        let mut parked = current.clone();
+                        if let FrontScreen::ResourcePackSelection(s) = &mut parked {
+                            s.restored = true;
+                        }
                         ui::resource_pack_info::PackInfoState {
                             pack: Some(pack.clone()),
                             scroll: 0.0,
-                            back: Some(Box::new(current.clone())),
+                            back: Some(Box::new(parked)),
                             back_faded: false,
                         }
                     })
@@ -4263,6 +4273,7 @@ pub(crate) mod front_flow_tests {
         }];
         // An unapplied edit: the pack is disabled in the live store but the
         // config was never written (Back not pressed yet).
+        let packs = state.packs.clone();
         let selection = FrontScreen::ResourcePackSelection(Box::new(state));
         let (front, _, page) =
             next_flow_state(Some(selection.clone()), None, None, FlowClick::PackInfo(0));
@@ -4271,11 +4282,73 @@ pub(crate) mod front_flow_tests {
             panic!("the info screen opens");
         };
         assert_eq!(info.pack.as_ref().unwrap().name, "Alpha");
-        assert_eq!(info.back.as_deref(), Some(&selection), "the exact parent parks");
+        // The parked copy is the live instance plus the L2-4 `restored`
+        // marker (`SetState(this._resourceMenu)` — no `OnActivate` re-list).
+        let Some(FrontScreen::ResourcePackSelection(parked)) = info.back.as_deref() else {
+            panic!("the exact parent parks");
+        };
+        assert!(parked.restored, "the back target is the parked instance");
+        assert_eq!(parked.packs, packs, "the live store parks verbatim");
         // Back restores the parked selection screen verbatim.
         let (front, _, page) = next_flow_state(front, None, None, FlowClick::PackInfoBack);
-        assert_eq!(front, Some(selection));
         assert!(page.is_none());
+        assert!(
+            matches!(front, Some(FrontScreen::ResourcePackSelection(ref s)) if s.restored),
+            "the parked instance returns"
+        );
+    }
+
+    /// L2-4 — Back from the pack-info screen returns the **parked, still
+    /// editable** selection screen. `UIResourcePackInfoMenu.GoBackClick`
+    /// (`:170-173`) calls `Main.MenuUI.SetState(this._resourceMenu)`, i.e.
+    /// the same live instance; `UIResourcePackSelectionMenu` declares no
+    /// `OnActivate` override, so nothing re-lists and the two `UIScrollbar`
+    /// positions plus the not-yet-applied toggles survive.
+    #[test]
+    fn l2_4_pack_info_back_keeps_the_parked_scroll_and_edits() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut state = ui::resource_packs::PackSelectionState::new();
+        state.packs.packs = vec![crate::resource_pack::ResourcePack {
+            file_name: "a".into(),
+            full_path: "a".into(),
+            name: "Alpha".into(),
+            description: "d".into(),
+            author: "au".into(),
+            version: crate::resource_pack::PackVersion { major: 1, minor: 0 },
+            is_enabled: true,
+            sorting_order: 0,
+            is_compressed: false,
+        }];
+        // An unapplied disable + a scrolled list.
+        state.packs.packs[0].is_enabled = false;
+        state.available_scroll = 37.0;
+        state.enabled_scroll = 12.0;
+        let selection = FrontScreen::ResourcePackSelection(Box::new(state));
+        let (info, _, _) =
+            next_flow_state(Some(selection), None, None, FlowClick::PackInfo(0));
+        let (back, _, _) = next_flow_state(info, None, None, FlowClick::PackInfoBack);
+        let Some(back) = back else {
+            panic!("the parked selection returns");
+        };
+        // The flow hands the target to `enter_front` exactly like
+        // `apply_front_flow` (`:3354-3355`).
+        app.enter_front(back);
+        let Some(FrontScreen::ResourcePackSelection(s)) = &app.front else {
+            panic!("the selection screen is live");
+        };
+        assert_eq!(s.available_scroll, 37.0, "the available list's scroll survives");
+        assert_eq!(s.enabled_scroll, 12.0, "the enabled list's scroll survives");
+        assert!(!s.packs.packs[0].is_enabled, "the unapplied toggle survives");
+        // Control: a fresh entry (the menu row / hub opener, `restored ==
+        // false`) still builds the list and resets the scrollbars.
+        let mut fresh = ui::resource_packs::PackSelectionState::new();
+        fresh.available_scroll = 37.0;
+        app.enter_front(FrontScreen::ResourcePackSelection(Box::new(fresh)));
+        let Some(FrontScreen::ResourcePackSelection(s)) = &app.front else {
+            panic!("the selection screen is live");
+        };
+        assert_eq!(s.available_scroll, 0.0, "a fresh open starts at the top");
+        assert_eq!(s.enabled_scroll, 0.0);
     }
 
     #[test]

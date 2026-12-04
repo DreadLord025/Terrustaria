@@ -242,6 +242,14 @@ pub(crate) struct PackSelectionState {
     pub back_faded: bool,
     /// The Open Folder panel's `FadedMouseOut` latch (`:497-500`).
     pub open_folder_faded: bool,
+    /// Set on the parked copy `UIResourcePackInfoMenu.GoBackClick`
+    /// (`:170-173`, `Main.MenuUI.SetState(this._resourceMenu)`) hands back.
+    /// The C# restores the SAME live `UIResourcePackSelectionMenu` instance,
+    /// which has **no `OnActivate` override**, so entering it must not re-run
+    /// the ctor's `CreateResourcePackList`/`PopulatePackList` nor reset the two
+    /// `UIScrollbar` view positions. `enter_front` reads this flag to keep the
+    /// still-edited store and scrolls (L2-4); a fresh open leaves it false.
+    pub restored: bool,
 }
 
 impl PackSelectionState {
