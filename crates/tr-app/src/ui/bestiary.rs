@@ -42,11 +42,12 @@ pub fn emote_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
     [x, y, EMOTE_BUTTON_RECT[2], EMOTE_BUTTON_RECT[3]]
 }
 
-/// `true` while the cursor is over the emote button (`:42397`'s inclusive
-/// `rectangle.Contains`), in the live chest/shop/edit-shifted rect.
+/// `true` while the cursor is over the emote button (`:42393`'s
+/// `rectangle.Contains` — half-open: left/top inclusive, right/bottom
+/// excluded), in the live chest/shop/edit-shifted rect.
 pub fn emote_button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
     let r = emote_button_rect(chest_or_shop, edit_chest);
-    mouse.x >= r[0] && mouse.x <= r[0] + r[2] && mouse.y >= r[1] && mouse.y <= r[1] + r[3]
+    super::in_rect(mouse, r)
 }
 
 /// The inventory button's base hover rect — `DrawBestiaryIcon`'s
@@ -1143,11 +1144,11 @@ pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
 }
 
 /// `true` while the cursor is over the inventory's bestiary button
-/// (`Main.cs:42441`'s `rectangle.Contains(mouse)` — inclusive edges), in the
+/// (`Main.cs:42448`'s `rectangle.Contains(mouse)` — half-open edges), in the
 /// live chest/shop/edit-shifted rect (K1-1).
 pub fn button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
     let r = bestiary_button_rect(chest_or_shop, edit_chest);
-    mouse.x >= r[0] && mouse.x <= r[0] + r[2] && mouse.y >= r[1] && mouse.y <= r[1] + r[3]
+    super::in_rect(mouse, r)
 }
 
 /// `DrawBestiaryIcon` (`Main.cs:42423-42485`): the 2-frame `Images/UI/Bestiary`
@@ -1175,7 +1176,7 @@ pub fn draw_inventory_button(
 /// `DrawEmoteBubblesButton` (`Main.cs:42369-42408`): the same two-frame
 /// button treatment at `EMOTE_BUTTON_RECT` — `TextureAssets.EmoteMenuButton`
 /// (`AssetInitializer.cs:313`: `Images\UI\Emotes`), frame 1 while the
-/// pointer is inside `rectangle` (`:42397`), inset 2 px per side
+/// pointer is inside `rectangle` (`:42393`), inset 2 px per side
 /// (`:42402-42406`). The draw call was missing entirely before §14: the
 /// button had a hitbox and a click handler but no sprite.
 pub fn draw_emote_button(
@@ -4852,6 +4853,42 @@ mod tests {
         // A narrow 700 px panel: 340 wide, x = 0 + (700 - 340) / 2 = 180.
         let back = back_rect(&[0.0, 0.0, 700.0, 480.0]);
         assert_eq!([back[0], back[2]], [180.0, 340.0]);
+    }
+
+    /// K1-24: both inventory buttons test the rect with XNA
+    /// `Rectangle.Contains` (`Main.cs:42393`, `:42448`) — half-open, so the
+    /// right/bottom edge pixels belong to neither button (the old inclusive
+    /// edges made them 1 px larger than vanilla).
+    #[test]
+    fn the_inventory_buttons_use_half_open_edges() {
+        // Bestiary [498, 278, 30, 30] → x 498..528, y 278..308.
+        assert!(button_hit(Vec2::new(498.0, 278.0), false, false));
+        assert!(button_hit(Vec2::new(527.99, 307.99), false, false));
+        assert!(
+            !button_hit(Vec2::new(528.0, 290.0), false, false),
+            "right edge excluded"
+        );
+        assert!(
+            !button_hit(Vec2::new(510.0, 308.0), false, false),
+            "bottom edge excluded"
+        );
+        assert!(!button_hit(Vec2::new(497.99, 290.0), false, false));
+        // Emote [534, 278, 30, 30] → x 534..564, y 278..308.
+        assert!(emote_button_hit(Vec2::new(534.0, 278.0), false, false));
+        assert!(emote_button_hit(Vec2::new(563.99, 307.99), false, false));
+        assert!(
+            !emote_button_hit(Vec2::new(564.0, 290.0), false, false),
+            "right edge excluded"
+        );
+        assert!(
+            !emote_button_hit(Vec2::new(540.0, 308.0), false, false),
+            "bottom edge excluded"
+        );
+        // The 6 px gutter: x=528 is the bestiary button's excluded right
+        // edge and left of the emote box.
+        assert!(!button_hit(Vec2::new(528.0, 290.0), false, false));
+        assert!(!emote_button_hit(Vec2::new(528.0, 290.0), false, false));
+        assert!(emote_button_hit(Vec2::new(534.0, 290.0), false, false));
     }
 
     #[test]
