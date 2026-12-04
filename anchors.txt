@@ -3159,3 +3159,10 @@ crates/tr-app/src/world_sim/editing/paint.rs|!app.mine_down|C5-1 - the paint/scr
 crates/tr-core/src/worldgen/ocean.rs|pub(crate) fn place_lily_pad|C2-5 - PlaceLilyPad (WorldGen.cs:59086-59200) for the overground liquid>32 arm
 crates/tr-core/src/growth/underground_tail.rs|pub(super) fn place_cat_tail|C2-5 - PlaceCatTail (WorldGen.cs:58629-58742) for the overground liquid>32 arm
 crates/tr-core/src/growth/overworld.rs|pub(super) fn place_flower_tile|C2-5 - PlaceTile case 3 (WorldGen.cs:59507-59581) for the 78/380/579 arm
+crates/tr-core/src/seeds.rs|pub fn active_secret_seed_count(micro: MicroSeedFlags) -> u32|A5-1/A10-4 - activeSecretSeedCount counts only the 37 micro seeds
+crates/tr-core/src/worldgen/mod.rs|pub fn roll_crimson(|A5-2/A10-3 - Random evil replays WorldGen.Reset (rainsForAYear draws included)
+crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn mount_caves_gate_closed|A6-2 - Mount Caves skips on noSurface/surfaceIsDesert/skyblock
+crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn dirt_wall_backgrounds_gate_closed|A6-3 - Dirt Wall Backgrounds skips on noSurface/skyblock
+crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn ocean_caves_gate_closed|A6-4 - Ocean Caves skips on roundLandmasses/noSurface/skyblock
+crates/tr-core/src/worldgen/pipeline.rs|step!("gems", "Gems", step_gems)|A6-6 - Gems (15050) runs before GravitatingSandCleanup (15138)
+crates/tr-app/src/ui/world_creation.rs|pub fn resolve_seed_option_from_text|A10-2 - numeric seed aliases resolve through GetOptionFromSeedText

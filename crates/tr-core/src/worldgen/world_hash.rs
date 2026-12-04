@@ -1068,7 +1068,7 @@ mod tests {
     // a-seeds-p1 (A5-3/A6-6): the generation-time `world.seed` is now the
     // real seed instead of `World::new`'s 0, so every seed-keyed pass (the
     // desert hive `DesertHive.cs:226`, the granite stalactites
-    // `GraniteBiome.cs:298`, the final `LiquidCheck` `WorldGen.cs:22472`)
+    // `GraniteBiome.cs:298`, the final `LiquidCheck` `WorldGen.cs:22480`)
     // runs with the actual seed; the Gems → GravitatingSand order swap
     // (A6-6) also moves the sand. Re-measured on the merged tree:
     // 3055080160 -> 1570385628 (overall 3613081019 -> 1570385628).

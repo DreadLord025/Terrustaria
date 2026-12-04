@@ -1216,7 +1216,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
             crimson: match draft.evil {
                 1 => false,
                 2 => true,
-                _ => tr_core::worldgen::roll_crimson(seed, flags),
+                _ => tr_core::worldgen::roll_crimson(seed, flags, micro_flags),
             },
             // `_optionDifficulty` (`UIWorldCreation.cs:129`): Main.GameMode.
             game_mode: draft.difficulty as i32,

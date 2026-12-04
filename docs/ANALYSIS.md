@@ -17383,11 +17383,15 @@ dungeon passes (M5-BIOME-2's and M5-DUNGEON's rows).
 - **`roll_crimson`**: the Random evil replays `WorldGen.Reset`'s
   `WorldGen.crimson = genRand.Next(2) == 0` (`WorldGen.cs:11305`) on the
   `UnifiedRandom(seed)` stream after the Reset draws (jungleHut,
-  crimsonLeft, RandomizeWeather, the hell-chest shuffle, slime-rain, cloud
-  and ore tiers) — A5-2/A10-3. The retired `(seed >> 56) & 1` high-bit
+  crimsonLeft, RandomizeWeather, the conditional `DoRainsForAYear`
+  `:11233-11235` -> `:1872-1888`, the hell-chest shuffle, slime-rain, cloud
+  and ore tiers) - A5-2/A10-3. The retired `(seed >> 56) & 1` high-bit
   stand-in was constant false for the zero-extended 32-bit seed. The
   generation-time `world.seed` is also stamped before the passes (A5-3), so
-  the seed-keyed pass bodies read the real seed.
+  the seed-keyed pass bodies read the real seed. The golden vector in the
+  `a5_2_a10_3_roll_crimson_matches_the_csharp_golden_vector` test came from
+  a real `dotnet run` of the decompiled `UnifiedRandom` replaying the same
+  walk - an independent oracle, not the Rust implementation.
 - **The research correction (altars)**: the `Next(10,15)` altar scatter is
   crimson-branch-only (`:14186-14234`, `Place3x2(вЂ¦, 26, 1)` behind the
   crimstone-ground check) вЂ” the corruption branch has none; its altars
