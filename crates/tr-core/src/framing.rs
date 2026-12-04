@@ -1105,6 +1105,112 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         _ => {}
     }
 
+    // `WorldGen.cs:81562-81700` — the pre-merge block that runs before the
+    // per-type/grass switches. It operates on the raw neighbour kinds and
+    // their stored frame rows / slope / half-brick flags, changing only the
+    // four side slots. Ported in the same order as the C#; the `num` here is
+    // the normalised framing type (`Main.tileStone[num]` already folded at
+    // :81416-81419), exactly as the C# uses `num` after the stone fold.
+    {
+        // `:81565-81586` — the stone/moss family gate (`flag`/`flag4`).
+        let flag = matches!(num, 1 | 25 | 117 | 147 | 161 | 163 | 164 | 200 | 203 | 225)
+            || td::TILE_MOSS.has(num as u16);
+        let up_fy = up_t.map_or(-1, |t| t.frame_y as i32);
+        let down_fy = down_t.map_or(-1, |t| t.frame_y as i32);
+        // `:81587-81596` — the 165 stairstep merges, gated on the neighbour
+        // frame row (down: 0/72, up: 54/90).
+        if down == 165 && flag && (down_fy == 0 || down_fy == 72) {
+            down = num;
+        }
+        if up == 165 && flag && (up_fy == 54 || up_fy == 90) {
+            up = num;
+        }
+        // `:81597-81631` — the 693/694 flat-drip merges, with the
+        // `frameY >= 18`/`>= 36` gate (693 up uses 18, all others 36).
+        let flag5 = down_fy == 0;
+        let flag6 = if up == 693 { up_fy >= 18 } else { up_fy >= 36 };
+        if (down == 693 || down == 694) && flag && flag5 {
+            down = num;
+        }
+        if (up == 693 || up == 694) && flag && flag6 {
+            up = num;
+        }
+        // `:81632-81647` — the slope auto-merges (platforms excluded).
+        if (slope == 1 || slope == 2)
+            && down > -1
+            && !td::SET_PLATFORMS.has(down as u16)
+        {
+            down = num;
+        }
+        if up > -1
+            && up_t.is_some_and(|t| matches!(t.slope(), 1 | 2))
+            && !td::SET_PLATFORMS.has(up as u16)
+        {
+            up = num;
+        }
+        if (slope == 3 || slope == 4)
+            && up > -1
+            && !td::SET_PLATFORMS.has(up as u16)
+        {
+            up = num;
+        }
+        if down > -1
+            && down_t.is_some_and(|t| matches!(t.slope(), 3 | 4))
+            && !td::SET_PLATFORMS.has(down as u16)
+        {
+            down = num;
+        }
+        // `:81648-81658` — tile 124's solid up/down merge.
+        if num == 124 {
+            if up > -1 && td::TILE_SOLID.has(up as u16) && !td::SET_PLATFORMS.has(up as u16) {
+                up = num;
+            }
+            if down > -1
+                && td::TILE_SOLID.has(down as u16)
+                && !td::SET_PLATFORMS.has(down as u16)
+            {
+                down = num;
+            }
+        }
+        // `:81659-81662` — a half-brick neighbour ABOVE merges into the tile.
+        if up > -1
+            && up_t.is_some_and(|t| t.half_brick())
+            && !td::SET_PLATFORMS.has(up as u16)
+        {
+            up = num;
+        }
+        // `:81663-81684` — the left/right half-brick merge-or-open, using the
+        // neighbour's RAW type for the `tile3.type != num` compare.
+        if left > -1 && left_t.is_some_and(|t| t.half_brick()) {
+            if tile.half_brick() {
+                left = num;
+            } else if left_t.is_some_and(|t| t.kind as i32 != num) {
+                left = -1;
+            }
+        }
+        if right > -1 && right_t.is_some_and(|t| t.half_brick()) {
+            if tile.half_brick() {
+                right = num;
+            } else if right_t.is_some_and(|t| t.kind as i32 != num) {
+                right = -1;
+            }
+        }
+        // `:81685-81700` — a half-brick tile hides both sides and its top; a
+        // half-brick below hides the bottom.
+        if tile.half_brick() {
+            if left != num {
+                left = -1;
+            }
+            if right != num {
+                right = -1;
+            }
+            up = -1;
+        }
+        if down_t.is_some_and(|t| t.half_brick()) {
+            down = -1;
+        }
+    }
+
     // W4-g83 (contract §4): the thorn down-merge (`WorldGen.cs:82043-82066`)
     // — cases 32/352/69/655 fold a matching grass neighbour BELOW into the
     // thorn (`down = num`). These are DIRECT `down = num` assignments, not
@@ -1284,9 +1390,11 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // The variant is the caller's stored `frameNumber` (`WorldGen.cs:81705-81729`).
     // The `Main.tileLargeFrames` overrides REPLACE it with a fixed per-position
     // pattern without re-storing (`:81719-81729` — unlike the wall side, which
-    // stores the lookup value); 3 folds onto 2 because the C# variant `switch`
-    // arms have no `case 2` — `default` serves both 2 and 3.
-    let variant = match td::LARGE_FRAMES[me as usize] {
+    // stores the lookup value). Position 3 is real: the rule tables have no
+    // fourth column, so the C# `switch` `default` serves 2 and 3 identically,
+    // and the large-frame arm below then adds the 90-px row (`:84785-84792`).
+    let large = td::LARGE_FRAMES[me as usize];
+    let variant = match large {
         1 => {
             // `WorldGen.cs:81719-81728`, verbatim; the C# values are 1-based.
             const LARGE_4: [[usize; 3]; 4] = [[2, 4, 2], [1, 3, 1], [2, 2, 4], [1, 1, 3]];
@@ -1294,15 +1402,31 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         }
         2 => (x.rem_euclid(2) + y.rem_euclid(2) * 2) as usize,
         _ => variant,
-    }
-    .min(2);
+    };
+    // The rule/fallback lookup only has columns 0..=2; variant 3 reads the
+    // default (2) column.
+    let lookup = variant.min(2);
 
+    let mut fx = 0i16;
+    let mut fy = 0i16;
+    let mut matched = false;
     for r in RULES.iter() {
         if mask & r.need == r.want {
-            return Some(r.frames[variant]);
+            (fx, fy) = r.frames[lookup];
+            matched = true;
+            break;
         }
     }
-    Some(([18, 36, 54][variant], 18))
+    if !matched {
+        fx = [18, 36, 54][lookup];
+        fy = 18;
+    }
+    // `:84785-84792` — `Main.tileLargeFrames[num] == 1 || == 2` and
+    // `num6 == 3` shifts the selected rectangle down one 90-px band.
+    if variant == 3 && (large == 1 || large == 2) {
+        fy += 90;
+    }
+    Some((fx, fy))
 }
 
 /// Frames every non-important tile in the world (in place).
@@ -2316,6 +2440,158 @@ mod tests {
         assert_eq!((t.frame_x, t.frame_y), (18, 18));
         // The stored variant stays the roll (0..=2), never the lookup value.
         assert!(w.frame_number(w.index(7, 7)) <= 2);
+    }
+
+    /// B1-1 — `WorldGen.cs:81587-81631`: the 165 stairstep merge and the
+    /// 693/694 flat-drip merge, each gated on the neighbour's stored frame
+    /// row. The 165 rows are down {0,72} / up {54,90}; the 693 up uses
+    /// `frameY >= 18`, everything else `>= 36`.
+    #[test]
+    fn b1_1_stairstep_and_flat_drip_merge_on_neighbour_frame_rows() {
+        fn frame_at_with_down(w: &mut World, kind: u16, fy: i16) -> (i16, i16) {
+            solid(w, 5, 5, 1);
+            solid(w, 5, 6, kind);
+            w.tile_mut(5, 6).unwrap().frame_y = fy;
+            frame_of_variant(w, 5, 5, 0).unwrap()
+        }
+
+        // down == 165 with frameY 0 → `down = num`: only the down side joins
+        // (`RULES` row `DOWN`, `:84767`): (108, 0).
+        let mut w = World::new("t".into(), 11, 11);
+        assert_eq!(frame_at_with_down(&mut w, 165, 0), (108, 0));
+        // frameY 72 is the other accepted row.
+        let mut w = World::new("t".into(), 11, 11);
+        assert_eq!(frame_at_with_down(&mut w, 165, 72), (108, 0));
+        // frameY 18 is not in the gate → isolated tile (162, 54).
+        let mut w = World::new("t".into(), 11, 11);
+        assert_eq!(frame_at_with_down(&mut w, 165, 18), (162, 54));
+
+        // up == 165 with frameY 54/90 → `up = num` (mask UP → (108, 54)).
+        for fy in [54i16, 90] {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, 1);
+            solid(&mut w, 5, 4, 165);
+            w.tile_mut(5, 4).unwrap().frame_y = fy;
+            assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((108, 54)), "fy {fy}");
+        }
+        // up == 165 frameY 18 is not in the gate.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 1);
+        solid(&mut w, 5, 4, 165);
+        w.tile_mut(5, 4).unwrap().frame_y = 18;
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((162, 54)));
+
+        // down == 693 with frameY 0 → merged; frameY 18 → not.
+        let mut w = World::new("t".into(), 11, 11);
+        assert_eq!(frame_at_with_down(&mut w, 693, 0), (108, 0));
+        let mut w = World::new("t".into(), 11, 11);
+        assert_eq!(frame_at_with_down(&mut w, 693, 18), (162, 54));
+        // up == 693 accepts frameY 18 (its special gate), but not 0.
+        for (fy, want) in [(18i16, Some((108, 54))), (0, Some((162, 54)))] {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, 1);
+            solid(&mut w, 5, 4, 693);
+            w.tile_mut(5, 4).unwrap().frame_y = fy;
+            assert_eq!(frame_of_variant(&w, 5, 5, 0), want, "up 693 fy {fy}");
+        }
+        // 694 uses the common `>= 36` gate on the up side.
+        for (fy, want) in [(36i16, Some((108, 54))), (18, Some((162, 54)))] {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, 1);
+            solid(&mut w, 5, 4, 694);
+            w.tile_mut(5, 4).unwrap().frame_y = fy;
+            assert_eq!(frame_of_variant(&w, 5, 5, 0), want, "up 694 fy {fy}");
+        }
+    }
+
+    /// B1-1 — `WorldGen.cs:81632-81658`: the own-slope auto-merges and tile
+    /// 124's unconditional solid merge. All compare the neighbour kind and
+    /// platform set, not the frame row.
+    #[test]
+    fn b1_1_slope_and_tile_124_auto_merge() {
+        // Own slope 1 with a non-platform solid below → down = num.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 124);
+        w.tile_mut(5, 5).unwrap().set_slope(1);
+        solid(&mut w, 5, 6, 1);
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((108, 0)));
+
+        // Tile 124 merges a solid above even without a slope.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 124);
+        solid(&mut w, 5, 4, 1);
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((108, 54)));
+
+        // The platform exclusion: a platform below is NOT merged and the
+        // slope-1 own tile keeps the down side open.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 124);
+        w.tile_mut(5, 5).unwrap().set_slope(1);
+        solid(&mut w, 5, 6, 19);
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((162, 54)));
+    }
+
+    /// B1-1 — `WorldGen.cs:81659-81700`: the half-brick block. A half brick
+    /// hides both sides and its top; a mismatched half brick neighbour is
+    /// opened and a half brick below hides the bottom.
+    #[test]
+    fn b1_1_half_brick_neighbours_open_the_mismatched_sides() {
+        use crate::tile::FLAG_HALF_BRICK;
+
+        // A half-brick stone next to full dirt: the own-halfBrick arm forces
+        // `left = -1` before the generic dirt merge could fold it to stone.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 1);
+        w.tile_mut(5, 5).unwrap().flags |= FLAG_HALF_BRICK;
+        solid(&mut w, 4, 5, 0);
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((162, 54)));
+
+        // A full stone over a half-brick stone: the half brick below opens
+        // the bottom face (`down = -1`).
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 1);
+        solid(&mut w, 5, 6, 1);
+        w.tile_mut(5, 6).unwrap().flags |= FLAG_HALF_BRICK;
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((162, 54)));
+
+        // Matching half bricks keep the side joined.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 1);
+        w.tile_mut(5, 5).unwrap().flags |= FLAG_HALF_BRICK;
+        solid(&mut w, 4, 5, 1);
+        w.tile_mut(4, 5).unwrap().flags |= FLAG_HALF_BRICK;
+        assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((216, 0)));
+    }
+
+    /// B1-2 — `WorldGen.cs:84785-84792`: the large-frame lookup can yield
+    /// variant 3; the C# rule switch treats it as 2 and then adds 90 px to
+    /// the frame Y. The port used to clamp 3 onto 2 and drop the shift.
+    #[test]
+    fn b1_2_large_frame_variant_three_adds_the_90px_row() {
+        // tileLargeFrames 1 (284): (x%3, y%4) = (1, 0) yields the 1-based
+        // lookup value 4 → num6 = 3.
+        assert_eq!(td::LARGE_FRAMES[284], 1);
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 4..12 {
+            for x in 4..12 {
+                solid(&mut w, x, y, 284);
+            }
+        }
+        // (7, 8): 7 % 3 == 1, 8 % 4 == 0 → variant 3. The enclosed cell
+        // takes the default (variant-2) (54, 18), shifted to (54, 108).
+        assert_eq!(frame_of_variant(&w, 7, 8, 0), Some((54, 108)));
+
+        // tileLargeFrames 2 (409): odd/odd → variant 3.
+        assert_eq!(td::LARGE_FRAMES[409], 2);
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 4..12 {
+            for x in 4..12 {
+                solid(&mut w, x, y, 409);
+            }
+        }
+        assert_eq!(frame_of_variant(&w, 7, 7, 0), Some((54, 108)));
+        // A variant-2 cell (even/odd) keeps the plain row, no shift.
+        assert_eq!(frame_of_variant(&w, 6, 7, 0), Some((54, 18)));
     }
 
     /// `Main.wallLargeFrames == 2` walls (lazure, e.g. wall 185) replace the
