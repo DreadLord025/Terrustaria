@@ -85,6 +85,14 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `.trwld` save path used to drop them (only the `.wld` wrote the section),
 /// so a reload reset every per-world power; a pre-v20 file loads none
 /// (`CreativePowers::new` defaults) — exactly the pre-section vanilla arm.
+/// v21 appended the Angler's per-day state (`WorldFile.cs:1329-1333`'s
+/// `anglerWhoFinishedToday` count+names plus the port's SP-collapsed
+/// `anglerQuestFinished`/`anglerQuestTurnedIn` booleans, D5-1). The `.wld`
+/// recovers the finished flag by deriving it from the name list after
+/// `LoadWorld` (`WorldGen.cs:6833-6836`); the port-native file had no list at
+/// all, so a reload of a port world forgot today's hand-in. A pre-v21 file
+/// loads the empty/false set (the pre-section vanilla arm, and the `App::new`
+/// derive still runs for whichever list it has).
 ///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
@@ -95,7 +103,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` —
 /// no writer or loader site in `WorldFile.cs`) reset on load by design, so
 /// the port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -288,7 +296,7 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v20) and rewrites its header
+/// `.trwld` buffer written by the current writer (v21) and rewrites its header
 /// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
 /// `24 + name_len + 8`, right after the size block) and patches the version
 /// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
@@ -752,6 +760,24 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
             }
         }
     }
+    // v21: the Angler's per-day state (D5-1) — `SaveWorldFlags`'s
+    // `anglerWhoFinishedToday` count + names (`WorldFile.cs:1329-1333`, the
+    // `anglerWhoFinishedToday.Count` i32 then a string each) plus the port's
+    // SP collapse of `Main.anglerQuestFinished`/the hand-in bool. The `.wld`
+    // re-derives `anglerQuestFinished` from the list after `LoadWorld`
+    // (`WorldGen.cs:6833-6836`); a `.trwld` had no list, so the hand-in reset
+    // on every reload of a port-native world. The string shape follows the
+    // file's convention (u32 byte length + UTF-8, like the chest names).
+    w.write_all(&(world.angler_who_finished_today.len() as u32).to_le_bytes())?;
+    for name in &world.angler_who_finished_today {
+        let bytes = name.as_bytes();
+        w.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        w.write_all(bytes)?;
+    }
+    w.write_all(&[
+        u8::from(world.angler_quest_finished),
+        u8::from(world.angler_quest_turned_in),
+    ])?;
     Ok(())
 }
 
@@ -1224,8 +1250,28 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 20 {
         side.creative_powers = read_creative_powers_v20(&mut r)?;
     }
+    // v21: the Angler's per-day state (see the writer's citation). A pre-v21
+    // file keeps the empty/false set — the `World::new` defaults — and
+    // `App::new`'s `WorldGen.cs:6833-6836` derive still runs on its list.
+    if version >= 21 {
+        world.angler_who_finished_today = read_angler_v21(&mut r)?;
+        world.angler_quest_finished = r.u8()? != 0;
+        world.angler_quest_turned_in = r.u8()? != 0;
+    }
     world.revision = 0;
     Ok((world, side))
+}
+
+/// The v21 Angler reader — the name list half of the exact inverse of the v21
+/// write (`WorldFile.cs:1329-1333`'s count + strings).
+fn read_angler_v21(r: &mut Reader<'_>) -> Result<Vec<String>> {
+    let count = r.u32()? as usize;
+    let mut names = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        let len = r.u32()? as usize;
+        names.push(String::from_utf8_lossy(r.take(len)?).into_owned());
+    }
+    Ok(names)
 }
 
 /// The v20 creative-powers reader — the exact inverse of the v20 write.
@@ -1855,12 +1901,17 @@ mod tests {
     /// records follow and the section is exactly four bytes.
     const EMPTY_CREATIVE_TRAILER: usize = 4;
 
+    /// The v21 Angler trailer's size for an empty day (D5-1): the u32 name
+    /// count + the two SP bools — the writer always emits the section.
+    const EMPTY_ANGLER_TRAILER: usize = 4 + 2;
+
     fn back_flags(buf: &[u8]) -> u16 {
         let end = buf.len()
             - EMPTY_V16_TAIL
             - v18_tail_len(buf)
             - EMPTY_CLAIMABLE_TRAILER
-            - EMPTY_CREATIVE_TRAILER;
+            - EMPTY_CREATIVE_TRAILER
+            - EMPTY_ANGLER_TRAILER;
         u16::from_le_bytes([buf[end - 10], buf[end - 9]])
     }
 
@@ -1871,7 +1922,8 @@ mod tests {
             - EMPTY_V16_TAIL
             - v18_tail_len(buf)
             - EMPTY_CLAIMABLE_TRAILER
-            - EMPTY_CREATIVE_TRAILER;
+            - EMPTY_CREATIVE_TRAILER
+            - EMPTY_ANGLER_TRAILER;
         u64::from_le_bytes(buf[end - 8..end].try_into().unwrap())
     }
 
@@ -2934,14 +2986,14 @@ mod tests {
             }
         }
         // The block is dense width*height and rides just ahead of the
-        // claimable trailer (an empty u32 count here).
+        // claimable/creative/angler trailers (empty u32 counts here).
         assert_eq!(v18_tail_len(&buf), 16 * 12);
+        let after_variants = buf.len()
+            - EMPTY_CLAIMABLE_TRAILER
+            - EMPTY_CREATIVE_TRAILER
+            - EMPTY_ANGLER_TRAILER;
         assert_eq!(
-            &buf[buf.len()
-                - EMPTY_CLAIMABLE_TRAILER
-                - EMPTY_CREATIVE_TRAILER
-                - 16 * 12
-                ..buf.len() - EMPTY_CLAIMABLE_TRAILER - EMPTY_CREATIVE_TRAILER],
+            &buf[after_variants - 16 * 12..after_variants],
             w.variants.as_slice()
         );
     }
@@ -3243,5 +3295,35 @@ mod tests {
             old.creative_powers.records.is_empty(),
             "a v19 file loads no per-world powers"
         );
+    }
+
+    /// D5-1 — the `.trwld` v21 Angler section: `Main.anglerWhoFinishedToday`
+    /// (the C#'s count + name list, `WorldFile.cs:1329-1333`) plus the port's
+    /// SP-collapsed `anglerQuestFinished`/`anglerQuestTurnedIn` booleans
+    /// survive a reload of a port-native world; a pre-v21 file loads the
+    /// empty/false set (and `App::new`'s `WorldGen.cs:6833-6836` derive still
+    /// runs on whatever list the file carries).
+    #[test]
+    fn d5_1_the_angler_daily_state_round_trips_in_v21() {
+        let mut w = World::new("Angler".into(), 32, 32);
+        w.angler_who_finished_today = vec!["Belsin".into(), "Steeve — ünïcode".into()];
+        w.angler_quest_finished = true;
+        w.angler_quest_turned_in = true;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(
+            back.angler_who_finished_today, w.angler_who_finished_today,
+            "v21 carries the name list in order"
+        );
+        assert!(back.angler_quest_finished, "the finished flag survives");
+        assert!(back.angler_quest_turned_in, "the SP hand-in bool survives");
+        // A pre-v21 file (only the section version-gated off, the GameMode
+        // header untouched) loads the `World::new` empty/false defaults.
+        buf[8..12].copy_from_slice(&20u32.to_le_bytes());
+        let (old, _) = parse(&buf).unwrap();
+        assert!(old.angler_who_finished_today.is_empty());
+        assert!(!old.angler_quest_finished);
+        assert!(!old.angler_quest_turned_in);
     }
 }

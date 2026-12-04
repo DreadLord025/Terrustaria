@@ -73,17 +73,31 @@ fn backup_path(path: &std::path::Path, i: usize) -> std::path::PathBuf {
 /// `.trwld` (`save.rs`'s writer order): the 115-byte head ends at
 /// [.. 115] with [107..115] the stamp, and the tail after the head is the
 /// 8-byte dungeon anchor, the packed `variants` block, the banner-claimable
-/// section (u32 count + 6 bytes per entry) and the v20 creative-powers
-/// section (u32 count + per record: u16 id, kind byte, 1-byte bool or
-/// 4-byte f32).
+/// section (u32 count + 6 bytes per entry), the v20 creative-powers section
+/// (u32 count + per record: u16 id, kind byte, 1-byte bool or 4-byte f32) and
+/// the v21 Angler section (u32 name count + u32-length strings + 2 bools).
 #[cfg(test)]
 fn last_played_offset(
     len: usize,
     variants: usize,
     claimable: usize,
     creative_bytes: usize,
+    angler_bytes: usize,
 ) -> usize {
-    len - 8 - variants - 4 - claimable * 6 - creative_bytes - 115 + 107
+    len - 8 - variants - 4 - claimable * 6 - creative_bytes - angler_bytes - 115 + 107
+}
+
+/// The exact v21 Angler section length the `.trwld` writer emits for a world's
+/// daily Angler state (`save.rs`'s writer order): the u32 name count, each
+/// name's u32 byte length + UTF-8 bytes, then the two SP booleans.
+#[cfg(test)]
+fn angler_section_bytes(world: &tr_core::World) -> usize {
+    4 + world
+        .angler_who_finished_today
+        .iter()
+        .map(|name| 4 + name.len())
+        .sum::<usize>()
+        + 2
 }
 
 /// The exact v20 creative-powers section length the `.trwld` writer emits for
@@ -1382,6 +1396,7 @@ mod tests {
             app.world.variants.len(),
             claimable,
             creative_power_bytes(&app.creative_powers),
+            angler_section_bytes(&app.world),
         );
         assert_eq!(
             &one[stamp_at..stamp_at + 8],
@@ -2202,6 +2217,7 @@ mod chest_save_tests {
             app.world.variants.len(),
             claimable,
             creative_power_bytes(&app.creative_powers),
+            angler_section_bytes(&app.world),
         );
         assert_eq!(
             &second[stamp_at..stamp_at + 8],

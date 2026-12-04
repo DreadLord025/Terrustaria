@@ -270,6 +270,23 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   player file has no port format yet (the follow-up row).
 - **`.trwld` TE/chest parity** is not done: the port's own format carries neither, so a
   `.trwld` world loses its tile entities and chests on reload (M6-SAVE-1b).
+- **`.trwld` v21 Angler section (D5-1)**: `WorldFile.cs:1329-1333` saves
+  `anglerWhoFinishedToday` (count + names) in the flags block and
+  `WorldGen.cs:6833-6836` re-derives `anglerQuestFinished` from it after load. The
+  native file carried neither, so reloading a port world re-offered the day's quest.
+  v21 appends the list plus the port's SP-collapse booleans
+  (`angler_quest_finished`/`angler_quest_turned_in`) after the v20 powers; a pre-v21
+  file loads the empty/false defaults and the unchanged `App::new` derive still runs
+  on whatever list it has (round-trip witness
+  `d5_1_the_angler_daily_state_round_trips_in_v21`). The `.wld` layout is untouched.
+- **`.plr` truncation shim is signature-gated (D3-2)**: the port-only inc1/inc2
+  retries exist for the port's own pre-inc3 dev characters (release 326, cut after
+  `voidVaultInfo`/`hideInfo`). A vanilla 326 file damaged the same way is
+  indistinguishable by version, so the shim now requires the old writer's completed
+  PKCS7 signature (`pkcs7_payload_len`) and an exact-length stop. A
+  ciphertext-truncated vanilla file fails both and errors; `read_player_file` then
+  restores `<path>.bak` (`Player.GetFileData:55871-55881`, D3-3) instead of silently
+  defaulting the last ~1.05 KB of the character.
 
 ## Autotiling
 
