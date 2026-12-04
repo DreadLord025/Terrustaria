@@ -437,7 +437,7 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
                         let id = d
                             .item
                             .map(|item| item as u16)
-                            .or_else(|| registry::tile_drop(d.tile_kind, 0));
+                            .or_else(|| registry::object_drop(d.tile_kind, d.style));
                         if let Some(id) = id {
                             // The C# `Item.NewItem` rect centre (the g78
                             // FIX-ONCE, `ObjectDrop::spawn_center_px`).

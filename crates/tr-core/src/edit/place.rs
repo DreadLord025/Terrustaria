@@ -28,12 +28,87 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     let Some(t) = world.tile(x, y).copied() else {
         return false;
     };
-    if t.active() || t.wall == WALL_UNBREAKABLE {
+    if t.wall == WALL_UNBREAKABLE {
         return false;
+    }
+    // `WorldGen.cs:59358-59366` - the pre-gate type rewrites (grass seeds
+    // onto jungle/mushroom grass become the hallowed variants).
+    let mut num = kind;
+    if t.active() {
+        if num == 23 && t.kind == 59 {
+            num = 661;
+        }
+        if num == 199 && t.kind == 59 {
+            num = 662;
+        }
+    }
+    let solid = (num as usize) < crate::tiledata::TILE_COUNT && td::TILE_SOLID.has(num);
+    // `:59368-59373` - the occupancy gate: an empty cell, a non-solid kind, or
+    // the convert-on-place family (grass seeds / mowed grass / moss) onto its
+    // matching block. B3-6: the port used to refuse every active cell, so
+    // grass/moss seeds could never be planted.
+    let convert = (num == 23 && t.kind == 0 && t.active())
+        || (num == 199 && t.kind == 0 && t.active())
+        || (num == 2 && t.kind == 0 && t.active())
+        || (num == 109 && t.kind == 0 && t.active())
+        || (num == 60 && t.kind == 59 && t.active())
+        || (num == 661 && t.kind == 59 && t.active())
+        || (num == 662 && t.kind == 59 && t.active())
+        || (num == 70 && t.kind == 59 && t.active())
+        || (num == 633 && t.kind == 57 && t.active())
+        || (td::TILE_MOSS.has(num) && (t.kind == 1 || t.kind == 38) && t.active());
+    if !(!t.active() || !solid || convert) {
+        return false;
+    }
+    // The post-gate equality checks (`:59378-59424`).
+    if num == 23 && (t.kind != 0 || !t.active()) {
+        return false;
+    }
+    if num == 199 && (t.kind != 0 || !t.active()) {
+        return false;
+    }
+    if num == 2 && (t.kind != 0 || !t.active()) {
+        return false;
+    }
+    if num == 109 && (t.kind != 0 || !t.active()) {
+        return false;
+    }
+    if num == 60 && (t.kind != 59 || !t.active()) {
+        return false;
+    }
+    if num == 661 && (t.kind != 59 || !t.active()) {
+        return false;
+    }
+    if num == 662 && (t.kind != 59 || !t.active()) {
+        return false;
+    }
+    if num == 70 && (t.kind != 59 || !t.active()) {
+        return false;
+    }
+    if num == 633 && (t.kind != 57 || !t.active()) {
+        return false;
+    }
+    // `:59425-59448` - the moss rewrite: a moss item on mossy stone (1) or
+    // mossy brick (38); the brick family maps to its mossy counterpart.
+    if td::TILE_MOSS.has(num) {
+        if !((t.kind == 1 || t.kind == 38) && t.active()) {
+            return false;
+        }
+        if t.kind == 38 {
+            num = match num {
+                381 => 517,
+                534 => 535,
+                536 => 537,
+                539 => 540,
+                625 => 626,
+                627 => 628,
+                _ => 512 + num - 179,
+            };
+        }
     }
     let i = world.index(x, y);
     let mut tile = Tile {
-        kind,
+        kind: num,
         wall: t.wall,
         liquid: t.liquid,
         frame_x: -1,
@@ -48,7 +123,7 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     // attachment, and an unsupported torch is removed again (the caller then keeps the
     // item instead of consuming it). (The torch family routes above; this stays
     // for any other `SET_TORCHES` kind the table carries.)
-    let kept = !td::SET_TORCHES.has(kind) || crate::torch::check_torch(world, x, y);
+    let kept = !td::SET_TORCHES.has(num) || crate::torch::check_torch(world, x, y);
     after_edit(world, x, y);
     kept
 }

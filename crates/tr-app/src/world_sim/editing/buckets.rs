@@ -443,7 +443,7 @@ fn frame_and_wake(app: &mut App, x: i32, y: i32, reset_frame: bool) {
         let id = drop
             .item
             .map(|item| item as u16)
-            .or_else(|| registry::tile_drop(drop.tile_kind, 0));
+            .or_else(|| registry::object_drop(drop.tile_kind, drop.style));
         if let Some(id) = id {
             spawn_item_drop(
                 &mut app.items,

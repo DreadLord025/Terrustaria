@@ -600,7 +600,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // above); the trap requests and the device shots spawn right after (their
     // caps read the pool).
     for drop in actuation_drops {
-        if let Some(id) = crate::registry::tile_drop(drop.tile_kind, 0) {
+        if let Some(id) = crate::registry::object_drop(drop.tile_kind, drop.style) {
             // The spawn joins the wiring block's own seeded stream (the
             // S1-L-6c contract; the C# truth is `UpdateWorldGen` — ANALYSIS).
             // The position is the C# `Item.NewItem` rect CENTRE (the g78

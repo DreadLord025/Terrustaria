@@ -1805,7 +1805,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         if let Some(id) = drop
             .item
             .map(|i| i as u16)
-            .or_else(|| crate::registry::tile_drop(drop.tile_kind, 0))
+            .or_else(|| crate::registry::object_drop(drop.tile_kind, drop.style))
         {
             crate::world_sim::items::spawn_item_drop(&mut app.items, app.rngs.stream(crate::app::RngKey::UpdateProjectiles), id, 1, drop.x, drop.y);
         }

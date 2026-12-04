@@ -1243,7 +1243,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
 /// registry tile_drop at the record cell, the UpdatePlayers stream.
 fn spawn_shift_drops(app: &mut App, drops: &[edit::ObjectDrop]) {
     for d in drops {
-        if let Some(item) = registry::tile_drop(d.tile_kind, 0) {
+        if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             spawn_item_drop(&mut app.items, rng, item, 1, d.x, d.y);
         }
@@ -1326,7 +1326,7 @@ fn interaction_events(
     let events = object_drops
         .iter()
         .filter_map(|d| {
-            registry::tile_drop(d.tile_kind, 0).map(|id| {
+            registry::object_drop(d.tile_kind, d.style).map(|id| {
                 let (px, py) = d.spawn_center_px();
                 (id, px, py)
             })
@@ -1610,7 +1610,7 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
 /// `UpdateNpcs` stream.
 fn spawn_town_door_drops(app: &mut App, drops: &[edit::ObjectDrop]) {
     for d in drops {
-        if let Some(item) = registry::tile_drop(d.tile_kind, 0) {
+        if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateNpcs);
             spawn_item_drop(&mut app.items, rng, item, 1, d.x, d.y);
         }
@@ -2139,7 +2139,7 @@ mod tests {
 
         let (cue, events) = interaction_events(TileInteraction::DoorOpened {
             object_drops: vec![edit::ObjectDrop {
-                tile_kind: 10,
+                style: 0, tile_kind: 10,
                 x: 10,
                 y: 18,
                 ..Default::default()
@@ -2162,7 +2162,7 @@ mod tests {
         // sits behind every failure return in the C# bodies.
         let (cue, events) = interaction_events(TileInteraction::DoorBlocked {
             object_drops: vec![edit::ObjectDrop {
-                tile_kind: 14,
+                style: 0, tile_kind: 14,
                 x: 10,
                 y: 17,
                 ..Default::default()

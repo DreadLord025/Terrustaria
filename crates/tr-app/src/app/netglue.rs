@@ -233,7 +233,7 @@ impl App {
                     let id = drop
                         .item
                         .map(|item| item as u16)
-                        .or_else(|| crate::registry::tile_drop(drop.tile_kind, 0));
+                        .or_else(|| crate::registry::object_drop(drop.tile_kind, drop.style));
                     if let Some(id) = id {
                         let rng = self.rngs.global();
                         crate::world_sim::items::spawn_item_drop(
@@ -2998,7 +2998,7 @@ impl App {
             let id = drop
                 .item
                 .map(|item| item as u16)
-                .or_else(|| crate::registry::tile_drop(drop.tile_kind, 0));
+                .or_else(|| crate::registry::object_drop(drop.tile_kind, drop.style));
             if let Some(id) = id {
                 crate::world_sim::items::spawn_item_drop(
                     &mut self.items,

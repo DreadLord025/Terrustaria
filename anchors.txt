@@ -3203,3 +3203,11 @@ crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn dirt_wall_backgrounds_gate
 crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn ocean_caves_gate_closed|A6-4 - Ocean Caves skips on roundLandmasses/noSurface/skyblock
 crates/tr-core/src/worldgen/pipeline.rs|step!("gems", "Gems", step_gems)|A6-6 - Gems (15050) runs before GravitatingSandCleanup (15138)
 crates/tr-app/src/ui/world_creation.rs|pub fn resolve_seed_option_from_text|A10-2 - numeric seed aliases resolve through GetOptionFromSeedText
+crates/tr-core/src/edit/kill.rs|fn mannequin_drop_event|b-drops-p1 B3-3 - the 128/269 armour mannequin stored-piece drop decode
+crates/tr-core/src/edit/kill.rs|fn merge_cascade_record|b-drops-p1 B3-5 - the 57/481 chain recursive kill fold + debris/lava/cobweb arms
+crates/tr-core/src/edit/kill.rs|fn check_2x1_generic|b-drops-p1 B3-7 - the Check2x1 anvil/462/649 support and drops
+crates/tr-core/src/edit/kill.rs|fn check_1x2(|b-drops-p1 B3-7 - the Check1x2 sapling group support and drops
+crates/tr-core/src/edit/kill.rs|fn check_music_box|b-drops-p1 B3-7 - the CheckMB music box support and drops
+crates/tr-core/src/edit/place.rs|let convert = (num == 23|b-drops-p1 B3-6 - the PlaceTile convert-on-place grass/moss seed gate
+crates/tr-app/src/world_sim/editing.rs|fn pile_186_seeds|b-drops-p1 B3-9 - the 186 large-pile seed drop table on the live genRand
+crates/tr-app/src/registry.rs|pub fn object_drop|b-drops-p1 B3-10 - the style-keyed ObjectDrop resolution

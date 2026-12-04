@@ -9450,6 +9450,32 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         super::items::spawn_item_drop_px(&mut app.items, rng, id, count, Vec2::new(x, y));
     }
+    // B3-3 - the armour mannequin/womannequin stored piece
+    // (`WorldGen.cs:63561-63604`): the core decoded the armour slot + part;
+    // the app maps it through `Item.headType/bodyType/legType`.
+    for m in &kill.mannequin_drops {
+        if let Some(id) = mannequin_item(m.part, m.slot) {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            let px = m.x as f32 * TILE_PX + 8.0;
+            let py = m.y as f32 * TILE_PX + 8.0;
+            super::items::spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
+        }
+    }
+    // B3-5 - the thorn (40) / cracked-brick (736-738) debris projectiles
+    // (`WorldGen.cs:63781` / `:63844`): velocity (0, 0.41), damage 20 (15 for
+    // the thorn shard).
+    for (bx, by, ptype) in &kill.brick_debris {
+        let damage = if *ptype == 40 { 15 } else { 20 };
+        let _ = app.projectiles.spawn_with_data(
+            *ptype,
+            *bx as f32 * TILE_PX + 8.0,
+            *by as f32 * TILE_PX + 8.0,
+            0.0,
+            0.41,
+            damage,
+            0.0,
+        );
+    }
     // A survived break leaves the cell standing (`WorldGen.cs:63655-63698`
     // returns before the clear at `:63885`): no reframe rolls, no edit
     // broadcast, no liquid wake, no falling check — the cascade records
@@ -9964,7 +9990,7 @@ pub(crate) fn break_drop_events(
     // (`WorldGen.cs:63682-63690`), so the tile is still standing and has no
     // per-cell drop: skipping it is what stops the 520 platter's food item
     // being paired with a free Food Platter 4326 (`by_tile(520)`).
-    if !kill.survived {
+    if !kill.survived && !kill.suppress_cell_drop {
         if let Some(hit) = &hit {
             for (id, count, x, y) in cell_drops(hit, staff_of_regrowth, main_rng, ctx) {
                 let (px, py) = cell_px(x, y);
@@ -9981,7 +10007,7 @@ pub(crate) fn break_drop_events(
         let id = drop
             .item
             .map(|item| item as u16)
-            .or_else(|| registry::tile_drop(drop.tile_kind, 0));
+            .or_else(|| registry::object_drop(drop.tile_kind, drop.style));
         if let Some(id) = id {
             // ONE event per object record: the C# `Item.NewItem` rect
             // (`Item.cs:49651`) resolves through the rect centre (the g78
@@ -10129,6 +10155,15 @@ pub(crate) fn break_drop_events(
     // `:49828-49839`), 488's fallen-log wood stack on the seeded stream
     // (`genRand.Next(10, 21)`, `:49553`).
     for pile in &kill.pile_events {
+        if pile.kind == 186 {
+            // B3-9: `case 186` (:49686-49788) - the large-pile seed stacks on
+            // `genRand` (`Main.rand`, the live UpdatePlayers stream).
+            let (px, py) = cell_px(pile.x, pile.y);
+            for (id, count) in pile_186_seeds(pile.frame_x, main_rng) {
+                events.push((id, count.max(1) as u32, px, py));
+            }
+            continue;
+        }
         if pile.kind == 187 {
             if let Some(id) = sword_pile_roll(pile.frame_x, main_rng) {
                 let (px, py) = cell_px(pile.x, pile.y);
@@ -10361,6 +10396,23 @@ fn sword_pile_roll(frame_x: i32, rng: &mut UnifiedRandom) -> Option<u16> {
 /// drops through its `Check*` record only (no per-cell double spawn). The
 /// unregistered legacy kinds keep the `registry::tile_drop` fallback (dirt →
 /// 2, stone → 3, the cactus arm).
+/// `Item.headType/bodyType/legType` (`Main.cs:6735-6748`): the item whose
+/// `headSlot/bodySlot/legSlot` equals the mannequin's stored slot. Part 0/1/2
+/// selects head/body/legs; slot 0 and out-of-range slots drop nothing.
+fn mannequin_item(part: i32, slot: i32) -> Option<u16> {
+    if slot <= 0 {
+        return None;
+    }
+    let slot = slot as i16;
+    let d = crate::itemdata::ITEMS.iter().find(|d| match part {
+        0 => d.head_slot == slot,
+        1 => d.body_slot == slot,
+        2 => d.leg_slot == slot,
+        _ => false,
+    })?;
+    Some(d.id)
+}
+
 fn cell_drops(
     hit: &HitCell,
     staff_of_regrowth: bool,
@@ -11229,6 +11281,97 @@ fn pile_loot(frame_x: i32, gen_rand: &mut tr_core::tile_light::FastRandom) -> Ve
     drops
 }
 
+/// `Check3x2`'s large-pile seed drops (`WorldGen.cs:49686-49788`, `case 186`):
+/// the frameX bands 864-954 / 955-1062 / 1063-1170 spawn items 71 / 72 / 73
+/// with the C# draw ORDER - guaranteed stacks first, then each conditional
+/// `Next(n) == 0` gate with its `Next(lo, 100)` count. Everything runs on
+/// `WorldGen.genRand` (= `Main.rand`), i.e. the live `main_rng`.
+fn pile_186_seeds(frame_x: i32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> {
+    let mut drops = Vec::new();
+    if frame_x < 864 {
+        return drops;
+    }
+    if frame_x <= 954 {
+        drops.push((71, main_rng.next_range(20, 100)));
+        drops.push((71, main_rng.next_range(30, 100)));
+        drops.push((71, main_rng.next_range(40, 100)));
+        if main_rng.next_range(0, 3) != 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
+        }
+        if main_rng.next_range(0, 3) != 0 {
+            drops.push((71, main_rng.next_range(30, 100)));
+        }
+        if main_rng.next_range(0, 3) != 0 {
+            drops.push((71, main_rng.next_range(40, 100)));
+        }
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
+        }
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((71, main_rng.next_range(30, 100)));
+        }
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((71, main_rng.next_range(40, 100)));
+        }
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
+        }
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((71, main_rng.next_range(30, 100)));
+        }
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((71, main_rng.next_range(40, 100)));
+        }
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
+        }
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((71, main_rng.next_range(30, 100)));
+        }
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((71, main_rng.next_range(40, 100)));
+        }
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
+        }
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((71, main_rng.next_range(30, 100)));
+        }
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((71, main_rng.next_range(40, 100)));
+        }
+    } else if frame_x <= 1062 {
+        drops.push((72, main_rng.next_range(10, 100)));
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((72, main_rng.next_range(20, 100)));
+        }
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((72, main_rng.next_range(30, 100)));
+        }
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((72, main_rng.next_range(40, 100)));
+        }
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((72, main_rng.next_range(50, 100)));
+        }
+    } else if frame_x <= 1170 {
+        drops.push((73, main_rng.next_range(1, 7)));
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((73, main_rng.next_range(2, 7)));
+        }
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((73, main_rng.next_range(3, 7)));
+        }
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((73, main_rng.next_range(4, 7)));
+        }
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((73, main_rng.next_range(5, 7)));
+        }
+    }
+    drops
+}
+
 /// `Player.Spawn_ForceClearArea` (`Player.cs:37914-37935`): the invalid spawn
 /// area's 3×3 strip above the floor — non-top solids die through
 /// `WorldGen.KillTile` (sounds + cascade drops, `noItem = false`), and every
@@ -11271,7 +11414,7 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
                     let id = drop
                         .item
                         .map(|item| item as u16)
-                        .or_else(|| registry::tile_drop(drop.tile_kind, 0));
+                        .or_else(|| registry::object_drop(drop.tile_kind, drop.style));
                     if let Some(id) = id {
                         // The C# `Item.NewItem` rect centre (the g78
                         // FIX-ONCE, `ObjectDrop::spawn_center_px`).
@@ -11293,10 +11436,47 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
     }
 }
 
+/// The pre-gate convert-on-place family (`WorldGen.cs:59373`): the held kind's
+/// target block is the cell's current block, so the C# gate bypasses
+/// `Collision.EmptyTile` and the default write rewrites the type.
+fn convert_on_place(held: u16, t: &tr_core::tile::Tile) -> bool {
+    // `:59362-59366` — the pre-gate rewrite: a corrupt/crimson grass seed on
+    // jungle/mushroom grass (59) becomes the hallowed variant 661/662.
+    let mut num = held;
+    if t.active() {
+        if num == 23 && t.kind == 59 {
+            num = 661;
+        }
+        if num == 199 && t.kind == 59 {
+            num = 662;
+        }
+    }
+    (num == 23 && t.kind == 0 && t.active())
+        || (num == 199 && t.kind == 0 && t.active())
+        || (num == 2 && t.kind == 0 && t.active())
+        || (num == 109 && t.kind == 0 && t.active())
+        || (num == 60 && t.kind == 59 && t.active())
+        || (num == 661 && t.kind == 59 && t.active())
+        || (num == 662 && t.kind == 59 && t.active())
+        || (num == 70 && t.kind == 59 && t.active())
+        || (num == 633 && t.kind == 57 && t.active())
+        || (td::TILE_MOSS.has(num) && (t.kind == 1 || t.kind == 38) && t.active())
+}
+
 pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
     let Some(t) = app.world.tile(tx, ty) else {
         return false;
     };
+    // B3-6: the convert-on-place family bypasses `Collision.EmptyTile` in the
+    // C# gate (`WorldGen.cs:59373`), so an ACTIVE matching cell accepts it.
+    if let Some(held_kind) = registry::place_tile(app.inventory[app.selected].kind) {
+        if convert_on_place(held_kind, t) {
+            return !item_gate_blocks(
+                app.inventory[app.selected].kind,
+                app.inventory[app.selected].count,
+            );
+        }
+    }
     if t.active()
         || item_gate_blocks(
             app.inventory[app.selected].kind,
@@ -15451,7 +15631,7 @@ mod tests {
         let kill = edit::TileKill {
             kind: 18,
             object_drops: vec![edit::ObjectDrop {
-                tile_kind: 18,
+                style: 0, tile_kind: 18,
                 x: 10,
                 y: 19,
                 ..Default::default()
@@ -15474,7 +15654,7 @@ mod tests {
         let kill = edit::TileKill {
             kind: 1,
             object_drops: vec![edit::ObjectDrop {
-                tile_kind: 11,
+                style: 0, tile_kind: 11,
                 x: 9,
                 y: 18,
                 ..Default::default()
@@ -15510,6 +15690,7 @@ mod tests {
             let kill = edit::TileKill {
                 kind: 31,
                 object_drops: vec![edit::ObjectDrop {
+                    style: 0,
                     tile_kind,
                     x: 10,
                     y: 19,
@@ -15528,7 +15709,7 @@ mod tests {
         let kill = edit::TileKill {
             kind: 31,
             object_drops: vec![edit::ObjectDrop {
-                tile_kind: 31,
+                style: 0, tile_kind: 31,
                 x: 10,
                 y: 19,
                 item: Some(64), // Vilethorn
@@ -15542,7 +15723,7 @@ mod tests {
             let kill = edit::TileKill {
                 kind: tk,
                 object_drops: vec![edit::ObjectDrop {
-                    tile_kind: tk,
+                    style: 0, tile_kind: tk,
                     x: 10,
                     y: 19,
                     item: Some(item),
@@ -15556,7 +15737,7 @@ mod tests {
         let kill = edit::TileKill {
             kind: 31,
             object_drops: vec![edit::ObjectDrop {
-                tile_kind: 31,
+                style: 0, tile_kind: 31,
                 x: 10,
                 y: 19,
                 item: Some(96),
@@ -30884,6 +31065,92 @@ mod extractinator_use_gate_tests {
         assert!(
             !app.items.iter().any(|d| d.kind == 4326),
             "no free Food Platter from the stayed tile"
+        );
+    }
+}
+
+#[cfg(test)]
+mod b3_drops_app_tests {
+    use super::*;
+
+    /// B3-3: the armour slot/part maps to `Item.headType/bodyType/legType`
+    /// (`Main.cs:6735-6748`). Shadow armour: head 102, body 101, legs 100 at
+    /// slot 5; slot 0 and a non-armour part resolve to nothing.
+    #[test]
+    fn b3_3_mannequin_item_inverse_slots() {
+        assert_eq!(mannequin_item(0, 5), Some(102), "Shadow Helmet");
+        assert_eq!(mannequin_item(1, 5), Some(101), "Shadow Scalemail");
+        assert_eq!(mannequin_item(2, 5), Some(100), "Shadow Greaves");
+        assert_eq!(mannequin_item(0, 0), None, "slot 0 is the empty map");
+        assert_eq!(mannequin_item(9, 5), None, "unknown part");
+    }
+
+    /// B3-9: the 186 large-pile seed bands draw in the exact C# order
+    /// (`WorldGen.cs:49686-49788`).
+    #[test]
+    fn b3_9_large_pile_seed_draw_order() {
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut manual = rng.clone();
+        let mut expect: Vec<(u16, i32)> = Vec::new();
+        expect.push((71, manual.next_range(20, 100)));
+        expect.push((71, manual.next_range(30, 100)));
+        expect.push((71, manual.next_range(40, 100)));
+        for (lo, hi) in [(20, 100), (30, 100), (40, 100)] {
+            if manual.next_range(0, 3) != 0 {
+                expect.push((71, manual.next_range(lo, hi)));
+            }
+        }
+        for (lo, hi) in [(20, 100), (30, 100), (40, 100)] {
+            if manual.next_range(0, 2) == 0 {
+                expect.push((71, manual.next_range(lo, hi)));
+            }
+        }
+        for (lo, hi) in [(20, 100), (30, 100), (40, 100)] {
+            if manual.next_range(0, 3) == 0 {
+                expect.push((71, manual.next_range(lo, hi)));
+            }
+        }
+        for (lo, hi) in [(20, 100), (30, 100), (40, 100)] {
+            if manual.next_range(0, 4) == 0 {
+                expect.push((71, manual.next_range(lo, hi)));
+            }
+        }
+        for (lo, hi) in [(20, 100), (30, 100), (40, 100)] {
+            if manual.next_range(0, 5) == 0 {
+                expect.push((71, manual.next_range(lo, hi)));
+            }
+        }
+        assert_eq!(pile_186_seeds(900, &mut rng), expect);
+        assert_eq!(rng.next(), manual.next(), "no extra draw");
+        assert_eq!(
+            pile_186_seeds(1000, &mut tr_core::UnifiedRandom::new(3))
+                .first()
+                .map(|d| d.0),
+            Some(72)
+        );
+        assert_eq!(
+            pile_186_seeds(1100, &mut tr_core::UnifiedRandom::new(3))
+                .first()
+                .map(|d| d.0),
+            Some(73)
+        );
+        assert!(pile_186_seeds(800, &mut tr_core::UnifiedRandom::new(3)).is_empty());
+    }
+
+    /// B3-6 (review P2-3): the app precheck mirrors the C# pre-gate rewrite
+    /// 23/199 -> 661/662 on jungle/mushroom grass (59).
+    #[test]
+    fn b3_6_convert_on_mushroom_grass() {
+        let mut t = tr_core::tile::Tile::default();
+        t.kind = 59;
+        t.flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(convert_on_place(23, &t), "corrupt seeds on mush grass");
+        assert!(convert_on_place(199, &t), "crimson seeds on mush grass");
+        assert!(!convert_on_place(2, &t), "plain grass does not convert 59");
+        t.kind = 1;
+        assert!(
+            !convert_on_place(23, &t),
+            "the rewrite/convert only applies to dirt (0) or grass (59)"
         );
     }
 }

@@ -723,7 +723,7 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32) {
 /// the `doors.rs` `interaction_events` shape) on the bare global stream.
 fn spawn_object_drops(app: &mut App, drops: Vec<edit::ObjectDrop>) {
     for d in drops {
-        if let Some(id) = crate::registry::tile_drop(d.tile_kind, 0) {
+        if let Some(id) = crate::registry::object_drop(d.tile_kind, d.style) {
             let rng = app.rngs.global();
             crate::world_sim::items::spawn_item_drop(&mut app.items, rng, id, 1, d.x, d.y);
         }
