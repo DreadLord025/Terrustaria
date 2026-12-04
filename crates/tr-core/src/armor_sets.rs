@@ -61,10 +61,16 @@ pub fn set_bonus_defense(head: i32, body: i32, legs: i32) -> i32 {
     }
 }
 
-/// `Player.Hurt`'s defense reduction — the classic `damage - defense * 0.5`
-/// (the expert formula lands with the difficulty flip), floored at 1.
-pub fn reduce_damage(damage: i32, defense: i32) -> i32 {
-    (damage as f32 - defense as f32 * 0.5).floor().max(1.0) as i32
+/// `Main.CalculateDamagePlayersTake` (`Main.cs:66167-66183`) — the classic
+/// `damage - defense * 0.5` arm (the expert ×0.75 / master ×1 arms are the
+/// F2-7 latent difficulty flip). The return stays the C# `double` `num2`
+/// (`Player.cs:38247`): NO int floor here, only the `num < 1 -> 1` clamp the
+/// C# function already applies (`Main.cs:66178-66181`). `Hurt` truncates the
+/// fraction at the endurance step (`:38304`) and floors again at
+/// `:38378-38381`.
+pub fn reduce_damage(damage: i32, defense: i32) -> f64 {
+    let num = damage as f64 - defense as f64 * 0.5;
+    if num < 1.0 { 1.0 } else { num }
 }
 
 #[cfg(test)]
@@ -85,11 +91,14 @@ mod tests {
     }
 
     #[test]
-    fn the_defense_reduces_and_floors_at_one() {
-        // `damage - defense * 0.5`, the floor 1 (the classic arm).
-        assert_eq!(reduce_damage(20, 10), 15);
-        assert_eq!(reduce_damage(20, 44), 1);
-        assert_eq!(reduce_damage(1, 40), 1);
+    fn the_defense_reduction_keeps_the_csharp_double() {
+        // `Main.cs:66169`: `Damage - Defense * 0.5` as a double; the function's
+        // own `num < 1 -> 1` clamp (`:66178-66181`) — no int floor.
+        assert_eq!(reduce_damage(20, 10), 15.0);
+        assert_eq!(reduce_damage(12, 21), 1.5, "the fractional num2 survives");
+        assert_eq!(reduce_damage(5, 5), 2.5);
+        assert_eq!(reduce_damage(20, 44), 1.0, "the Calculate clamp");
+        assert_eq!(reduce_damage(1, 40), 1.0);
     }
 
     // -----------------------------------------------------------------------

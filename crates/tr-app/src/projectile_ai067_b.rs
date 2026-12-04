@@ -787,7 +787,7 @@ impl Projectile {
                 // with knock_back false (the fall lane's precedent).
                 self.wants_sound = Some((2, 1, self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5, 0.0, 1.0));
                 let cx = self.pos.x + self.w * 0.5;
-                p.hurt_inner(3, cx, false, rng, true, false, None, 0);
+                p.hurt_inner(3, cx, false, rng, true, false, crate::player::HurtSource::Other, 0);
                 p.immune = false;
                 p.immune_time = 0;
                 // The port's collapsed cooldown rides `hurt_cd` too — clear

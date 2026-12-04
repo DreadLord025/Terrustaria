@@ -2812,7 +2812,7 @@ impl App {
                     rng,
                     false, // dodgeable: the net replay is not a dodge roll
                     h.crit,
-                    None,
+                    crate::player::HurtSource::Other,
                     0, // cooldown_counter: quiet net hurt
                 );
             }

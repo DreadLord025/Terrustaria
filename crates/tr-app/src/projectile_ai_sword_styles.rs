@@ -429,8 +429,10 @@ fn torch_god_self_hurt(
     // `DamageVar(damage, -luck)` (`Main.cs:66118-66145`).
     let num2 = tr_core::damage::damage_var(rng, p.damage as f32, -player.luck_state.luck);
     // `:15050` — `Hurt(dodgeable: IsDamageDodgeable(), ...)`; the 949 is
-    // not in the 9999-damage exemption set, so dodgeable = true.
-    player.hurt(num2, c.x, rng, true);
+    // not in the 9999-damage exemption set, so dodgeable = true. The source
+    // is `PlayerDeathReason.ByProjectile` — the shimmer gate (`Player.cs:
+    // 38768`) reads `CanHitPastShimmer[949]`.
+    player.hurt_with_source(num2, c.x, rng, true, p.kind);
 }
 
 /// `AI_184_BadTorchLuck` (`Projectile.cs:42787-42822`) — the Torch God's

@@ -34,6 +34,21 @@ pub const COOLDOWN_GENERAL: i32 = -1;
 /// (`Player.hurtCooldowns[1]`). W4-d125: the first non-General lane.
 pub const COOLDOWN_BOSS_NO_CHEESE: i32 = 1;
 
+/// The `PlayerDeathReason`'s causing-entity half (`Player.cs:38199` +
+/// `38749-38772`, `Player.AllowShimmerDodge`): the port collapses the reason
+/// to the only entity kinds the shimmer gate reads. `Other` = `ByOther`
+/// (lava `:27708`, tile contact `:28981`, fall/petrify `:25223/:25352/:25370`)
+/// — `TryGetCausingEntity` fails there, so the shimmer dodge is allowed.
+/// `Npc`/`Projectile` carry the type the C# uses for the boss / invasion /
+/// `CanHitPastShimmer` exceptions; `boss` mirrors the live `NPC.boss` field
+/// (`NPC.cs:6513`), not an id table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HurtSource {
+    Other,
+    Npc { kind: i32, boss: bool },
+    Projectile(i32),
+}
+
 const GRAVITY: f32 = 0.4;
 const MAX_FALL: f32 = 10.0;
 /// `Player.jumpSpeed` / `Player.jumpHeight`: holding the jump key keeps the
@@ -8415,7 +8430,7 @@ impl Player {
             rng,
             dodgeable,
             false,
-            None,
+            HurtSource::Other,
             crate::id_tables::IMMUNITY_GENERAL,
         )
     }
@@ -8441,7 +8456,38 @@ impl Player {
             rng,
             dodgeable,
             false,
-            None,
+            HurtSource::Other,
+            cooldown_counter,
+        )
+    }
+
+    /// `Hurt(PlayerDeathReason.ByNPC(i), ..)` — the NPC-contact
+    /// (`Player.cs:31423`) and lava-bait bug-net (`:44723`) lanes: the source
+    /// NPC's kind + live `boss` flag feed the shimmer dodge gate
+    /// (`:38764`), so a boss/invasion/`CanHitPastShimmer` NPC hits through
+    /// `shimmering` while a plain critter is negated.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn hurt_cooldown_from_npc(
+        &mut self,
+        amount: i32,
+        from_x: f32,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dodgeable: bool,
+        cooldown_counter: i32,
+        npc_kind: i32,
+        npc_boss: bool,
+    ) -> bool {
+        self.hurt_inner(
+            amount,
+            from_x,
+            true,
+            rng,
+            dodgeable,
+            false,
+            HurtSource::Npc {
+                kind: npc_kind,
+                boss: npc_boss,
+            },
             cooldown_counter,
         )
     }
@@ -8489,7 +8535,7 @@ impl Player {
             rng,
             dodgeable,
             false,
-            Some(source_projectile),
+            HurtSource::Projectile(source_projectile as i32),
             cooldown_counter,
         )
     }
@@ -9094,6 +9140,41 @@ impl Player {
         }
     }
 
+    /// `Player.AllowShimmerDodge` (`Player.cs:38749-38773`), verbatim: a
+    /// dodgeable hit is negated while shimmering unless it is the BossNoCheese
+    /// counter, a boss / invasion / `CanHitPastShimmer` NPC, or a
+    /// `CanHitPastShimmer` projectile. An `Other` source has no causing entity
+    /// (`TryGetCausingEntity` false), so it always shimmer-dodges.
+    fn allow_shimmer_dodge(
+        &self,
+        source: HurtSource,
+        cooldown_counter: i32,
+        dodgeable: bool,
+    ) -> bool {
+        if !dodgeable {
+            return false;
+        }
+        // `:38755-38758` — `cooldownCounter == 1` (BossNoCheese).
+        if cooldown_counter == crate::id_tables::IMMUNITY_BOSS_NO_CHEESE {
+            return false;
+        }
+        match source {
+            HurtSource::Other => true,
+            HurtSource::Npc { kind, boss } => {
+                // `:38764` — `nPC.boss || NPC.GetNPCInvasionGroup(type) != 0
+                // || NPCID.Sets.CanHitPastShimmer[type]` blocks the dodge.
+                let blocked = boss
+                    || crate::npc_scaling::get_npc_invasion_group(kind) != 0
+                    || crate::id_tables::npc_can_hit_past_shimmer(kind);
+                !blocked
+            }
+            // `:38768-38771` — `ProjectileID.Sets.CanHitPastShimmer[type]`.
+            HurtSource::Projectile(kind) => {
+                !crate::id_tables::projectile_can_hit_past_shimmer(kind)
+            }
+        }
+    }
+
     pub(crate) fn hurt_inner(
         &mut self,
         amount: i32,
@@ -9102,26 +9183,26 @@ impl Player {
         rng: &mut dyn tr_core::loot::DropRng,
         dodgeable: bool,
         crit: bool,
-        source_projectile: Option<u16>,
+        source: HurtSource,
         cooldown_counter: i32,
     ) -> bool {
         self.hurt_inner_cooldown(
-            amount, from_x, knock_back, rng, dodgeable, crit, source_projectile,
-            true, cooldown_counter,
+            amount, from_x, knock_back, rng, dodgeable, crit, source, cooldown_counter,
         )
     }
 
 
-    /// W4-d78 — `Player.Hurt` with the C# `cooldownCounter`
-    /// (`Player.cs:38197`): `None` = the port's collapsed General lane
-    /// (`immune`/`hurt_cd`, the pre-existing behaviour); `Some(id)` = the
-    /// per-cooldown array lane (`hurtCooldowns[id]`, `Player.cs:38208`'s
+    /// W4-d78 — `Player.Hurt` with the C# `cooldownCounter` + the
+    /// `PlayerDeathReason` entity (`Player.cs:38197`): `General` (-1) rides the
+    /// collapsed `immune`/`hurt_cd` lane; every other id reads its OWN
+    /// `hurt_cooldowns[id]` slot (`Player.cs:38208`'s
     /// `flag = hurtCooldowns[cooldownCounter] <= 0` — the spawn i-frames do
     /// NOT gate it). The BossNoCheese (1) hostile EVP death-blasts are the
     /// first live consumer; `Sets.ImmuneTimerOnlyLimitsEffects` holds only
     /// PaladinsShield (5, `ImmunityCooldownID.cs:52`), which no ported lane
     /// passes, so the `!flag` early-return (`:38210-38213`) stands for
-    /// every reachable counter.
+    /// every reachable counter. `source` feeds the shimmer dodge
+    /// (`:38199`, `AllowShimmerDodge`) and the dismount gate (`:38396`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn hurt_inner_cooldown(
         &mut self,
@@ -9131,10 +9212,16 @@ impl Player {
         rng: &mut dyn tr_core::loot::DropRng,
         dodgeable: bool,
         crit: bool,
-        source_projectile: Option<u16>,
-        retaliate_lane: bool,
+        source: HurtSource,
         cooldown_counter: i32,
     ) -> bool {
+        // `Player.cs:38199-38202`: the shimmer dodge is the FIRST statement of
+        // `Hurt` — before creative god-mode, before the cooldown gate, before
+        // the dodge rolls and before the defense reduction. It returns 0.0
+        // (the port's `false`: no damage, no i-frames, no knockback).
+        if self.shimmering && self.allow_shimmer_dodge(source, cooldown_counter, dodgeable) {
+            return false;
+        }
         // `Player.Hurt`'s creative-godmode arm (`Player.cs:38203-38206`): the
         // journey godmode power swallows the hit outright — before the
         // iframes, the defense reduction and the knockback.
@@ -9299,7 +9386,11 @@ impl Player {
         // f3-canonical per its own note) — at merge keep ONE copy.
         self.stealth = 1.0;
         let raw = amount;
-        let amount = tr_core::armor_sets::reduce_damage(amount, self.stat_defense);
+        // `Player.cs:38247`: `double num2 = Main.CalculateDamagePlayersTake(
+        // num, this.statDefense)` — the port keeps the C# double through the
+        // endurance step (F2-2); the old early int floor shortened the hit
+        // before the endurance multiply.
+        let mut num2 = tr_core::armor_sets::reduce_damage(amount, self.stat_defense);
         let raw = if crit { raw * 2 } else { raw };
         // W4-f50 — the football hurt arm (`Player.cs:38255-38269`): with
         // `hasFootball` armed, the drain scans the inventory for the Football
@@ -9339,22 +9430,22 @@ impl Player {
             }
             self.pending_mana_effect = Some(raw);
         }
-        // `Player.cs:38304`: the endurance step — `(int)((1 - endurance) *
-        // damage)` after the defense reduction.
-        let amount = ((1.0 - self.endurance) * amount as f32) as i32;
+        // `Player.cs:38304`: the endurance step — `num2 = (int)((1 - endurance)
+        // * num2)`. The `1f - endurance` factor is float, widened to double,
+        // and the product truncates to int: this is the ONLY mid-chain
+        // truncation (the C# keeps the fraction from `:38247` until here).
+        let endurance_factor = (1.0f32 - self.endurance) as f64;
+        num2 = ((endurance_factor * num2) as i32) as f64;
         // W4-f50 — the Solar Flare shield (`Player.cs:38305-38320`): the
         // Counter-set gate (`ImmunityCooldownID.Sets.Counter` = {General,
-        // BossNoCheese}, `ImmunityCooldownID.cs:50`) — the port's
-        // `retaliate_lane` carries the membership (the contact/projectile/
-        // fall/petrify lanes pass true, the lava/tile lanes false; the
-        // PaladinsShield-only difference from the Retaliate set is
-        // unreachable single-player). On a consumed charge
-        // `num2 = (int)(0.8 * num2)`; the 608 blast spawn + immediate Kill
-        // needs the projectile pool + NPC list, so it queues for the
-        // world-sim drain (the `pending_retaliate` convention).
-        let mut amount = amount;
-        if retaliate_lane && self.consume_solar_flare() {
-            amount = (0.800000011920929f32 * amount as f32) as i32;
+        // BossNoCheese}, `ImmunityCooldownID.cs:50`) reads the counter itself
+        // (F2-1) — the lava (4), tile-contact (0) and bug-net (3) lanes never
+        // spend a charge, take the ×0.8 cut or queue the 150-blast. On a
+        // consumed charge `num2 = (int)(0.8 * num2)`; the 608 blast spawn +
+        // immediate Kill needs the projectile pool + NPC list, so it queues
+        // for the world-sim drain (the `pending_retaliate` convention).
+        if crate::id_tables::immunity_counter(cooldown_counter) && self.consume_solar_flare() {
+            num2 = ((0.800000011920929f64 * num2) as i32) as f64;
             self.pending_solar_blast = Some((self.center(), (150.0 * self.melee_damage) as i32));
         }
         // W4-f50 — the Beetle Defense orbs (`Player.cs:38321-38337`):
@@ -9363,7 +9454,8 @@ impl Player {
         // (`95 + orbs - 1`, 5 ticks) while orbs remain, `beetleCounter = 0`.
         // No cooldown-set gate (the C# runs it on every lane).
         if self.beetle_defense && self.beetle_orbs > 0 {
-            amount = ((1.0 - 0.15 * self.beetle_orbs as f32) * amount as f32) as i32;
+            let factor = (1.0f32 - 0.15f32 * self.beetle_orbs as f32) as f64;
+            num2 = ((factor * num2) as i32) as f64;
             self.beetle_orbs -= 1;
             for id in 95..=97 {
                 self.buffs.clear_buff(id);
@@ -9408,7 +9500,12 @@ impl Player {
             && !self.no_knockback
             && (!self.mount.is_active() || !crate::mount::is_cart(self.mount.kind()));
         self.pending_hurt_net = Some((hurt_knockback_13, self.hp, self.max_hp));
-        let amount = amount.max(1);
+        // `Player.cs:38378-38381`: `if (num2 < 1.0) num2 = 1.0;` — then the
+        // int `(int)num2` drives the hp, combat text, retaliate and dust.
+        if num2 < 1.0 {
+            num2 = 1.0;
+        }
+        let amount = num2 as i32;
         self.hp = (self.hp - amount).max(0);
         // W4-f50 — the player hurt combat text (`Player.cs:38382`):
         // `CombatText.NewText(playerRect, Crit ? DamagedFriendlyCrit :
@@ -9423,7 +9520,10 @@ impl Player {
         // death check (`KillMe`'s 36 arm) reads it. Latched only on the hit
         // that zeroes the life pool; the death path consumes it.
         if self.hp <= 0 {
-            self.death_source_projectile = source_projectile;
+            self.death_source_projectile = match source {
+                HurtSource::Projectile(kind) => Some(kind as u16),
+                _ => None,
+            };
         }
         // `Player.Hurt`'s immunity window (`Player.cs:38382-38385`):
         // `int num7 = (pvp ? 8 : ((num2 != 1.0) ? (this.longInvince ? 80 : 40)
@@ -9437,7 +9537,7 @@ impl Player {
         // flag2` remote arm is MP-only). PVP 8 is unreachable in
         // single-player. `hurt_cd` keeps mirroring the General window in
         // seconds for the collapsed-lane witnesses.
-        let iframes = tr_core::damage::iframes_for(amount, false, self.long_invince);
+        let iframes = tr_core::damage::iframes_for(num2, false, self.long_invince);
         if cooldown_counter == COOLDOWN_GENERAL {
             self.immune = true;
             self.immune_time = iframes;
@@ -9468,7 +9568,7 @@ impl Player {
         // and a mount is active → `Mount.TryDismount(this)`. The port's
         // `try_dismount` needs `&World`, so the request queues for the
         // `world_sim` drain (the `pending_switch_trip` convention).
-        if let Some(kind) = source_projectile {
+        if let HurtSource::Projectile(kind) = source {
             if matches!(kind, 877 | 878 | 879) && self.mount.is_active() {
                 self.pending_dismount = true;
             }
@@ -9570,7 +9670,7 @@ impl Player {
             rng,
             true,
             false,
-            None,
+            HurtSource::Other,
             crate::id_tables::IMMUNITY_GENERAL,
         )
     }
@@ -14993,7 +15093,7 @@ impl Player {
         if stoned != self.last_stoned {
             if stoned {
                 let cx = self.x + self.width * 0.5;
-                self.hurt_inner(20, cx, false, rng, true, false, None, crate::id_tables::IMMUNITY_GENERAL);
+                self.hurt_inner(20, cx, false, rng, true, false, HurtSource::Other, crate::id_tables::IMMUNITY_GENERAL);
             }
             // `Player.cs:25225`: the transition's Dig-0 plays on BOTH edges;
             // the 20-dust burst (`:25226-25233`) rides the same edge gate and
@@ -15067,7 +15167,7 @@ impl Player {
                         rng,
                         true,
                         false,
-                        None,
+                        HurtSource::Other,
                         crate::id_tables::IMMUNITY_GENERAL,
                     );
                     self.hurt_cd = 0.0;
@@ -22298,7 +22398,7 @@ impl Player {
                         rng,
                         true,
                         false,
-                        None,
+                        HurtSource::Other,
                         crate::id_tables::IMMUNITY_LAVA,
                     ) {
                         // The Hurt return `num81 > 0.0` gates the OnFire grant
@@ -24618,7 +24718,7 @@ mod tests {
             &mut tr_core::UnifiedRandom::default(),
             true,
             false,
-            None,
+            HurtSource::Other,
             crate::id_tables::IMMUNITY_GENERAL,
         );
         assert_eq!(p.hp, 70, "the cut, not the raw 40");
@@ -24634,7 +24734,7 @@ mod tests {
             &mut tr_core::UnifiedRandom::default(),
             true,
             false,
-            None,
+            HurtSource::Other,
             crate::id_tables::IMMUNITY_GENERAL,
         );
         assert_eq!(p.hp, 69, "the sub-one hit floors to 1, not 0");
@@ -24660,7 +24760,7 @@ mod tests {
             &mut tr_core::UnifiedRandom::default(),
             true,
             false,
-            None,
+            HurtSource::Other,
             crate::id_tables::IMMUNITY_GENERAL
         ));
         assert_eq!(p.hp, 99, "the hit lands for the floored 1, not 0");
@@ -24668,6 +24768,181 @@ mod tests {
             (p.hurt_cd - 20.0 / 60.0).abs() < 1e-6,
             "the 1-damage immunity window is 20 ticks, not 40"
         );
+    }
+
+    /// F2-2 — `Player.cs:38247` keeps `num2` a double through the defense
+    /// step; the endurance cast (`:38304`) truncates the PRODUCT, not a
+    /// pre-floored int. damage 5 vs defense 5 -> 2.5; 10% endurance ->
+    /// `(int)(0.9 * 2.5) = 2` (the old early floor gave `(int)(0.9 * 2) = 1`),
+    /// so the hp loses 2 and the `num2 != 1.0` tail (`:38385`) picks 40 ticks.
+    #[test]
+    fn f2_2_endurance_multiplies_the_csharp_double_not_the_floored_int() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.endurance = 0.1;
+        p.stat_defense = 5;
+        p.hp = 100;
+        p.hurt_cd = 0.0;
+        assert!(p.hurt_inner(
+            5,
+            p.x - 10.0,
+            false,
+            &mut tr_core::UnifiedRandom::default(),
+            true,
+            false,
+            HurtSource::Other,
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.hp, 98, "2 damage — the C# double before the endurance cast");
+        assert!(
+            (p.hurt_cd - 40.0 / 60.0).abs() < 1e-6,
+            "40-tick window, not the 20 of a pre-floored 1"
+        );
+    }
+
+    /// F2-1 — the Solar Flare consume gate reads `Sets.Counter[cooldownCounter]`
+    /// (`Player.cs:38305`, `ImmunityCooldownID.cs:50` = {General, BossNoCheese}).
+    /// Lava (4), tile-contact (0) and bug-net (3) spend no charge, take no ×0.8
+    /// cut and queue no 150-blast; General and BossNoCheese do.
+    #[test]
+    fn f2_1_solar_flare_charge_is_spent_only_by_general_and_boss_no_cheese() {
+        let w = World::new("t".into(), 64, 800);
+        for lane in [
+            crate::id_tables::IMMUNITY_LAVA,
+            crate::id_tables::IMMUNITY_TILE_CONTACT_DAMAGE,
+            crate::id_tables::IMMUNITY_WRONG_BUG_NET,
+        ] {
+            let mut p = Player::spawn(&w);
+            p.set_solar = true;
+            p.solar_shields = 3;
+            p.hp = 100;
+            p.hurt_cd = 0.0;
+            p.immune = false;
+            p.hurt_cooldowns = [0; 6];
+            assert!(
+                p.hurt_inner(
+                    50,
+                    p.x - 10.0,
+                    false,
+                    &mut tr_core::UnifiedRandom::default(),
+                    true,
+                    false,
+                    HurtSource::Other,
+                    lane,
+                ),
+                "lane {lane} lands"
+            );
+            assert_eq!(p.solar_shields, 3, "lane {lane} never spends a charge");
+            assert_eq!(p.hp, 50, "lane {lane} takes the full hit");
+            assert!(p.pending_solar_blast.is_none(), "lane {lane} queues no blast");
+        }
+        for lane in [
+            crate::id_tables::IMMUNITY_GENERAL,
+            crate::id_tables::IMMUNITY_BOSS_NO_CHEESE,
+        ] {
+            let mut p = Player::spawn(&w);
+            p.set_solar = true;
+            p.solar_shields = 3;
+            p.hp = 100;
+            p.hurt_cd = 0.0;
+            p.immune = false;
+            p.hurt_cooldowns = [0; 6];
+            assert!(
+                p.hurt_inner(
+                    50,
+                    p.x - 10.0,
+                    false,
+                    &mut tr_core::UnifiedRandom::default(),
+                    true,
+                    false,
+                    HurtSource::Other,
+                    lane,
+                ),
+                "lane {lane} lands"
+            );
+            assert_eq!(p.solar_shields, 2, "lane {lane} spends one charge");
+            assert_eq!(p.hp, 60, "lane {lane} takes the ×0.8 cut");
+            assert!(p.pending_solar_blast.is_some(), "lane {lane} queues the 150 blast");
+        }
+    }
+
+    /// F2-3 — `Player.AllowShimmerDodge` (`Player.cs:38749-38773`): while
+    /// `shimmering`, a dodgeable hit is negated except the BossNoCheese counter,
+    /// a boss / invasion / `CanHitPastShimmer` NPC, or a `CanHitPastShimmer`
+    /// projectile. A negated hit leaves hp, i-frames and knockback untouched.
+    #[test]
+    fn f2_3_shimmer_negates_the_hit_with_the_csharp_exceptions() {
+        let make = || {
+            let w = World::new("t".into(), 64, 800);
+            let mut p = Player::spawn(&w);
+            p.shimmering = true;
+            p.hp = 100;
+            p.hurt_cd = 0.0;
+            p.immune = false;
+            p.hurt_cooldowns = [0; 6];
+            p
+        };
+        let mut rng = tr_core::UnifiedRandom::default();
+        // `ByOther` (lava/tile/fall) and a plain slime: negated.
+        let mut p = make();
+        assert!(!p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Other, crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.hp, 100);
+        assert!(!p.immune, "a shimmer dodge arms no i-frames");
+        assert_eq!(p.hurt_cd, 0.0);
+        assert_eq!(p.vx, 0.0, "no knockback");
+        let mut p = make();
+        assert!(!p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Npc { kind: 1, boss: false },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.hp, 100, "Blue Slime cannot hit past shimmer");
+        // A `CanHitPastShimmer` NPC (535) and any boss: the hit lands.
+        let mut p = make();
+        assert!(p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Npc { kind: 535, boss: false },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert!(p.hp < 100, "the True Eye hits through shimmer");
+        let mut p = make();
+        assert!(p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Npc { kind: 1, boss: true },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert!(p.hp < 100, "a boss hits through shimmer");
+        // Projectiles: 100 is in `CanHitPastShimmer`, 1 (Wooden Arrow) is not.
+        let mut p = make();
+        assert!(p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Projectile(100),
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert!(p.hp < 100, "the Death Laser hits through shimmer");
+        let mut p = make();
+        assert!(!p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Projectile(1),
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.hp, 100);
+        // The BossNoCheese counter and a non-dodgeable source bypass the dodge.
+        let mut p = make();
+        assert!(p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Other, crate::id_tables::IMMUNITY_BOSS_NO_CHEESE,
+        ));
+        assert!(p.hp < 100, "cooldownCounter 1 is exempt");
+        let mut p = make();
+        assert!(p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, false, false,
+            HurtSource::Other, crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert!(p.hp < 100, "!dodgeable is exempt");
     }
 
     /// M3-EQUIP-10 — the class emblems and the crit/move accessories.
@@ -25221,7 +25496,7 @@ mod tests {
         let hp0 = p.hp;
         let landed = p.hurt_inner_cooldown(
             40, 0.0, true, &mut tr_core::UnifiedRandom::default(),
-            false, false, None, true, COOLDOWN_BOSS_NO_CHEESE,
+            false, false, HurtSource::Other, COOLDOWN_BOSS_NO_CHEESE,
         );
         assert!(!landed, "the dodge window gates the BossNoCheese lane");
         assert_eq!(p.hp, hp0);
@@ -25237,7 +25512,7 @@ mod tests {
         p.hurt_cd = 0.0;
         let landed = p.hurt_inner_cooldown(
             40, 0.0, true, &mut tr_core::UnifiedRandom::default(),
-            false, false, None, true, COOLDOWN_BOSS_NO_CHEESE,
+            false, false, HurtSource::Other, COOLDOWN_BOSS_NO_CHEESE,
         );
         assert!(landed);
         assert!(p.hp < hp0);
@@ -29056,7 +29331,7 @@ mod tests {
             &mut tr_core::UnifiedRandom::default(),
             true,
             true, // Crit
-            None,
+            HurtSource::Other,
             crate::id_tables::IMMUNITY_GENERAL
         ));
         assert_eq!(p.hp, hp - 15, "num2 used the pre-crit Damage");
@@ -30044,7 +30319,7 @@ mod tests {
             p.update(&w, PlayerInput::default());
         }
         let from = p.x + 100.0;
-        assert!(p.hurt_inner(10, from, true, &mut tr_core::UnifiedRandom::default(), true, false, None, crate::id_tables::IMMUNITY_GENERAL));
+        assert!(p.hurt_inner(10, from, true, &mut tr_core::UnifiedRandom::default(), true, false, HurtSource::Other, crate::id_tables::IMMUNITY_GENERAL));
         assert_eq!(p.vx, 0.0, "the shield eats the knockback");
         // Without the shield: the knockback lands.
         let mut p = player_with_accessory(0);
@@ -30052,7 +30327,7 @@ mod tests {
             p.update(&w, PlayerInput::default());
         }
         let from = p.x + 100.0;
-        assert!(p.hurt_inner(10, from, true, &mut tr_core::UnifiedRandom::default(), true, false, None, crate::id_tables::IMMUNITY_GENERAL));
+        assert!(p.hurt_inner(10, from, true, &mut tr_core::UnifiedRandom::default(), true, false, HurtSource::Other, crate::id_tables::IMMUNITY_GENERAL));
         assert!(p.vx != 0.0);
     }
 

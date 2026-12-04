@@ -11,7 +11,7 @@ crates/tr-app/src/player.rs|the_life_regen_rows_add_up|M3-EQUIP-17 �?" the arm
 crates/tr-app/src/itemdata.rs|life_regen|M3-EQUIP-18 �?" Item.lifeRegen provisioned in the generated item table
 crates/tr-app/src/player.rs|fn get_armor_penetration|M3-EQUIP-20 �?" armorPenetration rows and the melee-hit consumer
 crates/tr-app/src/npc_ai.rs|surface_damped|S1-D-1 �?" the AI_005 hover presets (Hornet 3.5/0.021, the 2f-scale factor, the family+surface-gated damping)
-crates/tr-app/src/player.rs|amount.max(1)|S1-C-3 �?" the hurt `num2 < 1 -> 1` floor (Player.cs:38378-38381)
+crates/tr-app/src/player.rs|if num2 < 1.0 {|S1-C-3 �?" the hurt `num2 < 1 -> 1` floor (Player.cs:38378-38381)
 crates/tr-app/src/world_sim/items.rs|remaining` (S1-C-9)|S1-C-9 �?" item pickup transfers the stack once (Player.cs:39330)
 crates/tr-app/src/app/clicks.rs|fn right_click_split|S1-C-10 �?" the paced one-item right-click transfer (ItemSlot.cs:1700-1784)
 crates/tr-app/src/projectile.rs|fn damage_hitbox|S1-C-8 �?" the PVE hit rectangle (Damage_GetHitbox, Projectile.cs:14959-15023)
@@ -29,7 +29,7 @@ crates/tr-app/src/player.rs|the_life_regen_rows_add_up|M3-EQUIP-17 пїЅ?" the 
 crates/tr-app/src/itemdata.rs|life_regen|M3-EQUIP-18 пїЅ?" Item.lifeRegen provisioned in the generated item table
 crates/tr-app/src/player.rs|fn get_armor_penetration|M3-EQUIP-20 пїЅ?" armorPenetration rows and the melee-hit consumer
 crates/tr-app/src/npc_ai.rs|surface_damped|S1-D-1 пїЅ?" the AI_005 hover presets (Hornet 3.5/0.021, the 2f-scale factor, the family+surface-gated damping)
-crates/tr-app/src/player.rs|amount.max(1)|S1-C-3 пїЅ?" the hurt `num2 < 1 -> 1` floor (Player.cs:38378-38381)
+crates/tr-app/src/player.rs|if num2 < 1.0 {|S1-C-3 пїЅ?" the hurt `num2 < 1 -> 1` floor (Player.cs:38378-38381)
 crates/tr-app/src/world_sim/items.rs|remaining` (S1-C-9)|S1-C-9 пїЅ?" item pickup transfers the stack once (Player.cs:39330)
 crates/tr-app/src/app/clicks.rs|fn right_click_split|S1-C-10 пїЅ?" the paced one-item right-click transfer (ItemSlot.cs:1700-1784)
 crates/tr-app/src/projectile.rs|fn damage_hitbox|S1-C-8 пїЅ?" the PVE hit rectangle (Damage_GetHitbox, Projectile.cs:14959-15023)
@@ -96,7 +96,7 @@ crates/tr-app/src/player.rs|the_life_regen_rows_add_up|M3-EQUIP-17 вЂ” the a
 crates/tr-app/src/itemdata.rs|life_regen|M3-EQUIP-18 вЂ” Item.lifeRegen provisioned in the generated item table
 crates/tr-app/src/player.rs|fn get_armor_penetration|M3-EQUIP-20 вЂ” armorPenetration rows and the melee-hit consumer
 crates/tr-app/src/npc_ai.rs|surface_damped|S1-D-1 вЂ” the AI_005 hover presets (Hornet 3.5/0.021, the 2f-scale factor, the family+surface-gated damping)
-crates/tr-app/src/player.rs|amount.max(1)|S1-C-3 вЂ” the hurt `num2 < 1 -> 1` floor (Player.cs:38378-38381)
+crates/tr-app/src/player.rs|if num2 < 1.0 {|S1-C-3 вЂ” the hurt `num2 < 1 -> 1` floor (Player.cs:38378-38381)
 crates/tr-app/src/world_sim/items.rs|remaining` (S1-C-9)|S1-C-9 вЂ” item pickup transfers the stack once (Player.cs:39330)
 crates/tr-app/src/app/clicks.rs|fn right_click_split|S1-C-10 вЂ” the paced one-item right-click transfer (ItemSlot.cs:1700-1784)
 crates/tr-app/src/projectile.rs|fn damage_hitbox|S1-C-8 вЂ” the PVE hit rectangle (Damage_GetHitbox, Projectile.cs:14959-15023)
@@ -3159,3 +3159,6 @@ crates/tr-app/src/world_sim/editing/paint.rs|!app.mine_down|C5-1 - the paint/scr
 crates/tr-core/src/worldgen/ocean.rs|pub(crate) fn place_lily_pad|C2-5 - PlaceLilyPad (WorldGen.cs:59086-59200) for the overground liquid>32 arm
 crates/tr-core/src/growth/underground_tail.rs|pub(super) fn place_cat_tail|C2-5 - PlaceCatTail (WorldGen.cs:58629-58742) for the overground liquid>32 arm
 crates/tr-core/src/growth/overworld.rs|pub(super) fn place_flower_tile|C2-5 - PlaceTile case 3 (WorldGen.cs:59507-59581) for the 78/380/579 arm
+crates/tr-app/src/player.rs|pub(crate) enum HurtSource|F2-3 - the shimmer dodge source (Player.AllowShimmerDodge, Player.cs:38749-38773)
+crates/tr-app/src/player.rs|if crate::id_tables::immunity_counter(cooldown_counter) && self.consume_solar_flare()|F2-1 - the Solar Flare `Sets.Counter` consume gate (Player.cs:38305)
+crates/tr-app/src/player.rs|let endurance_factor = (1.0f32 - self.endurance) as f64|F2-2 - the C# double `num2` through the endurance step (Player.cs:38247/:38304)

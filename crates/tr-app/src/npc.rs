@@ -29628,7 +29628,15 @@ impl Npc {
                 // gates `StatusFromNPC`, whose debuff body the port carries
                 // elsewhere (unchanged).
                 if dmg > 0 {
-                    player.hurt_cooldown(dmg, cx, rng, self.is_damage_dodgeable(), special);
+                    player.hurt_cooldown_from_npc(
+                        dmg,
+                        cx,
+                        rng,
+                        self.is_damage_dodgeable(),
+                        special,
+                        self.kind.cs_id() as i32,
+                        self.boss,
+                    );
                 }
             }
         }
