@@ -574,7 +574,7 @@ impl LegacyLighting {
                     && td::WALL_LIGHT[tile.wall as usize];
                 let s = &mut self.states
                     [((i - self.expanded[0]) * self.sh + (j - self.expanded[2])) as usize];
-                if (!tile.active() || !td::TILE_NO_SUN_LIGHT.has(tile.kind))
+                if (!tile.active() || !tile_light::tile_no_sun_light(tile.kind))
                     && s.r < self.sky_color
                     && tile.liquid < 200
                     && (wall_light || tile.wall == 73)
@@ -1320,29 +1320,15 @@ fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: 
 
 /// `TileLightScanner.GetTileLight` (`TileLightScanner.cs:87-106`) as the
 /// legacy engine consumes it: the surface gate is the GLOBAL
-/// `(int)Main.worldSurface` (`:92`), not the modern path's per-column cutoff,
-/// and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
+/// `(int)Main.worldSurface` (`:92`) — the same line the modern path uses
+/// after E1-6 — and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
 /// (`Main.cs:2790`). The per-type arms are the shared `tile_light` port.
-/// The C# `Main.tileNoSunLight` base rule (`Main.cs:8389-8393`): the static
-/// ctor first sets **every `Main.tileSolid` type** to no-sun, then applies the
-/// explicit overrides (`:8394-8409`). `TILE_NO_SUN_LIGHT` stores only the raw
-/// assignment lines, so the solid base is restored here or every above-surface
-/// block (sand included) would take direct sunlight in White/Retro/Trippy and
-/// glare full-bright while Color draws the same cell dark (the light engine's
-/// per-column cutoff hides the data gap on the modern path only).
-fn sun_blocked(kind: u16) -> bool {
-    /// `Main.tileNoSunLight[...] = false` after the solid sweep
-    /// (`Main.cs:8394-8409`): solid types that still transmit sun light.
-    const SUN_TRANSPARENT_SOLID: &[u16] = &[
-        546, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
-    ];
-    if SUN_TRANSPARENT_SOLID.contains(&kind) {
-        false
-    } else {
-        td::TILE_NO_SUN_LIGHT.has(kind) || td::TILE_SOLID.has(kind)
-    }
-}
-
+/// The calls are UNCONDITIONAL exactly as in C#: `ApplySurfaceLight` and
+/// `ApplyHellLight` gate themselves through `tile_light::tile_no_sun_light`
+/// (the effective `Main.tileNoSunLight` table, `Main.cs:8387-8411`, restored
+/// from the solid sweep + the post-sweep clears). That also keeps the E1-8
+/// contract: a hidden invisible sun-blocking solid still takes the sun
+/// through the helper's `invisibleBlock && !_drawInvisibleWalls` exemption.
 fn legacy_seed(
     world: &World,
     tile: &crate::tile::Tile,
@@ -1357,23 +1343,10 @@ fn legacy_seed(
         wall: world.invisible_wall(x, y),
     };
     let mut local = rng.with_modifier(x, y);
-    // `ApplySurfaceLight`/`ApplyHellLight`'s no-sun term: a full solid
-    // block (not a slope/half brick) never takes the direct sky seed. The
-    // shared scanner helper reads the raw table, so the corrected predicate
-    // gates the call here; the slope/half-brick arms keep flowing through it
-    // (the C# lets those transmit through their open sides).
-    let full_solid = tile.active()
-        && sun_blocked(tile.kind)
-        && tile.slope() == 0
-        && !tile.half_brick();
     if y <= world.world_surface as i32 {
-        if !full_solid {
-            tile_light::apply_surface_light(world, tile, x, y, &mut local, p, inv, &mut c);
-        }
+        tile_light::apply_surface_light(world, tile, x, y, &mut local, p, inv, &mut c);
     } else if y > world.height - 200 {
-        if !full_solid {
-            tile_light::apply_hell_light(world, tile, x, y, p, inv, &mut c);
-        }
+        tile_light::apply_hell_light(world, tile, x, y, p, inv, &mut c);
     }
     tile_light::apply_wall_light(tile, world.wall_paint(x, y), inv, &mut local, p, &mut c);
     if tile.active() {
@@ -1493,7 +1466,12 @@ fn swipe_pass(
                         if s.r2 > carry[0] {
                             carry[0] = s.r2;
                         } else {
-                            if carry[0] <= 0.0185 {
+                            // `:1229` promotes the f32 `num4` to double before
+                            // comparing to the double literal 0.0185, so the
+                            // exactly-representable 0.0185f (0.018500000238…)
+                            // is NOT `<=` and the cell still takes the carry
+                            // (E1-9).
+                            if (carry[0] as f64) <= 0.0185 {
                                 j += step;
                                 continue;
                             }
@@ -1520,11 +1498,15 @@ fn swipe_pass(
                                 let mut r = rng.with_modifier_u64(
                                     (outer.wrapping_mul(1000).wrapping_add(j)) as i32 as u64,
                                 );
-                                let jitter = r.next_range(98, 100) as f32 * 0.01;
+                                // `:1251`: `num4 * ((wetLightR * (float)Next(98,100))
+                                // * 0.01f)` — the draw is multiplied into the wet
+                                // factor BEFORE the single 0.01f scaling (E1-10;
+                                // `wet_r * (roll * 0.01)` differs by ULPs).
+                                let roll = r.next_range(98, 100) as f32;
                                 if s.honey {
-                                    decay.honey_r * jitter
+                                    (decay.honey_r * roll) * 0.01
                                 } else {
-                                    decay.wet_r * jitter
+                                    (decay.wet_r * roll) * 0.01
                                 }
                             } else {
                                 decay.neg
@@ -1750,11 +1732,9 @@ mod tests {
         let mut reference = FastRandom::new(0).with_modifier_u64(3);
         let draw = reference.next_range(98, 100);
         assert!(draw == 98 || draw == 99);
-        // The C# scales `(float)Next(98,100) * 0.01f` — not a /100 literal.
-        let jitter = draw as f32 * 0.01;
-        // Cell3 takes the carry 0.9 (raised), then the wet gate decays the
-        // carry with the jitter; cell4 reads that carry.
-        let expected = 0.9f32 * (wet_r * jitter);
+        // `:1251`: `num4 * ((wetLightR * (float)Next(98,100)) * 0.01f)` — the
+        // draw is folded into the wet factor FIRST, then one 0.01f (E1-10).
+        let expected = 0.9f32 * ((wet_r * draw as f32) * 0.01);
         assert_eq!(states[4].r2, expected, "wet decay must ride the RNG draw");
     }
 
@@ -1803,12 +1783,13 @@ mod tests {
         }
     }
 
-    /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
-    /// type (`Main.cs:8389-8393`) before the explicit overrides. The generated
-    /// `TILE_NO_SUN_LIGHT` carries only the override lines, so the legacy
-    /// surface seed must add the solid base itself; otherwise a buried sand
-    /// cell (and every above-surface block) takes full sky light and draws
-    /// glaring white in White/Retro/Trippy while Color draws it dark.
+    /// BUG-27/E1-7: `Main.tileNoSunLight` starts TRUE for every
+    /// `Main.tileSolid` type (`Main.cs:8389-8393`) before the post-sweep
+    /// clears (`:8396-8411`). The generated `TILE_NO_SUN_LIGHT` carries only
+    /// the explicit assignment lines, so the shared helper reconstructs the
+    /// effective table (`tile_light::tile_no_sun_light`); otherwise a buried
+    /// sand cell (and every above-surface block) takes full sky light and
+    /// draws glaring white in White/Retro/Trippy while Color draws it dark.
     #[test]
     fn legacy_surface_seed_does_not_fullbright_solid_blocks() {
         let mut w = World::new("sand".into(), 96, 96);
@@ -1827,7 +1808,11 @@ mod tests {
         );
         assert!(
             !crate::tiledata::TILE_NO_SUN_LIGHT.has(53),
-            "the raw table omits the solid base (the data gap this guards)"
+            "the raw table omits the solid sweep (the data gap this guards)"
+        );
+        assert!(
+            tile_light::tile_no_sun_light(53),
+            "the effective table restores the solid base"
         );
         let mut engine = LegacyLighting::new(LightMode::White);
         let (pos, size) = camera();
@@ -1848,6 +1833,74 @@ mod tests {
             buried[0] < 0.2,
             "buried sand must not be sun-seeded full-bright: {buried:?}"
         );
+    }
+
+    /// E1-8: one scanner serves both engines, so `ApplySurfaceLight`'s
+    /// hidden-Echo exemption (`TileLightScanner.cs:3149`: an
+    /// `invisibleBlock() && !_drawInvisibleWalls` solid passes the no-sun gate
+    /// when its four neighbours are dry) must reach the legacy seed too. The
+    /// old `full_solid` veto skipped the helper for every solid and made the
+    /// same tile dark in White/Retro/Trippy and lit in Color.
+    #[test]
+    fn e1_8_hidden_invisible_solid_still_takes_the_legacy_sun() {
+        let mut w = World::new("echo".into(), 96, 96);
+        w.world_surface = 30.0; // y=20 is above the GLOBAL surface line
+        let (x, y) = (48, 20);
+        let i = w.index(x, y);
+        w.tiles[i].kind = 0; // dirt: solid and effectively no-sun
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.set_invisible_block(x, y, true);
+        let tile = &w.tiles[i];
+        let mut p = LightParams::default();
+        p.draw_invisible_walls = false;
+        let mut rng = FastRandom::new(0);
+        let hidden = legacy_seed(&w, tile, x, y, &p, &mut rng);
+        assert!(
+            hidden[0] > 0.5,
+            "hidden Echo solid takes the sun seed through the helper: {hidden:?}"
+        );
+        // Shown (or a normal solid), the type is no-sun: the helper vetoes it.
+        p.draw_invisible_walls = true;
+        let mut rng = FastRandom::new(0);
+        let shown = legacy_seed(&w, tile, x, y, &p, &mut rng);
+        assert_eq!(shown, [0.0; 3], "shown solid stays dark: {shown:?}");
+    }
+
+    /// E1-9: C# `if ((double)num4 <= 0.0185)` promotes the f32 carry to double
+    /// before the compare (`LegacyLighting.cs:1229`). With a unit decay the
+    /// carry is held at exactly `0.0185f` (= 0.018500000238…), which is
+    /// *greater* than the double literal, so the next cells still take the
+    /// carry. The old f32/f32 compare took the `continue` and left them dark.
+    #[test]
+    fn e1_9_boundary_carry_is_compared_in_double() {
+        let mut states = vec![State::default(); 4];
+        states[0].r2 = 0.0185f32;
+        let decay = Decay {
+            neg: 1.0,
+            neg2: 1.0,
+            neg3: 1.0,
+            wet_r: 1.0,
+            wet_g: 1.0,
+            honey_r: 1.0,
+        };
+        let mut rng = FastRandom::new(0);
+        swipe_pass(
+            &mut states,
+            1,
+            4,
+            Axis::Vertical,
+            0,
+            1,
+            0,
+            3,
+            3,
+            3,
+            1,
+            &decay,
+            &mut rng,
+        );
+        assert_eq!(states[1].r2, 0.0185f32, "C# raises, does not continue");
+        assert_eq!(states[2].r2, 0.0185f32);
     }
 
     #[test]
