@@ -1240,6 +1240,20 @@ pub fn grid_height(count: usize, cols: usize) -> f32 {
     44.0 * (count as f32 / cols as f32).ceil()
 }
 
+/// `UIScrollbar.SetView`'s clamp (`UIScrollbar.cs:72-78`) as the list
+/// reapplies it on **every** draw: `UIList.DrawSelf` (`UIList.cs:177-184`)
+/// runs `Recalculate` (`:101-105`) → `UpdateScrollbar` (`:130-137`) →
+/// `SetView(innerHeight, innerListHeight)`, which keeps `_viewPosition` in
+/// `[0, max(0, maxViewSize - viewSize)]`. K7-2: a filter tab or a search edit
+/// can shrink the list without a wheel/drag, so the effective scroll must be
+/// derived, never read raw.
+pub fn effective_scroll(count: usize, list: [f32; 4], scroll: f32) -> f32 {
+    let cols = grid_cols(list);
+    let view = list[3];
+    let max_view = grid_height(count, cols).max(view);
+    scroll.clamp(0.0, (max_view - view).max(0.0))
+}
+
 /// The `i`-th cell (`GetItemSlotHitbox`, `UIDynamicItemCollection.cs:75-79` +
 /// `GetGridParameters` `:81-97`): 44x44, the row lattice centred on the list
 /// (`startX = center.X - 44*cols/2`), scrolled by `scroll` px.
@@ -1356,14 +1370,26 @@ fn ui_text_shadow(
     );
 }
 
+/// The creative-power icon's tint. The C# appends the icon as a
+/// `UIImageFramed` **child** (`CreativePowersHelper.GetIconImage`,
+/// `CreativePowersHelper.cs:101-112`) whose `Color` stays `Color.White`
+/// (`UIImageFramed.cs:14-22`) and whose `DrawSelf` draws exactly that colour
+/// (`:45-48`). The button ctor is passed `iconTexturePath: null`
+/// (`CreativePowersHelper.cs:116,128,139`), so `GroupOptionButton._iconTexture`
+/// is null and the `Lerp(color, White, 0.7) * opacity` tint arm
+/// (`GroupOptionButton.cs:242-250`) never runs. K7-1: the icon is always white,
+/// independent of hover/selected.
+pub fn power_icon_tint(_hovered: bool, _selected: bool) -> [f32; 4] {
+    [1.0; 4]
+}
+
 /// `GroupOptionButton.DrawSelf` (`GroupOptionButton.cs:210-251`) for the
 /// creative buttons: the spliced `PanelGrayscale` base
 /// (`Lerp(Black, color, FadeFromBlack=1) * opacity`), no selected highlight
 /// (`ShowHighlightWhenSelected = false`, `CreativePowersHelper.cs:119,131,142`),
 /// the `CategoryPanelBorder` hover frame, then the icon child
 /// (`GetIconImage`, `CreativePowersHelper.cs:101-112`: MarginLeft/Top 4,
-/// HAlign 1, VAlign 0.5; the icon dims to `Lerp(color, White, 0.7) * opacity`
-/// when neither hovered nor selected, `GroupOptionButton.cs:244-248`).
+/// HAlign 1, VAlign 0.5; always `Color.White` — [`power_icon_tint`], K7-1).
 #[allow(clippy::too_many_arguments)]
 fn draw_power_button(
     r: &mut SpriteRenderer,
@@ -1417,15 +1443,7 @@ fn draw_power_button(
     // MarginLeft/Top 4, HAlign 1, VAlign 0.5 on the 40x40 button.
     let ix = rect[0] + 4.0 + (40.0 - 4.0 - cw);
     let iy = rect[1] + 4.0 + (40.0 - 4.0 - ch) * 0.5;
-    let tint = if hovered || selected {
-        [1.0; 4]
-    } else {
-        // `Lerp(color, White, _whiteLerp = 0.7) * num` (`:247`).
-        color::tint(color::mul(
-            super::char_creation::lerp_rgb(base, [255, 255, 255, 255], 0.7),
-            opacity,
-        ))
-    };
+    let tint = power_icon_tint(hovered, selected);
     push_sheet_rect(
         r,
         lookups,
@@ -1639,7 +1657,8 @@ fn draw_research_page(
 }
 
 /// The duplication page's chrome (Phase 2 fills the grid): the panel, the
-/// search bar, the scrollbar and the Blue filter strip.
+/// search bar, the scrollbar and the Blue filter strip. Returns the effective
+/// (per-frame clamped) list scroll for the caller's hover test (K7-2).
 fn draw_duplication_page(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1649,7 +1668,7 @@ fn draw_duplication_page(
     mouse: Vec2,
     player: Option<&crate::player::Player>,
     pulse: super::UiPulse,
-) {
+) -> f32 {
     let bg = color::tint(color::mul(color::mul([63, 82, 151, 255], 0.7), 0.8));
     let border = color::tint(color::mul([0, 0, 0, 255], 0.8));
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.dup_panel, bg);
@@ -1730,9 +1749,14 @@ fn draw_duplication_page(
     let cols = grid_cols(l.list);
     let view = l.list[3];
     let max_view = grid_height(items.len(), cols).max(view);
+    // `UIList.DrawSelf`'s per-frame SetView clamp (`UIList.cs:177-184` →
+    // `:101-105` → `:130-137` → `UIScrollbar.cs:72-78`): a filter/search
+    // shrink must not leave a stale scroll (K7-2). Draw, hover and the handle
+    // all use it.
+    let scroll = effective_scroll(items.len(), l.list, m.scroll);
     r.push_clip(l.list);
     for (i, &kind) in items.iter().enumerate() {
-        let cell = grid_cell(l.list, m.scroll, i);
+        let cell = grid_cell(l.list, scroll, i);
         if cell[1] + 44.0 < l.list[1] || cell[1] > l.list[1] + l.list[3] {
             continue; // the view culling (`GetGridParameters`, `:89-96`)
         }
@@ -1796,7 +1820,7 @@ fn draw_duplication_page(
         0.85
     };
     panel::draw_scrollbar_handle_alpha(
-        r, lookups, l.scrollbar, view, max_view, m.scroll, false, alpha,
+        r, lookups, l.scrollbar, view, max_view, scroll, false, alpha,
     );
 
     // The Blue filter strip (`UICreativeItemsInfiniteFilteringOptions`,
@@ -1828,6 +1852,7 @@ fn draw_duplication_page(
             tint,
         );
     }
+    scroll
 }
 
 /// What the draw pass hovered — the HUD's tooltip layer reads it (the C#
@@ -1930,9 +1955,9 @@ pub fn draw(
             }
         }
         CATEGORY_DUPLICATION => {
-            draw_duplication_page(r, lookups, &l, m, tracker, mouse, player, pulse);
+            let scroll = draw_duplication_page(r, lookups, &l, m, tracker, mouse, player, pulse);
             let items = grid_items(tracker, &m.filters, &m.search, player, 3);
-            if let Some(i) = grid_hit(l.list, m.scroll, items.len(), mouse) {
+            if let Some(i) = grid_hit(l.list, scroll, items.len(), mouse) {
                 let kind = items[i];
                 hover.item = Some(ItemSlot {
                     kind,
@@ -2899,6 +2924,36 @@ mod tests {
         // The hit clips to the list.
         assert_eq!(grid_hit(l.list, 0.0, 20, Vec2::new(120.0, 400.0)), Some(0));
         assert_eq!(grid_hit(l.list, 0.0, 20, Vec2::new(600.0, 400.0)), None);
+    }
+
+    /// K7-2: `UIList.DrawSelf` runs `SetView` every frame
+    /// (`UIList.cs:177-184` → `:101-105` → `:130-137` →
+    /// `UIScrollbar.cs:72-78`), so shrinking the list under a stale
+    /// wheel/drag scroll collapses the view to the clamped tail instead of
+    /// culling every cell.
+    #[test]
+    fn the_effective_scroll_clamps_after_a_filter_shrink() {
+        let list = lay().list; // 9 cols, view 432
+        // 200 items → ceil(200/9)=23 rows = 1012 px; max = 1012 - 432 = 580.
+        assert_eq!(effective_scroll(200, list, 500.0), 500.0);
+        assert_eq!(effective_scroll(200, list, 9999.0), 580.0);
+        // 8 items → one row (44 px) shorter than the view: clamp to 0.
+        assert_eq!(effective_scroll(8, list, 580.0), 0.0);
+        // The top clamp.
+        assert_eq!(effective_scroll(200, list, -10.0), 0.0);
+    }
+
+    /// K7-1: the creative-power icon is a `UIImageFramed` child
+    /// (`CreativePowersHelper.GetIconImage`, `:101-112`) with `Color.White`
+    /// (`UIImageFramed.cs:22,45-48`); `GroupOptionButton._iconTexture` is null
+    /// (ctor `iconTexturePath: null`), so the hover/selected
+    /// `Lerp(color, White, 0.7) * opacity` tint (`GroupOptionButton.cs:242-250`)
+    /// never applies.
+    #[test]
+    fn the_power_icon_is_always_white() {
+        assert_eq!(power_icon_tint(false, false), [1.0; 4]);
+        assert_eq!(power_icon_tint(true, false), [1.0; 4], "hover must not dim");
+        assert_eq!(power_icon_tint(false, true), [1.0; 4], "selected must not dim");
     }
 
     #[test]
