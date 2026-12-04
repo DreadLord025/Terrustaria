@@ -119,6 +119,9 @@ pub(crate) struct LayerFrame<'a> {
     /// is the TILE-pass flag; the bg call reads `env::show_invisible()`
     /// directly, the same pin.
     pub metrics: &'a tr_core::scene::SceneMetrics,
+    /// The live `Main.bgStyle` (`Main.cs:57398-57453`) — the water sheet's
+    /// primary selector (`CalculateWaterStyle`).
+    pub bg_style: i32,
     /// `Main.undergroundBackground` latch (`Main.cs:52823-52841`), carried
     /// across frames on the App like `hellBlackBoxBottom` — the layer
     /// callback threads it (delta 64d §2).
@@ -444,7 +447,12 @@ fn render_one_layer(
             };
             let (x0, y0, x1, y1) = view_rect(frame.world, layer_cam, layer_screen);
             let draws = tr_core::liquid_draw::build(frame.world, x0, y0, x1, y1);
-            let mut water_style = crate::biome::calculate_water_style(frame.world, layer_cam);
+            let mut water_style = crate::biome::calculate_water_style_with_fountain(
+                frame.world,
+                frame.metrics,
+                frame.bg_style,
+                frame.metrics.active_fountain_color,
+            );
             if let Some(n) = crate::env::water_style() {
                 water_style = n.min(14);
             }
@@ -526,7 +534,8 @@ fn draw_tile_pass(
         frame.remote,
         frame.edit_target,
         frame.liquid_alpha,
-        frame.metrics.active_fountain_color,
+        frame.metrics,
+        frame.bg_style,
         frame.sparkle_seed,
         frame.wind,
         frame.grass_wind_counter,

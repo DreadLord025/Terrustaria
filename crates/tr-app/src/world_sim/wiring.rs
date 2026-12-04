@@ -252,6 +252,33 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         app.npcs.push(npc);
                     }
                 }
+                tr_core::wiring::StatueSpawn::NpcSelect {
+                    x,
+                    y,
+                    choices,
+                    cap_ids,
+                } => {
+                    // `Wiring.cs:2351-2355`: `CheckMech(30)` (engine) →
+                    // `NPC.MechSpawn(74)` (here) → `Utils.SelectRandom` (here).
+                    // The engine defers the roll, so a blocked cap consumes no
+                    // wiring-stream draw.
+                    let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
+                    let request_id = choices.first().copied().unwrap_or(0).max(0) as u16;
+                    if !crate::wiring_stub::npc_mech_spawn(
+                        app.npcs.iter().map(|n| (n.x, n.y, n.kind.cs_id())),
+                        &caps,
+                        request_id,
+                        x as f32,
+                        y as f32,
+                    ) {
+                        continue;
+                    }
+                    let npc_id = app.wiring.select_random(choices);
+                    if let Some(mut npc) = statue_npc(npc_id, x, y) {
+                        npc.spawned_from_statue = true;
+                        app.npcs.push(npc);
+                    }
+                }
                 tr_core::wiring::StatueSpawn::Item {
                     x,
                     y,
@@ -607,7 +634,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // ceiling −7 arm emits one identical `Spear` request twice: the C#
     // evaluates its cap ONCE before both spawns, so identical requests share
     // one cap decision (and therefore one pool scan).
-    let mut decided: Vec<tr_core::wiring::TrapRequest> = Vec::new();
+    let mut decided: Vec<(tr_core::wiring::TrapRequest, f32, f32)> = Vec::new();
     let mut blocked: Vec<tr_core::wiring::TrapRequest> = Vec::new();
     for req in trap_requests {
         let allow = match req {
@@ -615,12 +642,23 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             tr_core::wiring::TrapRequest::Spear { .. } => {
                 if blocked.contains(&req) {
                     false
-                } else if decided.contains(&req) {
+                } else if decided.iter().any(|(r, _, _)| *r == req) {
                     true
                 } else {
                     let allow = spear_cap_allows(app, &req);
                     if allow {
-                        decided.push(req);
+                        // `Wiring.cs:1954-1957`: the ceiling arm rolls only
+                        // after the proximity cap passes. The roll happens once
+                        // for the request pair (F2 shares one roll set).
+                        let (vx, vy) = match req {
+                            tr_core::wiring::TrapRequest::Spear {
+                                deferred_roll: true,
+                                ..
+                            } => app.wiring.roll_ceiling_spiky_ball(),
+                            tr_core::wiring::TrapRequest::Spear { vx, vy, .. } => (vx, vy),
+                            tr_core::wiring::TrapRequest::Shot { .. } => unreachable!(),
+                        };
+                        decided.push((req, vx, vy));
                     } else {
                         blocked.push(req);
                     }
@@ -641,10 +679,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 damage,
             } => {
                 let slot = spawn_device_kind(app, kind, x, y, vx, vy, damage, 2.0, 0.0, 0.0);
-                // W4-d4 — the flame jet 187 is stock `friendly = false`
+                // W4-d4 - the flame jet 187 is stock `friendly = false`
                 // (`Projectile.cs:2741-2751` sets neither flag); the pool's
                 // spawn defaults friendly true, so the site flips it off
-                // (the jet damages nothing itself — the 188 children do).
+                // (the jet damages nothing itself - the 188 children do).
                 if kind == crate::projectile::FLAMETHROWER_TRAP {
                     if let Some(s) = slot {
                         app.projectiles.slots_mut()[s].friendly = false;
@@ -652,11 +690,15 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 }
             }
             // The `count_kind` is the cap's counting type (F1: 0 on the
-            // floor), NOT the spawn kind — every arm of the family fires the
-            // spiky ball (185).
+            // floor), NOT the spawn kind - every arm of the family fires the
+            // spiky ball (185). Deferred requests read their resolved pair.
             tr_core::wiring::TrapRequest::Spear {
-                x, y, vx, vy, damage, ..
+                x, y, damage, vx, vy, ..
             } => {
+                let (vx, vy) = decided
+                    .iter()
+                    .find(|(r, _, _)| *r == req)
+                    .map_or((vx, vy), |(_, a, b)| (*a, *b));
                 let _ = spawn_device_kind(
                     app,
                     crate::projectile::TRAP_SPIKY_BALL,

@@ -1294,7 +1294,7 @@ impl Rain {
                     // the spawn is g67's real DustPool recipe (§3 union).
                     if (self.range(0, 100) as f32) < i.gfx_quality * 100.0 {
                         if let Some((p, ctx)) = pool.as_mut() {
-                            self.spawn_splash(p, ctx, world, i.camera, d.pos, d.vel);
+                            self.spawn_splash(p, ctx, world, i.water_style as i32, d.pos, d.vel);
                         }
                     }
                 }
@@ -1503,12 +1503,11 @@ impl Rain {
         pool: &mut tr_core::particles::DustPool,
         ctx: &tr_core::particles::SpawnCtx,
         world: &World,
-        camera: Vec2,
+        water_style: i32,
         pos: Vec2,
         vel: Vec2,
     ) {
         // `Dust.dustWater()` (`Dust.cs:402-418`): the per-water-style splash id.
-        let water_style = crate::biome::calculate_water_style(world, camera) as i32;
         let idx = pool.new_dust(
             &mut crate::app::SplitmixRand(&mut self.rng),
             ctx,
@@ -1992,11 +1991,14 @@ mod tests {
     fn the_stored_fountain_water_style_feeds_the_drop_frame_types() {
         let w = ground();
         let camera = Vec2::new(32.0 * 16.0, 25.0 * 16.0);
-        assert_eq!(crate::biome::calculate_water_style(&w, camera), 13);
+        // The fixture world's beach band -> bgStyle 4 -> water 13.
+        let mut metrics = tr_core::scene::SceneMetrics::new();
+        metrics.tile_center = ((camera.x / 16.0) as i32, (camera.y / 16.0) as i32);
+        assert_eq!(crate::biome::calculate_water_style(&w, &metrics, 4), 13);
         let mut rain = Rain::with_forced(7, Some(1.0), false);
         // The `update_rain` latch with a flowing colour-12 fountain.
         let style =
-            crate::biome::calculate_water_style_with_fountain(&w, camera, 12) as u32;
+            crate::biome::calculate_water_style_with_fountain(&w, &metrics, 4, 12) as u32;
         assert_eq!(style, 12);
         let i = RainInputs { water_style: style, ..inputs() };
         for _ in 0..120 {

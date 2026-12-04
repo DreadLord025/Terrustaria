@@ -367,6 +367,7 @@ pub(crate) fn player_input(
             hook: false,
             item_in_use,
             held_use_turn,
+            water_style: app.water_style() as i32,
         };
     }
     // `Player.controlLeft`/`controlRight`/`controlJump`/`controlDown` off
@@ -400,6 +401,7 @@ pub(crate) fn player_input(
         hook: any(crate::input_map::Action::Hook) || app.keys.contains(&KeyCode::KeyG),
         item_in_use,
         held_use_turn,
+        water_style: app.water_style() as i32,
     }
 }
 
@@ -2682,8 +2684,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     snow_tile_count: 0,
                     skyblock_low_tiles: app.world.skyblock_low_tiles,
                     zone_rain: true,
-                    water_style: crate::biome::calculate_water_style(&app.world, app.camera)
-                        as u32,
+                    water_style: app.water_style() as u32,
                     any_danger: false,
                     gfx_quality: app.gfx_quality.quality,
                     remix_world: false,

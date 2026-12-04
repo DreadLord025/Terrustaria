@@ -54,11 +54,7 @@ pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
         // `Main.waterStyle` (`Main.cs:57475`) — the frame-type selector.
         // `Main.waterStyle` (`Main.cs:57475`) - the frame-type selector; the
         // fountain head arm included (`Main.cs:57390-57393`, the g73 KEEP).
-        water_style: crate::biome::calculate_water_style_with_fountain(
-            &app.world,
-            app.camera,
-            app.scene_metrics.active_fountain_color,
-        ) as u32,
+        water_style: app.water_style() as u32,
         // `NPC.AnyDanger(quickBossNPCCheck: true)` (`NPC.cs:80243-80288`):
         // the countdown/invasion/moon/DD2 flags plus the boss scan (the port
         // folds `AnyActiveBossNPC` to its boss-flagged kinds walk).
@@ -665,10 +661,12 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
         if dusk {
             meteor_night_bookend(app);
         }
-    } else {
-        // `HandleMeteorFall` runs inside `Main.UpdateTime` (`Main.cs:65141`)
-        // — the resolution draws `UpdateTime`. LIVE: the boss-death flag
-        // (npcs.rs's orb-boss arm) resolves here on the next morning.
+    } else if !app.world.day_time {
+        // `Main.HandleMeteorFall` is called only inside `UpdateTime`'s
+        // `if (!Main.dayTime)` branch (`Main.cs:65064-65142`, the call at
+        // `:65141`). A `spawn_meteor` raised by a daytime orb-boss death
+        // therefore waits for the next night's `time > 16200` window instead
+        // of landing in daylight.
         let now = app.world.time;
         tr_core::worldgen::meteor::resolve(
             &mut app.world,
@@ -2181,6 +2179,7 @@ mod tests {
         }
         big.compute_column_surface();
         big.time = 17000.0; // > 16200: the resolve window
+        big.day_time = false; // `HandleMeteorFall` is night-only (`:65064`)
         big.spawn_meteor = true;
         app.world = big;
         let pristine = UnifiedRandom::new(app.world.seed as i32);
@@ -2210,6 +2209,40 @@ mod tests {
                 key.name()
             );
         }
+    }
+
+    /// E3-4 (`audit_E3.md`): `WorldGen.HandleMeteorFall` runs only inside
+    /// `UpdateTime`'s `if (!Main.dayTime)` branch (`Main.cs:65064-65142`,
+    /// call at `:65141`). A `spawn_meteor` raised in daylight (orb-boss death,
+    /// `NPC.cs:79450-79456`) must survive until the next night — the port used
+    /// to resolve it on the same daylight tick.
+    #[test]
+    fn e3_4_daytime_holds_the_meteor_until_night() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = tr_core::World::new("t".into(), 400, 400);
+        w.world_surface = 120.0;
+        w.time = 17000.0; // past the 16200 window, but still DAY
+        w.day_time = true;
+        w.spawn_meteor = true;
+        app.world = w;
+        update_world_tick(&mut app, STEP);
+        assert!(
+            app.world.spawn_meteor,
+            "daylight keeps the flag: HandleMeteorFall is night-only"
+        );
+        assert_eq!(
+            app.world
+                .tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == tr_core::worldgen::meteor::METEORITE)
+                .count(),
+            0,
+            "no ore landed in daylight"
+        );
+        // The night flip resolves it (the companion tick).
+        app.world.day_time = false;
+        update_world_tick(&mut app, STEP);
+        assert!(!app.world.spawn_meteor, "the night tick resolves the flag");
     }
 
     /// W4-g85 final: the dusk bookend's full meteor gate (`Main.cs:65230`

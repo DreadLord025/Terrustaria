@@ -117,6 +117,10 @@ pub(crate) struct CaptureWorld<'a> {
     /// input (W4-g72 closeout delta 64d §2; the capture reads the live
     /// frame's scan like the C# `DrawCapture` reads the statics).
     pub metrics: &'a tr_core::scene::SceneMetrics,
+    /// The live `Main.bgStyle` (`Main.cs:57398-57453`) — the tile pass's
+    /// `CalculateWaterStyle` selector (the capture does not reset it; the
+    /// water layer uses the captured biome's style instead).
+    pub bg_style: i32,
     /// `Main.undergroundBackground` latch — the capture threads the App's
     /// live state (the C# `DrawCapture` re-runs `DrawBackground` with the
     /// live statics, delta 64d §2 — no fresh-local approximation needed).
@@ -579,7 +583,8 @@ fn draw_capture_tiles(
         &[],
         None,
         liquid_alpha,
-        cw.metrics.active_fountain_color,
+        cw.metrics,
+        cw.bg_style,
         0,
         cw.wind,
         cw.grass_wind_counter,

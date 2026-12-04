@@ -261,9 +261,14 @@ pub struct PlayerInput {
     /// world-sim fills it from `app.swing`; the plain `update` harness
     /// leaves it false (idle).
     pub item_in_use: bool,
-    /// `inventory[selectedItem].useTurn` — the other half of the
+    /// `inventory[selectedItem].useTurn` - the other half of the
     /// `Player.cs:19837` lock. False for an empty hand / unknown kind.
     pub held_use_turn: bool,
+    /// `Main.waterStyle` (`Main.cs:57475`) — the water sheet under the player
+    /// for the `Dust.dustWater()` splash arms. The world-sim fills it from
+    /// `App::water_style()` (the scene scan + live `Main.bgStyle`); the plain
+    /// `update` harness leaves the forest default 0.
+    pub water_style: i32,
 }
 
 /// The DoT-derived half of [`RegenInputs`] for one tick — what the held buffs
@@ -11976,7 +11981,7 @@ impl Player {
         let now_any_wet = now_wet || now_lava || now_honey || now_shimmer;
         // W4-f3 — the biome water style under the player feeds `Dust.dustWater()`
         // for the water splash arms (`Main.CalculateWaterStyle`, `biome.rs`).
-        let water_style = crate::biome::calculate_water_style(world, Vec2::new(cx, cy)) as i32;
+        let water_style = input.water_style;
         // W4-f34 — `Player.cs:27744-27748`: honey contact refreshes the
         // Honey buff every tick (`AddBuff(48, 1800)` — 30 s, the refresh-
         // not-stack path `:5402-5426`); the `!this.shimmering` guard is

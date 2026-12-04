@@ -2,10 +2,126 @@
 //! camera: `Main.CalculateWaterStyle` and the `DrawBG` style/alpha transitions.
 
 use glam::Vec2;
+use tr_core::scene::SceneMetrics;
 use tr_core::{TILE_PX, World};
+
+/// `Main.CalculateWaterStyle(ignoreFountains: true)` (`Main.cs:57388-57454`):
+/// the `Misc/water_*` style index for the biome the scene scan sees. 0 is the
+/// forest default, 2 corrupt, 3 jungle, 4 hallow, 5 snow, 6 desert (12
+/// underground desert), 7 shallow cave, 8 deep cave, 9 blood moon, 10
+/// crimson/mushroom, 13 ocean; lava (1), honey (11) and shimmer (14) are
+/// per-liquid and never depend on the biome. The sheet comes from
+/// `Main.bgStyle` (`:57398-57453`) and `Main.SceneMetrics` — NOT from a camera
+/// tile probe. This is the capture path's caller (`CaptureBiome.cs:158`
+/// `CalculateWaterStyle(ignoreFountains: true)`); the draw/rain consumers use
+/// [`calculate_water_style_with_fountain`].
+pub(crate) fn calculate_water_style(
+    world: &World,
+    metrics: &SceneMetrics,
+    bg_style: i32,
+) -> usize {
+    // The `ignoreFountains: true` wrapper pins the head arm off.
+    calculate_water_style_impl(
+        world,
+        metrics,
+        bg_style,
+        metrics.active_fountain_color,
+        true,
+    )
+}
+
+/// `Main.CalculateWaterStyle(ignoreFountains: false)` — the fountain HEAD arm
+/// (`Main.cs:57390-57393`): `SceneMetrics.ActiveFountainColor >= 0` returns the
+/// fountain's colour outright, BEFORE the blood-moon and bgStyle arms. The
+/// colour comes from the tile-207 flowing-frame scan (`SceneMetrics.cs:486-517`,
+/// `tr_core::scene::SceneMetrics::active_fountain_color` — the SwitchFountain
+/// frameY ±72 flip feeds it); -1 = no flowing fountain in the scan area.
+pub(crate) fn calculate_water_style_with_fountain(
+    world: &World,
+    metrics: &SceneMetrics,
+    bg_style: i32,
+    active_fountain_color: i32,
+) -> usize {
+    calculate_water_style_impl(
+        world,
+        metrics,
+        bg_style,
+        active_fountain_color,
+        false,
+    )
+}
+
+/// The verbatim `Main.CalculateWaterStyle` body (`Main.cs:57388-57454`): the
+/// fountain head arm (unless `ignore_fountains`), the blood-moon night arm, then
+/// the `Main.bgStyle` switch. `remixWorld` is the world seed flag
+/// (`Main.cs:57414`/`:57426` → `Minecart`-era remix seeds).
+fn calculate_water_style_impl(
+    world: &World,
+    metrics: &SceneMetrics,
+    bg_style: i32,
+    active_fountain_color: i32,
+    ignore_fountains: bool,
+) -> usize {
+    // `Main.cs:57390-57393`: any non-negative fountain colour wins over every
+    // biome arm below (the `ignoreFountains` caller skips it).
+    if active_fountain_color >= 0 && !ignore_fountains {
+        return active_fountain_color as usize;
+    }
+    // `Main.cs:57394-57397`: a blood-moon night is the blood sheet 9.
+    if world.blood_moon && !world.day_time {
+        return 9;
+    }
+    let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    // `Main.cs:57398-57453`: the bgStyle switch, verbatim.
+    match bg_style {
+        1 | 5 => 2,
+        3 => 3,
+        8 | 14 => 10,
+        6 | 13 => 4,
+        7 => 5,
+        2 => {
+            if remix {
+                6
+            } else if metrics.below_surface {
+                12
+            } else {
+                6
+            }
+        }
+        4 => 13,
+        _ => {
+            if remix {
+                if (metrics.tile_center.1 as f64) > world.rock_layer {
+                    return 7;
+                }
+                if metrics.below_surface {
+                    return 8;
+                }
+            } else {
+                if (metrics.tile_center.1 as f64) > world.rock_layer + 40.0 {
+                    // `ZoneGlowshroom` picks 7 (`Main.cs:57441-57445`).
+                    if metrics.enough_tiles_for_glowing_mushroom() {
+                        return 7;
+                    }
+                    return 8;
+                }
+                if metrics.below_surface {
+                    return 7;
+                }
+            }
+            0
+        }
+    }
+}
 
 /// True near either ocean edge. The generator's beach is 140 tiles wide; 200 leaves
 /// room for the blend into the background.
+///
+/// NOTE (E6): the water path no longer uses these three probes — it reads
+/// `Main.bgStyle` + the `SceneMetrics` zone flags (the C#
+/// `Main.CalculateWaterStyle`, `Main.cs:57388-57454`). The map's
+/// `map_bg_index` (E4) still calls the two below; replacing them there is an
+/// E4 change with its own tests. Kept here so this branch stays within E6.
 pub(crate) fn is_ocean_biome(world: &World, camera: Vec2) -> bool {
     let x = (camera.x / TILE_PX) as i32;
     x < 200 || x > world.width - 200
@@ -41,60 +157,6 @@ pub(crate) fn is_snow_biome(world: &World, camera: Vec2) -> bool {
         }
     }
     false
-}
-
-/// `Main.CalculateWaterStyle` (`Main.cs:57388-57454`): the `Misc/water_*`
-/// style index for the biome under the camera. 0 is the forest default,
-/// 5 snow, 6 desert (12 underground desert), 13 ocean, 7 shallow cave,
-/// 8 deep cave; lava (1), honey (11) and shimmer (14) are per-liquid and
-/// never depend on the biome. This is the `ignoreFountains: true` arm —
-/// the capture path's caller (`CaptureBiome.cs:158`
-/// `CalculateWaterStyle(ignoreFountains: true)`); the draw/rain consumers
-/// use [`calculate_water_style_with_fountain`].
-pub(crate) fn calculate_water_style(world: &World, camera: Vec2) -> usize {
-    calculate_water_style_with_fountain(world, camera, -1)
-}
-
-/// `Main.CalculateWaterStyle(ignoreFountains: false)` — the fountain HEAD
-/// arm (`Main.cs:57390-57393`): `SceneMetrics.ActiveFountainColor >= 0`
-/// returns the fountain's colour outright, BEFORE the blood-moon and
-/// bgStyle arms (the port's camera-derived biome walk stands in for those,
-/// the recorded approximation). The colour comes from the tile-207
-/// flowing-frame scan (`SceneMetrics.cs:486-517`,
-/// `tr_core::scene::SceneMetrics::active_fountain_color` — the SwitchFountain
-/// frameY ±72 flip feeds it); -1 = no flowing fountain in the scan area.
-/// W4-g73 retire phase: the closeout's noted biome-lane gap, unclaimed by
-/// g46/g47 (their `biome.rs` is byte-identical to the pre-port version).
-pub(crate) fn calculate_water_style_with_fountain(
-    world: &World,
-    camera: Vec2,
-    active_fountain_color: i32,
-) -> usize {
-    // `Main.cs:57390-57393`: the head arm — any non-negative fountain
-    // colour wins over every biome arm below.
-    if active_fountain_color >= 0 {
-        return active_fountain_color as usize;
-    }
-    let tile_y = camera.y / TILE_PX;
-    if is_desert_biome(world, camera) {
-        return if tile_y > world.world_surface as f32 { 12 } else { 6 };
-    }
-    if is_snow_biome(world, camera) {
-        return 5;
-    }
-    let tile_x = (camera.x / TILE_PX) as i32;
-    if tile_x < 220 || tile_x > world.width - 220 {
-        // `ZoneBeach` -> bgStyle 4 -> water 13.
-        return 13;
-    }
-    if tile_y > world.rock_layer as f32 + 40.0 {
-        // `ZoneGlowshroom` would pick 7 here; our generator has no glowshroom biome.
-        return 8;
-    }
-    if tile_y > world.world_surface as f32 {
-        return 7;
-    }
-    0
 }
 
 /// `Main.DrawBG_HandleBackgroundTransition` plus the `bgDelay` branch of
@@ -258,7 +320,6 @@ pub(crate) fn advance_bg_alphas(
 #[cfg(test)]
 mod water_style_tests {
     use super::*;
-    use tr_core::tile::FLAG_ACTIVE;
 
     fn test_world() -> World {
         let mut w = World::new("t".into(), 600, 800);
@@ -268,69 +329,143 @@ mod water_style_tests {
         w
     }
 
-    fn put(w: &mut World, x: i32, kind: u16) {
-        let i = w.index(x, 200);
-        w.tiles[i].kind = kind;
-        w.tiles[i].flags |= FLAG_ACTIVE;
-    }
-
-    fn cam(x: i32, y: i32) -> Vec2 {
-        Vec2::new(x as f32 * TILE_PX, y as f32 * TILE_PX)
+    fn metrics_at(y: i32) -> SceneMetrics {
+        let mut m = SceneMetrics::new();
+        m.tile_center = (300, y);
+        m.below_surface = (y as f64) > 200.0;
+        m
     }
 
     #[test]
-    fn forest_surface_is_style_zero() {
+    fn the_water_sheet_follows_main_bg_style() {
+        // `Main.cs:57398-57453`: corrupt (bgStyle 1/5) -> 2, jungle (3) -> 3,
+        // crimson/mushroom (8/14) -> 10, hallow (6/13) -> 4, snow (7) -> 5,
+        // beach (4) -> 13, forest (0) -> the default cave walk.
         let w = test_world();
-        assert_eq!(calculate_water_style(&w, cam(300, 150)), 0);
+        let m = metrics_at(150);
+        for (style, sheet) in [
+            (1, 2),
+            (5, 2),
+            (3, 3),
+            (8, 10),
+            (14, 10),
+            (6, 4),
+            (13, 4),
+            (7, 5),
+            (4, 13),
+            (0, 0),
+        ] {
+            assert_eq!(
+                calculate_water_style(&w, &m, style),
+                sheet,
+                "bgStyle {style}"
+            );
+        }
     }
 
     #[test]
-    fn shallow_cave_is_seven_and_deep_cave_is_eight() {
-        let w = test_world();
-        // `TileCenter.Y > worldSurface` but not past rockLayer + 40 -> 7.
-        assert_eq!(calculate_water_style(&w, cam(300, 250)), 7);
-        // Past rockLayer + 40 -> 8.
-        assert_eq!(calculate_water_style(&w, cam(300, 450)), 8);
-    }
-
-    #[test]
-    fn snow_water_is_five() {
+    fn a_blood_moon_night_is_sheet_nine() {
+        // `Main.cs:57394-57397`: `bloodMoon && !dayTime` -> 9, BEFORE bgStyle.
         let mut w = test_world();
-        put(&mut w, 300, 147);
-        assert_eq!(calculate_water_style(&w, cam(300, 150)), 5);
+        w.blood_moon = true;
+        w.day_time = false;
+        let m = metrics_at(150);
+        for style in [0, 1, 3, 4, 7] {
+            assert_eq!(calculate_water_style(&w, &m, style), 9, "bgStyle {style}");
+        }
+        // Daytime keeps the bgStyle arm.
+        w.day_time = true;
+        assert_eq!(calculate_water_style(&w, &m, 7), 5);
     }
 
     #[test]
-    fn desert_water_is_six_and_twelve_underground() {
-        let mut w = test_world();
-        put(&mut w, 300, 53);
-        assert_eq!(calculate_water_style(&w, cam(300, 150)), 6);
-        assert_eq!(calculate_water_style(&w, cam(300, 250)), 12);
-    }
-
-    #[test]
-    fn ocean_edges_use_thirteen() {
+    fn desert_bg_style_is_six_and_twelve_underground() {
+        // `Main.cs:57413-57422`: bgStyle 2 -> 12 below the surface, else 6.
         let w = test_world();
-        assert_eq!(calculate_water_style(&w, cam(100, 150)), 13);
-        assert_eq!(calculate_water_style(&w, cam(550, 150)), 13);
+        assert_eq!(calculate_water_style(&w, &metrics_at(150), 2), 6);
+        assert_eq!(calculate_water_style(&w, &metrics_at(250), 2), 12);
     }
 
-    /// W4-g73 retire phase — the `CalculateWaterStyle` fountain HEAD arm
-    /// (`Main.cs:57390-57393`): `ActiveFountainColor >= 0` returns the
-    /// colour outright, BEFORE every biome arm. A desert camera (which
-    /// alone derives 6) reads the flowing fountain's colour instead; the
-    /// scene scan's tile-207 column table (`SceneMetrics.cs:486-517`)
-    /// supplies the values — 12 (underground-desert fountain, column 1)
-    /// and 9 (blood fountain, column 7) are colours no surface biome walk
-    /// ever produces, so the head arm is the only possible source.
+    #[test]
+    fn the_forest_default_reads_the_scene_bands() {
+        // `Main.cs:57439-57451`: the default arm's `TileCenter.Y` bands.
+        let w = test_world();
+        assert_eq!(calculate_water_style(&w, &metrics_at(150), 0), 0);
+        assert_eq!(calculate_water_style(&w, &metrics_at(250), 0), 7);
+        // Past `rockLayer + 40` -> 8 (no glowshroom in the scan).
+        assert_eq!(calculate_water_style(&w, &metrics_at(450), 0), 8);
+    }
+
+    /// E6-4 numeric: the scene scan's tile counts decide the band. Snow needs
+    /// `SnowTileCount >= 1500` (300 on skyblock); desert needs
+    /// `max(0, SandTileCount - OceanSandTileCount) >= 1500`
+    /// (`SceneMetrics.cs:675-676`, `:930-934`). Only then does the water sheet
+    /// take the bgStyle arm the preferred-background pick would choose.
+    #[test]
+    fn the_zone_bands_come_from_the_scan_counts() {
+        let w = test_world();
+        let mut m = metrics_at(150);
+        m.skyblock_low_tiles = false;
+        m.snow_tile_count = 1500;
+        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        assert!(m.zone_snow, "1500 snow tiles = snow band");
+        assert_eq!(calculate_water_style(&w, &m, 7), 5);
+
+        let mut m = metrics_at(150);
+        m.snow_tile_count = 1499;
+        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        assert!(!m.zone_snow, "1499 < 1500 normal");
+        assert_eq!(calculate_water_style(&w, &m, 0), 0);
+
+        // Skyblock lowers the snow threshold to 300.
+        let mut m = metrics_at(150);
+        m.skyblock_low_tiles = true;
+        m.snow_tile_count = 300;
+        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        assert!(m.zone_snow, "300 snow tiles = skyblock band");
+
+        // Desert uses `max(0, SandTileCount - OceanSandTileCount) >= 1500`
+        // (`SceneMetrics.cs:658`/`675-676`); `aggregate_tile_counts` derives
+        // the value from the raw counts (witnessed in tr-core's `scene` tests).
+        let mut m = metrics_at(150);
+        m.desert_sand_tile_count = 1500;
+        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        assert!(m.zone_desert, "1500 desert sand tiles = desert band");
+        assert_eq!(calculate_water_style(&w, &m, 2), 6);
+        let mut m = metrics_at(150);
+        m.desert_sand_tile_count = 1499;
+        m.calculate_zones(200.0, 600, 360.0, 600, 800, false, false);
+        assert!(!m.zone_desert, "1499 < 1500 normal");
+    }
+
+    /// E6-3 numeric: the beach band is `WorldGen.oceanDepths` (`x < 380` /
+    /// `x > maxTilesX-380`, above `(worldSurface + rockLayer)/2 + 40`), not the
+    /// old ±200-tile probe. `ZoneBeach` -> bgStyle 4 -> water 13.
+    #[test]
+    fn the_beach_band_is_ocean_depths() {
+        let w = test_world();
+        let m = metrics_at(150);
+        // oceanLevel = (200 + 360)/2 + 40 = 320.
+        assert!(tr_core::scene::ocean_depths(200.0, 360.0, 379, 1000, 150));
+        assert!(!tr_core::scene::ocean_depths(200.0, 360.0, 380, 1000, 150));
+        assert!(!tr_core::scene::ocean_depths(200.0, 360.0, 620, 1000, 150));
+        assert!(tr_core::scene::ocean_depths(200.0, 360.0, 621, 1000, 150));
+        // Below oceanLevel: no beach.
+        assert!(!tr_core::scene::ocean_depths(200.0, 360.0, 100, 1000, 321));
+        assert_eq!(calculate_water_style(&w, &m, 4), 13);
+    }
+
+    /// The `CalculateWaterStyle` fountain HEAD arm (`Main.cs:57390-57393`):
+    /// `ActiveFountainColor >= 0` returns the colour outright, BEFORE the
+    /// blood-moon and bgStyle arms. 12 (underground-desert fountain) and 9
+    /// (blood fountain) are colours no non-fountain arm produces here.
     #[test]
     fn the_fountain_head_arm_outranks_every_biome_arm() {
-        let mut w = test_world();
-        put(&mut w, 300, 53); // inland desert: style 6 without a fountain
-        assert_eq!(calculate_water_style(&w, cam(300, 150)), 6);
+        let w = test_world();
+        let m = metrics_at(150);
         for colour in [0, 12, 3, 5, 2, 10, 4, 9, 8, 6] {
             assert_eq!(
-                calculate_water_style_with_fountain(&w, cam(300, 150), colour),
+                calculate_water_style_with_fountain(&w, &m, 2, colour),
                 colour as usize,
                 "the :57390 head arm returns ActiveFountainColor verbatim"
             );
@@ -338,20 +473,23 @@ mod water_style_tests {
     }
 
     /// The `ignoreFountains` boundary: -1 (no flowing fountain — the scan
-    /// reset, `SceneMetrics.cs:486`) falls through to the biome walk, and
+    /// reset, `SceneMetrics.cs:486`) falls through to the bgStyle walk, and
     /// the capture caller (`CaptureBiome.cs:158`,
     /// `CalculateWaterStyle(ignoreFountains: true)`) never sees a fountain
-    /// colour even when one flows: the port's `calculate_water_style`
-    /// wrapper pins -1.
+    /// colour even when one flows.
     #[test]
     fn no_fountain_falls_through_and_the_capture_path_ignores_fountains() {
-        let mut w = test_world();
-        put(&mut w, 300, 147); // snow: style 5
-        assert_eq!(calculate_water_style_with_fountain(&w, cam(300, 150), -1), 5);
-        // The ignoreFountains arm: the wrapper stays on the biome walk.
-        assert_eq!(calculate_water_style(&w, cam(300, 150)), 5);
+        let w = test_world();
+        let mut m = metrics_at(150);
+        m.active_fountain_color = -1;
+        assert_eq!(calculate_water_style_with_fountain(&w, &m, 7, -1), 5);
+        assert_eq!(calculate_water_style(&w, &m, 7), 5);
         // ...while the draw/rain consumers pick the fountain up.
-        assert_eq!(calculate_water_style_with_fountain(&w, cam(300, 150), 4), 4);
+        assert_eq!(calculate_water_style_with_fountain(&w, &m, 7, 4), 4);
+        // The `ignoreFountains: true` wrapper skips the colour even when the
+        // scan reports one.
+        m.active_fountain_color = 4;
+        assert_eq!(calculate_water_style(&w, &m, 7), 5);
     }
 }
 
