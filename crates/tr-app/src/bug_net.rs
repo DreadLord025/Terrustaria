@@ -417,8 +417,9 @@ pub(crate) fn net_swing_rect(
 pub(crate) enum CatchVerdict {
     /// The plain net on lava bait: `Hurt(ByNPC, 1, dir)` then buff 24/300
     /// when the hit lands and the player lives (`Player.cs:44721-44727`).
-    /// `hit_dir` is `(npc.Center.X < player.Center.X) ? 1 : -1`.
-    LavaHurt { hit_dir: i32 },
+    /// `hit_dir` is `(npc.Center.X < player.Center.X) ? 1 : -1`; `npc_kind`
+    /// is the `ByNPC` source the shimmer gate (`Player.cs:38764`) reads.
+    LavaHurt { hit_dir: i32, npc_kind: i32 },
     /// `NPC.CatchNPC(i)` (`Player.cs:44732`/`:44737`).
     Catch,
     /// The 583/584/585 family with `ai[2] > 1` — a released, still-glowing
@@ -439,6 +440,7 @@ pub(crate) fn catch_verdict(
     if !lavaproof && is_lava_bait(catch_item_id) {
         CatchVerdict::LavaHurt {
             hit_dir: if npc_cx < player_cx { 1 } else { -1 },
+            npc_kind: npc_type,
         }
     } else if npc_type == 585 || npc_type == 583 || npc_type == 584 {
         // `:44730` — `ai[2] <= 1f` catches, else nothing.
@@ -691,7 +693,7 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     for (i, verdict) in actions {
         match verdict {
             CatchVerdict::Skip => {}
-            CatchVerdict::LavaHurt { hit_dir } => {
+            CatchVerdict::LavaHurt { hit_dir, npc_kind } => {
                 // `Player.cs:44723-44726`: `Hurt(ByNPC(i), 1, hitDir,
                 // cooldownCounter: WrongBugNet) > 0 && !dead` → buff 24
                 // (On Fire!) 300 ticks. M4-HAZARD-1: the lane rides its own
@@ -709,16 +711,16 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
                     px + crate::player::WIDTH + 1.0
                 };
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                let npc_boss = app.npcs[i].boss;
                 let landed = if let Some(p) = app.player.as_mut() {
-                    p.hurt_inner(
+                    p.hurt_cooldown_from_npc(
                         1,
                         from_x,
-                        true,
                         rng,
                         true,
-                        false,
-                        None,
                         crate::id_tables::IMMUNITY_WRONG_BUG_NET,
+                        npc_kind,
+                        npc_boss,
                     )
                 } else {
                     false
@@ -1362,9 +1364,21 @@ mod tests {
         // The hell butterfly 653 → item 4845: the plain net takes the
         // Hurt arm, the golden/fireproof nets catch it.
         let v = catch_verdict(1991, 4845, 653, 0.0, 100.0, 200.0);
-        assert_eq!(v, CatchVerdict::LavaHurt { hit_dir: 1 }); // npc left of player
+        assert_eq!(
+            v,
+            CatchVerdict::LavaHurt {
+                hit_dir: 1,
+                npc_kind: 653
+            }
+        ); // npc left of player
         let v = catch_verdict(1991, 4845, 653, 0.0, 300.0, 200.0);
-        assert_eq!(v, CatchVerdict::LavaHurt { hit_dir: -1 }); // npc right
+        assert_eq!(
+            v,
+            CatchVerdict::LavaHurt {
+                hit_dir: -1,
+                npc_kind: 653
+            }
+        ); // npc right
         assert_eq!(catch_verdict(3183, 4845, 653, 0.0, 100.0, 200.0), CatchVerdict::Catch);
         assert_eq!(catch_verdict(4821, 4849, 655, 0.0, 100.0, 200.0), CatchVerdict::Catch);
     }

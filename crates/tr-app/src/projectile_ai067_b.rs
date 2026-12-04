@@ -780,14 +780,24 @@ impl Projectile {
                 self.wants_sound = Some((2, 16, self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5, 0.0, 1.0));
                 self.local_ai[1] = -600.0;
             } else {
-                // `:49547-49551` — the bite: Item1, Hurt(3), the i-frame
-                // clear, localAI[1] = -300 + Next(30)*-10. The C# passes
-                // hitDirection 0 — `Hurt`'s knockback gate (`Player.cs:38519`
-                // `hitDirection != 0`) takes NO pop; the port's `hurt_inner`
-                // with knock_back false (the fall lane's precedent).
+                // `:49547-49551` — the bite: Item1, `Hurt(ByOther(6), 3, 0)`,
+                // the i-frame clear, localAI[1] = -300 + Next(30)*-10. The C#
+                // `Hurt` defaults `cooldownCounter = -1` (General) — NOT the
+                // TileContactDamage slot 0. hitDirection 0 means `Hurt`'s
+                // knockback gate (`Player.cs:38519`) takes NO pop; the port's
+                // `hurt_inner` with knock_back false (the fall lane's precedent).
                 self.wants_sound = Some((2, 1, self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5, 0.0, 1.0));
                 let cx = self.pos.x + self.w * 0.5;
-                p.hurt_inner(3, cx, false, rng, true, false, None, 0);
+                p.hurt_inner(
+                    3,
+                    cx,
+                    false,
+                    rng,
+                    true,
+                    false,
+                    crate::player::HurtSource::Other,
+                    crate::id_tables::IMMUNITY_GENERAL,
+                );
                 p.immune = false;
                 p.immune_time = 0;
                 // The port's collapsed cooldown rides `hurt_cd` too — clear
@@ -1150,10 +1160,12 @@ mod s1_d_4b_12_tests {
         assert_eq!(proj.local_ai[0], 1.0, "the bounce-particle latch");
     }
 
-    /// W4-d7 F3 — the Companion Cube's bite (`:49547-49551`): Hurt(3) with
-    /// hitDirection 0 — NO knockback pop (`Player.cs:38519`'s
-    /// `hitDirection != 0` gate), the i-frame clear INCLUDING the port's
-    /// collapsed `hurt_cd`, localAI[1] = -300 + Next(30)*-10.
+    /// W4-d7 F3 — the Companion Cube's bite (`:49547-49551`): `Hurt(ByOther(6),
+    /// 3, 0)` with the default `cooldownCounter` General = -1, so the hit arms
+    /// the General window (then the lane clears it); hitDirection 0 — NO
+    /// knockback pop (`Player.cs:38519`'s `hitDirection != 0` gate), the
+    /// i-frame clear INCLUDING the port's collapsed `hurt_cd`,
+    /// localAI[1] = -300 + Next(30)*-10.
     #[test]
     fn w4_d7_f3_the_companion_cube_bite_takes_no_pop() {
         // A scripted stream: the threshold 30, the Next(5) bite pick 1
@@ -1175,6 +1187,7 @@ mod s1_d_4b_12_tests {
         p.vy = 0.0;
         p.immune = false;
         p.hurt_cd = 0.0;
+        p.hurt_cooldowns = [0; 6];
         let hp = p.hp;
         let mut proj = pet(COMPANION_CUBE, 30.0, 30.0, Vec2::new(305.0, 305.0));
         proj.local_ai[1] = 119.0;
@@ -1185,6 +1198,10 @@ mod s1_d_4b_12_tests {
         assert!(!p.immune, "the i-frame clear");
         assert_eq!(p.immune_time, 0);
         assert_eq!(p.hurt_cd, 0.0, "the collapsed cooldown clears too");
+        assert_eq!(
+            p.hurt_cooldowns, [0; 6],
+            "the default counter is General (-1), NOT TileContact 0 (Player.cs:49548)"
+        );
         assert_eq!(proj.local_ai[1], -300.0, "-300 + Next(30)*-10 with the 0 roll");
         assert_eq!(proj.wants_sound, Some((2, 1, 320.0, 320.0, 0.0, 1.0)), "Item1 at the centre");
     }

@@ -199,12 +199,19 @@ pub fn knock_back_npc(
 }
 
 /// `Player.Hurt`'s immunity window in ticks (`Player.cs:38385`): PVP 8;
-/// otherwise damage != 1 -> long-invincibility 80 : 40, exactly-1 damage ->
-/// 40 : 20.
-pub fn iframes_for(damage: i32, pvp: bool, long_invince: bool) -> i32 {
+/// otherwise `num2 != 1.0` -> long-invincibility 80 : 40, exactly-1.0 ->
+/// 40 : 20. `num2` is the C# double (`:38378-38381` floor) — the test is
+/// against `1.0`, not the int.
+///
+/// NOTE: the live `Hurt` path is integral by this point — the endurance step
+/// (`:38304`) and the solar/beetle steps are the only mid-chain `(int)` casts,
+/// so a fractional input is not reachable in gameplay. The `f64` parameter
+/// (and the `1.5` unit-test case) mirror the C# source expression exactly,
+/// not a reachable state.
+pub fn iframes_for(damage: f64, pvp: bool, long_invince: bool) -> i32 {
     if pvp {
         8
-    } else if damage != 1 {
+    } else if damage != 1.0 {
         if long_invince { 80 } else { 40 }
     } else if long_invince {
         40
@@ -279,6 +286,20 @@ mod tests {
         for _ in 0..20 {
             assert_eq!(damage_var(&mut a, 25.0, 0.0), damage_var(&mut b, 25.0, 0.0));
         }
+    }
+
+    /// F2-2 — `Player.cs:38385` tests the C# double `num2 != 1.0`; this pins
+    /// the helper expression. The fractional `1.5` case is NOT reachable from
+    /// `Hurt` (endurance/solar/beetle truncate to int first) — it documents the
+    /// source-level contract only (see `iframes_for`'s NOTE).
+    #[test]
+    fn f2_2_iframes_test_the_csharp_double_one() {
+        assert_eq!(iframes_for(1.0, false, false), 20);
+        assert_eq!(iframes_for(1.5, false, false), 40, "num2 != 1.0");
+        assert_eq!(iframes_for(2.0, false, false), 40);
+        assert_eq!(iframes_for(1.5, false, true), 80, "longInvince");
+        assert_eq!(iframes_for(1.0, false, true), 40, "longInvince on 1.0");
+        assert_eq!(iframes_for(1.0, true, false), 8, "PVP");
     }
 
     #[test]

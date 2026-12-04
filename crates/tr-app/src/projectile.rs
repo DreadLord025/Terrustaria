@@ -30137,7 +30137,7 @@ impl ProjectilePool {
         let landed = if boss_no_cheese {
             player.hurt_inner_cooldown(
                 dmg, cx, true, rng, p.is_damage_dodgeable(),
-                false, Some(p.kind), true,
+                false, crate::player::HurtSource::Projectile(p.kind as i32),
                 crate::player::COOLDOWN_BOSS_NO_CHEESE,
             )
         } else {
@@ -31785,8 +31785,7 @@ impl ProjectilePool {
             rng,
             p.is_damage_dodgeable(),
             false,
-            Some(p.kind),
-            true,
+            crate::player::HurtSource::Projectile(p.kind as i32),
             cooldown.map_or(crate::id_tables::IMMUNITY_GENERAL, |c| c as i32),
         );
         // `StatusPlayer` (`:14870`) has no arm for the blast kinds — the

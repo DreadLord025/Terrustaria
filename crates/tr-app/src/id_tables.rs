@@ -1691,11 +1691,41 @@ pub fn immunity_retaliate(id: i32) -> bool {
     matches!(id, -1 | 1 | 5)
 }
 
-/// `ImmunityCooldownID.Sets.Counter` (`:50`) — {General, BossNoCheese}.
-/// Consumed at the Solar Flare consume gate (`:38305`,
-/// `ConsumeSolarFlare` — the solar set's dash charges; unported family).
+/// `ImmunityCooldownID.Sets.Counter` (`:50`) - {General, BossNoCheese}.
+/// Consumed at the Solar Flare consume gate (`:38305`): only these two
+/// counters spend a shield charge / take the ×0.8 cut / queue the 150-blast
+/// (F2-1; lava 4, tile-contact 0 and bug-net 3 are NOT members).
 pub fn immunity_counter(id: i32) -> bool {
     matches!(id, -1 | 1)
+}
+
+/// `NPCID.Sets.CanHitPastShimmer` (`NPCID.cs:10487`) — the verbatim id list
+/// (`Sets.Factory.CreateBoolSet(...)`). Consumed by
+/// `Player.AllowShimmerDodge` (`Player.cs:38764`): these NPCs hit through the
+/// shimmer dodge.
+pub const NPC_CAN_HIT_PAST_SHIMMER: &[i32] = &[
+    535, 5, 13, 14, 15, 666, 267, 36, 210, 211, 115, 116, 117, 118, 119, 658, 659, 660, 134,
+    135, 136, 139, 128, 131, 129, 130, 263, 264, 246, 249, 247, 248, 371, 372, 373, 566, 567,
+    440, 522, 523, 521, 454, 455, 456, 457, 458, 459, 397, 396, 400,
+];
+
+/// `NPCID.Sets.CanHitPastShimmer[id]` (`NPCID.cs:10487`).
+pub fn npc_can_hit_past_shimmer(id: i32) -> bool {
+    NPC_CAN_HIT_PAST_SHIMMER.contains(&id)
+}
+
+/// `ProjectileID.Sets.CanHitPastShimmer` (`ProjectileID.cs:549`) — the verbatim
+/// id list (`Sets.Factory.CreateBoolSet(...)`). Consumed by
+/// `Player.AllowShimmerDodge` (`Player.cs:38768`).
+pub const PROJECTILE_CAN_HIT_PAST_SHIMMER: &[i32] = &[
+    605, 270, 719, 961, 962, 926, 922, 100, 84, 83, 96, 101, 102, 275, 276, 277, 258, 259,
+    384, 385, 386, 874, 872, 873, 871, 683, 676, 670, 675, 686, 687, 467, 468, 464, 465, 466,
+    526, 456, 462, 455, 452, 454, 949, 1041, 1125,
+];
+
+/// `ProjectileID.Sets.CanHitPastShimmer[id]` (`ProjectileID.cs:549`).
+pub fn projectile_can_hit_past_shimmer(id: i32) -> bool {
+    PROJECTILE_CAN_HIT_PAST_SHIMMER.contains(&id)
 }
 
 /// `ImmunityCooldownID.Sets.TeamDamageShare` (`:51`) — {General,

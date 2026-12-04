@@ -273,7 +273,7 @@ pub fn apply_touch_damage(
             rng,
             true,
             false,
-            None,
+            crate::player::HurtSource::Other,
             crate::id_tables::IMMUNITY_TILE_CONTACT_DAMAGE,
         );
     }
