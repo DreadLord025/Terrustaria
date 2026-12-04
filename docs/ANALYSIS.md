@@ -94602,3 +94602,42 @@ so with no sand it prints nothing (sentinel -1), not `0`.
   `place_down`); their `autoReuse: true` re-arms the swing on the same held
   button.
 
+## Player draw layers — F6 residuals (2026-12-04)
+
+The F6 port (`f6-player-draw: F6-1/2/3/4/21/24`) implements wings, the
+`01_BackHair` split, mount-54 head handling, the `HeightOffsetVisual` body
+anchor and the `GetColorClamped`/`GetColor` tint split. The deliberate
+approximations still standing:
+
+- **Mount drawType 1/3.** `Mount.Draw` has four passes; the port loads only
+  the back (0) and front (2) strips, so `backTextureExtra`/`frontTextureExtra`
+  (`Mount.cs:5514-5533`) never draw (Wolf 52's `Extra_254`, for example).
+- **Mount item placement.** `ApplyItemPositionOffsetFromMount`
+  (`Player.cs:51385+`, mount 54) and the `AdjustmentsForWolfMount`
+  `ItemLocation`/`weaponDrawOrder` block (`PlayerDrawSet.cs:1819-1875`) are not
+  ported. After F6-3 the body `origin` carries `+heightBoost`; consumers that
+  rebuild `Position` from `origin + 10` (held item, some effect anchors) sit
+  `PlayerOffset` px low on a mount. C# uses
+  `itemLocation.Y = position.Y + 24 + (heightBoost − PlayerOffset)`
+  (`Player.cs:42604/50414`, `:3253-3259`).
+- **`hideHair` from face accessories.** `GetHairSettings` also hides hair for
+  `ArmorIDs.Face.Sets.PreventHairDraw` and a non-zero `faceHead`
+  (`Player.cs:16905-16912`); the port has no face equipment, so only the head
+  remap drives it.
+- **`bodyRotation`.** Wings and back hair pass `rotation: 0`; C# uses
+  `drawPlayer.bodyRotation` (`PlayerDrawLayers.cs:676/959/198`). Sleeping
+  `fullRotation` rotates the whole assembled set afterwards
+  (`apply_player_rotation`), so only in-world body tilt is missing.
+- **Wing sub-effects.** Main bands, frames, rows and style offsets are ported,
+  but the decorative passes are approximated: 22 `ItemFlame` trail, 28
+  `Extra[38]` overlay, 40 `k = 8..14` sub-bands, 45 rainbow trail + 4 rotated
+  copies, 50 second `GetImmuneAlphaPure` pass, 31/36 orbit rings, 38
+  `shadowPos` trail, 43 RNG-jittered copy (drawn twice at one anchor), 51
+  `GetLunaGlowColor` (needs `miscCounter`, port uses a fixed 0.9 remap), 38
+  `ArkhalisColor` and 47 chicken-bones glow tint approximated.
+- **Wing dye.** `apply_dye` leaves wings at 0; C# sets `shader = cWings`
+  (`PlayerDrawLayers.cs:672...`). `Player` has no `cWings` field yet.
+- **`gravDir`.** Fixed to 1 (Gravitation Flips unported); only the Luna wing
+  y-offset reads it.
+
+

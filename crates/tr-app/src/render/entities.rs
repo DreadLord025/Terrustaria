@@ -57,6 +57,16 @@ pub(crate) struct PlayerAssets {
     /// hair strip the hat-over-hair layer draws (`PlayerDrawLayers.cs:
     /// 2104-2109`, before the normal-hat crop).
     pub(crate) hair_alt: Option<BgTex>,
+    /// `TextureAssets.PlayerHairAlt[style]` (`Images/Player_HairAlt_{style+1}`)
+    /// for the `backHairDraw` styles only: the ALT strip a `hatHair` back-hair
+    /// layer reads (`PlayerDrawLayers.cs:202-207`). Unloaded slots stay `None`.
+    pub(crate) hair_alt_styles: Vec<Option<BgTex>>,
+    /// `TextureAssets.Wings[id]` = `Images/Wings_{id}` (`Main.LoadWings`
+    /// resolves on first draw; `ArmorIDs.Wing.Count = 52`, files 1..=51).
+    /// Index 0 is the empty slot.
+    pub(crate) wings: Vec<Option<BgTex>>,
+    /// The `GlowMask` overlays `DrawPlayer_09_Wings` uses (`Glow_{id}`).
+    pub(crate) wing_glow: Vec<(u16, Option<BgTex>)>,
     /// Armor sheets by vanilla armor slot (`TextureAssets.ArmorHead[n]` etc.,
     /// `AssetInitializer.cs:163-186`): index == the `ArmorIDs.Head/Body/Legs`
     /// slot, the full `Head.Count` / `Body.Count` / `Legs.Count` arrays. The
@@ -122,6 +132,9 @@ impl Default for PlayerAssets {
             hair: None,
             hair_styles: Vec::new(),
             hair_alt: None,
+            hair_alt_styles: Vec::new(),
+            wings: Vec::new(),
+            wing_glow: Vec::new(),
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_legs: Vec::new(),
@@ -188,6 +201,25 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .map(|i| sky_tex(atlas, &format!("Player_Hair_{}", i + 1), None))
             .collect(),
         hair_alt: sky_tex(atlas, "Player_HairAlt_1", None),
+        // `TextureAssets.PlayerHairAlt[hair]` — the ALT strip for every
+        // `hatHair`/back-hair ALT arm (`PlayerDrawLayers.cs:204/2106`).
+        hair_alt_styles: (0..crate::assets::PLAYER_HAIR_SHEETS)
+            .map(|i| sky_tex(atlas, &format!("Player_HairAlt_{}", i + 1), None))
+            .collect(),
+        // `TextureAssets.Wings[id]` (`ArmorIDs.Wing.Count = 52`, files 1..=51).
+        wings: (0..super::player_layers::WING_SHEETS)
+            .map(|id| {
+                if id == 0 {
+                    None
+                } else {
+                    sky_tex(atlas, &format!("Wings_{id}"), None)
+                }
+            })
+            .collect(),
+        wing_glow: super::player_layers::WING_GLOW_IDS
+            .iter()
+            .map(|&id| (id, sky_tex(atlas, &format!("Glow_{id}"), None)))
+            .collect(),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
         // 163-186` indexes by the armor slot: file number == slot).
@@ -3658,7 +3690,12 @@ pub(crate) fn player_draw_layers(
 ) -> Vec<LayerSprite> {
     let (cx, cy) = player.center();
     let (tx, ty) = ((cx / TILE_PX) as i32, (cy / TILE_PX) as i32);
-    let light_c = style.shade(light.get(tx, ty), tx, ty, anim_time);
+    let light_raw = light.get(tx, ty);
+    // F6-24: body/armour tint = `Lighting.GetColorClamped` (no ×1.2); hair and
+    // the held item use `GetColor` (with `GlobalBrightness`, `Lighting.cs:109-
+    // 115`).
+    let light_c = style.shade_plain(light_raw, tx, ty, anim_time);
+    let light_bright = style.shade(light_raw, tx, ty, anim_time);
     let swing = held.map_or(0.0, |(_, s, _)| s);
     // `Player.armor[0..3]`'s slot ids (`head`/`body`/`legs`, `Player.cs`): the
     // registry item → slot resolution the C# `Item.equipSlot` fields do at
@@ -3698,14 +3735,33 @@ pub(crate) fn player_draw_layers(
     // The `.plr` colour triplet → the 0..1 tint the layer builders read.
     let rgb3 = |c: [u8; 3]| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
     let rgb4 = |c: [u8; 4]| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
+    // `PlayerDrawSet.cs:342/428-429`: `Position += (MountXOffset*direction, 0)`
+    // then `Position.Y -= HeightOffsetVisual` (= `Mount.PlayerOffset`). The
+    // body top-left absorbs both, plus the `heightBoost` the boosted hitbox
+    // adds (`Position.Y + height − bodyFrame.Height + 4`).
+    let (mount_boost, mount_player_offset, mount_visual_x) = if player.mount.is_active() {
+        let d = player.mount.data();
+        (
+            d.map_or(0, |d| d.height_boost) as f32,
+            player.mount.player_offset() as f32,
+            d.map_or(0.0, |d| {
+                super::player_layers::mount_visual_offset_x(d.id, player.facing as f32)
+            }),
+        )
+    } else {
+        (0.0, 0.0, 0.0)
+    };
     let state = PlayerCompositeState {
         origin: [
-            player.x - 10.0 + seat_pos_offset[0] + sleep_pos_offset[0],
-            player.y - 10.0 + seat_pos_offset[1] + sleep_pos_offset[1],
+            player.x - 10.0 + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x,
+            player.y - 10.0 + seat_pos_offset[1] + sleep_pos_offset[1] + mount_boost
+                - mount_player_offset,
         ],
         leg_frame: player.leg_frame,
         body_frame: player.body_frame,
         facing: player.facing as f32,
+        // The port does not model the Gravitation Flips' `gravDir`.
+        grav_dir: 1.0,
         // `LegacyPlayerRenderer` receives the player at
         // `position + (0, gfxOffY)` (`LegacyPlayerRenderer.cs:457,468`).
         gfx_off_y: player.gfx_off_y,
@@ -3749,6 +3805,7 @@ pub(crate) fn player_draw_layers(
             )
         }),
         light: light_c,
+        light_bright,
         head_armor,
         invis: player.invis,
         body_armor,
@@ -3794,6 +3851,21 @@ pub(crate) fn player_draw_layers(
         // `colorEye`).
         hair_color: rgb3(player.hair_color),
         hair_style: player.hair,
+        // `DrawPlayer_09_Wings` inputs (`PlayerDrawLayers.cs:635-644`).
+        wings: player.wings_logic,
+        wing_frame: player.wing_frame,
+        wing_animated: {
+            // `ShouldDrawWingsThatAreAlwaysAnimated` (`Player.cs:30737-30748`).
+            let air = player.vy != 0.0
+                && !player.grappling_active
+                && (!player.wet || !player.should_float_in_water());
+            air && if player.mount.is_active() {
+                player.mount.data().map_or(false, |d| d.can_use_wings)
+            } else {
+                true
+            }
+        },
+        dead: player.dead,
         skin_color: rgb3(player.skin_color),
         shirt_color: rgb3(player.shirt_color),
         under_shirt_color: rgb4(player.under_shirt_color),

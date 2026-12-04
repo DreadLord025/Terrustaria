@@ -2663,6 +2663,31 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
             images.push(img);
         }
     }
+    // `TextureAssets.PlayerHairAlt` (`Images/Player_HairAlt_{i+1}`): the ALT
+    // strips `DrawPlayer_21_Head` reads for ANY `hatHair` style (`:2104-
+    // 2109`), plus the back-hair ALT arm (`:202-207`). The whole 228-style
+    // set is packed (the C# loads it on first draw, `Main.LoadHair`).
+    for i in 0..PLAYER_HAIR_SHEETS {
+        let name = format!("Player_HairAlt_{}", i + 1);
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    // `TextureAssets.Wings[id]` (`Images/Wings_{id}`, `Main.LoadWings`):
+    // `ArmorIDs.Wing.Count = 52`, retail files 1..=51.
+    for id in 1..crate::render::player_layers::WING_SHEETS {
+        let name = format!("Wings_{id}");
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    // The wing layer's `GlowMask` overlays (`Images/Glow_{id}`).
+    for &id in crate::render::player_layers::WING_GLOW_IDS.iter() {
+        let name = format!("Glow_{id}");
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
     // The armor texture arrays (`Initializers/AssetInitializer.cs:163-186`):
     // `TextureAssets.ArmorHead/ ArmorBodyComposite / ArmorLeg` are indexed by
     // the vanilla armor slot itself, and the file number equals the slot —
