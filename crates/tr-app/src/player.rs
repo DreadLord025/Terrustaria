@@ -1463,6 +1463,11 @@ pub struct Player {
     /// the Stardust armor set bonus flag; the down-hold rest-target clear
     /// gate (`KeyHoldDown` `:56903-56906`).
     pub set_stardust: bool,
+    /// `Player.setChlorophyte` (`Player.cs:2830` / `ArmorSetBonuses.cs:130`):
+    /// the Chlorophyte armor set flag that keeps the Crystal Leaf (buff 60)
+    /// alive; `UpdateArmorSets_Always_Chlorophyte` clears buff 60 while it is
+    /// false (`Player.cs:16323-16329`). `ResetEffects` clears it (`:18744`).
+    pub set_chlorophyte: bool,
     /// `Player.setNebula` (`Player.cs:2820`) — the Nebula armor set bonus
     /// flag (`ArmorSetBonuses.Nebula`, `ArmorSetBonuses.cs:47-54`); the
     /// magic on-hit pickup proc gate (`Projectile.cs:13826`).
@@ -1682,6 +1687,12 @@ pub struct Player {
     /// and `KillMe`'s window test (`:38826-38828`) fires
     /// DIE_TO_DEAD_MANS_CHEST while it runs.
     pub deadmans_chest_death_frames: i32,
+    /// `Player.deadMansSweater` (`Player.cs:13129-13131`): the Dead Man's
+    /// Sweater (item 5007) arms it every equip tick. Consumers: the trap
+    /// projectile damage half (`Projectile.cs:14845-14847`: ×0.5, cap 300 —
+    /// `damage_player`) and `Projectile.ApplyBuffTo`'s trap buff-time half
+    /// (`:12393-12396`). `ResetEffects` (~`:18744`) clears it per tick.
+    pub dead_mans_sweater: bool,
     /// `Player.trapDebuffSource` (`Player.cs:2414`, W4-c36): a trap
     /// projectile's player hit arms it (`Projectile.cs:14874`/`:15056`),
     /// `UpdateBuffs`' tail clears it when neither OnFire nor Poisoned runs
@@ -5234,6 +5245,7 @@ impl Player {
             dead_time: 0,
             funkytown_achievement_check_cooldown: 0,
             deadmans_chest_death_frames: 0,
+            dead_mans_sweater: false,
             trap_debuff_source: false,
             pending_lucky_break: false,
             pending_grave_cart: false,
@@ -5246,6 +5258,7 @@ impl Player {
             minion_rest_target_point: Vec2::ZERO,
             set_forbidden: false,
             set_stardust: false,
+            set_chlorophyte: false,
             set_nebula: false,
             nebula_cd: 0,
             nebula_level_life: 0,
@@ -8345,47 +8358,12 @@ impl Player {
     }
 
 
-    /// W4-d11 DOC-SWEEP — `Player.UpdateBuffs_NebulaBuffs`
-    /// (`Player.cs:12070-12079`): re-derive the tier from the live buff
-    /// slot (`1 + buffType[b] - baseBuffId`); when the timer hits 2 and
-    /// the tier is above 1, step down (the buff id decrements, the timer
-    /// re-arms to 480). Returns the derived tier.
-    fn update_buffs_nebula(&mut self, base_buff_id: i32, b: usize) -> i32 {
-        let mut level = 1 + self.buffs.buff_type[b] - base_buff_id;
-        if self.buffs.buff_time[b] == 2 && level > 1 {
-            level -= 1;
-            self.buffs.buff_type[b] -= 1;
-            self.buffs.buff_time[b] = 480;
-        }
-        level
-    }
-
-    /// W4-d11 DOC-SWEEP — the three nebula buff arms of `UpdateBuffs`
-    /// (`Player.cs:10444-10461`): the mana family (176-178) re-derives
-    /// `nebulaLevelMana`; the life family (173-175) re-derives
-    /// `nebulaLevelLife` and adds `lifeRegen += 6 * level`; the damage
-    /// family (179-181) re-derives `nebulaLevelDamage` and adds
-    /// `0.15 * level` to all four damage classes. Called per active slot
-    /// in the buff scan (the `active_types` loop's nebula arms).
-    pub fn apply_nebula_buff_arm(&mut self, buff_type: i32) {
-        let Some(b) = self.buffs.buff_type.iter().position(|&t| t == buff_type) else {
-            return;
-        };
-        if (176..=178).contains(&buff_type) {
-            self.nebula_level_mana = self.update_buffs_nebula(176, b);
-        } else if (173..=175).contains(&buff_type) {
-            self.nebula_level_life = self.update_buffs_nebula(173, b);
-            // `:10451` — the lifeRegen add rides the regen input fold
-            // (`update_survival`'s `extra_regen` sum reads the tier).
-        } else if (179..=181).contains(&buff_type) {
-            self.nebula_level_damage = self.update_buffs_nebula(179, b);
-            let num12 = 0.15 * self.nebula_level_damage as f32;
-            self.melee_damage += num12;
-            self.ranged_damage += num12;
-            self.magic_damage += num12;
-            self.minion_damage += num12;
-        }
-    }
+    // F4-5 — the inline `UpdateBuffs_NebulaBuffs` reader
+    // (`update_buffs_nebula` + `apply_nebula_buff_arm`) is DELETED: the ONE
+    // tier writer is the buff-frame wiring's canonical
+    // `buff_effects_orbs.rs::apply_orb_arm` (routed exclusively by
+    // `update_buff_frame`); `fold_orb` bridges the tiers back onto the
+    // `Player` fields and adds the `0.15 * level` damage once.
 
     /// W4-d11 DOC-SWEEP — `Player.ApplyNebulaBuffMana`
     /// (`Player.cs:19565-19585`): the mana tier's 6-count accumulator —
@@ -12649,6 +12627,12 @@ impl Player {
         // `setVortex` (and before `UpdateArmorSets_Always_Vortex` reads it).
         self.set_vortex = false;
         self.set_forbidden = false;
+        // F4-16 — `ResetEffects`' `setChlorophyte = false` (`Player.cs:18744`);
+        // the Chlorophyte set pass re-grants it (and buff 60) per tick.
+        self.set_chlorophyte = false;
+        // F4-13 — `ResetEffects`' `deadMansSweater = false` (`Player.cs:18318`);
+        // the equip fold re-arms it from a worn Dead Man's Sweater (5007).
+        self.dead_mans_sweater = false;
         // d79's nebula trio zero DUPLICATE dropped at batch-L (the S1
         // receipt): the f49 copy above (`mana_regen_bonus` neighbour,
         // `Player.cs:18755`) is the survivor — identical three lines.
@@ -12776,6 +12760,11 @@ impl Player {
             ) {
                 self.has_raisable_shield = true;
             }
+            // F4-13 — `GrantArmorBenefits`' `case 5007` (`Player.cs:13129-13131`):
+            // the Dead Man's Sweater arms the trap-damage / trap-buff halves.
+            if kind == 5007 {
+                self.dead_mans_sweater = true;
+            }
             // The piece's own damage/crit/speed row (`GrantArmorBenefits`'
             // `switch (armorPiece.type)`, `Player.cs:13126-13950`).
             if let Some(piece) = tr_core::armor_sets::armor_stats(kind) {
@@ -12788,6 +12777,15 @@ impl Player {
                 self.magic_crit += piece.magic_crit;
                 self.move_speed += piece.move_speed;
                 self.melee_speed_bonus += piece.melee_speed;
+                // F4-9 — the Mining pieces' `pickSpeed -= 0.1f` rows
+                // (410/411/5589/5590) and the `ARMOR_STATS` positive convention.
+                self.pick_speed_bonus += piece.pick_speed;
+                // F4-12 — the Shroomite ammo-class multipliers
+                // (`Player.cs:13699`/`:13704`/`:13709`: `arrowDamage *= 1.12f`,
+                // `bulletDamage *= 1.12f`, `rocketDamage *= 1.12f`).
+                self.arrow_damage *= piece.arrow_damage;
+                self.bullet_damage *= piece.bullet_damage;
+                self.rocket_damage *= piece.rocket_damage;
                 // Gate-merge: the piece `whipRangeMultiplier` halves (Tiki Mask
                 // 1159 +0.1, Stardust 3382/3383 +0.15, `Player.cs:13854`/`:13879`)
                 // ride `grant_summon_caps` beside the minion-cap rows (the i27
@@ -13108,10 +13106,10 @@ impl Player {
                 }
                 // `:9952-9955` — Swiftness (3): `moveSpeed += 0.25f`.
                 3 => self.move_speed += 0.25,
-                // W4-f50 — `:10130-10133`: Panic! (63): `moveSpeed++`. The
-                // hurt-head grants it (`:38239`); this is its per-tick reader
-                // (the `buff_effects.rs` pure-table row, now wired live).
-                63 => self.move_speed += 1.0,
+                // F4-2 — Panic! (63) `moveSpeed++` (`:10130-10133`) is owned
+                // by the buff-frame wiring's DEBUFF_DISPATCH arm
+                // (`buff_effects.rs`); the former inline reader here
+                // double-granted (+2/tick) and is folded out (f12 keep-one).
                 // S1-P-i29 — `:10134-10137`: Mining (104) `pickSpeed -= 0.25f`
                 // (the port's positive bonus convention: a lower pickSpeed
                 // mines faster).
@@ -13198,22 +13196,11 @@ impl Player {
                 // `OnHit` arm (`:6938-6941`, W4-d115 — `on_hit_dodge_grant`).
                 59 => self.shadow_dodge = true,
                 // W4-d115 lane 19 — `Player.cs:9940-9947`: buff 321
-                // (BrainOfConfusionBuff, the brain dodge's own 240-tick
-                // cooldown) grants +10 crit to all three non-summon
-                // classes and +0.10 minion damage (`int num = 10;
-                // meleeCrit/rangedCrit/magicCrit += num; minionDamage +=
-                // num / 100f`). Per-slot adds like the C# chain (the
-                // dodge gate keeps one live slot, but the scan matches
-                // the source). The aura's NPC-confuse half is the
-                // RETALIATE block (`:38403-38431`, `hurt_modifiers::
-                // drain_retaliate` — Confused 31 on nearby hostiles +
-                // the dart 565), NOT this buff.
-                321 => {
-                    self.melee_crit += 10;
-                    self.ranged_crit += 10;
-                    self.magic_crit += 10;
-                    self.minion_damage += 0.1;
-                }
+                // (BrainOfConfusionBuff) grants +10 crit to all three
+                // non-summon classes and +0.10 minion damage. F4-4 — the ONE
+                // reader is the buff-frame wiring's booster arm
+                // (`buff_effects_boosters.rs`); the inline copy here double-
+                // granted (+20/+0.2) and is folded out.
                 // `:10138-10141` — Heartreach (105): `lifeMagnet = true`
                 // (S1-P-i52 — the heart grab-range bonus + the 15/5 pull).
                 105 => self.life_magnet = true,
@@ -13223,25 +13210,19 @@ impl Player {
                 // +12 armor penetration.
                 159 => self.melee_armor_penetration += 12,
                 // W4-f34 — `:9935-9939` — Sugar Rush (192, the Slice of
-                // Cake): `pickSpeed -= 0.2f; moveSpeed += 0.2f` (the port's
-                // positive pick_speed_bonus convention: a lower pickSpeed
-                // mines faster, the Mining-104 row's shape).
-                192 => {
-                    self.pick_speed_bonus += 0.2;
-                    self.move_speed += 0.2;
-                }
+                // Cake): `pickSpeed -= 0.2f; moveSpeed += 0.2f`. F4-3 — the
+                // ONE reader is the buff-frame wiring's booster arm
+                // (`buff_effects_boosters.rs`); this inline copy double-
+                // granted (+0.4/+0.4) and is folded out.
                 // W4-f34 — `:10185-10188` — the Dead Cells Potion Station
                 // buff (366): `deadCellsPotionStation = true` — the AddBuff
                 // chain's 1.2× time-extension flag (`:5430-5433`, the
                 // `BuffTimeIsExtendedByDeadCellsPotionStationBuff` set).
                 366 => self.buffs.dead_cells_potion_station = true,
                 // `:10461-10470` — the Ice Barrier (62, the Frozen Turtle
-                // Shell): +25% while at or below half life.
-                62 => {
-                    if self.hp as f32 <= self.max_hp as f32 * 0.5 {
-                        self.endurance += 0.25;
-                    }
-                }
+                // Shell): +25% while at or below half life. F4-1 — the inline
+                // endurance-only half is folded out; the wiring owns the whole
+                // arm (see below).
                 // W4-f12 keep-one: the Ice Barrier (62) arm moved WHOLESALE to
                 // the wiring pass (`buff_frame_wiring.rs` → d73
                 // `apply_booster_effect_arm`, `Player.cs:10462-10485`): the
@@ -13387,13 +13368,12 @@ impl Player {
                 }
                 // `:9932-9934`: the Star in a Bottle's mana-regen add.
                 158 => self.mana_regen_bonus += 10,
-                // W4-e10 — `:9935-9938`: Sugar Rush (192, the Slice of Cake
-                // 621's buff): `pickSpeed -= 0.2f` (the port's positive bonus
-                // convention) + `moveSpeed += 0.2f`, per slot.
-                192 => {
-                    self.pick_speed_bonus += 0.2;
-                    self.move_speed += 0.2;
-                }
+                // W4-e10/W4-f34 — `:9935-9938`: Sugar Rush (192, the Slice
+                // of Cake 621's buff): `pickSpeed -= 0.2f` (the port's
+                // positive bonus convention) + `moveSpeed += 0.2f`. F4-3 —
+                // the ONE reader is the buff-frame wiring's booster arm
+                // (`buff_effects_boosters.rs`); the inline twin here double-
+                // granted (+0.4/+0.4) and is folded out.
                 // W4-e10 — `:10185-10188`: the Dead Cells Potion Station buff
                 // (366, the tile-699 grant) arms `deadCellsPotionStation`, the
                 // ×1.2 potion-duration extension `AddBuff_DetermineBuffTimeToAdd`
@@ -13551,8 +13531,10 @@ impl Player {
                 // (`Player.cs:10444-10461`): the tier re-derivation + the
                 // life-regen / four-class damage adds. The mana family's
                 // restore rides `apply_nebula_buff_mana` in the mana-regen
-                // head (the C# `UpdateManaRegen` call, `:19421`).
-                173..=181 => self.apply_nebula_buff_arm(bt),
+                // head (the C# `UpdateManaRegen` call, `:19421`). F4-5 — the
+                // inline `173..=181` arm was the leftover second writer; it
+                // is folded out. The wiring's `fold_orb` bridges the tiers
+                // back onto the `Player` fields.
                 // W4-d70 — `:10212-10213`: the Inferno Potion (116) flag
                 // arm. The `AddLight` half (`:10215`) is already fed by
                 // `player_lights.rs::player_buff_lights` (same RGB, no
@@ -13891,6 +13873,13 @@ impl Player {
         // warm-up burn tick (flag set, counter < 120 — no `Array.Clear`).
         self.fire_immune_pre_molten = self.buffs.buff_immune[24];
         crate::armor_sets::apply_armor_set_bonuses(self);
+        // F4-16 — `Player.UpdateArmorSets_Always_Chlorophyte`
+        // (`Player.cs:16323-16329`): the Effect above granted the Crystal
+        // Leaf (buff 60) + `setChlorophyte`; without the set the buff is
+        // cleared. C# order: the set Effect runs BEFORE the Always hook.
+        if !self.set_chlorophyte {
+            self.buffs.clear_buff(60);
+        }
         // W4-f3 — `Player.Update`'s stealth machine (`Player.cs:25733-25899`):
         // the Psycho-Knife / Shroomite / Vortex if-else-if chain, then the
         // `stealth = 1f` fallback. Runs after `UpdateArmorSets` (`:25685`)
@@ -24887,10 +24876,10 @@ mod tests {
     fn w4_f34_the_sugar_rush_buff_arm_is_verbatim() {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         let (pick0, move0) = (p.pick_speed_bonus, p.move_speed);
         p.buffs.add_buff(192, 7200);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!((p.pick_speed_bonus - (pick0 + 0.2)).abs() < 1e-5);
         assert!((p.move_speed - (move0 + 0.2)).abs() < 1e-5);
         // The grant expires normally (192 is NOT in
@@ -24909,18 +24898,18 @@ mod tests {
     fn w4_f41_sugar_rush_speeds_the_pick_and_the_run() {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         let base_move = p.move_speed;
         let base_pick = p.pick_speed();
         p.buffs.add_buff(192, 7200);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!((p.move_speed - (base_move + 0.2)).abs() < 1e-4, "+0.2 move");
         assert!(
             (p.pick_speed() - (base_pick - 0.2)).abs() < 1e-4,
             "-0.2 pickSpeed (the bonus convention)"
         );
         // The rebase: a second tick holds the same values, never doubles.
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!((p.move_speed - (base_move + 0.2)).abs() < 1e-4);
         assert!((p.pick_speed() - (base_pick - 0.2)).abs() < 1e-4);
         // The buff's expiry drops both rows back to the base.
@@ -25542,7 +25531,7 @@ mod tests {
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(192, 7200);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!((p.move_speed - 1.2).abs() < 1e-4, "moveSpeed +0.2: {}", p.move_speed);
         assert!((p.pick_speed_bonus - 0.2).abs() < 1e-4, "pickSpeed -0.2: {}", p.pick_speed_bonus);
     }
@@ -25865,10 +25854,10 @@ mod tests {
         // pick_speed_bonus convention mirrors the Mining-104 row.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         let (pick0, move0) = (p.pick_speed_bonus, p.move_speed);
         p.buffs.add_buff(192, 7200);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!((p.pick_speed_bonus - (pick0 + 0.2)).abs() < 1e-5);
         assert!((p.move_speed - (move0 + 0.2)).abs() < 1e-5);
         // The grant expires normally (192 is NOT in
@@ -26747,6 +26736,152 @@ mod tests {
         w.spawn_x = 10;
         w.spawn_y = 40;
         w
+    }
+
+    /// F4 — run the canonical buff-frame wiring pass after the inline
+    /// `Player::update`, in the production order (`world_sim/player.rs`: the
+    /// `UpdateBuffs` scan seam calls `buff_frame_wiring::update_buff_frame`
+    /// after `update_with_grapple`). The F4 keep-one moved the Panic (63),
+    /// Sugar Rush (192), Brain (321), Ice Barrier (62) and Nebula (173-181)
+    /// stat readers OUT of the inline match, so a full tick needs this pass.
+    fn update_with_buff_frame(p: &mut Player, w: &World) {
+        p.update(w, PlayerInput::default());
+        let mut pool = crate::projectile::ProjectilePool::default();
+        static NO_SOLID: fn(i32, i32) -> bool = |_, _| false;
+        let inputs = crate::buff_frame_wiring::BuffFrameInputs {
+            day_time: true,
+            dont_starve: false,
+            remix: false,
+            solid3: &NO_SOLID,
+            held_item_type: 0,
+        };
+        crate::buff_frame_wiring::update_buff_frame(p, &mut pool, w, &inputs);
+    }
+
+    // ---- F4: buff/armor bonus parity -------------------------------------
+
+    /// F4-1/F4-2/F4-3/F4-4/F4-5 — the FULL production tick (inline
+    /// `update_with_grapple` + the `UpdateBuffs` wiring pass) applies each
+    /// folded-out arm exactly ONCE (the pre-F4 merge double-granted them).
+    #[test]
+    fn f4_buff_arms_apply_once_across_the_full_tick() {
+        let w = ground_world();
+        // F4-1 Ice Barrier (62): +0.25 endurance at/below half life, once.
+        let mut p = Player::spawn(&w);
+        update_with_buff_frame(&mut p, &w);
+        p.hp = p.max_hp / 4;
+        p.buffs.add_buff(62, 600);
+        update_with_buff_frame(&mut p, &w);
+        assert!(
+            (p.endurance - 0.25).abs() < 1e-5,
+            "Ice Barrier +0.25 ONCE, got {}",
+            p.endurance
+        );
+        // F4-2 Panic! (63): moveSpeed++ once, not +2.
+        let mut p = Player::spawn(&w);
+        update_with_buff_frame(&mut p, &w);
+        let base = p.move_speed;
+        p.buffs.add_buff(63, 480);
+        update_with_buff_frame(&mut p, &w);
+        assert!((p.move_speed - (base + 1.0)).abs() < 1e-5, "Panic +1 once");
+        // F4-3 Sugar Rush (192): +0.2 move / +0.2 pick bonus once.
+        let mut p = Player::spawn(&w);
+        update_with_buff_frame(&mut p, &w);
+        let (pm, pk) = (p.move_speed, p.pick_speed_bonus);
+        p.buffs.add_buff(192, 7200);
+        update_with_buff_frame(&mut p, &w);
+        assert!((p.move_speed - (pm + 0.2)).abs() < 1e-5, "Sugar +0.2 once");
+        assert!((p.pick_speed_bonus - (pk + 0.2)).abs() < 1e-5);
+        // F4-4 Brain of Confusion (321): +10 crit each, +0.1 minion, once.
+        let mut p = Player::spawn(&w);
+        update_with_buff_frame(&mut p, &w);
+        let (mc, rc, gc, md) = (
+            p.melee_crit,
+            p.ranged_crit,
+            p.magic_crit,
+            p.minion_damage,
+        );
+        p.buffs.add_buff(321, 240);
+        update_with_buff_frame(&mut p, &w);
+        assert_eq!(p.melee_crit, mc + 10, "Brain +10 melee crit once");
+        assert_eq!(p.ranged_crit, rc + 10);
+        assert_eq!(p.magic_crit, gc + 10);
+        assert!((p.minion_damage - (md + 0.1)).abs() < 1e-6);
+        // F4-5 Nebula Damage tier III (181): +0.15*3 = +0.45 once.
+        let mut p = Player::spawn(&w);
+        update_with_buff_frame(&mut p, &w);
+        let md0 = p.melee_damage;
+        p.buffs.add_buff(181, 600);
+        update_with_buff_frame(&mut p, &w);
+        assert_eq!(p.nebula_level_damage, 3, "tier III derived");
+        assert!(
+            (p.melee_damage - (md0 + 0.45)).abs() < 1e-4,
+            "Nebula Damage tier III = +0.45 ONCE, got {}",
+            p.melee_damage - md0
+        );
+    }
+
+    /// F4-8/F4-9/F4-12 — the regenerated per-piece armor rows reach the
+    /// equip fold: Solar Flare Helmet melee crit, Shroomite ammo multipliers,
+    /// the Tiki/Moon-Lord damage/speed rows.
+    #[test]
+    fn f4_armor_piece_rows_grant_crit_damage_and_speed() {
+        let w = ground_world();
+        // Solar Flare Helmet (2763): +26 melee crit (`:13885`).
+        let mut p = Player::spawn(&w);
+        p.update(&w, PlayerInput::default());
+        let crit0 = p.melee_crit;
+        p.equipped[0] = 2763;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.melee_crit, crit0 + 26, "Solar Flare Helmet +26 melee crit");
+        // Shroomite Headgear (1546): +5 ranged crit + arrowDamage *= 1.12.
+        let mut q = Player::spawn(&w);
+        q.update(&w, PlayerInput::default());
+        let rcrit0 = q.ranged_crit;
+        q.equipped[0] = 1546;
+        q.update(&w, PlayerInput::default());
+        assert_eq!(q.ranged_crit, rcrit0 + 5, "1546 +5 ranged crit");
+        assert!((q.arrow_damage - 1.12).abs() < 1e-6, "arrowDamage *= 1.12");
+        assert!((q.bullet_damage - 1.0).abs() < 1e-6, "bullet untouched");
+        assert!((q.rocket_damage - 1.0).abs() < 1e-6, "rocket untouched");
+        // Tiki Shirt (1160): +0.1 minion damage; Moon Lord Legs (5001):
+        // +0.25 move speed (`:13118`).
+        let mut r = Player::spawn(&w);
+        r.update(&w, PlayerInput::default());
+        let (md0, ms0) = (r.minion_damage, r.move_speed);
+        r.equipped[0] = 1160;
+        r.equipped[1] = 5001;
+        r.update(&w, PlayerInput::default());
+        assert!((r.minion_damage - (md0 + 0.1)).abs() < 1e-5, "1160 +0.1 minion");
+        assert!((r.move_speed - (ms0 + 0.25)).abs() < 1e-5, "5001 +0.25 move");
+    }
+
+    /// F4-13 — the Dead Man's Sweater equips (5007) and clears on removal.
+    #[test]
+    fn f4_13_the_dead_mans_sweater_equips() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.equipped[1] = 5007;
+        p.update(&w, PlayerInput::default());
+        assert!(p.dead_mans_sweater, "5007 arms the flag");
+        p.equipped[1] = 0;
+        p.update(&w, PlayerInput::default());
+        assert!(!p.dead_mans_sweater, "unequip clears it");
+    }
+
+    /// F4-16 — the Chlorophyte melee set (1001+1004+1005): 5% DR, the
+    /// `setChlorophyte` flag and the Crystal Leaf (60).
+    #[test]
+    fn f4_16_chlorophyte_melee_grants_dr_and_leaf() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.equipped[0] = 1001;
+        p.equipped[1] = 1004;
+        p.equipped[2] = 1005;
+        update_with_buff_frame(&mut p, &w);
+        assert!(p.set_chlorophyte, "the set flag");
+        assert!((p.endurance - 0.05).abs() < 1e-5, "5% damage reduction");
+        assert!(p.buffs.find_buff_index(60).is_some(), "Crystal Leaf buff 60");
     }
 
     // ---- W4-d80: VampireSeedSunlightExposure (Player.cs:28672-28719) ----
@@ -28145,7 +28280,7 @@ mod tests {
         // `UpdateBuffs` re-derives the tier from the live 176-178 slot
         // (`Player.cs:10444-10446` → `UpdateBuffs_NebulaBuffs`): the
         // in-tick scan assigns 2 back after `ResetEffects` zeroed it.
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert_eq!(p.nebula_level_mana, 2, "UpdateBuffs re-derives (`:10444`)");
         let i = p.buffs.find_buff_index(177).unwrap();
         assert_eq!(p.buffs.buff_time[i], 479, "one head decrement");
@@ -28163,7 +28298,7 @@ mod tests {
         assert_eq!(p.nebula_level_damage, 1);
         // The reset zero clears life/damage; the live 177 buf re-derives
         // only the mana tier (`:10444-10446`).
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert_eq!(p.nebula_level_mana, 2);
         assert_eq!(p.nebula_level_life, 0);
         assert_eq!(p.nebula_level_damage, 0);
@@ -29123,10 +29258,10 @@ mod tests {
         // next tick's scan folds the +1 into the run-speed merge.
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         let base = p.move_speed;
         p.buffs.add_buff(63, 480);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!(
             (p.move_speed - (base + 1.0)).abs() < 1e-4,
             "the Panic! buff adds moveSpeed++ (base {base}, got {})",
@@ -35240,7 +35375,7 @@ mod tests {
         p.immune_time = 0;
         p.hurt_cd = 0.0;
         let w = ground_world();
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert_eq!(p.melee_crit, 14, "+10 (:9943)");
         assert_eq!(p.ranged_crit, 14, "+10 (:9944)");
         assert_eq!(p.magic_crit, 14, "+10 (:9945)");

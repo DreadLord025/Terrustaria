@@ -86,8 +86,8 @@
 //!   kind roll `:14716-14726`/`:14740-14750` rides the `UpdatePlayers`
 //!   stage stream in `player.rs::apply_equip_functional`, the ResetEffects
 //!   clears re-roll it per tick — the spawn lane itself draws ZERO).
-//! - `Main.player[owner].deadMansSweater` (`ApplyBuffTo` `:12393-12396`)
-//!   is unported — the gas trap's buff time never halves.
+//! - `Main.player[owner].deadMansSweater` (`ApplyBuffTo` `:12393-12396`) is
+//!   wired (F4-13): the gas trap's player buff time halves under the sweater.
 //! - `CurrentFrameFlags.HadAnActiveInteractableProjectile` (`:33070`) and
 //!   the piggy bank's container UI (`TryGetContainerIndex` `:78815`) have
 //!   no port consumer.
@@ -431,12 +431,17 @@ pub(crate) fn ai_clouds(
     slots[i].local_ai[1] = 15.0;
     let center = Vec2::from(slots[i].center());
     // `:32800-32807` — the local player's buff (`netMode != 2` folds
-    // open). `ApplyBuffTo` (`:12391-12398`): the trap's deadMansSweater
-    // halving is an unported accessory — the time stays 2940.
+    // open). `ApplyBuffTo` (`:12391-12398`): a TRAP source's time halves
+    // under the Dead Man's Sweater (the 1007 gas trap is a trap).
     if slots[i].owner == local_owner {
         if let Some(pl) = player.as_deref_mut() {
             if !pl.dead && Vec2::from(pl.center()).distance(center) <= num769 {
-                pl.buffs.add_buff(20, 2940);
+                let time = if slots[i].trap && pl.dead_mans_sweater {
+                    2940 / 2
+                } else {
+                    2940
+                };
+                pl.buffs.add_buff(20, time);
             }
         }
     }

@@ -319,6 +319,13 @@ pub(crate) fn grant_summon_caps(
                 p.max_minions += 1;
                 p.max_turrets += 1;
             }
+            // F4-11 — the DD2 per-piece `maxTurrets` rows (`GrantArmorBenefits`
+            // per-piece switch): Squire/Huntress/Monk T2 heads +1
+            // (`:13133`/`:13147`/`:13173`/`:13160`); T3 heads +2
+            // (`:13186`/`:13200`/`:13215`/`:13230`). The completed-set +1
+            // rides the armor-set match in `player.rs`.
+            3797 | 3800 | 3803 | 3806 => p.max_turrets += 1,
+            3871 | 3874 | 3877 | 3880 => p.max_turrets += 2,
             3382 | 3383 => p.max_minions += 2, // :13877-13881
             1833 => p.max_minions += 2,        // :13941-13945
             _ => {}
@@ -6464,6 +6471,35 @@ mod tests {
             tick_ammo(&mut app);
             let p = app.player.as_ref().unwrap();
             assert_eq!((p.max_minions, p.max_turrets), (1, 1));
+        }
+
+        /// F4-11 — the DD2 per-piece `maxTurrets` rows: the T2 heads
+        /// (3797/3800/3803/3806) +1, the T3 heads (3871/3874/3877/3880) +2
+        /// (`GrantArmorBenefits` `:13133`/`:13147`/`:13173`/`:13160` and
+        /// `:13186`/`:13200`/`:13215`/`:13230`). A single head does not
+        /// complete a set, so the set +1 is NOT in play here.
+        #[test]
+        fn f4_11_dd2_pieces_raise_max_turrets_per_piece() {
+            let mut app = ammo_app();
+            for (id, delta) in [
+                (3797u16, 1),
+                (3800, 1),
+                (3803, 1),
+                (3806, 1),
+                (3871, 2),
+                (3874, 2),
+                (3877, 2),
+                (3880, 2),
+            ] {
+                let empty = EquipSlots::empty();
+                app.equip.armor = empty.armor;
+                app.equip.misc_equips = empty.misc_equips;
+                app.equip.armor[0] = slot(id);
+                tick_ammo(&mut app);
+                let p = app.player.as_ref().unwrap();
+                assert_eq!(p.max_turrets, 1 + delta, "armor {id}: +{delta} turret");
+                assert_eq!(p.max_minions, 1, "armor {id}: minion budget untouched");
+            }
         }
 
         /// Review fix — the 238 row's +1 minion sits behind the C#'s

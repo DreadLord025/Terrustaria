@@ -118,6 +118,11 @@ pub enum SetFlag {
     /// W4-e1 — `Benefits.Vortex` (`ArmorSetBonuses.cs:42-45`): `setVortex`
     /// (the stealth ring dust sites 25877/25887, `Player.cs:25826-25894`).
     Vortex,
+    /// F4-16 — the three Chlorophyte sets (`ArmorSetBonuses.cs:127-145`):
+    /// `AddBuff(60, 5)` + `setChlorophyte = true` each tick. The melee
+    /// `endurance += 0.05` and summon `maxMinions += 2` stat halves ride the
+    /// tr-core `SET_STATS` rows.
+    Chlorophyte,
 }
 
 /// One `ArmorSetBonuses.All` entry (`ArmorSetBonus.cs:128-142`): the
@@ -275,6 +280,15 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 4008, body: 410, legs: 5590, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 4008, body: 5589, legs: 411, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 4008, body: 5589, legs: 5590, primary: PrimaryPart::None, flags: &[] },
+    // F4-16 — `:447-450` the three Chlorophyte sets: `AddBuff(60, 5)` +
+    // `setChlorophyte = true` each tick (`ArmorSetBonuses.cs:127-145`). The
+    // melee `endurance += 0.05f` / summon `maxMinions += 2` stat halves are
+    // tr-core SET_STATS rows; this seam only grants the leaf-crystal buff +
+    // flag (the `UpdateArmorSets_Always_Chlorophyte` clear keeps it honest).
+    ArmorSetRow { name: "ChlorophyteMelee", text_key: "ArmorSetBonus.ChlorophyteMelee", head: 1001, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
+    ArmorSetRow { name: "ChlorophyteSummon", text_key: "ArmorSetBonus.ChlorophyteSummon", head: 5524, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
+    ArmorSetRow { name: "Chlorophyte", text_key: "ArmorSetBonus.Chlorophyte", head: 1003, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
+    ArmorSetRow { name: "Chlorophyte", text_key: "ArmorSetBonus.Chlorophyte", head: 1002, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
     // `:456` — Benefits.CobaltRanged (PartType.Head).
     ArmorSetRow {
         name: "CobaltRanged",
@@ -482,6 +496,14 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
             // W4-e1 — `:42-45` Benefits.Vortex: `setVortex` (the stealth
             // rings, dust 25877/25887).
             SetFlag::Vortex => p.set_vortex = true,
+            // F4-16 — `ArmorSetBonuses.cs:127-145`: every Chlorophyte triple
+            // grants the Crystal Leaf (buff 60) for 5 ticks and arms
+            // `setChlorophyte`; the Always pass clears buff 60 when the flag
+            // falls (`Player.cs:16323-16329`).
+            SetFlag::Chlorophyte => {
+                p.buffs.add_buff(60, 5);
+                p.set_chlorophyte = true;
+            }
         }
     }
 }

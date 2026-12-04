@@ -14,7 +14,7 @@
 //! - `Collision.IsWorldPointSolid` `Collision.cs:1434-1491` (the bounce
 //!   probe — ported as `collision::is_world_point_solid`);
 //! - `ApplyBuffTo` `Projectile.cs:12391-12398` (the trap + deadMansSweater
-//!   halving — the sweater has no port field, the fold is documented);
+//!   halving — F4-13 wired the 1007 gas trap's player half);
 //! - `Main.projFrames[1128] = 5` (`Main.cs:8726`) — the first-tick frame
 //!   roll's bound.
 //!
@@ -55,8 +55,8 @@
 //!   unported particle pool (the dust-body convention); its Item16 cue
 //!   (`:2913`) queues through `wants_sound` (the W4-d10 keep-one fold);
 //! * `ApplyBuffTo`'s `trap && deadMansSweater` halving (`:12393-12396`):
-//!   the 1007 IS a trap, but `deadMansSweater` has no port field — the
-//!   halving folds out (the 949 self-hurt precedent);
+//!   the 1007 IS a trap, so F4-13 halves the player's Poisoned time when the
+//!   Dead Man's Sweater is worn;
 //! * the bounce ladder's fallback `Normalize()` calls (`:32724` etc.) use
 //!   the house safe-normalize (the C# XNA Normalize NaNs on a zero delta;
 //!   the yoyo dropped-twin precedent) — the zero delta is reachable only
@@ -355,8 +355,8 @@ fn cloud_wall_bounce(p: &mut Projectile, world: &World, flag44: bool, flag46: bo
 /// The 1007 gas buff (`Projectile.cs:32788-32819`): the radius opens over
 /// the first 20% of the 80-tick life to 180 px; every 15 ticks the local
 /// player and every non-immune NPC inside it take Poisoned (20) for 2940
-/// ticks. `ApplyBuffTo`'s trap + deadMansSweater halving folds out (the
-/// sweater has no port field — module doc).
+/// ticks. `ApplyBuffTo`'s trap + deadMansSweater halving (F4-13) halves the
+/// player's time when the Dead Man's Sweater is worn.
 fn gas_trap_buff(
     p: &mut Projectile,
     player: Option<&mut crate::player::Player>,
@@ -380,7 +380,15 @@ fn gas_trap_buff(
         if !pl.dead {
             let (pcx, pcy) = pl.center();
             if Vec2::new(pcx, pcy).distance(c) <= num769 {
-                pl.buffs.add_buff(num767, num768);
+                // F4-13 — `Projectile.ApplyBuffTo` (`:12391-12398`): a TRAP
+                // source halves the player buff time under the Dead Man's
+                // Sweater (the 1007 gas trap is a trap).
+                let time = if p.trap && pl.dead_mans_sweater {
+                    num768 / 2
+                } else {
+                    num768
+                };
+                pl.buffs.add_buff(num767, time);
             }
         }
     }
@@ -769,6 +777,26 @@ mod tests {
         slots[0].wants_sound = None;
         cloud_family_step(&mut slots, 0, &w, Some(&mut pl), &mut npcs, &mut rng);
         assert_eq!(slots[0].wants_sound, None, "no second broadcast");
+    }
+
+    /// F4-13 — `Projectile.ApplyBuffTo` (`:12391-12398`): the 1007 gas trap
+    /// is a TRAP source, so the Dead Man's Sweater halves the local player's
+    /// Poisoned time (2940 → 1470). The NPC arm is unaffected (the sweater is
+    /// the player's field).
+    #[test]
+    fn f4_13_the_sweater_halves_the_gas_trap_buff_time() {
+        let w = world();
+        let mut pl = crate::player::Player::spawn(&w);
+        pl.x = 1625.0 - crate::player::WIDTH * 0.5;
+        pl.y = 825.0 - pl.height * 0.5;
+        pl.dead_mans_sweater = true;
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut slots = slots_with(proj(1007));
+        slots[0].trap = true; // the gas trap row's `trap` flag
+        let mut rng = census();
+        cloud_family_step(&mut slots, 0, &w, Some(&mut pl), &mut npcs, &mut rng);
+        let i = pl.buffs.find_buff_index(20).expect("the player poisoned");
+        assert_eq!(pl.buffs.buff_time[i], 1470, "2940 / 2 under the sweater");
     }
 
     /// The toxic cloud's opacity ramp + the whoAmI rotation seed
