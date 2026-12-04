@@ -1415,6 +1415,22 @@ pub fn misc(i: usize) -> String {
     text(&format!("LegacyMisc.{i}"))
 }
 
+/// `Lang.GetInvasionWaveText(wave, npcIds)` (`Lang.cs:1136-1156`): the
+/// `Game.FirstWave` / `Game.FinalWave` / `Game.Wave {n}` prefix plus the
+/// `Game.InvasionWave_Type{len}` template over the NPC names.
+pub fn invasion_wave_text(wave: i32, npc_ids: &[u16]) -> String {
+    let mut args: Vec<String> = Vec::with_capacity(npc_ids.len() + 1);
+    args.push(match wave {
+        -1 => text("Game.FinalWave"),
+        1 => text("Game.FirstWave"),
+        _ => text_args("Game.Wave", &[wave.to_string()]),
+    });
+    for &id in npc_ids {
+        args.push(npc_name(id as i32));
+    }
+    text_args(&format!("Game.InvasionWave_Type{}", npc_ids.len()), &args)
+}
+
 /// `Lang.mp[i]` (`Lang.cs:490`): `LegacyMultiplayer.{i}`.
 pub fn mp(i: usize) -> String {
     text(&format!("LegacyMultiplayer.{i}"))

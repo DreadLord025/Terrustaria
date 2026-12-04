@@ -415,8 +415,32 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
                 .iter()
                 .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind));
         if crate::world_events::update_time_cultist(&mut app.world_events, day_rate, any_danger) {
-            // The ritual window opened — the spawn rides the caller's
-            // floor/LOS gates (S1-F-14's TrySpawning predicate contract).
+            // `CultistRitual.UpdateTime` (`CultistRitual.cs:37-47`): the
+            // window just re-armed `recheck`; only the NON-danger arm calls
+            // `TrySpawning(Main.dungeonX, Main.dungeonY)`.
+            if !any_danger {
+                let players: Vec<(bool, f32, f32, f32, f32)> = app
+                    .player
+                    .as_ref()
+                    .map(|p| {
+                        vec![(true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)]
+                    })
+                    .unwrap_or_default();
+                let gates = crate::world_events::CultistGates {
+                    delay: app.world_events.cultist_delay,
+                    hard_mode: world.hard_mode,
+                    downed_golem: world.downed_golem,
+                    downed_skeletron: world.downed_skeletron,
+                };
+                if let Some(tablet) = crate::world_events::try_spawning_cultist(
+                    world,
+                    &app.npcs,
+                    &players,
+                    gates,
+                ) {
+                    app.npcs.push(tablet);
+                }
+            }
         }
         // `BirthdayParty.UpdateTime` (`BirthdayParty.cs:183-219`): the
         // `_wasCelebrating` edge + the celebrating-roster prune. The edge

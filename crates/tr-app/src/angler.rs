@@ -157,6 +157,7 @@ pub fn angler_quest_swap(gates: &QuestGates, rng: &mut UnifiedRandom) -> u16 {
 pub fn angler_reward(
     quests_done: i32,
     hard_mode: bool,
+    expert_mode: bool,
     quest_item: u16,
     price_adjustment: f32,
     owned_ids: &[u16],
@@ -167,7 +168,7 @@ pub fn angler_reward(
     let mut lines = Vec::new();
     reward_main(quests_done, hard_mode, quest_item, reduction, owned_ids, rng, &mut lines);
     reward_decoration(quests_done, reduction, rng, &mut lines);
-    reward_money(quests_done, hard_mode, rng, &mut lines);
+    reward_money(quests_done, hard_mode, expert_mode, rng, &mut lines);
     reward_bait(quests_done, reduction, rng, &mut lines);
     lines
 }
@@ -196,11 +197,12 @@ fn reward_main(
     let picked = if let Some(mile) = item {
         Some((mile, 1u32))
     } else {
-        // `:56345-56354`: the 2451 quest-fish row (the Jellyfish) splits
-        // 5303/5302 — the C# gates on `questItemType == 2451` FIRST, so the
-        // `Next(2)` draws happen only for that fish.
+        // `:56345-56354`: the 2451 quest-fish row (the Jellyfish). The
+        // hardmode arm is UNCONDITIONAL (always `SetDefaults(5303/5302)` and
+        // exactly one `Next(2)` draw, I10-2); the classic arm keeps its
+        // `Next(2) == 0` gate before the reward draw.
         let mut picked = None;
-        if quest_item == 2451 && hard_mode && rng.next_max(2) == 0 {
+        if quest_item == 2451 && hard_mode {
             picked = Some((if rng.next_max(2) == 0 { 5303 } else { 5302 }, 1));
         } else if quest_item == 2451 && !hard_mode && rng.next_max(2) == 0 {
             picked = Some((if rng.next_max(2) == 0 { 5303 } else { 5302 }, 1));
@@ -361,12 +363,18 @@ fn reward_decoration(
 fn reward_money(
     quests_done: i32,
     hard_mode: bool,
+    expert_mode: bool,
     rng: &mut UnifiedRandom,
     lines: &mut Vec<RewardLine>,
 ) {
     // `Main.rand.Next(50, 201)` (`Player.cs:56545`).
-    let mut num = (((quests_done + 50) / 2 * rng.next_range(50, 201)) as f32 * 0.015) as i32;
+    let raw = (((quests_done + 50) / 2 * rng.next_range(50, 201)) as f32) * 0.015f32;
+    // `(int)((double)(int)raw * 1.5)` — truncate, widen, multiply, truncate.
+    let mut num = (raw as i32 as f64 * 1.5) as i32;
     if hard_mode {
+        num *= 2;
+    }
+    if expert_mode {
         num *= 2;
     }
     if num > 100 {
@@ -524,13 +532,13 @@ mod tests {
     fn the_reward_milestones_hand_their_rows() {
         for (done, id) in [(5, 2428), (10, 2367), (15, 2368), (20, 2369), (25, 3031), (30, 2294)] {
             // The milestone rows draw nothing — any stream yields the row.
-            let lines = angler_reward(done, false, 0, 1.0, &[], &mut UnifiedRandom::new(99));
+            let lines = angler_reward(done, false, false, 0, 1.0, &[], &mut UnifiedRandom::new(99));
             assert_eq!(lines[0].item, id, "the {done}-quest milestone");
         }
         // The 2417 toy row drags 2418 + 2419.
         let mut saw = false;
         for seed in 0..400i32 {
-            let lines = angler_reward(3, false, 0, 1.0, &[], &mut UnifiedRandom::new(seed + 1));
+            let lines = angler_reward(3, false, false, 0, 1.0, &[], &mut UnifiedRandom::new(seed + 1));
             if lines.iter().any(|l| l.item == 2417) {
                 saw = true;
                 assert!(lines.iter().any(|l| l.item == 2418), "the toy's pair");
@@ -547,7 +555,7 @@ mod tests {
     #[test]
     fn the_reward_money_clamps_into_the_coin_ranges() {
         for seed in 0..80i32 {
-            let lines = angler_reward(10, false, 0, 1.0, &[], &mut UnifiedRandom::new(seed + 1));
+            let lines = angler_reward(10, false, false, 0, 1.0, &[], &mut UnifiedRandom::new(seed + 1));
             let money = lines.iter().find(|l| l.item == 72 || l.item == 73).expect("a coin");
             if money.item == 72 {
                 assert!(money.stack >= 1 && money.stack <= 99, "the silver stack");
@@ -555,7 +563,7 @@ mod tests {
                 assert!(money.stack >= 1 && money.stack <= 10, "the gold stack");
             }
         }
-        let lines = angler_reward(10, true, 0, 1.0, &[], &mut UnifiedRandom::new(3));
+        let lines = angler_reward(10, true, false, 0, 1.0, &[], &mut UnifiedRandom::new(3));
         assert!(
             lines.iter().any(|l| l.item == 72 || l.item == 73),
             "the hardmode roll still lands a coin"
@@ -567,7 +575,7 @@ mod tests {
     #[test]
     fn the_reward_bait_carries_a_known_bait_row() {
         for seed in 0..80i32 {
-            let lines = angler_reward(10, false, 0, 1.0, &[], &mut UnifiedRandom::new(seed + 1));
+            let lines = angler_reward(10, false, false, 0, 1.0, &[], &mut UnifiedRandom::new(seed + 1));
             if let Some(bait) = lines.iter().find(|l| matches!(l.item, 2674 | 2675 | 2676)) {
                 assert!(bait.stack >= 1 && bait.stack <= 7, "the bait stack {bait:?}");
             }
@@ -584,6 +592,71 @@ mod tests {
         assert!(pool.iter().all(|v| !matches!(v, 2373 | 2374 | 2375)), "the 3721 family");
         remove_acc_options(&mut pool, 5140);
         assert!(!pool.contains(&5139), "the 5140 family");
+    }
+
+    /// I10-2 — hardmode quest fish 2451 ALWAYS grants 5303/5302 and draws
+    /// exactly one `Next(2)` (`Player.cs:56345-56349`), independent of the
+    /// first draw's value.
+    #[test]
+    fn i10_2_hardmode_jellyfish_always_pays_the_5302_or_5303() {
+        // A seed whose first Next(2) is 1 — the old gate would fall through.
+        let seed = (0..10_000i32)
+            .find(|s| UnifiedRandom::new(*s).next_max(2) == 1)
+            .expect("a Next(2)==1 seed");
+        let lines = angler_reward(
+            0,
+            true,
+            false,
+            2451,
+            1.0,
+            &[],
+            &mut UnifiedRandom::new(seed),
+        );
+        assert!(
+            matches!(lines.first().map(|l| l.item), Some(5302 | 5303)),
+            "the hardmode 2451 arm is unconditional: {:?}",
+            lines.first().map(|l| l.item)
+        );
+        // And the classic arm keeps the 50 % gate (a 1 draw falls through).
+        let lines = angler_reward(
+            0,
+            false,
+            false,
+            2451,
+            1.0,
+            &[],
+            &mut UnifiedRandom::new(seed),
+        );
+        assert!(
+            !matches!(lines.first().map(|l| l.item), Some(5302 | 5303)),
+            "the classic arm is gated"
+        );
+    }
+
+    /// I10-3 — the money formula: truncate, ×1.5, truncate, then ×2 per
+    /// hardmode/expert (`Player.cs:56546-56554`). `Next(50,201) == 200`
+    /// with questsDone 0 gives 75 → 112 → one gold coin.
+    #[test]
+    fn i10_3_the_money_reward_applies_the_one_and_a_half_and_expert_doubles() {
+        let seed = (0..20_000i32)
+            .find(|s| UnifiedRandom::new(*s).next_range(50, 201) == 200)
+            .expect("a 200 roll seed");
+        let mut lines = Vec::new();
+        reward_money(0, false, false, &mut UnifiedRandom::new(seed), &mut lines);
+        assert_eq!(lines[0].item, 73, "1.5x crosses the gold threshold");
+        assert_eq!(lines[0].stack, 1);
+        // Expert doubles 112 → 224 → 2 gold.
+        let mut lines = Vec::new();
+        reward_money(0, false, true, &mut UnifiedRandom::new(seed), &mut lines);
+        assert_eq!(lines[0].item, 73);
+        assert_eq!(lines[0].stack, 2);
+        // Hardmode doubles too.
+        let mut lines = Vec::new();
+        reward_money(0, true, false, &mut UnifiedRandom::new(seed), &mut lines);
+        assert_eq!(lines[0].stack, 2);
+        // Without the 1.5 the same roll would be 75 silver — the regression
+        // witness: 75 ≤ 100 must NOT be the silver branch's 75 after 1.5.
+        assert_ne!(lines[0].item, 72);
     }
 }
 

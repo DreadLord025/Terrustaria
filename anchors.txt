@@ -3183,3 +3183,13 @@ crates/tr-core/src/worldgen/dungeon.rs|fn reversal_guard_accepts|a-dungeon-p1 re
 crates/tr-app/src/player.rs|pub(crate) enum HurtSource|F2-3 - the shimmer dodge source (Player.AllowShimmerDodge, Player.cs:38749-38773)
 crates/tr-app/src/player.rs|if crate::id_tables::immunity_counter(cooldown_counter) && self.consume_solar_flare()|F2-1 - the Solar Flare `Sets.Counter` consume gate (Player.cs:38305)
 crates/tr-app/src/player.rs|let endurance_factor = (1.0f32 - self.endurance) as f64|F2-2 - the C# double `num2` through the endurance step (Player.cs:38247/:38304)
+crates/tr-app/src/world_events.rs|fn try_spawning_cultist|I9-3 - CultistRitual.TrySpawning/CheckRitual/CheckFloor: the 437 tablet respawns after a kill (gates: delay/hardmode/Golem/Skeletron, PlayerLOS, 4-column floor)
+crates/tr-app/src/world_sim/lunar.rs|pub fn message_lunar_apocalypse|I9-5/7/8 - pillar messages Lang.misc[43+down] and impending doom Lang.misc[52] in ChatColors.BossOrEvent/World; TriggerLunarApocalypse broadcasts MessageLunarApocalypse
+crates/tr-app/src/world_sim/clock.rs|pub(crate) fn broadcast_night_boss_events|I9-15/16 - the natural EoC spawnEye and mech spawnHardBoss night rolls (misc[9]/misc[28..30]/misc[108]) and the time>4860 spawns
+crates/tr-app/src/world_sim/clock.rs|pub(crate) fn begin_pumpkin_moon|I9-18 - moon-start invasionProgress reset + Lang.GetInvasionWaveText wave-1 broadcast
+crates/tr-core/src/world.rs|pub struct MoonEventTick|I9-19 - moon wave text (Lang.GetInvasionWaveText) + ReportInvasionProgress payload per wave/kill
+crates/tr-app/src/world_sim/editing/doors.rs|t.kind == 466|I9-21 - the Eternia Crystal Stand click shortens the DD2 wave break (is_stand_active/attempt_skip_wait_time)
+crates/tr-app/src/npc_ai_pillar.rs|fn stardust_mark_tree|I9-24 - the Stardust 540 mark tree and Vortex 579/578 ritual/window attacks
+crates/tr-core/src/world.rs|self.cultist_delay = 86400;|I9-27 - a new world starts at CultistRitual.delayStart (86400)
+crates/tr-app/src/bestiary.rs|pub fn completion_percent_world|I10-1 - the gate dispatcher drives completion percent, card hover and the Zoologist/BOOK_WORM gates
+crates/tr-app/src/angler.rs|fn reward_money|I10-3 - the angler money formula truncates then x1.5 then x2 hardmode/expert

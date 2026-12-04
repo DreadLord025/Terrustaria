@@ -5241,6 +5241,14 @@ pub struct Npc {
     /// spawns the 519 at the truncated position with the launch
     /// velocity (`:39379`).
     pub wants_solar_goop: Option<(f32, f32, f32, f32)>,
+    /// The 422 Vortex arm's 579/578 spawn request (`npc_ai_pillar`).
+    pub wants_vortex_shot: Option<crate::npc_ai_pillar::VortexShotSpawn>,
+    /// The 493 Stardust tower's 540 mark tree (`npc_ai_pillar`); the
+    /// worm-side `wants_stardust_mark` bool above is a different machine.
+    pub wants_stardust_mark_tree: Option<crate::npc_ai_pillar::StardustMarkRequest>,
+    /// The per-tick `NPC.CountNPCS` roster counts the pillar arms read;
+    /// stamped by the sim before the slot loop.
+    pub pillar_roster: crate::npc_ai_pillar::PillarRoster,
     /// `NPC.difficulty` (`NPC.cs:6249`) вЂ” the strength the spawn-time
     /// `ScaleStats` sampled (`Main.Difficulty`, the Journey slider's
     /// override included). The port's stats are kind-level constants, so
@@ -7015,6 +7023,9 @@ impl Npc {
             wants_drama_explosion: Vec::new(),
             wants_solar_flare: None,
             wants_solar_goop: None,
+            wants_vortex_shot: None,
+            wants_stardust_mark_tree: None,
+            pillar_roster: crate::npc_ai_pillar::PillarRoster::default(),
             difficulty_scaled: false,
             difficulty_damage: None,
             difficulty_kb: None,
@@ -31149,12 +31160,16 @@ impl Npc {
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         let mut fx = crate::npc_ai_pillar::PillarEffects::default();
+        let ctx = crate::npc_ai_pillar::PillarCtx {
+            roster: self.pillar_roster,
+            ..crate::npc_ai_pillar::PillarCtx::classic(0)
+        };
         crate::npc_ai_pillar::pillar_ai_step(
             self,
             world,
             player,
             rng,
-            &crate::npc_ai_pillar::PillarCtx::classic(0),
+            &ctx,
             &mut fx,
             dust,
             dust_ctx,
@@ -31191,6 +31206,12 @@ impl Npc {
                 goop.vx,
                 goop.vy,
             ));
+        }
+        if let Some(shot) = fx.vortex_shot {
+            self.wants_vortex_shot = Some(shot);
+        }
+        if let Some(mark) = fx.stardust_mark {
+            self.wants_stardust_mark_tree = Some(mark);
         }
         // `fx.dissolve_finished`: the module already wrote hp = 0 — the
         // death sweep's intercept passes through (ai[2] == 1) and the

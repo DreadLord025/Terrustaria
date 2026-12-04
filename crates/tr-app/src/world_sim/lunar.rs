@@ -40,6 +40,7 @@ pub fn trigger_lunar_apocalypse(
     world: &mut World,
     npcs: &mut Vec<Npc>,
     rng: &mut UnifiedRandom,
+    chat: &mut crate::chat::ChatMonitor,
 ) {
     let width = world.width;
     let span = width / 5;
@@ -87,35 +88,37 @@ pub fn trigger_lunar_apocalypse(
     world.tower_shield_vortex = shield_max;
     world.tower_shield_nebula = shield_max;
     world.tower_shield_stardust = shield_max;
+    // `WorldGen.cs:86690` — `MessageLunarApocalypse()` right after the flag
+    // writes (I9-8): the "Celestial creatures are invading!" line must not
+    // wait for the first tower death.
+    message_lunar_apocalypse(world, chat);
 }
 
 /// `WorldGen.MessageLunarApocalypse` (`WorldGen.cs:86778-86801`): the
-/// inactive-tower count picks the `Lang.misc[43 + num]` line — the port
-/// carries the four message strings.
-pub fn message_lunar_apocalypse(app: &mut App) {
-    let w = &app.world;
-    if !w.lunar_apocalypse_is_up {
+/// inactive-tower count picks the `Lang.misc[43 + num]` line in
+/// `ChatColors.BossOrEvent` (175, 75, 255) — 43 "Celestial creatures are
+/// invading!", 44 mind-numbing, 45 pain, 46 voices, 47 "The Moon Lord has
+/// awoken!".
+pub fn message_lunar_apocalypse(world: &World, chat: &mut crate::chat::ChatMonitor) {
+    if !world.lunar_apocalypse_is_up {
         return;
     }
     let mut down = 0;
     for active in [
-        w.tower_active_solar,
-        w.tower_active_vortex,
-        w.tower_active_nebula,
-        w.tower_active_stardust,
+        world.tower_active_solar,
+        world.tower_active_vortex,
+        world.tower_active_nebula,
+        world.tower_active_stardust,
     ] {
         if !active {
             down += 1;
         }
     }
-    let text = match down {
-        0 => "The celestial towers descend upon the land...",
-        1 => "One tower stands no more.",
-        2 => "Half the towers have fallen.",
-        3 => "One tower remains.",
-        _ => "The last tower wavers.",
-    };
-    crate::chat::broadcast_death_text(&mut app.chat, text, crate::chat::COLOR_COMMAND);
+    crate::chat::broadcast_death_text(
+        chat,
+        &crate::lang::misc(43 + down),
+        crate::chat::COLOR_BOSS_OR_EVENT,
+    );
 }
 
 /// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:86693-86748`): clear the
@@ -158,21 +161,21 @@ pub fn update_lunar_apocalypse(app: &mut App) {
     }
 }
 
-/// `WorldGen.StartImpendingDoom` (`WorldGen.cs:86750-86760`): the apocalypse
-/// ends and the countdown arms.
+/// `WorldGen.StartImpendingDoom` (`WorldGen.cs:86750-86761`): the apocalypse
+/// ends and the countdown arms; `Lang.misc[52]` ("Impending doom
+/// approaches...") broadcasts in `ChatColors.World` (50, 255, 130).
 ///
-/// Deviations: `GetRidOfCultists` (`:86763-86776`) targets the ritual kinds
-/// 437/438/439, which the port does not carry (its cultist is the
-/// tower-shaped `AncientCultist`) — the arm is constants-off; the net
-/// packet 103 is unmodelled.
+/// Deviations: `GetRidOfCultists` (`:86763-86776`) is the I9-9 follow-up
+/// (the port still needs the 437/438/379 sweep); the net packet 103 is
+/// unmodelled.
 pub fn start_impending_doom(app: &mut App, countdown: i32) {
     app.world.lunar_apocalypse_is_up = false;
     app.world.moon_lord_countdown = countdown;
     app.world.max_moon_lord_countdown = countdown;
     crate::chat::broadcast_death_text(
         &mut app.chat,
-        "The air is growing colder...",
-        crate::chat::COLOR_COMMAND,
+        &crate::lang::misc(52),
+        crate::chat::COLOR_WORLD,
     );
 }
 
@@ -342,5 +345,51 @@ mod tests {
         app.npcs.push(tower(NpcKind::MoonLordCore));
         update_lunar_apocalypse(&mut app);
         assert!(app.world.lunar_apocalypse_is_up, "the core holds the doom");
+    }
+
+    /// I9-8 — `TriggerLunarApocalypse` ends with `MessageLunarApocalypse()`
+    /// (`WorldGen.cs:86690`): the four pillars raise, then the 43 line
+    /// ("Celestial creatures are invading!") broadcasts in BossOrEvent.
+    #[test]
+    fn i9_8_the_trigger_broadcasts_the_first_pillar_message() {
+        let mut world = World::new("t".into(), 200, 200);
+        let mut npcs = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut chat = crate::chat::ChatMonitor::default();
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &mut rng, &mut chat);
+        assert!(world.lunar_apocalypse_is_up);
+        assert_eq!(
+            chat.messages.last().map(|m| (m.text.clone(), m.color)),
+            Some((crate::lang::misc(43), crate::chat::COLOR_BOSS_OR_EVENT)),
+            "the four-pillar line is Lang.misc[43] in BossOrEvent"
+        );
+    }
+
+    /// I9-5 — one down pillar shifts to `Lang.misc[44]`.
+    #[test]
+    fn i9_5_the_pillar_messages_are_the_localization_rows() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.lunar_apocalypse_is_up = true;
+        app.world.tower_active_solar = true;
+        app.world.tower_active_vortex = true;
+        app.world.tower_active_nebula = true;
+        app.world.tower_active_stardust = false;
+        message_lunar_apocalypse(&app.world, &mut app.chat);
+        let last = app.chat.messages.last().expect("a broadcast");
+        assert_eq!(last.text, crate::lang::misc(44));
+        assert_eq!(last.color, crate::chat::COLOR_BOSS_OR_EVENT);
+    }
+
+    /// I9-7 — `StartImpendingDoom` broadcasts `Lang.misc[52]` in
+    /// `ChatColors.World` (`WorldGen.cs:86756`), not the invented cold line.
+    #[test]
+    fn i9_7_impending_doom_uses_misc_52_and_world_colour() {
+        let mut app = flow_app(None, vec![], vec![]);
+        start_impending_doom(&mut app, NATURAL_COUNTDOWN);
+        let last = app.chat.messages.last().expect("a broadcast");
+        assert_eq!(last.text, crate::lang::misc(52));
+        assert_eq!(last.color, crate::chat::COLOR_WORLD);
+        assert_eq!(app.world.moon_lord_countdown, NATURAL_COUNTDOWN);
+        assert!(!app.world.lunar_apocalypse_is_up);
     }
 }
