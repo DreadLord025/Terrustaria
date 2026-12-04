@@ -57,6 +57,7 @@ mod mini_biomes;
 mod noise;
 mod not_the_bees;
 mod ocean;
+pub(crate) use ocean::place_lily_pad;
 mod passes1;
 mod passes2;
 pub mod pipeline;

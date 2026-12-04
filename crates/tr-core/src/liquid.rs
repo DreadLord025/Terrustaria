@@ -388,7 +388,9 @@ impl LiquidSystem {
     /// the runtime tile-placement + sound arm. The STRICT `generatingWorld`
     /// flag stays down (load is not generation), keeping the lava
     /// underground-desert strip (`Liquid.cs:1447`) and the dungeon re-type
-    /// (`:188`) inert. Both context flags drop back at `:764`.
+    /// (`:188`) inert. The gen-only context (strict flag / dungeon / shimmer
+    /// position) is reset explicitly here (`re_init` leaves the C# statics
+    /// alone), so a re-used instance cannot leak a generation pass into load.
     ///
     /// RNG: the settle draws the caller-pinned `world.frame_rng` (the port's
     /// `genRand` stand-in) ONLY through the `SquareTileFrame` reset rolls
@@ -401,8 +403,17 @@ impl LiquidSystem {
         self.re_init();
         // `:733` — the load context: the merge selector reads
         // `isGeneratingOrLoadingWorld`, the re-type reads the `waterLine`
-        // pin. `generating_world` stays down (load ≠ generation).
+        // pin. `generating_world` stays down (load ≠ generation). Reset the
+        // gen-only carry explicitly: `re_init` leaves the WorldGen/GenVars
+        // statics alone (C# `:83-102`), so a re-used instance must not leak a
+        // prior generation pass's `generatingWorld` / dungeon / shimmer
+        // context into this load (C3-1's strip + `ShimmerRemoveWater` would
+        // re-arm otherwise).
         self.generating = true;
+        self.generating_world = false;
+        self.remix_world_gen = false;
+        self.gen_dungeon = None;
+        self.gen_shimmer_position = None;
         self.gen_water_line = self.height;
         self.quick_water(world, rng, -1, -1);
         self.water_check(world, rng);
@@ -5904,6 +5915,24 @@ mod cworld_p1_liquid_tests {
             LiquidKind::Lava,
             "generation re-types the 7x7 strip"
         );
+    }
+
+    /// C3-1 latent-mine (review P2): a re-used instance must not carry a
+    /// generation pass's strict flag / dungeon / shimmer context into the
+    /// world-load settle.
+    #[test]
+    fn p2_settle_loaded_world_drops_the_generation_context() {
+        let mut w = World::new("load_reset".into(), 64, 64);
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.set_gen_settle_context(10, 20, true);
+        sys.set_gen_shimmer_position(Some((30, 30)));
+        let mut rng = crate::UnifiedRandom::new(0);
+        sys.settle_loaded_world(&mut w, &mut rng);
+        assert!(!sys.generating_world, "load drops generatingWorld");
+        assert!(!sys.remix_world_gen, "load drops the remix gen flag");
+        assert!(sys.gen_shimmer_position.is_none(), "no gen shimmer position");
+        assert!(sys.gen_dungeon.is_none(), "no gen dungeon context");
+        assert_eq!(sys.gen_water_line, sys.height, "the load pins waterLine");
     }
 }
 

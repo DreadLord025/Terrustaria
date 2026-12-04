@@ -94371,12 +94371,28 @@ matches the applied mutation.
   spread source and re-frames the converted cell. The port's solid-tile reframe
   lives in `framing::reframe_area(world, x, y, 1, true)` (the same seam the moss
   conversion arm uses), not `edit::square_tile_frame` — the latter is the
-  object/plant `TileFrameImportant` cascade and skips plain solids. The
-  worldgen/legacy `spread_grass` wrapper keeps the port's historical
+  object/plant `TileFrameImportant` cascade and skips plain solids. That seam
+  draws the variant-reset roll from `world.frame_rng`, while the C#
+  `SquareTileFrame` (`WorldGen.cs:81706-81713`) draws `WorldGen.genRand`; the
+  growth stream therefore does not consume those rolls (the pre-existing
+  frame_rng stand-in, now also on the runtime spread path). The worldgen/legacy
+  `spread_grass` wrapper keeps the port's historical
   `frame_important[grass] = true` write because the pinned `world_hash`
   constants depend on `frame_world` leaving generated grass frames alone; only
   the runtime coloured path omits the flag (C# never writes
-  `Main.tileFrameImportant` in `SpreadGrass`).
+  `Main.tileFrameImportant` in `SpreadGrass`). Every runtime spread call
+  (`update_world_grass_growth`, the moss arm, the mushroom 59→70 scan) now uses
+  the coloured path.
+- **C2-5 object placements use the real `PlaceTile` arms**: the `liquid > 32`
+  arms call `worldgen::place_lily_pad` (`PlaceLilyPad`, `:59086-59200` — depth
+  window 3..12, wall/soil/density gates, `Next(2)`+style frame rolls, pad on the
+  water-surface cell) and `underground_tail::place_cat_tail`
+  (`PlaceCatTail`, `:58629-58742`); the `78/380/579 → 3` arm calls
+  `overworld::place_flower_tile` (`PlaceTile` case 3, `:59507-59581` —
+  `IsFitToPlaceFlowerIn`, the planter-box style list + `Next(3)` multiples,
+  `frameX = style*18`). The 518/519 head arms now run `CheckLilyPad` / the
+  `CheckCatTail` + `Next(8)` + `GrowCatTail` chain rather than skipping the
+  tick.
 - **C2-1 (`PlantAlch`)**: `growth::herbs::plant_alch` is the runtime twin of the
   worldgen pass's `worldgen/surface.rs::plant_alch` (different RNG type:
   `UnifiedRandom` vs the pass `Rng`). The remix depth arm (`Main.remixWorld`) is
@@ -94385,8 +94401,12 @@ matches the applied mutation.
   strict `generatingWorld`. `LiquidSystem::set_generating` (used by every
   worldgen liquid pass) now arms `generating_world`; the world-LOAD settle sets
   `generating` directly and leaves `generating_world` down, so the strip is
-  load-silent. `gen_water_line` stays pinned at `maxTilesY` in the gen passes,
-  so the classic `waterLine` re-type stays inert (`C3-4`'s documented shape).
+  load-silent. `settle_loaded_world` also resets the gen-only carry explicitly
+  (`generating_world`, `remix_world_gen`, `gen_dungeon`, `gen_shimmer_position`)
+  because `re_init` leaves the C# WorldGen statics alone — a re-used instance
+  cannot leak a generation pass into load. `gen_water_line` stays pinned at
+  `maxTilesY` in the gen passes, so the classic `waterLine` re-type stays inert
+  (`C3-4`'s documented shape).
 - **C5-1/C5-2 (paint input)**: the Paintbrush/Roller/Scraper ride
   `controlUseItem` = the port's `mine_down` (not the right-button
   `place_down`); their `autoReuse: true` re-arms the swing on the same held

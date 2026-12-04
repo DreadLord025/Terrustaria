@@ -893,7 +893,10 @@ fn overworld_mushroom_growth(
             let _ = crate::growth::try_growing_tree_by_type(world, 5, i, j, rng);
         }
     }
-    // The 3×3 mud→mushroom-grass scan (`:74731-74745`).
+    // The 3×3 mud→mushroom-grass scan (`:74729-74745`). `color5` is the
+    // growth cell's colour cache (`:74730`); the converted cell takes it and
+    // re-frames (`:74740`).
+    let color = grass::block_color_at(world, i, j);
     for num23 in min_i..max_i {
         for num24 in min_j..max_j {
             if (i != num23 || j != num24)
@@ -901,7 +904,7 @@ fn overworld_mushroom_growth(
                     .tile(num23, num24)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                spread_grass(world, num23, num24, 59, 70);
+                grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng);
             }
         }
     }
@@ -1000,10 +1003,38 @@ pub fn update_world_overground_tile_ts(
     let liquid_now = world.tile(x, y).map(|t| t.liquid).unwrap_or(0);
 
     // `:72158-72214`: the 518/519 / liquid>32 / nactive if-else chain.
-    if matches!(kind_now, 518 | 519) {
-        // C2-5: the 518 `CheckLilyPad` / 519 `CheckCatTail` self-check arms are
-        // the lily/cattail lane and are not ported here (no draws). The
-        // `liquid > 32` arm below must not catch them (the C# `else if`).
+    if kind_now == 518 {
+        // `:72160-72171`: the lily-pad self-check. Kill when the cell dried,
+        // when the water is deep and the cell above is solid, or when the
+        // cell above is a wet active tile; else `CheckLilyPad`.
+        let solid_above = crate::edit::solid_tile(world, x, y - 1);
+        let above = world.tile(x, y - 1).copied().unwrap_or_default();
+        if liquid_now == 0
+            || (liquid_now / 16 >= 9 && solid_above)
+            || (above.liquid > 0 && above.active())
+        {
+            let _ = crate::edit::kill_tile(world, x, y, false, rng);
+        } else {
+            // `WorldGen.CheckLilyPad` (`:59203-59310`): the raw-table solid
+            // closure is the C# `tileSolid`/`solidTop` walk. The growth path
+            // has no loot queue — the record is dropped (the growth-kill
+            // convention).
+            let _ = crate::edit::check_lily_pad(
+                world,
+                x,
+                y,
+                |k| crate::tiledata::TILE_SOLID.has(k),
+                rng,
+            );
+        }
+    } else if kind_now == 519 {
+        // `:72173-72180`: `CheckCatTail`, then (still active) a `Next(8)`
+        // roll runs one `GrowCatTail` step and a second validity sweep.
+        check_cat_tail(world, x, y, rng);
+        if world.tile(x, y).is_some_and(|t| t.active()) && rng.next_max(8) == 0 {
+            grow_cat_tail(world, x, y, rng);
+            check_cat_tail(world, x, y, rng);
+        }
     } else if liquid_now > 32 {
         // `:72182-72214`: the liquid arm.
         if active_now {
@@ -1019,11 +1050,16 @@ pub fn update_world_overground_tile_ts(
                 overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng);
             }
         } else if rng.next_max(600) == 0 {
-            // `:72199-72205`: the lily pad 518.
-            crate::edit::place_tile(world, x, y, 518);
+            // `:72199-72205`: `PlaceTile(i, j, 518)` → `PlaceLilyPad`
+            // (`:59631-59638`, `:59086-59200`): the depth/wall/density
+            // validation, the `Next(2)`+style frame rolls and the pad on the
+            // water-surface cell (not the pick cell).
+            let _ = crate::worldgen::place_lily_pad(world, x, y, rng);
         } else if rng.next_max(600) == 0 {
-            // `:72207-72213`: the cattail 519.
-            crate::edit::place_tile(world, x, y, 519);
+            // `:72207-72213`: `PlaceTile(i, j, 519)` → `PlaceCatTail`
+            // (`:58629-58742`): the column/depth/wall validation and the
+            // stalk on the ground cell.
+            let _ = underground_tail::place_cat_tail(world, x, y);
         }
     } else if active_now && !inactive {
         // ---- The `nactive` block (`:72216-72470`) ----
@@ -1149,10 +1185,13 @@ pub fn update_world_overground_tile_ts(
                 grow_pumpkin(world, x, y);
             }
         } else if matches!(kind_now, 78 | 380 | 579) {
-            // `:72344-72354`: the free cell above becomes plain grass 3.
+            // `:72344-72354`: the free cell above takes `PlaceTile(i, num3, 3)`
+            // (`:59507-59581`): `IsFitToPlaceFlowerIn` (the pot is directly
+            // below, so the 78/380/579 planter arm), the `NextFromList` style
+            // (+`Next(3)` multiples) and `frameX = style*18`.
             let above = (y - 1).max(10);
             if !world.tile(x, above).is_some_and(|t| t.active()) && rng.next_max(2) == 0 {
-                crate::edit::place_tile(world, x, above, 3);
+                overworld::place_flower_tile(world, x, above, 3, rng);
             }
         }
         // The grass-growth pass (:72355-72370) — `TileID.Sets.SpreadOverground`.
@@ -2725,29 +2764,45 @@ pub(super) mod tests {
     /// 110 -> 113 bloom conversions.
     #[test]
     fn c2_5_the_overground_liquid_tight_leaf_and_bloom_arms() {
-        // (1) liquid > 32 on an inactive cell: two Next(600) draws place a
-        // lily pad (518) or cattail (519).
-        let mut base = World::new("liquid".into(), 1000, 300);
-        base.world_surface = 100.0;
-        base.rock_layer = 160.0;
+        // (1) liquid > 32 on an inactive water cell: the two Next(600) draws
+        // run `PlaceLilyPad` (pad on the water-surface cell) or `PlaceCatTail`
+        // (stalk on the ground cell). The column is valid for BOTH: a 6-deep
+        // water column over grass 2 (lily depth 3..12, cattail depth 2..7).
+        let mut base = World::new("liquid".into(), 1000, 200);
+        base.world_surface = 50.0;
+        base.rock_layer = 80.0;
+        for y in 100..=105 {
+            let i = base.index(500, y);
+            base.tiles[i].liquid = 255;
+        }
+        let floor = base.index(500, 106);
+        base.tiles[floor] = Tile {
+            kind: 2,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
         base.compute_column_surface();
-        let i = base.index(500, 200);
-        base.tiles[i].liquid = 200;
-        let mut placed = None;
-        for seed in 0..40_000u64 {
+        base.compute_chunks();
+        let mut saw_lily = false;
+        let mut saw_stalk = false;
+        for seed in 0..5000u64 {
             let mut w = base.clone();
             let mut rng = UnifiedRandom::new(seed as i32);
-            update_world_overground_tile(&mut w, 500, 200, true, false, 0.0, 0.0, &mut rng);
-            if let Some(kind) = w.tile(500, 200).map(|t| t.kind) {
-                if kind == 518 || kind == 519 {
-                    placed = Some(kind);
-                    break;
-                }
+            update_world_overground_tile(&mut w, 500, 103, true, false, 0.0, 0.0, &mut rng);
+            if w.tile(500, 100).map(|t| t.kind) == Some(518) {
+                saw_lily = true;
+            }
+            if w.tile(500, 105).map(|t| t.kind) == Some(519) {
+                saw_stalk = true;
+            }
+            if saw_lily && saw_stalk {
+                break;
             }
         }
+        assert!(saw_lily, "the liquid>32 arm placed a lily pad 518 on the surface");
         assert!(
-            placed.is_some(),
-            "the inactive liquid>32 arm placed a lily/cattail"
+            saw_stalk,
+            "the liquid>32 arm placed a cattail 519 on the ground cell"
         );
 
         // (2) 147 -> PlaceTight (165 on the free cell below).
@@ -2837,32 +2892,50 @@ pub(super) mod tests {
             set_wall(&mut w, 102, 65, 69);
             w
         }
-        // Underground: the air pick's wall arms convert a neighbour.
-        let mut converted = false;
+        // Underground: the air pick's wall arms convert a NEIGHBOUR (the pick
+        // cell itself carries the corruption wall 69 and must be excluded —
+        // otherwise the predicate is satisfied before any arm runs).
+        let converted = |w: &World| {
+            (96..110).any(|x| {
+                (60..70).any(|y| {
+                    (x, y) != (102, 65)
+                        && w.tile(x, y).is_some_and(|t| t.wall != 63)
+                })
+            })
+        };
+        let mut converted_by_arm = false;
         for seed in 0..200u64 {
             let mut w = fixture();
             let mut rng = UnifiedRandom::new(seed as i32);
             update_world_underground_tile(&mut w, 102, 65, 3, true, true, false, &mut rng);
-            if (96..110).any(|x| (60..70).any(|y| w.tile(x, y).is_some_and(|t| t.wall != 63))) {
-                converted = true;
+            assert_eq!(w.tile(102, 65).map(|t| t.wall), Some(69), "the pick wall is untouched");
+            if converted(&w) {
+                converted_by_arm = true;
                 break;
             }
         }
-        assert!(converted, "the underground air pick spread the evil wall");
+        assert!(
+            converted_by_arm,
+            "the underground air pick spread the evil wall to a neighbour"
+        );
 
         // Overground: same fixture, the overground dispatcher.
-        let mut converted = false;
+        let mut converted_by_arm = false;
         for seed in 0..200u64 {
             let mut w = fixture();
             w.allowed_to_spread_infections = true;
             let mut rng = UnifiedRandom::new(seed as i32);
             update_world_overground_tile(&mut w, 102, 65, true, false, 0.0, 0.0, &mut rng);
-            if (96..110).any(|x| (60..70).any(|y| w.tile(x, y).is_some_and(|t| t.wall != 63))) {
-                converted = true;
+            assert_eq!(w.tile(102, 65).map(|t| t.wall), Some(69), "the pick wall is untouched");
+            if converted(&w) {
+                converted_by_arm = true;
                 break;
             }
         }
-        assert!(converted, "the overground air pick spread the evil wall");
+        assert!(
+            converted_by_arm,
+            "the overground air pick spread the evil wall to a neighbour"
+        );
     }
 
 }
