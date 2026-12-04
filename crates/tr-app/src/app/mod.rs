@@ -4607,6 +4607,11 @@ impl App {
             // (`:368-373`); no re-list. The back target rode in from the
             // opener (null from the menu row).
             FrontScreen::WorkshopHub(_) => {}
+            // `AWorkshopPublishInfoState` has no `OnActivate` override: the
+            // ctor's `OnInitialize` (`:75-99`) builds the whole form and
+            // `SetDefaultOptions` (`:101-111`) imports the found-entry state;
+            // the data object + back target rode in from the list click. K9-6.
+            FrontScreen::WorkshopPublishInfo { .. } => {}
         }
         self.park_menu();
         self.front = Some(front);

@@ -1852,6 +1852,14 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Workshop/HubPublishResourcepacks",
         "UI/Workshop/HubPublishWorlds",
         "UI/Workshop/Publish",
+        // W4-d86: the publish-info form's list/preview/publicity sheets
+        // (`AWorkshopPublishInfoState.cs:147/157/316/383`,
+        // `GroupOptionButton.cs:126-128`). K9-6.
+        "UI/Workshop/ListBackground",
+        "UI/Workshop/DefaultPreviewImage",
+        "UI/Workshop/PublicityPublic",
+        "UI/Workshop/PublicityFriendsOnly",
+        "UI/Workshop/PublicityPrivate",
         // `TextureAssets.Extra[243]` — the Steam-workshop badge
         // (`UIWorkshopImportWorldListItem.cs:63/:168`, `UIResourcePack.cs:104`).
         "Extra_243",
@@ -4398,6 +4406,16 @@ pub struct Lookups {
     /// `TextureAssets.Extra[243]` — the Steam-workshop badge the import rows
     /// draw top-right (`UIWorkshopImportWorldListItem.cs:63/:168`).
     pub workshop_icon: Option<tr_render::SheetRect>,
+    /// `UI/Workshop/ListBackground` — the publish-info form's `UISlicedImage`
+    /// list backing (`AWorkshopPublishInfoState.cs:316-321`, slice 4). K9-6.
+    pub workshop_list_background: Option<tr_render::SheetRect>,
+    /// `UI/Workshop/DefaultPreviewImage` — the preview plate's default image
+    /// (`AWorkshopPublishInfoState.cs:147`). K9-6.
+    pub workshop_default_preview: Option<tr_render::SheetRect>,
+    /// `UI/Workshop/PublicityPublic` / `FriendsOnly` / `Private` — the three
+    /// publicity radio icons (`AWorkshopPublishInfoState.cs:383`, array
+    /// order Public, FriendsOnly, Private). K9-6.
+    pub workshop_publicity_icons: [Option<tr_render::SheetRect>; 3],
     /// `UI/TexturePackButtons` — the 2x2 toggle/order button frames
     /// (`UIResourcePackSelectionMenu.cs:136-137`, `:187-188`).
     pub texture_pack_buttons: Option<tr_render::SheetRect>,
@@ -5597,6 +5615,18 @@ atlas.sheet("NPC_442").copied(),
             .map(|n| atlas.sheet(n).copied()),
             workshop_publish_icon: atlas.sheet("UI/Workshop/Publish").copied(),
             workshop_icon: atlas.sheet("Extra_243").copied(),
+            workshop_list_background: atlas
+                .sheet("UI/Workshop/ListBackground")
+                .copied(),
+            workshop_default_preview: atlas
+                .sheet("UI/Workshop/DefaultPreviewImage")
+                .copied(),
+            workshop_publicity_icons: [
+                "UI/Workshop/PublicityPublic",
+                "UI/Workshop/PublicityFriendsOnly",
+                "UI/Workshop/PublicityPrivate",
+            ]
+            .map(|n| atlas.sheet(n).copied()),
             texture_pack_buttons: atlas.sheet("UI/TexturePackButtons").copied(),
             default_pack_icon: atlas.sheet("UI/DefaultResourcePackIcon").copied(),
             cc_hair_style: atlas.sheet("UI/CharCreation/HairStyle_Hair").copied(),

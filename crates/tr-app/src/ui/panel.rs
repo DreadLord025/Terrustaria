@@ -177,10 +177,23 @@ pub fn draw_settings_panel(
     }
 }
 
+/// `UIScrollbar.SetView`'s first line (`UIScrollbar.cs:72-78`):
+/// `viewSize = MathHelper.Clamp(viewSize, 0f, maxViewSize)`. XNA's clamp is
+/// `Math.Max(min, Math.Min(max, value))`, so a non-positive `maxViewSize`
+/// yields 0 (never NaN/negative). The port reproduces it for every consumer:
+/// without it a list whose content is shorter than the viewport (the default
+/// resource-pack lists) passes `view = 597, max = 102` and the handle grows to
+/// ~5.8x the bar; `0/0` would be NaN. K9-1.
+pub fn clamp_view(view: f32, max_view: f32) -> (f32, f32) {
+    let max_view = max_view.max(0.0);
+    (view.min(max_view).max(0.0), max_view)
+}
+
 /// `UIScrollbar.GetHandleRectangle` (`UIScrollbar.cs:85-94`) at an arbitrary
 /// `_viewPosition` (`pos`): the outer bar rect and `(bar, handle)`. `view`/
-/// `max_view` are `_viewSize`/`_maxViewSize`. Width is 20 (`UIScrollbar.cs:59`);
-/// the inner rect drops the 5 px `PaddingTop`/`PaddingBottom` (`:68-69`).
+/// `max_view` are `_viewSize`/`_maxViewSize` **after** the `SetView` clamp
+/// ([`clamp_view`], `:74`). Width is 20 (`UIScrollbar.cs:59`); the inner rect
+/// drops the 5 px `PaddingTop`/`PaddingBottom` (`:68-69`).
 ///
 /// The handle travels while the list scrolls — the same rect is what
 /// `LeftMouseDown` hit-tests for the drag latch (`:131-135`) and what the draw
@@ -198,7 +211,8 @@ pub fn scrollbar_rects_at(
         rect[2].trunc(),
         rect[3].trunc(),
     ];
-    let (mut view, mut max_view) = (view, max_view);
+    // `SetView` clamps before the draw reads `_viewSize` (`:72-78`). K9-1.
+    let (mut view, mut max_view) = clamp_view(view, max_view);
     if max_view == 0.0 && view == 0.0 {
         // `UIScrollbar.cs:88-92`.
         view = 1.0;
@@ -262,7 +276,10 @@ pub fn scrollbar_jump_value(
 }
 
 /// `UIScrollbar.CanScroll` (`UIScrollbar.cs:49`): `_maxViewSize != _viewSize`.
+/// The comparison runs on the **SetView-clamped** pair (`:72-78`) — a
+/// viewport taller than its content is not scrollable. K9-1.
 pub fn scrollbar_can_scroll(view: f32, max_view: f32) -> bool {
+    let (view, max_view) = clamp_view(view, max_view);
     max_view != view
 }
 
@@ -461,6 +478,28 @@ mod tests {
         assert!(!scrollbar_can_scroll(1.0, 1.0));
         assert!(scrollbar_can_scroll(1.0, 2.0));
         assert!(!scrollbar_can_scroll(0.0, 0.0));
+    }
+
+    /// K9-1: `SetView` clamps the viewport to the content before the handle
+    /// maths (`UIScrollbar.cs:72-78`). A list with 1 pack (content 102) in a
+    /// 597 px viewport used to draw a 3440 px handle; it must be full-height
+    /// (`inner + 7`), and `0/0` must never produce NaN.
+    #[test]
+    fn scrollbar_setview_clamps_the_view_to_the_content() {
+        let rect = [388.0, 220.0, 20.0, 597.0];
+        // View > content: the handle fills the bar (`inner = 587`, +7 = 594).
+        let (_, handle) = scrollbar_rects(rect, 597.0, 102.0);
+        assert_eq!(handle[3], 594.0, "the handle is full-height");
+        assert!(!scrollbar_can_scroll(597.0, 102.0), "no scroll when content fits");
+        // Zero packs: the source's 1/1 special case, a full-handle rect.
+        let (_, empty) = scrollbar_rects(rect, 0.0, 0.0);
+        assert_eq!(empty[3], 594.0);
+        assert!(empty.iter().all(|v| v.is_finite()), "no NaN rect");
+        // The clamp is XNA's: a negative max reads as 0, never negative.
+        assert_eq!(clamp_view(597.0, -5.0), (0.0, 0.0));
+        // The genuine overflow case is unchanged.
+        let (_, tall) = scrollbar_rects(rect, 300.0, 600.0);
+        assert_eq!(tall[3], (587.0f32 * 0.5).trunc() + 7.0);
     }
 
     #[test]

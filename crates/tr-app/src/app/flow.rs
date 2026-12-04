@@ -117,6 +117,14 @@ pub(crate) enum FrontScreen {
     /// (`:15`) — null from the menu row, so Back closes to `menuMode = 0`
     /// (`HandleBackButtonUsage`, `:329-339`).
     WorkshopHub(Box<ui::workshop_hub::HubState>),
+    /// W4-d86's `AWorkshopPublishInfoState<T>` (the two 46-line subclasses) —
+    /// the publish-info form `Publish` / a publish-row click opens. The
+    /// payload is the form's own data machine plus the parked select screen
+    /// (`_previousUIState`, `AWorkshopPublishInfoState.cs:23`). K9-6.
+    WorkshopPublishInfo {
+        state: Box<ui::workshop_publish_info::WorkshopPublishInfoState>,
+        back: Option<Box<FrontScreen>>,
+    },
 }
 
 /// The `UIWorldCreationAdvancedSecretSeedsList` payload — the shared
@@ -339,6 +347,21 @@ pub(crate) enum FlowClick {
     /// `Main.OpenResourcePacksMenu(this)` (`Main.cs:52371-52375`) — the
     /// pack-selection screen with the hub parked as its back target.
     HubOpenUsePacks,
+    /// `PublishButtonClick_ImportResourcePackToLocalFiles`
+    /// (`UIWorkshopPublishResourcePackListItem.cs:125-131`) /
+    /// `PublishButtonClick_ImportWorldToLocalFiles`
+    /// (`UIWorkshopPublishWorldListItem.cs:73-79`):
+    /// `SetState(new WorkshopPublishInfoStateFor*<T>(this, data))` — the
+    /// publish-info form opens over the live select screen. K9-6.
+    WorkshopPublishInfo(ui::workshop_publish_info::PublishedObjectKind, usize),
+    /// `HandleBackButtonUsage` of the form (`AWorkshopPublishInfoState.cs:
+    /// 592-601`): the parked select screen returns (menuMode 888), or the
+    /// menu closes when it is null. Silent. K9-6.
+    WorkshopPublishInfoBack,
+    /// `Click_Publish` → `GoToPublishConfirmation` (both subclasses
+    /// `:27-35`): the Steam publish is gated on `Workshop != null`; the
+    /// return to `_previousUIState` is unconditional. Silent. K9-6.
+    WorkshopPublishInfoPublish,
 }
 
 /// The harness's deterministic world-name composition seed (BUG-12):
@@ -552,6 +575,61 @@ pub(crate) fn next_flow_state(
         FlowClick::WorkshopHubBack => {
             let back = match &front {
                 Some(FrontScreen::WorkshopHub(state)) => state.back.as_deref().cloned(),
+                _ => None,
+            };
+            match back {
+                Some(target) => (Some(target), None, None),
+                None => (None, None, Some(P::Main)),
+            }
+        }
+        // `PublishButtonClick_Import*ToLocalFiles` (both list items): the
+        // form opens over the live select screen, which parks as
+        // `_previousUIState`. The two list states carry the clicked row; the
+        // form's data object is that row's display name
+        // (`GetPublishedObjectDisplayName`, subclasses `:18-25`). K9-6.
+        FlowClick::WorkshopPublishInfo(kind, row) => {
+            let (name, parked) = match &front {
+                Some(FrontScreen::WorkshopPublishPacks(state)) => (
+                    state
+                        .rows()
+                        .get(row)
+                        .map(|&i| state.packs.packs[i].name.clone())
+                        .unwrap_or_default(),
+                    front.clone(),
+                ),
+                Some(FrontScreen::WorkshopPublishWorlds(state)) => (
+                    state
+                        .worlds
+                        .get(row)
+                        .map(|w| w.name.clone())
+                        .unwrap_or_default(),
+                    front.clone(),
+                ),
+                _ => (String::new(), None),
+            };
+            let tags = ui::workshop_publish_info::supported_tags(kind);
+            let form = ui::workshop_publish_info::WorkshopPublishInfoState::new(
+                kind,
+                Some(name),
+                parked.is_some(),
+                tags,
+                None,
+            );
+            (
+                Some(FrontScreen::WorkshopPublishInfo {
+                    state: Box::new(form),
+                    back: parked.map(Box::new),
+                }),
+                None,
+                None,
+            )
+        }
+        // `HandleBackButtonUsage` (`:592-601`) / `GoToPublishConfirmation`
+        // (subclasses `:27-35`): both restore `_previousUIState` (menuMode
+        // 888); without one the menu closes (`menuMode = 0`). K9-6.
+        FlowClick::WorkshopPublishInfoBack | FlowClick::WorkshopPublishInfoPublish => {
+            let back = match &front {
+                Some(FrontScreen::WorkshopPublishInfo { back, .. }) => back.as_deref().cloned(),
                 _ => None,
             };
             match back {
@@ -1082,6 +1160,17 @@ impl FrontScreenBehaviours for FrontScreen {
                 // `UIWorkshopHub.Draw` (`:341-345`): the grid, the hover
                 // description, the title, Back/Logs.
                 ui::workshop_hub::draw(d.renderer, d.lookups, state, d.screen, d.mouse);
+            }
+            FrontScreen::WorkshopPublishInfo { state, .. } => {
+                // `AWorkshopPublishInfoState.DrawSelf` (`:759-763`, minus the
+                // gamepad snap points): the form's element tree.
+                ui::workshop_publish_info::draw_form(
+                    d.renderer,
+                    d.lookups,
+                    state,
+                    d.screen,
+                    d.mouse,
+                );
             }
             FrontScreen::Reports(state) => {
                 // `UIReportsPage.Draw` (`:226-230`, minus the gamepad snap
@@ -2149,13 +2238,14 @@ impl FrontScreenBehaviours for FrontScreen {
                         }) {
                             app.audio.play("Menu_Tick");
                         }
-                        let name = state.rows().get(row)
-                            .map(|&i| state.packs.packs[i].name.clone())
-                            .unwrap_or_default();
-                        app.front_hint = Some(format!(
-                            "Publishing \"{name}\" is not ported yet (no Steam Workshop)"
-                        ));
-                        None
+                        // `PublishButtonClick_ImportResourcePackToLocalFiles`
+                        // (`:125-131`): open the publish-info form over this
+                        // select screen (silent; the button's hover/tick 12
+                        // already fired). K9-6.
+                        Some(FlowClick::WorkshopPublishInfo(
+                            ui::workshop_publish_info::PublishedObjectKind::ResourcePack,
+                            row,
+                        ))
                     }
                     _ => None,
                 }
@@ -2198,13 +2288,12 @@ impl FrontScreenBehaviours for FrontScreen {
                         }) {
                             app.audio.play("Menu_Tick");
                         }
-                        let name = state.worlds.get(row)
-                            .map(|w| w.name.clone())
-                            .unwrap_or_default();
-                        app.front_hint = Some(format!(
-                            "Publishing \"{name}\" is not ported yet (no Steam Workshop)"
-                        ));
-                        None
+                        // `PublishButtonClick_ImportWorldToLocalFiles`
+                        // (`:73-79`): open the publish-info form (silent). K9-6.
+                        Some(FlowClick::WorkshopPublishInfo(
+                            ui::workshop_publish_info::PublishedObjectKind::World,
+                            row,
+                        ))
                     }
                     _ => None,
                 }
@@ -2273,12 +2362,15 @@ impl FrontScreenBehaviours for FrontScreen {
                 match ui::workshop_hub::click_at(&l, mouse) {
                     ui::workshop_hub::Click::Back => Some(FlowClick::WorkshopHubBack),
                     ui::workshop_hub::Click::Logs => {
-                        // `GoLogsClick` (`:295-300`): IssueReporterIndicator.
-                        // Hide + OpenReportsMenu — out of the d84 range.
+                        // `GoLogsClick` (`UIWorkshopHub.cs:295-300`):
+                        // `Main.IssueReporterIndicator.Hide()` then
+                        // `Main.OpenReportsMenu()`, sound 10. The reports page
+                        // is live (`reports.rs`); `open_reports` parks the hub
+                        // as its Back target exactly like `OpenReportsMenu`
+                        // parks the live `UIState`. K9-5.
                         app.audio.play("Menu_Open");
-                        app.front_hint = Some(
-                            "The Workshop logs page is not ported yet".to_string(),
-                        );
+                        app.issue_indicator.hide();
+                        app.open_reports();
                         None
                     }
                     ui::workshop_hub::Click::Button(ui::workshop_hub::BTN_IMPORT) => {
@@ -2294,6 +2386,57 @@ impl FrontScreenBehaviours for FrontScreen {
                         Some(FlowClick::HubOpenPublishPacks)
                     }
                     _ => None,
+                }
+            }
+            FrontScreen::WorkshopPublishInfo { .. } => {
+                // The trait method borrows `self`; the click handlers mutate
+                // the live form, so take the App's mutable front like the
+                // other workshop arms do.
+                let Some(FrontScreen::WorkshopPublishInfo { state, .. }) =
+                    app.front.as_mut()
+                else {
+                    return None;
+                };
+                // `AWorkshopPublishInfoState`'s handlers (`:473-489`,
+                // `:203-207`, `:587-633`). `GroupOptionButton.LeftMouseDown`
+                // (`GroupOptionButton.cs:253-256`) plays sound 12; the preview
+                // plate's `Click_SetPreviewImage` plays 10 (`:205`); Back and
+                // Publish are silent in the source (the generic cue arm below
+                // lists both as silent). K9-6.
+                let tag_count = state.tags.len();
+                let l = ui::workshop_publish_info::form_layout(screen, tag_count);
+                match ui::workshop_publish_info::click_at(&l, tag_count, state.scroll, mouse) {
+                    Some(ui::workshop_publish_info::FormClick::Back) => {
+                        Some(FlowClick::WorkshopPublishInfoBack)
+                    }
+                    Some(ui::workshop_publish_info::FormClick::Publish) => {
+                        Some(FlowClick::WorkshopPublishInfoPublish)
+                    }
+                    Some(ui::workshop_publish_info::FormClick::Preview) => {
+                        app.audio.play("Menu_Open");
+                        // `OpenFileDialogueToSelectPreviewImage` (`:680-691`)
+                        // is the excluded native picker: a null result changes
+                        // nothing (`:686`), so the data machine keeps its
+                        // current path/plate.
+                        state.set_preview_image(None, None);
+                        None
+                    }
+                    Some(ui::workshop_publish_info::FormClick::Publicity(i)) => {
+                        app.audio.play("Menu_Tick");
+                        state.click_publicity(
+                            ui::workshop_publish_info::PUBLICITY_OPTIONS[i].0,
+                        );
+                        None
+                    }
+                    Some(ui::workshop_publish_info::FormClick::Tag(i)) => {
+                        app.audio.play("Menu_Tick");
+                        state.click_tag(i);
+                        None
+                    }
+                    // The Steam terms page (`OpenURL`, `:267-276`) is the
+                    // excluded Steam half; the source plays no sound.
+                    Some(ui::workshop_publish_info::FormClick::Disclaimer) => None,
+                    None => None,
                 }
             }
         }
@@ -2916,6 +3059,11 @@ impl App {
                 wheel(&l, rows, 96.0, &mut state.scroll);
                 true
             }
+            Some(FrontScreen::WorkshopPublishInfo { state, .. }) => {
+                let l = ui::workshop_publish_info::form_layout(screen, state.tags.len());
+                ui::workshop_publish_info::wheel(&l, state, mouse, delta);
+                true
+            }
             _ => false,
         }
     }
@@ -3139,6 +3287,20 @@ impl App {
                 let l = ui::workshop_hub::layout(screen, title_w, sep_h);
                 ui::workshop_hub::hit_element(&l, self.front_pointer())
             }
+            FrontScreen::WorkshopPublishInfo { state, .. } => {
+                // Every form element is a `GroupOptionButton`/faded panel:
+                // its mouse-over plays 12 (`GroupOptionButton.cs:212-221`,
+                // `FadedMouseOver` `:610-615`). Identify by the same hit
+                // table the click uses; None off every element.
+                let l = ui::workshop_publish_info::form_layout(screen, state.tags.len());
+                ui::workshop_publish_info::click_at(
+                    &l,
+                    state.tags.len(),
+                    state.scroll,
+                    self.front_pointer(),
+                )
+                .map(|_| 1)
+            }
             _ => None,
         }
     }
@@ -3216,6 +3378,12 @@ impl App {
                     // played its own 12 in the creator's click arm; the state
                     // change itself is silent in C# (no generic 10).
                     | FlowClick::WorldAdvancedOpen
+                    // K9-6: `Publish` opens the form with no cue (the list
+                    // item's own button already played 12); the form's
+                    // Back/Publish handlers play nothing in the source.
+                    | FlowClick::WorkshopPublishInfo(_, _)
+                    | FlowClick::WorkshopPublishInfoBack
+                    | FlowClick::WorkshopPublishInfoPublish
             ) {
                 // no cue — the screen owns it
             } else if matches!(
@@ -4251,6 +4419,83 @@ pub(crate) mod front_flow_tests {
             next_flow_state(Some(parked_hub), None, None, FlowClick::WorkshopHubBack);
         assert_eq!(front, Some(FrontScreen::CharSelect));
         assert!(page.is_none());
+    }
+
+    /// K9-6: `PublishButtonClick_ImportWorldToLocalFiles`
+    /// (`UIWorkshopPublishWorldListItem.cs:73-79`) opens the publish-info
+    /// form over the live select screen; the form's Back/Publish restore the
+    /// exact select screen (`_previousUIState`, `AWorkshopPublishInfoState.cs:
+    /// 592-601` + subclass `:27-35`).
+    #[test]
+    fn the_publish_form_opens_over_the_select_screen_and_returns() {
+        let mut worlds = ui::workshop_publish::PublishWorldsState::default();
+        worlds.worlds = vec![world_entry("My World")];
+        let select = FrontScreen::WorkshopPublishWorlds(Box::new(worlds));
+        let (front, backup, page) = next_flow_state(
+            Some(select.clone()),
+            None,
+            None,
+            FlowClick::WorkshopPublishInfo(
+                ui::workshop_publish_info::PublishedObjectKind::World,
+                0,
+            ),
+        );
+        assert!(backup.is_none() && page.is_none());
+        let Some(FrontScreen::WorkshopPublishInfo { state, back }) = &front else {
+            panic!("the form opens: {front:?}");
+        };
+        assert_eq!(state.display_name(), "My World");
+        assert_eq!(state.tags.len(), ui::workshop_publish_info::WORLD_TAGS.len());
+        assert_eq!(state.option_publicity, ui::workshop_publish_info::WorkshopItemPublicSettingId::Public);
+        assert_eq!(back.as_deref(), Some(&select), "the select screen parks");
+        // Back restores the exact select screen (no OnActivate re-list).
+        let (restored, _, page) =
+            next_flow_state(front.clone(), None, None, FlowClick::WorkshopPublishInfoBack);
+        assert_eq!(restored, Some(select.clone()));
+        assert!(page.is_none());
+        // Publish returns the same target (the no-Steam gate drops only the
+        // Steam call; the C# return is unconditional).
+        let (restored, _, page) =
+            next_flow_state(front, None, None, FlowClick::WorkshopPublishInfoPublish);
+        assert_eq!(restored, Some(select));
+        assert!(page.is_none());
+        // A null previous state closes menuMode 0 (`:594-598`).
+        let orphan = FrontScreen::WorkshopPublishInfo {
+            state: Box::new(ui::workshop_publish_info::WorkshopPublishInfoState::new(
+                ui::workshop_publish_info::PublishedObjectKind::ResourcePack,
+                Some("Pack".into()),
+                false,
+                Vec::new(),
+                None,
+            )),
+            back: None,
+        };
+        let (front, _, page) =
+            next_flow_state(Some(orphan), None, None, FlowClick::WorkshopPublishInfoBack);
+        assert!(front.is_none());
+        assert_eq!(page, Some(P::Main));
+    }
+
+    /// K9-5: `GoLogsClick` (`UIWorkshopHub.cs:295-300`) hides the issue
+    /// indicator and opens `UIReportsPage` with the hub parked as Back.
+    #[test]
+    fn the_hub_logs_button_opens_the_reports_page() {
+        let hub = FrontScreen::WorkshopHub(Box::new(ui::workshop_hub::HubState::default()));
+        let mut app = flow_app(Some(hub.clone()), Vec::new(), Vec::new());
+        app.pointer.tick(300.0);
+        let (sw, sh) = app.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let title = crate::lang::text("UI.WorkshopHub");
+        let title_w = app.front_header_w(&title);
+        let sep_h = app.lookups.ui_separator.map_or(2.0, |s| s.height as f32);
+        let l = ui::workshop_hub::layout(screen, title_w, sep_h);
+        app.mouse_pos = Vec2::new(l.logs[0] + l.logs[2] * 0.5, l.logs[1] + l.logs[3] * 0.5);
+        app.handle_front_click();
+        let Some(FrontScreen::Reports(state)) = &app.front else {
+            panic!("the reports page opens: {:?}", app.front);
+        };
+        assert_eq!(state.back_front.as_ref(), Some(&hub));
+        assert!(app.front_hint.is_none(), "no more not-ported notice");
     }
 
     #[test]
