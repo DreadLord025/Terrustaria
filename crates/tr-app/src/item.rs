@@ -1320,6 +1320,34 @@ impl ItemDrop {
             .is_some_and(|t| tr_core::shimmer::tile_is_shimmer(t))
     }
 
+    /// `WorldItem.CanShimmerAtPosition` (`WorldItem.cs:756-770`): the ramp
+    /// gate. The C# first refuses any drop whose `Item.CanShimmer`
+    /// (`Item.cs:49448-49464`) cannot transform/decraft/release it — dirt and
+    /// the other map-less, recipe-less kinds — and only then runs the tile
+    /// probe. Both predicates are pure, so the port checks the cheap tile probe
+    /// first and only then the `CanShimmer` chain (same answer, no recipe scan
+    /// for dry drops).
+    pub fn can_shimmer_at_position(&self, world: &World) -> bool {
+        if !self.over_shimmer(world) {
+            return false; // `:762-769`
+        }
+        // `IsRecipeIndexDecraftLocked` reads the world downed flags through the
+        // thread-local; the items step sets them for the post-loop transform
+        // apply, so refresh them here for the per-tick gate.
+        crate::shimmer::set_decraft_flags(world.downed_skeletron, world.downed_golem);
+        let ctx = crate::shimmer::ShimmerContext {
+            slime_rain: world.slime_rain,
+            unlocked_slime_rainbow: world.unlocked_slime_rainbow_spawn,
+            downed_moonlord: world.downed_moon_lord,
+            downed_skeletron: world.downed_skeletron,
+            downed_golem: world.downed_golem,
+            moon_phase: world.moon_phase,
+            world_crimson: world.crimson,
+        };
+        // `:758-761` — `inner.CanShimmer()`.
+        crate::shimmer::can_shimmer(&ctx, self.kind, self.count, registry::make_npc(self.kind))
+    }
+
     /// `WorldItem.UpdateShimmer`'s shimmered-float rise scan
     /// (`WorldItem.cs:493-504`, W4-e19): when NOT `shimmerWet`, the two rows
     /// at the CENTRE (`(int)(Center.X/16)`, `(int)(Center.Y/16)` and `+1`) -
@@ -1410,7 +1438,7 @@ impl ItemDrop {
                 self.vel.y *= 0.9;
             }
         }
-        if self.shimmer_wet && !self.shimmered && self.over_shimmer(world) {
+        if self.shimmer_wet && !self.shimmered && self.can_shimmer_at_position(world) {
             self.shimmer_time = (self.shimmer_time + 0.01).min(1.0);
             // `:518-536` — the crossing is checked inside the same update, so
             // the value is capped at 0.9 and the transform fires this tick.
@@ -3943,6 +3971,48 @@ mod s1_p_i47_tests {
             }
         }
         w
+    }
+    /// G1 — `WorldItem.CanShimmerAtPosition` (`WorldItem.cs:756-770`) gates the
+    /// ramp on `Item.CanShimmer` (`Item.cs:49448-49464`): the tile probe alone
+    /// must not ramp a non-shimmerable drop (dirt — no transform, no decraft
+    /// recipe, not a coin, no makeNPC), while shimmerable kinds still ramp.
+    #[test]
+    fn g1_the_shimmer_ramp_requires_can_shimmer() {
+        let w = shimmer_pool();
+        // Top-left at row 19 -> the probe tile above (row 18) is shimmer, so
+        // the old tile-only gate ramped every kind at this spot.
+        let (px, py) = (10.0 * TILE_PX, 19.0 * TILE_PX);
+        let ctx = crate::shimmer::ShimmerContext::default();
+        // Dirt Block (2) is the audit's repro: `ItemID.Sets.ShimmerTransformToItem[2]`
+        // is unset, there is no recipe creating it, and `CommonCoin[2]` is
+        // false -> `CanShimmer` false.
+        let mut dirt = ItemDrop::new(2, 1, 0, px, py, 0.0, 0.0, 0.0);
+        dirt.shimmer_wet = true;
+        assert!(dirt.over_shimmer(&w), "fixture: tile probe is true for dirt");
+        assert!(
+            !crate::shimmer::can_shimmer(&ctx, 2, 1, registry::make_npc(2)),
+            "Dirt Block must not be Item.CanShimmer"
+        );
+        dirt.update(&w, 1.0 / 60.0);
+        assert_eq!(dirt.shimmer_time, 0.0, "non-shimmerable dirt must not ramp");
+        // Shimmerable kinds still ramp. Note the C# map transforms Stone Block
+        // 3 -> Dirt 2 and Wood 9 -> Dirt 2 (`ItemID.Sets.ShimmerTransformToItem`,
+        // `ItemID.cs:353`), and coin 71 is `CommonCoin` — all three are
+        // `CanShimmer` true.
+        for kind in [3u16, 9, 71] {
+            assert!(
+                crate::shimmer::can_shimmer(&ctx, kind, 1, registry::make_npc(kind)),
+                "kind {kind} must be Item.CanShimmer"
+            );
+            let mut d = ItemDrop::new(kind, 1, 0, px, py, 0.0, 0.0, 0.0);
+            d.shimmer_wet = true;
+            d.update(&w, 1.0 / 60.0);
+            assert!(
+                (d.shimmer_time - 0.01).abs() < 1e-6,
+                "shimmerable kind {kind} ramps one tick: {}",
+                d.shimmer_time
+            );
+        }
     }
     #[test]
     fn w4_e19_the_shimmer_wet_gravity_is_0065_cap_4() {
