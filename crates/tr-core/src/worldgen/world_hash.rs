@@ -1060,12 +1060,13 @@ mod tests {
     // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
     // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
     // and the new width draws, never run.
-    // b-tiles-p1a (2026-12-04): re-pinned. The B1-1 pre-merge block /
-    // B1-2 variant-3 / B3 support fixes change the post-generation reframe
-    // (`pipeline.rs` calls framing at worldgen end), so both pins moved:
-    // SEED42_512 3613081019 -> 3055080160, DEFAULT_WORLD 263777136 ->
-    // 2622780948. Measured on integration after the b-tiles merge.
-    const SEED42_512: u32 = 3055080160;
+    // b-tiles-p1a (2026-12-04): the B1-1 pre-merge block / B1-2 variant-3 /
+    // B3 support fixes change the post-generation reframe (`pipeline.rs`
+    // calls framing at worldgen end), so the bare-integration pin moved
+    // 3613081019 -> 3055080160. This branch also carries the a-dungeon-p1 A2
+    // dungeon/temple rewrite, so its own merged-base measurement is
+    // 3055080160 -> 2302476051.
+    const SEED42_512: u32 = 2131104971;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1743,9 +1744,11 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
-    // b-tiles-p1a (2026-12-04): re-pinned 263777136 -> 2622780948 for the
-    // same framing move (see the SEED42_512 note above).
-    const DEFAULT_WORLD: u32 = 2622780948;
+    // b-tiles-p1a (2026-12-04): the same framing move puts the bare-integration
+    // DEFAULT_WORLD at 263777136 -> 2622780948. With this branch's A2
+    // dungeon/temple rewrite the merged-base value is 1429533305 (measured
+    // here; the a == b half below proves determinism).
+    const DEFAULT_WORLD: u32 = 399631484;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1876,6 +1879,21 @@ mod tests {
     // Re-pinned: SEED42_512 1332016755 -> 3430045981, DEFAULT_WORLD
     // 1812501322 -> 2059662516.
 
+    // a-dungeon-p1 (2026-12-03): the A2 dungeon rewrite — `HallSeed` now wraps
+    // the exact Knuth `UnifiedRandom` and every hall/room re-seeds from
+    // `genRand.Next()`, the `LegacyDungeonHall`/`LegacyDungeonRoom` walks,
+    // the setup order and the doors/platforms/chests/bookshelves tail replace
+    // the old splitmix/static-rect approximation, so every dungeon moves.
+    // The same round fixes the temple walk (A2-21/A2-22: `num3` flips the
+    // current direction and `num19` resets per room), which moves the default
+    // world's temple but not the 512/seed-42 world (no temple there).
+    // Re-pinned on the b4-merged base: SEED42_512 3613081019 -> 2711645576,
+    // DEFAULT_WORLD 263777136 -> 1248998849. The final `integration` sync
+    // (b-tiles-p1a framing + the j-render/f3 rounds) moved both once more:
+    // SEED42_512 -> 2302476051, DEFAULT_WORLD -> 1429533305. The review round
+    // (reversal guard + unslanted stop vector + room liquid/fluff + chandelier
+    // colour + the 25-tile light/trap/banner inflate) moved them to
+    // SEED42_512 -> 2131104971, DEFAULT_WORLD -> 399631484.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

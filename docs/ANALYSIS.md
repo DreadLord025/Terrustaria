@@ -94521,6 +94521,33 @@ real body share the same world state within the tick, so the branch result
 matches the applied mutation.
 
 
+## A2 dungeon layout/content (a-dungeon-p1)
+
+The dungeon RNG now rides the exact `crate::UnifiedRandom` (A1-1) instead of the
+earlier splitmix stand-in: `HallSeed` is a thin wrapper, and every hall/room is
+seeded by `genRand.Next()` then walks a fresh `UnifiedRandom(seed)` exactly like
+`LegacyDungeonHall.cs:63` / `LegacyDungeonRoom.cs:90`. Fixed here: the
+`MakeDungeon` draw order (four entrance strengths before the step count, A2-7),
+the bitwise `(roomDelay == 0) & (genRand.Next(3) == 0)` (A2-8), the cracked-brick
+`NextDouble() <= 0.166` before `Next(5)` (A2-9), the four independent edge
+jitters (A2-10), the remix/classic stop conditions that zero the counter but
+still draw/write the final segment (A2-11), the `LegacyRoom` step walk plus the
+closing layout room (A2-13/A2-15), the `SetupDungeonDataVariables` order
+(shelfStyles, lanternStyles, `useSkewedDungeonEntranceHalls = Next(4) == 0`
+before the crawl, A2-18), the temple `num3`/`num19` fixes (A2-21/A2-22), and the
+feature tail order (Doors, Platforms, BiomeChests, Bookshelves, BasicChests,
+Lights, Traps, Banners) with real edge-scan door/platform lists and
+`AddBuriedChest` chests (A2-17/A2-19).
+
+Deliberate remaining gaps (not silently approximated): the
+`GroundFurniture`/`Paintings` placement tails still need their full item/tile
+placement tables (the selection rows live in `dungeon_room_content`); their C#
+slots are marked in `dungeon.rs` but they draw nothing yet. The dual-dungeon
+passes (`EarlyDual`/`LateDual`, the dual biome-chest arm) remain no-ops on a
+classic world. `SetupDungeonGenVarVariables`' entrance-type `Next(3)`/`Next(3)`
+selection loop is outside this A2 slice. The C# `roomsInArea` protection masks
+inside the hall/room walk are not modelled (the port has no room/protection
+objects); the walk records the generated bounds instead.
 
 ## The NPC draw-cache layers + hide (j-render-npc, J3-3/J3-4, 2026-12-03)
 
@@ -94674,3 +94701,21 @@ approximations still standing:
   y-offset reads it.
 
 
+
+### A2 dungeon review fixes (a-dungeon-p1, review round)
+
+- P1: the `LegacyDungeonHall` direction loop now rejects only the exact
+  OPPOSITE of the previous hall (`lastDungeonHall != zero2 = -candidate`), not
+  the previous direction itself; the old guard rejected "keep straight" and
+  accepted a reversal (`reversal_guard_accepts`, witness in `dungeon.rs`).
+- P2: the stop conditions read the unslanted `zero` (`dirx/diry`), not the
+  slanted `vector2D2`; the room brick loop clears liquid on every shell cell
+  before the place gate; room platforms carry `OverrideHeightFluff = 3`
+  (hallway ends keep 5); `chandelier_style` comes from the dungeon colour
+  (2652/2653/2654 -> 27/28/29), not the drunk-rerolled wall; the Lights/Traps/
+  Banners footprints are inflated by 25 (`DungeonCrawler.cs:493`).
+- Nits: removed the dead `carve_interior` and the duplicate `#[test]`;
+  refreshed the stale no-room-list comment.
+- The faithful hall walk now reaches chunks the old guard skipped, so seed
+  44's cave-house presence floor was recalibrated (`worldgen/mod.rs`
+  cabin wood frames 40 -> 30; measured 36).

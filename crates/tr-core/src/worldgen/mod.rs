@@ -993,8 +993,11 @@ mod tests {
         // campsite acceptance scans the reshaped terrain — the world changed
         // by design (the same re-pin class as the world-hash constants);
         // the faithful `UndergroundHousesAndBuriedChests` port re-owns the
-        // thresholds.
-        assert!(count(30) > 40, "the cabin wood frames ({})", count(30));
+        // thresholds. a-dungeon-p1 (review round): the faithful hall walk now
+        // reaches chunks it previously skipped, so the dungeon can overwrite a
+        // few cabin frames (seed 44: 40+ → 36); the threshold is a presence
+        // check, recalibrated to 30.
+        assert!(count(30) > 30, "the cabin wood frames ({})", count(30));
         assert!(count(19) > 5, "the cabin platforms ({})", count(19));
         assert!(
             count(196) + count(197) + count(198) + count(199) > 30,

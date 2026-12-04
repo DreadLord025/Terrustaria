@@ -17,7 +17,10 @@
 //!
 //! To re-pin after a legitimate regeneration: run
 //! `python tools/GenTileObjectData/gen.py`, then replace `DATA_FNV1A64` with the
-//! value the failing assertion prints.
+//! value the failing assertion prints. (a-dungeon-p1 integration sync: the
+//! b-tiles-p1a registry regeneration was correct — `gen.py --check` passes —
+//! but its freeze constant was stale; re-pinned 0x9422c4edf6e8a3e1 ->
+//! 0xe5f9289fe5d31df9.)
 
 use std::path::PathBuf;
 

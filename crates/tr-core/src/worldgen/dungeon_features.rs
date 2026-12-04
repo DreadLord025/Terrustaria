@@ -172,10 +172,11 @@ fn mark_important(world: &mut World, kind: u16) {
 /// `DungeonData.globalFeatureScalar`, 1.0 for a legacy dungeon (`:363`).
 ///
 /// W4-f24 R3: `drunk`/`no_surface` are `WorldGen.drunkWorldGen` /
-/// `SecretSeed.noSurface.Enabled`; `gen_pos_y` is
-/// `data.genVars.generatingDungeonPositionY` (the port's proxy: the
-/// dungeon's start row — the C# moves it to the topmost room at
-/// `DungeonCrawler.cs:399-400`, the port has no room list). The scan-row
+/// `SecretSeed.noSurface.Enabled`; `gen_pos_y` is the caller's start row
+/// (`generate_dungeon`'s `top`, the C# `generatingDungeonPositionY` proxy —
+/// the C# moves it to the topmost room at `DungeonCrawler.cs:399-400`; the
+/// walk's room/hall records exist in `dungeon` but are not threaded into
+/// this pass). The scan-row
 /// arms are ASYMMETRIC in the C#: the floor half redrags under
 /// `drunk || noSurface` (`:41-44`), the ceiling half under `noSurface`
 /// ONLY (`:138-141`) — and both REDRAW (the first `Next` is consumed
@@ -462,21 +463,29 @@ pub struct DungeonLightStyles {
     pub wall_variants: [u16; 3],
     pub lantern: [i32; 3],
     pub chandelier_style: i32,
+    /// `shelfStyles` (`DungeonCrawler.cs:256-267`) — drawn FIRST in the C#
+    /// `SetupDungeonDataVariables` order.
+    pub shelf: [i32; 3],
+    /// `useSkewedDungeonEntranceHalls = genRand.Next(4) == 0`
+    /// (`DungeonCrawler.cs:287`), drawn after the two style arrays.
+    pub use_skewed: bool,
 }
 
 impl DungeonLightStyles {
-    pub fn roll(wall: u16, r: &mut HallSeed) -> Self {
+    /// `wall` is `genVars.brickWallType`; `chandelier_style` is the colour's
+    /// `chandelierItemType` mapped through `Item.cs:25774-25783`
+    /// (2652/2653/2654 -> 27/28/29). The C# derives it from `dungeonColor`
+    /// (`DungeonCrawler.cs:236-254`), NOT from the (drunk-rerolled) wall.
+    pub fn roll(wall: u16, chandelier_style: i32, r: &mut HallSeed) -> Self {
         // `switch (brickWallType)`, `DungeonCrawler.cs:213-231`.
         let wall_variants = match wall {
             8 => [8, 98, 99],
             9 => [9, 96, 97],
             _ => [7, 94, 95],
         };
-        let chandelier_style = match wall {
-            8 => 28,
-            9 => 29,
-            _ => 27,
-        };
+        // `:256-267` — shelf styles first.
+        let shelf = super::dungeon_room_content::roll_shelf_styles(r);
+        // `:268-279` — lantern styles.
         let mut lantern = [0i32; 3];
         lantern[0] = r.next(7) as i32;
         lantern[1] = r.next(7) as i32;
@@ -487,10 +496,14 @@ impl DungeonLightStyles {
         while lantern[2] == lantern[0] || lantern[2] == lantern[1] {
             lantern[2] = r.next(7) as i32;
         }
+        // `:287` — the skewed-entrance flag.
+        let use_skewed = r.next(4) == 0;
         DungeonLightStyles {
             wall_variants,
             lantern,
             chandelier_style,
+            shelf,
+            use_skewed,
         }
     }
 }
@@ -1484,7 +1497,7 @@ mod tests {
     fn a_lantern_hangs_under_the_dungeon_ceiling() {
         let (mut w, fp) = corridor(4200);
         let mut r = HallSeed::new(0x11);
-        let styles = DungeonLightStyles::roll(fp.wall, &mut r);
+        let styles = DungeonLightStyles::roll(fp.wall, 27, &mut r);
         let placed = place_lights(&mut w, &fp, None, &styles, 1.0, &mut r);
         assert!(placed > 0, "the pass places lights");
         let mut lanterns = 0;
@@ -1565,16 +1578,16 @@ mod tests {
     #[test]
     fn the_light_styles_roll_the_colour_family() {
         let mut r = HallSeed::new(5);
-        let blue = DungeonLightStyles::roll(7, &mut r);
+        let blue = DungeonLightStyles::roll(7, 27, &mut r);
         assert_eq!(blue.wall_variants, [7, 94, 95]);
         assert_eq!(blue.chandelier_style, 27);
         assert!(blue.lantern.iter().all(|&s| (0..7).contains(&s)));
         assert!(blue.lantern[0] != blue.lantern[1] && blue.lantern[1] != blue.lantern[2]);
         assert!(blue.lantern[0] != blue.lantern[2], "three distinct styles");
-        let green = DungeonLightStyles::roll(8, &mut r);
+        let green = DungeonLightStyles::roll(8, 28, &mut r);
         assert_eq!(green.wall_variants, [8, 98, 99]);
         assert_eq!(green.chandelier_style, 28);
-        let pink = DungeonLightStyles::roll(9, &mut r);
+        let pink = DungeonLightStyles::roll(9, 29, &mut r);
         assert_eq!(pink.wall_variants, [9, 96, 97]);
         assert_eq!(pink.chandelier_style, 29);
     }
@@ -1641,7 +1654,7 @@ mod tests {
     fn the_wall_variants_paint_only_their_own_family() {
         let (mut w, fp) = corridor(4200);
         let mut r = HallSeed::new(0x7A11);
-        let styles = DungeonLightStyles::roll(fp.wall, &mut r);
+        let styles = DungeonLightStyles::roll(fp.wall, 27, &mut r);
         assert_eq!(styles.wall_variants, [7, 94, 95]);
         let seeds = wall_variants(&mut w, &fp, None, styles.wall_variants, 40.0, &mut r);
         assert!(seeds > 0, "the pass seeds fills inside the dungeon");
@@ -1793,7 +1806,13 @@ mod tests {
             .iter()
             .filter(|t| t.kind == PRESSURE_PLATE && t.active())
             .count();
-        assert_eq!(plates, darts, "one plate per dart ({plates} vs {darts})");
+        // A later trap's plate can land on an earlier trap's dart cell (the
+        // C# has no cross-trap protection either), so every dart comes from a
+        // plate but a plate may outlive its dart.
+        assert!(
+            plates >= darts && darts > 0,
+            "each dart has a plate ({plates} vs {darts})"
+        );
     }
 
 
@@ -2023,7 +2042,7 @@ mod tests {
     fn w4_f24_r3_the_redraw_empty_range_guard_is_draw_free() {
         let (mut w, fp) = room(4200, 80);
         let mut r = HallSeed::new(0xB0B);
-        let mut untouched = r;
+        let mut untouched = r.clone();
         assert_eq!(
             place_spikes(&mut w, &fp, 40.0, 1.0, false, true, false, 60, &mut r),
             0
