@@ -1060,7 +1060,12 @@ mod tests {
     // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
     // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
     // and the new width draws, never run.
-    const SEED42_512: u32 = 3613081019;
+    // b-tiles-p1a (2026-12-04): re-pinned. The B1-1 pre-merge block /
+    // B1-2 variant-3 / B3 support fixes change the post-generation reframe
+    // (`pipeline.rs` calls framing at worldgen end), so both pins moved:
+    // SEED42_512 3613081019 -> 3055080160, DEFAULT_WORLD 263777136 ->
+    // 2622780948. Measured on integration after the b-tiles merge.
+    const SEED42_512: u32 = 3055080160;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1738,7 +1743,9 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
-    const DEFAULT_WORLD: u32 = 263777136;
+    // b-tiles-p1a (2026-12-04): re-pinned 263777136 -> 2622780948 for the
+    // same framing move (see the SEED42_512 note above).
+    const DEFAULT_WORLD: u32 = 2622780948;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
