@@ -900,6 +900,18 @@ const MP_ALLOWED_ENEMIES: [i32; 17] = [
 /// mecha-mayhem + `timeLeft *= 20` tails are unported; the `Announcement.
 /// HasAwoken` broadcast rides the port's literal stand-in.
 pub(crate) fn spawn_on_player(app: &mut App, plr: u8, npc_type: i32) {
+    spawn_on_player_with_announcement(app, plr, npc_type, true);
+}
+
+/// [`spawn_on_player`] with the `SpawnBoss` announcement switch. The
+/// Mechdusa arm (`SpawnMechQueen`) suppresses the 127 `HasAwoken` and
+/// broadcasts `Lang.misc[107]` in its place (`NPC.cs:80692-80696`).
+fn spawn_on_player_with_announcement(
+    app: &mut App,
+    plr: u8,
+    npc_type: i32,
+    announce: bool,
+) {
     if !MP_ALLOWED_ENEMIES.contains(&npc_type) {
         return;
     }
@@ -944,20 +956,58 @@ pub(crate) fn spawn_on_player(app: &mut App, plr: u8, npc_type: i32) {
     boss.target = plr as i32;
     boss.net_update = true;
     app.npcs.push(boss);
-    // `NPC.SpawnBoss`' `Announcement.HasAwoken` broadcast (`NPC.cs:80703`).
-    let name = crate::lang::npc_name(npc_type);
-    let text = crate::lang::text_args("Announcement.HasAwoken", &[name]);
-    crate::chat::broadcast_death_text(&mut app.chat, &text, crate::chat::COLOR_BOSS_OR_EVENT);
+    // `NPC.SpawnBoss`' announcement switch (`NPC.cs:80697-80713`): 125 uses
+    // `Lang.misc[48]`, the 126/50/82/316/398/551/662 rows stay silent, every
+    // other type gets `Announcement.HasAwoken`.
+    if announce {
+        match npc_type {
+            125 => {
+                crate::chat::broadcast_death_text(
+                    &mut app.chat,
+                    &crate::lang::misc(48),
+                    crate::chat::COLOR_BOSS_OR_EVENT,
+                );
+            }
+            50 | 82 | 126 | 316 | 398 | 551 | 662 => {}
+            _ => {
+                let name = crate::lang::npc_name(npc_type);
+                let text = crate::lang::text_args("Announcement.HasAwoken", &[name]);
+                crate::chat::broadcast_death_text(
+                    &mut app.chat,
+                    &text,
+                    crate::chat::COLOR_BOSS_OR_EVENT,
+                );
+            }
+        }
+    }
 }
 
 /// `NPC.SpawnMechQueen` (`NPC.cs:19783-19808`): the Mechdusa spawn — the
 /// Skeletron Prime body first (`SpawnOnPlayer(127)`), then Retinazer 125,
 /// Spazmatism 126, the Destroyer 134 and two probes 139 at the Prime's
-/// centre (`NewNPC`'s bottom-centre anchor). The probes carry
-/// `ai[2] = <destroyer slot>` and `ai[3] = -1/1`. The `NPC.mechQueen`
-/// static has no port state (`Main.cs` only).
+/// centre (`NewNPC`'s bottom-centre anchor, so `y = Center.Y - height`).
+/// The Prime carries `ai[3] = <its slot>` (`NPC.cs:80669-80672`); the probes
+/// carry `ai[2] = <destroyer slot>` and `ai[3] = -1/1`. The Mechdusa line is
+/// `Lang.misc[107]` instead of `HasAwoken` (`:80692-80696`).
 pub(crate) fn spawn_mech_queen(app: &mut App) {
-    spawn_on_player(app, 0, 127);
+    // `:19788-19791` — the Mechdusa seed gate.
+    if !app.world.seeds.mechdusa() {
+        return;
+    }
+    // `:19784-19787` — any mech already up refuses the whole spawn.
+    if app.npcs.iter().any(|n| {
+        n.hp > 0
+            && matches!(
+                n.kind,
+                NpcKind::SkeletronPrime
+                    | NpcKind::TheDestroyer
+                    | NpcKind::Retinazer
+                    | NpcKind::Spazmatism
+            )
+    }) {
+        return;
+    }
+    spawn_on_player_with_announcement(app, 0, 127, false);
     let Some(prime_idx) = app
         .npcs
         .iter()
@@ -965,10 +1015,20 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
     else {
         return;
     };
+    // `:19800`/`:80672` — `mechQueen = FindFirstNPC(127)` and
+    // `Main.npc[mechQueen].ai[3] = mechQueen`.
+    app.npcs[prime_idx].ai[3] = prime_idx as f32;
+    // `:80692-80696` — the Mechdusa announcement (instead of HasAwoken).
+    crate::chat::broadcast_death_text(
+        &mut app.chat,
+        &crate::lang::misc(107),
+        crate::chat::COLOR_BOSS_OR_EVENT,
+    );
     let (cx, cy) = app.npcs[prime_idx].center();
     let mut spawn_kind = |app: &mut App, kind: NpcKind, ai2: f32, ai3: f32| -> usize {
         let (w, h) = kind.size();
-        let mut n = Npc::new(kind, cx - w * 0.5, cy - h * 0.5, 1, 0.0);
+        // `NewNPC`'s bottom-centre anchor: `position.Y = Center.Y - height`.
+        let mut n = Npc::new(kind, cx - w * 0.5, cy - h, 1, 0.0);
         n.hp = n.max_hp;
         n.net_update = true;
         n.ai[2] = ai2;
@@ -988,7 +1048,7 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
         NpcKind::TheDestroyer,
     );
     destroyer.x = cx - w * 0.5;
-    destroyer.y = cy - h * 0.5;
+    destroyer.y = cy - h;
     destroyer.hp = destroyer.max_hp;
     destroyer.worm_left = 80; // TheDestroyer's segment budget
     destroyer.net_update = true;
@@ -999,7 +1059,8 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
 }
 
 /// The `61` selector's vanilla boss type → the port kind. `None` = unported.
-fn boss_kind_of(npc_type: i32) -> Option<NpcKind> {    Some(match npc_type {
+fn boss_kind_of(npc_type: i32) -> Option<NpcKind> {
+    Some(match npc_type {
         4 => NpcKind::EyeOfCthulhu,
         13 => NpcKind::EaterOfWorldsHead,
         50 => NpcKind::KingSlime,
@@ -34083,6 +34144,70 @@ mod fix15_boss_regression {
         assert!(
             !app.world.downed_empress_of_light,
             "the flee is not a kill (no case-636 death event)"
+        );
+    }
+
+    /// Review P2 — `NPC.SpawnMechQueen` (`NPC.cs:19783-19808`): the four
+    /// bosses + two probes share the Prime's centre as a NewNPC Bottom
+    /// anchor (`position.Y = Center.Y - height`), the Prime carries
+    /// `ai[3] = <its slot>`, the probes `ai[2] = <destroyer slot>` /
+    /// `ai[3] = ±1`, and the announcement is `Lang.misc[107]` (no
+    /// `HasAwoken` for 127/126).
+    #[test]
+    fn review_p2_the_mech_queen_spawns_on_the_bottom_anchor() {
+        let mut app = flat_app();
+        app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
+            | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        spawn_mech_queen(&mut app);
+        let prime_idx = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::SkeletronPrime)
+            .expect("the Prime spawned");
+        assert_eq!(
+            app.npcs[prime_idx].ai[3], prime_idx as f32,
+            "`Main.npc[mechQueen].ai[3] = mechQueen`"
+        );
+        let (cx, cy) = app.npcs[prime_idx].center();
+        for kind in [NpcKind::Retinazer, NpcKind::Spazmatism, NpcKind::TheDestroyer] {
+            let n = app
+                .npcs
+                .iter()
+                .find(|n| n.kind == kind)
+                .unwrap_or_else(|| panic!("{kind:?} spawned"));
+            let (_, h) = kind.size();
+            assert_eq!(n.y, cy - h, "{kind:?} NewNPC Bottom anchor");
+            assert_eq!(n.x, cx - n.size().0 * 0.5, "{kind:?} centred on X");
+        }
+        let destroyer_idx = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::TheDestroyer)
+            .unwrap();
+        let probes: Vec<_> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Probe)
+            .collect();
+        assert_eq!(probes.len(), 2, "the two 139 probes");
+        assert!(probes.iter().all(|p| p.ai[2] == destroyer_idx as f32));
+        assert_eq!(probes[0].ai[3], -1.0);
+        assert_eq!(probes[1].ai[3], 1.0);
+        assert!(
+            app.chat
+                .messages
+                .iter()
+                .any(|m| m.text == crate::lang::misc(107)
+                    && m.color == crate::chat::COLOR_BOSS_OR_EVENT),
+            "the Mechdusa line"
+        );
+        let spaz = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(126)],
+        );
+        assert!(
+            !app.chat.messages.iter().any(|m| m.text == spaz),
+            "126 stays silent in SpawnBoss"
         );
     }
 }

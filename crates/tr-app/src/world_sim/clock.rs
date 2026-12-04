@@ -233,14 +233,20 @@ fn start_night(
     // `UpdateTime_StartNight`'s blood-moon roll (`Main.cs:65333-65352`):
     // one `Main.rand` draw at the boundary (`Next(maxValue)` in the C#; the
     // port's uniform-threshold form), through the named `UpdateTime` stream
-    // the stage runs under. W4-g70 lane 8: the tenth-anniversary flag
+    // the stage runs under. `:65335` gates the DRAW on
+    // `!WorldGen.spawnEye && Main.moonPhase != 4` — an armed EoC or a new
+    // moon does not consume a `UpdateTime` sample (and cannot stack with a
+    // blood moon). W4-g70 lane 8: the tenth-anniversary flag
     // (`:65334-65337`) is live now — 1-in-6 on the seed.
-    let roll = rng.next_double();
     let anniversary = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    let blood_moon_started =
-        world.roll_blood_moon(roll, anniversary, any_player_life_over_120, false);
+    let blood_moon_started = if !world.spawn_eye && world.moon_phase != 4 {
+        let roll = rng.next_double();
+        world.roll_blood_moon(roll, anniversary, any_player_life_over_120, world.spawn_eye)
+    } else {
+        false
+    };
     // `Main.cs:65353-65354`: `Main.time = 0.0; Main.dayTime = false;` — the
     // overshoot past the boundary is discarded, not wrapped.
     world.time = 0.0;
@@ -875,6 +881,57 @@ mod tests {
         // The blood moon force-resets both dial cooldowns.
         assert_eq!(w.moondial_cooldown, 0);
         assert_eq!(w.sundial_cooldown, 0);
+    }
+
+    /// Review P2 — `Main.cs:65335`: the blood-moon `Next(maxValue)` is NOT
+    /// drawn when `WorldGen.spawnEye` is armed by the same StartNight (the
+    /// EoC roll wins; no stacked EoC + blood moon, no extra UpdateTime
+    /// sample). The stream must match a mirror that stops after the EoC
+    /// `Next(3)`.
+    #[test]
+    fn review_p2_the_blood_moon_skips_the_draw_when_the_eye_is_armed() {
+        let seed = (0..20_000i32)
+            .find(|s| {
+                let mut r = UnifiedRandom::new(*s);
+                let mut w = World::new("probe".into(), 8, 8);
+                w.roll_starfall_night_setup(false, &mut r);
+                r.next_max(3) == 0
+            })
+            .expect("a post-starfall Next(3)==0 seed");
+        let mut w = World::new("t".into(), 40, 40);
+        w.day_time = true;
+        w.time = 53999.0;
+        w.downed_eoc = false;
+        let mut rng = UnifiedRandom::new(seed);
+        let mut mirror = UnifiedRandom::new(seed);
+        {
+            let mut probe = World::new("probe".into(), 8, 8);
+            probe.roll_starfall_night_setup(false, &mut mirror);
+        }
+        assert_eq!(mirror.next_max(3), 0, "the EoC roll hits");
+        let ((blood, _), events) = advance_time_with_bosses(
+            &mut w,
+            5.0,
+            &mut rng,
+            true,
+            true,
+            (6, 1),
+            NightBossCtx {
+                eoc_ready: true,
+                town_npc_count: 4,
+                any_boss_alive: false,
+            },
+        );
+        assert!(w.spawn_eye && events.eye_spawned);
+        assert!(!blood, "no blood moon on an armed EoC");
+        assert!(
+            !w.blood_moon,
+            "spawnEye blocks `roll_blood_moon`'s flag set"
+        );
+        assert_eq!(
+            rng, mirror,
+            "the blood-moon draw is skipped when spawnEye is armed"
+        );
     }
 
     #[test]
