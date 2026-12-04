@@ -126,6 +126,20 @@ impl LightStyle {
     /// Transforms one light sample into the tint written to the instance buffer.
     #[inline]
     pub fn shade(&self, light: [f32; 3], x: i32, y: i32, time: f32) -> [f32; 3] {
+        self.shade_impl(light, x, y, time, true)
+    }
+
+    /// `Lighting.GetColorClamped` (`Lighting.cs:207-214`): the same engine
+    /// transforms as [`Self::shade`] but WITHOUT the `GlobalBrightness` ×1.2
+    /// (`GetColor` applies it, `Lighting.cs:216-242`). The player body/armour
+    /// and mount tint paths use this form (F6-24).
+    #[inline]
+    pub fn shade_plain(&self, light: [f32; 3], x: i32, y: i32, time: f32) -> [f32; 3] {
+        self.shade_impl(light, x, y, time, false)
+    }
+
+    #[inline]
+    fn shade_impl(&self, light: [f32; 3], x: i32, y: i32, time: f32, bright: bool) -> [f32; 3] {
         let mut c = [light[0], light[1], light[2]];
         if self.perturb > 0.0 {
             let a =
@@ -139,8 +153,10 @@ impl LightStyle {
                 bl * (1.0 - a) + g * a,
             ];
         }
-        for v in c.iter_mut() {
-            *v *= self.brightness;
+        if bright {
+            for v in c.iter_mut() {
+                *v *= self.brightness;
+            }
         }
         if self.grayscale {
             let l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
