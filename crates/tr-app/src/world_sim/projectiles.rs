@@ -629,7 +629,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // pick reads it (`Projectile.cs:16891`/`:16973`): the draw-pass value
     // (the g15 items-pass `calculate_water_style` precedent), fed before
     // the tick so the splash drain resolves the water dust type.
-    let water_style = crate::biome::calculate_water_style(&app.world, app.camera) as i32;
+    let water_style = app.water_style() as i32;
     app.projectiles.set_water_style(water_style);
     // W4-g64 (the d13 seam) — `Main.screenWidth` for the aiStyle-124
     // tentacle's ore-scan distance gate (`Projectile.cs:35577`); the same

@@ -56,9 +56,7 @@ use crate::app::flow::{FrontScreen, KeyboardSession, KeyboardTail, tr_ui_preset}
 use crate::assets;
 use crate::audio;
 use crate::banners;
-use crate::biome::{
-    advance_bg_alphas, advance_bg_style, is_desert_biome, is_ocean_biome, is_snow_biome,
-};
+use crate::biome::{advance_bg_alphas, advance_bg_style};
 use crate::chat;
 use crate::craft;
 use crate::emotes;
@@ -3254,6 +3252,19 @@ impl App {
                 0
             }
         }
+    }
+
+    /// `Main.waterStyle = Main.CalculateWaterStyle()` (`Main.cs:57475`): the
+    /// live water sheet the draw/rain/splash consumers read. Built from the
+    /// scene scan (`SceneMetrics`), the live `Main.bgStyle` and the world's
+    /// blood-moon/day flags — the faithful inputs, not a camera tile probe.
+    pub(crate) fn water_style(&self) -> usize {
+        crate::biome::calculate_water_style_with_fountain(
+            &self.world,
+            &self.scene_metrics,
+            self.bg_style,
+            self.scene_metrics.active_fountain_color,
+        )
     }
 
     /// `Main.DrawBG` (the cross-fade half): `UpdateBGVisibility_BackLayer` +

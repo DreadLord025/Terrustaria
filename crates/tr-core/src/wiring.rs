@@ -56,6 +56,23 @@ pub enum StatueSpawn {
         npc_id: i16,
         cap_ids: &'static [i16],
     },
+    /// Style 28 (`Wiring.cs:2351-2355`): `Utils.SelectRandom(Main.rand, {74, 297,
+    /// 298})` **after** `NPC.MechSpawn(74)` passes. The roll is deferred to the app
+    /// (where the NPC list and the cap live) so a blocked cap consumes no
+    /// `Main.rand` draw — the C# order is `CheckMech` → `MechSpawn(74)` →
+    /// `SelectRandom`. `choices` carries duplicate ids for the weights.
+    NpcSelect {
+        x: i32,
+        y: i32,
+        choices: &'static [i16],
+        cap_ids: &'static [i16],
+        /// The `NPC.MechSpawn` measurement anchor: `(num140, num141)` — the
+        /// body's bottom edge BEFORE the `NewNPC` `-12` spawn offset
+        /// (`Wiring.cs:2352`). `x`/`y` above are the spawn anchor
+        /// (`num140, num141-12`).
+        cap_x: i32,
+        cap_y: i32,
+    },
     /// `Item.NewItem`: the dropped id plus the seasonal cap ids the C# checks but never
     /// drops (`Wiring.cs:2383`/`:2402`/`:2408` — the heart's {58, 1734, 1867}, the star's
     /// {184, 1735, 1868}, the bomb's {166}).
@@ -440,6 +457,11 @@ pub enum TrapRequest {
         /// app adds the half-box). Distinct from the spawn `x`/`y`.
         cap_x: f32,
         cap_y: f32,
+        /// The ceiling `−7` arm (`Wiring.cs:1954-1957`): the two spread rolls
+        /// follow the proximity cap, so the app resolves `vx`/`vy` with
+        /// [`Wiring::roll_ceiling_spiky_ball`] only when the cap passes. The
+        /// floor arm pre-rolls (`false`; its cap counts kind 0 and never blocks).
+        deferred_roll: bool,
     },
 }
 
@@ -467,6 +489,9 @@ const IS_A_TREE_TRUNK: [u16; 12] = [5, 72, 583, 584, 585, 586, 587, 588, 589, 59
 const BOULDERS: [u16; 10] = [138, 484, 664, 665, 711, 712, 713, 714, 715, 716];
 /// The empty `cap_ids` list: the app caps on the request's own `npc_id`.
 const NO_CAPS: &[i16] = &[];
+/// Style 28's `Utils.SelectRandom` list (`Wiring.cs:2354`): the cap is 74, the
+/// spawn is the roll. The app rolls it only after `NPC.MechSpawn(74)` passes.
+const STATUE_28_CHOICES: &[i16] = &[74, 297, 298];
 /// The teleporting statues' rosters (`Wiring.cs:2424` — style 40, `:2452` — style 41):
 /// the C# NPC types the app collects its (≤50) candidates from.
 const TELEPORT_ROSTER_A: &[u16] = &[
@@ -1087,6 +1112,9 @@ impl Wiring {
                     // the 18 is verbatim, distinct from the spawn point.
                     cap_x: (i * 16 + 8) as f32,
                     cap_y: (j * 18 + 8) as f32,
+                    // The floor arm pre-rolls: its cap counts kind 0 and can
+                    // never block (F1), so cap-before-roll is unobservable here.
+                    deferred_roll: false,
                 });
             }
             // `Wiring.cs:1855-1886`: the spear trap — `CheckMech(90)`.
@@ -1130,26 +1158,30 @@ impl Wiring {
                 });
             }
             // `Wiring.cs:1938-1963`: the ceiling spiky ball — downward with
-            // the symmetric spread (the `speedX` roll `:1955`, then the
-            // `speedY` roll `:1956`), spawn `(i*16+8, j*16+16+6)`. Unlike
-            // the floor, `num95 = 185` is assigned *before* the cap loop
-            // (`:1944`), so `count_kind` is 185 here (F1's mirror). F2: the
-            // C# spawns the projectile inside the case (`:1960`) and again
-            // in the shared `if (num95 != 0)` tail (`:1977-1981`) — one roll
-            // set, two identical projectiles.
+            // the symmetric spread. C# order: `CheckMech(300)` → the 1000-slot
+            // proximity cap (`:1945-1953`) → **only if** `num107 > 0` the two
+            // spread rolls (`:1954-1957`) → the two spawns. The cap reads the
+            // projectile pool, so the app runs it; the roll is deferred with
+            // `deferred_roll` and resolved via [`Self::roll_ceiling_spiky_ball`]
+            // only after the cap passes (a blocked cap draws nothing).
+            // `num95 = 185` is assigned before the cap loop (`:1944`), so
+            // `count_kind` is 185 here (F1's mirror). F2: the C# spawns the
+            // projectile inside the case (`:1961`) and again in the shared
+            // `if (num95 != 0)` tail (`:1977-1981`) — one roll set, two
+            // identical projectiles.
             -7 if self.check_mech(i, j, 300) => {
-                let sx = roll(self, -20, 21) * 0.05;
-                let sy = 4.0 + roll(self, 0, 21) * 0.05;
                 let request = TrapRequest::Spear {
                     x: (i * 16 + 8) as f32,
                     y: (j * 16 + 16 + 6) as f32,
-                    vx: sx,
-                    vy: sy,
+                    // The spread is rolled app-side after the cap (`:1956-1957`).
+                    vx: 0.0,
+                    vy: 0.0,
                     damage: 40,
                     count_kind: 185,
                     // F3: the cap anchor is `(i*16+8, j*18+8)` (`:1950`).
                     cap_x: (i * 16 + 8) as f32,
                     cap_y: (j * 18 + 8) as f32,
+                    deferred_roll: true,
                 };
                 self.trap_requests.push(request);
                 self.trap_requests.push(request);
@@ -1332,14 +1364,19 @@ impl Wiring {
             27 => {
                 self.statue_spawn_npc(num137, num136, anchor_x - 9, anchor_y, 85, NO_CAPS);
             }
-            // `:2352-2354`: the cap is on 74 while the spawn is the roll.
+            // `:2351-2355`: `CheckMech(30)` → `NPC.MechSpawn(74)` →
+            // `SelectRandom({74,297,298})`. The app runs the cap first and only
+            // then draws the id, so a blocked cap consumes no `Main.rand` draw.
             28 if self.check_mech(num137, num136, 30) => {
-                let npc_id = self.select_random(&[74, 297, 298]);
-                self.statue_spawns.push(StatueSpawn::Npc {
+                self.statue_spawns.push(StatueSpawn::NpcSelect {
                     x: anchor_x,
                     y: anchor_y - 12,
-                    npc_id,
+                    choices: STATUE_28_CHOICES,
                     cap_ids: &[74],
+                    // `NPC.MechSpawn(num140, num141, 74)` — the undiminished
+                    // body anchor (`:2352`), not the `-12` spawn point.
+                    cap_x: anchor_x,
+                    cap_y: anchor_y,
                 });
             }
                 34 => {
@@ -1431,10 +1468,23 @@ impl Wiring {
     }
 
     /// `Utils.SelectRandom(Main.rand, choices)` (`Utils.cs:2459-2462`): exactly one roll of
-    /// the engine stream into the C# id list — duplicate entries carry the weights.
-    fn select_random(&mut self, choices: &[i16]) -> i16 {
+    /// the engine stream into the C# id list — duplicate entries carry the weights. Public
+    /// because the style-28 statue's roll is deferred until after the app-side
+    /// `NPC.MechSpawn(74)` cap (`Wiring.cs:2352-2354`).
+    pub fn select_random(&mut self, choices: &[i16]) -> i16 {
         let index = self.rand_next(choices.len() as i32);
         choices[index as usize]
+    }
+
+    /// The ceiling spiky-ball `−7` arm's deferred spread rolls
+    /// (`Wiring.cs:1956-1957`): `speedX = Next(-20,21) * 0.05`, then
+    /// `speedY = 4 + Next(0,21) * 0.05`. The app calls this only after the
+    /// 1000-slot proximity cap (`:1945-1954`) passes, so a blocked cap
+    /// consumes no `Main.rand` draw — the C# order is cap first, roll second.
+    pub fn roll_ceiling_spiky_ball(&mut self) -> (f32, f32) {
+        let sx = (self.rand_next(41) - 20) as f32 * 0.05;
+        let sy = 4.0 + self.rand_next(21) as f32 * 0.05;
+        (sx, sy)
     }
 
     /// The second table's NPC arm (`Wiring.cs:2283-2399`): `CheckMech(30)` then the spawn
@@ -6176,27 +6226,43 @@ mod statue_tests {
     #[test]
     fn dw_1_2_the_bird_statue_rolls_its_kind_after_the_cap() {
         // `Wiring.cs:2351-2355`: style 28 caps on 74 while the spawn is the
-        // SelectRandom roll — and the roll sits INSIDE the gate, so a cooldown-blocked
-        // hit consumes none (unlike the first table's arms).
+        // SelectRandom roll — and the roll sits INSIDE the gate, AFTER
+        // `NPC.MechSpawn(74)`. The engine therefore defers it (`NpcSelect`):
+        // the flood consumes no draw, the app rolls once after the cap passes
+        // and a blocked cap consumes none.
         let seed = 0xB1_1D_28;
         let mut wiring = Wiring::new();
         wiring.seed_rand(seed);
         let mut w = world_with_statue(28, 0);
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
         let spawns = wiring.take_statue_spawns();
-        let mut manual = Wiring::new();
-        manual.seed_rand(seed);
-        let npc_id = manual.select_random(&[74, 297, 298]);
         assert_eq!(
             spawns,
-            vec![StatueSpawn::Npc {
+            vec![StatueSpawn::NpcSelect {
                 x: ANCHOR_X,
                 y: ANCHOR_Y - 12,
-                npc_id,
+                choices: &[74, 297, 298],
                 cap_ids: &[74],
+                // `NPC.MechSpawn` measures from `(num140, num141)` before the
+                // `-12` spawn offset (`Wiring.cs:2352`).
+                cap_x: ANCHOR_X,
+                cap_y: ANCHOR_Y,
             }]
         );
-        assert_eq!(wiring.rand, manual.rand);
+        // The flood consumed no roll: the app runs `MechSpawn(74)` first.
+        let mut pristine = Wiring::new();
+        pristine.seed_rand(seed);
+        assert_eq!(
+            wiring.rand, pristine.rand,
+            "the trip defers the SelectRandom draw past the cap"
+        );
+        // The cap-passed branch rolls exactly once, X-list order verbatim.
+        let npc_id = wiring.select_random(&[74, 297, 298]);
+        let mut manual = Wiring::new();
+        manual.seed_rand(seed);
+        assert_eq!(npc_id, manual.select_random(&[74, 297, 298]));
+        // A re-trip inside the `CheckMech(30)` window requests nothing and
+        // therefore draws nothing (`:2352`).
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
         assert!(wiring.take_statue_spawns().is_empty());
         assert_eq!(
@@ -6814,7 +6880,8 @@ mod trap_tests {
         wiring.trip_wire(&mut w, 8, 20, 1, 1);
         let reqs = wiring.take_trap_requests();
         match reqs[0] {
-            TrapRequest::Spear { x, y, vx, vy, damage, count_kind, cap_x, cap_y } => {
+            TrapRequest::Spear { x, y, vx, vy, damage, count_kind, cap_x, cap_y, deferred_roll } => {
+                assert!(!deferred_roll, "the floor arm pre-rolls (its cap never blocks)");
                 assert_eq!(damage, 40);
                 assert_eq!(count_kind, 0, "F1: the floor caps on type 0");
                 assert_eq!(x, 10.0 * 16.0 + 8.0);
@@ -6845,11 +6912,12 @@ mod trap_tests {
 
     #[test]
     fn dw_2_2_the_ceiling_spiky_ball_fires_twice_from_one_roll_set() {
-        // Variant −7 (frameY −126): the C# spawns the spiky ball inside the
-        // case (`Wiring.cs:1960`) and again in the shared `if (num95 != 0)`
-        // tail (`:1977-1981`) — one roll set, two identical projectiles
-        // (F2). `num95 = 185` is assigned before the cap loop (`:1944`), so
-        // `count_kind` is 185 here (F1's mirror).
+        // Variant −7 (frameY −126): the C# runs the 1000-slot proximity cap
+        // FIRST (`Wiring.cs:1945-1953`), then `if (num107 > 0)` rolls the two
+        // spreads (`:1946-1957`) and spawns twice (`:1961`, the shared tail
+        // `:1977-1981`) — one roll set, two identical projectiles (F2). The
+        // engine therefore emits the requests with `deferred_roll` and NO
+        // draws; a blocked cap consumes nothing.
         let mut w = world();
         put_trap(&mut w, 10, 20, 0, -126);
         let mut wiring = Wiring::new();
@@ -6859,7 +6927,19 @@ mod trap_tests {
         assert_eq!(reqs.len(), 2, "F2: the ceiling fires twice");
         assert_eq!(reqs[0], reqs[1], "one roll set — the requests are identical");
         match reqs[0] {
-            TrapRequest::Spear { x, y, vx, vy, damage, count_kind, cap_x, cap_y } => {
+            TrapRequest::Spear {
+                x,
+                y,
+                vx,
+                vy,
+                damage,
+                count_kind,
+                cap_x,
+                cap_y,
+                deferred_roll,
+            } => {
+                assert!(deferred_roll, "the ceiling roll waits for the cap (:1954)");
+                assert_eq!((vx, vy), (0.0, 0.0), "no pre-cap roll");
                 assert_eq!(count_kind, 185);
                 assert_eq!(damage, 40);
                 assert_eq!(x, 10.0 * 16.0 + 8.0);
@@ -6867,17 +6947,20 @@ mod trap_tests {
                 // F3: the cap anchor is `(i*16+8, j*18+8)` (`:1950`).
                 assert_eq!(cap_x, 10.0 * 16.0 + 8.0);
                 assert_eq!(cap_y, 20.0 * 18.0 + 8.0);
-                // The exact X-then-Y roll values pin both the order and the
-                // one-roll-set sharing.
-                let (sx, sy) = ceiling_rolls(7);
-                assert_eq!(vx, sx);
-                assert_eq!(vy, sy);
             }
             _ => panic!("the ceiling variant emits a Spear"),
         }
-        // Exactly the two spread draws were consumed — no re-roll for the
-        // second request and no draw in the flood: the next draw continues
-        // the replayed stream.
+        // The flood consumed ZERO draws: the stream is still the pristine
+        // seed (the `:1954` cap has not been evaluated yet).
+        let mut pristine = Wiring::new();
+        pristine.seed_rand(7);
+        assert_eq!(wiring.rand, pristine.rand, "no pre-cap draw");
+
+        // The app resolves the one roll set after the cap passes: X then Y
+        // (`:1956-1957`), exactly two draws shared by both spawns.
+        let (sx, sy) = wiring.roll_ceiling_spiky_ball();
+        let (ex, ey) = ceiling_rolls(7);
+        assert_eq!((sx, sy), (ex, ey));
         let mut replay = Wiring::new();
         replay.seed_rand(7);
         replay.rand_next(41);

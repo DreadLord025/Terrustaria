@@ -182,7 +182,11 @@ impl App {
     fn start_capture_with_area(&mut self, area: crate::capture::CaptureRect) {
         let settings = &self.capture.interface.settings;
         let bg_style = self.preferred_bg_style();
-        let water_style = crate::biome::calculate_water_style(&self.world, self.camera) as i32;
+        let water_style = crate::biome::calculate_water_style(
+            &self.world,
+            &self.scene_metrics,
+            self.bg_style,
+        ) as i32;
         let player_center_x = self
             .player
             .as_ref()
@@ -320,6 +324,7 @@ impl App {
             // App's cavern-style latch (the C# DrawCapture reads the live
             // statics).
             metrics: &self.scene_metrics,
+            bg_style: self.bg_style,
             ug_back: &mut self.ug_back,
         };
         // The `captureEntities` arms' inputs (`Main.cs:56876-57017`): the

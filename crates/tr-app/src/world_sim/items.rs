@@ -160,7 +160,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     let splash_ctx = app.spawn_ctx();
     let splash_water_style = crate::env::water_style()
         .map(|n| n.min(14) as i32)
-        .unwrap_or_else(|| crate::biome::calculate_water_style(&app.world, app.camera) as i32);
+        .unwrap_or_else(|| app.water_style() as i32);
     let dust_ctx = app.spawn_ctx();
     let world = &app.world;
     let player = &mut app.player;
@@ -191,9 +191,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // arm reads (`Dust.cs:402-418`); the `TR_WATER_STYLE` pin caps at 14 like
     // the draw pass so the splash dust family matches the pinned liquid
     // draws (`app/frame/draw.rs`). The g15 unpinned camera recompute retired.
-    let water_style = crate::env::water_style()
-        .map(|n| n.min(14) as i32)
-        .unwrap_or_else(|| crate::biome::calculate_water_style(&app.world, app.camera) as i32);
+    // The e19 splash drain's water style (captured above, before the field
+    // borrows — `App::water_style()` reads the whole `App`).
+    let water_style = splash_water_style;
     let day_time = app.world.day_time;
     let remix_world = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     let dd2_ongoing = app.world.dd2_event_ongoing;
@@ -2320,7 +2320,7 @@ mod shimmer_tests {
         assert!(app.items[0].wet, "the drop reached the water");
         let ws = crate::env::water_style()
             .map(|n| n.min(14) as i32)
-            .unwrap_or_else(|| crate::biome::calculate_water_style(&app.world, app.camera) as i32);
+            .unwrap_or_else(|| app.water_style() as i32);
         let want = tr_core::particles::dust_water(ws);
         let hits: Vec<_> = app.dust.slots().iter().filter(|d| d.active && d.dust_type == want).collect();
         assert!(hits.len() >= 10, "the water burst: {} dust {want}", hits.len());

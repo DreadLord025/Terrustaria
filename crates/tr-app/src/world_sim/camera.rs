@@ -197,9 +197,14 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
     let (sw, sh) = screen_size(app);
     let right_world = app.world.width as f32 * TILE_PX;
     let bottom_world = app.world.height as f32 * TILE_PX;
-    let tl = Vec2::new(640.0, 640.0) + Vec2::new(sw * 0.5, sh * 0.5);
-    let br = Vec2::new(right_world - 640.0, bottom_world - 640.0)
-        - Vec2::new(sw * 0.5, sh * 0.5);
+    // `Camera.ScaledSize = UnscaledSize - GameViewMatrix.Translation*2`
+    // (`Graphics/Camera.cs:14`); `translation = round(V/2 - (V/2)/zoom)`
+    // (`SpriteViewMatrix.cs:149-154`), so the centre bound is `TL + V/(2*zoom)`
+    // (`Main.cs:63941-63948`, `ClampScreenPositionToWorld`). The old `sw*0.5`
+    // ignored zoom and pushed the camera off the play area at zoom > 1.
+    let half = Vec2::new(sw, sh) * 0.5 / app.zoom;
+    let tl = Vec2::new(640.0, 640.0) + half;
+    let br = Vec2::new(right_world - 640.0, bottom_world - 640.0) - half;
     screen.x = screen.x.clamp(tl.x.min(br.x), tl.x.max(br.x));
     screen.y = screen.y.clamp(tl.y.min(br.y), tl.y.max(br.y));
     app.camera = screen;
@@ -257,7 +262,9 @@ mod tests {
     }
 
     /// S1-B-4 — the world clamp: a pan that pushes the view past the play
-    /// area's 640 px margins snaps back inside (`:63941-63950`).
+    /// area's 640 px margins snaps back inside (`:63941-63950`), and the
+    /// centre bound scales with the zoom (`ScaledSize = screen/zoom`,
+    /// `Camera.cs:14` + `SpriteViewMatrix.cs:149-154`).
     #[test]
     fn s1_b_4_the_camera_clamps_to_the_play_area() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
@@ -273,10 +280,23 @@ mod tests {
         state.current_pan = Vec2::new(-5000.0, -5000.0);
         update_camera_at_draw(&mut app, &mut state);
         let (sw, sh) = screen_size(&app);
+        // Zoom 1 (the flow_app default): the centre bound is `640 + screen/2`.
         let tl = Vec2::new(640.0 + sw * 0.5, 640.0 + sh * 0.5);
         assert!(
             app.camera.x >= tl.x - 0.001 && app.camera.y >= tl.y - 0.001,
             "the camera clamps into the play area ({:?} vs {:?})",
+            app.camera,
+            tl
+        );
+        // Zoom 2: `ScaledSize = screen/2`, so the bound tightens to `640 + screen/4`.
+        app.zoom = 2.0;
+        let mut state = CameraState::default();
+        state.current_pan = Vec2::new(-5000.0, -5000.0);
+        update_camera_at_draw(&mut app, &mut state);
+        let tl = Vec2::new(640.0 + sw * 0.25, 640.0 + sh * 0.25);
+        assert!(
+            app.camera.x >= tl.x - 0.001 && app.camera.y >= tl.y - 0.001,
+            "zoom 2 clamps at the scaled play area ({:?} vs {:?})",
             app.camera,
             tl
         );

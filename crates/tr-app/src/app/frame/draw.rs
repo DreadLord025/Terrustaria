@@ -864,7 +864,8 @@ impl App {
                     let draw_cam = (*camera * world_zoom).round() / world_zoom;
                     let mut water_style_now = crate::biome::calculate_water_style_with_fountain(
                         world,
-                        draw_cam,
+                        &self.scene_metrics,
+                        self.bg_style,
                         self.scene_metrics.active_fountain_color,
                     );
                     // `TR_WATER_STYLE=<n>`: the debug pin the tile pass and the
@@ -1629,7 +1630,8 @@ impl App {
                         let mut legacy_water_style =
                             crate::biome::calculate_water_style_with_fountain(
                                 world,
-                                *camera,
+                                &self.scene_metrics,
+                                self.bg_style,
                                 self.scene_metrics.active_fountain_color,
                             );
                         if let Some(n) = crate::env::water_style() {
@@ -2534,10 +2536,11 @@ impl App {
                             &remote_players.values().cloned().collect::<Vec<_>>(),
                             *edit_target,
                             liquid_alpha,
-                            // The `CalculateWaterStyle` head arm's input
-                            // (`Main.cs:57390-57393`): the scene scan's
-                            // flowing-fountain colour (-1 = none).
-                            self.scene_metrics.active_fountain_color,
+                            // The `CalculateWaterStyle` inputs
+                            // (`Main.cs:57390-57393`/`:57398-57453`): the
+                            // scene scan and the live `Main.bgStyle`.
+                            &self.scene_metrics,
+                            self.bg_style,
                             // `TrySparkling`'s draw thread: the frame count pins it.
                             (*frame_count as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ world.seed,
                             wind,
@@ -2824,8 +2827,11 @@ impl App {
                     // d60 wiring wave's contract (ANALYSIS "The wind leaf
                     // particles", deferred-2).
                     if !game_paused_for_specials && !crate::env::no_wind() {
-                        let mut water_style =
-                            crate::biome::calculate_water_style(world, *camera) as i32;
+                        let mut water_style = crate::biome::calculate_water_style(
+                            world,
+                            &self.scene_metrics,
+                            self.bg_style,
+                        ) as i32;
                         if let Some(n) = crate::env::water_style() {
                             water_style = n.min(14) as i32;
                         }
@@ -5752,6 +5758,7 @@ impl App {
                                 // scene metrics + the App's cavern-style
                                 // latch for the 14-arg draw_background.
                                 metrics: &self.scene_metrics,
+                                bg_style: self.bg_style,
                                 ug_back: &mut self.ug_back,
                             };
                             // The skyTarget gate (`Main.cs:62021-62027`):
