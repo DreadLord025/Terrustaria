@@ -1162,7 +1162,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 ui::workshop_hub::draw(d.renderer, d.lookups, state, d.screen, d.mouse);
             }
             FrontScreen::WorkshopPublishInfo { state, .. } => {
-                // `AWorkshopPublishInfoState.DrawSelf` (`:759-763`, minus the
+                // `AWorkshopPublishInfoState.Draw` (`:759-763`, minus the
                 // gamepad snap points): the form's element tree.
                 ui::workshop_publish_info::draw_form(
                     d.renderer,
@@ -3140,6 +3140,24 @@ impl App {
                 }
                 false
             }
+            Some(FrontScreen::WorkshopPublishInfo { state, .. }) => {
+                // `AWorkshopPublishInfoState.AddUIList` (`:336-348`) attaches
+                // its own `UIScrollbar`; `UIScrollbar.LeftMouseDown`
+                // (`:126-143`) grabs the handle or jumps the track. K9-6
+                // review.
+                let l = ui::workshop_publish_info::form_layout(screen, state.tags.len());
+                if l.content_height <= l.list[3] {
+                    return false;
+                }
+                if let Some((scroll, drag)) =
+                    bar_press(l.scrollbar, l.list[3], l.content_height, state.scroll)
+                {
+                    state.scroll = scroll;
+                    self.front_scroll_drag = drag;
+                    return true;
+                }
+                false
+            }
             _ => false,
         }
     }
@@ -3182,6 +3200,21 @@ impl App {
                 let content = ui::workshop_publish::content_height(rows, 96.0);
                 state.scroll =
                     ui::panel::scrollbar_drag_value(l.scrollbar, l.list[3], content, offset, mouse_y);
+                true
+            }
+            Some(FrontScreen::WorkshopPublishInfo { state, .. }) => {
+                // The attached form bar's drag (`UIScrollbar.cs:109-112`).
+                let l = ui::workshop_publish_info::form_layout(screen, state.tags.len());
+                if l.content_height <= l.list[3] {
+                    return false;
+                }
+                state.scroll = ui::panel::scrollbar_drag_value(
+                    l.scrollbar,
+                    l.list[3],
+                    l.content_height,
+                    offset,
+                    mouse_y,
+                );
                 true
             }
             _ => false,
@@ -3293,13 +3326,12 @@ impl App {
                 // `FadedMouseOver` `:610-615`). Identify by the same hit
                 // table the click uses; None off every element.
                 let l = ui::workshop_publish_info::form_layout(screen, state.tags.len());
-                ui::workshop_publish_info::click_at(
+                ui::workshop_publish_info::hit_id(
                     &l,
                     state.tags.len(),
                     state.scroll,
                     self.front_pointer(),
                 )
-                .map(|_| 1)
             }
             _ => None,
         }
@@ -4448,7 +4480,8 @@ pub(crate) mod front_flow_tests {
         assert_eq!(state.tags.len(), ui::workshop_publish_info::WORLD_TAGS.len());
         assert_eq!(state.option_publicity, ui::workshop_publish_info::WorkshopItemPublicSettingId::Public);
         assert_eq!(back.as_deref(), Some(&select), "the select screen parks");
-        // Back restores the exact select screen (no OnActivate re-list).
+        // Back re-enters the parked select screen; its `OnActivate`
+        // (`UIWorkshopSelect*ToPublish.cs:125-128`) re-lists like the C#.
         let (restored, _, page) =
             next_flow_state(front.clone(), None, None, FlowClick::WorkshopPublishInfoBack);
         assert_eq!(restored, Some(select.clone()));

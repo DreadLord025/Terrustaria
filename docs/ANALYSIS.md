@@ -37793,9 +37793,11 @@ owner decision (research/18c, f22 conflicts 4/5). The `Social/Base` data types
 K9-6 closed the screen's presentational half (W4-d86 follow-up): the 600-wide
 outer at Top 200, the -100 panel, the -78 list container, the -10/-4 list, the
 five `FillUIList` children (disclaimer, preview, publicity radio, tag grid),
-the description strip, the fps separator, Back/Publish and the `UIList`
-scrollbar are drawn from the source formulas, and `Publish` / a publish-row
-click opens the form over the parked select screen with the data machine live.
+the description strip, the separator, Back/Publish and the `UIList`
+scrollbar are drawn from the source formulas (with the bar attached the
+`_uiListRect`/`ListBackground` narrow 25 px while the HAlign-0.5 `UIList`
+stays at x=505), and `Publish` / a publish-row click opens the form over the
+parked select screen with the data machine live.
 The 15 world / 9 pack tag tables are the Steam module's own lists
 (`SupportedWorkshopTags.cs:9-32`).
 
