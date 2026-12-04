@@ -340,6 +340,10 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // every style; this row refuses so the cascade/record paths (which
         // pass frame 0) drop nothing rather than the wrong gem.
         178 => None,
+        // The saplings 20 drop nothing (`KillTile_DropItems`' empty group,
+        // `WorldGen.cs:65756`); the Acorn 27 places 20, so the `by_tile`
+        // fallback would wrongly return it.
+        20 => None,
         // The grass blocks drop the MUD/dirt block, NOT the seed item that
         // places them (`KillTile_GetItemDrops`, W4-g42 tail D2): the mushroom
         // grass 70 → Mud 176 (`case 70`, `:64702-64704`); the jungle grasses
@@ -353,6 +357,71 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         26 => None,
         _ => by_tile(tile),
     }
+}
+
+/// `Check2xX`'s fountain drop (`WorldGen.cs:38195-38225`): style 0 -> 909,
+/// 1 -> 910, 2-7 -> `938 + style`, 8 -> 4922, 9 -> 4417, otherwise the style
+/// id itself (the C# default keeps `num9 = frameX / 36`).
+fn fountain_item(style: i32) -> u16 {
+    match style {
+        0 => 909,
+        1 => 910,
+        2..=7 => (938 + style) as u16,
+        8 => 4922,
+        9 => 4417,
+        _ => style.max(0) as u16,
+    }
+}
+
+/// Item dropped by breaking a multi-tile object whose `ObjectDrop.item` is
+/// `None`, keyed on the object's STYLE - the C# `GetItemDrop_*`/`GetDoorItem`
+/// tables (B3-10). `ObjectDrop.style` carries `frameX / 36` (doors/chests/
+/// benches), `frameX / 54` (tables), or the style row (lamps/lanterns); the
+/// per-kind dispatcher lives here so every app consumer resolves the same
+/// item. Falls back to [`tile_drop`] for the fixed/family drops.
+pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
+    use crate::world_sim::cursor_item_icon as st;
+    let item: u16 = match tile {
+        // `GetDoorItem` (`WorldGen.cs:69200-69407`).
+        10 | 11 => st::door_item(style),
+        // `GetItemDrop_Tables(style, false)` (`:42089-42279`).
+        14 => st::get_item_drop_tables(style, false),
+        // `GetItemDrop_Chests(style, secondType)` (`:41554-41839`).
+        21 => crate::chest::get_item_drop_chests(style, false),
+        467 => crate::chest::get_item_drop_chests(style, true),
+        // `GetItemDrop_Workbenches` (`:42447-42634`).
+        18 => st::get_item_drop_workbenches(style),
+        // `GetItemDrop_Chair` (`:42635-42772`).
+        15 => st::get_item_drop_chairs(style),
+        // `GetItemDrop_Chandeliers` (`:40634-40830`).
+        34 => st::get_item_drop_chandeliers(style),
+        // `GetItemDrop_Lanterns` (`:40831-41044`).
+        42 => st::get_item_drop_lanterns(style),
+        // `GetItemDrop_Lamps` (`:41045-41222`).
+        93 => st::get_item_drop_lamps(style),
+        // `GetItemDrop_Bookcases` (`:40434-40633`).
+        101 => st::get_item_drop_bookcases(style),
+        // `GetItemDrop_Pianos` (`:41256-41426`).
+        87 => st::get_item_drop_pianos(style),
+        // `GetItemDrop_Dressers` (`:49855-50037`).
+        88 => crate::chest::get_item_drop_dressers(style),
+        // `GetItemDrop_Candelabras` (`:40254-40433`).
+        100 => st::get_item_drop_candelabras(style),
+        // `GetItemDrop_Clocks` (`:40089-40167`).
+        104 => st::item_drop_clocks(style),
+        // `StatueStyleToItem` (`:37928-37984`).
+        105 => st::statue_style_to_item(style),
+        // `GetItemDrop_MusicBoxes` (`:43096-43200`).
+        139 => st::get_item_drop_music_boxes(style),
+        // `Check2xX`'s fountain table (`WorldGen.cs:38195-38225`).
+        207 => fountain_item(style),
+        // `GetItemDrop_Sinks` (`:41427-41553`).
+        172 => st::get_item_drop_sinks(style),
+        // `GetItemDrop_Toilet` (`:42773-42884`).
+        497 => st::get_item_drop_toilets(style),
+        _ => return tile_drop(tile, 0),
+    };
+    (item != 0).then_some(item)
 }
 
 /// Item that places `tile`, if the registry has one.
@@ -857,5 +926,47 @@ mod tests {
             }
         }
         assert!(!std::ptr::eq(item(6171).unwrap(), &ITEMS[6171]));
+    }
+    /// b-drops-p1 (B3-10): the style-keyed object drops. `object_drop` routes
+    /// each furniture/chest/door kind through its C# `GetItemDrop_*` table
+    /// instead of the style-0 `tile_drop` slice.
+    #[test]
+    fn b3_10_object_drop_style_tables() {
+        // Doors: `GetDoorItem` (:69200) - style 1 = Ebonwood 650.
+        assert_eq!(object_drop(10, 0), Some(25));
+        assert_eq!(object_drop(10, 1), Some(650));
+        assert_eq!(object_drop(11, 1), Some(650));
+        // Chests: style 1 = 306, not the style-0 48.
+        assert_eq!(object_drop(21, 0), Some(48));
+        assert_eq!(object_drop(21, 1), Some(306));
+        assert_eq!(object_drop(21, 2), Some(306));
+        // Tables: style 1 = 638.
+        assert_eq!(object_drop(14, 1), Some(638));
+        // Workbench/bench 18: style 1 = 635.
+        assert_eq!(object_drop(18, 0), Some(36));
+        assert_eq!(object_drop(18, 1), Some(635));
+        // Chair 15 style 1 = 358; lamp 93 style 1 = 2082; lantern 42 style 1 = 1390.
+        assert_eq!(object_drop(15, 1), Some(358));
+        assert_eq!(object_drop(93, 1), Some(2082));
+        assert_eq!(object_drop(42, 1), Some(1390));
+        // Chandelier 34, bookcase 101, piano 87, sink 172, candelabra 100.
+        assert_eq!(object_drop(34, 0), Some(106));
+        assert_eq!(object_drop(101, 0), Some(354));
+        assert_eq!(object_drop(87, 0), Some(333));
+        assert_eq!(object_drop(172, 0), Some(2827));
+        assert_eq!(object_drop(100, 1), Some(2092));
+        // Statues: `StatueStyleToItem` (:37928) - 0 -> 360, 1 -> 52.
+        assert_eq!(object_drop(105, 0), Some(360));
+        assert_eq!(object_drop(105, 1), Some(52));
+        // Fountains 207: 0 -> 909, 1 -> 910, 2 -> 940.
+        assert_eq!(object_drop(207, 0), Some(909));
+        assert_eq!(object_drop(207, 1), Some(910));
+        assert_eq!(object_drop(207, 2), Some(940));
+        // Music box 139 style 0 = 562; dresser 88 style 4 = 918.
+        assert_eq!(object_drop(139, 0), Some(562));
+        assert_eq!(object_drop(88, 4), Some(918));
+        // The fixed kinds still resolve through the by-tile fallback.
+        assert_eq!(object_drop(94, 0), Some(352));
+        assert_eq!(object_drop(173, 0), Some(714));
     }
 }

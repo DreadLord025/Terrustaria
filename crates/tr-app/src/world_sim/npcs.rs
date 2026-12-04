@@ -6650,7 +6650,7 @@ fn drain_town_outputs(app: &mut App) {
         }
     }
     for d in door_drops {
-        if let Some(item) = registry::tile_drop(d.tile_kind, 0) {
+        if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
             crate::world_sim::items::spawn_item_drop(
                 &mut app.items,
                 app.rngs.stream(RngKey::UpdateNpcs),
@@ -9198,7 +9198,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // `validate_tile_square` refusals) — the item spawns ride the
             // same stream (the `interaction_events` shape).
             for d in drops {
-                if let Some(item) = registry::tile_drop(d.tile_kind, 0) {
+                if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
                     crate::world_sim::items::spawn_item_drop(
                         &mut app.items,
                         app.rngs.stream(RngKey::UpdateNpcs),
@@ -9253,7 +9253,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // The neighbouring object drops the shift dislodged (`res`
             // carries them; each spawns on the `UpdateNPCs` stream).
             for d in res.object_drops {
-                if let Some(item) = registry::tile_drop(d.tile_kind, 0) {
+                if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
                     crate::world_sim::items::spawn_item_drop(
                         &mut app.items,
                         app.rngs.stream(RngKey::UpdateNpcs),
