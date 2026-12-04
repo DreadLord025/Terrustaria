@@ -1066,7 +1066,7 @@ mod tests {
     // 3613081019 -> 3055080160. This branch also carries the a-dungeon-p1 A2
     // dungeon/temple rewrite, so its own merged-base measurement is
     // 3055080160 -> 2302476051.
-    const SEED42_512: u32 = 2302476051;
+    const SEED42_512: u32 = 2131104971;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1748,7 +1748,7 @@ mod tests {
     // DEFAULT_WORLD at 263777136 -> 2622780948. With this branch's A2
     // dungeon/temple rewrite the merged-base value is 1429533305 (measured
     // here; the a == b half below proves determinism).
-    const DEFAULT_WORLD: u32 = 1429533305;
+    const DEFAULT_WORLD: u32 = 399631484;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1890,7 +1890,10 @@ mod tests {
     // Re-pinned on the b4-merged base: SEED42_512 3613081019 -> 2711645576,
     // DEFAULT_WORLD 263777136 -> 1248998849. The final `integration` sync
     // (b-tiles-p1a framing + the j-render/f3 rounds) moved both once more:
-    // SEED42_512 -> 2302476051, DEFAULT_WORLD -> 1429533305.
+    // SEED42_512 -> 2302476051, DEFAULT_WORLD -> 1429533305. The review round
+    // (reversal guard + unslanted stop vector + room liquid/fluff + chandelier
+    // colour + the 25-tile light/trap/banner inflate) moved them to
+    // SEED42_512 -> 2131104971, DEFAULT_WORLD -> 399631484.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

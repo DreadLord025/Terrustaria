@@ -94551,3 +94551,21 @@ does not parse inline tags, so `ShopPriceLine.color` is the base
 SandCastle Bucket (4460) is `.WithoutAmmoIcon()` (`FlexibleTileWand.cs:382`),
 so with no sand it prints nothing (sentinel -1), not `0`.
 
+
+### A2 dungeon review fixes (a-dungeon-p1, review round)
+
+- P1: the `LegacyDungeonHall` direction loop now rejects only the exact
+  OPPOSITE of the previous hall (`lastDungeonHall != zero2 = -candidate`), not
+  the previous direction itself; the old guard rejected "keep straight" and
+  accepted a reversal (`reversal_guard_accepts`, witness in `dungeon.rs`).
+- P2: the stop conditions read the unslanted `zero` (`dirx/diry`), not the
+  slanted `vector2D2`; the room brick loop clears liquid on every shell cell
+  before the place gate; room platforms carry `OverrideHeightFluff = 3`
+  (hallway ends keep 5); `chandelier_style` comes from the dungeon colour
+  (2652/2653/2654 -> 27/28/29), not the drunk-rerolled wall; the Lights/Traps/
+  Banners footprints are inflated by 25 (`DungeonCrawler.cs:493`).
+- Nits: removed the dead `carve_interior` and the duplicate `#[test]`;
+  refreshed the stale no-room-list comment.
+- The faithful hall walk now reaches chunks the old guard skipped, so seed
+  44's cave-house presence floor was recalibrated (`worldgen/mod.rs`
+  cabin wood frames 40 -> 30; measured 36).

@@ -282,6 +282,11 @@ struct DungeonPlatformRecord {
     x: i32,
     y: i32,
     in_hallway: bool,
+    /// `DungeonPlatformData.OverrideHeightFluff` — 3 for the room-edge
+    /// scan (`DungeonRoom.cs:161` passes `doorFluff: 3, platformFluff: 3`),
+    /// `None`/5 for a hallway end (`DungeonGlobalPlatforms.cs:48-61` keeps
+    /// the default `num3 = 5`).
+    height_fluff: i32,
 }
 
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
@@ -295,6 +300,15 @@ fn clamp_i(v: i32, lo: i32, hi: i32) -> i32 {
 fn tile_mut_at(world: &mut World, x: i32, y: i32) -> &mut Tile {
     let i = world.index(x, y);
     &mut world.tiles[i]
+}
+
+/// `LegacyDungeonHall.cs:374-377` (`lastDungeonHall != zero2`, with
+/// `zero2 = -candidate`): the direction-selection loop accepts a candidate
+/// unless it is the exact OPPOSITE of the previous hall's direction.
+/// (Comparing with the previous direction itself would reject "keep
+/// straight" — the pre-review bug.)
+fn reversal_guard_accepts(candidate: (f64, f64), last_hall: (f64, f64)) -> bool {
+    candidate != (-last_hall.0, -last_hall.1)
 }
 
 fn clamp_f(v: f64, lo: i32, hi: i32) -> i32 {
@@ -432,11 +446,15 @@ fn generate_room(
                     continue;
                 }
                 let reset = k >= x0 + 1 && k < x1 - 1 && l >= y0 + 1 && l < y1 - 1;
-                let t = &world.tiles[world.index(k, l)];
-                if room_can_place_tile(t, wall) {
-                    let t = tile_mut_at(world, k, l);
-                    t.liquid = 0;
-                    change_tile_type(t, brick, reset);
+                let can = {
+                    let t = &world.tiles[world.index(k, l)];
+                    room_can_place_tile(t, wall)
+                };
+                // `LegacyDungeonRoom.cs:187` — the liquid is cleared on EVERY
+                // shell cell before the place gate.
+                tile_mut_at(world, k, l).liquid = 0;
+                if can {
+                    change_tile_type(tile_mut_at(world, k, l), brick, reset);
                 }
             }
         }
@@ -708,8 +726,11 @@ fn generate_hall(
                 num3 /= 2;
             }
         }
-        // `:374-377` — reject an immediate reversal.
-        if (dx, dy) != *last_hall {
+        // `:322-323`/`:344-345`/`:374-377` — reject an immediate reversal:
+        // C# compares `lastDungeonHall != zero2` where `zero2 = -vector2D2`
+        // (the candidate's OPPOSITE). The old port compared against
+        // `last_hall` itself, so it rejected "keep straight" instead.
+        if reversal_guard_accepts((dirx, diry), *last_hall) {
             flag4 = true;
         }
     }
@@ -840,20 +861,21 @@ fn generate_hall(
     let mut num12 = 0i32;
     while num3 > 0 {
         num12 += 1;
-        // `:566-597` — the stop conditions. C# zeroes `num3` and CONTINUES
-        // (it still draws/writes this final segment), so the port sets the
-        // counter to 0 and falls through the body exactly once.
-        if dx > 0.0 && vx > (world.width - 100) as f64 {
+        // `:566-597` — the stop conditions read `zero` (the unslanted
+        // direction), not the slanted `vector2D2`. C# zeroes `num3` and
+        // CONTINUES (it still draws/writes this final segment), so the port
+        // sets the counter to 0 and falls through the body exactly once.
+        if dirx > 0.0 && vx > (world.width - 100) as f64 {
             num3 = 0;
-        } else if dx < 0.0 && vx < 100.0 {
+        } else if dirx < 0.0 && vx < 100.0 {
             num3 = 0;
-        } else if dy > 0.0 && vy >= num6 as f64 {
+        } else if diry > 0.0 && vy >= num6 as f64 {
             num3 = 0;
-        } else if dy < 0.0 && vy < 100.0 {
+        } else if diry < 0.0 && vy < 100.0 {
             num3 = 0;
-        } else if remix && dy < 0.0 && vy < (world.rock_layer + world.world_surface) / 2.0 {
+        } else if remix && diry < 0.0 && vy < (world.rock_layer + world.world_surface) / 2.0 {
             num3 = 0;
-        } else if !remix && dy < 0.0 && vy < world.rock_layer + 50.0 {
+        } else if !remix && diry < 0.0 && vy < world.rock_layer + 50.0 {
             num3 = 0;
         }
         num3 -= 1;
@@ -1082,6 +1104,7 @@ fn calculate_room_platforms_and_doors(
                 x: i,
                 y: top - 1,
                 in_hallway: false,
+                height_fluff: 3,
             });
             flag2 = true;
         }
@@ -1090,6 +1113,7 @@ fn calculate_room_platforms_and_doors(
                 x: i,
                 y: bottom + 1,
                 in_hallway: false,
+                height_fluff: 3,
             });
             flag3 = true;
         }
@@ -1158,6 +1182,7 @@ fn calculate_hall_end(
             x: point.0 as i32,
             y: point.1 as i32,
             in_hallway: true,
+            height_fluff: 5,
         });
     }
 }
@@ -1489,7 +1514,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
         if (94..=105).contains(&world.tiles[world.index(x, y)].wall) {
             num = 54;
         }
-        let num3 = 5;
+        let num3 = p.height_fluff;
         let mut num4 = 10;
         if (y as f64) < world.world_surface + 50.0 {
             num4 = 20;
@@ -1846,6 +1871,16 @@ fn colour_platform_style(colour: DungeonColor) -> i32 {
     }
 }
 
+/// `chandelierItemType` (`DungeonCrawler.cs:236-254`: Blue 2652, Green 2653,
+/// Pink 2654) through `Item.cs:25774-25783` (`placeStyle = 27 + type - 2652`).
+fn chandelier_style_for_colour(colour: DungeonColor) -> i32 {
+    match colour {
+        DungeonColor::Green => 28,
+        DungeonColor::Pink => 29,
+        DungeonColor::Blue => 27,
+    }
+}
+
 /// The full `MakeDungeon` + `SetupDungeonDataVariables` pass:
 /// `DungeonCrawler.cs:213-508` over the port's world. The setup draws land
 /// before the layout (the `SetupDungeonDataVariables` order), each hall/room
@@ -1873,7 +1908,11 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     };
     // `SetupDungeonDataVariables` `:256-287` — shelf, lantern, skewed. These
     // draw BEFORE `MakeDungeon`'s entrance strengths / step count.
-    let styles = super::dungeon_features::DungeonLightStyles::roll(wall, r);
+    let styles = super::dungeon_features::DungeonLightStyles::roll(
+        wall,
+        chandelier_style_for_colour(color),
+        r,
+    );
     // `MakeDungeon` `:355-362` — strengths first, steps last.
     let setup = DungeonSetup::roll(&mut |lo, hi| r.range(lo, hi), world.width);
     let bottom = (world.height - 220).min(top + (world.rock_layer as i32) * 2);
@@ -2046,12 +2085,20 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         }
         // `:491` — Basic chests.
         place_basic_chests(world, &fp, &rooms, r);
-        // `:493` — the bounds inflate by 25 happens before the lights; our
-        // recovered footprint is already a superset.
+        // `:493` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
+        // Ground/Paintings/Banners; those passes sample the inflated box.
+        let fp_light = super::dungeon_features::DungeonFootprint {
+            left: (fp.left - 25).max(0),
+            right: (fp.right + 25).min(world.width - 1),
+            top: (fp.top - 25).max(0),
+            bottom: (fp.bottom + 25).min(world.height - 1),
+            wall: fp.wall,
+            cracked: fp.cracked,
+        };
         // `:495` — Lights.
-        super::dungeon_features::place_lights(world, &fp, entrance, &styles, 1.0, r);
+        super::dungeon_features::place_lights(world, &fp_light, entrance, &styles, 1.0, r);
         // `:497` — Traps.
-        super::dungeon_features::place_traps(world, &fp, world.world_surface, 1.0, r);
+        super::dungeon_features::place_traps(world, &fp_light, world.world_surface, 1.0, r);
         // `:499` — Ground furniture / `:501` paintings: the room/hall
         // placement tails are not ported yet (their selection tables live in
         // `dungeon_room_content`); the passes still occupy their C# slots.
@@ -2059,7 +2106,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         const BANNER_STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
         super::dungeon_features::place_banners(
             world,
-            &fp,
+            &fp_light,
             styles.wall_variants,
             BANNER_STYLES,
             1.0,
@@ -2108,39 +2155,6 @@ fn fill_brick(
             }
             // `ChangeWallType` runs on the inner ring only (`:639-653`;
             // the shell's cells keep the terrain wall).
-            t.wall = wall;
-        }
-    }
-}
-
-/// `DungeonHall.cs:656-728`'s carve loop: the tiles clear inside the
-/// interior rect (the cracked variant leaves the cracked-brick seed when
-/// flagged), the dungeon walls paint under the underworld line.
-fn carve_interior(
-    world: &mut World,
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-    cracked: u16,
-    wall: u16,
-    underworld: i32,
-    cracked_on: bool,
-) {
-    for x in x0..=x1 {
-        for y in y0..=y1 {
-            if x < 0 || y < 0 || x >= world.width || y >= world.height || y >= underworld {
-                continue;
-            }
-            let i = world.index(x, y);
-            let t = &mut world.tiles[i];
-            t.liquid = 0;
-            t.flags &= !FLAG_ACTIVE;
-            if cracked_on && cracked > 0 && world.frame_important.len() > cracked as usize {
-                t.kind = cracked;
-                t.flags |= FLAG_ACTIVE;
-                world.frame_important[cracked as usize] = true;
-            }
             t.wall = wall;
         }
     }
@@ -2328,7 +2342,6 @@ mod tests {
         w
     }
 
-    #[test]
     /// `MakeDungeon`'s `:0.94` step: the crawl and the spikes leave the rooms
     /// dark, then `DungeonGlobalLights` (`DungeonCrawler.cs:493`) hangs its
     /// lanterns and chandeliers and wires a switch to each.
@@ -2766,6 +2779,28 @@ mod tests {
         assert!(doors > 0, "a dungeon room carries a door ({doors})");
         assert!(platforms > 0, "a dungeon room carries a platform ({platforms})");
         assert!(chests > 0, "a dungeon room carries a chest ({chests})");
+    }
+
+    /// P1 witness: the C# reversal guard compares the candidate with
+    /// `zero2 = -last` (`LegacyDungeonHall.cs:322-323/374-377/549-550`).
+    /// Straight continuation must be accepted; only the exact opposite is
+    /// rejected. The pre-review `candidate != last_hall` guard fails this.
+    #[test]
+    fn test_dungeon_a2_the_reversal_guard_rejects_only_opposites() {
+        let last = (1.0, 0.0);
+        assert!(
+            reversal_guard_accepts((1.0, 0.0), last),
+            "continuing straight is allowed"
+        );
+        assert!(
+            !reversal_guard_accepts((-1.0, 0.0), last),
+            "the exact reversal is rejected"
+        );
+        // Vertical axis, and a slanted candidate that is not the exact
+        // opposite is accepted.
+        assert!(!reversal_guard_accepts((0.0, 1.0), (0.0, -1.0)));
+        assert!(reversal_guard_accepts((0.0, 1.0), (0.0, 1.0)));
+        assert!(reversal_guard_accepts((0.2, -1.0), (0.0, 1.0)));
     }
 
 }
