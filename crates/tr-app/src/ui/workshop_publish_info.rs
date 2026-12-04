@@ -1,4 +1,4 @@
-//! The workshop publish-info FORM's data/state half —
+//! The workshop publish-info FORM — data/state + presentational half of
 //! `AWorkshopPublishInfoState<T>` (`GameContent/UI/States/
 //! AWorkshopPublishInfoState.cs:21-822`) + its two 46-line subclasses
 //! (`WorkshopPublishInfoStateForWorld.cs`, `WorkshopPublishInfoStateForResourcePack.cs`),
@@ -15,22 +15,35 @@
 //! (`:587-608` + both subclasses' `GoToPublishConfirmation` `:27-35`) and
 //! the scrollbar attach/detach (`UpdateScrollbar` `:284-300`).
 //!
+//! Presentational half (K9-6): `form_layout`/`draw_form`/`click_at`/`wheel`
+//! reproduce `OnInitialize`/`AddUIList`/`FillUIList`, the `GroupOptionButton`
+//! radio/tag cells, the preview plate, the disclaimer, the description strip,
+//! the separator and Back/Publish. `app/flow.rs` wires it as
+//! `FrontScreen::WorkshopPublishInfo`: `Publish` / a publish-row click opens
+//! it over the parked select screen.
+//!
 //! Excluded with `Social/**` (ANALYSIS:23673, the standing Workshop
 //! exclusion): the Steam I/O — `FileBrowser.OpenFilePanel` (`:680-691`),
 //! `Texture2D.FromStream` (`:724-725`), `Platform.OpenURL` (`:267-276`),
 //! `SocialAPI.Workshop.Publish*`/`TryGetInfoFor*`/`SupportedTags`. The
 //! seams take the dialog's RESULT / the decoded image's SIZE / the found
 //! entry / the supported tags as INPUTS, so a future native picker or
-//! Workshop module plugs in without touching the state machine. On a
-//! no-Steam build the screen is unreachable exactly as vanilla
-//! (`GetTagsToShow` reads `SocialAPI.Workshop.SupportedTags`; both ctors
-//! are only called from the Workshop select screens — d84's lane).
-//! `SetupGamepadPoints` (`:765-821`) is the Stage-1 gamepad exclusion.
+//! Workshop module plugs in without touching the state machine. Because the
+//! hub and select lists are ported, the form is reachable without Steam
+//! (the vanilla `SocialAPI.Workshop == null` check drops only the publish
+//! call, not the screen). `SetupGamepadPoints` (`:765-821`) is the Stage-1
+//! gamepad exclusion.
 
-#![allow(dead_code)] // wiring deferred — d84's select screens consume this module at the merge
+#![allow(dead_code)] // a few data-half accessors/preview seams are test-only by design
 
+use glam::Vec2;
+use tr_render::SpriteRenderer;
+
+use crate::assets;
 use crate::ui::color;
-use crate::ui::uistate::{Style, FANCY_UI_FAT_BUTTON_MOUSE_OVER, INVENTORY_DEFAULT_COLOR};
+use crate::ui::panel;
+use crate::ui::text;
+use crate::ui::uistate::{self, Style, FANCY_UI_FAT_BUTTON_MOUSE_OVER, INVENTORY_DEFAULT_COLOR};
 
 /// `WorkshopItemPublicSettingId` (`Social/Base/WorkshopItemPublicSettingId.cs:3-8`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -190,7 +203,7 @@ pub fn tag_panel_height(tag_count: usize) -> f32 {
 /// (`:23-67`) minus the UIElement tree. `_optionPublicity` defaults Public
 /// (`:47`); the tag list is `GetTagsToShow()`'s result (the Steam seam's
 /// input — empty on a no-Steam build, where the screen is unreachable).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WorkshopPublishInfoState {
     pub kind: PublishedObjectKind,
     /// `_dataObject`'s presence + `GetPublishedObjectDisplayName`
@@ -207,6 +220,10 @@ pub struct WorkshopPublishInfoState {
     /// button starts unselected).
     pub tags: Vec<WorkshopTagOption>,
     pub tag_selected: Vec<bool>,
+    /// Each tag button's `SetColor` latch (`ClickTagOption` `:477`): the
+    /// ctor leaves `_opacity = 0.7`, the first click sets it to 1.0 for that
+    /// button only. K9-6.
+    pub tag_touched: Vec<bool>,
     /// `_previewImagePath` (`:59`).
     pub preview_image_path: Option<String>,
     /// Whether the preview plate shows the DEFAULT image
@@ -219,6 +236,14 @@ pub struct WorkshopPublishInfoState {
     /// `_isScrollbarAttached` (`:37`) + the list rect's width style
     /// (`UpdateScrollbar` `:284-300`).
     pub scrollbar_attached: bool,
+    /// The live `UIList.ViewPosition` (`UIScrollbar._viewPosition`, `:45`)
+    /// for the presentational half. K9-6.
+    pub scroll: f32,
+    /// The Back/Publish `UITextPanel`s' persistent `FadedMouseOut` latch:
+    /// the ctor starts at the UIPanel 0.7 and the first mouse-out settles at
+    /// 0.8 (`:617-621`). K9-6.
+    pub back_faded: bool,
+    pub publish_faded: bool,
 }
 
 impl WorkshopPublishInfoState {
@@ -234,6 +259,7 @@ impl WorkshopPublishInfoState {
         found_entry: Option<FoundWorkshopEntryInfo>,
     ) -> Self {
         let tag_selected = vec![false; tags.len()];
+        let tag_touched = vec![false; tags.len()];
         let mut s = Self {
             kind,
             data_object_name,
@@ -242,10 +268,14 @@ impl WorkshopPublishInfoState {
             option_publicity: WorkshopItemPublicSettingId::Public,
             tags,
             tag_selected,
+            tag_touched,
             preview_image_path: None,
             preview_is_default: true,
             description_key: "Workshop.InfoDescriptionDefault".to_string(),
             scrollbar_attached: false,
+            scroll: 0.0,
+            back_faded: false,
+            publish_faded: false,
         };
         s.set_tags_from_found_entry(found_entry.as_ref());
         s
@@ -279,6 +309,8 @@ impl WorkshopPublishInfoState {
     /// colour (`SetColor` `:477`).
     pub fn click_tag(&mut self, i: usize) -> [u8; 4] {
         self.tag_selected[i] = !self.tag_selected[i];
+        // `SetColor(..., 1f)` (`:477`) moves this button off the ctor 0.7.
+        self.tag_touched[i] = true;
         self.tag_color(i)
     }
 
@@ -450,6 +482,1024 @@ pub const PANEL_ANTI_HEIGHT: f32 = 100.0;
 pub const LIST_ANTI_HEIGHT: f32 = 76.0;
 pub const DESCRIPTION_HEIGHT: f32 = 64.0;
 pub const BUTTON_Y_LIFT: f32 = 40.0;
+
+// --- the presentational half (W4-d86 / K9-6) --------------------------------
+
+/// `SupportedWorkshopTags` (`Social/Steam/SupportedWorkshopTags.cs:9-23`) —
+/// the 15 world tags, in the C# insertion order.
+pub const WORLD_TAGS: [(&str, &str); 15] = [
+    ("WorkshopTags.AdventureWorlds", "Adventure Worlds"),
+    ("WorkshopTags.GolfWorlds", "Golf Worlds"),
+    ("WorkshopTags.AllItemsWorlds", "All Items Worlds"),
+    ("WorkshopTags.StarterWorlds", "Starter Worlds"),
+    ("WorkshopTags.JourneyWorlds", "Journey Worlds"),
+    ("WorkshopTags.ClassicWorlds", "Classic Worlds"),
+    ("WorkshopTags.ExpertWorlds", "Expert Worlds"),
+    ("WorkshopTags.MasterWorlds", "Master Worlds"),
+    ("WorkshopTags.ChallengeWorlds", "Challenge Worlds"),
+    ("WorkshopTags.CorruptionWorlds", "Corruption Worlds"),
+    ("WorkshopTags.CrimsonWorlds", "Crimson Worlds"),
+    ("WorkshopTags.SmallWorlds", "Small Worlds"),
+    ("WorkshopTags.MediumWorlds", "Medium Worlds"),
+    ("WorkshopTags.LargeWorlds", "Large Worlds"),
+    ("WorkshopTags.OtherWorlds", "Other Worlds"),
+];
+
+/// `SupportedWorkshopTags`' nine resource-pack tags (`:24-32`).
+pub const RESOURCE_PACK_TAGS: [(&str, &str); 9] = [
+    ("WorkshopTags.FromTerrariaMods", "From Terraria Mods"),
+    ("WorkshopTags.PopularCulture", "Popular Culture"),
+    ("WorkshopTags.FunSilly", "Fun/Silly"),
+    ("WorkshopTags.Music", "Music"),
+    ("WorkshopTags.LanguageTranslations", "Language/Translations"),
+    ("WorkshopTags.HighResolution", "High Resolution"),
+    ("WorkshopTags.Overhaul", "Overhaul"),
+    ("WorkshopTags.Tweaks", "Tweaks"),
+    ("WorkshopTags.OtherResourcePacks", "Other Packs"),
+];
+
+/// `GetTagsToShow()` (both subclasses `:37-40`): `SocialAPI.Workshop.
+/// SupportedTags.WorldTags` / `.ResourcePackTags`. The port has no Steam
+/// module, so the form consumes the same vanilla tables the Steam module
+/// would supply — the source's list, not an invented one.
+pub fn supported_tags(kind: PublishedObjectKind) -> Vec<WorkshopTagOption> {
+    let rows: &[(&str, &str)] = match kind {
+        PublishedObjectKind::World => &WORLD_TAGS,
+        PublishedObjectKind::ResourcePack => &RESOURCE_PACK_TAGS,
+    };
+    rows.iter()
+        .map(|(key, name)| WorkshopTagOption::new(key, name))
+        .collect()
+}
+
+/// `OnInitialize`'s element rects (`AWorkshopPublishInfoState.cs:75-98`).
+/// `list_items` are the five `UIList` children in UNSCROLLED list coordinates
+/// (`FillUIList`, `:113-126`: the 0x0 spacer, the 60+4 disclaimer, the 80 px
+/// preview, the 44+44+4 publicity plate and the 44*rows+44+4 tag plate).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormLayout {
+    pub outer: [f32; 4],
+    pub panel: [f32; 4],
+    pub list_container: [f32; 4],
+    pub list: [f32; 4],
+    pub scrollbar: [f32; 4],
+    pub separator: [f32; 4],
+    pub description: [f32; 4],
+    pub back: [f32; 4],
+    pub publish: [f32; 4],
+    pub list_items: Vec<[f32; 4]>,
+    pub content_height: f32,
+}
+
+/// `OnInitialize` (`:75-98`) + `AddUIList` (`:303-350`) +
+/// `FillUIList` (`:113-126`). `screen` is the logical front grid
+/// (`uistate::front_grid`), `tag_count` = `GetTagsToShow().Count`.
+pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
+    let screen_rect = [0.0, 0.0, screen.x, screen.y];
+    // `uIElement`: Width 600, Top 200, Height -200, HAlign 0.5 (`:82-86`).
+    let outer = uistate::resolve(
+        screen_rect,
+        Style::px(0.0),
+        Style::px(OUTER_TOP),
+        Style::px(OUTER_WIDTH),
+        Style::new(-OUTER_TOP, 1.0),
+        0.5,
+        0.0,
+        0.0,
+        0.0,
+        screen.x,
+        [0.0; 4],
+    );
+    // `uIPanel`: Width 100%, Height -100 (`:87-89`).
+    let panel = uistate::resolve(
+        outer,
+        Style::px(0.0),
+        Style::px(0.0),
+        Style::new(0.0, 1.0),
+        Style::new(-PANEL_ANTI_HEIGHT, 1.0),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        outer[2],
+        [0.0; 4],
+    );
+    // `_uiListRect`: Width 100%, Height -2-76 (`:307-315`).
+    let list_container = uistate::resolve(
+        panel,
+        Style::px(0.0),
+        Style::px(0.0),
+        Style::new(0.0, 1.0),
+        Style::new(-2.0 - LIST_ANTI_HEIGHT, 1.0),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        panel[2],
+        [0.0; 4],
+    );
+    // `UIList`: Width -10, Height -4, HAlign/VAlign .5 (`:325-332`).
+    let list = uistate::resolve(
+        list_container,
+        Style::px(0.0),
+        Style::px(0.0),
+        Style::new(-10.0, 1.0),
+        Style::new(-4.0, 1.0),
+        0.5,
+        0.5,
+        0.0,
+        0.0,
+        list_container[2],
+        [0.0; 4],
+    );
+    // `UIScrollbar`: HAlign 1, Width 0/1 (capped by MaxWidth 20), Height
+    // -14-76, Top 6 (`:336-344`).
+    let scrollbar = uistate::resolve_with_max_h(
+        panel,
+        Style::px(0.0),
+        Style::px(6.0),
+        Style::new(0.0, 1.0),
+        Style::new(-14.0 - LIST_ANTI_HEIGHT, 1.0),
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        20.0,
+        panel[3],
+        [0.0; 4],
+    );
+    // `AddHorizontalSeparator(uIPanel, 0)` then `Top = -70+3` (`:94`) — a
+    // full-width line `panel.bottom - 67`.
+    let sep_h = 4.0;
+    let separator = [
+        panel[0],
+        panel[1] + panel[3] - 67.0,
+        panel[2],
+        sep_h,
+    ];
+    // `AddDescriptionPanel(uIPanel, 64)` VAlign 1, Top 2 (`:553-581`).
+    let description = [
+        panel[0],
+        panel[1] + panel[3] - DESCRIPTION_HEIGHT + 2.0,
+        panel[2],
+        DESCRIPTION_HEIGHT,
+    ];
+    // `AddBackButton`/`AddPublishButton`: Width -10/0.5, Height 50, VAlign 1,
+    // Top -40, HAlign 0/1 (`:623-653`).
+    let back = uistate::resolve(
+        outer,
+        Style::px(0.0),
+        Style::px(-BUTTON_Y_LIFT),
+        Style::new(-10.0, 0.5),
+        Style::px(50.0),
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        outer[2],
+        [0.0; 4],
+    );
+    let publish = uistate::resolve(
+        outer,
+        Style::px(0.0),
+        Style::px(-BUTTON_Y_LIFT),
+        Style::new(-10.0, 0.5),
+        Style::px(50.0),
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        outer[2],
+        [0.0; 4],
+    );
+    // `FillUIList`'s five children (`:113-126`) at the UIList's 5 px pitch
+    // (`ListPadding = 5`, `:334`). The heights: the 0x0 spacer, the
+    // disclaimer `60+4` (`:211-219`), the preview 80 (`:132-134`), the
+    // publicity plate `44+44+4` (`:356-358` + `:436-443`), the tag plate
+    // `44*rows+44+4` (`:404-408`).
+    let heights = [
+        0.0,
+        64.0,
+        80.0,
+        44.0 + 44.0 + 4.0,
+        tag_panel_height(tag_count) + 44.0 + 4.0,
+    ];
+    let mut list_items = Vec::with_capacity(heights.len());
+    let mut y = list[1];
+    for h in heights {
+        list_items.push([list[0], y, list[2], h]);
+        y += h + 5.0;
+    }
+    let content_height = uistate::list_total_height(&heights, 5.0);
+    FormLayout {
+        outer,
+        panel,
+        list_container,
+        list,
+        scrollbar,
+        separator,
+        description,
+        back,
+        publish,
+        list_items,
+        content_height,
+    }
+}
+
+/// `UIList.ViewPosition`'s clamp (`UIScrollbar.SetView` `:72-78`): the list
+/// can never scroll past `content - viewport`.
+pub fn clamp_scroll(scroll: f32, view_h: f32, content_h: f32) -> f32 {
+    scroll.clamp(0.0, (content_h - view_h).max(0.0))
+}
+
+/// The inner box of a stylized category panel (`CreateStylizedCategoryPanel`,
+/// `:434-471`): the bottom `height` px of the plate.
+fn category_inner(panel: [f32; 4], height: f32) -> [f32; 4] {
+    [panel[0], panel[1] + panel[3] - height, panel[2], height]
+}
+
+/// One publicity radio button (`:385-399`): width -8 + 98%/3, HAlign i/2,
+/// Left `(1-0.98)*(1-HAlign*2)` percent, Top 0, the ctor 34 px height.
+pub fn publicity_rect(panel: [f32; 4], i: usize) -> [f32; 4] {
+    let inner = category_inner(panel, 44.0);
+    let count = PUBLICITY_OPTIONS.len();
+    let h_align = i as f32 / (count - 1) as f32;
+    uistate::resolve(
+        inner,
+        Style::pct((1.0 - 0.98) * (1.0 - h_align * 2.0)),
+        Style::px(0.0),
+        Style::new(-4.0 * (count as f32 - 1.0), 1.0 / count as f32 * 0.98),
+        Style::px(34.0),
+        h_align,
+        0.0,
+        0.0,
+        0.0,
+        inner[2],
+        [0.0; 4],
+    )
+}
+
+/// One tag button (`:417-424`): width -8 + 98%/3, HAlign col/2,
+/// Top row*44, the ctor 34 px height.
+pub fn tag_rect(panel: [f32; 4], tag_count: usize, i: usize) -> [f32; 4] {
+    let inner = category_inner(panel, tag_panel_height(tag_count));
+    let row = i / TAGS_PER_ROW;
+    let col = i - row * TAGS_PER_ROW;
+    let h_align = col as f32 / (TAGS_PER_ROW - 1) as f32;
+    uistate::resolve(
+        inner,
+        Style::pct((1.0 - 0.98) * (1.0 - h_align * 2.0)),
+        Style::px(row as f32 * TAG_ROW_HEIGHT),
+        Style::new(
+            -4.0 * (TAGS_PER_ROW as f32 - 1.0),
+            1.0 / TAGS_PER_ROW as f32 * 0.98,
+        ),
+        Style::px(34.0),
+        h_align,
+        0.0,
+        0.0,
+        0.0,
+        inner[2],
+        [0.0; 4],
+    )
+}
+
+/// `CreatePreviewImageSelectionPanel` (`:128-177`): the 72x72 frame at
+/// HAlign 1/VAlign .5/Left -6 and the `UICharacterNameButton` plate
+/// `Width -86 / Height 100%`.
+pub fn preview_parts(item: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let frame = uistate::resolve(
+        item,
+        Style::px(-6.0),
+        Style::px(0.0),
+        Style::px(72.0),
+        Style::px(72.0),
+        1.0,
+        0.5,
+        0.0,
+        0.0,
+        item[2],
+        [0.0; 4],
+    );
+    let plate = uistate::resolve(
+        item,
+        Style::px(0.0),
+        Style::px(0.0),
+        Style::new(-86.0, 1.0),
+        Style::new(0.0, 1.0),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        item[2],
+        [0.0; 4],
+    );
+    (frame, plate)
+}
+
+/// A rect shifted up by the list's scroll.
+fn scrolled(rect: [f32; 4], scroll: f32) -> [f32; 4] {
+    [rect[0], rect[1] - scroll, rect[2], rect[3]]
+}
+
+/// The list's children after `UpdateScrollbar` (`:284-300`). The C# narrows
+/// **`_uiListRect`** (the list's parent, `:307-315`) by 25 px; the `UIList`
+/// keeps `HAlign 0.5` inside it (`:325-332`), so the detached x
+/// `500+(600−590)/2 = 505` and the attached x `500+(575−565)/2 = 505` are
+/// the **same** — only the width shrinks 590 → 565 (`UIElement.cs:319`).
+/// The rows therefore lose 25 px on the right and do not shift. K9-6 review.
+fn effective_items(l: &FormLayout, can_scroll: bool) -> Vec<[f32; 4]> {
+    if !can_scroll {
+        return l.list_items.clone();
+    }
+    l.list_items
+        .iter()
+        .map(|r| [r[0], r[1], r[2] - 25.0, r[3]])
+        .collect()
+}
+
+/// The effective list box after `UpdateScrollbar` (`:284-300`): the same
+/// x/height, width `−25` while the bar is attached. Used for the clip, the
+/// `ListBackground` and the click gate so the bar's 20 px column is not
+/// claimed by the rows. K9-6 review.
+fn effective_list(l: &FormLayout, can_scroll: bool) -> [f32; 4] {
+    [l.list[0], l.list[1], l.list[2] - if can_scroll { 25.0 } else { 0.0 }, l.list[3]]
+}
+
+/// The effective list-container box (`_uiListRect`, `:307-315`): the
+/// `ListBackground` and the scissor parent both shrink 25 px while attached.
+fn effective_container(l: &FormLayout, can_scroll: bool) -> [f32; 4] {
+    [
+        l.list_container[0],
+        l.list_container[1],
+        l.list_container[2] - if can_scroll { 25.0 } else { 0.0 },
+        l.list_container[3],
+    ]
+}
+
+/// One click. `Publicity`/`Tag` are the radio/toggle handlers
+/// (`ClickPublicityOption`/`ClickTagOption`, `:473-489`); the caller plays
+/// the `GroupOptionButton.LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`).
+/// `Preview` is `Click_SetPreviewImage`'s sound 10 (`:203-207`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormClick {
+    Back,
+    Publish,
+    Disclaimer,
+    Preview,
+    Publicity(usize),
+    Tag(usize),
+}
+
+/// The form's stable hover identities for `App::front_hit` (the
+/// `UserInterface.InputPointerCache` element references the C# latches per
+/// `GroupOptionButton._soundedHover`, `GroupOptionButton.cs:212-221`). A
+/// constant id would make a tag→tag / publicity→tag move look like the same
+/// element and swallow the 12. K9-6 review.
+pub const HIT_BACK: u32 = 0x7700;
+pub const HIT_PUBLISH: u32 = 0x7701;
+pub const HIT_DISCLAIMER: u32 = 0x7702;
+pub const HIT_PREVIEW: u32 = 0x7703;
+pub const HIT_PUBLICITY_BASE: u32 = 0x7710;
+pub const HIT_TAG_BASE: u32 = 0x7720;
+pub const HIT_SCROLLBAR: u32 = 0x7730;
+
+/// The unique id of the hovered form element, or `None`. The scrollbar is its
+/// own target (`UIScrollbar.cs:126-143`); its handle-enter tick is the
+/// `UIScrollbar.DrawSelf` 12 (`:113-120`).
+pub fn hit_id(
+    l: &FormLayout,
+    tag_count: usize,
+    scroll: f32,
+    mouse: Vec2,
+) -> Option<u32> {
+    let can_scroll = l.content_height > l.list[3];
+    if can_scroll && crate::ui::in_rect(mouse, l.scrollbar) {
+        return Some(HIT_SCROLLBAR);
+    }
+    match click_at(l, tag_count, scroll, mouse)? {
+        FormClick::Back => Some(HIT_BACK),
+        FormClick::Publish => Some(HIT_PUBLISH),
+        FormClick::Disclaimer => Some(HIT_DISCLAIMER),
+        FormClick::Preview => Some(HIT_PREVIEW),
+        FormClick::Publicity(i) => Some(HIT_PUBLICITY_BASE + i as u32),
+        FormClick::Tag(i) => Some(HIT_TAG_BASE + i as u32),
+    }
+}
+
+/// The `UIElement.GetElementAt` hit order for the form: the outer buttons,
+/// then the list's children (publicity, tags, preview plate, disclaimer).
+pub fn click_at(
+    l: &FormLayout,
+    tag_count: usize,
+    scroll: f32,
+    mouse: Vec2,
+) -> Option<FormClick> {
+    if crate::ui::in_rect(mouse, l.publish) {
+        return Some(FormClick::Publish);
+    }
+    if crate::ui::in_rect(mouse, l.back) {
+        return Some(FormClick::Back);
+    }
+    let can_scroll = l.content_height > l.list[3];
+    // The attached bar is its own `evt.Target` (`UIScrollbar.cs:126-143`);
+    // the rows' effective box stops 25 px short so its column cannot hit a
+    // tag/plate. K9-6 review.
+    if !crate::ui::in_rect(mouse, effective_list(l, can_scroll)) {
+        return None;
+    }
+    let items = effective_items(l, can_scroll);
+    let item = |i: usize| scrolled(items[i], scroll);
+    // Publicity radio (`:385-399`).
+    if crate::ui::in_rect(mouse, item(3)) {
+        for i in 0..PUBLICITY_OPTIONS.len() {
+            if crate::ui::in_rect(mouse, publicity_rect(item(3), i)) {
+                return Some(FormClick::Publicity(i));
+            }
+        }
+        return None;
+    }
+    // Tag grid (`:411-429`).
+    if crate::ui::in_rect(mouse, item(4)) {
+        for i in 0..tag_count {
+            if crate::ui::in_rect(mouse, tag_rect(item(4), tag_count, i)) {
+                return Some(FormClick::Tag(i));
+            }
+        }
+        return None;
+    }
+    // Preview plate (`:165-174`): only the button, not the 72x72 frame.
+    let (_, plate) = preview_parts(item(2));
+    if crate::ui::in_rect(mouse, plate) {
+        return Some(FormClick::Preview);
+    }
+    // Disclaimer (`:213-250`): the whole 64 px group button.
+    if crate::ui::in_rect(mouse, item(1)) {
+        return Some(FormClick::Disclaimer);
+    }
+    None
+}
+
+/// `UIList.ScrollWheel` (`UIList.cs:107-114`) over the form's list +
+/// attached bar. Returns whether the wheel was consumed (the screen owns the
+/// wheel whether or not the list moved, like the other workshop screens).
+pub fn wheel(l: &FormLayout, state: &mut WorkshopPublishInfoState, mouse: Vec2, delta: i32) -> bool {
+    let can_scroll = l.content_height > l.list[3];
+    if crate::ui::in_rect(mouse, effective_list(l, can_scroll))
+        || (can_scroll && crate::ui::in_rect(mouse, l.scrollbar))
+    {
+        state.scroll = crate::ui::char_select::scroll_wheel(
+            state.scroll,
+            delta,
+            l.list[3],
+            l.content_height,
+        );
+    }
+    true
+}
+
+// --- draw -------------------------------------------------------------------
+
+/// Splice a sheet with equal edge depths (`Utils.DrawSplicedPanel`).
+fn spliced(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    sheet: Option<tr_render::SheetRect>,
+    rect: [f32; 4],
+    edge: f32,
+    color: [u8; 4],
+) {
+    uistate::draw_spliced_panel(
+        r,
+        lookups,
+        sheet,
+        rect,
+        edge,
+        edge,
+        edge,
+        edge,
+        color::tint(color),
+    );
+}
+
+/// `Color.Lerp(color, White, amount)`.
+fn lerp_to_white(c: [u8; 4], amount: f32) -> [u8; 4] {
+    let f = |v: u8| (v as f32 + (255.0 - v as f32) * amount) as u8;
+    [f(c[0]), f(c[1]), f(c[2]), c[3]]
+}
+
+/// The `GroupOptionButton` title's x (`GroupOptionButton.cs:136-144` +
+/// `UIText.cs:84/154`): the `UIText` is `Width (-16,1)` with
+/// `HAlign = titleAlignmentX`, so its 16 px reduction shifts the box by
+/// `16*HAlign`; `TextOriginX = 0.5` centres the glyphs on that box.
+pub fn group_option_title_x(rect: [f32; 4], h_align: f32, text_w: f32) -> f32 {
+    let reduction = 16.0;
+    let title_x = rect[0] + reduction * h_align;
+    let title_w = (rect[2] - reduction).max(0.0);
+    title_x + (title_w - text_w) * 0.5
+}
+
+/// `GroupOptionButton`'s icon colour (`GroupOptionButton.cs:242-248`):
+/// `White` while hovered or selected, else
+/// `Lerp(_color, White, 0.7) * _opacity`.
+pub fn group_option_icon_tint(
+    color: [u8; 4],
+    opacity: f32,
+    hovered: bool,
+    selected: bool,
+) -> [u8; 4] {
+    if hovered || selected {
+        [255; 4]
+    } else {
+        dim(lerp_to_white(color, 0.7), opacity)
+    }
+}
+
+/// `Color * opacity` (all four channels).
+fn dim(c: [u8; 4], opacity: f32) -> [u8; 4] {
+    let f = |v: u8| (v as f32 * opacity) as u8;
+    [f(c[0]), f(c[1]), f(c[2]), f(c[3])]
+}
+
+/// Draw one `GroupOptionButton` (`GroupOptionButton.cs:210-251`): the
+/// `PanelGrayscale` base, the optional `CategoryPanelHighlight` selection
+/// border (inset `InnerHighlightRim = 7`), the hovered `CategoryPanelBorder`,
+/// the icon at +1, and the centred title.
+#[allow(clippy::too_many_arguments)]
+fn draw_group_option(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    color: [u8; 4],
+    opacity: f32,
+    selected: bool,
+    show_highlight: bool,
+    hovered: bool,
+    icon: Option<tr_render::SheetRect>,
+    label: Option<(&str, f32, [u8; 4])>,
+) {
+    // `Color.Lerp(Black, color, FadeFromBlack) * num` (`:233`).
+    spliced(
+        r,
+        lookups,
+        lookups.cc_panel_gray,
+        rect,
+        10.0,
+        dim(color, opacity),
+    );
+    if selected && show_highlight {
+        // `:234-237`: the `CategoryPanelHighlight`, inset 7, lerped to White.
+        let inner = [
+            rect[0] + 7.0,
+            rect[1] + 7.0,
+            rect[2] - 14.0,
+            rect[3] - 14.0,
+        ];
+        spliced(
+            r,
+            lookups,
+            lookups.cc_panel_highlight,
+            inner,
+            10.0,
+            dim(lerp_to_white(color, 0.7), opacity),
+        );
+    }
+    if hovered {
+        // `:238-241`: the hovered `CategoryPanelBorder` at `_borderColor`
+        // (White for these buttons).
+        spliced(r, lookups, lookups.cc_panel_border, rect, 10.0, [255; 4]);
+    }
+    if let Some(sheet) = icon {
+        // `:242-250`: `(X+1, Y+1) + IconOffset`, `IconScale = 1`. The icon is
+        // `IconColor = White` only while hovered/selected; otherwise
+        // `Lerp(_color, White, _whiteLerp=0.7) * _opacity` (`:244-248`).
+        let icon_tint = group_option_icon_tint(color, opacity, hovered, selected);
+        let dst = [
+            rect[0] + 1.0,
+            rect[1] + 1.0,
+            sheet.width as f32,
+            sheet.height as f32,
+        ];
+        super::push_whole(r, lookups, &sheet, dst, color::tint(icon_tint));
+    }
+    if let Some((label, h_align, text_color)) = label {
+        let scale = 1.0;
+        let w = text::hud_text_width(r, lookups, label, scale);
+        let lh = text::line_height(lookups) * scale;
+        // `GroupOptionButton.cs:136-144` + `UIText.cs:84/154`: HAlign 1
+        // (publicity) puts the 16 px-reduced box at the right edge, so the
+        // glyph centre is the button centre + 8; the tag grid's 0.5 equals
+        // the button centre.
+        let x = group_option_title_x(rect, h_align, w);
+        // `UIText.DrawSelf` (`UIText.cs:130-139`).
+        let y = rect[1] + (rect[3] - lh) * 0.5 - 2.0 * scale;
+        text::hud_text(r, lookups, x, y, scale, color::tint(text_color), label);
+    }
+}
+
+/// The `UITextPanel` Back/Publish label rect (`AddBackButton`/
+/// `AddPublishButton`, `:623-653`): 0.7 large, 12 px padding.
+fn draw_form_button(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    key: &str,
+    faded: &mut bool,
+    mouse: Vec2,
+) {
+    let label = crate::lang::text(key);
+    let w = match &lookups.death_font {
+        Some(f) => text::font_width(f, &label, 1.0),
+        None => r.text_width(&label, 1.0),
+    };
+    uistate::draw_faded_text_panel(
+        r,
+        lookups,
+        rect,
+        &uistate::TextPanelStyle {
+            text_scale: 0.7,
+            large: true,
+            padding: 12.0,
+            bg: uistate::TEXT_PANEL_BG,
+            border: uistate::TEXT_PANEL_BORDER,
+        },
+        &label,
+        w,
+        faded,
+        mouse,
+    );
+}
+
+/// Draw a wrapped text block at `scale` inside `rect`'s padding (`UIText.
+/// IsWrapped`, `UIText.cs:126-194`): the text is measured at the available
+/// width, one `line_height * scale` per row, lifted by `2*scale`.
+fn draw_wrapped(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    padding: [f32; 4],
+    text_in: &str,
+    scale: f32,
+    color_bytes: [u8; 4],
+) {
+    let inner = uistate::inner(rect, padding);
+    let wrapped = crate::ui::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        text_in,
+        inner[2],
+        crate::lang::active_culture(),
+    );
+    // `UIText.DrawSelf` (`UIText.cs:154`): `position.X += (innerW -
+    // textSize.X) * TextOriginX` with the ctor default 0.5 — the wrapped
+    // block's max line width is centred, its lines stay left-aligned
+    // relative to each other.
+    let max_w = wrapped
+        .split('\n')
+        .map(|line| text::hud_text_width(r, lookups, line, scale))
+        .fold(0.0f32, f32::max);
+    let x = inner[0] + (inner[2] - max_w) * 0.5;
+    let lh = text::line_height(lookups) * scale;
+    for (i, line) in wrapped.split('\n').enumerate() {
+        text::hud_text(
+            r,
+            lookups,
+            x,
+            inner[1] + i as f32 * lh - 2.0 * scale,
+            scale,
+            color::tint(color_bytes),
+            line,
+        );
+    }
+}
+
+/// `AWorkshopPublishInfoState.DrawSelf`'s element tree: the panel, the list
+/// (with its scroll + clip), the scrollbar, the description strip, the
+/// Back/Publish panels and the four list items. K9-6.
+pub fn draw_form(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &mut WorkshopPublishInfoState,
+    screen: Vec2,
+    mouse: Vec2,
+) {
+    let l = form_layout(screen, state.tags.len());
+    // `UpdateScrollbar` (`:284-300`): attach only while the content
+    // overflows; the list rect narrows by 25 px with the bar present.
+    let can_scroll = l.content_height > l.list[3];
+    state.scroll = clamp_scroll(state.scroll, l.list[3], l.content_height);
+    let list = effective_list(&l, can_scroll);
+    let list_container = effective_container(&l, can_scroll);
+    let items = effective_items(&l, can_scroll);
+
+    // `ShowOptionDescription`/`ClearOptionDescription` (`:491-523`): the
+    // hovered option's description lands in the strip; leaving every option
+    // restores the default key.
+    let mut hovered: Option<HoveredOption> = None;
+    if crate::ui::in_rect(mouse, scrolled(items[3], state.scroll)) {
+        for i in 0..PUBLICITY_OPTIONS.len() {
+            if crate::ui::in_rect(mouse, publicity_rect(scrolled(items[3], state.scroll), i))
+            {
+                hovered = Some(HoveredOption::Publicity(i));
+            }
+        }
+    } else if crate::ui::in_rect(mouse, scrolled(items[4], state.scroll)) {
+        for i in 0..state.tags.len() {
+            if crate::ui::in_rect(
+                mouse,
+                tag_rect(scrolled(items[4], state.scroll), state.tags.len(), i),
+            ) {
+                hovered = Some(HoveredOption::Tag(i));
+            }
+        }
+    } else {
+        let (_, plate) = preview_parts(scrolled(items[2], state.scroll));
+        if crate::ui::in_rect(mouse, plate) {
+            hovered = Some(HoveredOption::PreviewPlate);
+        } else if crate::ui::in_rect(mouse, scrolled(items[1], state.scroll)) {
+            hovered = Some(HoveredOption::SteamDisclaimer);
+        }
+    }
+    match hovered {
+        Some(h) => state.show_option_description(h),
+        None => state.clear_option_description(),
+    }
+
+    // `UIPanel` (`:87-90`): `(33,43,79)*0.8` + black border.
+    panel_bg(r, lookups, l.panel);
+    // `UISlicedImage(ListBackground)` slice 4, White*0.7 (`:316-321`).
+    spliced(
+        r,
+        lookups,
+        lookups.workshop_list_background,
+        list_container,
+        4.0,
+        dim([255; 4], 0.7),
+    );
+    // `UISlicedImage`/`OverflowHidden` (`:314`): clip the rows to the narrowed
+    // list container (`UpdateScrollbar`, `:284-300`).
+    r.push_clip(list_container);
+    for (i, item) in items.iter().enumerate() {
+        let rect = scrolled(*item, state.scroll);
+        if rect[3] <= 0.0 {
+            continue;
+        }
+        match i {
+            // The 0x0 spacer (`:115-121`).
+            0 => {}
+            // `CreateSteamDisclaimer` (`:209-252`): 64 px group button, the
+            // cyan wrapped text in the bottom 60 px.
+            1 => {
+                draw_group_option(
+                    r, lookups, rect, INVENTORY_DEFAULT_COLOR, 0.7, false, true,
+                    crate::ui::in_rect(mouse, rect), None, None,
+                );
+                let body = [
+                    rect[0],
+                    rect[1] + rect[3] - 60.0,
+                    rect[2],
+                    60.0,
+                ];
+                let disclaimer = crate::lang::text("Workshop.SteamDisclaimer");
+                draw_wrapped(
+                    r,
+                    lookups,
+                    body,
+                    [20.0, 4.0, 20.0, 0.0],
+                    &disclaimer,
+                    1.0,
+                    disclaimer_color(crate::ui::in_rect(mouse, rect)),
+                );
+            }
+            // `CreatePreviewImageSelectionPanel` (`:128-177`).
+            2 => {
+                let (frame, plate) = preview_parts(rect);
+                // The default preview / transient image `ScaleToFit` inside
+                // `Width/Height -4` (`:148-156`).
+                let inner = [frame[0] + 2.0, frame[1] + 2.0, frame[2] - 4.0, frame[3] - 4.0];
+                if let Some(sheet) = lookups.workshop_default_preview {
+                    let fit = fit_rect(
+                        [sheet.width as f32, sheet.height as f32],
+                        inner,
+                    );
+                    super::push_whole(r, lookups, &sheet, fit, [1.0; 4]);
+                }
+                // `Achievement_Borders` centred (`:157-161`).
+                if let Some(border) = lookups.ach_borders {
+                    let sz = Vec2::new(border.width as f32, border.height as f32);
+                    let dst = [
+                        frame[0] + (frame[2] - sz.x) * 0.5,
+                        frame[1] + (frame[3] - sz.y) * 0.5,
+                        sz.x,
+                        sz.y,
+                    ];
+                    super::push_whole(r, lookups, &border, dst, [1.0; 4]);
+                }
+                // `UICharacterNameButton.DrawSelf` (`:77-83`): the
+                // CategoryPanel spliced White*0.5 (+ hover border), then the
+                // title at Left 10 and the value at titleWidth+20 (`:44-59`,
+                // `:98`).
+                spliced(r, lookups, lookups.cc_panel, plate, 10.0, dim([255; 4], 0.5));
+                if crate::ui::in_rect(mouse, plate) {
+                    spliced(r, lookups, lookups.cc_panel_border, plate, 10.0, [255; 4]);
+                }
+                let title = crate::lang::text("Workshop.PreviewImagePathTitle");
+                let title_w = text::hud_text_width(r, lookups, &title, 1.0);
+                let lh = text::line_height(lookups);
+                let ty = plate[1] + (plate[3] - lh) * 0.5 - 2.0;
+                text::hud_text(r, lookups, plate[0] + 10.0, ty, 1.0, [1.0; 4], &title);
+                let empty = crate::lang::text("Workshop.PreviewImagePathEmpty");
+                let contents = state
+                    .preview_plate_contents()
+                    .unwrap_or_else(|| empty.clone());
+                let value_color = if state.preview_plate_contents().is_some() {
+                    [255, 255, 255, 255]
+                } else {
+                    [128, 128, 128, 255]
+                };
+                text::hud_text(
+                    r,
+                    lookups,
+                    plate[0] + title_w + 20.0,
+                    ty,
+                    1.0,
+                    color::tint(value_color),
+                    &contents,
+                );
+            }
+            // `CreatePublicSettingsRow` (`:356-402`).
+            3 => {
+                draw_category_plate(r, lookups, rect, "Workshop.CategoryTitlePublicity");
+                for (i, (option, _, _, _)) in PUBLICITY_OPTIONS.iter().enumerate() {
+                    let br = publicity_rect(rect, i);
+                    let selected = state.option_publicity == *option;
+                    let label = crate::lang::text(PUBLICITY_OPTIONS[i].1);
+                    draw_group_option(
+                        r,
+                        lookups,
+                        br,
+                        INVENTORY_DEFAULT_COLOR,
+                        0.7,
+                        selected,
+                        true,
+                        crate::ui::in_rect(mouse, br),
+                        lookups.workshop_publicity_icons[i],
+                        Some((&label, 1.0, [255; 4])),
+                    );
+                }
+            }
+            // `CreateTagOptionsPanel` (`:404-432`).
+            4 => {
+                draw_category_plate(r, lookups, rect, "Workshop.CategoryTitleTags");
+                for i in 0..state.tags.len() {
+                    let br = tag_rect(rect, state.tags.len(), i);
+                    let label = crate::lang::text(&state.tags[i].name_key);
+                    draw_group_option(
+                        r,
+                        lookups,
+                        br,
+                        state.tag_color(i),
+                        if state.tag_touched[i] { 1.0 } else { 0.7 },
+                        state.tag_selected[i],
+                        false,
+                        crate::ui::in_rect(mouse, br),
+                        None,
+                        Some((&label, 0.5, [255; 4])),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    r.pop_clip();
+
+    // `UIScrollbar` (`:336-348`, drawn only while attached).
+    if can_scroll {
+        panel::draw_scrollbar(
+            r,
+            lookups,
+            l.scrollbar,
+            list[3],
+            l.content_height,
+            state.scroll,
+            true,
+        );
+    }
+    // `AddHorizontalSeparator` (`:94`, `:655-666`).
+    panel::draw_horizontal_separator(
+        r,
+        lookups,
+        l.separator[0],
+        l.separator[1],
+        l.separator[2],
+        color::tint(uistate::CREATION_SEPARATOR_COLOR),
+    );
+    // `AddDescriptionPanel` (`:553-581`): the highlight plate + the 0.85
+    // wrapped description.
+    spliced(
+        r,
+        lookups,
+        lookups.cc_panel_highlight,
+        l.description,
+        10.0,
+        [147, 147, 147, 178],
+    );
+    let desc = crate::lang::text(&state.description_key);
+    draw_wrapped(
+        r,
+        lookups,
+        l.description,
+        [4.0, 4.0, 4.0, 4.0],
+        &desc,
+        0.85,
+        [255; 4],
+    );
+    // `AddBackButton`/`AddPublishButton` (`:623-653`).
+    draw_form_button(
+        r,
+        lookups,
+        l.back,
+        "UI.Back",
+        &mut state.back_faded,
+        mouse,
+    );
+    draw_form_button(
+        r,
+        lookups,
+        l.publish,
+        "Workshop.Publish",
+        &mut state.publish_faded,
+        mouse,
+    );
+}
+
+/// `UIPanel.DrawSelf`'s background+border for the form's main plate
+/// (`new Color(33,43,79) * 0.8f` + the ctor Black border, `:87-90`).
+fn panel_bg(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4]) {
+    panel::draw_panel(r, lookups, lookups.ui_panel_bg, rect, color::tint([26, 34, 63, 204]));
+    panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        rect,
+        color::tint(uistate::TEXT_PANEL_BORDER),
+    );
+}
+
+/// `CreateStylizedCategoryPanel` (`:434-471`): the `CategoryPanel` spliced
+/// slice 8, White*0.7, the separator at `height-8`, the title at
+/// `(Left 20, Top 5+6-2)` inside the `height` px header.
+fn draw_category_plate(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    rect: [f32; 4],
+    title_key: &str,
+) {
+    spliced(r, lookups, lookups.cc_panel, rect, 8.0, dim([255; 4], 0.7));
+    // `AddHorizontalSeparator(uISlicedImage, 44)` (`:456`): Top 36,
+    // full width minus 4.
+    let sep_y = rect[1] + 44.0 - 8.0;
+    panel::draw_horizontal_separator(
+        r,
+        lookups,
+        rect[0] + 2.0,
+        sep_y,
+        rect[2] - 4.0,
+        color::tint(uistate::CREATION_SEPARATOR_COLOR),
+    );
+    // `UIText` (`:457-469`): 1.0, padding 20/20/6, Top 5, HAlign 0.
+    let title = crate::lang::text(title_key);
+    let w = text::hud_text_width(r, lookups, &title, 1.0);
+    // `UIText.DrawSelf` (`UIText.cs:154`, `TextOriginX = 0.5`): the title is
+    // centred in the plate's padded 100 % width (`:457-469`).
+    text::hud_text(
+        r,
+        lookups,
+        rect[0] + (rect[2] - w) * 0.5,
+        rect[1] + 5.0 + 6.0 - 2.0,
+        1.0,
+        [1.0; 4],
+        &title,
+    );
+}
+
+/// `UIImage.ScaleToFit` (`UIImage.cs:70-85`): the union scale that fits
+/// `src` inside `dst`, centred.
+fn fit_rect(src: [f32; 2], dst: [f32; 4]) -> [f32; 4] {
+    let scale = (dst[2] / src[0]).min(dst[3] / src[1]);
+    let (w, h) = (src[0] * scale, src[1] * scale);
+    [
+        dst[0] + (dst[2] - w) * 0.5,
+        dst[1] + (dst[3] - h) * 0.5,
+        w,
+        h,
+    ]
+}
+
+/// `AWorkshopPublishInfoState.steamDisclaimerText_OnMouseOut/Over`
+/// (`:254-265`): Cyan at rest, LightCyan on hover.
+fn disclaimer_color(hover: bool) -> [u8; 4] {
+    disclaimer_text_color(hover)
+}
 
 #[cfg(test)]
 mod tests {
@@ -687,5 +1737,198 @@ mod tests {
         // The subclass text keys.
         assert_eq!(PublishedObjectKind::World.instructions_text_key(), "Workshop.WorldPublishDescription");
         assert_eq!(PublishedObjectKind::ResourcePack.name_descriptor_text_key(), "Workshop.ResourcePackName");
+    }
+
+    /// `SupportedWorkshopTags` (`Social/Steam/SupportedWorkshopTags.cs:9-32`):
+    /// the 15 world tags and the 9 pack tags in the source order.
+    #[test]
+    fn the_supported_tag_tables_match_the_steam_module() {
+        let world = supported_tags(PublishedObjectKind::World);
+        assert_eq!(world.len(), 15);
+        assert_eq!(world[0].internal_name_for_apis, "Adventure Worlds");
+        assert_eq!(world[14].name_key, "WorkshopTags.OtherWorlds");
+        let packs = supported_tags(PublishedObjectKind::ResourcePack);
+        assert_eq!(packs.len(), 9);
+        assert_eq!(packs[0].name_key, "WorkshopTags.FromTerrariaMods");
+        assert_eq!(packs[8].internal_name_for_apis, "Other Packs");
+    }
+
+    /// `OnInitialize`/`AddUIList`/`FillUIList` (`:75-126`) at 1600x900: the
+    /// 600-wide outer at Top 200, the -100 panel, the -78 list container,
+    /// the -10/-4 list, the 5 px row pitch and the five list children.
+    #[test]
+    fn the_form_layout_walks_the_source_element_tree() {
+        let l = form_layout(Vec2::new(1600.0, 900.0), 4);
+        assert_eq!(l.outer, [500.0, 200.0, 600.0, 700.0]);
+        assert_eq!(l.panel, [500.0, 200.0, 600.0, 600.0]);
+        assert_eq!(l.list_container, [500.0, 200.0, 600.0, 522.0]);
+        assert_eq!(l.list, [505.0, 202.0, 590.0, 518.0]);
+        assert_eq!(l.scrollbar, [1080.0, 206.0, 20.0, 510.0]);
+        assert_eq!(l.separator, [500.0, 733.0, 600.0, 4.0]);
+        assert_eq!(l.description, [500.0, 738.0, 600.0, 64.0]);
+        assert_eq!(l.back, [500.0, 810.0, 290.0, 50.0]);
+        assert_eq!(l.publish, [810.0, 810.0, 290.0, 50.0]);
+        // The spacer at 202, then 5 px before each child.
+        let tops: Vec<f32> = l.list_items.iter().map(|r| r[1]).collect();
+        assert_eq!(tops, vec![202.0, 207.0, 276.0, 361.0, 458.0]);
+        // `tag_panel_height(4) = 44*ceil(4/3) = 88`, plus 44 + 4.
+        assert_eq!(l.list_items[4][3], 136.0, "88 + 44 + 4 with 4 tags");
+        // No overflow with 4 tags: 64 + 80 + 92 + 136 + 5*5.
+        assert_eq!(l.content_height, 397.0);
+        assert!(l.content_height < l.list[3]);
+        // 15 world tags overflow: 44*5 + 48.
+        let tall = form_layout(Vec2::new(1600.0, 900.0), 15);
+        assert_eq!(tall.list_items[4][3], 268.0);
+        assert_eq!(tall.content_height, 529.0);
+        assert!(tall.content_height > tall.list[3]);
+    }
+
+    /// The publicity/tag button formulas (`:385-424`): three per row, the
+    /// 98 % width, the 2 % edge inset and the 34 px height.
+    #[test]
+    fn the_option_buttons_use_the_source_formulas() {
+        let l = form_layout(Vec2::new(1600.0, 900.0), 4);
+        let p0 = publicity_rect(l.list_items[3], 0);
+        let p1 = publicity_rect(l.list_items[3], 1);
+        let p2 = publicity_rect(l.list_items[3], 2);
+        assert_eq!(p0[1], 409.0, "the inner panel starts at the plate bottom - 44");
+        assert_eq!(p0[3], 34.0);
+        assert!((p0[2] - 184.733_3).abs() < 0.01, "98%/3 of 590 - 8: {}", p0[2]);
+        assert!((p0[0] - 516.8).abs() < 0.01, "2% left inset: {}", p0[0]);
+        assert!((p1[0] - 707.633_3).abs() < 0.01, "centred: {}", p1[0]);
+        assert!((p2[0] - 898.466_7).abs() < 0.01, "right edge inset: {}", p2[0]);
+        let t1 = tag_rect(l.list_items[4], 4, 1);
+        assert_eq!(t1[1], 506.0, "row 0 of the 44 px tag inner");
+        assert!((t1[0] - 707.633_3).abs() < 0.01);
+        let t3 = tag_rect(l.list_items[4], 4, 3);
+        assert_eq!(t3[1], 550.0, "row 1 at +44");
+    }
+
+    /// `GroupOptionButton` title/icon colours (`GroupOptionButton.cs:
+    /// 136-144,242-248`): publicity's HAlign 1 title sits at centre+8;
+    /// the tag grid's HAlign .5 at the centre; the unselected icon is
+    /// `Lerp(InventoryDefaultColor, White, .7) * .7`, not White.
+    #[test]
+    fn the_option_title_and_icon_tints_match_the_source() {
+        let rect = [100.0, 0.0, 184.733_3, 34.0];
+        // Publicity (HAlign 1): centre + 8.
+        let tw = 38.0;
+        let publicity_x = group_option_title_x(rect, 1.0, tw);
+        assert!((publicity_x - (100.0 + 184.733_3 * 0.5 + 8.0 - tw * 0.5)).abs() < 0.01);
+        // Tag grid (HAlign .5): the plain centre (the 16 px reduction and
+        // the +16*0.5 both cancel).
+        let tag_x = group_option_title_x(rect, 0.5, tw);
+        assert!((tag_x - (100.0 + (184.733_3 - tw) * 0.5)).abs() < 0.01);
+        // Unselected, non-hovered: Lerp(color, White, .7) * .7.
+        assert_eq!(
+            group_option_icon_tint(INVENTORY_DEFAULT_COLOR, 0.7, false, false),
+            [137, 138, 156, 178]
+        );
+        // Hovered or selected: White.
+        assert_eq!(
+            group_option_icon_tint(INVENTORY_DEFAULT_COLOR, 0.7, true, false),
+            [255; 4]
+        );
+        assert_eq!(
+            group_option_icon_tint(INVENTORY_DEFAULT_COLOR, 0.7, false, true),
+            [255; 4]
+        );
+    }
+
+    /// The hit order (`UIElement.GetElementAt`): Back/Publish first, then the
+    /// list children; `UIList.ViewPosition` shifts every row. K9-6.
+    #[test]
+    fn the_form_click_table_routes_each_element() {
+        let l = form_layout(Vec2::new(1600.0, 900.0), 4);
+        let at = |x: f32, y: f32| click_at(&l, 4, 0.0, Vec2::new(x, y));
+        assert_eq!(at(600.0, 835.0), Some(FormClick::Back));
+        assert_eq!(at(900.0, 835.0), Some(FormClick::Publish));
+        // Publicity radio 0/1/2.
+        let p1 = publicity_rect(l.list_items[3], 1);
+        assert_eq!(
+            at(p1[0] + 10.0, p1[1] + 10.0),
+            Some(FormClick::Publicity(1))
+        );
+        // Tag 3.
+        let t3 = tag_rect(l.list_items[4], 4, 3);
+        assert_eq!(at(t3[0] + 10.0, t3[1] + 10.0), Some(FormClick::Tag(3)));
+        // The preview plate (not the frame).
+        let (_, plate) = preview_parts(l.list_items[2]);
+        assert_eq!(
+            at(plate[0] + 10.0, plate[1] + 10.0),
+            Some(FormClick::Preview)
+        );
+        // The disclaimer group button.
+        assert_eq!(
+            at(l.list_items[1][0] + 10.0, l.list_items[1][1] + 10.0),
+            Some(FormClick::Disclaimer)
+        );
+        // A scroll of 100 lifts the rows: the old top now hits nothing.
+        assert_eq!(click_at(&l, 4, 100.0, Vec2::new(600.0, 835.0)), Some(FormClick::Back));
+        assert_eq!(click_at(&l, 4, 100.0, Vec2::new(600.0, 600.0)), None);
+        // The attached bar narrows `_uiListRect` and the list by 25 px; the
+        // HAlign 0.5 re-centring leaves x at 505 in BOTH states (`UIElement.cs:
+        // 319`: detached 500+(600-590)/2, attached 500+(575-565)/2).
+        let tall = form_layout(Vec2::new(1600.0, 900.0), 15);
+        let items = effective_items(&tall, true);
+        assert_eq!(items[1][0], tall.list_items[1][0], "x stays 505");
+        assert_eq!(items[1][0], 505.0);
+        assert_eq!(items[1][2], tall.list_items[1][2] - 25.0);
+        let container = effective_container(&tall, true);
+        assert_eq!(container[2], 575.0, "ListBackground ends before the bar");
+        // The bar's 20 px column (1080..1100) is its own target, not a tag.
+        assert_eq!(click_at(&tall, 15, 0.0, Vec2::new(1085.0, 600.0)), None);
+        // Unique hover ids: adjacent tags and the other elements all differ.
+        let t0 = hit_id(&l, 4, 0.0, Vec2::new(tag_rect(l.list_items[4], 4, 0)[0] + 10.0,
+            tag_rect(l.list_items[4], 4, 0)[1] + 10.0));
+        let t1 = hit_id(&l, 4, 0.0, Vec2::new(tag_rect(l.list_items[4], 4, 1)[0] + 10.0,
+            tag_rect(l.list_items[4], 4, 1)[1] + 10.0));
+        assert_eq!(t0, Some(HIT_TAG_BASE));
+        assert_eq!(t1, Some(HIT_TAG_BASE + 1));
+        let p1 = publicity_rect(l.list_items[3], 1);
+        let pi = hit_id(&l, 4, 0.0, Vec2::new(p1[0] + 10.0, p1[1] + 10.0));
+        assert_eq!(pi, Some(HIT_PUBLICITY_BASE + 1));
+        assert_ne!(pi, t0);
+        let (_, plate) = preview_parts(l.list_items[2]);
+        assert_eq!(
+            hit_id(&l, 4, 0.0, Vec2::new(plate[0] + 10.0, plate[1] + 10.0)),
+            Some(HIT_PREVIEW)
+        );
+    }
+
+    /// `UIList.ScrollWheel` + the SetView clamp (`:72-78`): the wheel only
+    /// moves a scrollable list, and the scroll never leaves `0..content-view`.
+    #[test]
+    fn the_form_wheel_clamps_to_the_content() {
+        let mut s = WorkshopPublishInfoState::new(
+            PublishedObjectKind::World,
+            Some("W".into()),
+            true,
+            supported_tags(PublishedObjectKind::World),
+            None,
+        );
+        let l = form_layout(Vec2::new(1600.0, 900.0), s.tags.len());
+        // The 15-tag content overflows by only 11 px, so the first notch
+        // clamps at content - viewport.
+        assert_eq!(l.content_height - l.list[3], 11.0);
+        assert!(wheel(&l, &mut s, Vec2::new(600.0, 400.0), -1));
+        assert_eq!(s.scroll, 11.0);
+        // A huge up-scroll clamps at 0.
+        wheel(&l, &mut s, Vec2::new(600.0, 400.0), 100);
+        assert_eq!(s.scroll, 0.0);
+        // A huge down-scroll clamps at content - viewport.
+        wheel(&l, &mut s, Vec2::new(600.0, 400.0), -100);
+        assert_eq!(s.scroll, (l.content_height - l.list[3]).max(0.0));
+        // With 4 tags nothing overflows, so the wheel does not move it.
+        let mut short = WorkshopPublishInfoState::new(
+            PublishedObjectKind::World,
+            Some("W".into()),
+            true,
+            supported_tags(PublishedObjectKind::ResourcePack)[..4].to_vec(),
+            None,
+        );
+        let l = form_layout(Vec2::new(1600.0, 900.0), 4);
+        wheel(&l, &mut short, Vec2::new(600.0, 400.0), -1);
+        assert_eq!(short.scroll, 0.0);
     }
 }

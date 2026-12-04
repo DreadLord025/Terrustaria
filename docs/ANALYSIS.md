@@ -37849,12 +37849,29 @@ mid-tick camera reads (the draw camera itself is the faithful snap).
 
 ## The workshop publish-info form (W4-d86)
 
-`crates/tr-app/src/ui/workshop_publish_info.rs` ports the DATA/STATE half of
-`AWorkshopPublishInfoState<T>` (`AWorkshopPublishInfoState.cs:21-822`) + both
-46-line subclasses — the pair's owner decision (research/18c, f22 conflicts
-4/5). The `Social/Base` data types (`WorkshopItemPublicSettingId`,
-`WorkshopTagOption`, `WorkshopItemPublishSettings`, `FoundWorkshopEntryInfo`)
-are ported with it. Code-only lane: witnesses written, not run.
+`crates/tr-app/src/ui/workshop_publish_info.rs` ports `AWorkshopPublishInfoState<T>`
+(`AWorkshopPublishInfoState.cs:21-822`) + both 46-line subclasses — the pair's
+owner decision (research/18c, f22 conflicts 4/5). The `Social/Base` data types
+(`WorkshopItemPublicSettingId`, `WorkshopTagOption`,
+`WorkshopItemPublishSettings`, `FoundWorkshopEntryInfo`) are ported with it.
+K9-6 closed the screen's presentational half (W4-d86 follow-up): the 600-wide
+outer at Top 200, the -100 panel, the -78 list container, the -10/-4 list, the
+five `FillUIList` children (disclaimer, preview, publicity radio, tag grid),
+the description strip, the separator, Back/Publish and the `UIList`
+scrollbar are drawn from the source formulas (with the bar attached the
+`_uiListRect`/`ListBackground` narrow 25 px while the HAlign-0.5 `UIList`
+stays at x=505), and `Publish` / a publish-row click opens the form over the
+parked select screen with the data machine live.
+The 15 world / 9 pack tag tables are the Steam module's own lists
+(`SupportedWorkshopTags.cs:9-32`).
+
+Known residuals in that half: the preview image is always the default
+`DefaultPreviewImage` (the excluded `Texture2D.FromStream`), clicking the
+preview plate plays 10 but opens no native picker (`FileBrowser.OpenFilePanel`
+is excluded), the disclaimer click opens no URL (`Platform.OpenURL` excluded),
+and the Steam `Publish*` call is dropped by the no-Steam gate exactly as the
+source's `Workshop != null` check (`GoToPublishConfirmation` still returns to
+`_previousUIState`).
 
 - **The Steam I/O stays excluded with `Social/**`** (the standing Workshop
   exclusion above): `FileBrowser.OpenFilePanel`, `Texture2D.FromStream`,
@@ -37881,6 +37898,15 @@ are ported with it. Code-only lane: witnesses written, not run.
   file names (none in the game's own paths). Recorded, not emulated.
 - **Gamepad is the Stage-1 exclusion** (`SetupGamepadPoints` `:765-821`,
   the `UIGamepadHelper` struct — f22: not a `UIState`).
+
+The shared scrollbar helper also carries K9-1: `panel::clamp_view` reproduces
+`UIScrollbar.SetView`'s first line (`viewSize = MathHelper.Clamp(viewSize, 0,
+maxViewSize)`, `UIScrollbar.cs:74`) inside `scrollbar_rects_at`/`can_scroll`.
+Before it, a list whose content was shorter than its viewport (the default
+resource-pack lists: view 597, content 102) drew a handle ~5.8x the bar, and
+an empty list produced a 0/0 NaN handle rect. The 0/0 special case still
+forces 1/1 (`GetHandleRectangle`, `:88-92`), so the empty list is a
+full-height handle like the source.
 
 ## The manage-controls screen (W4-d86)
 

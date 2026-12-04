@@ -3193,3 +3193,6 @@ crates/tr-app/src/npc_ai_pillar.rs|fn stardust_mark_tree|I9-24 - the Stardust 54
 crates/tr-core/src/world.rs|self.cultist_delay = 86400;|I9-27 - a new world starts at CultistRitual.delayStart (86400)
 crates/tr-app/src/bestiary.rs|pub fn completion_percent_world|I10-1 - the gate dispatcher drives completion percent, card hover and the Zoologist/BOOK_WORM gates
 crates/tr-app/src/angler.rs|fn reward_money|I10-3 - the angler money formula truncates then x1.5 then x2 hardmode/expert
+crates/tr-app/src/ui/panel.rs|pub fn clamp_view|K9-1 - UIScrollbar.SetView clamps the viewport to the content (full-height handle, no NaN)
+crates/tr-app/src/app/flow.rs|Click::Logs|K9-5 - the workshop hub's Logs button hides the issue indicator and opens UIReportsPage
+crates/tr-app/src/ui/workshop_publish_info.rs|pub fn draw_form|K9-6 - the workshop publish-info form's presentational half
