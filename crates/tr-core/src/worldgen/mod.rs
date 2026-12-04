@@ -134,10 +134,88 @@ impl Default for GenOptions {
 }
 
 /// The world's evil flavour roll for the `_optionEvil = Random` choice —
-/// the C# menu rolls `WorldGen.crimson` from the seed; the port derives it
-/// deterministically from the seed's high bit.
-pub fn roll_crimson(seed: u64) -> bool {
-    (seed >> 56) & 1 == 1
+/// `WorldGen.Reset`'s `WorldGen.crimson = WorldGen.genRand.Next(2) == 0`
+/// (`WorldGen.cs:11305`). `Main.rand` is `new UnifiedRandom(seed)`
+/// (`:11144`); by `:11305` it has consumed the Reset draws `jungleHut`
+/// (`:11167`), `crimsonLeft` (`:11216`), `RandomizeWeather` (`:11229`), the
+/// conditional `DoRainsForAYear` (`:11233-11235` → `:1872-1888`), the
+/// hell-chest shuffle (`:11252-11258`), the slime-rain (`:11260`), the
+/// cloud-background (`:11265`) and the ore-tier (`:11274-11296`) rolls.
+/// Replaying that exact sequence through the same Knuth `UnifiedRandom` the
+/// pipeline runs, seeded with the C# `int` seed, makes the Random evil match
+/// vanilla's `Next(2) == 0` for the seed instead of a fixed bit.
+///
+/// A5-2/A10-3: the retired `(seed >> 56) & 1` stand-in read bit 56 of the
+/// zero-extended 32-bit seed (`seed_value`'s `as u32 as u64`), so it was
+/// constant `false` and every Random-evil world was Corruption.
+///
+/// `micro` is needed for the `rainsForAYear`/`moreLightning` draws that sit
+/// between `RandomizeWeather` and the hell-chest shuffle in the C#:
+/// `DoRainsForAYear` (`WorldGen.cs:1872-1888`) rotates `Main.rand` (one
+/// `Next(2)` for the wind under `moreLightning`, else `ChangeRain`'s
+/// `Next(3)` + one `Next(range)`).
+pub fn roll_crimson(
+    seed: u64,
+    flags: crate::seeds::SeedFlags,
+    micro: crate::seeds::MicroSeedFlags,
+) -> bool {
+    use crate::seeds::{MicroSeedFlags, SeedFlags};
+    let mut rand = crate::UnifiedRandom::new(seed as i32);
+    // `:11167` `GenVars.jungleHut = (ushort)genRand.Next(5)`.
+    let _ = rand.next_range(0, 5);
+    // `:11216` `GenVars.crimsonLeft = genRand.Next(2) != 0`.
+    let _ = rand.next_range(0, 2);
+    // `:11229` `RandomizeWeather`: `numClouds = genRand.Next(10, 200)`, then
+    // `while (windSpeedCurrent == 0f) windSpeedCurrent = genRand.NextFloat()
+    // * 0.35f * (float)(genRand.Next(2) * 2 - 1);` — the loop draws
+    // `NextFloat()` + `Next(2)` per iteration.
+    let _ = rand.next_range(10, 200);
+    loop {
+        let speed =
+            rand.next_float() * 0.35 * ((rand.next_range(0, 2) * 2 - 1) as f32);
+        if speed != 0.0 {
+            break;
+        }
+    }
+    // `:11233-11235` `if (SecretSeed.rainsForAYear.Enabled)
+    // SecretSeed.DoRainsForAYear();` — `:1872-1888`:
+    // * `moreLightning`: `ChangeRain(instant:true, 1f)`'s `strengthOverride`
+    //   short-circuits the ternary (NO draw), then `:1881` draws `Next(2)`
+    //   for the wind direction.
+    // * otherwise `ChangeRain(instant:true)` (`Main.cs:64728-64740`): the
+    //   nested ternary always draws `Next(3)` + exactly one `Next(range)`
+    //   (the arm depends on cloudBGActive/numClouds, not the draw count).
+    if micro.contains(MicroSeedFlags::RAINS_FOR_A_YEAR) {
+        if micro.contains(MicroSeedFlags::MORE_LIGHTNING) {
+            let _ = rand.next_range(0, 2);
+        } else {
+            let _ = rand.next_range(0, 3);
+            let _ = rand.next_range(0, 2);
+        }
+    }
+    // `:11252-11258` the hell-chest pick-and-remove: `Next(5)`, `Next(4)`, …
+    // `Next(1)` (the list shrinks by one each pass).
+    for n in (1..=5).rev() {
+        let _ = rand.next_range(0, n);
+    }
+    // `:11260` `Main.slimeRainTime = -genRand.Next(86400*2, 86400*3)`.
+    let _ = rand.next_range(172_800, 259_200);
+    // `:11265` `Main.cloudBGActive = -genRand.Next(8640, 86400)`.
+    let _ = rand.next_range(8_640, 86_400);
+    // `:11274` copper tier `genRand.Next(2)`.
+    let _ = rand.next_range(0, 2);
+    // `:11280` iron tier — the draw is inside `(!dontStarve || drunk) && …`.
+    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
+        let _ = rand.next_range(0, 2);
+    }
+    // `:11286` silver tier `genRand.Next(2)`.
+    let _ = rand.next_range(0, 2);
+    // `:11292` gold tier — same gate as the iron draw.
+    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
+        let _ = rand.next_range(0, 2);
+    }
+    // `:11305` `WorldGen.crimson = genRand.Next(2) == 0`.
+    rand.next_range(0, 2) == 0
 }
 
 /// The vanilla tile/wall ids the generator paints with.
@@ -191,6 +269,13 @@ pub fn generate_with_progress<'a>(
     let width = opts.width.max(512);
     let height = opts.height.max(512);
     let mut world = World::new(opts.name.clone(), width, height);
+    // A5-3: the C# `Main.ActiveWorldFileData.Seed` is live for the whole
+    // generation (`WorldFileData.SetSeed` runs before `Reset`), so every
+    // pass that keys off the world seed (the desert hive `DesertHive.cs:226`,
+    // the granite stalactites `GraniteBiome.cs:298`, the final `LiquidCheck`
+    // `WorldGen.cs:22480`) reads the real seed. `World::new` defaults it to
+    // 0; set it before any step applies (the app used to stamp it after).
+    world.seed = opts.seed;
     world.seeds = opts.flags;
     world.micro_seeds = opts.micro_flags;
     // `WorldGen.crimson` — the world evil type the passes generate with
@@ -228,6 +313,9 @@ pub fn generate_with_chest_stock<'a>(
     let width = opts.width.max(512);
     let height = opts.height.max(512);
     let mut world = World::new(opts.name.clone(), width, height);
+    // A5-3: stamp the real seed before any pass applies (C#
+    // `Main.ActiveWorldFileData.Seed` is live through `Reset`/the pass loop).
+    world.seed = opts.seed;
     // The seed flags ride the generated world so the runtime readers (the
     // loot/fishing/variant/wind conditions, the save layers) see the same
     // special-world identity the passes generated with.
@@ -1573,5 +1661,99 @@ mod tests {
         // A terminal result is sticky.
         assert_eq!(runner.advance(Some(&mut hook), None), pipeline::GenStep::Aborted);
         assert_eq!(hook.steps.len(), 2, "no further step applied");
+    }
+
+    /// Golden vector produced by a real `dotnet run` of the decompiled
+    /// `Terraria.Utilities.UnifiedRandom` replaying `WorldGen.Reset`'s draw
+    /// walk (`WorldGen.cs:11144..11305`) — an independent C# transcription,
+    /// not this Rust code. Tuple: `(seed, micro, flags, crimson)` where
+    /// `micro` bits are 1 = `rainsForAYear`, 2 = `moreLightning`; `flags`
+    /// bits are 1 = `dontStarve`, 2 = `drunk`, 4 = `remix`.
+    const RESET_EVIL_GOLDEN: &[(i32, u8, u8, bool)] = &[
+        (1, 0, 0, true),
+        (1, 1, 0, false),
+        (1, 3, 0, false),
+        (1, 0, 1, false),
+        (1, 0, 3, true),
+        (1, 0, 4, true),
+        (7, 0, 0, false),
+        (7, 1, 0, false),
+        (7, 3, 0, true),
+        (7, 0, 1, false),
+        (7, 0, 3, false),
+        (7, 0, 4, false),
+        (42, 0, 0, false),
+        (42, 1, 0, false),
+        (42, 3, 0, true),
+        (42, 0, 1, true),
+        (42, 0, 3, false),
+        (42, 0, 4, false),
+        (91, 0, 0, true),
+        (91, 1, 0, true),
+        (91, 3, 0, true),
+        (91, 0, 1, false),
+        (91, 0, 3, true),
+        (91, 0, 4, true),
+        (123, 0, 0, false),
+        (123, 1, 0, true),
+        (123, 3, 0, true),
+        (123, 0, 1, true),
+        (123, 0, 3, false),
+        (123, 0, 4, false),
+        (5162020, 0, 0, false),
+        (5162020, 1, 0, false),
+        (5162020, 3, 0, false),
+        (5162020, 0, 1, false),
+        (5162020, 0, 3, false),
+        (5162020, 0, 4, false),
+        (2147483647, 0, 0, false),
+        (2147483647, 1, 0, false),
+        (2147483647, 3, 0, false),
+        (2147483647, 0, 1, false),
+        (2147483647, 0, 3, false),
+        (2147483647, 0, 4, false),
+    ];
+
+    /// A5-2/A10-3: the Random evil is `genRand.Next(2) == 0` over the
+    /// `UnifiedRandom(seed)` stream after the Reset draws — seed-dependent,
+    /// not the retired constant-false high-bit. The golden vector above is
+    /// the independent oracle; it includes the conditional `DoRainsForAYear`
+    /// draws (A5-2 review blocker): seed 1 flips true->false when
+    /// `rainsForAYear` is on, and seed 7 differs between
+    /// `rainsForAYear` (false) and `rainsForAYear|moreLightning` (true),
+    /// covering both the two-draw `ChangeRain` and the one-draw
+    /// `moreLightning` arm.
+    #[test]
+    fn a5_2_a10_3_roll_crimson_matches_the_csharp_golden_vector() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags};
+        let mut seen = (false, false);
+        for &(seed, micro_bits, flag_bits, want) in RESET_EVIL_GOLDEN {
+            let mut micro = M::none();
+            if micro_bits & 1 != 0 {
+                micro |= M::RAINS_FOR_A_YEAR;
+            }
+            if micro_bits & 2 != 0 {
+                micro |= M::MORE_LIGHTNING;
+            }
+            let mut flags = SeedFlags::none();
+            if flag_bits & 1 != 0 {
+                flags |= SeedFlags::DONT_STARVE;
+            }
+            if flag_bits & 2 != 0 {
+                flags |= SeedFlags::DRUNK;
+            }
+            if flag_bits & 4 != 0 {
+                flags |= SeedFlags::REMIX;
+            }
+            let got = roll_crimson(seed as u64, flags, micro);
+            assert_eq!(
+                got, want,
+                "seed {seed} micro {micro_bits} flags {flag_bits}"
+            );
+            seen.0 |= got;
+            seen.1 |= !got;
+        }
+        assert!(seen.0, "the vector covers crimson");
+        assert!(seen.1, "the vector covers corruption");
     }
 }

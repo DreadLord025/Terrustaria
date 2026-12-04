@@ -6397,11 +6397,30 @@ pub(crate) mod front_flow_tests {
             "the submit 10 only — no Chat on the micro arm"
         );
         assert_eq!(app.audio.tracked_count_for(&style), 1, "one MenuAccept");
-        // A plain numeric text: the submit 10 only, neither arm fires.
+        // A10-2: a bare numeric ALIAS is a classic option text too — the C#
+        // `GetOptionFromSeedText` matches `WorldSeedOption_Drunk`'s
+        // `SpecialSeedValues` (`5162020`), so the submit plays the Chat cue
+        // and enables Drunk. Red-before: the retired `!numeric` gate sent
+        // this down the plain arm (+1, no Chat).
         app.mouse_pos = seed_plate;
         app.handle_front_click();
         let before = app.audio.played_count();
         for c in "5162020".chars() {
+            app.keyboard_character(c);
+        }
+        app.keyboard_submit();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "the submit 10 + the drunk alias's Chat 24"
+        );
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "no MenuAccept");
+        // A plain numeric text (not an alias): the submit 10 only, neither
+        // arm fires.
+        app.mouse_pos = seed_plate;
+        app.handle_front_click();
+        let before = app.audio.played_count();
+        for c in "12345".chars() {
             app.keyboard_character(c);
         }
         app.keyboard_submit();

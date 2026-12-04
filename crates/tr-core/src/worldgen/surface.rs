@@ -2594,7 +2594,7 @@ pub(crate) fn grass_wall(world: &mut World, world_surface: f64, rng: &mut Rng, o
     // `SecretSeed.Variations.noSpiderCavesActuallyNoSpiderCaves`
     // (`WorldGen.cs:269-279`): noSpiderCaves && activeSecretSeedCount < 4.
     let no_spider_actually = opts.micro_flags.contains(MicroSeedFlags::NO_SPIDER_CAVES)
-        && crate::seeds::active_secret_seed_count(opts.micro_flags, opts.flags) < 4;
+        && crate::seeds::active_secret_seed_count(opts.micro_flags) < 4;
     // The wall-spread sweep (`:19595-19653`) тАФ i-outer, j-inner, the
     // `Next(4)` gate first (`:19599`). The row count is the C# loop bound
     // `(double)j < worldSurface - 10.0` evaluated once (the house

@@ -1546,7 +1546,7 @@ fn no_spider_caves_actually_no_spider_caves(world: &World) -> bool {
     {
         return false;
     }
-    crate::seeds::active_secret_seed_count(world.micro_seeds, world.seeds) < 4
+    crate::seeds::active_secret_seed_count(world.micro_seeds) < 4
 }
 
 /// `Spider Caves` (`WorldGen.cs:17356-17427`).
@@ -1634,7 +1634,7 @@ fn no_spider_caves_i_lied_more_spider_caves(world: &World) -> bool {
     {
         return false;
     }
-    crate::seeds::active_secret_seed_count(world.micro_seeds, world.seeds) >= 4
+    crate::seeds::active_secret_seed_count(world.micro_seeds) >= 4
 }
 
 /// `Gem Caves` (`WorldGen.cs:17428-17471`).

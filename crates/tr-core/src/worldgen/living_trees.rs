@@ -62,7 +62,7 @@ pub(crate) const WALL_LIVING_WOOD: u16 = 244;
 /// arm yet, so its `activeSecretSeedCount < 6` branch reads `false` — the
 /// documented deviation; the `>= 6` branch is exact.
 fn extra_living_trees_reduced_amount(world: &World) -> bool {
-    if crate::seeds::active_secret_seed_count(world.micro_seeds, world.seeds) < 6 {
+    if crate::seeds::active_secret_seed_count(world.micro_seeds) < 6 {
         // `SecretSeed.noSurface.Enabled` — the port's `NO_SURFACE` bit. The
         // seed's *behaviour* (M5-SEED-2's `noSurface` body) is another
         // agent's file; the flag itself is registered here.

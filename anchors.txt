@@ -3196,3 +3196,10 @@ crates/tr-app/src/angler.rs|fn reward_money|I10-3 - the angler money formula tru
 crates/tr-app/src/ui/panel.rs|pub fn clamp_view|K9-1 - UIScrollbar.SetView clamps the viewport to the content (full-height handle, no NaN)
 crates/tr-app/src/app/flow.rs|Click::Logs|K9-5 - the workshop hub's Logs button hides the issue indicator and opens UIReportsPage
 crates/tr-app/src/ui/workshop_publish_info.rs|pub fn draw_form|K9-6 - the workshop publish-info form's presentational half
+crates/tr-core/src/seeds.rs|pub fn active_secret_seed_count(micro: MicroSeedFlags) -> u32|A5-1/A10-4 - activeSecretSeedCount counts only the 37 micro seeds
+crates/tr-core/src/worldgen/mod.rs|pub fn roll_crimson(|A5-2/A10-3 - Random evil replays WorldGen.Reset (rainsForAYear draws included)
+crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn mount_caves_gate_closed|A6-2 - Mount Caves skips on noSurface/surfaceIsDesert/skyblock
+crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn dirt_wall_backgrounds_gate_closed|A6-3 - Dirt Wall Backgrounds skips on noSurface/skyblock
+crates/tr-core/src/worldgen/pipeline.rs|pub(crate) fn ocean_caves_gate_closed|A6-4 - Ocean Caves skips on roundLandmasses/noSurface/skyblock
+crates/tr-core/src/worldgen/pipeline.rs|step!("gems", "Gems", step_gems)|A6-6 - Gems (15050) runs before GravitatingSandCleanup (15138)
+crates/tr-app/src/ui/world_creation.rs|pub fn resolve_seed_option_from_text|A10-2 - numeric seed aliases resolve through GetOptionFromSeedText

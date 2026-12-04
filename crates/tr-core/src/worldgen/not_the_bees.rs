@@ -250,8 +250,8 @@ fn set_honey(world: &mut World, x: i32, y: i32) {
 /// `SecretSeed.Variations.noSpiderCavesActuallyNoSpiderCaves`
 /// (`WorldGen.cs:270-278`) — the short-list veto (the `spider_gem_moss.rs`
 /// helper is module-private; re-derived here).
-fn no_spider_caves_actually(micro: MicroSeedFlags, flags: SeedFlags) -> bool {
-    micro.contains(MicroSeedFlags::NO_SPIDER_CAVES) && active_secret_seed_count(micro, flags) < 4
+fn no_spider_caves_actually(micro: MicroSeedFlags) -> bool {
+    micro.contains(MicroSeedFlags::NO_SPIDER_CAVES) && active_secret_seed_count(micro) < 4
 }
 
 /// The `NotTheBees` solid-tile conversion cascade (`WorldGen.cs:25195-25267`):
@@ -1190,7 +1190,7 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     }
     // `:25632-25752` — the DST spider-web arm (the noSpiderCaves short-list
     // veto reads the micro flags).
-    if dst && !remix && !no_spider_caves_actually(opts.micro_flags, flags) {
+    if dst && !remix && !no_spider_caves_actually(opts.micro_flags) {
         dst_surface_seeds(world, rng, flags);
         dst_cobwebs(world, rng);
     }
@@ -1485,15 +1485,15 @@ mod tests {
     #[test]
     fn the_no_spider_caves_veto_reads_the_secret_count() {
         let micro = MicroSeedFlags::from(MicroSeedFlags::NO_SPIDER_CAVES);
-        assert!(no_spider_caves_actually(micro, SeedFlags::none()));
+        assert!(no_spider_caves_actually(micro));
         let long = MicroSeedFlags::from(
             MicroSeedFlags::NO_SPIDER_CAVES
                 | MicroSeedFlags::PAINT_EVERYTHING_GRAY
                 | MicroSeedFlags::PAINT_EVERYTHING_NEGATIVE
                 | MicroSeedFlags::COAT_EVERYTHING_ECHO,
         );
-        assert!(!no_spider_caves_actually(long, SeedFlags::none()));
-        assert!(!no_spider_caves_actually(MicroSeedFlags::from(0), SeedFlags::none()));
+        assert!(!no_spider_caves_actually(long));
+        assert!(!no_spider_caves_actually(MicroSeedFlags::from(0)));
     }
 
     /// The full-pipeline a == b determinism witness: an NTB+FTW world generates

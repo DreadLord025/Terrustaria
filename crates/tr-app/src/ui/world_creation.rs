@@ -302,6 +302,31 @@ impl NewWorldDraft {
         self.set_option_enabled(Self::option_index(id), true);
     }
 
+    /// `OnFinishedSettingSeed`'s classic-option half (`UIWorldCreation.cs:
+    /// 829-834`): `WorldGenerationOptions.GetOptionFromSeedText(this._optionSeed)`,
+    /// then `SelectOption(option)` and `_isSpecialSeedText = true`; when no
+    /// option matches, `_isSpecialSeedText = false`. Returns whether a
+    /// classic option matched.
+    ///
+    /// A10-2: the C# runs this for EVERY text. The numeric aliases live in
+    /// `SpecialSeedValues` (`5162020` → Drunk, `5162021`/`5162011` →
+    /// Anniversary), so `option_for_seed_text`'s `TranslateSeed` walk matches
+    /// them; the retired `!numeric` gate sent a bare all-digit alias down the
+    /// plain arm and left the Advanced tab + `_isSpecialSeedText` untouched.
+    pub fn resolve_seed_option_from_text(&mut self) -> bool {
+        match tr_core::seeds::option_for_seed_text(&self.seed) {
+            Some(option) => {
+                self.is_special_seed_text = true;
+                self.select_option(option);
+                true
+            }
+            None => {
+                self.is_special_seed_text = false;
+                false
+            }
+        }
+    }
+
     /// `EnableSecretSeedOptions` (`UIWorldCreation.cs:763-784`): enabling
     /// re-adds the parked texts whose seeds are not already enabled;
     /// disabling parks every entered text and clears the entered list.
@@ -1191,7 +1216,7 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
             crimson: match draft.evil {
                 1 => false,
                 2 => true,
-                _ => tr_core::worldgen::roll_crimson(seed),
+                _ => tr_core::worldgen::roll_crimson(seed, flags, micro_flags),
             },
             // `_optionDifficulty` (`UIWorldCreation.cs:129`): Main.GameMode.
             game_mode: draft.difficulty as i32,
@@ -2046,6 +2071,48 @@ mod tests {
         assert_eq!(plain.finish_seed_text("W"), "12345");
         // The raw join the music read uses still keeps its old shape.
         assert_eq!(plain.effective_seed_text(), "12345");
+    }
+
+    /// A10-2 — `GetOptionFromSeedText` runs for EVERY seed text
+    /// (`UIWorldCreation.cs:829`): a bare numeric alias resolves through
+    /// `WorldSeedOption_Drunk`/`_Anniversary`'s `SpecialSeedValues`
+    /// (`5162020`/`5162021`/`5162011`), sets `_isSpecialSeedText`, and
+    /// `SelectOption` resets the Advanced tab to that one option.
+    #[test]
+    fn a10_2_numeric_seed_aliases_resolve_to_their_options() {
+        use tr_core::seeds::{SeedFlags, SeedOptionId as O};
+        let idx = NewWorldDraft::option_index;
+
+        // Red-before: the retired `!numeric` gate skipped this text, so
+        // `resolve` returned false and the toggles were untouched.
+        let mut drunk = NewWorldDraft::new(0, 0);
+        drunk.seed = "5162020".into();
+        assert!(drunk.resolve_seed_option_from_text());
+        assert!(drunk.is_special_seed_text);
+        assert!(drunk.options_enabled[idx(O::Drunk)]);
+        assert_eq!(drunk.option_flags(), SeedFlags::from(SeedFlags::DRUNK));
+
+        // The 2021/2011 anniversary aliases.
+        for text in ["5162021", "5162011"] {
+            let mut d = NewWorldDraft::new(0, 0);
+            d.seed = text.into();
+            assert!(d.resolve_seed_option_from_text(), "{text}");
+            assert!(d.options_enabled[idx(O::Anniversary)], "{text}");
+        }
+
+        // A plain numeric seed is NOT an alias: no option, no special flag.
+        let mut plain = NewWorldDraft::new(0, 0);
+        plain.seed = "42".into();
+        assert!(!plain.resolve_seed_option_from_text());
+        assert!(!plain.is_special_seed_text);
+        assert_eq!(plain.option_flags(), SeedFlags::none());
+
+        // A named option still resolves (the pre-existing path).
+        let mut worthy = NewWorldDraft::new(0, 0);
+        worthy.seed = "for the worthy".into();
+        assert!(worthy.resolve_seed_option_from_text());
+        assert!(worthy.is_special_seed_text);
+        assert!(worthy.options_enabled[idx(O::ForTheWorthy)]);
     }
 
     /// The full 1600x900 layout, asserted against the C#-derived table.

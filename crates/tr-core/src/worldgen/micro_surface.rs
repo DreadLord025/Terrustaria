@@ -37,7 +37,7 @@ use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 /// stone the desert arm just sandstoned).
 pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
-    let active = active_secret_seed_count(micro, opts.flags);
+    let active = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::SURFACE_IS_DESERT) {
         // W4-d106 R6: the C#'s `FinalizeSecretSeeds` desert arm is
         // `DoSurfaceIsDesertFinish` only (`WorldGen.cs:591-594`); the body
@@ -711,15 +711,14 @@ mod tests {
         );
     }
 
-    /// The count gate reads the classic flags too (the `Variations`
-    /// threshold's `activeSecretSeedCount`).
+    /// The count gate is micro-only (the `Variations` threshold's
+    /// `activeSecretSeedCount`); classic `WorldSeedOption_*` flags do NOT
+    /// raise it (A5-1/A10-4).
     #[test]
-    fn the_count_gate_includes_the_classic_flags() {
+    fn the_count_gate_is_micro_only() {
         let micro = MicroSeedFlags::from(MicroSeedFlags::POO_EVERYWHERE);
-        assert_eq!(active_secret_seed_count(micro, SeedFlags::none()), 1);
-        assert_eq!(
-            active_secret_seed_count(micro, SeedFlags::from(SeedFlags::DRUNK | SeedFlags::FOR_THE_WORTHY)),
-            3
-        );
+        // Red-before: the retired `(micro, classic)` form returned 3 when
+        // DRUNK|FOR_THE_WORTHY rode the classic argument.
+        assert_eq!(active_secret_seed_count(micro), 1);
     }
 }

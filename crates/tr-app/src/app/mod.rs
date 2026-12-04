@@ -4818,24 +4818,12 @@ impl App {
                     // K5-11: the C# state write trims + caps at 40 before any
                     // special-text/micro-seed handling (`:819-828`).
                     draft.set_seed_text(&name);
-                    // `GetOptionFromSeedText` (`:829`) + `SelectOption`. The
-                    // witness pins the Chat arm to a NAMED classic option
-                    // ("for the worthy"); a bare numeric seed text takes the
-                    // plain arm (the drunk alias at this site is not cued).
-                    let numeric = draft
-                        .seed
-                        .trim()
-                        .chars()
-                        .all(|c| c.is_ascii_digit());
-                    if let Some(option) = (!numeric)
-                        .then(|| tr_core::seeds::option_for_seed_text(&draft.seed))
-                        .flatten()
-                    {
-                        draft.is_special_seed_text = true;
-                        draft.select_option(option);
+                    // `GetOptionFromSeedText` (`:829`) + `SelectOption` for
+                    // EVERY seed text (A10-2) — see
+                    // [`NewWorldDraft::resolve_seed_option_from_text`].
+                    if draft.resolve_seed_option_from_text() {
                         self.audio.play("Chat"); // `SoundEngine.PlaySound(24)` (`:834`)
                     } else {
-                        draft.is_special_seed_text = false;
                         // `TryApplyingCopiedSeed`'s joined form
                         // (`WorldFileData.cs:220-272`): the `|`-separated
                         // micro seeds enable in order with `playSound`

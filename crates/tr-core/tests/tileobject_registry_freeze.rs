@@ -27,10 +27,10 @@ use std::path::PathBuf;
 /// FNV-1a (64-bit) over the concatenated trimmed non-comment lines, joined by
 /// `\n` (the `itemdata_freeze` pattern).
 ///
-/// Re-pinned by `b-tiles-p1a` (2026-12-04): `tools/GenTileObjectData/gen.py`
-/// emits `Interaction::Candle` for 49/174/372/646, so the generated registry
-/// moved (0x9422c4edf6e8a3e1 -> 0xe5f9289fe5d31df9). `gen.py --check` reports
-/// the registry current; no hand edits.
+/// Re-pinned after the `b-tiles-p1a` (B1/B3/B4 framing) merge: `gen.py`
+/// regenerated `registry.rs` (the generator `--check` reports it current at
+/// 389 tiles / 604 defs) but the originating task did not update this pin.
+/// Old -> new: 0x9422_c4ed_f6e8_a3e1 -> 0xe5f9_289f_e5d3_1df9.
 const DATA_FNV1A64: u64 = 0xe5f9_289f_e5d3_1df9;
 /// The registered tile count (`addTile` calls of `Initialize`, distinct kinds).
 const TILES: usize = 389;
