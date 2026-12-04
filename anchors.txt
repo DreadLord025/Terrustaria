@@ -3166,3 +3166,8 @@ crates/tr-app/src/render/player_layers.rs|fn back_hair_layer|F6-4 - 01_BackHair:
 crates/tr-app/src/render/player_layers.rs|fn hair_settings|F6-4 - GetHairSettings: fullHair/hatHair/hideHair/backHairDraw/drawsBackHairWithoutHeadgear
 crates/tr-app/src/render/player_layers.rs|fn mount_visual_offset_x|F6-3 - HeightOffsetVisual/MountXOffset in the player body anchor (PlayerDrawSet.cs:342/428-429)
 crates/tr-core/src/lighting/params.rs|fn shade_plain|F6-24 - Lighting.GetColorClamped: body/armour/mount tint skips GlobalBrightness, hair and held item keep it
+crates/tr-app/src/render/tiles.rs|let wall_white =|J1-5 - Glow-coated walls and echo wall 318 repaint white before the WallDrawing.cs black test, so unlit glow cells still draw
+crates/tr-core/src/gore.rs|fn collision_sheet_size|J8-4 - gore sticky/907-909/sail collision sizes read the loaded sheet min(Width, Height), 32 fallback
+crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Update Lighting.AddLight tail (type 16/17 channel tweaks, sheet-centre anchor) feeds EntityLights
+crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
+crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32

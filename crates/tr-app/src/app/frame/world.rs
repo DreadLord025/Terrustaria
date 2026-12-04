@@ -232,6 +232,10 @@ impl App {
                     self.do_update_while_paused();
                 }
                 self.game_paused = paused;
+                // `Main.gamePaused` is the `Gore.NewGore` guard the allocator
+                // reads (`Gore.cs:1292-1295`); mirror the frame's value onto
+                // the pool (J8-6) so every spawn call site keeps its shape.
+                self.gore.game_paused = paused;
         paused
     }
 
