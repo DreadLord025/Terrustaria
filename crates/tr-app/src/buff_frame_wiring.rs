@@ -350,7 +350,21 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
     for &proj in &e.pet_spawns {
         let cx = p.x + p.width * 0.5;
         let cy = p.y + p.height * 0.5;
-        pool.spawn(proj, 0, glam::Vec2::new(cx, cy), glam::Vec2::ZERO, 0, 0.0, false);
+        // H2-7 — use the `SetDefaults` row when one exists (the 226 CrystalLeaf
+        // needs its 22×42 box + aiStyle 42); the raw `spawn` left it 0×0.
+        if let Some(row) = crate::projectile::proj_data(proj) {
+            pool.spawn_with_data(
+                proj,
+                cx - row.w * 0.5,
+                cy - row.h * 0.5,
+                0.0,
+                0.0,
+                0,
+                0.0,
+            );
+        } else {
+            pool.spawn(proj, 0, glam::Vec2::new(cx, cy), glam::Vec2::ZERO, 0, 0.0, false);
+        }
     }
     if e.crystal_leaf_dedupe {
         // `:11663-11673`: kill every owned 226 beyond the first.

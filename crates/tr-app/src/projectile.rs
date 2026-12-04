@@ -6608,6 +6608,29 @@ impl Projectile {
                 }
             }
         }
+        // `:25742-25745` — the aiStyle-14 lava kill. The C# `Kill()` does NOT
+        // return; the `if (!this.active) return` at `:25752` ends the walk on
+        // the dead slot, so returning here is equivalent.
+        if self.lava_wet {
+            self.kill_time_left = self.time_left;
+            self.active = false;
+            self.time_left = 0;
+            return;
+        }
+        // `:25746-25751` — the centre-cell shimmer kill (`Center / 16f`
+        // INT-truncated, `WorldGen.InWorld` with fluff 0).
+        let scx = ((self.pos.x + self.w * 0.5) / 16.0) as i32;
+        let scy = ((self.pos.y + self.h * 0.5) / 16.0) as i32;
+        if scx >= 0 && scy >= 0 && scx < world.width && scy < world.height {
+            if let Some(t) = world.tile(scx, scy) {
+                if t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Shimmer {
+                    self.kill_time_left = self.time_left;
+                    self.active = false;
+                    self.time_left = 0;
+                    return;
+                }
+            }
+        }
         // `Projectile.cs:25303-25306` вЂ” the aiStyle-14 arm's tail clamp:
         // `if (velocity.Y > 16f) velocity.Y = 16f`. Applies to every style-14
         // kind (the beenade's fall included); the pre-existing port omitted it.
@@ -6615,6 +6638,19 @@ impl Projectile {
             self.vel.y = 16.0;
         }
         self.pos += self.vel;
+    }
+
+    /// The legacy 4-arg test entry (no NPC list); the live dispatch calls
+    /// [`Self::ai_boomerang_full`] with the pass's `npcs`/`local_owner`.
+    #[cfg(test)]
+    fn ai_boomerang(
+        &mut self,
+        world: &World,
+        owner: Option<(f32, f32)>,
+        melee_speed: f32,
+        catch_allowed: bool,
+    ) {
+        self.ai_boomerang_full(world, owner, melee_speed, catch_allowed, &[], 0);
     }
 
     /// `AI_003_Boomerang`'s generic arms (`Projectile.cs:39024-39341` the
@@ -6642,13 +6678,19 @@ impl Projectile {
     /// and freezes on the return (`AutomaticallyChangesDirection`
     /// `:17281-17288` excludes aiStyle 3 at `ai[0] == 1`, the flip
     /// `:17016-17026`).
-    fn ai_boomerang(
+    fn ai_boomerang_full(
         &mut self,
         world: &World,
         owner: Option<(f32, f32)>,
         melee_speed: f32,
         catch_allowed: bool,
+        npcs: &[Npc],
+        local_owner: u8,
     ) {
+        // H2-2 — the 866 Bouncing Shield's per-tick homing needs the NPC list;
+        // the other ported boomerang kinds never read it. Kept as a thin
+        // `#[cfg(test)]` wrapper so the 25+ existing boomerang witnesses stay
+        // source-compatible.
         // `AI_003_Boomerang`'s whoosh head (`Projectile.cs:38868-38891`,
         // S1-E-21h): every kind but the Phaseblade family and 383 re-arms
         // `soundDelay = 8` (Г— `extraUpdates + 1`) and plays
@@ -6692,22 +6734,52 @@ impl Projectile {
             if self.kind == BOUNCING_SHIELD {
                 // `:39027-39030` — the 866 sets `flag = false`, so the
                 // generic `ai[1]++` does NOT run; `:39220-39260` is its own
-                // outbound arm: `localAI[0]++`, the target/velocity probe and
-                // the `>= 30` (local owner) / `>= 60` (remote) return. No NPC
-                // list reaches this AI, so the ported probe is the C#
-                // target-less branch `Center + velocity * 100`.
-                self.local_ai[0] += 1.0;
-                let limit = if catch_allowed { 30.0 } else { 60.0 };
-                if self.local_ai[0] >= limit {
-                    self.ai[0] = 1.0;
-                    self.ai[1] = 0.0;
+                // outbound arm: the per-tick `FindTargetWithLineOfSight`
+                // refresh (`:39222-39238`) then the target/velocity probe.
+                // H2-2: the old port never passed the NPC list, so it always
+                // took the C# target-less branch.
+                if catch_allowed && self.damage > 0 {
+                    let prev = self.ai[1];
+                    if self.local_ai[0] >= 10.0 && self.local_ai[0] <= 360.0 {
+                        // `FindTargetWithLineOfSight()` — default maxRange 800f.
+                        let found = find_target_with_line_of_sight(
+                            world, npcs, self.pos, self.w, self.h, 800.0, &[],
+                        );
+                        self.ai[1] = found as f32;
+                    } else {
+                        self.ai[1] = -1.0;
+                    }
+                    if self.ai[1] != prev {
+                        self.net_update = true; // `:39236`
+                    }
                 }
-                // `:39261-39299` — the 12-speed / 0.25-accel steer toward
-                // the velocity probe (identical to the aim direction).
+                self.local_ai[0] += 1.0; // `:39239`
+                let target = self.ai[1] as i32;
+                // `:39240-39245` — the live-target read (`CanBeChasedBy`).
+                let target_center = (target >= 0)
+                    .then(|| npcs.get(target as usize))
+                    .flatten()
+                    .filter(|n| chaseable(n))
+                    .map(npc_center);
                 let cx = self.pos.x + self.w * 0.5;
                 let cy = self.pos.y + self.h * 0.5;
-                let mut dx = self.vel.x * 100.0;
-                let mut dy = self.vel.y * 100.0;
+                let (tx, ty) = match target_center {
+                    Some(c) => (c.x, c.y),
+                    None => {
+                        // `:39246-39260` — the target-less probe + the
+                        // `>= 30` (local) / `>= 60` (remote) return.
+                        let limit = if catch_allowed { 30.0 } else { 60.0 };
+                        if self.local_ai[0] >= limit {
+                            self.ai[0] = 1.0;
+                            self.ai[1] = 0.0;
+                            self.net_update = true; // `:39258`
+                        }
+                        (cx + self.vel.x * 100.0, cy + self.vel.y * 100.0)
+                    }
+                };
+                // `:39261-39299` — the 12-speed / 0.25-accel steer.
+                let mut dx = tx - cx;
+                let mut dy = ty - cy;
                 let dist = (dx * dx + dy * dy).sqrt();
                 if dist > 0.0 {
                     let inv = 12.0 / dist;
@@ -6717,27 +6789,26 @@ impl Projectile {
                     if self.vel.x < dx {
                         self.vel.x += accel;
                         if self.vel.x < 0.0 && dx > 0.0 {
-                            self.vel.x += accel;
+                            self.vel.x += accel * 2.0;
                         }
                     } else if self.vel.x > dx {
                         self.vel.x -= accel;
                         if self.vel.x > 0.0 && dx < 0.0 {
-                            self.vel.x -= accel;
+                            self.vel.x -= accel * 2.0;
                         }
                     }
                     if self.vel.y < dy {
                         self.vel.y += accel;
                         if self.vel.y < 0.0 && dy > 0.0 {
-                            self.vel.y += accel;
+                            self.vel.y += accel * 2.0;
                         }
                     } else if self.vel.y > dy {
                         self.vel.y -= accel;
                         if self.vel.y > 0.0 && dy < 0.0 {
-                            self.vel.y -= accel;
+                            self.vel.y -= accel * 2.0;
                         }
                     }
                 }
-                let _ = (cx, cy);
             } else {
                 // The outbound flight (`:39024-39034` + the generic tail
                 // `:39335-39340`); the 106 Light Disc returns at 45 ticks
@@ -9999,7 +10070,13 @@ impl Projectile {
     /// the counter `ai[0]++` (+3 for the blast 296) and the kill at
     /// `ai[0] > 540f`, where the C#'s dust count `25 - (ai[0] - 180) / 2`
     /// reaches zero.
-    fn ai_inferno_fork(&mut self, world: &World) {
+    fn ai_inferno_fork(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `:28325-28348`: the hostile bolt 291 — the first-tick Item20 cue,
         // then the arrival test: `Vector2.Dot(target - Center, velocity)
         // <= 0` zeroes the velocity and (owner-gated) kills. The 10x dust
@@ -10047,14 +10124,37 @@ impl Projectile {
         if self.kind == INFERNO_BLAST {
             self.ai[0] += 3.0;
         }
-        // `:28376-28379`: `num350 = 25 - (ai[0] - 180) / 2` once
-        // `ai[0] > 540f`. It is `<= 0` for every `ai[0] > 540f` (the smallest
-        // gives 25 - 180.5), so the first tick past the window kills. The
-        // blast's Г—0.7 scaling (`:28385`) cannot clear it (25 Г— 0.7 > 0).
+        // `:28371-28384` — the per-tick fade-window particle count
+        // `num350 = 25 - (ai[0] - 180) / 2` once `ai[0] > 540f`, clamped at
+        // 0 (the kill) and ×0.7 for the 296. The C# `Kill()` does NOT return:
+        // the (zero-iteration on the kill tick) dust loop and `HandleMovement`
+        // still run (`:28385-28400`), so the port calls `kill()` and keeps
+        // going.
+        let mut num350 = 25.0f32;
         if self.ai[0] > 540.0 {
-            self.active = false;
-            self.time_left = 0;
-            return;
+            num350 -= (self.ai[0] - 180.0) / 2.0;
+        }
+        if num350 <= 0.0 {
+            num350 = 0.0;
+            self.kill();
+        }
+        if self.kind == INFERNO_BLAST {
+            num350 *= 0.7;
+        }
+        // `:28385-28400` — the per-particle draws stay on the pass's
+        // `UpdateProjectiles` stream (the bodies are the g65 drain). The C#
+        // loop is `for (num351 = 0; num351 < num350; num351++)`, i.e.
+        // `ceil(num350)` iterations (17.5 → 18, 25 → 25).
+        let count = num350.ceil() as i32;
+        if count > 0 {
+            crate::projectile_trail_dust::inferno_blast_burst(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                count,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         self.kill_step(world);
     }
@@ -10603,7 +10703,12 @@ impl Projectile {
     /// counter in `localAI[3]` (the pool has no frame fields вЂ” the sheet's
     /// frame wrap is the animation's only observable). Returns the bolt
     /// request `TryAttacking` fires: the spawn point and the NPC index.
-    fn ai_magnet_sphere(&mut self, world: &World, npcs: &[Npc]) -> Option<(Vec2, usize)> {
+    fn ai_magnet_sphere(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn DropRng,
+    ) -> Option<(Vec2, usize)> {
         // `:41405-41408`: the first tick caches the spawn velocity.
         if self.ai[0] == 0.0 && self.ai[1] == 0.0 {
             self.ai[0] = self.vel.x;
@@ -10630,28 +10735,36 @@ impl Projectile {
         // first candidate in the `Main.npc` order (the port's slice order)
         // fires вЂ” the vanilla behaviour for the single-candidate case the
         // spawn usually sees (deviation, ANALYSIS).
+        // `:41452-41477` — fill up to 20 candidate slots; the C# picks
+        // `array[Main.rand.Next(num)]` (`:41484`), NOT the first chaseable
+        // NPC. The anchors are the INTEGER half-box centres
+        // (`(float)(width / 2)`, `:41464-41466`); the CanHit probes are the
+        // 1×1 boxes at each centre.
         let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        let mut target: Option<usize> = None;
+        let mut candidates: Vec<usize> = Vec::with_capacity(20);
         for (i, n) in npcs.iter().enumerate() {
             if !chaseable(n) {
                 continue;
             }
-            let c = npc_center(n);
-            let manhattan = (center.x - c.x).abs() + (center.y - c.y).abs();
+            let (nw, nh) = n.size();
+            let nx = n.x + (nw as i32 / 2) as f32;
+            let ny = n.y + (nh as i32 / 2) as f32;
+            let manhattan = (center.x - nx).abs() + (center.y - ny).abs();
             if manhattan < 300.0
-                && can_hit(world, center.x, center.y, 1.0, 1.0, n.x, n.y, n.size().0, n.size().1)
+                && can_hit(world, center.x, center.y, 1.0, 1.0, nx, ny, 1.0, 1.0)
+                && candidates.len() < 20
             {
-                target = Some(i);
-                break;
+                candidates.push(i);
             }
         }
-        // `:41489-41491`: the dying ball stops hunting (`timeLeft < 30`),
-        // and a tick with no candidate arms nothing either.
-        if self.time_left < 30 {
+        // `:41478-41481`: the dying ball stops hunting (`timeLeft < 30`).
+        if self.time_left < 30 || candidates.is_empty() {
             return None;
         }
-        let target = target?;
-        // `:41494-41497`: the cooldown вЂ” `localAI[0]++` with a candidate
+        // `:41484` — the random candidate pick.
+        let pick = rng.next_range(0, candidates.len() as i32) as usize;
+        let target = candidates[pick];
+        // `:41487-41497`: the cooldown — `localAI[0]++` with a candidate
         // present, the bolt once past 8.
         self.local_ai[0] += 1.0;
         if self.local_ai[0] <= 8.0 {
@@ -11064,12 +11177,12 @@ impl Projectile {
                     }
                 }
                 let _ = found_distance;
-                self.ai[0] = if found == usize::MAX {
-                    -1.0
-                } else {
-                    found as f32
-                };
-                if found >= 0 {
+                // `:36220-36231` — the C# assigns `ai[0]` ONLY inside the
+                // found branch (the failed scan leaves the −2 "waiting" state
+                // intact). The old port overwrote `ai[0]` with −1 on failure
+                // and the `found >= 0` usize compare was always true.
+                if found != usize::MAX {
+                    self.ai[0] = found as f32;
                     // `:36228-36231`: a found target extends the life.
                     self.time_left = retarget_life;
                 }
@@ -26410,12 +26523,18 @@ impl ProjectilePool {
         }
     }
 
-    fn magnet_sphere_step(&mut self, slot: usize, world: &World, npcs: &[Npc]) {
+    fn magnet_sphere_step(
+        &mut self,
+        slot: usize,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn DropRng,
+    ) {
         self.magnet_sphere_dedupe(slot);
         if self.slots[slot].owner != 0 {
             return;
         }
-        let request = self.slots[slot].ai_magnet_sphere(world, npcs);
+        let request = self.slots[slot].ai_magnet_sphere(world, npcs, rng);
         let Some((spawn, target)) = request else {
             return;
         };
@@ -26423,7 +26542,10 @@ impl ProjectilePool {
             let p = &self.slots[slot];
             (p.damage, p.knock_back)
         };
-        let to = npc_center(&npcs[target]) - spawn;
+        // `:41485-41486` — the target anchors are the INTEGER half-box centres.
+        let n = &npcs[target];
+        let (nw, nh) = n.size();
+        let to = Vec2::new(n.x + (nw as i32 / 2) as f32, n.y + (nh as i32 / 2) as f32) - spawn;
         // `:41504-41507`: the 6f normalization (`6 / length`).
         let speed = 6.0 / to.length().max(f32::MIN_POSITIVE);
         self.spawn_with_data(
@@ -35349,11 +35471,13 @@ impl ProjectilePool {
                             // the catch's `Main.myPlayer == owner` gate
                             // (`:39551`) rides the local-owner comparison.
                             let catch_allowed = self.slots[i].owner == local_owner;
-                            self.slots[i].ai_boomerang(
+                            self.slots[i].ai_boomerang_full(
                                 world,
                                 owner,
                                 flail_inputs.melee_speed,
                                 catch_allowed,
+                                &npcs[..],
+                                local_owner,
                             );
                         }
                         // S1-P-i17 — `AI()`'s `else if (this.aiStyle == 5)`
@@ -35811,6 +35935,76 @@ impl ProjectilePool {
                             }
                             self.slots[i].kill_step(world);
                         }
+                        // H2-7 — aiStyle 42/43: the CrystalLeaf 226 owns the
+                        // orbit + the 227 shot (`Projectile.cs:27793-27859`),
+                        // the leaf shot 227 runs its own burst/frame machine
+                        // (`:27860-27892`). Both were unwired (the pure modules
+                        // existed but had no dispatch arm and no data rows).
+                        42 => {
+                            if let Some(pl) = player.as_deref() {
+                                let (pcx, pcy) = pl.center();
+                                let mut owner_state =
+                                    crate::projectile_ai_style42::CrystalLeafOwner {
+                                        crystal_leaf: pl.pet_flags[usize::from(
+                                            crate::projectile_ai_style42::CRYSTAL_LEAF,
+                                        )],
+                                        center: Vec2::new(pcx, pcy),
+                                        gfx_off_y: pl.gfx_off_y,
+                                        net_offset: Vec2::ZERO,
+                                        // The port keeps gravDir = 1 (no flip).
+                                        grav_dir: 1.0,
+                                        cooldown: pl.crystal_leaf_cooldown,
+                                        // `Main.mouseTextColor` — the draw pulse
+                                        // (the slot does not carry it; the
+                                        // scale is draw-only).
+                                        mouse_text_color: 225,
+                                    };
+                                let shot =
+                                    crate::projectile_ai_style42::crystal_leaf_step(
+                                        &mut self.slots[i],
+                                        &*world,
+                                        &npcs[..],
+                                        &mut owner_state,
+                                        local_owner,
+                                    );
+                                if let Some(pl2) = player.as_deref_mut() {
+                                    pl2.crystal_leaf_cooldown = owner_state.cooldown;
+                                }
+                                if let Some(s) = shot {
+                                    // `NewProjectile` centres the 14×14 box
+                                    // (`Projectile.cs:10876-10877`).
+                                    self.spawn_with_data_ai(
+                                        crate::projectile_ai_style42::CRYSTAL_LEAF_SHOT,
+                                        s.x - 7.0,
+                                        s.y - 7.0,
+                                        s.vx,
+                                        s.vy,
+                                        crate::projectile_ai_style42::CRYSTAL_LEAF_DAMAGE,
+                                        crate::projectile_ai_style42::CRYSTAL_LEAF_KB,
+                                        0.0,
+                                        0.0,
+                                    );
+                                }
+                            } else {
+                                // No player resolved: the C# `Main.player[owner]`
+                                // read cannot succeed, so the buff-off kill runs.
+                                self.slots[i].kill_time_left = self.slots[i].time_left;
+                                self.slots[i].active = false;
+                                self.slots[i].time_left = 0;
+                            }
+                            self.slots[i].kill_step(world);
+                        }
+                        43 => {
+                            crate::projectile_ai_style43::leaf_shot_step(
+                                &mut self.slots[i],
+                                &*world,
+                                dust,
+                                rng,
+                                dust_ctx,
+                                local_owner,
+                            );
+                            self.slots[i].kill_step(world);
+                        }
                         44 => {
                             if matches!(self.slots[i].kind, CHLOROPHYTE_SPORE_CLOUD | THUNDER_SPEAR_BOLT | CHLOROPHYTE_ORB) {
                                 crate::projectile_ai_spear::ai_spear_subshot_44(&mut self.slots[i], rng, dust, dust_ctx, world);
@@ -35900,7 +36094,7 @@ impl ProjectilePool {
                                 &mut self.slots[i],
                                 world,
                                 local_owner,
-                                &mut tr_core::UnifiedRandom::default(),
+                                rng,
                             );
                             // HandleMovement runs before the !active return (:17015/:17027).
                             self.slots[i].kill_step(world);
@@ -36348,9 +36542,15 @@ impl ProjectilePool {
                             if p.owner == local_owner && p.time_left > 60 {
                                 p.time_left = 60;
                             }
+                            // H3-11 — `Projectile.cs:20435`: aiStyle 78 is not
+                            // on `UpdatePosition`'s skip list, so the bubble
+                            // integrates this tick; row 444 leaves
+                            // `tileCollide = true`, so a blocked move kills it
+                            // (the `HandleMovement` default arm).
+                            self.slots[i].kill_step(world);
                         }
                         28 => self.slots[i].ai_frost_bolt_wired(world, rng, dust, dust_ctx),
-                        50 => self.slots[i].ai_inferno_fork(world),
+                        50 => self.slots[i].ai_inferno_fork(world, rng, dust, dust_ctx),
                         // The aiStyle-27 followup caster family
                         // (`Projectile.cs:26420-26554`): the Unholy Trident
                         // plus its riders and the hostile twin. The arm reads
@@ -36968,9 +37168,24 @@ impl ProjectilePool {
                         // The aiStyle-47 magnet sphere (`:41403-41499`): the
                         // pool-side step — the dedupe walk and the bolt spawn
                         // need the whole pool, so it is not a slot arm.
-                        47 => self.magnet_sphere_step(i, world, npcs),
+                        47 => self.magnet_sphere_step(i, world, npcs, rng),
                         // The aiStyle-48 magnet bolt (`:28204-28242`).
                         48 => self.slots[i].ai_magnet_bolt(world),
+                        // H2-9 — aiStyle 49: the ExplosiveBunny (281), the
+                        // flight/fuse/release machine (`Projectile.cs:28243-
+                        // 28322`). The module was unwired and 281 had no row.
+                        49 => {
+                            crate::projectile_ai_style49::bunny_step(
+                                &mut self.slots[i],
+                                rng,
+                            );
+                            // aiStyle 49 is not on `UpdatePosition`'s skip
+                            // list; the 281 row keeps `tileCollide = true`.
+                            // (The type-281 HandleMovement bounce/release is a
+                            // follow-up; today a blocked move uses the shared
+                            // kill_step.)
+                            self.slots[i].kill_step(world);
+                        }
                         // S1-P-i21 — the Golden Shower's stream (280) rides
                         // the SAME aiStyle-12 arm above (the type-gated head
                         // delegates to `ai_golden_shower`); the Bat Scepter's
@@ -36996,6 +37211,36 @@ impl ProjectilePool {
                             }
                             _ => {}
                         },
+                        // H2-8 — aiStyle 46: the RainbowFront 250 owns the
+                        // back-spawn cadence (`Projectile.cs:28107-28165`); the
+                        // RainbowBack 251 latches/fades (`:28166-28198`). The
+                        // module existed unwired and neither row existed.
+                        46 => {
+                            let spawn = crate::projectile_ai_style46::rainbow_step(
+                                &mut self.slots[i],
+                                &*world,
+                                local_owner,
+                            );
+                            if let Some(s) = spawn {
+                                let owner_id = self.slots[i].owner;
+                                let (damage, knock_back) =
+                                    (self.slots[i].damage, self.slots[i].knock_back);
+                                // `NewProjectile` centres the 14×14 back box.
+                                self.spawn_with_data_ai_owned(
+                                    crate::projectile_ai_style46::RAINBOW_BACK,
+                                    owner_id,
+                                    s.x - 7.0,
+                                    s.y - 7.0,
+                                    s.vx,
+                                    s.vy,
+                                    damage,
+                                    knock_back,
+                                    0.0,
+                                    0.0,
+                                );
+                            }
+                            self.slots[i].kill_step(world);
+                        }
                         // The aiStyle-129 spirit flame (`:36198-36309`): the
                         // retarget reads `Main.npc` and the owner gate.
                         129 => {
@@ -37198,9 +37443,64 @@ impl ProjectilePool {
                             }
                         }
                         102 => {
-                            let player = owner.unwrap_or((0.0, 0.0));
-                            let npcs = &npcs[..];
-                            self.slots[i].ai_nebula_eye(npcs, player, rng, dust, dust_ctx, world)
+                            // H3-3 — the faithful three-kind aiStyle-102 machine
+                            // (`Projectile.cs:33222-33447`), not the old 574-only
+                            // stand-in: the 539/573/574 share the host-drag hold
+                            // + release volley, and the 574 (Nebula Floater eye)
+                            // fires its 576 Nebula Laser every 180 ticks
+                            // (`:33398`). The host is `Main.npc[(int)ai[1]]`; the
+                            // 574 spawn now carries `ai1 = whoAmI`. If the link
+                            // is absent/wrong (the 573/539 spawns still use the
+                            // plain seam), fall back to the old stand-in so those
+                            // kinds do not regress.
+                            let kind = self.slots[i].kind;
+                            let expected: Option<u16> = match kind {
+                                539 => Some(407), // StardustJellyfish -> Stardust Tower
+                                573 => Some(424), // NebulaBolt -> Nebula Weave
+                                574 => Some(420), // NebulaEye -> Nebula Floater
+                                _ => None,
+                            };
+                            let host_idx = self.slots[i].ai[1] as i32;
+                            let host_ok = expected.is_some_and(|t| {
+                                host_idx >= 0
+                                    && npcs
+                                        .get(host_idx as usize)
+                                        .is_some_and(|h| h.kind.net_id() == t as i32 && h.hp > 0)
+                            });
+                            if host_ok {
+                                let host = npcs
+                                    .get(host_idx as usize)
+                                    .map(|h| (host_idx as usize, h));
+                                let target = player
+                                    .as_deref()
+                                    .map(|p| p.center())
+                                    .or(owner);
+                                let expert = matches!(world.game_mode, 1 | 2);
+                                crate::projectile_ai_101_110::ai_tower_orb(
+                                    &mut self.slots[i],
+                                    &*world,
+                                    host,
+                                    target,
+                                    expert,
+                                    local_owner,
+                                    rng,
+                                );
+                                // `UpdatePosition` integrates (aiStyle 102 is
+                                // not on the skip list); `ai_tower_orb` only
+                                // steers. The legacy fallback already
+                                // integrates via `wet_velocity`.
+                                self.slots[i].kill_step(world);
+                            } else {
+                                let player = owner.unwrap_or((0.0, 0.0));
+                                self.slots[i].ai_nebula_eye(
+                                    &npcs[..],
+                                    player,
+                                    rng,
+                                    dust,
+                                    dust_ctx,
+                                    &*world,
+                                );
+                            }
                         }
                         103 => {
                             let npcs = &npcs[..];
@@ -39131,28 +39431,18 @@ impl ProjectilePool {
                                 }
                             }
                             if self.slots[i].active {
-                                let p = &mut self.slots[i];
-                                p.vel *= 0.94; // `:52177`
-                                p.direction = 1; // `:52178`
-                                p.frame_counter += 1; // `:52179-52186`
-                                if p.frame_counter >= 5 {
-                                    p.frame_counter = 0;
-                                    p.frame += 1;
-                                    if p.frame >= proj_frames(p.kind) as i32 {
-                                        p.frame = 0;
-                                    }
-                                }
-                                // `:52187-52194` — the Opacity fade-in through
-                                // the setter (`alpha = (int)Clamp((1 - v) * 255,
-                                // 0, 255)`).
-                                let opacity = 1.0 - p.alpha as f32 / 255.0;
-                                if opacity < 1.0 {
-                                    let mut next = opacity + 0.03;
-                                    if next > 1.0 {
-                                        next = 1.0;
-                                    }
-                                    p.alpha = ((1.0 - next) * 255.0).clamp(0.0, 255.0) as i32;
-                                }
+                                // H4-4 — `VoidLensHelper.Update` → the full
+                                // `SpawnVoidLensDust` RNG (`:52195`,
+                                // `VoidLensHelper.cs:34-73`): the damp, the
+                                // direction pin, the 5-tick 8-frame cycle, the
+                                // +0.03 opacity climb AND the per-tick dust
+                                // draws. The inline body here previously ran the
+                                // state writes only, so the live 734 shifted the
+                                // `UpdateProjectiles` stream.
+                                crate::projectile_ai_misc::ai_void_lens(
+                                    &mut self.slots[i],
+                                    rng,
+                                );
                             }
                             // `HandleMovement`'s free move (`tileCollide =
                             // false`, `:17476`) — runs after AI even when the
@@ -41407,11 +41697,23 @@ mod s1_e_21h_sound_tests {
                 tile_collide: false,
                 ..Default::default()
             };
+            // H2-11: the aiStyle-50 blast now rolls its per-tick dust burst on
+            // the pass stream, so the arm needs a scratch pool/ctx too.
+            let mut s50_rng = tr_core::UnifiedRandom::new(0);
+            let mut s50_dust = tr_core::particles::DustPool::new();
+            let s50_ctx = tr_core::particles::SpawnCtx {
+                game_menu: false,
+                game_paused: false,
+                generating: false,
+                screen_position: Vec2::ZERO,
+                screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+                max_dust_to_draw: 6000,
+            };
             match proj_data(kind).map(|d| d.ai_style) {
                 Some(8) => p.ai_ball_of_fire(&w),
                 Some(27) => p.ai_unholy_trident(&w),
                 Some(28) => p.ai_frost_bolt(&w),
-                Some(50) => p.ai_inferno_fork(&w),
+                Some(50) => p.ai_inferno_fork(&w, &mut s50_rng, &mut s50_dust, &s50_ctx),
                 other => panic!("kind {kind}'s arm: {other:?}"),
             }
             assert_eq!(
@@ -41425,7 +41727,7 @@ mod s1_e_21h_sound_tests {
                 Some(8) => p.ai_ball_of_fire(&w),
                 Some(27) => p.ai_unholy_trident(&w),
                 Some(28) => p.ai_frost_bolt(&w),
-                Some(50) => p.ai_inferno_fork(&w),
+                Some(50) => p.ai_inferno_fork(&w, &mut s50_rng, &mut s50_dust, &s50_ctx),
                 _ => unreachable!(),
             }
             assert_eq!(p.wants_sound, None, "kind {kind}: one cue per life");
@@ -45441,7 +45743,9 @@ mod tests {
         // terms are live, so the activation contract now reads `is_some`.
         assert!(proj_data(434).is_some(), "434's row landed (`:5047-5055`)");
         assert!(proj_data(451).is_some(), "451's row landed (`:5229-5239`)");
-        assert!(proj_data(281).is_none(), "281 stays row-less (the bunny cannon)");
+        // H2-9 — the ExplosiveBunny 281 now carries its `SetDefaults` row
+        // (`Projectile.cs:3676-3687`), so the aiStyle-49 gate is live.
+        assert!(proj_data(281).is_some(), "281's row landed (H2-9)");
     }
 
     /// PROJ-171 RETIRE — the `Main.projPet` block (`Projectile.cs:12480`):
@@ -58829,6 +59133,289 @@ mod magic_ai_tests {
                 assert_eq!(bolts, 0, "no candidate, no bolt ({label})");
             }
         }
+    }
+
+    /// H2-3 ledger — a scripted `DropRng` that returns a fixed candidate index
+    /// and records the `Next(min,max)` shape the magnet sphere draw takes.
+    struct PickRng {
+        pick: i32,
+        draws: Vec<(i32, i32)>,
+    }
+
+    impl tr_core::loot::DropRng for PickRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push((min, max));
+            self.pick
+        }
+        fn next_float(&mut self) -> f32 {
+            0.5
+        }
+    }
+
+    /// H2-11 ledger — records every `Next(min,max)` the inferno blast burst
+    /// takes (returns `min`, so the arithmetic stays finite).
+    struct CountRng {
+        draws: Vec<(i32, i32)>,
+    }
+
+    impl tr_core::loot::DropRng for CountRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push((min, max));
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.5
+        }
+    }
+
+    /// H2-3 — the Magnet Sphere candidate pick is `array[Main.rand.Next(num)]`
+    /// (`Projectile.cs:41484`), not the first chaseable NPC. Two candidates in
+    /// range: the scripted pick 1 selects the SECOND one and the draw is a
+    /// single `Next(0, num)`.
+    #[test]
+    fn h2_3_the_magnet_sphere_picks_a_random_candidate() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(
+                MAGNET_SPHERE_BALL,
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                0.0,
+                0.0,
+                40,
+                0.0,
+            )
+            .unwrap();
+        pool.slots_mut()[slot].local_ai[0] = 8.0;
+        let npcs = vec![
+            Npc::spawn_slime_sky(20.0 * TILE_PX + 32.0, 24.0 * TILE_PX, SlimeVariant::Blue),
+            Npc::spawn_slime_sky(20.0 * TILE_PX + 64.0, 24.0 * TILE_PX, SlimeVariant::Blue),
+        ];
+        let mut rng = PickRng { pick: 1, draws: Vec::new() };
+        let picked = pool.slots_mut()[slot]
+            .ai_magnet_sphere(&w, &npcs, &mut rng)
+            .expect("two candidates inside 300f fire the bolt");
+        assert_eq!(picked.1, 1, "the scripted `Next(num)` picked the second NPC");
+        assert_eq!(rng.draws, vec![(0, 2)], "one `Next(0, num)` draw (`:41484`)");
+        // Pick 0 selects the first candidate (re-arm the 8-tick cooldown).
+        pool.slots_mut()[slot].local_ai[0] = 8.0;
+        let mut rng0 = PickRng { pick: 0, draws: Vec::new() };
+        let picked0 = pool.slots_mut()[slot]
+            .ai_magnet_sphere(&w, &npcs, &mut rng0)
+            .expect("still firing");
+        assert_eq!(picked0.1, 0);
+    }
+
+    /// H2-11 — the Inferno Fork blast (296) draws `Next(-10,11)` ×2 +
+    /// `Next(3,9)` per particle BEFORE the dust and the two position jitters
+    /// (`Next(-10,11)` ×2) AFTER it (`Projectile.cs:28385-28400`). At the first
+    /// tick `num350 = 25 × 0.7 = 17.5` → `ceil` = 18 iterations.
+    #[test]
+    fn h2_11_the_inferno_blast_burst_draws_the_csharp_census() {
+        let w = world();
+        let mut p = Projectile::default();
+        p.active = true;
+        p.kind = INFERNO_BLAST;
+        p.owner = 0;
+        p.pos = Vec2::new(20.0 * TILE_PX, 24.0 * TILE_PX);
+        p.w = 150.0;
+        p.h = 150.0;
+        p.tile_collide = false;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = CountRng { draws: Vec::new() };
+        p.ai_inferno_fork(&w, &mut rng, &mut dust, &ctx);
+        // The first three events are the velocity-argument triad.
+        assert_eq!(&rng.draws[0..3], &[(-10, 11), (-10, 11), (3, 9)]);
+        let neg = rng.draws.iter().filter(|d| **d == (-10, 11)).count();
+        let speed = rng.draws.iter().filter(|d| **d == (3, 9)).count();
+        assert_eq!(speed, 18, "one `Next(3,9)` per particle, 18 particles");
+        assert_eq!(
+            neg, 72,
+            "four `Next(-10,11)` per particle (2 velocity + 2 position jitter)"
+        );
+    }
+
+    /// H4-1 — a FAILED Spirit Flame retarget leaves `ai[0] == -2` (the C#
+    /// `-2` waiting state, `Projectile.cs:36224`), and the -2 life cap is 240
+    /// (`:36300`). The old port overwrote `ai[0]` with -1 and the `found >= 0`
+    /// usize compare always set the life.
+    #[test]
+    fn h4_1_the_failed_spirit_flame_retarget_keeps_the_waiting_state() {
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(
+                SPIRIT_FLAME,
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                0.0,
+                0.0,
+                80,
+                0.0,
+                -2.0,
+                0.0,
+            )
+            .unwrap();
+        let mut w = world();
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            false,
+        );
+        let flame = &pool.slots()[slot];
+        assert_eq!(flame.ai[0], -2.0, "the failed scan leaves -2 (`:36224`)");
+        assert!(
+            flame.time_left <= 240,
+            "the -2 cap is 240 (`:36300`), got {}",
+            flame.time_left
+        );
+        assert!(flame.active, "the -2 waiter is not the -1 death");
+    }
+
+    /// H2-7/H2-8/H2-9 — the five new `proj_data` rows carry the C#
+    /// `SetDefaults` box/AI/life/immunity slice.
+    #[test]
+    fn h2_7_to_h2_9_the_new_rows_are_verbatim() {
+        let leaf = proj_data(226).expect("the CrystalLeaf row");
+        assert_eq!(
+            (leaf.w, leaf.h, leaf.ai_style, leaf.penetrate, leaf.time_left),
+            (22.0, 42.0, 42, -1, 18000)
+        );
+        assert!(!leaf.tile_collide && leaf.net_important);
+        let shot = proj_data(227).expect("the CrystalLeafShot row");
+        assert_eq!(
+            (shot.w, shot.h, shot.ai_style, shot.penetrate, shot.time_left, shot.extra_updates),
+            (14.0, 14.0, 43, 1, 180, 180)
+        );
+        let front = proj_data(250).expect("the RainbowFront row");
+        assert_eq!((front.w, front.h, front.ai_style), (12.0, 12.0, 46));
+        assert!(front.tile_collide && front.uses_id_static_immunity);
+        let back = proj_data(251).expect("the RainbowBack row");
+        assert_eq!((back.w, back.h, back.ai_style), (14.0, 14.0, 46));
+        assert!(!back.tile_collide && back.light == 0.3);
+        let bunny = proj_data(281).expect("the ExplosiveBunny row");
+        assert_eq!(
+            (bunny.w, bunny.h, bunny.ai_style, bunny.time_left, bunny.penetrate),
+            (28.0, 28.0, 49, 600, -1)
+        );
+        assert!(bunny.tile_collide && bunny.uses_id_static_immunity);
+    }
+
+    /// H3-3 — the Nebula Floater's eye fires its 576 Nebula Laser on the
+    /// 180-tick release (`Projectile.cs:33398`); the host link is `ai[1]`
+    /// (`:33268`, spawned as `base.whoAmI` at `NPC.cs:39489`).
+    #[test]
+    fn h3_3_the_nebula_eye_fires_the_576_laser_at_180() {
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                NEBULA_EYE,
+                0,
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+        let mut host =
+            Npc::spawn_slime_sky(20.0 * TILE_PX, 24.0 * TILE_PX, SlimeVariant::Blue);
+        host.kind = NpcKind::NebulaFloater;
+        host.hp = 100;
+        host.slot = 0;
+        let mut npcs = vec![host];
+        let mut w = world();
+        for _ in 0..180 {
+            tick_npcs(&mut w, &mut pool, &mut npcs);
+            if !pool.slots()[slot].active {
+                break;
+            }
+        }
+        assert!(
+            pool.slots()
+                .iter()
+                .any(|p| p.active && p.kind == NEBULA_LASER),
+            "the eye spawned the 576 laser on its 180-tick release"
+        );
+    }
+
+    /// H2-2 — with nine ticks elapsed the Bouncing Shield refreshes
+    /// `FindTargetWithLineOfSight()` into `ai[1]` and steers toward
+    /// `Main.npc[ai[1]].Center` (`Projectile.cs:39222-39299`).
+    #[test]
+    fn h2_2_the_bouncing_shield_homes_on_the_visible_npc() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(
+                BOUNCING_SHIELD,
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                4.0,
+                0.0,
+                40,
+                0.0,
+            )
+            .unwrap();
+        let npcs = vec![Npc::spawn_slime_sky(
+            20.0 * TILE_PX + 120.0,
+            24.0 * TILE_PX,
+            SlimeVariant::Blue,
+        )];
+        let p = &mut pool.slots_mut()[slot];
+        p.local_ai[0] = 10.0;
+        p.ai[0] = 0.0;
+        p.ai_boomerang_full(&w, None, 1.0, true, &npcs, 0);
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[1], 0.0, "the LOS scan stored the NPC index (`:39227-39228`)");
+        assert!(p.vel.x > 4.0, "the 0.25 accel steers at the target: {:?}", p.vel);
+        assert!(
+            p.vel.y < 0.0 && p.vel.y > -0.5,
+            "the target sits slightly above the probe: {:?}",
+            p.vel
+        );
+    }
+
+    /// H2-4 — a style-14 projectile dies in lava (`Projectile.cs:25742-25745`).
+    #[test]
+    fn h2_4_the_style_14_flight_dies_in_lava() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(
+                TRAP_SPIKY_BALL,
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                2.0,
+                0.0,
+                40,
+                0.0,
+            )
+            .unwrap();
+        let p = &mut pool.slots_mut()[slot];
+        p.lava_wet = true;
+        p.ai_spear(&w);
+        assert!(!p.active, "`if (base.lavaWet) Kill()` (`:25742`)");
     }
 
     #[test]

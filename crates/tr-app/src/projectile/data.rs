@@ -2830,6 +2830,10 @@ fn set_defaults_scale(kind: u16) -> f32 {
 /// kinds keep the stock `0f` reset (`:773`) and `ProjLight` early-returns.
 pub(crate) fn set_defaults_light(kind: u16) -> f32 {
     match kind {
+        // H2-7/H2-8 — the CrystalLeaf and RainbowBack `SetDefaults` lights
+        // (`Projectile.cs:3121` `:3344`).
+        226 => 0.4,
+        251 => 0.3,
         FLAME_ARROW => 1.0,                    // `:824`
         UNHOLY_ARROW => 0.35,                  // `:844` (S1-P-i17)
         JESTERS_ARROW => 0.4,                  // `:856` (S1-P-i17)
@@ -7598,6 +7602,41 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (the type arm writes neither); drawLayer 3 is a draw-order
             // flag with no port field (the projectile pass draws it).
 
+            // H2-7 — `Projectile.cs:3111-3123` CrystalLeaf (226): 22×42,
+            // aiStyle 42, friendly, `tileCollide = false`, `penetrate = -1`,
+            // `timeLeft *= 5` (3600 → 18000), `light = 0.4`, `ignoreWater`.
+            // The stock alpha 0 / scale 1 stand.
+            226 => (
+                22.0, 42.0, 42, -1, 18000, 0, false, false, false, RESET_STATE,
+            ),
+            // H2-7 — `Projectile.cs:3124-3136` CrystalLeafShot (227): 14×14,
+            // aiStyle 43, `tileCollide = false`, `penetrate = 1`,
+            // `timeLeft = 180`, `extraUpdates = 180`.
+            227 => (
+                14.0, 14.0, 43, 1, 180, 180, false, false, false, RESET_STATE,
+            ),
+            // H2-8 — `Projectile.cs:3322-3334` RainbowFront (250): 12×12,
+            // aiStyle 46, `penetrate = -1`, `magic`, `alpha = 255`,
+            // `scale = 1.25`, idStatic-10. The stock `tileCollide` true.
+            250 => (
+                12.0, 12.0, 46, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, true, 10, 255, 1.25),
+            ),
+            // H2-8 — `Projectile.cs:3335-3350` RainbowBack (251): 14×14,
+            // aiStyle 46, `penetrate = -1`, `magic`, `alpha = 255`,
+            // `light = 0.3`, `tileCollide = false`, `scale = 1.25`,
+            // idStatic-10.
+            251 => (
+                14.0, 14.0, 46, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                (false, -2, true, 10, 255, 1.25),
+            ),
+            // H2-9 — `Projectile.cs:3676-3687` ExplosiveBunny (281): 28×28,
+            // aiStyle 49, friendly, `alpha = 255`, `timeLeft = 600`,
+            // idStatic-10, `penetrate = -1`. The stock `tileCollide` true.
+            281 => (
+                28.0, 28.0, 49, -1, 600, 0, true, false, false,
+                (false, -2, true, 10, 255, 1.0),
+            ),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
@@ -7818,6 +7857,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // S1-P-i55 — `Projectile.cs:7628`: the golf balls (721 + the 14
             // dyed twins) set `netImportant = true` themselves.
             || matches!(kind, GOLF_BALL | 739..=752)
+            // H2-7 — the CrystalLeaf pair set `netImportant = true`
+            // (`Projectile.cs:3113`/`:3126`).
+            || matches!(kind, 226 | 227)
             // S1-E-21h d75 part 6 — the phaseblade rows' `netImportant = true`
             // (`Projectile.cs:10014`/`:10030`/`:10055`, the 19-kind
             // `IsAPhaseblade` set).
@@ -7872,6 +7914,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ))
             // `Projectile.cs:874-884`: the Vilethorn pair sets `ignoreWater`.
             || matches!(kind, VILE_BASE | VILE_TIP)
+            // H2-7/H2-8 — the CrystalLeaf 226 and the Rainbow pair set
+            // `ignoreWater` (`Projectile.cs:3122`/`:3330`/`:3346`).
+            || matches!(kind, 226 | 250 | 251)
             // W4-d1 — `Projectile.cs:5676`: the Crystal Vile Shard pair's
             // `ignoreWater = true` (the shared `:5667-5680` arm).
             || matches!(kind, CRYSTAL_VILE_HEAD | CRYSTAL_VILE_SHAFT)
