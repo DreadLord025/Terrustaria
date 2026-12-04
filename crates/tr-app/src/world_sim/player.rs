@@ -82,21 +82,11 @@ pub(crate) fn grant_ammo_mastery(
             3804 | 4983 => p.huntress_ammo_cost90 = true,
             // `:13649` — the Chlorophyte Helmet.
             1002 => p.chloro_ammo_cost80 = true,
-            // `:13697-13712` — the Shroomite helmets: the ranged crit and the
-            // ammo-family damage ×1.12 (S1-C-4: the multiplier's arms read
-            // them now).
-            1546 => {
-                p.ranged_crit += 5;
-                p.arrow_damage *= 1.12;
-            }
-            1547 => {
-                p.ranged_crit += 5;
-                p.bullet_damage *= 1.12;
-            }
-            1548 => {
-                p.ranged_crit += 5;
-                p.rocket_damage *= 1.12;
-            }
+            // `:13697-13712` — the Shroomite helmets' STAT halves (+5 ranged
+            // crit and the ammo-family `*Damage *= 1.12f`) are applied ONCE
+            // by the per-piece `ARMOR_STATS` fold in `update_equips`
+            // (`player.rs`); review P1 removed the duplicate stat grant that
+            // lived here so the full tick does not double them (+10/×1.2544).
             // `:13715`, `:13222` — the Shroomite Breastplate / the Huntress set.
             1549 | 3878 => p.ammo_cost80 = true,
             // `:13908` — the Vortex Breastplate.
@@ -6500,6 +6490,32 @@ mod tests {
                 assert_eq!(p.max_turrets, 1 + delta, "armor {id}: +{delta} turret");
                 assert_eq!(p.max_minions, 1, "armor {id}: minion budget untouched");
             }
+        }
+
+        /// [review P1] F4-12 — the FULL fixed step (`update_with_grapple`'s
+        /// per-piece `ARMOR_STATS` fold → `grant_ammo_mastery`) grants the
+        /// Shroomite helmet stat half EXACTLY ONCE (`Player.cs:13696-13710`):
+        /// +5 ranged crit and `arrowDamage *= 1.12`, never +10/×1.2544.
+        #[test]
+        fn f4_review_shroomite_stats_are_granted_once_on_the_full_tick() {
+            let mut app = ammo_app();
+            tick_ammo(&mut app);
+            let crit0 = app.player.as_ref().unwrap().ranged_crit;
+            app.equip.armor[0] = slot(1546);
+            tick_ammo(&mut app);
+            {
+                let p = app.player.as_ref().unwrap();
+                assert_eq!(p.ranged_crit, crit0 + 5, "exactly +5 ranged crit");
+                assert!((p.arrow_damage - 1.12).abs() < 1e-6, "exactly ×1.12");
+                assert!((p.bullet_damage - 1.0).abs() < 1e-6, "bullet untouched");
+            }
+            // 1547: only the bullet family multiplies.
+            app.equip.armor[0] = slot(1547);
+            tick_ammo(&mut app);
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(p.ranged_crit, crit0 + 5, "still +5, no second row");
+            assert!((p.bullet_damage - 1.12).abs() < 1e-6, "bullet ×1.12");
+            assert!((p.arrow_damage - 1.0).abs() < 1e-6, "arrow back to 1.0");
         }
 
         /// Review fix — the 238 row's +1 minion sits behind the C#'s

@@ -26882,6 +26882,17 @@ mod tests {
         assert!(p.set_chlorophyte, "the set flag");
         assert!((p.endurance - 0.05).abs() < 1e-5, "5% damage reduction");
         assert!(p.buffs.find_buff_index(60).is_some(), "Crystal Leaf buff 60");
+        // Cleanup — `UpdateArmorSets_Always_Chlorophyte` (`:16323-16329`):
+        // removing the set drops the flag and clears the Crystal Leaf.
+        p.equipped[0] = 0;
+        p.equipped[1] = 0;
+        p.equipped[2] = 0;
+        p.update(&w, PlayerInput::default());
+        assert!(!p.set_chlorophyte, "the flag drops");
+        assert!(
+            p.buffs.find_buff_index(60).is_none(),
+            "the leaf clears without the set"
+        );
     }
 
     // ---- W4-d80: VampireSeedSunlightExposure (Player.cs:28672-28719) ----
