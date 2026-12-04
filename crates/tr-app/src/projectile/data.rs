@@ -8478,6 +8478,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 | UNHOLY_TRIDENT | UNHOLY_TRIDENT_HOSTILE
                 | BALL_OF_FROST | MAGNET_SPHERE_BALL | MAGNET_SPHERE_BOLT
                 | INFERNO_FORK_BOLT | INFERNO_BLAST | LOST_SOUL | SPECTRE_WRATH
+                // P2 — the Rainbow Gun pair sets `magic = true`
+                // (`Projectile.cs:3328`/`:3342`).
+                | 250 | 251
                 // W4-d6 — the SpiritHeal's `magic = true` (`:3889`); the
                 // VampireHeal 305 sets none (classless, `:3965-3973`).
                 | SPIRIT_HEAL

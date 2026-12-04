@@ -6604,6 +6604,9 @@ impl Projectile {
                 if cx + 8.0 > rx && cx < rx + 16.0 && cy + 8.0 > ry && cy < ry + 16.0 {
                     self.active = false;
                     self.time_left = 0;
+                    // `:25752` returns from `AI()` only; `UpdatePosition`
+                    // (`:19858`) still integrates the dead slot this tick.
+                    self.pos += self.vel;
                     return;
                 }
             }
@@ -6615,6 +6618,9 @@ impl Projectile {
             self.kill_time_left = self.time_left;
             self.active = false;
             self.time_left = 0;
+            // The C# `Kill()` does not stop `UpdatePosition` (`:25752` +
+            // `:19858`): the dead slot still integrates this tick.
+            self.pos += self.vel;
             return;
         }
         // `:25746-25751` — the centre-cell shimmer kill (`Center / 16f`
@@ -6627,6 +6633,8 @@ impl Projectile {
                     self.kill_time_left = self.time_left;
                     self.active = false;
                     self.time_left = 0;
+                    // `UpdatePosition` still integrates (`:19858`).
+                    self.pos += self.vel;
                     return;
                 }
             }
@@ -12795,6 +12803,33 @@ impl Projectile {
             self.kill_time_left = self.time_left;
             self.active = false;
             self.time_left = 0;
+        }
+    }
+
+    /// `HandleMovement`'s type-281 arm (`Projectile.cs:18833-18860`): the
+    /// ExplosiveBunny bounces off a blocked axis at 0.5× the pre-collision
+    /// velocity instead of dying. The slow/rest branch's `NPC.ReleaseNPC(614)`
+    /// (`:18840-18848`) is a town-NPC seam the projectile pool cannot reach —
+    /// it stays a documented follow-up; the fast branch (the live bunny
+    /// cannon path) is ported.
+    fn bunny_move(&mut self, world: &World) {
+        if !self.tile_collide {
+            self.pos += self.vel;
+            return;
+        }
+        let last = self.vel;
+        let (cw, ch, ox, oy) = self.collision_params();
+        let cx = self.pos.x + ox;
+        let cy = self.pos.y + oy;
+        let hit_x = crate::player::collides_rect(world, cx + last.x, cy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx, cy + last.y, cw, ch);
+        self.pos += last;
+        // `:18851-18858` — the per-axis 0.5× reversal.
+        if hit_x {
+            self.vel.x = (0.0 - last.x) * 0.5;
+        }
+        if hit_y {
+            self.vel.y = (0.0 - last.y) * 0.5;
         }
     }
 
@@ -35954,10 +35989,10 @@ impl ProjectilePool {
                                         // The port keeps gravDir = 1 (no flip).
                                         grav_dir: 1.0,
                                         cooldown: pl.crystal_leaf_cooldown,
-                                        // `Main.mouseTextColor` — the draw pulse
-                                        // (the slot does not carry it; the
-                                        // scale is draw-only).
-                                        mouse_text_color: 225,
+                                        // `Main.mouseTextColor` — the live
+                                        // draw-pass pulse the pool carries
+                                        // (`set_mouse_text_color`).
+                                        mouse_text_color: self.mouse_text_color,
                                     };
                                 let shot =
                                     crate::projectile_ai_style42::crystal_leaf_step(
@@ -37181,10 +37216,11 @@ impl ProjectilePool {
                             );
                             // aiStyle 49 is not on `UpdatePosition`'s skip
                             // list; the 281 row keeps `tileCollide = true`.
-                            // (The type-281 HandleMovement bounce/release is a
-                            // follow-up; today a blocked move uses the shared
-                            // kill_step.)
-                            self.slots[i].kill_step(world);
+                            // The type-281 blocked-move bounce is ported in
+                            // `bunny_move` (`:18851-18858`); the slow/rest
+                            // `ReleaseNPC(614)` arm remains a documented
+                            // town-NPC-seam follow-up.
+                            self.slots[i].bunny_move(world);
                         }
                         // S1-P-i21 — the Golden Shower's stream (280) rides
                         // the SAME aiStyle-12 arm above (the type-gated head
@@ -37489,6 +37525,15 @@ impl ProjectilePool {
                                 // not on the skip list); `ai_tower_orb` only
                                 // steers. The legacy fallback already
                                 // integrates via `wet_velocity`.
+                                self.slots[i].kill_step(world);
+                            } else if kind == NEBULA_EYE {
+                                // `:33268-33275` — the 574's broken/invalid
+                                // host link Kills the eye (the C# reads
+                                // `Main.npc[ai1].active`; the port's Npc vec
+                                // holds live entries, so `hp > 0` is the
+                                // liveness stand-in). `HandleMovement` still
+                                // runs after the AI return (`:17015`).
+                                self.kill(i);
                                 self.slots[i].kill_step(world);
                             } else {
                                 let player = owner.unwrap_or((0.0, 0.0));
@@ -41588,9 +41633,31 @@ impl ProjectilePool {
             let requests = std::mem::take(&mut self.slots[i].wants_dart_spawns);
             let owner = self.slots[i].owner;
             for (kind, x, y, vx, vy, damage, kb, ai0, ai1, tl_delta, ai2) in requests {
-                if let Some(s) = self.spawn_with_data_ai_owned(
-                    kind, owner, x, y, vx, vy, damage, kb, ai0, ai1,
-                ) {
+                // H3-3 P1 — the 576 Nebula Laser is HOSTILE (`Projectile.cs:
+                // 6258-6269` sets `hostile = true`) and spawned with
+                // `Owner: Main.myPlayer` (`:33398`). The generic data spawn
+                // sets `friendly = true/hostile = false`, leaving the laser
+                // inert (the PVE walk needs `owner == local_owner`, the
+                // player-contact walk needs `!friendly`). Route it through the
+                // hostile seam with the local owner; every other request keeps
+                // the friendly data path.
+                let spawned = if kind == NEBULA_LASER {
+                    self.spawn_hostile_ai_owned(
+                        kind,
+                        local_owner,
+                        Vec2::new(x, y),
+                        Vec2::new(vx, vy),
+                        damage,
+                        kb,
+                        ai0,
+                        ai1,
+                    )
+                } else {
+                    self.spawn_with_data_ai_owned(
+                        kind, owner, x, y, vx, vy, damage, kb, ai0, ai1,
+                    )
+                };
+                if let Some(s) = spawned {
                     self.slots[s].time_left -= tl_delta;
                     // The `NewProjectile` trailing `ai2` (the 1043 slash's
                     // scale, `:52247`) lands on the fresh slot.
@@ -59351,11 +59418,58 @@ mod magic_ai_tests {
                 break;
             }
         }
+        let laser = pool
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == NEBULA_LASER)
+            .expect("the eye spawned the 576 laser on its 180-tick release");
+        // P1 — the 576 must be HOSTILE with the local owner, else both damage
+        // walks refuse it (`Projectile.cs:6258-6269`, `:33398`).
+        assert!(laser.hostile && !laser.friendly, "the 576 is hostile");
+        assert_eq!(laser.owner, 0, "Owner: Main.myPlayer (`:33398`)");
+    }
+
+    /// P1 — the hostile 576 Nebula Laser actually damages the player on
+    /// contact (the root cause of the inert-laser review finding).
+    #[test]
+    fn h3_3_the_576_laser_hurts_the_player_on_contact() {
+        let mut w = world();
+        let mut pool = ProjectilePool::new();
+        let mut player = crate::player::Player::spawn(&w);
+        player.x = 20.0 * TILE_PX;
+        player.y = 24.0 * TILE_PX;
+        let (pcx, pcy) = player.center();
+        let hp0 = player.hp;
+        pool.spawn_hostile_ai_owned(
+            NEBULA_LASER,
+            0,
+            Vec2::new(pcx - 2.0, pcy - 2.0),
+            Vec2::ZERO,
+            50,
+            1.0,
+            0.0,
+            0.0,
+        )
+        .expect("the 576 row");
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            Some(&mut player),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            false,
+        );
         assert!(
-            pool.slots()
-                .iter()
-                .any(|p| p.active && p.kind == NEBULA_LASER),
-            "the eye spawned the 576 laser on its 180-tick release"
+            player.hp < hp0,
+            "the hostile 576 hurts the player (hp {} -> {})",
+            hp0,
+            player.hp
         );
     }
 
