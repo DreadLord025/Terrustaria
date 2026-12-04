@@ -11440,16 +11440,27 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
 /// target block is the cell's current block, so the C# gate bypasses
 /// `Collision.EmptyTile` and the default write rewrites the type.
 fn convert_on_place(held: u16, t: &tr_core::tile::Tile) -> bool {
-    (held == 23 && t.kind == 0 && t.active())
-        || (held == 199 && t.kind == 0 && t.active())
-        || (held == 2 && t.kind == 0 && t.active())
-        || (held == 109 && t.kind == 0 && t.active())
-        || (held == 60 && t.kind == 59 && t.active())
-        || (held == 661 && t.kind == 59 && t.active())
-        || (held == 662 && t.kind == 59 && t.active())
-        || (held == 70 && t.kind == 59 && t.active())
-        || (held == 633 && t.kind == 57 && t.active())
-        || (td::TILE_MOSS.has(held) && (t.kind == 1 || t.kind == 38) && t.active())
+    // `:59362-59366` — the pre-gate rewrite: a corrupt/crimson grass seed on
+    // jungle/mushroom grass (59) becomes the hallowed variant 661/662.
+    let mut num = held;
+    if t.active() {
+        if num == 23 && t.kind == 59 {
+            num = 661;
+        }
+        if num == 199 && t.kind == 59 {
+            num = 662;
+        }
+    }
+    (num == 23 && t.kind == 0 && t.active())
+        || (num == 199 && t.kind == 0 && t.active())
+        || (num == 2 && t.kind == 0 && t.active())
+        || (num == 109 && t.kind == 0 && t.active())
+        || (num == 60 && t.kind == 59 && t.active())
+        || (num == 661 && t.kind == 59 && t.active())
+        || (num == 662 && t.kind == 59 && t.active())
+        || (num == 70 && t.kind == 59 && t.active())
+        || (num == 633 && t.kind == 57 && t.active())
+        || (td::TILE_MOSS.has(num) && (t.kind == 1 || t.kind == 38) && t.active())
 }
 
 pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
@@ -31124,5 +31135,22 @@ mod b3_drops_app_tests {
             Some(73)
         );
         assert!(pile_186_seeds(800, &mut tr_core::UnifiedRandom::new(3)).is_empty());
+    }
+
+    /// B3-6 (review P2-3): the app precheck mirrors the C# pre-gate rewrite
+    /// 23/199 -> 661/662 on jungle/mushroom grass (59).
+    #[test]
+    fn b3_6_convert_on_mushroom_grass() {
+        let mut t = tr_core::tile::Tile::default();
+        t.kind = 59;
+        t.flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(convert_on_place(23, &t), "corrupt seeds on mush grass");
+        assert!(convert_on_place(199, &t), "crimson seeds on mush grass");
+        assert!(!convert_on_place(2, &t), "plain grass does not convert 59");
+        t.kind = 1;
+        assert!(
+            !convert_on_place(23, &t),
+            "the rewrite/convert only applies to dirt (0) or grass (59)"
+        );
     }
 }

@@ -870,7 +870,12 @@ fn te_holds_contents(world: &World, head: &Tile, x: i32, y: i32, kind: u16) -> b
 /// the armour slot in its hundreds digit (`num5`); the column `frameX % 36`
 /// chooses the left cell when `== 18`; `frameY / 18` is the part (0 head,
 /// 1 body, 2 legs). Returns `None` when the frame carries no armour.
-fn mannequin_drop_event(world: &World, head: &Tile, x: i32, y: i32) -> Option<MannequinDropEvent> {
+fn mannequin_drop_event(
+    world: &mut World,
+    head: &Tile,
+    x: i32,
+    y: i32,
+) -> Option<MannequinDropEvent> {
     if head.kind != 128 && head.kind != 269 {
         return None;
     }
@@ -900,9 +905,17 @@ fn mannequin_drop_event(world: &World, head: &Tile, x: i32, y: i32) -> Option<Ma
         .tile(anchor_x, y)
         .map(|t| i32::from(t.frame_y) / 18)
         .unwrap_or(-1);
-    (0..=2)
-        .contains(&part)
-        .then_some(MannequinDropEvent { x, y, slot, part })
+    if !(0..=2).contains(&part) {
+        return None;
+    }
+    // `:63599-63602` — the C# clears the armour flag off the anchor cell
+    // (`Main.tile[num2, j].frameX = num3` where `num3` is the <100 remainder)
+    // so a surviving half cannot hand out the same stored piece again when it
+    // is broken later.
+    if let Some(t) = world.tile_mut(anchor_x, y) {
+        t.frame_x = (frame_x % 100) as i16;
+    }
+    Some(MannequinDropEvent { x, y, slot, part })
 }
 
 /// W4-d16 residual 9 — the tile-entity teardown behind the `KillTile` arms:
@@ -3654,7 +3667,10 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     };
     Some(CheckPlan {
         drop: Some(ObjectDrop {
-            style: 0, tile_kind: kind,
+            // C# reads `num5` (the style row) for the candelabra (100) and
+            // sink (172) drops (`:48700-48702` / `:48744-48746`).
+            style: style_row,
+            tile_kind: kind,
             x,
             y,
             item,
@@ -4737,7 +4753,12 @@ fn check_2x1_generic(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Che
         16 => Some(if style == 1 { 716 } else { 35 }),
         134 => Some(if style == 1 { 1220 } else { 525 }),
         462 => Some(3795),
-        649 => Some(pile_649_drop(style, style_row)),
+        649 => {
+            // `if (num6 != 0) Item.NewItem(...)` (`:47265`): the out-of-table
+            // style/row pair drops nothing, never item 0.
+            let v = pile_649_drop(style, style_row);
+            (v != 0).then_some(v)
+        }
         _ => None,
     };
     let region = [(ox, y), (ox + 1, y)];
@@ -10468,5 +10489,69 @@ mod tests {
             .expect("music box");
         assert_eq!(d.item, None);
         assert_eq!(d.style, 0);
+    }
+
+    /// Review P2-1: the candelabra (100) and sink (172) records carry the C#
+    /// style row (`num5`), not 0, so `registry::object_drop` resolves the
+    /// styled item.
+    #[test]
+    fn b3_10_candelabra_sink_carry_style_row() {
+        // 100: full height 36, style row 1 -> frameY 36/54.
+        let mut w = object_world();
+        lay_object(&mut w, 100, 10, 18, 2, 2, 0, 1, 18, 36);
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let d = check_2x2(&mut w, 10, 18)
+            .and_then(|p| p.drop)
+            .expect("candelabra");
+        assert_eq!(d.style, 1);
+        assert_eq!(d.item, None);
+        // 172: full height 38, style row 1 -> frameY 38/56.
+        let mut w = object_world();
+        lay_object(&mut w, 172, 10, 18, 2, 2, 0, 1, 18, 38);
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let d = check_2x2(&mut w, 10, 18)
+            .and_then(|p| p.drop)
+            .expect("sink");
+        assert_eq!(d.style, 1);
+        assert_eq!(d.item, None);
+    }
+
+    /// Review P2-2: breaking the right half clears the armour flag off the
+    /// surviving left anchor, so a later break of that half cannot drop the
+    /// same piece again (`WorldGen.cs:63599-63602`).
+    #[test]
+    fn b3_3_mannequin_clears_anchor_no_duplicate() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 18, 128, 500, 0);
+        set_object_cell(&mut w, 11, 18, 128, 518, 0);
+        let k1 = kill_tile_rng(&mut w, 11, 18, false).unwrap();
+        assert_eq!(k1.mannequin_drops.len(), 1, "one stored piece");
+        assert_eq!(
+            w.tile(10, 18).unwrap().frame_x,
+            0,
+            "the anchor armour flag is cleared"
+        );
+        let k2 = kill_tile_rng(&mut w, 10, 18, false).unwrap();
+        assert!(
+            k2.mannequin_drops.is_empty(),
+            "the surviving half must not re-drop the piece"
+        );
+    }
+
+    /// Review P2-4: 649's out-of-table `style + row * 53 >= 68` drops
+    /// nothing (`if (num6 != 0)`, `:47265`), never item 0.
+    #[test]
+    fn b3_7_pile_649_out_of_table_drops_nothing() {
+        let mut w = object_world();
+        // style 15, row 1 -> 68 (out of the ladder).
+        lay_object(&mut w, 649, 10, 19, 2, 1, 15, 1, 36, 18);
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let d = check_2x1_generic(&mut w, 10, 19, 649)
+            .and_then(|p| p.drop)
+            .expect("649 record");
+        assert_eq!(d.item, None, "no item 0 record");
     }
 }
