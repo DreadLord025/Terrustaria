@@ -270,6 +270,39 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   player file has no port format yet (the follow-up row).
 - **`.trwld` TE/chest parity** is not done: the port's own format carries neither, so a
   `.trwld` world loses its tile entities and chests on reload (M6-SAVE-1b).
+- **`.trwld` v21 Angler section (D5-1)**: `WorldFile.cs:1329-1333` saves
+  `anglerWhoFinishedToday` (count + names) in the flags block and
+  `WorldGen.cs:6833-6836` re-derives `anglerQuestFinished` from it after load. The
+  native file carried neither, so reloading a port world re-offered the day's quest.
+  v21 appends the list plus the port's SP-collapse booleans
+  (`angler_quest_finished`/`angler_quest_turned_in`) after the v20 powers; a pre-v21
+  file loads the empty/false defaults and the unchanged `App::new` derive still runs
+  on whatever list it has (round-trip witness
+  `d5_1_the_angler_daily_state_round_trips_in_v21`). The `.wld` layout is untouched.
+- **`.plr` truncation shim is envelope-gated (D3-2)**: the port-only inc1/inc2
+  retries exist for the port's own pre-inc3 dev characters (release 326, cut after
+  `voidVaultInfo`/`hideInfo`). A vanilla 326 file damaged the same way is
+  indistinguishable by version, so the shim requires a COMPLETED write envelope at
+  its structural stop (`envelope_ends_at`): the pre-`6e93ec74a` port writers
+  (inc1 `1d64ade22`, 279 `5fc50f094`) ZERO-padded to the 16-byte alignment
+  (`padded.resize(aligned, 0)`), while the current writer uses PKCS7. Both must
+  match the pad length the alignment dictates for the stop, so a
+  ciphertext-truncated vanilla file (arbitrary bytes at an arbitrary block cut)
+  errors; `read_player_file` then restores `<path>.bak`
+  (`Player.GetFileData:55871-55881`, D3-3) instead of silently defaulting the last
+  ~1.05 KB of the character. Known limitations: (a) a vanilla file cut exactly on
+  the inc1/inc2 boundary whose alignment-remainder bytes are all zero is still
+  indistinguishable from a legacy file (requires a coincidental all-zero run);
+  (b) legacy files stay readable only while their prefix layout is unchanged — the
+  shim's structural stop is the old writer's end.
+- **`.plr` `.bak` promotion only for real corruption (D3-3)**: `read_player_file`
+  promotes only when `LoadPlayer` would report a damaged file
+  (`Player.GetFileData:55871`). `LaterVersion` is listed, not replaced
+  (`:55088-55093`), and the port's `Unsupported("pre-135")` is a valid vanilla
+  shape the C# reads (`:55080-55087` + `:55506-55569`) — neither may overwrite a
+  newer valid character with an older `.bak`. A release-<135 header that cannot
+  even deliver `Deserialize`'s name/difficulty/hair head (`:55137-55158`) is
+  reported as `Truncated` instead (damage), so the restore still runs for it.
 
 ## Autotiling
 

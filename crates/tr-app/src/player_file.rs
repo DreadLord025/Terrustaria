@@ -477,6 +477,26 @@ pub enum PlayerFileError {
     WrongFileType,
     LaterVersion(i32),
     Truncated(&'static str),
+    /// A VALID file shape the port does not model — currently the pre-1.3.0.1
+    /// (release < 135) legacy string-item body, which the C# reads
+    /// (`Player.cs:55080-55087` + `:55506-55569`). Port-only refusal: unlike
+    /// [`Self::Truncated`], it does not mean the bytes are damaged, so
+    /// `Player.GetFileData`'s `.bak` promotion (`:55871-55877`) must NOT run.
+    Unsupported(&'static str),
+}
+
+impl PlayerFileError {
+    /// `Player.GetFileData` (`Player.cs:55868-55882`) promotes `<path>.bak`
+    /// only when `LoadPlayer` failed on the FILE (`loadStatus != Ok &&
+    /// != LaterVersion`). A later-version character is listed, not replaced
+    /// (`:55088-55093`), and a valid-but-unported shape is never an error in
+    /// the C# — neither may consume the newer character's `.bak`.
+    fn may_restore_from_backup(&self) -> bool {
+        !matches!(
+            self,
+            PlayerFileError::LaterVersion(_) | PlayerFileError::Unsupported(_)
+        )
+    }
 }
 
 impl From<std::io::Error> for PlayerFileError {
@@ -493,6 +513,7 @@ impl std::fmt::Display for PlayerFileError {
             PlayerFileError::WrongFileType => write!(f, "not a player file"),
             PlayerFileError::LaterVersion(v) => write!(f, "later version: {v}"),
             PlayerFileError::Truncated(w) => write!(f, "truncated at {w}"),
+            PlayerFileError::Unsupported(w) => write!(f, "unsupported: {w}"),
         }
     }
 }
@@ -544,9 +565,41 @@ pub fn cbc_encrypt(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `Player.LoadPlayer` (`Player.cs:55058`): decrypt, then walk the version +
-/// `FileMetadata` + the full `Deserialize` section set.
+/// `Player.GetFileData` (`Player.cs:55862-55881`): load the character; when
+/// the load FAILS on the FILE (not merely a later-version file, which the C#
+/// accepts with `StatusID.LaterVersion`, and not a valid-but-unported shape),
+/// promote `<path>.bak` over the character (`FileUtilities.Move(file + ".bak",
+/// file)`, `:55873-55875`) and reload it. A successful restore loses the
+/// corrupt bytes exactly like the C#; the existing [`write_player_file`] then
+/// re-creates the `.bak` from the promoted file on the next save. If the
+/// promoted `.bak` also fails, that second load error is returned (the C#
+/// returns null).
 pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
+    match read_player_file_at(path) {
+        Ok(file) => Ok(file),
+        Err(e) => {
+            // `:55871`: `StatusID.Ok`/`LaterVersion` skip the restore; the port
+            // adds its own valid-but-unported shape (`Unsupported`, pre-135) —
+            // the C# reads those, so restoring would overwrite a newer valid
+            // character with an older `.bak`.
+            if !e.may_restore_from_backup() || !promote_backup(path) {
+                return Err(e);
+            }
+            log::warn!(
+                "corrupt player file {} replaced by its .bak (Player.cs:55873-55877)",
+                path.display()
+            );
+            // A second failure is reported as-is (the C# returns null either
+            // way); the backup is already consumed at this point.
+            read_player_file_at(path)
+        }
+    }
+}
+
+/// `Player.LoadPlayer` (`Player.cs:55058`): decrypt, then walk the version +
+/// `FileMetadata` + the full `Deserialize` section set. The disk-level core of
+/// [`read_player_file`] (no `.bak` restore тАФ that wrapper owns it).
+fn read_player_file_at(path: &Path) -> Result<PlayerFile, PlayerFileError> {
     let raw = std::fs::read(path)?;
     let plain = cbc_decrypt(&raw);
     let mut file = read_player_bytes(&plain)?;
@@ -557,6 +610,20 @@ pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
     // ("unknown"), so every port-written character rides this fallback.
     with_mtime_fallback(&mut file, path);
     Ok(file)
+}
+
+/// `FileUtilities.Move(file + ".bak", file)` (`Player.cs:55875`): the corrupt
+/// load's recovery step. `std::fs::rename` is the C# Move on a local file
+/// (Windows' `MoveFileEx(..., MOVEFILE_REPLACE_EXISTING)` overwrites the
+/// corrupt target, matching `File.Move` under `FileUtilities.Move`'s
+/// `File.Replace`-free path). `false` when there is no backup or the move
+/// fails тАФ the caller then reports the original load error.
+fn promote_backup(path: &Path) -> bool {
+    let bak = backup_path(path);
+    if !bak.exists() {
+        return false;
+    }
+    std::fs::rename(&bak, path).is_ok()
 }
 
 /// `LoadPlayer:55096-55099`: a zero `lastTimePlayerWasSaved` falls back to
@@ -610,7 +677,15 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
         // `LoadPlayer:55080-55087` synthesizes metadata for pre-135 files, but
         // their `Deserialize` body is the legacy string-item layout
         // (`:55506-55569`) the port does not model; refuse rather than misread.
-        return Err(PlayerFileError::Truncated("pre-135"));
+        // A file that still delivers the legacy head (name/difficulty/hair,
+        // `:55137-55158`) is a VALID vanilla shape — [`PlayerFileError::Unsupported`]
+        // keeps `read_player_file` from promoting the `.bak` over it (D3-5).
+        // Anything else is damage, so the restore arm may run.
+        return Err(if looks_like_legacy_player(plain) {
+            PlayerFileError::Unsupported("pre-135")
+        } else {
+            PlayerFileError::Truncated("pre-135")
+        });
     }
     // `FileMetadata.Read` (`FileMetadata.cs:45-71`): the magic u64, the
     // revision u32, the favorites u64.
@@ -635,12 +710,18 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
         Ok(f) => Ok(f),
         // The port's own pre-S1-J-5 subset files are stamped 279 but are
         // truncated after the inventory and miss `hideMisc`; the C# gates
-        // cannot read them. Retry with the port-only shim so old saves load.
-        Err(PlayerFileError::Truncated(_)) if version == LEGACY_PORT_RELEASE => {
+        // cannot read them. Retry with the port-only shim so old saves load —
+        // but ONLY when the buffer ends on a completed write envelope at the
+        // shim's structural stop ([`envelope_ends_at`]: the legacy zero pad or
+        // the current PKCS7 pad).
+        Err(e @ PlayerFileError::Truncated(_)) if version == LEGACY_PORT_RELEASE => {
             let mut r2 = Reader::new(plain);
             r2.skip(4 + 20)
                 .ok_or(PlayerFileError::Truncated("legacy"))?;
-            read_legacy_port_subset(&mut r2, revision, is_favorite)
+            match read_legacy_port_subset(&mut r2, revision, is_favorite) {
+                Ok(f) if envelope_ends_at(plain, r2.pos()) => Ok(f),
+                _ => Err(e),
+            }
         }
         // The port's own S1-J-5 increment-1/2 files are stamped 326 but end
         // early: inc1 at `voidVaultInfo` (`Serialize:54863`), inc2 at
@@ -648,7 +729,16 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
         // retry at each shallower depth so those dev characters still load
         // (port-only shims, same pattern as the 279 one above тАФ see
         // `docs/ANALYSIS.md`).
-        Err(PlayerFileError::Truncated(_)) if version == RELEASE => {
+        // D3-2: a GENUINE release-326 file can also hit `Truncated` (a damaged
+        // vanilla character cut after `hideInfo`), and a plain version gate
+        // cannot tell the two apart. The shim therefore requires a completed
+        // write envelope at the walk's exact stop: the legacy writers
+        // zero-padded to the 16-byte alignment, the current one uses PKCS7
+        // ([`envelope_ends_at`]); both must match the length the alignment
+        // dictates for the shim's stop, so a vanilla file chopped in the
+        // ciphertext (arbitrary bytes at an arbitrary block cut) fails. Such a
+        // file then errors honestly and the caller restores `<path>.bak` (D3-3).
+        Err(e @ PlayerFileError::Truncated(_)) if version == RELEASE => {
             // Try the DEEPEST recoverable shim first: an inc1 cut (right
             // after `voidVaultInfo`) also satisfies depth 1, so probing depth
             // 1 first would mask every inc2 file (cut after `hideInfo`) as
@@ -658,17 +748,89 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
             let mut r2 = Reader::new(plain);
             r2.skip(4 + 20).ok_or(PlayerFileError::Truncated("inc2"))?;
             match read_player_fields(&mut r2, version, revision, is_favorite, 2) {
-                Ok(f) => Ok(f),
-                Err(PlayerFileError::Truncated(_)) => {
+                Ok(f) if envelope_ends_at(plain, r2.pos()) => Ok(f),
+                Ok(_) | Err(PlayerFileError::Truncated(_)) => {
                     let mut r3 = Reader::new(plain);
                     r3.skip(4 + 20).ok_or(PlayerFileError::Truncated("inc1"))?;
-                    read_player_fields(&mut r3, version, revision, is_favorite, 1)
+                    match read_player_fields(&mut r3, version, revision, is_favorite, 1) {
+                        Ok(f) if envelope_ends_at(plain, r3.pos()) => Ok(f),
+                        _ => Err(e),
+                    }
                 }
-                Err(e) => Err(e),
+                Err(other) => Err(other),
             }
         }
         Err(e) => Err(e),
     }
+}
+
+/// Does the plaintext at the shim's structural stop (`pos`) carry a COMPLETED
+/// write envelope? Two envelopes exist in the tree:
+///
+/// * the pre-`6e93ec74a` port writer (inc1 `1d64ade22`, 279 `5fc50f094`)
+///   ZERO-padded to the 16-byte alignment (`padded.resize(aligned, 0)` -- no
+///   extra block when the length is already aligned), so the tail after `pos`
+///   is exactly the alignment remainder, all zeros;
+/// * the current writer's PKCS7 (`Player.cs:54734-54742`,
+///   `FlushFinalBlock`) -- `n = 16 - len % 16` bytes of value `n`, always 1..=16.
+///
+/// Both are checked against the pad length the alignment DICTATES for `pos`,
+/// so a chopped vanilla ciphertext (which decrypts to arbitrary bytes at an
+/// arbitrary block cut) fails unless its remainder happens to be exactly the
+/// all-zero run -- the irreducible boundary ambiguity documented in ANALYSIS.
+/// The reader still keeps the pad in place for parsing (`PaddingMode.None`,
+/// `:55074`), exactly like the C#.
+fn envelope_ends_at(plain: &[u8], pos: usize) -> bool {
+    if pos > plain.len() || plain.len() % 16 != 0 {
+        return false;
+    }
+    let tail = &plain[pos..];
+    // Legacy zero pad: 0..=15 bytes of 0 (0 only when `pos` is aligned).
+    let zero_pad = (16 - pos % 16) % 16;
+    if tail.len() == zero_pad && tail.iter().all(|&b| b == 0) {
+        return true;
+    }
+    // Current PKCS7 pad: 1..=16 bytes of the pad value.
+    let pkcs7 = 16 - pos % 16;
+    tail.len() == pkcs7 && tail.iter().all(|&b| b as usize == pkcs7)
+}
+
+/// `Player.Deserialize`'s pre-135 head (`Player.cs:55137-55158`): the name
+/// string, then the difficulty (a byte at `>= 17`, a bool at `10..16`), then
+/// the hair `i32`. The port does not model the legacy string-item body
+/// (`:55506-55569`), but a buffer that cannot even deliver this prefix is
+/// damage rather than the valid pre-135 shape vanilla reads — only the latter
+/// may claim [`PlayerFileError::Unsupported`] and block the `.bak` restore.
+/// `Player.nameLen = 20` (`:57105`).
+fn looks_like_legacy_player(plain: &[u8]) -> bool {
+    let mut r = Reader::new(plain);
+    let Some(version) = r.i32() else {
+        return false;
+    };
+    if !(1..135).contains(&version) {
+        return false;
+    }
+    let Some(name) = r.cs_string() else {
+        return false;
+    };
+    if name.is_empty() || name.chars().count() > 20 || name.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    match version {
+        17..=134 => {
+            if r.u8().is_none() {
+                return false;
+            }
+        }
+        10..=16 => {
+            if r.boolean().is_none() {
+                return false;
+            }
+        }
+        _ => {}
+    }
+    // `newPlayer.hair = fileIO.ReadInt32()` (`:55158`).
+    r.i32().is_some()
 }
 
 /// The bank-slot triple, captured as `(type, stack, prefix)` тАФ the bank slots
@@ -2419,6 +2581,30 @@ fn rename_plaintext_name(plain: &[u8], new_name: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// The pre-`6e93ec74a` port writer's `.plr` envelope: the plaintext is
+    /// ZERO-padded to the 16-byte alignment (`padded.resize(aligned, 0)` — the
+    /// same shape inc1 `1d64ade22` and the 279 writer `5fc50f094` produced).
+    /// Every real inc1/inc2/279 `.plr` on disk ends in these zeros, so the
+    /// D3-2 shim gate must accept them (that was the review P1-1).
+    fn cbc_encrypt_legacy(data: &[u8]) -> Vec<u8> {
+        let aligned = data.len() - data.len() % 16 + if data.len() % 16 == 0 { 0 } else { 16 };
+        let mut padded = data.to_vec();
+        padded.resize(aligned, 0);
+        let cipher = Aes128::new((&ENCRYPTION_KEY).into());
+        let mut out = vec![0u8; aligned];
+        let mut prev = ENCRYPTION_KEY;
+        for (i, chunk) in padded.chunks_exact(16).enumerate() {
+            let mut block = (&Block::clone_from_slice(chunk)).clone();
+            for (b, p) in block.iter_mut().zip(prev.iter()) {
+                *b ^= *p;
+            }
+            cipher.encrypt_block(&mut block);
+            out[i * 16..(i + 1) * 16].copy_from_slice(&block);
+            prev.copy_from_slice(&block);
+        }
+        out
+    }
+
     // --- S1-J-3: the C#-written .plr fixture reads ----------------------------
     // `assets/test/golden.plr` is written by the REAL decompiled
     // `Player.Serialize` (Player.cs:54750+) through `tools/WldFixtureHarness`,
@@ -3633,9 +3819,12 @@ mod tests {
     fn the_increment_one_files_still_load() {
         // The increment-1 layout is the current one minus the final 1425
         // bytes (the 370-byte buffs..hideInfo block + the 1055-byte inc3 tail).
+        // The old writer finalized the short file with a ZERO pad to the
+        // 16-byte alignment (`cbc_encrypt_legacy`), so reproduce that on-disk
+        // shape instead of handing the bare slice in.
         let plain = serialize_plaintext(&sample());
-        let inc1 = &plain[..plain.len() - 1425];
-        let file = match read_player_bytes(inc1) {
+        let inc1 = cbc_decrypt(&cbc_encrypt_legacy(&plain[..plain.len() - 1425]));
+        let file = match read_player_bytes(&inc1) {
             Ok(f) => f,
             Err(e) => panic!("inc1 read err: {e:?}"),
         };
@@ -3651,10 +3840,12 @@ mod tests {
     #[test]
     fn the_increment_two_files_still_load() {
         // The increment-2 layout is the current one minus the final 1055
-        // bytes (the inc3 Serialize tail, `:54894-54933`).
+        // bytes (the inc3 Serialize tail, `:54894-54933`). The old writer
+        // used its ZERO-pad alignment envelope; reproduce that on-disk shape
+        // rather than handing the bare slice in.
         let plain = serialize_plaintext(&sample());
-        let inc2 = &plain[..plain.len() - 1055];
-        let file = match read_player_bytes(inc2) {
+        let inc2 = cbc_decrypt(&cbc_encrypt_legacy(&plain[..plain.len() - 1055]));
+        let file = match read_player_bytes(&inc2) {
             Ok(f) => f,
             Err(e) => panic!("inc2 read err: {e:?}"),
         };
@@ -3713,7 +3904,10 @@ mod tests {
             w.u8(*prefix);
             w.boolean(s.inv_favorites & (1 << i) != 0);
         }
-        let file = match read_player_bytes(&w.into_inner()) {
+        // The old writer finalized the subset with its ZERO-pad alignment
+        // envelope, so wrap it that way before the byte walk.
+        let legacy = cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner()));
+        let file = match read_player_bytes(&legacy) {
             Ok(f) => f,
             Err(e) => panic!("legacy read err: {e:?}"),
         };
@@ -3771,7 +3965,7 @@ mod tests {
             w.u8(*prefix);
             w.boolean(s.inv_favorites & (1 << i) != 0);
         }
-        let file = match read_player_bytes(&w.into_inner()) {
+        let file = match read_player_bytes(&cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner()))) {
             Ok(f) => f,
             Err(e) => panic!("legacy type-1 read err: {e:?}"),
         };
@@ -4675,6 +4869,189 @@ mod tests {
         // The live file is the new write.
         let file = read_player_file(&path).unwrap();
         assert_eq!(file.last_saved_binary, 0x48DF_4506_E391_C000);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D3-2 — a genuine vanilla release-326 file whose CIPHERTEXT was chopped
+    /// after `hideInfo` must not be accepted by the inc1/inc2 shim. The old
+    /// shim keyed on the version alone, so the last ~1.05 KB of the character
+    /// (loadouts/voice/refunds/dialogues/timestamp) silently defaulted; now the
+    /// shim needs a completed write envelope at its exact stop (legacy zero pad
+    /// or PKCS7), so the full walk's `Truncated` stands (and D3-3 restores the
+    /// `.bak`).
+    #[test]
+    fn d3_2_a_truncated_vanilla_326_file_is_refused() {
+        let full_plain = serialize_plaintext(&sample());
+        let enc = cbc_encrypt(&full_plain);
+        // 3827 plaintext bytes + a 13-byte pad = 3840. Cutting 208 bytes (13
+        // whole blocks) leaves 3632 bytes of genuine vanilla data that end
+        // inside the inc3 tail (`:54894-54933`) -- the audit's repro shape.
+        let mut chopped = enc.clone();
+        chopped.truncate(enc.len() - 208);
+        let plain = cbc_decrypt(&chopped);
+        // The two shim stops are the current layout's field boundaries; the
+        // chopped buffer has no envelope at either one.
+        let inc2_end = full_plain.len() - 1055;
+        let inc1_end = full_plain.len() - 1425;
+        assert!(
+            !envelope_ends_at(&plain, inc2_end),
+            "a chopped ciphertext has no inc2 envelope"
+        );
+        assert!(
+            !envelope_ends_at(&plain, inc1_end),
+            "a chopped ciphertext has no inc1 envelope"
+        );
+        assert!(
+            matches!(
+                read_player_bytes(&plain),
+                Err(PlayerFileError::Truncated(_))
+            ),
+            "the shim must not accept a chopped vanilla file"
+        );
+        // A full vanilla file still reads (the envelope only gates the shim).
+        let full = read_player_bytes(&cbc_decrypt(&enc)).expect("the intact file reads");
+        assert_eq!(full.name, "Belsin");
+    }
+
+    /// D3-2 (review P1-1) — the discriminator accepts BOTH completed-write
+    /// envelopes: the pre-`6e93ec74a` port writers zero-padded to the 16-byte
+    /// alignment, the current one uses PKCS7. Any other tail (or a pad of the
+    /// wrong length for the position) is a chop.
+    #[test]
+    fn d3_2_the_envelope_predicate_accepts_legacy_zero_and_pkcs7_pads() {
+        // Aligned position: the legacy writer added NO block (0-byte tail).
+        let aligned = vec![0xABu8; 32];
+        assert!(envelope_ends_at(&aligned, 32), "legacy aligned: empty tail");
+        // Unaligned: the legacy tail is exactly the alignment remainder, zeros.
+        let mut legacy = vec![0xABu8; 36];
+        legacy.extend_from_slice(&[0; 12]); // 36 -> aligned 48, 12 zero bytes
+        assert!(envelope_ends_at(&legacy, 36), "legacy non-aligned zero pad");
+        // The current PKCS7 tail: n bytes of value n (12 here).
+        let mut pkcs7 = vec![0xABu8; 36];
+        pkcs7.extend_from_slice(&[12; 12]);
+        assert!(envelope_ends_at(&pkcs7, 36), "PKCS7 pad of 12");
+        // Wrong lengths / non-zero "zero" pads are not completed writes.
+        assert!(!envelope_ends_at(&legacy, 32), "12 bytes is not the 0-byte pad");
+        let mut dirty = vec![0xABu8; 36];
+        dirty.extend_from_slice(&[0; 12]);
+        *dirty.last_mut().unwrap() = 1;
+        assert!(!envelope_ends_at(&dirty, 36), "non-zero legacy tail");
+        let mut bad_pkcs7 = vec![0xABu8; 36];
+        bad_pkcs7.extend_from_slice(&[11; 12]);
+        assert!(!envelope_ends_at(&bad_pkcs7, 36), "wrong PKCS7 value");
+        // A ciphertext block cut (arbitrary bytes at an arbitrary block end).
+        assert!(!envelope_ends_at(&legacy[..16], 36), "pos past the end");
+    }
+
+    /// D3-3 — `Player.GetFileData` (`:55871-55881`): a failed load promotes
+    /// `<path>.bak` over the character and reloads it; a later-version file is
+    /// NOT an error in the C# (`StatusID.LaterVersion`), so it must not eat the
+    /// `.bak`; and with no backup the original error stands.
+    #[test]
+    fn d3_3_a_corrupt_plr_is_restored_from_its_bak() {
+        let dir = crate::test_world_helpers::test_scratch("plr-restore-bak");
+        let path = dir.join("Restore.plr");
+        write_player_file(&path, &sample()).unwrap();
+        // The second write rotates the first bytes into `<path>.bak` (D3-1).
+        write_player_file(
+            &path,
+            &PlayerFileWrite {
+                last_saved_binary: 1,
+                ..sample()
+            },
+        )
+        .unwrap();
+        let bak = std::fs::read(backup_path(&path)).unwrap();
+        // Corrupt the live character the way a bad disk write does: cut the
+        // modern body mid-header (a port-written-short 326 file — the C# would
+        // throw, and the .bak is the recovery net).
+        let mut corrupt = serialize_plaintext(&sample());
+        corrupt.truncate(100);
+        std::fs::write(&path, cbc_encrypt(&corrupt)).unwrap();
+        let file = read_player_file(&path).expect("the .bak restore succeeds");
+        assert_eq!(file.name, "Belsin");
+        // `FileUtilities.Move(file + ".bak", file)` consumes the backup and
+        // replaces the corrupt bytes with it.
+        assert_eq!(std::fs::read(&path).unwrap(), bak);
+        assert!(!backup_path(&path).exists(), "the restore MOVES the .bak");
+        // No backup left: the next corrupt load reports its own error.
+        std::fs::write(&path, b"still corrupt").unwrap();
+        assert!(
+            read_player_file(&path).is_err(),
+            "without a .bak the load error stands"
+        );
+        // A later-version file is not a corrupt file: the C# skips the
+        // restore arm for it (`:55871`), so the .bak must survive.
+        let mut body = serialize_plaintext(&sample());
+        body[0..4].copy_from_slice(&(RELEASE + 1).to_le_bytes());
+        std::fs::write(&path, cbc_encrypt(&body)).unwrap();
+        let later = std::fs::read(&path).unwrap();
+        let bak_bytes = cbc_encrypt(&serialize_plaintext(&sample()));
+        std::fs::write(backup_path(&path), &bak_bytes).unwrap();
+        assert!(matches!(
+            read_player_file(&path),
+            Err(PlayerFileError::LaterVersion(v)) if v == RELEASE + 1
+        ));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            later,
+            "a later-version character is not overwritten"
+        );
+        assert_eq!(
+            std::fs::read(backup_path(&path)).unwrap(),
+            bak_bytes,
+            "the .bak survives a later-version load"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D3-3 (review P1-2) — a pre-135 file is a VALID vanilla shape the port
+    /// simply does not model: the C# reads it (`Player.cs:55080-55087`, the
+    /// legacy string-item body) and `GetFileData` never enters its restore arm.
+    /// The port's `Unsupported` refusal must therefore leave the newer `.plr`
+    /// and its `.bak` alone (a list open must not swap in an older backup).
+    #[test]
+    fn d3_3_a_pre_135_file_does_not_promote_the_bak() {
+        let dir = crate::test_world_helpers::test_scratch("plr-pre135-bak");
+        let path = dir.join("Ancient.plr");
+        // The pre-135 shape has NO `FileMetadata` block: release, then the
+        // `Deserialize` head (name, difficulty, hair — `Player.cs:55137-55158`).
+        let mut w = Writer::new();
+        w.i32(134);
+        w.cs_string("Ancient");
+        w.u8(0); // difficulty
+        w.i32(1); // hair
+        std::fs::write(&path, cbc_encrypt(&w.into_inner())).unwrap();
+        let ancient = std::fs::read(&path).unwrap();
+        let bak_bytes = cbc_encrypt(&serialize_plaintext(&PlayerFileWrite {
+            name: "Newer".into(),
+            ..sample()
+        }));
+        std::fs::write(backup_path(&path), &bak_bytes).unwrap();
+        assert!(matches!(
+            read_player_file(&path),
+            Err(PlayerFileError::Unsupported("pre-135"))
+        ));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            ancient,
+            "the valid pre-135 character is untouched"
+        );
+        assert_eq!(
+            std::fs::read(backup_path(&path)).unwrap(),
+            bak_bytes,
+            "the .bak is not promoted over a valid file"
+        );
+        // A release-<135 header that cannot deliver the legacy head is damage,
+        // not a valid old character: the restore arm may run again.
+        std::fs::write(backup_path(&path), &bak_bytes).unwrap();
+        let mut bad = Writer::new();
+        bad.i32(134);
+        bad.u8(0x80); // an unterminated 7-bit string length
+        std::fs::write(&path, cbc_encrypt(&bad.into_inner())).unwrap();
+        let recovered =
+            read_player_file(&path).expect("damaged pre-135 header restores from the .bak");
+        assert_eq!(recovered.name, "Newer");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }
