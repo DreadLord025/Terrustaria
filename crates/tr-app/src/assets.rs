@@ -2664,15 +2664,13 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
     // `TextureAssets.PlayerHairAlt` (`Images/Player_HairAlt_{i+1}`): the ALT
-    // strips the long-hair `hatHair` back layer reads. Only the
-    // `backHairDraw` styles are packed (`Player.cs:16913-16918`), so the
-    // atlas does not double the whole 228-style set.
+    // strips `DrawPlayer_21_Head` reads for ANY `hatHair` style (`:2104-
+    // 2109`), plus the back-hair ALT arm (`:202-207`). The whole 228-style
+    // set is packed (the C# loads it on first draw, `Main.LoadHair`).
     for i in 0..PLAYER_HAIR_SHEETS {
-        if crate::render::player_layers::back_hair_draw(i as i32) {
-            let name = format!("Player_HairAlt_{}", i + 1);
-            if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
-                images.push(img);
-            }
+        let name = format!("Player_HairAlt_{}", i + 1);
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
         }
     }
     // `TextureAssets.Wings[id]` (`Images/Wings_{id}`, `Main.LoadWings`):

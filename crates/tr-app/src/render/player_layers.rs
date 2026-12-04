@@ -699,10 +699,12 @@ pub(crate) fn beetle_orb_pos(
 /// `TextureAssets.Wings.Length` (`ArmorIDs.cs:2240`, `Wing.Count = 52`).
 pub(crate) const WING_SHEETS: usize = 52;
 
-/// `ArmorIDs.Wing.Sets.AlwaysAnimated` (`ArmorIDs.cs:2130`): the styles the
-/// `ShouldDrawWingsThatAreAlwaysAnimated` gate (`Player.cs:30737-30748`)
-/// hides unless the player is airborne.
-const ALWAYS_ANIMATED_WINGS: [i32; 8] = [22, 28, 45, 34, 48, 39, 40, 44];
+/// The styles whose `DrawPlayer_09_Wings` arm calls
+/// `ShouldDrawWingsThatAreAlwaysAnimated` (`PlayerDrawLayers.cs:653/683/702/
+/// 727/805/866`). `ArmorIDs.Wing.Sets.AlwaysAnimated` also lists 40/44, but
+/// those layer arms do NOT gate on it (only the WingFrame machine does), so
+/// they must draw while grounded.
+const ALWAYS_ANIMATED_WINGS: [i32; 6] = [22, 28, 45, 34, 48, 39];
 
 /// `TextureAssets.GlowMask[id]` (`Images/Glow_{id}`) ids the wing layer
 /// overlays (`PlayerDrawLayers.cs:985/1002/1004/1035/1009/970/782`).
@@ -755,20 +757,32 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         return Vec::new();
     };
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
-    let base = wing_vector(s.origin);
+    // `PlayerDrawSet.Position` includes `gfxOffY` (`LegacyPlayerRenderer.cs:
+    // 468`), so the wing anchor rides it too (all other layers do).
+    let base = wing_vector([s.origin[0], s.origin[1] + s.gfx_off_y]);
     let mut out = Vec::new();
     // (rows, anchor, crop2, tint) per style. The default arm
     // (`:897-961`) is rows 4 at `vector + (-9,2)` tinted `colorArmorBody`.
     let (rows, anchor, crop2, mut color) = match s.wings {
         // `:651-680` — the Flame Wings' 7-row band at (-9,26).
         22 => (7, [base[0] - 9.0 * dir, base[1] + 26.0], false, body_color(s)),
-        // `:681-699` — Ghost Wings: 4 rows at (0,19), 2-px crop.
-        28 => (4, [base[0], base[1] + 19.0], true, body_color(s)),
+        // `:681-699` — Ghost Wings: 4 rows at (0,19), 2-px crop,
+        // `Color.Lerp(colorArmorBody, White, 1)` = white (+ the `Extra[38]`
+        // overlay, a documented approximation).
+        28 => (4, [base[0], base[1] + 19.0], true, [1.0, 1.0, 1.0, 1.0]),
         // `:700-724` — Starboard Rainbow: 6 rows at (0,22), white.
         45 => (6, [base[0], base[1] + 22.0], false, [1.0, 1.0, 1.0, 1.0]),
-        // `:725-743` — 6 rows, centred with the -4 x pull.
-        34 => (6, [base[0] - 4.0 * dir, base[1]], true, body_color(s)),
-        // `:744-759` — Luna: 8 rows at (0, 6/8) with the -4 x pull.
+        // `:725-743` — 6 rows, centred with the -4 x pull,
+        // `(250,250,250,100·stealth)`.
+        34 => (
+            6,
+            [base[0] - 4.0 * dir, base[1]],
+            true,
+            [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 100.0 / 255.0],
+        ),
+        // `:744-759` — Luna: 8 rows at (0, 6/8) with the -4 x pull,
+        // `GetLunaGlowColor` ≈ (255,255,255,100)·[0.85..1] (no miscCounter
+        // in the port — see ANALYSIS).
         51 => (
             8,
             [
@@ -776,7 +790,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 s.origin[1] + 24.0 + if s.grav_dir < 0.0 { 8.0 } else { 6.0 },
             ],
             true,
-            [0.98, 0.98, 0.98, 0.9],
+            [0.9, 0.9, 0.9, 100.0 / 255.0 * 0.9],
         ),
         // `:760-786` / `:787-802` — 11 rows at (1,1)+headgear(-2), -4 x pull.
         47 | 49 => (
@@ -795,8 +809,14 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         // `:864-882` — 6 rows at (-6,-7).
         39 => (6, [base[0] - 6.0 * dir, base[1] - 7.0], true, body_color(s)),
         // `:820-863` — the 14-row comet band (one of its 8..14 sub-bands,
-        // rotated around the anchor; the port draws the frame band).
-        40 => (14, [base[0] - 4.0 * dir, base[1]], true, body_color(s)),
+        // rotated around the anchor; the port draws the frame band),
+        // `(250,250,250,100·stealth)`.
+        40 => (
+            14,
+            [base[0] - 4.0 * dir, base[1]],
+            true,
+            [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 100.0 / 255.0],
+        ),
         // `:897-961` default arm.
         id => {
             let (rows, ox, oy) = match id {
@@ -832,9 +852,17 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         _ => rows,
     };
     let band = (tex.h as i32 / rows) as f32;
-    let origin = wing_origin(&tex, rows);
-    let uv = wing_uv(&tex, rows, s.wing_frame);
-    let size = [tex.w, if crop2 { band - 2.0 } else { band }];
+    let mut uv = wing_uv(&tex, rows, s.wing_frame);
+    let mut size = [tex.w, band];
+    let mut origin = wing_origin(&tex, rows);
+    if crop2 {
+        // `Rectangle.Width -= 2; Height -= 2; origin = rect.Size()/2`
+        // (`:689-691/736-738`): crop BOTH axes and recentre the cropped rect.
+        let du = uv[2] - uv[0];
+        uv[2] = uv[0] + du * ((tex.w - 2.0) / tex.w);
+        size = [tex.w - 2.0, band - 2.0];
+        origin = [(tex.w - 2.0) / 2.0, (band - 2.0) / 2.0];
+    }
     out.push(LayerSprite {
         part: PlayerPart::Wings,
         pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
@@ -852,19 +880,29 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             .find(|(id, _)| *id == glow_id)
             .and_then(|(_, t)| *t)
         {
-            let glow_rows = if s.wings == 47 { 11 } else { 4 };
+            let glow_rows = match s.wings {
+                43 => 7,
+                47 => 11,
+                _ => 4,
+            };
             let g_band = (glow.h as i32 / glow_rows) as f32;
-            let g_uv = wing_uv(&glow, glow_rows, s.wing_frame);
+            let g_uv = flip_uv(wing_uv(&glow, glow_rows, s.wing_frame), dir < 0.0);
             let g_origin = wing_origin(&glow, glow_rows);
-            out.push(LayerSprite {
-                part: PlayerPart::Wings,
-                pos: [anchor[0] - g_origin[0], anchor[1] - g_origin[1]],
-                size: [glow.w, g_band],
-                uv: flip_uv(g_uv, dir < 0.0),
-                color: [1.0, 1.0, 1.0, 127.0 / 255.0],
-                rotation: 0.0,
-                dye: 0,
-            });
+            let g_color = wing_glow_color(s.wings);
+            // 43 draws two jittered copies (`:968-973`); the port draws them
+            // at the same anchor (the RNG jitter is omitted, ANALYSIS).
+            let copies = if s.wings == 43 { 2 } else { 1 };
+            for _ in 0..copies {
+                out.push(LayerSprite {
+                    part: PlayerPart::Wings,
+                    pos: [anchor[0] - g_origin[0], anchor[1] - g_origin[1]],
+                    size: [glow.w, g_band],
+                    uv: g_uv,
+                    color: g_color,
+                    rotation: 0.0,
+                    dye: 0,
+                });
+            }
         }
     }
     out
@@ -873,6 +911,21 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
 /// `colorArmorBody` in the state's no-GlobalBrightness form.
 fn body_color(s: &PlayerCompositeState) -> [f32; 4] {
     [s.light[0], s.light[1], s.light[2], 1.0]
+}
+
+/// The glow overlay's tint per style (`PlayerDrawLayers.cs:985/1002/1008/1035/
+/// 1064/970/782`). 32/36 multiply a zero-alpha colour, 38 uses `ArkhalisColor`
+/// and 47 the chicken-bones glow — the latter two are approximations recorded
+/// in `docs/ANALYSIS.md`.
+fn wing_glow_color(wings: i32) -> [f32; 4] {
+    match wings {
+        27 | 30 => [1.0, 1.0, 1.0, 127.0 / 255.0],
+        32 | 36 => [1.0, 1.0, 1.0, 0.0],
+        38 => [0.8, 0.8, 0.8, 1.0],
+        43 => [230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 60.0 / 255.0],
+        47 => [0.7, 0.7, 0.7, 180.0 / 255.0],
+        _ => [1.0, 1.0, 1.0, 1.0],
+    }
 }
 
 /// The `GlowMask` id a wing style overlays (`PlayerDrawLayers.cs:983-1067`).
@@ -1368,12 +1421,14 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         .copied()
         .flatten()
         .or(a.hair_alt);
-    // The hair is drawn under any headgear except `hideHair` (`:2357`); the
-    // port's long-hair split (`F6-4`) also keeps the fringe visible under a
-    // normal hat so the 26-px front is never missing.
+    // The front hair is drawn only when no normal hat covers it: the C# arms
+    // are `fullHair` (`:2085-2102`), `hatHair` (`:2104-2109`) and the
+    // no-headgear `head <= 0` else-branch (`:2357-2362`); a set helmet has no
+    // front hair. The 26-px fringe does not change that rule — the back strip
+    // is its own `01_BackHair` layer.
     let hair_visible = !s.invis
         && !hs.hide_hair
-        && (s.head_armor < 0 || hs.full_hair || hs.hat_hair || hs.back_hair_draw);
+        && (s.head_armor <= 0 || hs.full_hair || hs.hat_hair);
     let hair_height = if hs.back_hair_draw { 26.0 } else { 54.0 };
     let hair_src = if hs.hat_hair && !hs.full_hair {
         hair_alt_tex
@@ -2831,20 +2886,18 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // front (the layer list's tail, `PlayerDrawLayers.cs` order).
     out.extend(beetle_orb_layers(s, a));
     // `PlayerDrawSet.cs:1684-1693`: the ride adjustments hide the player over
-    // mounts 52/55/56/61 (all) and 54 (all but head/helmet). The held item
+    // mounts 52/55/56/61 (all) and 54 (all but the helmet). The held item
     // keeps its own light tint and the mount keeps `colorMount`, so neither is
-    // filtered.
+    // filtered. For 54 the head/eyes are not drawn at all: `21_Head_TheFace`
+    // takes the `mountHandlesHeadDraw` arm, which only emits the eyelid and
+    // face accessories (`PlayerDrawLayers.cs:2508-2526`), and `hideHair`
+    // clears the hair frame; only `colorArmorHead` (the helmet) survives.
     match mount_hide_mode(s) {
         1 => out.retain(|l| matches!(l.part, PlayerPart::Mount | PlayerPart::HeldItem)),
         2 => out.retain(|l| {
             matches!(
                 l.part,
-                PlayerPart::Mount
-                    | PlayerPart::HeldItem
-                    | PlayerPart::Head
-                    | PlayerPart::EyeWhites
-                    | PlayerPart::Eyes
-                    | PlayerPart::Helmet
+                PlayerPart::Mount | PlayerPart::HeldItem | PlayerPart::Helmet
             )
         }),
         _ => {}
@@ -5193,9 +5246,11 @@ mod player_draw_tests {
     #[test]
     fn f6_1_wings_draw_the_animated_band_at_the_body_anchor() {
         let mut a = assets_all();
-        a.wings = vec![None; 23];
+        a.wings = vec![None; 45];
         a.wings[1] = dummy(360.0, 224.0); // 360x224 → 4 rows of 56
         a.wings[22] = dummy(360.0, 224.0);
+        a.wings[40] = dummy(360.0, 224.0);
+        a.wings[44] = dummy(360.0, 224.0);
         let mut s = state(0, 1.0);
         s.origin = [100.0, 200.0];
         s.wings = 1;
@@ -5216,12 +5271,18 @@ mod player_draw_tests {
         assert!((w[0].pos[1] - (200.0 + 31.0 + 2.0 - 28.0)).abs() < 1e-5);
         // F6-24: the wing tint is `colorArmorBody`, i.e. the raw light.
         assert!((w[0].color[0] - 0.4).abs() < 1e-6);
-        // The AlwaysAnimated styles (22) hide while grounded.
+        // The AlwaysAnimated styles (22) hide while grounded; 40/44 are in
+        // the ArmorIDs table but their layer arms do NOT gate on it.
         s.wings = 22;
         s.wing_animated = false;
         assert!(wing_layers(&s, &a).is_empty());
         s.wing_animated = true;
         assert_eq!(wing_layers(&s, &a).len(), 1);
+        s.wings = 40;
+        s.wing_animated = false;
+        assert_eq!(wing_layers(&s, &a).len(), 1, "40 draws while grounded");
+        s.wings = 44;
+        assert_eq!(wing_layers(&s, &a).len(), 1, "44 draws while grounded");
     }
 
     /// F6-2 — the mount front sits above the body but under the shield, the
@@ -5321,18 +5382,27 @@ mod player_draw_tests {
             player_offset: 0,
             is_idle: false,
         });
+        // A helmet is the only player layer 54 leaves visible.
+        a.armor_head = vec![None, None, None, None, None, dummy(40.0, 1120.0)];
+        s.head_armor = 5;
         let out = assemble_layers(&s, &a);
         let parts: Vec<_> = out.iter().map(|l| l.part).collect();
+        assert!(!parts.contains(&PlayerPart::Head), "54 owns the head");
+        assert!(!parts.contains(&PlayerPart::EyeWhites));
+        assert!(!parts.contains(&PlayerPart::Eyes));
         assert!(!parts.contains(&PlayerPart::TorsoSkin));
         assert!(!parts.contains(&PlayerPart::LegsSkin));
         assert!(!parts.contains(&PlayerPart::Hair));
-        assert!(parts.contains(&PlayerPart::Head));
+        assert!(parts.contains(&PlayerPart::Helmet), "the helmet stays");
         let front = out
             .iter()
             .rposition(|l| l.part == PlayerPart::Mount)
             .unwrap();
-        let head = out.iter().position(|l| l.part == PlayerPart::Head).unwrap();
-        assert!(head > front, "54 re-draws the head over the mount front");
+        let helmet = out
+            .iter()
+            .position(|l| l.part == PlayerPart::Helmet)
+            .unwrap();
+        assert!(helmet > front, "54 re-draws the helmet over the mount front");
     }
 
     /// F6-24 — only hair and the held item take the `GlobalBrightness` ×1.2;

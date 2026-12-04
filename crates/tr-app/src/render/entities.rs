@@ -201,16 +201,10 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .map(|i| sky_tex(atlas, &format!("Player_Hair_{}", i + 1), None))
             .collect(),
         hair_alt: sky_tex(atlas, "Player_HairAlt_1", None),
-        // `TextureAssets.PlayerHairAlt[hair]` for the long-hair styles that
-        // can reach the `01_BackHair` ALT arm (`Player.cs:16913-16918`).
+        // `TextureAssets.PlayerHairAlt[hair]` — the ALT strip for every
+        // `hatHair`/back-hair ALT arm (`PlayerDrawLayers.cs:204/2106`).
         hair_alt_styles: (0..crate::assets::PLAYER_HAIR_SHEETS)
-            .map(|i| {
-                if super::player_layers::back_hair_draw(i as i32) {
-                    sky_tex(atlas, &format!("Player_HairAlt_{}", i + 1), None)
-                } else {
-                    None
-                }
-            })
+            .map(|i| sky_tex(atlas, &format!("Player_HairAlt_{}", i + 1), None))
             .collect(),
         // `TextureAssets.Wings[id]` (`ArmorIDs.Wing.Count = 52`, files 1..=51).
         wings: (0..super::player_layers::WING_SHEETS)

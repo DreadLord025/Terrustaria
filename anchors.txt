@@ -3149,3 +3149,10 @@ crates/tr-app/src/player.rs|fn borders_movement|F1-5 - BordersMovement: 640 px c
 crates/tr-app/src/world_sim/gfx_quality.rs|app.gore.gore_time = self.gore_time;|J8-1 - the goreTime static follows gfxQuality every update (Main.cs:17075): 0 at q=0, 300 at 0.5, 600 at 1; drives NewGore's sticky/timeLeft chain and the goreTime==0 spawn arm
 crates/tr-core/src/gore.rs|fn loaded_probe_box|J8-2 - the recovered per-tick dust bursts and their probes: 411-430 pages (Gore.cs:883-911) with the player/solid kill gate (:850-864), SpecialAI-2 (:825-841) with its player probe (:794-806), and the 1218 coin sparkle (:744-747), all on the UpdateGores stage stream
 crates/tr-app/src/gore_seam.rs|fn player_rect_probe|J8-2 - the App player-rect probe (XNA Rectangle.Intersects, velocity.Length as num19) and the pages solid probe (Collision.SolidCollision, Collision.cs:2700-2734)
+crates/tr-app/src/render/player_layers.rs|fn wing_layers|F6-1 - DrawPlayer_09_Wings: the wing atlas band, frame/offset/glow overlays and the AlwaysAnimated gate
+crates/tr-app/src/render/player_layers.rs|fn mount_hide_mode|F6-21 - ride mounts 52/54/55/56/61 hide the player (54 keeps only the helmet) and apply the VisualPositionOffset
+crates/tr-app/src/render/player_layers.rs|the arm/weapon overlay the mount|F6-2 - DrawPlayer_23_MountFront draws under the shield, held item and front-arm composite
+crates/tr-app/src/render/player_layers.rs|fn back_hair_layer|F6-4 - 01_BackHair: the back half of a backHairDraw style, full 54 px behind the body
+crates/tr-app/src/render/player_layers.rs|fn hair_settings|F6-4 - GetHairSettings: fullHair/hatHair/hideHair/backHairDraw/drawsBackHairWithoutHeadgear
+crates/tr-app/src/render/player_layers.rs|fn mount_visual_offset_x|F6-3 - HeightOffsetVisual/MountXOffset in the player body anchor (PlayerDrawSet.cs:342/428-429)
+crates/tr-core/src/lighting/params.rs|fn shade_plain|F6-24 - Lighting.GetColorClamped: body/armour/mount tint skips GlobalBrightness, hair and held item keep it
