@@ -3084,6 +3084,10 @@ pub struct Player {
     /// cooldown — set 1800 by a shadow dodge (`:38043`), decayed one per tick
     /// in `Player.Update` (`:25461-25464`).
     pub shadow_dodge_timer: i32,
+    /// `Player.crystalLeafCooldown` (`Player.cs:1384`): the CrystalLeaf's
+    /// 40-tick re-arm (`:27857`), decayed one per tick in `Player.Update`
+    /// (`:25469-25472`). The flag itself rides `pet_flags[226]`.
+    pub crystal_leaf_cooldown: i32,
     /// `Player.shadowDodgeCount` (`Player.cs:1166`): the shadow-dodge
     /// afterimage spread — DRAW-owned. Full-tree writer census (W4-d115
     /// wiring round): the field declaration `Player.cs:1166` is the ONLY
@@ -5625,6 +5629,7 @@ impl Player {
             bone_armor: false,
             frost_armor: false,
             shadow_dodge_timer: 0,
+            crystal_leaf_cooldown: 0,
             shadow_dodge_count: 0.0,
             brain_of_confusion_dodge_animation_counter: 0,
             breath: BREATH_MAX,
@@ -11870,6 +11875,10 @@ impl Player {
         // cycle timer per frame.
         if self.shadow_dodge_timer > 0 {
             self.shadow_dodge_timer -= 1;
+        }
+        // `Player.Update`'s CrystalLeaf cooldown decay (`Player.cs:25469-25472`).
+        if self.crystal_leaf_cooldown > 0 {
+            self.crystal_leaf_cooldown -= 1;
         }
         // `Player.Update`'s frozen/webbed control lock: the frozen flag
         // zeroes the movement controls (`Player.cs:10057`'s flag gates the

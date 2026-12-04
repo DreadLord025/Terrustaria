@@ -26041,7 +26041,19 @@ impl Npc {
                     sy = ang.cos() * 2.5;
                     guard += 1;
                 }
-                self.wants_hostile_shot.push((574u16, cx, cy, sx, sy, 0));
+                self.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
+                    kind: 574u16,
+                    x: cx,
+                    y: cy,
+                    vx: sx,
+                    vy: sy,
+                    damage: 0,
+                    ai0: 0.0,
+                    // `NPC.cs:39489` — the orb's `ai1 = base.whoAmI`, the host
+                    // index the aiStyle-102 machine resolves (`:33280`).
+                    ai1: self.slot as f32,
+                    scale: None,
+                });
             }
         }
         // `:39513-39521`'s aim + the flight decision.

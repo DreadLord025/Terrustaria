@@ -26034,15 +26034,21 @@ mod nebula_trio_tests {
         let mut saw = 0usize;
         for _ in 0..62 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-            if !n.wants_hostile_shot.is_empty() {
-                saw = n.wants_hostile_shot.len();
+            if !n.wants_hostile_shot_ai.is_empty() {
+                saw = n.wants_hostile_shot_ai.len();
                 break;
             }
         }
         assert!(saw > 0, "the 574 fires");
-        let shot = n.wants_hostile_shot.last().copied().expect("the payload");
-        assert_eq!(shot.0, 574, "the projection");
-        assert_eq!(shot.5, 0, "the zero-damage emission");
+        let shot = n.wants_hostile_shot_ai.last().copied().expect("the payload");
+        assert_eq!(shot.kind, 574, "the projection");
+        assert_eq!(shot.damage, 0, "the zero-damage emission");
+        // `NPC.cs:39489` — the orb carries `ai1 = base.whoAmI`; the aiStyle-102
+        // machine resolves its host through that index (`Projectile.cs:33280`).
+        assert_eq!(shot.ai1, n.slot as f32, "the host slot payload");
+        assert_eq!(shot.ai0, 0.0, "no ai0 payload");
+        // The old plain seam must stay empty for the orb (no double spawn).
+        assert!(n.wants_hostile_shot.is_empty(), "the plain seam is unused");
     }
 
     #[test]

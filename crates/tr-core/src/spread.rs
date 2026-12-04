@@ -690,11 +690,8 @@ pub fn convert_cleanse(
 /// (its documented deviation).
 ///
 /// Deviations (ANALYSIS "The unarmed projectile styles (S1-D-4)"): the wall
-/// 69/70/81 surface roll and the wall-80 depth rolls draw `WorldGen.genRand`
-/// (`:55535`, `:55584`) — the port has no runtime genRand stream (the
-/// `edit.rs` precedent), so the surface arm takes the no-rng 64 (the shared
-/// `convert_wall_by_case(wall, 0, .., None)` behaviour) and the wall-80 arm
-/// compares against the unrolled band edges. The tree cross-conversion
+/// 69/70/81 surface roll and the wall-80 depth rolls now draw the caller's
+/// `genRand` stream (`:55535`, `:55584`; H2-1). The tree cross-conversion
 /// (`ConvertTreeAndGround`, `:54902+`) is unported — an invalid tree above a
 /// converted cell is killed, never re-typed.
 fn convert_cleanse_cell(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
@@ -714,15 +711,29 @@ fn convert_cleanse_cell(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRand
     // gated out here.
     let new_wall = if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
         None
-    } else if wall == 80 {
-        // `j2 < worldSurface + 4 + Next(3) || j2 > (maxTilesY + rockLayer)/2
-        // - 3 + Next(3)` — the unrolled band edges (the genRand skip).
-        let mid = (world.height as f64 + world.rock_layer) / 2.0 - 3.0;
-        Some(if (y as f64) < world.world_surface + 4.0 || (y as f64) > mid {
-            15u16
+    } else if matches!(wall, 69 | 70 | 81) {
+        // `:55530-55537` — the surface roll draws `genRand.Next(10)` ONLY
+        // when `j2 < Main.worldSurface` (the C# `if` gate; below it is 64).
+        Some(if (y as f64) < world.world_surface {
+            if rng.next_range(0, 10) != 0 {
+                63u16
+            } else {
+                65
+            }
         } else {
             64
         })
+    } else if wall == 80 {
+        // `:55582-55591` — the two band edges, each drawing `Next(3)`. The
+        // C# `||` short-circuits, so the second roll happens only when the
+        // first condition is false.
+        if (y as f64) < world.world_surface + 4.0 + rng.next_range(0, 3) as f64 {
+            Some(15u16)
+        } else {
+            let mid = (world.height as f64 + world.rock_layer) / 2.0 - 3.0
+                + rng.next_range(0, 3) as f64;
+            Some(if (y as f64) > mid { 15 } else { 64 })
+        }
     } else {
         crate::growth::convert_wall_by_case(wall, 0, y, world.world_surface, None)
     };

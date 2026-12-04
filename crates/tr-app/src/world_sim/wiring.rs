@@ -2485,15 +2485,17 @@ mod tests {
     #[test]
     fn dw_4_2_the_bunny_gate_blocks_only_the_spawn() {
         // `WorldGen.cs:50683-50685`: `BunnyCannonCanFire` refuses only the
-        // spawn — and with no ported bunny projectile family the request
-        // drops anyway; the gate itself must not panic or spawn.
+        // spawn. H2-9 gave the ExplosiveBunny 281 its `SetDefaults` row, so
+        // the wired cannon's shot now lands instead of dropping.
         let mut app = app_with(209, 72 + 18, 54); // the bunny cannon's firing cell
         trip_and_tick(&mut app);
-        assert_eq!(
-            app.projectiles.slots().iter().filter(|p| p.active).count(),
-            0,
-            "the bunny projectile has no ported family — dropped"
-        );
+        let bunnies = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == 281)
+            .count();
+        assert_eq!(bunnies, 1, "the ported 281 family lands the cannon shot");
     }
 
     #[test]

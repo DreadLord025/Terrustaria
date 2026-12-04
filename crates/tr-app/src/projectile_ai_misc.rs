@@ -106,7 +106,7 @@ pub(crate) fn ai_spray(
     p: &mut Projectile,
     world: &mut World,
     local_owner: u8,
-    gen_rng: &mut tr_core::UnifiedRandom,
+    gen_rng: &mut dyn DropRng,
 ) {
     // `:26788` — the solution flag (`ai[1] == 1` = the wider spray).
     let solution = p.ai[1] == 1.0;
@@ -130,8 +130,22 @@ pub(crate) fn ai_spray(
         let tx = ((p.pos.x + p.w * 0.5) / 16.0) as i32;
         let ty = ((p.pos.y + p.h * 0.5) / 16.0) as i32;
         let size = if solution { 3 } else { 2 };
+        // H2-1: the live `UpdateProjectiles` stream IS `WorldGen.genRand`
+        // (`WorldGen.cs:4445` `genRand => Main.rand` under the pass's
+        // `SwapRandom`), so forward the SAME stream into the cleanse cell
+        // instead of a fresh zero-seeded generator. A scripted test stream has
+        // no concrete `UnifiedRandom`; the scratch generator keeps the tests
+        // deterministic (the production path always takes the first arm).
+        let mut scratch;
+        let gen_unified: &mut tr_core::UnifiedRandom = match gen_rng.as_unified_random() {
+            Some(r) => r,
+            None => {
+                scratch = tr_core::UnifiedRandom::default();
+                &mut scratch
+            }
+        };
         match conversion {
-            0 => tr_core::spread::convert_cleanse(world, tx, ty, size, gen_rng),
+            0 => tr_core::spread::convert_cleanse(world, tx, ty, size, gen_unified),
             1 | 4 => tr_core::spread::convert_sized(world, tx, ty, conversion, size),
             2 => tr_core::spread::convert_sized_hallow(world, tx, ty, size),
             // `:26805-26808` + g42's type-3 cell (`WorldGen.cs:55337-55358`).

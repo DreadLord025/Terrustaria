@@ -35,6 +35,16 @@ pub trait DropRng {
     fn next_float_direction(&mut self) -> f32 {
         self.next_double() as f32 * 2.0 - 1.0
     }
+    /// H2-1 — the concrete `UnifiedRandom` view for the arms that forward a
+    /// stream into a `&mut UnifiedRandom` helper (`tr_core::spread`'s
+    /// `convert_cleanse`). The live `UpdateProjectiles` stream IS a
+    /// `UnifiedRandom` (the C# `WorldGen.genRand => Main.rand` under the
+    /// `SwapRandom`), so the production path returns `Some(self)`; the
+    /// scripted test streams return `None` and the caller falls back to a
+    /// scratch generator.
+    fn as_unified_random(&mut self) -> Option<&mut crate::UnifiedRandom> {
+        None
+    }
 }
 
 impl DropRng for crate::tile_light::FastRandom {
@@ -63,6 +73,9 @@ impl DropRng for crate::UnifiedRandom {
     }
     fn next_double(&mut self) -> f64 {
         crate::UnifiedRandom::next_double(self)
+    }
+    fn as_unified_random(&mut self) -> Option<&mut crate::UnifiedRandom> {
+        Some(self)
     }
 }
 
