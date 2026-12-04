@@ -22,7 +22,7 @@ use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
 use crate::world::World;
 
-use super::grass::spread_grass;
+use super::grass::{block_color_at, spread_grass_colored};
 
 /// The shared overworld grass arm (`WorldGen.cs:74513-74702`): kinds
 /// 2/23/32/109/199/352/477/492/661/662 (the 633 plant row at `:74574` is
@@ -51,6 +51,8 @@ pub(super) fn overworld_grass_growth(
     if t.inactive() {
         return;
     }
+    // `:74641`: the conversion cache the spread calls inherit.
+    let color = block_color_at(world, i, j);
     let mut num10 = t.kind as i32;
     // The halloween pumpkin arm (`:74524-74546`): `Main.halloween &&
     // Next(75) == 0 && (2 || 109)` — the port carries no halloween flag, the
@@ -137,17 +139,17 @@ pub(super) fn overworld_grass_growth(
                 || (matches!(num10, 23 | 661 | 199 | 662)
                     && matches!(type2, 2 | 109 | 477 | 492))
             {
-                spread_grass(world, num19, num20, 0, grass as u16);
+                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng);
                 if num18 > -1 {
-                    spread_grass(world, num19, num20, 59, num18 as u16);
+                    spread_grass_colored(world, num19, num20, 59, num18 as u16, color, rng);
                 }
                 if allowed && matches!(num10, 23 | 199 | 661 | 662) {
-                    spread_grass(world, num19, num20, 2, grass as u16);
-                    spread_grass(world, num19, num20, 109, grass as u16);
-                    spread_grass(world, num19, num20, 477, grass as u16);
-                    spread_grass(world, num19, num20, 492, grass as u16);
+                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng);
+                    spread_grass_colored(world, num19, num20, 109, grass as u16, color, rng);
+                    spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng);
+                    spread_grass_colored(world, num19, num20, 492, grass as u16, color, rng);
                     if num18 > -1 {
-                        spread_grass(world, num19, num20, 60, num18 as u16);
+                        spread_grass_colored(world, num19, num20, 60, num18 as u16, color, rng);
                     }
                 }
             }
@@ -156,20 +158,20 @@ pub(super) fn overworld_grass_growth(
             if type2 == 0
                 || (matches!(num10, 109 | 492) && matches!(type2, 2 | 477 | 23 | 199))
             {
-                spread_grass(world, num19, num20, 0, grass as u16);
+                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng);
                 if num10 == 109 {
-                    spread_grass(world, num19, num20, 2, grass as u16);
+                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng);
                 }
                 match num10 {
-                    492 => spread_grass(world, num19, num20, 477, grass as u16),
-                    109 => spread_grass(world, num19, num20, 477, 492),
+                    492 => spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng),
+                    109 => spread_grass_colored(world, num19, num20, 477, 492, color, rng),
                     _ => {}
                 }
                 if matches!(num10, 492 | 109) && allowed {
-                    spread_grass(world, num19, num20, 23, 109);
+                    spread_grass_colored(world, num19, num20, 23, 109, color, rng);
                 }
                 if matches!(num10, 492 | 109) && allowed {
-                    spread_grass(world, num19, num20, 199, 109);
+                    spread_grass_colored(world, num19, num20, 199, 109, color, rng);
                 }
             }
         }
@@ -343,6 +345,8 @@ pub(super) fn overworld_jungle_growth(
     if world.tile(i, j).is_some_and(|t| t.inactive()) {
         return;
     }
+    // `:74785`: the mud→jungle-grass conversions inherit the source colours.
+    let color = block_color_at(world, i, j);
     let above_active = world.tile(i, min_j).is_some_and(|t| t.active());
     // `:74754`: `!active && Next(7) == 0` → PlaceTile(61).
     if !above_active && rng.next_max(7) == 0 {
@@ -381,7 +385,7 @@ pub(super) fn overworld_jungle_growth(
                     .tile(num21, num22)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                spread_grass(world, num21, num22, 59, 60);
+                spread_grass_colored(world, num21, num22, 59, 60, color, rng);
             }
         }
     }
@@ -510,6 +514,8 @@ pub(super) fn overworld_ash_growth(
     if world.tile(i, j).is_some_and(|t| t.inactive()) {
         return;
     }
+    // `:74844`: the ash→ash-grass conversions inherit the source colours.
+    let color = block_color_at(world, i, j);
     if !world.tile(i, min_j).is_some_and(|t| t.active()) && rng.next_max(10) == 0 {
         place_flower_above(world, i, j, min_j, 637, rng);
     }
@@ -521,7 +527,7 @@ pub(super) fn overworld_ash_growth(
                     .tile(num11, num12)
                     .is_some_and(|t| t.active() && t.kind == 57)
             {
-                spread_grass(world, num11, num12, 57, 633);
+                spread_grass_colored(world, num11, num12, 57, 633, color, rng);
             }
         }
     }

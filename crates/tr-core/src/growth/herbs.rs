@@ -11,12 +11,86 @@ use crate::world::World;
 /// `TileID.Sets.tileAlch` (`TileID.cs`) — the herb tiles GrowAlch runs on.
 pub const TILE_ALCH: [u16; 3] = [82, 83, 84];
 
-/// The alch-seed gate (`:71606-71614`): `Next(num7·100) == 0` skips the
-/// pick; `num7 = Lerp(151, 151·2.8, clamp(maxTilesX/4200 − 1, 0, 1))`.
+/// The alch-seed gate (`:71570-71573`): `Main.rand.Next(num7·100) == 0`
+/// calls `PlantAlch()` and then **continues** the iteration (the pick and the
+/// tile update still run). `num7 = Lerp(151, 151·2.8, clamp(maxTilesX/4200 −
+/// 1, 0, 1))`. Returns whether the gate fired.
 pub fn alch_seed_skips(world: &World, rng: &mut UnifiedRandom) -> bool {
     let t = ((world.width as f64 / 4200.0 - 1.0).clamp(0.0, 1.0));
     let num7 = 151.0 + (151.0 * 2.8 - 151.0) * t;
     rng.next_max((num7 * 100.0) as i32) == 0
+}
+
+/// `WorldGen.PlantAlch` (`WorldGen.cs:45901-45938`): the in-game herb-seed
+/// sprinkle behind `UpdateWorld`'s gate (`:71570-71573`). The worldgen copy
+/// (`worldgen/surface.rs::plant_alch`) rides the pass `Rng`; this is the
+/// runtime `genRand` twin. The remix world arm (`Main.remixWorld`) is a
+/// secret seed the port does not generate — the classic depth ladder only.
+pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
+    // The C# `Next(20, maxTilesX - 20)` throws on a sub-vanilla world; skip
+    // the attempt before any draw (the worldgen-copy convention).
+    if world.width <= 40 || world.height <= 40 {
+        return;
+    }
+    // `:45903` — the column.
+    let x = rng.next_range(20, world.width - 20);
+    // `:45905` — the classic depth ladder: `Next(40)==0` → the deep band,
+    // else `Next(10)!=0` → the surface band, else anywhere.
+    let hi = world.height - 20;
+    let mut y = if rng.next_max(40) == 0 {
+        let lo = ((world.rock_layer + world.height as f64) / 2.0) as i32;
+        if hi <= lo {
+            return;
+        }
+        rng.next_range(lo, hi)
+    } else if rng.next_max(10) != 0 {
+        let lo = world.world_surface as i32;
+        if hi <= lo {
+            return;
+        }
+        rng.next_range(lo, hi)
+    } else {
+        rng.next_range(20, hi)
+    };
+    // `:45905-45907` — scan down to the first active cell.
+    while y < hi && !world.tile(x, y).is_some_and(|t| t.active()) {
+        y += 1;
+    }
+    // `:45908-45911` — the floor must be `nactive`, the cell above free and
+    // dry. An out-of-world floor reads inactive (the C# null tile).
+    let floor_ok = world
+        .tile(x, y)
+        .is_some_and(crate::tileobject::nactive);
+    let above = world.tile(x, y - 1);
+    if !floor_ok
+        || above.is_some_and(|t| t.active())
+        || above.is_some_and(|t| t.liquid != 0)
+    {
+        return;
+    }
+    // `:45912-45929` — the density box: 15 scaled by width/4200 (truncated),
+    // counting `tileAlch` types (inactive cells included — the C# tests the
+    // type field with no active gate).
+    let radius = (15.0 * (world.width as f64 / 4200.0)) as i32;
+    let x0 = (x - radius).clamp(4, world.width - 4);
+    let x1 = (x + radius).clamp(4, world.width - 4);
+    let y0 = (y - radius).clamp(4, world.height - 4);
+    let y1 = (y + radius).clamp(4, world.height - 4);
+    let mut herbs = 0;
+    for i in x0..=x1 {
+        for j in y0..=y1 {
+            if world
+                .tile(i, j)
+                .is_some_and(|t| crate::tileobject::tile_alch(t.kind))
+            {
+                herbs += 1;
+            }
+        }
+    }
+    // `:45930-45937` — at most 5 herbs in the box; then the soil pick.
+    if herbs < 5 {
+        crate::worldgen::place_suitable_herb_here(world, x, y);
+    }
 }
 
 /// `GrowAlch` (`WorldGen.cs:45777-45890`): the herb lifecycle. The stages

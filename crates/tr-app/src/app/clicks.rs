@@ -506,6 +506,63 @@ impl App {
         {
             return true;
         }
+        // L5-5 — the equipment columns (`Main.cs:41284-41289`: every
+        // armour/vanity/dye/misc cell's `r.Contains` sets `mouseInterface`;
+        // the misc rows :41236/:41269 and the column blocks :41434/:41471/
+        // :41499 are the per-cell twins) plus the three page tabs
+        // (`Main.DrawPageIcons`, `:42827-42829`). `equip_cell_at` is the same
+        // geometry the click pass uses, so the two cannot drift. The housing
+        // page (`EquipPage == 1`) has no equipment cells.
+        let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
+        let show = ui::inventory::ExtraAccessoryShow::of(self.player.as_ref());
+        if ui::inventory::equip_cell_at(
+            self.hud_pointer(),
+            Vec2::new(sw, sh),
+            self.main_m_h(),
+            self.equip_page,
+            cell,
+            show,
+        )
+        .is_some()
+        {
+            return true;
+        }
+        let num20 = 174.0 + self.main_m_h();
+        if ui::chrome::page_tab_hit(
+            Vec2::new(sw, sh),
+            num20 - 32.0,
+            self.hud_pointer(),
+            (self.mouse_item.kind, self.mouse_item.count),
+            false,
+            ui::chrome::page_tab_sizes(&self.lookups),
+        )
+        .is_some()
+        {
+            return true;
+        }
+        // `Main.DrawPVPIcons` (`:42678-42682`, `:42724-42729`): the PVP toggle
+        // and the six team cells set `mouseInterface` on hover. `pvp_hit`
+        // already applies the `ShouldPVPDraw`/`hide` gates (SP has no icons).
+        if ui::chrome::pvp_hit(
+            Vec2::new(sw, sh),
+            self.equip_page,
+            self.main_m_h(),
+            &self.pvp_icon_state(),
+            self.hud_pointer(),
+            ui::chrome::pvp_team_cell(&self.lookups),
+        )
+        .is_some()
+        {
+            return true;
+        }
+        // `Main.InReforgeMenu`'s input slot (`:41673-41676`) and the reforge
+        // button (`:41641-41657`) both set `mouseInterface` on hover.
+        if self.in_reforge_menu
+            && (ui::inventory::reforge_slot_hit(self.hud_pointer(), cell)
+                || ui::inventory::reforge_button_hit(self.hud_pointer()))
+        {
+            return true;
+        }
         // `NewCraftingUI.Draw` (`NewCraftingUI.cs:395-400`): the whole
         // `NewCraftingUI` state rect sets `Main.LocalPlayer.mouseInterface`
         // while the modern panel is open (`base.IsMouseHovering`).
@@ -1112,9 +1169,16 @@ impl App {
         let dx = self.mouse_pos.x - self.last_ping_pos.x;
         let dy = self.mouse_pos.y - self.last_ping_pos.y;
         if now - self.last_ping_time < 0.5 && (dx * dx + dy * dy) < 4.0 {
+            // `Main.cs:55491`: `(MouseScreen - (num - 10*num5, num2 - 10*num5))
+            // / num5` — the inset is `10*scale`, so dividing the
+            // un-inset `mouse - origin` recovers `tile + 10`. `PingMapLayer`
+            // then draws with `MapOverlayDrawContext.Draw` = `p*scale +
+            // (num - 10*scale)` (`MapOverlayDrawContext.cs:45`), i.e.
+            // `(p - 10)*scale + origin`; storing the raw tile would render
+            // and transmit 10 tiles up/left (L5-1).
             let tile = [
-                (self.mouse_pos.x - origin[0]) / map_scale,
-                (self.mouse_pos.y - origin[1]) / map_scale,
+                (self.mouse_pos.x - origin[0]) / map_scale + 10.0,
+                (self.mouse_pos.y - origin[1]) / map_scale + 10.0,
             ];
             if let Some(m) = self.map.as_mut() {
                 m.trigger_ping(tile);
@@ -8588,6 +8652,53 @@ mod tests {
     // The PVP toggle / team select cells (`Main.DrawPVPIcons`).
     // ------------------------------------------------------------------
 
+    /// L5-1 — `Main.cs:55491` stores the ping as `tile + 10`:
+    /// `(MouseScreen - (num - 10*scale, num2 - 10*scale)) / scale`. The
+    /// stored value is what `PingMapLayer` draws (`MapOverlayDrawContext.Draw`,
+    /// `p*scale + (num - 10*scale)`) and sends over the wire, so the raw
+    /// `(mouse-origin)/scale` would place (and transmit) the pin 10 tiles
+    /// up/left.
+    #[test]
+    fn l5_1_the_fullmap_ping_stores_the_ten_tile_inset() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.settings.map_enabled = true;
+        app.anim_time = 1.0;
+        let (pos, scale) = ([100.0f32, 200.0f32], 4.0f32);
+        if let Some(m) = app.map.as_mut() {
+            m.open = true;
+            m.pos = pos;
+            m.scale = scale;
+        }
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let origin = crate::map::map_origin(pos, scale, screen);
+        let mouse = Vec2::new(400.0, 100.0);
+        app.mouse_pos = mouse;
+        // The first press arms the 0.5 s window; the second (same point)
+        // triggers `TriggerPing`.
+        app.ui_left_press = true;
+        app.handle_fullmap_ping();
+        app.ui_left_press = true;
+        app.handle_fullmap_ping();
+        let map = app.map.as_ref().unwrap();
+        assert_eq!(map.pings.len(), 1, "`TriggerPing` fired once");
+        let want = [
+            (mouse.x - origin[0]) / scale + 10.0,
+            (mouse.y - origin[1]) / scale + 10.0,
+        ];
+        assert!((map.pings[0].0[0] - want[0]).abs() < 1e-3);
+        assert!((map.pings[0].0[1] - want[1]).abs() < 1e-3);
+        // The draw convention `(stored - 10)*scale + origin` lands on the
+        // click; the under-inset value would be 10 tiles up/left.
+        let drawn = [
+            (map.pings[0].0[0] - 10.0) * scale + origin[0],
+            (map.pings[0].0[1] - 10.0) * scale + origin[1],
+        ];
+        assert!((drawn[0] - mouse.x).abs() < 1e-3);
+        assert!((drawn[1] - mouse.y).abs() < 1e-3);
+    }
+
     /// The screen point of the PVP toggle's hover box and of one team cell, at
     /// the test app's 1600x900 frame with the minimap live (`Main.mH = 256`).
     fn pvp_points(app: &App) -> (Vec2, Vec2) {
@@ -8892,6 +9003,62 @@ mod tests {
             }
         }
         panic!("no cell ({context}, {idx}) on equip page {page}");
+    }
+
+    /// L5-5 — `mouse_interface_now` must see the equipment columns, the page
+    /// tabs, the PVP/team icons and the reforge block. Vanilla sets
+    /// `Player.mouseInterface` from those draw-time hover boxes
+    /// (`Main.cs:41284-41289`, `:42827-42829`, `:42678-42729`,
+    /// `:41641-41676`), which is the only gate `Player.cs:31528` has against
+    /// mining/placing through the open inventory.
+    #[test]
+    fn l5_5_mouse_interface_covers_equipment_pvp_and_reforge() {
+        let mut app = inv_app();
+        // An equipped-armour cell (ctx 8, index 0).
+        app.mouse_pos = equip_mouse(&app, 0, 8, 0);
+        assert!(app.mouse_interface_now(), "the armour column blocks world use");
+        // A page tab (`Main.DrawPageIcons`).
+        let (sw, _) = app.screen_size();
+        let tab = ui::chrome::page_tab_hit(
+            Vec2::new(sw, app.screen_size().1),
+            174.0 + app.main_m_h() - 32.0,
+            Vec2::new(ui::chrome::page_tab_x(sw, 1) + 4.0, 174.0 + app.main_m_h() - 30.0),
+            (0, 0),
+            false,
+            ui::chrome::page_tab_sizes(&app.lookups),
+        );
+        if tab.is_some() {
+            app.mouse_pos = Vec2::new(
+                ui::chrome::page_tab_x(sw, 1) + 4.0,
+                174.0 + app.main_m_h() - 30.0,
+            );
+            assert!(app.mouse_interface_now(), "the page tabs block world use");
+        }
+        // A blank point outside every interface surface.
+        app.mouse_pos = Vec2::new(300.0, 500.0);
+        assert!(!app.mouse_interface_now(), "empty world space stays free");
+        // PVP toggle — only under the `ShouldPVPDraw` gate (`netMode == 1`,
+        // or the `TR_PVP` pin the app helper holds open).
+        let mut pvp = pvp_app();
+        let (toggle, _) = pvp_points(&pvp);
+        pvp.mouse_pos = toggle;
+        assert!(pvp.mouse_interface_now(), "the PVP icon blocks world use");
+        let mut gated = inv_app();
+        let (toggle, _) = pvp_points(&gated);
+        gated.mouse_pos = toggle;
+        assert!(!gated.mouse_interface_now(), "no PVP draw outside a client");
+        // The reforge input slot + button (`Main.InReforgeMenu`).
+        let mut reforge = inv_app();
+        reforge.in_reforge_menu = true;
+        let cell = reforge.lookups.ui_back.map_or(52.0, |b| b.width as f32);
+        reforge.mouse_pos = Vec2::new(51.0, 271.0);
+        assert!(reforge.mouse_interface_now(), "the reforge slot blocks world use");
+        assert!(
+            ui::inventory::reforge_slot_hit(reforge.mouse_pos, cell),
+            "the probe sits in the reforge slot"
+        );
+        reforge.mouse_pos = Vec2::new(120.0, 310.0);
+        assert!(reforge.mouse_interface_now(), "the reforge button blocks world use");
     }
 
     /// `ItemSlot.Handle` over `Main.DrawInventory`'s armour column

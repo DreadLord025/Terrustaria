@@ -3149,3 +3149,13 @@ crates/tr-app/src/player.rs|fn borders_movement|F1-5 - BordersMovement: 640 px c
 crates/tr-app/src/world_sim/gfx_quality.rs|app.gore.gore_time = self.gore_time;|J8-1 - the goreTime static follows gfxQuality every update (Main.cs:17075): 0 at q=0, 300 at 0.5, 600 at 1; drives NewGore's sticky/timeLeft chain and the goreTime==0 spawn arm
 crates/tr-core/src/gore.rs|fn loaded_probe_box|J8-2 - the recovered per-tick dust bursts and their probes: 411-430 pages (Gore.cs:883-911) with the player/solid kill gate (:850-864), SpecialAI-2 (:825-841) with its player probe (:794-806), and the 1218 coin sparkle (:744-747), all on the UpdateGores stage stream
 crates/tr-app/src/gore_seam.rs|fn player_rect_probe|J8-2 - the App player-rect probe (XNA Rectangle.Intersects, velocity.Length as num19) and the pages solid probe (Collision.SolidCollision, Collision.cs:2700-2734)
+crates/tr-app/src/ui/journey.rs|pub fn power_icon_tint|k-ui-p2 K7-1 - the creative-power icon is a UIImageFramed child with Color.White (CreativePowersHelper.cs:101-112, UIImageFramed.cs:14-22,45-48); GroupOptionButton._iconTexture is null so the Lerp(color,White,0.7)*opacity tint never runs
+crates/tr-app/src/ui/journey.rs|pub fn effective_scroll|k-ui-p2 K7-2 - UIList.DrawSelf re-clamps _viewPosition every frame via Recalculate -> UpdateScrollbar -> SetView (UIList.cs:130-137,177-184, UIScrollbar.cs:72-78): filter-tab/search shrinks derive the effective scroll instead of reading it raw
+crates/tr-app/src/ui/bestiary.rs|pub fn button_hit|k-ui-p2 K1-24 - the bestiary/emote inventory buttons use Rectangle.Contains half-open edges (Main.cs:42393,42448), so their right/bottom edge pixels are excluded
+crates/tr-core/src/growth/herbs.rs|pub fn plant_alch|C2-1 - the runtime PlantAlch sprinkle behind the alch-seed gate (the gate no longer skips the pick)
+crates/tr-core/src/vine_growth.rs|pub fn grow_underground_post_wall_vines|C2-3 - the underground post-wall vine chain (61->74 / 60-226-62 / 633-638 / 70-528)
+crates/tr-core/src/growth/grass.rs|spread_grass_colored|C2-14 - the runtime SpreadGrass colour copy + SquareTileFrame reframe
+crates/tr-app/src/world_sim/editing/paint.rs|!app.mine_down|C5-1 - the paint/scrape tools ride controlUseItem (left button), autoReuse keeps painting while held
+crates/tr-core/src/worldgen/ocean.rs|pub(crate) fn place_lily_pad|C2-5 - PlaceLilyPad (WorldGen.cs:59086-59200) for the overground liquid>32 arm
+crates/tr-core/src/growth/underground_tail.rs|pub(super) fn place_cat_tail|C2-5 - PlaceCatTail (WorldGen.cs:58629-58742) for the overground liquid>32 arm
+crates/tr-core/src/growth/overworld.rs|pub(super) fn place_flower_tile|C2-5 - PlaceTile case 3 (WorldGen.cs:59507-59581) for the 78/380/579 arm

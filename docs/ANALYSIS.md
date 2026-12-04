@@ -87494,6 +87494,18 @@ tests are WRITTEN, NOT RUN.** Deliberate deviations:
   the merger keep-one table (f30's free-fn check + App latch DROP onto
   c24c's manager-owned shape; f44's hydrate is the canonical
   character-load, this branch keeps the Journey lines + the carry).
+### k-ui-p2 K7-2 - the one-frame clamp lead (2026-12-04)
+`UIList.DrawSelf` (`UIList.cs:177-184`) first sets `_innerList.Top =
+-scrollbar.GetValue()` from the *pre-clamp* `_viewPosition`, and only then runs
+`Recalculate` (`:101-105`) → `UpdateScrollbar` (`:130-137`) →
+`UIScrollbar.SetView` (`:72-78`), which clamps the position. On the frame a
+filter tab or a search edit shrinks the list, the C# therefore paints one
+frame with the old, too-large offset (an empty/clipped grid) before the next
+frame uses the clamped tail. The port derives the effective scroll before
+drawing (`ui/journey.rs::effective_scroll`, applied in `journey_tick` and the
+draw path), so it never paints that empty frame: a deliberate, harmless
+one-frame lead over the C# (better than vanilla; the clamped state is the
+same once it lands). K7-2, review 2026-12-04.
 ## The buff HUD verbatim round (W4-c26, 2026-11-20)
 Code-only follow-up on S1-E-6 + S1-P-i53 (`task/W4-c26-buff-hud`).
 ### The three verbatim draw deltas (fixed)
@@ -94513,4 +94525,51 @@ does not parse inline tags, so `ShopPriceLine.color` is the base
 `CurrencyTextColor` and the tooltip applies the `mouseTextColor` pulse.
 SandCastle Bucket (4460) is `.WithoutAmmoIcon()` (`FlexibleTileWand.cs:382`),
 so with no sand it prints nothing (sentinel -1), not `0`.
+## c-world-p1 — world-growth + paint (C1/C2/C3/C5)
+
+- **C2-14 (`SpreadGrass` colour/reframe)**: the runtime path
+  (`growth::grass::spread_grass_colored`) copies `BlockColorAndCoating` from the
+  spread source and re-frames the converted cell. The port's solid-tile reframe
+  lives in `framing::reframe_area(world, x, y, 1, true)` (the same seam the moss
+  conversion arm uses), not `edit::square_tile_frame` — the latter is the
+  object/plant `TileFrameImportant` cascade and skips plain solids. That seam
+  draws the variant-reset roll from `world.frame_rng`, while the C#
+  `SquareTileFrame` (`WorldGen.cs:81706-81713`) draws `WorldGen.genRand`; the
+  growth stream therefore does not consume those rolls (the pre-existing
+  frame_rng stand-in, now also on the runtime spread path). The worldgen/legacy
+  `spread_grass` wrapper keeps the port's historical
+  `frame_important[grass] = true` write because the pinned `world_hash`
+  constants depend on `frame_world` leaving generated grass frames alone; only
+  the runtime coloured path omits the flag (C# never writes
+  `Main.tileFrameImportant` in `SpreadGrass`). Every runtime spread call
+  (`update_world_grass_growth`, the moss arm, the mushroom 59→70 scan) now uses
+  the coloured path.
+- **C2-5 object placements use the real `PlaceTile` arms**: the `liquid > 32`
+  arms call `worldgen::place_lily_pad` (`PlaceLilyPad`, `:59086-59200` — depth
+  window 3..12, wall/soil/density gates, `Next(2)`+style frame rolls, pad on the
+  water-surface cell) and `underground_tail::place_cat_tail`
+  (`PlaceCatTail`, `:58629-58742`); the `78/380/579 → 3` arm calls
+  `overworld::place_flower_tile` (`PlaceTile` case 3, `:59507-59581` —
+  `IsFitToPlaceFlowerIn`, the planter-box style list + `Next(3)` multiples,
+  `frameX = style*18`). The 518/519 head arms now run `CheckLilyPad` / the
+  `CheckCatTail` + `Next(8)` + `GrowCatTail` chain rather than skipping the
+  tick.
+- **C2-1 (`PlantAlch`)**: `growth::herbs::plant_alch` is the runtime twin of the
+  worldgen pass's `worldgen/surface.rs::plant_alch` (different RNG type:
+  `UnifiedRandom` vs the pass `Rng`). The remix depth arm (`Main.remixWorld`) is
+  omitted — secret seeds the port does not generate.
+- **C3-1 (`generatingWorld`)**: `Liquid.LavaCheck`'s underground-desert strip is
+  strict `generatingWorld`. `LiquidSystem::set_generating` (used by every
+  worldgen liquid pass) now arms `generating_world`; the world-LOAD settle sets
+  `generating` directly and leaves `generating_world` down, so the strip is
+  load-silent. `settle_loaded_world` also resets the gen-only carry explicitly
+  (`generating_world`, `remix_world_gen`, `gen_dungeon`, `gen_shimmer_position`)
+  because `re_init` leaves the C# WorldGen statics alone — a re-used instance
+  cannot leak a generation pass into load. `gen_water_line` stays pinned at
+  `maxTilesY` in the gen passes, so the classic `waterLine` re-type stays inert
+  (`C3-4`'s documented shape).
+- **C5-1/C5-2 (paint input)**: the Paintbrush/Roller/Scraper ride
+  `controlUseItem` = the port's `mine_down` (not the right-button
+  `place_down`); their `autoReuse: true` re-arms the swing on the same held
+  button.
 

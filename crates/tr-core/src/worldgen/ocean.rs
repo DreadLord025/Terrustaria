@@ -1510,8 +1510,17 @@ fn water_surface_cell(world: &World, x: i32, j: i32) -> Option<i32> {
 /// 2/477 → frame row 0, the hallowed 109/492/116 → 18, the jungle 60 → 36)
 /// and the frame roll (the `Next(2)` common arm, the `Next(15)` rare arm,
 /// else the fifth-of-the-world band).
-fn place_lily_pad(world: &mut World, x: i32, j: i32, rng: &mut Rng) -> bool {
+pub(crate) fn place_lily_pad(
+    world: &mut World,
+    x: i32,
+    j: i32,
+    rng: &mut impl super::chest_stock::WorldGenRand,
+) -> bool {
     let (max_x, max_y) = (world.width, world.height);
+    // `:59089-59092`: the 50-tile margin.
+    if x < 50 || x > max_x - 50 || j < 50 || j > max_y - 50 {
+        return false;
+    }
     // `:59093`: the entry gate (active / dry / non-water).
     if world.tile(x, j).is_some_and(|t| {
         t.active() || t.liquid == 0 || t.liquid_kind() != crate::tile::LiquidKind::Water

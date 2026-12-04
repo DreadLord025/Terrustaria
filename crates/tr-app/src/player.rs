@@ -5062,6 +5062,10 @@ impl Player {
         last_saved_binary: i64,
         now_binary: i64,
     ) {
+        // `:37537`: `_funkytownAchievementCheckCooldown = 100` at the Spawn
+        // head — the graveyard/surface checks stay quiet for the first 100
+        // ticks of every entry (`reach_check`'s dead arm re-arms it too).
+        self.funkytown_achievement_check_cooldown = 100;
         self.dead = loaded_dead;
         self.respawn_timer = loaded_respawn_timer;
         // `AdjustRespawnTimerForWorldJoining` (`Player.cs:55766-55776`): the
@@ -5111,6 +5115,7 @@ impl Player {
         self.gfx_off_y = 0.0;
         // `:37589-37590`: `lavaTime = lavaMax`, `lavaOpacity = 1`.
         self.lava_time = self.lava_max;
+        self.frame_state.lava_opacity = 1.0;
         if !joining_dead {
             // `:37661-37672`: `SpawningIntoWorld` is the 60-tick arm; the
             // 180-tick `ReviveFromDeath` arm is `respawn`'s. `immuneNoBlink`
@@ -26690,6 +26695,9 @@ mod tests {
             "the buff types (`:55589-55598`)"
         );
         assert_eq!(p.buffs.buff_time[..2].to_vec(), vec![3600, 1800]);
+        // Stale entry state must be overwritten by the Spawn tail.
+        p.funkytown_achievement_check_cooldown = 0;
+        p.frame_state.lava_opacity = 0.4;
         p.spawn_into_world(
             file.dead,
             file.respawn_timer,
@@ -26701,6 +26709,13 @@ mod tests {
         assert_eq!(p.immune_time, 60, "the SpawningIntoWorld i-frame arm");
         assert!(p.immune_no_blink, "`immuneNoBlink` on a non-hostile join");
         assert!(!p.dead && p.dead_time == 0, "the death latch is cleared");
+        // `:37537` / `:37590`: the funkytown cooldown re-arms and the lava
+        // fade resets to full on the same tail.
+        assert_eq!(
+            p.funkytown_achievement_check_cooldown, 100,
+            "`_funkytownAchievementCheckCooldown = 100`"
+        );
+        assert_eq!(p.frame_state.lava_opacity, 1.0, "`lavaOpacity = 1f`");
         // A dead join keeps the death state and the fade (`:37547-37554`,
         // `:37683-37686`): a timer saved seconds ago does not expire.
         let now = crate::player_file::utc_now_binary();
