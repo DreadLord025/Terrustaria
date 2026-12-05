@@ -7200,16 +7200,71 @@ impl Npc {
     /// block reads next tick (`unicorn_stuck_x`, the S1-F-13b2 slice-A
     /// precedent вЂ” a fresh NPC's 0 default is the verbatim C#
     /// `oldPosition` behaviour).
-    /// I2-5 — `NPC.UpdateNPC_UpdateGravity`'s DEFAULT dry row
-    /// (`NPC.cs:90880-90881`, `:90926-90936`): the depth-scaled
-    /// `0.3 × clamp((y/16 - (60 + 10·(maxTilesX/4200)²)) / (worldSurface/6),
-    /// 0.25, 1)` with the 10 px fall cap. The dry counterpart of the
-    /// slime family's [`crate::npc_ai_slime::slime_gravity`] (which also
-    /// carries the wet merges for the arms that read them).
+    /// I2-5 — `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`) in full:
+    /// the per-type gravity rows (`:90882-90925`: 258/425/576/577/427/426/
+    /// 541 and the aiStyle-7 `ai[0] == 25` zero), the depth factor
+    /// `0.25..1` (`:90926-90936`), and the wet merges
+    /// (`:90937-90953`: water 0.2/7, honey 0.1/4, shimmer 0.15/5.5). The
+    /// per-type rows also carry their own Y caps (`258 >3`, `576/577 >32`,
+    /// `427 >4`, `426 >3`). The slime family's `slime_gravity` is the same
+    /// formula for its kinds; this is the shared arm for every other
+    /// ground walker.
     fn apply_depth_gravity(&mut self, world: &World) {
-        let gravity =
-            crate::npc_ai_golem::body_gravity(self.y, world.width, world.world_surface);
-        self.vy = (self.vy + gravity).min(MAX_FALL);
+        let ty = self.kind.cs_id() as i32;
+        let mut max_fall = 10.0f32;
+        let mut gravity = 0.3f32;
+        if ty == 258 {
+            gravity = 0.1;
+            if self.vy > 3.0 {
+                self.vy = 3.0;
+            }
+        } else if ty == 425 && self.ai[2] == 1.0 {
+            gravity = 0.1;
+        } else if (ty == 576 || ty == 577) && self.ai[0] > 0.0 && self.ai[1] == 2.0 {
+            gravity = 0.45;
+            if self.vy > 32.0 {
+                self.vy = 32.0;
+            }
+        } else if ty == 427 && self.ai[2] == 1.0 {
+            gravity = 0.1;
+            if self.vy > 4.0 {
+                self.vy = 4.0;
+            }
+        } else if ty == 426 {
+            gravity = 0.1;
+            if self.vy > 3.0 {
+                self.vy = 3.0;
+            }
+        } else if ty == 541 {
+            gravity = 0.0;
+        } else if self.kind.ai_style() == 7 && self.ai[0] == 25.0 {
+            gravity = 0.0;
+        }
+        // `:90926-90936` — the depth factor (f32 numerator, f64 divide).
+        let num = world.width as f32 / 4200.0;
+        let mut num2 = ((self.y / 16.0 - (60.0 + 10.0 * (num * num))) as f64
+            / (world.world_surface / 6.0)) as f32;
+        if num2 < 0.25 {
+            num2 = 0.25;
+        }
+        if num2 > 1.0 {
+            num2 = 1.0;
+        }
+        gravity *= num2;
+        // `:90937-90953` — the wet overrides (shimmer checks first).
+        if self.wet {
+            if self.shimmer_wet {
+                gravity = 0.15;
+                max_fall = 5.5;
+            } else if self.honey_wet {
+                gravity = 0.1;
+                max_fall = 4.0;
+            } else {
+                gravity = 0.2;
+                max_fall = 7.0;
+            }
+        }
+        self.vy = (self.vy + gravity).min(max_fall);
     }
 
     fn gallop_move_tail(&mut self, world: &World) {
@@ -13254,7 +13309,17 @@ impl Npc {
             | NpcKind::IceSlime
             | NpcKind::Crimslime
             | NpcKind::SpikedIceSlime
-            | NpcKind::UmbrellaSlime => self.update_slime_family(world, player, rng),
+            | NpcKind::UmbrellaSlime
+            // Review P2-8: the remaining ported aiStyle-1 rows used to fall
+            // through to `_ => {}` (frozen statues).
+            | NpcKind::SpikedJungleSlime
+            | NpcKind::RainbowSlime
+            | NpcKind::SlimeRibbonWhite
+            | NpcKind::SlimeRibbonYellow
+            | NpcKind::SlimeRibbonGreen
+            | NpcKind::SlimeRibbonRed
+            | NpcKind::SlimeMasked
+            | NpcKind::HoppinJack => self.update_slime_family(world, player, rng),
             // W4-b2b: the seven eye kinds' aiStyle 2 rides the style axis
             // above (`ai_002_eye_family` в†’ `npc_ai_eye::floating_eye_ai`);
             // `ai_style()` maps them unconditionally, so the fallthrough
@@ -19467,14 +19532,16 @@ impl Npc {
                     if (self.vx as f64) > -0.01 && (self.vx as f64) < 0.01 {
                         self.vx = 0.0;
                     }
-                    return;
-                }
-                self.vx += num as f32 * 0.01;
-                if self.vx > 0.2 {
-                    self.vx *= 0.95;
-                }
-                if self.vx < -0.2 {
-                    self.vx *= 0.95;
+                    // The C# `return` leaves `AI()` only — the generic
+                    // `UpdateNPC` tail below still runs.
+                } else {
+                    self.vx += num as f32 * 0.01;
+                    if self.vx > 0.2 {
+                        self.vx *= 0.95;
+                    }
+                    if self.vx < -0.2 {
+                        self.vx *= 0.95;
+                    }
                 }
             } else {
                 self.vx *= 0.93;
@@ -19487,6 +19554,44 @@ impl Npc {
             if (self.vx as f64) > -0.1 && (self.vx as f64) < 0.1 {
                 self.vx = 0.0;
             }
+        }
+        // `NPC.cs:90465-90498` — the generic post-AI tail that every
+        // aiStyle-0 kind without `noGravity`/`noTileCollide` runs: the
+        // depth-scaled gravity + cap, the dead-band X snap and
+        // `UpdateCollision` (blocked-axis move with the collide latches).
+        // This is what makes the 376/579 `vy = -0.4` float and the 0.93
+        // X damping observable.
+        self.apply_depth_gravity(world);
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
+        }
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        self.collide_x = false;
+        self.collide_y = false;
+        let (w, h) = self.size();
+        let nx = self.x + self.vx;
+        if !collides_rect(world, nx, self.y, w, h) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+            self.collide_x = true;
+        }
+        let ny = self.y + self.vy;
+        if !collides_rect(world, self.x, ny, w, h) {
+            self.y = ny;
+            self.on_ground = false;
+        } else if self.vy > 0.0 {
+            let nty = ((ny + h) / TILE_PX).floor() as i32;
+            self.y = nty as f32 * TILE_PX - h;
+            self.vy = 0.0;
+            self.on_ground = true;
+            self.collide_y = true;
+        } else if self.vy < 0.0 {
+            let nty = (ny / TILE_PX).floor() as i32;
+            self.y = (nty + 1) as f32 * TILE_PX;
+            self.vy = 0.0;
+            self.collide_y = true;
         }
     }
 
@@ -19576,87 +19681,6 @@ impl Npc {
             self.y = (ty + 1) as f32 * TILE_PX;
             self.vy = 0.0;
             self.collide_y = true;
-        }
-    }
-
-    fn update_slime(&mut self, world: &World, player: &mut Player, _dt: f32) {
-        // S1-D-3ff: the wave-A slimes ride this machine on their OWN
-        // `SetDefaults` boxes (the C# arm reads `base.width/height`).
-        // `kind.size()` — NOT `self.size()` — keeps the base Slime's
-        // unscaled 24x18 box (the variant scale rides the draw only).
-        let (w, h) = self.kind.size();
-        let (pcx, _) = player.center();
-        let (cx, _) = self.center();
-        self.hop_timer -= 1.0 / 60.0;
-        let near = (pcx - cx).abs() < 60.0 * TILE_PX;
-        if self.on_ground && self.hop_timer <= 0.0 && near {
-            self.facing = if pcx >= cx { 1 } else { -1 };
-            self.sprite_dir = self.facing;
-            self.vx = self.facing as f32 * 1.4;
-            self.vy = -4.2;
-            self.on_ground = false;
-            self.hop_timer = 1.0 + (self.anim * 7.0).sin().abs() * 0.5;
-        }
-        // `NPC.UpdateNPC_Gravity`: water lowers gravity and the fall cap.
-        let wet = is_wet(world, self.x, self.y, w, h);
-        if wet {
-            self.vy = (self.vy + 0.2).min(7.0);
-        } else {
-            self.apply_depth_gravity(world);
-        }
-
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = -self.vx * 0.4;
-        }
-        let ny = self.y + self.vy;
-        let mut collide_y = false;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.vx *= 0.6;
-            collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            collide_y = true;
-        }
-        // `AI_001_Slimes` water tail: pushed up every tick, with a small bounce when
-        // it touches the floor or the surface, so slimes bob at the water line.
-        if wet {
-            if collide_y {
-                self.vy = -2.0;
-            }
-            if self.vy < 0.0 && self.wet_x == self.x {
-                self.facing = -self.facing;
-                self.sprite_dir = self.facing;
-                self.hop_timer = 200.0 / 60.0;
-            }
-            if self.vy > 0.0 {
-                self.wet_x = self.x;
-            }
-            if self.vy > 2.0 {
-                self.vy *= 0.9;
-            }
-            self.vy -= 0.5;
-            if self.vy < -4.0 {
-                self.vy = -4.0;
-            }
-        }
-        if self.vx != 0.0 {
-            self.facing = if self.vx > 0.0 { 1 } else { -1 };
-            self.sprite_dir = self.facing;
-        }
-        if self.y > world.height as f32 * TILE_PX + 200.0 {
-            self.hp = 0;
         }
     }
 

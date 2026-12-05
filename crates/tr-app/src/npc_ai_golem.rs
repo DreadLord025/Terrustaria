@@ -468,12 +468,13 @@ pub fn fist_hover_velocity(
     (vx, vy)
 }
 
-/// The body's grounded gravity (`NPC.UpdateNPC_UpdateGravity`,
-/// `NPC.cs:90878-90936`): the base `NPC.gravity = 0.3` scaled by the
-/// depth factor `clamp((y/16 - (60 + 10 * (maxTilesX/4200)^2)) /
-/// (worldSurface / 6), 0.25, 1)`; the fall caps at `maxFallSpeed = 10`.
-/// The wet/honey/shimmer overrides need the wet flags the port's NPC
-/// does not carry (documented). The v1 golem body never fell at all.
+/// The DRY half of `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90936`):
+/// the base `NPC.gravity = 0.3` scaled by the depth factor
+/// `clamp((y/16 - (60 + 10 * (maxTilesX/4200)^2)) / (worldSurface / 6),
+/// 0.25, 1)`; the fall cap is `maxFallSpeed = 10`. The wet/honey/shimmer
+/// overrides (`:90937-90953`) and the per-type rows (`:90882-90925`) live
+/// in `Npc::apply_depth_gravity`, which reads the now-carried
+/// `Npc.wet`/`honey_wet`/`shimmer_wet`. The v1 golem body never fell.
 pub fn body_gravity(y: f32, max_tiles_x: i32, world_surface: f64) -> f32 {
     let num = max_tiles_x as f32 / 4200.0;
     let mut num2 = ((y / 16.0 - (60.0 + 10.0 * (num * num))) as f64 / (world_surface / 6.0)) as f32;

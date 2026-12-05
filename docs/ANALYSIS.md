@@ -94587,8 +94587,10 @@ so with no sand it prints nothing (sentinel -1), not `0`.
 - **I1-4 (aiStyle 0)**: `Npc::ai_000_bound` ports the C# block
   (`NPC.cs:19821-19943`): `homeless` (the port's `home = None` model),
   the seven `AI_000_TransformBoundNPC` talk transforms, `TargetClosest` +
-  `spriteDirection`, and the 376/579 water float / generic X damp. The
-  transform completes one tick later through the existing
+  `spriteDirection`, and the 376/579 water float / generic X damp, plus
+  the generic `UpdateNPC` tail (`NPC.cs:90465-90498`: depth-scaled gravity
+  + wet rows, dead-band X, `UpdateCollision`) so the velocity writes are
+  observable. The transform completes one tick later through the existing
   `wants_transform` drain (`NPC.Transform`), because the port's kind swap
   is a sim-drain post-pass; the transform table + `town_talk_npc` stamp
   live in `world_sim/npcs.rs`.
@@ -94605,12 +94607,16 @@ so with no sand it prints nothing (sentinel -1), not `0`.
   slimes carry no in-body item and the `ai[1] > 0` content rows stay off.
 - **I2-5 (gravity)**: `npc::GRAVITY`/`MAX_FALL` are the vanilla base
   0.3 / cap 10 (`NPC.cs:90880-90881`) instead of the invented 0.4 / 8.
-  The arms that hold a `&World` call `Npc::apply_depth_gravity`
-  (`npc_ai_golem::body_gravity`), i.e. the depth factor
-  `[0.25, 1]` (`:90926-90936`). Arms that pass `GRAVITY` to a module
-  helper still use the flat base (no depth term) — the pre-existing
-  `body_gravity` users (golem, fishron, waterfowl, etc.) were already
-  exact.
+  `Npc::apply_depth_gravity` now ports the WHOLE
+  `NPC.UpdateNPC_UpdateGravity` (`:90878-90955`), not just the dry row:
+  the per-type rows 258/425/576/577/427/426/541/aiStyle-7-ai[0]==25 with
+  their Y caps (`:90882-90925`), the depth factor `[0.25, 1]`
+  (`:90926-90936`) and the wet merges shimmer 0.15/5.5, honey 0.1/4,
+  water 0.2/7 (`:90937-90953`, reading the carried
+  `Npc.wet`/`honey_wet`/`shimmer_wet`). Arms that pass the `GRAVITY`
+  constant to a module helper still use the flat base without the depth
+  term — the pre-existing `body_gravity` users (golem, fishron,
+  waterfowl, etc.) were already exact.
 - **I2-6 (dead-NPC tick)**: `world_sim/npcs.rs` returns before the AI
   dispatch when `hp <= 0` (`NPC.cs:90385-90392`), after the pre-AI
   blocks that vanilla also runs first (idle sounds, cast lights, teleport

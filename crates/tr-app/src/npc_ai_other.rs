@@ -20,7 +20,6 @@
 //! shifted to the pass tail (documented deviation — the AI-phase RNG of
 //! an individual slot is otherwise unchanged).
 
-use tr_core::tile::LiquidKind;
 use tr_core::{UnifiedRandom, World};
 
 use crate::npc::{Npc, NpcKind};
@@ -146,28 +145,40 @@ fn can_be_hurt_by_bees(cs: i32) -> bool {
 }
 
 fn skeleton(cs: i32) -> bool {
-    // `NPCID.Sets.Skeletons` — the 453 (Skeleton Merchant) exemption.
-    // NPC.cs:92440 reads it only for this.type == 453; the ported roster's
-    // skeleton types are the dungeon family (21/31/32/34/77/78/79/80/82/
-    // 83/84/85/101/102/103/104/110/111/112/113/476/477/478/479/480/...).
-    // The checker only needs the ported ones.
+    // `NPCID.Sets.Skeletons` (`NPCID.cs:10478`) verbatim:
+    // 77, 449-452, 481, 201-203, 21, 324, 110, 323, 293, 291, 322, 292,
+    // 197, 167, 44, 635. (The 453 Skeleton Merchant exemption at
+    // `NPC.cs:92440` reads this set.)
     matches!(
         cs,
-        21 | 31 | 32 | 34 | 35 | 36 | 39 | 41 | 45 | 77 | 78 | 79 | 80 | 82 | 83 | 84 | 85
-            | 101
-            | 102
-            | 103
-            | 104
+        77 | 449
+            | 450
+            | 451
+            | 452
+            | 481
+            | 201
+            | 202
+            | 203
+            | 21
+            | 324
             | 110
-            | 111
-            | 112
-            | 113
-            | 476
-            | 477
-            | 478
-            | 479
-            | 480
+            | 323
+            | 293
+            | 291
+            | 322
+            | 292
+            | 197
+            | 167
+            | 44
+            | 635
     )
+}
+
+/// `NPC.townNPC` (`NPC.cs:90479`) — the port's `is_town_npc_like` minus the
+/// Skeleton Merchant 453, whose `isLikeATownNPC` row (`NPC.cs:6860`) does
+/// NOT set `townNPC` (`:14399-14412`). Only 453 can drown wrongly.
+fn is_town_npc_flag(kind: NpcKind) -> bool {
+    kind.is_town_npc_like() && kind != NpcKind::SkeletonMerchant
 }
 
 /// `Rectangle.Intersects` (`x/y/w/h` rects).
@@ -209,6 +220,69 @@ fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
     } else if cs == 417 && npc.ai[0] == 6.0 && npc.ai[3] > 0.0 && npc.ai[3] < 4.0 {
         let (cx, cy) = npc.center();
         rect = (cx - 50.0, cy - 50.0, 100.0, 100.0);
+    } else if cs == 466 {
+        // `:95011-95025` — the 30x8 body strip, 32 px above the bottom.
+        let (cx, _) = npc.center();
+        let mut r = (cx, npc.y + h - 32.0, 30.0, 8.0);
+        if npc.facing < 0 {
+            r.0 -= r.2;
+        }
+        rect = r;
+    } else if cs == 576 || cs == 577 {
+        // `:95026-95078` — the OOA flyers' per-frame body rect.
+        let (cx, cy) = npc.center();
+        let (mut rw, mut rh, mut off_x, mut off_y) = (30.0f32, 8.0f32, 0.0f32, 0.0f32);
+        let flag = match npc.frame as i32 {
+            15 => {
+                rw = 120.0;
+                rh = 30.0;
+                off_y = 24.0;
+                true
+            }
+            16 => {
+                rw = 120.0;
+                rh = 60.0;
+                off_x = 10.0;
+                true
+            }
+            17 => {
+                rw = 100.0;
+                rh = 90.0;
+                off_x = 50.0;
+                true
+            }
+            18 => {
+                rw = 100.0;
+                rh = 50.0;
+                off_x = 90.0;
+                off_y = 10.0;
+                true
+            }
+            _ => false,
+        };
+        if flag {
+            let mut r = (
+                cx - off_x * npc.facing as f32,
+                cy - rh + off_y,
+                rw,
+                rh,
+            );
+            if npc.facing < 0 {
+                r.0 -= rw;
+            }
+            rect = r;
+        }
+    } else if (cs == 552 || cs == 553 || cs == 554)
+        && npc.ai[0] > 0.0
+        && npc.ai[0] < 24.0
+    {
+        // `:95080-95094` — the OOA goblins' 34x14 body strip.
+        let (cx, _) = npc.center();
+        let mut r = (cx, npc.y + h - 20.0, 34.0, 14.0);
+        if npc.facing < 0 {
+            r.0 -= r.2;
+        }
+        rect = r;
     }
     Some(rect)
 }
@@ -234,7 +308,6 @@ fn be_hurt_by_other_npc(
     }
     let (self_cx, _) = npcs[idx].center();
     let (that_cx, _) = npcs[attacker].center();
-    let dir = if that_cx > self_cx { 1 } else { -1 };
     let defense = npcs[idx].defense();
     let num5 = tr_core::damage::strike_npc_damage(num2, defense, false).max(1);
     // `StrikeNPCNoInteraction(num2, 6, dir)` — the pool arm (carrier
@@ -290,7 +363,11 @@ fn get_hurt_by_other_npcs(
         }
         let that_ty = npcs[j].kind.cs_id() as i32;
         if accept(that_ty)
+            // `nPC.active` (`NPC.cs:92436`): live AND not on the despawn
+            // path (an expired timer slot is `active = false` in the C# but
+            // still sits in the port list until the retain).
             && npcs[j].hp > 0
+            && !npcs[j].despawn_expired()
             && !npcs[j].friendly
             && contact_damage(&npcs[j]) > 0
             && !critter_can_turn_on_players(that_ty)
@@ -335,64 +412,21 @@ pub fn check_life_regen(n: &mut Npc) {
     }
 }
 
-/// `Collision.DrownCollision(Position, Width, Height, 1f)` (`Collision.cs:
-/// 1383-1432`): the slightly-shrunk head probe; lava/shimmer don't drown;
-/// the last scanned row treats a solid (non-top / no-slope) tile as not
-/// water.
-fn drown_collision(world: &World, x: f32, y: f32, w: i32, h: i32) -> bool {
-    let width = w;
-    let height = h;
-    let mut num = 10;
-    let mut num2 = 12;
-    if num > width {
-        num = width;
-    }
-    if num2 > height {
-        num2 = height;
-    }
-    let mut vx = x + (width / 2) as f32;
-    let mut vy = y + (height / 2) as f32;
-    vx -= (num / 2) as f32;
-    vy = y - 2.0 + (height / 2 - 6) as f32;
-    let x0 = ((x / 16.0) as i32 - 1).clamp(0, world.width - 1);
-    let x1 = (((x + width as f32) / 16.0) as i32 + 2).clamp(0, world.width - 1);
-    let y0 = ((y / 16.0) as i32 - 1).clamp(0, (world.height - 40).max(0));
-    let y1 = (((y + height as f32) / 16.0) as i32 + 2).clamp(0, (world.height - 40).max(0));
-    let num4 = y1 - 1;
-    for i in x0..x1 {
-        for j in y0..y1 {
-            let Some(t) = world.tile(i, j) else { continue };
-            if t.liquid > 0
-                && t.liquid_kind() != LiquidKind::Lava
-                && t.liquid_kind() != LiquidKind::Shimmer
-                && (j != num4
-                    || !t.active()
-                    || !tr_core::tiledata::TILE_SOLID.has(t.kind)
-                    || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
-            {
-                let tx = (i * 16) as f32;
-                let mut ty = (j * 16) as f32;
-                let mut th = 16;
-                let num6 = (256 - t.liquid as i32) as f32 / 32.0;
-                ty += num6 * 2.0;
-                th -= (num6 * 2.0) as i32;
-                if vx + num as f32 > tx
-                    && vx < tx + 16.0
-                    && vy + num2 as f32 > ty
-                    && vy < ty + th as f32
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 /// `NPC.CheckDrowning` (`NPC.cs:94897-94942`).
 pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
     let (w, h) = n.size();
-    let flag = drown_collision(world, n.x, n.y, w as i32, h as i32);
+    // `NPC.cs:94899` calls `Collision.DrownCollision(..., 1f)` — the shared
+    // port passes `grav_dir = 1` (probe at the body TOP, the solid-floor
+    // exclusion on the FIRST scanned row). Do not duplicate the formula.
+    let flag = crate::collision::drown_collision(
+        world,
+        n.x,
+        n.y,
+        w as i32,
+        h as i32,
+        1.0,
+        false,
+    );
     if flag {
         n.breath_counter += 1;
         if n.breath_counter >= 7 {
@@ -448,7 +482,7 @@ pub fn hostile_regen_drown_pass(
         // `:90477-90485` — the friendly / takes-damage gate (netMode 0,
         // type != 37 Old Man).
         if ty != 37 && (npcs[i].friendly || takes_damage_from_hostiles(ty)) {
-            if npcs[i].kind.is_town_npc_like() {
+            if is_town_npc_flag(npcs[i].kind) {
                 check_drowning(&mut npcs[i], world, rng);
             }
             check_life_regen(&mut npcs[i]);
@@ -468,6 +502,7 @@ pub fn hostile_regen_drown_pass(
 mod tests {
     use super::*;
     use crate::npc::NpcKind;
+    use tr_core::tile::LiquidKind;
 
     fn npc(kind: NpcKind) -> Npc {
         let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
@@ -587,6 +622,23 @@ mod tests {
         hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
         assert!(npcs[0].hp < vh, "the bee stung the zombie");
         assert!(npcs[1].hp < bh, "the zombie's contact damage reflected");
+    }
+
+    /// I1-4 — the aiStyle-0 arm runs the generic `UpdateNPC` tail: a bound
+    /// NPC in the air falls (gravity) before the AI's own damp is observed.
+    #[test]
+    fn i1_4_bound_ai_runs_the_update_tail() {
+        let w = World::new("t".into(), 200, 120);
+        let mut p = crate::player::Player::spawn(&w);
+        let mut n = npc(NpcKind::BoundGoblin);
+        n.x = 100.0;
+        n.y = 40.0;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let y0 = n.y;
+        let mut rng = UnifiedRandom::new(3);
+        n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert!(n.y > y0, "the gravity tail moved the bound NPC down");
     }
 
     /// I2-4 — the live slime dispatch now runs the faithful
