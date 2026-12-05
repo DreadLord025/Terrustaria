@@ -2221,6 +2221,11 @@ pub struct Player {
     pub c_light: u32,
     pub c_minecart: u32,
     pub c_mount: u32,
+    /// `Player.cWings` (`Player.cs:9590`): the worn wing's dye shader,
+    /// `UpdateItemDye`'s wingSlot arm (`:9721-9724`) — set even for a hidden
+    /// functional slot (`:9622-9631` exempts the wing arm from the hide
+    /// gate). 0 = plain.
+    pub c_wings: u32,
     pub c_grapple: u32,
     /// `Player.basiliskCharge` (`Player.cs:2990`): the Basilisk mount's
     /// charge ramp (`Mount.UpdateFrame` case 14, `Mount.cs:4087-4094`) —
@@ -2614,6 +2619,18 @@ pub struct Player {
     /// unconditionally). The draw layer (`DrawPlayer_20_NeckAcc`,
     /// `PlayerDrawLayers.cs:2026-2034`) gates `0 < neck < 15`.
     pub neck: i32,
+    /// `Player.face` (`Player.cs:1688`): the worn face accessory's
+    /// `ArmorIDs.Face` slot, −1 = none. `UpdateVisibleAccessories`
+    /// (`:36753-36805`) re-derives it every frame; the port's
+    /// [`Player::update_visible_face_accessory`] reads the accessory
+    /// inventory through [`crate::id_tables::item_face_slot`].
+    /// `GetHairSettings` hides the hair for the `PreventHairDraw` slots
+    /// (`:16905-16908`).
+    pub face: i16,
+    /// `Player.faceHead` (`Player.cs:1696`): the face slot that draws in the
+    /// face-head layer (`ArmorIDs.cs:2359`), −1 = none. `:16909-16912` hides
+    /// the hair under any head armor while it is set.
+    pub face_head: i16,
     /// `Player.cNeck` (`Player.cs:2938`): the neck layer's dye shader —
     /// `UpdateItemDye`'s `neckSlot` arm (`:9683-9686`) stamps the slot's
     /// dye; the port derives it beside `neck` (the hidden functional
@@ -5482,6 +5499,8 @@ impl Player {
             carpet_frame_counter: 0.0,
             legs_armor: 0,
             neck: -1,
+            face: -1,
+            face_head: -1,
             c_neck: 0,
             frame_inputs: FrameInputs::default(),
             melee_npc_hit_cooldown: std::collections::HashMap::new(),
@@ -5535,6 +5554,7 @@ impl Player {
             c_light: 0,
             c_minecart: 0,
             c_mount: 0,
+            c_wings: 0,
             basilisk_charge: 0.0,
             c_grapple: 0,
             release_hook: true,
@@ -11792,6 +11812,66 @@ impl Player {
         self.c_minecart = dye::shader_id_for(self.misc_dye_slots[2]);
         self.c_mount = dye::shader_id_for(self.misc_dye_slots[3]);
         self.c_grapple = dye::shader_id_for(self.misc_dye_slots[4]);
+        // `UpdateItemDye`'s wingSlot arm (`:9721-9724`): the worn wing's
+        // accessory slot stamps its dye; `:9622-9631` exempts the wing arm
+        // from the hidden-slot early return, so no hide gate here. The
+        // functional slots 3..10 and the vanity slots 13..20 both update it
+        // (last worn wing wins, the C# call order).
+        let mut c_wings = 0;
+        let mut pick_wing = |kind: u16, dye_kind: u16, c_wings: &mut u32| {
+            if kind != 0 && Self::wing_slot(kind as i32) > 0 {
+                *c_wings = dye::shader_id_for(dye_kind);
+            }
+        };
+        for i in 3..10 {
+            pick_wing(self.equipped[i], self.dye_slots[i], &mut c_wings);
+        }
+        for j in 13..20 {
+            pick_wing(self.equipped[j], self.dye_slots[j - 10], &mut c_wings);
+        }
+        self.c_wings = c_wings;
+    }
+
+    /// `UpdateVisibleAccessories`' face half (`Player.cs:36753-36805` +
+    /// `UpdateVisibleAccessory` `:36931-36949`): scan the accessory slots
+    /// (functional 3..10 gated `!hideVisibleAccessory[i]`, vanity 13..20
+    /// unconditional) and split each `Item.faceSlot` into `faceHead`
+    /// (`DrawInFaceHeadLayer`, `ArmorIDs.cs:2359`) vs `face` (the mask and
+    /// flower slots fill their own unported fields). `ResetVisibleAccessories`
+    /// (`:31135-31136`) clears both every tick; `PlayerFrame` re-derives them
+    /// (`:35770`) while alive.
+    fn update_visible_face_accessory(&mut self) {
+        let mut face = -1i16;
+        let mut face_head = -1i16;
+        let mut pick = |kind: u16, face: &mut i16, face_head: &mut i16| {
+            let slot = crate::id_tables::item_face_slot(kind);
+            if slot > 0 {
+                match crate::id_tables::face_slot_layer(slot) {
+                    crate::id_tables::FaceSlotLayer::FaceHead => *face_head = slot as i16,
+                    crate::id_tables::FaceSlotLayer::Face => *face = slot as i16,
+                    // `faceMask`/`faceFlower` have no ported draw consumer and
+                    // are not part of `GetHairSettings`.
+                    _ => {}
+                }
+            }
+        };
+        for i in 3..10 {
+            if !self.is_item_slot_unlocked_and_usable(i) {
+                continue;
+            }
+            if self.hide_visible_accessory[i] {
+                continue;
+            }
+            pick(self.equipped[i], &mut face, &mut face_head);
+        }
+        for j in 13..20 {
+            if !self.is_item_slot_unlocked_and_usable(j) {
+                continue;
+            }
+            pick(self.equipped[j], &mut face, &mut face_head);
+        }
+        self.face = face;
+        self.face_head = face_head;
     }
 
     /// One fixed 60 Hz step.
@@ -12819,6 +12899,8 @@ impl Player {
         // `cNeck = 0` (`:9590`): the Acc_Neck layer's per-tick reset;
         // `update_visible_neck_accessory` re-derives both in PlayerFrame.
         self.neck = -1;
+        self.face = -1;
+        self.face_head = -1;
         self.c_neck = 0;
         // W4-d115 — `ResetEffects`' `onHitDodge = false` (`Player.cs:18443`):
         // the Hallowed set rows re-arm it in `apply_armor_set_bonuses`.
@@ -15542,6 +15624,10 @@ impl Player {
         // for its draw layers (the Acc_Neck census, ANALYSIS).
         if !self.dead {
             self.update_visible_neck_accessory();
+            // `:36753-36805`: the face half (the hair-hiding face accessory
+            // slots); the port has no face draw layer yet, but `faceHead`/
+            // `face` drive `GetHairSettings` (`:16905-16912`).
+            self.update_visible_face_accessory();
         }
         // `:35947-35949`: `PlayerFrame` re-derives the fast-run footstep cue
         // every frame — the default is the legacy Run (17, style -1, cooldown
@@ -36211,6 +36297,61 @@ mod tests {
         p.update(&w, PlayerInput::default());
         assert_eq!(p.neck, 2, "the vanity neck shows");
         assert!(p.c_neck != 0 && p.c_neck != dyed, "the vanity dye overrides");
+    }
+
+    /// f6-mounts-p2 — `UpdateItemDye`'s wingSlot arm (`Player.cs:9721-9724`)
+    /// stamps `cWings`; the `:9622-9631` hidden-slot early return EXEMPTS the
+    /// wing arm, so a hidden functional wing keeps its dye, and the vanity
+    /// slot's dye overrides.
+    #[test]
+    fn f6m_cwings_follows_the_worn_wings_dye() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        // 1866 = Wings 22 (the Angel Wings family, `wing_slot`).
+        p.equipped[4] = 1866;
+        p.dye_slots[4] = 1007; // Red Dye
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.wings_logic, 22);
+        let dyed = p.c_wings;
+        assert_ne!(dyed, 0, "the worn wing's dye stamps cWings (:9723)");
+        // The hidden functional slot still stamps the wing dye.
+        p.hide_visible_accessory[4] = true;
+        p.update(&w, PlayerInput::default());
+        assert_ne!(p.c_wings, 0, "the wing arm bypasses the hide gate (:9622)");
+        assert_eq!(p.c_wings, dyed);
+        // The vanity wing's dye overrides.
+        p.hide_visible_accessory[4] = false;
+        p.equipped[4] = 0;
+        p.equipped[14] = 1871; // Wings 23
+        p.dye_slots[4] = 1015; // Blue Dye on the vanity slot
+        p.update(&w, PlayerInput::default());
+        // The vanity wing is a visual-only slot (`wings_logic` tracks the
+        // functional equip), but its dye still stamps `cWings`.
+        assert_ne!(p.c_wings, 0);
+        assert_ne!(p.c_wings, dyed, "the vanity dye overrides");
+    }
+
+    /// f6-mounts-p2 — `UpdateVisibleAccessory`'s face split
+    /// (`Player.cs:36931-36949`): a face-head-layer item fills `faceHead`,
+    /// the rest fill `face`; `GetHairSettings` reads both (`:16905-16912`).
+    #[test]
+    fn f6m_visible_face_accessories_split_face_and_face_head() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        // 1861 ArcticDivingGear -> face 2.
+        p.equipped[3] = 1861;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.face, 2);
+        assert_eq!(p.face_head, -1);
+        // 3999 LavaSkull -> faceHead 10 (`ArmorIDs.cs:2359`).
+        p.equipped[3] = 3999;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.face_head, 10);
+        assert_eq!(p.face, -1);
+        // The hidden functional slot drops both.
+        p.hide_visible_accessory[3] = true;
+        p.update(&w, PlayerInput::default());
+        assert_eq!((p.face, p.face_head), (-1, -1));
     }
 
     // -- S1-P-i41: mount item use + data witnesses ---------------------------

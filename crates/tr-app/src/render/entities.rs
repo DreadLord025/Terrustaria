@@ -103,6 +103,13 @@ pub(crate) struct PlayerAssets {
     /// (`frontTexture`) of the ground + hover/flyer + cart sets.
     pub(crate) mount_back: [Option<BgTex>; crate::mount::MOUNT_COUNT],
     pub(crate) mount_front: [Option<BgTex>; crate::mount::MOUNT_COUNT],
+    /// `MountData.backTextureExtra` (`Mount.cs:135`): the drawType-1 second
+    /// back strip (the Bee's `Mount_BeeWings`, the Golf cart's `Extra_96`).
+    pub(crate) mount_back_extra: [Option<BgTex>; crate::mount::MOUNT_COUNT],
+    /// `MountData.frontTextureExtra` (`Mount.cs:143`): the drawType-3 front
+    /// strip (the Wolf's `Extra_254`, Rudolph's `Rudolph_2`, the Scutlix eye
+    /// glow, the Santank turret, the Velociraptor's `Extra_272`).
+    pub(crate) mount_front_extra: [Option<BgTex>; crate::mount::MOUNT_COUNT],
     /// W4-f50 deviation 3 — `TextureAssets.Beetle` (`Images/BeetleOrb`,
     /// `AssetInitializer.cs:578`): the Beetle orb's 3-frame wing sheet
     /// (`DrawPlayer_37_BeetleBuff`, `PlayerDrawLayers.cs:4007-4031`).
@@ -144,6 +151,8 @@ impl Default for PlayerAssets {
             acc_neck: [None; 15],
             mount_back: [None; crate::mount::MOUNT_COUNT],
             mount_front: [None; crate::mount::MOUNT_COUNT],
+            mount_back_extra: [None; crate::mount::MOUNT_COUNT],
+            mount_front_extra: [None; crate::mount::MOUNT_COUNT],
             beetle_orb: None,
             acc_shield: [None; 13],
         }
@@ -258,6 +267,26 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
                     None
                 } else {
                     sky_tex(atlas, row.front_sheet, None)
+                }
+            })
+        }),
+        // `Mount.Draw` drawType 1/3: the second back/front strips
+        // (`Mount.cs:5516/5528`), resolved by the rows' own sheet names.
+        mount_back_extra: std::array::from_fn(|i| {
+            crate::mount::MOUNTS.get(i).and_then(|row| {
+                if row.back_extra_sheet.is_empty() {
+                    None
+                } else {
+                    sky_tex(atlas, row.back_extra_sheet, None)
+                }
+            })
+        }),
+        mount_front_extra: std::array::from_fn(|i| {
+            crate::mount::MOUNTS.get(i).and_then(|row| {
+                if row.front_extra_sheet.is_empty() {
+                    None
+                } else {
+                    sky_tex(atlas, row.front_extra_sheet, None)
                 }
             })
         }),
@@ -3813,6 +3842,8 @@ pub(crate) fn player_draw_layers(
         // W4-d115 wiring round — the Acc_Neck layer's inputs: the sim's
         // `update_visible_neck_accessory` re-derives both per tick.
         neck: player.neck,
+        face: player.face,
+        face_head: player.face_head,
         c_neck: player.c_neck,
         // The live `Player.compositeFrontArm`/`compositeBackArm`
         // (`Player.cs:1906`) — the sim assigns them per `useStyle`/`holdStyle`
@@ -3829,6 +3860,7 @@ pub(crate) fn player_draw_layers(
                 .map(|d| super::player_layers::MountDraw {
                     id: d.id,
                     frame: player.mount.frame(),
+                    frame_extra: player.mount.frame_extra(),
                     player_offset: player.mount.player_offset(),
                     is_idle: player.mount.is_at_idle(),
                 })
@@ -3841,6 +3873,7 @@ pub(crate) fn player_draw_layers(
         c_body: player.c_body,
         c_legs: player.c_legs,
         c_mount: player.c_mount,
+        c_wings: player.c_wings,
         sitting: player.sitting,
         seat_y_offset,
         sleeping: player.sleeping,

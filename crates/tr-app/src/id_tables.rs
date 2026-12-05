@@ -1817,6 +1817,90 @@ pub fn item_neck_slot(kind: u16) -> i32 {
         .map_or(-1, |&(_, s)| s)
 }
 
+/// `Item.faceSlot` assignments (`Item.cs:3765..:44234`) — the eighteen
+/// accessory face slots the port derives `Player.face`/`Player.faceHead`
+/// from. The C# default is −1 (`Item.cs:227`).
+///
+/// * 223 NaturesGift → 1, 208 JungleRose → 8, 193 ObsidianSkull → 12,
+/// * 394 DivingGear → 4, 888 Blindfold → 5, 1323 ObsidianRose → 6,
+/// * 1860 JellyfishDivingGear → 3, 1861 ArcticDivingGear → 2,
+/// * 3991 ArcaneFlower → 9, 3999 LavaSkull → 10, 4003 MoltenSkullRose → 11,
+/// * 4004 ObsidianSkullRose → 13, 4409 SpectreGoggles → 14,
+/// * 5100 BoneHelm → 19, 5354 ReflectiveShades → 20,
+/// * 5452 JimsDroneVisor → 21, 5596 WeldingMask → 22, 5628 ChippysHeadband → 23.
+pub const ITEM_FACE_SLOT: &[(u16, i32)] = &[
+    (193, 12),
+    (208, 8),
+    (223, 1),
+    (394, 4),
+    (888, 5),
+    (1323, 6),
+    (1860, 3),
+    (1861, 2),
+    (3991, 9),
+    (3999, 10),
+    (4003, 11),
+    (4004, 13),
+    (4409, 14),
+    (5100, 19),
+    (5354, 20),
+    (5452, 21),
+    (5596, 22),
+    (5628, 23),
+];
+
+/// `Item.faceSlot` for an item kind — −1 when the item has no face visual.
+pub fn item_face_slot(kind: u16) -> i32 {
+    ITEM_FACE_SLOT
+        .iter()
+        .find(|&&(k, _)| k == kind)
+        .map_or(-1, |&(_, s)| s)
+}
+
+/// `ArmorIDs.Face.Sets.PreventHairDraw` (`ArmorIDs.cs:2354`):
+/// `CreateBoolSet(false, 2, 3, 4, 19)`. A worn face item in one of these
+/// slots hides the hair (`GetHairSettings` `Player.cs:16905-16908`).
+pub const FACE_PREVENT_HAIR_DRAW: [i32; 4] = [2, 3, 4, 19];
+
+/// `ArmorIDs.Face.Sets.DrawInFaceHeadLayer` (`ArmorIDs.cs:2359`):
+/// `CreateBoolSet(false, 12, 10, 13, 11)`. These face slots fill
+/// `Player.faceHead` instead of `Player.face` (`Player.cs:36933-36935`);
+/// a non-zero `faceHead` hides the hair under any head armor
+/// (`GetHairSettings` `:16909-16912`).
+pub const FACE_DRAW_IN_FACE_HEAD_LAYER: [i32; 4] = [10, 11, 12, 13];
+
+/// `ArmorIDs.Face.Sets.DrawInFaceMaskLayer` (`ArmorIDs.cs:2357`).
+const FACE_DRAW_IN_FACE_MASK_LAYER: [i32; 1] = [22];
+
+/// `ArmorIDs.Face.Sets.DrawInFaceFlowerLayer` (`ArmorIDs.cs:2358`).
+const FACE_DRAW_IN_FACE_FLOWER_LAYER: [i32; 4] = [1, 6, 8, 9];
+
+/// The `face`/`faceHead` split of `Player.UpdateVisibleAccessory`
+/// (`Player.cs:36931-36949`): a face slot in the face-head layer fills
+/// `faceHead`; the mask and flower layers fill their own fields (not
+/// modelled); every other slot fills `face`.
+pub fn face_slot_layer(slot: i32) -> FaceSlotLayer {
+    if FACE_DRAW_IN_FACE_HEAD_LAYER.contains(&slot) {
+        FaceSlotLayer::FaceHead
+    } else if FACE_DRAW_IN_FACE_MASK_LAYER.contains(&slot) {
+        FaceSlotLayer::FaceMask
+    } else if FACE_DRAW_IN_FACE_FLOWER_LAYER.contains(&slot) {
+        FaceSlotLayer::FaceFlower
+    } else {
+        FaceSlotLayer::Face
+    }
+}
+
+/// Which `Player.*face*` field an `ArmorIDs.Face` slot fills
+/// (`Player.cs:36931-36949`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaceSlotLayer {
+    Face,
+    FaceHead,
+    FaceMask,
+    FaceFlower,
+}
+
 /// `ArmorIDs.Face` — `(face_id, const name)` verbatim.
 pub const ARMOR_FACE: &[(i32, &str)] = &[
     (1, "NaturesGift"),
@@ -1940,6 +2024,40 @@ pub fn player_item_slot_count() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// f6-mounts-p2 — the `Item.faceSlot` census (`Item.cs:3765..:44234`):
+    /// all eighteen assignments, the `PreventHairDraw` membership
+    /// (`ArmorIDs.cs:2354`) and the face-head split driving
+    /// `GetHairSettings` (`Player.cs:16905-16912`).
+    #[test]
+    fn f6m_the_face_slot_table_and_hair_sets_match_the_csharp() {
+        assert_eq!(ITEM_FACE_SLOT.len(), 18, "the eighteen faceSlot assignments");
+        let mut slots: Vec<i32> = ITEM_FACE_SLOT.iter().map(|&(_, s)| s).collect();
+        slots.sort_unstable();
+        let mut expect: Vec<i32> = (1..24).collect();
+        expect.retain(|s| !matches!(s, 7 | 15 | 16 | 17 | 18 | 24));
+        // The named slots 1..23 minus the five with no faceSlot assignment
+        // (AngelHalo 7 / the alt skulls 15..18 were never assigned).
+        assert_eq!(slots, expect, "the assigned ArmorIDs.Face slots");
+        assert_eq!(item_face_slot(394), 4, "DivingGear");
+        assert_eq!(item_face_slot(5100), 19, "BoneHelm");
+        assert_eq!(item_face_slot(3999), 10, "LavaSkull -> faceHead");
+        assert_eq!(item_face_slot(5628), 23, "ChippysHeadband");
+        assert_eq!(item_face_slot(0), -1);
+        // `PreventHairDraw = {2,3,4,19}` (`ArmorIDs.cs:2354`).
+        assert_eq!(FACE_PREVENT_HAIR_DRAW, [2, 3, 4, 19]);
+        // The face-head layer = {10,11,12,13} (`:2359`); the mask/flower
+        // slots leave `face` unset (they fill their own fields).
+        assert_eq!(FACE_DRAW_IN_FACE_HEAD_LAYER, [10, 11, 12, 13]);
+        assert_eq!(face_slot_layer(12), FaceSlotLayer::FaceHead);
+        assert_eq!(face_slot_layer(22), FaceSlotLayer::FaceMask);
+        assert_eq!(face_slot_layer(9), FaceSlotLayer::FaceFlower);
+        assert_eq!(face_slot_layer(4), FaceSlotLayer::Face);
+        for &(kind, _) in ITEM_FACE_SLOT {
+            let d = crate::registry::get(kind).unwrap_or_else(|| panic!("item {kind}"));
+            assert!(d.accessory, "item {kind} is an accessory");
+        }
+    }
 
     /// S1-F-6 — the walks' coverage: dust carries the C#'s 196 named
     /// constants (the file's own gaps — 7, the 19..22 band, 24..28 — stay

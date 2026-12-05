@@ -59,9 +59,9 @@ pub(crate) fn visible_armor_kinds(
 }
 
 /// `Player.GetHairSettings` (`Player.cs:16788-16919`): the five hair booleans
-/// the head/back-hair layers read. `hideHair` also flips on a face item /
-/// face-head (`:16905-16912`) — the port has no face accessories yet, so those
-/// arms stay false here.
+/// the head/back-hair layers read. `hideHair` also flips on a
+/// `PreventHairDraw` face accessory (`:16905-16908`, slots 2/3/4/19) and on
+/// any non-zero `faceHead` while a head slot is worn (`:16909-16912`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HairSettings {
     pub(crate) full_hair: bool,
@@ -103,14 +103,25 @@ pub(crate) fn back_hair_draw(hair: i32) -> bool {
         && hair < 116
 }
 
-/// `Player.GetHairSettings` (`Player.cs:16788-16919`).
-pub(crate) fn hair_settings(head_armor: i16, hair: i32) -> HairSettings {
+/// `Player.GetHairSettings` (`Player.cs:16788-16919`). `face`/`face_head` are
+/// the worn face accessory's `ArmorIDs.Face` slot and its face-head twin
+/// (`Player.cs:1688/1696`); both are −1 when none is worn.
+pub(crate) fn hair_settings(head_armor: i16, face: i16, face_head: i16, hair: i32) -> HairSettings {
     let mut out = HairSettings::default();
     match head_armor {
         0 | 259 => out.draws_back_hair_without_headgear = true,
         h if FULL_HAIR.contains(&h) => out.full_hair = true,
         h if HAT_HAIR.contains(&h) => out.hat_hair = true,
         _ => {}
+    }
+    // `:16905-16908`: `face > -1 && PreventHairDraw[face]` hides the hair.
+    if face > -1 && crate::id_tables::FACE_PREVENT_HAIR_DRAW.contains(&(face as i32)) {
+        out.hide_hair = true;
+    }
+    // `:16909-16912`: any face-head item hides the hair unless `head == 0`
+    // (the port's head slot 0 is the Familiar Wig's, `Player.cs` slot 0).
+    if face_head > -1 && head_armor != 0 {
+        out.hide_hair = true;
     }
     out.back_hair_draw = back_hair_draw(hair);
     out
@@ -252,6 +263,11 @@ pub(crate) fn composite_pivot(is_back: bool, dir: f32) -> [f32; 2] {
 pub(crate) struct MountDraw {
     pub(crate) id: i32,
     pub(crate) frame: i32,
+    /// `Mount._frameExtra` (`Mount.cs:5252` etc.): the second animation band
+    /// the extra strips read (Scutlix eyes 6..10, the Bee wings, the
+    /// Santank turret, the golf/mole cart extras, and the Wolf/Velociraptor
+    /// `drawType 3` overrides, `Mount.cs:5571-5685`).
+    pub(crate) frame_extra: i32,
     pub(crate) player_offset: i32,
     /// `Mount.IsAtIdle` (:594-608) — Rudolph hides its front strip while
     /// idle (`Mount.cs:5520-5523`).
@@ -341,6 +357,13 @@ pub(crate) struct PlayerCompositeState {
     /// `DrawPlayer_20_NeckAcc` gates `0 < neck < 15`
     /// (`PlayerDrawLayers.cs:2028`).
     pub(crate) neck: i32,
+    /// `Player.face` (`Player.cs:1688`) — the worn face accessory's
+    /// `ArmorIDs.Face` slot (−1 = none); `GetHairSettings` hides the hair
+    /// for `PreventHairDraw` slots (`:16905-16908`).
+    pub(crate) face: i16,
+    /// `Player.faceHead` (`Player.cs:1696`) — the face-head-layer slot
+    /// (−1 = none); hides the hair under any head armor (`:16909-16912`).
+    pub(crate) face_head: i16,
     /// `Player.cNeck` — the neck layer's dye shader (0 = plain).
     pub(crate) c_neck: u32,
     /// `Player.compositeFrontArm` (`Player.cs:1906`).
@@ -355,6 +378,9 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) c_body: u32,
     pub(crate) c_legs: u32,
     pub(crate) c_mount: u32,
+    /// `Player.cWings` — the worn wing's dye shader (`Player.cs:9721-9724`).
+    /// `apply_dye` stamps it onto the [`PlayerPart::Wings`] strips.
+    pub(crate) c_wings: u32,
     /// `PlayerSittingHelper.isSitting` (`PlayerSittingHelper.cs:18`) — the
     /// legs re-slice and the torso drop switch on it.
     pub(crate) sitting: bool,
@@ -560,6 +586,28 @@ pub(crate) fn composite_preview_cells(
 /// overrides (`359-365`) are out of scope.
 pub(crate) fn weapon_draw_order() -> WeaponDrawOrder {
     WeaponDrawOrder::BehindFrontArm
+}
+
+/// `PlayerDrawSet.AdjustmentsFor*Mount` (`PlayerDrawSet.cs:1819-1908`): the
+/// ride overrides the default weapon slot. The wolf (52), rat (55), bat (56)
+/// and pixie (61) put the item behind the back arm; the velociraptor (54)
+/// keeps the default front-arm slot except during the useStyle-8 throw
+/// (`:1884-1888`). Every other mount keeps `PlayerDrawSet.cs:358`.
+pub(crate) fn weapon_draw_order_for(s: &PlayerCompositeState) -> WeaponDrawOrder {
+    let Some(m) = s.mount else {
+        return weapon_draw_order();
+    };
+    match m.id {
+        52 | 55 | 56 | 61 => WeaponDrawOrder::BehindBackArm,
+        54 => {
+            if s.use_style == 8 && s.swing > 0.0 {
+                WeaponDrawOrder::OverFrontArm
+            } else {
+                WeaponDrawOrder::BehindFrontArm
+            }
+        }
+        _ => weapon_draw_order(),
+    }
 }
 
 /// UV of one 40x56 frame in a player part strip.
@@ -1405,7 +1453,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `01_BackHair` strip behind the body). `GetHairSettings` decides which
     // strip: `PlayerHair` for `fullHair`/no headgear, the ALT strip for
     // `hatHair` (`PlayerDrawLayers.cs:2085-2109/2357-2362`).
-    let hs = hair_settings(s.head_armor, s.hair_style);
+    let hs = hair_settings(s.head_armor, s.face, s.face_head, s.hair_style);
     // `TextureAssets.PlayerHair[hair]` (`AssetInitializer.cs:155-158`): the
     // live hair style selects the strip; `a.hair` is the style-0 fallback
     // (and the fixture stand-in).
@@ -2323,6 +2371,218 @@ fn draw_player_item_pos(item_type: i32, w: f32, h: f32) -> [f32; 2] {
     [num, y]
 }
 
+/// `ItemID.Sets.Yoyo` (`ItemID.cs:1352`).
+const YOYO_ITEMS: [i32; 21] = [
+    3262, 3278, 3279, 3280, 3281, 3282, 3283, 3284, 3285, 3286, 3287, 3288, 3289, 3290, 3291, 3292,
+    3315, 3316, 3317, 3389, 5294,
+];
+
+/// `ItemID.Sets.IsAKite` (`ItemID.cs:411`).
+const KITE_ITEMS: [i32; 24] = [
+    4367, 4368, 4369, 4370, 4371, 4379, 4610, 4611, 4612, 4613, 4648, 4649, 4650, 4651, 4669, 4670,
+    4671, 4674, 4675, 4676, 4677, 4681, 4683, 4684,
+];
+
+fn is_yoyo_item(kind: i32) -> bool {
+    YOYO_ITEMS.contains(&kind)
+}
+
+fn is_kite_item(kind: i32) -> bool {
+    KITE_ITEMS.contains(&kind)
+}
+
+fn item_fishing_pole(kind: i32) -> i32 {
+    crate::registry::get(kind as u16).map_or(0, |d| d.fishing_pole)
+}
+
+/// `Player.ApplyItemPositionOffsetFromMount` (`Player.cs:51385-51541`): the
+/// velociraptor (54) item nudge. `pos` is the `ItemLocation` built from the
+/// PRE-`VisualPositionOffset` `Position` (the caller already removed the
+/// horizontal visual shift); the per-useStyle/holdStyle table adds the
+/// mount-specific `zero`.
+fn apply_item_position_offset_from_mount(
+    s: &PlayerCompositeState,
+    dir: f32,
+    pos: [f32; 2],
+) -> [f32; 2] {
+    let anim = s.swing > 0.0;
+    let hold = !anim && s.hold_style > 0;
+    if !anim && !hold {
+        return pos;
+    }
+    let row = s.body_frame as i32;
+    let use_style = s.use_style as i32;
+    let fishing = item_fishing_pole(s.item_type) != 0;
+    let mut zero = [0.0f32, 0.0];
+    let add = |zero: &mut [f32; 2], x: f32, y: f32| {
+        zero[0] += x;
+        zero[1] += y;
+    };
+    if use_style == 2 {
+        // `:51416-51426`.
+        add(
+            &mut zero,
+            dir * if anim { 7.0 } else { 3.0 },
+            if anim { -4.0 } else { 2.0 },
+        );
+    } else if fishing {
+        // `:51427-51430`: the fishing pole's −2 x.
+        add(&mut zero, dir * -2.0, 0.0);
+    } else if use_style == 9 {
+        // `:51431-51441`.
+        add(
+            &mut zero,
+            dir * if anim { 14.0 } else { 3.0 },
+            if anim { -10.0 } else { 2.0 },
+        );
+    } else if use_style == 11 {
+        // `:51442-51452`.
+        add(&mut zero, dir * if anim { 4.0 } else { 1.0 }, 0.0);
+    } else if use_style == 8 {
+        // `:51453-51456`.
+        add(&mut zero, dir * 6.0, 0.0);
+    } else if use_style == 14 {
+        // `:51457-51467`.
+        add(
+            &mut zero,
+            dir * if anim { -6.0 } else { -10.0 },
+            if anim { 6.0 } else { 10.0 },
+        );
+    } else if is_kite_item(s.item_type) {
+        // `:51468-51471`.
+        add(&mut zero, dir * 4.0, -4.0);
+    } else if s.hold_style == 5 {
+        // `:51472-51475`.
+        add(&mut zero, dir * 6.0, 0.0);
+    } else if s.hold_style == 1 && !anim {
+        // `:51476-51479`.
+        add(&mut zero, dir * 1.0, 4.0);
+    } else if s.hold_style == 2 {
+        // `:51480-51490`: the 186 swing rotates (−4, 0) about the centre.
+        if anim && s.item_type == 186 {
+            let centre = [s.origin[0] + 20.0, s.origin[1] + 31.0];
+            let angle = (pos[1] - centre[1]).atan2(pos[0] - centre[0]);
+            let v = crate::bow_launch::rotated_by(Vec2::new(-4.0, 0.0), angle as f64);
+            zero[0] += v.x;
+            zero[1] += v.y;
+        } else {
+            add(&mut zero, dir * 6.0, 0.0);
+        }
+    } else if is_yoyo_item(s.item_type) {
+        // `:51491-51505`.
+        match row {
+            2 => add(&mut zero, dir * 10.0, -10.0),
+            3 => add(&mut zero, dir * 8.0, 0.0),
+            4 => add(&mut zero, dir * 2.0, 2.0),
+            _ => {}
+        }
+    } else if s.item_type == 3542 {
+        // `:51506-51520`.
+        match row {
+            2 => add(&mut zero, dir * -10.0, 0.0),
+            3 | 4 => add(&mut zero, dir * 10.0, 0.0),
+            _ => {}
+        }
+    } else if use_style == 5 {
+        // `:51521-51524`.
+        add(&mut zero, dir * 4.0, 0.0);
+    } else {
+        // `:51525-51539`: the body-row arm.
+        match row {
+            1 => add(&mut zero, dir * 1.0, -1.0),
+            2 => add(&mut zero, dir * 4.0, 2.0),
+            3 => add(&mut zero, dir * 2.0, 0.0),
+            _ => {}
+        }
+    }
+    [pos[0] + zero[0], pos[1] + zero[1]]
+}
+
+/// `PlayerDrawSet.AdjustmentsForWolfMount`'s `ItemLocation` block
+/// (`PlayerDrawSet.cs:1819-1875`): the wolf (52) re-anchors the item to
+/// `Position + (10 + direction*14, 12)` (`vector2`) or nudges the base
+/// `ItemLocation`. `item_loc` is the pre-`VisualPositionOffset` `ItemLocation`
+/// (the caller removed the −10·direction visual shift).
+fn adjustments_for_wolf_mount(
+    s: &PlayerCompositeState,
+    dir: f32,
+    item_loc: [f32; 2],
+) -> [f32; 2] {
+    let Some(m) = s.mount else {
+        return item_loc;
+    };
+    let row = match crate::mount::mount_data(m.id) {
+        Some(r) => r,
+        None => return item_loc,
+    };
+    // `Position` (the pre-visual draw top-left): the port's `origin` is
+    // `player.x − 10 + visual_x`, so recover `player.x` and `player.y`.
+    let visual_x = mount_visual_offset_x(m.id, s.facing);
+    let pos_x = s.origin[0] + 10.0 - visual_x;
+    let pos_y = s.origin[1] + 10.0 - row.height_boost as f32 + m.player_offset as f32;
+    // `:1823-1824`: `vector = (10 + direction*14, 12)`, `vector2 = Position + vector`.
+    let vector2 = [pos_x + 10.0 + dir * 14.0, pos_y + 12.0 + s.gfx_off_y];
+    let anim = s.swing > 0.0;
+    let use_style = s.use_style as i32;
+    let fishing = item_fishing_pole(s.item_type) != 0;
+    let mut loc = item_loc;
+    if use_style == 2 {
+        // `:1837-1840`.
+        loc[0] += dir * 14.0;
+        loc[1] -= 4.0;
+    } else if !fishing {
+        if use_style == 9 {
+            // `:1843-1846`.
+            loc[0] += dir * if anim { 18.0 } else { 14.0 };
+            loc[1] += if anim { -4.0 } else { -18.0 };
+        } else if s.hold_style == 5 {
+            // `:1847-1850`.
+            loc[0] += dir * 17.0;
+            loc[1] -= 8.0;
+        } else if s.hold_style == 1 && !anim {
+            // `:1851-1854`.
+            loc[0] += dir * 14.0;
+            loc[1] -= 6.0;
+        } else if s.hold_style == 2 && !anim {
+            // `:1855-1858`.
+            loc[0] += dir * 17.0;
+            loc[1] += 4.0;
+        } else if use_style == 8 {
+            // `:1859-1862`.
+            loc = [vector2[0] + dir * 12.0, vector2[1] + 2.0];
+        } else if use_style == 14 {
+            // `:1863-1866`.
+            loc[0] += dir * 5.0;
+            loc[1] -= 2.0;
+        } else if use_style == 5 {
+            // `:1867-1870`: the C# arm also fires for a drawn projectile;
+            // the port's stand-in is the useStyle-5 bow.
+            loc[0] += dir * 4.0;
+            loc[1] -= 4.0;
+        } else {
+            // `:1871-1874`.
+            loc = vector2;
+        }
+    }
+    loc
+}
+
+/// The ride's `ItemLocation` adjustments: both functions are applied by
+/// `PlayerDrawSet` on the PRE-`VisualPositionOffset` item anchor (the C#
+/// builds `ItemLocation` at `:368` before the mount shifts the `Position`).
+fn mount_item_anchor_adjust(s: &PlayerCompositeState, dir: f32, anchor: [f32; 2]) -> [f32; 2] {
+    let Some(m) = s.mount else {
+        return anchor;
+    };
+    let visual_x = mount_visual_offset_x(m.id, s.facing);
+    let item_loc = [anchor[0] - visual_x, anchor[1]];
+    match m.id {
+        52 => adjustments_for_wolf_mount(s, dir, item_loc),
+        54 => apply_item_position_offset_from_mount(s, dir, item_loc),
+        _ => item_loc,
+    }
+}
+
 pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     // Guards of the original (`:3077-3092`), flattened to guard clauses: the
     // swing uses the item, the rest hold keeps `holdStyle != 0` items visible.
@@ -2367,6 +2627,9 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
         rotation = rot;
         anchor = [loc[0], loc[1] + s.gfx_off_y];
     }
+    // `PlayerDrawSet.cs:368` + `:392-412`: `ItemLocation` is built BEFORE the
+    // mount `VisualPositionOffset` and the wolf/velociraptor adjustments.
+    anchor = mount_item_anchor_adjust(s, dir, anchor);
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
     match s.use_style {
@@ -2473,39 +2736,161 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     }]
 }
 
-/// The mount sprite (`Mount.Draw` `Mount.cs:5501-5735`): one vertical-strip
-/// frame, `frameH = textureHeight / totalFrames`, the drawn band cropped by
-/// the vanilla `Height -= 2` (`:5722`). The frame center lands at
+/// `Mount.Draw`'s per-type `drawType 3` frame override — the Wolf (`52`,
+/// `Mount.cs:5613-5641`): while using an item the extra strip follows the
+/// body row (clamped 1..4), with the `useStyle 13` / row-3 / row-0 fallback
+/// to `_frame` and the `useStyle 12` half-swing pin to frame 3.
+fn wolf_extra_frame(s: &PlayerCompositeState, frame: i32) -> i32 {
+    if s.swing <= 0.0 {
+        return frame;
+    }
+    let row = s.body_frame as i32;
+    let use_style = s.use_style as i32;
+    let mut num3 = row.clamp(1, 4);
+    if num3 == 3 || row == 0 || use_style == 13 {
+        num3 = frame;
+    }
+    if use_style == 12 && s.swing > 0.5 {
+        num3 = 3;
+    }
+    num3
+}
+
+/// `Mount.Draw`'s per-type `drawType 3` frame override — the Velociraptor
+/// (`54`, `Mount.cs:5642-5685`): body-row band while using, the `useStyle`
+/// 12/8/11 -> 3 and 2/9/4/14 -> 2 pins, else the holdStyle 1/6 -> 3 and
+/// 2 -> 2 rest bands.
+fn velociraptor_extra_frame(s: &PlayerCompositeState, frame: i32) -> i32 {
+    if s.swing <= 0.0 {
+        return match s.hold_style {
+            1 | 6 => 3,
+            2 => 2,
+            _ => frame,
+        };
+    }
+    let row = s.body_frame as i32;
+    let use_style = s.use_style as i32;
+    let mut num3 = row.clamp(1, 4);
+    if use_style == 12 && s.swing > 0.5 {
+        num3 = 3;
+    }
+    if matches!(use_style, 2 | 9 | 4 | 14) {
+        num3 = 2;
+    }
+    if matches!(use_style, 8 | 11) {
+        num3 = 3;
+    }
+    num3
+}
+
+/// The `num3` the drawType's rect samples (`Mount.cs:5562-5716`): the four
+/// passes (0/1/2/3) pick `_frame` or `_frameExtra` per mount type.
+fn mount_frame_index(s: &PlayerCompositeState, m: MountDraw, draw_type: u8) -> i32 {
+    let f = m.frame;
+    let fe = m.frame_extra;
+    match m.id {
+        // `:5571-5578`: Scutlix — the eyes/eye-glow ride `_frameExtra`.
+        9 => match draw_type {
+            0 => f,
+            2 | 3 => fe,
+            _ => 0,
+        },
+        // `:5580-5587`: Santank.
+        46 => match draw_type {
+            2 => f,
+            3 => fe,
+            _ => 0,
+        },
+        // `:5588-5595`: Bee — the wings strip rides `_frameExtra`.
+        5 => match draw_type {
+            0 => f,
+            1 => fe,
+            _ => 0,
+        },
+        // `:5596-5612`: Golf cart.
+        17 => match draw_type {
+            0 => f,
+            1 => fe,
+            _ => 0,
+        },
+        // `:5686-5702`: Digging Molecart.
+        39 => match draw_type {
+            2 => f,
+            3 => fe,
+            _ => 0,
+        },
+        // `:5568-5570`: the Witch Broom's only band.
+        23 => f,
+        52 => {
+            if draw_type == 3 {
+                wolf_extra_frame(s, f)
+            } else {
+                f
+            }
+        }
+        54 => {
+            if draw_type == 3 {
+                velociraptor_extra_frame(s, f)
+            } else {
+                f
+            }
+        }
+        // `:5703-5715`: Chillet family (plus petting), default `_frame`.
+        62 | 63 | 64 | 65 => f,
+        _ => f,
+    }
+}
+
+/// The per-drawType frame count (`num4`): the C# overrides 17 -> 4 and the
+/// Molecart's front extra -> 6 (`Mount.cs:5596-5612`, `:5686-5702`); every
+/// other pass uses `MountData.totalFrames`.
+fn mount_frame_count(row: &crate::mount::MountData, id: i32, draw_type: u8) -> i32 {
+    match id {
+        17 => 4,
+        39 => {
+            if draw_type == 3 {
+                6
+            } else {
+                3
+            }
+        }
+        _ => row.total_frames.max(1),
+    }
+}
+
+/// One of the four mount passes (`Mount.Draw` `Mount.cs:5501-5735`): a
+/// vertical-strip frame, `frameH = textureHeight / num4`, the drawn band
+/// cropped by the vanilla `Height -= 2` (`:5722`). The frame center lands at
 /// `player.center + (xOffset * direction, yOffset + PlayerOffset)`
-/// (`:5554-5561`, origin `:622`).
-fn mount_layer(s: &PlayerCompositeState, a: &PlayerAssets, front: bool) -> Option<LayerSprite> {
+/// (`:5554-5561`, origin `:622`). Draw types: 0 back, 1 back extra, 2 front,
+/// 3 front extra (`:5509-5535`); the extra strips carry the Wolf's
+/// `Extra_254`, the Scutlix eye glow, the Bee wings and the Santank turret.
+fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Option<LayerSprite> {
     let m = s.mount?;
     let idx = crate::mount::mount_index(m.id)?;
     let row = crate::mount::mount_data(m.id)?;
-    let tex = if front {
-        &a.mount_front[idx]
-    } else {
-        &a.mount_back[idx]
-    }
-    .as_ref()?;
     // An empty sheet name is the C# `Asset<Texture2D>.Empty` default — the
     // drawType draws nothing (`Mount.cs:5509-5535`).
-    let sheet = if front {
-        row.front_sheet
-    } else {
-        row.back_sheet
+    let (tex_slot, sheet): (&Option<BgTex>, &str) = match draw_type {
+        0 => (&a.mount_back[idx], row.back_sheet),
+        1 => (&a.mount_back_extra[idx], row.back_extra_sheet),
+        2 => (&a.mount_front[idx], row.front_sheet),
+        _ => (&a.mount_front_extra[idx], row.front_extra_sheet),
     };
     if sheet.is_empty() {
         return None;
     }
-    // `:5520-5523`: Rudolph hides the front strip while idle.
-    if front && m.id == 0 && m.is_idle {
+    let tex = tex_slot.as_ref()?;
+    // `:5520-5523`: Rudolph hides its FRONT strip (drawType 2) while idle;
+    // the front extra (drawType 3) still draws.
+    if draw_type == 2 && m.id == 0 && m.is_idle {
         return None;
     }
-    let frame_h = tex.h / row.total_frames.max(1) as f32;
+    let frames = mount_frame_count(row, m.id, draw_type);
+    let frame_h = tex.h / frames as f32;
     let band_h = frame_h - 2.0;
-    let frame = (m.frame.max(0) as f32).min((row.total_frames.max(1) - 1) as f32);
-    let dv = (tex.uv[3] - tex.uv[1]) / row.total_frames.max(1) as f32;
+    let frame = (mount_frame_index(s, m, draw_type).max(0) as f32).min((frames - 1) as f32);
+    let dv = (tex.uv[3] - tex.uv[1]) / frames as f32;
     let v0 = tex.uv[1] + dv * frame;
     let uv = [
         tex.uv[0],
@@ -2528,15 +2913,27 @@ fn mount_layer(s: &PlayerCompositeState, a: &PlayerAssets, front: bool) -> Optio
         + m.player_offset as f32
         + s.gfx_off_y;
     let pos = [cx - tex.w / 2.0, cy - frame_h / 2.0];
+    // `Mount.cs:5723-5730`: Rudolph's `drawType 3` uses `Color.White`.
+    let color = if m.id == 0 && draw_type == 3 {
+        [1.0, 1.0, 1.0]
+    } else {
+        [s.light[0], s.light[1], s.light[2]]
+    };
     Some(LayerSprite {
         part: PlayerPart::Mount,
         pos,
         size: [tex.w, band_h],
         uv: flip_uv(uv, dir < 0.0),
-        color: [s.light[0], s.light[1], s.light[2], 1.0],
+        color: [color[0], color[1], color[2], 1.0],
         rotation: 0.0,
         dye: 0,
     })
+}
+
+/// The back (drawType 0) / front (drawType 2) pass — the wrapper the tests
+/// and the body order share; the extra passes go through [`mount_strip`].
+fn mount_layer(s: &PlayerCompositeState, a: &PlayerAssets, front: bool) -> Option<LayerSprite> {
+    mount_strip(s, a, if front { 2 } else { 0 })
 }
 
 /// The per-layer dye assignment (`DrawData.shader`'s sources): the helmet
@@ -2556,6 +2953,9 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::Pants => s.c_legs,
             PlayerPart::NeckAcc => s.c_neck,
             PlayerPart::Mount => s.c_mount,
+            // `DrawPlayer_09_Wings`' `shader = drawinfo.cWings`
+            // (`PlayerDrawLayers.cs:672` and the whole wing band).
+            PlayerPart::Wings => s.c_wings,
             _ => 0,
         };
     }
@@ -2756,7 +3156,7 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
 /// no-headgear/`fullHair`/`drawsBackHairWithoutHeadgear`, the ALT strip for
 /// `hatHair`, nothing otherwise.
 fn back_hair_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
-    let hs = hair_settings(s.head_armor, s.hair_style);
+    let hs = hair_settings(s.head_armor, s.face, s.face_head, s.hair_style);
     if hs.hide_hair || !hs.back_hair_draw {
         return None;
     }
@@ -2828,8 +3228,14 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     let arms = front_arm_layers(s, a);
     let item = held_item_layers(s);
     let shield = shield_layers(s, a);
-    let mount_back = mount_layer(s, a, false);
-    let mount_front = mount_layer(s, a, true);
+    // `DrawPlayer_02_MountBehindPlayer` (`PlayerDrawLayers.cs:217-218`) draws
+    // drawType 0 then 1 (back, back extra); `DrawPlayer_23_MountFront`
+    // (`:2918-2932`) draws 2, the mount-54 head, then 3 unless type 54 —
+    // type 54's drawType 3 rides `DrawPlayer_28_ArmOverItem` (`:3500-3502`).
+    let mount_back = mount_strip(s, a, 0);
+    let mount_back_extra = mount_strip(s, a, 1);
+    let mount_front = mount_strip(s, a, 2);
+    let mount_front_extra = mount_strip(s, a, 3);
     let head_handled = mount_handles_head(s);
     // `PlayerDrawSet.cs:1806-1812` + `PlayerDrawLayers.cs:2919-2929`: mount
     // 54 owns the head, so the head/helmet block moves AFTER the mount front.
@@ -2848,9 +3254,13 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         body = rest;
         head_layers = head;
     }
-    let mut out = Vec::with_capacity(body.len() + arms.len() + item.len() + shield.len() + 6);
+    let mut out = Vec::with_capacity(body.len() + arms.len() + item.len() + shield.len() + 10);
+    // `:217-218`: drawType 0 then 1, both behind everything.
     if let Some(back) = mount_back {
         out.push(back);
+    }
+    if let Some(back_extra) = mount_back_extra {
+        out.push(back_extra);
     }
     // `LegacyPlayerRenderer.cs:182` wings, `:184` back hair: both behind the
     // body, wings first.
@@ -2858,7 +3268,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     if let Some(bh) = back_hair_layer(s, a) {
         out.push(bh);
     }
-    let order = weapon_draw_order();
+    // `PlayerDrawSet.cs:1819-1908`: the wolf/velociraptor/rat/bat/pixie
+    // weapon-slot overrides (plus the 4952/golf defaults).
+    let order = weapon_draw_order_for(s);
     if order == WeaponDrawOrder::BehindBackArm {
         out.extend(item.iter().copied());
     }
@@ -2868,6 +3280,12 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // (:239) — the arm/weapon overlay the mount, not the reverse.
     if let Some(front) = mount_front {
         out.push(front);
+    }
+    let mount_is_54 = s.mount.map_or(false, |m| m.id == 54);
+    if !mount_is_54 {
+        if let Some(extra) = mount_front_extra {
+            out.push(extra);
+        }
     }
     if head_handled {
         out.extend(head_layers);
@@ -2881,6 +3299,13 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     out.extend(arms);
     if order == WeaponDrawOrder::OverFrontArm {
         out.extend(item.iter().copied());
+    }
+    // The type-54 drawType 3 waits for `DrawPlayer_28_ArmOverItem`
+    // (`PlayerDrawLayers.cs:3500-3502`) — after the arm/weapon overlay.
+    if mount_is_54 {
+        if let Some(extra) = mount_front_extra {
+            out.push(extra);
+        }
     }
     // W4-f50 deviation 3 — `DrawPlayer_37_BeetleBuff` rides after the mount
     // front (the layer list's tail, `PlayerDrawLayers.cs` order).
@@ -3572,6 +3997,8 @@ mod tests {
             acc_neck: [None; 15],
             mount_back: [Some(sheet()); crate::mount::MOUNT_COUNT],
             mount_front: [Some(sheet()); crate::mount::MOUNT_COUNT],
+            mount_back_extra: [Some(sheet()); crate::mount::MOUNT_COUNT],
+            mount_front_extra: [Some(sheet()); crate::mount::MOUNT_COUNT],
             beetle_orb: None,
             acc_shield: std::array::from_fn(|slot| {
                 if slot == 0 { None } else { Some(sheet()) }
@@ -3605,7 +4032,10 @@ mod tests {
             body_armor: -1,
             leg_armor: -1,
             neck: -1,
+            face: -1,
+            face_head: -1,
             c_neck: 0,
+            c_wings: 0,
             front_arm: CompositeArmState::DISABLED,
             back_arm: CompositeArmState::DISABLED,
             mount: None,
@@ -4301,6 +4731,7 @@ mod tests {
             id: 0,
             frame: 0,
             player_offset: 0,
+            frame_extra: 0,
             is_idle: false,
         });
         s.c_head = 7;
@@ -4437,6 +4868,7 @@ mod tests {
             id: 10,
             frame: 3,
             player_offset: 30,
+            frame_extra: 0,
             is_idle: false,
         });
         let out = assemble_layers(&s, &a);
@@ -4456,6 +4888,7 @@ mod tests {
             id: 0,
             frame: 0,
             player_offset: 30,
+            frame_extra: 0,
             is_idle: false,
         });
         let out = assemble_layers(&s, &a);
@@ -4475,13 +4908,17 @@ mod tests {
             id: 0,
             frame: 0,
             player_offset: 30,
+            frame_extra: 0,
             is_idle: true,
         });
         let out = assemble_layers(&s, &a);
+        // The drawType-2 front hides while idle, but drawType 3 (the
+        // `Rudolph_2` nose) still draws (`Mount.cs:5520-5523` returns only
+        // inside `case 2`).
         assert_eq!(
             out.iter().filter(|sp| sp.part == PlayerPart::Mount).count(),
-            1,
-            "the front hides while idle, the back stays first"
+            2,
+            "the front hides while idle; the back and front extra stay"
         );
         let s = state();
         assert!(
@@ -4502,6 +4939,7 @@ mod tests {
             id: 10,
             frame: 3,
             player_offset: 30,
+            frame_extra: 0,
             is_idle: false,
         });
         let sprite = mount_layer(&s, &a, false).expect("the unicorn draws its back strip");
@@ -4533,6 +4971,7 @@ mod tests {
             id: 43,
             frame: 0,
             player_offset: 14,
+            frame_extra: 0,
             is_idle: false,
         });
         assert!(mount_layer(&s, &a, false).is_none(), "no back sheet");
@@ -4887,6 +5326,8 @@ mod player_draw_tests {
             acc_neck: [None; 15],
             mount_back: std::array::from_fn(|_| None),
             mount_front: std::array::from_fn(|_| None),
+            mount_back_extra: std::array::from_fn(|_| None),
+            mount_front_extra: std::array::from_fn(|_| None),
             beetle_orb: None,
             acc_shield: [None; 13],
         }
@@ -4919,7 +5360,10 @@ mod player_draw_tests {
             body_armor: -1,
             leg_armor: -1,
             neck: -1,
+            face: -1,
+            face_head: -1,
             c_neck: 0,
+            c_wings: 0,
             front_arm: crate::player::CompositeArmState::DISABLED,
             back_arm: crate::player::CompositeArmState::DISABLED,
             c_head: 0,
@@ -5299,6 +5743,7 @@ mod player_draw_tests {
             id: 0,
             frame: 0,
             player_offset: 30,
+            frame_extra: 0,
             is_idle: false,
         });
         s.shield = 1;
@@ -5368,6 +5813,7 @@ mod player_draw_tests {
             id: 52,
             frame: 0,
             player_offset: 0,
+            frame_extra: 0,
             is_idle: false,
         });
         let out = assemble_layers(&s, &a);
@@ -5380,6 +5826,7 @@ mod player_draw_tests {
             id: 54,
             frame: 0,
             player_offset: 0,
+            frame_extra: 0,
             is_idle: false,
         });
         // A helmet is the only player layer 54 leaves visible.
@@ -5422,5 +5869,260 @@ mod player_draw_tests {
         let hair = body.iter().find(|l| l.part == PlayerPart::Hair).unwrap();
         assert!((head.color[0] - 0.5).abs() < 1e-6, "body: no ×1.2");
         assert!((hair.color[0] - 0.6).abs() < 1e-6, "hair: ×1.2");
+    }
+
+    /// f6-mounts-p2 — `Mount.Draw` drawType 1/3: the extra strips load and
+    /// sample `_frameExtra` / the body row per mount type (`Mount.cs:5509-
+    /// 5735`), and Rudolph's drawType 3 uses `Color.White` (`:5723-5730`).
+    #[test]
+    fn f6m_extra_mount_strips_pick_the_vanilla_frame_and_tint() {
+        let mut a = assets_all();
+        a.mount_back = std::array::from_fn(|_| dummy(360.0, 224.0));
+        a.mount_front = std::array::from_fn(|_| dummy(360.0, 224.0));
+        a.mount_back_extra = std::array::from_fn(|_| dummy(360.0, 224.0));
+        a.mount_front_extra = std::array::from_fn(|_| dummy(360.0, 224.0));
+        let mut s = state(0, 1.0);
+        s.origin = [100.0, 200.0];
+        s.light = [0.4, 0.5, 0.6];
+        // Bee (5): drawType 1 (the wings) samples `_frameExtra` with the row's
+        // 12-frame strip (`Mount.cs:5588-5595`).
+        s.mount = Some(MountDraw {
+            id: 5,
+            frame: 2,
+            frame_extra: 3,
+            player_offset: 4,
+            is_idle: false,
+        });
+        let bee = mount_strip(&s, &a, 1).expect("the bee wings strip");
+        assert_eq!(bee.part, PlayerPart::Mount);
+        assert!((bee.size[1] - (224.0 / 12.0 - 2.0)).abs() < 1e-5);
+        assert!((bee.uv[1] - 3.0 / 12.0).abs() < 1e-6, "frameExtra 3");
+        // Wolf (52): drawType 3 follows the body row, clamped 1..4, while
+        // using (`Mount.cs:5613-5641`), falling back to `_frame` at style 13.
+        s.mount = Some(MountDraw {
+            id: 52,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        s.body_frame = 2;
+        s.swing = 0.5;
+        s.use_style = 1;
+        let wolf = mount_strip(&s, &a, 3).expect("wolf Extra_254");
+        assert!((wolf.uv[1] - 2.0 / 15.0).abs() < 1e-6, "body row 2");
+        s.use_style = 13;
+        let wolf13 = mount_strip(&s, &a, 3).unwrap();
+        assert!((wolf13.uv[1] - 0.0).abs() < 1e-6, "useStyle 13 -> _frame");
+        // Rudolph (0): drawType 2 hides while idle, drawType 3 (the nose)
+        // stays and tints `Color.White`.
+        s.mount = Some(MountDraw {
+            id: 0,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: true,
+        });
+        s.swing = 0.0;
+        s.use_style = 1;
+        assert!(mount_strip(&s, &a, 2).is_none(), "idle front hides");
+        let nose = mount_strip(&s, &a, 3).expect("idle nose stays");
+        assert_eq!(&nose.color[..3], &[1.0, 1.0, 1.0], "drawType 3 is White");
+        // The Unicorn (10) has no extra sheets at all.
+        s.mount = Some(MountDraw {
+            id: 10,
+            frame: 3,
+            frame_extra: 0,
+            player_offset: 30,
+            is_idle: false,
+        });
+        assert!(mount_strip(&s, &a, 1).is_none(), "no back extra");
+        assert!(mount_strip(&s, &a, 3).is_none(), "no front extra");
+    }
+
+    /// f6-mounts-p2 — the four passes in the layer order: back extra right
+    /// after back (`PlayerDrawLayers.cs:217-218`), front extra before the
+    /// head/arms (drawType 3 in `23_MountFront`, `:2930-2933`), except the
+    /// Velociraptor whose drawType 3 waits for `28_ArmOverItem`
+    /// (`:3500-3502`).
+    #[test]
+    fn f6m_extra_strips_sit_in_the_vanilla_passes() {
+        let mut a = assets_all();
+        a.mount_back = std::array::from_fn(|_| dummy(300.0, 224.0));
+        a.mount_front = std::array::from_fn(|_| dummy(400.0, 224.0));
+        a.mount_back_extra = std::array::from_fn(|_| dummy(100.0, 224.0));
+        a.mount_front_extra = std::array::from_fn(|_| dummy(200.0, 224.0));
+        let mut s = state(0, 1.0);
+        s.origin = [100.0, 200.0];
+        // Bee (5) is the back-extra row: drawType 0 then 1.
+        s.mount = Some(MountDraw {
+            id: 5,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let out = assemble_layers(&s, &a);
+        let widths: Vec<f32> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::Mount)
+            .map(|l| l.size[0])
+            .collect();
+        assert_eq!(widths, vec![300.0, 100.0], "back then back extra");
+        // Rudolph (0) is the front-extra row: 0, 2 then 3.
+        s.mount = Some(MountDraw {
+            id: 0,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let out = assemble_layers(&s, &a);
+        let widths: Vec<f32> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::Mount)
+            .map(|l| l.size[0])
+            .collect();
+        assert_eq!(
+            widths,
+            vec![300.0, 400.0, 200.0],
+            "back, front, front extra"
+        );
+        // Mount 54: the front extra moves after the helmet/arms.
+        a.armor_head = vec![None, None, None, None, None, dummy(40.0, 1120.0)];
+        s.head_armor = 5;
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let out = assemble_layers(&s, &a);
+        let pos = |w: f32| {
+            out.iter()
+                .position(|l| l.part == PlayerPart::Mount && l.size[0] == w)
+                .unwrap()
+        };
+        let helmet = out
+            .iter()
+            .position(|l| l.part == PlayerPart::Helmet)
+            .expect("the helmet stays");
+        assert!(pos(400.0) < helmet, "the front under the helmet");
+        assert!(pos(200.0) > helmet, "54's front extra after the helmet/arms");
+    }
+
+    /// f6-mounts-p2 — the wolf/velociraptor `ItemLocation` adjustments and
+    /// the `weaponDrawOrder` overrides (`PlayerDrawSet.cs:1819-1908`,
+    /// `Player.cs:51385-51541`).
+    #[test]
+    fn f6m_mount_item_placement_and_weapon_order_match_the_csharp() {
+        let mut s = state(0, 1.0);
+        s.origin = [100.0, 200.0];
+        // Wolf (52): `VisualPositionOffset = (-10, 0)`; `vector2` is
+        // `Position + (24, 12)`, and useStyle 2 adds (14, -4) mid-swing.
+        s.mount = Some(MountDraw {
+            id: 52,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        s.swing = 0.5;
+        s.use_style = 2;
+        let wolf = adjustments_for_wolf_mount(&s, 1.0, [50.0, 60.0]);
+        assert!(
+            (wolf[0] - 64.0).abs() < 1e-6 && (wolf[1] - 56.0).abs() < 1e-6,
+            "wolf useStyle 2: {wolf:?}"
+        );
+        assert_eq!(weapon_draw_order_for(&s), WeaponDrawOrder::BehindBackArm);
+        // useStyle 8 resets to `vector2 + (12, 2)` = (156, 224).
+        s.use_style = 8;
+        let wolf8 = adjustments_for_wolf_mount(&s, 1.0, [50.0, 60.0]);
+        assert!(
+            (wolf8[0] - 156.0).abs() < 1e-6 && (wolf8[1] - 224.0).abs() < 1e-6,
+            "wolf useStyle 8: {wolf8:?}"
+        );
+        // Velociraptor (54): `ApplyItemPositionOffsetFromMount`, useStyle 2
+        // adds (7, -4) mid-swing; the weapon slot stays BehindFrontArm.
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        s.use_style = 2;
+        s.swing = 0.5;
+        let raptor = apply_item_position_offset_from_mount(&s, 1.0, [50.0, 60.0]);
+        assert!(
+            (raptor[0] - 57.0).abs() < 1e-6 && (raptor[1] - 56.0).abs() < 1e-6,
+            "54 useStyle 2: {raptor:?}"
+        );
+        assert_eq!(weapon_draw_order_for(&s), WeaponDrawOrder::BehindFrontArm);
+        // useStyle 8 mid-swing moves the item over the front arm.
+        s.use_style = 8;
+        assert_eq!(weapon_draw_order_for(&s), WeaponDrawOrder::OverFrontArm);
+        let raptor8 = apply_item_position_offset_from_mount(&s, 1.0, [50.0, 60.0]);
+        assert!((raptor8[0] - 56.0).abs() < 1e-6, "54 useStyle 8 +6x");
+        // At rest with no holdStyle there is no offset (`:51396-51399`).
+        s.swing = 0.0;
+        s.hold_style = 0;
+        assert_eq!(
+            apply_item_position_offset_from_mount(&s, 1.0, [50.0, 60.0]),
+            [50.0, 60.0]
+        );
+    }
+
+    /// f6-mounts-p2 — `GetHairSettings`' face arms (`Player.cs:16905-16912`):
+    /// a `PreventHairDraw` face slot hides the hair, and any faceHead hides
+    /// it under a worn head slot (but not under `head == 0`).
+    #[test]
+    fn f6m_face_accessories_hide_the_hair() {
+        use crate::id_tables::{FaceSlotLayer, FACE_PREVENT_HAIR_DRAW};
+        // DivingGear (face 4) is in PreventHairDraw.
+        assert!(FACE_PREVENT_HAIR_DRAW.contains(&4));
+        assert!(hair_settings(-1, 4, -1, 0).hide_hair, "DivingGear hides");
+        assert!(!hair_settings(-1, 7, -1, 0).hide_hair, "AngelHalo does not");
+        // A faceHead hides under any head slot (head != 0, including −1).
+        assert!(hair_settings(-1, -1, 10, 0).hide_hair);
+        assert!(hair_settings(5, -1, 10, 0).hide_hair);
+        assert!(
+            !hair_settings(0, -1, 10, 0).hide_hair,
+            "head slot 0 (the Familiar Wig) keeps the hair"
+        );
+        assert_eq!(FaceSlotLayer::FaceHead, crate::id_tables::face_slot_layer(12));
+        // The layer actually disappears: a face-4 player draws no front hair
+        // and no `01_BackHair` strip.
+        let a = assets_all();
+        let mut s = state(0, 1.0);
+        s.hair_style = 51; // backHairDraw
+        s.face = 4;
+        let body = body_layers(&s, &a);
+        assert!(
+            body.iter().all(|l| l.part != PlayerPart::Hair),
+            "the face-4 hair frame is hidden"
+        );
+        assert!(back_hair_layer(&s, &a).is_none(), "no back hair either");
+    }
+
+    /// f6-mounts-p2 — `apply_dye` stamps `cWings` on the wing strips
+    /// (`PlayerDrawLayers.cs:672`/`:677`, `Player.cs:9721-9724`).
+    #[test]
+    fn f6m_wings_take_the_cwings_dye() {
+        let mut a = assets_all();
+        a.wings = vec![None; 45];
+        a.wings[1] = dummy(360.0, 224.0);
+        let mut s = state(0, 1.0);
+        s.origin = [100.0, 200.0];
+        s.wings = 1;
+        s.wing_frame = 2;
+        s.c_wings = 7;
+        let out = assemble_layers(&s, &a);
+        let wing = out
+            .iter()
+            .find(|l| l.part == PlayerPart::Wings)
+            .expect("the wing band");
+        assert_eq!(wing.dye, 7, "the wing strip carries cWings");
     }
 }
