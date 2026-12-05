@@ -2957,11 +2957,12 @@ gem-wall themes surface/hell, shimmer second division + lava scaled-store
 quirk) — written-not-run, code-only mode. Full list: research/10 § re-census.
 
 Deliberate deviations / escalations recorded (NOT fixed here):
-- The generator's loop-write gap remains for `tileSolid`/`tileBlockLight`
-  727-732 (`Main.cs:9970-9974`), 435-439 (`:9986-9995`), 255-268's solid half
-  (`:10336`) and the `tileNoSunLight` copy loop (`:8387-8395`). Those feed
-  worldgen/collision/framing — the frozen `world_hash.rs` goldens must be
-  re-pinned with the full suite before landing (research/10 task seed).
+- The generator's loop-write gap — **CLOSED (b2-tiledata-p1)**: `ApplyLoopAssignments`
+  covers `tileSolid`/`tileBlockLight` 727-732 (`Main.cs:9970-9974`), 435-439
+  (`:9986-9995`) and 255-268's solid half (`:10336`); the `tileNoSunLight` sweep
+  (`:8387-8395`) runs in `Initialize_TileAndNPCData2` after Data1 (`:6609-6610`),
+  and the shared `tile_light::tile_no_sun_light` predicate is the effective rule
+  (`raw ∪ TILE_SOLID − 15 post-sweep clears`).
 - The shimmer-water sun boost draws the scanner's per-tile RNG where C# draws
   the GLOBAL `Main.rand` (`TileLightScanner.cs:3162-3166`). Dormant while
   `shimmer_alpha` is 0; must be routed to the global stream when shimmer lands

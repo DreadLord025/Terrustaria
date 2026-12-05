@@ -227,17 +227,23 @@ foreach (Match m in Regex.Matches(mainSrc,
     }
 }
 
-// W4-d66: the gemspark lighted flags are set by a LOOP, not literal writes —
-// `Main.cs:10334-10342`: `for (num3 = 255; num3 <= 268; num3++) { tileSolid =
-// true; if (num3 > 261) { tileLighted[num3] = true; tileShine2[num3] = true; } }`.
-// The literal-index regex above cannot see it, so TILE_LIGHTED was missing
-// 262-268 and the scanner's `Main.tileLighted` gate (`TileLightScanner.cs:345`)
-// muted the seven gemspark arms (`:970-995`). Scoped to tileLighted ONLY: the
-// same loop's tileSolid half (and the other loop writes, `:9970-9974` /
-// `:9986-9995` / `:8387-8395`) feeds worldgen/collision tables whose drift
-// needs the frozen-hash A/B — see docs/research/10-lighting.md (W4-d66).
-for (int id = 262; id <= 268; id++)
-    mainBools["tileLighted"][id] = true;
+// `Main.tileObsidianKill` is the `tileLavaDeath` SNAPSHOT copied at
+// `Main.cs:8263-8269` (before the `:9986-9995` team-platform loop), then the
+// explicit writes / echo-furniture calls. Clone BEFORE the loop expansion so
+// the later 435-439 `tileLavaDeath` writes do not leak into this table.
+var obsidianKill = (bool[])mainBools["tileLavaDeath"].Clone();
+
+// B2-1: the static constructors assign `Main.tile*` from counted `for` loops
+// too, not only literal indices. `Main.cs:10334-10342` (255-268: gemspark
+// `tileSolid`, and the `if (num3 > 261)` guarded `tileLighted`), `:9970-9974`
+// (727-732: team-block `tileSolid`/`tileBlockLight`) and `:9986-9995`
+// (435-439: team-platform `tileSolid`/`tileSolidTop`/`tileLavaDeath`/...).
+// The literal-index regex above cannot see these; expand every simple
+// constant-bound loop in file order before deriving `MERGES_WITH_ALL` and the
+// consumer tables. The whole-range derived loops (`for l < TileID.Count`,
+// e.g. the `:8387-8395` solid -> `tileNoSunLight` sweep) and the
+// `tileObsidianKill` copy (`:8263-8269`) keep their existing dedicated paths.
+ApplyLoopAssignments(mainSrc, mainBools, largeFrames, wallLargeFrames);
 
 // BlockMergesWithMergeAllBlock is derived in Main.SetupTileMerge.
 var mergesWithAll = new bool[TileCount];
@@ -561,8 +567,8 @@ EmitSet(sbSets, "MERGES_WITH_ALL", Enumerable.Range(0, TileCount).Where(i => mer
 // copies `tileLavaDeath` into it (:8265-8269), then applies the explicit
 // writes in file order (the bed's `tileObsidianKill[88] = false` overrides
 // its `tileLavaDeath[88] = true`), then `AddEchoFurnitureTile`'s call list
-// (:8412-8420) marks the echo set.
-var obsidianKill = (bool[])mainBools["tileLavaDeath"].Clone();
+// (:8412-8420) marks the echo set. The snapshot itself is taken above, before
+// the loop expansion (the copy precedes the 435-439 loop).
 foreach (Match m in Regex.Matches(mainSrc,
              @"^\s*(?:Main\.)?tileObsidianKill\[(\d+)\]\s*=\s*(true|false)\s*;",
              RegexOptions.Multiline))
@@ -785,6 +791,207 @@ Console.WriteLine($"  tileSolid={mainBools["tileSolid"].Count(v => v)} " +
                   $"stone={stone.Count(v => v)}");
 
 // ---------------------------------------------------------------- helpers
+// Expand the simple `for (T v = A; v <op> B; v++)` loops of the static
+// constructors. The C# `Main.tile*` tables are written from literal indices
+// AND from such loops (`Main.cs:10334-10342`, `:9970-9974`, `:9986-9995`,
+// `:18991-18994`); this pass applies the tracked arrays in iteration order.
+// Conditions inside the body (`if (num3 > 261)`, `if (Main.tileSolid[l])`) are
+// evaluated per iteration; unknown assignments (tileShine2, tileFrame, ...)
+// are ignored because the table is not tracked.
+static void ApplyLoopAssignments(string src, Dictionary<string, bool[]> mainBools,
+                                 byte[] largeFrames, byte[] wallLargeFrames)
+{
+    int tileCount = mainBools["tileSolid"].Length;
+    int wallCount = wallLargeFrames.Length;
+    var lines = src.Split('\n');
+    for (int i = 0; i < lines.Length; i++)
+    {
+        var head = StripComment(lines[i]).Trim();
+        var lm = Regex.Match(head,
+            @"^for\s*\(\s*(?:int|uint|short|ushort|long|ulong|byte|sbyte)\s+(?<var>\w+)\s*=\s*(?<init>-?\d+)\s*;\s*\k<var>\s*(?<op><=|<|>=|>)\s*(?<bound>-?\d+)\s*;\s*\k<var>\s*(?:\+\+|\+=\s*(?<step>\d+))\s*\)\s*\{?$");
+        if (!lm.Success) continue;
+        var varName = lm.Groups["var"].Value;
+        int init = int.Parse(lm.Groups["init"].Value);
+        int bound = int.Parse(lm.Groups["bound"].Value);
+        int step = lm.Groups["step"].Success ? int.Parse(lm.Groups["step"].Value) : 1;
+        if (step <= 0) continue;
+
+        // Locate the body: the opening brace is on the header line or the next
+        // non-empty line; brace matching then yields the body lines.
+        int j = i;
+        if (!head.Contains('{'))
+        {
+            j = i + 1;
+            while (j < lines.Length && StripComment(lines[j]).Trim().Length == 0) j++;
+            if (j >= lines.Length || !StripComment(lines[j]).Contains('{')) continue;
+        }
+        var body = new List<string>();
+        bool started = false;
+        int depth = 0;
+        int end = j;
+        for (int k = j; k < lines.Length; k++)
+        {
+            var line = StripComment(lines[k]);
+            if (!started)
+            {
+                if (!line.Contains('{')) continue;
+                started = true;
+                depth = 1;
+                var after = line[(line.IndexOf('{') + 1)..];
+                if (after.Trim().Length > 0) body.Add(after);
+                continue;
+            }
+            depth += line.Count(c => c == '{') - line.Count(c => c == '}');
+            if (depth <= 0)
+            {
+                var before = line[..Math.Max(0, line.LastIndexOf('}'))];
+                if (before.Trim().Length > 0) body.Add(before);
+                end = k;
+                break;
+            }
+            body.Add(line);
+        }
+        if (!started) continue;
+
+        for (int v = init, guard = 0; guard < 10000 && EvalLoopCond(v, lm.Groups["op"].Value, bound);
+             v += step, guard++)
+        {
+            ApplyLoopBody(body, varName, v, mainBools, largeFrames, wallLargeFrames,
+                          tileCount, wallCount);
+        }
+        i = end; // do not re-scan the expanded body
+    }
+}
+
+static bool EvalLoopCond(int v, string op, int bound) => op switch
+{
+    "<=" => v <= bound,
+    "<" => v < bound,
+    ">=" => v >= bound,
+    ">" => v > bound,
+    _ => false,
+};
+
+static void ApplyLoopBody(List<string> body, string varName, int value,
+                          Dictionary<string, bool[]> mainBools, byte[] largeFrames,
+                          byte[] wallLargeFrames, int tileCount, int wallCount)
+{
+    int depth = 0;
+    var guards = new List<(int Depth, bool Active)>();
+    foreach (var raw in body)
+    {
+        var t = StripComment(raw).Trim();
+        if (t.Length == 0) continue;
+        bool active = guards.All(g => g.Active);
+
+        // `if (cond) statement;` on one line.
+        var one = Regex.Match(t, @"^if\s*\((?<c>.*)\)\s*(?<stmt>[^;]+;)$");
+        if (one.Success)
+        {
+            if (active && EvalLoopGuard(one.Groups["c"].Value, varName, value, mainBools))
+                TryApplyLoopAssignment(one.Groups["stmt"].Value, varName, value, mainBools,
+                                       largeFrames, wallLargeFrames, tileCount, wallCount);
+            continue;
+        }
+        // `if (cond)` / `if (cond) {` opens a guarded block.
+        var im = Regex.Match(t, @"^if\s*\((?<c>.*)\)\s*\{?$");
+        if (im.Success)
+        {
+            guards.Add((depth, EvalLoopGuard(im.Groups["c"].Value, varName, value, mainBools)));
+            depth += t.Count(c => c == '{');
+            continue;
+        }
+
+        if (active)
+            TryApplyLoopAssignment(t, varName, value, mainBools, largeFrames, wallLargeFrames,
+                                   tileCount, wallCount);
+
+        depth += t.Count(c => c == '{');
+        for (int k = 0; k < t.Count(c => c == '}'); k++)
+        {
+            depth--;
+            while (guards.Count > 0 && guards[^1].Depth >= depth)
+                guards.RemoveAt(guards.Count - 1);
+        }
+    }
+}
+
+static bool EvalLoopGuard(string cond, string varName, int value,
+                          Dictionary<string, bool[]> mainBools)
+{
+    cond = cond.Trim();
+    var lm = Regex.Match(cond, @"^(?<lhs>\w+)\s*(?<op><=|>=|==|!=|<|>)\s*(?<rhs>-?\d+)$");
+    if (lm.Success && lm.Groups["lhs"].Value == varName)
+    {
+        int rhs = int.Parse(lm.Groups["rhs"].Value);
+        return lm.Groups["op"].Value switch
+        {
+            "<=" => value <= rhs,
+            "<" => value < rhs,
+            ">=" => value >= rhs,
+            ">" => value > rhs,
+            "==" => value == rhs,
+            _ => value != rhs,
+        };
+    }
+    // `Main.tileSolid[l]` style derived conditions.
+    var am = Regex.Match(cond, @"^(?:Main\.)?(?<arr>\w+)\[(?<idx>\w+)\]$");
+    if (am.Success && am.Groups["idx"].Value == varName
+        && mainBools.TryGetValue(am.Groups["arr"].Value, out var table)
+        && value >= 0 && value < table.Length)
+        return table[value];
+    // Unknown guard: false keeps a guarded write from firing.
+    return false;
+}
+
+static void TryApplyLoopAssignment(string stmt, string varName, int value,
+                                   Dictionary<string, bool[]> mainBools, byte[] largeFrames,
+                                   byte[] wallLargeFrames, int tileCount, int wallCount)
+{
+    var m = Regex.Match(stmt.Trim(),
+        @"^(?:Main\.)?(?<arr>\w+)\[(?<idx>[^\]]+)\]\s*=\s*(?<val>true|false|\d+)\s*;$");
+    if (!m.Success) return;
+    int? idx = EvalLoopIndex(m.Groups["idx"].Value, varName, value);
+    if (idx is not int id || id < 0) return;
+    var arr = m.Groups["arr"].Value;
+    var val = m.Groups["val"].Value;
+    if (arr == "wallLargeFrames")
+    {
+        if (id < wallCount) wallLargeFrames[id] = byte.Parse(val);
+        return;
+    }
+    if (arr == "tileLargeFrames")
+    {
+        if (id < tileCount) largeFrames[id] = byte.Parse(val);
+        return;
+    }
+    if (!mainBools.TryGetValue(arr, out var table) || id >= tileCount) return;
+    table[id] = val switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => int.Parse(val) != 0,
+    };
+}
+
+static int? EvalLoopIndex(string expr, string varName, int value)
+{
+    expr = expr.Replace("(ushort)", "").Trim();
+    var m = Regex.Match(expr, @"^(?<name>[A-Za-z_]\w*|\d+)(?:\s*(?<op>[+-])\s*(?<c>\d+))?$");
+    if (!m.Success) return null;
+    int baseValue;
+    var name = m.Groups["name"].Value;
+    if (name == varName) baseValue = value;
+    else if (int.TryParse(name, out var literal)) baseValue = literal;
+    else return null;
+    if (m.Groups["op"].Success)
+    {
+        int c = int.Parse(m.Groups["c"].Value);
+        baseValue = m.Groups["op"].Value == "+" ? baseValue + c : baseValue - c;
+    }
+    return baseValue;
+}
+
 static int FindLine(string[] lines, string needle)
 {
     for (int i = 0; i < lines.Length; i++)

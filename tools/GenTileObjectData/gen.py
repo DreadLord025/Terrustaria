@@ -107,6 +107,16 @@ ANCHOR_TYPES = {
 DIRECTIONS = {"None": 0, "PlaceLeft": 1, "PlaceRight": 2}
 LIQUID = {"Allowed": 0, "NotAllowed": 1, "OnlyInLiquid": 2, "OnlyInFullLiquid": 3}
 
+# B2-4: hook bodies with a pure world-state implementation live in
+# `crate::tileobject::hooks`. Everything else (chests, tile entities, plants)
+# stays `hook: None` + the callback name (runtime state outside this unit).
+HOOK_BODIES = {
+    "WorldGen.CanPlaceProjectilePressurePad":
+        "super::hooks::can_place_projectile_pressure_pad",
+    "TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace":
+        "super::hooks::pylon_check_if_can_place",
+}
+
 # Module field tables: module key -> (hasOwn flag suffix, fields).
 # Each field: (property name, module field, kind). kinds:
 #   scalar / array (deepCompare no-op) / refarray (reference no-op) /
@@ -954,7 +964,11 @@ def emit_hook(h):
     if h is None:
         return "PlacementHook::EMPTY"
     _, name, bad_return, bad_response, pc = h
-    return (f'PlacementHook {{ hook: None, callback: "{name}", '
+    # B2-4: the two pure read-only checks get a real body (the runtime-state
+    # hooks - chests, tile entities, plants - stay documented `None` seams).
+    body = HOOK_BODIES.get(name)
+    hook_expr = f"Some({body})" if body else "None"
+    return (f'PlacementHook {{ hook: {hook_expr}, callback: "{name}", '
             f"bad_return: {bad_return}, bad_response: {bad_response}, "
             f"processed_coordinates: {rust_bool(pc)} }}")
 
