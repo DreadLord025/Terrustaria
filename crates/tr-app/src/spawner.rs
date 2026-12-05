@@ -722,7 +722,7 @@ pub(crate) fn spawn_king_slime_on_player(
     let solid = |x: i32, y: i32| {
         world
             .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
     let num12 = 500; // `:80568` (the 316/82 200-attempt arm is not the King)
     let num13 = 50; // `:80569`
@@ -868,10 +868,20 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         max_spawns: DEFAULT_MAX_SPAWNS,
         // `SetSpawnFlags`' per-attempt reset (`NPC.cs:373` — `spawnFriendly
         // = false`; `noWorms` takes the player-position wall-house write
-        // `:410`, which is still unmodelled — I8-17. The `wallHouse` table
-        // itself exists (`tr_core::edit::wall_house`, read by I8-14/I8-15);
-        // only this `:410` latch is missing).
-        no_worms: false,
+        // `:410`). I8-17 — the port's `wallHouse` table already exists
+        // (`tr_core::edit::wall_house`), so standing behind a player-built
+        // wall now suppresses the worm rolls.
+        no_worms: {
+            // `NPC.cs:367-368` — `pX/pY` are `player.Center / 16`, not the
+            // top-left (`player_pos`). I8-17 review P2.
+            let ptx = (ctx.player_center.0 / TILE_PX).floor() as i32;
+            let pty = (ctx.player_center.1 / TILE_PX).floor() as i32;
+            ctx.world.in_bounds(ptx, pty)
+                && ctx
+                    .world
+                    .tile(ptx, pty)
+                    .is_some_and(|t| tr_core::edit::wall_house(t.wall))
+        },
         spawn_friendly: false,
     };
     let underworld = UNDERWORLD_LAYER(ctx.world.height) as f64 * 16.0;
@@ -1220,7 +1230,7 @@ pub(crate) fn has_tile_spawn_space(world: &World, x: i32, y: i32) -> bool {
             let Some(t) = t else {
                 continue;
             };
-            let solid = t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind);
+            let solid = t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind);
             let lava = t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava;
             if solid || lava {
                 return false;
@@ -1311,7 +1321,7 @@ fn find_ground_tile(world: &World, x: i32, y: i32) -> i32 {
     let solid = |x: i32, y: i32| {
         world
             .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
     if solid(x, y) {
         return y;
@@ -1614,7 +1624,7 @@ pub fn spawn_on_player_tile(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Opti
     let solid = |x: i32, y: i32| {
         ctx.world
             .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
     let mut found: Option<(i32, i32)> = None;
     for m in 0..num12 {
@@ -1707,7 +1717,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         let solid = ctx
             .world
             .tile(num, j)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind));
         let house_wall = ctx
             .world
             .tile(num, j)
@@ -1743,7 +1753,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
                 && !ctx
                     .world
                     .tile(num, j)
-                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+                    .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
             {
                 j += 1;
             }
@@ -2632,10 +2642,10 @@ pub(crate) fn invasion_spawn_pick(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
 ) -> Option<NpcKind> {
-    // `invasionType == 1`, the goblin army (`:1429-1440`): the hardmode
+    // `invasionType == 1`, the goblin army (`:1426-1451`): the hardmode
     // Summoner 1/30 while none alive (471), then the Sorcerer 1/9 (29), the
     // Peon 1/5 (26), the Archer 1/3 (111), the Thief 1/3 (27), else the
-    // Warrior (28) — the port's net-id kinds per arm.
+    // Warrior (28). The kinds map by VANILLA type (review P1-1/P2).
     if ctx.invasion_type == 1 {
         if ctx.flags.hard_mode && !ctx.invasion_summoner_alive && rng.next_max(30) == 0 {
             return Some(NpcKind::GoblinSummoner); // 471
@@ -2644,15 +2654,15 @@ pub(crate) fn invasion_spawn_pick(
             return Some(NpcKind::GoblinSorcerer); // 29
         }
         if rng.next_max(5) == 0 {
-            return Some(NpcKind::GoblinThief); // 26
+            return Some(NpcKind::GoblinPeon); // 26
         }
         if rng.next_max(3) == 0 {
-            return Some(NpcKind::GoblinPeon); // 111
+            return Some(NpcKind::GoblinArcher); // 111
         }
         if rng.next_max(3) == 0 {
-            return Some(NpcKind::GoblinWarrior); // 27
+            return Some(NpcKind::GoblinThief); // 27
         }
-        return Some(NpcKind::GoblinArcher); // 28
+        return Some(NpcKind::GoblinWarrior); // 28
     }
     // `invasionType == 2`, the frost legion (`:1453-1466`): the Balla
     // 1/7 (145, the port's `MysterySnowman`), the Snowman Gangsta 1/3
@@ -5545,7 +5555,7 @@ mod tests {
             );
             assert!(
                 w.tile(x, y)
-                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)),
+                    .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)),
                 "the chosen cell is solid ground"
             );
             // Determinism: the same seed replays the same tile.
@@ -6482,16 +6492,18 @@ mod tests {
                 .expect("the invasion arm spawns on the found tile");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
             let _style = ref_rng.next_max(7); // GetZombieSettings
+            // `:1426-1451` — the C# kinds in draw order: 26 Peon, 111
+            // Archer, 27 Thief, else 28 Warrior.
             let kind = if ref_rng.next_max(9) == 0 {
                 NpcKind::GoblinSorcerer // 29
             } else if ref_rng.next_max(5) == 0 {
-                NpcKind::GoblinThief // 26
+                NpcKind::GoblinPeon // 26
             } else if ref_rng.next_max(3) == 0 {
-                NpcKind::GoblinPeon // 111
+                NpcKind::GoblinArcher // 111
             } else if ref_rng.next_max(3) == 0 {
-                NpcKind::GoblinWarrior // 27
+                NpcKind::GoblinThief // 27
             } else {
-                NpcKind::GoblinArcher // 28
+                NpcKind::GoblinWarrior // 28
             };
             assert_eq!(n.kind, kind, "seed {seed}: the ladder's kind");
             assert_eq!(

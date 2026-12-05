@@ -94862,6 +94862,21 @@ in the frame driver and the audit itself calls it arguably intentional.
 - The faithful hall walk now reaches chunks the old guard skipped, so seed
   44's cave-house presence floor was recalibrated (`worldgen/mod.rs`
   cabin wood frames 40 -> 30; measured 36).
+## i-npc-tail (I4/I5/I6/I7/I9 tails)
+
+- I4-4 scales are baked into `NpcKind::size()` (`NPC.cs:17810-17811`). The goblin
+  army is keyed by VANILLA type (Peon 26 16x34/0.9, Thief 27 17x36/0.95,
+  Warrior 28 19x41/1.1, Archer 111 17x36/0.95, Summoner 471 18x38/1.0). The three
+  zombies 632/635/691 keep 18x40 with no `scale` row (the old 0.8/0.85/1.5 values
+  were a draw-only bug).
+- I4-7 `kind_from_net_id` uses the static `net_kind_map` (cs_id + WIRE_IDS vanilla
+  ids), so folded segment types decode (96 = Digger body) instead of falling into
+  the port-local `to_u16` space.
+- I6-1 routes every aiStyle-1 kind through `npc_ai_slime::ai_001_slimes`; the old
+  `update_slime` sin-timer stand-in is deleted. I6-2 (`ai[1]` slime item content /
+  `GenerateItemInsideBody`) remains a recorded content-slice follow-up (A1-5).
+- I5-3 town-NPC death: `misc[19]`/`misc[36]` + `DropTombstoneTownNPC`.
+
 ## I1/I2/I3 NPC AI (task `i-npc-ai`)
 
 - **I1-2 (`GetHurtByOtherNPCs`/`CheckLifeRegen`/`CheckDrowning`)**:
@@ -94918,4 +94933,3 @@ in the frame driver and the audit itself calls it arguably intentional.
   the world's FTW seed) instead of `CLASSIC_SOLO`, matching the
   Retinazer style-30 arm and the C# `Main.expertMode`/`getGoodWorld`/
   twin-scan branches (`NPC.cs:27080-27088` etc.).
-

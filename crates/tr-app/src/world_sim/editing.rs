@@ -24460,6 +24460,11 @@ fn summon_item_check(app: &App, item: u16) -> bool {
         544 => NpcKind::Retinazer,
         556 => NpcKind::TheDestroyer,
         557 => NpcKind::SkeletronPrime,
+        // I7-3 — `SummonItemCheck` (`Player.cs:42168-42179`) also refuses
+        // the Gelatin Crystal 4988 while Queen Slime 657 lives and the
+        // Deer Thing 5120 while Deerclops 668 lives.
+        4988 => NpcKind::QueenSlimeBoss,
+        5120 => NpcKind::Deerclops,
         _ => return true,
     };
     !app.npcs
@@ -24487,7 +24492,10 @@ fn summon_item_check(app: &App, item: u16) -> bool {
 pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
     let held = app.inventory[app.selected];
     let item = held.kind;
-    if !matches!(item, 70 | 560 | 1133 | 1331 | 544 | 556 | 557 | 5120) {
+    if !matches!(
+        item,
+        70 | 560 | 1133 | 1331 | 544 | 556 | 557 | 4988 | 5120
+    ) {
         return false;
     }
     if !summon_item_check(app, item) {
@@ -24504,6 +24512,8 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         1133 => app.scene_metrics.zone_jungle,
         1331 => app.scene_metrics.zone_crimson,
         544 | 556 | 557 => !app.world.day_time,
+        // `:43890-43904` — the Gelatin Crystal needs the Hallow.
+        4988 => app.scene_metrics.zone_hallow,
         5120 => app.scene_metrics.zone_snow,
         _ => true,
     };
@@ -24590,6 +24600,13 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
             let mut d = Npc::new(NpcKind::Deerclops, px, py, 1, 0.0);
             d.hp = d.max_hp;
             Some(d)
+        }
+        // I7-3 — `Player.cs:43890-43904`: the Gelatin Crystal 4988 inside
+        // the Hallow consumes the item and calls `NPC.SpawnOnPlayer(657)`.
+        4988 => {
+            let mut q = Npc::new(NpcKind::QueenSlimeBoss, px, py, 1, 0.0);
+            q.hp = q.max_hp;
+            Some(q)
         }
         _ => {
             let mut b = Npc::new(NpcKind::BrainOfCthulhu, px, py, 1, 0.0);

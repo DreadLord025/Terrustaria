@@ -2662,7 +2662,8 @@ mod tests {
         assert_eq!(s.hit_dir, -1);
         assert_eq!((s.vx, s.vy), (2.5, -3.0));
         assert_eq!(s.color, Color::new(0, 0, 0, 50), "the :8975 row");
-        assert_eq!((s.w, s.h), (36, 24), "the MotherSlime box");
+        // I4-4 — 36x24 x the 1.25 SetDefaults scale = 45x30.
+        assert_eq!((s.w, s.h), (45, 30), "the MotherSlime box");
     }
 
     /// W4-g62 batch 2 — the jellyfish trio's per-type tint

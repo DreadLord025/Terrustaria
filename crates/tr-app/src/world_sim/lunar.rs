@@ -165,9 +165,9 @@ pub fn update_lunar_apocalypse(app: &mut App) {
 /// ends and the countdown arms; `Lang.misc[52]` ("Impending doom
 /// approaches...") broadcasts in `ChatColors.World` (50, 255, 130).
 ///
-/// Deviations: `GetRidOfCultists` (`:86763-86776`) is the I9-9 follow-up
-/// (the port still needs the 437/438/379 sweep); the net packet 103 is
-/// unmodelled.
+/// `WorldGen.GetRidOfCultists` (`WorldGen.cs:86763-86776`): once the
+/// countdown arms, the ritual's 437/438/379 cultists are deactivated (no
+/// death loot, no kill credit). The net packet 103 is unmodelled.
 pub fn start_impending_doom(app: &mut App, countdown: i32) {
     app.world.lunar_apocalypse_is_up = false;
     app.world.moon_lord_countdown = countdown;
@@ -177,6 +177,13 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
         &crate::lang::misc(52),
         crate::chat::COLOR_WORLD,
     );
+    // `:86767` — `active = false` for type 437/438/379 only.
+    app.npcs.retain(|n| {
+        !matches!(
+            n.kind,
+            NpcKind::CultistTablet | NpcKind::CultistDevote | NpcKind::CultistArcherBlue
+        )
+    });
 }
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:64971-64994`): the

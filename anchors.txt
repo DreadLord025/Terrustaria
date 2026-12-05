@@ -3219,6 +3219,9 @@ crates/tr-core/src/gore.rs|fn collision_sheet_size|J8-4 - gore sticky/907-909/sa
 crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Update Lighting.AddLight tail (type 16/17 channel tweaks, sheet-centre anchor) feeds EntityLights
 crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
 crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32
+crates/tr-app/src/npc/data.rs|fn net_kind_map|I4-7 vanilla NPC.type decode map (folded segments)
+crates/tr-app/src/npc/data.rs|fn i4_4_goblin_army_hitboxes_by_vanilla_type|I4-4 goblin army hitboxes keyed by vanilla type
+crates/tr-app/src/world_sim/npcs.rs|fn on_town_npc_killed|I5-3 town NPC death chat + tombstone projectile
 crates/tr-app/src/projectile.rs|fn petal_on_hit|p1c - H5/H6 projectile tails (yoyo on-hit, FlowerPetal 221, ExplosiveBunny 281, BabySpider venom)
 crates/tr-app/src/app/saveglue.rs|let single = matches!(self.net, crate::app::NetRole::Off);|l-app-tail L6-2 - Save & Exit captures netMode==0 before the role drop; net quit skips the world write + sound 10
 crates/tr-app/src/app/loop.rs|pub(crate) fn text_input_active|L3-6 - PlayerInput.WritingText gate: held keys ignored by movement/quick-mana/quick-buff while chat or search owns the keyboard

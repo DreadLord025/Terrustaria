@@ -9609,7 +9609,39 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     for n in app.npcs.iter_mut() {
         n.tick_despawn(Some(&player_hitboxes), found_134, found_548);
     }
-    app.npcs.retain(|n| !n.despawn_expired());
+    // I5-6 — `NPC.CheckActive`'s deactivate block (`NPC.cs:77991-78004`)
+    // is the ONLY `CacheEnemy` call site (`:78002`): a carrier that times
+    // out off-screen / leaves a worm chain caches its revenge marker. The
+    // death path never caches (the kill is not an escape). The port's
+    // timeout removal is this retain, so the marker is built as the NPC is
+    // dropped.
+    let revenge_tick = app.revenge_tick;
+    let mut despawn_cached: Vec<crate::revenge::RevengeMarker> = Vec::new();
+    app.npcs.retain(|n| {
+        if !n.despawn_expired() {
+            return true;
+        }
+        if n.extra_value > 0 && crate::revenge::should_cache(n) {
+            let hp_percent = if n.max_hp > 0 {
+                n.hp as f32 / n.max_hp as f32
+            } else {
+                0.0
+            };
+            let (cx, cy) = n.center();
+            despawn_cached.push(crate::revenge::RevengeMarker {
+                location: Vec2::new(cx, cy),
+                kind: n.kind,
+                hp_percent,
+                base_value: n.value(),
+                coins_value: n.extra_value,
+                expiration_tick: revenge_tick + crate::revenge::expiration_addon(n.extra_value),
+                unique_id: revenge_tick.wrapping_mul(31) + n.extra_value,
+                force_expire: false,
+            });
+        }
+        false
+    });
+    app.revenge_markers.extend(despawn_cached);
     // W4-e26 — `NPC.CheckActive`'s ladybug window (`NPC.cs:77930-77938`):
     // when the NPC's screen-size rect (`sWidth/sHeight` = 1920×1200 around
     // its centre, `:77903`, inflated by its own box) intersects the local
@@ -9946,33 +9978,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
         crate::npc_ai_other::hostile_regen_drown_pass(&mut app.npcs, world_ref, rng);
     }
-    // The revenge cache (`NPC.CheckActive` :78000-78002 -> CacheEnemy
-    // :347-371): a despawning carrier caches its marker. The port's removal
-    // paths run through this retain; the death removal rides the same hook.
-    let cached: Vec<crate::revenge::RevengeMarker> = app
-        .npcs
-        .iter()
-        .filter(|n| n.hp <= 0 && crate::revenge::should_cache(n))
-        .map(|n| {
-            let hp_percent = if n.max_hp > 0 {
-                n.hp as f32 / n.max_hp as f32
-            } else {
-                0.0
-            };
-            let (cx, cy) = n.center();
-            crate::revenge::RevengeMarker {
-                location: Vec2::new(cx, cy),
-                kind: n.kind,
-                hp_percent,
-                base_value: n.value(),
-                coins_value: n.extra_value,
-                expiration_tick: app.revenge_tick + crate::revenge::expiration_addon(n.extra_value),
-                unique_id: app.revenge_tick.wrapping_mul(31) + n.extra_value,
-                force_expire: false,
-            }
-        })
-        .collect();
-    app.revenge_markers.extend(cached);
+    // (I5-6 moved the revenge cache to the despawn retain above; a kill is
+    // not an escape and must not cache.)
     // The Old One's Army's tick (the spawn hold's decay + the crystal's
     // 600-tick win-death resolve) rides before the death retain: the
     // win-death zeroes the crystal's hp AND stops the event in one pass.
@@ -10035,6 +10042,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 p.on_town_npc_death(npc.kind.cs_id() as i32);
             }
         }
+        // I5-3 — `NPC.checkDead`'s town-NPC death block
+        // (`NPC.cs:78138-78169`), extracted for the direct unit test.
+        on_town_npc_killed(app, npc);
         // W4-e26 — `NPC.checkDead`'s ladybug kill arm (`NPC.cs:78056-
         // 78059`): `type == 604 || type == 605` runs `LadyBugKilled
         // (Center, type == 605)` (`:81566-81598`) — the bad-luck window
@@ -10191,26 +10201,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // clones this tick (the C# sees them active until their own checkDead).
     // The latch rides the dead clone's `boss` flag, which the achievement
     // gate below reads (`CountKillForAchievements`'s `if (this.boss)`).
-    let eow_kinds = |k: NpcKind| {
-        matches!(
-            k,
-            NpcKind::EaterOfWorldsHead | NpcKind::EaterOfWorldsBody | NpcKind::EaterOfWorldsTail
-        )
-    };
     let mut dead: Vec<Npc> = dead;
-    for i in 0..dead.len() {
-        if !eow_kinds(dead[i].kind) {
-            continue;
-        }
-        let other_alive = app.npcs.iter().any(|n| n.hp > 0 && eow_kinds(n.kind))
-            || dead
-                .iter()
-                .enumerate()
-                .any(|(j, n)| j != i && eow_kinds(n.kind));
-        if !other_alive {
-            dead[i].boss = true;
-        }
-    }
+    latch_death_boss_flags(&app.npcs, &mut dead);
     // W4-f39 (the recorded loop-split deviation): the slime-rain counter
     // runs over the tick's WHOLE dead batch BEFORE the sequential
     // `DoDeathEvents` pass, so a slime dying in the same tick as the King
@@ -10257,9 +10249,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
             app.send_npc_killed(npc, net_id as i16);
         };
-        let any_npcs = |app: &App, id: i32| {
-            app.npcs.iter().any(|n| n.hp > 0 && n.kind.net_id() == id)
-        };
         let mayhem_kill = |app: &mut App| {
             let alive: Vec<i32> = app
                 .npcs
@@ -10282,8 +10271,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         //   default: credit (`:79859`).
         match net_id {
             125 | 126 => {
-                let other = if net_id == 126 { 125 } else { 126 };
-                if !any_npcs(app, other) {
+                // I5-1 — only the LAST eye (the `boss` latch) credits the
+                // kill; the first eye sees its sibling `active` in the C#
+                // and `DoDeathEvents_BeforeLoot` cleared its flag.
+                if npc.boss {
                     notify_kill(app);
                     mayhem_kill(app);
                 }
@@ -12620,6 +12611,117 @@ fn banner_kill_plr(app: &App, npc: &Npc) -> i32 {
 /// master pet `CommonCode` tails): the death path feeds the zeroed value
 /// into `spawn_coins` (the C# `NPCLoot_DropItems` :78855 runs BEFORE
 /// `NPCLoot_DropMoney` :78897).
+/// `NPC.DropEoWLoot` / `DoDeathEvents_BeforeLoot`'s `NPC.boss` latch
+/// (`NPC.cs:78414-78430` / `:78918-78922`) over a tick's death batch.
+/// `live` is the post-retain survivor list; `dead` preserves the slot order
+/// (the C# `checkDead` walks `Main.npc[]` front to back, so an earlier
+/// dying NPC still sees a later one as `active`).
+pub(crate) fn latch_death_boss_flags(live: &[Npc], dead: &mut [Npc]) {
+    let eow_kinds = |k: NpcKind| {
+        matches!(
+            k,
+            NpcKind::EaterOfWorldsHead | NpcKind::EaterOfWorldsBody | NpcKind::EaterOfWorldsTail
+        )
+    };
+    let is_twin = |k: NpcKind| matches!(k, NpcKind::Retinazer | NpcKind::Spazmatism);
+    for i in 0..dead.len() {
+        let eow_other = live.iter().any(|n| n.hp > 0 && eow_kinds(n.kind))
+            || dead
+                .iter()
+                .enumerate()
+                .any(|(j, n)| j > i && eow_kinds(n.kind));
+        let twin_other = live.iter().any(|n| n.hp > 0 && is_twin(n.kind))
+            || dead
+                .iter()
+                .enumerate()
+                .any(|(j, n)| j > i && is_twin(n.kind));
+        if eow_kinds(dead[i].kind) {
+            // `DropEoWLoot`: the last living segment latches `boss = true`
+            // — body/tail included (I7-1).
+            dead[i].boss = !eow_other;
+        } else if is_twin(dead[i].kind) && twin_other {
+            // `DoDeathEvents_BeforeLoot`: the first eye clears `boss`; only
+            // the last eye is the boss death (I5-1/I7-2).
+            dead[i].boss = false;
+        }
+    }
+}
+
+/// `NPC.checkDead`'s town-NPC death block (`NPC.cs:78138-78169`):
+/// `townNPC && type != 37 && type != 453` broadcasts `Lang.misc[19]`
+/// ("<name> was slain...") — the Angler 369, Princess 663 and the town pets
+/// use `misc[36]` and never drop a tombstone. The tombstone
+/// (`DropTombstoneTownNPC`, `:78278-78295`) fires only when every active
+/// player is hardcore (`player.difficulty != 2` clears the flag) and rolls
+/// the real aiStyle-17 gravestone projectile with the death text as its
+/// `miscText`.
+pub(crate) fn on_town_npc_killed(app: &mut App, npc: &Npc) {
+    if !npc.kind.is_town_npc_like() {
+        return;
+    }
+    let town_type = npc.kind.cs_id() as i32;
+    if matches!(town_type, 37 | 453) {
+        return;
+    }
+    let name = if npc.given_name.is_empty() {
+        crate::lang::npc_name(town_type)
+    } else {
+        npc.given_name.clone()
+    };
+    let is_pet = npc.kind.is_town_pet();
+    let num6 = if matches!(town_type, 369 | 663) || is_pet {
+        36
+    } else {
+        19
+    };
+    let msg =
+        crate::lang::text_args(&format!("LegacyMisc.{num6}"), std::slice::from_ref(&name));
+    let drop_stone =
+        num6 == 19 && !app.player.as_ref().is_some_and(|p| p.difficulty != 2);
+    if drop_stone {
+        // `:78282-78292`: the scatter draws, then the kind roll. The
+        // tombstone projectile ids are 43/201-205 and 527-531
+        // (`this.type == 17 || this.type == 441` is the rich-grave arm).
+        let (proj, vx, vy) = {
+            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+            let sign = if rng.next_max(2) == 0 { -0.1 } else { 0.1 };
+            let mut num2 = rng.next_range(-35, 36) as f32 * 0.1;
+            while num2 < 2.0 && num2 > -2.0 {
+                num2 += rng.next_range(-30, 31) as f32 * 0.1;
+            }
+            let roll = rng.next_max(6);
+            let proj = if matches!(town_type, 17 | 441) {
+                527 + rng.next_max(5) as u16
+            } else if roll != 0 {
+                200 + roll as u16
+            } else {
+                43
+            };
+            let vx = rng.next_range(10, 30) as f32 * sign + num2;
+            let vy = rng.next_range(-40, -20) as f32 * 0.1;
+            (proj, vx, vy)
+        };
+        let (cx, cy) = npc.center();
+        let owner = app.local_id as u8;
+        if let Some(slot) = app.projectiles.spawn_with_data_ai_owned(
+            proj,
+            owner,
+            cx - 12.0,
+            cy - 12.0,
+            vx,
+            vy,
+            0,
+            0.0,
+            owner as f32,
+            0.0,
+        ) {
+            app.projectiles.slots_mut()[slot].misc_text = msg.clone();
+        }
+    }
+    // `:78169` — `ChatColors.Death`.
+    crate::chat::broadcast_death_text(&mut app.chat, &msg, crate::chat::COLOR_DEATH);
+}
+
 pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     // The bestiary entry carries the vanilla id for every credited kind; a
     // roster-gap kind (Empress / Prismatic Lacewing / Shimmer Slime) falls
@@ -12686,12 +12788,12 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     // called at `:78854` BEFORE `NPCLoot_DropItems`): a Twin (125/126)
     // dying while its sibling still lives zeroes `value` AND clears `boss`
     // — the first eye drops no coins and no boss bag/trophy; only the last
-    // eye (MissingTwin) carries the loot. The death retain already removed
-    // the dead slots, so a live sibling here means this is the FIRST death.
-    let twin_first_death = matches!(npc.kind, NpcKind::Retinazer | NpcKind::Spazmatism)
-        && app.npcs.iter().any(|n| {
-            n.hp > 0 && matches!(n.kind, NpcKind::Retinazer | NpcKind::Spazmatism)
-        });
+    // eye (MissingTwin) carries the loot. I5-1/I7-2: the death batch's
+    // slot-order pre-pass already cleared `boss` on the FIRST eye of a
+    // same-tick pair, so read the latch instead of the (already retained)
+    // live list.
+    let twin_first_death =
+        matches!(npc.kind, NpcKind::Retinazer | NpcKind::Spazmatism) && !npc.boss;
     let loot_value = if twin_first_death { 0.0 } else { npc.value() };
     let mut info = tr_core::loot::DropAttemptInfo {
         rng: &mut *rng,
@@ -12877,37 +12979,19 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
             // gates' type refusal, keyed on the VANILLA type.
             dont_drop_keys: npc.kind.cs_id() == 23,
             // `info.npc.boss` (`Conditions.LegacyHack_IsABoss` + the soul
-            // gate's boss refusal): the 23-kind death table (the same set
-            // `npc_death_heals::is_boss_kind` ports) + the EoW head's
-            // dynamic last-segment latch (`DropEoWLoot`, `NPC.cs:78414-
-            // 78429` — the death retain already removed the dead slots).
-            // The Twins' first death clears it (`DoDeathEvents_BeforeLoot`,
-            // `NPC.cs:78921`).
-            is_boss: !twin_first_death
-                && crate::npc_death_heals::is_boss_kind(net_id)
-                && (net_id != 13
-                    || !app.npcs.iter().any(|n| {
-                        n.hp > 0
-                            && matches!(
-                                n.kind,
-                                NpcKind::EaterOfWorldsHead
-                                    | NpcKind::EaterOfWorldsBody
-                                    | NpcKind::EaterOfWorldsTail
-                            )
-                    })),
-            // `Conditions.MissingTwin` (`:502-513`): the OTHER eye absent
-            // (the death retain removed this one; a live sibling refuses).
-            twin_missing: match npc.kind {
-                NpcKind::Retinazer => !app
-                    .npcs
-                    .iter()
-                    .any(|n| n.kind == NpcKind::Spazmatism && n.hp > 0),
-                NpcKind::Spazmatism => !app
-                    .npcs
-                    .iter()
-                    .any(|n| n.kind == NpcKind::Retinazer && n.hp > 0),
-                _ => false,
-            },
+            // gate's boss refusal): the LIVE `NPC.boss` flag — the death
+            // batch's pre-pass latched the EoW last segment (body/tail
+            // included, `DropEoWLoot` `NPC.cs:78414-78430`, I7-1) and
+            // cleared the first Twin (`DoDeathEvents_BeforeLoot`
+            // `:78918-78922`, I5-1/I7-2). Reading the static kind table
+            // here dropped the body/tail boss bag and double-dropped the
+            // same-tick twins.
+            is_boss: npc.boss,
+            // `Conditions.MissingTwin` (`:502-513`): the OTHER eye absent —
+            // the latch's `boss` is true only for the LAST eye of a pair
+            // (the first eye sees the other `active` in the C#).
+            twin_missing: matches!(npc.kind, NpcKind::Retinazer | NpcKind::Spazmatism)
+                && npc.boss,
             // `Conditions.MechdusaKill` (`:579-597`): the four parts
             // (127/126/125/134) all absent — the remix+ftw Mechdusa seed
             // only (the `mechdusa` flag below gates it).
@@ -13008,13 +13092,11 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
 /// `NPC.cs:78920` — the first eye drops no coins either).
 pub(crate) fn spawn_coins(app: &mut App, npc: &Npc, value_zeroed: bool) {
     let (x, y) = npc.center();
-    // `DoDeathEvents_BeforeLoot` (`NPC.cs:78916-78923`): a Twin dying while
-    // its sibling lives zeroes `value` before DropMoney reads it.
-    let twin_first_death = matches!(npc.kind, NpcKind::Retinazer | NpcKind::Spazmatism)
-        && app
-            .npcs
-            .iter()
-            .any(|n| n.hp > 0 && matches!(n.kind, NpcKind::Retinazer | NpcKind::Spazmatism));
+    // `DoDeathEvents_BeforeLoot` (`NPC.cs:78916-78923`): the first Twin's
+    // death zeroes `value` before DropMoney reads it. The batch pre-pass
+    // cleared `boss` on that first eye (I5-1/I7-2).
+    let twin_first_death =
+        matches!(npc.kind, NpcKind::Retinazer | NpcKind::Spazmatism) && !npc.boss;
     // `NPCLoot_DropMoney` fires from the same death path — the `UpdateNPCs`
     // stream (`NPC.cs:79622`'s luck read rides it too).
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
@@ -13172,32 +13254,12 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
     let net_id = crate::bestiary::try_entry_for_npc(npc.kind, npc.slime)
         .map(|e| e.net_id)
         .unwrap_or_else(|| npc.kind.net_id());
-    // The EoW head's dynamic boss latch (`DropEoWLoot`, `NPC.cs:78414-
-    // 78429`): the LAST living segment's death sets `boss = true`
-    // before its NPCLoot. The port's death retain already removed the
-    // dead slots — any remaining 13/14/15 means segments still live.
-    let eow_last = npc.kind == NpcKind::EaterOfWorldsHead
-        && !app.npcs.iter().any(|n| {
-            n.hp > 0
-                && matches!(
-                    n.kind,
-                    NpcKind::EaterOfWorldsHead
-                        | NpcKind::EaterOfWorldsBody
-                        | NpcKind::EaterOfWorldsTail
-                )
-        });
-    // `DoDeathEvents_BeforeLoot` (`NPC.cs:78916-78923`): a Twin dying while
-    // its sibling lives clears `boss` — the first eye's death runs no boss
-    // potion/heart tail (the `this.boss` gate at `:79505` reads the cleared
-    // flag). Only the last eye (MissingTwin) is a boss death.
-    let twin_first_death = matches!(npc.kind, NpcKind::Retinazer | NpcKind::Spazmatism)
-        && app
-            .npcs
-            .iter()
-            .any(|n| n.hp > 0 && matches!(n.kind, NpcKind::Retinazer | NpcKind::Spazmatism));
-    let boss = !twin_first_death
-        && crate::npc_death_heals::is_boss_kind(net_id)
-        && (net_id != 13 || eow_last);
+    // `DoDeathEvents`'s tail is gated by the LIVE `this.boss` flag
+    // (`NPC.cs:79505`): the death batch's pre-pass latched the EoW last
+    // segment (body/tail included, `DropEoWLoot` `:78414-78430`, I7-1) and
+    // cleared the first Twin (I5-1/I7-2), so this reads the latch instead
+    // of recomputing from the kind/survivors.
+    let boss = npc.boss;
     if !boss {
         return;
     }
@@ -13940,25 +14002,11 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
             crate::world_events::on_game_event_cleared(&mut app.world_events, 11, first);
             app.world.unlocked_slime_blue_spawn = true;
         }
-        // `:79422-79429` - cases 125/126: the Twins' shared flag when BOTH
-        // eyes are dead (the vanilla checks `!AnyNPCs` after the death).
-        NpcKind::Retinazer => {
-            if !app
-                .npcs
-                .iter()
-                .any(|n| n.kind == NpcKind::Spazmatism && n.hp > 0)
-            {
-                let first = !app.world.downed_mech_boss2;
-                app.world.downed_mech_boss2 = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 17, first);
-            }
-        }
-        NpcKind::Spazmatism => {
-            if !app
-                .npcs
-                .iter()
-                .any(|n| n.kind == NpcKind::Retinazer && n.hp > 0)
-            {
+        // `:79422-79429` - cases 125/126, under `if (this.boss)`: the
+        // Twins' shared flag, set by the LAST eye only (the death batch
+        // pre-pass cleared `boss` on the first, I5-1/I7-2).
+        NpcKind::Retinazer | NpcKind::Spazmatism => {
+            if npc.boss {
                 let first = !app.world.downed_mech_boss2;
                 app.world.downed_mech_boss2 = true;
                 crate::world_events::on_game_event_cleared(&mut app.world_events, 17, first);
@@ -13976,27 +14024,35 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
             app.world.downed_eoc = true;
             crate::world_events::on_game_event_cleared(&mut app.world_events, 13, first);
         }
-        // `:79443-79459` - cases 13/14/15/266: the orb-boss arm - the
-        // pending meteorite (guaranteed while `isThereAWorldSurface` for
-        // the first, the 1/2 afterwards), the shared `downedBoss2` flag
-        // (the port's `downed_eow`) and the low-tile skyblock orb unlock.
-        NpcKind::EaterOfWorldsHead | NpcKind::BrainOfCthulhu => {
-            let was_down = app.world.downed_eow;
-            if app.world.world_surface > 50.0 {
-                if !was_down {
-                    app.world.spawn_meteor = true;
-                } else {
-                    app.world.spawn_meteor = tr_core::worldgen::meteor::boss_death_roll(
-                        app.rngs.stream(RngKey::UpdateNpcs),
-                        true,
-                    );
+        // `:79443-79459` - cases 13/14/15/266, all under `if (this.boss)`:
+        // the pending meteorite (guaranteed while `isThereAWorldSurface`
+        // for the first, the 1/2 afterwards), the shared `downedBoss2`
+        // flag (the port's `downed_eow`) and the low-tile skyblock orb
+        // unlock. I7-14: the body/tail cases (14/15) reach the same arm,
+        // and the `npc.boss` gate keeps an early head death (other
+        // segments still alive) from marking the boss defeated.
+        NpcKind::EaterOfWorldsHead
+        | NpcKind::EaterOfWorldsBody
+        | NpcKind::EaterOfWorldsTail
+        | NpcKind::BrainOfCthulhu => {
+            if npc.boss {
+                let was_down = app.world.downed_eow;
+                if app.world.world_surface > 50.0 {
+                    if !was_down {
+                        app.world.spawn_meteor = true;
+                    } else {
+                        app.world.spawn_meteor = tr_core::worldgen::meteor::boss_death_roll(
+                            app.rngs.stream(RngKey::UpdateNpcs),
+                            true,
+                        );
+                    }
                 }
+                if app.world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK) {
+                    app.world.shadow_orb_smashed = true;
+                }
+                app.world.downed_eow = true;
+                crate::world_events::on_game_event_cleared(&mut app.world_events, 14, !was_down);
             }
-            if app.world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK) {
-                app.world.shadow_orb_smashed = true;
-            }
-            app.world.downed_eow = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 14, !was_down);
         }
         // `:79460-79465` - case 35: `SetEventFlagCleared(downedBoss3, 15)`.
         NpcKind::SkeletronHead => {
@@ -29698,6 +29754,9 @@ mod dw3_tests {
         // The FIRST eye dies; its sibling stays alive in the pool.
         let mut retinazer = Npc::new(NpcKind::Retinazer, 30.0 * 16.0, 4.0 * 16.0, 1, 0.0);
         retinazer.hp = 0;
+        // The death batch's slot-order latch clears `boss` on the FIRST
+        // eye (`DoDeathEvents_BeforeLoot`, I5-1/I7-2) — reproduce it here.
+        retinazer.boss = false;
         let mut spazmatism = Npc::new(NpcKind::Spazmatism, 34.0 * 16.0, 4.0 * 16.0, 1, 0.0);
         spazmatism.hp = spazmatism.max_hp;
         a.npcs.push(spazmatism);
@@ -34328,5 +34387,123 @@ mod fix15_boss_regression {
             !app.chat.messages.iter().any(|m| m.text == spaz),
             "126 stays silent in SpawnBoss"
         );
+    }
+}
+
+#[cfg(test)]
+mod i_tail_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn dead(kind: NpcKind) -> Npc {
+        let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+        n.hp = 0;
+        n
+    }
+
+    fn alive(kind: NpcKind, x: f32) -> Npc {
+        let mut n = Npc::new(kind, x, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n
+    }
+
+    /// I5-1/I7-2 — both Twins dying in one tick: the slot-order latch
+    /// clears `boss` on the first eye only, so one bag/coin/potion set.
+    #[test]
+    fn i5_1_the_first_twin_of_a_same_tick_pair_is_not_boss() {
+        let mut batch = vec![dead(NpcKind::Retinazer), dead(NpcKind::Spazmatism)];
+        latch_death_boss_flags(&[], &mut batch);
+        assert!(!batch[0].boss, "the earlier eye clears NPC.boss");
+        assert!(batch[1].boss, "the last eye carries the loot");
+    }
+
+    /// I7-1 — a multi-segment EoW kill tick: only the last segment (here a
+    /// BODY, not the head) latches `boss`, so the defeat still drops.
+    #[test]
+    fn i7_1_eow_last_segment_body_latches_boss() {
+        let mut batch = vec![
+            dead(NpcKind::EaterOfWorldsHead),
+            dead(NpcKind::EaterOfWorldsBody),
+            dead(NpcKind::EaterOfWorldsTail),
+        ];
+        latch_death_boss_flags(&[], &mut batch);
+        assert!(!batch[0].boss && !batch[1].boss);
+        assert!(batch[2].boss, "the last tail is the boss death");
+    }
+
+    /// I7-1 — a head that dies while a body still lives must NOT mark the
+    /// boss defeated (the early-death guard the old head-only test missed).
+    #[test]
+    fn i7_1_eow_head_early_with_a_living_body_is_not_boss() {
+        let live = vec![alive(NpcKind::EaterOfWorldsBody, 200.0)];
+        let mut batch = vec![dead(NpcKind::EaterOfWorldsHead)];
+        latch_death_boss_flags(&live, &mut batch);
+        assert!(!batch[0].boss);
+    }
+
+    /// I7-1 — a lone body/tail carries the boss latch even though the kind
+    /// table says it is not a boss (the `DropEoWLoot` dynamic flag).
+    #[test]
+    fn i7_1_lone_eow_body_latches_boss() {
+        let mut batch = vec![dead(NpcKind::EaterOfWorldsBody)];
+        latch_death_boss_flags(&[], &mut batch);
+        assert!(batch[0].boss);
+    }
+
+    /// I5-3 — a killed town NPC broadcasts `Lang.misc[19]`; the tombstone
+    /// fires only for the C# hardcore-only gate.
+    #[test]
+    fn i5_3_town_npc_death_broadcasts_the_slain_message() {
+        // No `lang::init` here: the suite shares one process-global
+        // LanguageManager, and switching it would race the culture tests.
+        // The plumbing assertion is the broadcast text == the tombstone's
+        // `miscText` (the C# resolves one NetworkText and uses it twice).
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut guide = alive(NpcKind::Guide, 100.0);
+        guide.hp = 0;
+        app.npcs.push(guide.clone());
+        on_town_npc_killed(&mut app, &guide);
+        assert_eq!(app.chat.messages.len(), 1, "one death line");
+        let text = app.chat.messages[0].text.clone();
+        assert!(!text.is_empty(), "the death line is the resolved template");
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.misc_text == text),
+            "the tombstone carries the same epitaph"
+        );
+    }
+
+    /// I9-9 / `GetRidOfCultists` (`WorldGen.cs:86763-86776`): 437/438/379
+    /// are deactivated by `StartImpendingDoom`; the white archer 380 and
+    /// ordinary NPCs stay.
+    #[test]
+    fn i9_9_start_impending_doom_removes_the_ritual_cultists() {
+        let mut app = flow_app(None, vec![], vec![]);
+        for kind in [
+            NpcKind::CultistTablet,
+            NpcKind::CultistDevote,
+            NpcKind::CultistArcherBlue,
+            NpcKind::CultistArcherWhite,
+            NpcKind::Zombie,
+        ] {
+            app.npcs.push(alive(kind, 100.0));
+        }
+        crate::world_sim::lunar::start_impending_doom(&mut app, 3600);
+        assert!(app
+            .npcs
+            .iter()
+            .all(|n| !matches!(
+                n.kind,
+                NpcKind::CultistTablet
+                    | NpcKind::CultistDevote
+                    | NpcKind::CultistArcherBlue
+            )));
+        assert!(app
+            .npcs
+            .iter()
+            .any(|n| n.kind == NpcKind::CultistArcherWhite));
+        assert!(app.npcs.iter().any(|n| n.kind == NpcKind::Zombie));
     }
 }
