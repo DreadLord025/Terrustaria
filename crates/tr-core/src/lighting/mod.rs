@@ -22,7 +22,7 @@ use crate::tile_light::{self, FastRandom};
 use crate::world::World;
 use rayon::prelude::*;
 
-use blur::{mask_of, surface_cutoff, Mask};
+use blur::{mask_of, Mask};
 use params::LightKey;
 pub use params::{LightMode, LightParams, LightStyle, GLOBAL_BRIGHTNESS};
 
@@ -425,13 +425,6 @@ impl LightMap {
             return;
         }
 
-        // The surface cutoff of a column is the top of its terrain *or* its topmost
-        // liquid. A lakebed is under water, so it must not receive a direct sky
-        // seed; light reaches it through the water with the water decay instead.
-        let cutoffs: Vec<i32> = (rx0..=rx1)
-            .map(|x| surface_cutoff(world, x, params.draw_invisible_walls))
-            .collect();
-
         // C1/C3: seeding goes to Rayon's persistent global pool once the rect is
         // large enough to amortise task dispatch; see `PAR_LIGHT_MIN_CELLS`.
         let wu = w as usize;
@@ -450,7 +443,6 @@ impl LightMap {
                         wu,
                         width,
                         params,
-                        &cutoffs,
                         colors_row,
                         mask_row,
                     )
@@ -469,7 +461,6 @@ impl LightMap {
                         wu,
                         width,
                         params,
-                        &cutoffs,
                         colors_row,
                         mask_row,
                     )
@@ -519,7 +510,6 @@ fn seed_row_range(
     wu: usize,
     width: usize,
     params: &LightParams,
-    cutoffs: &[i32],
     colors_row: &mut [[f32; 3]],
     mask_row: &mut [Mask],
 ) -> u32 {
@@ -539,7 +529,7 @@ fn seed_row_range(
         }
         let tile = &world.tiles[row + x as usize];
         mask_row[lx] = mask_of(tile, x, y, params.draw_invisible_walls, world);
-        let c = seed(world, tile, x, y, params, cutoffs[lx]);
+        let c = seed(world, tile, x, y, params);
         if c[0] > 0.0 || c[1] > 0.0 || c[2] > 0.0 {
             lit += 1;
         }
@@ -550,14 +540,7 @@ fn seed_row_range(
 
 /// `TileLightScanner.GetTileLight` (`TileLightScanner.cs:87`): surface/hell ambient,
 /// walls, the self-lit tile types and liquids, each taking the maximum.
-fn seed(
-    world: &World,
-    tile: &Tile,
-    x: i32,
-    y: i32,
-    p: &LightParams,
-    local_surface: i32,
-) -> [f32; 3] {
+fn seed(world: &World, tile: &Tile, x: i32, y: i32, p: &LightParams) -> [f32; 3] {
     let mut c = [0.0f32; 3];
     // The Echo bits off `World.extras` (vanilla: the `Tile` header flags).
     let inv = tile_light::InvisibleBits {
@@ -567,11 +550,12 @@ fn seed(
     // `TileLightScanner._random.WithModifier(x, y)` (`TileLightScanner.cs:91`): one
     // stream per tile.
     let mut rng = FastRandom::new(p.rng_seed).with_modifier(x, y);
-    // The original seeds surface light up to the global `Main.worldSurface`. That
-    // leaves hills above the average bright and valleys below it unlit. Seeding up to
-    // each column's own surface keeps every slope in sunlight; the light map still
-    // stops at solid blocks, so caves stay dark.
-    if y <= local_surface {
+    // `TileLightScanner.GetTileLight` (`TileLightScanner.cs:92`): surface light
+    // seeds every tile up to the GLOBAL `(int)Main.worldSurface`, never a
+    // per-column terrain/liquid cutoff. A valley whose floor lies below the
+    // average surface line therefore gets no direct sun seed and is lit only by
+    // the blur spilling in from the slopes above, exactly like vanilla (E1-6).
+    if y <= world.world_surface as i32 {
         tile_light::apply_surface_light(world, tile, x, y, &mut rng, p, inv, &mut c);
     } else if y > world.height - 200 {
         tile_light::apply_hell_light(world, tile, x, y, p, inv, &mut c);
@@ -663,58 +647,60 @@ mod tests {
         );
     }
 
-    /// BUG-28 witness — a Cloud block (189) is solid but
-    /// `Main.tileBlockLight[189] == false` (`Main.cs:8403` clears the
-    /// no-sun bit), so `TileLightScanner.LightIsBlocked` never cuts the
-    /// column at it. `surface_cutoff` now continues past a non-blocking
-    /// solid to the first blocking tile; the sky seed reaches the ground
-    /// under the cloud instead of dying in the air gap (the pre-fix cutoff
-    /// was the cloud row, so the surface below rendered black). The stone
-    /// control keeps the old shadow (a *blocking* solid still cuts).
+    /// E1-6: `GetTileLight` seeds surface light for every tile with
+    /// `y <= (int)Main.worldSurface` (`TileLightScanner.cs:92`) — a single
+    /// GLOBAL line, never a per-column terrain/liquid cutoff. Air below the
+    /// line gets no direct sky seed and is lit only by the `LightMap` blur
+    /// carried down from the seeded rows above: 0.91^5 ≈ 0.624 at five rows
+    /// below the line. The old per-column model seeded the whole column to its
+    /// floor (here `column_surface == height`, so it seeded every air cell at
+    /// 1.0), the deliberate deviation this task removes.
     #[test]
-    fn b28_cloud_does_not_cut_the_sun_column() {
-        let mut cloud = World::new("t".into(), 64, 400);
-        cloud.world_surface = 10.0;
-        for x in 0..64 {
-            set(&mut cloud, x, 4, 189); // Cloud
-            for y in 10..14 {
-                set(&mut cloud, x, y, 0); // Dirt
-            }
-        }
-        cloud.compute_column_surface();
-        // The cloud is the first solid tile — that is the buggy cutoff.
-        assert_eq!(cloud.column_surface[25], 4);
-        let lm = LightMap::compute(&cloud, 20, 2, 44, 18, &LightParams::default());
-        let gap = lm.get(25, 7);
-        let surface = lm.get(25, 9);
-        assert!(gap[0] > 0.9, "air under the cloud stays sunlit, got {gap:?}");
+    fn surface_seed_stops_at_the_global_world_surface() {
+        let mut w = World::new("valley".into(), 64, 100);
+        w.world_surface = 10.0;
+        w.compute_column_surface();
+        assert_eq!(w.column_surface[25], 100, "open column has no terrain cut");
+        // Tall enough that the top vertical sweep (`h - 18` rows) spans the
+        // probe; a short test rect would skip the blur entirely (S1-G-10).
+        let lm = LightMap::compute(&w, 20, 2, 44, 50, &LightParams::default());
+        let above = lm.get(25, 5); // y <= worldSurface: direct sun seed
+        let valley = lm.get(25, 15); // five rows below the line: blur only
         assert!(
-            surface[0] > 0.9,
-            "the world surface under a cloud stays lit, got {surface:?}"
+            above[0] > 0.95,
+            "air above the surface is sunlit: {above:?}"
         );
+        assert!(
+            (0.55..0.70).contains(&valley[0]),
+            "the valley must see 0.91^5 of blur, not a 1.0 direct seed: {valley:?}"
+        );
+        assert!(
+            valley[0] < above[0] * 0.8,
+            "valley {valley:?} must be darker than the open sky {above:?}"
+        );
+    }
 
-        // Control: the same column with stone (1) at the cloud row truly
-        // blocks the sun — the surface below must stay dark.
-        let mut stone = World::new("t".into(), 64, 400);
-        stone.world_surface = 10.0;
+    /// E1-6 (liquid arm): `ApplySurfaceLight` keeps seeding through a liquid
+    /// cell above the surface via its `liquid < 200` / shimmer arms
+    /// (`TileLightScanner.cs:3151-3166`); the removed column cutoff stopped at
+    /// the first liquid and left the air above the line below it unseeded.
+    #[test]
+    fn surface_seed_does_not_stop_at_liquid() {
+        let mut w = World::new("lake".into(), 64, 100);
+        w.world_surface = 10.0;
         for x in 0..64 {
-            set(&mut stone, x, 4, 1);
-            for y in 10..14 {
-                set(&mut stone, x, y, 0);
-            }
+            let i = w.index(x, 6);
+            w.tiles[i].liquid = 255; // one full water row above the line
         }
-        stone.compute_column_surface();
-        let lm = LightMap::compute(&stone, 20, 2, 44, 18, &LightParams::default());
-        let shadowed = lm.get(25, 9);
+        w.compute_column_surface();
+        assert_eq!(w.column_surface[25], 100, "liquid is not a solid cut");
+        let lm = LightMap::compute(&w, 20, 2, 44, 18, &LightParams::default());
+        // y=8 is above worldSurface and below the water row: vanilla still
+        // seeds it directly (the old per-column cutoff stopped at y=6).
+        let air = lm.get(25, 8);
         assert!(
-            shadowed[0] < 0.5,
-            "a blocking solid still shadows the surface, got {shadowed:?}"
-        );
-        assert!(
-            surface[0] > shadowed[0] * 2.0,
-            "cloud {:?} vs stone {:?}",
-            surface,
-            shadowed
+            air[0] > 0.9,
+            "water above the line must not cut the sun seed: {air:?}"
         );
     }
 

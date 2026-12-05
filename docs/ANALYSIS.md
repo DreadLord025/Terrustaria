@@ -94732,6 +94732,40 @@ approximations still standing:
 - **`gravDir`.** Fixed to 1 (Gravitation Flips unported); only the Luna wing
   y-offset reads it.
 
+**e-lighting-tail (2026-12-05, E1-6/7/8 + E1-9/E1-10).** Lighting-core residuals.
+E1-6: `TileLightScanner.GetTileLight` seeds surface light for every cell with
+`y <= (int)Main.worldSurface` (`TileLightScanner.cs:92`) — one global line, no
+per-column terrain or liquid cutoff. The port's `surface_cutoff` / per-column
+`local_surface` seed is gone (`lighting/mod.rs`, `lighting/blur.rs`), so a valley
+floor under the average surface line now gets only the blur spilling from the
+slopes above (0.91^5 ≈ 0.624 five rows down) instead of a full 1.0 direct seed,
+and a liquid row above the line no longer stops the seed
+(`surface_seed_stops_at_the_global_world_surface`,
+`surface_seed_does_not_stop_at_liquid`). This is the vanilla ocean/lake-edge and
+carved-valley shading the old deliberate deviation flattened.
+E1-7: the generated `TILE_NO_SUN_LIGHT` carries only the explicit assignment
+lines. The effective `Main.tileNoSunLight` is reconstructed in
+`tile_light::tile_no_sun_light`: the static ctor runs the solid sweep in
+`Initialize_TileAndNPCData2` (`Main.cs:8389-8393`), AFTER
+`Initialize_TileAndNPCData1` (`Main.cs:6609-6610`), so every solid is no-sun
+except the post-sweep clears at `:8396-8411`; the `tileNoSunLight[427]`/
+`[435..439] = false` lines at `:9984,9994` are in Data1 and are overwritten by
+the sweep (the audit's textual-order reading was wrong). `ApplySurfaceLight`,
+`ApplyHellLight` and `UpdateLightToSkyColor` now read this predicate
+(`e1_7_effective_no_sun_restores_the_solid_sweep`). Residual: the generator
+still omits the C# loop-written team blocks 727-732 from `TILE_SOLID`; that
+W4-d66 data gap (docs/research/10-lighting.md) is unchanged and out of E1 scope.
+E1-8: the legacy seed no longer vetoes `apply_surface_light`/`apply_hell_light`
+for "full solid" tiles — the shared helpers gate themselves through the same
+effective no-sun predicate, so a hidden Echo-coated sun-blocking solid takes the
+sun in White/Retro/Trippy exactly as in Color (`e1_8_hidden_invisible_solid_
+still_takes_the_legacy_sun`). E1-9: the White swipe's `<= 0.0185` cut-off is
+compared in double, matching the C# f32→double promotion (`LegacyLighting.cs:
+1229`). E1-10: the wet/honey swipe multiplies the RNG draw into the wet factor
+first, then `0.01f`, matching the C# association (ULP-only difference).
+Still deliberately open: E1-11's 4-frame `EngineState` cadence (the port is 1–3
+frames fresher and advances the tile-light `FastRandom` every frame); it lives
+in the frame driver and the audit itself calls it arguably intentional.
 
 
 ### A2 dungeon review fixes (a-dungeon-p1, review round)

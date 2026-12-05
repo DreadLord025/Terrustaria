@@ -3211,3 +3211,6 @@ crates/tr-core/src/edit/kill.rs|fn check_music_box|b-drops-p1 B3-7 - the CheckMB
 crates/tr-core/src/edit/place.rs|let convert = (num == 23|b-drops-p1 B3-6 - the PlaceTile convert-on-place grass/moss seed gate
 crates/tr-app/src/world_sim/editing.rs|fn pile_186_seeds|b-drops-p1 B3-9 - the 186 large-pile seed drop table on the live genRand
 crates/tr-app/src/registry.rs|pub fn object_drop|b-drops-p1 B3-10 - the style-keyed ObjectDrop resolution
+crates/tr-core/src/lighting/mod.rs|fn surface_seed_stops_at_the_global_world_surface|E1-6 - surface sun seed uses the GLOBAL worldSurface (no per-column terrain/liquid cutoff)
+crates/tr-core/src/tile_light/mod.rs|pub fn tile_no_sun_light|E1-7 - effective Main.tileNoSunLight: solid sweep restored + post-sweep clears
+crates/tr-core/src/lighting/legacy.rs|fn e1_8_hidden_invisible_solid_still_takes_the_legacy_sun|E1-8 - legacy seed reads the shared hidden-Echo sun exemption
