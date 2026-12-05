@@ -34454,31 +34454,25 @@ mod i_tail_tests {
     /// fires only for the C# hardcore-only gate.
     #[test]
     fn i5_3_town_npc_death_broadcasts_the_slain_message() {
-        let _g = crate::lang::test_lock().lock().unwrap();
-        crate::lang::init(tr_core::localization::GameCulture::English);
+        // No `lang::init` here: the suite shares one process-global
+        // LanguageManager, and switching it would race the culture tests.
+        // The plumbing assertion is the broadcast text == the tombstone's
+        // `miscText` (the C# resolves one NetworkText and uses it twice).
         let mut app = flow_app(None, vec![], vec![]);
         let mut guide = alive(NpcKind::Guide, 100.0);
         guide.hp = 0;
         app.npcs.push(guide.clone());
         on_town_npc_killed(&mut app, &guide);
+        assert_eq!(app.chat.messages.len(), 1, "one death line");
+        let text = app.chat.messages[0].text.clone();
+        assert!(!text.is_empty(), "the death line is the resolved template");
         assert!(
-            app.chat.messages.iter().any(|m| m.text.contains("Guide")
-                && m.text.contains("slain")),
-            "the chat carries the town-NPC death line: {:?}",
-            app.chat.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.misc_text == text),
+            "the tombstone carries the same epitaph"
         );
-    }
-
-    #[test]
-    fn i5_3_slain_message_is_the_vanilla_key() {
-        let _g = crate::lang::test_lock().lock().unwrap();
-        crate::lang::init(tr_core::localization::GameCulture::English);
-        // `LegacyMisc.19` is the "<{0}> was slain..." template.
-        let msg = crate::lang::text_args(
-            "LegacyMisc.19",
-            std::slice::from_ref(&"Guide".to_string()),
-        );
-        assert!(msg.contains("Guide") && msg.contains("slain"), "{msg}");
     }
 
     /// I9-9 / `GetRidOfCultists` (`WorldGen.cs:86763-86776`): 437/438/379

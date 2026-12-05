@@ -6492,16 +6492,18 @@ mod tests {
                 .expect("the invasion arm spawns on the found tile");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
             let _style = ref_rng.next_max(7); // GetZombieSettings
+            // `:1426-1451` — the C# kinds in draw order: 26 Peon, 111
+            // Archer, 27 Thief, else 28 Warrior.
             let kind = if ref_rng.next_max(9) == 0 {
                 NpcKind::GoblinSorcerer // 29
             } else if ref_rng.next_max(5) == 0 {
-                NpcKind::GoblinThief // 26
+                NpcKind::GoblinPeon // 26
             } else if ref_rng.next_max(3) == 0 {
-                NpcKind::GoblinPeon // 111
+                NpcKind::GoblinArcher // 111
             } else if ref_rng.next_max(3) == 0 {
-                NpcKind::GoblinWarrior // 27
+                NpcKind::GoblinThief // 27
             } else {
-                NpcKind::GoblinArcher // 28
+                NpcKind::GoblinWarrior // 28
             };
             assert_eq!(n.kind, kind, "seed {seed}: the ladder's kind");
             assert_eq!(

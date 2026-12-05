@@ -19679,7 +19679,7 @@ impl Npc {
         self.wet = wet;
         self.honey_wet = honey_wet;
         self.shimmer_wet = shimmer_wet;
-        let cand = crate::npc_target::session_candidate(player);
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
         let ctx = crate::npc_ai_slime::SlimeCtx {
             players: &[cand],
             expert_mode: player.buffs.expert_mode,

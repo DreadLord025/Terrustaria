@@ -2889,14 +2889,13 @@ mod tests {
         if size == 0 {
             assert_eq!(title, fallback, "no resources: the fixed fallback");
         } else {
-            // Every shipped `GameTitle` row starts with `Terraria`; the fixed
-            // fallback also does, so the `ne` is what proves the random row
-            // came from the category rather than the fallback arm.
-            assert!(title.starts_with("Terraria"), "got {title:?}");
-            assert!(!title.is_empty());
+            // The shipped `GameTitle` rows include non-"Terraria"-prefixed
+            // entries ("Super Terraria Kart"), so the `ne` proves the random
+            // row came from the category rather than the fixed fallback arm.
+            assert!(!title.is_empty(), "got {title:?}");
             assert_ne!(title, fallback, "the category replaces the fixed title");
             assert!(
-                crate::lang::random_from_category("GameTitle", 0).starts_with("Terraria"),
+                !crate::lang::random_from_category("GameTitle", 0).is_empty(),
                 "the category resolves through the manager"
             );
         }

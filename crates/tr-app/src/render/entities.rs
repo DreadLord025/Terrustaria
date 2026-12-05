@@ -9383,12 +9383,15 @@ mod anchor_tests {
             (NpcKind::Zombie, 0.0),
             (NpcKind::DevourerHead, 13.0),
             (NpcKind::GiantWormHead, 8.0),
-            (NpcKind::Hellbat, 10.0),
+            // `Main.NPCAddHeight` returns `num * scale` (`:22184`), and
+            // these kinds now carry their SetDefaults scale (I4-4):
+            // Hellbat 10*1.1, Wall of Flesh -2*1.2, Destroyer 30*1.25.
+            (NpcKind::Hellbat, 10.0 * 1.1),
             (NpcKind::CaveBat, 4.0),
             (NpcKind::Shark, 5.0),
             (NpcKind::GrayGrunt, 4.0),
             (NpcKind::SkeletronHead, -4.0),
-            (NpcKind::WallOfFlesh, -2.0),
+            (NpcKind::WallOfFlesh, -2.0 * 1.2),
             (NpcKind::SkeletronHand, 20.0),
             // J3-1: `Main.cs:22129-22132` maps 87-92 (Wyvern) to 56;
             // Goldfish (55) / Piranha (58) have no arm (default 0,
@@ -9397,8 +9400,9 @@ mod anchor_tests {
             (NpcKind::WyvernTail, 56.0),
             (NpcKind::Goldfish, 0.0),
             (NpcKind::Piranha, 0.0),
-            (NpcKind::TheDestroyer, 30.0),
-            (NpcKind::GoblinArcher, 14.0),
+            (NpcKind::TheDestroyer, 30.0 * 1.25),
+            // Goblin Archer 111's 0.95 scale (I4-4 P1-1).
+            (NpcKind::GoblinArcher, 14.0 * 0.95),
             // The town rows: the Clothier's 2 (`:22015` — it is a 2-px
             // row, untouched by the sitting shift) and the vanilla's 124
             // (the port's Mechanic) at 2 (`:23000`), which the sitting
