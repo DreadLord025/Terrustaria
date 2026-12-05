@@ -11800,19 +11800,11 @@ impl Player {
     /// Production always goes through the world-sim's `UpdatePlayers` stage
     /// stream, so this wrapper supplies a scratch seed-0 stream for the
     /// gear-less test players (an armed dodge source would draw from it
-    /// deterministically — nothing else). R3: the wrapper also re-adds the
-    /// lifted `update_survival` regen tick (the wiring seam owns it in
-    /// production; the no-wiring callers keep their regen here).
+    /// deterministically — nothing else). F5-4: production runs
+    /// `update_survival` INSIDE the pooled tick (before movement); this
+    /// no-pool wrapper keeps its historical post-movement call.
     pub fn update(&mut self, world: &World, input: PlayerInput) {
         let mut scratch = tr_core::UnifiedRandom::default();
-        // W4-f49 R3 step 4 — the regen tick re-added AFTER the movement
-        // wrapper for the no-wiring callers (the equip tests, the potion
-        // rigs): `update_survival` was lifted out of `update_with_grapple`
-        // to the world-sim wiring seam (the C# regen reads sit after the
-        // scan, `Player.cs:25977`/`:25995`). The inline nebula scan arms
-        // are gone, so this wrapper's nebula tier stays 0 — the same
-        // "the wiring owns the scan" shape the f12 gap-3 werewolf
-        // witnesses record.
         self.update_with_grapple(world, input, &[], false, false, false, None, &mut scratch, &[], None, true);
         self.update_survival(world, &mut scratch);
     }
@@ -11822,7 +11814,47 @@ impl Player {
     /// (`Player.cs:27395-27399` gates the whole run/jump/wing/dash block).
     /// `item_in_use` is `player.itemAnimation > 0` and `danger_near` the
     /// `NPC.AnyDanger` stand-in — both feed the sleeping state's checks.
+    ///
+    /// F5-4: the no-pool wrapper. The world-sim calls
+    /// [`Self::update_with_grapple_pooled`] with the live projectile pool so
+    /// the `UpdateBuffs` accessory/imbue arms (the Rabid 148 draws) and the
+    /// frame wiring run BEFORE `UpdateEquips`/movement, as in
+    /// `Player.cs:25566` < `:25633` < `:26688`. This wrapper keeps the
+    /// test-facing signature and passes `None` (the old no-wiring shape).
     pub fn update_with_grapple(
+        &mut self,
+        world: &World,
+        input: PlayerInput,
+        grapple: &[(u16, Vec2, f32)],
+        item_in_use: bool,
+        danger_near: bool,
+        raining: bool,
+        wind: Option<&tr_core::wind::Wind>,
+        rng: &mut dyn tr_core::loot::DropRng,
+        npcs: &[Npc],
+        talk_npc: Option<usize>,
+        allow_rain: bool,
+    ) {
+        self.update_with_grapple_pooled(
+            world,
+            input,
+            grapple,
+            item_in_use,
+            danger_near,
+            raining,
+            wind,
+            rng,
+            npcs,
+            talk_npc,
+            allow_rain,
+            None,
+        );
+    }
+
+    /// [`Self::update_with_grapple`] with the live projectile pool: the
+    /// `UpdateBuffs` arms and `UpdateProjectileCaches` (`:25565`) run inside
+    /// this tick instead of the world-sim's post-movement seam (F5-4).
+    pub(crate) fn update_with_grapple_pooled(
         &mut self,
         world: &World,
         input: PlayerInput,
@@ -11852,6 +11884,11 @@ impl Player {
         // !game_paused && !map_fullscreen`. The `update` test wrapper passes
         // true (focused, unpaused, map closed). (g67 `356a1ac0` fold, R6.)
         allow_rain: bool,
+        // F5-4 — the live projectile pool: `UpdateProjectileCaches`
+        // (`:25565`) + the `UpdateBuffs` arms (`:25566`, accessory/imbue
+        // pets included) read and spawn here, before `UpdateEquips`. `None`
+        // (the test wrapper) keeps the old no-wiring behaviour.
+        mut projectiles: Option<&mut ProjectilePool>,
     ) {
         // `Player.grappling[0] != -1` is rebuilt per tick by the attached
         // hook's AI (`Player.cs:28300` + `Projectile.cs:52860-52864`) — the
@@ -13230,6 +13267,15 @@ impl Player {
         // `update_survival` (after the purge), so a compacted-in Burning
         // buff was never deleted. Idempotent with the survival call.
         self.refresh_wet_state();
+        // F5-4 — `Player.UpdateProjectileCaches` (`Player.cs:25565`), the
+        // call immediately BEFORE `UpdateBuffs` (`:25566`). `ResetEffects`
+        // zeroed the counters (`reset_projectile_caches`), so this is the one
+        // accumulation per tick; the in-tick buff arms and the world-sim
+        // summon pass both read the same snapshot. Skipped by the no-pool
+        // test wrapper (it never ran the pool passes before).
+        if let Some(pool) = projectiles.as_deref_mut() {
+            self.update_projectile_caches(pool);
+        }
         for bt in self.buffs.active_types() {
             match bt {
                 // S1-E-7 wave A — the potion-buff block, in the C# chain's
@@ -13844,6 +13890,45 @@ impl Player {
         // clear rides the world_sim seam AFTER the wiring's buff scan — the
         // C# order: the `:11895` gate reads the live grant first.)
         self.acc_merman = false;
+        // F5-4 — `UpdateBuffs` (`Player.cs:25566`) must COMPLETE before
+        // `UpdateEquips` (`:25633`) and the movement block (`:26688`). The
+        // f12 frame wiring (draws nothing) and the accessory/imbue arms (the
+        // Rabid 148 `Next(0,1200)` stream) used to run at the world-sim's
+        // post-movement seam, so their draws landed after every movement
+        // draw and after the regen tick. Both now run at the C# slot-chain
+        // position: after the inline buff loop/reset tail, before the equips.
+        if let Some(pool) = projectiles.as_deref_mut() {
+            let dont_starve = world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
+            let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+            // `WorldGen.SolidTile3` (`WorldGen.cs:70465-70483`) — the
+            // LOOSEST solid test (actuated tiles stay solid); the 1-tile
+            // border refusal maps to the out-of-bounds `None`.
+            let solid3 = |x: i32, y: i32| -> bool {
+                if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
+                    return false;
+                }
+                let Some(t) = world.tile(x, y) else {
+                    return false;
+                };
+                t.active()
+                    && !t.inactive()
+                    && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+            };
+            let inputs = crate::buff_frame_wiring::BuffFrameInputs {
+                day_time: world.day_time,
+                dont_starve,
+                remix,
+                solid3: &solid3,
+                held_item_type: self.held_item_kind as i32,
+            };
+            crate::buff_frame_wiring::update_buff_frame(self, pool, world, &inputs);
+            crate::buff_effects_accessory::update_accessory_buff_arms(
+                self, pool, npcs, rng,
+            );
+        }
         // W4-e10 — `:25601-25607`: the night werewolf-buff grant reads the
         // PREVIOUS tick's `wolfAcc` (the shell grants below re-arm it for
         // next tick), then `wolfAcc`/`hideWolf`/`forceWerewolf` clear. The
@@ -14228,6 +14313,15 @@ impl Player {
         // stinky/luckPotion/kiteLuckLevel above and before movement. The
         // Torch God event's draws ride the same UpdatePlayers stream.
         self.update_luck(world, rng);
+        // F5-4 — `UpdateLifeRegen` (`Player.cs:25977`) / `UpdateManaRegen`
+        // (`:25995`): after `UpdateEquips` and the luck/armor-set reads,
+        // BEFORE the movement block (`:26688`). Previously this ran at the
+        // world-sim's post-movement seam (after `ItemCheck`-side state), and
+        // before the accessory arms. The no-pool test wrapper keeps its old
+        // post-tick call (`Player::update`).
+        if projectiles.is_some() {
+            self.update_survival(world, rng);
+        }
         // `Player.cs:26004-26009`: the run-speed merge runs AFTER `UpdateEquips`
         // (`:25633`) - the accessory/prefix `moveSpeed` adds ride the debuff
         // multiply too. `oldStyleParkour` (the `:26007` gate) is unported

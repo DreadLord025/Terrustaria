@@ -390,11 +390,12 @@ pub(crate) fn player_input(
     PlayerInput {
         left: held(crate::input_map::Action::Left, KeyCode::ArrowLeft),
         right: hold_right || held(crate::input_map::Action::Right, KeyCode::ArrowRight),
-        // `cUp` also jumps: `Player.controlUp` feeds `controlJump` in the
-        // vanilla's `Player.Update`, which is why the default `W` jumps.
-        jump: hold_jump
-            || held(crate::input_map::Action::Jump, KeyCode::ArrowUp)
-            || any(crate::input_map::Action::Up),
+        // `Player.controlJump` off `Main.cJump` (`Main.cs:67165`, default
+        // `Space`) — the Up trigger never feeds it (`TriggersSet.cs:786-790`
+        // copies `Up` to `controlUp` and `Jump` to `controlJump`; no
+        // `controlJump = controlUp` exists in the decompile). F5-2: the old
+        // `any(Action::Up)` made the default `W` jump; `W` only pans/climbs.
+        jump: hold_jump || held(crate::input_map::Action::Jump, KeyCode::ArrowUp),
         down: held(crate::input_map::Action::Down, KeyCode::ArrowDown),
         // `Player.controlUp` on `Main.cUp` (`Main.cs:67163`, default `W`).
         up: any(crate::input_map::Action::Up),
@@ -1648,7 +1649,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // W4-c39 exec (research/114 §1d): the duplicate luck write here
             // DROPPED — f40's beside-auras/zones placement is canonical (the
             // single write moved up beside `p.zones`).
-            p.update_with_grapple(
+            p.update_with_grapple_pooled(
                 &app.world,
                 input,
                 &grapple_for_tick,
@@ -1662,6 +1663,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 app.talk_npc,
                 // `FocusHelper.AllowRain && !Main.mapFullscreen` (the Eyebrella drip).
                 app.window_focused && !app.game_paused && !map_open,
+                // F5-4 — the live pool: the `UpdateBuffs` accessory arms and
+                // `UpdateProjectileCaches` run inside this tick now.
+                Some(&mut app.projectiles),
             );
             // W4-f37 — the refresh itself (`Player.cs:25636-25639`): only
             // the shop-CLOSED ticks copy `discountEquipped` into the App's
@@ -1795,53 +1799,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if run_eligible && p.vy == 0.0 {
                 run_pixels += (p.x - run_x0).abs();
             }
-            // `Player::update_summon_buff_arms`): the recount
-            p.update_projectile_caches(&app.projectiles);
+            // F5-4 — `update_projectile_caches` (`:25565`) and the f12 frame
+            // wiring / accessory arms now run INSIDE `update_with_grapple_pooled`
+            // at the `:25566` UpdateBuffs position (before UpdateEquips and
+            // movement). The summon keep-alive pass stays here (it draws no
+            // RNG); only its deferred drains and the Inferno aura roster scan
+            // remain at this post-pass seam.
             p.update_summon_buff_arms(&mut app.projectiles, &app.inventory);
-            // W4-f12 — the `UpdateBuffs` frame WIRING: one slot-ordered pass
-            // over the buff bar in the exact C# `else if` chain order, driving
-            // the gathered wave modules + the canonical g27 orb module
-            // (keep-one) and folding their accumulators onto the live fields.
-            // Runs AFTER the summon pass (which owns the keep-alives + the
-            // 110/150/348 cap rows) and BEFORE the accessory pass (which owns
-            // the pets/imbues); the wiring skips those ids (no double grant).
-            // The frame head/tails (`:9857-9864`, `:12046-12067`) ride along.
             {
-                let dont_starve = app
-                    .world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
-                let remix = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-                let held_item_type = app.inventory[app.selected].kind as i32;
-                let day_time = app.world.day_time;
-                // `WorldGen.SolidTile3` (`WorldGen.cs:70465-70483`) — the
-                // LOOSEST solid test (actuated tiles stay solid); the 1-tile
-                // border refusal maps to the out-of-bounds `None`.
-                let solid3 = |x: i32, y: i32| -> bool {
-                    if x < 1 || x >= app.world.width - 1 || y < 1 || y >= app.world.height - 1 {
-                        return false;
-                    }
-                    let Some(t) = app.world.tile(x, y) else {
-                        return false;
-                    };
-                    t.active()
-                        && !t.inactive()
-                        && tr_core::tiledata::TILE_SOLID.has(t.kind)
-                        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-                };
-                let inputs = crate::buff_frame_wiring::BuffFrameInputs {
-                    day_time,
-                    dont_starve,
-                    remix,
-                    solid3: &solid3,
-                    held_item_type,
-                };
-                crate::buff_frame_wiring::update_buff_frame(
-                    p,
-                    &mut app.projectiles,
-                    &app.world,
-                    &inputs,
-                );
                 // Drain the frame's emote / Hungry-sound requests onto the
                 // live seams (`EmoteBubble.MakeLocalPlayerEmote`,
                 // `SoundEngine.PlaySound(SoundID.Hungry)`).
@@ -1887,50 +1852,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         app.npcs[s.idx].wants_probe = Some(anchor);
                     }
                 }
-                // `Player.cs:25605`: `wolfAcc = false` — the C# clears the
-                // flag AFTER `UpdateBuffs` read it (the `:11895` Werewolf
-                // gate); the port's buff scan is this wiring, so the clear
-                // rides here, not inside `update_with_grapple` (clearing it
-                // there would starve the scan). The next tick's equip pass
-                // re-arms it from the worn charm/shell.
-                p.wolf_acc = false;
             }
-            // W4-f49 R3 step 4 — THE WIRING SEAM + the lifted regen tick.
-            // f12's `crate::buff_frame_wiring::update_buff_frame(p, …)`
-            // hooks HERE (its phase-2 contract: after
-            // `update_summon_buff_arms`, the `:25566` UpdateBuffs scan
-            // position). Its `fold_orb` carries the nebula bridge ASSIGNs
-            // (`p.nebula_level_mana = s.nebula_level_mana;` + the life/
-            // damage twins — the `Player::fold_orb_nebula_bridge` stub)
-            // and the `buff_life_regen` fold.
-            // The C# order is scan (`:25566`) → `UpdateEquips` (`:25633`)
-            // → `UpdateLifeRegen` (`:25977`) → `UpdateManaRegen`
-            // (`:25995`) → `GrabItems` (`:27428`), so the regen reads run
-            // AFTER the scan/bridge: `update_survival` was LIFTED out of
-            // `update_with_grapple` (the pre-lift position read the
-            // PREVIOUS tick's reset-zeroed tier — and f12's own
-            // `buff_life_regen` fold landed after the read and was wiped
-            // by the next reset before any read; the lift repairs both).
-            // Before the accessory pass is fine — the C# regen reads sit
-            // after UpdateEquips too.
-            p.update_survival(
-                &app.world,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
-            // S1-E-7 wave C: the accessory/set-bonus buff arms
-            // (`Player.cs:10800-11400` + the imbues `:12013-12044`) — the
-            // same `UpdateBuffs` slot chain, in its own module so waves A/B
-            // can edit the `player.rs` effect region without collision.
-            crate::buff_effects_accessory::update_accessory_buff_arms(
-                p,
-                &mut app.projectiles,
-                &app.npcs,
-                // The same `UpdatePlayers` stream, re-fetched: the
-                // switch-click drains above (S1-E-21i) borrowed the pool
-                // after `rng`'s last use — the stream identity and the
-                // draw order are unchanged.
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
+            // F5-4 - the regen tick (`update_survival`, `Player.cs:25977`/
+            // `:25995`) and the accessory/imbue buff arms (`:25566`) now
+            // run INSIDE `update_with_grapple_pooled`, before movement.
             // W4-e10 gap census — `Player.Update`'s myPlayer block right
             // after `UpdateBuffs` (`Player.cs:25567-25574`): `UpdatePet`
             // then `UpdatePetLight` re-grant the equipped pet's absent
@@ -3561,6 +3486,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         let bee_set = p.equipped[0] == 2361 && p.equipped[1] == 2362 && p.equipped[2] == 2363;
         if bee_set && app.swing > 0.0 && app.inventory[app.selected].kind == 1121 {
             let _ = app.achievements.complete_condition("NOT_THE_BEES", "Use");
+        }
+        // F5-1 — this block was accidentally nested in the Bee arm above
+        // (the `}` closed it 110 lines later), so the achievement tail,
+        // research push, hook removal and camera ease only ran while the
+        // completed Bee set + Bee Gun swung. It is the unconditional
+        // `UpdateArmorSets` tail (`Player.cs:25686-25704`).
         // W4-a6 — `Player.cs:25695-25698` (`Main.myPlayer` block): BOTH
         // combat books used fires progression event 40 (TRAINING_DAY,
         // `AchievementInitializer.cs:414-415`) every tick the pair stands —
@@ -3671,7 +3602,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             let (cx, cy) = p.center();
             app.camera = app.camera.lerp(Vec2::new(cx, cy), 1.0 - (-dt * 12.0).exp());
         }
-    }
     // Drains for the queue seeds above (the whole-`App` methods the tick
     // closure and the player borrow could not call).
     for (n, x, y, d) in door_echoes {
@@ -3858,10 +3788,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // W4-d80 — `Player.cs:25634`: the live path's sizzle play/follow (the
     // counter ticked in `update_with_grapple`'s `UpdateSunScorch` position).
     update_sizzle_audio(app);
-    if map_open {
-        app.update_map_input();
-    } else {
-        // `Player.cs:24909-24965` — the not-fullscreen map-key block.
+    if !map_open {
+        // `Player.cs:24909-24965` — the not-fullscreen map-key block. F5-3:
+        // the fullscreen arm (`update_map_input`) must run ONCE per frame
+        // (`:24772-24792` pan, `:24898-24908` zoom); the second copy here
+        // doubled the pan/zoom and re-ran the drag delta.
         app.update_map_style_keys();
     }
 }
@@ -4097,6 +4028,150 @@ mod tests {
     /// One tick of the pass (the stepper runs its closure once per 1/60 s).
     fn tick_ammo(app: &mut App) {
         update_player(app, 1.0 / 60.0);
+    }
+    /// F5-1 — the `UpdateArmorSets` tail (achievement checks, research push,
+    /// `RemoveAllGrapplingHooks`, camera ease) must run EVERY tick. It used to
+    /// sit inside the `NOT_THE_BEES` Bee-set arm, so this flag survived a tick
+    /// unless the full Bee set + Bee Gun were active.
+    #[test]
+    fn f5_1_the_armor_tail_runs_without_the_bee_set() {
+        let mut app = ammo_app();
+        app.player.as_mut().unwrap().release_grappling_hooks = true;
+        tick_ammo(&mut app);
+        assert!(
+            !app.player.as_ref().unwrap().release_grappling_hooks,
+            "the unconditional tail must drain the hook-removal flag"
+        );
+    }
+
+    /// F5-2 — `TriggersSet.cs:786-790`: `Up` copies to `controlUp`, `Jump`
+    /// to `controlJump`; no vanilla line makes Up jump. Default `W` (`cUp`)
+    /// must not set `PlayerInput.jump`.
+    #[test]
+    fn f5_2_up_does_not_jump_and_jump_does() {
+        let mut app = ammo_app();
+        let binds = crate::input_map::default_binds();
+        app.keys.clear();
+        app.keys.insert(KeyCode::KeyW);
+        let input = player_input(&app, &binds, false, false, false);
+        assert!(input.up, "W is controlUp");
+        assert!(!input.jump, "W must not feed controlJump");
+        app.keys.insert(KeyCode::Space);
+        let input = player_input(&app, &binds, false, false, false);
+        assert!(input.jump, "Space is controlJump");
+    }
+
+    /// F5-3 — `update_map_input` (`Player.cs:24772-24792` pan,
+    /// `:24898-24908` zoom) applies ONE pan step per frame. The duplicate
+    /// world-sim call doubled it (and re-ran the drag delta).
+    #[test]
+    fn f5_3_fullscreen_map_pan_is_applied_once_per_tick() {
+        let mut app = ammo_app();
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        {
+            let m = app.map.as_mut().unwrap();
+            m.open = true;
+            m.scale = 8.0; // step = 16 / 8 = 2 tiles per call
+            m.pos = [20.0, 20.0];
+        }
+        app.keys.clear();
+        app.keys.insert(KeyCode::KeyS); // `cDown`
+        tick_ammo(&mut app);
+        let m = app.map.as_ref().unwrap();
+        assert!(
+            (m.pos[1] - 22.0).abs() < 1e-4,
+            "one 2-tile pan step, not two: {}",
+            m.pos[1]
+        );
+    }
+
+    /// F5-4 — the `UpdateBuffs` accessory/imbue arms run INSIDE the tick
+    /// before movement/regen (`Player.cs:25566` < `:25633` < `:25977`). The
+    /// Rabid (148) `Next(0, 1200)` is the tick's first draw here; before the
+    /// fix the arm lived at the world-sim's post-movement seam and this call
+    /// never armed it.
+    #[test]
+    fn f5_4_rabid_arm_runs_inside_the_tick_before_movement() {
+        struct RecordRng {
+            calls: Vec<(i32, i32)>,
+        }
+        impl tr_core::loot::DropRng for RecordRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.calls.push((min, max));
+                if (min, max) == (0, 1200) {
+                    0 // the Rabid trigger
+                } else {
+                    5
+                }
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let world = World::new("f5-4".into(), 64, 48);
+        let mut p = Player::spawn(&world);
+        p.buffs.add_buff(148, 600);
+        let mut rng = RecordRng { calls: Vec::new() };
+        let mut pool = crate::projectile::ProjectilePool::default();
+        p.update_with_grapple_pooled(
+            &world,
+            PlayerInput::default(),
+            &[],
+            false,
+            false,
+            false,
+            None,
+            &mut rng,
+            &[],
+            None,
+            true,
+            Some(&mut pool),
+        );
+        assert!(p.rabid, "the accessory arm ran in-tick");
+        assert!(
+            (p.melee_damage - 1.2).abs() < 1e-6,
+            "the Rabid +0.2 all-class damage"
+        );
+        assert!(
+            p.buffs.find_buff_index(35).is_some(),
+            "the triggered debuff (Silenced roll 5) landed"
+        );
+        assert_eq!(
+            rng.calls.first().copied(),
+            Some((0, 1200)),
+            "the Rabid draw precedes every movement/regen draw"
+        );
+    }
+
+    /// F5-4 — `UpdateLifeRegen`/`UpdateManaRegen` (`Player.cs:25977`/
+    /// `:25995`) run INSIDE the tick before movement. Before the split fix
+    /// this direct `update_with_grapple` call left the regen line parked.
+    #[test]
+    fn f5_4_regen_runs_inside_the_tick() {
+        let world = World::new("f5-4r".into(), 64, 48);
+        let mut p = Player::spawn(&world);
+        p.mana = 10;
+        p.mana_max = 200;
+        p.regen.mana_regen_delay = 0.0;
+        let mut pool = crate::projectile::ProjectilePool::default();
+        p.update_with_grapple_pooled(
+            &world,
+            PlayerInput::default(),
+            &[],
+            false,
+            false,
+            false,
+            None,
+            &mut UnifiedRandom::default(),
+            &[],
+            None,
+            true,
+            Some(&mut pool),
+        );
+        assert!(
+            p.regen.mana_regen > 0 || p.regen.mana_regen_count > 0,
+            "the regen machine ran inside update_with_grapple"
+        );
     }
 
     /// W4-f49 R3 step 4 — the LIFTED regen tick runs at the wiring seam:
@@ -4776,31 +4851,38 @@ mod tests {
     /// W4-f12 gap 3 — the full-seam werewolf chain: the Moon Charm (485)
     /// arms `wolfAcc` (`Player.cs:15182-15189`), the `:25601-25604` night
     /// grant (inside `update_with_grapple`'s merman tail) adds buff 28, the
-    /// wiring's wave-E status arm then reads the LIVE flag and grants the
-    /// stat block (`:11895-11904`), and the `:25605` clear rides AFTER the
-    /// scan. The port's seam order (grant before scan) lands the effect on
-    /// the SAME tick as the grant — a one-tick lead over the C#'s steady
-    /// state (recorded); from tick 2 the two agree. Day breaks: the buff dies.
+    /// wiring's wave-E status arm (`:11893-11910`, inside `UpdateBuffs`
+    /// `:25566`) reads the LIVE flag, and the `:25605` clear rides AFTER the
+    /// scan. F5-4 moved the scan to its C# position BEFORE the `:25601`
+    /// grant, so — exactly like the source — the effect arms on the NEXT
+    /// tick (`UpdateBuffs` `:25566` precedes the grant `:25601`); the old
+    /// same-tick lead was a recorded port deviation and is gone.
     #[test]
     fn w4_f12_moon_charm_werewolf_chain_through_the_seam() {
         let mut app = ammo_app();
         app.world.day_time = false; // night
         app.equip.armor[3] = slot(485); // Moon Charm
-        // Tick 1: the night grant adds buff 28, then the wiring arms the
-        // werewolf effect from the live flag; the clear rides after.
+        // Tick 1: the night grant adds buff 28 AFTER the UpdateBuffs scan, so
+        // the status effect is not up yet; the clear rides after the scan.
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert!(p.were_wolf, "the wiring's status arm grants the effect (`:11898`)");
+        assert!(
+            !p.were_wolf,
+            "the effect arms on the next tick (UpdateBuffs before the :25601 grant)"
+        );
         assert!(p.buffs.find_buff_index(28).is_some(), "the night grant (`:25603`)");
-        assert!(!p.wolf_acc, "the `:25605` clear rides after the scan");
-        assert_eq!(p.melee_crit, 4 + 2, "`:11899`");
-        assert_eq!(p.stat_defense, 3, "`:11902`");
-        // Tick 2: the buff persists (TimeLeftDoesNotDecrease), the effect
-        // re-arms from the re-granted flag — the steady state.
+        assert!(
+            p.wolf_acc,
+            "UpdateEquips re-arms wolfAcc after the `:25605` clear (next tick's grant)"
+        );
+        // Tick 2: the buff persists and the effect re-arms from the
+        // re-granted flag — the C# steady state.
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(p.buffs.find_buff_index(28).is_some(), "the buff stays pinned");
-        assert!(p.were_wolf);
+        assert!(p.were_wolf, "the wiring's status arm grants the effect (`:11898`)");
+        assert_eq!(p.melee_crit, 4 + 2, "`:11899`");
+        assert_eq!(p.stat_defense, 3, "`:11902`");
         // Day breaks: the wiring's day gate deletes the buff (`:11905-11909`).
         app.world.day_time = true;
         tick_ammo(&mut app);
@@ -7084,6 +7166,7 @@ mod tests {
         assert_eq!(p2.buffs.find_buff_index(101), None, "no 101 re-grant");
         assert_eq!(rng2, before2, "the alias path spends no draw");
 
+
 /// W4-d80 — the vampire sun-scorch sizzle (research/64 sites 22-24): the
 /// counter ramp, the lerp volume, the ensure/follow dance through the
 /// drain, the shared-atomic condition fold and the RNG contract (zero
@@ -7353,6 +7436,7 @@ mod w4_d80_vampire_sizzle_tests {
             "the genuine lanterns carry the same bonus"
         );
     }
+
 }
 // balance-close (union shared delimiter)
 }
