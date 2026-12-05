@@ -714,6 +714,10 @@ impl App {
         self.invasion_progress_display_left = 0;
         self.invasion_progress_alpha = 0.0;
         self.invasion_progress_icon = 0;
+        // `WorldGen.cs:6709`: `bool item = Main.netMode == 0` — captured BEFORE
+        // the netMode drop below, so a net client/host quit takes the player-only
+        // callback arm (no world write, no sound 10; L6-2).
+        let single = matches!(self.net, crate::app::NetRole::Off);
         // `WorldGen.cs:6714`: `InGameNotificationsTracker.Clear()` — the
         // unlock toasts never survive onto the menu (S1-E-26 wave A).
         self.notifications.clear();
@@ -722,24 +726,48 @@ impl App {
         // 79-86`). The legacy one-shot cues already playing ride out their
         // tails (the C# does not stop those either).
         self.audio.stop_tracked_sounds();
+        // `WorldGen.cs:6711-6716`: `Netplay.Disconnect = true; Main.netMode = 0`
+        // — the port's role drop (the same shape `just_quit` uses; the callback
+        // has already captured `single` above). The C# quit shows no reason
+        // banner, so `net_disconnect` is not the right seam here.
+        self.net_dropped = true;
+        self.net_state = crate::net::client_state::NOT_CONNECTED;
+        self.remote_players.clear();
+        self.local_id = 0;
+        self.net = crate::app::NetRole::Off;
         // `SaveAndQuitCallBack` (`WorldGen.cs:6669-6677`): StopPlayTimer +
         // `Player.SavePlayer` + `WorldFile.SaveWorld` (single-player's
         // `Main.netMode == 0` arm) — the port's one save funnel writes the
-        // world, the player sidecar and the explored map together.
+        // world, the player sidecar and the explored map together. In a net
+        // session the callback still runs `Player.SavePlayer` (`:6670`) but
+        // SKIPS the world write and its sound (`:6673-6676`; L6-2).
         // `Rain.ClearRain` (`WorldGen.cs:6672`, g67b `5c9398ea` fold): the
         // C# deactivates every drop between the player save and the world
         // write. It touches only the visual `Main.rain[]` field — the event
         // triple (`raining`/`rainTime`/`maxRaining`) is untouched, so the
         // save funnel below still snapshots the live event.
         self.rain.clear_rain();
-        self.save_world();
+        if single {
+            self.save_world();
+        } else {
+            // `Player.InternalSavePlayer` (`Player.cs:54700-54701`): the
+            // achievement file and the explored map still save for a net
+            // client; the `.plr` write is `Player.SavePlayer`'s own half.
+            // The `.trplayer`/world sidecars ride the skipped world write.
+            self.achievements.save();
+            self.save_player_plr();
+            self.save_map();
+        }
         // `Player.ClearPlayerTempInfo` (`Player.cs:55026-55034`, called at
         // `WorldGen.cs:6671`): the held cursor item, the reforge slot, the
         // creative sacrifice slot and the fake cursor item return to air, so
         // nothing survives onto the menu / next world (L6-12).
         self.clear_player_temp_info();
-        // `WorldGen.cs:6676`: `SoundEngine.PlaySound(10)` after the world write.
-        self.audio.play_menu("Menu_Open");
+        // `WorldGen.cs:6676`: `SoundEngine.PlaySound(10)` after the world write
+        // — the net arm never plays it (L6-2).
+        if single {
+            self.audio.play_menu("Menu_Open");
+        }
         // `WorldGen.cs:6678-6679`: both fast-forward flags drop.
         self.world.fast_forward_to_dawn = false;
         self.world.fast_forward_to_dusk = false;
@@ -1464,6 +1492,63 @@ mod tests {
         assert_eq!((p.x, p.y), (0.0, 0.0), "the position reset (:6656)");
         assert!(!app.world.fast_forward_to_dawn, "the :6649 clear");
         assert!(matches!(app.net, crate::app::NetRole::Off), "netMode 0");
+    }
+
+    /// L6-2 — `WorldGen.SaveAndQuit`'s net arm (`WorldGen.cs:6709`):
+    /// `bool item = Main.netMode == 0` is captured before the netMode drop; the
+    /// callback (`:6669-6677`) still saves the player but SKIPS both
+    /// `WorldFile.SaveWorld` and the post-save sound 10. A client/host
+    /// Save & Exit must not rewrite the local world with relayed state.
+    #[test]
+    fn l6_2_net_save_and_quit_skips_the_world_write_and_sound() {
+        let dir = scratch("l6-2-mp");
+        let path = dir.join("mp.trwld");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world_path = path.clone();
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.achievements.save_path = Some(dir.join("achievements.trdat"));
+        // A real host role (port 0 = OS-chosen): `single` is false in the quit.
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).expect("the host starts"),
+        );
+        let before = app.audio.played_count();
+        app.save_and_quit();
+        assert!(
+            !path.exists(),
+            "a net quit writes no world (WorldGen.cs:6673-6676)"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "only the pre-callback cue 11 plays, never the world-save 10"
+        );
+        assert!(
+            matches!(app.net, crate::app::NetRole::Off),
+            "netMode dropped (:6716)"
+        );
+        assert!(app.menu.is_some(), "the main menu reopens (:6682)");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// The single-player control for L6-2: `single` is true, so the callback's
+    /// `WorldFile.SaveWorld` arm writes the world (and plays sound 10).
+    #[test]
+    fn l6_2_single_player_save_and_quit_still_writes_the_world() {
+        let dir = scratch("l6-2-sp");
+        let path = dir.join("sp.trwld");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world_path = path.clone();
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.achievements.save_path = Some(dir.join("achievements.trdat"));
+        assert!(matches!(app.net, crate::app::NetRole::Off));
+        app.save_and_quit();
+        assert!(
+            path.exists(),
+            "single-player Save & Exit writes the world (:6673)"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }
 mod chest_save_tests {

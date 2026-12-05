@@ -39010,9 +39010,13 @@ screen exists only to cover the ThreadPool async save; the port's synchronous
 single-player save has no window to cover, so mode 10 is skipped (documented
 in the fn's doc comment, alongside the unmodelled `StopTrackedSounds` /
 `ResetFocus` halves covered by the `game_menu` audio listener). The
-multiplayer `netMode == 0` gate + force-disconnect arm is out of scope until
-the MP pause-menu flow lands. The Settings panel layout deviations remain a
-follow-up round.
+multiplayer `netMode == 0` gate is now implemented (l-app-tail L6-2): the
+`bool item = Main.netMode == 0` value (`WorldGen.cs:6709`) is captured before
+the role drop, so a host/client Save & Exit still runs `Player.SavePlayer`
+(+ the achievements file and the map) but skips `WorldFile.SaveWorld` and its
+sound 10 (`:6673-6676`), and the role is dropped like `Netplay.Disconnect` /
+`Main.netMode = 0` (`:6711-6716`). The Settings panel layout deviations remain
+a follow-up round.
 
 ## The Settings menu layout + dead buttons (fix/settings-menu-layout, round 2)
 
