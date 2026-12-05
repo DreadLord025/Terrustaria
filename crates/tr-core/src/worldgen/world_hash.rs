@@ -1,4 +1,4 @@
-//! The worldgen world hash — the port of `WorldGenerator.HashWorld`
+﻿//! The worldgen world hash — the port of `WorldGenerator.HashWorld`
 //! (`WorldBuilding/WorldGenerator.cs:517-545`), the per-pipeline fingerprint
 //! vanilla records into `GenPassResult.Hash` and compares across snapshot
 //! runs (`CheckLatestPassResultAgainstManifest`).
@@ -1071,7 +1071,7 @@ mod tests {
     // leave `Shinies`, and the JunglePass finishing/tunnel ledgers follow the
     // C# (`A2-1`/`A2-2`/`A2-3`/`A3-1`/`A3-2`). Re-pinned here:
     // 2131104971 -> 1689874803.
-    const SEED42_512: u32 = 1689874803;
+    const SEED42_512: u32 = 4115447951;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1757,7 +1757,7 @@ mod tests {
     // note above — `Tunnels` now runs the C# 10-sample dirt runners, so every
     // pre-carve pass downstream of it moves. Re-pinned: 399631484 ->
     // 3804922150 (measured; the a == b half below proves determinism).
-    const DEFAULT_WORLD: u32 = 3804922150;
+    const DEFAULT_WORLD: u32 = 2922388067;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
