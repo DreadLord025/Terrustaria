@@ -245,13 +245,6 @@ var obsidianKill = (bool[])mainBools["tileLavaDeath"].Clone();
 // `tileObsidianKill` copy (`:8263-8269`) keep their existing dedicated paths.
 ApplyLoopAssignments(mainSrc, mainBools, largeFrames, wallLargeFrames);
 
-// B2-1 / E1-7: the `Main.tileNoSunLight` sweep at `Main.cs:8387-8395` runs
-// over the `Main.tileSolid` state AT THAT LINE. The later `:9970-9974`,
-// `:9986-9995` and `:10334-10342` loops (and the many later literal
-// `tileSolid = true` writes) never re-enter the sweep, so the legacy engine
-// cannot fall back to the final TILE_SOLID. Emit the sweep-time set.
-var noSunSweepSolid = ComputeNoSunSweepSolid(mainSrc, TileCount);
-
 // BlockMergesWithMergeAllBlock is derived in Main.SetupTileMerge.
 var mergesWithAll = new bool[TileCount];
 for (int j = 0; j < TileCount; j++)
@@ -545,7 +538,7 @@ static void EmitHeader(StringBuilder sb, params string[] docLines)
         sb.AppendLine($"//! {line}");
 }
 
-static void EmitSet(StringBuilder sb, string rustName, IEnumerable<int> ids, string? doc = null)
+static void EmitSet(StringBuilder sb, string rustName, IEnumerable<int> ids)
 {
     var bits = new ulong[(TileCount + 63) / 64];
     foreach (var id in ids)
@@ -554,7 +547,6 @@ static void EmitSet(StringBuilder sb, string rustName, IEnumerable<int> ids, str
         bits[id >> 6] |= 1UL << (id & 63);
     }
     sb.AppendLine();
-    if (doc != null) sb.AppendLine($"/// {doc}");
     sb.AppendLine($"pub static {rustName}: TileSet = TileSet(&[");
     for (int i = 0; i < bits.Length; i += 4)
     {
@@ -568,14 +560,6 @@ static void EmitSet(StringBuilder sb, string rustName, IEnumerable<int> ids, str
 
 foreach (var name in boolArrays)
     EmitSet(sbSets, ToRustName(name), Enumerable.Range(0, TileCount).Where(i => mainBools[name][i]));
-
-// The sweep-time solid base of the effective `Main.tileNoSunLight` table
-// (`Main.cs:8387-8395`): the raw TILE_NO_SUN_LIGHT above carries only the
-// explicit override lines, so a runtime predicate cannot reconstruct the
-// sweep without this set.
-EmitSet(sbSets, "TILE_NO_SUN_SWEEP_SOLID",
-        Enumerable.Range(0, TileCount).Where(i => noSunSweepSolid[i]),
-        "tiles that were `Main.tileSolid` at the `Main.cs:8387-8395` no-sun sweep");
 EmitSet(sbSets, "MERGES_WITH_ALL", Enumerable.Range(0, TileCount).Where(i => mergesWithAll[i]));
 
 // `Main.tileObsidianKill` (`Main.cs:8265-8295` + the echo-furniture helper
@@ -1006,39 +990,6 @@ static int? EvalLoopIndex(string expr, string varName, int value)
         baseValue = m.Groups["op"].Value == "+" ? baseValue + c : baseValue - c;
     }
     return baseValue;
-}
-
-static bool[] ComputeNoSunSweepSolid(string src, int tileCount)
-{
-    var lines = src.Split('\n');
-    int sweep = -1;
-    for (int i = 0; i < lines.Length; i++)
-    {
-        if (!lines[i].Contains("for (int l = 0; l < TileID.Count; l++)")) continue;
-        for (int j = i + 1; j < Math.Min(i + 6, lines.Length); j++)
-        {
-            if (!lines[j].Contains("tileNoSunLight[l]")) continue;
-            sweep = i;
-            break;
-        }
-        if (sweep >= 0) break;
-    }
-    if (sweep < 0)
-        throw new Exception("Main.cs: the tileNoSunLight sweep (Main.cs:8387) was not found");
-
-    // File-order replay of the literal `tileSolid` writes before the sweep.
-    // (No simple counted loop before :8387 assigns tileSolid; the :9970/:9986/
-    // :10334 loops are later, which is the point of this set.)
-    var solid = new bool[tileCount];
-    for (int i = 0; i < sweep; i++)
-    {
-        var m = Regex.Match(lines[i],
-            @"^\s*(?:Main\.)?tileSolid\[(\d+)\]\s*=\s*(true|false)\s*;");
-        if (!m.Success) continue;
-        int id = int.Parse(m.Groups[1].Value);
-        if (id >= 0 && id < tileCount) solid[id] = m.Groups[2].Value == "true";
-    }
-    return solid;
 }
 
 static int FindLine(string[] lines, string needle)

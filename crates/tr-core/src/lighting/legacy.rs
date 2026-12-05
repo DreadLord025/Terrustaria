@@ -1324,24 +1324,13 @@ fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: 
 /// and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
 /// (`Main.cs:2790`). The per-type arms are the shared `tile_light` port.
 ///
-/// The C# `Main.tileNoSunLight` base rule is the `Main.cs:8387-8395` sweep over
-/// the `Main.tileSolid` state AT THAT LINE, then the explicit overrides
-/// (`:8396-8411`, `:9984`, and the 435-439 loop). The raw `TILE_NO_SUN_LIGHT`
-/// carries only the override lines; `TILE_NO_SUN_SWEEP_SOLID` is the generated
-/// sweep-time base. Using the FINAL `TILE_SOLID` here (B2-1's 25 new ids and
-/// the many later literal writes) would mark tiles no-sun that the C# sweep
-/// never reached — E1-7: `427`, `255-268`, `435-439`, `727-732`, ...
+/// The C# `Main.tileNoSunLight` base rule is the `Main.cs:8387-8395` sweep,
+/// which runs in `Initialize_TileAndNPCData2` AFTER `Initialize_TileAndNPCData1`
+/// (`:6609-6610`), so it sees the final `tileSolid` table; the `:8396-8411`
+/// clears are the only post-sweep transparent solids. The shared
+/// [`tile_light::tile_no_sun_light`] predicate is the one copy of that rule.
 fn sun_blocked(kind: u16) -> bool {
-    /// `Main.tileNoSunLight[...] = false` after the solid sweep
-    /// (`Main.cs:8396-8411`): solid types that still transmit sun light.
-    const SUN_TRANSPARENT_SOLID: &[u16] = &[
-        546, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
-    ];
-    if SUN_TRANSPARENT_SOLID.contains(&kind) {
-        false
-    } else {
-        td::TILE_NO_SUN_LIGHT.has(kind) || td::TILE_NO_SUN_SWEEP_SOLID.has(kind)
-    }
+    tile_light::tile_no_sun_light(kind)
 }
 
 fn legacy_seed(
@@ -1804,37 +1793,41 @@ mod tests {
         }
     }
 
-    /// B2-1 / E1-7 witness: the effective `Main.tileNoSunLight` must not use
-    /// the FINAL `TILE_SOLID`. The `:8387-8395` sweep ran over the solid state
-    /// at that line, and the 255-268 / 435-439 / 727-732 solid writes are
-    /// later (with 435-439 explicitly cleared by `:9994`), so those never block
-    /// the direct sky seed; a sweep-time solid (dirt, sand) and an explicit
-    /// no-sun kind do.
+    /// B2-1 review correction: the C# sweep (`Main.cs:8387-8395`) lives in
+    /// `Initialize_TileAndNPCData2`, which runs AFTER `Initialize_TileAndNPCData1`
+    /// (`:6609-6610`). The 255-268 / 435-439 / 727-732 `tileSolid` loops are in
+    /// Data1, so the sweep sees them and marks them no-sun; the Data1
+    /// `tileNoSunLight[427]/[435..439] = false` lines (`:9984,9994`) are
+    /// overwritten. Only the post-sweep clears (`:8396-8411`) transmit sun.
     #[test]
-    fn b2_1_sweep_effective_no_sun_excludes_post_sweep_solids() {
+    fn b2_1_call_order_sweep_marks_loop_solids_no_sun() {
         for kind in 255..=268 {
-            assert!(!sun_blocked(kind), "gemspark {kind} is not no-sun (:10336)");
+            assert!(sun_blocked(kind), "gemspark {kind} is swept no-sun (:10336)");
         }
         for kind in 435..=439 {
-            assert!(!sun_blocked(kind), "team platform {kind} is not no-sun (:9994)");
+            assert!(sun_blocked(kind), "team platform {kind} is swept no-sun (:9990)");
         }
         for kind in 727..=732 {
-            assert!(!sun_blocked(kind), "team block {kind} is not no-sun (:9972)");
+            assert!(sun_blocked(kind), "team block {kind} is swept no-sun (:9972)");
         }
-        assert!(!sun_blocked(427), "E1-7: 427 stays sun-transparent");
+        assert!(sun_blocked(427), "427's :9984 clear is overwritten by the sweep");
         assert!(sun_blocked(1), "ordinary dirt is a sweep-time solid");
         assert!(sun_blocked(53), "sand is a sweep-time solid");
-        assert!(!sun_blocked(19), "wood platform is explicitly cleared (:8401)");
+        for kind in [
+            546u16, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
+        ] {
+            assert!(!sun_blocked(kind), "post-sweep clear {kind} transmits the sun");
+        }
         assert!(sun_blocked(197), "explicit tileNoSunLight=true survives");
     }
 
     /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
-    /// type at the `Main.cs:8387-8395` sweep before the explicit overrides.
+    /// type at the `Main.cs:8387-8395` sweep before the post-sweep clears.
     /// The generated `TILE_NO_SUN_LIGHT` carries only the override lines, so
-    /// `TILE_NO_SUN_SWEEP_SOLID` carries the sweep base and `sun_blocked`
-    /// combines them; otherwise a buried sand cell (and every above-surface
-    /// block) takes full sky light and draws glaring white in
-    /// White/Retro/Trippy while Color draws it dark.
+    /// `tile_light::tile_no_sun_light` adds the final `TILE_SOLID` base;
+    /// otherwise a buried sand cell (and every above-surface block) takes full
+    /// sky light and draws glaring white in White/Retro/Trippy while Color
+    /// draws it dark.
     #[test]
     fn legacy_surface_seed_does_not_fullbright_solid_blocks() {
         let mut w = World::new("sand".into(), 96, 96);

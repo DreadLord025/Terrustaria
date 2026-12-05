@@ -165,13 +165,12 @@ cosine pulse, the surface/hell gem-wall themes and Echo gates (`:3142/3149/3246`
 closed by `ApplyLoopAssignments` (`tools/GenTileData/Program.cs`), covering
 `tileSolid`/`tileBlockLight` 727-732 (`Main.cs:9970-9974`), 435-439's
 `tileSolidTop/tileSolid/tileLavaDeath` (`:9986-9995`), 255-268's `tileSolid`
-(`:10336`) and the `tileLighted` guard. The `tileNoSunLight` relation is split:
-`TILE_NO_SUN_LIGHT` stays the explicit override lines and
-`TILE_NO_SUN_SWEEP_SOLID` is the generated sweep-time `tileSolid` base
-(`:8387-8395`, file-order replay), so the legacy `sun_blocked` predicate can
-use the effective no-sun answer instead of the final `TILE_SOLID` (E1-7:
-427/255-268/435-439/727-732 stay sun-transparent). `--check` is clean and the
-full `tr-core` suite is green.
+(`:10336`) and the `tileLighted` guard. The `tileNoSunLight` sweep
+(`:8387-8395`) is in `Initialize_TileAndNPCData2`, called AFTER
+`Initialize_TileAndNPCData1` (`:6609-6610`), so the loop-written solids are in
+the sweep; the shared `tile_light::tile_no_sun_light` predicate (`raw ∪
+TILE_SOLID − the 15 post-sweep clears`) is the effective answer. `--check` is
+clean and the full `tr-core` suite is green.
 
 ## Tests
 
@@ -298,11 +297,11 @@ No `render/tiles.rs` test targets the sliced/flat light paths or the 9-slice geo
 - **[S] GenTileData loop-write replay for the remaining tables** (W4-d66 escalation) —
   **DONE (b2-tiledata-p1)**: `Main.cs:9970-9974` (tileSolid/tileBlockLight 727-732),
   `:9986-9995` (435-439 solidTop/solid/lavaDeath) and `:10336` (tileSolid 255-268)
-  now ride `ApplyLoopAssignments`; the `:8387-8395` tileNoSunLight sweep is emitted
-  as `TILE_NO_SUN_SWEEP_SOLID` (file-order base) with `TILE_NO_SUN_LIGHT` keeping the
-  explicit overrides, and the legacy `sun_blocked` uses both. Generated tables re-checked
-  (`--check` clean); worldgen/collision/framing inputs re-validated by the full
-  `tr-core` suite.
+  now ride `ApplyLoopAssignments`; the `:8387-8395` tileNoSunLight sweep runs after
+  those loops (call order `:6609-6610`), so the shared `tile_light::tile_no_sun_light`
+  predicate (`raw ∪ TILE_SOLID − 15 clears`) now covers them. Generated tables
+  re-checked (`--check` clean); worldgen/collision/framing inputs re-validated by the
+  full `tr-core` suite.
 - **[S] Shimmer sun-boost `Main.rand` seam** — route `apply_surface_light`'s
   `liquidAlpha[13]` draw (`TileLightScanner.cs:3166`) to the global UnifiedRandom
   when shimmer wiring lands (deviation 11).

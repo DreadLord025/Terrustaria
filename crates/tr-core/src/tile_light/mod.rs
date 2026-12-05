@@ -130,6 +130,35 @@ pub fn light_blocked(tile: &Tile, invisible_block: bool, draw_invisible: bool) -
         && (!invisible_block || draw_invisible)
 }
 
+/// Effective `Main.tileNoSunLight[kind]` after the static init
+/// (`Main.cs:8387-8411`). The generated `TILE_NO_SUN_LIGHT` only carries the
+/// explicit assignment lines; the static ctor also runs a sweep
+/// `for (l = 0; l < TileID.Count; l++) if (Main.tileSolid[l]) Main.tileNoSunLight[l] = true;`
+/// (`:8389-8393`). That sweep lives in `Initialize_TileAndNPCData2`, which is
+/// called AFTER `Initialize_TileAndNPCData1` (`Main.cs:6609-6610`), so it sees
+/// the *final* `tileSolid` table — every solid kind is no-sun except the
+/// post-sweep clears at `:8396-8411` (the `SUN_TRANSPARENT_SOLID` list below).
+/// The `tileNoSunLight[427] = false` / `[435..439] = false` lines at
+/// `:9984,9994` run in `Initialize_TileAndNPCData1`, i.e. BEFORE the sweep, and
+/// are therefore overwritten. `ApplySurfaceLight`/`ApplyHellLight`/
+/// `UpdateLightToSkyColor` all read this array (`TileLightScanner.cs:3145,
+/// :3242`; `LegacyLighting.cs:458`), so they must use this predicate, not the
+/// raw table.
+///
+/// B2-1 closed the generator's loop gap, so `TILE_SOLID` now includes the
+/// 435-439 / 255-268 / 727-732 writes and this predicate covers them too.
+pub fn tile_no_sun_light(kind: u16) -> bool {
+    /// `Main.tileNoSunLight[...] = false` at `Main.cs:8396-8411`, applied after
+    /// the solid sweep: solid kinds that still transmit direct sun light.
+    const SUN_TRANSPARENT_SOLID: &[u16] = &[
+        546, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
+    ];
+    if SUN_TRANSPARENT_SOLID.contains(&kind) {
+        return false;
+    }
+    crate::tiledata::TILE_NO_SUN_LIGHT.has(kind) || crate::tiledata::TILE_SOLID.has(kind)
+}
+
 /// `TileLightScanner.ApplySurfaceLight` (`TileLightScanner.cs:3131`) — daylight
 /// through walls and gem walls. `inv` carries the tile's Echo bits.
 pub fn apply_surface_light(
@@ -155,7 +184,7 @@ pub fn apply_surface_light(
             l = p.sky;
         }
     } else if (!tile.active()
-        || !crate::tiledata::TILE_NO_SUN_LIGHT.has(tile.kind)
+        || !tile_no_sun_light(tile.kind)
         || ((tile.slope() != 0 || tile.half_brick() || hidden_block)
             && world.tile(x, y - 1).map_or(true, |t| t.liquid == 0)
             && world.tile(x, y + 1).map_or(true, |t| t.liquid == 0)
@@ -174,7 +203,7 @@ pub fn apply_surface_light(
         }
     }
 
-    if (!tile.active() || tile.half_brick() || !crate::tiledata::TILE_NO_SUN_LIGHT.has(tile.kind))
+    if (!tile.active() || tile.half_brick() || !tile_no_sun_light(tile.kind))
         && ((88..=93).contains(&tile.wall) || tile.wall == 241)
         && tile.liquid < 255
     {
@@ -235,7 +264,7 @@ pub fn apply_hell_light(
         wall_is_light(tile.wall) || (inv.wall && !p.draw_invisible_walls);
     let open_sides = |dx: i32, dy: i32| world.tile(x + dx, y + dy).map_or(true, |t| t.liquid == 0);
     let transmits = !tile.active()
-        || !crate::tiledata::TILE_NO_SUN_LIGHT.has(tile.kind)
+        || !tile_no_sun_light(tile.kind)
         || ((tile.slope() != 0 || tile.half_brick())
             && open_sides(-1, 0)
             && open_sides(1, 0)
@@ -250,7 +279,7 @@ pub fn apply_hell_light(
         l = [glow, glow * 0.6, glow * 0.2];
     }
 
-    if (!tile.active() || tile.half_brick() || !crate::tiledata::TILE_NO_SUN_LIGHT.has(tile.kind))
+    if (!tile.active() || tile.half_brick() || !tile_no_sun_light(tile.kind))
         && ((88..=93).contains(&tile.wall) || tile.wall == 241)
         && tile.liquid < 255
     {
