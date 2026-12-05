@@ -1,44 +1,144 @@
 //! Cave carving and the dirt/stone/ore blob mixes.
 
-use super::noise::{Noise, Rng};
+use super::noise::Rng;
 use super::terrain::Layers;
 use super::tile_runner::{tile_runner, TileRunnerOpts};
 use super::{
-    TILE_ASH, TILE_COPPER, TILE_CRIMTANE, TILE_DEMONITE, TILE_DIRT, TILE_GOLD, TILE_HELLSTONE,
-    TILE_IRON, TILE_LEAD, TILE_PLATINUM, TILE_SILVER, TILE_STONE, TILE_TIN, TILE_TUNGSTEN,
+    TILE_COPPER, TILE_CRIMTANE, TILE_DEMONITE, TILE_GOLD, TILE_HELLSTONE, TILE_IRON, TILE_LEAD,
+    TILE_PLATINUM, TILE_SILVER, TILE_TIN, TILE_TUNGSTEN,
 };
 use crate::ores::SavedOreTiers;
 use crate::tile::FLAG_ACTIVE;
 use crate::world::World;
 
-/// Carves cave air with a large cavern field plus a narrow worm-tunnel field,
-/// keeping a crust under the surface and fading out near hell.
-pub(crate) fn carve_caves(
+/// `GenVars.maxTunnels` (`GenVars.cs:234`, static ctor `:459`): the 50-slot
+/// tunnel ledger.
+pub(crate) const MAX_TUNNELS: usize = 50;
+
+/// The `Tunnels` pass (`WorldGen.cs:11718-11782`): the ten-sample surface
+/// scan per tunnel slot, each sample a `j - Next(11,16)` anchor above the
+/// next active column cell, and two opposed dirt `TileRunner` walks per
+/// sample (`kind 0`, `addTile`, speeds ±2 / −0.3). Replaces the old pure-noise
+/// cave field: vanilla draws here, so the RNG ledger is part of the port.
+///
+/// The `GenVars.numTunnels`/`tunnelX` ledger is returned (the C# statics;
+/// `tunnelX` is later read by the Lakes pass at `:14607`, not yet modelled).
+pub(crate) fn tunnels(
     world: &mut World,
-    width: i32,
-    noise: &Noise,
-    surface: &[i32],
-    hell_top: i32,
-) {
-    // --- caves --------------------------------------------------------------
-    for x in 0..width {
-        let top = surface[x as usize] + 9;
-        for y in top..hell_top {
-            let fx = x as f32;
-            let fy = y as f32;
-            let large = noise.fbm(fx * 0.018, fy * 0.030, 3, 0.5);
-            let tunnel = noise.fbm(fx * 0.055 + 40.0, fy * 0.045, 3, 0.5);
-            let cavern = large > 0.30;
-            let worm = tunnel.abs() < 0.035;
-            // Keep a crust under the surface and fade caves out near hell.
-            let depth = (y - surface[x as usize]) as f32;
-            let fade = (depth / 24.0).min(1.0);
-            if (cavern || worm) && fade > 0.15 && y < hell_top - 10 {
-                let i = world.index(x, y);
-                world.tiles[i].flags &= !FLAG_ACTIVE;
+    rng: &mut Rng,
+    layers: &Layers,
+) -> (Vec<i32>, i32) {
+    // The pass gate (`:11720`): `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled && !SecretSeed.surfaceIsDesert.Enabled`.
+    // The skyblock half is the registry gate; the other two are micro seeds.
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT)
+    {
+        return (Vec::new(), 0);
+    }
+    let width = world.width;
+    let height = world.height;
+    // `int num = (int)(maxTilesX * 0.0015); if (remix) num = (int)(num * 1.5);`
+    // (`:11724-11728`).
+    let mut num = (width as f64 * 0.0015) as i32;
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    if remix {
+        num = (num as f64 * 1.5) as i32;
+    }
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let world_surface = layers.world_surface;
+    let opts_base = TileRunnerOpts::for_world(world);
+    let mut tunnel_x = Vec::new();
+    let mut placed = 0;
+    for _ in 0..num {
+        if placed >= MAX_TUNNELS as i32 - 1 {
+            break;
+        }
+        // The slot column (`:11738-11752`): `Next(450, width - 450)`, then the
+        // anniversary band or the spawn-middle rejection loop.
+        let mut num2 = rng.range(450, width - 450);
+        if !remix {
+            if tenth {
+                num2 = rng.range((width as f64 * 0.2) as i32, (width as f64 * 0.8) as i32);
+            } else {
+                // The C# rejection loop (`:11747-11750`). On a sub-vanilla
+                // width the whole `[450, width-450)` draw band can sit inside
+                // the `(0.4w, 0.6w)` exclusion (vanilla is 4200 wide, where
+                // it cannot) — skip the rejection rather than spin forever.
+                let mid_lo = width as f64 * 0.4;
+                let mid_hi = width as f64 * 0.6;
+                let can_escape = 450.0 < mid_lo || (width - 451) as f64 > mid_hi;
+                if can_escape {
+                    while (num2 as f64) > mid_lo && (num2 as f64) < mid_hi {
+                        num2 = rng.range(450, width - 450);
+                    }
+                }
+            }
+        }
+        let mut array = [0i32; 10];
+        let mut array2 = [0i32; 10];
+        let mut j = 0i32;
+        let mut flag;
+        loop {
+            flag = false;
+            for k in 0..10 {
+                // `for (num2 %= maxTilesX; !active; j++);` (`:11760`) — `j`
+                // persists across samples and across the rejection re-run.
+                num2 %= width;
+                while j < height && !world.tile(num2, j).is_some_and(|t| t.active()) {
+                    j += 1;
+                }
+                if j >= height {
+                    // Vanilla's array padding never runs out; a solid-to-
+                    // bottom test world can. Stop the scan without writing a
+                    // bogus anchor (the tile read would be out of bounds).
+                    return (tunnel_x, placed);
+                }
+                if world.tile(num2, j).is_some_and(|t| t.kind == 53) {
+                    flag = true;
+                }
+                array[k] = num2;
+                array2[k] = j - rng.range(11, 16);
+                num2 += rng.range(5, 11);
+            }
+            if !flag {
+                break;
+            }
+        }
+        tunnel_x.push(array[5]);
+        placed += 1;
+        // The ten opposed dirt runners (`:11775-11779`): the pair per
+        // sample, each with its own `Next(5,8)`/`Next(6,9)` draws.
+        for l in 0..10 {
+            for speed_x in [-2.0, 2.0] {
+                let strength = rng.range(5, 8);
+                let steps = rng.range(6, 9);
+                tile_runner(
+                    world,
+                    rng,
+                    array[l],
+                    array2[l],
+                    strength as f64,
+                    steps,
+                    0,
+                    world_surface,
+                    &TileRunnerOpts {
+                        add_tile: true,
+                        speed_x,
+                        speed_y: -0.3,
+                        ..opts_base
+                    },
+                );
             }
         }
     }
+    (tunnel_x, placed)
 }
 
 /// Converts `count` round blobs of `from` tiles into `to` tiles.
@@ -74,10 +174,6 @@ pub(crate) fn blob_pass(
         }
     }
 }
-
-/// The gem tile kinds (`TileID.cs`: the amethyst 63 .. the diamond 68) —
-/// the small veins in the stone (`WorldGen`'s gem placements).
-const GEM_KINDS: [u16; 6] = [63, 64, 65, 66, 67, 68];
 
 /// The tier coin-flips in the C# order copper → iron → silver → gold
 /// (`WorldGen.cs:11274-11297`).
@@ -169,14 +265,16 @@ fn band_table(
 }
 
 /// The remix branch's band table (`WorldGen.cs:13189-13395`): the same nine
-/// underground bands as the normal branch with two y-window deltas — the
-/// silver deep band runs `[Main.worldSurface, Main.rockLayer)` at `0.00015`
-/// (`:13317`) and the gold deep band the same window (`:13333`), where the
-/// normal branch runs both from `rockLayerLow` to the bottom (`:13524`,
-/// `:13540`). The two sky bands keep the `!noSurface && !surfaceIsInSpace`
-/// gate (`:13336`) and the normal-branch rows. The closing evil band differs:
-/// `[worldSurface, rockLayer)` at `4.25E-05` (`:13384`/`:13391`) instead of
-/// the normal `[rockLayer, maxTilesY)` at `2.25E-05`.
+/// underground bands as the normal branch with three y-window deltas — the
+/// shallow silver band runs `[Main.rockLayer - 100, Main.maxTilesY - 250)`
+/// (`:13301`), the silver deep band `[Main.worldSurface, Main.rockLayer)` at
+/// `0.00015` (`:13317`) and the gold deep band the same window (`:13333`),
+/// where the normal branch runs the latter two from `rockLayerLow` to the
+/// bottom (`:13524`, `:13540`). The two sky bands keep the
+/// `!noSurface && !surfaceIsInSpace` gate (`:13336`) and the normal-branch
+/// rows. The closing evil band differs: `[worldSurface, rockLayer)` at
+/// `4.25E-05` (`:13384`/`:13391`) instead of the normal
+/// `[rockLayer, maxTilesY)` at `2.25E-05`.
 fn remix_band_table(
     tiers: &SavedOreTiers,
     layers: &Layers,
@@ -187,6 +285,11 @@ fn remix_band_table(
     let mut table = band_table(tiers, layers, width, height, crimson);
     let world_surface = layers.world_surface as i32;
     let rock_layer = layers.rock_layer as i32;
+    // The shallow silver band (`:13288-13302`, the remix branch's band 6):
+    // `[rockLayer - 100, maxTilesY - 250)` — the normal branch runs the same
+    // density over `[worldSurfaceHigh, rockLayerHigh)`.
+    table[6].2 = rock_layer - 100;
+    table[6].3 = height - 250;
     // The silver deep band (`:13304-13318`): `[worldSurface, rockLayer)`.
     table[7].2 = world_surface;
     table[7].3 = rock_layer;
@@ -229,10 +332,9 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
 /// The `OresAndShinies` generation pass (`WorldGen.cs:13182-13606`): the four
 /// tier coin-flips in the C# setup order, then twelve `TileRunner` band loops
 /// carrying the per-tile density table, closed by the evil band. The gem
-/// veins and the hellstone blobs keep their shape-model placement after the
-/// bands — vanilla runs them in the `Gems` (`WorldGen.cs:15050`) and
-/// `Underworld` (`:13805`) passes (ANALYSIS "OresAndShinies fidelity
-/// (M5-ORES-1)").
+/// veins and the hellstone blobs are NOT part of this pass — vanilla runs
+/// them in the `Gems` (`WorldGen.cs:15050`, `passes2::pass_gems`) and
+/// `Underworld` (`:13805`, [`hellstone`]) passes.
 ///
 /// M5-SEED-1: the seed flags ride in on `world.seeds` (set once by
 /// `worldgen::generate` from `GenOptions::flags`, `mod.rs:118`), so the tier
@@ -347,36 +449,36 @@ pub(crate) fn ores_and_shinies(
             );
         }
     }
-    // The gem veins in the stone band (the small 1-3 blobs, one kind per
-    // vein — the C# `TileRunner` gem placements).
-    let hell_top = layers.hell_top;
-    for _ in 0..280 {
-        let x = rng.range(10, width - 10);
-        let y = rng.range(160, hell_top);
-        let kind = GEM_KINDS[rng.range(0, 6) as usize];
-        ore_blob(world, x, y, kind, rng.range(1, 4), rng);
-    }
-    // Hellstone in the ash layer.
-    for _ in 0..900 {
-        let x = rng.range(10, width - 10);
-        let y = rng.range(hell_top, height - 4);
-        ore_blob(world, x, y, TILE_HELLSTONE, rng.range(2, 5), rng);
-    }
+    // Gems and hellstone are NOT placed here: vanilla runs the `Gems` pass
+    // (`WorldGen.cs:15050-15137`, `passes2::pass_gems`) and the hellstone loop
+    // inside the `Underworld` pass (`:13803-13806`, [`hellstone`]). The old
+    // shape-model tails were duplicates of the faithful passes.
 }
 
-fn ore_blob(world: &mut World, x: i32, y: i32, kind: u16, size: i32, rng: &mut Rng) {
-    let mut cx = x;
-    let mut cy = y;
-    for _ in 0..size {
-        if world.in_bounds(cx, cy) {
-            let i = world.index(cx, cy);
-            let t = &mut world.tiles[i];
-            if t.active() && matches!(t.kind, TILE_STONE | TILE_ASH | TILE_DIRT) {
-                t.kind = kind;
-            }
-        }
-        cx += rng.range(-1, 2);
-        cy += rng.range(-1, 2);
+/// The `Underworld` hellstone loop (`WorldGen.cs:13803-13806`):
+/// `(int)(maxTilesX * maxTilesY * 0.0008)` blobs (4032 on 4200×1200), each a
+/// `TileRunner(Next(2,7), Next(3,7), 58)` inside
+/// `[maxTilesY - 140, maxTilesY)`.
+pub(crate) fn hellstone(world: &mut World, rng: &mut Rng, world_surface: f64) {
+    let (width, height) = (world.width, world.height);
+    let count = ((width * height) as f64 * 0.0008) as i32;
+    let opts = TileRunnerOpts::for_world(world);
+    for _ in 0..count {
+        let x = rng.range(0, width);
+        let y = rng.range(height - 140, height);
+        let strength = rng.range(2, 7);
+        let steps = rng.range(3, 7);
+        tile_runner(
+            world,
+            rng,
+            x,
+            y,
+            strength as f64,
+            steps,
+            TILE_HELLSTONE as i32,
+            world_surface,
+            &opts,
+        );
     }
 }
 
@@ -388,8 +490,8 @@ fn ore_blob(world: &mut World, x: i32, y: i32, kind: u16, size: i32, rng: &mut R
 /// opens the ground — and walks `TileRunner(type = -1)`, the air dig, with
 /// the group's strength/steps/speed table. The draw order is the C#'s:
 /// column roll(s) → strength → steps → speed X, then the runner's own
-/// ledger. Group 5's `Caverer` call (`:12251-12268`) is deferred (it needs
-/// `digTunnel`, `WorldGen.cs:79110+`).
+/// ledger. Group 5 (`:12251-12268`) runs `Caverer` on the rock band; see
+/// [`caverer`].
 ///
 /// W4-d107: the pass-level seed gates land — the whole pass is skipped under
 /// `SecretSeed.noSurface` (`:12164`), and the remix seed triples the first
@@ -468,6 +570,169 @@ pub(crate) fn surface_caves(
             dig_shaft(world, rng, x, j, strength, steps, 0.0, 1.0, true, world_surface);
         }
     }
+    // Group 5 (`:12251-12268`): `(int)(5.0 * maxTilesX / 4200.0)` Caverer
+    // pockets between the rock layer and `maxTilesY - 400`. The C#'s try/catch
+    // only absorbs out-of-world `digTunnel` writes, which the port's bounds
+    // checks fold away.
+    let avoid = SURFACE_CAVES_BEACH_AVOIDANCE2;
+    let num11 = (5.0 * (width as f64 / 4200.0)) as i32;
+    if width > 2 * avoid {
+        for _ in 0..num11 {
+            let rock = layers.rock_layer as i32;
+            let floor = world.height - 400;
+            let lo = if rock >= floor { floor - 1 } else { rock };
+            let x = rng.range(avoid, width - avoid);
+            let y = rng.range(lo, floor);
+            caverer(world, rng, x, y, world_surface);
+        }
+    }
+}
+
+/// `GenVars.surfaceCavesBeachAvoidance2` (`WorldGen.cs:11206`): the fixed
+/// `beachSandRandomCenter + 20` = 275 + 5 + 40 + 20 = 340.
+const SURFACE_CAVES_BEACH_AVOIDANCE2: i32 = 340;
+
+/// `WorldGen.Caverer` (`WorldGen.cs:79043-79136`): a two-arm random cavern.
+/// Case 0 chains `Next(7,9)` short `digTunnel` legs with a `Next(30,50)`
+/// return leg and a `TileRunner` end pocket; case 1 runs `Next(15,30)` wet
+/// legs. Both share the same velocity clamp.
+fn caverer(world: &mut World, rng: &mut Rng, x: i32, y: i32, world_surface: f64) {
+    let opts = TileRunnerOpts::for_world(world);
+    match rng.range(0, 2) {
+        0 => {
+            let num4 = rng.range(7, 9);
+            let mut num5 = rng.range(0, 100) as f64 * 0.01;
+            let mut num6 = 1.0 - num5;
+            if rng.range(0, 2) == 0 {
+                num5 = -num5;
+            }
+            if rng.range(0, 2) == 0 {
+                num6 = -num6;
+            }
+            let mut pos = (x as f64, y as f64);
+            for _ in 0..num4 {
+                // The C# evaluates the `Next` args before the call; draw them
+                // into locals so the Rust borrow of `rng` stays simple.
+                let steps = rng.range(6, 20);
+                let size = rng.range(4, 9);
+                pos = dig_tunnel(world, rng, pos.0, pos.1, num5, num6, steps, size, false);
+                num5 += rng.range(-20, 21) as f64 * 0.1;
+                num6 += rng.range(-20, 21) as f64 * 0.1;
+                num5 = num5.clamp(-1.5, 1.5);
+                num6 = num6.clamp(-1.5, 1.5);
+                let mut num7 = rng.range(0, 100) as f64 * 0.01;
+                let mut num8 = 1.0 - num7;
+                if rng.range(0, 2) == 0 {
+                    num7 = -num7;
+                }
+                if rng.range(0, 2) == 0 {
+                    num8 = -num8;
+                }
+                let steps = rng.range(30, 50);
+                let size = rng.range(3, 6);
+                let end = dig_tunnel(world, rng, pos.0, pos.1, num7, num8, steps, size, false);
+                let strength = rng.range(10, 20);
+                let steps = rng.range(5, 10);
+                tile_runner(
+                    world,
+                    rng,
+                    end.0 as i32,
+                    end.1 as i32,
+                    strength as f64,
+                    steps,
+                    -1,
+                    world_surface,
+                    &opts,
+                );
+            }
+        }
+        _ => {
+            let num = rng.range(15, 30);
+            let mut num2 = rng.range(0, 100) as f64 * 0.01;
+            let mut num3 = 1.0 - num2;
+            if rng.range(0, 2) == 0 {
+                num2 = -num2;
+            }
+            if rng.range(0, 2) == 0 {
+                num3 = -num3;
+            }
+            let mut pos = (x as f64, y as f64);
+            for _ in 0..num {
+                let steps = rng.range(5, 15);
+                let size = rng.range(2, 6);
+                pos = dig_tunnel(world, rng, pos.0, pos.1, num2, num3, steps, size, true);
+                num2 += rng.range(-20, 21) as f64 * 0.1;
+                num3 += rng.range(-20, 21) as f64 * 0.1;
+                num2 = num2.clamp(-1.5, 1.5);
+                num3 = num3.clamp(-1.5, 1.5);
+            }
+        }
+    }
+}
+
+/// `WorldGen.digTunnel` (`WorldGen.cs:79138-79201`): the clamped Manhattan
+/// tunnel walk. `wet` fills carved cells with full water (`liquidType(0)`).
+#[allow(clippy::too_many_arguments)]
+fn dig_tunnel(
+    world: &mut World,
+    rng: &mut Rng,
+    x: f64,
+    y: f64,
+    x_dir: f64,
+    y_dir: f64,
+    steps: i32,
+    size: i32,
+    wet: bool,
+) -> (f64, f64) {
+    let mut px = x;
+    let mut py = y;
+    let mut drift_x = 0.0f64;
+    let mut drift_y = 0.0f64;
+    let mut radius = size as f64;
+    // `Utils.Clamp(..., num5 + 1, max - num5 - 1)` (`:79147-79148`).
+    let lo = radius + 1.0;
+    let hi_x = world.width as f64 - radius - 1.0;
+    let hi_y = world.height as f64 - radius - 1.0;
+    // `Utils.Clamp(px, lo, hi)` in the C# min-then-max order (faithful even
+    // when a sub-vanilla canvas makes `lo > hi`).
+    px = if px < lo { lo } else if px > hi_x { hi_x } else { px };
+    py = if py < lo { lo } else if py > hi_y { hi_y } else { py };
+    for _ in 0..steps {
+        let j0 = (px - radius) as i32;
+        let j1 = (px + radius) as i32;
+        let k0 = (py - radius) as i32;
+        let k1 = (py + radius) as i32;
+        for j in j0..=j1 {
+            for k in k0..=k1 {
+                // The per-cell wobble draw happens before the bounds gate
+                // (`:79155`, the C# `&&` order).
+                let wobble = radius * (1.0 + rng.range(-10, 11) as f64 * 0.005);
+                if (j as f64 - px).abs() + (k as f64 - py).abs() < wobble
+                    && j >= 0
+                    && j < world.width
+                    && k >= 0
+                    && k < world.height
+                {
+                    if let Some(t) = world.tile_mut(j, k) {
+                        t.flags &= !FLAG_ACTIVE;
+                        if wet {
+                            t.liquid = u8::MAX;
+                            t.clear_liquid_kind();
+                        }
+                    }
+                }
+            }
+        }
+        radius += rng.range(-50, 51) as f64 * 0.03;
+        radius = radius.clamp(size as f64 * 0.6, (size * 2) as f64);
+        drift_x += rng.range(-20, 21) as f64 * 0.01;
+        drift_y += rng.range(-20, 21) as f64 * 0.01;
+        drift_x = drift_x.clamp(-1.0, 1.0);
+        drift_y = drift_y.clamp(-1.0, 1.0);
+        px += (x_dir + drift_x) * 0.6;
+        py += (y_dir + drift_y) * 0.6;
+    }
+    (px, py)
 }
 
 /// One `TileRunner(type = -1)` dig from the group tables
@@ -664,8 +929,8 @@ mod worldgen_caves {
     use super::*;
     use crate::ores::ore_runner;
     use crate::UnifiedRandom;
-    use crate::worldgen::TILE_COPPER;
     use crate::worldgen::world_hash::world_hash;
+    use crate::worldgen::{TILE_COPPER, TILE_DIRT, TILE_STONE};
     use crate::worldgen::{generate, GenOptions};
 
     /// A flat synthetic canvas: dirt for the first 20 rows below the
@@ -820,10 +1085,13 @@ mod worldgen_caves {
         let remix = remix_band_table(&tiers, &layers, 4200, 240, false);
         let ws = layers.world_surface as i32;
         let rl = layers.rock_layer as i32;
-        // Bands 1-6 and the sky pair are identical rows.
-        for i in [0, 1, 2, 3, 4, 5, 6, 9, 10] {
+        // Bands 1-5 and the sky pair are identical rows; band 6 moved (A2-4).
+        for i in [0, 1, 2, 3, 4, 5, 9, 10] {
             assert_eq!(remix[i], normal[i], "band {i} must match the normal branch");
         }
+        // The shallow silver band (`:13301`): [rockLayer - 100, height - 250).
+        assert_eq!((remix[6].2, remix[6].3), (rl - 100, 240 - 250));
+        assert_eq!(remix[6].1, 2.6e-5);
         // The silver deep band (`:13317`): [worldSurface, rockLayer).
         assert_eq!((remix[7].2, remix[7].3), (ws, rl));
         assert_eq!(remix[7].1, 1.5e-4);
@@ -1059,6 +1327,109 @@ mod worldgen_caves {
             "the tripled groups draw more than the classic ledger"
         );
         assert_ne!(classic_hash, remix_hash, "the extra digs move the world");
+    }
+
+    /// A2-1: the Tunnels pass places `(int)(4200 * 0.0015) = 6` tunnel slots
+    /// on the vanilla small-world width, records their anchor columns, and
+    /// replays deterministically.
+    #[test]
+    fn a2_1_tunnels_places_the_six_small_world_slots() {
+        let (w, h) = (4200, 400);
+        let surface = 60;
+        let layers = layers_for(surface, h);
+        let run = |seed: u64| {
+            let mut world = flat_world(w, h, surface);
+            let mut rng = Rng(seed);
+            let (tx, n) = tunnels(&mut world, &mut rng, &layers);
+            (world, tx, n, rng)
+        };
+        let (world_a, tx, n, rng_a) = run(0xCAFE);
+        let (world_b, tx_b, n_b, rng_b) = run(0xCAFE);
+        assert_eq!(n, 6, "(int)(4200 * 0.0015)");
+        assert_eq!(n_b, 6);
+        assert_eq!(tx, tx_b, "the anchor columns replay");
+        assert_eq!(world_a.tiles, world_b.tiles, "a == b");
+        assert_eq!(rng_a.0, rng_b.0, "the draw ledger replays");
+        for &x in &tx {
+            assert!((0..w).contains(&x), "anchor {x} inside the world");
+        }
+        assert_eq!(n as usize, tx.len());
+    }
+
+    /// A2-1 gate: `noSurface` / `surfaceIsDesert` skip the Tunnels pass before
+    /// any draw (`WorldGen.cs:11720`).
+    #[test]
+    fn a2_1_tunnels_seed_gates_draw_nothing() {
+        use crate::seeds::MicroSeedFlags;
+        let (w, h) = (4200, 400);
+        let mut world = flat_world(w, h, 60);
+        world.micro_seeds = MicroSeedFlags::from_sum(MicroSeedFlags::NO_SURFACE);
+        let layers = layers_for(60, h);
+        let mut rng = Rng(0xCAFE);
+        let before = rng.0.clone();
+        let (tx, n) = tunnels(&mut world, &mut rng, &layers);
+        assert_eq!((n, tx.len()), (0, 0));
+        assert_eq!(rng.0, before, "the gate draws nothing");
+    }
+
+    /// A2-3: the hellstone count is `(int)(4200*1200*0.0008) = 4032` and the
+    /// blob window is `[maxTilesY-140, maxTilesY)` (`WorldGen.cs:13803-13805`).
+    #[test]
+    fn a2_3_hellstone_count_window_and_replay() {
+        assert_eq!(((4200 * 1200) as f64 * 0.0008) as i32, 4032);
+        let (w, h) = (420, 240);
+        let surface = 60;
+        let layers = layers_for(surface, h);
+        let run = |seed: u64| {
+            let mut world = flat_world(w, h, surface);
+            let mut rng = Rng(seed);
+            hellstone(&mut world, &mut rng, layers.world_surface);
+            (world, rng)
+        };
+        let (a, ra) = run(0x58);
+        let (b, rb) = run(0x58);
+        assert_eq!(a.tiles, b.tiles, "a == b");
+        assert_eq!(ra.0, rb.0, "the draw ledger replays");
+        assert_eq!(
+            ((w * h) as f64 * 0.0008) as i32,
+            80,
+            "the scaled-down count"
+        );
+        let placed: Vec<(i32, i32)> = (0..w)
+            .flat_map(|x| (0..h).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                a.tile(x, y)
+                    .is_some_and(|t| t.active() && t.kind == TILE_HELLSTONE)
+            })
+            .collect();
+        assert!(!placed.is_empty(), "hellstone is placed");
+        // The seed points are in `[h-140, h)`; a TileRunner's walk can reach
+        // ~20 rows above its seed, never near the surface.
+        assert!(
+            placed.iter().all(|&(_, y)| y >= h - 170),
+            "every blob stays in the underworld band"
+        );
+    }
+
+    /// A9-1: `Caverer` (`WorldGen.cs:79043-79136`) opens a stone pocket and
+    /// replays for a seed.
+    #[test]
+    fn a9_1_caverer_carves_and_replays() {
+        let run = |seed: u64| {
+            let mut world = flat_world(600, 600, 40);
+            let mut rng = Rng(seed);
+            caverer(&mut world, &mut rng, 200, 400, 45.0);
+            (world, rng)
+        };
+        let (a, ra) = run(0xCA7E);
+        let (b, rb) = run(0xCA7E);
+        assert_eq!(a.tiles, b.tiles, "a == b");
+        assert_eq!(ra.0, rb.0, "the draw ledger replays");
+        let carved = (0..600)
+            .flat_map(|x| (100..600).map(move |y| (x, y)))
+            .filter(|&(x, y)| a.tile(x, y).is_some_and(|t| !t.active()))
+            .count();
+        assert!(carved > 50, "the caverer opens a pocket ({carved})");
     }
 
     /// W4-d107 — the SurfaceCaves noSurface gate (`WorldGen.cs:12164`): the

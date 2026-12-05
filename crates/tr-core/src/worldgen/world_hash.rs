@@ -1066,7 +1066,12 @@ mod tests {
     // 3613081019 -> 3055080160. This branch also carries the a-dungeon-p1 A2
     // dungeon/temple rewrite, so its own merged-base measurement is
     // 3055080160 -> 2302476051.
-    const SEED42_512: u32 = 2131104971;
+    // a-caves-p1 (2026-12-05): the faithful `Tunnels` pass (WorldGen.cs:11718)
+    // replaces the pure-noise cave field, the duplicate gem/hellstone tails
+    // leave `Shinies`, and the JunglePass finishing/tunnel ledgers follow the
+    // C# (`A2-1`/`A2-2`/`A2-3`/`A3-1`/`A3-2`). Re-pinned here:
+    // 2131104971 -> 1689874803.
+    const SEED42_512: u32 = 1689874803;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1748,7 +1753,11 @@ mod tests {
     // DEFAULT_WORLD at 263777136 -> 2622780948. With this branch's A2
     // dungeon/temple rewrite the merged-base value is 1429533305 (measured
     // here; the a == b half below proves determinism).
-    const DEFAULT_WORLD: u32 = 399631484;
+    // a-caves-p1 (2026-12-05): same cave/completion rework as the SEED42_512
+    // note above — `Tunnels` now runs the C# 10-sample dirt runners, so every
+    // pre-carve pass downstream of it moves. Re-pinned: 399631484 ->
+    // 3804922150 (measured; the a == b half below proves determinism).
+    const DEFAULT_WORLD: u32 = 3804922150;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

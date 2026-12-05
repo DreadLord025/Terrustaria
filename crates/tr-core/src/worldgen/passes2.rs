@@ -424,6 +424,25 @@ fn cavinator(world: &mut World, rng: &mut Rng, i: i32, j: i32, steps: i32, rock_
 /// pass's edge slide moves.
 const TILE_SAND_SET: [u16; 4] = [53, 112, 116, 234];
 
+/// One gem band's blob count (`WorldGen.cs:15056-15082`): the per-kind
+/// density (`0.3` amethyst 63, `0.1` topaz 64, `0.25` sapphire 65, `0.45`
+/// emerald 66, `0.5` ruby 67, `0.05` diamond 68) times the width, then
+/// `num *= 0.2`. At 4200 that is ruby 420 / emerald 378 / amethyst 252 /
+/// sapphire 210 / topaz 84 / diamond 42.
+fn gem_band_count(i: i32, width: i32) -> f64 {
+    let mut num = match i {
+        67 => width as f64 * 0.5,
+        66 => width as f64 * 0.45,
+        63 => width as f64 * 0.3,
+        65 => width as f64 * 0.25,
+        64 => width as f64 * 0.1,
+        68 => width as f64 * 0.05,
+        _ => 0.0,
+    };
+    num *= 0.2;
+    num
+}
+
 /// The Gems pass (`WorldGen.cs:15050-15137`): the six gem-kind TileRunner
 /// bands (63..68, densities 0.3/0.1/0.25/0.45/0.5/0.05 × width × 0.2) with
 /// the 3-attempt stone-site do-while, then the two-direction sand-edge
@@ -438,17 +457,7 @@ pub(crate) fn pass_gems(
 ) {
     let opts = TileRunnerOpts::for_world(world);
     for i in 63..=68 {
-        // The density table (`:15060-15080`), then `num *= 0.2`.
-        let mut num = match i {
-            67 => world.width as f64 * 0.5,
-            66 => world.width as f64 * 0.45,
-            63 => world.width as f64 * 0.3,
-            65 => world.width as f64 * 0.25,
-            64 => world.width as f64 * 0.1,
-            68 => world.width as f64 * 0.05,
-            _ => 0.0,
-        };
-        num *= 0.2;
+        let num = gem_band_count(i, world.width);
         let mut j = 0;
         while (j as f64) < num {
             j += 1;
@@ -1032,6 +1041,17 @@ mod tests {
         for y in 100..w.height {
             assert!(w.tile(320, y).unwrap().active(), "dungeon brick carved");
         }
+    }
+
+    /// A2-2 ledger: the six per-type blob counts at the vanilla small-world
+    /// width 4200 (`WorldGen.cs:15060-15082`).
+    #[test]
+    fn the_gem_band_counts_match_the_csharp_at_4200() {
+        // 63 amethyst, 64 topaz, 65 sapphire, 66 emerald, 67 ruby, 68 diamond.
+        let counts: Vec<i32> = (63..=68).map(|i| gem_band_count(i, 4200) as i32).collect();
+        assert_eq!(counts, vec![252, 84, 210, 378, 420, 42]);
+        // The per-kind total over the six bands.
+        assert_eq!(counts.iter().sum::<i32>(), 1386);
     }
 
     #[test]

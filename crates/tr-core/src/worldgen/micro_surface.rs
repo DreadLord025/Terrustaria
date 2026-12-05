@@ -362,8 +362,11 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
             rock
         };
     }
-    let band = top + rng.range(0, 3);
     for x in 0..world.width {
+        // `for (j = 0; j < num + WorldGen.genRand.Next(3); j++)`
+        // (`WorldGen.cs:1963`) — the Next(3) is inside the column loop, so
+        // every column draws its own band depth (one draw per column).
+        let band = top + rng.range(0, 3);
         for y in 0..band.min(world.height) {
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
