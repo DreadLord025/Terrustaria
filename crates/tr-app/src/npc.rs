@@ -8821,6 +8821,10 @@ impl Npc {
             wet: self.wet,
             honey_wet: false,
             shimmer_wet: false,
+            no_hellstone: world.skyblock_no_hellstone,
+            no_fossils: world.skyblock_no_fossils,
+            no_life_crystals: world.skyblock_no_life_crystals,
+            any_life_crystal_slimes: world.any_life_crystal_slimes,
         };
         let fx = crate::npc_ai_slime::ai_001_slimes(self, world, &ctx, rng);
         // The 377 fires no spikes (the 184 shooter is unported for it);
@@ -13044,6 +13048,10 @@ impl Npc {
             wet,
             honey_wet,
             shimmer_wet,
+            no_hellstone: world.skyblock_no_hellstone,
+            no_fossils: world.skyblock_no_fossils,
+            no_life_crystals: world.skyblock_no_life_crystals,
+            any_life_crystal_slimes: world.any_life_crystal_slimes,
         };
         let fx = crate::npc_ai_slime::ai_001_slimes(self, world, &ctx, rng);
         // The 184 spike volleys never fire for 446 (the shooter is the
@@ -19614,10 +19622,12 @@ impl Npc {
     /// depth-scaled 0.3/10 gravity (the wet/shimmer/honey merges,
     /// `slime_gravity`), the dead-band X snap and `UpdateCollision`. The
     /// 184 SpikedIceSlime volleys drain through `wants_hostile_shot`; the
-    /// -999 balloon freeze's `frameCounter = 0` lands here. The
-    /// item-content init (`ai[1]`, the A1-5 census) stays the module's
-    /// documented deferred slice — `ai[1]` keeps the port's content-less
-    /// value, so the content rows (`:60694-61040`) remain off.
+    /// -999 balloon freeze's `frameCounter = 0` lands here. I6-2 wires the
+    /// item-content init (`ai[1]`, `NPC.cs:60356-60576` +
+    /// `GenerateItemInsideBody`): the module seeds a positive in-body item id
+    /// (or the `-1` "checked, empty" latch) once at spawn, and the death loot
+    /// (`SlimeBodyItemDropRule`) drops it. The `ai[1] > 0` content stat rows
+    /// (`:60694-61040`) remain the content slice.
     fn update_slime_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         // `NPC.UpdateNPC`'s wet stamp (`NPC.cs:92526`) — the wet tail and
@@ -19637,6 +19647,10 @@ impl Npc {
             wet,
             honey_wet,
             shimmer_wet,
+            no_hellstone: world.skyblock_no_hellstone,
+            no_fossils: world.skyblock_no_fossils,
+            no_life_crystals: world.skyblock_no_life_crystals,
+            any_life_crystal_slimes: world.any_life_crystal_slimes,
         };
         let fx = crate::npc_ai_slime::ai_001_slimes(self, world, &ctx, rng);
         // The 184 expert fan / classic lob (`:61188`/`:61207`): type 174

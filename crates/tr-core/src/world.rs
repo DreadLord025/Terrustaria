@@ -271,6 +271,26 @@ pub struct World {
     /// (the runtime ledger lives on `World` here, not the generator state).
     /// Folded from g67 `f8c4b659` (research/134 R5).
     pub skyblock_low_tiles: bool,
+    /// `WorldGen.Skyblock.noHellstone` (`WorldGen.cs:3154` / `:3174-3177`) —
+    /// the runtime twin of the generator `SkyblockState` ledger, computed by
+    /// [`World::scan_skyblock_low_tiles`]: NO active tile 58 (hellstone) in
+    /// the 40-margin interior. The slime item-content init reads it
+    /// (`NPC.cs:60393`).
+    pub skyblock_no_hellstone: bool,
+    /// `WorldGen.Skyblock.noFossils` (`:3155` / `:3178-3181`): no tile 404
+    /// (fossil) in the interior. Read by the slime item-content init
+    /// (`NPC.cs:60428`).
+    pub skyblock_no_fossils: bool,
+    /// `WorldGen.Skyblock.noLifeCrystals` (`:3156` / `:3182-3185`): no tile
+    /// 12 (life crystal) in the interior. Read by the slime item-content
+    /// init (`NPC.cs:60452`).
+    pub skyblock_no_life_crystals: bool,
+    /// `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:89861-89871`) — the per-tick
+    /// snapshot of the C# `Main.npc` scan (an active type-1 slime already
+    /// carrying `ai[1] == 29`). `world_sim::npcs::update_npcs` stamps it
+    /// before the NPC loop (the C# static reads the live list); the slime
+    /// item-content init reads it (`:60452`).
+    pub any_life_crystal_slimes: bool,
     /// Bumped by every tile/wall/liquid mutation; the light (D2) and instance (G6)
     /// caches key on it so an edit invalidates them. Loading does not bump it.
     pub revision: u64,
@@ -1270,6 +1290,10 @@ impl World {
             seeds: crate::seeds::SeedFlags::default(),
             micro_seeds: crate::seeds::MicroSeedFlags::default(),
             skyblock_low_tiles: false,
+            skyblock_no_hellstone: false,
+            skyblock_no_fossils: false,
+            skyblock_no_life_crystals: false,
+            any_life_crystal_slimes: false,
             revision: 0,
             extras: std::collections::HashMap::new(),
             eclipse: false,
@@ -2059,26 +2083,44 @@ impl World {
         }
     }
 
-    /// `WorldGen.Skyblock.ScanTiles` + `Calculate`'s lowTiles arm
-    /// (`WorldGen.cs:3238-3265` + `:3210-3218`): count the active tiles in the
-    /// 40-margin interior (`[40, maxTilesX-40) × [40, maxTilesY-40)`), then
-    /// `lowTiles = (count / (maxTilesX*maxTilesY)) < 0.1 && Main.skyblockWorld`.
-    /// The has*/no* ledger halves are W4-f24's generator-side `SkyblockState`;
-    /// only the runtime threshold flag lands here. Called at world load
-    /// (`WorldFile.cs:766`) and generation completion — the C# also recalculates
-    /// per save-column (`WorldGen.cs:71236`), a worldgen-time path.
-    /// (g67 `f8c4b659` fold, research/134 R5.)
+    /// `WorldGen.Skyblock.ScanTiles` + `Calculate` (`WorldGen.cs:3238-3265` +
+    /// `:3149-3236`): count the active tiles in the 40-margin interior
+    /// (`[40, maxTilesX-40) × [40, maxTilesY-40)`), derive the three `no*`
+    /// ledgers the slime item-content init reads (`noHellstone` = no tile 58,
+    /// `noFossils` = no tile 404, `noLifeCrystals` = no tile 12 — `:3174-3185`),
+    /// then `lowTiles = (count / (maxTilesX*maxTilesY)) < 0.1 && Main.skyblockWorld`.
+    /// The has*/no* ledger halves previously lived only on W4-f24's
+    /// generator-side `SkyblockState`; the three consumed here land on `World`
+    /// because the runtime slime init reads them (`NPC.cs:60393`/`:60428`/
+    /// `:60452`). Called at world load (`WorldFile.cs:766`) and generation
+    /// completion — the C# also recalculates per save-column
+    /// (`WorldGen.cs:71236`), a worldgen-time path.
+    /// (g67 `f8c4b659` fold, research/134 R5; I6-2 extends the ledger.)
     pub fn scan_skyblock_low_tiles(&mut self) {
         let mut current_active_tiles: i64 = 0;
+        let mut has_hellstone = false;
+        let mut has_fossils = false;
+        let mut has_life_crystals = false;
         let x_end = self.width - 40;
         let y_end = self.height - 40;
         for x in 40..x_end {
             for y in 40..y_end {
-                if self.tiles[self.index(x, y)].active() {
+                let t = &self.tiles[self.index(x, y)];
+                if t.active() {
                     current_active_tiles += 1;
+                    match t.kind {
+                        58 => has_hellstone = true,
+                        404 => has_fossils = true,
+                        12 => has_life_crystals = true,
+                        _ => {}
+                    }
                 }
             }
         }
+        // `:3151-3194`: the no* flags start true and a matching hasTile unsets.
+        self.skyblock_no_hellstone = !has_hellstone;
+        self.skyblock_no_fossils = !has_fossils;
+        self.skyblock_no_life_crystals = !has_life_crystals;
         // `:3210-3218`: the fraction is f32 in the C# (`(float)count / (float)num`).
         let num = (self.width as i64) * (self.height as i64);
         let num2 = current_active_tiles as f32 / num as f32;
@@ -2760,6 +2802,39 @@ mod tests {
         let mut classic = super::World::new("classic".into(), 100, 100);
         classic.scan_skyblock_low_tiles();
         assert!(!classic.skyblock_low_tiles, "classic worlds never low-tiles");
+    }
+
+    /// I6-2 — `Skyblock.Calculate`'s three no* ledgers (`WorldGen.cs:3151-3194`)
+    /// now land on the runtime `World`: an active tile 58/404/12 in the
+    /// 40-margin interior clears `noHellstone`/`noFossils`/`noLifeCrystals`.
+    #[test]
+    fn i6_2_the_skyblock_no_ledgers_track_their_tiles() {
+        let mut w = super::World::new("sky".into(), 100, 100);
+        w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        // Empty interior → all three "no" flags set.
+        w.scan_skyblock_low_tiles();
+        assert!(w.skyblock_no_hellstone, "no hellstone (58)");
+        assert!(w.skyblock_no_fossils, "no fossils (404)");
+        assert!(w.skyblock_no_life_crystals, "no life crystals (12)");
+        // Place one of each inside the interior and re-scan.
+        for (x, kind) in [(50, 58u16), (51, 404), (52, 12)] {
+            let i = w.index(x, 50);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        }
+        w.scan_skyblock_low_tiles();
+        assert!(!w.skyblock_no_hellstone, "the 58 tile clears it");
+        assert!(!w.skyblock_no_fossils, "the 404 tile clears it");
+        assert!(!w.skyblock_no_life_crystals, "the 12 tile clears it");
+        // The 40-margin band is excluded: a hellstone tile at x=39 does not
+        // clear the ledger.
+        let mut margin = super::World::new("sky".into(), 100, 100);
+        margin.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        let i = margin.index(39, 50);
+        margin.tiles[i].kind = 58;
+        margin.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        margin.scan_skyblock_low_tiles();
+        assert!(margin.skyblock_no_hellstone, "the margin is not scanned");
     }
     use super::*;
 

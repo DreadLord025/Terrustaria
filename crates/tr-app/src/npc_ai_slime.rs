@@ -57,15 +57,19 @@
 //! on the Entity (`NPC.cs:93063-93075`).
 //!
 //! DEFERRED (documented, the A1-5 slice + content waves):
-//! * The item-content init (`:60356-60576`) + `GenerateItemInsideBody`
-//!   (`:61734-61848`) — the real RNG deficit at spawn. Full draw census
-//!   below; the port lands it as its own slice (audit seed A1-5).
 //! * The type-1 paint tint (`:60577-60693`) and the `ai[1] > 0` content
 //!   rows (`:60694-61040`: the ore-slime stat block + hover `flag2`, the
 //!   dart/web/herb/hive/balloon/confetti arms). `flag2` folds to false
-//!   (no content yet) — the direction-0 latch keeps its `!flag2` shape.
-//! * The 75-lantern glow (`:60343-60355`, type 1 `ai[1] == 75` — only
-//!   reachable through the deferred remix content init).
+//!   (no stat rows yet) — the direction-0 latch keeps its `!flag2` shape.
+//! * The 75-lantern glow (`:60343-60355`, type 1 `ai[1] == 75`) — the
+//!   remix init can now latch `ai[1] = 75` (`:60565-60568`), but the glow
+//!   body (and its `Next(12)` gate) is the content slice.
+//!
+//! PORTED (I6-2): the item-content init (`:60356-60576`) +
+//! `GenerateItemInsideBody` (`:61734-61848`) — see [`init_slime_item`]. The
+//! `ai[1] = -1` latch, the per-type attempt chain and the full draw census
+//! below are live; the death loot already reads `ai[1]`
+//! (`SlimeBodyItemDropRule`, `tr-core/loot.rs`).
 //! * The 244 rainbow colour (`:61053-61059`, `AI_001_SetRainbowSlimeColor`
 //!   `:61725-61732`), the 535/658/659/204 shooter blocks
 //!   (`:61212-61439`), the 377/446 friendly latch (`:61440-61450`), the
@@ -85,7 +89,7 @@
 //!   [`SlimeCtx`] inputs — the wiring step feeds them from the carried
 //!   Entity flags (or [`wet_collision`] at the same site).
 //!
-//! ## RNG by construction — the item-content init census (A1-5)
+//! ## RNG by construction — the item-content init census (I6-2, PORTED)
 //! Gate (`:60356`): `SlimeCanContainItems[type]` (the set {1, 59, 147, 184,
 //! 537}, `NPCID.cs:10443`) && `ai[1] == 0` && `netMode != 1` && `value > 0`.
 //! The `ai[1] = -1` latch draws nothing. Attempts `num2`: 1 base; skyblock
@@ -197,6 +201,20 @@ pub struct SlimeCtx<'a> {
     pub honey_wet: bool,
     /// `base.shimmerWet` (`NPC.cs:93070`) — the 0.15/5.5 merge.
     pub shimmer_wet: bool,
+    /// `WorldGen.Skyblock.noHellstone` (`WorldGen.cs:3154`/`:3174-3177`) —
+    /// the runtime `World::skyblock_no_hellstone` ledger; the type-59 init
+    /// branch (`NPC.cs:60393`).
+    pub no_hellstone: bool,
+    /// `WorldGen.Skyblock.noFossils` (`:3155`/`:3178-3181`) — the type-537
+    /// init branch (`NPC.cs:60428`).
+    pub no_fossils: bool,
+    /// `WorldGen.Skyblock.noLifeCrystals` (`:3156`/`:3182-3185`) — the
+    /// base-slime rock-layer branch (`NPC.cs:60452`).
+    pub no_life_crystals: bool,
+    /// `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:89861-89871`) — the live
+    /// `Main.npc` scan snapshot `World::any_life_crystal_slimes`; the
+    /// base-slime rock-layer branch (`NPC.cs:60452`).
+    pub any_life_crystal_slimes: bool,
 }
 
 /// One `Projectile.NewProjectile` request from the 184 spike-shooter
@@ -236,6 +254,387 @@ fn cs_type(npc: &Npc) -> i32 {
     } else {
         npc.kind.cs_id() as i32
     }
+}
+
+/// The C# `this.netID` (`NPC.cs`: the negative id of a vanilla slime variant,
+/// the type id otherwise). `NPCID.FromNetId` (`NPCID.cs:12084-12091`) maps the
+/// negative ids back to `this.type` 1 (Blue/Green/Pinky/Baby/Black/Purple/
+/// Red/Yellow) — so `cs_type` stays 1 while this stays negative.
+fn cs_net_id(npc: &Npc) -> i32 {
+    if npc.kind == NpcKind::Slime {
+        npc.slime.net_id()
+    } else {
+        npc.kind.cs_id() as i32
+    }
+}
+
+/// `NPCID.Sets.SlimeCanContainItems` (`NPCID.cs:10443`,
+/// `CreateBoolSet(1, 59, 147, 184, 537)`): the only types whose body can
+/// carry an item (`NPC.cs:60356`/`:60695`).
+fn slime_can_contain_items(t: i32) -> bool {
+    matches!(t, 1 | 59 | 147 | 184 | 537)
+}
+
+/// `WorldGen.isThisInTheRockLayer(int y)` (`WorldGen.cs:26772-26786`): remix
+/// swaps the band (worldSurface < y <= rockLayer), classic uses y > rockLayer.
+fn is_this_in_the_rock_layer(world: &World, y: i32) -> bool {
+    if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+        (y as f64) > world.world_surface && (y as f64) <= world.rock_layer
+    } else {
+        (y as f64) > world.rock_layer
+    }
+}
+
+/// `Item.GetRandomVoiceItem` (`Item.cs:49427-49446`): `WorldGen.genRand
+/// .Next(14)` — `genRand` is a property alias of `Main.rand` (`WorldGen.cs:
+/// 4445`), so the pick rides the caller's stream.
+fn get_random_voice_item(rng: &mut UnifiedRandom) -> i32 {
+    match rng.next_max(14) {
+        1 => 5500,
+        2 => 5501,
+        3 => 5502,
+        4 => 5503,
+        5 => 5504,
+        6 => 5505,
+        7 => 5506,
+        8 => 5507,
+        9 => 5508,
+        10 => 5509,
+        11 => 5484,
+        12 => 5485,
+        13 => 5534,
+        _ => 5499,
+    }
+}
+
+/// `NPC.AI_001_Slimes_GenerateItemInsideBody(bool isBallooned)`
+/// (`NPC.cs:61734-61848`) — the in-body item picker. `rock_layer` is the C#
+/// `WorldGen.isThisInTheRockLayer((int)(base.Center.Y / 16f))` (`:61818`).
+/// Every draw rides the caller's `UnifiedRandom` (`Main.rand`).
+fn generate_item_inside_body(
+    is_ballooned: bool,
+    low_tiles: bool,
+    moon_phase: u8,
+    hard_mode: bool,
+    rock_layer: bool,
+    net_mode: i32,
+    rng: &mut UnifiedRandom,
+) -> i32 {
+    // :61736 — the first roll ALWAYS.
+    let mut num = rng.next_max(4);
+    let mut flag = is_ballooned;
+    // :61738-61747 — the lowTiles re-rolls (`Next(3)` each).
+    if low_tiles {
+        if rng.next_max(3) != 0 {
+            num = rng.next_range(1, 3);
+        }
+        if rng.next_max(3) != 0 {
+            flag = false;
+        }
+    }
+    // :61748-61776 — the balloon table.
+    if flag {
+        return match rng.next_max(13) {
+            1 => 4368,
+            2 => 4369,
+            3 => 4370,
+            4 => 4371,
+            5 => 4612,
+            6 => 4674,
+            7 | 8 | 9 => 4343,
+            10 | 11 | 12 => 4344,
+            _ => 4367,
+        };
+    }
+    // :61778-61847 — the four first-roll families.
+    match num {
+        0 => match rng.next_max(7) {
+            0 => 290,
+            1 => 292,
+            2 => 296,
+            3 => 2322,
+            _ => {
+                // :61793-61797 — the `netMode != 0` potion re-roll.
+                if net_mode != 0 && rng.next_max(2) == 0 {
+                    2997
+                } else {
+                    2350
+                }
+            }
+        },
+        1 => {
+            // :61800-61811 — the torch/rope/bomb/heart family.
+            let mut n = rng.next_max(4);
+            if low_tiles {
+                if moon_phase == 0 {
+                    n = rng.next_max(2);
+                }
+                if n == 2 {
+                    n = rng.next_max(4);
+                }
+            }
+            match n {
+                0 => 8,
+                1 => 965,
+                2 => 166,
+                _ => 58,
+            }
+        }
+        2 => {
+            // :61820-61828 — the hardmode ore row.
+            if rock_layer && low_tiles && hard_mode && rng.next_max(2) == 0 {
+                return match rng.next_max(6) {
+                    1 => 1104,
+                    2 => 365,
+                    3 => 1105,
+                    4 => 366,
+                    5 => 1106,
+                    _ => 364,
+                };
+            }
+            // :61830-61836 — bars vs gems.
+            if rng.next_max(2) == 0 {
+                return rng.next_range(11, 15);
+            }
+            rng.next_range(699, 703)
+        }
+        _ => {
+            // :61839-61846 — the coin family.
+            let mut n = rng.next_max(3);
+            if low_tiles && rng.next_max(5) != 0 {
+                n = 0;
+            }
+            match n {
+                0 => 71,
+                1 => 72,
+                _ => 73,
+            }
+        }
+    }
+}
+
+/// `AI_001_Slimes`' item-content init (`NPC.cs:60356-60576`): the once-at-spawn
+/// latch that seeds `ai[1]` with an in-body item id (positive), or -1 when
+/// every attempt missed. Called from [`ai_001_slimes`] BEFORE the direction
+/// latch and the `ai[0] == -999` freeze, exactly as the C# runs it.
+pub(crate) fn init_slime_item(
+    npc: &mut Npc,
+    world: &World,
+    ctx: &SlimeCtx,
+    rng: &mut UnifiedRandom,
+) {
+    let t = cs_type(npc);
+    // :60356 — the gate: `SlimeCanContainItems[type] && ai[1] == 0 &&
+    // netMode != 1 && value > 0`.
+    if !slime_can_contain_items(t) || npc.ai[1] != 0.0 || ctx.net_mode == 1 || npc.value() <= 0.0
+    {
+        return;
+    }
+    // :60358 — the "checked" latch (draws nothing).
+    npc.ai[1] = -1.0;
+    let net_id = cs_net_id(npc);
+    let low_tiles = world.skyblock_low_tiles;
+    // :60359-60379 — the attempt budget (`maxValue`/`maxValue2`/`num2`).
+    let mut max_value = 20;
+    let mut max_value2 = 40;
+    let mut num2 = 1;
+    if low_tiles {
+        max_value2 = 20;
+        num2 += 4;
+        max_value = 15;
+        if net_id == -6 {
+            num2 += 5;
+        }
+    } else if net_id == -6 {
+        num2 += 4;
+    }
+    if world.slime_rain {
+        num2 += 2;
+    }
+    let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let no_traps = world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS);
+    let get_good = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let not_the_bees = world.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES);
+    let vampire = world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+    let rock = is_this_in_the_rock_layer(world, (npc.y / 16.0) as i32);
+    // :60380-60574 — the per-attempt chain (breaks once ai[1] != -1).
+    for i in 0..num2 {
+        if npc.ai[1] != -1.0 {
+            break;
+        }
+        if t == 59 {
+            // :60386-60397 — LavaSlime.
+            if remix && rng.next_max(max_value) == 0 {
+                let ballooned = npc.ai[0] == -999.0;
+                let rock_c = is_this_in_the_rock_layer(world, (npc.center().1 / 16.0) as i32);
+                let item = generate_item_inside_body(
+                    ballooned,
+                    low_tiles,
+                    world.moon_phase,
+                    world.hard_mode,
+                    rock_c,
+                    ctx.net_mode,
+                    rng,
+                );
+                npc.ai[1] = item as f32;
+            } else if ctx.no_hellstone && world.downed_skeletron && rng.next_max(15) == 0 {
+                npc.ai[1] = 174.0;
+            }
+        } else if ((npc.y / 16.0) as f64) > world.world_surface && (t == 147 || t == 184) {
+            // :60398-60425 — IceSlime / SpikedIceSlime below the surface.
+            if low_tiles {
+                if rng.next_max(max_value2) == 0 {
+                    if rng.next_max(2) == 0 {
+                        npc.ai[1] = 1103.0;
+                    } else {
+                        npc.ai[1] = 593.0;
+                    }
+                }
+            } else if rng.next_max(max_value2) == 0 {
+                if rng.next_max(2) == 0 {
+                    npc.ai[1] = 1103.0;
+                } else {
+                    npc.ai[1] = 593.0;
+                }
+            }
+        } else if t == 537 {
+            // :60426-60432 — SandSlime.
+            if ctx.no_fossils && rng.next_max(5) == 0 {
+                npc.ai[1] = 3347.0;
+            }
+        } else {
+            // :60433-60438 — only the base slime reaches the chain; the
+            // Baby (-5) / Pinky (-4) net ids draw nothing.
+            if t != 1 || net_id == -5 || net_id == -4 {
+                continue;
+            }
+            // :60439-60451 — `num4`.
+            let mut num4 = 500;
+            if no_traps {
+                num4 = 20;
+            } else if get_good {
+                num4 = 100;
+            } else if (npc.center().1 as f64) < world.world_surface * 16.0 {
+                num4 = -1;
+            }
+            // :60452-60572 — the else-if ladder, each roll only when every
+            // earlier gate failed.
+            if rock
+                && (ctx.no_life_crystals || low_tiles)
+                && !ctx.any_life_crystal_slimes
+                && rng.next_max(200) == 0
+            {
+                npc.ai[1] = 29.0;
+            } else if low_tiles
+                && ((npc.y / 16.0) as f64) > world.world_surface
+                && rng.next_max(1000) == 0
+            {
+                npc.ai[1] = get_random_voice_item(rng) as f32;
+            } else if world.party_genuine
+                && (npc.center().1 as f64) < world.world_surface * 16.0
+            {
+                // :60460-60470 — the genuine-party balloons.
+                if rng.next_max(2) == 0 {
+                    npc.ai[1] = rng.next_range(3736, 3739) as f32;
+                } else {
+                    npc.ai[1] = 1345.0;
+                }
+            } else if net_id == -10 && rng.next_max(20) == 0 {
+                // :60471-60481 — the unported Jungle Slime (-10).
+                let num5 = if !not_the_bees {
+                    rng.next_max(3)
+                } else {
+                    rng.next_max(4)
+                };
+                npc.ai[1] = match num5 {
+                    1 => 1125.0,
+                    2 => 314.0,
+                    3 => 5395.0,
+                    _ => 1124.0,
+                };
+            } else if rng.next_max(max_value) == 0 {
+                // :60482-60486.
+                let ballooned = npc.ai[0] == -999.0;
+                let rock_c = is_this_in_the_rock_layer(world, (npc.center().1 / 16.0) as i32);
+                let item = generate_item_inside_body(
+                    ballooned,
+                    low_tiles,
+                    world.moon_phase,
+                    world.hard_mode,
+                    rock_c,
+                    ctx.net_mode,
+                    rng,
+                );
+                npc.ai[1] = item as f32;
+            } else if rng.next_max(max_value2) == 0 {
+                // :60487-60556 — the second-roll family ladder.
+                if ((npc.y / 16.0) as f64) <= world.world_surface {
+                    if low_tiles && (world.moon_phase == 0 || rng.next_max(2) == 0) {
+                        if rng.next_max(2) == 0 {
+                            if rng.next_max(50) == 0 {
+                                npc.ai[1] = 194.0;
+                            } else if rng.next_max(10) == 0 {
+                                npc.ai[1] = 195.0;
+                            } else {
+                                npc.ai[1] = 62.0;
+                            }
+                        } else {
+                            npc.ai[1] = 27.0;
+                        }
+                    } else {
+                        npc.ai[1] = 751.0;
+                    }
+                } else if !is_this_in_the_rock_layer(world, (npc.y / 16.0) as i32) {
+                    npc.ai[1] = match rng.next_max(3) {
+                        1 => 3.0,
+                        2 => 9.0,
+                        _ => 2.0,
+                    };
+                } else if rng.next_max(10) == 0 {
+                    npc.ai[1] = 3609.0;
+                } else if low_tiles && world.hard_mode && rng.next_max(2) == 0 {
+                    npc.ai[1] = match rng.next_max(6) {
+                        1 => 1104.0,
+                        2 => 365.0,
+                        3 => 1105.0,
+                        4 => 366.0,
+                        5 => 1106.0,
+                        _ => 364.0,
+                    };
+                } else {
+                    npc.ai[1] = match rng.next_max(4) {
+                        1 => 150.0,
+                        2 => 3086.0,
+                        3 => 3081.0,
+                        _ => 3.0,
+                    };
+                }
+            } else if num4 > 0 && rng.next_max(num4) == 0 {
+                // :60557-60560 — the dart trap.
+                npc.ai[1] = 539.0;
+            } else if get_good
+                && ((npc.y / 16.0) as f64) > world.world_surface
+                && rng.next_max(num4) == 0
+            {
+                // :60561-60564 — the For-The-Worthy lava slime.
+                npc.ai[1] = 147.0;
+            } else if i == 0 && remix && npc.ai[0] != -999.0 && rng.next_max(3) == 0 {
+                // :60565-60568 — the remix lantern.
+                npc.ai[1] = 75.0;
+            } else if vampire
+                && !remix
+                && rng.next_max(13) == 0
+                && ((npc.y / 16.0) as f64) > world.world_surface
+            {
+                // :60569-60572 — the draw is BEFORE the depth gate.
+                npc.ai[1] = 9.0;
+            }
+        }
+    }
+    // :60575.
+    npc.net_update = true;
 }
 
 /// The target slot's candidate — the C# indexes `Main.player[this.target]`
@@ -483,8 +882,14 @@ pub fn ai_001_slimes(
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
 
     // :60343-61040 — the 75-lantern, the item-content init, the paint tint
-    // and the ai[1] > 0 content rows are the A1-5/content slices (module
-    // header census). `flag2` (the ore-slime hover, :60740) folds to false.
+    // and the ai[1] > 0 content rows. I6-2 lands the item-content init here
+    // (`:60356-60576` + `GenerateItemInsideBody` `:61734-61848`): the once-
+    // at-spawn `ai[1]` seed (positive item id, or -1 "checked, empty").
+    init_slime_item(npc, world, ctx, rng);
+    // The type-1 paint tint (`:60577-60693`) and the `ai[1] > 0` content rows
+    // (`:60694-61040`: the ore-slime stats, the dart/web/herb/hive/balloon/
+    // confetti arms, the 75 glow) remain the content slice — they are
+    // behaviour/stat arms, not the init/drop gate. `flag2` folds to false.
 
     // :61041-61045 — the type-1 direction-0 latch.
     if t == 1 && npc.facing == 0 {
@@ -945,12 +1350,25 @@ mod tests {
     }
 
     /// A blue slime (24×18, `NPC.cs:8574-8575`) at the surface in daylight
-    /// at full hp — `flag3 == false` (`:61061`).
+    /// at full hp — `flag3 == false` (`:61061`). `ai[1]` is the C# "checked,
+    /// empty" latch (`-1`, `:60358`) so the item-content init never runs in
+    /// the movement witnesses (it would add spawn-time draws); use
+    /// [`fresh_slime`] for the init tests.
     fn slime(kind: NpcKind) -> Npc {
         let mut n = Npc::new(kind, 160.0, 16.0, 1, 0.0);
         n.hp = n.max_hp;
+        n.ai[1] = -1.0; // post-init: checked, empty
         n.ai[2] = 1.0; // post-init
         n.target = 255; // no air-steer unless a test sets it
+        n
+    }
+
+    /// A spawn-fresh slime: `ai[1] == 0` so the item-content init fires.
+    fn fresh_slime(kind: NpcKind) -> Npc {
+        let mut n = Npc::new(kind, 160.0, 16.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[2] = 1.0;
+        n.target = 255;
         n
     }
 
@@ -963,6 +1381,10 @@ mod tests {
             wet: false,
             honey_wet: false,
             shimmer_wet: false,
+            no_hellstone: false,
+            no_fossils: false,
+            no_life_crystals: false,
+            any_life_crystal_slimes: false,
         }
     }
 
@@ -1456,5 +1878,264 @@ mod tests {
         // still wets: the centred box of an 18×40 body at y=958 spans
         // 968..988 — overlaps row 60's inset sliver.
         assert!(wet_collision(&w, 61.0 * 16.0, 958.0, 18, 40).0, "the inset band hits");
+    }
+
+    // ---- I6-2: the slime item-content init / latch / drop ------------------
+    //
+    // `NPC.AI_001_Slimes`' spawn latch (`NPC.cs:60356-60576`) +
+    // `AI_001_Slimes_GenerateItemInsideBody` (`:61734-61848`). Every test
+    // pins the C# draw order on a mirrored stream (the RNG ledger).
+
+    /// `:60356` — the gate: only `SlimeCanContainItems` {1,59,147,184,537},
+    /// `ai[1] == 0`, `netMode != 1` and `value > 0` run the chain.
+    #[test]
+    fn i6_2_the_item_init_gate_requires_the_slime_set_and_ai1_zero() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        // A non-member type does nothing and draws nothing.
+        let mut n = fresh_slime(NpcKind::MotherSlime);
+        let mut rng = UnifiedRandom::new(42);
+        let mirror = rng.clone();
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], 0.0, "16 is not in SlimeCanContainItems");
+        assert_eq!(rng, mirror, "the gate is draw-free");
+        // A client (`netMode == 1`) is refused.
+        let mut client = ctx_classic(&players);
+        client.net_mode = 1;
+        let mut n = fresh_slime(NpcKind::Slime);
+        let mut rng = UnifiedRandom::new(42);
+        let mirror = rng.clone();
+        init_slime_item(&mut n, &w, &client, &mut rng);
+        assert_eq!(n.ai[1], 0.0, "a client never rolls the body item");
+        assert_eq!(rng, mirror);
+        // An already-latched slime is refused (item or the -1 latch).
+        for ai1 in [12.0f32, -1.0] {
+            let mut n = fresh_slime(NpcKind::Slime);
+            n.ai[1] = ai1;
+            let mut rng = UnifiedRandom::new(42);
+            let mirror = rng.clone();
+            init_slime_item(&mut n, &w, &ctx, &mut rng);
+            assert_eq!(n.ai[1], ai1, "ai[1] {ai1} is sticky");
+            assert_eq!(rng, mirror, "the second tick draws nothing");
+        }
+    }
+
+    /// `:60358`/`:60482-60487` — the classic above-surface blue slime: exactly
+    /// two miss rolls (`Next(20)`, then `Next(40)`) set the `-1` "checked,
+    /// empty" latch and `netUpdate`, and the latch is sticky.
+    #[test]
+    fn i6_2_the_classic_latch_draws_two_rolls_then_sticks() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let seed = (0..100_000)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s);
+                r.next_max(20) != 0 && r.next_max(40) != 0
+            })
+            .expect("a double-miss seed");
+        let mut n = fresh_slime(NpcKind::Slime);
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], -1.0, "the checked/empty latch (:60358)");
+        assert!(n.net_update, "netUpdate (:60575)");
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(20); // :60482 maxValue
+        let _ = mirror.next_max(40); // :60487 maxValue2
+        assert_eq!(rng, mirror, "exactly the two misses, in order");
+        // Sticky: a second call consumes nothing (ai[1] != 0).
+        let before = rng.clone();
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], -1.0);
+        assert_eq!(rng, before, "the latch short-circuits");
+    }
+
+    /// `:60482-60486` — a `Next(20) == 0` hit seeds one positive item id and
+    /// still sets `netUpdate`.
+    #[test]
+    fn i6_2_a_hit_seeds_a_positive_item_id() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(20) == 0)
+            .expect("a maxValue hit seed");
+        let mut n = fresh_slime(NpcKind::Slime);
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert!(n.ai[1] > 0.0, "the GenerateItemInsideBody id");
+        assert!(n.net_update, "netUpdate (:60575)");
+    }
+
+    /// `:61734-61776` — `GenerateItemInsideBody` always draws `Next(4)` first;
+    /// the ballooned arm then draws `Next(13)` (no lowTiles re-rolls).
+    #[test]
+    fn i6_2_generate_item_balloon_table_draws_next4_then_next13() {
+        let mut rng = UnifiedRandom::new(7);
+        let mut mirror = UnifiedRandom::new(7);
+        let item = generate_item_inside_body(true, false, 0, false, false, 0, &mut rng);
+        let _ = mirror.next_max(4); // :61736 ALWAYS
+        let pick = mirror.next_max(13); // :61750 balloon table
+        let expect = match pick {
+            1 => 4368,
+            2 => 4369,
+            3 => 4370,
+            4 => 4371,
+            5 => 4612,
+            6 => 4674,
+            7 | 8 | 9 => 4343,
+            10 | 11 | 12 => 4344,
+            _ => 4367,
+        };
+        assert_eq!(item, expect);
+        assert_eq!(rng, mirror, "the balloon census");
+    }
+
+    /// `:61812-61836` — the first-roll `2` family (bars vs gems), pinned on a
+    /// seed whose `Next(4) == 2`; the `rock && lowTiles && hardMode` ore arm
+    /// is skipped (all false).
+    #[test]
+    fn i6_2_generate_item_case_two_bars_or_gems() {
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(4) == 2)
+            .expect("a Next(4)==2 seed");
+        let mut rng = UnifiedRandom::new(seed);
+        let mut mirror = UnifiedRandom::new(seed);
+        let item = generate_item_inside_body(false, false, 0, false, false, 0, &mut rng);
+        let _ = mirror.next_max(4);
+        let expect = if mirror.next_max(2) == 0 {
+            mirror.next_range(11, 15)
+        } else {
+            mirror.next_range(699, 703)
+        };
+        assert_eq!(item, expect);
+        assert_eq!(rng, mirror, "the bars/gems census");
+    }
+
+    /// `:60393` — LavaSlime (59) with `noHellstone && downedBoss3` and a
+    /// `Next(15) == 0` hit seeds item 174. A non-remix world draws the
+    /// `Next(15)` only (the `remixWorld &&` short-circuits).
+    #[test]
+    fn i6_2_lava_slime_no_hellstone_drops_174() {
+        let mut w = day_world();
+        w.downed_skeletron = true;
+        let players = [cand(10000.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        ctx.no_hellstone = true;
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(15) == 0)
+            .expect("a Next(15) hit seed");
+        let mut n = fresh_slime(NpcKind::LavaSlime);
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], 174.0);
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(15);
+        assert_eq!(rng, mirror, "one Next(15), no remix roll");
+    }
+
+    /// `:60398-60425` — IceSlime (147) below the surface draws `Next(40)`,
+    /// and on a hit `Next(2)` chooses 1103 / 593.
+    #[test]
+    fn i6_2_ice_slime_below_surface_draws_the_snow_pair() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(40) == 0)
+            .expect("a Next(40) hit seed");
+        let mut n = fresh_slime(NpcKind::IceSlime);
+        n.y = 70.0 * 16.0; // tile 70 > worldSurface 60
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(40);
+        let expect = if mirror.next_max(2) == 0 { 1103.0 } else { 593.0 };
+        assert_eq!(n.ai[1], expect);
+        assert_eq!(rng, mirror, "one Next(40) + the Next(2)");
+    }
+
+    /// `:60460-60470` — `BirthdayParty.GenuineParty` above the surface draws
+    /// `Next(2)`; 0 → the `Next(3736, 3739)` balloon, else 1345.
+    #[test]
+    fn i6_2_genuine_party_balloons_ride_the_party_roll() {
+        let mut w = day_world();
+        w.party_genuine = true;
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        // Find a seed where the party `Next(2)` is 0 (the balloon arm).
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(2) == 0)
+            .expect("a party-balloon seed");
+        let mut n = fresh_slime(NpcKind::Slime);
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(2);
+        let balloon = mirror.next_range(3736, 3739);
+        assert_eq!(n.ai[1], balloon as f32);
+        assert_eq!(rng, mirror, "the party census");
+    }
+
+    /// `:60452` — `AnyLifeCrystalSlimes()` short-circuits the rock-layer
+    /// `Next(200)` roll: on the same seed the ungated run latches the
+    /// life-crystal item (29), while the gated run skips that roll and falls
+    /// through to the later `Next(20)` hit.
+    #[test]
+    fn i6_2_any_life_crystal_slimes_skips_the_200_roll() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        ctx.no_life_crystals = true;
+        // A seed whose Next(200) hits (which also makes the later Next(20)
+        // hit — the same first sample).
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(200) == 0)
+            .expect("a Next(200) hit seed");
+        // Ungated: the rock-layer 200 roll fires and sets 29.
+        let mut n = fresh_slime(NpcKind::Slime);
+        n.y = 60.0 * 16.0; // tile 60 > rockLayer 54, not below worldSurface 60
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], 29.0, "the 200 roll hit (ungated)");
+        // Gated: a live life-crystal slime skips the 200 roll; the stream
+        // starts at Next(20) and the hit falls into GenerateItemInsideBody.
+        let mut ctx_live = ctx;
+        ctx_live.any_life_crystal_slimes = true;
+        let mut n2 = fresh_slime(NpcKind::Slime);
+        n2.y = 60.0 * 16.0;
+        let mut rng2 = UnifiedRandom::new(seed);
+        init_slime_item(&mut n2, &w, &ctx_live, &mut rng2);
+        assert_ne!(n2.ai[1], 29.0, "the 200 roll was skipped");
+        assert!(n2.ai[1] > 0.0, "it fell through to the Next(20) hit");
+    }
+
+    /// `:60456-60459` — the lowTiles below-surface branch routes its hit
+    /// through `Item.GetRandomVoiceItem` (a `Next(14)` on the same stream).
+    /// `AnyLifeCrystalSlimes` skips the preceding `Next(200)` roll so the
+    /// first draw is the `Next(1000)` gate.
+    #[test]
+    fn i6_2_voice_item_rides_next14() {
+        let mut w = day_world();
+        w.skyblock_low_tiles = true;
+        let players = [cand(10000.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        ctx.any_life_crystal_slimes = true;
+        // The slime sits below the surface; the live life-crystal gate skips
+        // the 200 roll, so the first draw is Next(1000).
+        let seed = (0..1_000_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(1000) == 0)
+            .expect("a voice-item seed");
+        let mut n = fresh_slime(NpcKind::Slime);
+        n.y = 70.0 * 16.0; // below worldSurface 60
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(1000);
+        let expect = get_random_voice_item(&mut mirror);
+        assert_eq!(n.ai[1], expect as f32);
+        assert_eq!(rng, mirror, "the voice item's Next(14)");
+        assert!(n.ai[1] > 0.0);
     }
 }
