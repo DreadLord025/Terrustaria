@@ -1983,10 +1983,13 @@ the shell, the patch tunnels).
 - Ground/anchor gates (A4-2/A4-3): the anchor scan is the C# form — from
   row 5 down to the first active tile, bounded by `worldSurface`, requiring
   `type == 0` (dirt) and `j > 150`; the anchor band is
-  `Next(380, maxTilesX - 380)`. `GrowLivingTree` then requires
-  `SolidTile(i, j+1)` and the exact ground whitelist `{0, 2, 1, 40}` or
-  `TileID.Sets.Ore` — sand (53) is rejected. The clearance scan starts at
-  row 5 and a patch tree's whitelist includes 383/384.
+  `Next(380, maxTilesX - 380)`. `TerrainPass` (`terrain::fill_terrain`) now
+  leaves the surface as DIRT and `Spreading Grass` (after this pass) applies
+  the grass, matching the C# order; the unit fixture uses that same dirt top.
+  `GrowLivingTree` then requires `SolidTile(i, j+1)` and the exact ground
+  whitelist `{0, 2, 1, 40}` or `TileID.Sets.Ore` — sand (53) is rejected. The
+  clearance scan starts at row 5 and a patch tree's whitelist includes
+  383/384.
 - Trunk/branch/canopy (A4-6/A4-7): the trunk loop keeps the C#'s
   `num9/num10` taper counters (the stop is those, not the row edges); the
   side branches move EITHER vertically (`Next(10) == 0`) or horizontally

@@ -3235,3 +3235,4 @@ crates/tr-core/src/worldgen/ocean.rs|rng.range(0, 3)) as i16|A8-5 - beach shell 
 crates/tr-core/src/worldgen/water_chests.rs|let mut main = next_from_list|A8-7 - extraLiquid water chests draw the 5-list then the 6-list
 crates/tr-core/src/worldgen/starter_npcs.rs|let _ = rng.next_u32();|A7-16 - town NPC names consume the getNewNPCName + profile pair and keep the second word
 crates/tr-app/src/app/mod.rs|2147483647.0|A7-18 - name index resolves floor(raw/2147483647*count), not raw % count
+crates/tr-core/src/worldgen/terrain.rs|tile.kind = if x >= snow_start|A4-2/P1 - Terrain leaves the surface as dirt; Spreading Grass (after Living Trees) applies the grass

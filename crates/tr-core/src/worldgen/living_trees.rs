@@ -492,7 +492,9 @@ pub(crate) fn grow_living_tree(
                     if wide {
                         taper_r -= 1;
                     }
-                    if extra_living && !wall_dungeon_at(world, minr, row + 1) {
+                    // `WorldGen.cs:28180` probes the LEFT edge (`num3`) even in
+                    // the right-taper arm; the write still lands on `num4`.
+                    if extra_living && !wall_dungeon_at(world, minl, row + 1) {
                         place_wood(world, minr, row + 1);
                     }
                 }
@@ -565,7 +567,8 @@ pub(crate) fn grow_living_tree(
                 place_wood(world, bx, by);
             }
             if rng.chance(10) {
-                by += if rng.chance(2) { 1 } else { -1 };
+                // `:28259`: `(Next(2) != 0) ? +1 : -1`.
+                by += if rng.chance(2) { -1 } else { 1 };
             } else {
                 bx += dir;
             }
@@ -611,7 +614,7 @@ pub(crate) fn grow_living_tree(
         for side in [-1i32, 1] {
             if (side < 0 && up_left_timer != 0)
                 || (side > 0 && up_right_timer != 0)
-                || rng.chance(2)
+                || !rng.chance(2)
             {
                 continue;
             }
@@ -631,7 +634,8 @@ pub(crate) fn grow_living_tree(
                     canopies.push((bx, by, true));
                 }
                 if rng.chance(5) {
-                    by += if rng.chance(2) { 1 } else { -1 };
+                    // `:28366`: `(Next(2) != 0) ? +1 : -1`.
+                    by += if rng.chance(2) { -1 } else { 1 };
                     place_wood(world, bx, by);
                 }
                 if wobble > 0 {
@@ -640,7 +644,8 @@ pub(crate) fn grow_living_tree(
                     wobble = rng.range(2, 4);
                     let wx = bx;
                     let mut wy = by;
-                    wy += if rng.chance(2) { 1 } else { -1 };
+                    // `:28383`: `(Next(2) != 0) ? +1 : -1`.
+                    wy += if rng.chance(2) { -1 } else { 1 };
                     place_wood(world, wx, wy);
                     // `array7[num2] = true` for the blob AND its jittered twin.
                     canopies.push((wx, wy, true));
@@ -654,14 +659,16 @@ pub(crate) fn grow_living_tree(
         canopies.push((cx, cy, false));
         // `WorldGen.cs:28404-28413`: the one-in-four trunk lean.
         if rng.chance(4) {
-            cx += if rng.chance(2) { 1 } else { -1 };
+            // `:28406`: `(Next(2) != 0) ? +1 : -1`.
+            cx += if rng.chance(2) { -1 } else { 1 };
             place_wood(world, cx, cy);
         }
         cy -= 1;
     }
 
-    // `WorldGen.cs:28417-28480`: the roots.
-    for trunk_x in minl..=minr {
+    // `WorldGen.cs:28417-28480`: the roots. The C# iterates the FIXED
+    // `minl/minr` (:28106-107), not the tapered `num3/num4`.
+    for trunk_x in left..=right {
         // `num33 = Next(1, 6)` rows of wood straight down.
         let mut depth = rng.range(1, 6);
         let mut ry = j + 1;
@@ -676,7 +683,7 @@ pub(crate) fn grow_living_tree(
         let arms = rng.range(2, width + 1);
         for _ in 0..arms {
             let mut length = rng.range((width as f64 * 3.5) as i32, width * 6);
-            let centre = (minl + minr) / 2;
+            let centre = (left + right) / 2;
             let mut dx = if trunk_x >= centre { 1 } else { -1 };
             if trunk_x == centre || (width > 6 && (trunk_x == centre - 1 || trunk_x == centre + 1))
             {
@@ -769,7 +776,7 @@ pub(crate) fn grow_living_tree(
             if yy as f64 >= world.world_surface - 2.0 {
                 break;
             }
-            for xx in minl..=minr {
+            for xx in left..=right {
                 if world
                     .tile(xx, yy)
                     .is_none_or(|t| t.wall == 0 && !is_solid(world, xx, yy))
@@ -780,7 +787,7 @@ pub(crate) fn grow_living_tree(
             }
         }
         if !open_sky {
-            make_passage(world, rng, j, width, minl, minr, patch);
+            make_passage(world, rng, j, width, left, right, patch);
         }
     }
     true
@@ -1457,9 +1464,10 @@ mod tests {
     }
 
     /// A tree-friendly grassland: the empty sky `GrowLivingTree`'s clearance
-    /// scan wants (50 wide, 20 tall), grass from row 200 down (the anchor
-    /// cell above it must be air, and `j >= 150` must hold), and vanilla
-    /// beach anchors so the patch offsets stay inside the world.
+    /// scan wants (50 wide, 20 tall), DIRT from row 200 down (the C#
+    /// `TerrainPass` leaves the surface as dirt; `Spreading Grass` converts it
+    /// later, AFTER Living Trees — so at anchor time `type == 0` is exact),
+    /// and `world_surface = 225` (the terrain anchor's `max height + 25`).
     fn grassland(w: i32, h: i32) -> World {
         let mut world = World::new("lt".into(), w, h);
         world.world_surface = 225.0;

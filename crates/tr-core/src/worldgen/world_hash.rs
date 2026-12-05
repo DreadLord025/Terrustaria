@@ -1072,7 +1072,7 @@ mod tests {
     // runs with the actual seed; the Gems → GravitatingSand order swap
     // (A6-6) also moves the sand. Re-measured on the merged tree:
     // 3055080160 -> 1570385628 (overall 3613081019 -> 1570385628).
-    const SEED42_512: u32 = 3042787596;
+    const SEED42_512: u32 = 4053511048;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1757,7 +1757,7 @@ mod tests {
     // GravitatingSand order swap moves the sand — see the SEED42_512 note
     // above. Re-measured on the merged tree: 2622780948 -> 3467974830
     // (overall 263777136 -> 3467974830).
-    const DEFAULT_WORLD: u32 = 428517880;
+    const DEFAULT_WORLD: u32 = 4008940021;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1914,6 +1914,12 @@ mod tests {
     // water-chest extraLiquid second draw move the beaches. Values measured
     // on THIS branch (a == b held): SEED42_512 2329568026 -> 3042787596,
     // DEFAULT_WORLD 3726299946 -> 428517880.
+    // Review round P1 (same branch): `TerrainPass` now leaves the surface as
+    // DIRT and `Spreading Grass` (after Living Trees) applies grass — so the
+    // strict `type==0` anchor finds its sites; the palm lean uses the exact
+    // short-circuit chain; fixed `left/right` feed the roots/hollow/passage.
+    // Re-measured (a == b): SEED42_512 3042787596 -> 4053511048,
+    // DEFAULT_WORLD 428517880 -> 4008940021.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

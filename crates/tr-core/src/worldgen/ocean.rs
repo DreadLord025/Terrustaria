@@ -2270,6 +2270,33 @@ fn place_oasis_plant(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng
     }
 }
 
+/// `WorldGen.cs:27189`'s lean-step boolean, with the exact C# short-circuit
+/// draw chain:
+/// `!(num6 < 0.25) && ((num6 < 0.5 && Next(13)==0) || (num6 < 0.7 && Next(9)==0)
+/// || !(num6 < 0.95) || Next(5) != 0 || true)`.
+/// The `|| true` makes the step unconditional for `num6 >= 0.25`; the number
+/// of draws is 3 / 2 / 1 / 0 across the `[.25,.5) / [.5,.7) / [.7,.95) / >=.95`
+/// bands (A8-3).
+fn palm_lean_step(num6: f64, rng: &mut Rng) -> bool {
+    if num6 < 0.25 {
+        return false;
+    }
+    let first =
+        num6 < 0.5 && rng.chance(13);
+    let second = !first && num6 < 0.7 && rng.chance(9);
+    if first || second {
+        return true;
+    }
+    if !(num6 < 0.95) {
+        return true;
+    }
+    // The `Next(5) != 0` operand is drawn, then `|| true` makes the step
+    // unconditional whatever it returned.
+    let _ = rng.chance(5);
+    true
+}
+
+
 /// `WorldGen.GrowPalmTree` (`WorldGen.cs:27116-27202`): the palm trunk on
 /// tile 323 — the ground/slope/water/wall guards, the 2x1 ground clear box
 /// and the trunk clearance box (`EmptyTileCheck(…, 20)` — saplings allowed),
@@ -2333,25 +2360,10 @@ pub(crate) fn grow_palm_tree(
             t.frame_x = (22 * rng.range(4, 7)) as i16;
             t.frame_y = num5;
         } else {
-            // The lean walk (`:27182-27194`): the frame-fraction gates, the
-            // `|| true` tail makes the last arm an unconditional step.
+            // The lean walk (`:27185-27193`): the exact short-circuit chain.
             if num5 as i32 != num4 {
                 let num6 = j as f64 / num3 as f64;
-                let stepped = if num6 < 0.25 {
-                    false
-                } else if num6 < 0.5 {
-                    rng.chance(13)
-                } else if num6 < 0.7 {
-                    rng.chance(9)
-                } else if num6 < 0.95 {
-                    // `... || Next(5) != 0 || true`: the draw always happens
-                    // and the `|| true` makes the step unconditional.
-                    let _ = rng.chance(5);
-                    true
-                } else {
-                    true
-                };
-                if stepped {
+                if palm_lean_step(num6, rng) {
                     num5 += (num4.signum() * 2) as i16;
                 }
             }
@@ -3702,5 +3714,37 @@ mod tests {
         oasis(&mut small, &mut gvs, 200.0, &mut rng);
         assert_eq!(rng.0, state, "the width guard skips before any draw");
         assert_eq!(gvs.num_oasis, 0);
+    }
+
+    /// A8-3: the palm lean's C# short-circuit chain. For each band, replay the
+    /// literal operand order on an independent stream and assert both the
+    /// step decision and the exact final stream position.
+    #[test]
+    fn a8_3_the_palm_lean_chain_matches_the_csharp_draw_order() {
+        for num6 in [0.1, 0.3, 0.6, 0.8, 0.97] {
+            for seed in 0..64u64 {
+                let mut got = Rng(seed);
+                let stepped = palm_lean_step(num6, &mut got);
+
+                let mut want = Rng(seed);
+                let want_stepped = if num6 < 0.25 {
+                    false
+                } else {
+                    let a = num6 < 0.5 && want.chance(13);
+                    let b = !a && num6 < 0.7 && want.chance(9);
+                    if a || b {
+                        true
+                    } else if !(num6 < 0.95) {
+                        true
+                    } else {
+                        let _ = want.chance(5);
+                        true
+                    }
+                };
+                assert_eq!(stepped, want_stepped, "num6 {num6} seed {seed}");
+                assert_eq!(got, want, "num6 {num6} seed {seed}: draw ledger");
+                assert_eq!(stepped, num6 >= 0.25, "the || true step");
+            }
+        }
     }
 }
