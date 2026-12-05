@@ -1513,6 +1513,7 @@ fn portrait_layout(
     let mut scale = 1.0;
     let mut offset = [0.0f32; 2];
     let mut frame_override: Option<i32> = None;
+    let mut is_wet = false;
     if let Some(m) = super::bestiary_draw_offsets::get(net_id) {
         // `:54-64`: rotation/scale first, then the portrait-scale override.
         scale = m.scale;
@@ -1523,6 +1524,10 @@ fn portrait_layout(
         }
         offset = m.position;
         frame_override = m.frame;
+        // `:63-65`: the wet flag rides `NPCBestiaryDrawOffset.IsWet`
+        // (`NPCID.cs:31`). `UnlockableNPCEntryIcon.Update` copies it onto
+        // the cache (`:65`, `:97`), so `DrawNPCDirect`'s wet arms see it.
+        is_wet = m.is_wet;
         if is_portrait {
             if let Some(x) = m.portrait_position_x_override {
                 offset[0] = x;
@@ -1557,7 +1562,25 @@ fn portrait_layout(
     if is_portrait && frame == 0 && matches!(net_id, 299 | 538 | 539 | 639 | 640 | 641 | 642 | 643 | 644 | 645) {
         frame = 1;
     }
-    ([x.floor(), y.floor()], scale, frame)
+    // K6-23 — `DrawNPCDirect`'s wet-dependent anchor arm (`Main.cs:23060-23074`).
+    let wet_y = bestiary_wet_y_shift(net_id, is_wet);
+    ([x.floor(), y.floor() + wet_y], scale, frame)
+}
+
+/// K6-23 — the only `Main.DrawNPCDirect` arm that reads `npc.wet` AND can
+/// fire for a bestiary icon: the Orca (692) `num46 = wet ? 6 : 10`
+/// (`Main.cs:23071-23074`), i.e. the icon rises 4 px when wet. The bestiary
+/// cache's `wet` is `NPCBestiaryDrawOffset.IsWet` (`NPCID.cs:31`;
+/// `UnlockableNPCEntryIcon.cs:65`, `:97`). The Seahorse pair (626/627,
+/// `Main.cs:23060-23070`) checks `wet` too, but neither row sets `IsWet`,
+/// so their arm can never fire here. The other twelve `IsWet` rows
+/// (55/57/58/65/102/157/241/465/592/607/615/688) have no wet draw arm.
+fn bestiary_wet_y_shift(net_id: i32, is_wet: bool) -> f32 {
+    if is_wet && net_id == 692 {
+        -4.0
+    } else {
+        0.0
+    }
 }
 
 /// `UnlockableNPCEntryIcon.Draw` (`:194-207`) — the NPC drawn through
@@ -5219,6 +5242,38 @@ mod tests {
         assert!(portrait_flip(678));
     }
 
+    /// K6-23 — `NPCBestiaryDrawOffset.IsWet` (`NPCID.cs:31`) flows to
+    /// `npc.wet` (`UnlockableNPCEntryIcon.cs:65`, `:97`). Only the Orca
+    /// (692) pairs the flag with a wet-draw arm (`Main.cs:23071-23074`):
+    /// `num46` 10 dry / 6 wet, so the portrait rises 4 px. The Seahorse
+    /// pair (626/627) checks `wet` but has no `IsWet` row; the rest of the
+    /// `IsWet` set has no wet arm and must not move.
+    #[test]
+    fn k6_23_the_is_wet_flag_lifts_the_orca_portrait_only() {
+        use super::super::bestiary_draw_offsets::get;
+        // The thirteen `NPCBestiaryDrawOffset` rows with IsWet = true.
+        for net in [55, 57, 58, 65, 102, 157, 241, 465, 592, 607, 615, 688, 692] {
+            assert!(
+                get(net).expect("an IsWet row").is_wet,
+                "net {net} must carry IsWet"
+            );
+        }
+        // The wet shift fires only for the Orca's wet draw arm.
+        assert_eq!(bestiary_wet_y_shift(692, true), -4.0);
+        assert_eq!(bestiary_wet_y_shift(692, false), 0.0);
+        for net in [55, 57, 58, 65, 102, 157, 241, 465, 592, 607, 615, 688] {
+            assert_eq!(bestiary_wet_y_shift(net, true), 0.0, "net {net}");
+        }
+        assert_eq!(bestiary_wet_y_shift(626, true), 0.0, "Seahorse dry row");
+        // Orca 692 is a noGravity row: `UpdatePosition` centres it
+        // (`UnlockableNPCEntryIcon.cs:112-118`), then the wet arm lifts 4.
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        assert!(super::super::bestiary_draw_offsets::no_gravity(692));
+        let ([_, y], _, _) = portrait_layout(692, true, 66.0, 66.0, iconbox, false);
+        // (68 - 66)/2 + Position.Y(4) = 5, floored, then -4 = 1.
+        assert_eq!(y, 1.0);
+    }
+
     #[test]
     fn the_clip_rect_is_the_inner_68_box_inside_the_cell() {
         // `UIBestiaryEntryButton.cs:30-38`: the `OverflowHidden` container
@@ -5408,7 +5463,7 @@ mod tests {
         tracker.kills.register_kill(first.credit_id);
         let pct = crate::bestiary::completion_percent_world(&tracker);
         assert!(pct > 0.0, "one kill must move the completion bar");
-        assert_eq!(pct, 1.0 / crate::bestiary::ENTRIES.len() as f32);
+        assert_eq!(pct, 1.0 / crate::bestiary::vanilla_roster_len() as f32);
     }
 
     #[test]

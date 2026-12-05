@@ -4546,39 +4546,68 @@ pub fn bestiary_stats(entry: &BestiaryEntryDef) -> crate::npc::EntryStats {
     stats
 }
 
+/// K6-26 — the C# completion denominator: `BestiaryDatabase.Entries.Count`
+/// (`BestiaryUnlockProgressReport.EntriesTotal`; `UIBestiaryTest.GetUnlockProgress`
+/// walks `_originalEntriesList`, a copy of `database.Entries`, `:56-57`/`:497-513`,
+/// and `Main.GetBestiaryProgressReport` walks `Main.BestiaryDB.Entries`,
+/// `Main.cs:65524-65539`). The vanilla 1.4.5.8 roster is the generated,
+/// decompiled 546-row table (`BestiaryDatabaseNPCsPopulator.Populate` →
+/// `GetSortedBestiaryEntriesList` with the `NPCBestiaryDrawOffset.Hide` rows
+/// removed, `ContentSamples.cs:765-773`/`:1083-1092`), exposed as
+/// [`crate::bestiary_sorting_ids::SORTING_IDS`]. The port's own `ENTRIES`
+/// catalog is narrower (the I10/G roster waves); it feeds only the NUMERATOR.
+pub fn vanilla_roster_len() -> usize {
+    crate::bestiary_sorting_ids::SORTING_IDS.len()
+}
+
+/// `ContentSamples.NpcBestiarySortingId.ContainsKey(net_id)`: the id is a
+/// real vanilla bestiary entry. The `Hide` rows (boss segments, DD2 tier
+/// riders, projectiles-as-NPCs) are absent from the table; display indexes
+/// start at 1 (`CreateBestiarySortingIds`, `ContentSamples.cs:1086`), so a
+/// 0 lookup means "not in the roster". K6-26: the port's `ENTRIES` carries
+/// both real entries and such hidden rows, so the numerator must drop the
+/// hidden ones to match `database.Entries`.
+fn in_vanilla_bestiary_roster(net_id: i32) -> bool {
+    crate::bestiary_sorting_ids::sorting_id(net_id) != 0
+}
+
 /// `Main.GetBestiaryProgressReport()`'s completion fraction (the
-/// `BestiaryUI` report): the ported entries past the portrait-only tier
-/// over the whole roster. The Zoologist's shop gates read it
-/// (`Chest.cs:3265`). The kill-only form stays for the callers without
-/// a world tracker; [`completion_percent_world`] is the W4-c8 sweep's
-/// sight-aware dispatch (the critter entries unlock on proximity, not
-/// kills).
+/// `BestiaryUI` report): the known entries over the full vanilla roster.
+/// The Zoologist's shop gates read it (`Chest.cs:3265`). The kill-only form
+/// stays for the callers without a world tracker; [`completion_percent_world`]
+/// is the W4-c8 sweep's sight-aware dispatch (the critter entries unlock on
+/// proximity, not kills).
 pub fn completion_percent(kills: &KillTracker) -> f32 {
     // `BestiaryUnlockProgressReport.CompletionPercent`
     // (`BestiaryUnlockProgressReport.cs:9-19`): 1 for an empty roster,
     // else the known share (`UIBestiaryTest.GetUnlockProgress`, `:497-513`,
-    // counts `> NotKnownAtAll_0`).
-    if ENTRIES.is_empty() {
+    // counts `> NotKnownAtAll_0`). K6-26: `EntriesTotal` is the 546-row
+    // vanilla roster, not the port's narrowed catalog (the simulated
+    // `Main.GetBestiaryProgressReport`), so the denominator is fixed at
+    // `SORTING_IDS.len()`; ids the port cannot represent stay locked.
+    let total = vanilla_roster_len();
+    if total == 0 {
         return 1.0;
     }
     let seen = ENTRIES
         .iter()
-        .filter(|e| unlock_state(e, kills).known())
+        .filter(|e| in_vanilla_bestiary_roster(e.net_id) && unlock_state(e, kills).known())
         .count();
-    seen as f32 / ENTRIES.len() as f32
+    seen as f32 / total as f32
 }
 
 /// W4-c8 sweep — the sight-aware completion (the same fraction over
 /// [`unlock_state_world`]'s dispatch).
 pub fn completion_percent_world(bestiary: &WorldBestiary) -> f32 {
-    if ENTRIES.is_empty() {
+    let total = vanilla_roster_len();
+    if total == 0 {
         return 1.0;
     }
     let seen = ENTRIES
         .iter()
-        .filter(|e| unlock_state_gate(e, bestiary).known())
+        .filter(|e| in_vanilla_bestiary_roster(e.net_id) && unlock_state_gate(e, bestiary).known())
         .count();
-    seen as f32 / ENTRIES.len() as f32
+    seen as f32 / total as f32
 }
 
 /// W4-c8 sweep — `NPCWasNearPlayerTracker.ScanWorldForFinds`
@@ -5151,14 +5180,15 @@ pub fn unlock_state_gate(entry: &BestiaryEntryDef, tracker: &WorldBestiary) -> U
 /// batch-J (e23/c37) completion over the gate providers (kept beside main's
 /// kill-count [`completion_percent`] and [`completion_percent_world`]).
 pub fn completion_percent_gate(tracker: &WorldBestiary) -> f32 {
-    if ENTRIES.is_empty() {
+    let total = vanilla_roster_len();
+    if total == 0 {
         return 1.0;
     }
     let seen = ENTRIES
         .iter()
-        .filter(|e| unlock_state_gate(e, tracker).known())
+        .filter(|e| in_vanilla_bestiary_roster(e.net_id) && unlock_state_gate(e, tracker).known())
         .count();
-    seen as f32 / ENTRIES.len() as f32
+    seen as f32 / total as f32
 }
 
 /// `Chest.BestiaryGirl_IsFairyTorchAvailable` (`Chest.cs:3544-3559`): the
@@ -5337,12 +5367,52 @@ mod tests {
         bestiary.set_was_seen_directly("Maggot");
         assert_eq!(
             completion_percent_world(&bestiary),
-            1.0 / ENTRIES.len() as f32,
+            1.0 / vanilla_roster_len() as f32,
             "one critter sight moves the bar"
         );
         // The kill-only form does NOT see the sight (the two forms
         // differ exactly on the critter rows).
         assert_eq!(completion_percent(&bestiary.kills), 0.0);
+    }
+
+    /// K6-26 — the completion denominator is the full vanilla 546-row
+    /// roster (`database.Entries`), and the numerator drops the port's
+    /// hidden catalog rows. `ContentSamples.NpcBestiarySortingId` carries
+    /// 546 keys (`bestiary_sorting_ids.rs`); the hidden boss-part ids
+    /// (BurningSphere 25, ChaosBall 30, WallofFleshEye 114, …) are absent
+    /// from it (`NPCBestiaryDrawOffset.Hide` → `GetSortedBestiaryEntriesList`
+    /// removes them, `ContentSamples.cs:771`).
+    #[test]
+    fn k6_26_the_completion_denominator_is_the_full_vanilla_roster() {
+        assert_eq!(
+            vanilla_roster_len(),
+            546,
+            "the decompiled 1.4.5.8 bestiary roster"
+        );
+        // A hidden catalog row (BurningSphere 25) is NOT a vanilla entry:
+        // killing it must not move the bar.
+        let hidden = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 25)
+            .expect("the port catalog carries BurningSphere");
+        assert!(!in_vanilla_bestiary_roster(hidden.net_id));
+        let mut b = WorldBestiary::new();
+        b.kills.register_kill(hidden.credit_id);
+        assert_eq!(completion_percent_world(&b), 0.0, "hidden row excluded");
+        assert_eq!(completion_percent(&b.kills), 0.0, "hidden row excluded");
+        // A real roster row (BlueSlime 1) moves the bar by exactly 1/546.
+        let slime = ENTRIES.iter().find(|e| e.net_id == 1).unwrap();
+        assert!(in_vanilla_bestiary_roster(slime.net_id));
+        b.kills.register_kill(slime.credit_id);
+        assert_eq!(completion_percent(&b.kills), 1.0 / 546.0);
+        // The narrowed catalog cannot cover the whole roster: some vanilla
+        // rows are still unported (the I10/G data gap), so max < 1.
+        let shared = ENTRIES
+            .iter()
+            .filter(|e| in_vanilla_bestiary_roster(e.net_id))
+            .count();
+        assert!(shared < vanilla_roster_len());
+        assert!(shared < ENTRIES.len(), "hidden rows are filtered out");
     }
 
     /// W4-c8 final — the GENERIC critter gate
@@ -6463,7 +6533,7 @@ mod tests {
         tracker.set_was_seen_directly("Goldfish");
         assert_eq!(
             completion_percent_gate(&tracker),
-            1.0 / ENTRIES.len() as f32,
+            1.0 / vanilla_roster_len() as f32,
             "one critter sight moves the bar"
         );
         // Kills of the critter credit do NOT move it (the sight provider).
