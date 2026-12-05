@@ -39011,9 +39011,13 @@ screen exists only to cover the ThreadPool async save; the port's synchronous
 single-player save has no window to cover, so mode 10 is skipped (documented
 in the fn's doc comment, alongside the unmodelled `StopTrackedSounds` /
 `ResetFocus` halves covered by the `game_menu` audio listener). The
-multiplayer `netMode == 0` gate + force-disconnect arm is out of scope until
-the MP pause-menu flow lands. The Settings panel layout deviations remain a
-follow-up round.
+multiplayer `netMode == 0` gate is now implemented (l-app-tail L6-2): the
+`bool item = Main.netMode == 0` value (`WorldGen.cs:6709`) is captured before
+the role drop, so a host/client Save & Exit still runs `Player.SavePlayer`
+(+ the achievements file and the map) but skips `WorldFile.SaveWorld` and its
+sound 10 (`:6673-6676`), and the role is dropped like `Netplay.Disconnect` /
+`Main.netMode = 0` (`:6711-6716`). The Settings panel layout deviations remain
+a follow-up round.
 
 ## The Settings menu layout + dead buttons (fix/settings-menu-layout, round 2)
 
@@ -43533,6 +43537,12 @@ client `Edit` immediately (`client.send` pushes straight to the wire buffer); th
 5. **The minion targets** (`99`/`115`) and the loadout `147` decision helpers are ported
    but their bodies/callers are unported (`MinionRestTargetPoint`/`MinionAttackTargetNPC`
    ride -1/(0,0); the port has no loadouts).
+6. **The 3106 stealth-reset `84` (L6-13)** — `net_player_sync::stealth_hit_reset` ports the
+   C#'s UNCONDITIONAL `stealth = 1f` + `84` on a hit with item 3106 (`Player.cs:44134-44141`,
+   `:44469-44476`). The helper is verified but has no production caller yet: the 3106
+   self-hit event sites (`Player.Hurt`/`Player.OnHit` arms) are unported, so wiring the
+   helper alone would emit a `84` with no matching hit. Follow-up: attach it when those
+   hurt arms land (same M6-NET-5 wire as the `84` body). Tracked as a residual, not silent.
 Verification: code-only mode — no cargo/rustc/tests run; the `net_player_sync` per-site
 tests + the netglue cadence/container/tile-edit witnesses are the tests-as-code
 (WRITTEN NOT RUN). C# cross-reads cited per block.
