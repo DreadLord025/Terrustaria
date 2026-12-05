@@ -8480,10 +8480,11 @@ mod anchor_tests {
         ] {
             assert_eq!(bare(kind).scale, want, "{kind:?} scale");
         }
-        // The hitbox stays the unscaled SetDefaults box (the C# scale
-        // multiplies the SPRITE, not base.width/height).
-        assert_eq!(bare(NpcKind::MotherSlime).size(), (36.0, 24.0));
-        assert_eq!(bare(NpcKind::LavaSlime).size(), (24.0, 18.0));
+        // I4-4 — `SetDefaults`' tail multiplies base.width/height by the
+        // kind's scale (`NPC.cs:17810-17811`): 36x24 x1.25 = 45x30,
+        // 24x18 x1.1 = 26x19.
+        assert_eq!(bare(NpcKind::MotherSlime).size(), (45.0, 30.0));
+        assert_eq!(bare(NpcKind::LavaSlime).size(), (26.0, 19.0));
     }
 
     /// W4-g12 doc-sweep: the scaled draw's net anchor. `scaled_anchor`

@@ -722,7 +722,7 @@ pub(crate) fn spawn_king_slime_on_player(
     let solid = |x: i32, y: i32| {
         world
             .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
     let num12 = 500; // `:80568` (the 316/82 200-attempt arm is not the King)
     let num13 = 50; // `:80569`
@@ -868,10 +868,18 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         max_spawns: DEFAULT_MAX_SPAWNS,
         // `SetSpawnFlags`' per-attempt reset (`NPC.cs:373` — `spawnFriendly
         // = false`; `noWorms` takes the player-position wall-house write
-        // `:410`, which is still unmodelled — I8-17. The `wallHouse` table
-        // itself exists (`tr_core::edit::wall_house`, read by I8-14/I8-15);
-        // only this `:410` latch is missing).
-        no_worms: false,
+        // `:410`). I8-17 — the port's `wallHouse` table already exists
+        // (`tr_core::edit::wall_house`), so standing behind a player-built
+        // wall now suppresses the worm rolls.
+        no_worms: {
+            let ptx = (ctx.player_pos.0 / TILE_PX).floor() as i32;
+            let pty = (ctx.player_pos.1 / TILE_PX).floor() as i32;
+            ctx.world.in_bounds(ptx, pty)
+                && ctx
+                    .world
+                    .tile(ptx, pty)
+                    .is_some_and(|t| tr_core::edit::wall_house(t.wall))
+        },
         spawn_friendly: false,
     };
     let underworld = UNDERWORLD_LAYER(ctx.world.height) as f64 * 16.0;
@@ -1220,7 +1228,7 @@ pub(crate) fn has_tile_spawn_space(world: &World, x: i32, y: i32) -> bool {
             let Some(t) = t else {
                 continue;
             };
-            let solid = t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind);
+            let solid = t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind);
             let lava = t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava;
             if solid || lava {
                 return false;
@@ -1311,7 +1319,7 @@ fn find_ground_tile(world: &World, x: i32, y: i32) -> i32 {
     let solid = |x: i32, y: i32| {
         world
             .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
     if solid(x, y) {
         return y;
@@ -1614,7 +1622,7 @@ pub fn spawn_on_player_tile(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Opti
     let solid = |x: i32, y: i32| {
         ctx.world
             .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
     let mut found: Option<(i32, i32)> = None;
     for m in 0..num12 {
@@ -1707,7 +1715,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         let solid = ctx
             .world
             .tile(num, j)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
+            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind));
         let house_wall = ctx
             .world
             .tile(num, j)
@@ -1743,7 +1751,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
                 && !ctx
                     .world
                     .tile(num, j)
-                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+                    .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
             {
                 j += 1;
             }
@@ -5545,7 +5553,7 @@ mod tests {
             );
             assert!(
                 w.tile(x, y)
-                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)),
+                    .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)),
                 "the chosen cell is solid ground"
             );
             // Determinism: the same seed replays the same tile.

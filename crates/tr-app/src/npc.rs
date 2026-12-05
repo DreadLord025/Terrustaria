@@ -6574,6 +6574,95 @@ impl Npc {
     }
 
     pub(crate) fn new(kind: NpcKind, x: f32, y: f32, facing: i32, hop_timer: f32) -> Self {
+        // `NPC.scale`'s `SetDefaults` row — the kind-level default (the
+        // Pumpkin family's scaling rows, `S1-F-13b`; the Frost trio's
+        // 339/340 rows, `S1-F-13c` slice A; slice B writes none).
+        let spawn_scale = kind
+            .pumpkin_moon_defaults()
+            .map(|d| d.scale)
+            .or_else(|| kind.frost_moon_defaults().map(|d| d.scale))
+            // S1-D-3z — the halloween zombie trio's scale rows
+            // (`NPC.cs:13045`/`:13059`/`:13073`); the xmas pair and
+            // every other kind keep the 1f default.
+            .or_else(|| kind.holiday_zombie_scale())
+            // W4-g12 doc-sweep — the wave-A slimes' SetDefaults scale
+            // rows (`NPC.cs:8977`/`:9526`/`:9710`/`:9850`/`:10761`/
+            // `:11344`): 1.25 / 1.1 / 1.05; IceSlime + UmbrellaSlime
+            // write none (the 1f head default).
+            .or_else(|| kind.wave_a_slime_scale())
+            // The BlazingWheel's `scale = 1.2f` row (`NPC.cs:9730`,
+            // the small-kinds wiring wave).
+            // W4-d35's scale rows ride the or_else chain (the merge
+            // composes both lanes; the d38 rows keep the unwrap_or tail).
+            .or_else(|| match kind {
+                NpcKind::GoblinScout => Some(0.95),
+                _ => None,
+            })
+            .or_else(|| match kind {
+                NpcKind::DiggerHead => Some(0.9),
+                _ => None,
+            })
+            .or_else(|| match kind {
+                NpcKind::DiggerBody => Some(0.9),
+                NpcKind::DiggerTail => Some(0.9),
+                _ => None,
+            })
+            .or_else(|| match kind {
+                NpcKind::VileSpit => Some(0.9),
+                NpcKind::Slimer => Some(1.1),
+                _ => None,
+            })
+            // W4-d38 b5/b6/b7 — the SetDefaults scale rows (the
+            // BlazingWheel 1.2 row shared with the small-kinds wave).
+            // I4-4 — the remaining `this.scale = ...` rows the audit
+            // found missing from this chain (parser census over
+            // `NPC.cs:8426-17859`).
+            .unwrap_or(match kind {
+                NpcKind::BlazingWheel => 1.2,
+                NpcKind::SlimeRibbonYellow => 0.9,
+                NpcKind::SlimeRibbonGreen => 1.05,
+                NpcKind::SlimeRibbonRed => 0.85,
+                NpcKind::SkeletonAlien => 1.05,
+                NpcKind::HoppinJack => 1.1,
+                // 50 King Slime 1.25 (`NPC.cs:9401`).
+                NpcKind::KingSlime => 1.25,
+                // 60 Hellbat 1.1 (`NPC.cs:9551`).
+                NpcKind::Hellbat => 1.1,
+                // 70 Spike Ball 1.5 (`NPC.cs:9713`).
+                NpcKind::SpikeBall => 1.5,
+                // 26/27/28/111 goblin army 0.9/0.95/1.1/0.95
+                // (`NPC.cs:15644`/`:15658`/`:15672`/`:15719`).
+                NpcKind::GoblinThief => 0.9,
+                NpcKind::GoblinWarrior => 0.95,
+                NpcKind::GoblinArcher => 1.1,
+                NpcKind::GoblinSummoner => 0.95,
+                // 141 Toxic Sludge 1.1 (`NPC.cs:10776`).
+                NpcKind::ToxicSludge => 1.1,
+                // 151 Lavabat 1.15 (`NPC.cs:10914`).
+                NpcKind::Lavabat => 1.15,
+                // 113/114 Wall of Flesh / eye 1.2 (`NPC.cs:10361`/
+                // `:10375`).
+                NpcKind::WallOfFlesh | NpcKind::WallOfFleshEye => 1.2,
+                // 134/135/136 Destroyer 1.25 (`NPC.cs:10659-10676`).
+                NpcKind::TheDestroyer
+                | NpcKind::TheDestroyerBody
+                | NpcKind::TheDestroyerTail => 1.25,
+                // 123 Bound Mechanic 0.9 (`NPC.cs:10465`).
+                NpcKind::BoundMechanic => 0.9,
+                // 354 Webbed Stylist 0.9 (`NPC.cs:13502`).
+                NpcKind::WebbedStylist => 0.9,
+                // 376 Sleeping Angler 0.9 (`NPC.cs:13796`).
+                NpcKind::SleepingAngler => 0.9,
+                // 535 Spike Slime 1.1 (`NPC.cs:15833`).
+                NpcKind::SlimeSpiked => 1.1,
+                // 666 Vile Spit (EoW) 0.9 (`NPC.cs:17418`).
+                NpcKind::VileSpitEaterOfWorlds => 0.9,
+                _ => 1.0,
+            });
+        // I4-4: the C# `SetDefaults` tail (`NPC.cs:17810-17811`) scales
+        // `base.width/height` by `this.scale`. The port bakes the result
+        // into the static [`NpcKind::size`] rows (one hitbox for both
+        // placement and collision), so no per-spawn override is needed.
         Self {
             kind,
             shimmer_transparency: 0.0,
@@ -6607,57 +6696,7 @@ impl Npc {
             frame: 0,
             frame_counter: 0.0,
             rotation: 0.0,
-            // `NPC.scale`'s `SetDefaults` row — the kind-level default (the
-            // Pumpkin family's scaling rows, `S1-F-13b`; the Frost trio's
-            // 339/340 rows, `S1-F-13c` slice A; slice B writes none); 1.0
-            // for every other kind (their C# scale rows ride `size()`).
-            scale: kind
-                .pumpkin_moon_defaults()
-                .map(|d| d.scale)
-                .or_else(|| kind.frost_moon_defaults().map(|d| d.scale))
-                // S1-D-3z — the halloween zombie trio's scale rows
-                // (`NPC.cs:13045`/`:13059`/`:13073`); the xmas pair and
-                // every other kind keep the 1f default.
-                .or_else(|| kind.holiday_zombie_scale())
-                // W4-g12 doc-sweep — the wave-A slimes' SetDefaults scale
-                // rows (`NPC.cs:8977`/`:9526`/`:9710`/`:9850`/`:10761`/
-                // `:11344`): 1.25 / 1.1 / 1.05; IceSlime + UmbrellaSlime
-                // write none (the 1f head default). DRAW-ONLY — `size()`
-                // keeps the unscaled hitbox.
-                .or_else(|| kind.wave_a_slime_scale())
-                // The BlazingWheel's `scale = 1.2f` row (`NPC.cs:9730`,
-                // the small-kinds wiring wave).
-                // W4-d35's scale rows ride the or_else chain (the merge
-                // composes both lanes; the d38 rows keep the unwrap_or tail).
-                .or_else(|| match kind {
-                    NpcKind::GoblinScout => Some(0.95),
-                    _ => None,
-                })
-                .or_else(|| match kind {
-                    NpcKind::DiggerHead => Some(0.9),
-                    _ => None,
-                })
-                .or_else(|| match kind {
-                    NpcKind::DiggerBody => Some(0.9),
-                    NpcKind::DiggerTail => Some(0.9),
-                    _ => None,
-                })
-                .or_else(|| match kind {
-                    NpcKind::VileSpit => Some(0.9),
-                    NpcKind::Slimer => Some(1.1),
-                    _ => None,
-                })
-                // W4-d38 b5/b6/b7 — the SetDefaults scale rows (the
-                // BlazingWheel 1.2 row shared with the small-kinds wave).
-                .unwrap_or(match kind {
-                    NpcKind::BlazingWheel => 1.2,
-                    NpcKind::SlimeRibbonYellow => 0.9,
-                    NpcKind::SlimeRibbonGreen => 1.05,
-                    NpcKind::SlimeRibbonRed => 0.85,
-                    NpcKind::SkeletonAlien => 1.05,
-                    NpcKind::HoppinJack => 1.1,
-                    _ => 1.0,
-                }),
+            scale: spawn_scale,
             net_offset: Vec2::ZERO,
             burn: 0.0,
             wants_minion: false,
@@ -7412,6 +7451,14 @@ impl Npc {
             // skip); the flee gate / TargetClosest / steering draw
             // nothing. The stand-in drew ZERO вЂ” the draw delta is
             // documented in ANALYSIS "The eye aiStyle-2 wiring (W4-b2b)".
+            // `if (this.aiStyle == 1) { this.AI_001_Slimes(); return; }`
+            // (`NPC.cs:19945-19949`). I6-1 — the ten live slime kinds ride
+            // the faithful `npc_ai_slime::ai_001_slimes` (the hop cadence,
+            // the depth gravity, the 184 volleys); the old `update_slime`
+            // sin-timer stand-in is retired from the live axis.
+            1 if self.kind != NpcKind::Grasshopper => {
+                self.ai_001_slime_family(world, player, rng)
+            }
             2 => self.ai_002_eye_family(world, player, rng),
             // `if (this.aiStyle == 3) { this.AI_003_Fighters(); return; }`
             // (`NPC.cs:19955-19959`). W4-d22: the plain-walker family rides
@@ -12967,6 +13014,93 @@ impl Npc {
             self.vx = 0.0;
         }
         // `UpdateCollision` (`:92523-92580`) — the grasshopper's tile move.
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        self.collide_x = false;
+        self.collide_y = false;
+        let nx = self.x + self.vx;
+        if !collides_rect(world, nx, self.y, w, h) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+            self.collide_x = true;
+        }
+        let ny = self.y + self.vy;
+        if !collides_rect(world, self.x, ny, w, h) {
+            self.y = ny;
+            self.on_ground = false;
+        } else if self.vy > 0.0 {
+            let ty = ((ny + h) / TILE_PX).floor() as i32;
+            self.y = ty as f32 * TILE_PX - h;
+            self.vy = 0.0;
+            self.on_ground = true;
+            self.collide_y = true;
+        } else if self.vy < 0.0 {
+            let ty = (ny / TILE_PX).floor() as i32;
+            self.y = (ty + 1) as f32 * TILE_PX;
+            self.vy = 0.0;
+            self.collide_y = true;
+        }
+    }
+
+    /// I6-1 — the ten live aiStyle-1 slime kinds through the faithful
+    /// `npc_ai_slime::ai_001_slimes` machine (`NPC.cs:60341-61723`)
+    /// instead of the retired sin-timer `update_slime` stand-in. The
+    /// wrapper feeds the carried wet flags + the session player and runs
+    /// the C# `UpdateNPC` gravity / ±0.005 snap / `UpdateCollision` tail.
+    /// The spike volleys (184) queue on `wants_hostile_shot`, the
+    /// `ai[0] == -999` freeze resets the frame counter.
+    fn ai_001_slime_family(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+    ) {
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        let (w, h) = self.size();
+        let (wet, honey_wet, shimmer_wet) =
+            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32);
+        self.wet = wet;
+        let ctx = crate::npc_ai_slime::SlimeCtx {
+            players: &[cand],
+            expert_mode: player.buffs.expert_mode,
+            net_mode: 0,
+            ticker: 0,
+            wet,
+            honey_wet,
+            shimmer_wet,
+        };
+        let fx = crate::npc_ai_slime::ai_001_slimes(self, world, &ctx, rng);
+        if fx.reset_frame_counter {
+            self.frame_counter = 0.0;
+        }
+        for s in fx.shots {
+            self.wants_hostile_shot
+                .push((s.kind as u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        // `:61440-61450` — the 377/446 friendly latch (localAI[2] < 90).
+        if matches!(self.kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper) {
+            if self.local_ai[2] < 90.0 {
+                self.local_ai[2] += 1.0;
+            } else {
+                self.friendly = false;
+            }
+        }
+        // `:90465-90472` — the depth-scaled slime gravity / cap.
+        let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
+            self.y,
+            world.width,
+            world.world_surface,
+            wet,
+            honey_wet,
+            shimmer_wet,
+        );
+        self.vy = (self.vy + gravity).min(max_fall);
+        // `:90473-90476` — the dead-band X snap (double compare).
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
+        }
+        // `UpdateCollision` (`:92523-92580`) — the slime tile move.
         self.old_vx = self.vx;
         self.old_vy = self.vy;
         self.collide_x = false;
@@ -33531,10 +33665,15 @@ mod tests {
             player.update(&w, crate::player::PlayerInput::default());
         }
         let mut slime = Npc::spawn_slime(&w, 20).unwrap();
-        for _ in 0..120 {
+        // I6-1: the faithful hop machine is airborne at arbitrary ticks,
+        // so track that it lands at least once (the old stand-in's exact
+        // cadence happened to be grounded at tick 120).
+        let mut landed = false;
+        for _ in 0..240 {
             slime.update(&w, &mut player, 1.0 / 60.0);
+            landed |= slime.on_ground;
         }
-        assert!(slime.on_ground);
+        assert!(landed, "the slime lands");
         assert!(player.hp < player.max_hp, "hp {}", player.hp);
     }
 
@@ -36389,7 +36528,7 @@ mod tests {
         assert_eq!(e.net_id, 134);
         assert_eq!(e.credit_id, "TheDestroyer");
         let mut d = Npc::new(NpcKind::TheDestroyer, 0.0, 0.0, 1, 0.0);
-        assert_eq!(d.size(), (48.0, 48.0));
+        assert_eq!(d.size(), (47.0, 47.0));
         assert_eq!(d.max_hp, 80000);
         assert_eq!(d.knock_back_resist(), 0.0);
         assert_eq!(NpcKind::TheDestroyer.contact_damage(), 70);
@@ -38606,7 +38745,7 @@ mod tests {
     fn s1_d_3_wire_smallkinds_the_defaults_match_the_csharp_rows() {
         // (kind, vanilla type, aiStyle, w, h, dmg, def, life, kb, value)
         let rows = [
-            (NpcKind::BlazingWheel, 72u16, 21u8, 34.0, 34.0, 24, 100, 100, 0.0f32, 0.0f32),
+            (NpcKind::BlazingWheel, 72u16, 21u8, 40.0, 40.0, 24, 100, 100, 0.0f32, 0.0f32),
             (NpcKind::AngryNimbus, 250, 49, 34.0, 26.0, 50, 24, 300, 0.3, 300.0),
             (NpcKind::DungeonSpirit, 288, 56, 20.0, 20.0, 70, 30, 200, 0.2, 500.0),
             (NpcKind::ForceBubble, 384, 72, 18.0, 40.0, 0, 20, 1000, 1.0, 0.0),
@@ -40251,8 +40390,8 @@ mod tests {
         assert_eq!(NpcKind::Stylist.size(), (18.0, 40.0));
         assert_eq!(
             NpcKind::WebbedStylist.size(),
-            (18.0, 34.0),
-            "the bound body"
+            (16.0, 30.0),
+            "the bound body (I4-4: 18x34 x0.9)"
         );
         assert_eq!(NpcKind::TaxCollector.size(), (18.0, 40.0));
         assert_eq!(NpcKind::Stylist.to_u16(), 160);
@@ -40362,8 +40501,8 @@ mod tests {
         assert_eq!(NpcKind::Mechanic.size(), (18.0, 40.0));
         assert_eq!(
             NpcKind::BoundMechanic.size(),
-            (18.0, 34.0),
-            "the bound body"
+            (16.0, 30.0),
+            "the bound body (I4-4: 18x34 x0.9)"
         );
         assert_eq!(NpcKind::Wizard.to_u16(), 156);
         assert_eq!(NpcKind::from_u16(156), Some(NpcKind::Wizard));
@@ -40521,7 +40660,7 @@ mod tests {
         assert_eq!(NpcKind::SleepingAngler.max_hp(), 250);
         assert_eq!(s.defense(), 15);
         assert_eq!(s.knock_back_resist(), 0.5);
-        assert_eq!(NpcKind::SleepingAngler.size(), (34.0, 8.0));
+        assert_eq!(NpcKind::SleepingAngler.size(), (30.0, 7.0));
         assert_eq!(NpcKind::SleepingAngler.to_u16(), 151);
         assert_eq!(NpcKind::from_u16(151), Some(NpcKind::SleepingAngler));
         assert_eq!(NpcKind::SleepingAngler.cs_id(), 376);
@@ -44737,8 +44876,11 @@ mod s1_f_13b_tests {
             let d = r.kind.pumpkin_moon_defaults().expect("a family kind");
             assert_eq!(d.vanilla_type, r.ty, "{:?} type", r.kind);
             assert_eq!(d.ai_style, r.ai, "{:?} aiStyle", r.kind);
-            assert_eq!(r.kind.size(), (r.w, r.h), "{:?} size", r.kind);
-            assert_eq!(shell.size(), (r.w, r.h), "{:?} npc size", r.kind);
+            // `SetDefaults`' tail (`NPC.cs:17810-17811`): the static box is
+            // the base box times the kind's `scale`, truncated to ints.
+            let scaled = ((r.w * r.scale) as i32 as f32, (r.h * r.scale) as i32 as f32);
+            assert_eq!(r.kind.size(), scaled, "{:?} size", r.kind);
+            assert_eq!(shell.size(), scaled, "{:?} npc size", r.kind);
             assert_eq!(r.kind.contact_damage(), r.dmg, "{:?} damage", r.kind);
             assert_eq!(shell.defense(), r.def, "{:?} defense", r.kind);
             assert_eq!(r.kind.max_hp(), r.life, "{:?} lifeMax", r.kind);
@@ -45558,7 +45700,7 @@ mod s1_f_13c_tests {
                 ty: 339,
                 ai: 3,
                 w: 18.0,
-                h: 40.0,
+                h: 42.0,
                 dmg: 52,
                 def: 24,
                 life: 700,
@@ -45573,8 +45715,8 @@ mod s1_f_13c_tests {
                 kind: NpcKind::ZombieElfGirl,
                 ty: 340,
                 ai: 3,
-                w: 18.0,
-                h: 40.0,
+                w: 16.0,
+                h: 36.0,
                 dmg: 78,
                 def: 14,
                 life: 500,
@@ -47730,14 +47872,14 @@ mod s1_d_2_tests {
     fn s1_d_3ff_the_wave_a_setdefaults_rows() {
         // (kind, w, h, ai, hp, dmg, def, value, kb, NPC.cs block)
         let table = [
-            (NpcKind::MotherSlime, 36.0, 24.0, 1, 90, 20, 7, 75.0, 0.6),
-            (NpcKind::LavaSlime, 24.0, 18.0, 1, 50, 15, 10, 120.0, 1.0),
-            (NpcKind::DungeonSlime, 36.0, 24.0, 1, 150, 30, 7, 150.0, 0.6),
-            (NpcKind::CorruptSlime, 40.0, 30.0, 1, 170, 55, 20, 400.0, 1.0),
-            (NpcKind::IlluminantSlime, 24.0, 18.0, 1, 180, 70, 30, 400.0, 0.85),
+            (NpcKind::MotherSlime, 45.0, 30.0, 1, 90, 20, 7, 75.0, 0.6),
+            (NpcKind::LavaSlime, 26.0, 19.0, 1, 50, 15, 10, 120.0, 1.0),
+            (NpcKind::DungeonSlime, 45.0, 30.0, 1, 150, 30, 7, 150.0, 0.6),
+            (NpcKind::CorruptSlime, 44.0, 33.0, 1, 170, 55, 20, 400.0, 1.0),
+            (NpcKind::IlluminantSlime, 25.0, 18.0, 1, 180, 70, 30, 400.0, 0.85),
             (NpcKind::IceSlime, 24.0, 18.0, 1, 30, 8, 4, 50.0, 1.0),
-            (NpcKind::Crimslime, 40.0, 30.0, 1, 200, 60, 26, 400.0, 1.0),
-            (NpcKind::SpikedIceSlime, 24.0, 18.0, 1, 60, 12, 8, 200.0, 1.0),
+            (NpcKind::Crimslime, 44.0, 33.0, 1, 200, 60, 26, 400.0, 1.0),
+            (NpcKind::SpikedIceSlime, 26.0, 19.0, 1, 60, 12, 8, 200.0, 1.0),
             (NpcKind::UmbrellaSlime, 38.0, 26.0, 1, 35, 10, 5, 200.0, 0.75),
             (NpcKind::CataractEye, 30.0, 32.0, 2, 65, 18, 4, 75.0, 0.7),
             (NpcKind::SleepyEye, 30.0, 32.0, 2, 60, 16, 2, 75.0, 0.85),
@@ -47949,9 +48091,9 @@ mod s1_d_2_tests {
     fn s1_d_3z_the_holiday_zombie_setdefaults_rows() {
         // (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, scale)
         let table = [
-            (NpcKind::ZombieDoctor, 319, 18.0, 40.0, 3, 40, 20, 6, 85.0, 0.6, 0.9),
-            (NpcKind::ZombieSuperman, 320, 18.0, 40.0, 3, 60, 15, 8, 105.0, 0.5, 1.05),
-            (NpcKind::ZombiePixie, 321, 18.0, 40.0, 3, 34, 20, 14, 120.0, 0.3, 1.1),
+            (NpcKind::ZombieDoctor, 319, 16.0, 36.0, 3, 40, 20, 6, 85.0, 0.6, 0.9),
+            (NpcKind::ZombieSuperman, 320, 18.0, 42.0, 3, 60, 15, 8, 105.0, 0.5, 1.05),
+            (NpcKind::ZombiePixie, 321, 19.0, 44.0, 3, 34, 20, 14, 120.0, 0.3, 1.1),
             (NpcKind::ZombieXmas, 331, 18.0, 40.0, 3, 45, 14, 6, 60.0, 0.5, 1.0),
             (NpcKind::ZombieSweater, 332, 18.0, 40.0, 3, 45, 14, 6, 60.0, 0.5, 1.0),
         ];
@@ -50177,7 +50319,7 @@ mod s1_f_13d_tests {
         let table = [
             (NpcKind::SlimeMasked, 302u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::BunnySlimed, 303, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
-            (NpcKind::HoppinJack, 304, 34.0, 28.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
+            (NpcKind::HoppinJack, 304, 37.0, 30.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::Ghost, 316, 24.0, 44.0, 22, 50, 15, 4, 90.0, 0.5, "NPC_Hit_1", "NPC_Killed_6"),
             (NpcKind::DemonEyeOwl, 317, 30.0, 32.0, 2, 75, 16, 6, 100.0, 0.7, "NPC_Hit_1", "NPC_Killed_1"),
         ];
@@ -50247,7 +50389,7 @@ mod s1_f_13d_tests {
             (NpcKind::DemonEyeSpaceship, 318u16, 30.0, 32.0, 2u8, 60, 20, 4, 100.0, 0.65, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::SkeletonTopHat, 322, 18.0, 40.0, 3, 115, 23, 0, 130.0, 0.65, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::SkeletonAstonaut, 323, 18.0, 40.0, 3, 65, 18, 10, 120.0, 0.5, "NPC_Hit_2", "NPC_Killed_2"),
-            (NpcKind::SkeletonAlien, 324, 18.0, 40.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
+            (NpcKind::SkeletonAlien, 324, 18.0, 42.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::PumpkingBlade, 328, 80.0, 80.0, 59, 5000, 65, 14, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1"),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, hit, death) in table {
@@ -50310,9 +50452,9 @@ mod s1_f_13d_tests {
     fn w4_d38_b7_the_setdefaults_rows() {
         let table = [
             (NpcKind::SlimeRibbonWhite, 333u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, 1.0),
-            (NpcKind::SlimeRibbonYellow, 334, 24.0, 18.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
-            (NpcKind::SlimeRibbonGreen, 335, 24.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
-            (NpcKind::SlimeRibbonRed, 336, 24.0, 18.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
+            (NpcKind::SlimeRibbonYellow, 334, 21.0, 16.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
+            (NpcKind::SlimeRibbonGreen, 335, 25.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
+            (NpcKind::SlimeRibbonRed, 336, 20.0, 15.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
             (NpcKind::BunnyXmas, 337, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, 1.0),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, scale) in table {
@@ -51483,7 +51625,7 @@ mod w4_d35_a_tests {
     fn w4_d35_a_the_setdefaults_rows_match_the_csharp() {
         // (kind, vanilla, aiStyle, w, h, dmg, def, life, kb, value, scale, alpha)
         let rows = [
-            (NpcKind::GoblinScout, 73u16, 3u8, 18.0, 40.0, 20, 6, 80, 0.7f32, 200.0f32, 0.95f32, 0u8),
+            (NpcKind::GoblinScout, 73u16, 3u8, 17.0, 38.0, 20, 6, 80, 0.7f32, 200.0f32, 0.95f32, 0u8),
             (NpcKind::Bird, 74u16, 24u8, 14.0, 14.0, 0, 0, 5, 0.8f32, 0.0f32, 1.0f32, 0u8),
             (NpcKind::Pixie, 75u16, 22u8, 20.0, 20.0, 55, 20, 150, 0.6f32, 350.0f32, 1.0f32, 0u8),
             (NpcKind::ArmoredSkeleton, 77u16, 3u8, 18.0, 40.0, 40, 28, 260, 0.4f32, 400.0f32, 1.0f32, 0u8),
@@ -51715,7 +51857,7 @@ mod w4_d35_c_tests {
             (NpcKind::Unicorn, 86u16, 26u8, 46.0, 42.0, 65, 30, 400, 0.3f32, 1000.0f32, 1.0f32, 0u8),
             (NpcKind::GiantBat, 93u16, 14u8, 26.0, 20.0, 45, 16, 100, 0.75f32, 400.0f32, 1.0f32, 0u8),
             (NpcKind::Corruptor, 94u16, 5u8, 44.0, 44.0, 60, 32, 230, 0.55f32, 500.0f32, 1.0f32, 0u8),
-            (NpcKind::DiggerHead, 95u16, 6u8, 22.0, 22.0, 45, 10, 200, 0.0f32, 300.0f32, 0.9f32, 0u8),
+            (NpcKind::DiggerHead, 95u16, 6u8, 19.0, 19.0, 45, 10, 200, 0.0f32, 300.0f32, 0.9f32, 0u8),
         ];
         for (kind, ty, ai, w, h, dmg, def, life, kb, value, scale, alpha) in rows {
             let shell = Npc::new(kind, 0.0, 0.0, 1, 0.0);
@@ -51822,8 +51964,8 @@ mod w4_d35_d_tests {
     fn w4_d35_d_the_setdefaults_rows_match_the_csharp() {
         // (kind, vanilla, aiStyle, w, h, dmg, def, life, kb, value, scale, alpha)
         let rows = [
-            (NpcKind::DiggerBody, 96u16, 6u8, 22.0, 22.0, 28, 20, 200, 0.0f32, 300.0f32, 0.9f32, 0u8),
-            (NpcKind::DiggerTail, 97u16, 6u8, 22.0, 22.0, 26, 30, 200, 0.0f32, 300.0f32, 0.9f32, 0u8),
+            (NpcKind::DiggerBody, 96u16, 6u8, 19.0, 19.0, 28, 20, 200, 0.0f32, 300.0f32, 0.9f32, 0u8),
+            (NpcKind::DiggerTail, 97u16, 6u8, 19.0, 19.0, 26, 30, 200, 0.0f32, 300.0f32, 0.9f32, 0u8),
             (NpcKind::SeekerHead, 98u16, 6u8, 22.0, 22.0, 70, 36, 500, 0.0f32, 700.0f32, 1.0f32, 0u8),
             (NpcKind::SeekerBody, 99u16, 6u8, 22.0, 22.0, 55, 40, 500, 0.0f32, 700.0f32, 1.0f32, 0u8),
             (NpcKind::SeekerTail, 100u16, 6u8, 22.0, 22.0, 40, 44, 500, 0.0f32, 700.0f32, 1.0f32, 0u8),
@@ -52042,10 +52184,10 @@ mod w4_d35_f_tests {
         // (kind, vanilla, aiStyle, w, h, dmg, def, life, kb, value, scale, alpha)
         let rows = [
             (NpcKind::SkeletonArcher, 110u16, 3u8, 18.0, 40.0, 45, 14, 210, 0.55f32, 400.0f32, 1.0f32, 0u8),
-            (NpcKind::VileSpit, 112u16, 9u8, 16.0, 16.0, 65, 0, 1, 0.0f32, 0.0f32, 0.9f32, 80u8),
+            (NpcKind::VileSpit, 112u16, 9u8, 14.0, 14.0, 65, 0, 1, 0.0f32, 0.0f32, 0.9f32, 80u8),
             (NpcKind::TheHungryII, 116u16, 2u8, 30.0, 32.0, 30, 6, 80, 0.8f32, 0.0f32, 1.0f32, 0u8),
             (NpcKind::ChaosElemental, 120u16, 3u8, 18.0, 40.0, 40, 30, 370, 0.4f32, 600.0f32, 1.0f32, 0u8),
-            (NpcKind::Slimer, 121u16, 14u8, 40.0, 30.0, 45, 20, 60, 0.8f32, 0.0f32, 1.1f32, 55u8),
+            (NpcKind::Slimer, 121u16, 14u8, 44.0, 33.0, 45, 20, 60, 0.8f32, 0.0f32, 1.1f32, 55u8),
         ];
         for (kind, ty, ai, w, h, dmg, def, life, kb, value, scale, alpha) in rows {
             let shell = Npc::new(kind, 0.0, 0.0, 1, 0.0);
@@ -53579,7 +53721,7 @@ mod w4_d32_seal_tests {
         let table = [
             (NpcKind::SlimeMasked, 302u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::BunnySlimed, 303, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
-            (NpcKind::HoppinJack, 304, 34.0, 28.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
+            (NpcKind::HoppinJack, 304, 37.0, 30.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::Ghost, 316, 24.0, 44.0, 22, 50, 15, 4, 90.0, 0.5, "NPC_Hit_1", "NPC_Killed_6"),
             (NpcKind::DemonEyeOwl, 317, 30.0, 32.0, 2, 75, 16, 6, 100.0, 0.7, "NPC_Hit_1", "NPC_Killed_1"),
         ];
@@ -53649,7 +53791,7 @@ mod w4_d32_seal_tests {
             (NpcKind::DemonEyeSpaceship, 318u16, 30.0, 32.0, 2u8, 60, 20, 4, 100.0, 0.65, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::SkeletonTopHat, 322, 18.0, 40.0, 3, 115, 23, 0, 130.0, 0.65, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::SkeletonAstonaut, 323, 18.0, 40.0, 3, 65, 18, 10, 120.0, 0.5, "NPC_Hit_2", "NPC_Killed_2"),
-            (NpcKind::SkeletonAlien, 324, 18.0, 40.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
+            (NpcKind::SkeletonAlien, 324, 18.0, 42.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::PumpkingBlade, 328, 80.0, 80.0, 59, 5000, 65, 14, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1"),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, hit, death) in table {
@@ -53712,9 +53854,9 @@ mod w4_d32_seal_tests {
     fn w4_d38_b7_the_setdefaults_rows() {
         let table = [
             (NpcKind::SlimeRibbonWhite, 333u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, 1.0),
-            (NpcKind::SlimeRibbonYellow, 334, 24.0, 18.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
-            (NpcKind::SlimeRibbonGreen, 335, 24.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
-            (NpcKind::SlimeRibbonRed, 336, 24.0, 18.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
+            (NpcKind::SlimeRibbonYellow, 334, 21.0, 16.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
+            (NpcKind::SlimeRibbonGreen, 335, 25.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
+            (NpcKind::SlimeRibbonRed, 336, 20.0, 15.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
             (NpcKind::BunnyXmas, 337, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, 1.0),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, scale) in table {

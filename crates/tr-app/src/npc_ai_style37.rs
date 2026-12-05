@@ -1490,8 +1490,12 @@ mod tests {
         assert!((dist - 55.0).abs() < 0.01, "spacing {dist}");
         assert_eq!(pool[0].vx, 0.0);
         assert_eq!(pool[0].vy, 0.0);
-        // The link is to the RIGHT of the parent: atan2(0, -55) = π.
-        assert!((pool[0].rotation - (std::f32::consts::PI + 1.57)).abs() < 0.001);
+        // The link is to the RIGHT of the parent. I4-4: the Destroyer's
+        // 47-px box makes the integer parent half (23) differ from the
+        // link's float half (23.5) by -0.5, so the exact angle is
+        // atan2(-0.5, -55) + 1.57 (not the even-box π + 1.57).
+        let expected = (pcy - lcy).atan2(pcx - lcx) + 1.57;
+        assert!((pool[0].rotation - expected).abs() < 0.001);
     }
 
     /// `NPC.cs:49958-49978` — the daytime escape adds 1 to vy (2 below the
@@ -1613,9 +1617,10 @@ mod tests {
         let (ax, ay) = anchor.expect("a 0 rolls within 1000 tries");
         assert_eq!(body.ai[2], 1.0);
         assert!(body.net_update);
-        // The bottom-centre anchor (`:89278`, the integer casts).
-        assert_eq!(ax, (500.0 + 24.0) as i32 as f32);
-        assert_eq!(ay, (500.0 + 48.0) as i32 as f32);
+        // The bottom-centre anchor (`:89278`, the integer casts). I4-4:
+        // the Destroyer body's 47-px box gives width/2 = 23 and height 47.
+        assert_eq!(ax, (500.0 + 23.0) as i32 as f32);
+        assert_eq!(ay, (500.0 + 47.0) as i32 as f32);
         // After the launch: NO draws (the ai[2] gate short-circuits).
         let before = rng.clone();
         assert!(probe_launch_on_hit(&mut body, &mut rng, false).is_none());

@@ -5682,6 +5682,54 @@ impl NpcKind {
                 | NpcKind::WyvernHead
                 | NpcKind::WyvernLegs
                 | NpcKind::WyvernTail
+                // I4-2 — the `SetDefaults` `noTileCollide = true` rows the
+                // audit found missing (parser census over
+                // `NPC.cs:8426-17859`, `this.noTileCollide = true`):
+                // Bone Serpent 39 (`NPC.cs:9233`), Dungeon Guardian 68
+                // (`:9693`), Spike Ball 70 (`:9713`), Digger/Seeker 95/98
+                // (`:9892`/`:9985`), Clinger 101 (`:10002`), Giant Cursed
+                // Skull 289 (`:12565`), Pumpking Blade 328 (`:13065`),
+                // Truffle Worm 375 (`:13887`), Cultist Tablet 437
+                // (`:14435`), Cultist clone 440 (`:14500`), Dune Splicer
+                // 510 (`:15469`), Tomb Crawler 513 (`:15560`), Ancient
+                // Light/Doom 522/523 (`:15750`/`:15770`), DD2 Lightning
+                // Bug 578 (`:16610`), Blood Nautilus 618 (`:16931`),
+                // Blood Eel 621-623 (`:17035-17060`), Empress 636
+                // (`:17201`), Pirate Ghost 662 (`:17380`), Chaos Ball Tim
+                // 665 (`:17410`), Vile Spit EoW 666 (`:17418`), Shimmerfly
+                // 677 (`:17572`), Bound Town Slime Purple 686 (`:17635`),
+                // Water Bolt Mimic 694 (`:17748`).
+                | NpcKind::BoneSerpentHead
+                | NpcKind::DungeonGuardian
+                | NpcKind::SpikeBall
+                | NpcKind::DiggerHead
+                | NpcKind::SeekerHead
+                | NpcKind::Clinger
+                | NpcKind::GiantCursedSkull
+                | NpcKind::PumpkingBlade
+                | NpcKind::TruffleWormDigger
+                | NpcKind::CultistTablet
+                | NpcKind::CultistBossClone
+                | NpcKind::DuneSplicerHead
+                | NpcKind::TombCrawlerHead
+                | NpcKind::AncientLight
+                | NpcKind::AncientDoom
+                | NpcKind::DD2LightningBug
+                | NpcKind::BloodNautilus
+                | NpcKind::BloodEelHead
+                | NpcKind::BloodEelBody
+                | NpcKind::BloodEelTail
+                | NpcKind::EmpressOfLight
+                | NpcKind::PirateGhost
+                | NpcKind::ChaosBallTim
+                | NpcKind::VileSpitEaterOfWorlds
+                | NpcKind::Shimmerfly
+                | NpcKind::BoundTownSlimePurple
+                | NpcKind::WaterBoltMimic
+                // The audit's named rows whose `cs_id` rides the bestiary
+                // fallback (34/175/175) — kept explicit here.
+                | NpcKind::CursedSkull
+                | NpcKind::AngryTrapper
         )
     }
 
@@ -5737,6 +5785,35 @@ impl NpcKind {
                 | NpcKind::DD2KoboldFlyerT3
                 | NpcKind::DD2OgreT2
                 | NpcKind::DD2OgreT3
+                // I4-3 — the `SetDefaults` `lavaImmune = true` rows the
+                // audit found missing (parser census over
+                // `NPC.cs:8426-17859`): Demon 62 (`NPC.cs:9580`), Lavabat
+                // 151 (`:10914`), RedDevil 156 (`:10987`), Cultist Devote
+                // 438 (`:14460`), Demon Tax Collector 534 (`:15960`), DD2
+                // Lightning Bug 578 (`:16550`), Goblin Shark 620
+                // (`:16963`), Hell Butterfly 653 (`:17262`), Lavafly 654
+                // (`:17277`), Magma Snail 655 (`:17292`), Queen Slime 657,
+                // Prismatic Lacewing/Empress Butterfly 661 (`:17363`),
+                // Pirate Ghost 662 (`:17380`), Statue Mimic 690
+                // (`:17682`). The Cultist Archers 379/380 (`:13856`) ride
+                // the same row.
+                | NpcKind::Demon
+                | NpcKind::Lavabat
+                | NpcKind::RedDevil
+                | NpcKind::CultistDevote
+                | NpcKind::DemonTaxCollector
+                | NpcKind::DD2LightningBug
+                | NpcKind::GoblinShark
+                | NpcKind::HellButterfly
+                | NpcKind::Lavafly
+                | NpcKind::MagmaSnail
+                | NpcKind::QueenSlimeBoss
+                | NpcKind::PrismaticLacewing
+                | NpcKind::EmpressButterfly
+                | NpcKind::PirateGhost
+                | NpcKind::StatueMimic
+                | NpcKind::CultistArcherBlue
+                | NpcKind::CultistArcherWhite
         )
     }
 
@@ -7019,6 +7096,9 @@ impl NpcKind {
             NpcKind::MotherSlime | NpcKind::DungeonSlime => 1.25,
             NpcKind::LavaSlime | NpcKind::CorruptSlime | NpcKind::Crimslime
             | NpcKind::SpikedIceSlime => 1.1,
+            // I4-4 — 204 Spiked Jungle Slime `scale = 1.15f`
+            // (`NPC.cs:11611`); 24x18 -> 27x20.
+            NpcKind::SpikedJungleSlime => 1.15,
             NpcKind::IlluminantSlime => 1.05,
             // W4-f18 batch 4 — the cultist archers' shooter-default 1f
             // (`NPC.cs:59717`, no 379/380 override); the ArmedZombie 430's
@@ -7027,7 +7107,9 @@ impl NpcKind {
             NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => 1.0,
             NpcKind::ArmedZombie => 1.0,
             NpcKind::MossZombie => 0.85,
-            NpcKind::RockGolem => 0.9,
+            // I4-4 — 631 Rock Golem `scale = 1.1f` (`NPC.cs:17124`);
+            // 36x48 -> 39x52 (the old 0.9 came from a different row).
+            NpcKind::RockGolem => 1.1,
             NpcKind::MaggotZombie => 0.8,
             NpcKind::SporeSkeleton => 1.5,
             _ => return None,
@@ -7078,12 +7160,11 @@ impl NpcKind {
             // `wave_a_slime_scale` → `Npc::scale` (W4-g12 doc-sweep) —
             // DRAW-ONLY, the hitbox stays this box (the C# scale
             // multiplies the sprite, not `base.width/height`).
-            NpcKind::MotherSlime | NpcKind::DungeonSlime => (36.0, 24.0),
-            NpcKind::LavaSlime
-            | NpcKind::IlluminantSlime
-            | NpcKind::IceSlime
-            | NpcKind::SpikedIceSlime => (24.0, 18.0),
-            NpcKind::CorruptSlime | NpcKind::Crimslime => (40.0, 30.0),
+            NpcKind::MotherSlime | NpcKind::DungeonSlime => (45.0, 30.0),
+            NpcKind::LavaSlime | NpcKind::SpikedIceSlime => (26.0, 19.0),
+            NpcKind::IlluminantSlime => (25.0, 18.0),
+            NpcKind::IceSlime => (24.0, 18.0),
+            NpcKind::CorruptSlime | NpcKind::Crimslime => (44.0, 33.0),
             NpcKind::UmbrellaSlime => (38.0, 26.0),
             NpcKind::DemonEye
             | NpcKind::WanderingEye
@@ -7107,13 +7188,17 @@ impl NpcKind {
             // `:13049-13050`/`:13063-13064`/`:13206-13207`/`:13219-13220`).
             // The C# `scale` rows (319 0.9 / 320 1.05 / 321 1.1) ride
             // `Npc::scale`, not the hitbox — the box stays 18x40.
-            | NpcKind::ZombieDoctor
-            | NpcKind::ZombieSuperman
-            | NpcKind::ZombiePixie
+            // (The holiday trio's scaled boxes are the I4-4 arm below.)
             | NpcKind::ZombieXmas
             | NpcKind::ZombieSweater
             // S1-D-3z — the Blood Zombie's 18x40 box (`NPC.cs:14607-14608`).
             | NpcKind::BloodZombie => (18.0, 40.0),
+            // I4-4 — the holiday zombie `scale` rows (0.9/1.05/1.1,
+            // `NPC.cs:13045`/`:13059`/`:13073`) scale the hitbox:
+            // 18x40 -> 16x36 / 18x42 / 19x44.
+            NpcKind::ZombieDoctor => (16.0, 36.0),
+            NpcKind::ZombieSuperman => (18.0, 42.0),
+            NpcKind::ZombiePixie => (19.0, 44.0),
             // S1-D-3z — the Drippler's 28x30 box (`NPC.cs:14621-14622`).
             NpcKind::Drippler => (28.0, 30.0),
             // The Guide's hitbox rides the same humanoid frame.
@@ -7128,13 +7213,13 @@ impl NpcKind {
             NpcKind::Clothier => (18.0, 40.0),
             NpcKind::TravellingMerchant => (18.0, 40.0),
             NpcKind::Angler => (18.0, 40.0),
-            NpcKind::SleepingAngler => (34.0, 8.0),
+            NpcKind::SleepingAngler => (30.0, 7.0),
             NpcKind::Wizard => (18.0, 40.0),
             NpcKind::BoundWizard => (18.0, 40.0),
             NpcKind::Mechanic => (18.0, 40.0),
-            NpcKind::BoundMechanic => (18.0, 34.0),
+            NpcKind::BoundMechanic => (16.0, 30.0),
             NpcKind::Stylist => (18.0, 40.0),
-            NpcKind::WebbedStylist => (18.0, 34.0),
+            NpcKind::WebbedStylist => (16.0, 30.0),
             NpcKind::TaxCollector => (18.0, 40.0),
             NpcKind::Golfer => (18.0, 40.0),
             NpcKind::SleepingGolfer => (18.0, 34.0),
@@ -7148,12 +7233,16 @@ impl NpcKind {
             NpcKind::QueenBee => (66.0, 66.0),
             // `SetDefaults` case 35 (`NPC.cs:9168`): 80x102.
             NpcKind::SkeletronHead => (80.0, 102.0),
-            // `SetDefaults` case 113 (`NPC.cs:10344`): 100x100 x1.2 = 120.
+            // `SetDefaults` case 113 (`NPC.cs:10344`): the unscaled base is
+            // 100x100; the `scale = 1.2` row scales it to 120 at spawn
+            // (`NPC.cs:17810-17811`, I4-4). The spawn-time size override
+            // applies the scale — keep the base here.
             NpcKind::WallOfFlesh => (120.0, 120.0),
-            // `SetDefaults` case 134 (`NPC.cs:10662`): 38x38 x1.25.
-            NpcKind::TheDestroyer => (48.0, 48.0),
+            // `SetDefaults` case 134 (`NPC.cs:10659-10676`): the unscaled
+            // 38x38 base; the 1.25 scale truncates to 47x47 (I4-4/I4-8).
+            NpcKind::TheDestroyer => (47.0, 47.0),
             // 135/136 (`NPC.cs:10683-10684`/`:10703-10704`): the same box.
-            NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail => (48.0, 48.0),
+            NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail => (47.0, 47.0),
             // 139 (`NPC.cs:10723-10724`): 30x30, no scale row.
             NpcKind::Probe => (30.0, 30.0),
             // `SetDefaults` case 127 (`NPC.cs:10558`): 80x102.
@@ -7176,11 +7265,12 @@ impl NpcKind {
             // `SetDefaults` case 267 (`NPC.cs:12458`): 30x30.
             NpcKind::Creeper => (30.0, 30.0),
             // The goblins: 18x38 (`NPC.cs`'s cases 26/27/28/111/29/471).
-            NpcKind::GoblinThief
-            | NpcKind::GoblinWarrior
-            | NpcKind::GoblinArcher
-            | NpcKind::GoblinPeon
-            | NpcKind::GoblinSummoner => (18.0, 38.0),
+            // I4-4 — the goblin army's scale rows (`NPC.cs:15646`/`:15660`/
+            // `:15674`/`:15719`): 18x38 -> 16x34 / 17x36 / 19x41 / 17x36.
+            NpcKind::GoblinThief => (16.0, 34.0),
+            NpcKind::GoblinWarrior | NpcKind::GoblinSummoner => (17.0, 36.0),
+            NpcKind::GoblinArcher => (19.0, 41.0),
+            NpcKind::GoblinPeon => (18.0, 38.0),
             // The frost trio: 26x40 (`NPC.cs`'s cases 143/144/145).
             NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => (26.0, 40.0),
             // The martians: 18x40 (`NPC.cs`'s cases 383/385/386/389) + the walker's 34x110.
@@ -7318,7 +7408,7 @@ impl NpcKind {
             // `SetDefaults` 668 (`:17451-17452`): 60x154.
             NpcKind::Deerclops => (60.0, 154.0),
             NpcKind::SkeletronHand => (52.0, 52.0),
-            NpcKind::WallOfFleshEye => (100.0, 100.0),
+            NpcKind::WallOfFleshEye => (120.0, 120.0),
             NpcKind::PrimeCannon | NpcKind::PrimeSaw | NpcKind::PrimeVice | NpcKind::PrimeLaser => {
                 (52.0, 52.0)
             }
@@ -7334,8 +7424,11 @@ impl NpcKind {
             // The bat family shares the Cave Bat's 22x18 frame
             // (`SetDefaults` cases 51/60/66: width 22, height 18).
             NpcKind::JungleBat => (22.0, 18.0),
-            NpcKind::Hellbat => (22.0, 18.0),
-            NpcKind::VoodooDemon => (22.0, 18.0),
+            NpcKind::Hellbat => (24.0, 19.0),
+            // `NPC.cs:9624-9638` (type 66): `base.width = 28;
+            // base.height = 48;` with no `scale` row — the demon box, not
+            // the bat 22x18 (I4-5).
+            NpcKind::VoodooDemon => (28.0, 48.0),
             // `SetDefaults` case 6: 30x30; case 42: 34x32; case 23: 22x22.
             NpcKind::EaterOfSouls => (30.0, 30.0),
             NpcKind::Hornet => (34.0, 32.0),
@@ -7411,13 +7504,15 @@ impl NpcKind {
             NpcKind::Harpy => (24.0, 34.0),
             NpcKind::Demon | NpcKind::RedDevil => (28.0, 48.0),
             NpcKind::GiantBat | NpcKind::IlluminantBat => (26.0, 20.0),
-            NpcKind::Slimer | NpcKind::QueenSlimeMinionPurple => (40.0, 30.0),
-            NpcKind::IceBat | NpcKind::Lavabat | NpcKind::VampireBat => (22.0, 22.0),
+            NpcKind::Slimer => (44.0, 33.0),
+            NpcKind::QueenSlimeMinionPurple => (40.0, 30.0),
+            NpcKind::IceBat | NpcKind::VampireBat => (22.0, 22.0),
+            NpcKind::Lavabat => (25.0, 25.0),
             NpcKind::GiantFlyingFox => (38.0, 34.0),
             NpcKind::Vampire => (18.0, 40.0),
             NpcKind::FlyingSnake => (34.0, 50.0),
             NpcKind::SporeBat => (22.0, 18.0),
-            NpcKind::KingSlime => (98.0, 92.0),
+            NpcKind::KingSlime => (122.0, 115.0),
             // `NPC.cs:8705` (the eye 100×110) / `:8717` (the servant 20×20).
             NpcKind::EyeOfCthulhu => (100.0, 110.0),
             NpcKind::ServantOfCthulhu => (20.0, 20.0),
@@ -7430,17 +7525,13 @@ impl NpcKind {
             // /`:13129-13133`); 315 is 74x70 (`:12978`), 325 164x154
             // (`:13115`), 327 100x100 (`:13142`), 329 46x30 (`:13175`),
             // 330 24x44 (`:13188`).
-            NpcKind::Scarecrow1
-            | NpcKind::Scarecrow2
-            | NpcKind::Scarecrow3
-            | NpcKind::Scarecrow4
-            | NpcKind::Scarecrow5
-            | NpcKind::Scarecrow6
-            | NpcKind::Scarecrow7
-            | NpcKind::Scarecrow8
-            | NpcKind::Scarecrow9
-            | NpcKind::Scarecrow10
-            | NpcKind::Splinterling => (18.0, 40.0),
+            // I4-4 — the scarecrow pairs' `scale` rows (1.0/1.05/0.9/
+            // 0.95/1.1): 18x40 -> 18x40 / 18x42 / 16x36 / 17x38 / 19x44.
+            NpcKind::Scarecrow1 | NpcKind::Scarecrow6 | NpcKind::Splinterling => (18.0, 40.0),
+            NpcKind::Scarecrow2 | NpcKind::Scarecrow7 => (18.0, 42.0),
+            NpcKind::Scarecrow3 | NpcKind::Scarecrow8 => (16.0, 36.0),
+            NpcKind::Scarecrow4 | NpcKind::Scarecrow9 => (17.0, 38.0),
+            NpcKind::Scarecrow5 | NpcKind::Scarecrow10 => (19.0, 44.0),
             NpcKind::HeadlessHorseman => (74.0, 70.0),
             NpcKind::MourningWood => (164.0, 154.0),
             NpcKind::Pumpking => (100.0, 100.0),
@@ -7453,10 +7544,10 @@ impl NpcKind {
             // (`NPC.cs:13283-13284`/`:13329-13330`); 341 is 24x24
             // (`:13316-13317`), 343 38x78 (`:13342-13343`), 344 172x130
             // (`:13357-13358`).
-            NpcKind::ZombieElf
-            | NpcKind::ZombieElfBeard
-            | NpcKind::ZombieElfGirl
-            | NpcKind::GingerbreadMan => (18.0, 40.0),
+            // I4-4 — the frost elf `scale` rows (1.0/1.05/0.9).
+            NpcKind::ZombieElf | NpcKind::GingerbreadMan => (18.0, 40.0),
+            NpcKind::ZombieElfBeard => (18.0, 42.0),
+            NpcKind::ZombieElfGirl => (16.0, 36.0),
             NpcKind::PresentMimic => (24.0, 24.0),
             NpcKind::Yeti => (38.0, 78.0),
             NpcKind::Everscream => (172.0, 130.0),
@@ -7484,7 +7575,7 @@ impl NpcKind {
             // The small-kinds wiring wave: 72 34x34 (`NPC.cs:9717-9718`),
             // 250 34x26 (`:12223-12224`), 288 20x20 (`:12740-12741`),
             // 384 18x40 (`:13885`/`:13887`).
-            NpcKind::BlazingWheel => (34.0, 34.0),
+            NpcKind::BlazingWheel => (40.0, 40.0),
             NpcKind::AngryNimbus => (34.0, 26.0),
             // W4-d40: the SetDefaults width/height boxes (`NPC.cs`).
             NpcKind::ArmedZombie
@@ -7579,7 +7670,7 @@ impl NpcKind {
             // W4-d40: the SetDefaults width/height boxes (`NPC.cs`).
             NpcKind::TargetDummy => (18.0, 40.0),
             // W4-d35 (A): the 73/74/75/77/78 SetDefaults boxes.
-            NpcKind::GoblinScout => (18.0, 40.0),
+            NpcKind::GoblinScout => (17.0, 38.0),
             NpcKind::Bird => (14.0, 14.0),
             NpcKind::Pixie => (20.0, 20.0),
             NpcKind::ArmoredSkeleton => (18.0, 40.0),
@@ -7595,10 +7686,10 @@ impl NpcKind {
             NpcKind::Unicorn => (46.0, 42.0),
             NpcKind::GiantBat => (26.0, 20.0),
             NpcKind::Corruptor => (44.0, 44.0),
-            NpcKind::DiggerHead => (22.0, 22.0),
+            NpcKind::DiggerHead => (19.0, 19.0),
             // W4-d35 (D): the 96/97/98/99/100 SetDefaults boxes.
-            NpcKind::DiggerBody => (22.0, 22.0),
-            NpcKind::DiggerTail => (22.0, 22.0),
+            NpcKind::DiggerBody => (19.0, 19.0),
+            NpcKind::DiggerTail => (19.0, 19.0),
             NpcKind::SeekerHead => (22.0, 22.0),
             NpcKind::SeekerBody => (22.0, 22.0),
             NpcKind::SeekerTail => (22.0, 22.0),
@@ -7610,7 +7701,7 @@ impl NpcKind {
             NpcKind::Clown => (34.0, 78.0),
             // W4-d35 (F): the 110/112/116/120/121 SetDefaults boxes.
             NpcKind::SkeletonArcher => (18.0, 40.0),
-            NpcKind::VileSpit => (16.0, 16.0),
+            NpcKind::VileSpit => (14.0, 14.0),
             NpcKind::TheHungryII => (30.0, 32.0),
             NpcKind::ChaosElemental => (18.0, 40.0),
             NpcKind::Slimer => (40.0, 30.0),
@@ -7637,20 +7728,20 @@ impl NpcKind {
             NpcKind::DungeonGuardian => (80.0, 102.0), // :9654-9655
             // W4-d38 b7 — SetDefaults width/height rows.
             NpcKind::SlimeRibbonWhite => (24.0, 18.0),
-            NpcKind::SlimeRibbonYellow => (24.0, 18.0),
-            NpcKind::SlimeRibbonGreen => (24.0, 18.0),
-            NpcKind::SlimeRibbonRed => (24.0, 18.0),
+            NpcKind::SlimeRibbonYellow => (21.0, 16.0),
+            NpcKind::SlimeRibbonGreen => (25.0, 18.0),
+            NpcKind::SlimeRibbonRed => (20.0, 15.0),
             NpcKind::BunnyXmas => (18.0, 20.0),
             // W4-d38 b6 — SetDefaults width/height rows.
             NpcKind::DemonEyeSpaceship => (30.0, 32.0),
             NpcKind::SkeletonTopHat => (18.0, 40.0),
             NpcKind::SkeletonAstonaut => (18.0, 40.0),
-            NpcKind::SkeletonAlien => (18.0, 40.0),
+            NpcKind::SkeletonAlien => (18.0, 42.0),
             NpcKind::PumpkingBlade => (80.0, 80.0),
             // W4-d38 b5 — SetDefaults width/height rows.
             NpcKind::SlimeMasked => (24.0, 18.0),
             NpcKind::BunnySlimed => (18.0, 20.0),
-            NpcKind::HoppinJack => (34.0, 28.0),
+            NpcKind::HoppinJack => (37.0, 30.0),
             NpcKind::Ghost => (24.0, 44.0),
             NpcKind::DemonEyeOwl => (30.0, 32.0),
             // W4-d38 b4 — SetDefaults width/height rows.
@@ -7862,7 +7953,7 @@ impl NpcKind {
             // (`:9775-9776`), 82 24x44 (`:9856-9857`), 83/84 40x40
             // (`:9881-9882`/`:9894-9895`), 85 24x24 (`:9907-9908`).
             NpcKind::Antlion => (24.0, 24.0),
-            NpcKind::SpikeBall => (34.0, 34.0),
+            NpcKind::SpikeBall => (51.0, 51.0),
             // W4-g8 lane 1 batch 2 — the `SetDefaults` boxes: 103 26x26
             // (`NPC.cs:10219-10220`), 122 20x20 (`:10482-10483`), 164 50x20
             // (`:11061-11062`), 165 36x36 (`:11076-11077`), 169 18x40
@@ -7987,7 +8078,7 @@ impl NpcKind {
             // (`:15860-15861`).
             NpcKind::DesertBeast => (32.0, 31.0),
             NpcKind::DemonTaxCollector | NpcKind::TheBride => (18.0, 40.0),
-            NpcKind::SlimeSpiked => (24.0, 18.0),
+            NpcKind::SlimeSpiked => (26.0, 19.0),
             NpcKind::SandSlime => (30.0, 24.0),
             // W4-d41 — the critters' 18x20 box (`NPC.cs:15875-15876`/
             // `:15887-15888`/`:9338-9339`), the tumbler's 30x30
@@ -8035,7 +8126,7 @@ impl NpcKind {
             NpcKind::PalworldFoxsparksDistressed => (18.0, 18.0),
             NpcKind::OwlMimic => (18.0, 34.0),
             NpcKind::StatueMimic => (28.0, 38.0),
-            NpcKind::MossZombie => (18.0, 40.0),
+            NpcKind::MossZombie => (15.0, 34.0),
             NpcKind::Orca => (120.0, 34.0),
             NpcKind::BoundTownSlimeOld => (30.0, 28.0),
             NpcKind::BoundTownSlimePurple => (20.0, 20.0),
@@ -8050,7 +8141,7 @@ impl NpcKind {
             NpcKind::PirateGhost => (18.0, 40.0),
             NpcKind::TorchGod => (0.0, 0.0),
             NpcKind::ChaosBallTim => (16.0, 16.0),
-            NpcKind::VileSpitEaterOfWorlds => (16.0, 16.0),
+            NpcKind::VileSpitEaterOfWorlds => (14.0, 14.0),
             NpcKind::GoldenSlime => (24.0, 18.0),
             NpcKind::QueenSlimeBoss => (114.0, 100.0),
             NpcKind::QueenSlimeMinionBlue => (24.0, 18.0),
@@ -8071,13 +8162,13 @@ impl NpcKind {
             NpcKind::GemSquirrelAmethyst => (18.0, 20.0),
             NpcKind::GemSquirrelTopaz => (18.0, 20.0),
             NpcKind::GemSquirrelSapphire => (18.0, 20.0),
-            NpcKind::RockGolem => (36.0, 48.0),
-            NpcKind::MaggotZombie => (18.0, 40.0),
-            NpcKind::SporeSkeleton => (18.0, 40.0),
+            NpcKind::RockGolem => (39.0, 52.0),
+            NpcKind::MaggotZombie => (14.0, 32.0),
+            NpcKind::SporeSkeleton => (27.0, 60.0),
             NpcKind::HallowBoss => (100.0, 100.0),
             // W4-d36 census batch 0 (`NPC.cs:10778-10779`/`:10863-10864`/
             // `:10875-10876`/`:10933-10934`/`:10948-10949`).
-            NpcKind::ToxicSludge => (34.0, 28.0),
+            NpcKind::ToxicSludge => (37.0, 30.0),
             NpcKind::Penguin
             | NpcKind::PenguinBlack => (16.0, 34.0),
             NpcKind::GiantTortoise
@@ -8119,7 +8210,7 @@ impl NpcKind {
             | NpcKind::MisassembledSkeleton
             | NpcKind::PantlessSkeleton
             | NpcKind::IcyMerman => (18.0, 40.0),
-            NpcKind::SpikedJungleSlime => (24.0, 18.0),
+            NpcKind::SpikedJungleSlime => (27.0, 20.0),
             // W4-d36 census batch 1 (`NPC.cs:11171-11172`/`:11225-11226`/
             // `:11627-11628`): Crimera 30x30, Moss Hornet 34x32, Moth 40x40.
             NpcKind::Crimera => (30.0, 30.0),
@@ -8435,7 +8526,11 @@ impl NpcKind {
             NpcKind::RockGolem => 631,
             NpcKind::MaggotZombie => 632,
             NpcKind::SporeSkeleton => 635,
-            NpcKind::HallowBoss => 773,
+            // `NPCID.HallowBoss = 636` (`NPCID.cs:11949`, the Empress;
+            // `NPC.cs:17188-17206`). 773 was the port-local `to_u16`
+            // protocol id copied into `cs_id` (I4-6); the twin
+            // `EmpressOfLight` arm above already carries 636.
+            NpcKind::HallowBoss => 636,
             // `NPCID.DesertDjinn` (533)
             NpcKind::DesertDjinn => 533,
             // W4-d40: hand rows for the kinds with no bestiary entry
@@ -8842,6 +8937,33 @@ impl NpcKind {
             NpcKind::Mothron => 477,
             NpcKind::MothronEgg => 478,
             NpcKind::MothronSpawn => 479,
+            // I4-1 — the eighteen hand rows the cs_id census found with no
+            // bestiary entry (their vanilla `NPC.type`, the same values the
+            // `WIRE_IDS` rows below carry): Rune Wizard 172
+            // (`NPCID.cs:11021`), Librarian Skeleton 693, Ancient Cultist
+            // Squidhead 521, Desert Scorpion (wall) 531, Crawdad2 495,
+            // GiantShelly2 497, Salamander2-9 499-506, Dune Splicer
+            // body/tail 511/512, Tomb Crawler body/tail 514/515. The
+            // Hide=true families own no bestiary ENTRIES row in the port,
+            // so the old "fallback folds" produced `u16::MAX`.
+            NpcKind::RuneWizard => 172,
+            NpcKind::LibrarianSkeleton => 693,
+            NpcKind::AncientCultistSquidhead => 521,
+            NpcKind::DesertScorpionWall => 531,
+            NpcKind::Crawdad2 => 495,
+            NpcKind::GiantShelly2 => 497,
+            NpcKind::Salamander2 => 499,
+            NpcKind::Salamander3 => 500,
+            NpcKind::Salamander4 => 501,
+            NpcKind::Salamander5 => 502,
+            NpcKind::Salamander6 => 503,
+            NpcKind::Salamander7 => 504,
+            NpcKind::Salamander8 => 505,
+            NpcKind::Salamander9 => 506,
+            NpcKind::DuneSplicerBody => 511,
+            NpcKind::DuneSplicerTail => 512,
+            NpcKind::TombCrawlerBody => 514,
+            NpcKind::TombCrawlerTail => 515,
             // S1-F-3: the remaining kinds ride the generated loot-db net ids
             // (`bestiary.rs`'s entries are the C#'s `NPC.type` values) — the
             // hand table above keeps the roster-verified rows; the negative
@@ -12062,6 +12184,24 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         .iter()
         .find(|e| e.net_id == net_id)
         .map(|e| (e.kind, e.variant.unwrap_or(SlimeVariant::Blue)))
+        // I4-7 — `NPC.SetDefaults(int netID)` keys on the vanilla
+        // `NPC.type`, but not every ported kind owns a bestiary row: the
+        // hand `cs_id` table carries the type for the rest. Resolve through
+        // it BEFORE the port-local `to_u16` protocol space (148 is Penguin,
+        // not the protocol id 148 = LeechTail; 196 is Nymph, not
+        // SpikedIceSlime, ...). `cs_id` is O(1) for every hand row, so the
+        // 16-bit scan is cheap.
+        .or_else(|| {
+            if !(1..=u16::MAX as i32).contains(&net_id) {
+                return None;
+            }
+            (0..=u16::MAX)
+                .find_map(|v| {
+                    NpcKind::from_u16(v)
+                        .filter(|k| k.cs_id() as i32 == net_id)
+                })
+                .map(|kind| (kind, SlimeVariant::Blue))
+        })
         // The modern net records whose bestiary row has not landed still
         // resolve through the shared id table (the wire id IS
         // `NpcKind::to_u16` - the Pufferfish 688 family is the W4-c4 case).
@@ -12256,6 +12396,160 @@ mod wire_id_tests {
         for (kind, id) in pairs {
             assert_eq!(wire_net_id(kind), id, "{kind:?}");
             assert_eq!(kind_from_wire_id(id), Some(kind), "{kind:?} reverse");
+        }
+    }
+}
+
+#[cfg(test)]
+mod i4_cs_census {
+    use super::*;
+
+    /// I4-1 — the 87-kind audit found 18 left; the explicit rows + the
+    /// bestiary folds now cover every ported kind's vanilla `NPC.type`.
+    #[test]
+    fn i4_1_every_ported_kind_has_a_vanilla_cs_id() {
+        let mut missing = Vec::new();
+        for v in 0..=u16::MAX {
+            if let Some(k) = NpcKind::from_u16(v) {
+                if k.cs_id() == u16::MAX {
+                    missing.push(format!("{k:?}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "no cs_id: {missing:?}");
+    }
+
+    /// I4-7 — `kind_from_net_id` resolves the vanilla type through the
+    /// bestiary + `cs_id` tables (not the port-local `to_u16`), and the
+    /// canonical returned kind owns that same type (the folded segment
+    /// families resolve to their head, which carries the folded id).
+    #[test]
+    fn i4_7_decode_returns_a_kind_that_owns_the_id() {
+        let mut bad = Vec::new();
+        for v in 0..=u16::MAX {
+            if let Some(k) = NpcKind::from_u16(v) {
+                let id = k.cs_id();
+                if id != u16::MAX {
+                    match kind_from_net_id(id as i32) {
+                        Some((back, _)) if back.cs_id() == id => {}
+                        other => bad.push(format!("{k:?} id={id} -> {other:?}")),
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "decode misses: {bad:?}");
+    }
+}
+
+#[cfg(test)]
+mod i4_tail_tests {
+    use super::*;
+
+    #[test]
+    fn i4_5_voodoo_demon_has_the_demon_box() {
+        assert_eq!(NpcKind::VoodooDemon.size(), (28.0, 48.0));
+    }
+
+    #[test]
+    fn i4_6_hallow_boss_is_the_empress_vanilla_type() {
+        assert_eq!(NpcKind::HallowBoss.cs_id(), 636);
+        assert_eq!(NpcKind::HallowBoss.net_id(), 636);
+        assert_eq!(NpcKind::EmpressOfLight.cs_id(), 636);
+    }
+
+    #[test]
+    fn i4_2_the_new_no_tile_collide_rows() {
+        for kind in [
+            NpcKind::CursedSkull,
+            NpcKind::AngryTrapper,
+            NpcKind::SpikeBall,
+            NpcKind::DungeonGuardian,
+            NpcKind::GiantCursedSkull,
+            NpcKind::PumpkingBlade,
+            NpcKind::TruffleWormDigger,
+            NpcKind::CultistTablet,
+            NpcKind::CultistBossClone,
+            NpcKind::DuneSplicerHead,
+            NpcKind::TombCrawlerHead,
+            NpcKind::AncientLight,
+            NpcKind::AncientDoom,
+            NpcKind::DD2LightningBug,
+            NpcKind::BloodNautilus,
+            NpcKind::BloodEelHead,
+            NpcKind::BloodEelBody,
+            NpcKind::BloodEelTail,
+            NpcKind::EmpressOfLight,
+            NpcKind::PirateGhost,
+            NpcKind::ChaosBallTim,
+            NpcKind::VileSpitEaterOfWorlds,
+            NpcKind::Shimmerfly,
+            NpcKind::BoundTownSlimePurple,
+            NpcKind::WaterBoltMimic,
+            NpcKind::BoneSerpentHead,
+            NpcKind::DiggerHead,
+            NpcKind::SeekerHead,
+            NpcKind::Clinger,
+        ] {
+            assert!(kind.no_tile_collide(), "{kind:?} is missing its SetDefaults row");
+        }
+    }
+
+    #[test]
+    fn i4_3_the_new_lava_immune_rows() {
+        for kind in [
+            NpcKind::Demon,
+            NpcKind::Lavabat,
+            NpcKind::RedDevil,
+            NpcKind::Lavafly,
+            NpcKind::MagmaSnail,
+            NpcKind::HellButterfly,
+            NpcKind::PrismaticLacewing,
+            NpcKind::GoblinShark,
+            NpcKind::DD2LightningBug,
+            NpcKind::PirateGhost,
+            NpcKind::QueenSlimeBoss,
+            NpcKind::StatueMimic,
+            NpcKind::DemonTaxCollector,
+            NpcKind::CultistDevote,
+            NpcKind::CultistArcherBlue,
+            NpcKind::CultistArcherWhite,
+            NpcKind::EmpressButterfly,
+        ] {
+            assert!(kind.lava_immune(), "{kind:?} is missing its SetDefaults row");
+        }
+    }
+
+    #[test]
+    fn i4_7_kind_from_net_id_keys_on_the_vanilla_type() {
+        for (id, want) in [
+            (148, NpcKind::Penguin),
+            (196, NpcKind::Nymph),
+            (197, NpcKind::ArmoredViking),
+            (34, NpcKind::CursedSkull),
+            (70, NpcKind::SpikeBall),
+            (66, NpcKind::VoodooDemon),
+            (60, NpcKind::Hellbat),
+        ] {
+            let (got, _) = kind_from_net_id(id).unwrap_or_else(|| panic!("id {id} dropped"));
+            assert_eq!(got, want, "net id {id}");
+        }
+    }
+
+    #[test]
+    fn i4_4_the_setdefaults_scale_is_baked_into_the_spawn_box() {
+        let cases = [
+            (NpcKind::MotherSlime, (45.0, 30.0)),
+            (NpcKind::KingSlime, (122.0, 115.0)),
+            (NpcKind::WallOfFleshEye, (120.0, 120.0)),
+            (NpcKind::Hellbat, (24.0, 19.0)),
+            (NpcKind::RockGolem, (39.0, 52.0)),
+            (NpcKind::TheDestroyer, (47.0, 47.0)),
+            (NpcKind::TheDestroyerBody, (47.0, 47.0)),
+            (NpcKind::VoodooDemon, (28.0, 48.0)),
+        ];
+        for (kind, want) in cases {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.size(), want, "{kind:?}");
         }
     }
 }

@@ -367,17 +367,18 @@ mod tests {
 
     /// `NPC.cs:26069-26083` — the band midpoint is INTEGER division:
     /// top 1000 + bottom 1601 = 2601 → 1300 (not 1300.5), so the upper
-    /// target is (1300 + 1000)/2 - 50 = 1100 exactly. A y of 1100.25
-    /// sits inside the ±1 band and SNAPS to 1100; the f32-midpoint
-    /// variant would have kept 1100.25.
+    /// target is (1300 + 1000)/2 - height/2 = 1150 - 60 = 1090 exactly
+    /// (the I4-4 120x120 Wall-of-Flesh-eye box). A y of 1090.25 sits
+    /// inside the ±1 band and SNAPS to 1090; the f32-midpoint variant
+    /// would have kept 1090.25.
     #[test]
     fn the_band_midpoint_is_integer_division_and_snaps() {
         let w = air();
         let mut c = ctx();
         c.wof_draw_bottom = 1601; // the odd sum exposes the int division
-        let mut n = eye(1100.25);
+        let mut n = eye(1090.25);
         style28_step(&mut n, &w, &c, &[cand(1340.0, 729.0)]);
-        assert_eq!(n.y, 1100.0, "the snap to the int-divided target");
+        assert_eq!(n.y, 1090.0, "the snap to the int-divided target");
         assert_eq!(n.vy, 0.0);
         // Outside the band: ±1 toward it, no snap.
         let mut n2 = eye(1200.0);
@@ -388,11 +389,11 @@ mod tests {
         style28_step(&mut n3, &w, &c, &[cand(1340.0, 729.0)]);
         assert_eq!(n3.vy, 1.0, "below the target → sink (:26075-26078)");
         // The lower eye (ai[0] <= 0) picks the bottom half:
-        // (1300 + 1601)/2 - 50 = 1400.5.
-        let mut n4 = eye(1400.5);
+        // (1300 + 1601)/2 - 60 = 1390.5.
+        let mut n4 = eye(1390.5);
         n4.ai[0] = 0.0;
         style28_step(&mut n4, &w, &c, &[cand(1340.0, 729.0)]);
-        assert_eq!(n4.y, 1400.5);
+        assert_eq!(n4.y, 1390.5);
         assert_eq!(n4.vy, 0.0);
     }
 
@@ -405,13 +406,14 @@ mod tests {
     fn the_rotation_aims_and_the_behind_target_never_shoots() {
         let w = air();
         let c = ctx();
-        // The eye snaps to y 1100 → centre (1050, 1150). The player's
-        // INTEGER-half aim centre: (1340+10, 729+21) = (1350, 750).
+        // The 120x120 eye snaps to y 1100 → centre (1060, 1160). The
+        // player's INTEGER-half aim centre: (1340+10, 729+21) = (1350, 750),
+        // so (dx, dy) = (290, -410).
         let mut n = eye(1100.0);
         n.local_ai[1] = 46.0;
         n.local_ai[2] = 1.0;
         style28_step(&mut n, &w, &c, &[cand(1340.0, 729.0)]);
-        let expected = 4.0f32.atan2(-3.0) + 3.14;
+        let expected = 410.0f32.atan2(-290.0) + 3.14;
         assert!(
             (n.rotation - expected).abs() < 1e-3,
             "atan2(-dy·d, -dx·d) + 3.14: {} vs {expected}",
@@ -432,9 +434,9 @@ mod tests {
         c3.wof_dir = -1;
         let mut n3 = eye(1100.0);
         style28_step(&mut n3, &w, &c3, &[cand(500.0, 729.0)]);
-        // dx = 510-1050 = -540, dy = 750-1150 = -400 → the angle is
-        // atan2(-400, -540) + 3.14 (the distance scale cancels).
-        let expected3 = (-400.0f32).atan2(-540.0) + 3.14;
+        // dx = 510-1060 = -550, dy = 750-1160 = -410 → the angle is
+        // atan2(-410, -550) + 3.14 (the distance scale cancels).
+        let expected3 = (-410.0f32).atan2(-550.0) + 3.14;
         assert!((n3.rotation - expected3).abs() < 1e-3, "{}", n3.rotation);
     }
 
@@ -553,9 +555,10 @@ mod tests {
         let sp = (shot.3 * shot.3 + shot.4 * shot.4).sqrt();
         assert!((sp - 9.0).abs() < 1e-3, "the 9 speed ({sp})");
         // The spawn = centre + velocity, exactly (:26203-26205). The
-        // shot aim uses FLOAT halves: player centre (1350, 750).
-        assert_eq!(shot.1, 1050.0 + shot.3, "centre.X + vx");
-        assert_eq!(shot.2, 1150.0 + shot.4, "centre.Y + vy");
+        // shot aim uses FLOAT halves: the 120x120 eye at (1000, 1100)
+        // centres at (1060, 1160); the player centre is (1350, 750).
+        assert_eq!(shot.1, 1060.0 + shot.3, "centre.X + vx");
+        assert_eq!(shot.2, 1160.0 + shot.4, "centre.Y + vy");
         // <0.5 (3999/8000): speed 10, damage 12.
         c.wof_life = 3999;
         let mut n2 = eye(1100.0);
