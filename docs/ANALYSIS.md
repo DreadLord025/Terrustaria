@@ -4005,14 +4005,19 @@ on the view centre). Unexplored tiles stay transparent.
 Behind the fullscreen map, `map_bg_index` ports
 `Main.DrawMapFullscreenBackground` (`Main.cs:56342-56444`) to pick one of the
 `Images/MapBG{index+1}` sheets (whitelisted in `assets.rs`), stretched over the
-screen with the sky tint. The ported-later branch order is kept, but only the
-zones this engine can evaluate are wired: the Lihzahrd wall test (WallID 87 =
-`LihzahrdBrickUnsafe`, index 13/`MapBG14`), the deepest layer, the underground
-wall chain (Hive 86/108, Granite 180/184, Marble 178/183, Spider 62/263), the
-surface chain (snow/desert/beach/forest/space) and snow/desert/rock. Branches
-whose zone we cannot evaluate take the unchanged `false` path and are **not**
-implemented: `ZoneDungeon`, `ZoneGlowshroom`, `ZoneCorrupt`, `ZoneCrimson`,
-`ZoneHallow`, `ZoneJungle`, `bloodMoon` (no doubling), `ZoneGraveyard`. Note that `Images/Map` (the wooden scroll frame) is
+screen with the sky tint. Every branch is wired to `Main.SceneMetrics` (the
+`Player.Zone*` copy, `Player.cs:16705-16713`): the Lihzahrd wall test (WallID 87
+= `LihzahrdBrickUnsafe`, index 13/`MapBG14`), the deepest layer, the dungeon
+branch (4), the underground wall chain (Hive 86/108, Granite 180/184, Marble
+178/183, Spider 62/263), the underground biome chain
+(glowshroom/corrupt/crimson/hallow with their snow/desert variants, then
+snow/jungle/desert, rock layer, cave default), and the surface chain
+(space/corrupt/crimson/hallow with desert variants, the `screenPosition` beach
+test, snow/jungle/desert, the blood-moon 25 with `color *= 2f`, graveyard 26).
+Snow/desert are the scan-count verdicts (`SnowTileCount`/`DesertSandTileCount`,
+E6-4); the old camera-centred `is_snow_biome`/`is_desert_biome` five-probe
+heuristics are gone, and the scan's snow set includes Snow Brick 148 (E6-5).
+Note that `Images/Map` (the wooden scroll frame) is
 97 % opaque with a near-black interior, so at the default `mapFullscreenScale`
 it covers the `MapBG` backdrop; the backdrop is only visible on screens where the
 frame is smaller than the screen.
@@ -4046,10 +4051,10 @@ F9, window close and the 10-minute autosave (`Main.cs:19757`:
 from `MapHelper`: no edge clearing
 (`ClearEdges`), no cloud/team-icon map extras (`DrawMap_GetMapObjectName` rows,
 pins), no `worldID` validation on load (seed + size are checked), the heat/snow
-`sceneSnowiness` input is fixed at 0 and `invisible_block` wall flags are not
-modelled (our 8-bit option byte cannot hold them). `MapBG`'s snow/desert branches
-use the shared camera-centred `is_snow_biome`/`is_desert_biome` heuristics rather
-than the player's `ZoneSnow`/`ZoneDesert` flags. The encoder closes a light run
+`sceneSnowiness` input is still fixed at 0 (E4-3; the Echo/Glow coating gates
+are live via `World.extras`, E4-1/E4-2). `MapBG`'s branches read the player's
+`SceneMetrics` zone flags (snow/desert from the scan counts; E6-5's Snow Brick
+148 is included). The encoder closes a light run
 that reaches a row's end with a full run (`num6 = 0`, `MapHelper.cs:3214-3225`,
 is written as the run's length), so the port's own decoder round-trips it; a
 byte-level vanilla `LoadMapVersion2` would misread that one case.

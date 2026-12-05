@@ -5194,8 +5194,13 @@ impl App {
                                         (camera.x / TILE_PX) as i32,
                                         (camera.y / TILE_PX) as i32,
                                     ));
-                                if let Some(bg) = map::map_bg_index(world, *camera, screen, player_tile)
-                                {
+                                if let Some(bg) = map::map_bg_index(
+                                    world,
+                                    &self.scene_metrics,
+                                    *camera,
+                                    screen,
+                                    player_tile,
+                                ) {
                                     let sky = [sky_tint[0], sky_tint[1], sky_tint[2], 1.0];
                                     map::draw_map_background(renderer, bg, screen, sky);
                                 }

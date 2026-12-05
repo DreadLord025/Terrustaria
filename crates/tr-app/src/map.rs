@@ -378,10 +378,13 @@ pub fn map_minimap_quad(
 /// `TextureAssets.MapBGs` index (`0` = `MapBG1`); `sky_tint` is true when the
 /// original tinted the backdrop with `Main.ColorOfTheSkies` (`Main.cs:56395`),
 /// i.e. the surface branch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapBg {
     pub index: i32,
     pub sky_tint: bool,
+    /// The C# surface arm's `color *= 2f` (`Main.cs:56431`): only the blood-moon
+    /// night multiplies the sky tint, everything else keeps 1.0.
+    pub color_scale: f32,
 }
 
 /// `Main.DrawMapFullscreenBackground` (`Main.cs:56342-56444`): which `MapBG`
@@ -393,10 +396,18 @@ pub struct MapBg {
 /// falls back to the view-centre tile when there is no player (`Main.player` is
 /// never null in vanilla, but our engine has `TR_NOPLAYER`).
 ///
+/// `metrics` is `Main.SceneMetrics`: the C# reads the `Player.Zone*` flags that
+/// `Player.cs:16705-16713` copies from the scan (`ZoneSnow`/`ZoneDesert`/
+/// `ZoneJungle`/`ZoneCorrupt`/`ZoneCrimson`/`ZoneHallow`/`ZoneGlowshroom`/
+/// `ZoneDungeon`/`ZoneGraveyard`/`ZoneRockLayerHeight`/`ZoneSkyHeight`). The old
+/// camera-centred five-probe heuristics (`biome.rs::is_snow_biome` /
+/// `is_desert_biome`) are gone — the scan counts decide, exactly like the C#.
+///
 /// Returns `None` for the vanilla early return
 /// (`!WorldGen.InWorld(playerTile, 10)`, `Main.cs:56347-56350`).
 pub fn map_bg_index(
     world: &World,
+    metrics: &tr_core::scene::SceneMetrics,
     camera: Vec2,
     screen: Vec2,
     player_center_tile: (i32, i32),
@@ -413,47 +424,54 @@ pub fn map_bg_index(
     let wall = t.wall;
     // `Main.screenPosition` is the camera top-left.
     let sp = camera - screen * 0.5;
-    let snow = crate::biome::is_snow_biome(world, camera);
-    let desert = crate::biome::is_desert_biome(world, camera);
+    // `Main.player[myPlayer].Zone*` (copied from `Main.SceneMetrics`,
+    // `Player.cs:16705-16713`). `ZoneSnow`/`ZoneDesert` are the scan-count
+    // verdicts (`SceneMetrics.cs:675-676`), not a tile probe.
+    let snow = metrics.zone_snow;
+    let desert = metrics.zone_desert;
     // `SceneMetrics.cs:669`: `TileCenter.Y <= Main.UnderworldLayer &&
     // TileCenter.Y > Main.rockLayer`, `Main.UnderworldLayer = maxTilesY - 200`.
-    let rock = ty > world.rock_layer as i32 && ty <= world.height - 200;
+    let rock = metrics.zone_rock_layer_height;
     // `SceneMetrics.cs:665`: `TileCenter.Y <= Main.worldSurface * 0.3499999940395355`
     // (i.e. `(double)0.35f`).
-    let sky = (ty as f64) <= world.world_surface * (0.35_f32 as f64);
+    let sky = metrics.zone_sky_height;
     // `Main.cs:56396`: `(int)((screenPosition.X + (float)(screenWidth / 2)) / 16f)`.
     // `screenWidth / 2` is **integer** division in C#.
     let num2 = ((sp.x + (screen.x as i32 / 2) as f32) / TILE_PX as f32) as i32;
     // `Main.cs:56413`: `(screenPosition.Y / 16f) < worldSurface + 10` and near an
-    // ocean edge.
+    // ocean edge. Note this is the camera/screen test, NOT `ZoneBeach`
+    // (`SceneMetrics.cs:691` is a different, player-centred `oceanDepths` probe).
     let beach = (sp.y as f64 / TILE_PX as f64) < world.world_surface + 10.0
         && (num2 < 380 || num2 > world.width - 380);
 
     let mut index = -1;
     // `color` stays `Color.White` in every branch except the surface one.
     let mut sky_tint = false;
+    // `color *= 2f` (`Main.cs:56431`, blood-moon surface arm).
+    let mut color_scale = 1.0f32;
     if sp.y > ((world.height - 232) * 16) as f32 {
         // `Main.cs:56352-56354`.
         index = 2;
-    } else if false {
-        // not simulated: ZoneDungeon (`Main.cs:56356`)
+    } else if metrics.zone_dungeon {
+        // `Main.cs:56356`: `Main.player[myPlayer].ZoneDungeon`.
         index = 4;
     } else if wall == 87 {
         // `Main.cs:56360-56362`.
         index = 13;
     } else if (sp.y as f64) > world.world_surface * TILE_PX as f64 {
-        // `Main.cs:56364-56388`.
+        // `Main.cs:56364-56388`: the underground wall/biome chain.
         index = match wall {
             86 | 108 => 15,  // `Main.cs:56368-56371`
             180 | 184 => 16, // `Main.cs:56372-56375`
             178 | 183 => 17, // `Main.cs:56376-56379`
             62 | 263 => 18,  // `Main.cs:56380-56383`
             _ => {
-                if false {
-                    // not simulated: ZoneGlowshroom (`Main.cs:56385`)
+                // `Main.cs:56385`: the nested ternary, in source priority:
+                // Glowshroom > Corrupt > Crimson > Hallow > Snow > Jungle >
+                // Desert > RockLayer(31) > cave default(1).
+                if metrics.enough_tiles_for_glowing_mushroom() {
                     20
-                } else if false {
-                    // not simulated: ZoneCorrupt
+                } else if metrics.zone_corrupt {
                     if desert {
                         39
                     } else if snow {
@@ -461,8 +479,7 @@ pub fn map_bg_index(
                     } else {
                         22
                     }
-                } else if false {
-                    // not simulated: ZoneCrimson
+                } else if metrics.zone_crimson {
                     if desert {
                         40
                     } else if snow {
@@ -470,8 +487,7 @@ pub fn map_bg_index(
                     } else {
                         23
                     }
-                } else if false {
-                    // not simulated: ZoneHallow
+                } else if metrics.zone_hallow {
                     if desert {
                         41
                     } else if snow {
@@ -481,8 +497,7 @@ pub fn map_bg_index(
                     }
                 } else if snow {
                     3
-                } else if false {
-                    // not simulated: ZoneJungle
+                } else if metrics.zone_jungle {
                     12
                 } else if desert {
                     14
@@ -493,8 +508,8 @@ pub fn map_bg_index(
                 }
             }
         };
-    } else if false {
-        // not simulated: ZoneGlowshroom (`Main.cs:56389-56391`)
+    } else if metrics.enough_tiles_for_glowing_mushroom() {
+        // `Main.cs:56389-56391`: `ZoneGlowshroom`.
         index = 19;
     } else {
         // `Main.cs:56393-56395`: the surface branch tints with
@@ -503,14 +518,14 @@ pub fn map_bg_index(
         if sky {
             // `Main.cs:56397-56399`: ZoneSkyHeight.
             index = 32;
-        } else if false {
-            // not simulated: ZoneCorrupt (`Main.cs:56401-56403`)
+        } else if metrics.zone_corrupt {
+            // `Main.cs:56401-56403`: corrupt, with the desert variant.
             index = if desert { 36 } else { 5 };
-        } else if false {
-            // not simulated: ZoneCrimson (`Main.cs:56405-56407`)
+        } else if metrics.zone_crimson {
+            // `Main.cs:56405-56407`: crimson, with the desert variant.
             index = if desert { 37 } else { 6 };
-        } else if false {
-            // not simulated: ZoneHallow (`Main.cs:56409-56411`)
+        } else if metrics.zone_hallow {
+            // `Main.cs:56409-56411`: hallow, with the desert variant.
             index = if desert { 38 } else { 7 };
         } else if beach {
             // `Main.cs:56413-56415`.
@@ -518,16 +533,18 @@ pub fn map_bg_index(
         } else if snow {
             // `Main.cs:56417-56419`.
             index = 11;
-        } else if false {
-            // not simulated: ZoneJungle (`Main.cs:56421-56423`)
+        } else if metrics.zone_jungle {
+            // `Main.cs:56421-56423`.
             index = 8;
         } else if desert {
             // `Main.cs:56425-56427`.
             index = 9;
-        } else if false {
-            // not simulated: bloodMoon (`Main.cs:56429-56432`: color *= 2; num = 25)
-        } else if false {
-            // not simulated: ZoneGraveyard (`Main.cs:56434-56436`)
+        } else if world.blood_moon {
+            // `Main.cs:56429-56432`: `color *= 2f; num = 25`.
+            color_scale = 2.0;
+            index = 25;
+        } else if metrics.zone_graveyard {
+            // `Main.cs:56434-56436`.
             index = 26;
         }
     }
@@ -535,6 +552,7 @@ pub fn map_bg_index(
     Some(MapBg {
         index: if index < 0 { 0 } else { index },
         sky_tint,
+        color_scale,
     })
 }
 
@@ -546,7 +564,18 @@ pub fn draw_map_background(r: &mut SpriteRenderer, bg: MapBg, screen: Vec2, sky:
     let Some(uv) = r.sheets.get(&name).copied() else {
         return;
     };
-    let color = if bg.sky_tint { sky } else { [1.0; 4] };
+    // `Main.cs:56431`'s `color *= 2f` (blood-moon surface arm) multiplies the
+    // sky tint; XNA's `Color * float` saturates every channel at 255.
+    let color = if bg.sky_tint {
+        [
+            (sky[0] * bg.color_scale).clamp(0.0, 1.0),
+            (sky[1] * bg.color_scale).clamp(0.0, 1.0),
+            (sky[2] * bg.color_scale).clamp(0.0, 1.0),
+            sky[3],
+        ]
+    } else {
+        [1.0; 4]
+    };
     r.push_map_back_sprite([0.0, 0.0], [screen.x, screen.y], uv, color);
 }
 
@@ -1626,6 +1655,7 @@ pub fn load_map_file(
 mod tests {
     use super::*;
     use tr_core::map::{color_table, read_map_prefix, MapTile};
+    use tr_core::scene::SceneMetrics;
 
     fn test_world() -> World {
         let mut w = World::new("Terrustaria".into(), 40, 40);
@@ -3164,23 +3194,30 @@ mod tests {
 
     // ---- Task 7: biome `MapBG` backdrop (`Main.DrawMapFullscreenBackground`) ----
 
+    /// A fresh all-false scan snapshot (every `Player.Zone*` false).
+    fn no_zone() -> SceneMetrics {
+        SceneMetrics::new()
+    }
+
     /// `Main.DrawMapFullscreenBackground` (`Main.cs:56347-56350`): the early return.
     #[test]
     fn bg_none_out_of_world() {
         // 4200x1200 -> `InWorld(..., 10)` needs 10 <= x < 4190, 10 <= y < 1190.
         let w = map_world();
+        let m = no_zone();
         let screen = Vec2::new(1600.0, 900.0);
-        assert!(map_bg_index(&w, Vec2::new(33600.0, 6000.0), screen, (5, 5)).is_none());
-        assert!(map_bg_index(&w, Vec2::new(33600.0, 6000.0), screen, (2100, 5)).is_none());
+        assert!(map_bg_index(&w, &m, Vec2::new(33600.0, 6000.0), screen, (5, 5)).is_none());
+        assert!(map_bg_index(&w, &m, Vec2::new(33600.0, 6000.0), screen, (2100, 5)).is_none());
     }
 
     /// `Main.cs:56352-56354`: `screenPosition.Y > (maxTilesY - 232) * 16`.
     #[test]
     fn bg_deepest_is_mapbg3() {
         let w = map_world();
+        let m = no_zone();
         let screen = Vec2::new(1600.0, 900.0);
         // sp.y = 15939 - 450 = 15489 > (1200 - 232) * 16 = 15488.
-        let bg = map_bg_index(&w, Vec2::new(33600.0, 15939.0), screen, (2100, 355)).unwrap();
+        let bg = map_bg_index(&w, &m, Vec2::new(33600.0, 15939.0), screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 2);
         assert!(!bg.sky_tint);
     }
@@ -3190,14 +3227,17 @@ mod tests {
     fn bg_lihzahrd_wall_is_mapbg14() {
         let mut w = map_world();
         w.tile_mut(2100, 355).unwrap().wall = 87;
+        let m = no_zone();
         let screen = Vec2::new(1600.0, 900.0);
         // sp.y = 2050 - 450 = 1600, above the deepest branch.
-        let bg = map_bg_index(&w, Vec2::new(33600.0, 2050.0), screen, (2100, 355)).unwrap();
+        let bg = map_bg_index(&w, &m, Vec2::new(33600.0, 2050.0), screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 13);
         assert!(!bg.sky_tint);
     }
 
-    /// `Main.cs:56364-56388`: the underground wall / biome chain.
+    /// `Main.cs:56364-56388`: the underground wall / biome chain. The zone
+    /// flags mirror `Player.Zone*` (`Player.cs:16705-16713`), copied from the
+    /// `SceneMetrics` scan — not a camera tile probe.
     #[test]
     fn bg_underground_chain() {
         let screen = Vec2::new(1600.0, 900.0);
@@ -3206,34 +3246,73 @@ mod tests {
         let mut w = map_world();
 
         // No biome, tile y 355 <= rockLayer 540 -> cave default (num 1).
-        let bg = map_bg_index(&w, cam, screen, (2100, 355)).unwrap();
+        let bg = map_bg_index(&w, &no_zone(), cam, screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 1);
         assert!(!bg.sky_tint);
 
         for (wall, want) in [(86u16, 15), (180, 16), (178, 17), (62, 18)] {
             w.tile_mut(2100, 355).unwrap().wall = wall;
-            let bg = map_bg_index(&w, cam, screen, (2100, 355)).unwrap();
+            let bg = map_bg_index(&w, &no_zone(), cam, screen, (2100, 355)).unwrap();
             assert_eq!(bg.index, want, "wall {wall}");
         }
         w.tile_mut(2100, 355).unwrap().wall = 0;
 
-        // Rock layer: 540 < 650 <= 1000 (height - 200).
-        let bg = map_bg_index(&w, cam, screen, (2100, 650)).unwrap();
+        // `ZoneRockLayerHeight` -> 31 (`Main.cs:56385`).
+        let mut m = no_zone();
+        m.zone_rock_layer_height = true;
+        let bg = map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 31);
         assert!(!bg.sky_tint);
 
-        // Snow biome at the surface of the camera column.
-        w.column_surface = vec![100; 4200];
-        w.tile_mut(2100, 100).unwrap().kind = 147;
-        let bg = map_bg_index(&w, cam, screen, (2100, 355)).unwrap();
-        assert_eq!(bg.index, 3);
-        assert!(!bg.sky_tint);
+        // `ZoneSnow` -> 3, `ZoneDesert` -> 14, `ZoneJungle` -> 12.
+        let mut m = no_zone();
+        m.zone_snow = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 3);
+        let mut m = no_zone();
+        m.zone_desert = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 14);
+        let mut m = no_zone();
+        m.zone_jungle = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 12);
 
-        // Desert biome.
-        w.tile_mut(2100, 100).unwrap().kind = 53;
-        let bg = map_bg_index(&w, cam, screen, (2100, 355)).unwrap();
-        assert_eq!(bg.index, 14);
-        assert!(!bg.sky_tint);
+        // `ZoneGlowshroom` is the top biome arm -> 20.
+        let mut m = no_zone();
+        m.mushroom_tile_count = 100; // `MushroomTileThreshold` (`SceneMetrics.cs:935`)
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 20);
+
+        // Corrupt: plain 22, snow 33, desert 39 (`Main.cs:56385`).
+        let mut m = no_zone();
+        m.zone_corrupt = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 22);
+        m.zone_snow = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 33);
+        m.zone_desert = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 39);
+
+        // Crimson: plain 23, snow 34, desert 40.
+        let mut m = no_zone();
+        m.zone_crimson = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 23);
+        m.zone_snow = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 34);
+        m.zone_desert = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 40);
+
+        // Hallow: plain 21, snow 35, desert 41.
+        let mut m = no_zone();
+        m.zone_hallow = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 21);
+        m.zone_snow = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 35);
+        m.zone_desert = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 41);
+
+        // `ZoneDungeon` outranks the whole chain (`Main.cs:56356`).
+        let mut m = no_zone();
+        m.zone_dungeon = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 4);
+
+        // The unprojected `Shape` branch is gone: no `false` arms remain.
     }
 
     /// `Main.cs:56393-56438`: the surface chain, all tinted with
@@ -3243,36 +3322,149 @@ mod tests {
         let screen = Vec2::new(1600.0, 900.0);
         // sp.y = 4850 - 450 = 4400 <= worldSurface * 16 = 4800.
         let cam = Vec2::new(33600.0, 4850.0);
+        let w = map_world();
 
         // Plain forest falls through every branch: the `MapBGs[0]` default.
-        let bg = map_bg_index(&map_world(), cam, screen, (2100, 355)).unwrap();
+        let bg = map_bg_index(&w, &no_zone(), cam, screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 0);
         assert!(bg.sky_tint);
 
-        let mut w = map_world();
-        w.column_surface = vec![100; 4200];
-
-        w.tile_mut(2100, 100).unwrap().kind = 53;
-        let bg = map_bg_index(&w, cam, screen, (2100, 355)).unwrap();
+        // `ZoneDesert` -> 9 (`Main.cs:56425-56427`).
+        let mut m = no_zone();
+        m.zone_desert = true;
+        let bg = map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 9);
         assert!(bg.sky_tint);
 
-        w.tile_mut(2100, 100).unwrap().kind = 147;
-        let bg = map_bg_index(&w, cam, screen, (2100, 355)).unwrap();
+        // `ZoneSnow` -> 11 (`Main.cs:56417-56419`).
+        let mut m = no_zone();
+        m.zone_snow = true;
+        let bg = map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 11);
         assert!(bg.sky_tint);
 
+        // `ZoneJungle` -> 8 (`Main.cs:56421-56423`).
+        let mut m = no_zone();
+        m.zone_jungle = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 8);
+
         // Beach: sp.x = 4800 - 800 = 4000, num2 = (4000 + 800) / 16 = 300 < 380.
-        let bg = map_bg_index(&map_world(), Vec2::new(4800.0, 4850.0), screen, (2100, 355))
+        // This is the C# `screenPosition`/`num2` test (`Main.cs:56413`), not
+        // `ZoneBeach` (a player-centred `oceanDepths` probe).
+        let bg = map_bg_index(&w, &no_zone(), Vec2::new(4800.0, 4850.0), screen, (2100, 355))
             .unwrap();
         assert_eq!(bg.index, 10);
         assert!(bg.sky_tint);
+        // The right edge: num2 = (61600 + 800) / 16 = 3900 > 4200 - 380 = 3820.
+        let bg = map_bg_index(&w, &no_zone(), Vec2::new(62400.0, 4850.0), screen, (2100, 355))
+            .unwrap();
+        assert_eq!(bg.index, 10);
 
-        // Space: the player-centre tile is above `worldSurface * 0.35` = 105.
-        let w = map_world();
-        let bg = map_bg_index(&w, cam, screen, (2100, 50)).unwrap();
+        // `ZoneSkyHeight` -> 32 (`Main.cs:56397-56399`).
+        let mut m = no_zone();
+        m.zone_sky_height = true;
+        let bg = map_bg_index(&w, &m, cam, screen, (2100, 50)).unwrap();
         assert_eq!(bg.index, 32);
         assert!(bg.sky_tint);
+
+        // Corrupt/Crimson/Hallow surface arms (desert variants 36/37/38).
+        for (corrupt, crimson, hallow, plain, desert) in [
+            (true, false, false, 5, 36),
+            (false, true, false, 6, 37),
+            (false, false, true, 7, 38),
+        ] {
+            let mut m = no_zone();
+            m.zone_corrupt = corrupt;
+            m.zone_crimson = crimson;
+            m.zone_hallow = hallow;
+            assert_eq!(
+                map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index,
+                plain
+            );
+            m.zone_desert = true;
+            assert_eq!(
+                map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index,
+                desert
+            );
+        }
+
+        // `ZoneGlowshroom` before the surface chain -> 19 (`Main.cs:56389-56391`).
+        let mut m = no_zone();
+        m.mushroom_tile_count = 100;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 19);
+
+        // `Main.bloodMoon` -> 25 with `color *= 2f` (`Main.cs:56429-56432`).
+        let mut bm = map_world();
+        bm.blood_moon = true;
+        let bg = map_bg_index(&bm, &no_zone(), cam, screen, (2100, 355)).unwrap();
+        assert_eq!(bg.index, 25);
+        assert!(bg.sky_tint);
+        assert_eq!(bg.color_scale, 2.0);
+
+        // `ZoneGraveyard` is the last surface arm -> 26 (`Main.cs:56434-56436`).
+        let mut m = no_zone();
+        m.zone_graveyard = true;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 26);
+    }
+
+    /// E6-4/E6-5 numeric: the `SceneMetrics` scan counts — not a camera
+    /// probe — decide the snow/desert bands. Snow needs
+    /// `SnowTileCount >= 1500` (300 on skyblock); the C# set is
+    /// `147+148+161+162+164+163+200` (`SceneMetrics.cs:597`), so tile 148
+    /// (Snow Brick) MUST count (the old `is_snow_biome` list omitted it).
+    /// Desert needs `max(0, SandTileCount - OceanSandTileCount) >= 1500`
+    /// (`SceneMetrics.cs:658`/`:675-676`, `:930-934`).
+    #[test]
+    fn bg_snow_and_desert_bands_read_the_scan_counts() {
+        let w = map_world(); // worldSurface 300, rockLayer 540.
+        let screen = Vec2::new(1600.0, 900.0);
+        // sp.y = 4400 (surface) / 4801 (underground, > 4800).
+        let surface_cam = Vec2::new(33600.0, 4850.0);
+        let under_cam = Vec2::new(33600.0, 5251.0);
+        let at = |m: &SceneMetrics, cam: Vec2| {
+            map_bg_index(&w, m, cam, screen, (2100, 355)).unwrap().index
+        };
+
+        // 1500 Snow Brick tiles (kind 148) -> ZoneSnow.
+        let mut m = SceneMetrics::new();
+        m.tile_center = (2100, 355);
+        m.tile_counts[148] = 1500;
+        m.aggregate_tile_counts();
+        m.calculate_zones(300.0, 1000, 540.0, 4200, 1200, false, false);
+        assert_eq!(m.snow_tile_count, 1500, "tile 148 is in SnowTileCount");
+        assert!(m.zone_snow);
+        assert_eq!(at(&m, surface_cam), 11, "surface snow");
+        assert_eq!(at(&m, under_cam), 3, "underground snow");
+
+        // 1499 -> no snow band; the forest default returns.
+        let mut m = SceneMetrics::new();
+        m.tile_center = (2100, 355);
+        m.tile_counts[148] = 1499;
+        m.aggregate_tile_counts();
+        m.calculate_zones(300.0, 1000, 540.0, 4200, 1200, false, false);
+        assert!(!m.zone_snow);
+        assert_eq!(at(&m, surface_cam), 0);
+        assert_eq!(at(&m, under_cam), 1);
+
+        // 1500 sand tiles (kind 53) -> ZoneDesert (inland centre).
+        let mut m = SceneMetrics::new();
+        m.tile_center = (2100, 355);
+        m.tile_counts[53] = 1500;
+        m.aggregate_tile_counts();
+        m.calculate_zones(300.0, 1000, 540.0, 4200, 1200, false, false);
+        assert_eq!(m.desert_sand_tile_count, 1500);
+        assert!(m.zone_desert);
+        assert_eq!(at(&m, surface_cam), 9, "surface desert");
+        assert_eq!(at(&m, under_cam), 14, "underground desert");
+
+        // 1499 -> no desert band.
+        let mut m = SceneMetrics::new();
+        m.tile_center = (2100, 355);
+        m.tile_counts[53] = 1499;
+        m.aggregate_tile_counts();
+        m.calculate_zones(300.0, 1000, 540.0, 4200, 1200, false, false);
+        assert!(!m.zone_desert);
+        assert_eq!(at(&m, surface_cam), 0);
     }
 
     // ---- Task 8: fullscreen player head icon (`Main.cs:55931-55954`) ----

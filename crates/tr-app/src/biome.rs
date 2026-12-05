@@ -1,9 +1,8 @@
 //! Biome probes and the background/water style state machines that follow the
 //! camera: `Main.CalculateWaterStyle` and the `DrawBG` style/alpha transitions.
 
-use glam::Vec2;
 use tr_core::scene::SceneMetrics;
-use tr_core::{TILE_PX, World};
+use tr_core::World;
 
 /// `Main.CalculateWaterStyle(ignoreFountains: true)` (`Main.cs:57388-57454`):
 /// the `Misc/water_*` style index for the biome the scene scan sees. 0 is the
@@ -112,43 +111,6 @@ fn calculate_water_style_impl(
             0
         }
     }
-}
-
-/// NOTE (E6): the water path no longer uses these probes — it reads
-/// `Main.bgStyle` + the `SceneMetrics` zone flags (the C#
-/// `Main.CalculateWaterStyle`, `Main.cs:57388-57454`). The map's
-/// `map_bg_index` (E4) still calls the two below; replacing them there is an
-/// E4 change with its own tests. Kept here so this branch stays within E6.
-/// Sand at the surface away from the beaches marks the inland desert.
-pub(crate) fn is_desert_biome(world: &World, camera: Vec2) -> bool {
-    let cam_tile = (camera.x / TILE_PX) as i32;
-    if cam_tile < 220 || cam_tile > world.width - 220 {
-        return false;
-    }
-    for dx in [-16, -8, 0, 8, 16] {
-        let x = cam_tile + dx;
-        let top = world.surface_of(x);
-        if let Some(t) = world.tile(x, top) {
-            if t.kind == 53 {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-pub(crate) fn is_snow_biome(world: &World, camera: Vec2) -> bool {
-    let cam_tile = (camera.x / TILE_PX) as i32;
-    for dx in [-16, -8, 0, 8, 16] {
-        let x = cam_tile + dx;
-        let top = world.surface_of(x);
-        if let Some(t) = world.tile(x, top) {
-            if matches!(t.kind, 147 | 161 | 162 | 163 | 164 | 200) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// `Main.DrawBG_HandleBackgroundTransition` plus the `bgDelay` branch of
