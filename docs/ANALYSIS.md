@@ -1980,12 +1980,26 @@ squash `2.0 - Next(5)*0.1`) with `GrowLivingTree_CanPlaceLeaves`
 `WorldGen.cs:28865-29133`: 3-wide air, wall 244 lining, the drift every 6 rows,
 the shell, the patch tunnels).
 
-- Ground/anchor gates: the ground must be dirt/grass/stone or ore
-  (`WorldGen.cs:28004-28010` вЂ” sand is excluded, so beaches reject), the
-  anchor cell must be inactive, `j >= 150`, and вЂ” replacing the vanilla's
-  `j >= worldSurface в†’ continue` scan gate (`WorldGen.cs:15549`), which does
-  not translate to this port's terrain-vs-`world_surface` offset вЂ” the anchor
-  cell and its ground must be free of liquid.
+- Ground/anchor gates (A4-2/A4-3): the anchor scan is the C# form — from
+  row 5 down to the first active tile, bounded by `worldSurface`, requiring
+  `type == 0` (dirt) and `j > 150`; the anchor band is
+  `Next(380, maxTilesX - 380)`. `GrowLivingTree` then requires
+  `SolidTile(i, j+1)` and the exact ground whitelist `{0, 2, 1, 40}` or
+  `TileID.Sets.Ore` — sand (53) is rejected. The clearance scan starts at
+  row 5 and a patch tree's whitelist includes 383/384.
+- Trunk/branch/canopy (A4-6/A4-7): the trunk loop keeps the C#'s
+  `num9/num10` taper counters (the stop is those, not the row edges); the
+  side branches move EITHER vertically (`Next(10) == 0`) or horizontally
+  per step, and the thicken blob records the leaf centre at the current
+  cell; the upper trunk pushes `(num20, num21)` with `array7 = false` every
+  row and its branch endpoints with `array7 = true`; the second radius draw
+  `Next(6, 12) + width` fires only for `array7`.
+- Hollow passage (A4-8/A4-9): the six-row drift is `Next(3)` → −1/0/+1
+  moving BOTH `minl` and `minr`; `Next(15, 31)` is drawn every row for the
+  Underworld stop; the horizontal-tunnel countdown is seeded once
+  (`Next(5, 16)`), decremented per six-row block, and re-armed with
+  `Next(5, 21)`/`Next(2, 11)` from the real `GrowLivingTree_HorizontalTunnel`
+  return; the tunnel scans/carves and spends its door `Next(3)` draws.
 - Living wood/leaf rendering is plain-tile: `Tiles_191`'s transparent gaps +
   `tile_hides_wall`'s opacity check let wall 244 show through the bark (the
   `TileID.Sets.DrawsWalls[191]` effect), and the hollow is real geometry (air
@@ -2005,11 +2019,11 @@ the shell, the patch tunnels).
 - Not ported: the hollow room's furniture (door style 7, chair style 5, the
   Living Loom, the buried Living Wood Chest вЂ” `TileObjectData`, M1.4-TO), the
   leaf-pile decorations (tiles 187/185 with `PlaceTile` frame tables), the
-  passage floor platforms (tile 19 style 23), the horizontal-tunnel doors, the
-  secret-seed/remix variants and `PaintTheLivingTrees`.
-- Determinism: the pass draws from the worldgen xorshift in the vanilla draw
-  order; the unit test `living_trees_generate_for_seed` asserts the 191/192/
-  wall-244 counts for seed 1.
+  passage floor platforms (tile 19 style 23) and the tunnel doors' frame
+  data (the door TILE KIND is written so the neighbour veto/count matches).
+  The secret-seed/remix tree-shape arms remain the flag-gated subset.
+- Determinism: the pass draws from the per-pass Knuth `UnifiedRandom` in the
+  vanilla draw order; the unit tests replay the width/branch/canopy ledgers.
 
 ## Rain and weather
 
@@ -16190,18 +16204,24 @@ The micro-biome decorators over the finished world:
   no inventories yet. Still compact against `HouseBuilder.Place`: no
   `AgeRoom` wall-aging pass (the C#'s underground planked walls are dithered
   clear), the platform row is the room width, no per-style furniture.
-- **The desert campsites** (`CampsiteBiome`, `:9-55`): the disc of the
-  radius `Next(6, 10)` with the solid-count gate (the solid cells within 5
-  of the total), the tent tiles (196 + `Next(4)`) replacing the sand
-  family {53, 396, 397, 404}.
-- **The jungle spike pits** (`SpikePitBiome`, `:10-57`): the shrinking
-  stone circles offset down (the C#'s 4+4+4 circle walk with the blotch
-  modifiers), the carved hollows вЂ” the spike tile placement is the
-  follow-up (the jungle spikes = the wiring trap family).
-- **The sword shrines** (`EnchantedSwordBiome`, `:19-113`): the 1-wide
-  shaft down from the surface into the buried 7Г—5 chamber with the sword
-  tile (197 вЂ” the C#'s sword sprite tile; the breakable item drop = the
-  follow-up).
+- **The desert campsites** (`CampsiteBiome`, `:9-69`, A4-14): the
+  `Circle(10)` total-vs-solid gate, `Next(6,10)` radius + `Next(1,5)` blotch
+  scale, `CanPlace`, the 3+radius dungeon/container/226/237 veto, the
+  biome-dependent wall `type`, `Shapes.Slime(num)` + `Blotches(num2,num2,num2,1,1.0)`
+  (sand 53 → sandstone 397, walls), the downward find and the tent/plant/
+  chest frame tail on the raw `Next() % 10` gates.
+- **The jungle spike pits** (`SpikePitBiome`, `:8-56`, A4-15): the
+  `Down(100)` solid find, the 8×1 tile gate, the four `Next(8,10)`,
+  `Next(6,7)` and `Next(4,5)` circles with `Blotches(3)`, the shape
+  subtraction, the `CanPlace(bounds,2)` and the two spike-rim passes
+  (touching-air + touching-tile then the checkerboard).
+- **The sword shrines** (`EnchantedSwordBiome`, `:19-113`, A4-16): the
+  50×50 `{0,1}` scan, the 55-tile depth + solid-area find, the no-sand
+  check, the `NextDouble` radius, two `CanPlace` rects, the
+  `Slime(20,num5,1.0)`+`Blotches(2,0.4)` chamber, `Mound(14,14)`, the inner
+  outline, the water fill, walls 68/vines 382, the 1/3 entrance shaft and
+  the real/fake sword gate (`ChanceOfRealSword` = 1.0 from the embedded
+  config, but the `NextDouble` is still drawn).
 - **The living mahogany trees** (`MahoganyTreeBiome`, `:11-92` вЂ” S1-K-2
   wave A, 2026-11-18): the faithful port of the Micro Biomes pass's
   mahogany block (`WorldGen.cs:21105-21123`) вЂ” the `LivingTreeCount`
@@ -20194,15 +20214,20 @@ aiStyle map: **425/429 ride aiStyle 3 (the walker) and 423 rides aiStyle
 `HoneyPatchBiome` (`HoneyPatchBiome.cs:9-83`) rides the hive pass: every
 placed hive rolls `Next(5)` patch points on the 30-90 px ring around its
 centre and each runs the full `Place` вЂ” the origin gate, the down-80 find,
-the 15-disc scan (75 % mud/hive + 2 hive tiles), the 8-disc solid gate
-(20+), the important-location scan and the four generation steps
-(the radial-dithered 229 fill, the honey pocket with the liquid kind 2,
-the mud rim, the honey cap). The port's structure map is the caller's
-`protected` rect list (the same neighbour-rect idiom the cave houses
-document). `CorruptionPitBiome` is never instantiated in the decompile вЂ”
-its `Place` is dead code, so no pass is ported for it (audited, not
-ported). Both world hashes re-pinned: a classic world's hives now carry
-their pockets.
+the `Circle(15)` scan (75 % mud/hive + 2 hive tiles), the `Circle(8)` solid
+gate (20+), the important-location scan and the four generation steps:
+`Circle(8)` + `RadialDither(0,10)` + `IsSolid` (229), `Circle(4,3)` +
+`Blotches()` + `IsSolid` + `ClearTile` + `RectangleMask(-6,6,0,3)` +
+`SetLiquid(2)` (the pocket data), the inner-outline mud rim (59) and the
+`Expand(1)` honey cap. A4-11/A4-12 (the Euclidean 15/8 discs and the ad-hoc
+cleared ellipse) are replaced by the real `Shapes` row walks and the
+two-`NextDouble` `Modifiers.Blotches`. The `Next(5)` patch count is drawn
+unconditionally and only then zeroed by `extraLiquid` (A4-13).
+The port's structure map is the caller's `protected` rect list (the same
+neighbour-rect idiom the cave houses document). `CorruptionPitBiome` is never
+instantiated in the decompile вЂ” its `Place` is dead code, so no pass is ported
+for it (audited, not ported). Both world hashes re-pinned: a classic world's
+hives now carry their pockets.
 
 
 

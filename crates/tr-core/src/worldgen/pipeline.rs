@@ -3370,10 +3370,18 @@ fn step_gem_caves(
     world: &mut World,
     _gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:17430`: `!Skyblock.denyAllGeneration && !WorldGen.notTheBees`.
+    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
+        || opts
+            .flags
+            .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+    {
+        return;
+    }
     let mut rng = streams.pass_rng();
     spider_gem_moss::pass_gem_caves(world, &mut rng, world.rock_layer, world.world_surface);
 }
@@ -3386,10 +3394,26 @@ fn step_moss(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:17474`: `!denyAllGeneration && !worldIsFrozen &&
+    // (!notTheBees || remix || dontStarve)`.
+    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::WORLD_IS_FROZEN)
+        || (opts
+            .flags
+            .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+            && !opts.flags.contains(crate::seeds::SeedFlags::REMIX)
+            && !opts
+                .flags
+                .contains(crate::seeds::SeedFlags::DONT_STARVE))
+    {
+        return;
+    }
     let (rock_layer, water_line, lava_line) = (world.rock_layer, gv.water_line, gv.lava_line);
     let hell_top = gv.layers().hell_top;
     let mut rng = streams.pass_rng();
@@ -4423,10 +4447,11 @@ fn step_life_crystals(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+    if skyblock_deny_some_generation(opts) {
         return;
     }
     let layers = *gv.layers();
+    let skyblock = opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK);
     let mana_arm = opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
@@ -4440,6 +4465,7 @@ fn step_life_crystals(
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
         opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
         mana_arm,
+        skyblock,
         &mut streams.pass_rng(),
     );
 }

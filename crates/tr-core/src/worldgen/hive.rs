@@ -414,14 +414,20 @@ pub(crate) fn place_hive(
     } else if remix {
         num2 += rng.range(2, 5);
     }
-    let (mut cx, mut cy) = (ox as f64, oy as f64);
+    let mut chain_start = (ox as f64, oy as f64);
     let mut ends: Vec<(i32, i32)> = Vec::new();
     for _ in 0..num2 {
         let num3 = rng.range(2, 5);
+        // `HiveBiome.cs:44-50`: EVERY step of the chain starts from the
+        // ORIGINAL chain start `vector2D` (only the last return lands in
+        // `vector2D2`), so the steps are not joined into one walk.
+        let start = (chain_start.0 as i32, chain_start.1 as i32);
+        let mut end = chain_start;
         for _ in 0..num3 {
-            (cx, cy) = create_hive_tunnel(world, cx as i32, cy as i32, rng, drunk, remix, surface);
+            end = create_hive_tunnel(world, start.0, start.1, rng, drunk, remix, surface);
         }
-        ends.push((cx as i32, cy as i32));
+        chain_start = end;
+        ends.push((end.0 as i32, end.1 as i32));
     }
     // `:55`: FrameOutAllHiveContents — the 225/86 framing sweep; the
     // post-pipeline frame_world/frame_walls seam carries it (module doc).
@@ -447,15 +453,17 @@ pub(crate) fn place_hive(
         }
     }
     // `:85`: the stand at the LAST chain's end (the C# `vector2D`).
-    create_stand_for_larva(world, anchors, cx, cy);
+    create_stand_for_larva(world, anchors, chain_start.0, chain_start.1);
     // `:86-99`: the drunk seed's extra stand — 1000 tries, >10 away,
     // inactive with the hive wall 86.
     if drunk {
         for _ in 0..1000 {
-            let x3 = cx + rng.range(-50, 51) as f64;
-            let y3 = cy + rng.range(-50, 51) as f64;
+            let x3 = chain_start.0 + rng.range(-50, 51) as f64;
+            let y3 = chain_start.1 + rng.range(-50, 51) as f64;
             let (ix, iy) = (x3 as i32, y3 as i32);
-            let dist = ((cx - x3) * (cx - x3) + (cy - y3) * (cy - y3)).sqrt();
+            let dist = ((chain_start.0 - x3) * (chain_start.0 - x3)
+                + (chain_start.1 - y3) * (chain_start.1 - y3))
+                .sqrt();
             if in_world_fluff(world, ix, iy, 0)
                 && dist > 10.0
                 && world

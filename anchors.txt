@@ -3219,3 +3219,19 @@ crates/tr-core/src/gore.rs|fn collision_sheet_size|J8-4 - gore sticky/907-909/sa
 crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Update Lighting.AddLight tail (type 16/17 channel tweaks, sheet-centre anchor) feeds EntityLights
 crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
 crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32
+crates/tr-core/src/worldgen/living_trees.rs|fn clouds_near|A4-2/A4-3 - living-tree anchor scan is the dirt-only C# form over Next(380, width-380), clearance starts at row 5 and patches accept 383/384
+crates/tr-core/src/worldgen/living_trees.rs|let mut canopies|A4-6/A4-7 - living-tree branch walk (vertical OR horizontal) and the round/flattened canopy split with the array7-only second radius
+crates/tr-core/src/worldgen/living_trees.rs|num9 = rng.range(5, 16)|A4-8/A4-9 - hollow passage drift both directions, per-row Next(15,31) Underworld stop, one-shot tunnel countdown and the real HorizontalTunnel return
+crates/tr-core/src/worldgen/hive.rs|let mut chain_start|A4-10 - hive tunnel chains restart every step from the chain origin (HiveBiome.cs:44-50)
+crates/tr-core/src/worldgen/mini_biomes.rs|fn blotches|A4-11..A4-16 - MicroBiome Shapes.Circle/Slime/Mound and Modifiers.Blotches RNG for campsite/spike/sword/honey
+crates/tr-core/src/worldgen/mini_biomes.rs|let mut want = rng.range(0, 5)|A4-13 - extraLiquid zeroes the honey-patch count AFTER the unconditional Next(5) draw
+crates/tr-core/src/worldgen/crystals.rs|fn is_tile_nearby|A7-1/A7-2/A7-3 - skyblock crystals run when denySomeGeneration is false, with budget 10 and the 50-tile spacing veto
+crates/tr-core/src/worldgen/pipeline.rs|fn step_gem_caves|A7-11 - Gem Caves skipped on Not The Bees
+crates/tr-core/src/worldgen/pipeline.rs|fn step_moss|A7-12 - Moss skipped on frozen and Not The Bees (unless remix/dontStarve)
+crates/tr-core/src/worldgen/ocean.rs|column_half|A8-1/A8-2 - ocean-cave anchor burns Next(55,95) first; the stalactite column uses the UNSCALED num14
+crates/tr-core/src/worldgen/ocean.rs|rng.chance(5);|A8-3/A8-6/A8-9 - palm ||true lean, cactus worldgen slope skip, drunk cactus density cap
+crates/tr-core/src/worldgen/ocean.rs|num4 + 18|A8-4 - oasis plants write the 3x2 bottom row (frameY + 18)
+crates/tr-core/src/worldgen/ocean.rs|rng.range(0, 3)) as i16|A8-5 - beach shell frameX is Next(3), not a second RollRandomSeaShellStyle
+crates/tr-core/src/worldgen/water_chests.rs|let mut main = next_from_list|A8-7 - extraLiquid water chests draw the 5-list then the 6-list
+crates/tr-core/src/worldgen/starter_npcs.rs|let _ = rng.next_u32();|A7-16 - town NPC names consume the getNewNPCName + profile pair and keep the second word
+crates/tr-app/src/app/mod.rs|2147483647.0|A7-18 - name index resolves floor(raw/2147483647*count), not raw % count

@@ -56,6 +56,7 @@
 use super::structures::place_chest;
 use crate::tile::{FLAG_ACTIVE, Tile};
 use crate::world::World;
+use std::collections::BTreeSet;
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — the same fold the
 /// `evil` pass's copy carries (out-of-bounds reads as solid, no
@@ -95,6 +96,143 @@ fn put(world: &mut World, x: i32, y: i32, kind: u16) {
     t.flags |= FLAG_ACTIVE;
     t.liquid = 0;
     t.set_slope(0);
+}
+
+/// `Shapes.Circle` (`Shapes.cs:9-50`): the row walk — for each row the
+/// half-width is `min(hr, (int)sqrt((hr+1)^2 - ((hr/vr)*(dy))^2))`.
+fn for_circle(mut f: impl FnMut(i32, i32), ox: i32, oy: i32, hr: i32, vr: i32) {
+    let num = (hr + 1) * (hr + 1);
+    for y in (oy - vr)..=(oy + vr) {
+        let t = (hr as f64) / (vr as f64) * ((y - oy) as f64);
+        let hw = hr.min(((num as f64) - t * t).sqrt() as i32);
+        for x in (ox - hw)..=(ox + hw) {
+            f(x, y);
+        }
+    }
+}
+
+/// `Shapes.Slime` (`Shapes.cs:92-144`): the top half down to the origin, then
+/// the squashed lower cap.
+fn for_slime(
+    mut f: impl FnMut(i32, i32),
+    ox: i32,
+    oy: i32,
+    radius: i32,
+    x_scale: f64,
+    y_scale: f64,
+) {
+    let num = radius as f64;
+    let num2 = (radius + 1) * (radius + 1);
+    for y in (oy - (num * y_scale) as i32)..=oy {
+        let t = ((y - oy) as f64) / y_scale;
+        let hw = ((radius as f64 * x_scale)
+            .min(x_scale * ((num2 as f64) - t * t).sqrt())) as i32;
+        for x in (ox - hw)..=(ox + hw) {
+            f(x, y);
+        }
+    }
+    for y in (oy + 1)..=(oy + (num * y_scale * 0.5) as i32 - 1) {
+        let t = ((y - oy) as f64) * (2.0 / y_scale);
+        let hw = ((radius as f64 * x_scale)
+            .min(x_scale * ((num2 as f64) - t * t).sqrt())) as i32;
+        for x in (ox - hw)..=(ox + hw) {
+            f(x, y);
+        }
+    }
+}
+
+/// `Shapes.Mound` (`Shapes.cs:200-229`): the half-ellipse from the origin up.
+fn for_mound(mut f: impl FnMut(i32, i32), ox: i32, oy: i32, half_width: i32, height: i32) {
+    let num = half_width as f64;
+    for i in -half_width..=half_width {
+        let n = (height as f64)
+            .min((-((height + 1) as f64) / (num * num)) * ((i as f64) + num) * ((i as f64) - num));
+        let n = n as i32;
+        for j in 0..n {
+            f(ox + i, oy - j);
+        }
+    }
+}
+
+/// `Modifiers.Blotches` (`Modifiers.cs:87-124`): two `NextDouble` per cell,
+/// then — when blotted — the four `Next` blob offsets. The callback receives
+/// every resulting cell (the `Output`/chain target).
+#[allow(clippy::too_many_arguments)]
+fn blotches(
+    rng: &mut crate::worldgen::Rng,
+    x: i32,
+    y: i32,
+    min_x: i32,
+    min_y: i32,
+    max_x: i32,
+    max_y: i32,
+    chance: f64,
+    mut f: impl FnMut(i32, i32),
+) {
+    rng.next_f64();
+    if rng.next_f64() < chance {
+        let i0 = rng.range(1 - min_x, 1);
+        let i1 = rng.range(0, max_x);
+        let j0 = rng.range(1 - min_y, 1);
+        let j1 = rng.range(0, max_y);
+        for i in i0..=i1 {
+            for j in j0..=j1 {
+                f(x + i, y + j);
+            }
+        }
+    } else {
+        f(x, y);
+    }
+}
+
+/// `Modifiers.IsTouching(true, kind)` — any of the 8 neighbours is active
+/// with `kind`.
+fn touching_kind(world: &World, x: i32, y: i32, diagonals: bool, kinds: &[u16]) -> bool {
+    for (dx, dy) in neighbour_dirs(diagonals) {
+        if world
+            .tile(x + dx, y + dy)
+            .is_some_and(|t| t.active() && kinds.contains(&t.kind))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// `Modifiers.IsTouchingAir(useDiagonals)`.
+fn touching_air(world: &World, x: i32, y: i32, diagonals: bool) -> bool {
+    neighbour_dirs(diagonals)
+        .iter()
+        .any(|(dx, dy)| world.tile(x + dx, y + dy).is_none_or(|t| !t.active()))
+}
+
+fn neighbour_dirs(diagonals: bool) -> &'static [(i32, i32)] {
+    const EDGE: [(i32, i32); 4] = [(0, -1), (1, 0), (-1, 0), (0, 1)];
+    const DIAG: [(i32, i32); 8] = [
+        (0, -1),
+        (1, 0),
+        (-1, 0),
+        (0, 1),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+    ];
+    if diagonals {
+        &DIAG
+    } else {
+        &EDGE
+    }
+}
+
+/// `Main.tileDungeon` (`Main.cs:7992-7997`).
+const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
+
+fn set_liquid(world: &mut World, x: i32, y: i32, kind: crate::tile::LiquidKind, value: u8) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.set_liquid_kind(kind);
+        t.liquid = value;
+    }
 }
 
 /// M5-SEED-2 `SecretSeed.GenerateBiggerAbandonedHouses`
@@ -267,55 +405,170 @@ pub(crate) fn pass_cave_houses(
     placed
 }
 
-/// `CampsiteBiome` (`:9-55`): the desert campsite — the disc of the radius
-/// `Next(6, 10)` replacing the sand family {53, 396, 397, 404} with the
-/// tent tiles (196 + `Next(4)`), gated by the solid-count check.
+/// `CampsiteBiome.Place` (`CampsiteBiome.cs:9-69`): the desert campsite — the
+/// `Circle(10)` total/solid gate, `Next(6,10)` radius + `Next(1,5)` blotch
+/// scale, the 9-tile container/dungeon veto, the biome-dependent wall `type`,
+/// the `Slime`+`Blotches` body (sand 53 → sandstone 397, walls), the downward
+/// find and the tent/plant/chest frame tail. The pass-level origin loop is the
+/// A6 candidate model; the body below is the A4-14 port.
 pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
     let count = 4 + rng.range(0, 4) as i32;
     let mut placed = 0u32;
     for _ in 0..count {
         let x = rng.range(100, world.width - 100);
-        let y = rng.range(world.world_surface as i32, (world.world_surface as i32 + 60).min(world.height - 60));
-        // The disc solid-count gate (`:11-17`): the solid cells must be
-        // within 5 of the total.
-        let mut solid = 0;
-        let mut total = 0;
-        for dx in -10..=10 {
-            for dy in -10..=10 {
-                total += 1;
-                if active_at(world, x + dx, y + dy) {
-                    solid += 1;
-                }
-            }
+        let y = rng.range(
+            world.world_surface as i32,
+            (world.world_surface as i32 + 60).min(world.height - 60),
+        );
+        if place_campsite(world, x, y, rng) {
+            placed += 1;
         }
-        if solid < total - 5 {
-            continue;
-        }
-        let radius = rng.range(6, 10);
-        let tent = 196 + rng.range(0, 4) as u16;
-        for dx in -radius..=radius {
-            for dy in -radius..=radius {
-                let px = x + dx;
-                let py = y + dy;
-                let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                if dist > radius as f32 {
-                    continue;
-                }
-                if let Some(t) = world.tile(px, py) {
-                    if t.active() && matches!(t.kind, 53 | 396 | 397 | 404) {
-                        put(world, px, py, tent);
-                    }
-                }
-            }
-        }
-        placed += 1;
     }
     placed
 }
 
-/// `SpikePitBiome` (`:10-57`): the jungle stone pit — the shrinking
-/// circle blobs offset down (the C#'s 4+4+4 circle walk); the spike tile
-/// placement is the follow-up.
+/// The body of `CampsiteBiome.Place` for one candidate origin.
+fn place_campsite(world: &mut World, ox: i32, oy: i32, rng: &mut super::Rng) -> bool {
+    // `:11-17`: `Circle(10)` scanner (total = obj2, solid = obj).
+    let mut total = 0i32;
+    let mut solid = 0i32;
+    for_circle(
+        |x, y| {
+            total += 1;
+            if solid_or_sloped(world, x, y) {
+                solid += 1;
+            }
+        },
+        ox,
+        oy,
+        10,
+        10,
+    );
+    if solid < total - 5 {
+        return false;
+    }
+    let num = rng.range(6, 10);
+    let num2 = rng.range(1, 5);
+    if !can_place_rect(world, &[], ox - num, oy - num, num * 2, num * 2) {
+        return false;
+    }
+    // `:23-35`: the 3+radius container/dungeon veto.
+    let num3 = num + 3;
+    for x in (ox - num3)..=(ox + num3) {
+        for y in (oy - num3)..=(oy + num3) {
+            if world.tile(x, y).is_some_and(|t| {
+                t.active()
+                    && (TILE_DUNGEON.contains(&t.kind)
+                        || crate::tiledata::SET_IS_A_CONTAINER.has(t.kind)
+                        || t.kind == 226
+                        || t.kind == 237)
+            }) {
+                return false;
+            }
+        }
+    }
+    // `:36-66`: the wall `type` arms (the default is a wall family, not the
+    // tent tile the old port painted).
+    let mut wall_type = 196 + rng.range(0, 4) as u16;
+    for x in (ox - num)..=(ox + num) {
+        for y in (oy - num)..=(oy + num) {
+            if let Some(t) = world.tile(x, y) {
+                if t.active() {
+                    match t.kind {
+                        53 | 396 | 397 | 404 => wall_type = 171,
+                        161 | 147 => wall_type = 40,
+                        60 => wall_type = 204 + rng.range(0, 4) as u16,
+                        367 => wall_type = 178,
+                        368 => wall_type = 180,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    // `:67-69`: the `Slime(num)` + `Blotches(num2,num2,num2,1,1.0)` body.
+    let mut shape: Vec<(i32, i32)> = Vec::new();
+    for_slime(
+        |x, y| {
+            blotches(
+                rng,
+                x,
+                y,
+                num2,
+                num2,
+                num2,
+                1,
+                1.0,
+                |bx, by| {
+                    shape.push((bx, by));
+                    // `Offset(0,-2)` then the tile/wall actions.
+                    if world
+                        .tile(bx, by - 2)
+                        .is_some_and(|t| t.active() && t.kind == 53)
+                    {
+                        // `Actions.SetTile(397)` clears everything but the
+                        // wiring/actuator bits, then writes the type.
+                        if let Some(t) = world.tile_mut(bx, by - 2) {
+                            *t = crate::tile::Tile::default();
+                            t.kind = 397;
+                            t.flags = FLAG_ACTIVE;
+                        }
+                    }
+                    if world.tile(bx, by - 2).is_some_and(|t| t.wall == 0) {
+                        if let Some(t) = world.tile_mut(bx, by - 2) {
+                            t.wall = wall_type;
+                        }
+                    }
+                },
+            );
+        },
+        ox,
+        oy,
+        num,
+        1.0,
+        1.0,
+    );
+    // The second `ModShapes.All(data)` sweep (no offset): clear, drain, wall.
+    for &(x, y) in &shape {
+        clear_tile_keep(world, x, y);
+        set_liquid(world, x, y, crate::tile::LiquidKind::Water, 0);
+        if world.tile(x, y).is_some_and(|t| t.wall == 0) {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.wall = wall_type;
+            }
+        }
+    }
+    // `:70-73`: `Searches.Down(10)` for solid.
+    let Some(result_y) = find_down_solid(world, ox, oy, 10) else {
+        return false;
+    };
+    let num4 = result_y - 1;
+    // `:74-119`: the tent / plant / chest decoration tail.
+    let flag = rng.next() % 2 == 0;
+    if rng.next() % 10 != 0 {
+        let num5 = rng.range(1, 4);
+        let num6 = if flag { 4 } else { -(num / 2) };
+        for m in 0..num5 {
+            let num7 = rng.range(1, 3);
+            for n in 0..num7 {
+                put(world, ox + num6 - m, num4 - n, 332);
+            }
+        }
+    }
+    let num8 = (num - 3) * if flag { -1 } else { 1 };
+    if rng.next() % 10 != 0 {
+        put(world, ox + num8, num4, 186);
+    }
+    if rng.next() % 10 != 0 {
+        put(world, ox, num4, 215);
+    }
+    true
+}
+
+/// `SpikePitBiome.Place` (`SpikePitBiome.cs:8-56`): the jungle stone pit — the
+/// 4+4+4 `Circle`+`Blotches(3)` shape walk, the shape subtraction, the spike
+/// rim. The pass-level origin loop is the A6 candidate model; the body below
+/// is the A4-15 port.
 pub(crate) fn pass_spike_pits(
     world: &mut World,
     spans: &super::biomes::BiomeSpans,
@@ -337,59 +590,377 @@ pub(crate) fn pass_spike_pits(
         let cx_hi = (spans.jungle_end - 20).max(cx_lo + 1);
         let cx = rng.range(cx_lo, cx_hi);
         let cy = rng.range(y_lo, y_hi);
-        // The 4 shrinking circles offset down (the pit walls).
-        let mut r0 = rng.range(8, 10);
-        for step in 0..4 {
-            let r = r0 + step;
-            let oy = 5 * step + 5;
-            for dx in -r..=r {
-                for dy in -r..=r {
-                    let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                    if dist <= r as f32 {
-                        put(world, cx + dx, cy + oy + dy, 1);
-                    }
+        if place_spike_pit(world, cx, cy, rock_layer, rng) {
+            placed += 1;
+        }
+    }
+    placed
+}
+
+fn place_spike_pit(
+    world: &mut World,
+    ox: i32,
+    oy: i32,
+    rock_layer: f64,
+    rng: &mut super::Rng,
+) -> bool {
+    let _ = rock_layer;
+    // `:11-14`: the origin-solid/wall-3 veto and the `Searches.Down(100)`.
+    if solid_tile(world, ox, oy) && world.tile(ox, oy).is_some_and(|t| t.wall == 3) {
+        return false;
+    }
+    let Some(oy) = find_down_solid(world, ox, oy, 100) else {
+        return false;
+    };
+    let num: u16 = if world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES) {
+        225
+    } else {
+        1
+    };
+    // `:16-23`: the 8×1 gate 4 tiles left of the origin, scanned down 5.
+    let mut gate = false;
+    for y in oy..oy + 5 {
+        let mut all = true;
+        for x in (ox - 4)..(ox + 4) {
+            if !world.tile(x, y).is_some_and(|t| t.active() && t.kind == num) {
+                all = false;
+            }
+        }
+        if all {
+            gate = true;
+            break;
+        }
+    }
+    if !gate {
+        return false;
+    }
+    // `:24-42`: the three 4-step circle+blotch shapes.
+    let mut shape1: BTreeSet<(i32, i32)> = BTreeSet::new();
+    let mut shape2: BTreeSet<(i32, i32)> = BTreeSet::new();
+    let mut shape3: BTreeSet<(i32, i32)> = BTreeSet::new();
+    for i in 0..4 {
+        let r = rng.range(8, 10) + i;
+        for_circle(
+            |x, y| {
+                blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
+                    shape1.insert((bx, by));
+                });
+            },
+            ox,
+            oy + 5 * i + 5,
+            r,
+            r,
+        );
+    }
+    for i in 0..4 {
+        let r = rng.range(6, 7) + i;
+        for_circle(
+            |x, y| {
+                blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
+                    shape2.insert((bx, by));
+                });
+            },
+            ox,
+            oy + 2 * i + 12,
+            r,
+            r,
+        );
+    }
+    for k in 0..4 {
+        let r = rng.range(4, 5) + k / 2;
+        for_circle(
+            |x, y| {
+                blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
+                    shape3.insert((bx, by));
+                });
+            },
+            ox,
+            oy + (7.5 * k as f64) as i32 - 10,
+            r,
+            r,
+        );
+    }
+    let shape4_orig = shape2.clone();
+    // `shapeData2.Subtract(shapeData3)` then `shapeData4.Subtract(shapeData2)`.
+    for p in &shape3 {
+        shape2.remove(p);
+    }
+    let mut shape4: BTreeSet<(i32, i32)> = shape4_orig;
+    for p in &shape2 {
+        shape4.remove(p);
+    }
+    // `ShapeData.GetBounds(origin, shape1, shape3)`.
+    let mut minx = i32::MAX;
+    let mut miny = i32::MAX;
+    let mut maxx = i32::MIN;
+    let mut maxy = i32::MIN;
+    for &(x, y) in shape1.iter().chain(shape3.iter()) {
+        minx = minx.min(x);
+        miny = miny.min(y);
+        maxx = maxx.max(x);
+        maxy = maxy.max(y);
+    }
+    if !can_place_rect(
+        world,
+        &[],
+        ox + minx - 2,
+        oy + miny - 2,
+        maxx - minx + 4,
+        maxy - miny + 4,
+    ) {
+        return false;
+    }
+    // `:46-47`: set the pit stone, clear the inner shape.
+    for &(x, y) in &shape1 {
+        put(world, ox + x, oy + y, num);
+    }
+    for &(x, y) in &shape3 {
+        clear_tile_keep(world, ox + x, oy + y);
+    }
+    // `:48-53`: the spike rim, twice (the checkerboard pass second).
+    let spike_cells: Vec<(i32, i32)> = shape4.iter().copied().collect();
+    for &(x, y) in &spike_cells {
+        let (px, py) = (ox + x, oy + y);
+        if touching_air(world, px, py, true) && touching_kind(world, px, py, true, &[num]) {
+            put(world, px, py, 48);
+        }
+    }
+    for &(x, y) in &spike_cells {
+        let (px, py) = (ox + x, oy + y);
+        if px % 2 == 0
+            && py % 2 == 0
+            && touching_air(world, px, py, true)
+            && touching_kind(world, px, py, false, &[48])
+        {
+            put(world, px, py, 48);
+        }
+    }
+    true
+}
+
+/// `EnchantedSwordBiome.Place` (`EnchantedSwordBiome.cs:19-113`): the 50×50
+/// dirt/stone scan, the 55-tile depth + solid-area find, the no-sand check,
+/// the `Slime(20,NextDouble*0.5+0.8)` chamber with `Blotches(2,0.4)` and the
+/// `Mound(14,14)` floor, the inner outline, the liquid fill, the vines and the
+/// entrance/shaft plus the real/fake sword gate. The pass-level origin loop is
+/// the A6 candidate model; the body below is the A4-16 port.
+pub(crate) fn pass_sword_shrines(
+    world: &mut World,
+    surface: &[i32],
+    rock_layer: f64,
+    desert: (i32, i32),
+    rng: &mut super::Rng,
+) -> u32 {
+    let _ = rock_layer;
+    let count = 2 + rng.range(0, 3) as i32;
+    let mut placed = 0u32;
+    for _ in 0..count {
+        let x = rng.range(100, world.width - 100);
+        // The A6 origin model keeps the desert band out; the C# body's own
+        // 50×50 `{0,1}` scan below is the real gate.
+        if x >= desert.0 && x < desert.1 {
+            continue;
+        }
+        // `:21-24`: the 50×50 scan (>1250 of tiles 0/1).
+        let mut dirt = 0;
+        for px in (x - 25)..(x + 25) {
+            for py in (surface[x as usize] - 25)..(surface[x as usize] + 25) {
+                if world
+                    .tile(px, py)
+                    .is_some_and(|t| t.active() && matches!(t.kind, 0 | 1))
+                {
+                    dirt += 1;
                 }
             }
-            r0 -= 1;
         }
-        // The pit hollow: the inner circles carved.
-        let mut r1 = rng.range(6, 7);
-        for step in 0..4 {
-            let r = r1 + step;
-            let oy = 2 * step + 12;
-            for dx in -r..=r {
-                for dy in -r..=r {
-                    let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                    if dist <= r as f32 {
-                        clear(world, cx + dx, cy + oy + dy, super::biomes::WALL_JUNGLE);
-                    }
+        if dirt < 1250 {
+            continue;
+        }
+        let origin_y = surface[x as usize] + 20;
+        if origin_y <= 55 {
+            continue;
+        }
+        // `:26-50`: `Searches.Up(num3)` for the first 1×num4 area with no
+        // solid cell; `result.Y` must clear 55.
+        let num3 = origin_y - 55;
+        let num4 = num3.min(50);
+        let mut result_y = None;
+        for i in 0..num3 {
+            let y = origin_y - i;
+            let mut any_solid = false;
+            for k in 0..num4 {
+                if is_solid_cond(world, x, y + k) {
+                    any_solid = true;
                 }
             }
-            r1 -= 1;
+            if !any_solid {
+                result_y = Some(y);
+                break;
+            }
         }
-        // The spikes (48) on the inner rim touching the air (`:53-55`: the
-        // IsTouchingAir cells, the checkerboard 2 spacing).
-        for dx in -r1..=r1 {
-            for dy in -r1..=r1 {
-                let px = cx + dx;
-                let py = cy + 12 + dy;
-                if (dx + dy) % 2 != 0 {
-                    continue;
+        let Some(mut result_y) = result_y else {
+            continue;
+        };
+        if result_y <= 55 {
+            continue;
+        }
+        // `:51-57`: the no-sand check (`Searches.Up` for type 53).
+        let dist = origin_y - result_y;
+        let mut sand = false;
+        for i in 0..dist {
+            if world
+                .tile(x, origin_y - i)
+                .is_some_and(|t| t.active() && t.kind == 53)
+            {
+                sand = true;
+                break;
+            }
+        }
+        if sand {
+            continue;
+        }
+        result_y += 50;
+        let point = (x, origin_y + 20);
+        let point2 = (x, origin_y + 30);
+        // `:65-84`: the two CanPlace rectangles (21/467 invalidated).
+        let num5 = 0.8 + rng.next_f64() * 0.5;
+        let rect1 = (
+            point.0 - (20.0 * num5) as i32,
+            point.1 - 20,
+            (40.0 * num5) as i32,
+            40,
+        );
+        if !can_place_shrine(world, rect1.0, rect1.1, rect1.2, rect1.3, 0) {
+            continue;
+        }
+        let rect2 = (x, result_y + 10, 1, origin_y - result_y - 9);
+        if !can_place_shrine(world, rect2.0, rect2.1, rect2.2, rect2.3, 2) {
+            continue;
+        }
+        // `:89-90`: `Slime(20, num5, 1.0)` + `Blotches(2, 0.4)` → ClearTile.
+        let mut shape: BTreeSet<(i32, i32)> = BTreeSet::new();
+        for_slime(
+            |sx, sy| {
+                blotches(rng, sx, sy, 2, 2, 2, 2, 0.4, |bx, by| {
+                    shape.insert((bx - point.0, by - point.1));
+                    clear_tile_keep(world, bx, by);
+                });
+            },
+            point.0,
+            point.1,
+            20,
+            num5,
+            1.0,
+        );
+        // `:91-92`: `Mound(14,14)` + `Blotches(2,1,0.8)` → SetTile(0).
+        let mut shape2: BTreeSet<(i32, i32)> = BTreeSet::new();
+        for_mound(
+            |sx, sy| {
+                blotches(rng, sx, sy, 2, 1, 2, 1, 0.8, |bx, by| {
+                    put(world, bx, by, 0);
+                    shape2.insert((bx - point2.0, by - point2.1));
+                });
+            },
+            point2.0,
+            point2.1,
+            14,
+            14,
+        );
+        // `:93`: `shapeData.Subtract(shapeData2, point, point2)`.
+        for &(sx, sy) in &shape2 {
+            shape.remove(&(point2.0 - point.0 + sx, point2.1 - point.1 + sy));
+        }
+        // `:94`: the inner outline → tile 2.
+        let outline: Vec<(i32, i32)> = shape
+            .iter()
+            .copied()
+            .filter(|&(sx, sy)| {
+                neighbour_dirs(true)
+                    .iter()
+                    .any(|(dx, dy)| !shape.contains(&(sx + dx, sy + dy)))
+            })
+            .collect();
+        for (sx, sy) in outline {
+            put(world, point.0 + sx, point.1 + sy, 2);
+        }
+        // `:95`: the water fill inside the -40..40 × 0..40 mask.
+        for &(sx, sy) in &shape {
+            let (px, py) = (point.0 + sx, point.1 + sy);
+            if (-40..=40).contains(&sx)
+                && (0..=40).contains(&sy)
+                && world.tile(px, py).is_none_or(|t| !t.active())
+            {
+                set_liquid(world, px, py, crate::tile::LiquidKind::Water, 255);
+            }
+        }
+        // `:96`: `PlaceWall(68)` then `OnlyTiles(2)`, `Offset(0,1)",
+        // `ActionVines(3,5,382)`.
+        for &(sx, sy) in &shape {
+            let (px, py) = (point.0 + sx, point.1 + sy);
+            if let Some(t) = world.tile_mut(px, py) {
+                t.wall = 68;
+            }
+            if world.tile(px, py).is_some_and(|t| t.active() && t.kind == 2) {
+                let len = rng.range(3, 6);
+                let mut i = 0;
+                while i < len && world.tile(px, py + 1 + i).is_none_or(|t| !t.active()) {
+                    put(world, px, py + 1 + i, 382);
+                    i += 1;
                 }
-                if active_at(world, px, py) {
-                    continue;
-                }
-                // The cell touches the pit's stone (the wall or the floor).
-                let touching = [
-                    (px - 1, py),
-                    (px + 1, py),
-                    (px, py - 1),
-                    (px, py + 1),
-                ]
-                .iter()
-                .any(|(nx, ny)| active_at(world, *nx, *ny));
-                if touching {
-                    put(world, px, py, 48);
+            }
+        }
+        // `:97-106`: the 1-in-3 entrance shaft.
+        if rng.next_f64() <= 0.3333333
+            || world
+                .seeds
+                .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        {
+            let mut data: BTreeSet<(i32, i32)> = BTreeSet::new();
+            for yy in (result_y + 10)..=origin_y {
+                blotches(rng, x, yy, 2, 2, 2, 2, 0.2, |bx, by| {
+                    if world.tile(bx, by).is_some_and(|t| t.active()) {
+                        if world
+                            .tile(bx, by)
+                            .is_some_and(|t| matches!(t.kind, 191 | 192))
+                        {
+                            return;
+                        }
+                    }
+                    clear_tile_keep(world, bx, by);
+                    data.insert((bx - x, by - (result_y + 10)));
+                    // `Expand(1)` + `OnlyTiles(53)` + `SetTile(397)`.
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            if world
+                                .tile(bx + dx, by + dy)
+                                .is_some_and(|t| t.active() && t.kind == 53)
+                            {
+                                put(world, bx + dx, by + dy, 397);
+                                data.insert((bx + dx - x, by + dy - (result_y + 10)));
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        // `:107-114`: the real/fake sword gate (the config is 1.0, but the
+        // draw is mandatory).
+        if rng.next_f64() <= 1.0 {
+            put(world, point2.0, point2.1 - 15, 187);
+        } else {
+            put(world, point2.0, point2.1 - 15, 186);
+        }
+        // `:115-116`: `shape2` offset up twice, only tile 2, `ActionGrass`.
+        for &(sx, sy) in &shape2 {
+            let px = point2.0 + sx;
+            let mut py = point2.1 + sy - 1;
+            if world.tile(px, py).is_some_and(|t| t.active() && t.kind == 2) {
+                py -= 1;
+                if world.tile(px, py).is_none_or(|t| !t.active())
+                    && world.tile(px, py - 1).is_none_or(|t| !t.active())
+                {
+                    let grass = if rng.chance(2) { 3 } else { 73 };
+                    put(world, px, py, grass);
                 }
             }
         }
@@ -398,60 +969,31 @@ pub(crate) fn pass_spike_pits(
     placed
 }
 
-/// `EnchantedSwordBiome` (`:19-113`): the sword shrine — the 1-wide shaft
-/// down from the surface into the buried chamber with the sword tile (197,
-/// the C#'s sword sprite tile; the breakable item drop = the follow-up).
-pub(crate) fn pass_sword_shrines(
-    world: &mut World,
-    surface: &[i32],
-    rock_layer: f64,
-    desert: (i32, i32),
-    rng: &mut super::Rng,
-) -> u32 {
-    let count = 2 + rng.range(0, 3) as i32;
-    let mut placed = 0u32;
-    for _ in 0..count {
-        let x = rng.range(100, world.width - 100);
-        // The desert band skips (the C#'s tile-scan gate `:24-30` requires
-        // 1250 of the tiles 0/1 in the 50×50 box — the desert's sand 53
-        // fails it, so the shrines never generate there).
-        if x >= desert.0 && x < desert.1 {
-            continue;
-        }
-        // The depth gate (`:32-38`): the origin 55+ tiles under the
-        // surface.
-        let ground = surface[x as usize];
-        if ground < 55 {
-            continue;
-        }
-        let shaft_top = ground - rng.range(10, 30);
-        // The 1-wide shaft down to the chamber.
-        let depth = rng.range(8, 14);
-        let chamber_y = shaft_top + depth;
-        if chamber_y as f64 > rock_layer + 200.0 {
-            continue;
-        }
-        for py in shaft_top..chamber_y {
-            clear(world, x, py, 0);
-        }
-        // The chamber: the 7×5 hollow with the stone frame.
-        for px in (x - 3)..=(x + 3) {
-            for py in chamber_y..(chamber_y + 5) {
-                if px == x - 3 || px == x + 3 || py == chamber_y + 4 {
-                    put(world, px, py, 1);
-                } else {
-                    clear(world, px, py, 0);
+/// `StructureMap.CanPlace(area, validTiles, padding)` for the sword shrine:
+/// `TileID.Sets.GeneralPlacementTiles` with 21/467 invalidated.
+fn can_place_shrine(world: &World, x: i32, y: i32, w: i32, h: i32, padding: i32) -> bool {
+    let (x, y, w, h) = (
+        x - padding,
+        y - padding,
+        w + padding * 2,
+        h + padding * 2,
+    );
+    if x < 0 || y < 0 || x + w > world.width - 1 || y + h > world.height - 1 {
+        return false;
+    }
+    for px in x..x + w {
+        for py in y..y + h {
+            if let Some(t) = world.tile(px, py) {
+                if t.active()
+                    && (!crate::tiledata::SET_GENERAL_PLACEMENT_TILES.has(t.kind)
+                        || matches!(t.kind, 21 | 467))
+                {
+                    return false;
                 }
             }
         }
-        // The sword tile in the chamber's centre (`:100-108`): the
-        // `ChanceOfRealSword` config value is 1.0 — the real sword tile 187
-        // always (the break drops the Enchanted Sword item 989); the fake
-        // tile 186 arm is dead with this config.
-        put(world, x, chamber_y + 2, 187);
-        placed += 1;
     }
-    placed
+    true
 }
 
 /// `HoneyPatchBiome.Place` (`HoneyPatchBiome.cs:9-58`): the honey pocket
@@ -488,46 +1030,48 @@ pub(crate) fn place_honey_patch(
         Some(y) => (ox, y + 2),
         None => return false,
     };
-    // `:19-25`: the 15-disc scan — the solids, the mud/hive count and the
+    // `:19-25`: the 15-circle scan — the solids, the mud/hive count and the
     // hive count; the gates are 75 % and 2+.
-    let (mut solid, mut mud_hive, mut hive) = (0i32, 0i32, 0i32);
-    for dx in -15..=15 {
-        for dy in -15..=15 {
-            if (dx * dx + dy * dy) as f32 > 225.0 {
-                continue;
-            }
-            if !active_at(world, px + dx, py + dy) {
-                continue;
+    let mut solid = 0i32;
+    let mut mud_hive = 0i32;
+    let mut hive = 0i32;
+    for_circle(
+        |x, y| {
+            if !solid_or_sloped(world, x, y) {
+                return;
             }
             solid += 1;
-            match world.tile(px + dx, py + dy).map(|t| t.kind) {
+            match world.tile(x, y).map(|t| t.kind) {
                 Some(59) | Some(60) => mud_hive += 1,
                 _ => {}
             }
-            if world.tile(px + dx, py + dy).map(|t| t.kind) == Some(60) {
+            if world.tile(x, y).map(|t| t.kind) == Some(60) {
                 hive += 1;
             }
-        }
-    }
+        },
+        px,
+        py,
+        15,
+        15,
+    );
     // The C# gate is `obj2 / obj >= 0.75 && obj3 >= 2` — the hive count
-    // (the 60 tiles) must clear 2. A solid-mud disc without hive blocks
-    // would pass the ratio but fail the count, so the test's world seeds a
-    // 60-tile core.
+    // (the 60 tiles) must clear 2.
     if (mud_hive * 4) < (solid * 3) || hive < 2 {
         return false;
     }
-    // `:26-31`: the 8-disc solid gate (20+).
+    // `:26-31`: the 8-circle solid gate (20+).
     let mut solid8 = 0i32;
-    for dx in -8..=8 {
-        for dy in -8..=8 {
-            if (dx * dx + dy * dy) as f32 > 64.0 {
-                continue;
-            }
-            if active_at(world, px + dx, py + dy) {
+    for_circle(
+        |x, y| {
+            if solid_or_sloped(world, x, y) {
                 solid8 += 1;
             }
-        }
-    }
+        },
+        px,
+        py,
+        8,
+        8,
+    );
     if solid8 < 20 {
         return false;
     }
@@ -558,79 +1102,76 @@ pub(crate) fn place_honey_patch(
             }
         }
     }
-    // `:37`: the radial-dither honey fill over the 15-disc (the inner-
-    // weighted pass — `NextDouble > dist/10` keeps the rim sparse).
-    for dx in -15..=15 {
-        for dy in -15..=15 {
-            let dist = ((dx * dx + dy * dy) as f32).sqrt();
-            if dist > 15.0 {
-                continue;
+    // `:37`: `Circle(8)` + `RadialDither(0,10)` + `IsSolid` + `SetTile(229)`.
+    for_circle(
+        |x, y| {
+            let dx = (x - px) as f64;
+            let dy = (y - py) as f64;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let dither = (dist / 10.0).clamp(0.0, 1.0);
+            if rng.next_f64() > dither && solid_or_sloped(world, x, y) {
+                put(world, x, y, 229);
             }
-            if !solid_tile(world, px + dx, py + dy) {
-                continue;
-            }
-            let dither = (dist as f64 / 10.0).clamp(0.0, 1.0);
-            if rng.next_f64() <= dither {
-                continue;
-            }
-            put(world, px + dx, py + dy, 229);
-        }
-    }
-    // `:38-41`: the inner pocket — the blotched 3×4 clear with the honey
-    // liquid, captured as the shape the rim and the cap read.
-    let mut pocket: Vec<(i32, i32)> = Vec::new();
-    for dx in -6..=6 {
-        for dy in 0..=3 {
-            let dist = ((dx * dx + dy * dy * 9) as f32).sqrt();
-            if dist > 4.0 {
-                continue;
-            }
-            if rng.chance(3) {
-                continue;
-            }
-            pocket.push((px + dx, py + dy));
-            clear(world, px + dx, py + dy, 0);
-            let i = world.index(px + dx, py + dy);
-            world.tiles[i].liquid = 255;
-            world.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Honey);
-        }
-    }
-    // `:42-44`: the mud rim — the pocket's inner outline one tile below.
-    for &(cx, cy) in &pocket {
-        let outline = [
-            (cx - 1, cy),
-            (cx + 1, cy),
-            (cx, cy - 1),
-            (cx, cy + 1),
-        ]
-        .iter()
-        .any(|(nx, ny)| world.tile(*nx, *ny).is_some_and(|t| !t.active()));
-        if !outline {
+        },
+        px,
+        py,
+        8,
+        8,
+    );
+    // `:38-41`: `Circle(4,3)` + `Blotches()` + `IsSolid` + `ClearTile` +
+    // `RectangleMask(-6,6,0,3)` (the pocket data) + `SetLiquid(2)`.
+    let mut pocket: BTreeSet<(i32, i32)> = BTreeSet::new();
+    for_circle(
+        |x, y| {
+            blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
+                if !solid_or_sloped(world, bx, by) {
+                    return;
+                }
+                clear_tile_keep(world, bx, by);
+                if (-6..=6).contains(&(bx - px)) && (0..=3).contains(&(by - py)) {
+                    pocket.insert((bx - px, by - py));
+                }
+                set_liquid(world, bx, by, crate::tile::LiquidKind::Honey, 255);
+            });
+        },
+        px,
+        py,
+        4,
+        3,
+    );
+    // `:42-44`: `new Point(px,py+1)`, `InnerOutline(data)`, `IsEmpty`,
+    // `RectangleMask(-6,6,1,3)`, `SetTile(59)`.
+    for &(dx, dy) in &pocket {
+        let is_outline = neighbour_dirs(true)
+            .iter()
+            .any(|(ox, oy)| !pocket.contains(&(dx + ox, dy + oy)));
+        if !is_outline {
             continue;
         }
-        let py2 = cy + 1;
-        if !(1..=3).contains(&(py2 - py)) {
+        let (tx, ty) = (px + dx, py + 1 + dy);
+        // RectangleMask y in 1..=3 relative to the (px, py+1) origin.
+        if !(1..=3).contains(&dy) {
             continue;
         }
-        if world.tile(cx, py2).is_some_and(|t| !t.active()) {
-            put(world, cx, py2, 59);
+        if world.tile(tx, ty).is_some_and(|t| !t.active()) {
+            put(world, tx, ty, 59);
         }
     }
-    // `:45-47`: the honey cap — the pocket expanded by 1, below the patch
-    // height, not solid and not holding honey.
+    // `:45-47`: `All(data)` (origin px,py), `Expand(1)`, `IsBelowHeight(py)`,
+    // `IsNotSolid`, `NoLiquid(2)`, `SetTile(229)`.
     for &(cx, cy) in &pocket {
         for ex in -1..=1 {
             for ey in -1..=1 {
-                let (tx, ty) = (cx + ex, cy + ey);
-                if ty > py {
+                let (tx, ty) = (px + cx + ex, py + cy + ey);
+                if ty < py {
                     continue;
                 }
-                if world.tile(tx, ty).is_some_and(|t| t.active()) {
+                if solid_or_sloped(world, tx, ty) {
                     continue;
                 }
-                if world.tile(tx, ty).map(|t| t.liquid) == Some(255)
-                    && world.tile(tx, ty).map(|t| t.liquid_kind()) == Some(crate::tile::LiquidKind::Honey)
-                {
+                if world.tile(tx, ty).is_some_and(|t| {
+                    t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Honey
+                }) {
                     continue;
                 }
                 put(world, tx, ty, 229);
@@ -1436,21 +1977,23 @@ pub(crate) fn place_honey_patches_around(
     protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> u32 {
-    let want = if world
+    // `WorldGen.cs:15954-15958`: the `Next(5)` is drawn UNCONDITIONALLY,
+    // then the `extraLiquid` seed zeroes it (the old port skipped the draw).
+    let mut want = rng.range(0, 5);
+    if world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::EXTRA_LIQUID)
     {
-        0
-    } else {
-        rng.range(0, 5)
-    };
+        want = 0;
+    }
     let mut placed = 0u32;
     let mut guard = 10000;
     let mut done = 0;
     while done < want && guard > 0 {
         guard -= 1;
         let dist = rng.next_f64() * 60.0 + 30.0;
-        let ang = rng.next_f64() * std::f64::consts::TAU;
+        // `WorldGen.cs:15964`: the float32-then-double 2π.
+        let ang = rng.next_f64() * 6.2831854820251465;
         let px = cx + (ang.cos() * dist) as i32;
         let py = cy + (ang.sin() * dist) as i32;
         if px <= 50 || px >= world.width - 50 {

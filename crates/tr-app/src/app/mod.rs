@@ -2488,7 +2488,12 @@ fn starter_npc_name(net_id: u16, roll: u32) -> String {
     if size == 0 {
         return String::new();
     }
-    crate::lang::random_from_category(category, (roll % size as u32) as usize)
+    // `LanguageManager.cs:419` + `UnifiedRandom.cs:134-141`:
+    // `Next(count) = (int)(Sample() * count)` where
+    // `Sample() = InternalSample * 4.656612875245797E-10`, i.e.
+    // `floor(raw / 2147483647 * count)` — NOT `raw % count` (A7-18).
+    let idx = ((roll as f64 / 2147483647.0) * size as f64) as usize;
+    crate::lang::random_from_category(category, idx.min(size - 1))
 }
 
 /// One `Player.inventory` record from the `.plr` (`Player.cs:55340-55362`):
@@ -5696,10 +5701,10 @@ impl App {
                 // The port folds `NPC.direction` into `facing`
                 // (`npc.rs:1803-1806`).
                 npc.facing = rec.direction;
-                // Every starter spawn is homeless (`homeless = true` in
-                // every arm); the home tile rides the record for the
-                // look-for-home tick.
-                npc.home = None;
+                // Every starter spawn is homeless (`homeless = true`), but the
+                // C# still writes homeTileX/Y — keep it as the fallback the
+                // look-for-home tick reads (A7-19).
+                npc.home = Some((rec.home_x, rec.home_y));
                 npc.given_name = if !rec.given_name_key.is_empty() {
                     crate::lang::text(rec.given_name_key)
                 } else {

@@ -157,20 +157,25 @@ fn living_tree_exclusion(world: &World) -> i32 {
 pub(crate) fn plant_living_trees(
     world: &mut World,
     rng: &mut Rng,
-    surface: &[i32],
+    _surface: &[i32],
     left_beach_end: i32,
     right_beach_start: i32,
-    desert: (i32, i32),
+    _desert: (i32, i32),
 ) {
     let count = living_tree_count(world, rng);
     let exclusion = living_tree_exclusion(world);
     #[cfg(test)]
     let mut placed_trees = 0u32;
     let half = world.width / 2;
-    // The anchor span stays valid on sub-vanilla worlds: the vanilla minimum
-    // is 4200 wide, so `leftBeachEnd > rightBeachStart` (the 512 pin worlds)
-    // is a degenerate case vanilla never sees — order the span, don't panic.
-    let (anchor_lo, anchor_hi) = if left_beach_end <= right_beach_start {
+    // `WorldGen.cs:15532`: the vanilla anchor is
+    // `genRand.Next(WorldGen.beachDistance, Main.maxTilesX - WorldGen.beachDistance)`
+    // with `beachDistance = 380` — NOT the actual beach-end anchors (those are
+    // only used to place the ocean; the audit's A4-2). The sub-vanilla fallback
+    // keeps the old ordered span for the pin worlds where `380..width-380`
+    // would be empty (vanilla never generates below 4200).
+    let (anchor_lo, anchor_hi) = if world.width > 760 {
+        (380, world.width - 380)
+    } else if left_beach_end <= right_beach_start {
         (left_beach_end, right_beach_start)
     } else {
         (right_beach_start, left_beach_end)
@@ -195,77 +200,41 @@ pub(crate) fn plant_living_trees(
             if x > half - exclusion && x < half + exclusion {
                 continue;
             }
-            // `WorldGen.cs:15546`: scan down to the first active tile. The
-            // port starts at the height-map row — the sky carries the
-            // floating islands now, and the C#'s from-zero scan (empty C#
-            // skies) would anchor on the island discs. The `extraLivingTrees`
-            // arm that would reset the scan's start row to
-            // `FindLowestCloud() + 1` (`:15497`) is not ported: the port has
-            // no cloud line, and its own anchor already sits below the
-            // island discs.
-            let column_top = surface[x as usize];
-            let mut y: i32 = column_top;
-            while y <= column_top + 20
-                && world
-                    .tile(x, y)
-                    .is_none_or(|t| !t.active())
+            // `WorldGen.cs:15539-15553`: scan down from `num2` (5; the port has
+            // no cloud line for the `FindLowestCloud() + 1` seed arm) to the
+            // first active tile, BOUNDED by `worldSurface`;
+            // `if (j >= worldSurface) continue;`.
+            let mut y: i32 = 5;
+            while y < world.height
+                && (y as f64) < world.world_surface
+                && world.tile(x, y).is_none_or(|t| !t.active())
             {
                 y += 1;
             }
-            if y > column_top + 20 {
+            if (y as f64) >= world.world_surface {
                 continue;
             }
-            // The vanilla gates the anchor behind `j >= worldSurface → continue`
-            // (`WorldGen.cs:15549`), rejecting the ocean columns whose floor
-            // sits below the surface line. The port's terrain sits lower than
-            // its `world_surface` line, so the equivalent here is: the anchor
-            // cell (or its ground) must not be submerged.
-            if world.tile(x, y).is_some_and(|t| t.liquid > 0)
-                || world.tile(x, y - 1).is_some_and(|t| t.liquid > 0)
-            {
+            // `WorldGen.cs:15554`: the anchor ground must be DIRT (0) — the
+            // `notTheBees`/anniversary arms are the deferred seed lane.
+            if world.tile(x, y).map(|t| t.kind) != Some(0) {
                 continue;
             }
-            // The desert band grows no living trees (the vanilla dunes stay
-            // bare — the C# dunes pass runs after the living trees and
-            // overwrites their sand columns).
-            if x >= desert.0 && x < desert.1 {
+            // `WorldGen.cs:15556-15557`: step up into the air cell above the
+            // ground; `if (j > 150)`.
+            y -= 1;
+            if y <= 150 {
                 continue;
-            }
-            // `WorldGen.cs:15546`: scan down to the first active tile. The
-            // port starts at the height-map row — the sky carries the
-            // floating islands now, and the C#'s from-zero scan (empty C#
-            // skies) would anchor on the island discs.
-            let column_top = surface[x as usize];
-            let mut y: i32 = column_top;
-            while y <= column_top + 20
-                && world
-                    .tile(x, y)
-                    .is_none_or(|t| !t.active())
-            {
-                y += 1;
-            }
-            if y > column_top + 20 {
-                continue;
-            }            // `WorldGen.cs:15549-15552`: the anchor sits in the air tile above
-            // the ground, one more step up if the ground is dirt.
-            let mut anchor_y = y as i32 - 1;
-            if world
-                .tile(x, anchor_y)
-                .is_some_and(|t| t.active() && t.kind == 0)
-            {
-                anchor_y -= 1;
             }
             // `WorldGen.cs:15560`: no living wood/leaves within 10 tiles.
-            if nearby_living(world, x, anchor_y, 10) {
+            if nearby_living(world, x, y, 10) {
                 continue;
             }
-            // `WorldGen.cs:15553-15555`: `flag = GrowLivingTree(...)` inside
-            // the anchor-attempt loop — the clearance failures (the islands
-            // in the port's sky) retry the next candidate.
-            if !grow_living_tree(world, rng, x, anchor_y, false) {
+            // `WorldGen.cs:15611`: `flag = GrowLivingTree(num6, j)` in the
+            // anchor-attempt loop — a rejected site retries the next candidate.
+            if !grow_living_tree(world, rng, x, y, false) {
                 continue;
             }
-            anchor = Some((x, anchor_y));
+            anchor = Some((x, y));
             break;
         }
         let Some((x, y)) = anchor else {
@@ -282,24 +251,20 @@ pub(crate) fn plant_living_trees(
                 if px > half - exclusion && px < half + exclusion {
                     continue;
                 }
-                // `WorldGen.cs:15690-15700`: re-scan the surface at the patch.
-                let column_top = surface[px as usize];
-                let mut py: i32 = 0;
-                while py <= column_top
-                    && world
-                        .tile(px, py)
-                        .is_none_or(|t| !t.active())
-                {
-                    py += 1;
-                }
-                if py > column_top {
-                    continue;
-                }
-                let mut patch_y = py - 1;
-                if world
-                    .tile(px, patch_y)
-                    .is_some_and(|t| t.active() && t.kind == 0)
-                {
+                // `WorldGen.cs:15645-15663`: start from the parent anchor's
+                // row; if the cell is solid walk UP to the open cell, else walk
+                // DOWN to the first solid and step back one.
+                let mut patch_y = y;
+                if world.tile(px, patch_y).is_some_and(|t| t.active()) {
+                    while patch_y > 0 && world.tile(px, patch_y).is_some_and(|t| t.active()) {
+                        patch_y -= 1;
+                    }
+                } else {
+                    while patch_y < world.height - 1
+                        && world.tile(px, patch_y).is_none_or(|t| !t.active())
+                    {
+                        patch_y += 1;
+                    }
                     patch_y -= 1;
                 }
                 grow_living_tree(world, rng, px, patch_y, true);
@@ -342,7 +307,7 @@ fn living_tree_trunk_edges(
     rng: &mut Rng,
     i: i32,
     patch: bool,
-) -> (i32, i32, bool) {
+) -> (i32, i32, bool, i32) {
     let mut left = i - rng.range(2, 3);
     let mut right = i + rng.range(2, 3);
     let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
@@ -390,7 +355,7 @@ fn living_tree_trunk_edges(
     if skyblock {
         hollow = false;
     }
-    (left, right, hollow)
+    (left, right, hollow, width_pre)
 }
 
 /// `WorldGen.GrowLivingTree` (`WorldGen.cs:27973-28627`).
@@ -401,49 +366,48 @@ pub(crate) fn grow_living_tree(
     j: i32,
     patch: bool,
 ) -> bool {
-    // `WorldGen.cs:27993-28010`: the ground check.
-    // `WorldGen.cs:28004-28010`: the ground must be dirt/grass/stone/clay or
-    // ore — sand (53) is NOT in the list, so living trees reject beaches.
-    // `WorldGen.cs:28004-28010`: the ground must be dirt/grass/stone/clay or
-    // ore — sand (53) is NOT in the list, so living trees reject beaches. The
-    // anchor cell must also be dry (trees never start submerged).
-    let ground_ok = world.tile(i, j + 1).is_some_and(|t| {
-        t.liquid == 0
-            && t.active()
-            && (matches!(t.kind, 0 | 2 | 1) || crate::tiledata::TILE_SOLID.has(t.kind))
-    }) && world.tile(i, j).is_none_or(|t| t.liquid == 0);
-    if !ground_ok {
+    // `WorldGen.cs:27999-28010`: the ground check. `SolidTile(i, j + 1)` is the
+    // first gate; `Main.tile[i, j].active()` rejects an occupied anchor. The
+    // ground-type whitelist is exactly `{0, 2, 1, 40}` or `TileID.Sets.Ore`
+    // (sand 53 is NOT an ore and is rejected); the `errorWorld`/`skyblock`
+    // exemptions and the `notTheBees` arms belong to the seed lane.
+    if !solid_at(world, i, j + 1) {
         return false;
     }
     if world.tile(i, j).is_some_and(|t| t.active()) {
         return false;
     }
-    if j < 150 {
+    let ground_kind = world.tile(i, j + 1).map_or(0, |t| t.kind);
+    let ground_ok = matches!(ground_kind, 0 | 2 | 1 | 40)
+        || crate::tiledata::SET_ORE.has(ground_kind);
+    if !ground_ok {
+        return false;
+    }
+    if j < 150 && !world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
         return false;
     }
 
     // `WorldGen.cs:28025-28069`: the trunk edges and the hollow flag (the RNG
     // ledger lives in [`living_tree_trunk_edges`]).
-    let (left, right, hollow) = living_tree_trunk_edges(world, rng, i, patch);
-    let width = right - left;
+    let (left, right, hollow, width) = living_tree_trunk_edges(world, rng, i, patch);
 
-    // `WorldGen.cs:28080-28101`: the clearance scan (50 tiles wide, 20 tall).
+    // `WorldGen.cs:28076-28101`: the clearance scan. `num8 = 5` (the
+    // `FindLowestCloud() + 1` arm needs the cloud line the port does not
+    // expose; a classic site is unchanged), rows `num8..j-5`. A non-patch tree
+    // rejects ANY active cell; a patch tree permits the surface/leaf family
+    // `2,0,1,191,192,383,384` (the audit's A4-3 missing 383/384).
     //
     // M5-SEED-2 `extraLivingTrees` (`WorldGen.cs:15577-15592`): the C#'s anchor
     // site scan rejects the cloud family {189, 196, 460, 717, 718, 719} unless
-    // the seed is enabled ("clouds no longer invalidate a site"). The port has
-    // no separate anchor scan — the site gate is this one, which is where the
-    // floating-island discs land — so the arm is folded in here: under the flag
-    // the cloud family is tolerated, anything else active still rejects. A
-    // classic (and a drunk) world takes the unchanged rule.
+    // the seed is enabled. The port folds that into this same scan.
     let cloud_ok = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
     let (x0, x1) = if patch { (i - 20, i + 20) } else { (i - 50, i + 50) };
     for k in x0..=x1 {
-        for l in 20..j - 5 {
+        for l in 5..j - 5 {
             if let Some(t) = world.tile(k, l) {
-                if t.active() && (!patch || !matches!(t.kind, 2 | 0 | 1 | 191 | 192)) {
+                if t.active() && (!patch || !matches!(t.kind, 2 | 0 | 1 | 191 | 192 | 383 | 384)) {
                     // `case 189: case 196: case 460: case 717: case 718: case 719:`.
                     if cloud_ok && matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719) {
                         continue;
@@ -457,94 +421,177 @@ pub(crate) fn grow_living_tree(
     // `WorldGen.cs:28103`: spikes go non-solid for the body — the port has no
     // spikes, so the flip is not modelled.
 
-    // `WorldGen.cs:28110-28113`: the branch cadence and the taper odds.
+    // `WorldGen.cs:28110-28119`: the branch cadence, the taper odds and the
+    // wide-tree arm (`SecretSeed.extraLivingTrees && width >= 7` sets
+    // `maxValue = 7`; the arm also moves the taper counters only on a
+    // successful taper).
     let mut branch_timer = rng.range(-8, -4);
     let mut branch_dir = rng.range(0, 2);
     let mut branch_every = rng.range(5, 15);
-    let taper_denom = 2;
+    let extra_living = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
+    let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+    let wide = !skyblock && extra_living && right - left >= 7;
+    let mut max_value = if wide { 7 } else { 2 };
+    let mut base_records: Vec<(i32, i32, i32, i32)> = Vec::new();
+    // `array5/6/7`: the canopy centres and whether they are the round-blob
+    // family (`array7`).
+    let mut canopies: Vec<(i32, i32, bool)> = Vec::new();
 
-    // The branch base bookkeeping (arrays 2-6 in the source).
-    let mut branch_bases: Vec<(i32, i32)> = Vec::new();
-    // `array7`: the branch endpoints that grow round canopies.
-    let mut round_canopies: Vec<(i32, i32)> = Vec::new();
-
-    // `WorldGen.cs:28120-28195`: the upward tapering trunk.
+    // `WorldGen.cs:28120-28195`: the upward tapering trunk, in C# order: the
+    // branch bookkeeping runs BEFORE the row is painted, `num3`/`num4` are
+    // not reassigned after the arm, and `num9`/`num10` (the taper counters)
+    // are what `num9 == num10` compares — NOT the row edges.
     let (mut minl, mut minr) = (left, right);
+    let (mut taper_l, mut taper_r) = (left, right);
     let mut row = j;
-    loop {
-        // The row of living wood.
-        for m in minl..=minr {
-            place_wood(world, m, row);
+    let mut flag2 = true;
+    while flag2
+        && (skyblock
+            || !extra_living
+            || (row as f64) >= world.world_surface
+            || !clouds_near(world, (minl + minr) / 2, row - 35, 10))
+    {
+        if wide {
+            if row < 130 {
+                max_value = 1;
+            } else if row < 180 {
+                max_value = 2;
+            }
         }
         branch_timer += 1;
         if branch_timer > branch_every {
             branch_every = rng.range(5, 15);
             branch_timer = 0;
-            // `WorldGen.cs:28138`: the branch base sits a few rows up.
-            branch_bases.push((if branch_dir == 0 { minl } else { minr }, row + rng.range(0, 5)));
+            // `WorldGen.cs:28138`: `array2[num] = num11 + Next(5)`.
+            let base_row = row + rng.range(0, 5);
             if rng.chance(5) {
                 branch_dir = 1 - branch_dir;
             }
-            // The taper: one edge steps inward with p = 1/taper_denom.
-            if rng.chance(taper_denom as u32) {
-                if branch_dir == 0 {
+            if branch_dir == 0 {
+                // `array3[num] = -1`, `array = num3`, `array4 = num4 - num3`.
+                base_records.push((minl, base_row, -1, minr - minl));
+                if rng.range(0, max_value) == 0 {
                     minl += 1;
-                } else {
-                    minr -= 1;
+                    if wide {
+                        taper_l += 1;
+                    }
+                    if extra_living && !wall_dungeon_at(world, minl, row + 1) {
+                        place_wood(world, minl, row + 1);
+                    }
+                }
+                if !wide {
+                    taper_l += 1;
                 }
                 branch_dir = 1;
             } else {
+                base_records.push((minr, base_row, 1, minr - minl));
+                if rng.range(0, max_value) == 0 {
+                    minr -= 1;
+                    if wide {
+                        taper_r -= 1;
+                    }
+                    if extra_living && !wall_dungeon_at(world, minr, row + 1) {
+                        place_wood(world, minr, row + 1);
+                    }
+                }
+                if !wide {
+                    taper_r -= 1;
+                }
                 branch_dir = 0;
             }
-            // `WorldGen.cs:28193`: the edges met — the trunk tapered to a point.
-            if minl == minr {
-                break;
+            if taper_l == taper_r {
+                flag2 = false;
             }
         }
-        if row <= 30 {
-            break;
+        // `WorldGen.cs:28199-28233`: paint the row (still executes on the
+        // iteration that just set `flag2 = false`).
+        for m in minl..=minr {
+            if extra_living && !skyblock && (minr - minl) > 2 {
+                if m == minl || m == minr {
+                    if !wall_dungeon_at(world, m, row) {
+                        place_wood(world, m, row);
+                    }
+                } else if !wall_dungeon_at(world, m, row) {
+                    // Interior: background wall, cleared, with a platform when
+                    // the centre column has 6+ air rows below.
+                    let i = world.index(m, row);
+                    world.tiles[i].wall = WALL_LIVING_WOOD;
+                    world.tiles[i].flags &= !crate::tile::FLAG_ACTIVE;
+                    let mut n = 1;
+                    while world
+                        .tile((minl + minr) / 2, row + n)
+                        .is_some_and(|t| !t.active())
+                    {
+                        n += 1;
+                    }
+                    if n >= 6 {
+                        // `WorldGen.PlaceTile(m, row, 19, ..., 23)` — the
+                        // platform frame needs `TileObjectData`, so only the
+                        // tile kind lands (documented omission).
+                        put_kind(world, m, row, 19);
+                    }
+                }
+            } else if !wall_dungeon_at(world, m, row) {
+                place_wood(world, m, row);
+            }
         }
         row -= 1;
+        if row <= 0 {
+            break;
+        }
     }
     let top_row = row;
 
-    // `WorldGen.cs:28236-28306`: the side branches off the recorded bases.
-    for &(base_x, base_y) in &branch_bases {
-        // `num18 = width * (1 + Next(20, 30) * 0.1)` — the branch length.
+    // `WorldGen.cs:28236-28306`: the side branches off every recorded base
+    // EXCEPT the last (`num15 < num - 1`). Each step moves either vertically
+    // (`Next(10) == 0`) or horizontally; the thicken blob records the leaf
+    // centre at the CURRENT cell.
+    let branch_count = base_records.len().saturating_sub(1);
+    for &(base_x, base_y, dir, edge_width) in base_records.iter().take(branch_count) {
+        // `num18 = (int)(array4[num15] * (1.0 + Next(20,30) * 0.1))`.
         let mut length =
-            ((width as f64) * (1.0 + rng.range(20, 30) as f64 * 0.1)) as i32;
-        let dir = if base_x <= (left + right) / 2 { -1 } else { 1 };
-        let (mut bx, mut by) = (base_x, base_y + 1);
-        place_wood(world, bx, by);
+            ((edge_width as f64) * (1.0 + rng.range(20, 30) as f64 * 0.1)) as i32;
+        let mut bx = base_x + dir;
+        let mut by = base_y;
+        if !wall_dungeon_at(world, bx, by + 1) {
+            place_wood(world, bx, by + 1);
+        }
         let mut thicken = rng.range(3, 5);
         while length > 0 {
             length -= 1;
-            if dir > 0 {
-                bx += 1;
-            } else {
-                bx -= 1;
+            if !wall_dungeon_at(world, bx, by) {
+                place_wood(world, bx, by);
             }
-            place_wood(world, bx, by);
             if rng.chance(10) {
                 by += if rng.chance(2) { 1 } else { -1 };
-                place_wood(world, bx, by);
+            } else {
+                bx += dir;
             }
             if thicken > 0 {
                 thicken -= 1;
             } else if rng.chance(2) {
                 thicken = rng.range(2, 5);
-                // The 2-tall thickening records a leaf centre.
-                place_wood(world, bx, by);
-                place_wood(world, bx, by - 1);
-                round_canopies.push((bx, by));
+                if !wall_dungeon_at(world, bx, by) {
+                    place_wood(world, bx, by);
+                    if rng.chance(2) {
+                        place_wood(world, bx, by - 1);
+                    } else {
+                        place_wood(world, bx, by + 1);
+                    }
+                    canopies.push((bx, by, false));
+                }
             }
             if length == 0 {
-                round_canopies.push((bx, by));
+                canopies.push((bx, by, false));
             }
         }
     }
 
-    // `WorldGen.cs:28308-28409`: the upper trunk with the big-branch canopy.
+    // `WorldGen.cs:28308-28415`: the upper trunk and its two big-branch
+    // canopies. Every row also records `(num20, num21)` with `array7 = false`
+    // (the flattened-canopy family the old port never stored).
     let mut up_left_timer = 0;
     let mut up_right_timer = 0;
     let mut cx = (minl + minr) / 2;
@@ -559,10 +606,10 @@ pub(crate) fn grow_living_tree(
         if up_right_timer > 0 {
             up_right_timer -= 1;
         }
-        // The branch every other step: -1 left, +1 right.
+        // `num25 = -1..1`; only the two sides can branch, and the `Next(2)`
+        // is drawn only when that side's timer is zero.
         for side in [-1i32, 1] {
-            if side == 0
-                || (side < 0 && up_left_timer != 0)
+            if (side < 0 && up_left_timer != 0)
                 || (side > 0 && up_right_timer != 0)
                 || rng.chance(2)
             {
@@ -581,7 +628,7 @@ pub(crate) fn grow_living_tree(
                 bx += side;
                 place_wood(world, bx, by);
                 if length == 0 {
-                    round_canopies.push((bx, by));
+                    canopies.push((bx, by, true));
                 }
                 if rng.chance(5) {
                     by += if rng.chance(2) { 1 } else { -1 };
@@ -591,15 +638,29 @@ pub(crate) fn grow_living_tree(
                     wobble -= 1;
                 } else if rng.chance(3) {
                     wobble = rng.range(2, 4);
-                    let wy = by + if rng.chance(2) { 1 } else { -1 };
-                    place_wood(world, bx, wy);
+                    let wx = bx;
+                    let mut wy = by;
+                    wy += if rng.chance(2) { 1 } else { -1 };
+                    place_wood(world, wx, wy);
+                    // `array7[num2] = true` for the blob AND its jittered twin.
+                    canopies.push((wx, wy, true));
+                    let jx = wx + rng.range(-5, 6);
+                    let jy = wy + rng.range(-5, 6);
+                    canopies.push((jx, jy, true));
                 }
             }
+        }
+        // `WorldGen.cs:28401-28403`: the trunk-centre push, `array7 = false`.
+        canopies.push((cx, cy, false));
+        // `WorldGen.cs:28404-28413`: the one-in-four trunk lean.
+        if rng.chance(4) {
+            cx += if rng.chance(2) { 1 } else { -1 };
+            place_wood(world, cx, cy);
         }
         cy -= 1;
     }
 
-    // `WorldGen.cs:28413-28530`: the roots.
+    // `WorldGen.cs:28417-28480`: the roots.
     for trunk_x in minl..=minr {
         // `num33 = Next(1, 6)` rows of wood straight down.
         let mut depth = rng.range(1, 6);
@@ -611,7 +672,7 @@ pub(crate) fn grow_living_tree(
             place_wood(world, trunk_x, ry);
             ry += 1;
         }
-        // `num36 = Next(2, width+1)` root arms per column.
+        // `num36 = Next(2, num5 + 1)` root arms per column.
         let arms = rng.range(2, width + 1);
         for _ in 0..arms {
             let mut length = rng.range((width as f64 * 3.5) as i32, width * 6);
@@ -635,10 +696,7 @@ pub(crate) fn grow_living_tree(
                 if world.tile(rx, ryy).is_none_or(|t| t.wall != WALL_LIVING_WOOD) {
                     place_wood(world, rx, ryy);
                 }
-                if world
-                    .tile(rx, ryy + 1)
-                    .is_none_or(|t| !t.active())
-                {
+                if world.tile(rx, ryy + 1).is_none_or(|t| !t.active()) {
                     dx = 0;
                     dy = 1;
                 }
@@ -660,12 +718,16 @@ pub(crate) fn grow_living_tree(
         }
     }
 
-    // `WorldGen.cs:28487-28573`: the canopy blobs and the leaf piles.
-    for &(centre_x, centre_y) in &round_canopies {
+    // `WorldGen.cs:28485-28530`: the canopy blobs. `array7` entries (the
+    // upper-trunk branch endpoints) get the SECOND radius draw
+    // `Next(6,12) + num5` and the round distance test; the flattened
+    // (trunk-centre and side-branch) entries keep the first radius and the
+    // Manhattan-with-squash test.
+    let extra_canopy_wall = extra_living;
+    for &(centre_x, centre_y, is_round) in &canopies {
         let mut radius = rng.range(5, 8);
         radius = ((radius as f64) * (1.0 + width as f64 * 0.05)) as i32;
-        let round = round_canopies.contains(&(centre_x, centre_y));
-        if round {
+        if is_round {
             radius = rng.range(6, 12) + width;
         }
         let squash = 2.0 - rng.range(0, 5) as f64 * 0.1;
@@ -674,10 +736,16 @@ pub(crate) fn grow_living_tree(
                 if !can_place_leaves(world, x, y) {
                     continue;
                 }
-                if round {
+                if is_round {
                     let d = Vec2::new(centre_x - x, centre_y - y);
-                    if d.length() < radius as f64 * 0.9 {
+                    let dist = d.length();
+                    if dist < radius as f64 * 0.9 {
                         place_leaves(world, x, y);
+                    }
+                    if extra_canopy_wall && dist < radius as f64 * 0.7 {
+                        if let Some(t) = world.tile_mut(x, y) {
+                            t.wall = 60;
+                        }
                     }
                 } else if (centre_x - x).abs() as f64 + (centre_y - y).abs() as f64 * squash
                     < radius as f64
@@ -754,13 +822,72 @@ fn place_leaves(world: &mut World, x: i32, y: i32) {
 }
 
 fn solid_at(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind))
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && td::TILE_SOLID.has(t.kind)
+            && !td::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+            && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+    })
 }
 
 fn is_solid(world: &World, x: i32, y: i32) -> bool {
     solid_at(world, x, y)
+}
+
+/// `Main.wallDungeon` (`Main.cs:10598-10606`): the nine dungeon wall ids.
+fn wall_dungeon_at(world: &World, x: i32, y: i32) -> bool {
+    world
+        .tile(x, y)
+        .is_some_and(|t| matches!(t.wall, 7 | 8 | 9 | 94 | 95 | 96 | 97 | 98 | 99))
+}
+
+fn kind_at(world: &World, x: i32, y: i32) -> u16 {
+    world.tile(x, y).map_or(0, |t| t.kind)
+}
+
+fn wall_at(world: &World, x: i32, y: i32) -> u16 {
+    world.tile(x, y).map_or(0, |t| t.wall)
+}
+
+/// A raw `.type` write (the C# grass-40 → dirt-0 conversions).
+fn set_kind_raw(world: &mut World, x: i32, y: i32, kind: u16) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = kind;
+    }
+}
+
+/// `WorldGen.InWorld(x, y, fluff)`.
+fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
+    x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
+}
+
+/// A bare `kind` write (the C# `PlaceTile(...)` call where the frame does not
+/// affect the tree's own RNG ledger).
+fn put_kind(world: &mut World, x: i32, y: i32, kind: u16) {
+    let Some(t) = world.tile_mut(x, y) else {
+        return;
+    };
+    t.kind = kind;
+    t.flags |= crate::tile::FLAG_ACTIVE;
+    t.flags &= !crate::tile::FLAG_HALF_BRICK;
+}
+
+/// `WorldGen.AreAnyTilesInSetNearby(x, y, TileID.Sets.Clouds, radius)`: the
+/// square radius scan over the cloud family (`WorldGen.cs:28120`).
+fn clouds_near(world: &World, x: i32, y: i32, radius: i32) -> bool {
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            if world
+                .tile(x + dx, y + dy)
+                .is_some_and(|t| t.active() && matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// `GrowLivingTree_CanPlaceLeaves` (`WorldGen.cs:28607-28627`).
@@ -782,102 +909,444 @@ fn can_place_leaves(world: &World, x: i32, y: i32) -> bool {
 
 /// `GrowLivingTree_MakePassage` (`WorldGen.cs:28865-29133`): the 3-wide hollow
 /// passage with wall 244 lining, drifting left/right, ending at the underworld.
-/// The furniture room, the doors, the platforms and the buried chest need
-/// `TileObjectData` (M1.4-TO) and stay out of this pass.
-fn make_passage(world: &mut World, rng: &mut Rng, j: i32, width: i32, minl: i32, minr: i32, patch: bool) {
-    let mut centre = (minl + minr) / 2;
-    let mut extra_shell = 1;
-    let mut y = j;
-    let mut since_branch = 0;
-    let end = (world.height - 200).min(world.height - 1);
-    // `WorldGen.cs:28874`: the passage runs `Next(400, 700)` rows at most.
-    let mut remaining = rng.range(400, 700);
-    while y < end && remaining > 0 {
-        remaining -= 1;
-        // The drift every 6 rows.
-        if y % 6 == 0 {
-            let roll = rng.range(0, 3);
-            if roll == 0 {
-                centre -= 1;
-            }
+/// The furniture room, the platforms and the buried chest need
+/// `TileObjectData` (M1.4-TO) and stay out of this pass; the RNG that drives
+/// the drift, the Underworld stop and the horizontal-tunnel retrigger is
+/// verbatim (the audit's A4-8/A4-9).
+fn make_passage(world: &mut World, rng: &mut Rng, j: i32, w: i32, minl: i32, minr: i32, patch: bool) {
+    // `WorldGen.cs:28867-28895`: the locals, the seed arms and the one-shot
+    // tunnel countdown. `noSecretRoom = patch`.
+    let start_minl = minl;
+    let start_minr = minr;
+    let mut minl = minl;
+    let mut minr = minr;
+    let mut no_room = patch;
+    let num3 = 5;
+    let mut num4 = j - 6;
+    let mut num5 = 50;
+    let mut num6 = rng.range(400, 700);
+    let extra_living = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
+    let not_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    if extra_living {
+        let scale = world.height as f64 / 1200.0;
+        num6 *= 5;
+        if rng.chance(3) {
+            num5 = (rng.range(200, 1500) as f64 * scale) as i32;
+        } else if rng.chance(2) {
+            num5 = (rng.range(50, 400) as f64 * scale) as i32;
         }
-        // The 3-wide interior: deactivate and wall.
-        for x in (centre - 1)..=(centre + 1) {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.flags &= !crate::tile::FLAG_ACTIVE;
-                t.wall = WALL_LIVING_WOOD;
-            }
+    } else if not_bees && tenth && !drunk {
+        num6 *= 5;
+    }
+    let mut num8 = 0;
+    let mut flag3 = true;
+    let mut num9 = rng.range(5, 16);
+    let mut dungeon_seen = false;
+    while num6 > 0 {
+        // `WorldGen.cs:28917`: the Underworld stop draws `Next(15, 31)` on
+        // EVERY row.
+        if num4 > world.height - 200 + rng.range(15, 31) {
+            num6 = 0;
         }
-        // The one-tile wall skirts on both sides.
-        for x in [(centre - 2), (centre + 2)] {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.wall = WALL_LIVING_WOOD;
-            }
-        }
-        // The shell becomes living wood.
-        for x in (centre - 2 - extra_shell)..=(centre + 2 + extra_shell) {
-            if world.tile(x, y).is_none_or(|t| !(t.active() && t.kind == TILE_LIVING_WOOD)) {
-                place_wood(world, x, y);
-            }
-        }
-        // `WorldGen.cs:29058`: patch trees branch horizontal tunnels.
-        since_branch += 1;
-        if patch && since_branch >= rng.range(5, 16) {
-            since_branch = 0;
-            horizontal_tunnel(world, rng, centre, y);
-        }
-        // The floor under the passage is open for 4 rows → stop.
-        let mut open_rows = 0;
-        for dx in -1..=1 {
-            if world
-                .tile(centre + dx, y + 1)
-                .is_none_or(|t| !t.active())
-            {
-                open_rows += 1;
-            }
-        }
-        if open_rows == 3 {
+        num4 += 1;
+        num6 -= 1;
+        num5 -= 1;
+        let num10 = (minl + minr) / 2;
+        // `WorldGen.cs:28931`: both wall-244 edge columns open → stop.
+        let edge_open = |world: &World, x: i32, y: i32| {
+            world.tile(x, y).is_none_or(|t| !t.active()) && wall_at(world, x, y) == WALL_LIVING_WOOD
+        };
+        if edge_open(world, minl, num4) && edge_open(world, minr, num4) {
+            num6 = 0;
             break;
         }
-        y += 1;
-        if width > 4 && y as f64 > world.world_surface {
-            extra_shell = 2;
+        let mut num11 = 1;
+        if num4 > j && w <= 4 {
+            num11 += 1;
         }
-    }
-}
-
-/// `GrowLivingTree_HorizontalTunnel` (`WorldGen.cs:28629-28771`): a 3-wide
-/// tunnel running sideways until it exits the tree.
-fn horizontal_tunnel(world: &mut World, rng: &mut Rng, x: i32, y: i32) {
-    let dir = if rng.chance(2) { 1 } else { -1 };
-    let mut tx = x;
-    let mut length = rng.range(30, 80);
-    while length > 0 {
-        length -= 1;
-        tx += dir;
-        if tx < 5 || tx >= world.width - 5 {
-            return;
-        }
-        for dy in -1..=1 {
-            if let Some(t) = world.tile_mut(tx, y + dy) {
-                t.flags &= !crate::tile::FLAG_ACTIVE;
-                t.wall = WALL_LIVING_WOOD;
+        for i in (minl - num11)..=(minr + num11) {
+            if wall_dungeon_at(world, i, num4) {
+                no_room = true;
+                dungeon_seen = true;
             }
-        }
-        for dx in [tx - 1, tx + 1] {
-            for dy in -2..=2 {
-                if let Some(t) = world.tile_mut(dx, y + dy) {
-                    if !(t.active() && t.kind == TILE_LIVING_WOOD) {
-                        place_wood(world, dx, y + dy);
+            if i > num10 - 2 && i <= num10 + 1 {
+                // `WorldGen.cs:28950-28978`: the 3-wide interior carve.
+                if num4 > j - 4 {
+                    let above_kind = kind_at(world, i, num4 - 1);
+                    let below_kind = kind_at(world, i, num4 + 1);
+                    let kind = kind_at(world, i, num4);
+                    if !matches!(kind, 19 | 15 | 304 | 21 | 10)
+                        && !matches!(above_kind, 15 | 304 | 21 | 10)
+                        && below_kind != 10
+                    {
+                        if let Some(t) = world.tile_mut(i, num4) {
+                            t.flags &= !crate::tile::FLAG_ACTIVE;
+                        }
+                    }
+                    if !wall_dungeon_at(world, i, num4)
+                        && !matches!(wall_at(world, i, num4), 3 | 83)
+                    {
+                        if let Some(t) = world.tile_mut(i, num4) {
+                            t.wall = WALL_LIVING_WOOD;
+                        }
+                    }
+                    if !wall_dungeon_at(world, i - 1, num4)
+                        && (wall_at(world, i - 1, num4) > 0
+                            || (num4 as f64) >= world.world_surface)
+                    {
+                        if let Some(t) = world.tile_mut(i - 1, num4) {
+                            t.wall = WALL_LIVING_WOOD;
+                        }
+                    }
+                    if !wall_dungeon_at(world, i + 1, num4)
+                        && (wall_at(world, i + 1, num4) > 0
+                            || (num4 as f64) >= world.world_surface)
+                    {
+                        if let Some(t) = world.tile_mut(i + 1, num4) {
+                            t.wall = WALL_LIVING_WOOD;
+                        }
+                    }
+                }
+            } else {
+                // `WorldGen.cs:28980-29003`: the shell wall and the wall-244
+                // band just under the trunk.
+                let kind = kind_at(world, i, num4);
+                let left_kind = kind_at(world, i - 1, num4);
+                let right_kind = kind_at(world, i + 1, num4);
+                if !matches!(kind, 15 | 304 | 21 | 10)
+                    && left_kind != 10
+                    && right_kind != 10
+                {
+                    if !wall_dungeon_at(world, i, num4)
+                        && !matches!(wall_at(world, i, num4), 3 | 83)
+                        && (world.tile(i, num4).is_some_and(|t| t.active())
+                            || wall_at(world, i, num4) != 34)
+                    {
+                        place_wood(world, i, num4);
+                    }
+                    if left_kind == 40 {
+                        set_kind_raw(world, i - 1, num4, 0);
+                    }
+                    if right_kind == 40 {
+                        set_kind_raw(world, i + 1, num4, 0);
+                    }
+                }
+                if num4 <= j && num4 > j - 4 && i > minl - num11 && i <= minr + num11 - 1 {
+                    if let Some(t) = world.tile_mut(i, num4) {
+                        t.wall = WALL_LIVING_WOOD;
                     }
                 }
             }
         }
-        // Stop 2 tiles short when the tunnel reaches living wood again.
-        if world.tile(tx + dir * 2, y).is_some_and(|t| t.active() && t.kind == TILE_LIVING_WOOD) {
-            return;
+        // `WorldGen.cs:29010-29066`: the six-row drift + tunnel retrigger.
+        num8 += 1;
+        if num8 >= 6 {
+            num8 = 0;
+            let mut num12 = rng.range(0, 3);
+            if num12 == 0 {
+                num12 = -1;
+            }
+            if flag3 {
+                num12 = 2;
+            }
+            if num12 == -1 && wall_at(world, minl - num3, num4) == WALL_LIVING_WOOD {
+                num12 = 1;
+            } else if num12 == 1 && wall_at(world, minr + num3, num4) == WALL_LIVING_WOOD {
+                num12 = -1;
+            }
+            if num12 == 2 {
+                // The first six-row block reserves the secret room; the
+                // room/platform itself is the deferred furniture slice.
+                flag3 = false;
+            } else {
+                minl += num12;
+                minr += num12;
+            }
+            if patch {
+                num9 -= 1;
+                if num9 <= 0 {
+                    let tunnel_ok = horizontal_tunnel(world, rng, num10, num4);
+                    num9 = if tunnel_ok {
+                        rng.range(5, 21)
+                    } else {
+                        rng.range(2, 11)
+                    };
+                }
+            }
+            // The secret-room trigger (`:29061-29065`); the room body needs
+            // PlaceTile/AddBuriedChest and is the deferred furniture slice.
+            if num5 <= 0 && !no_room {
+                no_room = true;
+            }
+        }
+        // The C# has two stop tests: `flag2` (dungeon wall seen) uses the
+        // `num4+1..num4+2` band, otherwise `num5>0` continues and the
+        // `num4+1..num4+4` band is checked.
+        let band_open = |world: &World, lo: i32, hi: i32| {
+            for x in minl..=minr {
+                for y in (num4 + lo)..=(num4 + hi) {
+                    if solid_at(world, x, y) {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+        if dungeon_seen {
+            if band_open(world, 1, 2) {
+                num6 = 0;
+            }
+        } else if num5 <= 0 {
+            if band_open(world, 1, 4) {
+                num6 = 0;
+            }
         }
     }
+    // `WorldGen.cs:29108-29132`: restore the refs and fill the entrance room
+    // walls (the 3×3-solid inner cells only).
+    minl = start_minl;
+    minr = start_minr;
+    for x in minl..=minr {
+        for y in (j - 3)..=j {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags &= !crate::tile::FLAG_ACTIVE;
+            }
+            let mut flag7 = true;
+            for xx in (x - 1)..=(x + 1) {
+                for yy in (y - 1)..=(y + 1) {
+                    if world.tile(xx, yy).is_some_and(|t| !t.active() && t.wall == 0) {
+                        flag7 = false;
+                    }
+                }
+            }
+            if flag7 && !wall_dungeon_at(world, x, y) {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = WALL_LIVING_WOOD;
+                }
+            }
+        }
+    }
+}
+
+/// `GrowLivingTree_HorizontalTunnel` (`WorldGen.cs:28629-28863`): scans both
+/// directions for a wall-244 exit or an open 3×3 pocket, then carves the
+/// 3-wide tunnel between them. Returns `false` when no exit was found (the
+/// caller then draws `Next(2,11)` instead of `Next(5,21)`).
+fn horizontal_tunnel(world: &mut World, rng: &mut Rng, i: i32, j: i32) -> bool {
+    let mut num = i;
+    let mut num2 = i;
+    let mut num3 = 80;
+    let extra_living = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
+    let not_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    if extra_living {
+        num3 = if rng.chance(5) {
+            rng.range(400, 600)
+        } else if rng.chance(2) {
+            rng.range(80, 200)
+        } else {
+            rng.range(200, 400)
+        };
+    } else if not_bees && !drunk {
+        num3 *= 3;
+    }
+    let mut num4 = 1;
+    if rng.chance(2) {
+        num4 = -1;
+    }
+    for _k in 0..2 {
+        let mut found = false;
+        // `WorldGen.cs:28651-28713`: the right scan.
+        if num == i && num4 > 0 {
+            for l in (i + 5)..(i + num3) {
+                if !in_world_fluff(world, l, j, 10) {
+                    return false;
+                }
+                if kind_at(world, l, j) == 48 {
+                    break;
+                }
+                if kind_at(world, l, j) == TILE_LIVING_WOOD {
+                    let mut flag = false;
+                    for n in (j - 2)..=j {
+                        if wall_at(world, l + 2, n) != WALL_LIVING_WOOD {
+                            flag = true;
+                        }
+                    }
+                    if !flag {
+                        num2 = l + 2;
+                    }
+                    break;
+                }
+                if world.tile(l, j).is_some_and(|t| t.active()) {
+                    continue;
+                }
+                let mut flag2 = true;
+                for n in (j - 2)..=j {
+                    if (j as f64) < world.world_surface + 3.0
+                        && (wall_at(world, l + 1, n) == 0
+                            || wall_at(world, l + 2, n) == 0
+                            || wall_at(world, l + 3, n) == 0)
+                    {
+                        return false;
+                    }
+                    if world.tile(l, n).is_some_and(|t| t.active())
+                        || world.tile(l + 1, n).is_some_and(|t| t.active())
+                        || world.tile(l + 2, n).is_some_and(|t| t.active())
+                    {
+                        flag2 = false;
+                    }
+                }
+                if flag2 {
+                    num2 = l;
+                    break;
+                }
+            }
+            found = num2 != i;
+        }
+        // `WorldGen.cs:28715-28775`: the left scan.
+        if num2 == i && num4 < 0 {
+            let mut l = i - 5;
+            while l > i - num3 {
+                if !in_world_fluff(world, l, j, 10) {
+                    return false;
+                }
+                if kind_at(world, l, j) == 48 {
+                    break;
+                }
+                if kind_at(world, l, j) == TILE_LIVING_WOOD {
+                    let mut flag = false;
+                    for n in (j - 2)..=j {
+                        if wall_at(world, l - 3, n) != WALL_LIVING_WOOD {
+                            flag = true;
+                        }
+                    }
+                    if !flag {
+                        num = l - 2;
+                    }
+                    break;
+                }
+                if !world.tile(l, j).is_some_and(|t| t.active()) {
+                    let mut flag3 = true;
+                    for n in (j - 2)..=j {
+                        if (j as f64) < world.world_surface + 3.0
+                            && (wall_at(world, l - 1, n) == 0
+                                || wall_at(world, l - 2, n) == 0
+                                || wall_at(world, l - 3, n) == 0)
+                        {
+                            return false;
+                        }
+                        if world.tile(l, n).is_some_and(|t| t.active())
+                            || world.tile(l - 1, n).is_some_and(|t| t.active())
+                            || world.tile(l - 2, n).is_some_and(|t| t.active())
+                        {
+                            flag3 = false;
+                        }
+                    }
+                    if flag3 {
+                        num = l;
+                        break;
+                    }
+                }
+                l -= 1;
+            }
+            found = num != i;
+        }
+        num4 *= -1;
+        if found {
+            break;
+        }
+    }
+    if num == num2 {
+        return false;
+    }
+    // `WorldGen.cs:28783-28862`: the carve.
+    let mut flag4 = false;
+    let mut flag5 = false;
+    for yy in (j - 5)..=(j + 1) {
+        for xx in num..=num2 {
+            let mut band = 2;
+            if (xx - num2).abs() > 3 && (xx - num).abs() > 3 {
+                band = 4;
+            }
+            let kind = kind_at(world, xx, yy);
+            if wall_at(world, xx, yy) != WALL_LIVING_WOOD
+                && !matches!(kind, 19 | 15 | 304 | 21 | 10)
+            {
+                if !wall_dungeon_at(world, xx, yy)
+                    && (!world.tile(xx, yy).is_some_and(|t| t.active())
+                        || (!wall_dungeon_at(world, xx, yy - 1)
+                            && !wall_dungeon_at(world, xx, yy + 1)))
+                    && (world.tile(xx, yy).is_some_and(|t| t.active())
+                        || wall_at(world, xx, yy) != 34)
+                {
+                    place_wood(world, xx, yy);
+                }
+                if kind_at(world, xx, yy - 1) == 40 {
+                    set_kind_raw(world, xx, yy - 1, 0);
+                }
+                if kind_at(world, xx, yy + 1) == 40 {
+                    set_kind_raw(world, xx, yy + 1, 0);
+                }
+            }
+            if yy >= j - band
+                && yy <= j
+                && !matches!(kind, 19 | 15 | 304 | 21 | 10)
+                && !matches!(kind_at(world, xx, yy - 1), 15 | 304 | 21 | 10)
+                && kind_at(world, xx, yy + 1) != 10
+            {
+                if !wall_dungeon_at(world, xx, yy) {
+                    if let Some(t) = world.tile_mut(xx, yy) {
+                        t.wall = WALL_LIVING_WOOD;
+                    }
+                }
+                if let Some(t) = world.tile_mut(xx, yy) {
+                    t.liquid = 0;
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
+                }
+            }
+            if yy != j {
+                continue;
+            }
+            let style = if wall_dungeon_at(world, xx, yy)
+                || wall_dungeon_at(world, xx, yy - 1)
+                || wall_dungeon_at(world, xx, yy - 2)
+            {
+                13
+            } else {
+                7
+            };
+            let _ = style;
+            if xx <= num + 4 && !flag4 {
+                if kind_at(world, xx - 1, yy) == 10 || kind_at(world, xx + 1, yy) == 10 {
+                    flag4 = true;
+                } else if rng.chance(3) {
+                    put_kind(world, xx, yy, 10);
+                    if kind_at(world, xx, yy) == 10 {
+                        flag4 = true;
+                    }
+                }
+            }
+            if xx >= num2 - 4 && !flag5 {
+                if kind_at(world, xx - 1, yy) == 10 || kind_at(world, xx + 1, yy) == 10 {
+                    flag5 = true;
+                } else if rng.chance(3) {
+                    put_kind(world, xx, yy, 10);
+                    if kind_at(world, xx, yy) == 10 {
+                        flag5 = true;
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 // --- Wood Tree Walls (W4-g36 A4) ----------------------------------------------
@@ -993,11 +1462,11 @@ mod tests {
     /// beach anchors so the patch offsets stay inside the world.
     fn grassland(w: i32, h: i32) -> World {
         let mut world = World::new("lt".into(), w, h);
-        world.world_surface = 200.0;
+        world.world_surface = 225.0;
         for x in 0..w {
             for y in 200..h {
                 let i = world.index(x, y);
-                world.tiles[i].kind = 2;
+                world.tiles[i].kind = 0;
                 world.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
             }
         }
@@ -1192,14 +1661,28 @@ mod tests {
                 })
                 .count()
         };
+        let wood_above_surface = |world: &World, lo: i32, hi: i32| -> usize {
+            (lo..hi)
+                .flat_map(|x| {
+                    (0..199).filter_map(move |y| {
+                        world
+                            .tile(x, y)
+                            .filter(|t| t.active() && matches!(t.kind, 191 | 192))
+                    })
+                })
+                .count()
+        };
         for seed in 1..=8u64 {
             let mut flagged = grassland(4200, 1200);
             flagged.micro_seeds |= crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES;
             plant_living_trees(&mut flagged, &mut Rng(seed), &surface, 320, 3880, (0, 0));
+            // The gate is about ANCHORS (and their above-ground canopy): the
+            // extraLivingTrees horizontal tunnel can run 600 tiles sideways
+            // UNDER the surface, so only the trunk/canopy band is asserted.
             assert_eq!(
-                wood_in_band(&flagged, 2050, 2151),
+                wood_above_surface(&flagged, 2050, 2151),
                 0,
-                "seed {seed}: living wood inside the flagged 150 band"
+                "seed {seed}: living wood above the surface inside the flagged 150 band"
             );
             let mut classic_world = grassland(4200, 1200);
             plant_living_trees(&mut classic_world, &mut Rng(seed), &surface, 320, 3880, (0, 0));
@@ -1278,7 +1761,7 @@ mod tests {
         for seed in [1u64, 7, 42, 5162020] {
             for patch in [false, true] {
                 let mut got = Rng(seed);
-                let (l, r, hollow) = living_tree_trunk_edges(&w, &mut got, 2100, patch);
+                let (l, r, hollow, width) = living_tree_trunk_edges(&w, &mut got, 2100, patch);
 
                 // The C# ledger, draw for draw, for a flag-free (classic) world.
                 let mut want = Rng(seed);
@@ -1304,6 +1787,7 @@ mod tests {
                     (wl, wr, whollow),
                     "seed {seed} patch {patch}: the edges"
                 );
+                assert_eq!(width, width_pre, "seed {seed} patch {patch}: pre-patch width");
                 assert_eq!(
                     got, want,
                     "seed {seed} patch {patch}: the width block's stream ledger"
