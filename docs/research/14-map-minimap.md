@@ -129,7 +129,7 @@ full-screen zoom/pan view — with the colour of each tile derived from the orig
 | `MapRenderer.DrawToMap_Section` | PORTED | `map.rs::draw_to_map_section`/`section_pixels`, painted from `frame/world.rs::map_reveal_draw` | `MapRenderer.cs:306-355` (W4-f46 salvage): the section's world-clipped row-major `GetMapTileXnaColor` cache, one region blit; `checkMap`'s on-demand target creation rides `ensure_map_texture` ahead of the walk (`:322`). |
 | `MapRenderer.CheckMapTargets` | PORTED (semantics) | `map.rs::prepare` (480, `uploaded`/`needs_full_upload`) | One texture per world instead of the target grid (`MapRenderer.cs:357-378`). |
 | `Main.DrawMap` fullscreen geometry | PORTED | `map.rs::map_scale_clamp` (20), `map_wheel_scale` (28), `map_key_scale` (33), `map_clamp_pos` (38), `map_drag_delta` (49), `map_full_quad` (88), `map_frame_rect` (107) | `Main.cs:55306-55431`, `55342-55359`, `55388-55412`. |
-| `Main.DrawMapFullscreenBackground` (`MapBG`) | PARTIAL | `map.rs::map_bg_index` (231) | Ported-later branch order, but the unevaluable zones take the `false` path: `ZoneDungeon`, `ZoneGlowshroom`, `ZoneCorrupt`, `ZoneCrimson`, `ZoneHallow`, `ZoneJungle`, `bloodMoon` (no doubling), `ZoneGraveyard` (`Main.cs:56342-56444`); ANALYSIS.md:1578-1582 admits it. |
+| `Main.DrawMapFullscreenBackground` (`MapBG`) | PORTED | `map.rs::map_bg_index` (231) | Every branch wired to `Main.SceneMetrics`/`Player.Zone*`: deepest (2), `ZoneDungeon` (4), WallID 87 (13), the underground wall + biome chain (glowshroom/corrupt/crimson/hallow with snow/desert variants, snow/jungle/desert, rock, cave; `Main.cs:56364-56388`), the surface chain (space/corrupt/crimson/hallow with desert variants, `screenPosition` beach, snow/jungle/desert, blood-moon 25 with `color *= 2f`, graveyard 26) and glowshroom 19 (`Main.cs:56342-56444`). Snow/desert are the scan-count zones (E6-4/E6-5). |
 | Minimap draw + panel geometry | PORTED | `map.rs::map_minimap_quad` (166) | 240×240 panel, `240/scale` window, 10/10/`maxTilesX-10`/`maxTilesY-19` clamps, `MapScale` batch transform (`Main.cs:55293-55296`, `:55503-55545`, `:55309-55329`). |
 | Minimap alpha (`mapMinimapAlpha`) | PORTED | `map.rs::WorldMap::minimap_alpha` + `map_key_alpha`/`map_alpha_clamp`, `app/mod.rs::update_minimap_zoom_keys`, `frame/draw.rs` (backdrop + tile + layer alpha) | `Main.cs:55523-55532` (the clamp + `b` byte), `Player.cs:24921-24928` (the ±0.015 keys); W4-f46 dup fold `a352b16e` (g53 superset + e18 `249a0c1b` alpha state) — D17 closed. |
 | Minimap frame chrome + zoom buttons | PORTED | `ui/minimap.rs` (whole file) | Nine styles, hitboxes, hover sheets, `DEFAULT_ZOOM 1.05`, ×1.025/×0.975, clamp 0.2..3 (`MinimapFrame.cs:59-63`, `:107-136`, `:138-208`). |
@@ -208,8 +208,9 @@ options window.
 
 Coverage note: there is **no** test for the four substituted `GetTileBaseOption` cases beyond
 asserting they return 0, none for the `.map` writer's byte-level equality against a real
-`InternalSaveMap` output (one *reader* test against a real vanilla file exists, in both crates),
-and none for the fullscreen `MapBG` branches the port cannot evaluate.
+`InternalSaveMap` output (one *reader* test against a real vanilla file exists, in both crates).
+The fullscreen `MapBG` branches now each have a numeric witness (`bg_underground_chain`,
+`bg_surface_chain`, `bg_snow_and_desert_bands_read_the_scan_counts`).
 
 ## Deviations & risks
 
@@ -294,8 +295,9 @@ Structural (already admitted in `docs/ANALYSIS.md` or the Rust "ruling" comments
   every section directly.
 - **D16 — `MapBG` unevaluable zones.** cosmetic · *admitted* (ANALYSIS.md:1578-1582). `ZoneDungeon`,
   `ZoneGlowshroom`, `ZoneCorrupt`, `ZoneCrimson`, `ZoneHallow`, `ZoneJungle`, `bloodMoon` and
-  `ZoneGraveyard` all take the `false` path, so the fullscreen backdrop shows the wrong sheet in
-  those biomes until their zone evaluation is wired.
+  `ZoneGraveyard` are all wired to `SceneMetrics`; the blood-moon surface arm doubles the
+  sky tint (`color *= 2f`) and the camera-centred probes are gone (E6-4/E6-5). **CLOSED
+  (`e-mapbg-p1`).**
 - **D17 — minimap has no alpha config.** cosmetic · CLOSED (W4-f46 dup
   fold, `a352b16e`): `WorldMap.minimap_alpha` (`Main.cs:66753` seed 1), the
   MapAlphaUp/Down keys step it ±0.015 (`Player.cs:24921-24928`), the
@@ -377,10 +379,10 @@ style-0 half a phantom). The only remaining behavioural gap is D22's content-los
 - **S — Minimap alpha config** (`Main.cs:55523-55532`): DONE differently —
   no config key exists in C#; the alpha is key-driven state
   (`WorldMap.minimap_alpha`, W4-f46 dup fold `a352b16e`). D17 closed.
-- **M — `MapBG` zone branches** (`Main.cs:56342-56444`): port `ZoneDungeon`, `ZoneGlowshroom`,
-  `ZoneCorrupt`/`ZoneCrimson`/`ZoneHallow`/`ZoneJungle` and the `bloodMoon` doubling off
-  `SceneMetrics`, plus the `ZoneGraveyard` wall test. Depends on the weather/SceneMetrics module
-  (research row 16) for the shared zone evaluation. Fixes D16.
+- **M — `MapBG` zone branches** (`Main.cs:56342-56444`): **DONE (`e-mapbg-p1`)** —
+  `ZoneDungeon`, `ZoneGlowshroom`, `ZoneCorrupt`/`ZoneCrimson`/`ZoneHallow`/`ZoneJungle`
+  and the `bloodMoon` doubling read `SceneMetrics`, plus the `ZoneGraveyard` wall test.
+  Fixes D16.
 - **M — The eight map overlay layers** (`Map/*Layer*.cs`, `MapIconOverlay.cs`,
   `MapOverlayDrawContext.cs`, `Main.DrawNPCMapIcons`, `Lang.BuildMapAtlas`): pings, team spawn,
   pylon links, boss bags, Digtoise, NPC/chest labels. ~~Needs the `IMapLayer` seam, the ping network
