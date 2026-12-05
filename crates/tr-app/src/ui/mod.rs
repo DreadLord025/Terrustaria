@@ -2724,6 +2724,17 @@ mod tests {
         assert_eq!(chat.visible_lines(chat.open).count(), 1);
     }
 
+    /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`,
+    /// `:376-382`): the four shadow directions at the default spread 2 — the
+    /// chat rows and the input line draw all four (K8-14).
+    #[test]
+    fn the_chat_shadow_ring_is_the_four_side_two_px_set() {
+        assert_eq!(
+            CHAT_SHADOW,
+            [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]]
+        );
+    }
+
     #[test]
     fn in_rect_is_inclusive_exclusive_like_rectangle_contains() {
         // `UIElement.cs:354-357`: `Rectangle.Contains` includes the left/top
@@ -2989,6 +3000,17 @@ fn chat_row_anchor(screen_y: f32, row: usize) -> Vec2 {
     Vec2::new(88.0, screen_y - 30.0 - 28.0 - row as f32 * 22.0)
 }
 
+/// `ChatManager.DrawColorCodedStringWithShadow`'s default `spread = 2f`
+/// (`ChatManager.cs:333`, `:341`) over `ShadowDirections` (`:376-382`):
+/// `-X, +X, -Y, +Y`. Every chat row and the input line draw four black
+/// passes at ±2 before the colour (K8-14).
+pub(crate) const CHAT_SHADOW: [[f32; 2]; 4] = [
+    [-2.0, 0.0],
+    [2.0, 0.0],
+    [0.0, -2.0],
+    [0.0, 2.0],
+];
+
 /// The chat draw (`Main.DrawPlayerChat`, `Main.cs:40923-40999` +
 /// `RemadeChatMonitor.DrawChat`): the blinker and the input strip live
 /// inside the `drawingPlayerChat` arm only (`:40932-40996`), but
@@ -3022,6 +3044,13 @@ pub fn draw_chat(
     // (K10, `ui/resources.rs`), so `ChatLineWidthLimit` currently reduces to
     // `screenWidth - 320`. When K10 lands, pass `settings.applied_ui_scale`.
     let width_limit = crate::chat::chat_line_width_limit(screen.x, 1.0);
+    if chat.open {
+        // `DoUpdate_HandleChat` only runs while `drawingPlayerChat`
+        // (`Main.cs:18311-18317`); the input trim is part of that pass.
+        chat.trim_input_width(width_limit, |t| {
+            text::hud_text_width(r, lookups, t, 1.0)
+        });
+    }
     chat.prepare_wrap(lookups.ui_font.as_ref(), width_limit);
     for (i, line) in chat.visible_lines(chat.open).enumerate() {
         let c = [
@@ -3031,6 +3060,19 @@ pub fn draw_chat(
             1.0,
         ];
         let anchor = chat_row_anchor(screen.y, i);
+        // `DrawColorCodedStringWithShadow`: four ±2 black passes, then the
+        // stored colour (K8-14).
+        for [dx, dy] in CHAT_SHADOW {
+            text::hud_text(
+                r,
+                lookups,
+                anchor.x + dx,
+                anchor.y + dy,
+                1.0,
+                [0.0, 0.0, 0.0, 1.0],
+                &line.text,
+            );
+        }
         text::hud_text(r, lookups, anchor.x, anchor.y, 1.0, c, &line.text);
     }
     if !chat.open {
@@ -3073,8 +3115,22 @@ pub fn draw_chat(
         }
     }
     // The input text (`:40986-40994`): white at `(88, screenHeight - 30)`,
-    // the `|` blinker appended while `textBlinkerState == 1`.
+    // the `|` blinker appended while `textBlinkerState == 1`. The C#
+    // `DrawColorCodedStringWithShadow` draws the four ±2 shadow passes here
+    // too (K8-14).
     let cursor = if chat.blink_on { "|" } else { "" };
+    let input = format!("{}{}", chat.text, cursor);
+    for [dx, dy] in CHAT_SHADOW {
+        text::hud_text(
+            r,
+            lookups,
+            88.0 + dx,
+            screen.y - 30.0 + dy,
+            1.0,
+            [0.0, 0.0, 0.0, 1.0],
+            &input,
+        );
+    }
     text::hud_text(
         r,
         lookups,
@@ -3082,6 +3138,6 @@ pub fn draw_chat(
         screen.y - 30.0,
         1.0,
         [1.0, 1.0, 1.0, 1.0],
-        &format!("{}{}", chat.text, cursor),
+        &input,
     );
 }

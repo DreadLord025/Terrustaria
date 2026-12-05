@@ -583,18 +583,22 @@ pub fn draw_text_panel(
         }
         panel_text(r, lookups, true, tx, ty, style.text_scale, white, text);
     } else {
-        // `Utils.DrawBorderString` (`Utils.cs:2510-2518`): the ChatManager
-        // shadow, then the colour — the port's 1 px black stand-in.
-        panel_text(
-            r,
-            lookups,
-            false,
-            tx + 1.0,
-            ty + 1.0,
-            style.text_scale,
-            [0.0, 0.0, 0.0, 1.0],
-            text,
-        );
+        // `Utils.DrawBorderString` (`Utils.cs:2510-2518`) at its
+        // `ChatManager.DrawColorCodedStringWithShadow` spread of 1.5
+        // (`ChatManager.cs:333-344`, directions `:376-382`): four black
+        // passes at ±1.5, then the colour (K8-15).
+        for [dx, dy] in super::text::BORDER_STRING_SHADOW {
+            panel_text(
+                r,
+                lookups,
+                false,
+                tx + dx,
+                ty + dy,
+                style.text_scale,
+                [0.0, 0.0, 0.0, 1.0],
+                text,
+            );
+        }
         panel_text(r, lookups, false, tx, ty, style.text_scale, white, text);
     }
 }

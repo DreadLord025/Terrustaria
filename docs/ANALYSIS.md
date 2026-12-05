@@ -91883,14 +91883,16 @@ port):
   `npc_portrait_background` rect feed the draw. The hop counter's tick
   stays at the caller (`frame/draw.rs`, gated `talk_npc.is_some()`),
   matching the C#'s read-then-increment BEFORE the mode branch.
-  DEVIATIONS (deliberate): the `CloseUp`/`FullBodyRetro` dummy-NPC arms
-  (`:40379-40443`, scissored `DrawNPCDirect` scale 3/2 + the offset
+  DEVIATIONS (deliberate): the `CloseUp`/`FullBodyRetro` dummy-NPC body
+  arms (`:40379-40443`, scissored `DrawNPCDirect` scale 3/2 + the offset
   dictionaries) draw NOTHING — they need the portrait-dummy system
-  (S1-E-10b's successor lane; the f22 task-seed carries the contract);
-  `Disabled` (preference 3) returns exactly; the dead wobble/sway arms
-  (`:40347-40372`) are dropped as in the hop port; the label's shadow is
-  the port's ±2 four-way ring (the `DrawColorCodedStringWithShadow`
-  stand-in, the panel-text precedent). Witnesses (WRITTEN NOT RUN):
+  (S1-E-10b's successor lane; the f22 task-seed carries the contract).
+  Their unconditional window/backdrop (`:40373`) and name label
+  (`:40444-40446`) DO draw, per K8-20 (the pre-fix early return hid
+  both); `Disabled` (preference 3) returns exactly; the dead wobble/sway
+  arms (`:40347-40372`) are dropped as in the hop port; the label's
+  shadow is the port's ±2 four-way ring (the
+  `DrawColorCodedStringWithShadow` stand-in, the panel-text precedent). Witnesses (WRITTEN NOT RUN):
   the_provider_resolves_the_roster_and_the_conditions (21 kinds + the
   Zoologist four-way + the 44-sheet packing dedupe) +
   the_shimmer_gate_needs_variation_one_and_the_transform_set +

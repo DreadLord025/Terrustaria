@@ -1051,7 +1051,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 ui::keyboard::draw(
                     d.renderer,
                     d.lookups,
-                    &session.state,
+                    &mut session.state,
                     &session.request,
                     &l,
                     d.vk_grid,

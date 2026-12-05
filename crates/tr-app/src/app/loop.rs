@@ -681,14 +681,12 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
-                // `Main.DoUpdate_HandleChat`'s scrollback: while the input is
-                // open the wheel moves `_startChatLine` (the same
-                // `UIList.ScrollWheel` step-lines contract the chat's Up/Down
-                // use, `RemadeChatMonitor.Offset` `:131-135`).
+                // `Main.DoUpdate_HandleChat` (`Main.cs:18319-18331`) only
+                // moves `_startChatLine` from the polled Up/Down keys — there
+                // is no mouse-wheel path to `IChatMonitor.Offset` (K8-13).
+                // The open chat still swallows the notch so the hotbar does
+                // not scroll while the input has focus.
                 if self.chat.open {
-                    if d != 0.0 {
-                        self.chat.offset(d.round() as i32);
-                    }
                     return;
                 }
                 // The manage-controls `UIList` (`UIManageControls.cs:231-247`):
