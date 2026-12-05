@@ -346,6 +346,7 @@ pub(crate) fn player_input(
     app: &App,
     binds: &[String; crate::input_map::BIND_COUNT],
     map_open: bool,
+    text_input: bool,
     hold_right: bool,
     hold_jump: bool,
 ) -> PlayerInput {
@@ -354,7 +355,11 @@ pub(crate) fn player_input(
     let item_in_use = app.swing > 0.0;
     let held_use_turn = crate::registry::get(app.inventory[app.selected].kind)
         .is_some_and(|d| d.use_turn);
-    if map_open {
+    if map_open || text_input {
+        // `PlayerInput.cs:1495-1497`: while `WritingText` the C# clears the
+        // pressed-key list, so every movement/mana/buff trigger is inert. The
+        // map's fullscreen branch (`Player.cs:24772-24803`) zeroes the same
+        // movement half; keep the use/turn state either way.
         return PlayerInput {
             left: false,
             right: false,
@@ -578,6 +583,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // `Player.cs:24772-24803`: while the map is fullscreen every movement control
     // is zeroed, so the player stands still and the WASD keys pan the map.
     let map_open = app.map.as_ref().is_some_and(|m| m.open);
+    // `PlayerInput.WritingText` (`PlayerInput.cs:1495-1497`): while the chat or
+    // a search box owns the keyboard the C# clears the pressed list, so held
+    // keys must not feed movement or the quick-use edges (L3-6).
+    let text_input = app.text_input_active();
     // The bind table, copied out so the player borrow below does not conflict
     // (`Main.cUp`..`Main.cMount`, `Main.cs:67163-67176`).
     let binds = app.keybinds.clone();
@@ -588,18 +597,20 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // `tileRangeX/Y` from `FarPlacementRangePower` (`:18815-18828`).
     let power_god_mode = app.creative_powers.god_mode();
     let power_far_placement = app.creative_powers.far_placement_range();
-    let input = player_input(app, &binds, map_open, hold_right, hold_jump);
+    let input = player_input(app, &binds, map_open, text_input, hold_right, hold_jump);
     // `Player.cs:24834-24845`: the `controlQuickMana` press edge fires
     // `QuickMana` once (the `releaseQuickMana` latch); the port keeps the
     // edge on the App like `mine_prev_down`. The QuickHeal twin
     // (`:24822-24833`) is the i54 hotbar worker's seam — not duplicated.
     // The C# zeroes the movement controls while the map is fullscreen
     // (`:24772-24808`) but NOT the quick-use controls, so the key stays
-    // live under the open map.
-    let mana_key = app
-        .keys
-        .iter()
-        .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickMana, *k));
+    // live under the open map. A text field, by contrast, clears the whole
+    // pressed list (`PlayerInput.cs:1495-1497`), so these edges are gated.
+    let mana_key = !text_input
+        && app
+            .keys
+            .iter()
+            .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickMana, *k));
     let mana_edge = mana_key && !app.quick_mana_prev;
     app.quick_mana_prev = mana_key;
     if mana_edge {
@@ -610,11 +621,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // the QuickBuff trigger (`Player.cs:5766-5846`). The port keeps the
     // press-edge latch like `quick_mana_prev` above (the two-frame seam);
     // the C# zeroes only the MOVEMENT controls under the open map
-    // (`:24794-24807`), so this key stays live there too.
-    let buff_key = app
-        .keys
-        .iter()
-        .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickBuff, *k));
+    // (`:24794-24807`), so this key stays live there too — but the
+    // `WritingText` list clear gates it like the mana edge.
+    let buff_key = !text_input
+        && app
+            .keys
+            .iter()
+            .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickBuff, *k));
     let buff_edge = buff_key && !app.quick_buff_prev;
     app.quick_buff_prev = buff_key;
     if buff_edge {
@@ -3949,6 +3962,35 @@ mod tests {
         update_player(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
         assert!(!p.luck_state.lantern_night, "the flag copy refreshes");
+    }
+
+    /// L3-6 — `PlayerInput.cs:1495-1497` + `Main.cs:40927-40930`: while the
+    /// chat owns the keyboard (`WritingText`) the C# clears the whole pressed
+    /// list every update, so a movement key held BEFORE the chat opened must
+    /// not move the player. Releasing the field makes the still-held key live
+    /// again on the next tick.
+    #[test]
+    fn l3_6_a_held_key_does_not_move_while_the_chat_is_open() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        // Hold D, then open the chat with Enter (the live key path).
+        app.keys.insert(KeyCode::KeyD);
+        assert!(app.chat_key(KeyCode::Enter, None), "Enter opens the chat");
+        assert!(app.chat.open);
+        update_player(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert!(!p.control_right, "the held D is inert while typing");
+        let vx_typing = p.vx;
+        // Submit/close (empty text just closes); the still-held D drives again.
+        assert!(app.chat_key(KeyCode::Enter, None), "Enter closes the chat");
+        assert!(!app.chat.open);
+        update_player(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert!(p.control_right, "the held D is live again after the chat");
+        assert!(
+            p.vx.abs() > vx_typing.abs(),
+            "the player accelerates again after the chat closes"
+        );
     }
 
     /// DW-4.1 (the players group) + DW-4.4: the touch-damage rolls draw the

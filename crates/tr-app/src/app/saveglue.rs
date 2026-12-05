@@ -1506,8 +1506,11 @@ mod tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.world_path = path.clone();
         app.player = None;
-        app.settings.map_enabled = false;
+        // The callback's positive halves: achievements (`Player.cs:54700`) and
+        // the explored map (`:54701`, `Main.mapEnabled` gated) still save.
         app.achievements.save_path = Some(dir.join("achievements.trdat"));
+        app.settings.map_enabled = true;
+        app.map = Some(crate::map::WorldMap::new(&app.world));
         // A real host role (port 0 = OS-chosen): `single` is false in the quit.
         app.net = crate::app::NetRole::Host(
             crate::net::Server::start(0, String::new()).expect("the host starts"),
@@ -1517,6 +1520,18 @@ mod tests {
         assert!(
             !path.exists(),
             "a net quit writes no world (WorldGen.cs:6673-6676)"
+        );
+        assert!(
+            !crate::persist::player_path(&path).exists(),
+            "the .trplayer sidecar rides the skipped world write"
+        );
+        assert!(
+            dir.join("achievements.trdat").exists(),
+            "`Achievements.Save` still runs for a net client (Player.cs:54700)"
+        );
+        assert!(
+            crate::persist::map_path(&path).exists(),
+            "`InternalSaveMap` still runs for a net client (Player.cs:54701)"
         );
         assert_eq!(
             app.audio.played_count(),

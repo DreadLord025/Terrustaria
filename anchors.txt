@@ -3220,3 +3220,4 @@ crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Upda
 crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
 crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32
 crates/tr-app/src/app/saveglue.rs|let single = matches!(self.net, crate::app::NetRole::Off);|l-app-tail L6-2 - Save & Exit captures netMode==0 before the role drop; net quit skips the world write + sound 10
+crates/tr-app/src/app/loop.rs|pub(crate) fn text_input_active|L3-6 - PlayerInput.WritingText gate: held keys ignored by movement/quick-mana/quick-buff while chat or search owns the keyboard

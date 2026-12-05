@@ -43536,6 +43536,12 @@ client `Edit` immediately (`client.send` pushes straight to the wire buffer); th
 5. **The minion targets** (`99`/`115`) and the loadout `147` decision helpers are ported
    but their bodies/callers are unported (`MinionRestTargetPoint`/`MinionAttackTargetNPC`
    ride -1/(0,0); the port has no loadouts).
+6. **The 3106 stealth-reset `84` (L6-13)** — `net_player_sync::stealth_hit_reset` ports the
+   C#'s UNCONDITIONAL `stealth = 1f` + `84` on a hit with item 3106 (`Player.cs:44134-44141`,
+   `:44469-44476`). The helper is verified but has no production caller yet: the 3106
+   self-hit event sites (`Player.Hurt`/`Player.OnHit` arms) are unported, so wiring the
+   helper alone would emit a `84` with no matching hit. Follow-up: attach it when those
+   hurt arms land (same M6-NET-5 wire as the `84` body). Tracked as a residual, not silent.
 Verification: code-only mode — no cargo/rustc/tests run; the `net_player_sync` per-site
 tests + the netglue cadence/container/tile-edit witnesses are the tests-as-code
 (WRITTEN NOT RUN). C# cross-reads cited per block.
