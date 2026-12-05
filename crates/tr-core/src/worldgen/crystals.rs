@@ -9,15 +9,32 @@
 //! `Main.starGame` multiplier (`:16779`) is an unported mode; the
 //! `tileSolid[56] = false` (getGoodWorld, `:16765`) and `tileSolid[225] =
 //! false` (`:16850`) boot-table toggles are not modelled — the port's boot
-//! table stands (the `mini_biomes.rs::solid_tile2` deferral precedent); the
-//! skyblock `IsTileNearby` spacing gates (`:31935`/`:32004`) are moot — the
-//! step adapter gates plain skyblock out (`denySomeGeneration`, `:16757`).
+//! table stands (the `mini_biomes.rs::solid_tile2` deferral precedent).
+//! The skyblock sparsity arm IS carried: `AddLifeCrystal`/`AddManaCrystal`
+//! reject a site within 50 tiles of an existing crystal (`:31935`/`:32004`)
+//! and the retry budget is 10 (`:16781-16785`).
 
 use super::biome_detail::empty_tile_check;
 use super::noise::Rng;
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, LiquidKind};
 use crate::tiledata::TILE_SOLID;
 use crate::world::World;
+
+/// `WorldGen.IsTileNearby(x, y, kind, radius)` (`WorldGen.cs:24373`): any
+/// active `kind` in the square radius.
+fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, radius: i32) -> bool {
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            if world
+                .tile(x + dx, y + dy)
+                .is_some_and(|t| t.active() && t.kind == kind)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 /// `Main.offLimitBorderTiles` (`Main.cs:66581`: 40).
 const OFF_LIMIT_BORDER_TILES: i32 = 40;
@@ -54,7 +71,7 @@ fn any_shimmer(world: &World, x: i32, y: i32) -> bool {
 /// lava/shimmer vetoes over the crystal's top row, the 2×2 empty check, the
 /// dungeon-wall veto at the floor, the two-solid support cells below (which
 /// flatten their slope/half-brick), and the four frame writes (18 px grid).
-fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16) -> bool {
+fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> bool {
     for k in j..world.height {
         let floor_solid = world
             .tile(i, k)
@@ -79,6 +96,10 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16) -> bool {
             .tile(i, num)
             .is_some_and(|t| WALL_DUNGEON.contains(&t.wall))
         {
+            return false;
+        }
+        // `:31935` / `:32004` — the skyblock 50-tile spacing veto.
+        if skyblock && is_tile_nearby(world, i, num, kind, 50) {
             return false;
         }
         // `:31939-31948` — the two support cells below must be nactive and
@@ -131,9 +152,11 @@ fn crystal_loop(
     world_surface: f64,
     rock_layer: f64,
     remix: bool,
+    skyblock: bool,
     kind: u16,
     rng: &mut Rng,
 ) {
+    let budget = if skyblock { 10 } else { 10000 };
     let band_lo = ((world_surface * 2.0 + rock_layer) as i32) / 3;
     for _ in 0..count {
         let mut flag = false;
@@ -144,11 +167,11 @@ fn crystal_loop(
                 j = rng.range(world_surface as i32, world.height - 400);
             }
             let x = rng.range(OFF_LIMIT_BORDER_TILES, world.width - OFF_LIMIT_BORDER_TILES);
-            if add_crystal(world, x, j, kind) {
+            if add_crystal(world, x, j, kind, skyblock) {
                 flag = true;
             } else {
                 num3 += 1;
-                if num3 >= 10000 {
+                if num3 >= budget {
                     flag = true;
                 }
             }
@@ -169,6 +192,7 @@ pub(crate) fn pass_life_crystals(
     remix: bool,
     tenth_anniversary: bool,
     mana_arm: bool,
+    skyblock: bool,
     rng: &mut Rng,
 ) {
     let band_lo = ((world_surface * 2.0 + rock_layer) as i32) / 3;
@@ -184,14 +208,14 @@ pub(crate) fn pass_life_crystals(
     if tenth_anniversary {
         num *= 1.2;
     }
-    crystal_loop(world, num as i32, world_surface, rock_layer, remix, 12, rng);
+    crystal_loop(world, num as i32, world_surface, rock_layer, remix, skyblock, 12, rng);
     // `:16812-16849` — the errorWorld/noSurface mana-crystal arm.
     if mana_arm {
         let mut num = area * 1E-05;
         if tenth_anniversary {
             num *= 1.2;
         }
-        crystal_loop(world, num as i32, world_surface, rock_layer, remix, 639, rng);
+        crystal_loop(world, num as i32, world_surface, rock_layer, remix, skyblock, 639, rng);
     }
 }
 
@@ -223,7 +247,7 @@ mod tests {
     #[test]
     fn add_life_crystal_places_the_2x2_on_the_floor() {
         let mut world = pocket_world();
-        assert!(add_crystal(&mut world, 50, 60, 12));
+        assert!(add_crystal(&mut world, 50, 60, 12, false));
         for (dx, dy, fx, fy) in [(-1, -1, 0, 0), (0, -1, 18, 0), (-1, 0, 0, 18), (0, 0, 18, 18)] {
             let t = world.tile(50 + dx, 63 + dy).unwrap();
             assert!(t.active() && t.kind == 12);
@@ -238,7 +262,7 @@ mod tests {
         let i = world.index(50, 62);
         world.tiles[i].liquid = 255;
         world.tiles[i].flags |= crate::tile::FLAG_LIQUID_LAVA;
-        assert!(!add_crystal(&mut world, 50, 60, 12));
+        assert!(!add_crystal(&mut world, 50, 60, 12, false));
     }
 
     #[test]
@@ -246,7 +270,7 @@ mod tests {
         let mut world = pocket_world();
         let __bi = world.index(50, 63);
         world.tiles[__bi].wall = 7;
-        assert!(!add_crystal(&mut world, 50, 60, 12));
+        assert!(!add_crystal(&mut world, 50, 60, 12, false));
     }
 
     #[test]
@@ -254,7 +278,7 @@ mod tests {
         let mut world = pocket_world();
         let s = world.index(49, 64);
         world.tiles[s].flags |= FLAG_HALF_BRICK;
-        assert!(add_crystal(&mut world, 50, 60, 12));
+        assert!(add_crystal(&mut world, 50, 60, 12, false));
         assert!(!world.tiles[s].half_brick(), "the support flattens");
     }
 
@@ -264,8 +288,8 @@ mod tests {
         let mut a = base.clone();
         let mut b = base.clone();
         // width 200 > 80, height 500 − 300 = 200 > band ((20*2+100)/3=46).
-        pass_life_crystals(&mut a, 20.0, 100.0, false, false, false, &mut Rng(42));
-        pass_life_crystals(&mut b, 20.0, 100.0, false, false, false, &mut Rng(42));
+        pass_life_crystals(&mut a, 20.0, 100.0, false, false, false, false, &mut Rng(42));
+        pass_life_crystals(&mut b, 20.0, 100.0, false, false, false, false, &mut Rng(42));
         assert_eq!(a.tiles, b.tiles, "a == b");
     }
 
@@ -273,7 +297,7 @@ mod tests {
     fn life_crystals_size_guard_draws_nothing() {
         let mut world = World::new("tiny".into(), 60, 100);
         let mut rng = Rng(0x5EED);
-        pass_life_crystals(&mut world, 20.0, 50.0, false, false, false, &mut rng);
+        pass_life_crystals(&mut world, 20.0, 50.0, false, false, false, false, &mut rng);
         assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
     }
 
@@ -284,13 +308,13 @@ mod tests {
         let seed = (1u64..2000)
             .find(|&s| {
                 let mut w = pocket_world();
-                pass_life_crystals(&mut w, 20.0, 100.0, false, false, true, &mut Rng(s));
+                pass_life_crystals(&mut w, 20.0, 100.0, false, false, true, false, &mut Rng(s));
                 w.tiles.iter().filter(|t| t.active() && t.kind == 639).count() >= 4
             })
             .expect("a seed places the mana 2×2");
         let mut world = pocket_world();
         // area 200*500 = 100000 → 2 hearts + 1 mana crystal.
-        pass_life_crystals(&mut world, 20.0, 100.0, false, false, true, &mut Rng(seed));
+        pass_life_crystals(&mut world, 20.0, 100.0, false, false, true, false, &mut Rng(seed));
         let mana = world.tiles.iter().filter(|t| t.active() && t.kind == 639).count();
         assert!(mana >= 4, "the mana arm places a 2×2 ({mana})");
     }

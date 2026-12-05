@@ -140,10 +140,14 @@ pub(crate) fn pass_starter_npcs(
     let good = flags.contains(SeedFlags::FOR_THE_WORTHY);
     let skyblock = flags.contains(SeedFlags::SKYBLOCK);
     let anniversary = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
-    // One name draw per `NPC.NewNPC` of a town kind
-    // (`NPC.cs:80844` → `:7285-7322`'s `RandomFromCategory(genRand)`). The
-    // raw word rides the ledger; the App resolves it against the category.
-    let mut name_draw = |rng: &mut super::Rng| -> u32 { rng.next_u32() };
+    // `NPC.cs:80844-80848`: `getNewNPCName` draws once, and the
+    // `TownNPCProfiles` branch calls `profile.GetNameForVariant` which (for
+    // every legacy/variant profile) calls `getNewNPCName` AGAIN — the second
+    // word is the kept name. Every starter kind here has a profile.
+    let mut name_draw = |rng: &mut super::Rng| -> u32 {
+        let _ = rng.next_u32();
+        rng.next_u32()
+    };
     let mut push = |world: &mut World, n: StarterNpc| world.gen_npcs.push(n);
     if anniversary {
         // `:19690-19725` — the first spawn at the adjusted floor, the kind
@@ -463,8 +467,10 @@ mod tests {
         assert_eq!((n.x, n.y), (1600.0, 1504.0));
         assert_eq!((n.home_x, n.home_y), (100, 94));
         assert_eq!(n.direction, 1);
-        // Exactly one name draw consumed (`NPC.cs:80844`).
+        // Exactly two name draws per NPC (the profile round-trip,
+        // `NPC.cs:80844-80848`).
         let mut replay = Rng::from_seed(7);
+        let _ = replay.next_u32();
         let _ = replay.next_u32();
         assert_eq!(rng.next_u32(), replay.next_u32());
     }
@@ -547,9 +553,9 @@ mod tests {
         for n in &w.gen_npcs[1..] {
             assert_eq!(n.home_y, 99, "the floor anchor sits above the grass row");
         }
-        // Five name draws consumed.
+        // Ten name draws consumed (five NPCs × the profile pair).
         let mut replay = Rng::from_seed(7);
-        for _ in 0..5 {
+        for _ in 0..10 {
             let _ = replay.next_u32();
         }
         assert_eq!(rng.next_u32(), replay.next_u32());

@@ -53,12 +53,12 @@ pub(crate) fn pass_water_chests(
     }
     // `:17250-17270` — the ocean-cave treasure anchors.
     for i in 0..gv.num_ocean_cave_treasure as usize {
-        // `:17252-17256` — the main pick (the extraLiquid 6-item list).
-        let main = if extra_liquid {
-            next_from_list(rng, &[863, 186, 277, 187, 4404, 268])
-        } else {
-            next_from_list(rng, &[863, 186, 277, 187, 4404])
-        };
+        // `:17252-17256`: the 5-item list is drawn UNCONDITIONALLY; the
+        // extraLiquid arm draws the 6-item list on top of it.
+        let mut main = next_from_list(rng, &[863, 186, 277, 187, 4404]);
+        if extra_liquid {
+            main = next_from_list(rng, &[863, 186, 277, 187, 4404, 268]);
+        }
         let (tx, ty) = gv.ocean_cave_treasure[i];
         let mut flag = false;
         let mut num = 2.0f64;

@@ -677,8 +677,10 @@ fn ore_patch(
         cy += vel_y;
         vel_x += rng.next_f64() * 0.2 - 0.1;
         vel_y += rng.next_f64() * 0.2 - 0.1;
-        vel_x = vel_x.clamp(-0.3, 0.3);
-        vel_y = vel_y.clamp(0.5, 1.0);
+        // `WorldGen.cs:10326-10327` / `:10701-10702`: `Utils.Clamp(...)` is
+        // called as a STATEMENT — the result is discarded, so vanilla does NOT
+        // clamp the drift (A7-10). No statement here (a literal no-op would be
+        // easy to "fix" back).
     }
     true
 }
@@ -781,8 +783,10 @@ fn stone_patch(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &mut 
         cy += vel_y;
         vel_x += rng.next_f64() * 0.2 - 0.1;
         vel_y += rng.next_f64() * 0.2 - 0.1;
-        vel_x = vel_x.clamp(-0.3, 0.3);
-        vel_y = vel_y.clamp(0.5, 1.0);
+        // `WorldGen.cs:10326-10327` / `:10701-10702`: `Utils.Clamp(...)` is
+        // called as a STATEMENT — the result is discarded, so vanilla does NOT
+        // clamp the drift (A7-10). No statement here (a literal no-op would be
+        // easy to "fix" back).
     }
     true
 }

@@ -453,9 +453,9 @@ fn stock_band(
             }
             if next(rng, 2) == 0 {
                 if next(rng, 2) == 0 {
-                    out.push(Row::stacked(8, ranged(rng, 11, 21) as u32));
+                    out.push(Row::stacked(8, ranged(rng, 10, 21) as u32));
                 } else {
-                    out.push(Row::stacked(31, ranged(rng, 11, 21) as u32));
+                    out.push(Row::stacked(31, ranged(rng, 10, 21) as u32));
                 }
             }
             if next(rng, 2) == 0 {
@@ -1119,13 +1119,21 @@ fn stock_chest(
     // let a preset-main chest inside a dungeon/ice/desert probe roll the
     // weapon ladder AND overwrite its main with a family roll).
     let preset_main = ev.main_item != 0;
+    // The family arms below SET `num10` before the band in the C# (A7-20's
+    // documented band-first stand-in). Predict that outcome (no RNG) so the
+    // band takes the `num10 > 0` arm: no phantom weapon row, and the
+    // living-tree/flag5/flag12 extras fire (A7-5).
+    let family_main = ev.main_item == 0
+        && !(ctx.dungeon && chest_style != 0)
+        && (ctx.desert || ctx.ice || (ev.hell && band != Band::Surface) || chest_style == 15);
+    let has_main = preset_main || family_main;
     let mut rows = stock_band(
         band,
         &ctx,
         chest_style,
         chest_kind,
         flag12,
-        preset_main,
+        has_main,
         y,
         ev.lava_line,
         ev.hell,
@@ -1233,21 +1241,35 @@ fn stock_chest(
     // family-rolled mains — desert/ice/hell — keep the port's documented
     // band-first order, ADDENDUM 120 §8).
     if band == Band::Surface {
-        if preset_main && ctx.living_tree {
+        if has_main && ctx.living_tree {
             // `flag6` `:36245-36266`.
             if next(rng, 3) == 0 {
                 rows.push(Row::plain(5629));
             }
-            if next(rng, 6) == 0 && next(rng, 2) == 0 {
-                rows.push(Row::plain(4429));
-            } else if next(rng, 6) == 0 {
-                rows.push(Row::plain(4427));
+            // `:36249-36262`: ONE `Next(6)`, then `Next(2)` → 4429/4427.
+            if next(rng, 6) == 0 {
+                rows.push(Row::plain(if next(rng, 2) == 0 { 4429 } else { 4427 }));
             }
             if next(rng, 3) != 0 {
                 rows.push(Row::plain(5528));
             }
         }
-    } else if band != Band::Deepest {
+    } else if band == Band::Mid {
+        // `:36532-36554`: the mid band's own flag6 extras, inside the same
+        // `num10 > 0` block (A7-7).
+        if has_main && ctx.living_tree {
+            if next(rng, 3) == 0 {
+                rows.push(Row::plain(5629));
+            }
+            if next(rng, 6) == 0 {
+                rows.push(Row::plain(if next(rng, 2) == 0 { 4429 } else { 4427 }));
+            }
+            if next(rng, 3) != 0 {
+                rows.push(Row::plain(5528));
+            }
+        }
+    }
+    if band != Band::Surface && band != Band::Deepest {
         // The deep arm (the vanilla `num7 < maxTilesY - 250` branch).
         // W4-c33d: the C# block is `num10 > 0` — the family dispatch
         // (`:36023-36125`) SETS num10 for the desert/ice/hell families

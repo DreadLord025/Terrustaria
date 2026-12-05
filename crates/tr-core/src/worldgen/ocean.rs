@@ -658,6 +658,10 @@ pub(crate) fn ocean_cave(
                             let num12 = 50 + rng.range(0, 3);
                             let num13 = 43 + rng.range(0, 3);
                             let num14 = 20 + rng.range(0, 3);
+                            // `WorldGen.cs:76579-76599`: the column RANGE is
+                            // built from the UNSCALED `num14`; only the depth
+                            // and the hardened offset are rescaled.
+                            let column_half = num14;
                             let (num12, num13, num14) = if num5 < 100.0 {
                                 let f = num5 / 100.0;
                                 ((num12 as f64 * f) as i32, (num13 as f64 * f) as i32, (num14 as f64 * f) as i32)
@@ -676,7 +680,7 @@ pub(crate) fn ocean_cave(
                                 l,
                                 num12,
                                 num13,
-                                num14,
+                                column_half,
                                 vel_x > 0.0,
                                 rng,
                             );
@@ -771,25 +775,27 @@ pub(crate) fn ocean_caves(
         if !side_ok {
             continue;
         }
-        // `WorldGen.cs:15178`: the chance gate is
-        // `genRand.Next(maxValue) == 0 || drunkWorldGen || tenthAnniversaryWorldGen`.
-        // `Next(maxValue)` is the LEFT operand of `||`, so C# spends the roll
-        // whatever the seed flags say — the drunk (and the anniversary, the
-        // other agent's arm) world only ever *passes* the gate, it never skips
-        // the draw. Ported the same way: burn the roll first, then OR the flag
-        // in. A drunk world therefore always generates its ocean cave on the
-        // right side while the draw order — and every classic world — stays
-        // byte-identical.
-        let roll = rng.chance(3);
+        // `WorldGen.cs:15171-15178`: `maxValue = 3` (2 on remix); the gate is
+        // `Next(maxValue)==0 || drunk || tenthAnniversary`.
+        let max_value = if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+            2
+        } else {
+            3
+        };
+        let roll = rng.chance(max_value);
         let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
-        if !(roll || drunk) {
+        let tenth = world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        if !(roll || drunk || tenth) {
             continue;
         }
-        let num = if i == 1 {
-            rng.range(world.width - 95, world.width - 55)
-        } else {
-            rng.range(55, 95)
-        };
+        // `WorldGen.cs:15181-15185`: the `Next(55,95)` is drawn FIRST (even on
+        // the right side, where the second draw overwrites it).
+        let mut num = rng.range(55, 95);
+        if i == 1 {
+            num = rng.range(world.width - 95, world.width - 55);
+        }
         // The anchor scan (`:15186-15189`): the first active tile down.
         let mut j = 0;
         while j < world.height - 4 && !world.tile(num, j).is_some_and(|t| t.active()) {
@@ -2161,7 +2167,9 @@ fn place_beach_piles(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rn
     let t = &mut world.tiles[idx];
     t.flags |= FLAG_ACTIVE;
     t.kind = TILE_BEACH_PILES;
-    t.frame_x = (22 * roll_random_sea_shell_style(rng)) as i16;
+    // `WorldGen.cs:45210`: `frameX = 22 * Next(3)` — the CALLER's
+    // `RollRandomSeaShellStyle` is the style (frameY), not a second roll.
+    t.frame_x = (22 * rng.range(0, 3)) as i16;
     t.frame_y = (22 * style) as i16;
 }
 
@@ -2251,7 +2259,43 @@ fn place_oasis_plant(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng
         t.frame_x = num3 + (k - (x - 1)) as i16 * 18;
         t.kind = kind;
     }
+    // `WorldGen.cs:47601-47612`: the bottom half (frameY + 18) at row Y.
+    for k in x - 1..x + 2 {
+        let idx = world.index(k, y);
+        let t = &mut world.tiles[idx];
+        t.flags |= FLAG_ACTIVE;
+        t.frame_y = num4 + 18;
+        t.frame_x = num3 + (k - (x - 1)) as i16 * 18;
+        t.kind = kind;
+    }
 }
+
+/// `WorldGen.cs:27189`'s lean-step boolean, with the exact C# short-circuit
+/// draw chain:
+/// `!(num6 < 0.25) && ((num6 < 0.5 && Next(13)==0) || (num6 < 0.7 && Next(9)==0)
+/// || !(num6 < 0.95) || Next(5) != 0 || true)`.
+/// The `|| true` makes the step unconditional for `num6 >= 0.25`; the number
+/// of draws is 3 / 2 / 1 / 0 across the `[.25,.5) / [.5,.7) / [.7,.95) / >=.95`
+/// bands (A8-3).
+fn palm_lean_step(num6: f64, rng: &mut Rng) -> bool {
+    if num6 < 0.25 {
+        return false;
+    }
+    let first =
+        num6 < 0.5 && rng.chance(13);
+    let second = !first && num6 < 0.7 && rng.chance(9);
+    if first || second {
+        return true;
+    }
+    if !(num6 < 0.95) {
+        return true;
+    }
+    // The `Next(5) != 0` operand is drawn, then `|| true` makes the step
+    // unconditional whatever it returned.
+    let _ = rng.chance(5);
+    true
+}
+
 
 /// `WorldGen.GrowPalmTree` (`WorldGen.cs:27116-27202`): the palm trunk on
 /// tile 323 — the ground/slope/water/wall guards, the 2x1 ground clear box
@@ -2316,22 +2360,10 @@ pub(crate) fn grow_palm_tree(
             t.frame_x = (22 * rng.range(4, 7)) as i16;
             t.frame_y = num5;
         } else {
-            // The lean walk (`:27182-27194`): the frame-fraction gates, the
-            // `|| true` tail makes the last arm an unconditional step.
+            // The lean walk (`:27185-27193`): the exact short-circuit chain.
             if num5 as i32 != num4 {
                 let num6 = j as f64 / num3 as f64;
-                let stepped = if num6 < 0.25 {
-                    false
-                } else if num6 < 0.5 {
-                    rng.chance(13)
-                } else if num6 < 0.7 {
-                    rng.chance(9)
-                } else if num6 < 0.95 {
-                    rng.chance(5)
-                } else {
-                    true
-                };
-                if stepped {
+                if palm_lean_step(num6, rng) {
                     num5 += (num4.signum() * 2) as i16;
                 }
             }
@@ -2360,7 +2392,7 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
     }
     let mut num = i;
     let mut num2 = j;
-    let (tile_kind, tile_notactive, tile_half, tile_slope, above_liquid) = {
+    let (tile_kind, tile_notactive, tile_half, _tile_slope, above_liquid) = {
         let t = &world.tiles[world.index(i, j)];
         let t2 = &world.tiles[world.index(i, j - 1)];
         (
@@ -2373,7 +2405,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
     };
     if tile_notactive
         || tile_half
-        || tile_slope
+        // `WorldGen.cs:56585`: `(!isGeneratingOrLoadingWorld && slope != 0)`
+        // — during worldgen the slope check is skipped.
         || (tile_kind != TILE_CACTUS && !PALM_SOIL.contains(&tile_kind))
         || above_liquid
     {
@@ -2501,7 +2534,12 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 }
             }
         }
-        if num9 >= rng.range(11, 13) {
+        let cap = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
+            rng.range(11, 20)
+        } else {
+            rng.range(11, 13)
+        };
+        if num9 >= cap {
             return;
         }
         num = i;
@@ -3049,6 +3087,9 @@ mod tests {
             let mut b = cave_world(600, 300, 60);
             let mut gvb = GenVars::default();
             if rep.chance(3) {
+                // `:15181-15185`: the untargeted `Next(55,95)` is drawn first
+                // (and discarded on the right side), then the right anchor.
+                let _ = rep.range(55, 95);
                 let num = rep.range(600 - 95, 600 - 55);
                 let mut j = 0;
                 while j < b.height - 4 && !b.tile(num, j).is_some_and(|t| t.active()) {
@@ -3673,5 +3714,37 @@ mod tests {
         oasis(&mut small, &mut gvs, 200.0, &mut rng);
         assert_eq!(rng.0, state, "the width guard skips before any draw");
         assert_eq!(gvs.num_oasis, 0);
+    }
+
+    /// A8-3: the palm lean's C# short-circuit chain. For each band, replay the
+    /// literal operand order on an independent stream and assert both the
+    /// step decision and the exact final stream position.
+    #[test]
+    fn a8_3_the_palm_lean_chain_matches_the_csharp_draw_order() {
+        for num6 in [0.1, 0.3, 0.6, 0.8, 0.97] {
+            for seed in 0..64u64 {
+                let mut got = Rng(seed);
+                let stepped = palm_lean_step(num6, &mut got);
+
+                let mut want = Rng(seed);
+                let want_stepped = if num6 < 0.25 {
+                    false
+                } else {
+                    let a = num6 < 0.5 && want.chance(13);
+                    let b = !a && num6 < 0.7 && want.chance(9);
+                    if a || b {
+                        true
+                    } else if !(num6 < 0.95) {
+                        true
+                    } else {
+                        let _ = want.chance(5);
+                        true
+                    }
+                };
+                assert_eq!(stepped, want_stepped, "num6 {num6} seed {seed}");
+                assert_eq!(got, want, "num6 {num6} seed {seed}: draw ledger");
+                assert_eq!(stepped, num6 >= 0.25, "the || true step");
+            }
+        }
     }
 }

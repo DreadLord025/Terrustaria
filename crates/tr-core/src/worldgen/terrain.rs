@@ -10,8 +10,8 @@
 
 use super::noise::Noise;
 use super::{
-    TILE_ASH, TILE_DIRT, TILE_GRASS, TILE_HARDENED_SAND, TILE_ICE, TILE_SAND, TILE_SANDSTONE,
-    TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_SANDSTONE, WALL_STONE,
+    TILE_ASH, TILE_DIRT, TILE_HARDENED_SAND, TILE_ICE, TILE_SAND, TILE_SANDSTONE, TILE_SNOW,
+    TILE_STONE, WALL_DIRT, WALL_SANDSTONE, WALL_STONE,
 };
 use crate::seeds::MicroSeedFlags;
 use crate::tile::{Tile, FLAG_ACTIVE};
@@ -321,12 +321,18 @@ pub(crate) fn fill_terrain(
                     // M5-OCEAN phase 2: the faithful `Ocean Sand` pass
                     // (`WorldGen.cs:11580`) sandifies the tops itself (and
                     // the `Beaches` carve re-shapes the whole prism).
+                    // `TerrainPass` leaves the surface as DIRT; the vanilla
+                    // grass appears later in `Spreading Grass`
+                    // (`WorldGen.cs:18237`, the port's step at pipeline
+                    // `spreading grass`, AFTER `living trees`). Writing grass
+                    // here broke the living-tree anchor (`type == 0`,
+                    // `WorldGen.cs:15554`) — A4-2/P1.
                     tile.kind = if x >= snow_start {
                         TILE_SNOW
                     } else if desert {
                         TILE_SAND
                     } else {
-                        TILE_GRASS
+                        TILE_DIRT
                     };
                 } else if x >= snow_start && y < rock_layer as i32 {
                     // The `IceBiome` pass (`WorldGen`): the snow band's
@@ -425,24 +431,25 @@ mod tests {
         classic.micro_seeds = MicroSeedFlags::none();
         let map = surface_height_map(width, height, &noise, 140, width - 140);
         let layers = fill_terrain(&mut classic, width, height, &noise, &map);
-        // The classic column starts exactly at the height-map row.
+        // The classic column starts exactly at the height-map row, as DIRT
+        // (`Spreading Grass` converts it later, after Living Trees).
         let top = map.heights[200];
         let ground_classic = classic
             .tile(200, top)
-            .is_some_and(|t| t.active() && t.kind == TILE_GRASS);
+            .is_some_and(|t| t.active() && t.kind == TILE_DIRT);
 
         let mut space = World::new("t".into(), width, height);
         space.micro_seeds = crate::seeds::MicroSeedFlags::from(MicroSeedFlags::SURFACE_IS_IN_SPACE);
         let layers_space = fill_terrain(&mut space, width, height, &noise, &map);
         let headroom = (height as f64 * 0.08) as i32;
         assert_eq!(headroom, 64, "8 % of a 800-tall world");
-        // The grass row now sits a full headroom above the anchor.
+        // The dirt row now sits a full headroom above the anchor.
         assert!(ground_classic, "the classic column starts at the anchor");
         assert!(
             space
                 .tile(200, top - headroom)
-                .is_some_and(|t| t.active() && t.kind == TILE_GRASS),
-            "the flagged column's grass row is a headroom higher"
+                .is_some_and(|t| t.active() && t.kind == TILE_DIRT),
+            "the flagged column's dirt row is a headroom higher"
         );
         assert!(
             space.tile(200, top).is_some_and(|t| t.active()),

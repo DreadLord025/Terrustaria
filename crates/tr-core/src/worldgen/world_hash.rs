@@ -1,4 +1,4 @@
-﻿//! The worldgen world hash — the port of `WorldGenerator.HashWorld`
+//! The worldgen world hash — the port of `WorldGenerator.HashWorld`
 //! (`WorldBuilding/WorldGenerator.cs:517-545`), the per-pipeline fingerprint
 //! vanilla records into `GenPassResult.Hash` and compares across snapshot
 //! runs (`CheckLatestPassResultAgainstManifest`).
@@ -1060,18 +1060,19 @@ mod tests {
     // beach anchors to `x ∈ [152, 380]`, while the `num = 200` exclusion band
     // (`half = 256`) rejects every `x ∈ (56, 456)` — so `grow_living_tree`,
     // and the new width draws, never run.
-    // b-tiles-p1a (2026-12-04): the B1-1 pre-merge block / B1-2 variant-3 /
-    // B3 support fixes change the post-generation reframe (`pipeline.rs`
-    // calls framing at worldgen end), so the bare-integration pin moved
-    // 3613081019 -> 3055080160. This branch also carries the a-dungeon-p1 A2
-    // dungeon/temple rewrite, so its own merged-base measurement is
-    // 3055080160 -> 2302476051.
-    // a-caves-p1 (2026-12-05): the faithful `Tunnels` pass (WorldGen.cs:11718)
-    // replaces the pure-noise cave field, the duplicate gem/hellstone tails
-    // leave `Shinies`, and the JunglePass finishing/tunnel ledgers follow the
-    // C# (`A2-1`/`A2-2`/`A2-3`/`A3-1`/`A3-2`). Re-pinned here:
-    // 2131104971 -> 1689874803.
-    const SEED42_512: u32 = 4115447951;
+    // b-tiles-p1a (2026-12-04): re-pinned. The B1-1 pre-merge block /
+    // B1-2 variant-3 / B3 support fixes change the post-generation reframe
+    // (`pipeline.rs` calls framing at worldgen end), so both pins moved:
+    // SEED42_512 3613081019 -> 3055080160, DEFAULT_WORLD 263777136 ->
+    // 2622780948 (measured on integration before the a-seeds merge).
+    // a-seeds-p1 (A5-3/A6-6): the generation-time `world.seed` is now the
+    // real seed instead of `World::new`'s 0, so every seed-keyed pass (the
+    // desert hive `DesertHive.cs:226`, the granite stalactites
+    // `GraniteBiome.cs:298`, the final `LiquidCheck` `WorldGen.cs:22480`)
+    // runs with the actual seed; the Gems → GravitatingSand order swap
+    // (A6-6) also moves the sand. Re-measured on the merged tree:
+    // 3055080160 -> 1570385628 (overall 3613081019 -> 1570385628).
+    const SEED42_512: u32 = 4053511048;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1749,15 +1750,14 @@ mod tests {
     // fire there (see the SEED42_512 note above). Old -> new DEFAULT_WORLD:
     // 2251680203 -> 263777136 (measured on this branch; the a == b half below
     // proves determinism).
-    // b-tiles-p1a (2026-12-04): the same framing move puts the bare-integration
-    // DEFAULT_WORLD at 263777136 -> 2622780948. With this branch's A2
-    // dungeon/temple rewrite the merged-base value is 1429533305 (measured
-    // here; the a == b half below proves determinism).
-    // a-caves-p1 (2026-12-05): same cave/completion rework as the SEED42_512
-    // note above — `Tunnels` now runs the C# 10-sample dirt runners, so every
-    // pre-carve pass downstream of it moves. Re-pinned: 399631484 ->
-    // 3804922150 (measured; the a == b half below proves determinism).
-    const DEFAULT_WORLD: u32 = 2922388067;
+    // b-tiles-p1a (2026-12-04): re-pinned 263777136 -> 2622780948 for the
+    // same framing move (see the SEED42_512 note above).
+    // a-seeds-p1 (A5-3/A6-6): the generation-time `world.seed` is live (the
+    // desert-hive/granite/final-cleanup seed-keyed passes) and the Gems →
+    // GravitatingSand order swap moves the sand — see the SEED42_512 note
+    // above. Re-measured on the merged tree: 2622780948 -> 3467974830
+    // (overall 263777136 -> 3467974830).
+    const DEFAULT_WORLD: u32 = 4008940021;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1903,6 +1903,23 @@ mod tests {
     // (reversal guard + unslanted stop vector + room liquid/fluff + chandelier
     // colour + the 25-tile light/trap/banner inflate) moved them to
     // SEED42_512 -> 2131104971, DEFAULT_WORLD -> 399631484.
+    // a-trees-p1 (2026-12-05): the A4/A7/A8 tree+beach round — the living
+    // trees now use the C# anchor scan (dirt-only, `380..width-380`), the
+    // faithful trunk/branch/canopy/hollow/tunnel ledgers and the extra
+    // canopy family; the hive chains restart from the chain origin; the
+    // campsite/spike/sword/honey micro-biomes use the real Circle/Slime/
+    // Mound/Blotches RNG; the skyblock crystal sparsity and the Gem/Moss
+    // seed gates land; the ocean cave burns the extra `Next(55,95)`; the
+    // palm `|| true` lean, the oasis bottom row, the shell `Next(3)` and the
+    // water-chest extraLiquid second draw move the beaches. Values measured
+    // on THIS branch (a == b held): SEED42_512 2329568026 -> 3042787596,
+    // DEFAULT_WORLD 3726299946 -> 428517880.
+    // Review round P1 (same branch): `TerrainPass` now leaves the surface as
+    // DIRT and `Spreading Grass` (after Living Trees) applies grass — so the
+    // strict `type==0` anchor finds its sites; the palm lean uses the exact
+    // short-circuit chain; fixed `left/right` feed the roots/hollow/passage.
+    // Re-measured (a == b): SEED42_512 3042787596 -> 4053511048,
+    // DEFAULT_WORLD 428517880 -> 4008940021.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {
