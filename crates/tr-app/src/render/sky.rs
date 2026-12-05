@@ -3,9 +3,9 @@
 //! underground backdrop it tails into lives in [`super::bg`].
 use super::BgTex;
 use super::bg::{
-    FrontLayer, bg_scale_adjust, draw_background, draw_bg_layer, draw_front_trees,
-    forest_173_frame_id, forest_layers, front_layers, layer_y_offset, mushroom_tint,
-    push_screen, push_screen_rot,
+    FrontLayer, bg_scale_adjust, draw_background, draw_bg_layer, draw_bg_layer_shifted,
+    draw_front_trees, forest_173_frame_id, forest_layers, front_layers, ieee_remainder,
+    layer_y_offset, mushroom_tint, push_screen, push_screen_rot,
 };
 use crate::app::next_rand;
 use crate::assets;
@@ -46,6 +46,11 @@ pub(crate) fn display_name(name: &str) -> String {
 /// Day runs `0..54000` (0 = sunrise, 27000 = noon), night runs `0..32400`
 /// (16200 = midnight). Between 13500 and 37800 the colour is pure white, which is why
 /// vanilla daytime tiles are lit at 100 %.
+/// Legacy test-only reference: the live draw and the capture path both use
+/// [`tr_core::sky_color::set_back_color`] (the full XNA-byte `SetBackColor`
+/// chain). This f32 partial duplicate is kept only so the pre-J5 tests pin
+/// the base ramps; it must not be called from production code.
+#[cfg(test)]
 pub(crate) fn color_of_the_skies(
     time: f64,
     day: bool,
@@ -785,6 +790,27 @@ pub(crate) struct SkyAssets {
     /// `TextureAssets.Background[49]` (`Main.cs:59616`): the rain/graveyard
     /// fog sheet `DrawSurfaceBG` tiles over the horizon.
     pub(crate) fog: Option<BgTex>,
+    /// `TextureAssets.Background[18]`/`[19]` (`Main.cs:59487-59492`): the
+    /// hallow "holy tiles" distant pair drawn while `SceneMetrics.HolyTileCount`
+    /// is positive, tinted by the count-derived `num18`.
+    pub(crate) hallow_holy_far: Option<BgTex>,
+    pub(crate) hallow_holy_near: Option<BgTex>,
+    /// `DrawSurfaceBG_BackMountainsStep1/2`'s evil/crimson rows
+    /// (`Main.cs:59855-59877`, `:59911-59938`): `Background_24` (far) /
+    /// `Background_25` (near) for far slots 2, `Background_24`/`Background_42`
+    /// for far slot 5 (crimson != 5), and `Background_246`/`247` for far
+    /// slot 6 when `hallowBG == 3`.
+    pub(crate) evil_far: Option<BgTex>,
+    pub(crate) evil_near: Option<BgTex>,
+    pub(crate) crimson_far: Option<BgTex>,
+    pub(crate) crimson_near: Option<BgTex>,
+    pub(crate) hallow3_far: Option<BgTex>,
+    pub(crate) hallow3_near: Option<BgTex>,
+    /// `Main.cloudBGX[2]` (`Main.cs:547`): the wind-driven horizontal phase of
+    /// the two storm cloud banks, advanced inside `DrawSurfaceBG`
+    /// (`Main.cs:59387`/`:59422`). Interior-mutable because the bank block runs
+    /// on an immutable `&SkyAssets` (the C# keeps it in a static).
+    pub(crate) cloud_bg_x: std::cell::Cell<[f32; 2]>,
     /// `TextureAssets.Underworld[Main.underworldBG[0..5]]`
     /// (`DrawUnderworldBackgroundLayer`, `Main.cs:52700`): the five hell
     /// parallax sheets of this world's rolled `setBG(9)` style.
@@ -906,6 +932,18 @@ pub(crate) fn make_sky_assets(atlas: &Atlas, world: &World) -> SkyAssets {
         colorgradient_dither: sky_tex(atlas, "Misc/Sunflare/colorgradientdither", None),
         // `TextureAssets.Background[49]` (48x1300): the fog sheet.
         fog: sky_tex(atlas, "Background_49", None),
+        // J5-5: the hallow "holy tiles" pair (`Main.cs:59487-59492`).
+        hallow_holy_far: sky_tex(atlas, "Background_18", None),
+        hallow_holy_near: sky_tex(atlas, "Background_19", None),
+        // J5-6: the evil/crimson/hallow far-mountain rows
+        // (`Main.cs:59855-59877`, `:59911-59938`). Ids 24/25/42/246/247.
+        evil_far: sky_tex(atlas, "Background_24", None),
+        evil_near: sky_tex(atlas, "Background_25", None),
+        crimson_far: sky_tex(atlas, "Background_24", None),
+        crimson_near: sky_tex(atlas, "Background_42", None),
+        hallow3_far: sky_tex(atlas, "Background_246", None),
+        hallow3_near: sky_tex(atlas, "Background_247", None),
+        cloud_bg_x: std::cell::Cell::new([0.0; 2]),
         // `WorldGen.setBG` case 9's five `Underworld` ids (`WorldGen.cs:7609-7635`);
         // the sheets live under `Images/Backgrounds/Underworld <id>`.
         underworld: super::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32)
@@ -1192,6 +1230,100 @@ fn draw_change_overlay(r: &mut SpriteRenderer, camera: Vec2, zoom: f32, screen: 
         [0.0, 0.0, 0.0, power],
     );
 }
+/// `Main.cs:59472-59480`: `(holy - HallowTileThreshold) /
+/// (HallowTileMax - HallowTileThreshold)`, capped at 0.5 (and floored at 0).
+fn hallow_holy_tint_n18(holy_tile_count: i32) -> f32 {
+    let n = (holy_tile_count as f32 - tr_core::scene::thresholds::HALLOW_TILE as f32)
+        / (tr_core::scene::thresholds::HALLOW_TILE_MAX as f32
+            - tr_core::scene::thresholds::HALLOW_TILE as f32);
+    n.clamp(0.0, 0.5)
+}
+
+/// `Main.DrawSurfaceBG`'s hallow "holy tiles" pair (`Main.cs:59450-59495`):
+/// while `SceneMetrics.HolyTileCount > 0 && Main.BackgroundEnabled`, two
+/// distant sheets (`Background_18` tiled, `Background_19` offset +1900,+100 at
+/// 0.9× scale) draw with the holy-count tint `num18` (threshold 125, max 600,
+/// capped at 0.5; alpha also ×0.8). The C# walks `this.bgLoops` (last set by
+/// `DrawSurfaceBG_BackMountainsStep1`), so the caller passes the same count.
+#[allow(clippy::too_many_arguments)]
+fn draw_hallow_holy_pair(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    world: &World,
+    sky: &SkyAssets,
+    magic: f32,
+    sc_adj: f32,
+    mountain_hack: f32,
+    view_top: f32,
+    world_surface_px: f32,
+    bg_loops: i32,
+    tint: [f32; 3],
+    metrics: &tr_core::scene::SceneMetrics,
+) {
+    if view_top >= world_surface_px + TILE_PX {
+        return; // `:59485`
+    }
+    let Some(far) = sky.hallow_holy_far else {
+        return;
+    };
+    // `:59452-59462`: num11 0.17, num12 = 1.1 * num4 (num4 = 2), num14
+    // 900 (1100 when `hallowBG == 3`), num16 = (int)(2100 * num12 * 1.05).
+    let num11 = 0.17f32;
+    let num12 = 1.1f32 * 2.0;
+    let num14 = if world.hallow_bg_style == 3 { 1100.0 } else { 900.0 };
+    let num15 = magic * 1400.0 + num14 + sc_adj + mountain_hack;
+    let num16 = (2100.0 * num12 * 1.05) as i32;
+    let screen_left = camera.x - screen.x * 0.5;
+    let num17 = (0.0
+        - ieee_remainder(screen_left * num11, num16 as f32)
+        - (num16 / 2) as f32) as i32 as f32;
+    // `:59472-59484`: (holy - threshold)/(max - threshold), clamped 0..0.5;
+    // each RGB channel is the base byte times num18, the alpha additionally
+    // ×0.8 (the base alpha is 255).
+    let num18 = hallow_holy_tint_n18(metrics.holy_tile_count);
+    let base = [
+        (tint[0] * 255.0) as i32 as u8,
+        (tint[1] * 255.0) as i32 as u8,
+        (tint[2] * 255.0) as i32 as u8,
+    ];
+    let color = to_tint([
+        (base[0] as f32 * num18) as i32 as u8,
+        (base[1] as f32 * num18) as i32 as u8,
+        (base[2] as f32 * num18) as i32 as u8,
+        (255.0 * num18 * 0.8) as i32 as u8,
+    ]);
+    if color[3] <= 0.0 {
+        return;
+    }
+    // `:59489-59493`: 18 tiled, 19 offset (+1900, +100) at `num12 * 0.9`.
+    for k in 0..bg_loops {
+        let x = num17 + num16 as f32 * k as f32;
+        push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [x, num15],
+            [far.w * num12, far.h * num12],
+            far.uv,
+            color,
+        );
+        if let Some(near) = sky.hallow_holy_near {
+            push_screen(
+                r,
+                camera,
+                zoom,
+                screen,
+                [x + 1900.0, num15 + 100.0],
+                [near.w * num12 * 0.9, near.h * num12 * 0.9],
+                near.uv,
+                color,
+            );
+        }
+    }
+}
 
 pub(crate) fn draw_sky(
     r: &mut SpriteRenderer,
@@ -1270,9 +1402,9 @@ pub(crate) fn draw_sky(
     // W4-g70: `Main.treeMntBGSet1..4` as `DoUpdate_AnimateBackgrounds` left
     // them this update — the live hill ids of the four forest sets.
     forest_hills: &[[i32; 2]; 4],
-    // W4-g70: `WorldGen.BackgroundsCache.GetFlashPower` for the four forest
-    // change overlays (areas 0..3, `DrawSurfaceBG_DrawChangeOverlay(0..3)`).
-    forest_flash: [f32; 4],
+    // `WorldGen.BackgroundsCache.GetFlashPower` for every style-change overlay
+    // (`DrawSurfaceBG_DrawChangeOverlay(0..12)`, `Main.cs:59537-59596`).
+    flash_power: [f32; 13],
     // W4-g70 lane 8: `SetBackColor`'s `out sunColor`/`out moonColor`
     // (`Main.cs:61971`), threaded to `DrawSunAndMoon` (`:62092`). The moon is
     // white outside a blood moon (`:63917-63920`).
@@ -1314,6 +1446,13 @@ pub(crate) fn draw_sky(
     lantern_sky: &crate::render::lantern_sky::LanternSky,
     // `Main.GlobalTimeWrappedHourly` — the lantern glow's hourly bob.
     global_time: f32,
+    // `Main.windSpeedCurrent` / `Main.dayRate`: the storm banks' `cloudBGX`
+    // drift (`Main.cs:59387`/`:59422`). Threaded from the live wind state.
+    wind_speed_current: f32,
+    day_rate: i32,
+    // `FocusHelper.AllowSkyMovement` (`FocusHelper.cs:11-25`): the cloud-bank
+    // drift only advances while the window is selected and the game unpaused.
+    allow_sky_movement: bool,
 ) {
     // `Background_0` is the game's own 48x1400 sky sheet: deep blue at the top,
     // pale near the horizon. `Main.cs:62036-62079` draws the WHOLE sheet at
@@ -1764,7 +1903,7 @@ pub(crate) fn draw_sky(
         slime_sky,
         event_skies,
         forest_hills,
-        forest_flash,
+        flash_power,
         sandstorm_sky,
         sandstorm_severity,
         light,
@@ -1794,6 +1933,9 @@ pub(crate) fn draw_sky(
         mushroom_influence,
         eclipse,
         graveyard,
+        wind_speed_current,
+        day_rate,
+        allow_sky_movement,
     );
 
     // `Main.cs:59626` `DrawRemainingDepth`: the shallowest entities (below the
@@ -1851,6 +1993,29 @@ pub(crate) fn draw_sky(
 /// chunk camera with the capture-only bg-alpha arrays (S1-G-13 consumers).
 /// `amb_ctx`/`amb_last` are the `SkyManager` depth tracker the caller
 /// threads (the flush stays at the caller's `DrawRemainingDepth` site).
+/// `Main.DrawSurfaceBG`'s `pushBGTopHack` head (`Main.cs:59302-59321`,
+/// `:59346`, `:59353`, `:59525`): returns `(mountain_hack, front_hack)`.
+/// `gameMenu` (head 0, `num8 = -num7 = 180`) has no in-game caller, so
+/// `num8` stays 0 and the front loop is exactly `num - 180`.
+fn surface_background_top_hack(
+    drunk: bool,
+    only_shimmer: bool,
+    vampire: bool,
+    not_the_bees: bool,
+) -> (f32, f32) {
+    let mut num = 30.0f32;
+    if drunk {
+        if only_shimmer {
+            num = -240.0;
+        } else if vampire {
+            num = -100.0;
+        } else if !not_the_bees {
+            num = -180.0;
+        }
+    }
+    (num, num - 180.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_surface_bg(
     r: &mut SpriteRenderer,
@@ -1869,7 +2034,7 @@ pub(crate) fn draw_surface_bg(
     slime_sky: Option<&crate::slime_sky::SlimeSky>,
     event_skies: &crate::event_skies::EventSkies,
     forest_hills: &[[i32; 2]; 4],
-    forest_flash: [f32; 4],
+    flash_power: [f32; 13],
     sandstorm_sky: Option<&crate::render::sandstorm_sky::SandstormSky>,
     sandstorm_severity: f32,
     // The underground-backdrop inputs (`light`/`cave_parallax`/`metrics`/
@@ -1880,7 +2045,7 @@ pub(crate) fn draw_surface_bg(
     _light: &LightMap,
     _cave_parallax: f32,
     _hell_black_box_bottom: &mut f32,
-    _metrics: &tr_core::scene::SceneMetrics,
+    metrics: &tr_core::scene::SceneMetrics,
     _ug_back: &mut super::bg_styles::UgBackState,
     _shimmer_alpha: f32,
     lantern_sky: &crate::render::lantern_sky::LanternSky,
@@ -1909,6 +2074,12 @@ pub(crate) fn draw_surface_bg(
     eclipse: bool,
     // `Main.GraveyardVisualIntensity` — the `DrawSurfaceBG_GetFogPower` term.
     graveyard: f32,
+    // `Main.windSpeedCurrent` / `Main.dayRate`: the storm banks' `cloudBGX`
+    // drift (`Main.cs:59387`/`:59422`).
+    wind_speed_current: f32,
+    day_rate: i32,
+    // `FocusHelper.AllowSkyMovement`.
+    allow_sky_movement: bool,
 ) {
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5;
@@ -1929,18 +2100,41 @@ pub(crate) fn draw_surface_bg(
     // `Main.cs:59327`: `num3 = (0 - (screenPosition.Y - 300)) / (worldSurface * 16)`.
     let magic = (300.0 - view_top) / world_surface_px;
     let sc_adj = bg_scale_adjust(world, view_top, screen.y);
-    // `Main.DrawSurfaceBG`: `pushBGTopHack = 30` for the mountain passes, then
-    // `-180` after the horizon layer, so the front layers use `30 - 180 = -150`.
-    // The `+30`/`-150` are folded into the layer tops below.
-    // The block from `Main.cs:59354` (`screenPosition.Y / 16 <= worldSurface + 10`)
-    // carries the storm banks, the mountain steps and the two closer cloud passes;
-    // the distant clouds gate on the tighter `+16 px` sky check of
-    // `DrawClouds_Distant` (`Main.cs:59647`) and the front layers run on
-    // `Main.BackgroundEnabled` alone (`Main.cs:59527-59531`).
+    // `Main.DrawSurfaceBG`'s `pushBGTopHack` (`Main.cs:59302-59321`,
+    // `:59346`, `:59353`, `:59525`): start 30, then the drunk-family seed
+    // overrides (`onlyShimmerOceanWorldsGeneration` / `vampireSeed` /
+    // `!notTheBeesWorld`). `gameMenu` (0 at the head, `+180` via `num8`) has
+    // no in-game caller in the port, so `num8` stays 0. The front loop then
+    // adds `num7 = -180` (`:59525`), hence `front_hack = top_hack - 180`.
+    let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
+    let not_the_bees = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::NOT_THE_BEES);
+    let only_shimmer = drunk
+        && world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !remix
+        && !world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH)
+        && !not_the_bees;
+    let vampire = world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+    let (mountain_hack, front_hack) =
+        surface_background_top_hack(drunk, only_shimmer, vampire, not_the_bees);
+    // `Main.ShouldDrawSurfaceBackground` (`Main.cs:59630-59642`): false on a
+    // remix world in-game and while the fullscreen map is open.
+    let should_draw_surface = !remix && !map_fullscreen;
+    // The block from `Main.cs:59354` (`!drunkWorldGen && flag &&
+    // screenPosition.Y/16 <= worldSurface + 10`), inside `BackgroundEnabled`,
+    // carries the storm banks, the mountain steps and the closer clouds.
     let bg_block = view_top <= world_surface_px + 10.0 * TILE_PX;
-    // `Main.BackgroundEnabled`: the parallax layers only; the gradient and the
-    // clouds above stay, exactly like the original toggle.
-    let show_bg = background_enabled && bg_block;
+    let mountains_block = background_enabled && should_draw_surface && !drunk && bg_block;
+    // Front layers: the C# loop is `if (flag)` with `BackgroundEnabled` per
+    // row; every chain additionally gates on `< worldSurface*16 + 16`.
+    let front_block =
+        background_enabled && should_draw_surface && view_top < world_surface_px + TILE_PX;
     // W4-f40: the `LanternSky` rides the SAME `SkyManager` depth tracker as
     // the ambience — every `DrawToDepth(minDepth)` boundary draws its
     // `[minDepth, last)` band (`LanternSky.cs:169-187`'s own cull). The
@@ -1998,11 +2192,6 @@ pub(crate) fn draw_surface_bg(
     // skies are active in-world, so `ProcessCloudAlpha` clamps 1
     // (`SkyManager.cs` `ProcessCloudAlpha`) and the factor is `atmo` itself.
     let global_cloud_alpha = atmo;
-    // `flag = ShouldDrawSurfaceBackground()` (`Main.cs:59300`, `:59707-59720`):
-    // false on remix worlds in-game (the drunk+remix gen combo aside) and
-    // while the fullscreen map is open (`Main.cs:59715`).
-    let should_draw_surface =
-        !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && !map_fullscreen;
     // The closer/closest block's own gate (`Main.cs:59354`): `!drunkWorldGen &&
     // flag && screenPosition.Y / 16 <= worldSurface + 10`; each pass then
     // re-checks the tighter `screenPosition.Y < worldSurface * 16 + 16`
@@ -2058,11 +2247,32 @@ pub(crate) fn draw_surface_bg(
     // them to the surface of the camera's own column made the whole skyline jump
     // whenever the camera crossed a hill, so the horizon follows the world's average
     // surface (a constant) and moves only with the camera.
-    if show_bg && storm > 0.01 {
+    if mountains_block && storm > 0.0 {
         // `cloudBG` layers: two storm cloud banks behind the mountains, fading in
         // with cloudAlpha. They keep the sky busy between the horizon and the zenith.
+        //
+        // `Main.cs:59374-59446`: each bank's colour is
+        // `colorOfSurfaceBackgroundsBase * num9 * num5` (num9 = the clamped
+        // `cloudBGAlpha`, num5 = `ProcessCloudAlpha()*atmo` = the port's
+        // `global_cloud_alpha`), and the tiled phase carries the wind-driven
+        // static `Main.cloudBGX[i]` (`:59387`/`:59422`, wrap against
+        // `backgroundWidth * bgScale`).
+        let mut bgx = sky.cloud_bg_x.get();
+        let day_rate = day_rate as f32;
         if let Some(t) = sky.storm_far {
-            draw_bg_layer(
+            let num10 = t.w * 1.65;
+            // `:59385-59388`: the advance is gated on AllowSkyMovement; the
+            // wrap below runs every frame.
+            if allow_sky_movement {
+                bgx[0] += wind_speed_current * 0.09 * 9.0 * day_rate;
+            }
+            if bgx[0] > num10 {
+                bgx[0] -= num10;
+            }
+            if bgx[0] < -num10 {
+                bgx[0] += num10;
+            }
+            draw_bg_layer_shifted(
                 r,
                 camera,
                 zoom,
@@ -2070,14 +2280,26 @@ pub(crate) fn draw_surface_bg(
                 &t,
                 1.65,
                 0.09,
-                magic * 900.0 + 600.0 + sc_adj + 30.0,
+                magic * 900.0 + 600.0 + sc_adj + mountain_hack,
                 false,
-                [tint[0] * 0.9, tint[1] * 0.92, tint[2] * 0.96],
-                storm,
+                tint,
+                storm * global_cloud_alpha,
+                bgx[0] as i32 as f32,
             );
         }
         if let Some(t) = sky.storm_near {
-            draw_bg_layer(
+            let num10 = t.w * 1.85;
+            // `:59420-59423`: same AllowSkyMovement gate.
+            if allow_sky_movement {
+                bgx[1] += wind_speed_current * 0.12 * 9.0 * day_rate;
+            }
+            if bgx[1] > num10 {
+                bgx[1] -= num10;
+            }
+            if bgx[1] < -num10 {
+                bgx[1] += num10;
+            }
+            draw_bg_layer_shifted(
                 r,
                 camera,
                 zoom,
@@ -2085,12 +2307,14 @@ pub(crate) fn draw_surface_bg(
                 &t,
                 1.85,
                 0.12,
-                magic * 1100.0 + 750.0 + sc_adj + 30.0,
+                magic * 1100.0 + 750.0 + sc_adj + mountain_hack,
                 false,
                 tint,
-                (storm * 1.5).min(1.0),
+                (storm * 1.5).min(1.0) * global_cloud_alpha,
+                bgx[1] as i32 as f32,
             );
         }
+        sky.cloud_bg_x.set(bgx);
     }
     // Layers are positioned like `DrawSurfaceBG` but drawn in screen pixels (the
     // original applies the zoom in its sprite-batch transform). Keep the bottom of
@@ -2133,7 +2357,7 @@ pub(crate) fn draw_surface_bg(
         );
     }
     draw_lantern_band(r, 1.0 / 0.15, &mut lantern_last);
-    if show_bg {
+    if mountains_block {
         // W4-g70: the four forest far hills (`Main.cs:59827-59846`), in the
         // C#'s order 0, 10, 11, 12 — each at its own `bgAlphaFarBackLayer`
         // slot, id from the live animated set, `GetLayerYOffset` nudged.
@@ -2152,7 +2376,7 @@ pub(crate) fn draw_surface_bg(
                         &far,
                         2.0,
                         0.15,
-                        magic * 1300.0 + 1090.0 + sc_adj + 30.0
+                        magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
                             + layer_y_offset(forest_hills[n][0]),
                         false,
                         tint,
@@ -2164,7 +2388,7 @@ pub(crate) fn draw_surface_bg(
         // `DrawSurfaceBG_BackMountainsStep1` desert row (`Main.cs:59847-59854`):
         // `Background_23` is skipped when `WorldGen.desertBG == 4` (the oasis
         // style brings its own far rows).
-        if far_desert > 0.0 && world.desert_bg_style != 4 {
+        if hills_visible && far_desert > 0.0 && world.desert_bg_style != 4 {
             if let Some(far) = sky.desert_far_mnt {
                 draw_bg_layer(
                     r,
@@ -2174,14 +2398,34 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + 30.0,
+                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack,
                     false,
                     tint,
                     far_desert,
                 );
             }
         }
-        if far_snow > 0.0 {
+        // `Main.cs:59855-59859`: far slot 2 (corruption) draws `Background_24`
+        // between the desert and snow rows.
+        if hills_visible && bg_alpha_far[2] > 0.0 {
+            if let Some(far) = sky.evil_far {
+                draw_bg_layer(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    &far,
+                    2.0,
+                    0.15,
+                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                        + layer_y_offset(24),
+                    false,
+                    tint,
+                    bg_alpha_far[2],
+                );
+            }
+        }
+        if hills_visible && far_snow > 0.0 {
             if let Some(far) = sky.snow_far {
                 draw_bg_layer(
                     r,
@@ -2191,7 +2435,7 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + 30.0
+                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
                         + layer_y_offset(world.snow_mountains()[0]),
                     false,
                     tint,
@@ -2199,9 +2443,45 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        // Step1's corrupt-desert (24), crimson (24 unless crimsonBG == 5) and
-        // hallow-3 (246) rows (`Main.cs:59855-59877`) ride the g70 lane's
-        // far-layer slots 2/5/6; the port's cross-fade never targets them yet.
+        // `Main.cs:59865-59877`: far slot 5 (crimson) draws `Background_24`
+        // unless `crimsonBG == 5`; far slot 6 draws `Background_246` when
+        // `hallowBG == 3`.
+        if hills_visible && bg_alpha_far[5] > 0.0 && world.crimson_bg_style != 5 {
+            if let Some(far) = sky.crimson_far {
+                draw_bg_layer(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    &far,
+                    2.0,
+                    0.15,
+                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                        + layer_y_offset(24),
+                    false,
+                    tint,
+                    bg_alpha_far[5],
+                );
+            }
+        }
+        if hills_visible && bg_alpha_far[6] > 0.0 && world.hallow_bg_style == 3 {
+            if let Some(far) = sky.hallow3_far {
+                draw_bg_layer(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    &far,
+                    2.0,
+                    0.15,
+                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                        + layer_y_offset(246),
+                    false,
+                    tint,
+                    bg_alpha_far[6],
+                );
+            }
+        }
     }
 
     // `DrawClouds_Closer` (`Main.cs:59663-59680`): `cY = y * (screenHeight / 600)
@@ -2233,7 +2513,7 @@ pub(crate) fn draw_surface_bg(
         // `bgTopY` as Step1 (`Main.cs:59808`) or the plain head (`:59328`)
         // leaves it; the pass adds its own `-50 + 200`.
         let closer_bg_top = if background_enabled {
-            magic * 1300.0 + 1090.0 + sc_adj + 30.0
+            magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
         } else {
             magic * 1200.0 + 1190.0 + sc_adj
         };
@@ -2252,12 +2532,36 @@ pub(crate) fn draw_surface_bg(
         );
     }
 
+    // `Main.cs:59450-59495`: the hallow "holy tiles" pair, drawn after
+    // `DrawClouds_Closer` and before Step2 (inside the outer `!drunk && flag &&
+    // +10-tiles` block and `BackgroundEnabled`). `bgLoops` is the value
+    // `BackMountainsStep1` left (`screenWidth / (1024*2) + 2`).
+    if mountains_block && metrics.holy_tile_count > 0 {
+        let step1_loops = (screen.x as i32 / 2048) + 2;
+        draw_hallow_holy_pair(
+            r,
+            camera,
+            zoom,
+            screen,
+            world,
+            sky,
+            magic,
+            sc_adj,
+            mountain_hack,
+            view_top,
+            world_surface_px,
+            step1_loops,
+            tint,
+            metrics,
+        );
+    }
+
     // `DrawSurfaceBG_BackMountainsStep2`: near mountains, parallax 0.20, scale 2.3,
     // in vanilla order: forest set 1 (0), desert (1), ocean (`Main.oceanBG`
     // from `setBG(7)`, 3), snow (4, `Main.snowMntBG[1]`), then forest sets
     // 2-4 (10/11/12) — the C# walks 0..6 first and the three extra forest
     // slots last (`Main.cs:59895-59962`).
-    if show_bg {
+    if mountains_block {
         // Step2's own `+16 px` gate (`Main.cs:59891`), like Step1's.
         let hills_visible = view_top < world_surface_px + TILE_PX;
         if hills_visible && far_forest > 0.0 {
@@ -2270,7 +2574,7 @@ pub(crate) fn draw_surface_bg(
                     &near,
                     2.3,
                     0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + 30.0
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
                         + layer_y_offset(forest_hills[0][1]),
                     false,
                     tint,
@@ -2280,7 +2584,7 @@ pub(crate) fn draw_surface_bg(
         }
         // Step2's desert row skips `Background_22` for desertBG == 4
         // (`Main.cs:59903-59910`), like Step1's 23.
-        if far_desert > 0.0 && world.desert_bg_style != 4 {
+        if hills_visible && far_desert > 0.0 && world.desert_bg_style != 4 {
             if let Some(near) = sky.desert_near_mnt {
                 draw_bg_layer(
                     r,
@@ -2290,14 +2594,34 @@ pub(crate) fn draw_surface_bg(
                     &near,
                     2.3,
                     0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + 30.0,
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack,
                     false,
                     tint,
                     far_desert,
                 );
             }
         }
-        if far_ocean > 0.0 {
+        // `Main.cs:59911-59915`: far slot 2 (corruption) draws `Background_25`
+        // between the desert and ocean rows.
+        if hills_visible && bg_alpha_far[2] > 0.0 {
+            if let Some(near) = sky.evil_near {
+                draw_bg_layer(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    &near,
+                    2.3,
+                    0.20,
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                        + layer_y_offset(25),
+                    false,
+                    tint,
+                    bg_alpha_far[2],
+                );
+            }
+        }
+        if hills_visible && far_ocean > 0.0 {
             if let Some(sea) = sky.ocean {
                 // `DrawSurfaceBG_DrawBackMountainsLayer(Main.oceanBG)`
                 // (`Main.cs:59916-59920`): the ocean sheet's `GetLayerYOffset`
@@ -2311,7 +2635,7 @@ pub(crate) fn draw_surface_bg(
                     &sea,
                     2.3,
                     0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + 30.0
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
                         + layer_y_offset(world.ocean_bg()),
                     false,
                     tint,
@@ -2319,7 +2643,7 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        if far_snow > 0.0 {
+        if hills_visible && far_snow > 0.0 {
             if let Some(near) = sky.snow_near {
                 draw_bg_layer(
                     r,
@@ -2329,11 +2653,50 @@ pub(crate) fn draw_surface_bg(
                     &near,
                     2.3,
                     0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + 30.0
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
                         + layer_y_offset(world.snow_mountains()[1]),
                     false,
                     tint,
                     far_snow,
+                );
+            }
+        }
+        // `Main.cs:59926-59938`: far slot 5 (crimson) draws `Background_42`
+        // unless `crimsonBG == 5`; far slot 6 draws `Background_247` when
+        // `hallowBG == 3`.
+        if hills_visible && bg_alpha_far[5] > 0.0 && world.crimson_bg_style != 5 {
+            if let Some(near) = sky.crimson_near {
+                draw_bg_layer(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    &near,
+                    2.3,
+                    0.20,
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                        + layer_y_offset(42),
+                    false,
+                    tint,
+                    bg_alpha_far[5],
+                );
+            }
+        }
+        if hills_visible && bg_alpha_far[6] > 0.0 && world.hallow_bg_style == 3 {
+            if let Some(near) = sky.hallow3_near {
+                draw_bg_layer(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    &near,
+                    2.3,
+                    0.20,
+                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                        + layer_y_offset(247),
+                    false,
+                    tint,
+                    bg_alpha_far[6],
                 );
             }
         }
@@ -2351,7 +2714,7 @@ pub(crate) fn draw_surface_bg(
                         &near,
                         2.3,
                         0.20,
-                        magic * 1400.0 + 1260.0 + sc_adj + 30.0
+                        magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
                             + layer_y_offset(forest_hills[n][1]),
                         false,
                         tint,
@@ -2368,7 +2731,7 @@ pub(crate) fn draw_surface_bg(
     // with parallax off, the plain `bgTopY` of `Main.cs:59328`.
     if cloud_block {
         let closest_bg_top = if background_enabled {
-            magic * 1400.0 + 1260.0 + sc_adj + 30.0
+            magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
         } else {
             magic * 1200.0 + 1190.0 + sc_adj
         };
@@ -2405,7 +2768,7 @@ pub(crate) fn draw_surface_bg(
     // `desert_bg_set()[0]` / `snow_bg()` / `ocean_bg()` (its sky.rs), so this
     // lane does NOT re-port them; the pins lift to those reads at the merge.
     // See docs/research/64c + ANALYSIS "The surface-bg draw ownership".
-    let mut amb_pass = show_bg.then_some(crate::render::bg::AmbiencePass {
+    let mut amb_pass = front_block.then_some(crate::render::bg::AmbiencePass {
         entities: ambience,
         lookups,
         ctx: &amb_ctx,
@@ -2420,10 +2783,10 @@ pub(crate) fn draw_surface_bg(
         lantern_last: &mut lantern_last,
         global_time,
     });
-    if show_bg {
-        // `pushBGTopHack` for the front loop is `30 - 180` (`Main.cs:59302`,
-        // `:59346`, `:59525`): every `top` below is the C# constant minus 150.
-        const HACK: f32 = -150.0;
+    if front_block {
+        // `pushBGTopHack` for the front loop is `top_hack - 180`
+        // (`Main.cs:59302`, `:59346`, `:59525`); the seed overrides ride it.
+        let hack = front_hack;
         // Dispatch order is the C# `l` loop's (`Main.cs:59529-59597`).
 
         // `DrawSurfaceBG_Forest` (`Main.cs:61273-61519`) for tree set 1
@@ -2433,7 +2796,7 @@ pub(crate) fn draw_surface_bg(
         // `251 + counter/10 % 4` frame (`:61373`).
         let forest_ids = world.forest_bg(0).1;
         let frame_173 = sky.forest_173_frames[(forest_173_frame_id(counter) - 251) as usize];
-        let forest = forest_layers(forest_ids, sky.forest_sets[0], HACK, frame_173);
+        let forest = forest_layers(forest_ids, sky.forest_sets[0], hack, frame_173);
         draw_front_trees(
             r,
             camera,
@@ -2448,8 +2811,11 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
-        // `DrawSurfaceBG_DrawChangeOverlay(0)` (`Main.cs:59537`).
-        draw_change_overlay(r, camera, zoom, screen, forest_flash[0]);
+        // `DrawSurfaceBG_DrawChangeOverlay(0)` (`Main.cs:59537`), gated like the
+        // row on `bgAlphaFrontLayer[l] > 0`.
+        if front_forest > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[0]);
+        }
 
         // `DrawSurfaceBG_Corrupt` (`Main.cs:61109-61218`). Row 1 is mirrored; the
         // `ids[0] == 56` nudge (`:61128`, `:61199`) applies to every row and reads
@@ -2463,7 +2829,7 @@ pub(crate) fn draw_surface_bg(
                 (1.34, 0.49, 2100.0, 2000.0),
             ],
             sky.corrupt_layers,
-            HACK,
+            hack,
         );
         let nudge = if corrupt_ids[0] == 56 { -100.0 } else { 0.0 };
         let corrupt: [FrontLayer; 3] = std::array::from_fn(|i| FrontLayer {
@@ -2485,6 +2851,10 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(4)` (`Main.cs:59557`).
+        if bg_alpha_front[1] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[4]);
+        }
 
         // `DrawSurfaceBG_Desert` (`Main.cs:61019-61096`) on
         // `Main.desertBackgroundSet.Pure.Backgrounds`: rows gated on `id > 0`,
@@ -2500,7 +2870,7 @@ pub(crate) fn draw_surface_bg(
                 (1.34, 0.49, 2100.0, 2150.0),
             ],
             [sky.desert_far, sky.desert_near, sky.desert_third],
-            HACK,
+            hack,
         );
         draw_front_trees(
             r,
@@ -2516,6 +2886,10 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(9)` (`Main.cs:59562`).
+        if front_desert > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[9]);
+        }
 
         // `DrawSurfaceBG_Jungle` (`Main.cs:60928-61017`): `GetLayerYOffset`
         // (`:59740`) applies to every row, plus the per-row `59/60/61` nudges.
@@ -2529,7 +2903,7 @@ pub(crate) fn draw_surface_bg(
                 (1.34, 0.49, 2100.0, 2060.0),
             ],
             sky.jungle_layers,
-            HACK,
+            hack,
         );
         let jungle: [FrontLayer; 3] = std::array::from_fn(|i| {
             let nudge = match (i, jungle_ids[i]) {
@@ -2558,6 +2932,14 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(5)` (`Main.cs:59567`), then the
+        // `l == 4` only-overlay arm (`Main.cs:59569-59572`, area 10).
+        if bg_alpha_front[3] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[5]);
+        }
+        if bg_alpha_front[4] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[10]);
+        }
 
         // `DrawSurfaceBG_GoodEvilDesert` (`Main.cs:60868-60926`, dispatch
         // `:59573-59577`): front styles 5/14/13 draw the Corrupt/Crimson/
@@ -2599,7 +2981,7 @@ pub(crate) fn draw_surface_bg(
                     (1.34, 0.49, 2100.0, 2150.0),
                 ],
                 texs,
-                HACK,
+                hack,
             );
             draw_front_trees(
                 r,
@@ -2615,6 +2997,9 @@ pub(crate) fn draw_surface_bg(
                 amb_pass.as_mut(),
                 false,
             );
+            // `DrawSurfaceBG_DrawChangeOverlay(9)` (`Main.cs:59576`, and the
+            // same call for the l == 13/14 arms).
+            draw_change_overlay(r, camera, zoom, screen, flash_power[9]);
         }
 
         // `DrawSurfaceBG_Hallow` (`Main.cs:60777-60866`): the rows are gated on
@@ -2629,7 +3014,7 @@ pub(crate) fn draw_surface_bg(
                 (1.34, 0.49, 2100.0, 2000.0),
             ],
             sky.hallow_layers,
-            HACK,
+            hack,
         );
         let hallow = [
             FrontLayer {
@@ -2655,6 +3040,10 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(7)` (`Main.cs:59581`).
+        if bg_alpha_front[6] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[7]);
+        }
 
         // `DrawSurfaceBG_Snow` (`Main.cs:60302-60383`) on `Main.snowBG`: rows
         // gated on `id >= 0` (styles 2/3/4 are all -1 — the mountains carry
@@ -2672,7 +3061,7 @@ pub(crate) fn draw_surface_bg(
                 (1.34, 0.49, 2100.0, 2000.0),
             ],
             sky.snow_trees,
-            HACK,
+            hack,
         );
         let snow: [FrontLayer; 3] = std::array::from_fn(|i| FrontLayer {
             top: snow[i].top + layer_y_offset(snow_ids[i]),
@@ -2692,6 +3081,10 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(6)` (`Main.cs:59586`).
+        if front_snow > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[6]);
+        }
 
         // `DrawSurfaceBG_Crimson` (`Main.cs:60189-60300`): rows gated on
         // `id > -1`. Row 0 nudges for 105/174; row 2 shifts `175` left by 1000,
@@ -2705,7 +3098,7 @@ pub(crate) fn draw_surface_bg(
                 (1.34, 0.49, 2100.0, 2000.0),
             ],
             sky.crimson_layers,
-            HACK,
+            hack,
         );
         let crimson: [FrontLayer; 3] = std::array::from_fn(|i| {
             let (mut top, mut x_shift, mut extra) = (crimson[i].top, 0.0, 0);
@@ -2740,6 +3133,10 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(8)` (`Main.cs:59591`).
+        if bg_alpha_front[8] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[8]);
+        }
 
         // `DrawSurfaceBG_Mushroom` (`Main.cs:59986-60187`): the only chain that
         // recolours each row. `num5` is a fresh `Main.rand.Next(28, 42)` per row
@@ -2755,7 +3152,7 @@ pub(crate) fn draw_surface_bg(
                 (1.36, 0.49, 2100.0, 1950.0),
             ],
             sky.mushroom_layers,
-            HACK,
+            hack,
         );
         // (row tint `Vector3 * 3f`, row `num`, the `num5` divisor)
         let glow = [
@@ -2786,6 +3183,10 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             true,
         );
+        // `DrawSurfaceBG_DrawChangeOverlay(11)` (`Main.cs:59596`).
+        if bg_alpha_front[9] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[11]);
+        }
 
         // W4-g70: `DrawSurfaceBG_Forest` for tree sets 2-4 — the `l` loop's
         // 10/11/12 arms (`Main.cs:59539-59553`), which run AFTER mushroom
@@ -2793,14 +3194,15 @@ pub(crate) fn draw_surface_bg(
         // `DrawChangeOverlay(1..3)`. Same chain as set 1.
         for n in 1..4 {
             let ids = world.forest_bg(n).1;
-            let rows = forest_layers(ids, sky.forest_sets[n], HACK, frame_173);
+            let rows = forest_layers(ids, sky.forest_sets[n], hack, frame_173);
+            let alpha = bg_alpha_front[forest_far_slot(n)];
             draw_front_trees(
                 r,
                 camera,
                 zoom,
                 screen,
                 &rows,
-                bg_alpha_front[forest_far_slot(n)],
+                alpha,
                 magic,
                 sc_adj,
                 tint,
@@ -2808,7 +3210,9 @@ pub(crate) fn draw_surface_bg(
                 amb_pass.as_mut(),
                 false,
             );
-            draw_change_overlay(r, camera, zoom, screen, forest_flash[n]);
+            if alpha > 0.0 {
+                draw_change_overlay(r, camera, zoom, screen, flash_power[n]);
+            }
         }
     }
     horizon_layer(r, 3); // `:59601` — after the front-layer loop
@@ -3665,6 +4069,52 @@ mod j5_sky_fix_tests {
         assert_eq!(drawers[12].1, 4);
     }
 
+    /// J5-10 P1: `Main.DrawSurfaceBG`'s cloud-bank `bgStartX` includes the
+    /// extra `- num10` (`Main.cs:59403/59438`), so the first tile is never
+    /// right of `x=0` even when `cloudBGX` is at its positive wrap edge
+    /// (`FocusHelper`-driven wind). The pre-fix formula (no `- num10`) could
+    /// start at `+num10`, leaving a hole at the left edge; this pins the fix.
+    #[test]
+    fn storm_cloud_start_never_uncovers_the_left_edge() {
+        let num10 = 169.0f32;
+        let mut old_can_start_positive = false;
+        // `IEEERemainder` phase spans [-num10/2, num10/2]; `cloudBGX` wraps
+        // to [-num10, num10] and is int-truncated before the add.
+        for i in -8..=8 {
+            let phase = i as f32 / 8.0 * (num10 * 0.5);
+            for shift in [
+                -num10,
+                -num10 * 0.5,
+                -1.0,
+                0.0,
+                1.0,
+                num10 * 0.5,
+                num10,
+            ] {
+                let shift = shift as i32 as f32;
+                let start = crate::render::bg::cloud_bg_start(phase, num10, shift);
+                assert!(
+                    start <= 0.0,
+                    "left edge uncovered: start={start} phase={phase} shift={shift}"
+                );
+                assert!(
+                    start + 4.0 * num10 > 0.0,
+                    "no tile reaches x=0: start={start} phase={phase} shift={shift}"
+                );
+                // The pre-fix expression (missing the extra `- num10`) is the
+                // bug the reviewer flagged.
+                let old = (-ieee_remainder(phase, num10) - num10 / 2.0) as i32 as f32 + shift;
+                if old > 0.0 {
+                    old_can_start_positive = true;
+                }
+            }
+        }
+        assert!(
+            old_can_start_positive,
+            "the pre-fix formula must be able to start right of x=0"
+        );
+    }
+
     /// The honest fallback: with none of the new sheets packed, every optional
     /// handle is `None`, so `draw_horizon`/`draw_surface_layer`/`fog`/the hell
     /// stack draw nothing instead of inventing a texture.
@@ -3679,6 +4129,63 @@ mod j5_sky_fix_tests {
         assert!(sky.sunrise.iter().all(Option::is_none));
         assert!(sky.sunset.iter().all(Option::is_none));
         assert!(sky.underworld.iter().all(Option::is_none));
+        // J5-5/6: the hallow pair and the evil/crimson/hallow-3 rows degrade
+        // too; the atlas supply is an independent blocker.
+        assert!(sky.hallow_holy_far.is_none());
+        assert!(sky.hallow_holy_near.is_none());
+        assert!(sky.evil_far.is_none());
+        assert!(sky.evil_near.is_none());
+        assert!(sky.crimson_far.is_none());
+        assert!(sky.crimson_near.is_none());
+        assert!(sky.hallow3_far.is_none());
+        assert!(sky.hallow3_near.is_none());
+        assert_eq!(sky.cloud_bg_x.get(), [0.0, 0.0]);
+    }
+
+    /// J5-8: `Main.DrawSurfaceBG`'s `pushBGTopHack` head and the front loop's
+    /// `num7 = -180` (`Main.cs:59302-59321`, `:59346`, `:59353`, `:59525`).
+    #[test]
+    fn push_bg_top_hack_follows_the_seed_overrides() {
+        // Normal world: 30 / -150 (the old hardcoded HACK pair).
+        assert_eq!(
+            surface_background_top_hack(false, false, false, false),
+            (30.0, -150.0)
+        );
+        // Drunk + onlyShimmerOceanWorldsGeneration: -240 / -420.
+        assert_eq!(
+            surface_background_top_hack(true, true, false, false),
+            (-240.0, -420.0)
+        );
+        // Drunk + vampireSeed: -100 / -280.
+        assert_eq!(
+            surface_background_top_hack(true, false, true, false),
+            (-100.0, -280.0)
+        );
+        // Drunk, plain: -180 / -360.
+        assert_eq!(
+            surface_background_top_hack(true, false, false, false),
+            (-180.0, -360.0)
+        );
+        // Drunk + notTheBeesWorld: the `else if (!notTheBeesWorld)` arm is
+        // false, so the 30 head survives.
+        assert_eq!(
+            surface_background_top_hack(true, false, false, true),
+            (30.0, -150.0)
+        );
+    }
+
+    /// J5-5: the hallow `Background_18/19` tint (`Main.cs:59472-59480`) —
+    /// `(holy - 125) / (600 - 125)`, capped at 0.5 and floored at 0.
+    #[test]
+    fn hallow_holy_tint_caps_at_half_and_floors_at_zero() {
+        assert_eq!(hallow_holy_tint_n18(0), 0.0);
+        assert_eq!(hallow_holy_tint_n18(124), 0.0);
+        assert_eq!(hallow_holy_tint_n18(125), 0.0);
+        // 362 -> 237/475 = 0.498947...; 363 flips past the cap.
+        assert!((hallow_holy_tint_n18(362) - 237.0 / 475.0).abs() < 1e-6);
+        assert_eq!(hallow_holy_tint_n18(363), 0.5);
+        assert_eq!(hallow_holy_tint_n18(600), 0.5);
+        assert_eq!(hallow_holy_tint_n18(5000), 0.5);
     }
 
     /// J5-1: `Main.DrawSurfaceBG` never draws the underground backdrop (the C#

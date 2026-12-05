@@ -343,6 +343,9 @@ pub mod thresholds {
     pub const CRIMSON_TILE: i32 = 300;
     /// `HallowTileThreshold` (`SceneMetrics.cs:927`).
     pub const HALLOW_TILE: i32 = 125;
+    /// `SceneMetrics.HallowTileMax` (`SceneMetrics.cs:927`): the hallow
+    /// "holy tiles" background pair's tint denominator.
+    pub const HALLOW_TILE_MAX: i32 = 600;
     /// `JungleTileThreshold` (`SceneMetrics.cs:929`).
     pub const JUNGLE_TILE: i32 = 140;
     /// `ShimmerTileThreshold` (`SceneMetrics.cs:921`).

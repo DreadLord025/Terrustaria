@@ -117,6 +117,22 @@ pub(crate) struct CaptureWorld<'a> {
     /// input (W4-g72 closeout delta 64d §2; the capture reads the live
     /// frame's scan like the C# `DrawCapture` reads the statics).
     pub metrics: &'a tr_core::scene::SceneMetrics,
+    /// `Main.GraveyardVisualIntensity` — the capture's `SetBackColor`
+    /// `GraveyardInfluence` (`Main.cs:56716`) and the fog power.
+    pub graveyard_visual_intensity: f32,
+    /// `Main.eclipseLight` — the capture's `SetBackColor` eclipse tint (the
+    /// C# `DrawCapture` does not reset it).
+    pub eclipse_light: f32,
+    /// `Main.lightning` (`rain.flash()`) — the capture's `SetBackColor`
+    /// lightning flash.
+    pub rain_flash: f32,
+    /// The live `Main.atmo` (`UpdateAtmosphereTransparencyToSkyColor`'s
+    /// output). Used when `settings.CameraSpaceEffects` selects the live
+    /// screen centre arm (`Main.cs:56721`).
+    pub live_atmo: f32,
+    /// `FocusHelper.AllowSkyMovement` — advances the storm `cloudBGX` during
+    /// the capture too, like the live statics.
+    pub allow_sky_movement: bool,
     /// The live `Main.bgStyle` (`Main.cs:57398-57453`) — the tile pass's
     /// `CalculateWaterStyle` selector (the capture does not reset it; the
     /// water layer uses the captured biome's style instead).
@@ -272,7 +288,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             |layer, view, cam| {
                 render_capture_layer(
                     gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, &bg_front, &bg_far,
+                    capture_background, settings, &bg_front, &bg_far,
                 );
             },
         );
@@ -371,9 +387,11 @@ fn render_capture_layer(
     liquid_alpha: &[f32; 15],
     ws: usize,
     capture_background: bool,
+    settings: &CaptureSettings,
     bg_front: &[f32; 16],
     bg_far: &[f32; 16],
 ) {
+    let biome = settings.biome;
     renderer.set_screen_override(Some(cam.screen_size));
     let layer_cam = Vec2::new(
         cam.screen_position[0] + cam.screen_size[0] * 0.5,
@@ -423,25 +441,94 @@ fn render_capture_layer(
                 renderer.begin_back_batch();
                 // `DrawSimpleSurfaceBackground` + `DrawSurfaceBG`
                 // (`Main.cs:56767`, `:56837`): the surface chains at the
-                // chunk camera with the capture-only bg-alpha arrays. The
-                // sky tint is the frame's `ColorOfTheSkies` (the C#
-                // recomputes it from the biome's TileColor via SetBackColor,
-                // `:56709-56722` — the port keeps the live sky colour, a
-                // documented approximation); no ambience in the capture
-                // (the C# draws none — the ambient entities are a DoDraw
-                // pass, not a DrawCapture one).
-                let tint = crate::render::sky::color_of_the_skies(
-                    cw.world.time,
-                    cw.world.day_time,
-                    cw.world.moon_phase,
-                    cw.world.blood_moon,
-                );
+                // chunk camera with the capture-only bg-alpha arrays; no
+                // ambience in the capture (the C# draws none).
+                //
+                // `Main.cs:56682-56683`: the capture forces
+                // `SceneMetrics.HolyTileCount = (BackgroundIndex == 6) ?
+                // HallowTileMax : 0`, so the hallow capture shows the
+                // `Background_18/19` pair (and no other biome does).
+                let mut capture_metrics = cw.metrics.clone();
+                capture_metrics.holy_tile_count = if biome.background_index == 6 {
+                    tr_core::scene::thresholds::HALLOW_TILE_MAX
+                } else {
+                    0
+                };
+                // `Main.cs:56721`: atmo from the live screen centre when
+                // `CameraSpaceEffects` is set, else the capture area centre.
+                // With zoom 1 the chunk camera IS the area centre.
+                let atmo = if settings.camera_space_effects {
+                    cw.live_atmo
+                } else {
+                    tr_core::sky::atmosphere_transparency(
+                        layer_cam.y,
+                        cw.world.world_surface,
+                        cw.world.width,
+                    )
+                };
+                // `Main.cs:56709-56722`: the full `SetBackColor` chain with the
+                // CAPTURE biome's tile-colour influences, the live graveyard /
+                // eclipse light / cloud alpha / lightning, then
+                // `ApplyColorOfTheSkiesToTiles` + `UpdateAtmosphereTransparency
+                // ToSkyColor` (the same `atmo` computed above).
+                use crate::capture::TileColorStyle;
+                let (corruption, crimson, jungle, mushroom) = match biome.tile_color {
+                    TileColorStyle::Corrupt => (1.0, 0.0, 0.0, 0.0),
+                    TileColorStyle::Crimson => (0.0, 1.0, 0.0, 0.0),
+                    TileColorStyle::Jungle => (0.0, 0.0, 1.0, 0.0),
+                    TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
+                    TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
+                };
+                let back_inputs = tr_core::sky_color::BackColorInputs {
+                    time: cw.world.time,
+                    day: cw.world.day_time,
+                    moon_phase: cw.world.moon_phase,
+                    blood_moon: biome.water_style == 9,
+                    eclipse: cw.world.eclipse,
+                    eclipse_light: cw.eclipse_light,
+                    cloud_alpha: cw.rain_cloud_alpha,
+                    atmo,
+                    graveyard: cw.graveyard_visual_intensity,
+                    corruption,
+                    crimson,
+                    jungle,
+                    mushroom,
+                    lightning: cw.rain_flash,
+                    remix: cw
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::REMIX),
+                    dont_starve: cw
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                    not_retro: true,
+                };
+                let mut sky_bytes = tr_core::sky_color::set_back_color(&back_inputs).bg;
+                if !cw
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::REMIX)
+                {
+                    crate::render::sky::modify_horizon_light(
+                        &mut sky_bytes,
+                        cw.world.moon_phase,
+                        cw.world.day_time,
+                        cw.world.time,
+                        atmo,
+                        cw.rain_cloud_alpha,
+                        0.0,
+                        cw.world.eclipse,
+                    );
+                }
+                let tint =
+                    tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo).map(|c| c as f32 / 255.0);
                 let amb_ctx = crate::ambience::SkyDrawCtx {
                     camera: layer_cam,
                     zoom: 1.0,
                     screen: layer_screen,
                     color_of_the_skies: tint,
-                    atmo: 1.0,
+                    atmo,
                     bg_alpha_front: bg_front,
                     background_enabled: true,
                     world_surface: cw.world.world_surface,
@@ -464,18 +551,18 @@ fn render_capture_layer(
                     cw.cloud_field,
                     surface_px,
                     tint,
-                    1.0,
+                    atmo,
                     false,
                     None,
                     cw.event_skies,
                     cw.forest_hills,
-                    [0.0; 4],
+                    [0.0; 13],
                     None,
                     0.0,
                     &*cw.light,
                     0.0,
                     &mut hell_bottom,
-                    cw.metrics,
+                    &capture_metrics,
                     &mut *cw.ug_back,
                     0.0,
                     cw.lantern_sky,
@@ -502,7 +589,10 @@ fn render_capture_layer(
                     0.0,
                     0.0,
                     false,
-                    0.0,
+                    cw.graveyard_visual_intensity,
+                    cw.wind.speed_current,
+                    cw.world.day_rate(),
+                    cw.allow_sky_movement,
                 );
                 // `Main.cs:56840`: `DrawCapture` runs the hell parallax stack
                 // right after `DrawSurfaceBG` (the `settings.CameraSpaceEffects`
@@ -533,7 +623,7 @@ fn render_capture_layer(
                 crate::render::bg::draw_background(
                     renderer, layer_cam, 1.0, layer_screen, cw.world,
                     cw.sky, cw.light, 0.0, cw.anim_time, &mut hell_bottom,
-                    crate::env::show_invisible(), cw.metrics, cw.ug_back, 0.0,
+                    crate::env::show_invisible(), &capture_metrics, cw.ug_back, 0.0,
                 );
                 renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, cw.anim_time, None);
                 renderer.restore_back(parked);
