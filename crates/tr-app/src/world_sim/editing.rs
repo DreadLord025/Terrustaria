@@ -12919,13 +12919,20 @@ fn resolve_melee_strike(
                     // W4-d115 — `ProcessHitAgainstNPC`'s `if (nPC.life > 5)
                     // this.OnHit(...)` (`Player.cs:44392-44395`): AFTER
                     // StatusToNPC (`:44391`), BEFORE the nano-flask boost
-                    // (`:44396`). Only the Hallowed `onHitDodge` arm lands
+                    // (`:44396`). The Hallowed `onHitDodge` arm lands
                     // (`OnHit` `:6938-6941`, the Holy Protection buff-59
-                    // grant — RNG-free); the titanium/regen/petal/stardust/
-                    // crystal-leaf arms are unported families.
+                    // grant — RNG-free); H6-5 wires the Orichalcum
+                    // `onHitPetal` arm (`:6964-6982`), whose draws ride the
+                    // same `UpdatePlayers` stream in C# order (after the
+                    // StatusToNPC rolls). The titanium/regen/stardust/
+                    // crystal-leaf arms remain unported families.
                     if app.npcs[idx].hp > 5 {
+                        let (ncx, ncy) = app.npcs[idx].center();
+                        let petal_rng =
+                            app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         if let Some(p) = app.player.as_mut() {
                             p.on_hit_dodge_grant();
+                            app.projectiles.petal_on_hit(p, ncx, ncy, petal_rng);
                         }
                     }
                     // W4-c28: `NPC.AddBuff`'s net branches
@@ -13877,6 +13884,36 @@ mod tests {
         let hp_c = c.npcs[0].hp;
         mine_frames(&mut c, 1);
         assert_eq!(c.npcs[0].hp, hp_c, "the tile target runs, not the NPC hit");
+    }
+
+    /// H6-5 — `ProcessHitAgainstNPC`'s `OnHit` seam (`Player.cs:44392-44395`)
+    /// now runs the Orichalcum `onHitPetal` arm: a real melee hit with the
+    /// flag armed spawns the 221 and sets the shared 20-tick `petalTimer`
+    /// (`:6966`). Before this fix the arm only fired from projectile hits.
+    #[test]
+    fn h6_5_orichalcum_melee_hit_spawns_the_petal() {
+        let mut a = melee_app();
+        a.inventory[a.selected].kind = 24; // the wooden sword (melee)
+        a.inventory[a.selected].count = 1;
+        {
+            let p = a.player.as_mut().unwrap();
+            p.on_hit_petal = true;
+            p.petal_timer = 0;
+            p.facing = 1;
+        }
+        mine_frames(&mut a, 1);
+        assert!(
+            a.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == crate::projectile_ai_style41::FLOWER_PETAL),
+            "the Orichalcum onHitPetal arm spawned the 221"
+        );
+        assert_eq!(
+            a.player.as_ref().unwrap().petal_timer,
+            20,
+            "`:6966` sets the shared petalTimer"
+        );
     }
 
     /// W4-f48 parry wave — `ProcessHitAgainstNPC`'s ParryDamageBuff arm

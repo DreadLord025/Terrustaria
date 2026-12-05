@@ -2909,6 +2909,22 @@ pub struct Player {
     /// `shadowDodgeTimer == 0` — the buff arms `shadow_dodge` through the
     /// buff scan (`:10074-10077`) and the next `Hurt` dodges. W4-d115.
     pub on_hit_dodge: bool,
+    /// `Player.onHitPetal` (`Player.cs:1174`): the Orichalcum set bonus's
+    /// (`ArmorSetBonuses.Benefits.Orichalcum`, `ArmorSetBonuses.cs:215-218`)
+    /// strike-grant flag. `Player.OnHit`'s `onHitPetal` arm (`:6964-6982`)
+    /// spawns the 221 FlowerPetal from the screen edge; `ResetEffects` clears
+    /// it (`:18445`). H6-5.
+    pub on_hit_petal: bool,
+    /// `Player.petalTimer` (`Player.cs:1182`): the ONE shared petal-fire
+    /// cooldown. Orichalcum's `onHitPetal` arm sets 20 (`:6966`); the Crystal
+    /// Leaf `OnHit` arm sets 50 (`:7006`) and gates on `petalTimer != 0`
+    /// (`:6983`). Decremented in `Player.Update` (`:25457-25459`). This is
+    /// NOT `Player.crystalLeafCooldown` (`:1384`, the aiStyle-42 spawn
+    /// cooldown 40 at `Projectile.cs:27857`) — that is the separate
+    /// [`crystal_leaf_cooldown`](Self::crystal_leaf_cooldown) field. The
+    /// Crystal Leaf `OnHit` arm itself is still an unported family (it will
+    /// consume this same field when it lands).
+    pub petal_timer: i32,
     // `Player.panic` (`Player.cs:1154`) — the field + the hurt grant
     // (`:38237-38240`) + the 1290/1578/6187 equip arms + the `ResetEffects`
     // clear (`:18616`) are f50-canonical (SHIELDS RETIRE keep-one, receipt
@@ -5608,6 +5624,8 @@ impl Player {
             shadow_dodge: false,
             long_invince: false,
             on_hit_dodge: false,
+            on_hit_petal: false,
+            petal_timer: 0,
             magic_cuffs: false,
             gold_ring: false,
             discount_equipped: false,
@@ -11976,6 +11994,11 @@ impl Player {
         if self.shadow_dodge_timer > 0 {
             self.shadow_dodge_timer -= 1;
         }
+        // `Player.Update`'s petal-timer decay (`Player.cs:25457-25459`) —
+        // the Orichalcum FlowerPetal (and the Crystal Leaf's 50) cooldown.
+        if self.petal_timer > 0 {
+            self.petal_timer -= 1;
+        }
         // `Player.Update`'s CrystalLeaf cooldown decay (`Player.cs:25469-25472`).
         if self.crystal_leaf_cooldown > 0 {
             self.crystal_leaf_cooldown -= 1;
@@ -12800,6 +12823,10 @@ impl Player {
         // W4-d115 — `ResetEffects`' `onHitDodge = false` (`Player.cs:18443`):
         // the Hallowed set rows re-arm it in `apply_armor_set_bonuses`.
         self.on_hit_dodge = false;
+        // H6-5 — `ResetEffects`' `onHitPetal = false` (`Player.cs:18445`):
+        // the Orichalcum set rows re-arm it in `apply_armor_set_bonuses`.
+        // `petalTimer` is NOT reset (a cooldown, `:25457-25459` decays it).
+        self.on_hit_petal = false;
         // `:18616`: `panic = false` is f50-canonical (SHIELDS RETIRE
         // keep-one, receipt 51eefdf84) — the clear rides f50's field.
         // `ResetEffects`' parry-machine clears (W4-f48 parry wave):

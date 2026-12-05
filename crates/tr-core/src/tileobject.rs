@@ -65,6 +65,9 @@
 //!   seam. The bodies read runtime state (chests, tile entities, plants)
 //!   outside this task; the hook *branches* in `can_place`/`place` are ported.
 //!   The M3-CHEST-UI seam is unchanged: the chest is a pure tile object here.
+//!   B2-4 installs the two read-only bodies a generation-complete `CanPlace`
+//!   needs (`WorldGen.CanPlaceProjectilePressurePad` for pad 442 and the pylon
+//!   597 duplicate check) via `tileobject/hooks.rs`; the rest stay `None`.
 //! - **`GetStyleOverride` resolution — DONE (W4-d112, S1-F-7 wave B)**: the
 //!   tile-based `GetTileData(Tile)` overload (:5196-5261) is ported as
 //!   [`resolve_tile_def`] — the frameX/frameY style decode, the three
@@ -120,6 +123,7 @@ use crate::world::World;
 /// Never hand-edit `registry.rs`; regenerate (`gen.py --check` verifies it).
 #[path = "tileobject/registry.rs"]
 mod registry;
+mod hooks;
 
 pub use registry::{BY_KIND, FRAME_IMPORTANT, KILL_TILE_NO_CELL_DROP, TABLE};
 
@@ -1624,7 +1628,7 @@ pub fn is_vine(kind: u16) -> bool {
 
 /// Membership in [`NOT_REALLY_SOLID`] (`TileID.Sets.NotReallySolid`,
 /// `TileID.cs:592`) — the "solid" kinds that are not really solid (the
-/// platform 10 + the actuated-block pair 387/388). `pub`: the placement
+/// closed door 10 + the actuated-block pair 387/388). `pub`: the placement
 /// side-support rule (`edit/place.rs:257`) and the Portal gun's support
 /// probe (`PortalHelper.cs:578`, W4-d12) read it.
 pub fn not_really_solid(kind: u16) -> bool {
@@ -2138,7 +2142,8 @@ pub fn can_place(
             }
         }
 
-        // :716-729 — the can-place hook (none installed in the wooden slice).
+        // :716-729 — the can-place hook (B2-4: pad 442 direction + pylon 597
+        // duplicate-style bodies are installed; chests/TEs stay callbacks).
         if let Some(hook) = tile_data.hook_check_if_can_place.hook {
             if hook(world, x, y, def.kind, style, dir, num7)
                 == tile_data.hook_check_if_can_place.bad_return
@@ -2273,13 +2278,20 @@ pub fn can_place(
 
 // ------------------------------------------------------------------- Place --
 
-/// `WorldGen.SlopeTile(i, j)` (`WorldGen.cs:80768-80772`) — the world-state
+/// `WorldGen.SlopeTile(i, j)` (`WorldGen.cs:80768-80803`) — the world-state
 /// effect `Place`'s FlattenAnchors pass needs: clear half brick and slope.
-/// The sound / player-push / networking side of `SlopeTile` is app-scope, and
-/// its `CanPoundTile` gate is not reproduced (unreachable for the wooden slice:
-/// every wooden def has `flatten_anchors = false`; revisit with the full
-/// registry).
+/// Its FIRST statement is the `CanPoundTile` gate (`:80770-80773`,
+/// `:80695-80743`): closed door 10, the mechanism family 48/137/232/380/387/
+/// 388/476/484, `TileID.Sets.Boulders` and the dungeon wall 350 (via
+/// `CanKillTile` `:62236`) never flatten — so a switch/pad on such a sloped
+/// solid support keeps the slope (B2-5). The sound / player-push / networking
+/// side is app-scope, and the `SquareTileFrame` re-frame is already run by the
+/// placement callers (`edit::place_item_tile` / `place_object` after `Place`).
 fn slope_tile_flatten(world: &mut World, x: i32, y: i32) {
+    // `:80770` — the gate precedes every write.
+    if !crate::edit::can_pound_tile(world, x, y, false, |_, _| false) {
+        return;
+    }
     if let Some(tile) = world.tile_mut(x, y) {
         tile.flags &= !crate::tile::FLAG_HALF_BRICK;
         tile.set_slope(0);
@@ -4794,5 +4806,141 @@ mod tests {
         assert!(chest.hook_check_if_can_place.processed_coordinates);
         assert_eq!(chest.hook_post_place_my_player.callback, "Chest.AfterPlacement_Hook");
         assert!(chest.hook_check_if_can_place.hook.is_none(), "the body is a wave-B callback");
+    }
+
+    // ---- B2-4: the generated placement-hook bodies ------------------------
+
+    /// B2-4 — `CanPlaceProjectilePressurePad` (`WorldGen.cs:86302-86336`) is
+    /// now a real body (`tileobject/hooks.rs`) on the def AND its three
+    /// orientation alternates. A pad floating in air passes every anchor via
+    /// `AnchorType.EmptyTile` (255) but no direction is valid, so the hook
+    /// refuses all of them; on a floor the down orientation wins.
+    #[test]
+    fn b2_4_pressure_pad_direction_hook_is_wired_and_refuses() {
+        let pad = def_for_tile(442).unwrap();
+        assert!(
+            pad.hook_check_if_can_place.hook.is_some(),
+            "the generated body is installed (:4643)"
+        );
+        for alt in 1..=3 {
+            let a = get_tile_data(pad, 0, alt).unwrap();
+            assert!(
+                a.hook_check_if_can_place.hook.is_some(),
+                "alternate {alt} carries the same direction gate"
+            );
+        }
+        // Empty air: every anchor is satisfied by AnchorType.EmptyTile, but
+        // `can_up/left/right/down` are all false -> -1 -> no placement.
+        let empty = World::new("t".into(), 40, 40);
+        assert!(
+            cp(&empty, 20, 19, pad, 0, 1, None).is_none(),
+            "a floating pressure pad is refused by the direction hook"
+        );
+        // The direction helper reads Main.tileNoAttach; the 435-439 loop
+        // (`Main.cs:9991`) is part of that table (review P2-2).
+        for id in 435..=439 {
+            assert!(
+                crate::torch::no_attach_pub(id),
+                "team platform {id} is tileNoAttach (:9991)"
+            );
+        }
+        // Floor below: the down orientation is valid and selected.
+        let floor = world();
+        assert!(
+            cp(&floor, 20, 19, pad, 0, 1, None).is_some(),
+            "a pad on a valid floor is accepted"
+        );
+    }
+
+    /// B2-4 — `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
+    /// (`TETeleportationPylon.cs:153-161`): a second pylon of the SAME style
+    /// is refused by `CanPlace`; a different style still places.
+    #[test]
+    fn b2_4_pylon_duplicate_style_is_refused() {
+        let pylon = def_for_tile(597).unwrap();
+        assert!(
+            pylon.hook_check_if_can_place.hook.is_some(),
+            "the generated body is installed (:3420)"
+        );
+        let mut w = world();
+        let first = cp(&w, 20, 19, pylon, 0, 1, None).expect("first pylon places");
+        assert_eq!(first.alternate, 0);
+        assert!(place(&mut w, &first), "the first pylon lands");
+        // Same style (SurfacePurity, style 0) elsewhere -> refused.
+        assert!(
+            cp(&w, 26, 19, pylon, 0, 1, None).is_none(),
+            "a second pylon of the same style is refused (:157-159)"
+        );
+        // A different style (Desert, style 1) still places.
+        assert!(
+            cp(&w, 26, 19, pylon, 1, 1, None).is_some(),
+            "a different pylon style is allowed"
+        );
+        // The runtime-state hooks stay documented callback seams.
+        assert!(
+            def_for_tile(21).unwrap().hook_check_if_can_place.hook.is_none(),
+            "Chest.FindEmptyChest stays a wave-A callback"
+        );
+    }
+
+    /// B2-5 — `Place`'s FlattenAnchors pass runs `WorldGen.SlopeTile`, whose
+    /// FIRST statement is `CanPoundTile` (`WorldGen.cs:80770`). Closed door 10
+    /// (and the mechanism family / boulders / wall 350) is not poundable, so a
+    /// switch 136 / pad 442 on such a sloped solid support keeps half-brick and
+    /// slope; ordinary stone is flattened.
+    #[test]
+    fn b2_5_flatten_anchors_honours_can_pound_tile() {
+        for kind in [136u16, 442] {
+            let def = def_for_tile(kind).unwrap();
+            let tile_data = get_tile_data(def, 0, 0).unwrap();
+            assert!(tile_data.flatten_anchors, "kind {kind} flattens anchors");
+            let inst = TileObjectInstance {
+                x_coord: 20,
+                y_coord: 19,
+                kind,
+                style: 0,
+                alternate: 0,
+                random: -1,
+            };
+
+            // Closed door 10 is `CanPoundTile == false` (`:80711-80720`).
+            let mut w = world();
+            {
+                let i = w.index(20, 20);
+                w.tiles[i] = Tile {
+                    kind: 10,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK;
+                w.tiles[i].set_slope(1);
+            }
+            assert!(place_with_def(&mut w, tile_data, &inst));
+            let support = w.tile(20, 20).unwrap();
+            assert_eq!(
+                support.slope(),
+                1,
+                "kind {kind}: the platform slope survives the flatten pass"
+            );
+            assert!(
+                support.half_brick(),
+                "kind {kind}: the platform half-brick survives"
+            );
+
+            // Ordinary stone is poundable (`CanKillTile` true) -> flattened.
+            let mut w = world();
+            {
+                let i = w.index(20, 20);
+                w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+                w.tiles[i].set_slope(1);
+            }
+            assert!(place_with_def(&mut w, tile_data, &inst));
+            let support = w.tile(20, 20).unwrap();
+            assert_eq!(
+                support.slope(),
+                0,
+                "kind {kind}: a poundable support is flattened"
+            );
+            assert!(!support.half_brick());
+        }
     }
 }

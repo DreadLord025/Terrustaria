@@ -9,8 +9,14 @@ use crate::projectile::angle_towards;
 use crate::npc_buffs::NpcBuffs;
 use crate::player::{Player, collides_rect};
 
-pub(crate) const GRAVITY: f32 = 0.4;
-pub(crate) const MAX_FALL: f32 = 8.0;
+/// `NPC.gravity` (`NPC.cs:90880-90881`): the vanilla DEFAULT is `0.3` scaled
+/// by the depth factor `[0.25, 1]` (`:90926-90936`) with `maxFallSpeed = 10`
+/// (`:90880`). I2-5: the pre-fix port used the invented 0.4 / 8 pair — the
+/// effective surface fall was ~5× too strong. These constants are the
+/// depth-INDEPENDENT base + cap; arms that hold a `&World` use
+/// [`crate::npc_ai_golem::body_gravity`] for the exact depth scale.
+pub(crate) const GRAVITY: f32 = 0.3;
+pub(crate) const MAX_FALL: f32 = 10.0;
 
 /// `Collision.WetCollision` (simplified): any water tile overlapping the body.
 pub(crate) fn is_wet(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
@@ -4472,6 +4478,16 @@ pub struct Npc {
     /// wild window writes it too (`NPC.cs:17851-17855`,
     /// `bug_net::tick_catchable_immunity`).
     pub friendly: bool,
+    /// `NPC.friendlyRegen` (`NPC.cs:6571`, `SetDefaults`' stock `0`): the
+    /// 180-point accumulator `CheckLifeRegen` (`:92480-92506`) spends on a
+    /// `life++` tick. I1-2.
+    pub friendly_regen: i32,
+    /// `NPC.breath` (`NPC.cs:6487`, stock `200`): the town NPC's air
+    /// budget `CheckDrowning` (`:94897-94942`) drains in water. I1-2.
+    pub breath: i32,
+    /// `NPC.breathCounter` (`NPC.cs:8488` reset, stock `0`): the 7-tick
+    /// divisor between breath losses. I1-2.
+    pub breath_counter: i32,
     /// `NPC.releaseOwner` (`NPC.cs:6079`, the stock `255` = wild) — the
     /// player slot that released this critter from an item
     /// (`NPC.ReleaseNPC`, `NPC.cs:80121+`); the `CanReleaseNPCs` per-player
@@ -6852,6 +6868,11 @@ impl Npc {
                 // property), even without a ported housing row.
                 || kind == NpcKind::Pirate
                 || crate::bug_net::npc_catchable(kind.cs_id() as i32),
+            // I1-2 — the SetDefaults stock rows: `friendlyRegen = 0`,
+            // `breath = 200`, `breathCounter = 0` (`NPC.cs:6487`/`:8488`).
+            friendly_regen: 0,
+            breath: 200,
+            breath_counter: 0,
             // `NPC.releaseOwner = 255` (`NPC.cs:8445`'s SetDefaults reset).
             release_owner: 255,
             // `catchableNPCTempImmunityCounter = 90` (`NPC.cs:17853`) — the
@@ -7232,9 +7253,76 @@ impl Npc {
     /// block reads next tick (`unicorn_stuck_x`, the S1-F-13b2 slice-A
     /// precedent вЂ” a fresh NPC's 0 default is the verbatim C#
     /// `oldPosition` behaviour).
+    /// I2-5 — `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`) in full:
+    /// the per-type gravity rows (`:90882-90925`: 258/425/576/577/427/426/
+    /// 541 and the aiStyle-7 `ai[0] == 25` zero), the depth factor
+    /// `0.25..1` (`:90926-90936`), and the wet merges
+    /// (`:90937-90953`: water 0.2/7, honey 0.1/4, shimmer 0.15/5.5). The
+    /// per-type rows also carry their own Y caps (`258 >3`, `576/577 >32`,
+    /// `427 >4`, `426 >3`). The slime family's `slime_gravity` is the same
+    /// formula for its kinds; this is the shared arm for every other
+    /// ground walker.
+    fn apply_depth_gravity(&mut self, world: &World) {
+        let ty = self.kind.cs_id() as i32;
+        let mut max_fall = 10.0f32;
+        let mut gravity = 0.3f32;
+        if ty == 258 {
+            gravity = 0.1;
+            if self.vy > 3.0 {
+                self.vy = 3.0;
+            }
+        } else if ty == 425 && self.ai[2] == 1.0 {
+            gravity = 0.1;
+        } else if (ty == 576 || ty == 577) && self.ai[0] > 0.0 && self.ai[1] == 2.0 {
+            gravity = 0.45;
+            if self.vy > 32.0 {
+                self.vy = 32.0;
+            }
+        } else if ty == 427 && self.ai[2] == 1.0 {
+            gravity = 0.1;
+            if self.vy > 4.0 {
+                self.vy = 4.0;
+            }
+        } else if ty == 426 {
+            gravity = 0.1;
+            if self.vy > 3.0 {
+                self.vy = 3.0;
+            }
+        } else if ty == 541 {
+            gravity = 0.0;
+        } else if self.kind.ai_style() == 7 && self.ai[0] == 25.0 {
+            gravity = 0.0;
+        }
+        // `:90926-90936` — the depth factor (f32 numerator, f64 divide).
+        let num = world.width as f32 / 4200.0;
+        let mut num2 = ((self.y / 16.0 - (60.0 + 10.0 * (num * num))) as f64
+            / (world.world_surface / 6.0)) as f32;
+        if num2 < 0.25 {
+            num2 = 0.25;
+        }
+        if num2 > 1.0 {
+            num2 = 1.0;
+        }
+        gravity *= num2;
+        // `:90937-90953` — the wet overrides (shimmer checks first).
+        if self.wet {
+            if self.shimmer_wet {
+                gravity = 0.15;
+                max_fall = 5.5;
+            } else if self.honey_wet {
+                gravity = 0.1;
+                max_fall = 4.0;
+            } else {
+                gravity = 0.2;
+                max_fall = 7.0;
+            }
+        }
+        self.vy = (self.vy + gravity).min(max_fall);
+    }
+
     fn gallop_move_tail(&mut self, world: &World) {
         let (w, h) = self.size();
-        self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+        self.apply_depth_gravity(world);
         let nx = self.x + self.vx;
         if !crate::player::collides_rect(world, nx, self.y, w, h) {
             self.x = nx;
@@ -7441,6 +7529,13 @@ impl Npc {
         // attribute is stable here).
         #[deny(unreachable_patterns)]
         match self.kind.ai_style() {
+            // `if (this.aiStyle == 0)` (`NPC.cs:19821-19943`). I1-4: the
+            // bound/rescue NPCs + the Torch God. The C# block sets
+            // `homeless`, transforms a talked-to bound NPC into its town
+            // form (`AI_000_TransformBoundNPC`), targets the player, and
+            // damps/floats the victim's velocity. Previously every ported
+            // aiStyle-0 kind was a hard no-op.
+            0 => self.ai_000_bound(world, player),
             // `if (this.aiStyle == 2) { this.AI_002_FloatingEye(); return; }`
             // (`NPC.cs:19950-19954`). W4-b2b wiring: the seven ported eye
             // kinds (2/133/190-194) ride the faithful `npc_ai_eye.rs`
@@ -7460,7 +7555,7 @@ impl Npc {
             // the depth gravity, the 184 volleys); the old `update_slime`
             // sin-timer stand-in is retired from the live axis.
             1 if self.kind != NpcKind::Grasshopper => {
-                self.ai_001_slime_family(world, player, rng)
+                self.update_slime_family(world, player, rng)
             }
             2 => self.ai_002_eye_family(world, player, rng),
             // `if (this.aiStyle == 3) { this.AI_003_Fighters(); return; }`
@@ -8009,15 +8104,25 @@ impl Npc {
             // aiStyle-31: the machine lives in `npc_ai_style31.rs`;
             // the classic solo env (no twin list / Mech Queen / expert
             // / getGood - the module's stand-in notes).
-            31 => crate::npc_ai_style31::spazmatism_ai(
-                self,
-                world,
-                player,
-                rng,
-                &crate::npc_ai_style31::Style31Env::CLASSIC_SOLO,
-                dust,
-                dust_ctx,
-            ),
+            // I3-5: mirror the Retinazer arm's live env (style 30 above) —
+            // the C# AI 31 branches on `Main.expertMode` (6 sites) and
+            // `Main.getGoodWorld` (4) and scans the OTHER twin's `timeLeft`
+            // for the despawn discouragement (`NPC.cs:27080-27088`). The
+            // live twin list rides the sim-stamped `twin_time_lefts`.
+            31 => {
+                let twins = self.twin_time_lefts.clone();
+                let env = crate::npc_ai_style31::Style31Env {
+                    twin_time_lefts: &twins,
+                    mech_queen: None,
+                    expert: player.buffs.expert_mode,
+                    get_good: world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                };
+                crate::npc_ai_style31::spazmatism_ai(
+                    self, world, player, rng, &env, dust, dust_ctx,
+                )
+            }
             // `else if (this.aiStyle == 32)` (`NPC.cs:27626-27942`) вЂ”
             // the Skeletron Prime head (127), the style's only user.
             // W4-d26: the faithful `npc_ai_style32::style32_step` arm
@@ -8798,7 +8903,7 @@ impl Npc {
             self.integrate_no_tile_collide();
         } else {
             let (w, h) = self.size();
-            self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+            self.apply_depth_gravity(world);
             let nx = self.x + self.vx;
             if !collides_rect(world, nx, self.y, w, h) {
                 self.x = nx;
@@ -13047,93 +13152,6 @@ impl Npc {
         }
     }
 
-    /// I6-1 — the ten live aiStyle-1 slime kinds through the faithful
-    /// `npc_ai_slime::ai_001_slimes` machine (`NPC.cs:60341-61723`)
-    /// instead of the retired sin-timer `update_slime` stand-in. The
-    /// wrapper feeds the carried wet flags + the session player and runs
-    /// the C# `UpdateNPC` gravity / ±0.005 snap / `UpdateCollision` tail.
-    /// The spike volleys (184) queue on `wants_hostile_shot`, the
-    /// `ai[0] == -999` freeze resets the frame counter.
-    fn ai_001_slime_family(
-        &mut self,
-        world: &World,
-        player: &Player,
-        rng: &mut UnifiedRandom,
-    ) {
-        let cand = crate::npc_target::session_candidate_for(player, self.kind);
-        let (w, h) = self.size();
-        let (wet, honey_wet, shimmer_wet) =
-            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32);
-        self.wet = wet;
-        let ctx = crate::npc_ai_slime::SlimeCtx {
-            players: &[cand],
-            expert_mode: player.buffs.expert_mode,
-            net_mode: 0,
-            ticker: 0,
-            wet,
-            honey_wet,
-            shimmer_wet,
-        };
-        let fx = crate::npc_ai_slime::ai_001_slimes(self, world, &ctx, rng);
-        if fx.reset_frame_counter {
-            self.frame_counter = 0.0;
-        }
-        for s in fx.shots {
-            self.wants_hostile_shot
-                .push((s.kind as u16, s.x, s.y, s.vx, s.vy, s.damage));
-        }
-        // `:61440-61450` — the 377/446 friendly latch (localAI[2] < 90).
-        if matches!(self.kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper) {
-            if self.local_ai[2] < 90.0 {
-                self.local_ai[2] += 1.0;
-            } else {
-                self.friendly = false;
-            }
-        }
-        // `:90465-90472` — the depth-scaled slime gravity / cap.
-        let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
-            self.y,
-            world.width,
-            world.world_surface,
-            wet,
-            honey_wet,
-            shimmer_wet,
-        );
-        self.vy = (self.vy + gravity).min(max_fall);
-        // `:90473-90476` — the dead-band X snap (double compare).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        // `UpdateCollision` (`:92523-92580`) — the slime tile move.
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        self.collide_x = false;
-        self.collide_y = false;
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-            self.collide_x = true;
-        }
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            self.collide_y = true;
-        }
-    }
-
     /// W4-c10 roster tail — the aiStyle-65 adapter: the GoldButterfly's
     /// faithful arm (`npc_ai_style65::ai_065_butterflies`,
     /// `NPC.cs:44896-45119`, the d30 module). The seams: the session player
@@ -13222,7 +13240,7 @@ impl Npc {
         }
         debug_assert!(!out.transform_to_digger, "374 is unported (the dig tail)");
         // `NPC.UpdateNPC`'s gravity + collision tail (`:90465-90492`).
-        self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+        self.apply_depth_gravity(world);
         let (w, h) = self.size();
         let nx = self.x + self.vx;
         self.collide_x = crate::player::collides_rect(world, nx, self.y, w, h);
@@ -13353,7 +13371,17 @@ impl Npc {
             | NpcKind::IceSlime
             | NpcKind::Crimslime
             | NpcKind::SpikedIceSlime
-            | NpcKind::UmbrellaSlime => self.ai_001_slime_family(world, player, rng),
+            | NpcKind::UmbrellaSlime
+            // Review P2-8: the remaining ported aiStyle-1 rows used to fall
+            // through to `_ => {}` (frozen statues).
+            | NpcKind::SpikedJungleSlime
+            | NpcKind::RainbowSlime
+            | NpcKind::SlimeRibbonWhite
+            | NpcKind::SlimeRibbonYellow
+            | NpcKind::SlimeRibbonGreen
+            | NpcKind::SlimeRibbonRed
+            | NpcKind::SlimeMasked
+            | NpcKind::HoppinJack => self.update_slime_family(world, player, rng),
             // W4-b2b: the seven eye kinds' aiStyle 2 rides the style axis
             // above (`ai_002_eye_family` в†’ `npc_ai_eye::floating_eye_ai`);
             // `ai_style()` maps them unconditionally, so the fallthrough
@@ -13971,7 +13999,10 @@ impl Npc {
             // the port's aiStyle-1 hop stand-in (the d40 routing вЂ” the
             // 377/446 per-type arms `NPC.cs:61080`/`:61440`/`:61588`/
             // `:61684` are the documented remainder, ANALYSIS).
-            NpcKind::GoldGrasshopper => self.ai_001_slime_family(world, player, rng),
+            // I2-4 — the 446 rides the faithful `npc_ai_slime::ai_001_slimes`
+            // wrapper (the +3 cadence, the ±0.9/±0.6 hop, the ceiling check,
+            // the proximity aggro) instead of the retired stand-in.
+            NpcKind::GoldGrasshopper => self.update_gold_grasshopper(world, player, rng),
             // W4-d24 axis census: the fish trio (aiStyle 16) rides the
             // style axis above (`16 => update_swimmer`) вЂ” this arm is
             // unreachable through `update_rng` (the S1-D-2 axis precedent).
@@ -19448,6 +19479,273 @@ impl Npc {
         }
     }
 
+    /// `NPC.AI()`'s aiStyle-0 block (`NPC.cs:19821-19943`) — the bound
+    /// rescue NPCs (105/106/123/354/376/579/589), the Torch God (the
+    /// style's remaining ported kind) and the floating victims that
+    /// share it. I1-4. The C# order:
+    ///
+    /// 1. `BoundTownNPCs[type]` sets `homeless = true` (the port models
+    ///    homeless as `home == None`, so the write mirrors it).
+    /// 2. On `Main.netMode != 1`, a player whose `talkNPC` is this slot
+    ///    runs `AI_000_TransformBoundNPC` — the bound form becomes its
+    ///    town form (`Transform` + the saved-state refresh + bestiary).
+    ///    The port queues the completion on `wants_transform` (the sim's
+    ///    `NPC.Transform` drain) and stamps the talked slot on
+    ///    `town_talk_npc`.
+    /// 3. The non-floating kinds run `TargetClosest` + `spriteDirection`.
+    /// 4. The 376/579 floating victims bob in liquid (`vy = -0.4`, the
+    ///    ±direction scan for a nearby solid wall, the ±0.01 X glide and
+    ///    the 0.2 ×0.95 soft cap, or the 0.99 wall stop), otherwise the
+    ///    X damping `vx *= 0.93` with the ±0.1 dead band.
+    fn ai_000_bound(&mut self, world: &World, player: &Player) {
+        // `:19823-19826` — `BoundTownNPCs` (NPCID.cs:10441) →
+        // `homeless = true`.
+        if matches!(
+            self.kind,
+            NpcKind::BoundGoblin
+                | NpcKind::BoundWizard
+                | NpcKind::BoundMechanic
+                | NpcKind::WebbedStylist
+                | NpcKind::SleepingAngler
+                | NpcKind::BartenderUnconscious
+                | NpcKind::SleepingGolfer
+        ) {
+            // NPC.homeless == (homeTileX/Y == 0): the port folds it into
+            // `home = None` (the save/happiness readers agree).
+            self.home = None;
+        }
+        // `:19827-19863` — the talk transform, in the C#'s literal order.
+        // `Main.player[i].talkNPC == whoAmI` → the port's per-slot
+        // `town_talk_npc` stamp.
+        if self.town_talk_npc >= 0 && self.town_talk_npc as usize == self.slot {
+            let target = match self.kind.cs_id() {
+                589 => Some(588), // SleepingGolfer → Golfer
+                105 => Some(107), // BoundGoblin → GoblinTinkerer
+                106 => Some(108), // BoundWizard → Wizard
+                123 => Some(124), // BoundMechanic → Mechanic
+                354 => Some(353), // WebbedStylist → Stylist
+                376 => Some(369), // SleepingAngler → Angler
+                579 => Some(550), // BartenderUnconscious → DD2Bartender
+                _ => None,
+            };
+            if let Some(ty) = target {
+                // `AI_000_TransformBoundNPC` (`:44884-44894`): Transform +
+                // the saved-state refresh + SetTalkNPC. The kind swap is
+                // the sim drain's `NPC.Transform` (one-tick completion).
+                self.wants_transform = Some(ty);
+            }
+        }
+        // `:19864-19868` — the non-floating victims re-target and face.
+        let ty = self.kind.cs_id();
+        if ty != 376 && ty != 579 {
+            let cand = crate::npc_target::session_candidate(player);
+            crate::npc_target::target_closest(self, world, &[cand], true, 0, 0);
+            self.sprite_dir = self.facing;
+        }
+        // `:19869-19934` — the 376/579 water float vs the generic damp.
+        if ty == 376 || ty == 579 {
+            let (cx, cy) = self.center();
+            let wet = self.wet
+                || world
+                    .tile((cx / TILE_PX) as i32, ((self.y - 4.0) / TILE_PX) as i32)
+                    .is_some_and(|t| t.liquid > 0);
+            if wet {
+                self.vy = -0.4;
+                let mut num = 1;
+                if cx / TILE_PX > (world.width / 2) as f32 {
+                    num = -1;
+                }
+                let num2 = 12;
+                let col = (cx / TILE_PX) as i32;
+                let row = (cy / TILE_PX) as i32;
+                let mut flag = false;
+                if num > 0 {
+                    for k in col..col + num2 {
+                        if world.tile(k, row).is_some_and(|t| {
+                            t.active()
+                                && !t.inactive()
+                                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                                && !t.half_brick()
+                                && t.slope() == 0
+                        }) {
+                            flag = true;
+                        }
+                    }
+                } else {
+                    for k in (col - num2 + 1..=col).rev() {
+                        if world.tile(k, row).is_some_and(|t| {
+                            t.active()
+                                && !t.inactive()
+                                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                                && !t.half_brick()
+                                && t.slope() == 0
+                        }) {
+                            flag = true;
+                        }
+                    }
+                }
+                if ty == 579 {
+                    flag = true;
+                }
+                if flag {
+                    self.vx *= 0.99;
+                    if (self.vx as f64) > -0.01 && (self.vx as f64) < 0.01 {
+                        self.vx = 0.0;
+                    }
+                    // The C# `return` leaves `AI()` only — the generic
+                    // `UpdateNPC` tail below still runs.
+                } else {
+                    self.vx += num as f32 * 0.01;
+                    if self.vx > 0.2 {
+                        self.vx *= 0.95;
+                    }
+                    if self.vx < -0.2 {
+                        self.vx *= 0.95;
+                    }
+                }
+            } else {
+                self.vx *= 0.93;
+                if (self.vx as f64) > -0.1 && (self.vx as f64) < 0.1 {
+                    self.vx = 0.0;
+                }
+            }
+        } else {
+            self.vx *= 0.93;
+            if (self.vx as f64) > -0.1 && (self.vx as f64) < 0.1 {
+                self.vx = 0.0;
+            }
+        }
+        // `NPC.cs:90465-90498` — the generic post-AI tail that every
+        // aiStyle-0 kind without `noGravity`/`noTileCollide` runs: the
+        // depth-scaled gravity + cap, the dead-band X snap and
+        // `UpdateCollision` (blocked-axis move with the collide latches).
+        // This is what makes the 376/579 `vy = -0.4` float and the 0.93
+        // X damping observable.
+        self.apply_depth_gravity(world);
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
+        }
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        self.collide_x = false;
+        self.collide_y = false;
+        let (w, h) = self.size();
+        let nx = self.x + self.vx;
+        if !collides_rect(world, nx, self.y, w, h) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+            self.collide_x = true;
+        }
+        let ny = self.y + self.vy;
+        if !collides_rect(world, self.x, ny, w, h) {
+            self.y = ny;
+            self.on_ground = false;
+        } else if self.vy > 0.0 {
+            let nty = ((ny + h) / TILE_PX).floor() as i32;
+            self.y = nty as f32 * TILE_PX - h;
+            self.vy = 0.0;
+            self.on_ground = true;
+            self.collide_y = true;
+        } else if self.vy < 0.0 {
+            let nty = (ny / TILE_PX).floor() as i32;
+            self.y = (nty + 1) as f32 * TILE_PX;
+            self.vy = 0.0;
+            self.collide_y = true;
+        }
+    }
+
+    /// I2-4 — the live slime family's faithful `AI_001_Slimes` wrapper
+    /// (`NPC.cs:60341-61723`): the re-ported `npc_ai_slime::ai_001_slimes`
+    /// machine replaces the retired `hop_timer` / `sin(anim*7)` /
+    /// 60-tile-gate stand-in. The pure module writes velocity + `ai[0..3]`;
+    /// this wrapper owns the C# `UpdateNPC` tail (`:90465-90498`): the
+    /// depth-scaled 0.3/10 gravity (the wet/shimmer/honey merges,
+    /// `slime_gravity`), the dead-band X snap and `UpdateCollision`. The
+    /// 184 SpikedIceSlime volleys drain through `wants_hostile_shot`; the
+    /// -999 balloon freeze's `frameCounter = 0` lands here. The
+    /// item-content init (`ai[1]`, the A1-5 census) stays the module's
+    /// documented deferred slice — `ai[1]` keeps the port's content-less
+    /// value, so the content rows (`:60694-61040`) remain off.
+    fn update_slime_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        let (w, h) = self.size();
+        // `NPC.UpdateNPC`'s wet stamp (`NPC.cs:92526`) — the wet tail and
+        // the gravity merge read it; `UpdateCollision`/`WetCollision`
+        // (`Collision.cs:1572-1651`) supplies the three flags.
+        let (wet, honey_wet, shimmer_wet) =
+            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32);
+        self.wet = wet;
+        self.honey_wet = honey_wet;
+        self.shimmer_wet = shimmer_wet;
+        let cand = crate::npc_target::session_candidate(player);
+        let ctx = crate::npc_ai_slime::SlimeCtx {
+            players: &[cand],
+            expert_mode: player.buffs.expert_mode,
+            net_mode: 0,
+            ticker: 0,
+            wet,
+            honey_wet,
+            shimmer_wet,
+        };
+        let fx = crate::npc_ai_slime::ai_001_slimes(self, world, &ctx, rng);
+        // The 184 expert fan / classic lob (`:61188`/`:61207`): type 174
+        // IceSpike, damage 9 (`GetAttackDamage_ForProjectiles(9f, 9f)`).
+        for s in fx.shots {
+            self.wants_hostile_shot
+                .push((s.kind as u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        if fx.reset_frame_counter {
+            self.frame_counter = 0.0;
+        }
+        // `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`) — the slime
+        // family's depth-scaled 0.3/10 dry row + the shimmer 0.15/5.5,
+        // honey 0.1/4, water 0.2/7 merges.
+        let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
+            self.y,
+            world.width,
+            world.world_surface,
+            wet,
+            honey_wet,
+            shimmer_wet,
+        );
+        self.vy = (self.vy + gravity).min(max_fall);
+        // `:90473-90476` — the dead-band X snap (double compare).
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
+        }
+        // `UpdateCollision` (`:92523-92580`) — the blocked-axis tile move
+        // with the collide latches the air steer / landing nudge read.
+        self.old_vx = self.vx;
+        self.old_vy = self.vy;
+        self.collide_x = false;
+        self.collide_y = false;
+        let nx = self.x + self.vx;
+        if !collides_rect(world, nx, self.y, w, h) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+            self.collide_x = true;
+        }
+        let ny = self.y + self.vy;
+        if !collides_rect(world, self.x, ny, w, h) {
+            self.y = ny;
+            self.on_ground = false;
+        } else if self.vy > 0.0 {
+            let ty = ((ny + h) / TILE_PX).floor() as i32;
+            self.y = ty as f32 * TILE_PX - h;
+            self.vy = 0.0;
+            self.on_ground = true;
+            self.collide_y = true;
+        } else if self.vy < 0.0 {
+            let ty = (ny / TILE_PX).floor() as i32;
+            self.y = (ty + 1) as f32 * TILE_PX;
+            self.vy = 0.0;
+            self.collide_y = true;
+        }
+    }
+
     fn update_eye(&mut self, world: &World, player: &mut Player, _dt: f32) {
         // S1-D-3ff: the five eye variants share the 30x32 box, but read
         // it off the kind like the C# arm does (`kind.size()` keeps the
@@ -19638,7 +19936,7 @@ impl Npc {
         // bash gate's Next(60) (`:59997`); outside a graveyard the zone
         // short-circuit keeps it zero-draw (the module's RNG census).
         crate::npc_ai_fighter_scan::fighter_obstacle_scan(self, world, rng);
-        self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+        self.apply_depth_gravity(world);
 
         let nx = self.x + self.vx;
         if !collides_rect(world, nx, self.y, w, h) {
@@ -20849,7 +21147,7 @@ impl Npc {
             self.sprite_dir = self.facing;
         }
         self.vx = self.facing as f32 * 0.5;
-        self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+        self.apply_depth_gravity(world);
 
         let nx = self.x + self.vx;
         if !collides_rect(world, nx, self.y, w, h) {
@@ -21156,7 +21454,7 @@ impl Npc {
         // velocity → `Collision.TileCollision` integration): gravity, the
         // fall cap, the axis-separated tile collision — a wall zeroes the
         // vx (the stuck flip above reads the frozen position next tick).
-        self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+        self.apply_depth_gravity(world);
         let nx = self.x + self.vx;
         if !collides_rect(world, nx, self.y, w, h) {
             self.x = nx;
@@ -22890,7 +23188,7 @@ impl Npc {
         // gravity on the perch. The tile collision (the raven has no
         // noTileCollide).
         if self.ai[0] == 0.0 {
-            self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+            self.apply_depth_gravity(world);
         }
         self.old_vx = self.vx;
         self.old_vy = self.vy;
@@ -25964,7 +26262,7 @@ impl Npc {
         self.kb_resist_override = Some(ctx.knockback_resist);
         // The shared movement tail (`NPC.UpdateNPC :90465-90472`): the
         // port-wide gravity seam (the unicorn machine's convention).
-        self.vy = (self.vy + GRAVITY).min(MAX_FALL);
+        self.apply_depth_gravity(world);
         // `Collision_MoveSolarSroller` (`NPC.cs:92736-92757`): the
         // TileCollision result differs from oldVelocity on a blocked
         // axis; the port's family convention zeroes the blocked axis
@@ -33596,7 +33894,19 @@ mod tests {
             slime.update(&w, &mut player, 1.0 / 60.0);
             landed |= slime.on_ground;
         }
-        assert!(landed, "the slime lands");
+        // I2-4/I2-5: the faithful `AI_001_Slimes` cadence hops at ~tick 100
+        // and the C# depth-scaled 0.3 gravity makes that -6 hop last ~160
+        // ticks, so tick 120 can legitimately be mid-air. Continue until the
+        // slime lands instead of sampling a fixed tick.
+        if !slime.on_ground {
+            for _ in 0..1000 {
+                slime.update(&w, &mut player, 1.0 / 60.0);
+                if slime.on_ground {
+                    break;
+                }
+            }
+        }
+        assert!(slime.on_ground);
         assert!(player.hp < player.max_hp, "hp {}", player.hp);
     }
 
@@ -43307,9 +43617,11 @@ mod s1_d_3b_tests {
         n.y = 60.0 * 16.0;
         n.ai = [0.0; 4];
         let mut big_hops = 0;
-        // The hop flight is ~30 ticks (`-6f` at the shared gravity) — ten
-        // seconds cover the fall plus ~15 beats.
-        for _ in 0..600 {
+        // I2-5: the hop flight now uses the C# depth-scaled 0.3 gravity
+        // (`NPC.cs:90880-90881`, ~0.075 at the surface) instead of the
+        // invented 0.4, so a `-8.2f` hop takes ~220 ticks, not ~30 — run
+        // long enough to see three every-third beats.
+        for _ in 0..2400 {
             n.update(&w, &mut player, 1.0 / 60.0);
             if n.ai[1] > big_hops as f32 {
                 big_hops = n.ai[1] as i32;

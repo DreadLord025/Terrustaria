@@ -382,11 +382,18 @@ fn generate_tunnel_to_surface(
     let mut vel_x = rng.range(-10, 11) as f64 * 0.1;
     let mut vel_y = rng.range(10, 20) as f64 * 0.1;
     let mut steps_since_branch = 0i32;
-    loop {
+    // `bool flag = true; while (flag)` (`:102-103`): the clean-tile check
+    // sets `flag = false` but the iteration still runs to its end
+    // (`JunglePass.cs:119-189`) — no early break.
+    let mut flag = true;
+    while flag {
         // The exit check (`:105-123`): above the surface, six consecutive
         // tiles (this row and the five above, clamped into the world) with
         // no wall and no active tile end the tunnel.
         if py < world_surface {
+            if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
+                flag = false;
+            }
             let value = (px as i32).clamp(10, world.width - 10);
             let value2 = (py as i32).clamp(10, world.height - 10).max(5);
             let clean = |dy: i32| {
@@ -395,7 +402,7 @@ fn generate_tunnel_to_surface(
                     .is_some_and(|t| t.wall == 0 && !t.active())
             };
             if clean(0) && clean(1) && clean(2) && clean(3) && clean(4) && clean(5) {
-                break;
+                flag = false;
             }
         }
         // `GenVars.JungleX = (int)vector.X` (`:124`) — write-only in
@@ -574,7 +581,11 @@ fn generate_finishing_touches(
     // +-30 walk steps carving pockets.
     for _ in 0..(10.0 * ws).floor() as i32 + 1 {
         (num, num2) = pick_mud_spot(world, rng, ws, old_x, old_y);
-        for _ in 0..(8.0 * ws).floor() as i32 + 1 {
+        // `for (k = 0; k < 8.0*ws; k++)` (`JunglePass.cs:230`): a strict
+        // bound, so the count is `ceil(8*ws)` — the sibling `<=` loops use
+        // `floor+1`, this one must not add the extra iteration on an exact
+        // multiple (ws = 1.5 → 12).
+        for _ in 0..(8.0 * ws).ceil() as i32 {
             num += rng.range(-30, 31);
             num2 += rng.range(-30, 31);
             let pocket_kind = if rng.range(0, 7) == 0 { -2 } else { -1 };
@@ -2331,8 +2342,14 @@ mod tests {
         let mut vel_x = rep.range(-10, 11) as f64 * 0.1;
         let mut vel_y = rep.range(10, 20) as f64 * 0.1;
         let mut branch_steps = 0i32;
-        loop {
+        // `while (flag)`: the clean check clears the flag but the iteration
+        // still runs to its end (`JunglePass.cs:103-190`).
+        let mut flag = true;
+        while flag {
             if py < ws_surf {
+                if flags.contains(crate::seeds::SeedFlags::DRUNK) {
+                    flag = false;
+                }
                 let value = (px as i32).clamp(10, 502);
                 let value2 = (py as i32).clamp(10, 502).max(5);
                 let clean = |dy: i32| {
@@ -2340,7 +2357,7 @@ mod tests {
                         .is_some_and(|t| t.wall == 0 && !t.active())
                 };
                 if clean(0) && clean(1) && clean(2) && clean(3) && clean(4) && clean(5) {
-                    break;
+                    flag = false;
                 }
             }
             radius += rep.range(-20, 21) as f64 * 0.1;
@@ -2449,7 +2466,7 @@ mod tests {
         };
         for _ in 0..(10.0 * ws).floor() as i32 + 1 {
             (num, num2) = pick(&wb, &mut rep);
-            for _ in 0..(8.0 * ws).floor() as i32 + 1 {
+            for _ in 0..(8.0 * ws).ceil() as i32 {
                 num += rep.range(-30, 31);
                 num2 += rep.range(-30, 31);
                 let kind = if rep.range(0, 7) == 0 { -2 } else { -1 };

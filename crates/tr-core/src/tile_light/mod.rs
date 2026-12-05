@@ -143,10 +143,10 @@ pub fn light_blocked(tile: &Tile, invisible_block: bool, draw_invisible: bool) -
 /// are therefore overwritten. `ApplySurfaceLight`/`ApplyHellLight`/
 /// `UpdateLightToSkyColor` all read this array (`TileLightScanner.cs:3145,
 /// :3242`; `LegacyLighting.cs:458`), so they must use this predicate, not the
-/// raw table. Caveat: `TILE_SOLID` itself omits the C# loop-written team
-/// blocks 727-732 (`Main.cs:9970-9974`), a separate W4-d66 generator gap
-/// (docs/research/10-lighting.md) — this predicate cannot restore what the
-/// table lacks.
+/// raw table.
+///
+/// B2-1 closed the generator's loop gap, so `TILE_SOLID` now includes the
+/// 435-439 / 255-268 / 727-732 writes and this predicate covers them too.
 pub fn tile_no_sun_light(kind: u16) -> bool {
     /// `Main.tileNoSunLight[...] = false` at `Main.cs:8396-8411`, applied after
     /// the solid sweep: solid kinds that still transmit direct sun light.

@@ -2,7 +2,7 @@
 //! provider resolution + the shimmer gate + the hop-lift anchor (the
 //! draw needs the atlas — the retail-content tests' lane).
 
-use super::chat_portrait::portrait_anchor;
+use super::chat_portrait::{portrait_anchor, portrait_arms};
 use super::chat_portrait_data::{is_shimmer_variant, packed_sheet_names, portrait_sheet_name};
 use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
@@ -98,4 +98,16 @@ fn the_anchor_rides_the_hop_lift() {
     assert!((f10.y - (162.0 - 10.71875)).abs() < 1e-4);
     assert_eq!(portrait_anchor(tl, 120), Vec2::new(648.0, 162.0));
     assert_eq!(portrait_anchor(tl, 1000), Vec2::new(648.0, 162.0));
+}
+
+/// `Main.DrawNPCPortrait` (`Main.cs:40321-40377`): Disabled draws neither;
+/// Detailed draws the window + sprite; CloseUp/FullBodyRetro still draw the
+/// window/backdrop and the name label — only the Detailed sprite sheet is
+/// mode-gated (K8-20).
+#[test]
+fn the_mode_arms_keep_the_window_for_closeup_and_fullbody() {
+    assert_eq!(portrait_arms(3), (false, false)); // Disabled
+    assert_eq!(portrait_arms(0), (true, true)); // Detailed
+    assert_eq!(portrait_arms(1), (true, false)); // CloseUp: window only
+    assert_eq!(portrait_arms(2), (true, false)); // FullBodyRetro
 }

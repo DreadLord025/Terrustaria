@@ -1,0 +1,667 @@
+//! I1-2 — the `NPC.UpdateNPC` post-AI block that the port never had:
+//!
+//! * `GetHurtByOtherNPCs` / `BeHurtByOtherNPC` (`NPC.cs:92416-92478`) —
+//!   hostile NPCs damage each other, including the Dryad's ward reflect
+//!   (`:92465-92472`) and the bee retaliation (`:92473-92477`).
+//! * `CheckLifeRegen` (`NPC.cs:92480-92506`) — friendly/town NPCs slowly
+//!   heal (1 point per 180 accumulated, +10 with the Dryad's ward, +5
+//!   for the Guide 22, +9 for the 209).
+//! * `CheckDrowning` (`NPC.cs:94897-94942`) — town NPCs lose breath in
+//!   water and drown.
+//!
+//! The C# calls run inside each NPC's `UpdateNPC` after `AI()` and the
+//! gravity/dead-band block, gated on
+//! `Main.netMode != 1 && this.type != 37 && (this.friendly ||
+//! NPCID.Sets.TakesDamageFromHostilesWithoutBeingFriendly[this.type])`
+//! (`:90477-90489`). The port has no `Main.npc[]` slice inside the
+//! per-NPC `&mut self` step, so the whole pass runs once over the list at
+//! the sim tail (after the slot loop, before the death retain). The
+//! per-NPC draw order inside the pass is the C# order; the phase is
+//! shifted to the pass tail (documented deviation — the AI-phase RNG of
+//! an individual slot is otherwise unchanged).
+
+use tr_core::{UnifiedRandom, World};
+
+use crate::npc::{Npc, NpcKind};
+
+/// `NPCID.Sets.CritterThatCanTurnOnPlayers` (`NPCID.cs:10436`).
+fn critter_can_turn_on_players(cs: i32) -> bool {
+    matches!(cs, 645 | 639 | 644 | 642 | 643 | 641 | 640 | 299 | 539 | 538)
+}
+
+/// `NPCID.Sets.TakesDamageFromHostilesWithoutBeingFriendly`
+/// (`NPCID.cs:10437`).
+fn takes_damage_from_hostiles(cs: i32) -> bool {
+    matches!(
+        cs,
+        46 | 55
+            | 74
+            | 148
+            | 149
+            | 230
+            | 297
+            | 298
+            | 299
+            | 303
+            | 355
+            | 356
+            | 358
+            | 359
+            | 360
+            | 361
+            | 362
+            | 363
+            | 364
+            | 365
+            | 366
+            | 367
+            | 377
+            | 357
+            | 374
+            | 442
+            | 443
+            | 444
+            | 445
+            | 446
+            | 448
+            | 538
+            | 539
+            | 337
+            | 540
+            | 484
+            | 485
+            | 486
+            | 487
+            | 592
+            | 593
+            | 595
+            | 596
+            | 597
+            | 598
+            | 599
+            | 600
+            | 601
+            | 602
+            | 603
+            | 604
+            | 605
+            | 606
+            | 607
+            | 608
+            | 609
+            | 611
+            | 689
+            | 612
+            | 613
+            | 614
+            | 615
+            | 616
+            | 617
+            | 625
+            | 626
+            | 627
+            | 639
+            | 640
+            | 641
+            | 642
+            | 643
+            | 644
+            | 645
+            | 646
+            | 647
+            | 648
+            | 649
+            | 650
+            | 651
+            | 652
+            | 653
+            | 654
+            | 655
+            | 583
+            | 584
+            | 585
+            | 669
+            | 671
+            | 672
+            | 673
+            | 674
+            | 675
+            | 677
+            | 687
+            | 688
+    )
+}
+
+/// `NPCID.Sets.HurtingBees` (`NPCID.cs:10439`).
+fn hurting_bees(cs: i32) -> bool {
+    cs == 210 || cs == 211
+}
+
+/// `NPCID.Sets.CanBeHurtByBees` (`NPCID.cs:10440`): the set is
+/// `CreateBoolSet(true, 210, 211, 222)` — true everywhere EXCEPT the bees
+/// and the 222.
+fn can_be_hurt_by_bees(cs: i32) -> bool {
+    cs != 210 && cs != 211 && cs != 222
+}
+
+fn skeleton(cs: i32) -> bool {
+    // `NPCID.Sets.Skeletons` (`NPCID.cs:10478`) verbatim:
+    // 77, 449-452, 481, 201-203, 21, 324, 110, 323, 293, 291, 322, 292,
+    // 197, 167, 44, 635. (The 453 Skeleton Merchant exemption at
+    // `NPC.cs:92440` reads this set.)
+    matches!(
+        cs,
+        77 | 449
+            | 450
+            | 451
+            | 452
+            | 481
+            | 201
+            | 202
+            | 203
+            | 21
+            | 324
+            | 110
+            | 323
+            | 293
+            | 291
+            | 322
+            | 292
+            | 197
+            | 167
+            | 44
+            | 635
+    )
+}
+
+/// `NPC.townNPC` (`NPC.cs:90479`) — the port's `is_town_npc_like` minus the
+/// Skeleton Merchant 453, whose `isLikeATownNPC` row (`NPC.cs:6860`) does
+/// NOT set `townNPC` (`:14399-14412`). Only 453 can drown wrongly.
+fn is_town_npc_flag(kind: NpcKind) -> bool {
+    kind.is_town_npc_like() && kind != NpcKind::SkeletonMerchant
+}
+
+/// `Rectangle.Intersects` (`x/y/w/h` rects).
+fn intersects(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
+}
+
+/// `NPC.GetMeleeCollisionData` (`NPC.cs:94952-95007`): the attacker's
+/// melee rect differs for a handful of types. Returns `None` when the
+/// rect is emptied (the 400).
+fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
+    let (w, h) = npc.size();
+    let cs = npc.kind.cs_id() as i32;
+    let mut rect = (npc.x, npc.y, w, h);
+    if ((430..=436).contains(&cs) || cs == 591) && npc.ai[2] > 5.0 {
+        let num = 34.0;
+        if npc.sprite_dir < 0 {
+            rect.0 -= num;
+        }
+        rect.2 += num;
+    } else if (494..=495).contains(&cs) && npc.ai[2] > 5.0 {
+        let num = 18.0;
+        if npc.sprite_dir < 0 {
+            rect.0 -= num;
+        }
+        rect.2 += num;
+    } else if cs == 400 {
+        return None;
+    } else if cs == 460 {
+        let (cx, _) = npc.center();
+        let mut r = (cx, npc.y + h - 20.0, 30.0, 14.0);
+        if npc.facing < 0 {
+            r.0 -= r.2;
+        }
+        // `:94996` — only overrides when the victim hitbox intersects it;
+        // the caller re-checks the same victim hitbox, so returning the
+        // special rect is equivalent.
+        rect = r;
+    } else if cs == 417 && npc.ai[0] == 6.0 && npc.ai[3] > 0.0 && npc.ai[3] < 4.0 {
+        let (cx, cy) = npc.center();
+        rect = (cx - 50.0, cy - 50.0, 100.0, 100.0);
+    } else if cs == 466 {
+        // `:95011-95025` — the 30x8 body strip, 32 px above the bottom.
+        let (cx, _) = npc.center();
+        let mut r = (cx, npc.y + h - 32.0, 30.0, 8.0);
+        if npc.facing < 0 {
+            r.0 -= r.2;
+        }
+        rect = r;
+    } else if cs == 576 || cs == 577 {
+        // `:95026-95078` — the OOA flyers' per-frame body rect.
+        let (cx, cy) = npc.center();
+        let (mut rw, mut rh, mut off_x, mut off_y) = (30.0f32, 8.0f32, 0.0f32, 0.0f32);
+        let flag = match npc.frame as i32 {
+            15 => {
+                rw = 120.0;
+                rh = 30.0;
+                off_y = 24.0;
+                true
+            }
+            16 => {
+                rw = 120.0;
+                rh = 60.0;
+                off_x = 10.0;
+                true
+            }
+            17 => {
+                rw = 100.0;
+                rh = 90.0;
+                off_x = 50.0;
+                true
+            }
+            18 => {
+                rw = 100.0;
+                rh = 50.0;
+                off_x = 90.0;
+                off_y = 10.0;
+                true
+            }
+            _ => false,
+        };
+        if flag {
+            let mut r = (
+                cx - off_x * npc.facing as f32,
+                cy - rh + off_y,
+                rw,
+                rh,
+            );
+            if npc.facing < 0 {
+                r.0 -= rw;
+            }
+            rect = r;
+        }
+    } else if (cs == 552 || cs == 553 || cs == 554)
+        && npc.ai[0] > 0.0
+        && npc.ai[0] < 24.0
+    {
+        // `:95080-95094` — the OOA goblins' 34x14 body strip.
+        let (cx, _) = npc.center();
+        let mut r = (cx, npc.y + h - 20.0, 34.0, 14.0);
+        if npc.facing < 0 {
+            r.0 -= r.2;
+        }
+        rect = r;
+    }
+    Some(rect)
+}
+
+fn contact_damage(n: &Npc) -> i32 {
+    n.damage_override
+        .unwrap_or_else(|| n.kind.contact_damage())
+}
+
+/// `NPC.BeHurtByOtherNPC` (`NPC.cs:92449-92478`).
+fn be_hurt_by_other_npc(
+    npcs: &mut [Npc],
+    idx: usize,
+    attacker: usize,
+    rng: &mut UnifiedRandom,
+) {
+    let self_ty = npcs[idx].kind.cs_id() as i32;
+    let num = if self_ty == 548 { 20 } else { 30 };
+    let that_damage = contact_damage(&npcs[attacker]);
+    let mut num2 = tr_core::damage::damage_var(rng, that_damage as f32, 0.0);
+    if self_ty == 695 || self_ty == 696 {
+        num2 = 5;
+    }
+    let (self_cx, _) = npcs[idx].center();
+    let (that_cx, _) = npcs[attacker].center();
+    let defense = npcs[idx].defense();
+    let num5 = tr_core::damage::strike_npc_damage(num2, defense, false).max(1);
+    // `StrikeNPCNoInteraction(num2, 6, dir)` — the pool arm (carrier
+    // mirror, immortal/takenDamageMultiplier gates), no interaction.
+    Npc::strike_projectile(npcs, idx, num5, that_cx, 6.0, false, None, false);
+    npcs[idx].immune[255] = num;
+    // `:92465-92472` — the Dryad's ward reflects a third back.
+    if npcs[idx].buffs.find_buff_index(165).is_some() {
+        let back = (num5 / 3).max(1);
+        let that_def = npcs[attacker].defense();
+        let back = tr_core::damage::strike_npc_damage(back, that_def, false).max(1);
+        Npc::strike_projectile(npcs, attacker, back, self_cx, 6.0, false, None, false);
+        npcs[attacker].immune[255] = num;
+    }
+    // `:92473-92477` — a bee that hits something takes the victim's
+    // contact damage back.
+    if hurting_bees(npcs[attacker].kind.cs_id() as i32) {
+        let dmg = contact_damage(&npcs[idx]);
+        let that_def = npcs[attacker].defense();
+        let dmg = tr_core::damage::strike_npc_damage(dmg, that_def, false).max(1);
+        Npc::strike_projectile(npcs, attacker, dmg, self_cx, 6.0, false, None, false);
+        npcs[attacker].immune[255] = num;
+    }
+}
+
+/// `NPC.GetHurtByOtherNPCs(acceptableNPCIDs)` (`NPC.cs:92416-92447`).
+fn get_hurt_by_other_npcs(
+    npcs: &mut [Npc],
+    idx: usize,
+    accept: impl Fn(i32) -> bool,
+    rng: &mut UnifiedRandom,
+) {
+    let self_ty = npcs[idx].kind.cs_id() as i32;
+    let style = npcs[idx].kind.ai_style();
+    // `:92418` — the early return.
+    if npcs[idx].dont_take_damage
+        || npcs[idx].dont_take_damage_from_hostiles
+        || npcs[idx].immortal
+        || (critter_can_turn_on_players(self_ty) && style == 3)
+    {
+        return;
+    }
+    // `:92424-92427` — the per-source immunity.
+    if npcs[idx].immune[255] != 0 {
+        return;
+    }
+    let (sw, sh) = npcs[idx].size();
+    let hitbox = (npcs[idx].x, npcs[idx].y, sw, sh);
+    let mut hit: Option<usize> = None;
+    for j in 0..npcs.len() {
+        if j == idx {
+            continue;
+        }
+        let that_ty = npcs[j].kind.cs_id() as i32;
+        if accept(that_ty)
+            // `nPC.active` (`NPC.cs:92436`): live AND not on the despawn
+            // path (an expired timer slot is `active = false` in the C# but
+            // still sits in the port list until the retain).
+            && npcs[j].hp > 0
+            && !npcs[j].despawn_expired()
+            && !npcs[j].friendly
+            && contact_damage(&npcs[j]) > 0
+            && !critter_can_turn_on_players(that_ty)
+        {
+            let Some(npc_rect) = melee_rect(&npcs[j]) else {
+                continue;
+            };
+            if intersects(hitbox, npc_rect)
+                && (self_ty != 453 || !skeleton(that_ty))
+                && that_ty != 624
+                && that_ty != 690
+            {
+                hit = Some(j);
+                break;
+            }
+        }
+    }
+    if let Some(j) = hit {
+        be_hurt_by_other_npc(npcs, idx, j, rng);
+    }
+}
+
+/// `NPC.CheckLifeRegen` (`NPC.cs:92480-92506`).
+pub fn check_life_regen(n: &mut Npc) {
+    if n.hp < n.max_hp {
+        let mut num = 1;
+        if n.buffs.find_buff_index(165).is_some() {
+            num += 10;
+        }
+        match n.kind.cs_id() {
+            22 => num += 5,
+            209 => num += 9,
+            _ => {}
+        }
+        n.friendly_regen += num;
+        if n.friendly_regen > 180 {
+            n.friendly_regen = 0;
+            n.hp += 1;
+            // `NetUpdateLowPriority` (`NPC.cs:80963`): the change test.
+            n.net_update = true;
+        }
+    }
+}
+
+/// `NPC.CheckDrowning` (`NPC.cs:94897-94942`).
+pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
+    let (w, h) = n.size();
+    // `NPC.cs:94899` calls `Collision.DrownCollision(..., 1f)` — the shared
+    // port passes `grav_dir = 1` (probe at the body TOP, the solid-floor
+    // exclusion on the FIRST scanned row). Do not duplicate the formula.
+    let flag = crate::collision::drown_collision(
+        world,
+        n.x,
+        n.y,
+        w as i32,
+        h as i32,
+        1.0,
+        false,
+    );
+    if flag {
+        n.breath_counter += 1;
+        if n.breath_counter >= 7 {
+            n.breath_counter = 0;
+            n.breath -= 1;
+            if n.breath <= 0 {
+                n.friendly_regen = 0;
+                n.breath = 0;
+                n.hp -= 2;
+                n.net_update = true;
+                if n.hp <= 0 {
+                    n.hp = 1;
+                    // `StrikeNPCNoInteraction(2, 0f, 0)` — the drowning kill.
+                    let _ = n.hurt(2, n.x, 0.0, false, false);
+                }
+            }
+        }
+    } else {
+        n.breath += 3;
+        if n.breath > 200 {
+            n.breath = 200;
+        }
+        n.breath_counter = 0;
+    }
+    // `:94932-94941` — the bubble-dust gate. The `Main.rand.Next(20)` draw
+    // rides the stream; the dust-34 body is the cosmetic dust seam.
+    if flag
+        && rng.next_max(20) == 0
+        && !n.lava_wet
+        && !n.honey_wet
+        && !n.shimmer_wet
+    {
+        let _ = (n.facing, n.kind == NpcKind::Duck2 || n.kind == NpcKind::DuckWhite2);
+    }
+}
+
+/// The I1-2 pass over the whole list, run at the sim tail. Mirrors the C#
+/// per-slot order (the RNG draws within one slot are the C# order) while
+/// moving the whole block after the AI phase (see the module docs).
+pub fn hostile_regen_drown_pass(
+    npcs: &mut [Npc],
+    world: &World,
+    rng: &mut UnifiedRandom,
+) {
+    let bees_active = npcs
+        .iter()
+        .any(|n| n.hp > 0 && hurting_bees(n.kind.cs_id() as i32));
+    for i in 0..npcs.len() {
+        if npcs[i].hp <= 0 {
+            continue;
+        }
+        let ty = npcs[i].kind.cs_id() as i32;
+        // `:90477-90485` — the friendly / takes-damage gate (netMode 0,
+        // type != 37 Old Man).
+        if ty != 37 && (npcs[i].friendly || takes_damage_from_hostiles(ty)) {
+            if is_town_npc_flag(npcs[i].kind) {
+                check_drowning(&mut npcs[i], world, rng);
+            }
+            check_life_regen(&mut npcs[i]);
+            get_hurt_by_other_npcs(npcs, i, |_| true, rng);
+        }
+        // `:90486-90489` — the bee lane.
+        if bees_active
+            && can_be_hurt_by_bees(ty)
+            && (ty != 1 || (npcs[i].ai[1] != 1124.0 && npcs[i].ai[1] != 1125.0))
+        {
+            get_hurt_by_other_npcs(npcs, i, hurting_bees, rng);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::npc::NpcKind;
+    use tr_core::tile::LiquidKind;
+
+    fn npc(kind: NpcKind) -> Npc {
+        let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n
+    }
+
+    /// `NPC.CheckLifeRegen` (`NPC.cs:92480-92506`): the Guide (22) adds
+    /// 1 + 5 = 6 per tick; the accumulator heals at >180, i.e. on the
+    /// 31st tick (180 is not > 180).
+    #[test]
+    fn i1_2_check_life_regen_heals_after_180() {
+        let mut n = npc(NpcKind::Guide);
+        n.hp = n.max_hp - 10;
+        for _ in 0..30 {
+            check_life_regen(&mut n);
+        }
+        assert_eq!(n.friendly_regen, 180, "30 × (1 + 5)");
+        assert_eq!(n.hp, n.max_hp - 10, "180 is not > 180");
+        check_life_regen(&mut n);
+        assert_eq!(n.hp, n.max_hp - 9, "the 186th point heals");
+        assert_eq!(n.friendly_regen, 0);
+        assert!(n.net_update, "NetUpdateLowPriority");
+    }
+
+    /// The Dryad's ward (`:92485-92488`) adds 10: 11 per tick.
+    #[test]
+    fn i1_2_check_life_regen_dryad_ward_adds_ten() {
+        let mut n = npc(NpcKind::Zombie);
+        n.hp = n.max_hp - 1;
+        n.buffs.add_buff(165, 3600);
+        check_life_regen(&mut n);
+        assert_eq!(n.friendly_regen, 11, "1 + 10");
+    }
+
+    fn water_world() -> World {
+        let mut w = World::new("t".into(), 200, 120);
+        w.world_surface = 40.0;
+        for x in 40..44 {
+            for y in 40..44 {
+                let t = w.tile_mut(x, y).unwrap();
+                t.liquid = 255;
+                t.set_liquid_kind(LiquidKind::Water);
+            }
+        }
+        w
+    }
+
+    /// `NPC.CheckDrowning` (`NPC.cs:94897-94942`): one breath per 7 wet
+    /// ticks, then a 2-life loss; leaving the water recovers 3/tick.
+    #[test]
+    fn i1_2_check_drowning_drains_breath_every_seven_ticks() {
+        let w = water_world();
+        let mut n = npc(NpcKind::Guide);
+        n.x = 40.0 * 16.0;
+        n.y = 40.0 * 16.0;
+        n.breath = 1;
+        let mut rng = UnifiedRandom::new(1);
+        for _ in 0..6 {
+            check_drowning(&mut n, &w, &mut rng);
+        }
+        assert_eq!(n.breath, 1, "the 7th tick hasn't landed");
+        check_drowning(&mut n, &w, &mut rng);
+        assert_eq!(n.breath, 0, "one breath lost");
+        assert_eq!(n.hp, n.max_hp - 2, "the drowning 2-life loss");
+    }
+
+    #[test]
+    fn i1_2_check_drowning_recovers_out_of_water() {
+        let w = World::new("t".into(), 200, 120);
+        let mut n = npc(NpcKind::Guide);
+        n.breath = 10;
+        n.breath_counter = 5;
+        let mut rng = UnifiedRandom::new(1);
+        check_drowning(&mut n, &w, &mut rng);
+        assert_eq!(n.breath, 13);
+        assert_eq!(n.breath_counter, 0);
+    }
+
+    /// `NPC.GetHurtByOtherNPCs`/`BeHurtByOtherNPC` (`NPC.cs:92416-92478`):
+    /// an adjacent hostile hits the friendly victim (the `friendly` gate
+    /// at `:90477`), arms `immune[255] = 30`, and the next tick is gated.
+    #[test]
+    fn i1_2_hostile_npc_hurts_a_friendly_victim_once() {
+        let w = World::new("t".into(), 200, 120);
+        let mut victim = npc(NpcKind::Guide);
+        victim.hp = victim.max_hp;
+        let mut attacker = npc(NpcKind::Zombie);
+        attacker.x = 100.0;
+        attacker.y = 100.0;
+        let mut npcs = vec![victim, attacker];
+        let mut rng = UnifiedRandom::new(7);
+        let before = npcs[0].hp;
+        hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
+        assert!(npcs[0].hp < before, "the friendly guide took hostile damage");
+        assert_eq!(npcs[0].immune[255], 30, "the per-source window");
+        // The immunity gate: a second pass while immune[255] != 0 does
+        // not hurt again.
+        let after = npcs[0].hp;
+        hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
+        assert_eq!(npcs[0].hp, after, "immune[255] suppresses the next hit");
+    }
+
+    /// The bee lane (`NPC.cs:90486-90489`): with a live bee, a non-bee
+    /// victim is stung and the bee takes the victim's contact damage back
+    /// (`:92473-92477`).
+    #[test]
+    fn i1_2_bees_sting_and_take_retaliation() {
+        let w = World::new("t".into(), 200, 120);
+        let mut victim = npc(NpcKind::Zombie);
+        let mut bee = npc(NpcKind::Bee);
+        bee.x = 100.0;
+        bee.y = 100.0;
+        let mut npcs = vec![victim, bee];
+        let mut rng = UnifiedRandom::new(9);
+        let (vh, bh) = (npcs[0].hp, npcs[1].hp);
+        hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
+        assert!(npcs[0].hp < vh, "the bee stung the zombie");
+        assert!(npcs[1].hp < bh, "the zombie's contact damage reflected");
+    }
+
+    /// I1-4 — the aiStyle-0 arm runs the generic `UpdateNPC` tail: a bound
+    /// NPC in the air falls (gravity) before the AI's own damp is observed.
+    #[test]
+    fn i1_4_bound_ai_runs_the_update_tail() {
+        let w = World::new("t".into(), 200, 120);
+        let mut p = crate::player::Player::spawn(&w);
+        let mut n = npc(NpcKind::BoundGoblin);
+        n.x = 100.0;
+        n.y = 40.0;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let y0 = n.y;
+        let mut rng = UnifiedRandom::new(3);
+        n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert!(n.y > y0, "the gravity tail moved the bound NPC down");
+    }
+
+    /// I2-4 — the live slime dispatch now runs the faithful
+    /// `AI_001_Slimes` init latch (`NPC.cs:61511-61517`: `ai[2] == 0` →
+    /// `ai[0] = -100`, `ai[2] = 1`), not the retired `hop_timer` stand-in.
+    #[test]
+    fn i2_4_slime_dispatch_runs_the_faithful_machine() {
+        let w = World::new("t".into(), 200, 120);
+        let mut p = crate::player::Player::spawn(&w);
+        let mut n = npc(NpcKind::Slime);
+        n.ai[2] = 0.0;
+        let mut rng = UnifiedRandom::new(42);
+        n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[2], 1.0, "the init latch (:61515)");
+        assert_ne!(n.ai[0], 0.0, "the ai[0] cadence counter ran");
+        assert!(n.frame_counter >= 0.0);
+    }
+
+    /// I2-5 — the shared gravity seam uses the vanilla base/cap
+    /// (`NPC.cs:90880-90881`).
+    #[test]
+    fn i2_5_gravity_constants_are_vanilla() {
+        assert_eq!(crate::npc::GRAVITY, 0.3);
+        assert_eq!(crate::npc::MAX_FALL, 10.0);
+    }
+}

@@ -681,14 +681,12 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
-                // `Main.DoUpdate_HandleChat`'s scrollback: while the input is
-                // open the wheel moves `_startChatLine` (the same
-                // `UIList.ScrollWheel` step-lines contract the chat's Up/Down
-                // use, `RemadeChatMonitor.Offset` `:131-135`).
+                // `Main.DoUpdate_HandleChat` (`Main.cs:18319-18331`) only
+                // moves `_startChatLine` from the polled Up/Down keys — there
+                // is no mouse-wheel path to `IChatMonitor.Offset` (K8-13).
+                // The open chat still swallows the notch so the hotbar does
+                // not scroll while the input has focus.
                 if self.chat.open {
-                    if d != 0.0 {
-                        self.chat.offset(d.round() as i32);
-                    }
                     return;
                 }
                 // The manage-controls `UIList` (`UIManageControls.cs:231-247`):
@@ -1704,6 +1702,18 @@ impl App {
             && !self.keys.contains(&KeyCode::AltRight)
     }
 
+    /// `PlayerInput.WritingText` (`PlayerInput.cs:1495-1497`): the C# clears
+    /// the whole pressed-key list every update while a text field owns the
+    /// keyboard — the chat (`Main.DrawPlayerChat` sets it every draw,
+    /// `Main.cs:40927-40930`), the Journey search bar and the bestiary search
+    /// bar (`UISearchBar.DrawSelf`, `UISearchBar.cs:142-145`). Movement and
+    /// the quick-use triggers must not see held keys in that state.
+    pub(crate) fn text_input_active(&self) -> bool {
+        self.chat.open
+            || self.journey.search_writing
+            || (self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text)
+    }
+
     /// Winit auto-repeat routing (K8/L3-3): a repeated `Pressed` is still the
     /// held key, so it never runs a one-shot action (`Escape`/`M`/`Tab`/digits/
     /// `C`/smart). It only feeds the surfaces the C# counts every update — the
@@ -2533,11 +2543,11 @@ mod tests {
         app.apply_settings();
         let binds = app.keybinds.clone();
         app.keys.insert(KeyCode::KeyL);
-        let input = crate::world_sim::player::player_input(&app, &binds, false, false, false);
+        let input = crate::world_sim::player::player_input(&app, &binds, false, false, false, false);
         assert!(input.right, "L is the right row now");
         app.keys.clear();
         app.keys.insert(KeyCode::KeyD);
-        let input = crate::world_sim::player::player_input(&app, &binds, false, false, false);
+        let input = crate::world_sim::player::player_input(&app, &binds, false, false, false, false);
         assert!(!input.right, "D is free after the rebind");
     }
 

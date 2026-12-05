@@ -346,10 +346,10 @@ fn hover_name(kind: u16, prefix: u16, stack: u32) -> String {
 }
 
 /// `ItemID.Sets.ToolTipDamageMultiplier` (`ItemID.cs:492`): 1 by default, 2
-/// for the nine ids the vanilla doubles.
+/// for the ten ids the vanilla doubles (the set includes item 801).
 pub(super) fn tooltip_damage_multiplier(kind: u16) -> f32 {
     match kind {
-        162 | 163 | 220 | 389 | 1259 | 4272 | 5011 | 5012 | 5526 => 2.0,
+        162 | 163 | 220 | 389 | 801 | 1259 | 4272 | 5011 | 5012 | 5526 => 2.0,
         _ => 1.0,
     }
 }
@@ -2311,5 +2311,19 @@ mod tests {
             rows.iter().any(|(_, c)| *c == crate::ui::color::tint([130, 130, 130, 255])),
             "{rows:?}"
         );
+    }
+
+    /// `ItemID.Sets.ToolTipDamageMultiplier` (`ItemID.cs:492`): the exact
+    /// `CreateFloatSet(1f, 162f,2f, 801f,2f, 163f,2f, 220f,2f, 389f,2f,
+    /// 1259f,2f, 4272f,2f, 5011f,2f, 5012f,2f, 5526f,2f)` list — item 801 is
+    /// the row the port used to miss (K8-19).
+    #[test]
+    fn the_damage_multiplier_set_includes_item_801() {
+        for id in [162u16, 801, 163, 220, 389, 1259, 4272, 5011, 5012, 5526] {
+            assert_eq!(tooltip_damage_multiplier(id), 2.0, "item {id}");
+        }
+        for id in [0u16, 1, 161, 802, 5525, 5527] {
+            assert_eq!(tooltip_damage_multiplier(id), 1.0, "item {id}");
+        }
     }
 }

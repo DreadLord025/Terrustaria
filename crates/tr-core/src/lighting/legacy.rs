@@ -1323,12 +1323,16 @@ fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: 
 /// `(int)Main.worldSurface` (`:92`) — the same line the modern path uses
 /// after E1-6 — and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
 /// (`Main.cs:2790`). The per-type arms are the shared `tile_light` port.
-/// The calls are UNCONDITIONAL exactly as in C#: `ApplySurfaceLight` and
-/// `ApplyHellLight` gate themselves through `tile_light::tile_no_sun_light`
-/// (the effective `Main.tileNoSunLight` table, `Main.cs:8387-8411`, restored
-/// from the solid sweep + the post-sweep clears). That also keeps the E1-8
-/// contract: a hidden invisible sun-blocking solid still takes the sun
-/// through the helper's `invisibleBlock && !_drawInvisibleWalls` exemption.
+///
+/// The C# `Main.tileNoSunLight` base rule is the `Main.cs:8387-8395` sweep,
+/// which runs in `Initialize_TileAndNPCData2` AFTER `Initialize_TileAndNPCData1`
+/// (`:6609-6610`), so it sees the final `tileSolid` table; the `:8396-8411`
+/// clears are the only post-sweep transparent solids. The shared
+/// [`tile_light::tile_no_sun_light`] predicate is the one copy of that rule.
+fn sun_blocked(kind: u16) -> bool {
+    tile_light::tile_no_sun_light(kind)
+}
+
 fn legacy_seed(
     world: &World,
     tile: &crate::tile::Tile,
@@ -1783,13 +1787,41 @@ mod tests {
         }
     }
 
-    /// BUG-27/E1-7: `Main.tileNoSunLight` starts TRUE for every
-    /// `Main.tileSolid` type (`Main.cs:8389-8393`) before the post-sweep
-    /// clears (`:8396-8411`). The generated `TILE_NO_SUN_LIGHT` carries only
-    /// the explicit assignment lines, so the shared helper reconstructs the
-    /// effective table (`tile_light::tile_no_sun_light`); otherwise a buried
-    /// sand cell (and every above-surface block) takes full sky light and
-    /// draws glaring white in White/Retro/Trippy while Color draws it dark.
+    /// B2-1 review correction: the C# sweep (`Main.cs:8387-8395`) lives in
+    /// `Initialize_TileAndNPCData2`, which runs AFTER `Initialize_TileAndNPCData1`
+    /// (`:6609-6610`). The 255-268 / 435-439 / 727-732 `tileSolid` loops are in
+    /// Data1, so the sweep sees them and marks them no-sun; the Data1
+    /// `tileNoSunLight[427]/[435..439] = false` lines (`:9984,9994`) are
+    /// overwritten. Only the post-sweep clears (`:8396-8411`) transmit sun.
+    #[test]
+    fn b2_1_call_order_sweep_marks_loop_solids_no_sun() {
+        for kind in 255..=268 {
+            assert!(sun_blocked(kind), "gemspark {kind} is swept no-sun (:10336)");
+        }
+        for kind in 435..=439 {
+            assert!(sun_blocked(kind), "team platform {kind} is swept no-sun (:9990)");
+        }
+        for kind in 727..=732 {
+            assert!(sun_blocked(kind), "team block {kind} is swept no-sun (:9972)");
+        }
+        assert!(sun_blocked(427), "427's :9984 clear is overwritten by the sweep");
+        assert!(sun_blocked(1), "ordinary dirt is a sweep-time solid");
+        assert!(sun_blocked(53), "sand is a sweep-time solid");
+        for kind in [
+            546u16, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
+        ] {
+            assert!(!sun_blocked(kind), "post-sweep clear {kind} transmits the sun");
+        }
+        assert!(sun_blocked(197), "explicit tileNoSunLight=true survives");
+    }
+
+    /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
+    /// type at the `Main.cs:8387-8395` sweep before the post-sweep clears.
+    /// The generated `TILE_NO_SUN_LIGHT` carries only the override lines, so
+    /// `tile_light::tile_no_sun_light` adds the final `TILE_SOLID` base;
+    /// otherwise a buried sand cell (and every above-surface block) takes full
+    /// sky light and draws glaring white in White/Retro/Trippy while Color
+    /// draws it dark.
     #[test]
     fn legacy_surface_seed_does_not_fullbright_solid_blocks() {
         let mut w = World::new("sand".into(), 96, 96);

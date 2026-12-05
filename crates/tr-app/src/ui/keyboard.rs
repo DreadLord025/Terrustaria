@@ -219,20 +219,26 @@ pub struct KeyboardState {
     pub shift_latched: bool,
     /// `_maxLength` (`UITextBox.cs:17`) — from the [`Request`].
     pub max_length: usize,
+    /// `UITextBox._frameCount` (`UITextBox.cs:13`): the per-textbox caret
+    /// blink phase. Starts at 0 when the keyboard opens and advances once
+    /// per drawn frame while `ShowInputTicker` holds (`:99-108`), NOT the
+    /// global App frame (K8-22).
+    pub frame_count: u32,
 }
 
 impl KeyboardState {
     /// The ctor tail (`:429-433`): the text trims to the max length
-    /// (`SetText` → `Utils.TrimUserString`, `UITextBox.cs:64-68`), and an
-    /// empty result seeds `KeyState.Shift`.
+    /// (`SetText` → `Utils.TrimUserString` in UTF-16 code units,
+    /// `UITextBox.cs:64-68`), and an empty result seeds `KeyState.Shift`.
     pub fn new(request: &Request) -> Self {
-        let text: String = request.initial.chars().take(request.max_length).collect();
+        let text = trim_user_string_utf16(&request.initial, request.max_length);
         let seeded = text.is_empty();
         Self {
             text,
             key_state: if seeded { KeyState::Shift } else { KeyState::Default },
             shift_latched: seeded,
             max_length: request.max_length,
+            frame_count: 0,
         }
     }
 
@@ -282,7 +288,25 @@ pub fn type_char(state: &mut KeyboardState, c: char) {
 /// keyboard's `this.Text = text` lands (`:778-788`) — neither path touches
 /// `KeyState`. `SetText` re-trims to the max length (`UITextBox.cs:64-68`).
 pub fn write_str(state: &mut KeyboardState, s: &str) {
-    state.text = state.text.chars().chain(s.chars()).take(state.max_length).collect();
+    // `SetText` caps by `text.Length`, i.e. UTF-16 code units (K8-23).
+    let mut combined = state.text.clone();
+    combined.push_str(s);
+    state.text = trim_user_string_utf16(&combined, state.max_length);
+}
+
+/// `UITextBox.DrawSelf`'s ticker (`UITextBox.cs:99-108`): increment the
+/// per-textbox `_frameCount`, wrap at 40, and return
+/// `_frameCount <= 20` (draw the caret). K8-22.
+pub(crate) fn tick_caret(frame_count: &mut u32) -> bool {
+    *frame_count = frame_count.wrapping_add(1) % 40;
+    *frame_count <= 20
+}
+
+/// `Utils.TrimUserString` (`Utils.cs:2839-2850`) over **UTF-16 code units**
+/// (`string.Length`): truncate to `length`, backing off one unit when that
+/// would split a surrogate pair. The `KeyboardState` half of K8-23.
+fn trim_user_string_utf16(s: &str, length: usize) -> String {
+    super::search_bar::trim_user_string(s, length)
 }
 
 // --- Text-entry bindings (W4-c25) ------------------------------------------------
@@ -1189,9 +1213,9 @@ fn draw_icon(
 /// The whole screen in the source's draw order. The `base` children append in
 /// ctor order — the textbox (`:218`), the label (`:425`), then the live layer
 /// (`:427`/`:710`) — and `DrawSelf` swaps the layers on
-/// `ShowGamepadHints` (`:684-726`). `frame` drives the textbox caret's blink
-/// (`UITextBox._frameCount % 40 <= 20`, `UITextBox.cs:94-108`); the App passes
-/// its frame counter.
+/// `ShowGamepadHints` (`:684-726`). The caret blink rides the per-keyboard
+/// `KeyboardState::frame_count` (`UITextBox._frameCount`, `UITextBox.cs:99-108`,
+/// K8-22); the App frame is no longer the phase.
 ///
 /// The textbox text colour is White: `DrawSelf` lerps toward the
 /// `Main.tileColor` dim (`:798-801`), which is White in the menu (no tile
@@ -1199,12 +1223,12 @@ fn draw_icon(
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    state: &KeyboardState,
+    state: &mut KeyboardState,
     request: &Request,
     l: &Layout,
     show_gamepad_hints: bool,
     mouse: Vec2,
-    frame: u64,
+    _frame: u64,
     can_restore: bool,
 ) {
     // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a transparent
@@ -1219,9 +1243,11 @@ pub fn draw(
         [1.0, 1.0, 1.0, 1.0],
     );
     // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
-    // (`:82`), the blink is `frame % 40 <= 20`, the offset `+6 - 8*scale` x
-    // and `+2*scale` y from the text position.
-    if frame % 40 <= 20 {
+    // (`:82`), the blink is the per-textbox `_frameCount` (`:99-108`), the
+    // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
+    // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
+    // opens, not the global App frame.
+    if tick_caret(&mut state.frame_count) {
         let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
         let text_w = large_text_width(r, lookups, &state.text);
         let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
@@ -1890,6 +1916,66 @@ mod tests {
         assert_eq!(trim_user_string("abc", 0), "");
         assert_eq!(trim_last_character("abc"), "ab");
         assert_eq!(trim_last_character(""), "");
+    }
+
+    /// `Utils.TrimUserString` counts **UTF-16 code units** (`string.Length`),
+    /// and backs off a split surrogate pair (`:2843-2848`). `KeyboardState`
+    /// used to count Rust `char` scalars (K8-23).
+    #[test]
+    fn keyboard_state_caps_by_utf16_code_units() {
+        let req = |initial: &str, max_length| Request {
+            label: String::new(),
+            initial: initial.into(),
+            allow_empty: true,
+            max_length,
+            context: Context::Text,
+        };
+        // Two astral chars = 4 UTF-16 units. A 3-unit cap must drop the
+        // second pair whole (never leave a dangling high surrogate).
+        let mut state = KeyboardState::new(&req("😀😀", 3));
+        assert_eq!(state.text, "😀");
+        assert_eq!(state.text.encode_utf16().count(), 2);
+        // A 4-unit cap keeps both.
+        let state = KeyboardState::new(&req("😀😀", 4));
+        assert_eq!(state.text, "😀😀");
+        // `write_str` re-trims after appending (`SetText`, `UITextBox.cs:64-68`).
+        let mut state = KeyboardState::new(&req("😀", 3));
+        write_str(&mut state, "😀");
+        assert_eq!(state.text, "😀");
+        // 21 BMP chars cap at 20 (one unit each).
+        let state = KeyboardState::new(&req(&"a".repeat(21), 20));
+        assert_eq!(state.text.chars().count(), 20);
+    }
+
+    /// `UITextBox._frameCount` (`UITextBox.cs:99-108`): a per-textbox ticker
+    /// that starts at 0 on open and wraps at 40, not the global App frame
+    /// (K8-22). After `++` and `%= 40`, the caret draws for 0..=20 and hides
+    /// for 21..=39.
+    #[test]
+    fn the_caret_ticker_starts_at_zero_and_wraps_at_forty() {
+        let mut n = 0u32;
+        assert!(tick_caret(&mut n), "first draw: 1");
+        assert_eq!(n, 1);
+        for _ in 0..19 {
+            assert!(tick_caret(&mut n), "1..=20 visible");
+        }
+        assert_eq!(n, 20);
+        assert!(!tick_caret(&mut n), "21 hidden");
+        for _ in 21..39 {
+            assert!(!tick_caret(&mut n), "22..=39 hidden");
+        }
+        assert_eq!(n, 39);
+        assert!(tick_caret(&mut n), "39 -> 40 %= 40 -> 0, visible");
+        assert_eq!(n, 0);
+        // A fresh keyboard state lives at 0 until the first drawn frame.
+        let req = Request {
+            label: String::new(),
+            initial: "x".into(),
+            allow_empty: true,
+            max_length: 20,
+            context: Context::Text,
+        };
+        assert_eq!(KeyboardState::new(&req).frame_count, 0);
     }
 
     #[test]

@@ -231,10 +231,10 @@ fn push_border_pass(
 
 /// `Utils.DrawBorderString*`'s shared shape (`Utils.cs:2464-2535`): the `ring`'s
 /// black border passes around `(x, y)`, then the colour pass on top. The ring
-/// picks the style — the single (+1, +1) corner shadow of `DrawBorderString`,
-/// the four ±2 px side passes of `DrawBorderStringFourWay`, the 3x3 ring of
-/// `DrawBorderStringBig` — and `ChatManager`'s shadow is the same shape at its
-/// own spread (`ChatManager.cs:200-205`).
+/// picks the style — the four ±1.5 px shadow passes of `DrawBorderString`
+/// (`ChatManager.cs:333-344`, spread 1.5), the four ±2 px side passes of
+/// `DrawBorderStringFourWay`, the 3x3 ring of `DrawBorderStringBig` — and
+/// `ChatManager`'s shadow is the same shape at its own spread.
 pub(crate) fn draw_border_string(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -271,10 +271,22 @@ pub(crate) fn draw_border_string_shadow(
     push_border_pass(font, r, lookups, x, y, scale, color, text);
 }
 
+/// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) shadow directions at its
+/// `spread = 1.5f`: `ChatManager.ShadowDirections` (`ChatManager.cs:376-382`)
+/// is `-X, +X, -Y, +Y`, each scaled by the spread (`:341`). The generic
+/// `DrawBorderString` arm therefore draws four ±1.5 px black passes, not a
+/// single `(+1, +1)` corner (K8-15).
+pub(crate) const BORDER_STRING_SHADOW: [[f32; 2]; 4] = [
+    [-1.5, 0.0],
+    [1.5, 0.0],
+    [0.0, -1.5],
+    [0.0, 1.5],
+];
+
 /// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) at scale 1 through the ui
-/// font: the port's 1 px black corner-shadow stand-in (the C# shadow is
-/// `ChatManager.DrawColorCodedStringWithShadow`'s, `ChatManager.cs:200-205`),
-/// then the colour — the same convention as `uistate::draw_text_panel`.
+/// font: the four `ChatManager.DrawColorCodedStringWithShadow` passes at
+/// `spread = 1.5` ([`BORDER_STRING_SHADOW`], `ChatManager.cs:333-344`), then
+/// the colour — the same convention as `uistate::draw_text_panel`.
 pub(crate) fn border_string(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -290,7 +302,7 @@ pub(crate) fn border_string(
         x,
         y,
         1.0,
-        &[[1.0, 1.0]],
+        &BORDER_STRING_SHADOW,
         tint,
         text,
     );
@@ -591,5 +603,17 @@ mod element_tests {
         // The large font shifts -10*scale instead (`:134`).
         let big = TextElement::new("Hi", 1.0, true, [20.0, 32.0]);
         assert_eq!(big.draw_geometry([0.0, 20.0, 20.0, 32.0]).0, [0.0, 10.0]);
+    }
+
+    /// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) rides
+    /// `ChatManager.DrawColorCodedStringWithShadow` with `spread = 1.5f`
+    /// over the four `ShadowDirections` (`ChatManager.cs:376-382`). The
+    /// generic label is not a single (+1,+1) corner shadow (K8-15).
+    #[test]
+    fn the_border_string_shadow_is_four_way_at_one_and_a_half() {
+        assert_eq!(
+            BORDER_STRING_SHADOW,
+            [[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]]
+        );
     }
 }

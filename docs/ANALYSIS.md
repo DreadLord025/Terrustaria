@@ -2957,11 +2957,12 @@ gem-wall themes surface/hell, shimmer second division + lava scaled-store
 quirk) — written-not-run, code-only mode. Full list: research/10 § re-census.
 
 Deliberate deviations / escalations recorded (NOT fixed here):
-- The generator's loop-write gap remains for `tileSolid`/`tileBlockLight`
-  727-732 (`Main.cs:9970-9974`), 435-439 (`:9986-9995`), 255-268's solid half
-  (`:10336`) and the `tileNoSunLight` copy loop (`:8387-8395`). Those feed
-  worldgen/collision/framing — the frozen `world_hash.rs` goldens must be
-  re-pinned with the full suite before landing (research/10 task seed).
+- The generator's loop-write gap — **CLOSED (b2-tiledata-p1)**: `ApplyLoopAssignments`
+  covers `tileSolid`/`tileBlockLight` 727-732 (`Main.cs:9970-9974`), 435-439
+  (`:9986-9995`) and 255-268's solid half (`:10336`); the `tileNoSunLight` sweep
+  (`:8387-8395`) runs in `Initialize_TileAndNPCData2` after Data1 (`:6609-6610`),
+  and the shared `tile_light::tile_no_sun_light` predicate is the effective rule
+  (`raw ∪ TILE_SOLID − 15 post-sweep clears`).
 - The shimmer-water sun boost draws the scanner's per-tile RNG where C# draws
   the GLOBAL `Main.rand` (`TileLightScanner.cs:3162-3166`). Dormant while
   `shimmer_alpha` is 0; must be routed to the global stream when shimmer lands
@@ -39010,9 +39011,13 @@ screen exists only to cover the ThreadPool async save; the port's synchronous
 single-player save has no window to cover, so mode 10 is skipped (documented
 in the fn's doc comment, alongside the unmodelled `StopTrackedSounds` /
 `ResetFocus` halves covered by the `game_menu` audio listener). The
-multiplayer `netMode == 0` gate + force-disconnect arm is out of scope until
-the MP pause-menu flow lands. The Settings panel layout deviations remain a
-follow-up round.
+multiplayer `netMode == 0` gate is now implemented (l-app-tail L6-2): the
+`bool item = Main.netMode == 0` value (`WorldGen.cs:6709`) is captured before
+the role drop, so a host/client Save & Exit still runs `Player.SavePlayer`
+(+ the achievements file and the map) but skips `WorldFile.SaveWorld` and its
+sound 10 (`:6673-6676`), and the role is dropped like `Netplay.Disconnect` /
+`Main.netMode = 0` (`:6711-6716`). The Settings panel layout deviations remain
+a follow-up round.
 
 ## The Settings menu layout + dead buttons (fix/settings-menu-layout, round 2)
 
@@ -43532,6 +43537,12 @@ client `Edit` immediately (`client.send` pushes straight to the wire buffer); th
 5. **The minion targets** (`99`/`115`) and the loadout `147` decision helpers are ported
    but their bodies/callers are unported (`MinionRestTargetPoint`/`MinionAttackTargetNPC`
    ride -1/(0,0); the port has no loadouts).
+6. **The 3106 stealth-reset `84` (L6-13)** — `net_player_sync::stealth_hit_reset` ports the
+   C#'s UNCONDITIONAL `stealth = 1f` + `84` on a hit with item 3106 (`Player.cs:44134-44141`,
+   `:44469-44476`). The helper is verified but has no production caller yet: the 3106
+   self-hit event sites (`Player.Hurt`/`Player.OnHit` arms) are unported, so wiring the
+   helper alone would emit a `84` with no matching hit. Follow-up: attach it when those
+   hurt arms land (same M6-NET-5 wire as the `84` body). Tracked as a residual, not silent.
 Verification: code-only mode — no cargo/rustc/tests run; the `net_player_sync` per-site
 tests + the netglue cadence/container/tile-edit witnesses are the tests-as-code
 (WRITTEN NOT RUN). C# cross-reads cited per block.
@@ -73498,7 +73509,8 @@ assert). Behaviour change is dualDungeons-only; classic worlds untouched.
   !SecretSeed.surfaceIsInSpace.Enabled`; a gated world skips their draws
   whole (not just the placement).
 - The remix branch (`:13189-13396`): `remix_band_table` - the same band
-  order/densities/strength tables with three deltas: the silver deep band
+  order/densities/strength tables with deltas: the shallow silver band
+  (`:13301`) runs `[rockLayer-100, maxTilesY-250)`, the silver deep band
   (`:13317`) and gold deep band (`:13333`) run
   `[worldSurface, rockLayer)` instead of `[rockLayerLow, maxTilesY)`, and
   the closing evil band densifies to `4.25E-05` on the same shallow window
@@ -73509,7 +73521,10 @@ assert). Behaviour change is dualDungeons-only; classic worlds untouched.
   skyblock generator).
 - `:12170-12175`: the remix seed triples groups 1-3's counts
   (`num *= 3; num2 *= 3; num3 *= 3`); group 4's `num7` (`:12232`) and
-  group 5's Caverer count are NOT tripled. Group 5 stays deferred (digTunnel).
+  group 5's Caverer count are NOT tripled.
+- `a-caves-p1`: group 5 lands — `(int)(5*maxTilesX/4200)` `Caverer` calls
+  (`:12251-12268`) on `[340, maxTilesX-340)` × `[rockLayer, maxTilesY-400)`,
+  with `digTunnel` (`:79138-79201`) and both `Caverer` arms (`:79043-79136`).
 ### RNG-order contract (S1-A-10)
 Streams: the ore pass draws `streams.rng` (the shared contract stream),
 SurfaceCaves its own `pass_rng("Surface Caves")`. Draw order: unchanged for
@@ -73519,16 +73534,16 @@ pruning fix needs the dualDungeons micro-seed. A drunk world adds one
 loops' quads+runner ledgers before the closing evil band; a remix world
 changes only band windows/densities (same draw shapes) plus tripled
 SurfaceCaves groups; noSurface/surfaceIsInSpace REMOVE the sky bands' draws.
-Both classic hash pins (`SEED42_512`/`DEFAULT_WORLD`) therefore stay;
-the affected seeds' hashes move by design and ride a==b witnesses
+Both classic hash pins (`SEED42_512`/`DEFAULT_WORLD`) were re-pinned by
+`a-caves-p1` (1689874803 / 3804922150) because the faithful `Tunnels` pass
+and the removed duplicate gem/hellstone tails move the default world; the
+special-seed branches' hashes move by design and ride a==b witnesses
 (`w4_d107_*` in caves.rs, `w4_d107_the_affected_seeds_are_deterministic`
 in worldgen/mod.rs - six affected seeds, full-world hash a==b + differs from
-the seed-matched classic control; measured values eprintln'd for the gate's
-optional per-seed constant pins).
-Deferred (unchanged): the skyblock generator, group 5 Caverer, the
-`ore_blob` gem/hellstone shape tails (no seed arms in the C# bands), the
-dualDungeons world content itself (the second dungeon), and the genRand
-interleave (A1-gated, S1-K-1's open half).
+the seed-matched classic control).
+Deferred (unchanged): the skyblock generator, the dualDungeons world content
+itself (the second dungeon), and the genRand interleave (A1-gated, S1-K-1's
+open half).
 ## W4-d47 FindFrame mid-band slice 2 (code-only mode, task/W4-d47-findframe-mid-2, 2026-11-20)
 `crates/tr-app/src/npc_findframe_mid2.rs` ports the SECOND 12 missing
 `NPC.FindFrame` case ids of the 150-350 band (the wave census's `ff_missing`
@@ -91868,14 +91883,16 @@ port):
   `npc_portrait_background` rect feed the draw. The hop counter's tick
   stays at the caller (`frame/draw.rs`, gated `talk_npc.is_some()`),
   matching the C#'s read-then-increment BEFORE the mode branch.
-  DEVIATIONS (deliberate): the `CloseUp`/`FullBodyRetro` dummy-NPC arms
-  (`:40379-40443`, scissored `DrawNPCDirect` scale 3/2 + the offset
+  DEVIATIONS (deliberate): the `CloseUp`/`FullBodyRetro` dummy-NPC body
+  arms (`:40379-40443`, scissored `DrawNPCDirect` scale 3/2 + the offset
   dictionaries) draw NOTHING — they need the portrait-dummy system
-  (S1-E-10b's successor lane; the f22 task-seed carries the contract);
-  `Disabled` (preference 3) returns exactly; the dead wobble/sway arms
-  (`:40347-40372`) are dropped as in the hop port; the label's shadow is
-  the port's ±2 four-way ring (the `DrawColorCodedStringWithShadow`
-  stand-in, the panel-text precedent). Witnesses (WRITTEN NOT RUN):
+  (S1-E-10b's successor lane; the f22 task-seed carries the contract).
+  Their unconditional window/backdrop (`:40373`) and name label
+  (`:40444-40446`) DO draw, per K8-20 (the pre-fix early return hid
+  both); `Disabled` (preference 3) returns exactly; the dead wobble/sway
+  arms (`:40347-40372`) are dropped as in the hop port; the label's
+  shadow is the port's ±2 four-way ring (the
+  `DrawColorCodedStringWithShadow` stand-in, the panel-text precedent). Witnesses (WRITTEN NOT RUN):
   the_provider_resolves_the_roster_and_the_conditions (21 kinds + the
   Zoologist four-way + the 44-sheet packing dedupe) +
   the_shimmer_gate_needs_variation_one_and_the_transform_set +
@@ -94808,3 +94825,60 @@ in the frame driver and the audit itself calls it arguably intentional.
   `update_slime` sin-timer stand-in is deleted. I6-2 (`ai[1]` slime item content /
   `GenerateItemInsideBody`) remains a recorded content-slice follow-up (A1-5).
 - I5-3 town-NPC death: `misc[19]`/`misc[36]` + `DropTombstoneTownNPC`.
+
+## I1/I2/I3 NPC AI (task `i-npc-ai`)
+
+- **I1-2 (`GetHurtByOtherNPCs`/`CheckLifeRegen`/`CheckDrowning`)**:
+  `npc_ai_other.rs` runs the whole `NPC.UpdateNPC` post-AI friendly block
+  (`NPC.cs:90477-90489`) once over the NPC list at the sim tail, after the
+  slot loop and before the death retain. The C# interleaves it per slot;
+  the port's per-NPC `&mut self` step cannot see `Main.npc[]`. Within one
+  NPC the RNG order is the C# order (`GetHurtByOtherNPCs`'s
+  `DamageVar` draw, then the bee lane); only the phase is shifted. The
+  Dryad's ward is read live from buff 165 (no stored field), matching
+  `BuffSetFlags` (`NPC.cs:92073-92076`/`:92174`). `CheckDrowning` keeps
+  the `Main.rand.Next(20)` draw; the dust-34 body is the cosmetic dust
+  seam.
+- **I1-4 (aiStyle 0)**: `Npc::ai_000_bound` ports the C# block
+  (`NPC.cs:19821-19943`): `homeless` (the port's `home = None` model),
+  the seven `AI_000_TransformBoundNPC` talk transforms, `TargetClosest` +
+  `spriteDirection`, and the 376/579 water float / generic X damp, plus
+  the generic `UpdateNPC` tail (`NPC.cs:90465-90498`: depth-scaled gravity
+  + wet rows, dead-band X, `UpdateCollision`) so the velocity writes are
+  observable. The transform completes one tick later through the existing
+  `wants_transform` drain (`NPC.Transform`), because the port's kind swap
+  is a sim-drain post-pass; the transform table + `town_talk_npc` stamp
+  live in `world_sim/npcs.rs`.
+- **I2-4 (aiStyle 1)**: the live slime group and the GoldGrasshopper now
+  dispatch through `Npc::update_slime_family` →
+  `npc_ai_slime::ai_001_slimes` (the faithful machine that was already
+  written but unwired), replacing the `hop_timer`/`sin(anim*7)`/60-tile
+  stand-in. The wrapper owns the `UpdateNPC` tail: the depth-scaled
+  0.3/10 gravity (with the shimmer/honey/water merges), the dead-band X
+  snap and `UpdateCollision`; the 184 spike volleys drain through
+  `wants_hostile_shot`. **Remaining:** the item-content init (`ai[1]`,
+  `SlimeCanContainItems` + `GenerateItemInsideBody`, the A1-5 census in
+  the module header) is still the module's documented deferred slice, so
+  slimes carry no in-body item and the `ai[1] > 0` content rows stay off.
+- **I2-5 (gravity)**: `npc::GRAVITY`/`MAX_FALL` are the vanilla base
+  0.3 / cap 10 (`NPC.cs:90880-90881`) instead of the invented 0.4 / 8.
+  `Npc::apply_depth_gravity` now ports the WHOLE
+  `NPC.UpdateNPC_UpdateGravity` (`:90878-90955`), not just the dry row:
+  the per-type rows 258/425/576/577/427/426/541/aiStyle-7-ai[0]==25 with
+  their Y caps (`:90882-90925`), the depth factor `[0.25, 1]`
+  (`:90926-90936`) and the wet merges shimmer 0.15/5.5, honey 0.1/4,
+  water 0.2/7 (`:90937-90953`, reading the carried
+  `Npc.wet`/`honey_wet`/`shimmer_wet`). Arms that pass the `GRAVITY`
+  constant to a module helper still use the flat base without the depth
+  term — the pre-existing `body_gravity` users (golem, fishron,
+  waterfowl, etc.) were already exact.
+- **I2-6 (dead-NPC tick)**: `world_sim/npcs.rs` returns before the AI
+  dispatch when `hp <= 0` (`NPC.cs:90385-90392`), after the pre-AI
+  blocks that vanilla also runs first (idle sounds, cast lights, teleport
+  visuals). A projectile kill in `projectiles_phase` no longer gets an
+  extra AI tick, extra `UpdateNPCs` draws or contact damage.
+- **I3-5 (Spazmatism)**: the style-31 arm builds the live `Style31Env`
+  (twin `timeLeft`s from `twin_time_lefts`, the player's expert flag and
+  the world's FTW seed) instead of `CLASSIC_SOLO`, matching the
+  Retinazer style-30 arm and the C# `Main.expertMode`/`getGoodWorld`/
+  twin-scan branches (`NPC.cs:27080-27088` etc.).

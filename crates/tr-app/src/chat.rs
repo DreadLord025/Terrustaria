@@ -16,6 +16,29 @@ pub const COLOR_SERVER_MESSAGE: [u8; 3] = [255, 240, 20];
 pub const COLOR_COMMAND: [u8; 3] = [250, 250, 0];
 pub const COLOR_ERROR: [u8; 3] = [250, 0, 0];
 
+/// `Player.KillMe`'s broadcast literal (`Player.cs:38920`):
+/// `new Color(225, 25, 25)` — **not** `ChatColors.Death` (255, 25, 25,
+/// which the `/death` commands use, K8-8).
+pub const COLOR_DEATH_BROADCAST: [u8; 3] = [225, 25, 25];
+
+/// `Main.mcColor` (`Main.cs:66765`): `new Color(1f, 0.6f, 0f)` → the
+/// truncating `(int)(c * 255)` ctor → (255, 153, 0). Mediumcore chat colour
+/// (`Player.ChatColor()`, `Player.cs:34745-34752`, K8-7).
+pub const COLOR_MEDIUMCORE: [u8; 3] = [255, 153, 0];
+/// `Main.hcColor` (`Main.cs:66766`): `new Color(1f, 0.15f, 0.1f)` →
+/// (255, 38, 25). Hardcore chat colour (K8-7).
+pub const COLOR_HARDCORE: [u8; 3] = [255, 38, 25];
+
+/// `Player.ChatColor()` (`Player.cs:34745-34752`): difficulty 1 → `mcColor`,
+/// 2 → `hcColor`, everything else (classic/Journey) → `Color.White`.
+pub fn chat_color(difficulty: u8) -> [u8; 3] {
+    match difficulty {
+        1 => COLOR_MEDIUMCORE,
+        2 => COLOR_HARDCORE,
+        _ => [255, 255, 255],
+    }
+}
+
 /// `RemadeChatMonitor.cs:13` — the log keeps 500 lines.
 const MESSAGE_CAP: usize = 500;
 
@@ -245,6 +268,34 @@ impl ChatMonitor {
         }
     }
 
+    /// `Main.DoUpdate_HandleChat`'s input-width trim (`Main.cs:18338-18345`):
+    /// after any text change, while `GetStringSize(chatText).X > ChatLineWidthLimit -
+    /// 10`, `Main.chatText = Utils.TrimUserString(chatText, chatText.Length - 1 -
+    /// max(0, (int)(x - limit) / 100))`. Characters disappear from the tail one
+    /// (or more) per pass, so the input can never run off-screen (K8-6). The
+    /// caller supplies the `GetStringSize` measure (the Mouse_Text sheet).
+    pub fn trim_input_width(&mut self, width_limit: i32, measure: impl Fn(&str) -> f32) {
+        let max = (width_limit - 10) as f32;
+        loop {
+            let x = measure(&self.text);
+            if x <= max {
+                break;
+            }
+            // `(int)(x - num) / 100` (integer division after the truncating
+            // cast), floored at 0.
+            let remove = (((x - max) as i32) / 100).max(0) as usize;
+            let units = self.text.encode_utf16().count();
+            let keep = units.saturating_sub(1 + remove);
+            if keep >= units {
+                break; // no progress (empty/measure constant) — never spin
+            }
+            self.text = crate::ui::search_bar::trim_user_string(&self.text, keep);
+            if self.text.is_empty() {
+                break;
+            }
+        }
+    }
+
     /// `RemadeChatMonitor.Update` (`:115-129`) → each container's
     /// `ChatMessageContainer.Update` (`ChatMessageContainer.cs:45-52`):
     /// one tick off every live `_timeLeft`, once per game update
@@ -382,21 +433,33 @@ impl ChatMonitor {
         if raw.is_empty() {
             return;
         }
+        // `Player.ChatColor()` (`Player.cs:34745-34752`) — the Say line and
+        // the overhead both ride the local player's difficulty colour
+        // (K8-7). Without a player (`send`, the headless path) classic
+        // White stands in.
+        let say_color = chat_color(player.map_or(0, |p| p.difficulty));
         let Some(command) = raw.strip_prefix('/') else {
-            self.say(raw, player_name);
+            self.say(raw, player_name, say_color);
             return;
         };
+        // `Utils.ParseCommandPrefix` (`Utils.cs:2820-2837`): the prefix must
+        // be followed by end-of-string or exactly one space; the remainder is
+        // everything after that single space (extra spaces stay). Matching is
+        // case-insensitive (`LocalizedText.ParseCommandPrefix`, `:186-193`).
         let (name, rest) = match command.split_once(' ') {
-            Some((n, r)) => (n, r.trim_start()),
+            Some((n, r)) => (n, r),
             None => (command, ""),
         };
         // `ChatCommandProcessor.AddCommand` registers every
         // `ChatCommand.<Name>` localization key (and its `_`-suffixed
-        // aliases, `:20-41`) as the prefix; the match is case-insensitive
-        // (`LocalizedText.EqualsCommand`, `Localization/LocalizedText.cs:176`).
+        // aliases, `:20-41`) as the prefix. en-US values
+        // (`Content.en-US.Game.json:205-220`): Party `/p`, Emote `/me`,
+        // Playing_0 `/playing`, Playing_1 `/players`, Roll `/roll`,
+        // Emoji_0 `/emoji`, Emoji_1 `/e`, plus the exact-command keys.
+        // There is no `Say` prefix — Say is the *default* command, so
+        // `/say`, `/party` and `/emote` do **not** match (K8-9).
         match name.to_ascii_lowercase().as_str() {
-            "say" => self.say(rest, player_name),
-            "p" | "party" => {
+            "p" => {
                 // `PartyChatCommand` (`:11-20`): no team -> the no-team
                 // error; the port is single-player (team 0), so the error
                 // arm always applies.
@@ -423,10 +486,14 @@ impl ChatMonitor {
                 let pick = rng.next_from_slice(&[37i32, 38, 36]);
                 emotes.new_bubble(pick);
             }
-            "me" | "emote" => {
-                // `EmoteCommand.ProcessIncomingMessage` (`:12-19`): the
-                // third-person line in the hardcoded (200,100,0).
-                self.new_text(format!("*{player_name} {rest}"), [200, 100, 0]);
+            "me" => {
+                // `EmoteCommand.ProcessIncomingMessage` (`EmoteCommand.cs:12-19`):
+                // only a non-empty remainder broadcasts; the empty `/me`
+                // appends nothing (K8-10). The third-person line uses the
+                // hardcoded (200,100,0).
+                if !rest.is_empty() {
+                    self.new_text(format!("*{player_name} {rest}"), [200, 100, 0]);
+                }
             }
             "e" | "emoji" => {
                 // `EmojiCommand.ProcessOutgoingMessage` (`:44-72`): the int
@@ -440,25 +507,32 @@ impl ChatMonitor {
                 }
             }
             "help" => {
-                // `HelpCommand.ComposeMessage` (`:39-64`): the
-                // `ChatCommandDescription.*` list in the ServerMessage
-                // color. One line per command, newest first down the log.
-                for key in [
+                // `HelpCommand.ComposeMessage` (`:39-64`): one `NetworkText`
+                // with every `ChatCommandDescription.*` row joined by '\n',
+                // in `Language.FindAll` insertion order — the
+                // `Content.en-US.Game.json:221-233` order (K8-12). The
+                // monitor's 10-row cap clips the tail, exactly like
+                // `Utils.WordwrapStringSmart(..., 10)`.
+                let keys = [
                     "ChatCommandDescription.Party",
-                    "ChatCommandDescription.Roll",
-                    "ChatCommandDescription.RPS",
                     "ChatCommandDescription.Emote",
-                    "ChatCommandDescription.Emoji",
                     "ChatCommandDescription.Playing",
+                    "ChatCommandDescription.Roll",
+                    "ChatCommandDescription.Emoji",
+                    "ChatCommandDescription.RPS",
                     "ChatCommandDescription.Death",
                     "ChatCommandDescription.PVPDeath",
                     "ChatCommandDescription.AllDeath",
-                    "ChatCommandDescription.AllPVPDeath",
                     "ChatCommandDescription.BossDamage",
+                    "ChatCommandDescription.AllPVPDeath",
                     "ChatCommandDescription.Help",
-                ] {
-                    self.new_text(crate::lang::text(key), COLOR_SERVER_MESSAGE);
-                }
+                ];
+                let text = keys
+                    .iter()
+                    .map(|k| crate::lang::text(*k))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.new_text(text, COLOR_SERVER_MESSAGE);
             }
             "playing" | "players" => {
                 // `ListPlayersCommand` (`:8-14`): the online roster joined
@@ -519,43 +593,42 @@ impl ChatMonitor {
                 );
             }
             "bossdamage" => {
-                // `BossDamageCommand` (`:11-24`): the recent boss trackers
-                // — no tracker exists in the port yet (the boss damage
-                // trackers land with the boss UI).
-                self.new_text(
-                    crate::lang::text("ChatCommandDescription.BossDamage"),
-                    COLOR_COMMAND,
-                );
+                // `BossDamageCommand.ProcessIncomingMessage` (`:11-25`)
+                // iterates `NPCDamageTracker.RecentAttempts()`; with no
+                // tracked attempt it prints **nothing** (never the help
+                // description). The port has no `NPCDamageTracker` yet, so
+                // this is the empty-attempt arm (K8-11).
             }
             _ => {
                 // The unknown-command fallback: Say consumes the raw text
-                // (`:100-110`).
-                self.say(raw, player_name);
+                // (`ChatCommandProcessor.cs:100-110`) — including the
+                // leading slash/prefix, so `/say hi` shows `<n> /say hi`.
+                self.say(raw, player_name, say_color);
             }
         }
     }
-    /// `SayChatCommand.ProcessIncomingMessage` (`:14-20`) + `ChatHelper.DisplayMessage`
-    /// (`ChatHelper.cs:81-98`): the message shows as `<name> {text}` in the
-    /// player's chat color — classic difficulty is `Color.White`
-    /// (`Player.ChatColor()`, `:34745`). `ChatHelper.cs:88` prefixes
+    /// `SayChatCommand.ProcessIncomingMessage` (`SayChatCommand.cs:9-18`) +
+    /// `ChatHelper.DisplayMessage` (`ChatHelper.cs:81-98`): the message shows
+    /// as `<name> {text}` in `Player.ChatColor()` (the caller passes the
+    /// difficulty colour; classic is White). `ChatHelper.cs:88` prefixes
     /// `NameTagHandler.GenerateTag(name)` (`[n:Belsin]`), which
     /// `NameTagHandler.Parse` renders as `<Belsin>` (`NameTagHandler.cs:9-12`).
-    fn say(&mut self, text: &str, player_name: &str) {
-        self.new_text(format!("<{player_name}> {text}"), [255, 255, 255]);
+    fn say(&mut self, text: &str, player_name: &str, color: [u8; 3]) {
+        self.new_text(format!("<{player_name}> {text}"), color);
         // `SayChatCommand.ProcessIncomingMessage` broadcasts AS the client
         // (`ChatHelper.cs:86-87`): the author's overhead arms with the
-        // BARE text in `Player.ChatColor()` (White, classic difficulty).
-        self.pending_overhead = Some((text.to_string(), [255, 255, 255]));
+        // BARE text in the same `Player.ChatColor()`.
+        self.pending_overhead = Some((text.to_string(), color));
     }
 }
 
-/// `Player.KillMe`'s death broadcast (`NetworkText.FromLiteral($"{name}
-/// {text}")` shape) — the Death color (`ChatColors.cs`).
+/// `Player.KillMe`'s death broadcast (`Player.cs:38920`): the literal
+/// `(225, 25, 25)`, not `ChatColors.Death` (K8-8).
 pub fn broadcast_death(chat: &mut ChatMonitor, text: &str) {
     // The C# line is the resolved NetworkText — "X was slain..." with the
     // name already inside (the DeathText rows carry `{0}`), so the port
     // broadcasts the final text as-is.
-    chat.new_text(text.to_string(), COLOR_DEATH);
+    chat.new_text(text.to_string(), COLOR_DEATH_BROADCAST);
 }
 
 /// The colored system line (`ChatHelper.DisplayMessage`'s flat form) — the
@@ -609,9 +682,10 @@ mod tests {
         // An unknown command says the raw text (the `_defaultCommand` arm).
         chat.send("/frobnicate now", "Belsin", &mut tr_core::UnifiedRandom::new(7), &mut crate::emotes::EmoteSystem::default());
         assert_eq!(chat.messages[0].text, "<Belsin> /frobnicate now");
-        // `/say` rest routes as a plain say.
+        // `/say` has NO ChatCommand prefix (Say is the default command), so
+        // it falls through to Say with the raw slash text (K8-9).
         chat.send("/say hi there", "Belsin", &mut tr_core::UnifiedRandom::new(7), &mut crate::emotes::EmoteSystem::default());
-        assert_eq!(chat.messages[0].text, "<Belsin> hi there");
+        assert_eq!(chat.messages[0].text, "<Belsin> /say hi there");
     }
 
     #[test]
@@ -664,7 +738,7 @@ mod tests {
         // `PartyChatCommand.SendNoTeamError` (`LegacyMultiplayer.10`).
         let mut chat = ChatMonitor::default();
         chat.send_with(
-            "/party hi",
+            "/p hi",
             "Belsin",
             &mut tr_core::UnifiedRandom::new(7),
             &mut crate::emotes::EmoteSystem::default(),
@@ -675,11 +749,129 @@ mod tests {
     }
 
     #[test]
-    fn the_death_broadcast_uses_the_death_color() {
+    fn the_death_broadcast_uses_the_killme_literal_color() {
+        // `Player.KillMe` broadcasts `new Color(225, 25, 25)`
+        // (`Player.cs:38920`) — not `ChatColors.Death` (255, 25, 25).
         let mut chat = ChatMonitor::default();
         broadcast_death(&mut chat, "Belsin was slain...");
         assert_eq!(chat.messages[0].text, "Belsin was slain...");
-        assert_eq!(chat.messages[0].color, COLOR_DEATH);
+        assert_eq!(chat.messages[0].color, COLOR_DEATH_BROADCAST);
+        assert_ne!(chat.messages[0].color, COLOR_DEATH);
+    }
+
+    /// `Player.ChatColor()` (`Player.cs:34745-34752`) + `Main.mcColor`/`hcColor`
+    /// (`Main.cs:66765-66766`, XNA's truncating float→byte ctor): the Say
+    /// line and its overhead intent both ride the local difficulty colour
+    /// (K8-7).
+    #[test]
+    fn say_and_overhead_use_the_player_difficulty_color() {
+        let mut p = crate::player::Player::spawn(&tr_core::World::new("t".into(), 64, 800));
+        // Classic: White.
+        p.difficulty = 0;
+        let mut chat = ChatMonitor::default();
+        chat.send_with(
+            "hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages[0].color, [255, 255, 255]);
+        assert_eq!(chat.pending_overhead, Some(("hi".to_string(), [255, 255, 255])));
+        // Mediumcore: `new Color(1f, 0.6f, 0f)` = (255, 153, 0).
+        p.difficulty = 1;
+        chat.send_with(
+            "hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages[0].color, COLOR_MEDIUMCORE);
+        assert_eq!(chat.messages[0].color, [255, 153, 0]);
+        assert_eq!(
+            chat.pending_overhead,
+            Some(("hi".to_string(), [255, 153, 0]))
+        );
+        // Hardcore: `new Color(1f, 0.15f, 0.1f)` = (255, 38, 25).
+        p.difficulty = 2;
+        chat.send_with(
+            "hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages[0].color, COLOR_HARDCORE);
+        assert_eq!(chat.messages[0].color, [255, 38, 25]);
+        // Journey (3) is the `_ => Color.White` arm.
+        p.difficulty = 3;
+        chat.send_with(
+            "hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages[0].color, [255, 255, 255]);
+    }
+
+    /// The command table has no `Say`/`Party`/`Emote` prefix: only the
+    /// localization values `/p` and `/me` exist, so `/party`/`/emote` are
+    /// the default Say arm (K8-9). `/me` with no text appends nothing
+    /// (K8-10), and `/bossdamage` with no tracked attempt appends nothing
+    /// (K8-11).
+    #[test]
+    fn no_say_party_or_emote_prefix_and_empty_arms_append_nothing() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.send("/party hi", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages[0].text, "<Belsin> /party hi");
+        chat.send("/emote hi", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages[0].text, "<Belsin> /emote hi");
+        // `/me` (the real prefix) with no argument is a no-op.
+        let before = chat.messages.len();
+        chat.send("/me", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages.len(), before);
+        // `EmoteCommand` with text still prints the third-person line.
+        chat.send("/me waves", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages[0].text, "*Belsin waves");
+        assert_eq!(chat.messages[0].color, [200, 100, 0]);
+        // `/bossdamage` with no tracker prints nothing (never the help text).
+        let before = chat.messages.len();
+        chat.send("/bossdamage", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages.len(), before);
+        // The `_`-alias prefixes still work (`/players` = Playing_1).
+        chat.send("/players", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages[0].text, "Belsin");
+    }
+
+    /// `HelpCommand.ComposeMessage` (`HelpCommand.cs:39-64`): one multiline
+    /// container, its rows in `Language.FindAll` insertion order — the
+    /// `Content.en-US.Game.json:221-233` order (K8-12). At `maxLines = 10`
+    /// the last two rows clip.
+    #[test]
+    fn help_is_one_multiline_container_in_the_localization_order() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.send("/help", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
+        assert_eq!(chat.messages.len(), 1, "one multiline container");
+        assert_eq!(chat.messages[0].text.lines().count(), 12);
+        chat.prepare_wrap(None, 4000);
+        // The 10-row cap keeps the FIRST ten lines (`WordwrapStringSmart`'s
+        // `.Take(maxLines)`), bottom-up through the inversed index.
+        assert_eq!(chat.messages[0].line_count(), MAX_CHAT_LINES);
+        let rows: Vec<String> = chat.visible_lines(true).map(|r| r.text).collect();
+        assert_eq!(rows.len(), MAX_CHAT_LINES);
+        // Row 0 is the container's last kept line (index 9 = BossDamage).
+        assert_eq!(
+            rows[0],
+            crate::lang::text("ChatCommandDescription.BossDamage")
+        );
+        assert_eq!(rows[9], crate::lang::text("ChatCommandDescription.Party"));
     }
 
     /// The corner-HUD regression: a pushed message joins the always-visible
@@ -926,6 +1118,32 @@ mod tests {
     fn the_chat_width_limit_divides_by_the_ui_scale() {
         assert_eq!(chat_line_width_limit(1600.0, 1.0), 1280);
         assert_eq!(chat_line_width_limit(1920.0, 1.5), 960);
+    }
+
+    /// `Main.cs:18338-18345`: the input trims its tail while the measured
+    /// width exceeds `ChatLineWidthLimit - 10`, removing `1 + (int)(excess)/100`
+    /// UTF-16 units per pass. K8-6.
+    #[test]
+    fn the_chat_input_trims_to_the_width_limit() {
+        let measure = |t: &str| t.chars().count() as f32 * 10.0;
+        // 130 limit -> 120 px; 20 chars (200 px) shrink one at a time to 12.
+        let mut chat = ChatMonitor::default();
+        chat.text = "a".repeat(20);
+        chat.trim_input_width(130, measure);
+        assert_eq!(chat.text.chars().count(), 12);
+        // Already inside the limit: untouched.
+        chat.text = "abc".into();
+        chat.trim_input_width(130, measure);
+        assert_eq!(chat.text, "abc");
+        // A pathological measure removes (int)(excess)/100 extra units.
+        let huge = |_: &str| 5000.0;
+        chat.text = "abcde".into();
+        chat.trim_input_width(130, huge);
+        assert!(chat.text.is_empty(), "the 48-unit removal empties it");
+        // Empty text never loops.
+        chat.text.clear();
+        chat.trim_input_width(130, measure);
+        assert!(chat.text.is_empty());
     }
 
     /// `ChatMessageContainer.Refresh` (`:60-77`) + `Utils.WordwrapStringSmart`

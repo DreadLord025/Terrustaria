@@ -304,6 +304,11 @@ pub(crate) struct GenVars {
     pub(crate) pyr_x: Vec<i32>,
     pub(crate) pyr_y: Vec<i32>,
     pub(crate) num_pyr: i32,
+    /// `a-caves-p1` review P2: the `Pyramids` pass's placed count
+    /// (`structures::pass_pyramids`'s return). The C# has no counter, but the
+    /// port publishes it so the step-level coverage observes the anchor-loop
+    /// result instead of discarding it.
+    pub(crate) pyramids_placed: u32,
     /// `GenVars.UndergroundDesertLocation` / `UndergroundDesertHiveLocation`
     /// (`GenVars.cs:138-140`) — the `Full Desert` pass's placement
     /// (`DesertBiome.ExportDescriptionToEngine`, `DesertBiome.cs:48-53`),
@@ -497,6 +502,20 @@ pub(crate) struct GenVars {
     pub(crate) num_m_caves: i32,
     pub(crate) m_cave_x: [i32; 30],
     pub(crate) m_cave_y: [i32; 30],
+    /// `GenVars.numTunnels`/`tunnelX` (`GenVars.cs:234-238`, the 50-slot
+    /// array `:459`): the Tunnels pass's anchor ledger (`WorldGen.cs:11773`).
+    /// `tunnelX` is read by the Lakes pass at `:14607` (not yet modelled);
+    /// the Vec here is returned by `caves::tunnels` for the test ledger.
+    #[allow(dead_code)] // published for the Lakes consumer
+    pub(crate) tunnel_x: Vec<i32>,
+    #[allow(dead_code)] // published for the Lakes consumer
+    pub(crate) num_tunnels: i32,
+    /// `GenVars.worldSurface` (`TerrainPass.cs:232`): the FINAL running
+    /// surface value (`num3` at the end of the column walk), distinct from
+    /// `Main.worldSurface` (`(int)(num6 + 25)`, `TerrainPass.cs:203`). The
+    /// Wall Variety point band keys on this one
+    /// (`WorldGen.cs:16709`, `RandomWorldPoint((int)GenVars.worldSurface,…)`).
+    pub(crate) world_surface_running: f64,
     /// `GenVars.snowOriginLeft/Right` (`GenVars.cs:82-84`, drawn in Reset
     /// `WorldGen.cs:11401-11414`): the ice walk's starting column pair.
     /// W4-d101 pass 8: drawn in `reset_genvars` after `crimson_left` (the
@@ -582,6 +601,9 @@ impl Default for GenVars {
             num_m_caves: 0,
             m_cave_x: [0; 30],
             m_cave_y: [0; 30],
+            tunnel_x: Vec::new(),
+            num_tunnels: 0,
+            world_surface_running: 0.0,
             // The C# zeroes the snow origins in Reset
             // (`WorldGen.cs:11208-11209`) before drawing them; the arrays
             // are null until allocated (`GenVars.snowMinX = new int[..]`).
@@ -601,6 +623,7 @@ impl Default for GenVars {
             pyr_x: Vec::new(),
             pyr_y: Vec::new(),
             num_pyr: 0,
+            pyramids_placed: 0,
             // The C# leaves the desert locations `Rectangle.Empty` until
             // `Full Desert` places one (`DesertBiome.cs:50-52`).
             underground_desert: None,
@@ -2365,6 +2388,12 @@ fn step_terrain_fill(
         .as_ref()
         .expect("the terrain height-map step did not run");
     let layers = terrain::fill_terrain(world, width, height, noise, map);
+    // `GenVars.worldSurface = num3` (`TerrainPass.cs:232`): the FINAL running
+    // column value at the end of the height walk. The port's compact model
+    // stores the same per-column row in `map.heights`; the last column is the
+    // running value the C# publishes. (Distinct from `Main.worldSurface` =
+    // `max + 25`, which stays `layers.world_surface`.)
+    let world_surface_running = map.heights.last().copied().unwrap_or(0) as f64;
     // `TerrainPass`'s water/lava lines (`TerrainPass.cs:211-236`):
     // `num13 = (int)(rockLayer + maxTilesY) / 2 + Next(-100, 20)` →
     // `GenVars.waterLine`, `lavaLine = num13 + Next(50, 80)`. Drawn from the
@@ -2388,6 +2417,7 @@ fn step_terrain_fill(
     // on `World::new`'s `height/4` placeholder — publish them here.
     world.world_surface = layers.world_surface;
     world.rock_layer = layers.rock_layer;
+    gv.world_surface_running = world_surface_running;
     gv.layers = Some(layers);
 }
 
@@ -2732,13 +2762,15 @@ fn step_granite(
 fn step_cave_fields(
     world: &mut World,
     gv: &mut GenVars,
-    _streams: &mut Streams,
+    streams: &mut Streams,
     _opts: &GenOptions,
-    noise: &Noise,
+    _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    let (width, heights, hell_top) = (world.width, &gv.map().heights, gv.layers().hell_top);
-    caves::carve_caves(world, width, noise, heights, hell_top);
+    let layers = *gv.layers();
+    let (tunnel_x, num_tunnels) = caves::tunnels(world, &mut streams.pass_rng(), &layers);
+    gv.tunnel_x = tunnel_x;
+    gv.num_tunnels = num_tunnels;
 }
 
 /// The vanilla Sand Patches slot (`WorldGen.cs:11689-11717`): the sand-blob
@@ -2936,9 +2968,13 @@ fn step_ash_blobs(
     _pass_config: &ConfigSection,
 ) {
     let (width, height) = (world.width, world.height);
+    let world_surface = gv.layers().world_surface;
+    // The compact ash wash and the faithful hellstone loop share the step's
+    // one `Underworld` pass stream, like the C# per-pass `Main.rand`.
+    let mut rng = streams.pass_rng();
     caves::blob_pass(
         world,
-        &mut streams.pass_rng(),
+        &mut rng,
         width,
         height,
         TILE_ASH,
@@ -2946,6 +2982,8 @@ fn step_ash_blobs(
         400,
         8,
     );
+    // `WorldGen.cs:13803-13806` — the hellstone blobs.
+    caves::hellstone(world, &mut rng, world_surface);
 }
 
 fn step_ores(
@@ -3318,7 +3356,7 @@ fn step_pyramids(
 ) {
     let dungeon_x = gv.spans().dungeon_x;
     let drunk = opts.flags.contains(crate::seeds::SeedFlags::DRUNK);
-    structures::pass_pyramids(
+    gv.pyramids_placed = structures::pass_pyramids(
         world,
         &gv.pyr_x,
         &gv.pyr_y,
@@ -4400,7 +4438,10 @@ fn step_wall_variety(
         .unwrap_or((0.0, 0.0));
     wall_variety::pass_wall_variety(
         world,
-        layers.world_surface,
+        // `RandomWorldPoint((int)GenVars.worldSurface, 2, 190, 2)`
+        // (`WorldGen.cs:16709`) — the running surface value, NOT
+        // `Main.worldSurface` (max + 25). A9-2.
+        gv.world_surface_running,
         layers.rock_layer,
         gv.lava_line,
         shimmer,
@@ -7639,5 +7680,56 @@ mod tests {
         let (bx, bst) = crate::worldgen::bg_rolls::randomize_tree_style(&mut Rng::from_seed(42), 8400);
         assert_eq!(ax, bx);
         assert_eq!(ast, bst);
+    }
+
+    /// Review P2: `step_pyramids` must not discard the anchor loop's result.
+    /// Two anchors (500 passes the gates, 800 sits in the dungeon's 15 %
+    /// band) → exactly one pyramid, its 151 hull around x=500, none near 800.
+    #[test]
+    fn a_caves_p1_step_pyramids_publishes_the_placed_count_and_anchor() {
+        use crate::tile::FLAG_ACTIVE;
+        let (w, h) = (1200, 600);
+        let mut world = World::new("pyr".into(), w, h);
+        world.world_surface = 110.0;
+        world.rock_layer = 300.0;
+        for x in 0..w {
+            for y in 100..h {
+                let i = world.index(x, y);
+                world.tiles[i].kind = crate::worldgen::TILE_SAND;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut gv = GenVars::default();
+        gv.spans = Some(BiomeSpans {
+            jungle_start: 0,
+            jungle_end: w,
+            dungeon_x: 900,
+        });
+        gv.pyr_x = vec![500, 800];
+        gv.pyr_y = vec![100, 100];
+        gv.num_pyr = 2;
+        let opts = GenOptions::default();
+        let noise = Noise { seed: opts.seed };
+        let config = WorldGenConfig::parse().pass("Pyramids");
+        let mut streams = Streams::new(opts.seed);
+        step_pyramids(&mut world, &mut gv, &mut streams, &opts, &noise, &config);
+        assert_eq!(gv.pyramids_placed, 1, "the dungeon-band anchor skips");
+        let bricks: Vec<(i32, i32)> = (0..w)
+            .flat_map(|x| (0..h).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && t.kind == 151)
+            })
+            .collect();
+        assert!(bricks.len() > 500, "the 151 hull ({})", bricks.len());
+        let (min_x, max_x) = bricks.iter().fold((i32::MAX, i32::MIN), |(lo, hi), &(x, _)| {
+            (lo.min(x), hi.max(x))
+        });
+        assert!(
+            min_x <= 500 && max_x >= 500,
+            "the hull covers the clear anchor ({min_x}..={max_x})"
+        );
+        assert!(max_x < 800, "the skipped anchor builds nothing");
     }
 }

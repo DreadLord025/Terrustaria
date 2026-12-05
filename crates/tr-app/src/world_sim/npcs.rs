@@ -8255,6 +8255,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     {
                         let n = &mut npcs[i];
                         n.slot = i;
+                        // I1-4 — `Main.player[i].talkNPC == whoAmI` read by
+                        // the aiStyle-0 transform (`NPC.cs:19829-19831`).
+                        // The port's per-NPC latch is the talked slot; the
+                        // town arm later re-stamps it with the same value
+                        // (`prepare_town_live_inputs`).
+                        n.town_talk_npc = app.talk_npc.map_or(-1, |v| v as i32);
                         // W4-g11 union-exec (research/116 §2) —
                         // `NPC.UpdateNPC_TeleportVisuals` (`NPC.cs:90322`,
                         // body `:92194-92241`): the per-tick teleport fade
@@ -8642,6 +8648,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // (W4-g62: the tail also carries `update_trails`,
                     // `NPC.cs:90512` after FindFrame — g60's wave lands
                     // the SAME call; keep one at merge).
+                    // I2-6 — `NPC.UpdateNPC`'s `life <= 0` early return
+                    // (`NPC.cs:90385-90392`): a projectile that kills an NPC
+                    // during `projectiles_phase` (which runs AFTER this NPC
+                    // phase) leaves the slot at `hp <= 0` for the next tick.
+                    // Vanilla sets `active=false`, runs `UpdateNetworkCode`
+                    // and returns BEFORE `AI()`/`FindFrame`/contact. The
+                    // pre-AI blocks above (idle sounds, cast lights, teleport
+                    // visuals) already ran, matching the C# order — they
+                    // precede the life check. Without this guard the port ran
+                    // one extra AI tick (extra `UpdateNPCs` RNG draws and
+                    // movement) and a dead enemy could still deal contact
+                    // damage (`contact` has no hp gate).
+                    if npcs[i].hp <= 0 {
+                        continue;
+                    }
                     // S1-F-13c wiring: the non-75 kinds ride `update_rng_dust`
                     // so the Everscream/Santa dust arms reach the live pool.
                     let style = npcs[i].kind.ai_style();
@@ -9945,6 +9966,20 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `Main.cs:65806` (5000 copper, `NPC.SpawnAllowed_Merchant`), so the
         // faithful gate above owns him (M4-TOWN-1b).
     }
+    // I1-2 — `NPC.UpdateNPC`'s post-AI friendly block (`NPC.cs:90477-90489`):
+    // hostile NPCs damage each other (`GetHurtByOtherNPCs` + the Dryad
+    // ward/bee reflect), friendly/town NPCs regenerate (`CheckLifeRegen`)
+    // and town NPCs drown (`CheckDrowning`). The port has no `Main.npc[]`
+    // slice inside the per-NPC `&mut self` step, so the pass runs over the
+    // whole list at the sim tail (before the death retain) on the same
+    // `UpdateNPCs` stream.
+    {
+        let world_ref = &app.world;
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        crate::npc_ai_other::hostile_regen_drown_pass(&mut app.npcs, world_ref, rng);
+    }
+    // (I5-6 moved the revenge cache to the despawn retain above; a kill is
+    // not an escape and must not cache.)
     // The Old One's Army's tick (the spawn hold's decay + the crystal's
     // 600-tick win-death resolve) rides before the death retain: the
     // win-death zeroes the crystal's hp AND stops the event in one pass.
@@ -11699,6 +11734,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         199 => NpcKind::LihzahrdCrawler,
                         364 => NpcKind::DuckWhite,
                         375 => NpcKind::TruffleWormDigger,
+                        // I1-4 — `AI_000_TransformBoundNPC`'s seven town
+                        // forms (`NPC.cs:19833-19860`): the talked-to bound
+                        // NPC becomes its rescued town NPC.
+                        107 => NpcKind::GoblinTinkerer,
+                        108 => NpcKind::Wizard,
+                        124 => NpcKind::Mechanic,
+                        353 => NpcKind::Stylist,
+                        369 => NpcKind::Angler,
+                        550 => NpcKind::DD2Bartender,
+                        588 => NpcKind::Golfer,
                         _ => continue,
                     };
                     npcs[i].transform_to_kind(world_ref, player, new_kind);
@@ -13726,6 +13771,32 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
     // on the one-NPC slice keeps the B-6b seam).
     spawn_tower_damage_bolts(app, std::slice::from_ref(npc));
     match npc.kind {
+        // `:79366-79375` - case 614: the ExplosiveBunny death spawns the
+        // 281 projectile at the NPC centre with `ai0 = -2`, 175 damage
+        // (0 for a statue spawn), `ai1 = releaseOwner + 1`, owner
+        // `Main.myPlayer`. H6-4: the port spawned nothing before, so a
+        // bought/statue explosive bunny simply vanished. The 281 row + the
+        // aiStyle-49 machine are already wired (H2-9).
+        NpcKind::ExplosiveBunny => {
+            let (cx, cy) = npc.center();
+            let damage = if npc.spawned_from_statue { 0 } else { 175 };
+            // `NewProjectile(base.Center, ...)` centres the 28×28 box
+            // (`Projectile.cs:10876-10877`).
+            let (hw, hh) = crate::projectile::proj_data(crate::projectile::CANNON_BUNNY)
+                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+            let _ = app.projectiles.spawn_with_data_ai_owned(
+                crate::projectile::CANNON_BUNNY,
+                app.local_id as u8,
+                cx - hw,
+                cy - hh,
+                0.0,
+                0.0,
+                damage,
+                0.0,
+                -2.0,
+                npc.release_owner as f32 + 1.0,
+            );
+        }
         // `:79210-79238` - the moon-event bosses (327/325/344/345/346):
         // each gated on its running event; `SetEventFlagCleared`'s
         // false->true edge arms the next lantern night for ids 5/20.
@@ -14390,7 +14461,11 @@ mod tests {
         guide.home = Some((2, 6));
         guide.hp = guide.max_hp;
         app.npcs.push(guide);
-        let mut slime = Npc::new(NpcKind::Slime, 48.0, 100.0, 1, 0.0);
+        // I1-2: keep the wild slime out of the Guide's melee box — adjacent
+        // hostiles now damage friendly NPCs (`GetHurtByOtherNPCs`), which
+        // would shave a point off the just-healed Guide. The test's point is
+        // the town ladder, so the slime belongs elsewhere in the world.
+        let mut slime = Npc::new(NpcKind::Slime, 200.0, 100.0, 1, 0.0);
         slime.hp = slime.max_hp;
         let slime_max = slime.max_hp;
         app.npcs.push(slime);
@@ -29329,6 +29404,46 @@ mod dw3_tests {
             after,
             "the kill path consumed exactly the NPCLoot sequence"
         );
+    }
+
+    /// H6-4 — `NPC.checkDead`'s case 614 (`NPC.cs:79366-79375`): the
+    /// ExplosiveBunny death spawns the 281 at the NPC centre (centred box)
+    /// with `ai0 = -2`, 175 damage and `ai1 = releaseOwner + 1`; the statue
+    /// form spawns 0 damage.
+    #[test]
+    fn h6_4_the_explosive_bunny_death_spawns_the_281_corpse() {
+        let mut a = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        a.world = crate::test_world_helpers::ground();
+        a.world.compute_column_surface();
+        let mut bunny = Npc::new(NpcKind::ExplosiveBunny, 40.0, 40.0, 1, 0.0);
+        bunny.release_owner = 7;
+        do_death_events_switch(&mut a, &bunny);
+        let p = a
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == crate::projectile::CANNON_BUNNY)
+            .expect("the 281 spawned on the 614 death");
+        assert_eq!(p.ai[0], -2.0);
+        assert_eq!(p.ai[1], 8.0, "releaseOwner + 1");
+        assert_eq!(p.damage, 175);
+        assert_eq!((p.w, p.h), (28.0, 28.0));
+        let (cx, cy) = bunny.center();
+        assert!((p.pos.x + p.w * 0.5 - cx).abs() < 1.0e-3);
+        assert!((p.pos.y + p.h * 0.5 - cy).abs() < 1.0e-3);
+
+        // The statue form: 0 damage.
+        let mut statue = Npc::new(NpcKind::ExplosiveBunny, 80.0, 40.0, 1, 0.0);
+        statue.spawned_from_statue = true;
+        do_death_events_switch(&mut a, &statue);
+        let s = a
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == crate::projectile::CANNON_BUNNY)
+            .nth(1)
+            .expect("the statue 281 spawned");
+        assert_eq!(s.damage, 0);
     }
 
     /// W4-f35 LOOT FINAL: `spawn_coins`' two g4c false stand-ins are LIVE —
