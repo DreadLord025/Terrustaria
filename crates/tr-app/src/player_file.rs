@@ -4159,8 +4159,16 @@ mod tests {
         file.spawn_points = vec![(100, 200, 7, "Alpha".into())];
         file.angler_quests_finished = 42;
         let plain = serialize_plaintext(&file);
+        // D3-2 (review follow-up): `read_player_bytes`'s shim gate requires the
+        // ON-DISK envelope, so a bare truncated slice is no longer a file the
+        // walk can accept. The real inc1/inc2 files were written by the old
+        // writer with its ZERO-pad alignment envelope
+        // (`cbc_encrypt_legacy`), so wrap each cut exactly like the disk bytes.
+        // Red-before: the bare `&plain[..2402]` / `[..2790]` refused with
+        // `Truncated` once `envelope_ends_at` landed.
         // inc1: cut after the voidVaultInfo byte (offset 2402).
-        let inc1 = read_player_bytes(&plain[..2402]).expect("inc1 reads");
+        let inc1_plain = cbc_decrypt(&cbc_encrypt_legacy(&plain[..2402]));
+        let inc1 = read_player_bytes(&inc1_plain).expect("inc1 reads");
         assert_eq!(inc1.void_vault_info, 1);
         assert_eq!(inc1.bank4[7], (8, 99, 0, true));
         assert!(inc1.research.is_empty(), "inc1 never reached the research");
@@ -4179,8 +4187,10 @@ mod tests {
         // but this file carries ONE spawn record before the sentinel:
         // (spX, spY, spI) 12 B + cs_string("Alpha") 6 B = 18 B, so the cut
         // moves to 2772 + 18 = 2790. (It must include the record: the test
-        // asserts inc2.spawn_points reads it back.)
-        let inc2 = read_player_bytes(&plain[..2790]).expect("inc2 reads");
+        // asserts inc2.spawn_points reads it back.) Wrap it in the same legacy
+        // envelope as inc1 above.
+        let inc2_plain = cbc_decrypt(&cbc_encrypt_legacy(&plain[..2790]));
+        let inc2 = read_player_bytes(&inc2_plain).expect("inc2 reads");
         assert_eq!(inc2.void_vault_info, 1);
         assert_eq!(inc2.bank4[7], (8, 99, 0, true));
         assert!(inc2.research.is_empty());
@@ -4447,7 +4457,12 @@ mod tests {
             w.u8(*prefix);
             w.boolean(s.inv_favorites & (1 << i) != 0);
         }
-        let file = read_player_bytes(&w.into_inner()).expect("the legacy subset reads");
+        // D3-2 (review follow-up): the subset must arrive in the old writer's
+        // ZERO-pad envelope, like the real 279 `.plr` on disk. Red-before: the
+        // bare `w.into_inner()` was refused with `Truncated` once
+        // `envelope_ends_at` landed; the shim itself is unchanged.
+        let file = read_player_bytes(&cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner())))
+            .expect("the legacy subset reads");
         assert_eq!(file.armor[0], (89, 81, false), "no favourited bool at 279");
         assert_eq!(file.dye[3], (1007, 0, false));
         assert!(file.hide_visible_accessory[0] && file.hide_visible_accessory[2]);
