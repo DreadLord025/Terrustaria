@@ -304,6 +304,11 @@ pub(crate) struct GenVars {
     pub(crate) pyr_x: Vec<i32>,
     pub(crate) pyr_y: Vec<i32>,
     pub(crate) num_pyr: i32,
+    /// `a-caves-p1` review P2: the `Pyramids` pass's placed count
+    /// (`structures::pass_pyramids`'s return). The C# has no counter, but the
+    /// port publishes it so the step-level coverage observes the anchor-loop
+    /// result instead of discarding it.
+    pub(crate) pyramids_placed: u32,
     /// `GenVars.UndergroundDesertLocation` / `UndergroundDesertHiveLocation`
     /// (`GenVars.cs:138-140`) — the `Full Desert` pass's placement
     /// (`DesertBiome.ExportDescriptionToEngine`, `DesertBiome.cs:48-53`),
@@ -618,6 +623,7 @@ impl Default for GenVars {
             pyr_x: Vec::new(),
             pyr_y: Vec::new(),
             num_pyr: 0,
+            pyramids_placed: 0,
             // The C# leaves the desert locations `Rectangle.Empty` until
             // `Full Desert` places one (`DesertBiome.cs:50-52`).
             underground_desert: None,
@@ -3303,7 +3309,7 @@ fn step_pyramids(
 ) {
     let dungeon_x = gv.spans().dungeon_x;
     let drunk = opts.flags.contains(crate::seeds::SeedFlags::DRUNK);
-    structures::pass_pyramids(
+    gv.pyramids_placed = structures::pass_pyramids(
         world,
         &gv.pyr_x,
         &gv.pyr_y,
@@ -7562,5 +7568,56 @@ mod tests {
         let (bx, bst) = crate::worldgen::bg_rolls::randomize_tree_style(&mut Rng::from_seed(42), 8400);
         assert_eq!(ax, bx);
         assert_eq!(ast, bst);
+    }
+
+    /// Review P2: `step_pyramids` must not discard the anchor loop's result.
+    /// Two anchors (500 passes the gates, 800 sits in the dungeon's 15 %
+    /// band) → exactly one pyramid, its 151 hull around x=500, none near 800.
+    #[test]
+    fn a_caves_p1_step_pyramids_publishes_the_placed_count_and_anchor() {
+        use crate::tile::FLAG_ACTIVE;
+        let (w, h) = (1200, 600);
+        let mut world = World::new("pyr".into(), w, h);
+        world.world_surface = 110.0;
+        world.rock_layer = 300.0;
+        for x in 0..w {
+            for y in 100..h {
+                let i = world.index(x, y);
+                world.tiles[i].kind = crate::worldgen::TILE_SAND;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut gv = GenVars::default();
+        gv.spans = Some(BiomeSpans {
+            jungle_start: 0,
+            jungle_end: w,
+            dungeon_x: 900,
+        });
+        gv.pyr_x = vec![500, 800];
+        gv.pyr_y = vec![100, 100];
+        gv.num_pyr = 2;
+        let opts = GenOptions::default();
+        let noise = Noise { seed: opts.seed };
+        let config = WorldGenConfig::parse().pass("Pyramids");
+        let mut streams = Streams::new(opts.seed);
+        step_pyramids(&mut world, &mut gv, &mut streams, &opts, &noise, &config);
+        assert_eq!(gv.pyramids_placed, 1, "the dungeon-band anchor skips");
+        let bricks: Vec<(i32, i32)> = (0..w)
+            .flat_map(|x| (0..h).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && t.kind == 151)
+            })
+            .collect();
+        assert!(bricks.len() > 500, "the 151 hull ({})", bricks.len());
+        let (min_x, max_x) = bricks.iter().fold((i32::MAX, i32::MIN), |(lo, hi), &(x, _)| {
+            (lo.min(x), hi.max(x))
+        });
+        assert!(
+            min_x <= 500 && max_x >= 500,
+            "the hull covers the clear anchor ({min_x}..={max_x})"
+        );
+        assert!(max_x < 800, "the skipped anchor builds nothing");
     }
 }

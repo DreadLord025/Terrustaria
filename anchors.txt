@@ -3204,3 +3204,5 @@ crates/tr-core/src/worldgen/biomes.rs|let mut flag = true;|a-caves-p1 A3-2 - Gen
 crates/tr-core/src/worldgen/biomes.rs|(8.0 * ws).ceil() as i32|a-caves-p1 A3-1 - the finishing-touch inner pocket loop uses the strict `k < 8.0*worldScale` count (ceil, not floor+1)
 crates/tr-core/src/worldgen/micro_surface.rs|let band = top + rng.range(0, 3);|a-caves-p1 A3-3 - HallowOnSurface draws the per-column Next(3) band depth inside the column loop (WorldGen.cs:1963)
 crates/tr-core/src/worldgen/passes2.rs|fn gem_band_count|a-caves-p1 A2-2 - the Gems pass per-kind blob count table (0.3/0.1/0.25/0.45/0.5/0.05 x width x 0.2 = 252/84/210/378/420/42 at 4200)
+crates/tr-core/src/worldgen/caves.rs|if width < 900|a-caves-p1 review P2 - the Tunnels sub-vanilla guard: a 667..899-wide world would invert Next(450,width-450) (next_range asserts min<=max), so the pass returns an empty ledger with no draws
+crates/tr-core/src/worldgen/pipeline.rs|pyramids_placed|a-caves-p1 review P2 - step_pyramids publishes pass_pyramids's placed count in GenVars; the step-level test asserts one built hull at the clear 500 anchor and none in the dungeon 800 band

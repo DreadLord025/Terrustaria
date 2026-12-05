@@ -42,6 +42,14 @@ pub(crate) fn tunnels(
     }
     let width = world.width;
     let height = world.height;
+    // Sub-vanilla guard (review P2): `Next(450, width - 450)` is inverted
+    // for `667..900`-wide worlds (`450 > width - 450`), and the port's
+    // `UnifiedRandom::next_range` asserts `min <= max`. Vanilla never goes
+    // below 4200 (where the band is non-empty); on these synthetic widths no
+    // legal anchor exists, so the pass is a no-op with no draws.
+    if width < 900 {
+        return (Vec::new(), 0);
+    }
     // `int num = (int)(maxTilesX * 0.0015); if (remix) num = (int)(num * 1.5);`
     // (`:11724-11728`).
     let mut num = (width as f64 * 0.0015) as i32;
@@ -1370,6 +1378,25 @@ mod worldgen_caves {
         let (tx, n) = tunnels(&mut world, &mut rng, &layers);
         assert_eq!((n, tx.len()), (0, 0));
         assert_eq!(rng.0, before, "the gate draws nothing");
+    }
+
+    /// Review P2: a 667..899-wide world would invert the C# `Next(450,
+    /// width-450)` band (`UnifiedRandom::next_range` asserts `min <= max`).
+    /// The guard makes the pass a meaningful no-op (empty ledger, no draws,
+    /// no tiles changed).
+    #[test]
+    fn a_caves_p1_small_width_guard_is_a_no_op() {
+        let (w, h) = (800, 400);
+        let surface = 60;
+        let mut world = flat_world(w, h, surface);
+        let layers = layers_for(surface, h);
+        let mut rng = Rng(0xCAFE);
+        let before = rng.0.clone();
+        let tiles_before = world.tiles.clone();
+        let (tx, n) = tunnels(&mut world, &mut rng, &layers);
+        assert_eq!((n, tx.len()), (0, 0), "no legal anchor on width 800");
+        assert_eq!(rng.0, before, "the guard draws nothing");
+        assert_eq!(world.tiles, tiles_before, "the world is untouched");
     }
 
     /// A2-3: the hellstone count is `(int)(4200*1200*0.0008) = 4032` and the
