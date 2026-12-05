@@ -1666,6 +1666,15 @@ Verification: the leaf-frequency/set unit tests; the gust screenshots at
 `TR_WIND_FORCE=1.0` (`TR_CAM=2100,375`) diff 6944 px against `TR_NO_WIND=1`
 (leaning canopies, flying leaves); two identical runs are SHA256-equal.
 
+- `Gore.Update`'s `Lighting.AddLight` tail (`Gore.cs:1059-1082`) is fed from
+  the pool after the step (`gore_lights.rs`): only types 16/17 set `light`
+  (1.0), and the type-16/17 channel tweaks, the `light * scale` amount and the
+  sheet-centre anchor (`Width/Height * scale / 2`, `32f` fallback) match the
+  C#. The C# emits once more on the fade-kill tick (`alpha >= 255` flips
+  `active` immediately before the light block, with no return); the port's
+  post-state feed, like the dust feeds, does not replay that single final
+  frame of glow.
+
 ## Paint and coatings (TILE-DRAW-4)
 
 `Tile.paint()` (5 bits in `Tile.meta`, E1) already loaded from `.wld` and fed the

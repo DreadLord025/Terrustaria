@@ -419,6 +419,15 @@ pub struct GorePool {
     /// `Gore.goreTime` (`Gore.cs:16`) — the static constructor seeds 600
     /// (`Gore.cs:1507-1510`); `WorldGen` style consumers may write it.
     pub gore_time: i32,
+    /// `Main.gamePaused` (`Gore.cs:1292-1295`): `NewGore` refuses every spawn
+    /// while paused. Mirrored onto the pool (a `Main` static in the C#) by
+    /// the App's pause gate; the spawn call sites need no extra parameter.
+    pub game_paused: bool,
+    /// `WorldGen.isGeneratingOrLoadingWorld` (`Gore.cs:1296-1299`): `NewGore`
+    /// refuses every spawn while the world generates/loads. `false` in the
+    /// running App (the port generates before the frame loop); kept on the
+    /// pool so worldgen-side consumers can raise it.
+    pub generating: bool,
     /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:33`).
     pub child_safety: ChildSafety,
     /// The `TextureAssets.Gore[type]` sizes (W4-g68 asset seam): the App
@@ -446,6 +455,8 @@ impl GorePool {
         Self {
             slots,
             gore_time,
+            game_paused: false,
+            generating: false,
             child_safety: ChildSafety::default(),
             texture_sizes: std::collections::HashMap::new(),
         }
@@ -485,6 +496,21 @@ impl GorePool {
         let (w, h) = self.slots[num].texture_size?;
         let scale = self.slots[num].scale;
         Some((w as f32 * scale, h as f32 * scale))
+    }
+
+    /// The C# gore collision size before its `* 0.9` (`Gore.cs:980-993`,
+    /// `:1027-1036`, `:1216-1225`, `:1246-1254`): a loaded sheet gives
+    /// `min(Texture2D.Width, Texture2D.Height)` — the WHOLE packed sheet, not
+    /// the framed cell — and an unloaded one falls back to 32. J8-4.
+    fn collision_sheet_size(&self, num: usize) -> i32 {
+        let mut size: i32 = 32;
+        if let Some((w, h)) = self.slots[num].texture_size {
+            size = w as i32;
+            if (h as i32) < size {
+                size = h as i32;
+            }
+        }
+        size
     }
 
     /// The whole slot array, sentinel included (`Main.gore`).
@@ -553,11 +579,19 @@ impl GorePool {
     ) -> usize {
         // `Main.netMode == 2` (`Gore.cs:1288-1291`): server-only, dropped
         // (single-player port). `Main.gamePaused` (`:1292-1295`) and
-        // `WorldGen.isGeneratingOrLoadingWorld` (`:1296-1299`) are not carried
-        // by this module's seam yet — they read `Main` statics like the dust
-        // pool's `SpawnCtx`; the App-side wiring is a later step. The
+        // `WorldGen.isGeneratingOrLoadingWorld` (`:1296-1299`) read the
+        // C# statics; the port mirrors both onto the pool (`game_paused` /
+        // `generating`) so every call site keeps its signature. The
         // `Main.rand == null` re-seed (`:1300-1303`) has no port equivalent:
         // streams are caller-owned and never null.
+        if self.game_paused {
+            // `Gore.cs:1292-1295`.
+            return GORE_SENTINEL;
+        }
+        if self.generating {
+            // `Gore.cs:1296-1299`.
+            return GORE_SENTINEL;
+        }
         if gore_type == -1 {
             // `Gore.cs:1304-1307`.
             return GORE_SENTINEL;
@@ -1166,7 +1200,8 @@ impl GorePool {
         }
         // `Gore.cs:1025-1042`: the 907-909 slope pass.
         if (907..=909).contains(&gore_type) {
-            let num37 = ((32.0 * 0.9) as i32) as f32;
+            let num37 = (self.collision_sheet_size(num) as f32 * 0.9) as i32;
+            let num37 = num37 as f32;
             let (position, velocity) = collision.slope_collision(
                 world,
                 self.slots[num].position,
@@ -1243,7 +1278,7 @@ impl GorePool {
         }
         let point = to_tile_coordinates(self.slots[num].position + Vec2::new(15.0, 0.0));
         let velocity = self.slots[num].velocity;
-        self.slots[num].rotation = velocity.y.atan2(velocity.x);
+        self.slots[num].rotation = to_rotation(velocity);
         let tile = world.tile(point.0, point.1);
         if tile.is_none() {
             self.slots[num].active = false;
@@ -1500,10 +1535,11 @@ impl GorePool {
     }
 
     /// `Gore.Update`'s sticky arm (`Gore.cs:978-1019`): the tile pass at the
-    /// texture-derived size (the `IsLoaded` arms fall back to the C#'s `32f`,
-    /// and to `4f` for the ogre-spit rows), the rest friction and the fade.
+    /// texture-derived size (the `IsLoaded` arms read the packed sheet's
+    /// `min(Width, Height)` and fall back to the C#'s `32f` when unloaded,
+    /// `4f` for the ogre-spit rows), the rest friction and the fade.
     fn update_sticky(&mut self, world: &World, collision: &dyn GoreCollision, flag: bool, num: usize) {
-        let mut num36: i32 = 32;
+        let mut num36 = self.collision_sheet_size(num);
         if flag {
             num36 = 4;
         }
@@ -1917,7 +1953,7 @@ impl GorePool {
                 num_v as f32,
             );
             if flag {
-                self.slots[num].rotation = vector3.y.atan2(vector3.x) + std::f32::consts::FRAC_PI_2;
+                self.slots[num].rotation = to_rotation(vector3) + std::f32::consts::FRAC_PI_2;
             }
             vector3.x *= 0.94;
             if !flag || (vector3.x > -0.01 && vector3.x < 0.01) {
@@ -1987,7 +2023,7 @@ impl GorePool {
             self.slots[num].velocity.y = -1.0;
         }
         self.slots[num].position += vector4;
-        self.slots[num].rotation = vector4.y.atan2(vector4.x) + std::f32::consts::FRAC_PI_2;
+        self.slots[num].rotation = to_rotation(vector4) + std::f32::consts::FRAC_PI_2;
         if self.slots[num].time_left > 0 {
             self.slots[num].time_left -=
                 crate::gore_id::disappear_speed_checked(self.slots[num].gore_type);
@@ -2002,8 +2038,8 @@ impl GorePool {
     fn update_sail(&mut self, world: &World, collision: &dyn GoreCollision, num: usize) {
         if self.slots[num].velocity.y < 0.0 {
             let mut vector = Vec2::new(self.slots[num].velocity.x, 0.6);
-            let num_v: i32 = 32;
-            let num_v = (num_v as f32 * 0.9) as i32;
+            let mut num_v = self.collision_sheet_size(num);
+            num_v = (num_v as f32 * 0.9) as i32;
             let size = (num_v as f32 * self.slots[num].scale) as i32;
             vector = collision.tile_collision(
                 world,
@@ -2028,7 +2064,7 @@ impl GorePool {
         let r = rotated_unit_y(self.slots[num].velocity.y);
         let mut vector2 = Vec2::new(r.x * 2.0, r.y.abs() * 3.0);
         vector2 *= 2.0;
-        let num2: i32 = 32;
+        let num2 = self.collision_sheet_size(num);
         let size = (num2 as f32 * self.slots[num].scale) as i32;
         let vector3 = vector2;
         vector2 = collision.tile_collision(
@@ -2043,7 +2079,7 @@ impl GorePool {
         }
         let vector2c = vector2;
         self.slots[num].position += vector2c;
-        self.slots[num].rotation = vector2c.y.atan2(vector2c.x) + std::f32::consts::PI;
+        self.slots[num].rotation = to_rotation(vector2c) + std::f32::consts::PI;
         if self.slots[num].time_left > 0 {
             self.slots[num].time_left -= 1;
         } else {
@@ -2061,10 +2097,21 @@ impl MathHelper {
     }
 }
 
+/// `Vector2.ToRotation()` (`Vector2.cs`, XNA): `(float)Math.Atan2(Y, X)` —
+/// the C# widens the floats to double, calls `Math.Atan2`, then truncates
+/// back to float. J8-7: the leaf/sail integrate `rotation` each tick, so the
+/// last-mantissa difference would otherwise accumulate.
+fn to_rotation(v: Vec2) -> f32 {
+    (v.y as f64).atan2(v.x as f64) as f32
+}
+
 /// `Vector2.UnitY.RotatedBy(angle)` — `(0, 1)` rotated by `angle` in XNA's
-/// clockwise-positive frame, i.e. `(-sin θ, cos θ)`.
+/// clockwise-positive frame, i.e. `(-sin θ, cos θ)`. `Utils.RotatedBy`
+/// (`Utils.cs:1675-1683`) widens to double for `Math.Cos`/`Math.Sin` and
+/// truncates each component to float (J8-7).
 fn rotated_unit_y(angle: f32) -> Vec2 {
-    Vec2::new(-angle.sin(), angle.cos())
+    let a = angle as f64;
+    Vec2::new((-a.sin()) as f32, a.cos() as f32)
 }
 
 #[cfg(test)]
@@ -3231,5 +3278,179 @@ mod tests {
         assert_eq!(d.alpha, 255);
         assert_eq!(d.scale, 0.8);
         assert_eq!(d.velocity, Vec2::ZERO);
+    }
+
+    /// J8-6 — `Gore.cs:1292-1299`: `NewGore` refuses every spawn while
+    /// `Main.gamePaused` or `WorldGen.isGeneratingOrLoadingWorld` is set, and
+    /// the guards draw no random numbers (they sit before the type check and
+    /// the slot scan).
+    #[test]
+    fn j8_6_new_gore_refuses_paused_and_generating_spawns() {
+        let world = world();
+        let mut pool = GorePool::new();
+        let mut rng = VecRng::new(vec![]);
+        let pos = Vec2::new(100.0, 100.0);
+        pool.game_paused = true;
+        assert_eq!(
+            pool.new_gore(&mut rng, &world, pos, Vec2::ZERO, 1, 1.0),
+            GORE_SENTINEL,
+            "Main.gamePaused refuses the spawn (Gore.cs:1292-1295)"
+        );
+        pool.game_paused = false;
+        pool.generating = true;
+        assert_eq!(
+            pool.new_gore(&mut rng, &world, pos, Vec2::ZERO, 1, 1.0),
+            GORE_SENTINEL,
+            "WorldGen.isGeneratingOrLoadingWorld refuses the spawn (:1296-1299)"
+        );
+        assert_eq!(rng.idx, 0, "the guards draw no random numbers");
+        pool.generating = false;
+        let mut ok_rng = VecRng::new(vec![10, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            pool.new_gore(&mut ok_rng, &world, pos, Vec2::ZERO, 1, 1.0),
+            0,
+            "the unpaused spawn proceeds"
+        );
+        assert!(pool.slot(0).active);
+    }
+
+    /// A collision probe that records the width each arm passes
+    /// (`Gore.cs:995`, `:1037`, `:1226`, `:1256`).
+    struct SizeProbe {
+        tile: std::cell::Cell<f32>,
+        slope: std::cell::Cell<f32>,
+    }
+
+    impl Default for SizeProbe {
+        fn default() -> Self {
+            Self {
+                tile: std::cell::Cell::new(-1.0),
+                slope: std::cell::Cell::new(-1.0),
+            }
+        }
+    }
+
+    impl GoreCollision for SizeProbe {
+        fn tile_collision(
+            &self,
+            _world: &World,
+            _position: Vec2,
+            velocity: Vec2,
+            width: f32,
+            _height: f32,
+        ) -> Vec2 {
+            self.tile.set(width);
+            velocity
+        }
+        fn wet_collision(&self, _world: &World, _position: Vec2, _w: f32, _h: f32) -> bool {
+            false
+        }
+        fn slope_collision(
+            &self,
+            _world: &World,
+            position: Vec2,
+            velocity: Vec2,
+            width: f32,
+            _height: f32,
+            _gravity: f32,
+            _fall: bool,
+        ) -> (Vec2, Vec2) {
+            self.slope.set(width);
+            (position, velocity)
+        }
+    }
+
+    fn sticky_world_gore(pool: &mut GorePool, _world: &World, gore_type: i32) {
+        let s = pool.slot_mut(0);
+        s.active = true;
+        s.gore_type = gore_type;
+        s.scale = 1.0;
+        s.position = Vec2::new(100.0, 100.0);
+        s.velocity = Vec2::ZERO;
+        s.sticky = true;
+        s.time_left = 100;
+    }
+
+    /// J8-4 — the sticky arm reads the loaded packed sheet's
+    /// `min(Width, Height)` and `* 0.9` (`Gore.cs:980-995`), not the port's
+    /// old flat 32 (which gave 28). A 20×20 sheet → 18.
+    #[test]
+    fn j8_4_sticky_collision_size_uses_the_loaded_sheet() {
+        let world = world();
+        let mut pool = GorePool::new();
+        sticky_world_gore(&mut pool, &world, 1);
+        pool.set_texture_sizes(std::collections::HashMap::from([(1, (20, 20))]));
+        let probe = SizeProbe::default();
+        pool.update(
+            &mut VecRng::new(vec![]),
+            &world,
+            &probe,
+            0.0,
+            &mut NoGoreSound,
+            None,
+        );
+        assert_eq!(probe.tile.get(), 18.0, "min(20, 20) = 20, * 0.9 → 18");
+    }
+
+    /// J8-4 — the 907-909 slope pass uses the same loaded-sheet
+    /// `min(Width, Height) * 0.9` (`Gore.cs:1027-1037`).
+    #[test]
+    fn j8_4_balloon_slope_size_uses_the_loaded_sheet() {
+        let world = world();
+        let mut pool = GorePool::new();
+        sticky_world_gore(&mut pool, &world, 907);
+        pool.set_texture_sizes(std::collections::HashMap::from([(907, (20, 20))]));
+        let probe = SizeProbe::default();
+        pool.update(
+            &mut VecRng::new(vec![]),
+            &world,
+            &probe,
+            0.0,
+            &mut NoGoreSound,
+            None,
+        );
+        assert_eq!(probe.slope.get(), 18.0, "min(20, 20) * 0.9");
+    }
+
+    /// J8-4 — `Gore_UpdateSail`'s falling half uses `min(Width, Height)`
+    /// WITHOUT the `* 0.9` (`Gore.cs:1246-1256`); the rising half keeps the
+    /// `* 0.9` (`:1216-1226`).
+    #[test]
+    fn j8_4_sail_collision_size_uses_the_loaded_sheet() {
+        let world = world();
+        let mut pool = GorePool::new();
+        sticky_world_gore(&mut pool, &world, 860);
+        pool.set_texture_sizes(std::collections::HashMap::from([(860, (20, 20))]));
+        let probe = SizeProbe::default();
+        pool.update(
+            &mut VecRng::new(vec![]),
+            &world,
+            &probe,
+            0.0,
+            &mut NoGoreSound,
+            None,
+        );
+        assert_eq!(
+            probe.tile.get(),
+            20.0,
+            "the falling sail's num2 is min(20, 20) with no 0.9 (Gore.cs:1256)"
+        );
+    }
+
+    /// J8-7 — `Vector2.RotatedBy` / `ToRotation` widen to double
+    /// (`Utils.cs:1675-1683`); the port's helpers must reproduce the f64
+    /// result truncated to f32 in one step, not `f32::sin`/`f32::atan2`.
+    #[test]
+    fn j8_7_rotation_helpers_match_the_double_precision_forms() {
+        for angle in [0.3_f32, 1.0, -2.2, 3.0] {
+            let a = angle as f64;
+            let want = Vec2::new((-a.sin()) as f32, a.cos() as f32);
+            let got = rotated_unit_y(angle);
+            assert_eq!(got, want, "RotatedBy at {angle}");
+        }
+        for v in [Vec2::new(3.0, 4.0), Vec2::new(-1.5, 0.25), Vec2::new(0.0, -2.0)] {
+            let want = (v.y as f64).atan2(v.x as f64) as f32;
+            assert_eq!(to_rotation(v), want, "ToRotation at {v:?}");
+        }
     }
 }

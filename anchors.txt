@@ -3214,3 +3214,8 @@ crates/tr-app/src/registry.rs|pub fn object_drop|b-drops-p1 B3-10 - the style-ke
 crates/tr-core/src/lighting/mod.rs|fn surface_seed_stops_at_the_global_world_surface|E1-6 - surface sun seed uses the GLOBAL worldSurface (no per-column terrain/liquid cutoff)
 crates/tr-core/src/tile_light/mod.rs|pub fn tile_no_sun_light|E1-7 - effective Main.tileNoSunLight: solid sweep restored + post-sweep clears
 crates/tr-core/src/lighting/legacy.rs|fn e1_8_hidden_invisible_solid_still_takes_the_legacy_sun|E1-8 - legacy seed reads the shared hidden-Echo sun exemption
+crates/tr-app/src/render/tiles.rs|let wall_white =|J1-5 - Glow-coated walls and echo wall 318 repaint white before the WallDrawing.cs black test, so unlit glow cells still draw
+crates/tr-core/src/gore.rs|fn collision_sheet_size|J8-4 - gore sticky/907-909/sail collision sizes read the loaded sheet min(Width, Height), 32 fallback
+crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Update Lighting.AddLight tail (type 16/17 channel tweaks, sheet-centre anchor) feeds EntityLights
+crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
+crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32

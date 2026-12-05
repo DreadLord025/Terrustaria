@@ -1271,6 +1271,14 @@ impl App {
                             self.entity_lights.add(x, y, rgb);
                         }
                     }
+                    // The world gore `AddLight` family (S1-E-5, J8-5,
+                    // `Gore.cs:1059-1082`): `Main.UpdateWorld_Gores` walks
+                    // slots 0..600 between the NPC and projectile passes
+                    // (`Main.cs:17771-17777`); the port collects the same
+                    // sources here after the step, in slot order. Only types
+                    // 16/17 carry a non-zero `light`, and no arm draws
+                    // `Main.rand`, so the stream is untouched.
+                    crate::gore_lights::feed_gore_lights(gore, &mut self.entity_lights);
                     // `Projectile.ProjLight` (S1-E-5, `Projectile.cs:
                     // 16153-16661`): `Update` calls it once per movement
                     // sub-step (`:17031`), after `HandleMovement` and the

@@ -923,11 +923,15 @@ pub(crate) fn draw_tiles(
                 let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row()) else {
                     continue;
                 };
-                // `WallDrawing.DrawWalls` skips black cells (`:104-115`);
-                // the tile pass merges the fully covered ones into black
-                // rectangles. The shown echo wall is EXEMPT: `:100-103`
-                // repaints it white BEFORE the black test (W4-g78).
-                if light_is_zero(light.get(tx, ty)) && tile.wall != WALL_ECHO {
+                // `WallDrawing.cs:96-103`: BOTH the Glow coating
+                // (`tile.fullbrightWall()` → `color = Color.White`) and the
+                // Echo wall 318 repaint the colour white BEFORE the black
+                // test at `:104-115`, so such a wall draws even in an unlit
+                // cell (J1-5). The tile pass merges the fully covered black
+                // cells into rectangles; only truly dark walls are skipped.
+                let wall_white =
+                    world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
+                if light_is_zero(light.get(tx, ty)) && !wall_white {
                     continue;
                 }
                 // The 32 px sprite is centred on the 16 px cell (`x*16 - 8`), like
@@ -945,7 +949,7 @@ pub(crate) fn draw_tiles(
                     // `WallDrawing.cs:96-103`: a Glow-coated wall AND the
                     // echo wall 318 both sample white (W4-g78 — the shown
                     // echo wall draws its sprite white, never black).
-                    world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO,
+                    wall_white,
                 );
                 stats.walls += 1;
             }
@@ -2912,9 +2916,12 @@ pub(crate) fn draw_wall_layer(
             // `wall_visible` test above (coating hides unless sight); no
             // second unconditional skip may follow or a sight-granted echo
             // wall would never draw.
-            // `WallDrawing.DrawWalls` skips black cells; the tile pass merges the
-            // fully covered ones into black rectangles.
-            if light_is_zero(light.get(tx, ty)) {
+            // `WallDrawing.cs:96-103`: a Glow-coated wall and the Echo wall
+            // 318 both repaint white BEFORE the black test (`:104-115`), so
+            // they draw even in an unlit cell (J1-5) — the tile pass merges
+            // only the truly black cells into coverage rectangles.
+            let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
+            if light_is_zero(light.get(tx, ty)) && !wall_white {
                 continue;
             }
             // The 32 px sprite is centred on the 16 px cell (`x*16 - 8`), like
@@ -2929,7 +2936,7 @@ pub(crate) fn draw_wall_layer(
                 ty,
                 anim_time,
                 world.wall_paint(tx, ty),
-                world.fullbright_wall(tx, ty),
+                wall_white,
             );
             stats.walls += 1;
         }
@@ -4171,6 +4178,42 @@ mod tests {
         assert!(
             body.contains("glow_mask_id,\n                    world.fullbright_wall(tx, ty),"),
             "a shown echo wall (318) / a fullbright wall lifts the shared flag (J1-1)"
+        );
+    }
+
+    /// J1-5 — `WallDrawing.cs:96-103`: the Glow coating
+    /// (`tile.fullbrightWall()`) and wall 318 repaint the colour white
+    /// BEFORE the black test (`:104-115`), so a Glow-painted wall draws in an
+    /// unlit cell. Both wall loops (the fused tile pass and
+    /// `draw_wall_layer`) must therefore skip only when the cell is dark AND
+    /// the wall is not white-lit.
+    #[test]
+    fn j1_5_glow_walls_survive_the_black_test() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        // The fused pass.
+        let fused = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let fused = &fused[..fused.find("#[cfg(test)]").unwrap()];
+        assert!(
+            fused.contains(
+                "let wall_white =\n                    world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;"
+            ),
+            "the fused wall loop lifts the white flag before the black test (J1-5)"
+        );
+        assert!(
+            fused.contains("if light_is_zero(light.get(tx, ty)) && !wall_white {"),
+            "the black test exempts fullbright/echo walls (J1-5)"
+        );
+        // The standalone wall layer.
+        let layer = &src[src.find("pub(crate) fn draw_wall_layer(").unwrap()..];
+        let layer = &layer[..layer.find("#[cfg(test)]").unwrap_or(layer.len())];
+        assert!(
+            layer.contains("let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;"),
+            "draw_wall_layer lifts the same flag (J1-5)"
+        );
+        assert!(
+            layer.contains("if light_is_zero(light.get(tx, ty)) && !wall_white {"),
+            "draw_wall_layer's black test exempts them too (J1-5)"
         );
     }
     /// W4-g34 union draw-feed witness (WRITTEN NOT RUN — code-only mode):
