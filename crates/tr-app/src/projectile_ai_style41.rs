@@ -9,9 +9,9 @@
 //! `SetDefaults` `Projectile.cs:3066-3078`: 20×20, friendly,
 //! `tileCollide = false`, `ignoreWater = true`, `timeLeft = 120`,
 //! `penetrate = -1`, `scale = 1f + Next(30) * 0.01f`, `extraUpdates = 2`).
-//! The port has no `proj_data` row for 221, so this module lands UNWIRED
-//! (the `npc_ai_style25` pre-wiring precedent): a pure fn on the slot,
-//! reachable and testable before the row + dispatch arm land.
+//! WIRED in H6-5: `proj_data` row 221 (`projectile/data.rs`) + the aiStyle-41
+//! dispatch arm (`projectile.rs`), and the Orichalcum `onHitPetal` producer
+//! (`ProjectilePool::petal_on_hit`, `Player.cs:6964-6982`).
 //!
 //! ## The machine (verbatim)
 //!
@@ -32,16 +32,15 @@
 //! scale roll (`:3076`, `Next(30)`) belongs to `SetDefaults` — carried as
 //! [`petal_spawn_scale`] for the wiring spawn site (the frost-row
 //! precedent: the roll runs at spawn, not per tick).
-#![allow(dead_code)] // UNWIRED (W4-d5): the 221 row + the dispatch arm are the wiring step
-
 use crate::projectile::Projectile;
 use tr_core::loot::DropRng;
 
 /// `ProjectileID.FlowerPetal` (`ProjectileID.cs:996`).
 pub const FLOWER_PETAL: u16 = 221;
 
-/// The `SetDefaults` row (`Projectile.cs:3066-3078`) — carried as consts
-/// until the `proj_data` row lands (the module-doc census).
+/// The `SetDefaults` row (`Projectile.cs:3066-3078`) — the test fixture's
+/// mirror of the live `proj_data` row 221 (`projectile/data.rs`).
+#[cfg(test)]
 pub const PETAL_DEFAULTS: (f32, f32, i32, i32, u32) =
     // (width, height, timeLeft, penetrate, extraUpdates)
     (20.0, 20.0, 120, -1, 2);

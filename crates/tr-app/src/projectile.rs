@@ -23875,9 +23875,10 @@ impl ProjectilePool {
                 // `:13710-13733` — the 208-px chaseable scan: the nearest
                 // other NPC (`base.Distance(Hitbox.ClosestPointInRect(
                 // base.Center))`) with a clear `CanHitLine`; the burst aims
-                // there, else `TAU * NextFloat()`. Every ported NPC kind is
-                // `noTileCollide == false`, so the C#'s `noTileCollide ||
-                // CanHitLine(...)` reduces to the line test.
+                // there, else `TAU * NextFloat()`. The LOS gate is the C#'s
+                // `nPC3.noTileCollide || CanHitLine(...)` (`:13715`): the
+                // flying/boss kinds (Pumpking/Poltergeist/IceQueen/
+                // ElfCopter/Flocko) skip the line test.
                 let (mut num27, mut target) = (208.0f32, None::<Vec2>);
                 for (k, n) in npcs.iter().enumerate() {
                     if k == npc_idx as usize || !n.can_be_chased_by() {
@@ -23885,7 +23886,9 @@ impl ProjectilePool {
                     }
                     let (nw, nh) = n.size();
                     let p = &self.slots[slot];
-                    if !can_hit_line(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh) {
+                    if !n.kind.no_tile_collide()
+                        && !can_hit_line(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh)
+                    {
                         continue;
                     }
                     // `Hitbox` truncates the NPC position (`Entity.cs:171-176`);
@@ -24033,8 +24036,11 @@ impl ProjectilePool {
                         continue;
                     }
                     let (nw, nh) = n.size();
+                    // `:13776` — `nPC5.noTileCollide || CanHitLine(...)`.
                     let p = &self.slots[slot];
-                    if !can_hit_line(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh) {
+                    if !n.kind.no_tile_collide()
+                        && !can_hit_line(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh)
+                    {
                         continue;
                     }
                     // `Hitbox` truncates the NPC position (`Entity.cs:171-176`);
@@ -24101,7 +24107,7 @@ impl ProjectilePool {
     /// spawn the 221 FlowerPetal at the screen edge aimed at the victim
     /// centre (`x, y` = `entity.Center`). Draw order: `Next(screenHeight)`,
     /// two `Next(-50, 51)` jitters, then `SetDefaults`' `Next(30)` scale.
-    fn petal_on_hit(
+    pub(crate) fn petal_on_hit(
         &mut self,
         player: &mut crate::player::Player,
         x: f32,
@@ -24417,10 +24423,11 @@ impl ProjectilePool {
             npc.buffs.add_buff(151, 30);
         }
         // `:11490-11493` — the Queen Spider's BabySpider (379) Venom on hit:
-        // `AddBuff(70, 60 * Main.rand.Next(2, 5))`. H6-6: the style63 module
-        // ported this but nothing called it — the live on-hit seam now does.
+        // `AddBuff(70, 60 * Main.rand.Next(2, 5))`. H6-6: route through the
+        // existing `projectile_ai_style63::spider_status_npc` machine rather
+        // than duplicating the draw here (the module was previously dead).
         if self.slots[slot].kind == BABY_SPIDER {
-            npc.buffs.add_buff(70, 60 * rng.next_range(2, 5));
+            crate::projectile_ai_style63::spider_status_npc(npc, rng);
         }
         // W4-d12 F1 вЂ” `StatusNPC`'s explosion terms (`:11355-11366`): the
         // 612/953 Daybroken grants ride BOTH walks (the tick-1 boxed burst
@@ -53072,6 +53079,88 @@ mod yoyo_tests {
             (shot.ai[1] - 0.33).abs() < 1.0e-4,
             "0.22 + 0.22*0.5 (no target => no 208/200 floor): {}",
             shot.ai[1]
+        );
+    }
+
+    /// H5-2/H5-4 witness — the C# LOS gate is
+    /// `nPC.noTileCollide || CanHitLine(...)` (`:13715`/`:13776`): a flyer
+    /// behind a solid wall is still a valid burst target, while a grounded
+    /// NPC behind the same wall is not. Pumpking (`noTileCollide`) vs Zombie
+    /// over identical geometry.
+    #[test]
+    fn h5_2_the_no_tile_collide_bypass_sees_through_walls() {
+        fn shot_x(target_kind: NpcKind) -> f32 {
+            let mut world = tr_core::World::new("ntc".into(), 64, 64);
+            // A solid wall at tile x=9 (pixels 144..160) between the yoyo
+            // centre (100,100) and the target centre (200,100).
+            for y in 0..=32 {
+                let i = world.index(9, y);
+                world.tiles[i] = Tile {
+                    kind: 1,
+                    ..Tile::default()
+                };
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            world.compute_chunks();
+            let mut pool = ProjectilePool::new();
+            pool.spawn_with_data_ai_owned(
+                CASCADE_YOYO,
+                0,
+                92.0,
+                92.0,
+                0.0,
+                0.0,
+                20,
+                4.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+            // The yoyo's own slot is the victim (`victimIndex == 0`), so the
+            // scan skips it.
+            let mut victim = Npc::new(NpcKind::Zombie, 92.0, 92.0, 1, 0.0);
+            victim.hp = 1000;
+            victim.max_hp = 1000;
+            let (tw, th) = target_kind.size();
+            let mut target = Npc::new(
+                target_kind,
+                200.0 - tw * 0.5,
+                100.0 - th * 0.5,
+                1,
+                0.0,
+            );
+            target.hp = 100_000;
+            target.max_hp = 100_000;
+            let npcs = [victim, target];
+            let mut player = crate::player::Player::spawn(&world);
+            player.yoyo_hit_counter = 0;
+            let mut ledger = LedgerRng::default();
+            pool.yoyo_on_hit(
+                &world,
+                &npcs,
+                0,
+                0,
+                Vec2::new(100.0, 100.0),
+                Some(&mut player),
+                &mut ledger,
+            );
+            pool.slots()
+                .iter()
+                .find(|p| p.active && p.kind == CASCADE_EXPLOSION)
+                .expect("the 1125 spawned")
+                .vel
+                .x
+        }
+        // Pumpking bypasses the line test → aims RIGHT at it.
+        assert!(
+            shot_x(NpcKind::Pumpking) > 0.5,
+            "the noTileCollide flyer is targeted through the wall"
+        );
+        // A grounded Zombie behind the same wall is LOS-blocked → the random
+        // `TAU * NextFloat()` angle (LedgerRng draws 0.5 ⇒ π ⇒ −x).
+        assert!(
+            shot_x(NpcKind::Zombie) < -0.5,
+            "a tile-colliding NPC behind the wall is not targeted"
         );
     }
 

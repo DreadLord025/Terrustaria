@@ -2915,9 +2915,15 @@ pub struct Player {
     /// spawns the 221 FlowerPetal from the screen edge; `ResetEffects` clears
     /// it (`:18445`). H6-5.
     pub on_hit_petal: bool,
-    /// `Player.petalTimer` (`Player.cs:1182`): the 20-tick (Orichalcum) /
-    /// 50-tick (Crystal Leaf) fire cooldown; decremented in `Player.Update`
-    /// (`:25457-25459`).
+    /// `Player.petalTimer` (`Player.cs:1182`): the ONE shared petal-fire
+    /// cooldown. Orichalcum's `onHitPetal` arm sets 20 (`:6966`); the Crystal
+    /// Leaf `OnHit` arm sets 50 (`:7006`) and gates on `petalTimer != 0`
+    /// (`:6983`). Decremented in `Player.Update` (`:25457-25459`). This is
+    /// NOT `Player.crystalLeafCooldown` (`:1384`, the aiStyle-42 spawn
+    /// cooldown 40 at `Projectile.cs:27857`) — that is the separate
+    /// [`crystal_leaf_cooldown`](Self::crystal_leaf_cooldown) field. The
+    /// Crystal Leaf `OnHit` arm itself is still an unported family (it will
+    /// consume this same field when it lands).
     pub petal_timer: i32,
     // `Player.panic` (`Player.cs:1154`) — the field + the hurt grant
     // (`:38237-38240`) + the 1290/1578/6187 equip arms + the `ResetEffects`
