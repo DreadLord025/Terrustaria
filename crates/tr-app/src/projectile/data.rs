@@ -7602,6 +7602,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (the type arm writes neither); drawLayer 3 is a draw-order
             // flag with no port field (the projectile pass draws it).
 
+            // H6-5 — `Projectile.cs:3066-3078` FlowerPetal (221): 20×20,
+            // aiStyle 41, friendly, `tileCollide = false`, `ignoreWater`,
+            // `timeLeft = 120`, `penetrate = -1`, `extraUpdates = 2`. The
+            // spawn-time `scale = 1 + Next(30) * 0.01` roll is drawn by the
+            // producer (`projectile_ai_style41::petal_spawn_scale`) and
+            // written onto the slot after the data spawn; the stock
+            // alpha 0 stands.
+            221 => (
+                20.0, 20.0, 41, -1, 120, 2, false, false, false, RESET_STATE,
+            ),
             // H2-7 — `Projectile.cs:3111-3123` CrystalLeaf (226): 22×42,
             // aiStyle 42, friendly, `tileCollide = false`, `penetrate = -1`,
             // `timeLeft *= 5` (3600 → 18000), `light = 0.4`, `ignoreWater`.

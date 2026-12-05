@@ -109,6 +109,10 @@ pub enum SetFlag {
     /// the "Holy Protection" strike-grant (`Player.OnHit` `:6938-6941`).
     /// W4-d115.
     OnHitDodge,
+    /// H6-5 — `Benefits.Orichalcum` (`ArmorSetBonuses.cs:215-218`):
+    /// `onHitPetal = true`, the strike-grant flag `Player.OnHit`'s petal arm
+    /// (`:6964-6982`) consumes to spawn the 221 FlowerPetal.
+    OnHitPetal,
     /// W4-e1 — `Benefits.Solar` (`ArmorSetBonuses.cs:37-40`): the Solar Flare
     /// set's shield-charge machine (`ApplySetBonus_Solar`,
     /// `Player.cs:16366-16439`, dust site 16389). The machine runs in
@@ -164,6 +168,37 @@ pub const SETS: &[ArmorSetRow] = &[
         legs: 3189,
         primary: PrimaryPart::None,
         flags: &[SetFlag::NoKnockback],
+    },
+    // `:466-468` — Benefits.Orichalcum: the three head variants expand to the
+    // three set triples (`Create(...).Set(1210,1213,1214).Set(1211,...)
+    // .Set(1212,...)`). The set grants `onHitPetal` (the 221 FlowerPetal
+    // producer). H6-5.
+    ArmorSetRow {
+        name: "Orichalcum",
+        text_key: "ArmorSetBonus.Orichalcum",
+        head: 1210,
+        body: 1213,
+        legs: 1214,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitPetal],
+    },
+    ArmorSetRow {
+        name: "Orichalcum",
+        text_key: "ArmorSetBonus.Orichalcum",
+        head: 1211,
+        body: 1213,
+        legs: 1214,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitPetal],
+    },
+    ArmorSetRow {
+        name: "Orichalcum",
+        text_key: "ArmorSetBonus.Orichalcum",
+        head: 1212,
+        body: 1213,
+        legs: 1214,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitPetal],
     },
     // `:416` — Benefits.Fossil.
     ArmorSetRow {
@@ -489,6 +524,10 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
             // flag; `Player.OnHit` (`Player.cs:6938-6941`) consumes it.
             // W4-d115.
             SetFlag::OnHitDodge => p.on_hit_dodge = true,
+            // H6-5 — `ArmorSetBonuses.cs:215-218` Benefits.Orichalcum:
+            // `onHitPetal = true`. `Player.OnHit` (`:6964-6982`) spawns the
+            // 221 FlowerPetal on the next melee/projectile strike.
+            SetFlag::OnHitPetal => p.on_hit_petal = true,
             // W4-e1 — `:37-40` Benefits.Solar: the shield-charge machine
             // (`ApplySetBonus_Solar` `Player.cs:16366-16439`, dust 16389).
             // The machine queues the gain burst; the drain replays it.

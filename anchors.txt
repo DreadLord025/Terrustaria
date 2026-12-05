@@ -3196,3 +3196,4 @@ crates/tr-app/src/angler.rs|fn reward_money|I10-3 - the angler money formula tru
 crates/tr-app/src/ui/panel.rs|pub fn clamp_view|K9-1 - UIScrollbar.SetView clamps the viewport to the content (full-height handle, no NaN)
 crates/tr-app/src/app/flow.rs|Click::Logs|K9-5 - the workshop hub's Logs button hides the issue indicator and opens UIReportsPage
 crates/tr-app/src/ui/workshop_publish_info.rs|pub fn draw_form|K9-6 - the workshop publish-info form's presentational half
+crates/tr-app/src/projectile.rs|fn petal_on_hit|p1c - H5/H6 projectile tails (yoyo on-hit, FlowerPetal 221, ExplosiveBunny 281, BabySpider venom)
