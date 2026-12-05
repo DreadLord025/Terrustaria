@@ -1628,7 +1628,7 @@ pub fn is_vine(kind: u16) -> bool {
 
 /// Membership in [`NOT_REALLY_SOLID`] (`TileID.Sets.NotReallySolid`,
 /// `TileID.cs:592`) — the "solid" kinds that are not really solid (the
-/// platform 10 + the actuated-block pair 387/388). `pub`: the placement
+/// closed door 10 + the actuated-block pair 387/388). `pub`: the placement
 /// side-support rule (`edit/place.rs:257`) and the Portal gun's support
 /// probe (`PortalHelper.cs:578`, W4-d12) read it.
 pub fn not_really_solid(kind: u16) -> bool {
@@ -2142,7 +2142,8 @@ pub fn can_place(
             }
         }
 
-        // :716-729 — the can-place hook (none installed in the wooden slice).
+        // :716-729 — the can-place hook (B2-4: pad 442 direction + pylon 597
+        // duplicate-style bodies are installed; chests/TEs stay callbacks).
         if let Some(hook) = tile_data.hook_check_if_can_place.hook {
             if hook(world, x, y, def.kind, style, dir, num7)
                 == tile_data.hook_check_if_can_place.bad_return
@@ -2280,12 +2281,12 @@ pub fn can_place(
 /// `WorldGen.SlopeTile(i, j)` (`WorldGen.cs:80768-80803`) — the world-state
 /// effect `Place`'s FlattenAnchors pass needs: clear half brick and slope.
 /// Its FIRST statement is the `CanPoundTile` gate (`:80770-80773`,
-/// `:80695-80743`): platform 10, the mechanism family 48/137/232/380/387/388/
-/// 476/484, `TileID.Sets.Boulders` and the dungeon wall 350 (via `CanKillTile`
-/// `:62236`) never flatten — so a switch/pad on a sloped platform keeps the
-/// slope (B2-5). The sound / player-push / networking side is app-scope, and
-/// the `SquareTileFrame` re-frame is already run by the placement callers
-/// (`edit::place_item_tile` / `place_object` after `Place`).
+/// `:80695-80743`): closed door 10, the mechanism family 48/137/232/380/387/
+/// 388/476/484, `TileID.Sets.Boulders` and the dungeon wall 350 (via
+/// `CanKillTile` `:62236`) never flatten — so a switch/pad on such a sloped
+/// solid support keeps the slope (B2-5). The sound / player-push / networking
+/// side is app-scope, and the `SquareTileFrame` re-frame is already run by the
+/// placement callers (`edit::place_item_tile` / `place_object` after `Place`).
 fn slope_tile_flatten(world: &mut World, x: i32, y: i32) {
     // `:80770` — the gate precedes every write.
     if !crate::edit::can_pound_tile(world, x, y, false, |_, _| false) {
@@ -4835,6 +4836,14 @@ mod tests {
             cp(&empty, 20, 19, pad, 0, 1, None).is_none(),
             "a floating pressure pad is refused by the direction hook"
         );
+        // The direction helper reads Main.tileNoAttach; the 435-439 loop
+        // (`Main.cs:9991`) is part of that table (review P2-2).
+        for id in 435..=439 {
+            assert!(
+                crate::torch::no_attach_pub(id),
+                "team platform {id} is tileNoAttach (:9991)"
+            );
+        }
         // Floor below: the down orientation is valid and selected.
         let floor = world();
         assert!(
@@ -4875,10 +4884,10 @@ mod tests {
     }
 
     /// B2-5 — `Place`'s FlattenAnchors pass runs `WorldGen.SlopeTile`, whose
-    /// FIRST statement is `CanPoundTile` (`WorldGen.cs:80770`). Platform 10
+    /// FIRST statement is `CanPoundTile` (`WorldGen.cs:80770`). Closed door 10
     /// (and the mechanism family / boulders / wall 350) is not poundable, so a
-    /// switch 136 / pad 442 on a sloped platform keeps half-brick and slope;
-    /// ordinary stone is flattened.
+    /// switch 136 / pad 442 on such a sloped solid support keeps half-brick and
+    /// slope; ordinary stone is flattened.
     #[test]
     fn b2_5_flatten_anchors_honours_can_pound_tile() {
         for kind in [136u16, 442] {
@@ -4894,7 +4903,7 @@ mod tests {
                 random: -1,
             };
 
-            // Platform 10 is `CanPoundTile == false` (`:80711-80720`).
+            // Closed door 10 is `CanPoundTile == false` (`:80711-80720`).
             let mut w = world();
             {
                 let i = w.index(20, 20);

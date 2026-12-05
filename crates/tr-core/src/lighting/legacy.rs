@@ -1323,23 +1323,24 @@ fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: 
 /// `(int)Main.worldSurface` (`:92`), not the modern path's per-column cutoff,
 /// and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
 /// (`Main.cs:2790`). The per-type arms are the shared `tile_light` port.
-/// The C# `Main.tileNoSunLight` base rule (`Main.cs:8389-8393`): the static
-/// ctor first sets **every `Main.tileSolid` type** to no-sun, then applies the
-/// explicit overrides (`:8394-8409`). `TILE_NO_SUN_LIGHT` stores only the raw
-/// assignment lines, so the solid base is restored here or every above-surface
-/// block (sand included) would take direct sunlight in White/Retro/Trippy and
-/// glare full-bright while Color draws the same cell dark (the light engine's
-/// per-column cutoff hides the data gap on the modern path only).
+///
+/// The C# `Main.tileNoSunLight` base rule is the `Main.cs:8387-8395` sweep over
+/// the `Main.tileSolid` state AT THAT LINE, then the explicit overrides
+/// (`:8396-8411`, `:9984`, and the 435-439 loop). The raw `TILE_NO_SUN_LIGHT`
+/// carries only the override lines; `TILE_NO_SUN_SWEEP_SOLID` is the generated
+/// sweep-time base. Using the FINAL `TILE_SOLID` here (B2-1's 25 new ids and
+/// the many later literal writes) would mark tiles no-sun that the C# sweep
+/// never reached — E1-7: `427`, `255-268`, `435-439`, `727-732`, ...
 fn sun_blocked(kind: u16) -> bool {
     /// `Main.tileNoSunLight[...] = false` after the solid sweep
-    /// (`Main.cs:8394-8409`): solid types that still transmit sun light.
+    /// (`Main.cs:8396-8411`): solid types that still transmit sun light.
     const SUN_TRANSPARENT_SOLID: &[u16] = &[
         546, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
     ];
     if SUN_TRANSPARENT_SOLID.contains(&kind) {
         false
     } else {
-        td::TILE_NO_SUN_LIGHT.has(kind) || td::TILE_SOLID.has(kind)
+        td::TILE_NO_SUN_LIGHT.has(kind) || td::TILE_NO_SUN_SWEEP_SOLID.has(kind)
     }
 }
 
@@ -1803,12 +1804,37 @@ mod tests {
         }
     }
 
+    /// B2-1 / E1-7 witness: the effective `Main.tileNoSunLight` must not use
+    /// the FINAL `TILE_SOLID`. The `:8387-8395` sweep ran over the solid state
+    /// at that line, and the 255-268 / 435-439 / 727-732 solid writes are
+    /// later (with 435-439 explicitly cleared by `:9994`), so those never block
+    /// the direct sky seed; a sweep-time solid (dirt, sand) and an explicit
+    /// no-sun kind do.
+    #[test]
+    fn b2_1_sweep_effective_no_sun_excludes_post_sweep_solids() {
+        for kind in 255..=268 {
+            assert!(!sun_blocked(kind), "gemspark {kind} is not no-sun (:10336)");
+        }
+        for kind in 435..=439 {
+            assert!(!sun_blocked(kind), "team platform {kind} is not no-sun (:9994)");
+        }
+        for kind in 727..=732 {
+            assert!(!sun_blocked(kind), "team block {kind} is not no-sun (:9972)");
+        }
+        assert!(!sun_blocked(427), "E1-7: 427 stays sun-transparent");
+        assert!(sun_blocked(1), "ordinary dirt is a sweep-time solid");
+        assert!(sun_blocked(53), "sand is a sweep-time solid");
+        assert!(!sun_blocked(19), "wood platform is explicitly cleared (:8401)");
+        assert!(sun_blocked(197), "explicit tileNoSunLight=true survives");
+    }
+
     /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
-    /// type (`Main.cs:8389-8393`) before the explicit overrides. The generated
-    /// `TILE_NO_SUN_LIGHT` carries only the override lines, so the legacy
-    /// surface seed must add the solid base itself; otherwise a buried sand
-    /// cell (and every above-surface block) takes full sky light and draws
-    /// glaring white in White/Retro/Trippy while Color draws it dark.
+    /// type at the `Main.cs:8387-8395` sweep before the explicit overrides.
+    /// The generated `TILE_NO_SUN_LIGHT` carries only the override lines, so
+    /// `TILE_NO_SUN_SWEEP_SOLID` carries the sweep base and `sun_blocked`
+    /// combines them; otherwise a buried sand cell (and every above-surface
+    /// block) takes full sky light and draws glaring white in
+    /// White/Retro/Trippy while Color draws it dark.
     #[test]
     fn legacy_surface_seed_does_not_fullbright_solid_blocks() {
         let mut w = World::new("sand".into(), 96, 96);

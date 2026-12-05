@@ -42,42 +42,42 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
     let mut tree3 = -1i32;
     let mut tree4 = -1i32;
     if let Some(t) = above {
-        if t.active() && !t.bottom_slope() {
+        if super::nactive(t) && !t.bottom_slope() {
             num2 = t.kind as i32;
         }
     }
     if let Some(t) = below {
-        if t.active() && !t.half_brick() && !t.top_slope() {
+        if super::nactive(t) && !t.half_brick() && !t.top_slope() {
             num = t.kind as i32;
         }
     }
     if let Some(t) = left {
-        if t.active() && (t.slope() == 0 || t.slope() % 2 != 1) {
+        if super::nactive(t) && (t.slope() == 0 || t.slope() % 2 != 1) {
             num3 = t.kind as i32;
         }
     }
     if let Some(t) = right {
-        if t.active() && (t.slope() == 0 || t.slope() % 2 != 0) {
+        if super::nactive(t) && (t.slope() == 0 || t.slope() % 2 != 0) {
             num4 = t.kind as i32;
         }
     }
     if let Some(t) = below_left {
-        if t.active() {
+        if super::nactive(t) {
             tree = t.kind as i32;
         }
     }
     if let Some(t) = below_right {
-        if t.active() {
+        if super::nactive(t) {
             tree2 = t.kind as i32;
         }
     }
     if let Some(t) = above_left {
-        if t.active() {
+        if super::nactive(t) {
             tree3 = t.kind as i32;
         }
     }
     if let Some(t) = above_right {
-        if t.active() {
+        if super::nactive(t) {
             tree4 = t.kind as i32;
         }
     }
@@ -181,6 +181,13 @@ pub(crate) fn can_place_projectile_pressure_pad(
 /// same question from the tiles (`IsTileValidForEntity`'s `frameY == 0 &&
 /// frameX % 54 == 0`, `:135-139`), which also covers a pylon placed before its
 /// entity book entry is wired.
+///
+/// Performance risk: this is an O(width*height) tile scan per `CanPlace` test
+/// of a pylon (a 8400x2400 world is ~20M cells). Acceptable today — pylon
+/// placement is a click and there is no placement preview loop — but a preview
+/// consumer or a fast-path must switch to a `PylonSystem`-style type->position
+/// book (the TE book already exists, this hook simply cannot rely on the
+/// after-placement hook yet). See review P2-4.
 pub(crate) fn pylon_check_if_can_place(
     world: &World,
     _x: i32,
@@ -206,5 +213,44 @@ pub(crate) fn pylon_check_if_can_place(
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile::{Tile, FLAG_ACTIVE, FLAG_INACTIVE};
+
+    fn put(world: &mut World, x: i32, y: i32, kind: u16, inactive: bool) {
+        let i = world.index(x, y);
+        world.tiles[i] = Tile {
+            kind,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        if inactive {
+            world.tiles[i].flags |= FLAG_INACTIVE;
+        }
+    }
+
+    /// B2-4 / review P2-1: `WorldGen.cs:86243-86272` reads `nactive()`, so an
+    /// actuated (active but `inActive`) support must NOT enable a direction.
+    #[test]
+    fn b2_4_pad_directions_use_nactive_not_active() {
+        let mut live = World::new("t".into(), 16, 16);
+        put(&mut live, 5, 6, 1, false); // live dirt below
+        assert_eq!(
+            possible_pressure_pad_directions(&live, 5, 5),
+            (false, false, false, true),
+            "live solid below enables only can_down"
+        );
+
+        let mut actuated = World::new("t".into(), 16, 16);
+        put(&mut actuated, 5, 6, 1, true); // active but inActive
+        assert_eq!(
+            possible_pressure_pad_directions(&actuated, 5, 5),
+            (false, false, false, false),
+            "actuated solid below is not a support (nactive)"
+        );
     }
 }

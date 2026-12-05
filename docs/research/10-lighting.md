@@ -161,15 +161,17 @@ bytes), 171 gem-torch parent-frame bits (`& 0x3C00 >> 10`), 125's direct
 cosine pulse, the surface/hell gem-wall themes and Echo gates (`:3142/3149/3246`),
 `solid_tile3` (`WorldGen.cs:70474-70485`), `CAGE_FRAMES = 25` (`Main.cs:66901`).
 
-**Out of scope, escalated (generator loop writes beyond tileLighted):** the same
-regex gap leaves `tileSolid`/`tileBlockLight` 727-732 (`Main.cs:9970-9974`),
-435-439's `tileSolidTop/tileSolid/tileLavaDeath/tileNoSunLight=false`
-(`:9986-9995`), 255-268's `tileSolid` (`:10336`), and the `tileNoSunLight` copy
-loop (`:8387-8395`, with 163 later `tileSolid=true` writes that never re-enter
-it) ungenerated. Those tables feed worldgen/collision/framing whose frozen hashes
-(`worldgen/world_hash.rs`) must be re-pinned with the full test suite — NOT done
-here (code-only mode, no cargo). The tileLighted fix is safe: its only consumer is
-the scanner gate (grep: `TILE_LIGHTED` → `scanner.rs:49` only).
+**Generator loop writes — landed (b2-tiledata-p1):** the literal-regex gap is
+closed by `ApplyLoopAssignments` (`tools/GenTileData/Program.cs`), covering
+`tileSolid`/`tileBlockLight` 727-732 (`Main.cs:9970-9974`), 435-439's
+`tileSolidTop/tileSolid/tileLavaDeath` (`:9986-9995`), 255-268's `tileSolid`
+(`:10336`) and the `tileLighted` guard. The `tileNoSunLight` relation is split:
+`TILE_NO_SUN_LIGHT` stays the explicit override lines and
+`TILE_NO_SUN_SWEEP_SOLID` is the generated sweep-time `tileSolid` base
+(`:8387-8395`, file-order replay), so the legacy `sun_blocked` predicate can
+use the effective no-sun answer instead of the final `TILE_SOLID` (E1-7:
+427/255-268/435-439/727-732 stay sun-transparent). `--check` is clean and the
+full `tr-core` suite is green.
 
 ## Tests
 
@@ -293,13 +295,14 @@ No `render/tiles.rs` test targets the sliced/flat light paths or the 9-slice geo
   intentional and documented.
 - **[S] Sliced-path render test** — unit-test `push_sliced` quad count/geometry against the
   C# `sourceRectangle` table (4/8/4 grid) for both the high and medium quality arms.
-- **[M] GenTileData loop-write replay for the remaining tables** (W4-d66 escalation) —
-  `Main.cs:9970-9974` (tileSolid/tileBlockLight 727-732), `:9986-9995` (435-439
-  solidTop/solid/lavaDeath/noSunLight=false), `:10336` (tileSolid 255-268) and the
-  `:8387-8395` tileNoSunLight copy loop are still literal-regex-only. Fixing them
-  changes worldgen/collision/framing inputs → re-pin `world_hash.rs` goldens +
-  full `cargo test` + deterministic screenshots. The tileLighted half landed in
-  W4-d66 (scanner-gate-only consumer, no worldgen impact).
+- **[S] GenTileData loop-write replay for the remaining tables** (W4-d66 escalation) —
+  **DONE (b2-tiledata-p1)**: `Main.cs:9970-9974` (tileSolid/tileBlockLight 727-732),
+  `:9986-9995` (435-439 solidTop/solid/lavaDeath) and `:10336` (tileSolid 255-268)
+  now ride `ApplyLoopAssignments`; the `:8387-8395` tileNoSunLight sweep is emitted
+  as `TILE_NO_SUN_SWEEP_SOLID` (file-order base) with `TILE_NO_SUN_LIGHT` keeping the
+  explicit overrides, and the legacy `sun_blocked` uses both. Generated tables re-checked
+  (`--check` clean); worldgen/collision/framing inputs re-validated by the full
+  `tr-core` suite.
 - **[S] Shimmer sun-boost `Main.rand` seam** — route `apply_surface_light`'s
   `liquidAlpha[13]` draw (`TileLightScanner.cs:3166`) to the global UnifiedRandom
   when shimmer wiring lands (deviation 11).
