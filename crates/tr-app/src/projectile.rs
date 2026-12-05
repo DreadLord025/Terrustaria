@@ -7860,6 +7860,11 @@ impl Projectile {
                             }
                         }
                         if let Some((idx, _)) = best {
+                            // `:44134` — a found target resets the cadence
+                            // counter so the next petal waits a full 20 ticks
+                            // (H5-1: the port stalled at 17 and re-fired
+                            // every 3 ticks).
+                            self.local_ai[0] = 0.0;
                             let (nx, ny) = npcs[idx].center();
                             let v = (Vec2::new(nx, ny) - head).normalize_or_zero() * 14.0;
                             let req = FlailSpawnRequest {
@@ -20557,24 +20562,28 @@ pub(crate) fn can_hit(world: &World, x1: f32, y1: f32, w1: f32, h1: f32, x2: f32
     }
 }
 
-/// `NPC.CanBeChasedBy(attacker, ignoreDontTakeDamage)` (`NPC.cs:90030-90041`):
-/// alive, `lifeMax > 5` and open to damage. The C#'s `chaseable`, `friendly`
-/// and `immortal` flags have no counterparts on the port's slot (every ported
-/// NPC is chaseable and hostile and none is immortal), so the three fields the
-/// pool can observe carry the gate. The C#'s `ignoreDontTakeDamage: true` form
-/// plus its separate `!dontTakeDamage` test lands on the same predicate.
+/// `NPC.CanBeChasedBy(attacker, ignoreDontTakeDamage: false)` (`NPC.cs:90030-90041`):
+/// `active && chaseable && lifeMax > 5 && !dontTakeDamage && !friendly` and
+/// (the default `DebugOptions.LetProjectilesAimAtTargetDummies == false`)
+/// `!immortal`. The port's slot carries the real `chaseable`/`friendly`/
+/// `immortal` fields (`npc.rs` SetDefaults slice) and `hp > 0` stands in for
+/// the C# `active` flag, so this delegates to [`Npc::can_be_chased_by`].
+/// H5-5: the earlier partial gate only checked `hp/max_hp/dont_take_damage`,
+/// letting beams/sentries/minions lock town residents, Cultist Archers and
+/// the Target Dummy — the full C# predicate now rides every scan site.
 /// `pub(crate)`: AI_026 slice C's ground-machine scans share it.
 pub(crate) fn chaseable(n: &Npc) -> bool {
-    n.hp > 0 && n.max_hp > 5 && !n.dont_take_damage
+    n.can_be_chased_by()
 }
 
 /// `CanBeChasedBy(attacker, ignoreDontTakeDamage: true)` (`NPC.cs:90030-90041`)
 /// вЂ” the ignore variant the Nebula Arcanum's held-target validity reads
 /// (`Projectile.cs:34773`): a `dontTakeDamage` NPC keeps a lock it already
 /// holds, while the acquire scans (`:34764`, the Wrath's `:28954`) use the
-/// plain [`chaseable`] gate that excludes it.
+/// plain [`chaseable`] gate that excludes it. `active/chaseable/lifeMax >
+/// 5/!friendly/!immortal` still apply (H5-5).
 pub(crate) fn chaseable_held(n: &Npc) -> bool {
-    n.hp > 0 && n.max_hp > 5
+    n.hp > 0 && n.chaseable && n.max_hp > 5 && !n.friendly && !n.immortal
 }
 
 /// `NPC.Center` (`Entity.cs`: `position + Size / 2f`) for the pool's slots.
@@ -23820,8 +23829,11 @@ impl ProjectilePool {
     /// owner-local in the C# (`this.owner == Main.myPlayer`) вЂ” the pool's
     /// `damage_pve` only runs for locally-simulated slots, which is the
     /// port's equivalent gate.
+    #[allow(clippy::too_many_arguments)]
     fn yoyo_on_hit(
         &mut self,
+        world: &World,
+        npcs: &[Npc],
         slot: usize,
         npc_idx: u16,
         hit: Vec2,
@@ -23831,7 +23843,16 @@ impl ProjectilePool {
         let kind = self.slots[slot].kind;
         let (owner, damage, kb, center) = {
             let p = &self.slots[slot];
-            (p.owner, p.damage, p.knock_back, p.pos + Vec2::splat(SIZE * 0.5))
+            // `base.Center` = `position + Size/2` (`Entity.cs:171-176`) — the
+            // yoyos are 16×16, not the pool's default SIZE box, so use the
+            // slot's real width/height (the old `SIZE * 0.5` shifted the
+            // scan/spawn origin by 5 px).
+            (
+                p.owner,
+                p.damage,
+                p.knock_back,
+                p.pos + Vec2::new(p.w * 0.5, p.h * 0.5),
+            )
         };
         let dropped = self.slots[slot].ai[0] == -2.0;
         // `:13256-13290` — the aiStyle-99 on-hit arm: a NON-dropped yoyo
@@ -23851,20 +23872,71 @@ impl ProjectilePool {
                 if !pl.every_some_yoyo_hits(2, true) {
                     return;
                 }
-                let f = rng.next_float() * std::f32::consts::TAU;
-                // The `num29` floor/clamp (`:13734-13737`): the C# seeds the
-                // target distance at 208 when the scan finds none, which
-                // floors the shot's ai1 at dist/200.
-                let floor = 208.0 / 200.0;
-                let jitter = 0.22 + 0.22 * rng.next_float();
-                let ai1 = jitter.max(floor).min(1.5);
+                // `:13710-13733` — the 208-px chaseable scan: the nearest
+                // other NPC (`base.Distance(Hitbox.ClosestPointInRect(
+                // base.Center))`) with a clear `CanHitLine`; the burst aims
+                // there, else `TAU * NextFloat()`. The LOS gate is the C#'s
+                // `nPC3.noTileCollide || CanHitLine(...)` (`:13715`): the
+                // flying/boss kinds (Pumpking/Poltergeist/IceQueen/
+                // ElfCopter/Flocko) skip the line test.
+                let (mut num27, mut target) = (208.0f32, None::<Vec2>);
+                for (k, n) in npcs.iter().enumerate() {
+                    if k == npc_idx as usize || !n.can_be_chased_by() {
+                        continue;
+                    }
+                    let (nw, nh) = n.size();
+                    let p = &self.slots[slot];
+                    if !n.kind.no_tile_collide()
+                        && !can_hit_line(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh)
+                    {
+                        continue;
+                    }
+                    // `Hitbox` truncates the NPC position (`Entity.cs:171-176`);
+                    // the `CanHitLine` above keeps the float one.
+                    let cp = closest_point_in_rect(
+                        (n.x as i32) as f32,
+                        (n.y as i32) as f32,
+                        nw,
+                        nh,
+                        center.x,
+                        center.y,
+                    );
+                    let d = (center - cp).length();
+                    if d < num27 {
+                        num27 = d;
+                        target = Some(cp);
+                    }
+                }
+                if target.is_none() {
+                    num27 = 0.0; // `:13725-13728`
+                }
+                // `:13729-13733`.
+                let mut f = std::f32::consts::TAU * rng.next_float();
+                if let Some(cp) = target {
+                    f = (cp - center).y.atan2((cp - center).x);
+                }
+                // `:13734` — the FIXED 1.1-length heading (not the ai1).
+                let spinning = Vec2::new(f.cos(), f.sin()) * 1.1;
+                // `:13735-13744` — the ai1 floor/clamp (`num27 / 200`).
+                let ai1 = (0.22 + 0.22 * rng.next_float())
+                    .max(num27 / 200.0)
+                    .min(1.5);
+                // `:13745` — the NextFloatDirection jitter (one more draw).
+                let v = rotate(
+                    spinning,
+                    rng.next_float_direction() * std::f32::consts::TAU * 0.025,
+                );
+                // `NewProjectile(Vector2 position: base.Center)` centres the
+                // 32×32 box (`Projectile.cs:10876-10877`).
+                let (hw, hh) = proj_data(CASCADE_EXPLOSION)
+                    .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
                 let spawned = self.spawn_with_data_ai_owned(
                     CASCADE_EXPLOSION,
                     owner,
-                    center.x,
-                    center.y,
-                    f.cos() * ai1,
-                    f.sin() * ai1,
+                    center.x - hw,
+                    center.y - hh,
+                    v.x,
+                    v.y,
                     (damage as f32 * 2.0) as i32,
                     kb,
                     0.0,
@@ -23888,14 +23960,18 @@ impl ProjectilePool {
                 } else {
                     dir / len
                 };
+                // `NewProjectile(...)` centres the 100×100 wave box
+                // (`Projectile.cs:10876-10877`).
+                let (hw, hh) = proj_data(KRAKEN_WAVE)
+                    .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
                 for l in [-2i32, 0, 2] {
                     let v = rotate(dir, (l as f32) * std::f32::consts::TAU * 0.05)
                         * (18.0 + 8.0 * rng.next_float());
                     let _ = self.spawn_with_data_ai_owned(
                         KRAKEN_WAVE,
                         owner,
-                        center.x,
-                        center.y,
+                        center.x - hw,
+                        center.y - hh,
                         v.x,
                         v.y,
                         ((damage as f32) * 0.5) as i32,
@@ -23911,15 +23987,29 @@ impl ProjectilePool {
                     return;
                 }
                 for m in 0..5 {
+                    // `:13762` — `Main.rand.NextVector2Circular(8f, 8f)`:
+                    // `NextVector2Unit()` (one `NextFloat`) * 8 *
+                    // `NextFloat()` (a second draw), then
+                    // `.RotatedBy(NextFloatDirection() * TAU * 0.025f)` (the
+                    // third). The old port drew one uniform angle and used a
+                    // fixed magnitude 8 (H5-3).
                     let angle = rng.next_float() * std::f32::consts::TAU;
-                    let mag = 8.0;
+                    let mag = 8.0 * rng.next_float();
+                    let v = rotate(
+                        Vec2::new(angle.cos(), angle.sin()) * mag,
+                        rng.next_float_direction() * std::f32::consts::TAU * 0.025,
+                    );
+                    // `NewProjectile(...)` centres the 6×6 shard box
+                    // (`Projectile.cs:10876-10877`).
+                    let (hw, hh) = proj_data(CRYSTAL_SHARD_MELEE)
+                        .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
                     let spawned = self.spawn_with_data_ai_owned(
                         CRYSTAL_SHARD_MELEE,
                         owner,
-                        center.x,
-                        center.y,
-                        angle.cos() * mag,
-                        angle.sin() * mag,
+                        center.x - hw,
+                        center.y - hh,
+                        v.x,
+                        v.y,
                         damage,
                         kb,
                         if m != 0 { 1.0 } else { 0.0 },
@@ -23936,17 +24026,68 @@ impl ProjectilePool {
                 if !pl.every_some_yoyo_hits(7, true) {
                     return;
                 }
-                let f = rng.next_float() * std::f32::consts::TAU;
-                let floor = 80.0 / 200.0;
-                let jitter = 0.22 + 0.22 * rng.next_float();
-                let ai1 = jitter.max(floor).min(1.5);
+                // `:13771-13789` — the 80-px chaseable scan (same machine as
+                // the Cascade, the range 80): the 1130 dash aims at the
+                // nearest other NPC's closest hitbox point, else a random
+                // angle. `num34` is the selected distance (0 when none).
+                let (mut num34, mut target) = (80.0f32, None::<Vec2>);
+                for (k, n) in npcs.iter().enumerate() {
+                    if k == npc_idx as usize || !n.can_be_chased_by() {
+                        continue;
+                    }
+                    let (nw, nh) = n.size();
+                    // `:13776` — `nPC5.noTileCollide || CanHitLine(...)`.
+                    let p = &self.slots[slot];
+                    if !n.kind.no_tile_collide()
+                        && !can_hit_line(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh)
+                    {
+                        continue;
+                    }
+                    // `Hitbox` truncates the NPC position (`Entity.cs:171-176`);
+                    // the `CanHitLine` above keeps the float one.
+                    let cp = closest_point_in_rect(
+                        (n.x as i32) as f32,
+                        (n.y as i32) as f32,
+                        nw,
+                        nh,
+                        center.x,
+                        center.y,
+                    );
+                    let d = (center - cp).length();
+                    if d < num34 {
+                        num34 = d;
+                        target = Some(cp);
+                    }
+                }
+                if target.is_none() {
+                    num34 = 0.0; // `:13786-13788`
+                }
+                // `:13790-13794`.
+                let mut f2 = std::f32::consts::TAU * rng.next_float();
+                if let Some(cp) = target {
+                    f2 = (cp - center).y.atan2((cp - center).x);
+                }
+                // `:13795-13796` — the fixed 14-length heading then ai1.
+                let spinning = Vec2::new(f2.cos(), f2.sin()) * 14.0;
+                let ai1 = (0.22 + 0.22 * rng.next_float())
+                    .max(num34 / 200.0)
+                    .min(1.5);
+                // `:13806` — the NextFloatDirection jitter.
+                let v = rotate(
+                    spinning,
+                    rng.next_float_direction() * std::f32::consts::TAU * 0.025,
+                );
+                // `NewProjectile(...)` centres the 100×100 dash box
+                // (`Projectile.cs:10876-10877`).
+                let (hw, hh) = proj_data(EYE_OF_CTHULHU_DASH)
+                    .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
                 let spawned = self.spawn_with_data_ai_owned(
                     EYE_OF_CTHULHU_DASH,
                     owner,
-                    center.x,
-                    center.y,
-                    f.cos() * 14.0,
-                    f.sin() * 14.0,
+                    center.x - hw,
+                    center.y - hh,
+                    v.x,
+                    v.y,
                     (damage as f32 * 2.0) as i32,
                     kb,
                     0.0,
@@ -23954,11 +24095,73 @@ impl ProjectilePool {
                 );
                 if let Some(s) = spawned {
                     self.local_immunity[s * 256 + npc_idx as usize] = -1;
+                    // `:13808` — `netUpdate = true`.
+                    self.slots[s].net_update = true;
                 }
             }
             _ => {}
         }
     }
+    /// H6-5 — `Player.OnHit`'s `onHitPetal` arm (`Player.cs:6964-6982`):
+    /// while the Orichalcum `onHitPetal` flag stands and `petalTimer == 0`,
+    /// spawn the 221 FlowerPetal at the screen edge aimed at the victim
+    /// centre (`x, y` = `entity.Center`). Draw order: `Next(screenHeight)`,
+    /// two `Next(-50, 51)` jitters, then `SetDefaults`' `Next(30)` scale.
+    pub(crate) fn petal_on_hit(
+        &mut self,
+        player: &mut crate::player::Player,
+        x: f32,
+        y: f32,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        if !player.on_hit_petal || player.petal_timer != 0 {
+            return;
+        }
+        player.petal_timer = 20; // `:6966`
+        // `Main.screenPosition`/`screenWidth`/`screenHeight` as the pool's
+        // frame snapshot (`set_screen_view`): the camera is the screen
+        // CENTRE, so the top-left is `centre - size/2`.
+        let (centre, size) = self.screen_view.unwrap_or((Vec2::ZERO, Vec2::ZERO));
+        let screen_pos = centre - size * 0.5;
+        // `:6968-6973` — the spawn edge follows the player's facing.
+        let start_x = if player.facing < 0 {
+            screen_pos.x + size.x
+        } else {
+            screen_pos.x
+        };
+        // `:6974` — `screenPosition.Y + Next(screenHeight)`.
+        let start_y = screen_pos.y + rng.next_range(0, size.y as i32) as f32;
+        // `:6976-6979` — aim at the victim + the two ±5 px jitters.
+        let mut dx = x - start_x;
+        let mut dy = y - start_y;
+        dx += rng.next_range(-50, 51) as f32 * 0.1;
+        dy += rng.next_range(-50, 51) as f32 * 0.1;
+        // `:6980` — speed 24 toward the target.
+        let len = (dx * dx + dy * dy).sqrt();
+        let speed = 24.0 / len;
+        // `:3076` — `SetDefaults`' `scale = 1 + Next(30) * 0.01`.
+        let scale = crate::projectile_ai_style41::petal_spawn_scale(rng);
+        // `:6981` — `NewProjectile(..., 221, 36, 0, whoAmI)` centres the
+        // 20×20 petal box (`Projectile.cs:10876-10877`). The port has one
+        // local player, so the C# `base.whoAmI` folds to owner 0.
+        let (hw, hh) = proj_data(crate::projectile_ai_style41::FLOWER_PETAL)
+            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+        if let Some(s) = self.spawn_with_data_ai_owned(
+            crate::projectile_ai_style41::FLOWER_PETAL,
+            0,
+            start_x - hw,
+            start_y - hh,
+            dx * speed,
+            dy * speed,
+            36,
+            0.0,
+            0.0,
+            0.0,
+        ) {
+            self.slots[s].scale = scale;
+        }
+    }
+
     fn tag_on_hit(
         &mut self,
         slot: usize,
@@ -24218,6 +24421,13 @@ impl ProjectilePool {
         // `nPC.AddBuff(151, 30)`, draw-free.
         if self.slots[slot].kind == SOUL_DRAIN {
             npc.buffs.add_buff(151, 30);
+        }
+        // `:11490-11493` — the Queen Spider's BabySpider (379) Venom on hit:
+        // `AddBuff(70, 60 * Main.rand.Next(2, 5))`. H6-6: route through the
+        // existing `projectile_ai_style63::spider_status_npc` machine rather
+        // than duplicating the draw here (the module was previously dead).
+        if self.slots[slot].kind == BABY_SPIDER {
+            crate::projectile_ai_style63::spider_status_npc(npc, rng);
         }
         // W4-d12 F1 вЂ” `StatusNPC`'s explosion terms (`:11355-11366`): the
         // 612/953 Daybroken grants ride BOTH walks (the tick-1 boxed burst
@@ -28951,8 +29161,12 @@ impl ProjectilePool {
                 && npcs[idx].hp > 5
                 && !matches!(self.slots[slot].kind, 221 | 227 | 614 | 729 | 908 | 977)
             {
+                let (px, py) = npcs[idx].center();
                 if let Some(pl) = player.as_deref_mut() {
                     pl.on_hit_dodge_grant();
+                    // H6-5 — `Player.OnHit`'s `onHitPetal` arm
+                    // (`Player.cs:6964-6982`) runs with the victim centre.
+                    self.petal_on_hit(pl, px, py, rng);
                 }
             }
             // W4-g3 DOC-SWEEP — `Damage_PVE_Inner`'s type-317 arm
@@ -29485,6 +29699,8 @@ impl ProjectilePool {
                 // arms: the Cascade's 1125, the Kraken's 3× 1135, the Chik's
                 // 5× 1134 and the Eye-of-Cthulhu's homing 1130.
                 self.yoyo_on_hit(
+                    world,
+                    npcs,
                     slot,
                     idx as u16,
                     Vec2::new(ncx2, ncy2),
@@ -35972,6 +36188,18 @@ impl ProjectilePool {
                             if self.slots[i].kind == MUSHROOM_SPORE {
                                 crate::projectile_ai_spear::ai_spore(&mut self.slots[i]);
                             }
+                            self.slots[i].kill_step(world);
+                        }
+                        // H6-5 — aiStyle 41: the FlowerPetal (221),
+                        // `Projectile.cs:27784-27792` — the one-time frame
+                        // latch (`Next(3)`) then the X-velocity spin. The
+                        // row landed with H6-5; the producer is
+                        // `Player.OnHit`'s `onHitPetal` arm.
+                        41 => {
+                            crate::projectile_ai_style41::petal_step(
+                                &mut self.slots[i],
+                                rng,
+                            );
                             self.slots[i].kill_step(world);
                         }
                         // H2-7 — aiStyle 42/43: the CrystalLeaf 226 owns the
@@ -52681,8 +52909,10 @@ mod yoyo_tests {
     }
 
     /// The Cascade's 1125 spawn on every 2nd hit (`:13707-13747`): the shot,
-    /// the `ai1` floor at `208/200`, the damage x2, and the local immunity's
-    /// -1 sentinel on the hit NPC.
+    /// the damage x2, and the local immunity's -1 sentinel on the hit NPC.
+    /// The fixture has ONE NPC (the victim), so the `:13712-13728` scan
+    /// finds none, `num27` zeroes and the ai1 stays the 0.22..0.44 roll — the
+    /// pre-H5-2 port wrongly floored it at `208/200`.
     #[test]
     fn the_cascade_spawns_its_explosion_on_every_second_hit() {
         let (mut world, mut pool, mut npc, player) = on_hit_setup(CASCADE_YOYO);
@@ -52700,11 +52930,10 @@ mod yoyo_tests {
         let shot = &pool.slots()[idx];
         assert_eq!(shot.damage, 40, "the parent damage x2");
         assert!(
-            shot.ai[1] >= (208.0 / 200.0) - 1.0e-3,
-            "the ai1 floor: {}",
+            shot.ai[1] >= 0.22 - 1.0e-3 && shot.ai[1] <= 0.44 + 1.0e-3,
+            "no target => the 0.22..0.44 roll (no floor): {}",
             shot.ai[1]
         );
-        assert!(shot.ai[1] <= 1.5 + 1.0e-3, "the ai1 clamp");
         assert_eq!(local_immunity(&pool, idx, 0), -1, "the -1 sentinel");
     }
 
@@ -52784,6 +53013,274 @@ mod yoyo_tests {
             dash.vel.length()
         );
         assert_eq!(local_immunity(&pool, idx, 0), -1);
+    }
+
+    /// A ledger RNG for the yoyo on-hit draw counts (H5-2/3/4). Records the
+    /// `NextFloat` / `NextDouble` / `Next(min,max)` calls so a test can pin
+    /// the exact stream the C# arms consume. Constants: `next_float` 0.5,
+    /// `next_double` 0.5 (⇒ `NextFloatDirection == 0`), `next_range` `min`.
+    #[derive(Default)]
+    struct LedgerRng {
+        floats: usize,
+        doubles: usize,
+        ranges: Vec<(i32, i32)>,
+    }
+    impl tr_core::loot::DropRng for LedgerRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.5
+        }
+        fn next_double(&mut self) -> f64 {
+            self.doubles += 1;
+            0.5
+        }
+    }
+
+    fn npc_centre(npc: &Npc) -> Vec2 {
+        let (w, h) = npc.size();
+        Vec2::new(npc.x + w * 0.5, npc.y + h * 0.5)
+    }
+
+    /// H5-2 ledger — the Cascade with no second target draws exactly
+    /// `NextFloat` (angle) + `NextFloat` (ai1) + one `NextFloatDirection`
+    /// (`NextDouble`), and the launched heading is the FIXED `1.1` length
+    /// rotated by the zero jitter (constant 0.5 draws ⇒ jitter 0).
+    #[test]
+    fn h5_2_the_cascade_uses_the_fixed_1_1_heading_and_three_draws() {
+        let (world, mut pool, npc, mut player) = on_hit_setup(CASCADE_YOYO);
+        player.yoyo_hit_counter = 0; // the next hit fires
+        let mut ledger = LedgerRng::default();
+        pool.yoyo_on_hit(
+            &world,
+            std::slice::from_ref(&npc),
+            0,
+            0,
+            npc_centre(&npc),
+            Some(&mut player),
+            &mut ledger,
+        );
+        assert_eq!(ledger.floats, 2, "NextFloat(angle) + NextFloat(ai1)");
+        assert_eq!(ledger.doubles, 1, "NextFloatDirection (NextDouble)");
+        let shot = pool
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == CASCADE_EXPLOSION)
+            .expect("the 1125 spawned");
+        assert!(
+            (shot.vel.length() - 1.1).abs() < 1.0e-3,
+            "the fixed 1.1 heading: {}",
+            shot.vel.length()
+        );
+        assert!(
+            (shot.ai[1] - 0.33).abs() < 1.0e-4,
+            "0.22 + 0.22*0.5 (no target => no 208/200 floor): {}",
+            shot.ai[1]
+        );
+    }
+
+    /// H5-2/H5-4 witness — the C# LOS gate is
+    /// `nPC.noTileCollide || CanHitLine(...)` (`:13715`/`:13776`): a flyer
+    /// behind a solid wall is still a valid burst target, while a grounded
+    /// NPC behind the same wall is not. Pumpking (`noTileCollide`) vs Zombie
+    /// over identical geometry.
+    #[test]
+    fn h5_2_the_no_tile_collide_bypass_sees_through_walls() {
+        fn shot_x(target_kind: NpcKind) -> f32 {
+            let mut world = tr_core::World::new("ntc".into(), 64, 64);
+            // A solid wall at tile x=9 (pixels 144..160) between the yoyo
+            // centre (100,100) and the target centre (200,100).
+            for y in 0..=32 {
+                let i = world.index(9, y);
+                world.tiles[i] = Tile {
+                    kind: 1,
+                    ..Tile::default()
+                };
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            world.compute_chunks();
+            let mut pool = ProjectilePool::new();
+            pool.spawn_with_data_ai_owned(
+                CASCADE_YOYO,
+                0,
+                92.0,
+                92.0,
+                0.0,
+                0.0,
+                20,
+                4.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+            // The yoyo's own slot is the victim (`victimIndex == 0`), so the
+            // scan skips it.
+            let mut victim = Npc::new(NpcKind::Zombie, 92.0, 92.0, 1, 0.0);
+            victim.hp = 1000;
+            victim.max_hp = 1000;
+            let (tw, th) = target_kind.size();
+            let mut target = Npc::new(
+                target_kind,
+                200.0 - tw * 0.5,
+                100.0 - th * 0.5,
+                1,
+                0.0,
+            );
+            target.hp = 100_000;
+            target.max_hp = 100_000;
+            let npcs = [victim, target];
+            let mut player = crate::player::Player::spawn(&world);
+            player.yoyo_hit_counter = 0;
+            let mut ledger = LedgerRng::default();
+            pool.yoyo_on_hit(
+                &world,
+                &npcs,
+                0,
+                0,
+                Vec2::new(100.0, 100.0),
+                Some(&mut player),
+                &mut ledger,
+            );
+            pool.slots()
+                .iter()
+                .find(|p| p.active && p.kind == CASCADE_EXPLOSION)
+                .expect("the 1125 spawned")
+                .vel
+                .x
+        }
+        // Pumpking bypasses the line test → aims RIGHT at it.
+        assert!(
+            shot_x(NpcKind::Pumpking) > 0.5,
+            "the noTileCollide flyer is targeted through the wall"
+        );
+        // A grounded Zombie behind the same wall is LOS-blocked → the random
+        // `TAU * NextFloat()` angle (LedgerRng draws 0.5 ⇒ π ⇒ −x).
+        assert!(
+            shot_x(NpcKind::Zombie) < -0.5,
+            "a tile-colliding NPC behind the wall is not targeted"
+        );
+    }
+
+    /// H5-3 ledger — the Chik's five 1134 shards each spend the
+    /// `NextVector2Circular(8,8)` pair (two `NextFloat`) then the
+    /// `NextFloatDirection` jitter: 10 floats + 5 doubles. The constant 0.5
+    /// draws fix the radius at `8 * 0.5 = 4` (the old port used 8).
+    #[test]
+    fn h5_3_the_chik_shards_draw_next_vector2_circular_and_the_jitter() {
+        let (world, mut pool, npc, mut player) = on_hit_setup(CHIK_YOYO);
+        player.yoyo_hit_counter = 0;
+        let mut ledger = LedgerRng::default();
+        pool.yoyo_on_hit(
+            &world,
+            std::slice::from_ref(&npc),
+            0,
+            0,
+            npc_centre(&npc),
+            Some(&mut player),
+            &mut ledger,
+        );
+        assert_eq!(ledger.floats, 10, "two NextFloat per shard × 5");
+        assert_eq!(ledger.doubles, 5, "one NextFloatDirection per shard");
+        let shards: Vec<_> = pool
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == CRYSTAL_SHARD_MELEE)
+            .collect();
+        assert_eq!(shards.len(), 5, "the five shards");
+        for s in shards {
+            assert!(
+                (s.vel.length() - 4.0).abs() < 1.0e-3,
+                "NextVector2Circular radius 8 * 0.5: {}",
+                s.vel.length()
+            );
+        }
+    }
+
+    /// H5-4 ledger — the Eye of Cthulhu's 1130 with no second target spends
+    /// the same three draws and launches the FIXED 14-length heading; ai1 is
+    /// the 0.22..0.44 roll (no 80/200 floor), not the old hard-coded 0.4.
+    #[test]
+    fn h5_4_the_eye_dash_uses_the_fixed_14_heading_and_three_draws() {
+        let (world, mut pool, npc, mut player) = on_hit_setup(THE_EYE_OF_CTHULHU_YOYO);
+        player.yoyo_hit_counter = 0;
+        let mut ledger = LedgerRng::default();
+        pool.yoyo_on_hit(
+            &world,
+            std::slice::from_ref(&npc),
+            0,
+            0,
+            npc_centre(&npc),
+            Some(&mut player),
+            &mut ledger,
+        );
+        assert_eq!(ledger.floats, 2, "NextFloat(angle) + NextFloat(ai1)");
+        assert_eq!(ledger.doubles, 1, "NextFloatDirection");
+        let dash = pool
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == EYE_OF_CTHULHU_DASH)
+            .expect("the 1130 spawned");
+        assert!(
+            (dash.vel.length() - 14.0).abs() < 1.0e-3,
+            "the fixed 14 heading: {}",
+            dash.vel.length()
+        );
+        assert!(
+            (dash.ai[1] - 0.33).abs() < 1.0e-4,
+            "0.22 + 0.22*0.5 (no target => no 80/200 floor): {}",
+            dash.ai[1]
+        );
+        let idx = pool
+            .slots()
+            .iter()
+            .position(|p| p.active && p.kind == EYE_OF_CTHULHU_DASH)
+            .unwrap();
+        assert!(pool.slots()[idx].net_update, "`:13808` netUpdate");
+    }
+
+    /// H6-5 ledger — the `onHitPetal` producer's four draws in C# order:
+    /// `Next(screenHeight)`, two `Next(-50, 51)` jitters, then `SetDefaults`'
+    /// `Next(30)` scale. The spawn lands at the screen edge (the player faces
+    /// right ⇒ the left edge) aimed at the victim.
+    #[test]
+    fn h6_5_the_petal_producer_draws_screen_height_two_jitters_and_the_scale() {
+        let world = tr_core::World::new("h65".into(), 200, 200);
+        let mut pool = ProjectilePool::new();
+        // screen top-left (0, 0) with a 320×240 view.
+        pool.set_screen_view(Some((Vec2::new(160.0, 120.0), Vec2::new(320.0, 240.0))));
+        let mut player = crate::player::Player::spawn(&world);
+        player.on_hit_petal = true;
+        player.petal_timer = 0;
+        player.facing = 1;
+        let mut ledger = LedgerRng::default();
+        pool.petal_on_hit(&mut player, 200.0, 50.0, &mut ledger);
+        assert_eq!(
+            ledger.ranges,
+            vec![(0, 240), (-50, 51), (-50, 51), (0, 30)],
+            "the producer's four draws in C# order"
+        );
+        assert_eq!(player.petal_timer, 20, "`:6966`");
+        let petal = pool
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == crate::projectile_ai_style41::FLOWER_PETAL)
+            .expect("the 221 spawned");
+        // The left edge (facing right), y in [top, top+240); `NewProjectile`
+        // centres the 20×20 box, so the top-left is edge - 10.
+        assert!(
+            (petal.pos.x - (-10.0)).abs() < 1.0e-3,
+            "the left edge centred: {}",
+            petal.pos.x
+        );
+        assert!(
+            (petal.scale - 1.0).abs() < 1.0e-4,
+            "1 + Next(30)*0.01 with the constant-0 draw: {}",
+            petal.scale
+        );
+        assert_eq!(petal.damage, 36);
     }
 
     /// `AI_210_YoyoShots` (`Projectile.cs:36809-36900`): the fade-out

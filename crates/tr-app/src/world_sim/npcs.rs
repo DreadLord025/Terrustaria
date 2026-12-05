@@ -13666,6 +13666,32 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
     // on the one-NPC slice keeps the B-6b seam).
     spawn_tower_damage_bolts(app, std::slice::from_ref(npc));
     match npc.kind {
+        // `:79366-79375` - case 614: the ExplosiveBunny death spawns the
+        // 281 projectile at the NPC centre with `ai0 = -2`, 175 damage
+        // (0 for a statue spawn), `ai1 = releaseOwner + 1`, owner
+        // `Main.myPlayer`. H6-4: the port spawned nothing before, so a
+        // bought/statue explosive bunny simply vanished. The 281 row + the
+        // aiStyle-49 machine are already wired (H2-9).
+        NpcKind::ExplosiveBunny => {
+            let (cx, cy) = npc.center();
+            let damage = if npc.spawned_from_statue { 0 } else { 175 };
+            // `NewProjectile(base.Center, ...)` centres the 28×28 box
+            // (`Projectile.cs:10876-10877`).
+            let (hw, hh) = crate::projectile::proj_data(crate::projectile::CANNON_BUNNY)
+                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+            let _ = app.projectiles.spawn_with_data_ai_owned(
+                crate::projectile::CANNON_BUNNY,
+                app.local_id as u8,
+                cx - hw,
+                cy - hh,
+                0.0,
+                0.0,
+                damage,
+                0.0,
+                -2.0,
+                npc.release_owner as f32 + 1.0,
+            );
+        }
         // `:79210-79238` - the moon-event bosses (327/325/344/345/346):
         // each gated on its running event; `SetEventFlagCleared`'s
         // false->true edge arms the next lantern night for ids 5/20.
@@ -29275,6 +29301,46 @@ mod dw3_tests {
             after,
             "the kill path consumed exactly the NPCLoot sequence"
         );
+    }
+
+    /// H6-4 — `NPC.checkDead`'s case 614 (`NPC.cs:79366-79375`): the
+    /// ExplosiveBunny death spawns the 281 at the NPC centre (centred box)
+    /// with `ai0 = -2`, 175 damage and `ai1 = releaseOwner + 1`; the statue
+    /// form spawns 0 damage.
+    #[test]
+    fn h6_4_the_explosive_bunny_death_spawns_the_281_corpse() {
+        let mut a = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        a.world = crate::test_world_helpers::ground();
+        a.world.compute_column_surface();
+        let mut bunny = Npc::new(NpcKind::ExplosiveBunny, 40.0, 40.0, 1, 0.0);
+        bunny.release_owner = 7;
+        do_death_events_switch(&mut a, &bunny);
+        let p = a
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == crate::projectile::CANNON_BUNNY)
+            .expect("the 281 spawned on the 614 death");
+        assert_eq!(p.ai[0], -2.0);
+        assert_eq!(p.ai[1], 8.0, "releaseOwner + 1");
+        assert_eq!(p.damage, 175);
+        assert_eq!((p.w, p.h), (28.0, 28.0));
+        let (cx, cy) = bunny.center();
+        assert!((p.pos.x + p.w * 0.5 - cx).abs() < 1.0e-3);
+        assert!((p.pos.y + p.h * 0.5 - cy).abs() < 1.0e-3);
+
+        // The statue form: 0 damage.
+        let mut statue = Npc::new(NpcKind::ExplosiveBunny, 80.0, 40.0, 1, 0.0);
+        statue.spawned_from_statue = true;
+        do_death_events_switch(&mut a, &statue);
+        let s = a
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == crate::projectile::CANNON_BUNNY)
+            .nth(1)
+            .expect("the statue 281 spawned");
+        assert_eq!(s.damage, 0);
     }
 
     /// W4-f35 LOOT FINAL: `spawn_coins`' two g4c false stand-ins are LIVE —

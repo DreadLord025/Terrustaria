@@ -3219,3 +3219,4 @@ crates/tr-core/src/gore.rs|fn collision_sheet_size|J8-4 - gore sticky/907-909/sa
 crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Update Lighting.AddLight tail (type 16/17 channel tweaks, sheet-centre anchor) feeds EntityLights
 crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
 crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32
+crates/tr-app/src/projectile.rs|fn petal_on_hit|p1c - H5/H6 projectile tails (yoyo on-hit, FlowerPetal 221, ExplosiveBunny 281, BabySpider venom)
