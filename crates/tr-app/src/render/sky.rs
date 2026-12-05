@@ -1278,7 +1278,7 @@ fn draw_hallow_holy_pair(
     let screen_left = camera.x - screen.x * 0.5;
     let num17 = (0.0
         - ieee_remainder(screen_left * num11, num16 as f32)
-        - (num16 as f32 / 2.0)) as i32 as f32;
+        - (num16 / 2) as f32) as i32 as f32;
     // `:59472-59484`: (holy - threshold)/(max - threshold), clamped 0..0.5;
     // each RGB channel is the base byte times num18, the alpha additionally
     // ×0.8 (the base alpha is 255).
@@ -1450,6 +1450,9 @@ pub(crate) fn draw_sky(
     // drift (`Main.cs:59387`/`:59422`). Threaded from the live wind state.
     wind_speed_current: f32,
     day_rate: i32,
+    // `FocusHelper.AllowSkyMovement` (`FocusHelper.cs:11-25`): the cloud-bank
+    // drift only advances while the window is selected and the game unpaused.
+    allow_sky_movement: bool,
 ) {
     // `Background_0` is the game's own 48x1400 sky sheet: deep blue at the top,
     // pale near the horizon. `Main.cs:62036-62079` draws the WHOLE sheet at
@@ -1932,6 +1935,7 @@ pub(crate) fn draw_sky(
         graveyard,
         wind_speed_current,
         day_rate,
+        allow_sky_movement,
     );
 
     // `Main.cs:59626` `DrawRemainingDepth`: the shallowest entities (below the
@@ -2074,6 +2078,8 @@ pub(crate) fn draw_surface_bg(
     // drift (`Main.cs:59387`/`:59422`).
     wind_speed_current: f32,
     day_rate: i32,
+    // `FocusHelper.AllowSkyMovement`.
+    allow_sky_movement: bool,
 ) {
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5;
@@ -2241,7 +2247,7 @@ pub(crate) fn draw_surface_bg(
     // them to the surface of the camera's own column made the whole skyline jump
     // whenever the camera crossed a hill, so the horizon follows the world's average
     // surface (a constant) and moves only with the camera.
-    if mountains_block && storm > 0.01 {
+    if mountains_block && storm > 0.0 {
         // `cloudBG` layers: two storm cloud banks behind the mountains, fading in
         // with cloudAlpha. They keep the sky busy between the horizon and the zenith.
         //
@@ -2255,7 +2261,11 @@ pub(crate) fn draw_surface_bg(
         let day_rate = day_rate as f32;
         if let Some(t) = sky.storm_far {
             let num10 = t.w * 1.65;
-            bgx[0] += wind_speed_current * 0.09 * 9.0 * day_rate;
+            // `:59385-59388`: the advance is gated on AllowSkyMovement; the
+            // wrap below runs every frame.
+            if allow_sky_movement {
+                bgx[0] += wind_speed_current * 0.09 * 9.0 * day_rate;
+            }
             if bgx[0] > num10 {
                 bgx[0] -= num10;
             }
@@ -2279,7 +2289,10 @@ pub(crate) fn draw_surface_bg(
         }
         if let Some(t) = sky.storm_near {
             let num10 = t.w * 1.85;
-            bgx[1] += wind_speed_current * 0.12 * 9.0 * day_rate;
+            // `:59420-59423`: same AllowSkyMovement gate.
+            if allow_sky_movement {
+                bgx[1] += wind_speed_current * 0.12 * 9.0 * day_rate;
+            }
             if bgx[1] > num10 {
                 bgx[1] -= num10;
             }
@@ -2375,7 +2388,7 @@ pub(crate) fn draw_surface_bg(
         // `DrawSurfaceBG_BackMountainsStep1` desert row (`Main.cs:59847-59854`):
         // `Background_23` is skipped when `WorldGen.desertBG == 4` (the oasis
         // style brings its own far rows).
-        if far_desert > 0.0 && world.desert_bg_style != 4 {
+        if hills_visible && far_desert > 0.0 && world.desert_bg_style != 4 {
             if let Some(far) = sky.desert_far_mnt {
                 draw_bg_layer(
                     r,
@@ -2412,7 +2425,7 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        if far_snow > 0.0 {
+        if hills_visible && far_snow > 0.0 {
             if let Some(far) = sky.snow_far {
                 draw_bg_layer(
                     r,
@@ -2571,7 +2584,7 @@ pub(crate) fn draw_surface_bg(
         }
         // Step2's desert row skips `Background_22` for desertBG == 4
         // (`Main.cs:59903-59910`), like Step1's 23.
-        if far_desert > 0.0 && world.desert_bg_style != 4 {
+        if hills_visible && far_desert > 0.0 && world.desert_bg_style != 4 {
             if let Some(near) = sky.desert_near_mnt {
                 draw_bg_layer(
                     r,
@@ -2608,7 +2621,7 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        if far_ocean > 0.0 {
+        if hills_visible && far_ocean > 0.0 {
             if let Some(sea) = sky.ocean {
                 // `DrawSurfaceBG_DrawBackMountainsLayer(Main.oceanBG)`
                 // (`Main.cs:59916-59920`): the ocean sheet's `GetLayerYOffset`
@@ -2630,7 +2643,7 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        if far_snow > 0.0 {
+        if hills_visible && far_snow > 0.0 {
             if let Some(near) = sky.snow_near {
                 draw_bg_layer(
                     r,
@@ -2798,8 +2811,11 @@ pub(crate) fn draw_surface_bg(
             amb_pass.as_mut(),
             false,
         );
-        // `DrawSurfaceBG_DrawChangeOverlay(0)` (`Main.cs:59537`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[0]);
+        // `DrawSurfaceBG_DrawChangeOverlay(0)` (`Main.cs:59537`), gated like the
+        // row on `bgAlphaFrontLayer[l] > 0`.
+        if front_forest > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[0]);
+        }
 
         // `DrawSurfaceBG_Corrupt` (`Main.cs:61109-61218`). Row 1 is mirrored; the
         // `ids[0] == 56` nudge (`:61128`, `:61199`) applies to every row and reads
@@ -2836,7 +2852,9 @@ pub(crate) fn draw_surface_bg(
             false,
         );
         // `DrawSurfaceBG_DrawChangeOverlay(4)` (`Main.cs:59557`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[4]);
+        if bg_alpha_front[1] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[4]);
+        }
 
         // `DrawSurfaceBG_Desert` (`Main.cs:61019-61096`) on
         // `Main.desertBackgroundSet.Pure.Backgrounds`: rows gated on `id > 0`,
@@ -2869,7 +2887,9 @@ pub(crate) fn draw_surface_bg(
             false,
         );
         // `DrawSurfaceBG_DrawChangeOverlay(9)` (`Main.cs:59562`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[9]);
+        if front_desert > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[9]);
+        }
 
         // `DrawSurfaceBG_Jungle` (`Main.cs:60928-61017`): `GetLayerYOffset`
         // (`:59740`) applies to every row, plus the per-row `59/60/61` nudges.
@@ -2914,7 +2934,9 @@ pub(crate) fn draw_surface_bg(
         );
         // `DrawSurfaceBG_DrawChangeOverlay(5)` (`Main.cs:59567`), then the
         // `l == 4` only-overlay arm (`Main.cs:59569-59572`, area 10).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[5]);
+        if bg_alpha_front[3] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[5]);
+        }
         if bg_alpha_front[4] > 0.0 {
             draw_change_overlay(r, camera, zoom, screen, flash_power[10]);
         }
@@ -3019,7 +3041,9 @@ pub(crate) fn draw_surface_bg(
             false,
         );
         // `DrawSurfaceBG_DrawChangeOverlay(7)` (`Main.cs:59581`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[7]);
+        if bg_alpha_front[6] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[7]);
+        }
 
         // `DrawSurfaceBG_Snow` (`Main.cs:60302-60383`) on `Main.snowBG`: rows
         // gated on `id >= 0` (styles 2/3/4 are all -1 — the mountains carry
@@ -3058,7 +3082,9 @@ pub(crate) fn draw_surface_bg(
             false,
         );
         // `DrawSurfaceBG_DrawChangeOverlay(6)` (`Main.cs:59586`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[6]);
+        if front_snow > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[6]);
+        }
 
         // `DrawSurfaceBG_Crimson` (`Main.cs:60189-60300`): rows gated on
         // `id > -1`. Row 0 nudges for 105/174; row 2 shifts `175` left by 1000,
@@ -3108,7 +3134,9 @@ pub(crate) fn draw_surface_bg(
             false,
         );
         // `DrawSurfaceBG_DrawChangeOverlay(8)` (`Main.cs:59591`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[8]);
+        if bg_alpha_front[8] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[8]);
+        }
 
         // `DrawSurfaceBG_Mushroom` (`Main.cs:59986-60187`): the only chain that
         // recolours each row. `num5` is a fresh `Main.rand.Next(28, 42)` per row
@@ -3156,7 +3184,9 @@ pub(crate) fn draw_surface_bg(
             true,
         );
         // `DrawSurfaceBG_DrawChangeOverlay(11)` (`Main.cs:59596`).
-        draw_change_overlay(r, camera, zoom, screen, flash_power[11]);
+        if bg_alpha_front[9] > 0.0 {
+            draw_change_overlay(r, camera, zoom, screen, flash_power[11]);
+        }
 
         // W4-g70: `DrawSurfaceBG_Forest` for tree sets 2-4 — the `l` loop's
         // 10/11/12 arms (`Main.cs:59539-59553`), which run AFTER mushroom
@@ -3165,13 +3195,14 @@ pub(crate) fn draw_surface_bg(
         for n in 1..4 {
             let ids = world.forest_bg(n).1;
             let rows = forest_layers(ids, sky.forest_sets[n], hack, frame_173);
+            let alpha = bg_alpha_front[forest_far_slot(n)];
             draw_front_trees(
                 r,
                 camera,
                 zoom,
                 screen,
                 &rows,
-                bg_alpha_front[forest_far_slot(n)],
+                alpha,
                 magic,
                 sc_adj,
                 tint,
@@ -3179,7 +3210,9 @@ pub(crate) fn draw_surface_bg(
                 amb_pass.as_mut(),
                 false,
             );
-            draw_change_overlay(r, camera, zoom, screen, flash_power[n]);
+            if alpha > 0.0 {
+                draw_change_overlay(r, camera, zoom, screen, flash_power[n]);
+            }
         }
     }
     horizon_layer(r, 3); // `:59601` — after the front-layer loop
@@ -4034,6 +4067,52 @@ mod j5_sky_fix_tests {
         assert_eq!(drawers[0].1, 0);
         assert_eq!(drawers[7].1, 12);
         assert_eq!(drawers[12].1, 4);
+    }
+
+    /// J5-10 P1: `Main.DrawSurfaceBG`'s cloud-bank `bgStartX` includes the
+    /// extra `- num10` (`Main.cs:59403/59438`), so the first tile is never
+    /// right of `x=0` even when `cloudBGX` is at its positive wrap edge
+    /// (`FocusHelper`-driven wind). The pre-fix formula (no `- num10`) could
+    /// start at `+num10`, leaving a hole at the left edge; this pins the fix.
+    #[test]
+    fn storm_cloud_start_never_uncovers_the_left_edge() {
+        let num10 = 169.0f32;
+        let mut old_can_start_positive = false;
+        // `IEEERemainder` phase spans [-num10/2, num10/2]; `cloudBGX` wraps
+        // to [-num10, num10] and is int-truncated before the add.
+        for i in -8..=8 {
+            let phase = i as f32 / 8.0 * (num10 * 0.5);
+            for shift in [
+                -num10,
+                -num10 * 0.5,
+                -1.0,
+                0.0,
+                1.0,
+                num10 * 0.5,
+                num10,
+            ] {
+                let shift = shift as i32 as f32;
+                let start = crate::render::bg::cloud_bg_start(phase, num10, shift);
+                assert!(
+                    start <= 0.0,
+                    "left edge uncovered: start={start} phase={phase} shift={shift}"
+                );
+                assert!(
+                    start + 4.0 * num10 > 0.0,
+                    "no tile reaches x=0: start={start} phase={phase} shift={shift}"
+                );
+                // The pre-fix expression (missing the extra `- num10`) is the
+                // bug the reviewer flagged.
+                let old = (-ieee_remainder(phase, num10) - num10 / 2.0) as i32 as f32 + shift;
+                if old > 0.0 {
+                    old_can_start_positive = true;
+                }
+            }
+        }
+        assert!(
+            old_can_start_positive,
+            "the pre-fix formula must be able to start right of x=0"
+        );
     }
 
     /// The honest fallback: with none of the new sheets packed, every optional

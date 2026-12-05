@@ -2093,9 +2093,21 @@ pub(crate) fn draw_bg_layer(
     );
 }
 
+/// `Main.DrawSurfaceBG`'s cloud-bank start X (`Main.cs:59403`/`:59438`):
+/// `(int)(0 - IEEERemainder(phase, num10) - num10/2 - num10)` plus
+/// `(int)cloudBGX`. `num10` is the FLOAT `backgroundWidth * bgScale`; the
+/// whole sum truncates to int once, exactly like the C#. The extra `- num10`
+/// guarantees `start <= 0` for every `cloudBGX` in `[-num10, num10]` (the
+/// wrap range), so the left edge is always covered.
+pub(crate) fn cloud_bg_start(phase: f32, num10: f32, x_shift: f32) -> f32 {
+    (0.0 - ieee_remainder(phase, num10) - num10 / 2.0 - num10) as i32 as f32 + x_shift
+}
+
 /// `Main.DrawSurfaceBG`'s cloud banks only: `bgStartX += (int)Main.cloudBGX[i]`
 /// (`Main.cs:59404`/`:59439`) shifts the tiled phase by the per-frame
-/// wind-driven counter the C# keeps in the static `Main.cloudBGX[2]`.
+/// wind-driven counter the C# keeps in the static `Main.cloudBGX[2]`. Unlike
+/// `DrawSurfaceBG_DrawBackMountainsLayer`, the cloud banks phase against the
+/// FLOAT `num10 = backgroundWidth * bgScale` and advance by that float.
 pub(crate) fn draw_bg_layer_shifted(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -2110,9 +2122,31 @@ pub(crate) fn draw_bg_layer_shifted(
     alpha: f32,
     x_shift: f32,
 ) {
-    draw_tiled(
-        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, 0,
-    );
+    let num10 = tex.w * scale;
+    let sh = tex.h * scale;
+    if num10 <= 0.0 {
+        return;
+    }
+    let uv = if flip {
+        [tex.uv[2], tex.uv[1], tex.uv[0], tex.uv[3]]
+    } else {
+        tex.uv
+    };
+    let screen_left = camera.x - screen.x * 0.5;
+    let mut x = cloud_bg_start(screen_left * parallax, num10, x_shift);
+    while x < screen.x {
+        push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [x, top],
+            [num10, sh],
+            uv,
+            [tint[0], tint[1], tint[2], alpha],
+        );
+        x += num10;
+    }
 }
 
 /// The tiling loop of `DrawSurfaceBG_DrawBackMountainsLayer` /

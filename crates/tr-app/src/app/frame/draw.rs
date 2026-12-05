@@ -2414,6 +2414,9 @@ impl App {
                         anim_time % 3600.0,
                         wind.speed_current,
                         world.day_rate(),
+                        // `FocusHelper.AllowSkyMovement` = IsSelectedApplication
+                        // && !gamePaused (`FocusHelper.cs:11-25`).
+                        self.window_focused && !self.game_paused,
                     );
                     // `Main.cs:62217`: `ScreenDarkness.DrawBack` sits right after
                     // `Overlays.Scene.Draw(Background)`.

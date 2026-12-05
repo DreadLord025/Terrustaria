@@ -2575,10 +2575,12 @@ threshold 125 / max 600 capped at 0.5), the Step1/2 evil (`24`/`25`), crimson
 front loop -180 more) instead of the hardcoded `-150`. The surface chains are
 gated by `ShouldDrawSurfaceBackground` + the `!drunkWorldGen` outer test, the
 storm banks multiply their alpha by `ProcessCloudAlpha()*atmo` and drift their
-tiled phase with the wind-driven `cloudBGX` static, and the capture background
-tint runs the full `sky_color::set_back_color` chain with the capture biome's
-tile-colour influences (`Main.cs:56709-56722`) instead of the retired
-`color_of_the_skies` duplicate. J5-11 (per-vertex 9-slice/4-slice cave-cell
+tiled phase with the wind-driven `cloudBGX` static (advance gated on
+`FocusHelper.AllowSkyMovement`, exact `- num10` start), and the capture
+background tint runs the full `sky_color::set_back_color` chain with the
+capture biome's tile-colour influences plus the live graveyard/eclipse/rain
+inputs and the forced `SceneMetrics.HolyTileCount` (`Main.cs:56682-56683`,
+`:56709-56722`) instead of the retired `color_of_the_skies` duplicate. J5-11 (per-vertex 9-slice/4-slice cave-cell
 lighting) remains the documented flat-colour deviation below.
 
 **The sky chain (W4-g70 lane 8).** The doc-sweep's background/sky lane ported the
@@ -14428,8 +14430,7 @@ Deviations, all deliberate:
   `RollLuck(15)` target scan), the invasion `invasionX` walk
   (`Main.cs:64366-64396`, M4-EVENT-1), the luck decay timers (`Player.cs:18107`
   coinLuck, `:18840` ladyBugLuckTimeLeft, `:29172` brokenMirrorBadLuckTime вЂ”
-  M2-BUFF-6), the cloud entities + the `cloudBGX` drift (`Cloud.cs:391-411`,
-  `Main.cs:59360-59422`), the `updateCloudLayer` trigger (`Main.cs:13174-13230`),
+  M2-BUFF-6), the `updateCloudLayer` trigger (`Main.cs:13174-13230`),
   the slime-rain rolls (`Main.cs:64925-64949`, M4 events), the travel/homeless rolls
   (`Main.cs:65017-65060`), the tax timer (`Main.cs:64997-65000`), the bucket fill
   (`WorldItem.cs:548-571`), the Deerclops rain-night spawn arm (`Main.cs:65123`,
