@@ -73509,7 +73509,8 @@ assert). Behaviour change is dualDungeons-only; classic worlds untouched.
   !SecretSeed.surfaceIsInSpace.Enabled`; a gated world skips their draws
   whole (not just the placement).
 - The remix branch (`:13189-13396`): `remix_band_table` - the same band
-  order/densities/strength tables with three deltas: the silver deep band
+  order/densities/strength tables with deltas: the shallow silver band
+  (`:13301`) runs `[rockLayer-100, maxTilesY-250)`, the silver deep band
   (`:13317`) and gold deep band (`:13333`) run
   `[worldSurface, rockLayer)` instead of `[rockLayerLow, maxTilesY)`, and
   the closing evil band densifies to `4.25E-05` on the same shallow window
@@ -73520,7 +73521,10 @@ assert). Behaviour change is dualDungeons-only; classic worlds untouched.
   skyblock generator).
 - `:12170-12175`: the remix seed triples groups 1-3's counts
   (`num *= 3; num2 *= 3; num3 *= 3`); group 4's `num7` (`:12232`) and
-  group 5's Caverer count are NOT tripled. Group 5 stays deferred (digTunnel).
+  group 5's Caverer count are NOT tripled.
+- `a-caves-p1`: group 5 lands — `(int)(5*maxTilesX/4200)` `Caverer` calls
+  (`:12251-12268`) on `[340, maxTilesX-340)` × `[rockLayer, maxTilesY-400)`,
+  with `digTunnel` (`:79138-79201`) and both `Caverer` arms (`:79043-79136`).
 ### RNG-order contract (S1-A-10)
 Streams: the ore pass draws `streams.rng` (the shared contract stream),
 SurfaceCaves its own `pass_rng("Surface Caves")`. Draw order: unchanged for
@@ -73530,16 +73534,16 @@ pruning fix needs the dualDungeons micro-seed. A drunk world adds one
 loops' quads+runner ledgers before the closing evil band; a remix world
 changes only band windows/densities (same draw shapes) plus tripled
 SurfaceCaves groups; noSurface/surfaceIsInSpace REMOVE the sky bands' draws.
-Both classic hash pins (`SEED42_512`/`DEFAULT_WORLD`) therefore stay;
-the affected seeds' hashes move by design and ride a==b witnesses
+Both classic hash pins (`SEED42_512`/`DEFAULT_WORLD`) were re-pinned by
+`a-caves-p1` (1689874803 / 3804922150) because the faithful `Tunnels` pass
+and the removed duplicate gem/hellstone tails move the default world; the
+special-seed branches' hashes move by design and ride a==b witnesses
 (`w4_d107_*` in caves.rs, `w4_d107_the_affected_seeds_are_deterministic`
 in worldgen/mod.rs - six affected seeds, full-world hash a==b + differs from
-the seed-matched classic control; measured values eprintln'd for the gate's
-optional per-seed constant pins).
-Deferred (unchanged): the skyblock generator, group 5 Caverer, the
-`ore_blob` gem/hellstone shape tails (no seed arms in the C# bands), the
-dualDungeons world content itself (the second dungeon), and the genRand
-interleave (A1-gated, S1-K-1's open half).
+the seed-matched classic control).
+Deferred (unchanged): the skyblock generator, the dualDungeons world content
+itself (the second dungeon), and the genRand interleave (A1-gated, S1-K-1's
+open half).
 ## W4-d47 FindFrame mid-band slice 2 (code-only mode, task/W4-d47-findframe-mid-2, 2026-11-20)
 `crates/tr-app/src/npc_findframe_mid2.rs` ports the SECOND 12 missing
 `NPC.FindFrame` case ids of the 150-350 band (the wave census's `ff_missing`
