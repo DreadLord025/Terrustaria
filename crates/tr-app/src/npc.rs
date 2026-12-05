@@ -6630,12 +6630,15 @@ impl Npc {
                 NpcKind::Hellbat => 1.1,
                 // 70 Spike Ball 1.5 (`NPC.cs:9713`).
                 NpcKind::SpikeBall => 1.5,
-                // 26/27/28/111 goblin army 0.9/0.95/1.1/0.95
-                // (`NPC.cs:15644`/`:15658`/`:15672`/`:15719`).
-                NpcKind::GoblinThief => 0.9,
-                NpcKind::GoblinWarrior => 0.95,
-                NpcKind::GoblinArcher => 1.1,
-                NpcKind::GoblinSummoner => 0.95,
+                // Goblin army by VANILLA type (`NPCID.cs:10729-10735`):
+                // Peon 26 0.9, Thief 27 0.95, Warrior 28 1.1, Archer 111
+                // 0.95 (`NPC.cs:15644-15686`/`:15714-15727`), Summoner 471
+                // writes no row (`:15728` -> the 1f head default).
+                NpcKind::GoblinPeon => 0.9,
+                NpcKind::GoblinThief => 0.95,
+                NpcKind::GoblinWarrior => 1.1,
+                NpcKind::GoblinArcher => 0.95,
+                NpcKind::GoblinSummoner => 1.0,
                 // 141 Toxic Sludge 1.1 (`NPC.cs:10776`).
                 NpcKind::ToxicSludge => 1.1,
                 // 151 Lavabat 1.15 (`NPC.cs:10914`).
@@ -8377,9 +8380,10 @@ impl Npc {
             // W4-f18 batch 4 вЂ” `if (this.aiStyle == 1)` (`NPC.cs:19819-
             // 19823` в†’ `AI_001_Slimes`, `:60341-61723`): the Grasshopper
             // 377 rides the faithful `npc_ai_slime::ai_001_slimes` (the
-            // 377 flee/friendly-latch/ceiling-clamp rows). The slime kinds
-            // keep their live `update_slime` stand-in until the full slime
-            // wiring lands вЂ” the kind guard keeps this arm scoped.
+            // 377 flee/friendly-latch/ceiling-clamp rows). I6-1 moved the
+            // ten live slime kinds onto the same `ai_001_slimes` machine
+            // through the `1 =>` arm below; this conditional arm only keeps
+            // the 377-specific wrapper (the old stand-in is off the axis).
             1 if self.kind == NpcKind::Grasshopper => {
                 self.ai_001_grasshopper(world, player, rng);
             }
@@ -13349,7 +13353,7 @@ impl Npc {
             | NpcKind::IceSlime
             | NpcKind::Crimslime
             | NpcKind::SpikedIceSlime
-            | NpcKind::UmbrellaSlime => self.update_slime(world, player, dt),
+            | NpcKind::UmbrellaSlime => self.ai_001_slime_family(world, player, rng),
             // W4-b2b: the seven eye kinds' aiStyle 2 rides the style axis
             // above (`ai_002_eye_family` в†’ `npc_ai_eye::floating_eye_ai`);
             // `ai_style()` maps them unconditionally, so the fallthrough
@@ -13967,7 +13971,7 @@ impl Npc {
             // the port's aiStyle-1 hop stand-in (the d40 routing вЂ” the
             // 377/446 per-type arms `NPC.cs:61080`/`:61440`/`:61588`/
             // `:61684` are the documented remainder, ANALYSIS).
-            NpcKind::GoldGrasshopper => self.update_slime(world, player, dt),
+            NpcKind::GoldGrasshopper => self.ai_001_slime_family(world, player, rng),
             // W4-d24 axis census: the fish trio (aiStyle 16) rides the
             // style axis above (`16 => update_swimmer`) вЂ” this arm is
             // unreachable through `update_rng` (the S1-D-2 axis precedent).
@@ -19441,87 +19445,6 @@ impl Npc {
             // E8 merge: the c10 GoldGrasshopper/GoldMouse find_frame dups
             // dropped - c9's case-446/447 arms above own them.
             _ => {}
-        }
-    }
-
-    fn update_slime(&mut self, world: &World, player: &mut Player, _dt: f32) {
-        // S1-D-3ff: the wave-A slimes ride this machine on their OWN
-        // `SetDefaults` boxes (the C# arm reads `base.width/height`).
-        // `kind.size()` — NOT `self.size()` — keeps the base Slime's
-        // unscaled 24x18 box (the variant scale rides the draw only).
-        let (w, h) = self.kind.size();
-        let (pcx, _) = player.center();
-        let (cx, _) = self.center();
-        self.hop_timer -= 1.0 / 60.0;
-        let near = (pcx - cx).abs() < 60.0 * TILE_PX;
-        if self.on_ground && self.hop_timer <= 0.0 && near {
-            self.facing = if pcx >= cx { 1 } else { -1 };
-            self.sprite_dir = self.facing;
-            self.vx = self.facing as f32 * 1.4;
-            self.vy = -4.2;
-            self.on_ground = false;
-            self.hop_timer = 1.0 + (self.anim * 7.0).sin().abs() * 0.5;
-        }
-        // `NPC.UpdateNPC_Gravity`: water lowers gravity and the fall cap.
-        let wet = is_wet(world, self.x, self.y, w, h);
-        if wet {
-            self.vy = (self.vy + 0.2).min(7.0);
-        } else {
-            self.vy = (self.vy + GRAVITY).min(MAX_FALL);
-        }
-
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = -self.vx * 0.4;
-        }
-        let ny = self.y + self.vy;
-        let mut collide_y = false;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.vx *= 0.6;
-            collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            collide_y = true;
-        }
-        // `AI_001_Slimes` water tail: pushed up every tick, with a small bounce when
-        // it touches the floor or the surface, so slimes bob at the water line.
-        if wet {
-            if collide_y {
-                self.vy = -2.0;
-            }
-            if self.vy < 0.0 && self.wet_x == self.x {
-                self.facing = -self.facing;
-                self.sprite_dir = self.facing;
-                self.hop_timer = 200.0 / 60.0;
-            }
-            if self.vy > 0.0 {
-                self.wet_x = self.x;
-            }
-            if self.vy > 2.0 {
-                self.vy *= 0.9;
-            }
-            self.vy -= 0.5;
-            if self.vy < -4.0 {
-                self.vy = -4.0;
-            }
-        }
-        if self.vx != 0.0 {
-            self.facing = if self.vx > 0.0 { 1 } else { -1 };
-            self.sprite_dir = self.facing;
-        }
-        if self.y > world.height as f32 * TILE_PX + 200.0 {
-            self.hp = 0;
         }
     }
 

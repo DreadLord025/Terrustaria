@@ -5727,7 +5727,7 @@ impl NpcKind {
                 | NpcKind::BoundTownSlimePurple
                 | NpcKind::WaterBoltMimic
                 // The audit's named rows whose `cs_id` rides the bestiary
-                // fallback (34/175/175) — kept explicit here.
+                // `noTileCollide` rows (34/175) — kept explicit here.
                 | NpcKind::CursedSkull
                 | NpcKind::AngryTrapper
         )
@@ -5741,10 +5741,10 @@ impl NpcKind {
     /// Archers, 438 CultistDevote, 534 DemonTaxCollector, the DD2 band
     /// 548/549 + 551-578 minus 550 (the Bartender is town — no row),
     /// 620 GoblinShark, 653/654/655 the hell critters, 657 QueenSlime,
-    /// 661 EmpressButterfly, 662 PirateGhost, 690 StatueMimic. The 33
-    /// ported kinds below; the 16 unported ids (62/151/156/379/380/438/
-    /// 534/578/620/653/654/655/657/661/662/690) land with their kinds.
-    /// `Collision_LavaCollision`'s strike/buff gate reads it
+    /// 661 EmpressButterfly, 662 PirateGhost, 690 StatueMimic. Every ported
+    /// kind with a `lavaImmune = true` row is listed below (the I4-3 tail
+    /// filled 62/151/156/379/380/438/534/578/620/653/654/655/657/661/662/
+    /// 690). `Collision_LavaCollision`'s strike/buff gate reads it
     /// (`NPC.cs:93325`). The LIVE writes (the FairyCritter's per-state
     /// flips `:48091`/`:48114`/`:48155`, Plantera's phase-2 `:60715`)
     /// are not modelled — the `SetDefaults` row stands (the
@@ -7106,12 +7106,13 @@ impl NpcKind {
             // 1f default scale — the ladder applies it).
             NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => 1.0,
             NpcKind::ArmedZombie => 1.0,
-            NpcKind::MossZombie => 0.85,
+            // I4-4 — `NPC.cs:17696-17708` (691 MossZombie),
+            // `:17134-17146` (632 MaggotZombie) and `:17175-17187` (635
+            // SporeSkeleton) write NO `this.scale` row: the SetDefaults head
+            // default is 1.0 (the old 0.85/0.8/1.5 values were a draw bug).
             // I4-4 — 631 Rock Golem `scale = 1.1f` (`NPC.cs:17124`);
             // 36x48 -> 39x52 (the old 0.9 came from a different row).
             NpcKind::RockGolem => 1.1,
-            NpcKind::MaggotZombie => 0.8,
-            NpcKind::SporeSkeleton => 1.5,
             _ => return None,
         })
     }
@@ -7234,9 +7235,8 @@ impl NpcKind {
             // `SetDefaults` case 35 (`NPC.cs:9168`): 80x102.
             NpcKind::SkeletronHead => (80.0, 102.0),
             // `SetDefaults` case 113 (`NPC.cs:10344`): the unscaled base is
-            // 100x100; the `scale = 1.2` row scales it to 120 at spawn
-            // (`NPC.cs:17810-17811`, I4-4). The spawn-time size override
-            // applies the scale — keep the base here.
+            // 100x100; the `scale = 1.2` row is baked in by the
+            // `size()` table (`NPC.cs:17810-17811`, I4-4).
             NpcKind::WallOfFlesh => (120.0, 120.0),
             // `SetDefaults` case 134 (`NPC.cs:10659-10676`): the unscaled
             // 38x38 base; the 1.25 scale truncates to 47x47 (I4-4/I4-8).
@@ -7265,12 +7265,16 @@ impl NpcKind {
             // `SetDefaults` case 267 (`NPC.cs:12458`): 30x30.
             NpcKind::Creeper => (30.0, 30.0),
             // The goblins: 18x38 (`NPC.cs`'s cases 26/27/28/111/29/471).
-            // I4-4 — the goblin army's scale rows (`NPC.cs:15646`/`:15660`/
-            // `:15674`/`:15719`): 18x38 -> 16x34 / 17x36 / 19x41 / 17x36.
-            NpcKind::GoblinThief => (16.0, 34.0),
-            NpcKind::GoblinWarrior | NpcKind::GoblinSummoner => (17.0, 36.0),
-            NpcKind::GoblinArcher => (19.0, 41.0),
-            NpcKind::GoblinPeon => (18.0, 38.0),
+            // I4-4 — the goblin army's scale rows, keyed by VANILLA type
+            // (`NPC.cs:15644-15686` 26/27/28, `:15714-15727` 111,
+            // `:15728` 471): Peon 26 0.9 -> 16x34, Thief 27 0.95 -> 17x36,
+            // Warrior 28 1.1 -> 19x41, Archer 111 0.95 -> 17x36,
+            // Summoner 471 1.0 -> 18x38.
+            NpcKind::GoblinPeon => (16.0, 34.0),
+            NpcKind::GoblinThief => (17.0, 36.0),
+            NpcKind::GoblinWarrior => (19.0, 41.0),
+            NpcKind::GoblinArcher => (17.0, 36.0),
+            NpcKind::GoblinSummoner => (18.0, 38.0),
             // The frost trio: 26x40 (`NPC.cs`'s cases 143/144/145).
             NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => (26.0, 40.0),
             // The martians: 18x40 (`NPC.cs`'s cases 383/385/386/389) + the walker's 34x110.
@@ -7439,13 +7443,10 @@ impl NpcKind {
             NpcKind::BeeSmall => (8.0, 8.0),
             // The casters: `SetDefaults` case 29 is 18x38, the cases
             // 45/32/24 18x40 (`NPC.cs:8951`/`:9322`/`:9121`/`:9078`).
-            // The goblins: 18x38 (`NPC.cs`'s cases 26/27/28/29/111/471).
-            NpcKind::GoblinThief
-            | NpcKind::GoblinWarrior
-            | NpcKind::GoblinArcher
-            | NpcKind::GoblinPeon
-            | NpcKind::GoblinSummoner
-            | NpcKind::GoblinSorcerer => (18.0, 38.0),
+            // The Goblin Sorcerer 29: 18x38 (`NPC.cs`'s case 29). The other
+            // five goblins are the per-type scaled rows near the top of
+            // `size()` (the old grouped duplicate here was dead).
+            NpcKind::GoblinSorcerer => (18.0, 38.0),
             NpcKind::Tim => (18.0, 40.0),
             NpcKind::DarkCaster => (18.0, 40.0),
             NpcKind::FireImp => (18.0, 40.0),
@@ -7704,7 +7705,8 @@ impl NpcKind {
             NpcKind::VileSpit => (14.0, 14.0),
             NpcKind::TheHungryII => (30.0, 32.0),
             NpcKind::ChaosElemental => (18.0, 40.0),
-            NpcKind::Slimer => (40.0, 30.0),
+            // (The effective Slimer row is the earlier 44x33 arm; the old
+            // duplicate here contradicted it — review P2.)
             // W4-d35 (G): the 122/137/140 SetDefaults boxes.
             NpcKind::Gastropod => (20.0, 20.0),
             NpcKind::IlluminantBat => (26.0, 20.0),
@@ -8126,7 +8128,7 @@ impl NpcKind {
             NpcKind::PalworldFoxsparksDistressed => (18.0, 18.0),
             NpcKind::OwlMimic => (18.0, 34.0),
             NpcKind::StatueMimic => (28.0, 38.0),
-            NpcKind::MossZombie => (15.0, 34.0),
+            NpcKind::MossZombie => (18.0, 40.0),
             NpcKind::Orca => (120.0, 34.0),
             NpcKind::BoundTownSlimeOld => (30.0, 28.0),
             NpcKind::BoundTownSlimePurple => (20.0, 20.0),
@@ -8163,8 +8165,8 @@ impl NpcKind {
             NpcKind::GemSquirrelTopaz => (18.0, 20.0),
             NpcKind::GemSquirrelSapphire => (18.0, 20.0),
             NpcKind::RockGolem => (39.0, 52.0),
-            NpcKind::MaggotZombie => (14.0, 32.0),
-            NpcKind::SporeSkeleton => (27.0, 60.0),
+            NpcKind::MaggotZombie => (18.0, 40.0),
+            NpcKind::SporeSkeleton => (18.0, 40.0),
             NpcKind::HallowBoss => (100.0, 100.0),
             // W4-d36 census batch 0 (`NPC.cs:10778-10779`/`:10863-10864`/
             // `:10875-10876`/`:10933-10934`/`:10948-10949`).
@@ -12170,6 +12172,33 @@ pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
 /// `NPC.SetDefaults(int netID)`'s resolution of a modern record
 /// (`LoadNPCs:2896`): the vanilla net id maps to the kind through the same
 /// table the bestiary credits from. `None` for an id the port does not model.
+/// The vanilla-type → kind map behind [`kind_from_net_id`]: one O(1) table
+/// built once from every ported kind's `cs_id` AND its `WIRE_IDS` vanilla
+/// type (the latter carries the folded segment families whose `cs_id`
+/// folds onto the head). First insertion wins; both id spaces are disjoint
+/// apart from the intended head/fold pairs.
+fn net_kind_map() -> &'static std::collections::HashMap<i32, NpcKind> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<i32, NpcKind>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for v in 0..=u16::MAX {
+            let Some(kind) = NpcKind::from_u16(v) else {
+                continue;
+            };
+            let id = kind.cs_id() as i32;
+            if id > 0 && id != u16::MAX as i32 {
+                map.entry(id).or_insert(kind);
+            }
+            let wire = wire_net_id(kind) as i32;
+            if wire > 0 && wire < PORT_WIRE_BASE as i32 {
+                map.entry(wire).or_insert(kind);
+            }
+        }
+        map
+    })
+}
+
 pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
     // `NPCID.EmpressButterfly` (661, `NPCID.cs:11999`) IS the Prismatic
     // Lacewing (`NPC.cs:17351-17366`). Two port kinds share that vanilla
@@ -12186,20 +12215,17 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         .map(|e| (e.kind, e.variant.unwrap_or(SlimeVariant::Blue)))
         // I4-7 — `NPC.SetDefaults(int netID)` keys on the vanilla
         // `NPC.type`, but not every ported kind owns a bestiary row: the
-        // hand `cs_id` table carries the type for the rest. Resolve through
-        // it BEFORE the port-local `to_u16` protocol space (148 is Penguin,
+        // hand `cs_id` table (and the `WIRE_IDS` vanilla id of the folded
+        // segment families) carries it. Resolve through the static map
+        // BEFORE the port-local `to_u16` protocol space (148 is Penguin,
         // not the protocol id 148 = LeechTail; 196 is Nymph, not
-        // SpikedIceSlime, ...). `cs_id` is O(1) for every hand row, so the
-        // 16-bit scan is cheap.
+        // SpikedIceSlime, ...). The map also decodes the folded bodies
+        // (`kind_from_net_id(96)` is the Digger body, not the protocol id
+        // 96 = DD2GoblinT2).
         .or_else(|| {
-            if !(1..=u16::MAX as i32).contains(&net_id) {
-                return None;
-            }
-            (0..=u16::MAX)
-                .find_map(|v| {
-                    NpcKind::from_u16(v)
-                        .filter(|k| k.cs_id() as i32 == net_id)
-                })
+            net_kind_map()
+                .get(&net_id)
+                .copied()
                 .map(|kind| (kind, SlimeVariant::Blue))
         })
         // The modern net records whose bestiary row has not landed still
@@ -12550,6 +12576,80 @@ mod i4_tail_tests {
         for (kind, want) in cases {
             let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             assert_eq!(n.size(), want, "{kind:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod i4_review_tests {
+    use super::*;
+
+    /// Review P1-1 — the goblin army's hitboxes and draw scale are keyed
+    /// on the VANILLA `NPCID` (`NPC.cs:15644-15686` 26/27/28,
+    /// `:15714-15727` 111, `:15728` 471), not the enum variant order.
+    #[test]
+    fn i4_4_goblin_army_hitboxes_by_vanilla_type() {
+        // (kind, vanilla, w, h, scale)
+        let rows = [
+            (NpcKind::GoblinPeon, 26u16, 16.0, 34.0, 0.9f32),
+            (NpcKind::GoblinThief, 27, 17.0, 36.0, 0.95),
+            (NpcKind::GoblinWarrior, 28, 19.0, 41.0, 1.1),
+            (NpcKind::GoblinArcher, 111, 17.0, 36.0, 0.95),
+            (NpcKind::GoblinSummoner, 471, 18.0, 38.0, 1.0),
+        ];
+        for (kind, ty, w, h, scale) in rows {
+            assert_eq!(kind.cs_id(), ty, "{kind:?} vanilla type");
+            assert_eq!(kind.size(), (w, h), "{kind:?} hitbox");
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.size(), (w, h), "{kind:?} spawn hitbox");
+            assert_eq!(n.scale, scale, "{kind:?} draw scale");
+        }
+    }
+
+    /// Review P2 — folded segment families decode from their own vanilla
+    /// `NPC.type` (`kind_from_net_id(96)` is the Digger body, not the
+    /// port-local id 96 = DD2GoblinT2).
+    #[test]
+    fn i4_7_folded_segments_decode_by_vanilla_type() {
+        let rows = [
+            (8, NpcKind::DevourerBody),
+            (9, NpcKind::DevourerTail),
+            (11, NpcKind::GiantWormBody),
+            (12, NpcKind::GiantWormTail),
+            (14, NpcKind::EaterOfWorldsBody),
+            (15, NpcKind::EaterOfWorldsTail),
+            (40, NpcKind::BoneSerpentBody),
+            (41, NpcKind::BoneSerpentTail),
+            (88, NpcKind::WyvernLegs),
+            (89, NpcKind::WyvernBody),
+            (90, NpcKind::WyvernBody2),
+            (91, NpcKind::WyvernBody3),
+            (92, NpcKind::WyvernTail),
+            (96, NpcKind::DiggerBody),
+            (97, NpcKind::DiggerTail),
+            (99, NpcKind::SeekerBody),
+            (100, NpcKind::SeekerTail),
+            (118, NpcKind::LeechBody),
+            (119, NpcKind::LeechTail),
+            (135, NpcKind::TheDestroyerBody),
+            (136, NpcKind::TheDestroyerTail),
+            (139, NpcKind::Probe),
+            (246, NpcKind::GolemHead),
+            (247, NpcKind::GolemFistLeft),
+            (248, NpcKind::GolemFistRight),
+            (249, NpcKind::GolemHeadFree),
+            (371, NpcKind::DetonatingBubble),
+            (373, NpcKind::Sharkron2),
+            (455, NpcKind::CultistDragonBody1),
+            (456, NpcKind::CultistDragonBody2),
+            (457, NpcKind::CultistDragonBody3),
+            (458, NpcKind::CultistDragonBody4),
+            (459, NpcKind::CultistDragonTail),
+        ];
+        for (id, want) in rows {
+            let (got, _) = kind_from_net_id(id)
+                .unwrap_or_else(|| panic!("vanilla type {id} did not decode"));
+            assert_eq!(got, want, "vanilla type {id}");
         }
     }
 }

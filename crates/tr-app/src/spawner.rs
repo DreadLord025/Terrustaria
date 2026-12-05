@@ -872,8 +872,10 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         // (`tr_core::edit::wall_house`), so standing behind a player-built
         // wall now suppresses the worm rolls.
         no_worms: {
-            let ptx = (ctx.player_pos.0 / TILE_PX).floor() as i32;
-            let pty = (ctx.player_pos.1 / TILE_PX).floor() as i32;
+            // `NPC.cs:367-368` — `pX/pY` are `player.Center / 16`, not the
+            // top-left (`player_pos`). I8-17 review P2.
+            let ptx = (ctx.player_center.0 / TILE_PX).floor() as i32;
+            let pty = (ctx.player_center.1 / TILE_PX).floor() as i32;
             ctx.world.in_bounds(ptx, pty)
                 && ctx
                     .world
@@ -2640,10 +2642,10 @@ pub(crate) fn invasion_spawn_pick(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
 ) -> Option<NpcKind> {
-    // `invasionType == 1`, the goblin army (`:1429-1440`): the hardmode
+    // `invasionType == 1`, the goblin army (`:1426-1451`): the hardmode
     // Summoner 1/30 while none alive (471), then the Sorcerer 1/9 (29), the
     // Peon 1/5 (26), the Archer 1/3 (111), the Thief 1/3 (27), else the
-    // Warrior (28) — the port's net-id kinds per arm.
+    // Warrior (28). The kinds map by VANILLA type (review P1-1/P2).
     if ctx.invasion_type == 1 {
         if ctx.flags.hard_mode && !ctx.invasion_summoner_alive && rng.next_max(30) == 0 {
             return Some(NpcKind::GoblinSummoner); // 471
@@ -2652,15 +2654,15 @@ pub(crate) fn invasion_spawn_pick(
             return Some(NpcKind::GoblinSorcerer); // 29
         }
         if rng.next_max(5) == 0 {
-            return Some(NpcKind::GoblinThief); // 26
+            return Some(NpcKind::GoblinPeon); // 26
         }
         if rng.next_max(3) == 0 {
-            return Some(NpcKind::GoblinPeon); // 111
+            return Some(NpcKind::GoblinArcher); // 111
         }
         if rng.next_max(3) == 0 {
-            return Some(NpcKind::GoblinWarrior); // 27
+            return Some(NpcKind::GoblinThief); // 27
         }
-        return Some(NpcKind::GoblinArcher); // 28
+        return Some(NpcKind::GoblinWarrior); // 28
     }
     // `invasionType == 2`, the frost legion (`:1453-1466`): the Balla
     // 1/7 (145, the port's `MysterySnowman`), the Snowman Gangsta 1/3
