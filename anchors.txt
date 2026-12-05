@@ -3219,3 +3219,10 @@ crates/tr-core/src/gore.rs|fn collision_sheet_size|J8-4 - gore sticky/907-909/sa
 crates/tr-app/src/gore_lights.rs|pub(crate) fn feed_gore_lights|J8-5 - Gore.Update Lighting.AddLight tail (type 16/17 channel tweaks, sheet-centre anchor) feeds EntityLights
 crates/tr-core/src/gore.rs|pub game_paused: bool|J8-6 - NewGore refuses spawns while Main.gamePaused or WorldGen.isGeneratingOrLoadingWorld
 crates/tr-core/src/gore.rs|fn to_rotation|J8-7 - RotatedBy/ToRotation widen to double like Utils.cs/Vector2, truncate once to f32
+crates/tr-app/src/render/sky.rs|fn draw_hallow_holy_pair|j-sky-p1 J5-5 - the hallow Background_18/19 holy-tile pair and its holy-count tint
+crates/tr-app/src/render/sky.rs|layer_y_offset(247)|j-sky-p1 J5-6 - the DrawSurfaceBG_BackMountainsStep1/2 evil (24/25), crimson (24/42) and hallow-3 (246/247) rows
+crates/tr-app/src/render/sky.rs|flash_power: [f32; 13]|j-sky-p1 J5-7 - DrawChangeOverlay for every biome area 0..11 (not just the four forest sets)
+crates/tr-app/src/render/sky.rs|fn surface_background_top_hack|j-sky-p1 J5-8 - pushBGTopHack seed overrides; the -150 HACK constant is gone
+crates/tr-app/src/render/sky.rs|let mountains_block = background_enabled && should_draw_surface && !drunk && bg_block;|j-sky-p1 J5-9 - drunk exclusion and ShouldDrawSurfaceBackground gate the surface chains
+crates/tr-app/src/render/bg.rs|pub(crate) fn draw_bg_layer_shifted|j-sky-p1 J5-10 - cloudBGX wind drift and the *atmo storm-bank alpha
+crates/tr-app/src/app/capture_render.rs|tr_core::sky_color::set_back_color(&back_inputs)|j-sky-p1 J5-12 - capture background tint uses the full SetBackColor chain, not the stale color_of_the_skies duplicate

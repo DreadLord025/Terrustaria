@@ -33,7 +33,7 @@ pub(crate) fn cave_parallax(bg_scroll: u8) -> f32 {
 }
 
 /// `Math.IEEERemainder`: `x - y * Math.Round(x / y)` with banker's rounding.
-fn ieee_remainder(x: f32, y: f32) -> f32 {
+pub(crate) fn ieee_remainder(x: f32, y: f32) -> f32 {
     x - y * round_half_even(x / y)
 }
 
@@ -2090,6 +2090,28 @@ pub(crate) fn draw_bg_layer(
 ) {
     draw_tiled(
         r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, 0.0, 0,
+    );
+}
+
+/// `Main.DrawSurfaceBG`'s cloud banks only: `bgStartX += (int)Main.cloudBGX[i]`
+/// (`Main.cs:59404`/`:59439`) shifts the tiled phase by the per-frame
+/// wind-driven counter the C# keeps in the static `Main.cloudBGX[2]`.
+pub(crate) fn draw_bg_layer_shifted(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    scale: f32,
+    parallax: f32,
+    top: f32,
+    flip: bool,
+    tint: [f32; 3],
+    alpha: f32,
+    x_shift: f32,
+) {
+    draw_tiled(
+        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, 0,
     );
 }
 

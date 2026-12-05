@@ -2564,6 +2564,23 @@ ids plus the animated families and the 173 frames, so a style change needs no re
 within a session. TRWLD grew a v18 tail (3 i32 dividers + 4 style bytes); pre-v18 files
 load the reset defaults.
 
+**J5-5..12 overlays (j-sky-p1).** `render/sky.rs` now draws the hallow
+`Background_18`/`19` "holy tiles" pair (`Main.cs:59450-59495`, holy-count tint
+threshold 125 / max 600 capped at 0.5), the Step1/2 evil (`24`/`25`), crimson
+(`24`/`42`, skipped when `crimsonBG == 5`) and hallow-3 (`246`/`247`, only when
+`hallowBG == 3`) far rows (`:59855-59877`, `:59911-59938`), and the full
+`DrawChangeOverlay(0..11)` set instead of only the four forest areas. The
+`pushBGTopHack` head now carries the drunk-family seed overrides
+(`onlyShimmerOceanWorldsGeneration` -240 / `vampireSeed` -100 / `-180`, else 30;
+front loop -180 more) instead of the hardcoded `-150`. The surface chains are
+gated by `ShouldDrawSurfaceBackground` + the `!drunkWorldGen` outer test, the
+storm banks multiply their alpha by `ProcessCloudAlpha()*atmo` and drift their
+tiled phase with the wind-driven `cloudBGX` static, and the capture background
+tint runs the full `sky_color::set_back_color` chain with the capture biome's
+tile-colour influences (`Main.cs:56709-56722`) instead of the retired
+`color_of_the_skies` duplicate. J5-11 (per-vertex 9-slice/4-slice cave-cell
+lighting) remains the documented flat-colour deviation below.
+
 **The sky chain (W4-g70 lane 8).** The doc-sweep's background/sky lane ported the
 celestial half of `DrawSurfaceBG` in three phases (`6b3049e19`/`752655914`/`9d8478278`,
 research `79-doc-sweep-sky.md`). `tr-core/sky_color.rs` carries the whole

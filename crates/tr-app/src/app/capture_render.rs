@@ -117,6 +117,9 @@ pub(crate) struct CaptureWorld<'a> {
     /// input (W4-g72 closeout delta 64d §2; the capture reads the live
     /// frame's scan like the C# `DrawCapture` reads the statics).
     pub metrics: &'a tr_core::scene::SceneMetrics,
+    /// `Main.GraveyardVisualIntensity` — the capture's `SetBackColor`
+    /// `GraveyardInfluence` (`Main.cs:56716`) and the fog power.
+    pub graveyard_visual_intensity: f32,
     /// The live `Main.bgStyle` (`Main.cs:57398-57453`) — the tile pass's
     /// `CalculateWaterStyle` selector (the capture does not reset it; the
     /// water layer uses the captured biome's style instead).
@@ -272,7 +275,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             |layer, view, cam| {
                 render_capture_layer(
                     gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, &bg_front, &bg_far,
+                    capture_background, settings.biome, &bg_front, &bg_far,
                 );
             },
         );
@@ -371,6 +374,7 @@ fn render_capture_layer(
     liquid_alpha: &[f32; 15],
     ws: usize,
     capture_background: bool,
+    biome: crate::capture::CaptureBiome,
     bg_front: &[f32; 16],
     bg_far: &[f32; 16],
 ) {
@@ -430,12 +434,67 @@ fn render_capture_layer(
                 // documented approximation); no ambience in the capture
                 // (the C# draws none — the ambient entities are a DoDraw
                 // pass, not a DrawCapture one).
-                let tint = crate::render::sky::color_of_the_skies(
-                    cw.world.time,
-                    cw.world.day_time,
-                    cw.world.moon_phase,
-                    cw.world.blood_moon,
-                );
+                // `Main.cs:56709-56722`: `SetBackColor` runs with the CAPTURE
+                // biome's tile-colour influences (Corrupt/Crimson/Jungle/
+                // Mushroom), the live `GraveyardVisualIntensity` and
+                // `biome.WaterStyle == 9` as the blood moon; then
+                // `ApplyColorOfTheSkiesToTiles` + `UpdateAtmosphereTransparency
+                // ToSkyColor` (atmo 1 at the chunk). The port's `sky_color`
+                // owns the whole chain, so the captured backdrop now carries
+                // the four biome tints and the graveyard dim the old
+                // `color_of_the_skies` duplicate dropped.
+                use crate::capture::TileColorStyle;
+                let (corruption, crimson, jungle, mushroom) = match biome.tile_color {
+                    TileColorStyle::Corrupt => (1.0, 0.0, 0.0, 0.0),
+                    TileColorStyle::Crimson => (0.0, 1.0, 0.0, 0.0),
+                    TileColorStyle::Jungle => (0.0, 0.0, 1.0, 0.0),
+                    TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
+                    TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
+                };
+                let back_inputs = tr_core::sky_color::BackColorInputs {
+                    time: cw.world.time,
+                    day: cw.world.day_time,
+                    moon_phase: cw.world.moon_phase,
+                    blood_moon: biome.water_style == 9,
+                    eclipse: cw.world.eclipse,
+                    eclipse_light: 0.0,
+                    cloud_alpha: 0.0,
+                    atmo: 1.0,
+                    graveyard: cw.graveyard_visual_intensity,
+                    corruption,
+                    crimson,
+                    jungle,
+                    mushroom,
+                    lightning: 0.0,
+                    remix: cw
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::REMIX),
+                    dont_starve: cw
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                    not_retro: true,
+                };
+                let mut sky_bytes = tr_core::sky_color::set_back_color(&back_inputs).bg;
+                if !cw
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::REMIX)
+                {
+                    crate::render::sky::modify_horizon_light(
+                        &mut sky_bytes,
+                        cw.world.moon_phase,
+                        cw.world.day_time,
+                        cw.world.time,
+                        1.0,
+                        0.0,
+                        0.0,
+                        cw.world.eclipse,
+                    );
+                }
+                let tint = tr_core::sky_color::atmo_dim_sky(sky_bytes, 1.0)
+                    .map(|c| c as f32 / 255.0);
                 let amb_ctx = crate::ambience::SkyDrawCtx {
                     camera: layer_cam,
                     zoom: 1.0,
@@ -469,7 +528,7 @@ fn render_capture_layer(
                     None,
                     cw.event_skies,
                     cw.forest_hills,
-                    [0.0; 4],
+                    [0.0; 13],
                     None,
                     0.0,
                     &*cw.light,
@@ -502,7 +561,9 @@ fn render_capture_layer(
                     0.0,
                     0.0,
                     false,
-                    0.0,
+                    cw.graveyard_visual_intensity,
+                    cw.wind.speed_current,
+                    cw.world.day_rate(),
                 );
                 // `Main.cs:56840`: `DrawCapture` runs the hell parallax stack
                 // right after `DrawSurfaceBG` (the `settings.CameraSpaceEffects`

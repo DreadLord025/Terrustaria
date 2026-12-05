@@ -324,6 +324,7 @@ impl App {
             // App's cavern-style latch (the C# DrawCapture reads the live
             // statics).
             metrics: &self.scene_metrics,
+            graveyard_visual_intensity: self.scene_state.graveyard_visual_intensity,
             bg_style: self.bg_style,
             ug_back: &mut self.ug_back,
         };
