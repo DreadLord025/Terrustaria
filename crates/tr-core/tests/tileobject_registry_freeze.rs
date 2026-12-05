@@ -27,11 +27,13 @@ use std::path::PathBuf;
 /// FNV-1a (64-bit) over the concatenated trimmed non-comment lines, joined by
 /// `\n` (the `itemdata_freeze` pattern).
 ///
-/// Re-pinned by `b-tiles-p1a` (2026-12-04): `tools/GenTileObjectData/gen.py`
-/// emits `Interaction::Candle` for 49/174/372/646, so the generated registry
-/// moved (0x9422c4edf6e8a3e1 -> 0xe5f9289fe5d31df9). `gen.py --check` reports
-/// the registry current; no hand edits.
-const DATA_FNV1A64: u64 = 0xe5f9_289f_e5d3_1df9;
+/// Re-pinned by `b2-tiledata-p1` (2026-12-05): B2-4 installs the two read-only
+/// placement-hook bodies (`WorldGen.CanPlaceProjectilePressurePad` on 442's
+/// base + three alternates, `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
+/// on 597), so the generated registry moved
+/// (0xe5f9289fe5d31df9 -> 0x99e8ea71f10c5503). `gen.py --check` reports the
+/// registry current; no hand edits.
+const DATA_FNV1A64: u64 = 0x99e8_ea71_f10c_5503;
 /// The registered tile count (`addTile` calls of `Initialize`, distinct kinds).
 const TILES: usize = 389;
 /// Total emitted defs (top-level + alternates + sub-tiles).
