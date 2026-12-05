@@ -7554,7 +7554,7 @@ impl Npc {
             // the faithful `npc_ai_slime::ai_001_slimes` (the hop cadence,
             // the depth gravity, the 184 volleys); the old `update_slime`
             // sin-timer stand-in is retired from the live axis.
-            1 if self.kind != NpcKind::Grasshopper => {
+            1 if !matches!(self.kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper) => {
                 self.update_slime_family(world, player, rng)
             }
             2 => self.ai_002_eye_family(world, player, rng),
