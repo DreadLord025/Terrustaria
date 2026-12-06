@@ -2426,7 +2426,14 @@ styles through `set_surface_bg_style`. The `hell_back_style` `Next(3)` (`:8247`)
 into the cave block (the former standalone tail draw is gone). The boot re-roll
 (`Main.cs:6594-6603`) is ported as `bg_rolls::boot_reroll_backgrounds` — the menu seam
 (the C# runs it once per process before any load; `LoadWorldFlags` then overwrites
-with the file values, so a loaded world keeps its saved styles).
+with the file values, so a loaded world keeps its saved styles). **A9-5 residual:**
+`boot_reroll_backgrounds` has NO production caller, and `App::new` runs only the
+CAVE leg (`RandomizeCaveBackgrounds`) into the `_boot_cave_roll` dead store; the
+surface `RandomizeBackgrounds` leg + the two `treeBGSet1[0] == 173` retries
+(`Main.cs:6594-6601`) never run. The visible effect is bounded to the PRE-LOAD menu
+frame (default surface styles): the port loads/generates before `App::new`, and
+`step_world_tail` writes every surface style (`pipeline.rs:5025`), so a
+loaded/generated world is unaffected.
 
 **W4-g71 FINAL keep-one (2026-11-21, code-only, `fc76a48b`) — SUPERSEDES the wiring
 phase's "g72c STALE" verdict.** That verdict read g72's pre-wiring tip `1f5c2b1e`;
@@ -20150,7 +20157,7 @@ Deliberate deviations, all in the module header:
 - **No `GenVars.shimmerPosition`/`shimmerSafetyDistance`** in the port (shimmer is not a worldgen liquid yet) вЂ” the moss pass's shimmer-exclusion arms (`:17585`, `:17604`, `:17614`) are skipped.
 - **The hive arm of `Webs And Honey` is inert**: it keys on wall 86 (`WallID.HiveUnsafe`), which the port's beehive pass does not paint (`structures.rs:404` uses its own walls). Left as a documented no-op until the beehive wall lands.
 - **The stalactite frame table keeps the arms the port's world can produce** (spiders, the ice family, stone/moss, hive, the sandstone pair, granite, marble) with `CopyPaintAndCoating` folded into the port's frame write; `Main.tileSolid[379] = false` (`:17360`) rides inside the pass's own `solid_tile`.
-- **`Plain` counts**: `count_tiles` is an explicit-stack rewrite of the recursive `nextCount` (the fill carries no RNG, so the traversal order is free), and `Spread.*` walks the frontier lists rather than the C#'s per-level `List`/`HashSet` pair вЂ” the visited-set semantics and the `SolidTile`/wall gate are the C#'s.
+- **`Plain` counts**: `count_tiles` is an explicit-stack rewrite of the recursive `nextCount` (the fill carries no RNG, but the ORDER still decides which cells fall under `maxTileCount`: only open cells enter the visited set, so a solid boundary cell is re-visited and re-counted once per open neighbour, and the reverse-pushed stack reproduces the C# left→right→up→down DFS — A9-4), and `Spread.*` walks the frontier lists rather than the C#'s per-level `List`/`HashSet` pair вЂ” the visited-set semantics and the `SolidTile`/wall gate are the C#'s.
 
 Hash re-pins recorded in `world_hash.rs` (`SEED42_512 = 3074238937`, `DEFAULT_WORLD = 4238218118`): every world on every seed changes by design, because the cave pockets now carry spider/gem/moss walls and decor.
 
@@ -62363,7 +62370,12 @@ seams: `apply_step`, `GenerationRunner.advance`'s skip loop and
 2. **Fixed dungeon side** — the port's dungeon 0 side is Right (M5-BIOME
    Decision #10, no `Next(2)` side draw); the dual block flips dungeon 1 to
    Left (`WorldGen.cs:11454`). The beach anchors' extra-width arms already
-   assume this (the `Beaches`-stream Reset stand-in).
+   assume this (the `Beaches`-stream Reset stand-in). **D-6:** this is stronger
+   than "side only" — vanilla also draws the POSITION,
+   `Next(0.8*maxTilesX, rightBeachStart - 50)` (`WorldGen.cs:11447`), and the
+   port skips that draw and pins `dungeon_x` to the far-right edge of the range
+   (`(right_beach_start - 50).max(width/2)`, `biomes.rs:98`). Any A5
+   random-position work must re-open this line, not just the `Next(2)` side roll.
 3. **Sub-vanilla guard** — on a narrow world the location bands invert
    (`Next(leftBeachEnd+50, 0.2·width)` with `0.2·width < leftBeachEnd+50`);
    the C# throws, the port skips the pass body before any draw (the evil

@@ -17,8 +17,9 @@
 //! trade their walkers. The flag reads ride the world (`World::seeds`, the
 //! `generate` publication of `GenOptions::flags`), so every arm gates on the
 //! world's own identity and a classic world is byte-identical. Still out of
-//! scope (documented deviations): remix, tenthAnniversary, dontStarve,
-//! notTheBees, noSurface, surfaceIsInSpace and skyblock.
+//! scope (documented deviations): noSurface, surfaceIsInSpace and skyblock.
+//! `remix`/`tenthAnniversary`/`dontStarve`/`notTheBees` ARE read where the
+//! band retry gates on them (`:14001-14003`, `:14035`, A3-8).
 //!
 //! The pass draws exclusively from its per-pass stream (the caller passes
 //! `Streams::pass_rng("Corruption")`); the three contract streams are
@@ -314,16 +315,19 @@ pub(crate) fn corruption_and_crimson(
             ) else {
                 continue; // the D15 valve
             };
-            if num17 <= num16 {
-                continue; // D15: a degenerate band runs no body
-            }
+            // A degenerate band does NOT skip the tail (A3-7): the C# runs
+            // `CrimStart` / the shell / the altars and only the column loops
+            // are empty (`WorldGen.cs:14044-14052`). Clamp the loop bounds so a
+            // synthetic `end <= start` cannot invert a `Next(min, max)` while
+            // the draw-free tail still runs (`band.0..band.0`).
+            let band = (num16, num17.max(num16));
             if flip_infections {
                 // The flipInfections chasm block (`:14048-14077`): the
                 // corruption walker (`ChasmRunner` reads `GenVars.ebonStone` /
                 // `ebonStoneWall`, i.e. crimstone 203 / wall 83 under the
                 // swap), interleaved with the per-column jungle conversion.
                 let mut num20 = 0i32;
-                for l in num16..num17 {
+                for l in band.0..band.1 {
                     if num20 > 0 {
                         num20 -= 1;
                     }
@@ -371,7 +375,7 @@ pub(crate) fn corruption_and_crimson(
                         world,
                         rng,
                         l,
-                        (num16, num17),
+                        band,
                         num,
                         num2,
                         TILE_CRIMSON_JUNGLE_GRASS,
@@ -381,24 +385,24 @@ pub(crate) fn corruption_and_crimson(
                 // `if (!GenVars.flipInfections) WorldGen.CrimStart(num15,
                 // (int)num - 10);` (`:14044-14047`).
                 crim_start(world, rng, num15, num as i32 - 10, num2, &mut hearts);
-                for l in num16..num17 {
+                for l in band.0..band.1 {
                     convert_surface_jungle_grass(
                         world,
                         rng,
                         l,
-                        (num16, num17),
+                        band,
                         num,
                         num2,
                         TILE_CRIMSON_JUNGLE_GRASS,
                     );
                 }
             }
-            evil_shell(world, rng, (num16, num17), num, num2, true);
-            altar_scatter(world, rng, (num16, num17), num2, ocean_level);
+            evil_shell(world, rng, band, num, num2, true);
+            altar_scatter(world, rng, band, num2, ocean_level);
             // The flipInfections orb-surround (`:14236-14267`): the C# writes
             // the literal crimstone 203, `GenVars.ebonStone`'s swapped id.
             if flip_infections {
-                orb_surround_blob(world, rng, (num16, num17), ebon_stone);
+                orb_surround_blob(world, rng, band, ebon_stone);
             }
         }
         // `if (!GenVars.flipInfections) WorldGen.CrimPlaceHearts();`
@@ -428,9 +432,11 @@ pub(crate) fn corruption_and_crimson(
             ) else {
                 continue; // the D15 valve
             };
-            if num48 <= num47 {
-                continue; // D15: a degenerate band runs no body
-            }
+            // A degenerate band does NOT skip the tail (A3-7): under the
+            // `flipInfections` swap the C# still calls `CrimStart`
+            // (`WorldGen.cs:14369-14373`) and the shell/heart tail, with only
+            // the column loop empty. Clamp the loop bounds (no inverted range).
+            let band = (num47, num48.max(num47));
             // `if (GenVars.flipInfections) WorldGen.CrimStart(num46, (int)num
             // - 10);` (`:14381-14384`) — the flipped corruption biome grows
             // the crimson walker instead of the chasms.
@@ -438,7 +444,7 @@ pub(crate) fn corruption_and_crimson(
                 crim_start(world, rng, num46, num as i32 - 10, num2, &mut hearts);
             }
             let mut num51 = 0i32;
-            for num52 in num47..num48 {
+            for num52 in band.0..band.1 {
                 // The chasm attempts (`:14384-14401`, the `!flipInfections`
                 // arm): cooldown first, then the centre column or a cooled-down
                 // column scans for its surface hit. The whole block — the
@@ -490,13 +496,13 @@ pub(crate) fn corruption_and_crimson(
                     world,
                     rng,
                     num52,
-                    (num47, num48),
+                    band,
                     num,
                     num2,
                     TILE_CORRUPT_JUNGLE_GRASS,
                 );
             }
-            evil_shell(world, rng, (num47, num48), num, num2, false);
+            evil_shell(world, rng, band, num, num2, false);
             // `if (GenVars.flipInfections) WorldGen.CrimPlaceHearts(); else
             // { ...orb-surround blob... }` (`:14509-14545`) — the swapped
             // corruption biome ends with the crimson hearts, not the
@@ -504,7 +510,7 @@ pub(crate) fn corruption_and_crimson(
             if flip_infections {
                 crim_place_hearts(world, rng, &hearts);
             } else {
-                orb_surround_blob(world, rng, (num47, num48), TILE_EBONSTONE);
+                orb_surround_blob(world, rng, band, TILE_EBONSTONE);
             }
         }
     }
@@ -598,30 +604,43 @@ fn evil_band_retry(
         if start < dungeon_location + 100 && end > dungeon_location - 100 {
             continue;
         }
-        // The world-centre exclusion (`:14005-14016`) — three checks, centre
-        // then start then end.
+        // The centre/desert/snow/jungle block (`:14001-14041`, A3-8): the whole
+        // block is gated on `!remixWorldGen`, and the centre trio additionally
+        // on `!tenthAnniversaryWorldGen || dontStarveWorldGen` (`:14003`).
+        // Snow and jungle are evaluated SEQUENTIALLY under one `retry` flag, so
+        // an overlap with both shrinks both in a single iteration and costs one
+        // redraw — exactly the C# `flag2` (`:14030-14041`), not two iterations.
+        let remix = world.seeds.contains(SeedFlags::REMIX);
+        let tenth_anniversary = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
+        let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
+        let not_the_bees = world.seeds.contains(SeedFlags::NOT_THE_BEES);
         let (lo, hi) = (num18 - num19, num18 + num19);
-        if centre > lo && centre < hi {
-            continue;
+        let mut retry = false;
+        if !remix {
+            if !tenth_anniversary || dont_starve {
+                if centre > lo && centre < hi {
+                    retry = true;
+                }
+                if start > lo && start < hi {
+                    retry = true;
+                }
+                if end > lo && end < hi {
+                    retry = true;
+                }
+            }
+            // The desert-overlap retries (`:14018-14029`) — skipped (D17).
+            if start < snow.1 && end > snow.0 {
+                snow.0 += 1;
+                snow.1 -= 1;
+                retry = true;
+            }
+            if (!not_the_bees || remix) && start < jungle.1 && end > jungle.0 {
+                jungle.0 += 1;
+                jungle.1 -= 1;
+                retry = true;
+            }
         }
-        if start > lo && start < hi {
-            continue;
-        }
-        if end > lo && end < hi {
-            continue;
-        }
-        // The desert-overlap retries (`:14018-14029`) — skipped (D17).
-        // The snow-band shrink-retry (`:14030-14034`), then the jungle one
-        // (`:14035-14041`); each failure shrinks its band and retries.
-        if start < snow.1 && end > snow.0 {
-            snow.0 += 1;
-            snow.1 -= 1;
-            continue;
-        }
-        // The `(!notTheBees || remix)` gate holds on the classic path.
-        if start < jungle.1 && end > jungle.0 {
-            jungle.0 += 1;
-            jungle.1 -= 1;
+        if retry {
             continue;
         }
         return Some((centre, start, end));

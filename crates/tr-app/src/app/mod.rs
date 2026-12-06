@@ -7208,8 +7208,16 @@ impl App {
         app.bg_flash.update_cache(&app.world);
         // W4-g72: the boot cave-background roll — `WorldGen.RandomizeCaveBackgrounds()`
         // (`Main.cs:6603`, `Initialize_AlmostEverything`, fired once per
-        // process from the splash tail `:52572` / dedServ `:6499`). Census
-        // correction (research/64 §2): the roll fires BEFORE any world load,
+        // process from the splash tail `:52572` / dedServ `:6499`).
+        // A9-5: only this CAVE leg runs; the preceding surface leg
+        // `RandomizeBackgrounds(Main.rand)` + the two `treeBGSet1[0] == 173`
+        // retries (`Main.cs:6594-6601`) are NOT called. Bounded deviation:
+        // the port has already loaded/generated the world before `App::new`,
+        // so the C# pre-load surface statics would be overwritten by the
+        // load/generation tail anyway (`step_world_tail` writes every surface
+        // style, `pipeline.rs:5025`). The only observable gap is the pre-load
+        // menu frame (default surface styles), not a loaded/generated world.
+        // Census correction (research/64 §2): the roll fires BEFORE any world load,
         // when `Main.maxTilesX` is still its static 0 (`Main.cs:1011` — the
         // first writes are `autoCreate` `:4886-4896` / `LoadWorldHeader`
         // `WorldFile.cs:1976`, both later), so it ALWAYS takes the else arm
