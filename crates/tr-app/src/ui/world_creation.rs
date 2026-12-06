@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use tr_core::unified_random::UnifiedRandom;
 use tr_render::SpriteRenderer;
 
-use super::cards::fat_button_style;
+use super::cards::{fat_button_style, fat_button_style_after_hover_out};
 use super::char_creation::lerp_rgb;
 use super::color;
 use super::in_rect;
@@ -86,6 +86,13 @@ pub struct NewWorldDraft {
     /// `_disabledSecretSeedTextsEntered` (`:139`) — the texts parked by
     /// `EnableSecretSeedOptions(false)` (`:777-783`).
     pub disabled_secret_texts: Vec<String>,
+    /// `FadedMouseOut`'s latch for the Back panel (`UIWorldCreation.cs:
+    /// 683-687`): the ctor's `TEXT_PANEL_BG * 0.7` until the first hover-out,
+    /// then the restore `*0.8` (`TEXT_PANEL_BG_AFTER_HOVER_OUT`). Mirrors
+    /// `char_creation`'s `back_hovered_ever`.
+    pub back_hovered_ever: bool,
+    /// The Create panel's [`NewWorldDraft::back_hovered_ever`] twin.
+    pub create_hovered_ever: bool,
 }
 
 impl Default for NewWorldDraft {
@@ -124,6 +131,8 @@ impl NewWorldDraft {
             is_special_seed_text: false,
             secret_texts: Vec::new(),
             disabled_secret_texts: Vec::new(),
+            back_hovered_ever: false,
+            create_hovered_ever: false,
         }
     }
 
@@ -1758,10 +1767,28 @@ pub fn description_lines(lookups: &assets::Lookups, rect: [f32; 4], text: &str) 
 /// rows, the description), then Back/Create — root-level siblings appended
 /// right after the panel (`:186`) whose subtree still draws first; the pair
 /// overlaps nothing, so the port draws it last like Task 7 does.
+/// The Back/Create style with its first-hover-out latch: the ctor's
+/// `TEXT_PANEL_BG * 0.7` until the panel has been hovered once, then
+/// `FadedMouseOut`'s `new Color(63, 82, 151) * 0.8f` restore
+/// (`UIWorldCreation.cs:683-687`). The `char_creation` pair is the same helper.
+fn fat_style_for_hover_latch(
+    ever_hovered: &mut bool,
+    hovered: bool,
+) -> uistate::TextPanelStyle {
+    if hovered {
+        *ever_hovered = true;
+    }
+    if *ever_hovered {
+        fat_button_style_after_hover_out()
+    } else {
+        fat_button_style()
+    }
+}
+
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    draft: &NewWorldDraft,
+    draft: &mut NewWorldDraft,
     screen: Vec2,
     mouse: Vec2,
 ) {
@@ -1917,25 +1944,33 @@ pub fn draw(
     // `FontAssets.DeathText` (`UITextPanel.cs:126-134`) — using the Mouse-font
     // width here shifted each centred label right (bug 14). The world-select
     // twin already passes `large_text_width`.
+    // `FadedMouseOut` replaces the ctor's `*0.7` with `*0.8` after the first
+    // hover-out (`:683-687`), so the idle panel brightens once the pointer has
+    // left it; the hover pair still swaps inside `draw_text_panel`.
+    let back_hovered = in_rect(mouse, l.back);
     let back = back_label();
+    let back_style = fat_style_for_hover_latch(&mut draft.back_hovered_ever, back_hovered);
     uistate::draw_text_panel(
         r,
         lookups,
         l.back,
-        &fat_button_style(),
+        &back_style,
         &back,
         large_text_width(r, lookups, &back),
-        in_rect(mouse, l.back),
+        back_hovered,
     );
+    let create_hovered = in_rect(mouse, l.create);
     let create = create_label();
+    let create_style =
+        fat_style_for_hover_latch(&mut draft.create_hovered_ever, create_hovered);
     uistate::draw_text_panel(
         r,
         lookups,
         l.create,
-        &fat_button_style(),
+        &create_style,
         &create,
         large_text_width(r, lookups, &create),
-        in_rect(mouse, l.create),
+        create_hovered,
     );
 }
 
@@ -1944,6 +1979,7 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::uistate;
 
     // Expected values hand-derived from the C# (`UIWorldCreation.cs:163-663`,
     // `UIWorldCreationPreview.cs:44-132`, `GroupOptionButton.cs:118-260`,
@@ -2263,6 +2299,28 @@ mod tests {
         assert_eq!(l.create[0] - (l.back[0] + l.back[2]), 20.0);
         assert_eq!(l.root[1] + l.root[3] - (l.back[1] + l.back[3]), 45.0);
         assert_eq!(l.back[1], l.create[1]);
+    }
+
+    /// `FadedMouseOut` (`UIWorldCreation.cs:683-687`) restores
+    /// `TEXT_PANEL_BG * 0.8` after the first hover-out; before it the ctor's
+    /// `*0.7` stands. The latch is per button and survives unhovering.
+    #[test]
+    fn w5_back_and_create_latch_the_hover_out_style() {
+        let mut back = false;
+        let before = fat_style_for_hover_latch(&mut back, false);
+        assert_eq!(before.bg, uistate::TEXT_PANEL_BG);
+        assert!(!back);
+        // Hovering latches it; the hover draw itself swaps its pair upstream.
+        let _ = fat_style_for_hover_latch(&mut back, true);
+        assert!(back);
+        let after = fat_style_for_hover_latch(&mut back, false);
+        assert_eq!(after.bg, uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT);
+        assert_eq!(uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT, [50, 65, 120, 204]);
+        // The two buttons are independent.
+        let mut create = false;
+        let create_before = fat_style_for_hover_latch(&mut create, false);
+        assert_eq!(create_before.bg, uistate::TEXT_PANEL_BG);
+        assert!(!create);
     }
 
     /// A flat 8 px Mouse-text stand-in (the `text_wrap.rs` test font) so the

@@ -1819,7 +1819,12 @@ impl FrontScreenBehaviours for FrontScreen {
                 // the live scroll offset.
                 let l = app.select_layout(screen, &self.header(), app.worlds.len());
                 let favorites: Vec<bool> = app.worlds.iter().map(|w| w.is_favorite).collect();
-                match ui::world_select::card_hit(&l, &favorites, mouse, double_click).1 {
+                let mixed: Vec<bool> = app
+                    .worlds
+                    .iter()
+                    .map(ui::world_select::mixed_seed_overlay)
+                    .collect();
+                match ui::world_select::card_hit(&l, &favorites, &mixed, mouse, double_click).1 {
                     Some(ui::world_select::CardAction::Back) => Some(FlowClick::WorldBack),
                     // `NewWorldClick` (`:110-116`): the stand-in name reads
                     // `Main.WorldList.Count + 1` and the Journey default reads
@@ -3463,7 +3468,12 @@ impl App {
                 let header = front.header();
                 let l = self.select_layout(screen, &header, self.worlds.len());
                 let favorites: Vec<bool> = self.worlds.iter().map(|w| w.is_favorite).collect();
-                ui::world_select::hit_element(&l, &favorites, self.front_pointer())
+                let mixed: Vec<bool> = self
+                    .worlds
+                    .iter()
+                    .map(ui::world_select::mixed_seed_overlay)
+                    .collect();
+                ui::world_select::hit_element(&l, &favorites, &mixed, self.front_pointer())
             }
             // W4-g22 DOC-SWEEP — the creator's hover-sounding elements
             // (`hover_element`'s census: the DrawSelf-latched buttons +
@@ -3637,7 +3647,12 @@ impl App {
                 let header = self.front.as_ref()?.header();
                 let l = self.select_layout(screen, &header, self.worlds.len());
                 let favorites: Vec<bool> = self.worlds.iter().map(|w| w.is_favorite).collect();
-                ui::world_select::element_rect(&l, &favorites, id)
+                let mixed: Vec<bool> = self
+                    .worlds
+                    .iter()
+                    .map(ui::world_select::mixed_seed_overlay)
+                    .collect();
+                ui::world_select::element_rect(&l, &favorites, &mixed, id)
             }
             _ => None,
         }
@@ -5563,7 +5578,7 @@ pub(crate) mod front_flow_tests {
         let play = centre(c0.play);
         app.mouse_pos = play;
         assert_eq!(
-            ui::world_select::card_hit(&l, &favorites, play, false).1,
+            ui::world_select::card_hit(&l, &favorites, &[], play, false).1,
             Some(ui::world_select::CardAction::Play(0)),
             "the play button's rect is the element the click table reads"
         );
@@ -5611,7 +5626,7 @@ pub(crate) mod front_flow_tests {
         let body = centre(ui::world_select::card_layout(l.list, 0, false).card);
         app.mouse_pos = body;
         assert_eq!(
-            ui::world_select::card_hit(&l, &favorites, body, false),
+            ui::world_select::card_hit(&l, &favorites, &[], body, false),
             (Some(0), None),
             "the card body is a plain selection"
         );
@@ -5625,7 +5640,7 @@ pub(crate) mod front_flow_tests {
         let back = centre(l.back);
         app.mouse_pos = back;
         assert_eq!(
-            ui::world_select::card_hit(&l, &favorites, back, false).1,
+            ui::world_select::card_hit(&l, &favorites, &[], back, false).1,
             Some(ui::world_select::CardAction::Back),
             "the Back row's element id is the table row the click reads"
         );

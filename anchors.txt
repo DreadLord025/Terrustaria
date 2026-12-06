@@ -3782,3 +3782,11 @@ crates/tr-app/src/player_file.rs|fn read_player_name|D3-4 - the LaterVersion car
 crates/tr-app/src/player_file.rs|pub revision: u32|D3-6 - the .plr metadata revision/favourite round-trip
 crates/tr-core/src/save.rs|fn write_flags_v23|F1/T21-4 - the .trwld persistent world-flags tail
 crates/tr-app/src/app/saveglue.rs|self.equip.misc_equips|F2 - the live equipment/bank/buff .plr write
+crates/tr-core/src/binio.rs|pub creation_time: i64|W5-WORLDSEL-1 - the v23 prefix exposes CreationTime/LastPlayed to the listing
+crates/tr-app/src/ui/save_list.rs|b.last_played.cmp(&a.last_played)|W5-WORLDSEL-2 - LastPlayed joins the world sort chain
+crates/tr-app/src/ui/world_select.rs|fn created_text(entry: &save_list::WorldEntry|W5-WORLDSEL-3 - the Created panel reads the header date, fs only as fallback
+crates/tr-app/src/ui/world_select.rs|if non_english { 190.0 } else { 150.0 }|W5-WORLDSEL-4 - the non-English size panel is 40 px wider
+crates/tr-app/src/ui/world_select.rs|select_hit::HEADER|W5-WORLDSEL-5 - the Select World header joins the hit-test
+crates/tr-app/src/ui/world_select.rs|pub fn mixed_seed_overlay|W5-WORLDSEL-6 - the mixed-seed overlay swallows the card double-click
+crates/tr-app/src/ui/world_creation.rs|fn fat_style_for_hover_latch|W5-WORLDSEL-7 - Back/Create latch FadedMouseOut's 0.8 restore
+crates/tr-app/src/app/flow.rs|Some(ui::world_select::CardAction::Rename(i)) => {|W5-WORLDSEL-8 - the world rename click plays sound 10
