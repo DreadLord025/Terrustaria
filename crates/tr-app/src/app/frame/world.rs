@@ -995,12 +995,13 @@ impl App {
     } else {
         // `Main.mapEnabled` — the export's first gate
         // (`LightingEngine.cs:248`).
-        m.update(
+        m.update_with_scene(
             &self.world,
             self.player.as_ref(),
             &self.light,
             self.settings.map_enabled,
             dt,
+            Some(&self.scene_metrics),
         );
     }
     // `PingMapLayer.Draw`'s expiry (`PingMapLayer.cs:36-39`):
