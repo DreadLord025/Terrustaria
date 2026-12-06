@@ -19461,7 +19461,6 @@ mod rider_tests {
         let (mut app, _player) = app_with_player();
         let mut egg = Npc::new(NpcKind::MothronEgg, 110.0 * TILE_PX, 1800.0, 1, 0.0);
         egg.hp = egg.max_hp;
-        let bottom = egg.y + 34.0;
         egg.wants_transform = Some(479);
         app.npcs.push(egg);
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
@@ -19473,7 +19472,26 @@ mod rider_tests {
         assert!(!app.npcs.iter().any(|n| n.kind == NpcKind::MothronEgg));
         assert_eq!(spawn.max_hp, 700, "the SetDefaults swap (NPC.cs:15631)");
         assert_eq!(spawn.hp, 700, "200 * 700 / 200 — the integer life share");
-        assert_eq!(spawn.y + 30.0, bottom, "the bottom-anchored reposition");
+        // The deferred drain runs AFTER this tick's aiStyle-89 gravity
+        // integration (`NPC.cs:38352-38379` sets the request mid-AI, the
+        // port resolves it post-pass), so the anchored bottom is the egg's
+        // bottom AT THE DRAIN, not the spawn-time formula. Measure it with a
+        // no-request twin — the same tick with `wants_transform` left None
+        // (the style-89 arm reads nothing else); its post-tick bottom is
+        // exactly what `Transform`'s withReposition (`NPC.cs:81094-81099`)
+        // holds across the 34→30 box.
+        let (mut twin_app, _player) = app_with_player();
+        let mut twin = Npc::new(NpcKind::MothronEgg, 110.0 * TILE_PX, 1800.0, 1, 0.0);
+        twin.hp = twin.max_hp;
+        twin_app.npcs.push(twin);
+        crate::world_sim::npcs::update_npcs(&mut twin_app, 1.0 / 60.0);
+        let twin_egg = twin_app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::MothronEgg)
+            .expect("the no-request twin stays an egg");
+        let twin_bottom = twin_egg.y + twin_egg.size().1;
+        assert_eq!(spawn.y + 30.0, twin_bottom, "the bottom-anchored reposition");
         assert!(spawn.wants_transform.is_none(), "the request drained");
     }
 
