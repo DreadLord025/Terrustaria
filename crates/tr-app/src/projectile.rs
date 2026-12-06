@@ -19870,11 +19870,25 @@ fn shadow_hand_variation(age: f32) -> (i32, f32, f32) {
 /// `None`.
 fn storm_lightning_collision_check(
     p: &Projectile,
-    world: &World,
+    world: Option<&World>,
     target: tr_core::whip::Rect,
     hitbox: Option<&crate::lightning_generator::MultiPointHitbox>,
 ) -> bool {
     let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    // `Colliding`'s 203 arm (`:15863-15877`): the 1117's +60 inflated
+    // projectile rect is tested FIRST, before the shared check.
+    if p.kind == LIGHTNING_STRIKE_SHOT && p.local_ai[0] == 1.0 {
+        let mut r = tr_core::whip::Rect::new(
+            p.pos.x as i32,
+            p.pos.y as i32,
+            p.w as i32,
+            p.h as i32,
+        );
+        r.inflate(60, 60);
+        if r.intersects(target) {
+            return true;
+        }
+    }
     if p.local_ai[0] == 1.0 {
         let r = tr_core::whip::Rect::new((c.x - 32.0) as i32, (c.y - 32.0) as i32, 64, 64);
         if r.intersects(target) {
@@ -19883,23 +19897,25 @@ fn storm_lightning_collision_check(
     }
     // `:16123-16126` + `:16144-16151` — the liquid chain.
     if p.local_ai[0] == 3.0 {
-        // `Utils.Center(targetRect)` (`Utils.cs:1497-1500`): INTEGER halves.
-        let tc = Vec2::new(
-            (target.x + target.w / 2) as f32,
-            (target.y + target.h / 2) as f32,
-        );
-        if c.distance(tc) < 500.0 {
-            let (x0, y0) = ((c.x as i32) / 16, (c.y as i32) / 16);
-            let (x1, y1) = ((tc.x as i32) / 16, (tc.y as i32) / 16);
-            // The plot predicate: in-world AND liquid != 0; PlotLine
-            // returns true only when EVERY plot passed (jump: true).
-            let all_liquid = crate::projectile_ai_201_210::plot_line(
-                x0, y0, x1, y1, true, &mut |x, y| {
-                    world.in_bounds(x, y) && world.tile(x, y).is_some_and(|t| t.liquid != 0)
-                },
+        if let Some(world) = world {
+            // `Utils.Center(targetRect)` (`Utils.cs:1497-1500`): INTEGER halves.
+            let tc = Vec2::new(
+                (target.x + target.w / 2) as f32,
+                (target.y + target.h / 2) as f32,
             );
-            if all_liquid {
-                return true;
+            if c.distance(tc) < 500.0 {
+                let (x0, y0) = ((c.x as i32) / 16, (c.y as i32) / 16);
+                let (x1, y1) = ((tc.x as i32) / 16, (tc.y as i32) / 16);
+                // The plot predicate: in-world AND liquid != 0; PlotLine
+                // returns true only when EVERY plot passed (jump: true).
+                let all_liquid = crate::projectile_ai_201_210::plot_line(
+                    x0, y0, x1, y1, true, &mut |x, y| {
+                        world.in_bounds(x, y) && world.tile(x, y).is_some_and(|t| t.liquid != 0)
+                    },
+                );
+                if all_liquid {
+                    return true;
+                }
             }
         }
     }
@@ -27547,7 +27563,7 @@ impl ProjectilePool {
         // slot's box stays its row's 16×16 — the C# never resizes here
         // (the old 64-px resize was the fold's stand-in, now gone).
         self.custom_hitbox = Some(hitbox);
-        self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
+        self.damage_pve_boxed_world(slot, npcs, dolls, rng, luck, Some(world));
         self.custom_hitbox = None;
         // `:70836-70839` — the 1117's liquid self-hurt (`localAI[0] == 3`,
         // owner only): `SelfHurtPlayers` (`:15025-15062`) — the port's
@@ -29374,6 +29390,15 @@ impl ProjectilePool {
                         false
                     }
                 }
+            } else if proj_data(p.kind).is_some_and(|d| d.ai_style == 203) {
+                // `Colliding`'s aiStyle-203 arm (`:15863-15877`): during
+                // flight localAI[0] is 0 and there is no custom hitbox, so
+                // this is FALSE on every in-flight tick (the 203 bolt deals
+                // its damage only through Kill()'s MultiPointHitbox, walked
+                // by `damage_pve_boxed`). W5-PROJ-DEEP.
+                let (nw, nh) = n.size();
+                let target = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+                storm_lightning_collision_check(p, Some(world), target, None)
             } else {
                 // `Damage_PVE_Inner`'s `Colliding(projRectangle, npc.getRect())`
                 // (`:12654`): the projectile's damage box against the NPC's
@@ -30710,6 +30735,21 @@ impl ProjectilePool {
         rng: &mut dyn DropRng,
         luck: f32,
     ) {
+        self.damage_pve_boxed_world(slot, npcs, dolls, rng, luck, None)
+    }
+
+    /// The `damage_pve_boxed` body with the transient Kill()-time `world`
+    /// (the 203 bolt's liquid collision chain needs it; every other caller
+    /// leaves `None`, byte-identical to the old walk). W5-PROJ-DEEP.
+    fn damage_pve_boxed_world(
+        &mut self,
+        slot: usize,
+        npcs: &mut [Npc],
+        dolls: (bool, bool),
+        rng: &mut dyn DropRng,
+        luck: f32,
+        world: Option<&World>,
+    ) {
         // W4-d12 F1 вЂ” the same `Damage_CanDealDamage` sticker gate
         // (`:12448`): the boxed walk is `Damage()` too. The card's inline
         // return-transition walk runs at ai[0]==2 (the arm set it before
@@ -30804,16 +30844,14 @@ impl ProjectilePool {
             // 15877`): the pool field the death arm sets around the
             // boxed call (the C#'s `customHitbox = ...; Damage();
             // customHitbox = null`, `:70795-70797`).
-            let hit = if self.custom_hitbox.is_some()
-                && proj_data(p.kind).is_some_and(|d| d.ai_style == 203)
-            {
-                let target = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
-                let inflated = p.kind == LIGHTNING_STRIKE_SHOT && p.local_ai[0] == 1.0 && {
-                    let mut r = tr_core::whip::Rect::new(px as i32, py as i32, pw as i32, ph as i32);
-                    r.inflate(60, 60);
-                    r.intersects(target)
-                };
-                inflated
+            let hit = if proj_data(p.kind).is_some_and(|d| d.ai_style == 203) {
+                let target =
+                    tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+                // W5-PROJ-DEEP BOXED_MULTIPOINT_HITBOX: the real `Colliding` chain (the 1117 +60
+                // inflate, the 64-px explosion rect, the liquid line and the
+                // Kill()'s MultiPointHitbox) — not the old 60-px-only
+                // stand-in. `world` is `Some` on the Kill()-time call.
+                storm_lightning_collision_check(p, world, target, self.custom_hitbox.as_ref())
             } else {
                 px < n.x + nw && px + pw > n.x && py < n.y + nh && py + ph > n.y
             };
@@ -38674,63 +38712,32 @@ impl ProjectilePool {
                             // is absent/wrong (the 573/539 spawns still use the
                             // plain seam), fall back to the old stand-in so those
                             // kinds do not regress.
-                            let kind = self.slots[i].kind;
-                            let expected: Option<u16> = match kind {
-                                539 => Some(407), // StardustJellyfish -> Stardust Tower
-                                573 => Some(424), // NebulaBolt -> Nebula Weave
-                                574 => Some(420), // NebulaEye -> Nebula Floater
-                                _ => None,
-                            };
                             let host_idx = self.slots[i].ai[1] as i32;
-                            let host_ok = expected.is_some_and(|t| {
-                                host_idx >= 0
-                                    && npcs
-                                        .get(host_idx as usize)
-                                        .is_some_and(|h| h.kind.net_id() == t as i32 && h.hp > 0)
-                            });
-                            if host_ok {
-                                let host = npcs
-                                    .get(host_idx as usize)
-                                    .map(|h| (host_idx as usize, h));
-                                let target = player
-                                    .as_deref()
-                                    .map(|p| p.center())
-                                    .or(owner);
-                                let expert = matches!(world.game_mode, 1 | 2);
-                                crate::projectile_ai_101_110::ai_tower_orb(
-                                    &mut self.slots[i],
-                                    &*world,
-                                    host,
-                                    target,
-                                    expert,
-                                    local_owner,
-                                    rng,
-                                );
-                                // `UpdatePosition` integrates (aiStyle 102 is
-                                // not on the skip list); `ai_tower_orb` only
-                                // steers. The legacy fallback already
-                                // integrates via `wet_velocity`.
-                                self.slots[i].kill_step(world);
-                            } else if kind == NEBULA_EYE {
-                                // `:33268-33275` — the 574's broken/invalid
-                                // host link Kills the eye (the C# reads
-                                // `Main.npc[ai1].active`; the port's Npc vec
-                                // holds live entries, so `hp > 0` is the
-                                // liveness stand-in). `HandleMovement` still
-                                // runs after the AI return (`:17015`).
-                                self.kill(i);
-                                self.slots[i].kill_step(world);
+                            let host = if host_idx >= 0 {
+                                npcs.get(host_idx as usize)
+                                    .map(|h| (host_idx as usize, h))
                             } else {
-                                let player = owner.unwrap_or((0.0, 0.0));
-                                self.slots[i].ai_nebula_eye(
-                                    &npcs[..],
-                                    player,
-                                    rng,
-                                    dust,
-                                    dust_ctx,
-                                    &*world,
-                                );
-                            }
+                                None
+                            };
+                            let target = player.as_deref().map(|p| p.center()).or(owner);
+                            let expert = matches!(world.game_mode, 1 | 2);
+                            // W5-PROJ-DEEP TOWER_ORB_HOST_FALLBACK: `ai_tower_orb` is the faithful
+                            // three-kind machine and validates the host itself
+                            // per kind. The 574 kills on a broken host
+                            // (`:33265-33275`); 539/573 set `ai[0] = release`
+                            // and fire (`:33287-33291`) — they must NOT fall
+                            // into the 574-only `ai_nebula_eye` fallback (wrong
+                            // release tick and an unconditional timeLeft pin).
+                            crate::projectile_ai_101_110::ai_tower_orb(
+                                &mut self.slots[i],
+                                &*world,
+                                host,
+                                target,
+                                expert,
+                                local_owner,
+                                rng,
+                            );
+                            self.slots[i].kill_step(world);
                         }
                         103 => {
                             let npcs = &npcs[..];
@@ -41424,6 +41431,12 @@ impl ProjectilePool {
                         109 => {
                             let host_idx = self.slots[i].ai[1] as usize;
                             let host = npcs.get(host_idx);
+                            // W5-PROJ-DEEP WRENCH_LATCH_TICK: the C# only writes the owned latch
+                            // on ticks that ENTER the ai[0]==1 branch; the
+                            // 0->1 transition tick returns before it
+                            // (`:34032-34041`). Snapshot so the transition tick
+                            // does not write one tick early.
+                            let was_returning = self.slots[i].ai[0] == 1.0;
                             crate::projectile_ai_101_110::ai_mechanic_wrench(
                                 &mut self.slots[i],
                                 world,
@@ -41431,7 +41444,7 @@ impl ProjectilePool {
                             );
                             // `:34050` -- the owned-latch write between the host
                             // gate and the catch kill.
-                            if self.slots[i].active && self.slots[i].ai[0] == 1.0 {
+                            if self.slots[i].active && was_returning && self.slots[i].ai[0] == 1.0 {
                                 self.write_owned_latch(host_idx, i as i32);
                             }
                         }
@@ -42344,6 +42357,20 @@ impl ProjectilePool {
                     // rides every Kill()-shaped death; the out-of-world
                     // guard's direct deactivate never reaches `Kill()`).
                     self.kill_tail_cue(i);
+                    // W5-PROJ-DEEP STORM_BOLT_DEATH_HOOK — `Kill()`'s 203 bolt arms (`:70771-70854`):
+                    // the 1122 Arc Surge and the 1091/1117 bolt's
+                    // MultiPointHitbox `Damage()`. This was defined but never
+                    // called, so the lightning bolts never dealt their damage.
+                    let bolt_luck = player.as_deref().map_or(0.0, |pl| pl.luck_state.luck);
+                    self.storm_lightning_death(
+                        i,
+                        world,
+                        npcs,
+                        doll_flags(player.as_deref()),
+                        rng,
+                        bolt_luck,
+                        player.as_deref(),
+                    );
                 }
                 self.spawn_inferno_blast(i);
                 // S1-P-i21 — `Kill()`'s type-237 arm (`:74535-74538`): the
@@ -42506,6 +42533,22 @@ impl ProjectilePool {
                 }
                 if self.slots[i].kind == 932 {
                     crate::projectile_ai_misc::fairy_queen_death_draws(rng);
+                }
+                // W5-PROJ-DEEP DEATH_DRAWS — the aiStyle 202/205/208 Kill()-time dust
+                // draws (`:70956-70979`, `:70855-70901`, `:75500-75514`). They
+                // were defined but never dispatched, so their explicit rng
+                // draws were missing from the UpdateProjectiles stream.
+                if self.slots[i].kind == TORCH_GOD_HELPER {
+                    crate::projectile_ai_201_210::torch_god_helper_kill_draws(rng);
+                }
+                if self.slots[i].kind == REMOTE_CONTROL_CAR {
+                    crate::projectile_ai_201_210::remote_control_car_kill_draws(
+                        &self.slots[i],
+                        rng,
+                    );
+                }
+                if self.slots[i].kind == 1115 {
+                    crate::projectile_ai_201_210::glacier_fang_kill_draws(&self.slots[i], rng);
                 }
                 // W4-d8 DOC-SWEEP (2) — `Kill()`'s Bubble-family pop
                 // (`Projectile.cs:72849-72873` the 405 Flairon bubble,

@@ -1216,9 +1216,11 @@ fn bounce_ladder(
                 p.kill_now();
             }
         }
-        // `:19189-19264` — the 1048 Poulder.
+        // `:19189-19264` — the 1048 Poulder. W5-PROJ-DEEP POULDER_BOUNCE_BAND:
+        // the 1048's partial bands are 0.1/0.2/0.45 (`:19199-19208`), NOT the
+        // generic 0.1/0.25/0.5.
         POULDER => {
-            let (fx, fy) = bounce_factors_custom(last, 0.75, 0.75);
+            let (fx, fy) = bounce_factors_poulder(last);
             let aged = p.local_ai[0] >= 500.0;
             let mut hard = false;
             if p.vel.y != last.y {
@@ -1300,6 +1302,25 @@ fn bounce_factors_custom(last: Vec2, full_x: f32, full_y: f32) -> (f32, f32) {
         }
     };
     (band(last.x.abs(), full_x), band(last.y.abs(), full_y))
+}
+
+/// The 1048 Poulder's restitution bands (`Projectile.cs:19199-19208`):
+/// partial `< 0.5 -> 0.1`, `< 0.75 -> 0.2`, `< 1 -> 0.45`, else `0.75` —
+/// the 0.2/0.45 pair differs from the generic 0.1/0.25/0.5 band.
+/// `W5-PROJ-DEEP POULDER_BOUNCE_BAND` (the anchor marker).
+fn bounce_factors_poulder(last: Vec2) -> (f32, f32) {
+    let band = |v: f32| {
+        if v < 0.5 {
+            0.1
+        } else if v < 0.75 {
+            0.2
+        } else if v < 1.0 {
+            0.45
+        } else {
+            0.75
+        }
+    };
+    (band(last.x.abs()), band(last.y.abs()))
 }
 
 /// `HandleMovement`'s boulder half (`Projectile.cs:17469-19864`): the

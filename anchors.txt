@@ -3658,3 +3658,12 @@ crates/tr-app/src/projectile.rs|fn h1_9_the_gem_staff_sweeps_the_old_position|H1
 crates/tr-app/src/projectile.rs|fn h1_10_damage_evp_does_not_kill_the_shot|H1-10 - Damage_EVP never kills the shot (Projectile.cs:14868-14899): the port's standing non-trap single-hit kill removed; hostile shots live through the player contact and re-hit after the i-frames
 crates/tr-app/src/projectile.rs|fn h1_11_the_spider_staff_applies_venom_and_latches|H1-11 - Spider Staff 390/391/392: StatusNPC Venom 70 (60*Next(2,5), Projectile.cs:11494-11497) + the localAI[1]=20 just-bit latch on hit (:13963-13966) + the aiStyle-26 per-tick decrement (:61942-61946)
 crates/tr-app/src/projectile.rs|fn h1_12_the_188_launch_ramp_refuses_at_the_gate|H1-12 - the 188 FlamesTrap localAI[0]<5 launch ramp moved to damage_kind_gate_refuses (Damage_CanDealDamage, Projectile.cs:12448/12497) so it refuses before the crit/tag/DamageVar draws
+crates/tr-app/src/projectile_ai_boulder.rs|W5-PROJ-DEEP POULDER_BOUNCE_BAND|W5-PROJ-DEEP - 1048 Poulder restitution bands 0.1/0.2/0.45 (Projectile.cs:19199-19208)
+crates/tr-app/src/projectile_ai_201_210.rs|W5-PROJ-DEEP storm spark scale draw|W5-PROJ-DEEP - aiStyle 203 spark loop second NextFloat scale draw (Projectile.cs:39844)
+crates/tr-app/src/projectile_ai_91_100.rs|W5-PROJ-DEEP medusa UpdatePosition|W5-PROJ-DEEP - aiStyle 100 UpdatePosition +velocity after the Center pin (Projectile.cs:19858,44628)
+crates/tr-app/src/projectile_ai_91_100.rs|W5-PROJ-DEEP COUNTERWEIGHT_GHOST_KB|W5-PROJ-DEEP - aiStyle 99 magicString twin knockBack int truncation (Projectile.cs:67641)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP STORM_BOLT_DEATH_HOOK|W5-PROJ-DEEP - the 203 Kill() bolt damage hook is called (Projectile.cs:70771-70854)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP BOXED_MULTIPOINT_HITBOX|W5-PROJ-DEEP - damage_pve_boxed walks the MultiPointHitbox (Projectile.cs:16127-16135)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP TOWER_ORB_HOST_FALLBACK|W5-PROJ-DEEP - 539/573 release without a host, not ai_nebula_eye (Projectile.cs:33287-33291)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP WRENCH_LATCH_TICK|W5-PROJ-DEEP - aiStyle 109 latch not written on the 0->1 transition tick (Projectile.cs:34032-34050)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP DEATH_DRAWS|W5-PROJ-DEEP - 1084/1105/1115 Kill() dust draws dispatched (Projectile.cs:70956,70855,75500)
