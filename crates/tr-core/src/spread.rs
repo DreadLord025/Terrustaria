@@ -685,7 +685,7 @@ pub fn convert_cleanse(
     for k in (i - size)..=(i + size) {
         for l in (j - size)..=(j + size) {
             if in_world(world, k, l, 1) && (k - i).abs() + (l - j).abs() < 6 {
-                convert_cleanse_cell(world, k, l, rng);
+                convert_cleanse_cell(world, k, l, rng, true, true);
             }
         }
     }
@@ -698,12 +698,28 @@ pub fn convert_cleanse(
 /// `SquareWallFrame` — the port's [`crate::framing::reframe_area`] superset
 /// (its documented deviation).
 ///
+/// `tiles`/`walls` are the C# `Convert`'s per-cell flags (`:55085`): the wall
+/// chain runs only under `walls`, the tile ladder only under `tiles`
+/// (`:55612`). `no_infection` (`DoNoInfection`, `:1905-1948`) calls this with
+/// its own flag pair (see `micro_surface::no_infection`).
+///
 /// Deviations (ANALYSIS "The unarmed projectile styles (S1-D-4)"): the wall
 /// 69/70/81 surface roll and the wall-80 depth rolls now draw the caller's
 /// `genRand` stream (`:55535`, `:55584`; H2-1). The tree cross-conversion
 /// (`ConvertTreeAndGround`, `:54902+`) is unported — an invalid tree above a
 /// converted cell is killed, never re-typed.
-fn convert_cleanse_cell(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+pub(crate) fn convert_cleanse_cell(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    tiles: bool,
+    walls: bool,
+) {
+    // `Convert` head (`WorldGen.cs:55087`): `!tiles && !walls` is a no-op.
+    if !tiles && !walls {
+        return;
+    }
     let Some(t) = world.tile(x, y) else {
         return;
     };
@@ -711,49 +727,55 @@ fn convert_cleanse_cell(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRand
     if !active && wall == 0 {
         return;
     }
-    // The wall half (`:55528-55611`). The 80 arm (`:55582-55592`) sits in the
-    // C#'s default chain between the NewWall ladder and the HardenedSand arm;
-    // the shared `convert_wall_by_case` has no 80 row, so it is handled here
-    // first (the two arms are wall-disjoint). The switch's no-op cases
-    // 61/185/204-207 (`:55602-55608`) break WITHOUT converting — the shared
-    // ladder's Stone/NewWall sets would otherwise catch them, so they are
-    // gated out here.
-    let new_wall = if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
-        None
-    } else if matches!(wall, 69 | 70 | 81) {
-        // `:55530-55537` — the surface roll draws `genRand.Next(10)` ONLY
-        // when `j2 < Main.worldSurface` (the C# `if` gate; below it is 64).
-        Some(if (y as f64) < world.world_surface {
-            if rng.next_range(0, 10) != 0 {
-                63u16
+    if walls {
+        // The wall half (`:55528-55611`). The 80 arm (`:55582-55592`) sits in the
+        // C#'s default chain between the NewWall ladder and the HardenedSand arm;
+        // the shared `convert_wall_by_case` has no 80 row, so it is handled here
+        // first (the two arms are wall-disjoint). The switch's no-op cases
+        // 61/185/204-207 (`:55602-55608`) break WITHOUT converting — the shared
+        // ladder's Stone/NewWall sets would otherwise catch them, so they are
+        // gated out here.
+        let new_wall = if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
+            None
+        } else if matches!(wall, 69 | 70 | 81) {
+            // `:55530-55537` — the surface roll draws `genRand.Next(10)` ONLY
+            // when `j2 < Main.worldSurface` (the C# `if` gate; below it is 64).
+            Some(if (y as f64) < world.world_surface {
+                if rng.next_range(0, 10) != 0 {
+                    63u16
+                } else {
+                    65
+                }
             } else {
-                65
+                64
+            })
+        } else if wall == 80 {
+            // `:55582-55591` — the two band edges, each drawing `Next(3)`. The
+            // C# `||` short-circuits, so the second roll happens only when the
+            // first condition is false.
+            if (y as f64) < world.world_surface + 4.0 + rng.next_range(0, 3) as f64 {
+                Some(15u16)
+            } else {
+                let mid = (world.height as f64 + world.rock_layer) / 2.0 - 3.0
+                    + rng.next_range(0, 3) as f64;
+                Some(if (y as f64) > mid { 15 } else { 64 })
             }
         } else {
-            64
-        })
-    } else if wall == 80 {
-        // `:55582-55591` — the two band edges, each drawing `Next(3)`. The
-        // C# `||` short-circuits, so the second roll happens only when the
-        // first condition is false.
-        if (y as f64) < world.world_surface + 4.0 + rng.next_range(0, 3) as f64 {
-            Some(15u16)
-        } else {
-            let mid = (world.height as f64 + world.rock_layer) / 2.0 - 3.0
-                + rng.next_range(0, 3) as f64;
-            Some(if (y as f64) > mid { 15 } else { 64 })
-        }
-    } else {
-        crate::growth::convert_wall_by_case(wall, 0, y, world.world_surface, None)
-    };
-    if let Some(new_wall) = new_wall {
-        // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
-        if wall != 0 && wall != new_wall {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.wall = new_wall;
+            crate::growth::convert_wall_by_case(wall, 0, y, world.world_surface, None)
+        };
+        if let Some(new_wall) = new_wall {
+            // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
+            if wall != 0 && wall != new_wall {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = new_wall;
+                }
+                crate::framing::reframe_area(world, x, y, 1, false);
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
         }
+    }
+    // `:55612` — `if (!tiles) break;` after the wall chain.
+    if !tiles {
+        return;
     }
     // The tile half (`:55616-55663`) — the else-if ladder in source order.
     let torch_style = if active && kind == 4 {
