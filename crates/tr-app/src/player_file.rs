@@ -4316,7 +4316,10 @@ mod tests {
         assert!(inc1.research.is_empty(), "inc1 never reached the research");
         assert_eq!(inc1.loadouts, [LoadoutData::default(), LoadoutData::default(), LoadoutData::default()]);
         // W4-f44 ph2: the armor/hide BitsBytes sit BEFORE the cut тАФ captured.
-        assert_eq!(inc1.armor[0], (89, 81, true));
+        // Armour is NOT prefixable (`Item.CanHavePrefixes`, `Item.cs:493-496`),
+        // so the C# load's `netDefaults` + no-op `Prefix(81)` leaves the stored
+        // prefix at 0 (`Item.cs:515-518`) — the id/favorited still ride.
+        assert_eq!(inc1.armor[0], (89, 0, true));
         assert_eq!(inc1.hide_info, [false; 13], "inc1 never reached hideInfo");
         // W4-f44 ph3: team/bank sit before the cut; buffs/spawn/angler after.
         assert_eq!(inc1.team, 2);
@@ -4337,7 +4340,7 @@ mod tests {
         assert_eq!(inc2.bank4[7], (8, 99, 0, true));
         assert!(inc2.research.is_empty());
         assert_eq!(inc2.loadouts, [LoadoutData::default(), LoadoutData::default(), LoadoutData::default()]);
-        assert_eq!(inc2.armor[0], (89, 81, true));
+        assert_eq!(inc2.armor[0], (89, 0, true), "armour prefix airs (non-prefixable)");
         assert!(inc2.hide_info[2], "inc2 reached hideInfo");
         assert_eq!(
             inc2.powers,
@@ -4385,7 +4388,7 @@ mod tests {
     #[test]
     fn the_equip_and_hide_tails_round_trip() {
         let mut file = sample();
-        file.armor[0] = (89, 81, true); // Gold Helmet, warding, starred
+        file.armor[0] = (89, 81, true); // armor id/fav; prefix 81 airs on load
         file.armor[19] = (2326, 0, false); // the last slot rides too
         file.dye[0] = (1007, 0, true);
         file.dye[9] = (3041, 0, false);
@@ -4397,7 +4400,9 @@ mod tests {
         file.hide_info[0] = true;
         file.hide_info[12] = true;
         let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
-        assert_eq!(read.armor[0], (89, 81, true));
+        // Armour takes no prefix: `netDefaults` resets it and `Prefix(81)`
+        // no-ops (`Item.cs:493-518`), so the loaded prefix is 0.
+        assert_eq!(read.armor[0], (89, 0, true));
         assert_eq!(read.armor[19], (2326, 0, false));
         assert_eq!(read.armor[1], (0, 0, false));
         assert_eq!(read.dye[0], (1007, 0, true));
@@ -4605,7 +4610,9 @@ mod tests {
         // `envelope_ends_at` landed; the shim itself is unchanged.
         let file = read_player_bytes(&cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner())))
             .expect("the legacy subset reads");
-        assert_eq!(file.armor[0], (89, 81, false), "no favourited bool at 279");
+        // No favourited bool at 279, and the armour prefix airs (non-prefixable
+        // `Item.cs:493-518` — `netDefaults` zeroes it, `Prefix(81)` no-ops).
+        assert_eq!(file.armor[0], (89, 0, false), "no favourited bool at 279");
         assert_eq!(file.dye[3], (1007, 0, false));
         assert!(file.hide_visible_accessory[0] && file.hide_visible_accessory[2]);
         assert!(file.hide_visible_accessory[9] && !file.hide_visible_accessory[8]);

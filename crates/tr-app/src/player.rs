@@ -27431,9 +27431,9 @@ mod tests {
 
     #[test]
     fn the_aura_buffs_grant_from_the_scene_snapshot() {
-        // `Player.cs:25525-25555`: the 2-tick indicator buffs refresh from
-        // the scan; the effect cases read the previous tick's grant (the
-        // sunflower's movement starts one tick after the aura appears).
+        // `Player.cs:25525-25555`: the 2-tick indicator buffs refresh from the
+        // scan BEFORE `UpdateBuffs` (`:25566`) runs the effect chain, so the
+        // sunflower's movement applies in the SAME tick as its grant.
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
         p.auras.campfire = true;
         p.auras.heart_lantern = true;
@@ -27442,9 +27442,9 @@ mod tests {
         p.update(&World::new("t".into(), 64, 800), PlayerInput::default());
         let types = p.buffs.active_types();
         assert!(types.contains(&87) && types.contains(&89) && types.contains(&158));
-        // The grant happened after this tick's scan, so 146 applies NEXT
-        // tick — the move_speed is still 1.0 here.
-        assert!((p.move_speed - 1.0).abs() < 1e-4);
+        // `:11001-11004`: 146 → `moveSpeed += 0.1; *= 1.1` → 1.0 → 1.21 in the
+        // grant's own tick (the grants precede the effect chain).
+        assert!((p.move_speed - 1.21).abs() < 1e-4);
         p.update(&World::new("t".into(), 64, 800), PlayerInput::default());
         assert!((p.move_speed - 1.21).abs() < 1e-4);
     }
@@ -27472,15 +27472,15 @@ mod tests {
     #[test]
     fn w4_e28_the_bast_aura_grants_the_defense_buff() {
         // `Player.cs:25536-25539`: `HasCatBast` → `AddBuff(215, 2)`; the
-        // effect arm (`:10106-10109`) reads the PREVIOUS tick's grant:
-        // `statDefense += 5`.
+        // grant precedes `UpdateBuffs` (`:25566`), so the effect arm
+        // (`:10106-10109`) reads it the SAME tick: `statDefense += 5`.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.auras.cat_bast = true;
         p.update(&w, PlayerInput::default());
         let slot = p.buffs.find_buff_index(215).expect("the 2-tick grant");
         assert_eq!(p.buffs.buff_time[slot], 2);
-        assert_eq!(p.stat_defense, 0, "the effect reads the previous tick");
+        assert_eq!(p.stat_defense, 5, "the grant is visible to the effect chain");
         p.update(&w, PlayerInput::default());
         assert_eq!(p.stat_defense, 5, "the +5 defense arm");
     }
@@ -27587,7 +27587,9 @@ mod tests {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(366, 108000);
-        p.update(&w, PlayerInput::default());
+        // The 366 arm lives in the folded-out `DEBUFF_DISPATCH` wiring pass
+        // (`buff_effects.rs`), not the inline loop — run the full tick.
+        update_with_buff_frame(&mut p, &w);
         assert!(p.buffs.dead_cells_potion_station, "the arm re-arms it");
         // While held, a set-member potion's grant extends ×1.2 truncating.
         p.buffs.add_buff(1, 100); // ObsidianSkin, in the set
@@ -27599,7 +27601,7 @@ mod tests {
         // Cleared: the next tick's ResetEffects drops the flag, and a fresh
         // potion grant lands at its plain duration.
         p.buffs.clear_buff(366);
-        p.update(&w, PlayerInput::default());
+        update_with_buff_frame(&mut p, &w);
         assert!(!p.buffs.dead_cells_potion_station, "the reset clears it");
         p.buffs.add_buff(2, 100); // Regeneration, in the set
         let slot = p.buffs.find_buff_index(2).unwrap();
@@ -41504,10 +41506,9 @@ mod w4_f3_wall_stealth_tests {
     // ---- W4-c40: the Strong Wind push chain (written, NOT run) ----
 
     /// `Player.cs:25556-25559` + `:11835-11838`: the scene grant arms buff
-    /// 194 from `Auras::sandstorm_wind`, and the NEXT tick's slot scan sets
-    /// `wind_pushed` (the effect reads the previous tick's grant, like the
-    /// sunflower precedent). The `ResetEffects` clear (`:16970`) drops the
-    /// flag when the aura leaves.
+    /// 194 from `Auras::sandstorm_wind`, and the SAME tick's effect chain sets
+    /// `wind_pushed` (the grants precede `UpdateBuffs`, `:25566`). The
+    /// `ResetEffects` clear (`:16970`) drops the flag when the aura leaves.
     #[test]
     fn w4_c40_the_sandstorm_aura_grants_the_wind_push_buff() {
         let w = ground_world();
@@ -41515,9 +41516,9 @@ mod w4_f3_wall_stealth_tests {
         p.auras.sandstorm_wind = true;
         p.update(&w, PlayerInput::default());
         assert!(p.buffs.active_types().contains(&194), "the grant lands");
-        assert!(!p.wind_pushed, "the effect reads the PREVIOUS tick's grant");
+        assert!(p.wind_pushed, "the grant is visible to the effect chain");
         p.update(&w, PlayerInput::default());
-        assert!(p.wind_pushed, "the second tick's scan arms the flag");
+        assert!(p.wind_pushed, "the next tick re-arms the flag");
         // The aura gone: the 2-tick buff expires and the reset clears.
         p.auras.sandstorm_wind = false;
         for _ in 0..4 {

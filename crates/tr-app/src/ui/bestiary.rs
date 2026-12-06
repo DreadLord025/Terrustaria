@@ -313,6 +313,12 @@ pub fn first_display_index(info_display_indices: &[Option<i32>]) -> Option<i32> 
 /// The port persists no world-evil type (the `shop.rs`/`loot.rs` gap), so
 /// the pick reads the corrupt arm — `WorldGen.crimson == false`, the same
 /// default the fresh `Main` the C# samples carries.
+///
+/// NOTE: the generator stores these wrapped tags as PLAIN rows (the wrap is a
+/// different Info object, so `preferred` stays false — see
+/// `tools/gen_bestiary_tags.py`), unlike the plain
+/// `BestiaryPortraitBackgroundProviderPreferenceInfoElement` rows. So the
+/// world-evil arm is matched by tag id, not by the `preferred` flag.
 const WORLD_EVIL_PREFERENCE: &[(i32, u32, u32)] = &[
     (533, 30, 35), // CorruptUndergroundDesert / CrimsonUndergroundDesert
     (529, 30, 35),
@@ -350,9 +356,12 @@ pub fn portrait_backdrop(net_id: i32) -> Option<(&'static str, [u8; 4])> {
     let evil = WORLD_EVIL_PREFERENCE.iter().find(|&&(id, _, _)| id == net_id);
     let matched = |t: &crate::bestiary_tags::EntryTag| -> bool {
         if let Some(&(_, corrupt, _crimson)) = evil {
-            // The world-evil wrap is a `preferred` row too; it matches only
-            // its corrupt provider tag.
-            t.preferred && t.tag == corrupt
+            // `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`
+            // `Matches`: `!WorldGen.crimson` → the corrupt provider. The
+            // generator keeps these rows plain (`preferred == false`), so match
+            // the tag id directly — requiring the plain-wrap `preferred` flag
+            // here would never match and fall through to the crimson image.
+            t.tag == corrupt
         } else {
             t.preferred
         }
@@ -852,8 +861,10 @@ pub fn portrait_overlays(net_id: i32) -> Vec<(&'static str, Option<[u8; 4]>)> {
     // the same pass-1 pick `portrait_backdrop` runs.
     let evil = WORLD_EVIL_PREFERENCE.iter().find(|&&(id, _, _)| id == net_id);
     let matched_won = tags.iter().any(|t| {
+        // The world-evil wrap matches by tag id (its generator rows are
+        // plain, `preferred == false`), like `portrait_backdrop`'s pass 1.
         let matched = if let Some(&(_, corrupt, _)) = evil {
-            t.preferred && t.tag == corrupt
+            t.tag == corrupt
         } else {
             t.preferred
         };
