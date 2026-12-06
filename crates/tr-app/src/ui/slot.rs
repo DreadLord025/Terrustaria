@@ -308,10 +308,75 @@ pub(crate) fn item_icon_rect(
     lookups: &assets::Lookups,
     kind: u16,
 ) -> Option<([f32; 4], f32, f32)> {
-    match lookups.item_icon(kind) {
-        Some(v) => Some(v),
-        None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0)),
+    item_source_rect(lookups, kind, 0)
+}
+
+/// `Main.InitializeItemAnimations` (`Main.cs:3634-3680`) reduced to the
+/// inventory-affecting arms (K1-11). `ticks` = `DrawAnimationVertical`'s
+/// `TicksPerFrame`, `frames` its `FrameCount`; `ping_pong`/`not_animating`
+/// mirror the two flags. The `IsFood` arm is `(int.MaxValue, 3)` — it never
+/// advances within a session, so it is omitted; 5644's scrying-orb override
+/// passes `frameCounterOverride = 0` in `DrawItemIcon` (`ItemSlot.cs:2860`),
+/// so it is frozen too (it is not listed).
+fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
+    Some(match kind {
+        // `Main.cs:3641-3655` — the (ticks, frames) rows.
+        3581 => (4, 4, false, false),
+        3580 => (6, 4, false, false),
+        75 => (5, 8, true, false), // PingPong
+        575 | 547 | 520 | 548 | 521 | 549 | 3453 | 3454 | 3455 => (6, 4, false, false),
+        // `Main.cs:3656-3667` — `NotActuallyAnimating`: the frame stays 0.
+        4068 | 4069 | 4070 => (6, 4, false, true),
+        _ => return None,
+    })
+}
+
+/// `DrawAnimationVertical.GetFrame` (`DrawAnimationVertical.cs:41-68`) for the
+/// `frameCounterOverride = -1` arm: the global `Frame` advances once every
+/// `TicksPerFrame` game ticks; a ping-pong style folds past `FrameCount`.
+/// `ticks` is the shared per-frame clock (`Main.itemAnimations[*].Frame` is
+/// stepped once per update, `Main.cs:16731-16737`; the UI passes the player
+/// `miscCounter`, which ticks at the same rate).
+fn item_anim_frame(kind: u16, ticks: u32) -> Option<u32> {
+    let (tpf, frames, ping_pong, frozen) = item_animation(kind)?;
+    if frozen || tpf == 0 || frames == 0 {
+        return Some(0);
     }
+    let period = if ping_pong { frames * 2 - 2 } else { frames };
+    if period == 0 {
+        return Some(0);
+    }
+    let mut f = (ticks / tpf) % period;
+    if ping_pong && f >= frames {
+        f = frames * 2 - 2 - f;
+    }
+    Some(f)
+}
+
+/// `DrawItemIcon`'s source rect (`ItemSlot.cs:2854-2865`): `value.Frame()` for a
+/// static icon, else `Main.itemAnimations[type].GetFrame(value)` — one of
+/// `FrameCount` rows with `Height -= 2` (`DrawAnimationVertical.cs:56-57`).
+fn item_source_rect(
+    lookups: &assets::Lookups,
+    kind: u16,
+    ticks: u32,
+) -> Option<([f32; 4], f32, f32)> {
+    let (uv, w, h) = match lookups.item_icon(kind) {
+        Some(v) => v,
+        None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0))?,
+    };
+    let Some((_, frames, _, _)) = item_animation(kind) else {
+        return Some((uv, w, h));
+    };
+    let frame = item_anim_frame(kind, ticks)?;
+    let frames = frames.max(1) as f32;
+    let dv = (uv[3] - uv[1]) / frames;
+    let frame_h = h / frames;
+    let v0 = uv[1] + dv * frame as f32;
+    // `Rectangle.Height -= 2` (`DrawAnimationVertical.cs:57`): the source crop
+    // loses 2 px off the bottom, so the drawn height is `frame_h - 2`.
+    let v1 = v0 + dv - dv * (2.0 / frame_h.max(1.0));
+    Some(([uv[0], v0, uv[2], v1], w, (frame_h - 2.0).max(1.0)))
 }
 
 /// `DrawItem_GetColorAndScale`'s size clamp (`ItemSlot.cs:2966-2970`): the
@@ -325,8 +390,11 @@ pub(crate) fn icon_size_limit_scale(w: f32, h: f32, size_limit: f32) -> f32 {
 
 /// `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2848-2881`): the item's own texture
 /// centred on `center`, its longest side clamped to `size_limit` px before
-/// the inventory scale ([`icon_size_limit_scale`]), tinted by
-/// `item.GetAlpha(environmentColor)` (`ItemSlot.cs:2876`).
+/// the inventory scale ([`icon_size_limit_scale`]), tinted through the full
+/// `DrawItem_GetColorAndScale` → `GetItemLight` → `GetAlpha` chain
+/// (`ItemSlot.cs:2874/2961-2976/2881`, K1-10) and the animation frame
+/// (`:2856-2865`, K1-11). This non-pulsed wrapper keeps the cursor / debug
+/// callers' `UiPulse::default()` (no pulse/disco state).
 pub(crate) fn draw_item_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -337,21 +405,85 @@ pub(crate) fn draw_item_icon(
     size_limit: f32,
     item_fade: f32,
 ) {
-    let (uv, iw, ih) = match item_icon_rect(lookups, item.kind) {
+    draw_item_icon_pulse(
+        r,
+        lookups,
+        item,
+        center,
+        scale,
+        tint,
+        size_limit,
+        item_fade,
+        super::UiPulse::default(),
+    );
+}
+
+/// [`draw_item_icon`] with the live HUD pulse (essScale/disco/gFade) and the
+/// `Main.itemAnimations` frame clock (`miscCounter`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_item_icon_pulse(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    center: (f32, f32),
+    scale: f32,
+    tint: [f32; 4],
+    size_limit: f32,
+    item_fade: f32,
+    pulse: super::UiPulse,
+) {
+    let (uv, iw, ih) = match item_source_rect(lookups, item.kind, pulse.misc_counter) {
         Some(v) => v,
         None => return,
     };
-    let s = scale * icon_size_limit_scale(iw, ih, size_limit);
+    // `ItemSlot.DrawItem_GetColorAndScale` (`:2961-2976`): `itemLight` starts as
+    // the caller's `currentWhite` (the port's normalised `tint`), `GetItemLight`
+    // may tint/scale it, and `finalDrawScale = scale * sizeLimit-fit * scale2`.
+    let (item_light, s) = crate::render::te_furniture::draw_item_color_and_scale(
+        item.kind,
+        scale,
+        color_bytes(tint),
+        size_limit,
+        iw as i32,
+        ih as i32,
+        pulse.ess_scale,
+        pulse.disco,
+    );
+    // `:2881`: `item.GetAlpha(itemLight).MultiplyRGBA(White) * itemFade`.
+    // The port's `ItemSlot` carries no `Item.alpha` (stock 0), so pass 0.
+    let alpha = crate::render::te_furniture::item_get_alpha(
+        item.kind,
+        0,
+        pulse.g_fade,
+        pulse.disco,
+        item_light,
+    );
     let (w, h) = (iw * s, ih * s);
-    let c = [tint[0] * item_fade, tint[1] * item_fade, tint[2] * item_fade, tint[3] * item_fade];
+    let c = [
+        alpha[0] as f32 / 255.0 * item_fade,
+        alpha[1] as f32 / 255.0 * item_fade,
+        alpha[2] as f32 / 255.0 * item_fade,
+        alpha[3] as f32 / 255.0 * item_fade,
+    ];
     r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, c);
+}
+
+/// The C# `Color` byte view of the port's normalised tint (`Color.White` →
+/// `[255;4]`).
+fn color_bytes(c: [f32; 4]) -> [u8; 4] {
+    [
+        (c[0] * 255.0).round() as u8,
+        (c[1] * 255.0).round() as u8,
+        (c[2] * 255.0).round() as u8,
+        (c[3] * 255.0).round() as u8,
+    ]
 }
 
 /// `ItemSlot.cs:2891-2929` (W4-g35): the item's glowMask overlay, drawn at
 /// the icon's own centre/scale with `origin = rectangle.Size() / 2`. The
-/// rect is the icon frame (`Main.itemAnimations` is unported — the whole
-/// sheet, the `draw_item_icon` stand-in), EXCEPT the Monk Staff T3 3858's
-/// `Glow_233.Frame(1, 3, 0, miscCounter % 15 / 5)` with `Height -= 2`
+/// rect is the icon frame — the `Main.itemAnimations` frame when the kind is
+/// animated (K1-11, `:2893` `rectangle = frame`) — EXCEPT the Monk Staff T3
+/// 3858's `Glow_233.Frame(1, 3, 0, miscCounter % 15 / 5)` with `Height -= 2`
 /// (`:2913-2914`). The 5670/5671 pair draws TWICE (`:2924-2928`): the phase
 /// colour, then the `drawColor: true` copy (A 127). The context-37 `num`
 /// stays 1 (no overdraw system). Every quad is scaled by `item_fade`
@@ -369,17 +501,22 @@ fn draw_item_glow(
         return 0;
     }
     let def = crate::registry::get(item.kind).expect("the gate read the row");
-    // The icon's own frame + clamp (`draw_item_icon`'s resolution).
-    let (iw, ih) = match lookups.item_icon(item.kind) {
-        Some((_, w, h)) => (w, h),
-        None => match lookups.plain_tex(item.kind) {
-            Some(_) => (16.0, 16.0),
-            None => return 0,
-        },
+    // The icon's own animated frame + clamp (`draw_item_icon`'s resolution,
+    // K1-11: the glow rides the same frame as its icon, `:2893`).
+    let (_, iw, ih) = match item_source_rect(lookups, item.kind, pulse.misc_counter) {
+        Some(v) => v,
+        None => return 0,
     };
-    let longest = iw.max(ih);
-    let limit = if longest > 32.0 { 32.0 / longest } else { 1.0 };
-    let s = scale * limit;
+    let (_, s) = crate::render::te_furniture::draw_item_color_and_scale(
+        item.kind,
+        scale,
+        [255; 4],
+        32.0,
+        iw as i32,
+        ih as i32,
+        pulse.ess_scale,
+        pulse.disco,
+    );
     let name = format!("Glow_{}", def.glow_mask);
     let shoot = def.projectile.unwrap_or(0);
     let tint = item_glow_tint(item.kind, shoot, pulse);
@@ -410,7 +547,10 @@ fn draw_item_glow(
         r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, f(tint));
         return 1;
     }
-    let Some(uv) = lookups.glow_uv(&name, 0, 0, iw as u32, ih as u32) else {
+    let frame = item_anim_frame(item.kind, pulse.misc_counter).unwrap_or(0);
+    let frame_h = ih + 2.0;
+    let sy = (frame as f32 * frame_h) as i32;
+    let Some(uv) = lookups.glow_uv(&name, 0, sy, iw as u32, ih as u32) else {
         return 0;
     };
     let (w, h) = (iw * s, ih * s);
@@ -642,6 +782,7 @@ pub(crate) fn draw_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
+        false, None,
     );
 }
 
@@ -671,7 +812,7 @@ pub(crate) fn draw_slot_new_shiny(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
-        Some(mouse_text_color),
+        Some(mouse_text_color), false, None,
     );
 }
 
@@ -697,6 +838,7 @@ pub(crate) fn draw_slot_shared_ghost(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, None, None,
+        false, None,
     );
 }
 
@@ -720,12 +862,16 @@ pub(crate) fn draw_slot_dimmed(
     mouse_air: bool,
     mouse_is_dye: bool,
     dim_fade: f32,
+    // K1-5: `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1302-1359`) — the
+    // caller precomputes the equip-validation gate (it owns the player/armour).
+    highlight_mouse: bool,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
         Some(dim_fade),
         None,
+        highlight_mouse, None,
     );
 }
 
@@ -753,7 +899,7 @@ pub(crate) fn draw_closed_hotbar_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count, None,
-        None,
+        None, false, None,
     );
 }
 
@@ -956,10 +1102,14 @@ pub(crate) fn draw_slot_favorited(
     vanilla_slot: i32,
     mouse_air: bool,
     mouse_is_dye: bool,
+    // K1-23: the blocked-slot pulse `(colour, t)` for this slot (contexts
+    // 32/0/2/1), or `None`.
+    slot_pulse: Option<([f32; 4], f32)>,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
+        false, slot_pulse,
     );
 }
 
@@ -989,10 +1139,13 @@ pub(crate) fn draw_slot_glow(
     vanilla_slot: i32,
     mouse_air: bool,
     mouse_is_dye: bool,
+    // K1-23: the blocked-slot pulse `(colour, t)` for this slot (context 32).
+    slot_pulse: Option<([f32; 4], f32)>,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
+        false, slot_pulse,
     );
 }
 
@@ -1019,10 +1172,13 @@ pub(crate) fn draw_slot_grid_glow(
     vanilla_slot: i32,
     mouse_air: bool,
     mouse_is_dye: bool,
+    // K1-23: the blocked-slot pulse `(colour, t)` for this slot (contexts 0/2).
+    slot_pulse: Option<([f32; 4], f32)>,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
+        false, slot_pulse,
     );
 }
 
@@ -1099,11 +1255,14 @@ fn dim_slot_item_fade(context: i32, mouse_air: bool, mouse_is_dye: bool) -> f32 
 }
 
 /// K1-4 — the full `GetDimSlotForMouseItem` (`ItemSlot.cs:1361-1421`) for the
-/// armour/vanity/dye rows, over the port's equip machinery
+/// armour/vanity/dye rows and the misc equips, over the port's equip machinery
 /// (`app::equip_swap::can_equip_in_armor_slot`, `Player::is_item_slot_unlocked_and_usable`).
 /// Contexts 8/9/10/11 need the worn `armor`; 12 needs the unlock + a dye;
-/// 33 only a dye. The mount/pet arms (16-20) and the TE-doll contexts (24/38)
-/// stay out (unported tables). `0.5` when the held item cannot go there.
+/// 33 only a dye; 16-20 the mount/hook/pet tables (`sortdata::MOUNT_CART`/
+/// `PROJ_HOOK`, `buffs::is_vanity_pet`/`is_light_pet`, `ItemDef.mount_type`/
+/// `buff_type`/`projectile`). The TEDisplayDoll contexts 24/38 stay out: the
+/// port has no doll validator (`CanEquipAccessoryInSlot`/`AcceptedInWeaponSlot`
+/// are unported), a recorded deviation. `0.5` when the held item cannot go there.
 pub(crate) fn get_dim_item_fade(
     context: i32,
     index: i32,
@@ -1114,6 +1273,7 @@ pub(crate) fn get_dim_item_fade(
     if mouse.count == 0 {
         return 1.0;
     }
+    let def = &crate::itemdata::ITEMS[mouse.kind as usize];
     let flag = match context {
         8 | 9 | 10 | 11 => {
             let slot = index as usize;
@@ -1122,15 +1282,78 @@ pub(crate) fn get_dim_item_fade(
         }
         12 => {
             !player.is_item_slot_unlocked_and_usable(index as usize)
-                || crate::itemdata::ITEMS[mouse.kind as usize].dye <= 0
+                || def.dye <= 0
         }
-        33 => crate::itemdata::ITEMS[mouse.kind as usize].dye <= 0,
+        33 => def.dye <= 0,
+        // `:1389-1406` — the misc-equip arms (K1-4 remainder).
+        16 => {
+            def.mount_type != -1
+                || !crate::sortdata::PROJ_HOOK.get(def.projectile.unwrap_or(0))
+        }
+        17 => def.mount_type == -1 || crate::sortdata::MOUNT_CART.get(def.mount_type as u16),
+        18 => def.mount_type == -1 || !crate::sortdata::MOUNT_CART.get(def.mount_type as u16),
+        19 => {
+            let b = def.buff_type;
+            b <= 0 || !crate::buffs::is_vanity_pet(b) || crate::buffs::is_light_pet(b)
+        }
+        20 => {
+            let b = def.buff_type;
+            b <= 0 || !crate::buffs::is_light_pet(b)
+        }
         _ => false,
     };
     if flag {
         0.5
     } else {
         1.0
+    }
+}
+
+/// K1-5 — `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1302-1359`): the
+/// turquoise/green/blue `Inventory_Back22` frame a slot shows when the carried
+/// item could be dropped into it. The port covers the contexts it draws
+/// (8-12, 16-20, 33); the TEDisplayDoll contexts 24/38 need the unported doll
+/// validator, and 23/25/26/27/39 are not drawn by the port.
+pub(crate) fn should_highlight_slot_for_mouse_item(
+    context: i32,
+    index: i32,
+    mouse: &ItemSlot,
+    player: &crate::player::Player,
+    armor: &[ItemSlot; crate::inv::ARMOR],
+) -> bool {
+    if mouse.count == 0 {
+        return false;
+    }
+    let def = &crate::itemdata::ITEMS[mouse.kind as usize];
+    let slot = index as usize;
+    match context {
+        8 | 9 | 10 | 11 => {
+            def.vanity == (slot >= 10)
+                && armor.get(slot).map_or(true, |a| a.kind != mouse.kind)
+                && player.is_item_slot_unlocked_and_usable(slot)
+                && crate::app::equip_swap::can_equip_in_armor_slot(mouse, slot, player, armor)
+        }
+        12 => player.is_item_slot_unlocked_and_usable(slot) && def.dye > 0,
+        25 | 27 | 33 => def.dye > 0,
+        16 => {
+            def.mount_type == -1
+                && crate::sortdata::PROJ_HOOK.get(def.projectile.unwrap_or(0))
+        }
+        17 => def.mount_type != -1 && !crate::sortdata::MOUNT_CART.get(def.mount_type as u16),
+        39 => def.mount_type != -1,
+        18 => def.mount_type != -1 && crate::sortdata::MOUNT_CART.get(def.mount_type as u16),
+        19 => {
+            let b = def.buff_type;
+            b > 0 && crate::buffs::is_vanity_pet(b) && !crate::buffs::is_light_pet(b)
+        }
+        20 => def.buff_type > 0 && crate::buffs::is_light_pet(def.buff_type),
+        23 => {
+            (def.head_slot > 0 && index == 0)
+                || (def.body_slot > 0 && index == 1)
+                || (def.leg_slot > 0 && index == 2)
+        }
+        26 => def.head_slot > -1,
+        _ => false,
     }
 }
 
@@ -1166,6 +1389,10 @@ fn draw_slot_flagged(
     // K7-12: `ItemSlot.DrawNewAndShinyHighlightOverride` (the duplication grid
     // sets it from the tracker); `Some(mouseTextColor)` swaps to Back15.
     new_shiny: Option<u8>,
+    // K1-5: `ShouldHighlightSlotForMouseItem` — the caller precomputed gate.
+    highlight_mouse: bool,
+    // K1-23: the blocked-slot pulse `(colour, t)` (`ItemSlot.cs:2355-2369`).
+    slot_pulse: Option<([f32; 4], f32)>,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -1217,11 +1444,31 @@ fn draw_slot_flagged(
     // override). It sits in the same if/else chain as the context pick, so the
     // context 29/34 tint is skipped and `color2` is `Main.inventoryBack`
     // (White during the inventory) scaled by `mouseTextColor/255*0.2 + 0.8`.
+    // K1-6 — `ItemSlot.cs:2160-2165`: `Options.HighlightNewItems &&
+    // item.newAndShiny && !hideNewAndShinyHighlightAt[context] &&
+    // !NeverAppearsAsNewInInventory[type]`. The port tracks the flag per grid
+    // slot (`App.new_and_shiny`), set by the world pickup walk.
+    let new_shiny = new_shiny.or_else(|| {
+        if context == 0
+            && (0..crate::item::INV as i32).contains(&index)
+            && pulse.highlight_new_items
+            && pulse.new_and_shiny[index as usize]
+            && item.count > 0
+            && !matches!(item.kind, 71 | 72 | 73 | 74)
+            && !matches!(context, 13 | 21 | 37 | 14 | 22 | 35)
+        {
+            Some((pulse.text * 255.0).round() as u8)
+        } else {
+            None
+        }
+    });
     let (back, tint) = if let Some(mouse_text_color) = new_shiny {
         let n = mouse_text_color as f32 / 255.0 * 0.2 + 0.8;
+        // `:2163-2164`: `color2 = Main.inventoryBack.MultiplyRGBA((n,n,n))`.
+        let ib = pulse.inventory_back;
         (
             lookups.ui_back15,
-            super::color::tint(super::color::mul([255, 255, 255, 255], n)),
+            [ib[0] * n, ib[1] * n, ib[2] * n, ib[3] * n],
         )
     } else {
         (back, tint)
@@ -1253,6 +1500,48 @@ fn draw_slot_flagged(
             r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, bg_tint);
         }
     }
+    // K1-23 — `ItemSlot.cs:2355-2369`: the blocked-slot pulse. Contexts
+    // 32/0/2/1 read `playerSlotPulseEffects` and draw `Inventory_Back21` on
+    // top of the background with `0.5 + 0.2*(0 - cos(t*2π*0.5 + π))`, then
+    // `*= 1 - t^4`.
+    if let (Some((color, t)), true) = (slot_pulse, matches!(context, 32 | 0 | 2 | 1)) {
+        let t = t.clamp(0.0, 1.0);
+        let angle = t * std::f32::consts::PI * 2.0 * 0.5 + std::f32::consts::PI;
+        let k = (0.5 + 0.2 * (0.0 - angle.cos())) * (1.0 - t * t * t * t);
+        let pulse_tint = [
+            (color[0] * k).clamp(0.0, 1.0),
+            (color[1] * k).clamp(0.0, 1.0),
+            (color[2] * k).clamp(0.0, 1.0),
+            (color[3] * k).clamp(0.0, 1.0),
+        ];
+        if let Some(uv) = lookups.hud_uv(lookups.ui_back21.as_ref()) {
+            r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, pulse_tint);
+        }
+    }
+    // K1-5 — `ItemSlot.cs:2376-2398`: the carried item fits this slot →
+    // `Inventory_Back22` at `color4 = <base> * 2f`, where the base is the
+    // context's slot sheet colour (Back3/Back12 special-cased, Back13 = the
+    // loadout palette the caller already supplied as `tint`).
+    if highlight_mouse {
+        let a = bg_tint[3];
+        let back_x = back.map(|b| b.x);
+        let (r0, g0, b0) = if back_x.is_some() && back_x == lookups.ui_back3.map(|b| b.x) {
+            (50.0, 106.0, 46.0) // `ItemSlot.cs:2381` (contexts 16-20)
+        } else if back_x.is_some() && back_x == lookups.ui_back12.map(|b| b.x) {
+            (45.0, 85.0, 105.0) // `:2389` (context 33)
+        } else {
+            (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0)
+        };
+        let hi = [
+            (r0 / 255.0 * 2.0).clamp(0.0, 1.0),
+            (g0 / 255.0 * 2.0).clamp(0.0, 1.0),
+            (b0 / 255.0 * 2.0).clamp(0.0, 1.0),
+            (a * 2.0).clamp(0.0, 1.0),
+        ];
+        if let Some(uv) = lookups.hud_uv(lookups.ui_back22.as_ref()) {
+            r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, hi);
+        }
+    }
 
     // `ItemSlot.cs:2499`: `vector = value.Size() * inventoryScale`; both the icon
     // and the empty glyph are centred on `position + vector / 2`.
@@ -1279,17 +1568,19 @@ fn draw_slot_flagged(
         if is_coin || draw_state.fade_item > 0 {
             let kind = if draw_state.fade_item > 0 { draw_state.fade_item } else { item.kind };
             let coin_center = (center.0, center.1 - draw_state.coin_y_offset * scale);
-            draw_item_coin(
+            draw_item_coin_pulse(
                 r, lookups, coin_center, (kind - 71) as usize, draw_state.coin_anim_frame,
-                scale, 32.0, light_color, item_fade * draw_state.fade_scale,
+                scale, 32.0, light_color, item_fade * draw_state.fade_scale, pulse,
             );
         } else if item.kind == 3817 {
             let medal_center = (center.0, center.1 - draw_state.coin_y_offset * scale);
-            draw_item_icon(
-                r, lookups, item, medal_center, scale, light_color, 32.0, item_fade,
+            draw_item_icon_pulse(
+                r, lookups, item, medal_center, scale, light_color, 32.0, item_fade, pulse,
             );
         } else {
-            draw_item_icon(r, lookups, item, center, scale, light_color, 32.0, item_fade);
+            draw_item_icon_pulse(
+                r, lookups, item, center, scale, light_color, 32.0, item_fade, pulse,
+            );
         }
         // `ItemSlot.cs:2891-2929` (W4-g35): the glowMask overlay, drawn
         // right after the icon (the tinted-item second pass is unported),
@@ -1337,6 +1628,53 @@ fn draw_slot_flagged(
             ];
             let text = item.count.to_string();
             hud_item_text_shadowed(r, lookups, tx, ty, text_scale, text_color, text_scale, &text);
+        }
+        // K1-13 — `ItemSlot.cs:2717-2732`: the `TextureAssets.Cd`
+        // (`Images/CoolDown`) cooldown ring on the hotbar (potion / mana) and
+        // the context-34 half-alpha ring, plus the `expertOnly` marker in the
+        // accessory slots 10/18 while the world is not Expert.
+        if let Some(cd) = lookups.ui_cd {
+            let def = &crate::itemdata::ITEMS[item.kind as usize];
+            let cd_alpha = if context == 13 && def.potion {
+                // `:2719`: `item.GetAlpha(color) * potionDelay / potionDelayTime`
+                // (`Item.potionDelay = 3600`, `Item.cs:49968`; the philosopher-
+                // stone scale cancels in the ratio).
+                Some((pulse.potion_delay as f32 / 3600.0).clamp(0.0, 1.0))
+            } else if context == 13 && def.heal_mana > 0 {
+                // `:2723`: `Utils.Remap(manaPotionDelay, 300, 0, 1, 0)`.
+                Some(((300.0 - pulse.mana_potion_delay as f32) / 300.0).clamp(0.0, 1.0))
+            } else if context == 34 {
+                // `:2727`: `item.GetAlpha(color) * 0.5f`.
+                Some(0.5)
+            } else {
+                None
+            };
+            let (cw, ch) = (cd.width as f32 * scale, cd.height as f32 * scale);
+            let cd_tl = [center.0 - cw * 0.5, center.1 - ch * 0.5];
+            if let Some(f) = cd_alpha {
+                if let Some(uv) = lookups.hud_uv(Some(&cd)) {
+                    let base = crate::render::te_furniture::item_get_alpha(
+                        item.kind,
+                        0,
+                        pulse.g_fade,
+                        pulse.disco,
+                        color_bytes(light_color),
+                    );
+                    let c = [
+                        base[0] as f32 / 255.0 * f,
+                        base[1] as f32 / 255.0 * f,
+                        base[2] as f32 / 255.0 * f,
+                        base[3] as f32 / 255.0 * f,
+                    ];
+                    r.push_ui_sprite(cd_tl, [cw, ch], uv, c);
+                }
+            }
+            if matches!(context, 10 | 18) && def.expert && !pulse.expert_mode {
+                // `:2731`: `Color.White * itemFade`.
+                if let Some(uv) = lookups.hud_uv(Some(&cd)) {
+                    r.push_ui_sprite(cd_tl, [cw, ch], uv, [item_fade; 4]);
+                }
+            }
         }
     } else if shows_empty_trash_icon(context, has_item) {
         // `ItemSlot.cs:2748-2751`: an empty trash slot draws the `Trash` glyph
@@ -1434,6 +1772,7 @@ pub(crate) fn draw_shared_item(
     x: f32,
     y: f32,
     scale: f32,
+    pulse: super::UiPulse,
 ) {
     if shared.count == 0 {
         return;
@@ -1441,7 +1780,7 @@ pub(crate) fn draw_shared_item(
     let cell = lookups.ui_back.map(|b| b.width as f32).unwrap_or(52.0);
     let center = (x + cell * 0.5 * scale, y + cell * 0.5 * scale);
     // `itemFade *= 0.6f` (`:2483`) then `DrawItemIcon(..., itemFade)` (`:2515`).
-    draw_item_icon(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6);
+    draw_item_icon_pulse(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6, pulse);
     // `:2740-2746` — the ghost's badge rides `num17` (the fade captured
     // BEFORE the 0.6 multiply, `:2481`), so it stays at 0.7 alpha.
     draw_share_badge(

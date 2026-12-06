@@ -681,18 +681,19 @@ fn draw_row_slot(
     vanilla_slot: i32,
     mouse_air: bool,
     mouse_is_dye: bool,
+    blocked: Option<([f32; 4], f32)>,
 ) {
     if favored {
         slot::draw_slot_favorited(
             r, lookups, item, x, y, context, -1, false, scale, inv_back,
             pulse,
-            Some(coin_slot), vanilla_slot, mouse_air, mouse_is_dye,
+            Some(coin_slot), vanilla_slot, mouse_air, mouse_is_dye, blocked,
         );
     } else {
         slot::draw_slot_grid_glow(
             r, lookups, item, x, y, context, -1, false, scale, inv_back,
             pulse, grid_glow,
-            Some(coin_slot), vanilla_slot, mouse_air, mouse_is_dye,
+            Some(coin_slot), vanilla_slot, mouse_air, mouse_is_dye, blocked,
         );
     }
 }
@@ -872,6 +873,7 @@ pub fn draw(
                     slot_idx as i32,
                     mouse_air,
                     mouse_is_dye,
+                    glow.and_then(|g| g.blocked_pulse(0, slot_idx as i32)),
                 );
             } else {
                 // K1-21: the player-grid glow arm (`ItemSlot.cs:2305-2313`).
@@ -893,6 +895,7 @@ pub fn draw(
                     slot_idx as i32,
                     mouse_air,
                     mouse_is_dye,
+                    glow.and_then(|g| g.blocked_pulse(0, slot_idx as i32)),
                 );
             }
             if hit.hovered.is_none() && hit_test(mouse, p.x, p.y, INVENTORY_SCALE, cell) {
@@ -934,6 +937,7 @@ pub fn draw(
             crate::inv::coin_slot_index(k) as i32,
             mouse_air,
             mouse_is_dye,
+            glow.and_then(|g| g.blocked_pulse(1, k as i32)),
         );
         if hit.hovered.is_none() && coin_ammo_hit(mouse, cell) == Some((1, k)) {
             hit.hovered = Some(HoverRef::Coin(k));
@@ -974,6 +978,7 @@ pub fn draw(
             crate::inv::ammo_slot_index(k) as i32,
             mouse_air,
             mouse_is_dye,
+            glow.and_then(|g| g.blocked_pulse(2, k as i32)),
         );
         if hit.hovered.is_none() && coin_ammo_hit(mouse, cell) == Some((2, k)) {
             hit.hovered = Some(HoverRef::Ammo(k));
@@ -998,13 +1003,24 @@ pub fn draw(
             for m in 0..crate::inv::MISC {
                 let y = misc_row_y(base_y, m);
                 if l == 0 {
-                    slot::draw_slot(
+                    let context = MISC_CONTEXT[m];
+                    // K1-4 remainder: the misc-equip rows (16-20) dim/highlight
+                    // like the armour rows (`ItemSlot.cs:1389-1406`).
+                    let dim_fade = player.map_or(1.0, |p| {
+                        slot::get_dim_item_fade(context, m as i32, mouse_item, p, &equip.armor)
+                    });
+                    let highlight = player.is_some_and(|p| {
+                        slot::should_highlight_slot_for_mouse_item(
+                            context, m as i32, mouse_item, p, &equip.armor,
+                        )
+                    });
+                    slot::draw_slot_dimmed(
                         r,
                         lookups,
                         &equip.misc_equips[m],
                         x,
                         y,
-                        MISC_CONTEXT[m],
+                        context,
                         m as i32,
                         false,
                         INVENTORY_SCALE,
@@ -1014,13 +1030,23 @@ pub fn draw(
                         m as i32,
                         mouse_air,
                         mouse_is_dye,
+                        dim_fade,
+                        highlight,
                     );
                     if hit.hovered.is_none() && hit_test(mouse, x, y, INVENTORY_SCALE, cell) {
                         hit.hovered = Some(HoverRef::MiscEquip(m));
                     }
                 } else {
                     // `Main.cs:41219`: misc dyes use context 33.
-                    slot::draw_slot(
+                    let dim_fade = player.map_or(1.0, |p| {
+                        slot::get_dim_item_fade(33, m as i32, mouse_item, p, &equip.armor)
+                    });
+                    let highlight = player.is_some_and(|p| {
+                        slot::should_highlight_slot_for_mouse_item(
+                            33, m as i32, mouse_item, p, &equip.armor,
+                        )
+                    });
+                    slot::draw_slot_dimmed(
                         r,
                         lookups,
                         &equip.misc_dyes[m],
@@ -1036,6 +1062,8 @@ pub fn draw(
                         m as i32,
                         mouse_air,
                         mouse_is_dye,
+                        dim_fade,
+                        highlight,
                     );
                     if hit.hovered.is_none() && hit_test(mouse, x, y, INVENTORY_SCALE, cell) {
                         hit.hovered = Some(HoverRef::MiscDye(m));
@@ -1164,6 +1192,11 @@ pub fn draw(
                 let dim_fade = player.map_or(1.0, |p| {
                     slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
                 });
+                let highlight = player.is_some_and(|p| {
+                    slot::should_highlight_slot_for_mouse_item(
+                        context, idx as i32, mouse_item, p, &equip.armor,
+                    )
+                });
                 slot::draw_slot_dimmed(
                     r,
                     lookups,
@@ -1183,6 +1216,7 @@ pub fn draw(
                     mouse_air,
                     mouse_is_dye,
                     dim_fade,
+                    highlight,
                 );
             }
             // `ItemSlot.cs:2474-2488`: an air slot shared from another loadout
@@ -1191,7 +1225,7 @@ pub fn draw(
             // Extra_310-312 badge (`:2733-2739`).
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, armor_x, y, INVENTORY_SCALE);
+                    slot::draw_shared_item(r, lookups, shared, *from, armor_x, y, INVENTORY_SCALE, pulse);
                 }
             } else if equip_share_flags & (1 << idx) != 0 {
                 slot::draw_share_badge(
@@ -1259,6 +1293,11 @@ pub fn draw(
                 let dim_fade = player.map_or(1.0, |p| {
                     slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
                 });
+                let highlight = player.is_some_and(|p| {
+                    slot::should_highlight_slot_for_mouse_item(
+                        context, idx as i32, mouse_item, p, &equip.armor,
+                    )
+                });
                 slot::draw_slot_dimmed(
                     r,
                     lookups,
@@ -1278,11 +1317,12 @@ pub fn draw(
                     mouse_air,
                     mouse_is_dye,
                     dim_fade,
+                    highlight,
                 );
             }
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE);
+                    slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE, pulse);
                 }
             } else if equip_share_flags & (1 << idx) != 0 {
                 slot::draw_share_badge(
@@ -1325,6 +1365,11 @@ pub fn draw(
                 let dim_fade = player.map_or(1.0, |p| {
                     slot::get_dim_item_fade(12, idx as i32, mouse_item, p, &equip.armor)
                 });
+                let highlight = player.is_some_and(|p| {
+                    slot::should_highlight_slot_for_mouse_item(
+                        12, idx as i32, mouse_item, p, &equip.armor,
+                    )
+                });
                 slot::draw_slot_dimmed(
                     r,
                     lookups,
@@ -1342,11 +1387,12 @@ pub fn draw(
                     mouse_air,
                     mouse_is_dye,
                     dim_fade,
+                    highlight,
                 );
             }
             if equip.dye[idx].count == 0 {
                 if let Some((shared, from)) = &shared_dye[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE);
+                    slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE, pulse);
                 }
             } else if equip_share_flags & (1 << (crate::inv::ARMOR + idx)) != 0 {
                 slot::draw_share_badge(
@@ -1461,6 +1507,8 @@ pub fn draw(
             // 2314-2326`): the bank/vault contexts (4/32) glow when the Sort
             // feedback armed them; the favorite arm still wins.
             let slot_glow = glow.map(|g| (g.chest_time_at(idx), g.chest_hue_at(idx)));
+            // `ItemSlot.cs:2358`: context 32 pulses by `slot + Bank4_0`; the
+            // port keys the map by `(context, local slot)`.
             slot::draw_slot_glow(
                 r,
                 lookups,
@@ -1479,6 +1527,7 @@ pub fn draw(
                 idx as i32,
                 mouse_air,
                 mouse_is_dye,
+                glow.and_then(|g| g.blocked_pulse(32, idx as i32)),
             );
             if hit.hovered.is_none() && hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Bank(idx));

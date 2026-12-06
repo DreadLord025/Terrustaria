@@ -1069,6 +1069,9 @@ pub(crate) struct App {
     /// (`UpdateInterface:522-544`) and the draw tint (`ItemSlot.Draw:2305-
     /// 2326`). The chest pair rides the open container (contexts 3/4/32).
     pub(crate) slot_glow: crate::ui::glow::GlowState,
+    /// `Item.newAndShiny` (`Item.cs:319`) for the player grid slots (K1-6):
+    /// set when a world pickup lands, cleared when the slot is left-clicked.
+    pub(crate) new_and_shiny: [bool; crate::item::INV],
     /// `Main.mouseRightRelease` as the vanilla recomputes it at the END of
     /// every interface draw (`Main.cs:62458-62465`: `!Main.mouseRight`) —
     /// the buff bar's cancel reads `mouseRight && mouseRightRelease`
@@ -6918,6 +6921,7 @@ impl App {
             last_mouse_interface: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
+            new_and_shiny: [false; crate::item::INV],
             ui_right_release_latch: true,
             ui_left_release: false,
             buff_alpha: [0.4; crate::buffs::MAX_BUFFS],

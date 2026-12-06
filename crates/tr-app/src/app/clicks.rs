@@ -3399,6 +3399,16 @@ impl App {
         if !left && !right {
             return;
         }
+        // K1-6 — `ItemSlot.LeftClick` clears the flag at its head
+        // (`ItemSlot.cs:921`): the first left click on a grid slot consumes the
+        // new-item glow.
+        if left {
+            if let Some(slot) = self.slot_at_mouse() {
+                if slot < crate::item::INV {
+                    self.new_and_shiny[slot] = false;
+                }
+            }
+        }
         // `DrawNPCHousesInUI`'s cell click (`Main.cs:42058-42070`): the
         // housing page's heads pick up onto the cursor — the "?" cell arms
         // the housing query, an NPC head arms its relocation. Runs inside

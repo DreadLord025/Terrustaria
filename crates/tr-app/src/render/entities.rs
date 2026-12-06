@@ -4,7 +4,7 @@
 use super::BgTex;
 use super::player_layers::{
     LayerSprite, PlayerCompositeState, assemble_layers, composite_preview_cells, front_arm_cell,
-    hair_uv, headgear_composite_shift,
+    hair_settings, hair_uv, hair_uv_height, headgear_composite_shift,
 };
 use super::sky::sky_tex;
 use crate::assets;
@@ -4808,6 +4808,25 @@ pub(crate) fn draw_player_preview(
     ];
     let front_pos = [torso_pos[0] - 5.0 * scale, torso_pos[1]];
     let mut quads = 0;
+    // K4-4 — `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): a
+    // `backHairDraw` style (Player.cs:16913-16918) draws its full 54-px strip
+    // BEHIND the body; the front fringe is cropped to 26 px (`PlayerDrawSet.cs:
+    // 1770-1788`). The preview faces right and has no head gear, so the
+    // `head == -1` branch picks the primary hair texture.
+    let preview_hair = assets
+        .hair_styles
+        .get(hair_style.max(0) as usize)
+        .copied()
+        .flatten()
+        .or(assets.hair);
+    let hair_set = hair_settings(-1, -1, -1, hair_style);
+    if let Some(tex) = preview_hair.as_ref() {
+        if hair_set.back_hair_draw && !hair_set.hide_hair {
+            let uv = flip_uv(hair_uv(tex, body), false);
+            r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+            quads += 1;
+        }
+    }
     let frame_uv = |t: Option<&BgTex>, row: u32| t.map(|t| player_frame_uv(t, row));
     let cell_uv = |t: Option<&BgTex>, cell: (u32, u32)| {
         t.map(|t| player_cell_uv(t, cell.0, cell.1))
@@ -4873,16 +4892,12 @@ pub(crate) fn draw_player_preview(
     // The hair rides its own trimmed frame (`PlayerDrawSet.cs:1770-1786`:
     // `Height -= 2`, `Y -= 336` = six body rows up) — the preview animates rows
     // 6..19 (`ui::char_creation::animated_frame_row`), which the body row would
-    // map straight past `Player_Hair_*`'s 14 rows.
-    let preview_hair = assets
-        .hair_styles
-        .get(hair_style.max(0) as usize)
-        .copied()
-        .flatten()
-        .or(assets.hair);
+    // map straight past `Player_Hair_*`'s 14 rows. A `backHairDraw` style crops
+    // the FRONT fringe to 26 px (K4-4): the rest already drew behind the body.
     if let Some(tex) = preview_hair.as_ref() {
-        let uv = flip_uv(hair_uv(tex, body), false);
-        r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+        let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
+        let uv = flip_uv(hair_uv_height(tex, body, hair_h), false);
+        r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
         quads += 1;
     }
     // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with no armor the

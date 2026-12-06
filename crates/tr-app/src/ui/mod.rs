@@ -192,6 +192,29 @@ pub struct UiPulse {
     /// `!Main.mouseItem.IsAir` (`Main.cs:20208-20211`): the plain
     /// mouse-text `+34` X offset while an item rides the cursor.
     pub holding_item: bool,
+    /// `Main.essScale` (the `item_lights::update_ess_scale` accumulator): the
+    /// pulsing-icon tint/scale multiplier `ItemSlot.GetItemLight` reads
+    /// (`ItemSlot.cs:3782-3799`, K1-10).
+    pub ess_scale: f32,
+    /// `Main.gFade` — the ghost-item alpha `Item.GetAlpha`'s
+    /// 1446/1506/1507/1543-1545 arm reads (`Item.cs:49246-49252`, K1-10).
+    pub g_fade: u8,
+    /// `Player.potionDelay` — the live Potion Sickness timer (K1-13).
+    pub potion_delay: i32,
+    /// `Player.manaPotionDelay` — the live Mana Sickness timer (K1-13).
+    pub mana_potion_delay: i32,
+    /// `Main.expertMode` (`Player.buffs.expert_mode` in the port) — the
+    /// `expertOnly` cooldown marker gate (`ItemSlot.cs:2729-2732`, K1-13).
+    pub expert_mode: bool,
+    /// `Main.inventoryBack` (`Main.cs:45708`): the `(invAlpha,)*4/255` tint the
+    /// new-and-shiny `Back15` arm multiplies by `mouseTextColor/255*0.2+0.8`
+    /// (`ItemSlot.cs:2163-2164`).
+    pub inventory_back: [f32; 4],
+    /// `ItemSlot.Options.HighlightNewItems` (`ItemSlot.cs:2160`, K1-6).
+    pub highlight_new_items: bool,
+    /// `Item.newAndShiny` (`Item.cs:319`) for the player grid slots
+    /// (`crate::item::INV` = 50), K1-6.
+    pub new_and_shiny: [bool; 50],
 }
 
 impl Default for UiPulse {
@@ -207,6 +230,14 @@ impl Default for UiPulse {
             // makes `Main.ThickMouse` true (`:2599`).
             thick_mouse: true,
             holding_item: false,
+            ess_scale: 1.0,
+            g_fade: 255,
+            potion_delay: 0,
+            mana_potion_delay: 0,
+            expert_mode: false,
+            inventory_back: [1.0; 4],
+            highlight_new_items: false,
+            new_and_shiny: [false; 50],
         }
     }
 }
