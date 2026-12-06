@@ -2181,6 +2181,9 @@ impl FrontScreenBehaviours for FrontScreen {
                         state.packs.packs[i].is_enabled = !state.packs.packs[i].is_enabled;
                         state.packs.set_top_priority(i);
                         state.populate();
+                        // K9-1r: the row moved across lists, so both stale
+                        // scroll offsets clamp to the new content - view.
+                        ui::resource_packs::clamp_scrolls(state, &l);
                         None
                     }
                     ui::resource_packs::Click::Info(i) => {
@@ -2197,6 +2200,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         if state.packs.packs[i].sorting_order != 0 {
                             state.packs.offset_priority(i, -1);
                             state.populate();
+                            ui::resource_packs::clamp_scrolls(state, &l);
                         }
                         None
                     }
@@ -2207,6 +2211,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         if state.packs.packs[i].sorting_order != state.enabled().len() as i32 - 1 {
                             state.packs.offset_priority(i, 1);
                             state.populate();
+                            ui::resource_packs::clamp_scrolls(state, &l);
                         }
                         None
                     }

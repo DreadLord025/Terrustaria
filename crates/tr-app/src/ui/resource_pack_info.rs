@@ -241,6 +241,10 @@ pub(crate) fn draw(
     let lines = kit::wrap_text(r, lookups, &pack.description, 1.0, l.list[2] - 20.0, false);
     let line_h = text::line_height(lookups);
     let mut ty = l.list[1] - state.scroll - 2.0; // UIText small: Y -= 2*scale
+    // The `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
+    // `UIElement.cs:222-237`) reads the list's inner rect — the `PaddingRight
+    // 20` (`:125`) narrows it. K9-3.
+    r.push_clip(uistate::inner(l.list, [0.0, 0.0, 20.0, 0.0]));
     for line in &lines {
         // The viewport filter: a line fully outside the container is skipped
         // (the scissor's draw-side equivalent).
@@ -252,6 +256,7 @@ pub(crate) fn draw(
         }
         ty += line_h;
     }
+    r.pop_clip();
 
     // The scrollbar (`:131-136`, attached only while CanScroll).
     if l.attached {

@@ -308,9 +308,12 @@ pub(crate) struct Layout {
     /// The enabled list's scrollbar — `HAlign 1` of the right column
     /// (`:412-418`).
     pub enabled_bar: [f32; 4],
-    /// The two column titles (`:354-369`): `Top 10`, `Left ±25`.
-    pub available_title: [f32; 2],
-    pub enabled_title: [f32; 2],
+    /// The two column titles (`:354-369`): the `UIText` element boxes —
+    /// `Top 10`, `Width (-25, 0.5)`, `Left 25` / `-25` with `HAlign 0`/`1`.
+    /// The text itself is centred in its box (`UIText.cs:84/93/154`):
+    /// `[P+25, 0.5W-25]` and `[P+0.5W, 0.5W-25]`. K9-2.
+    pub available_title: [f32; 4],
+    pub enabled_title: [f32; 4],
     /// The `UI.ResourcePacks` header panel (`:370-378`): 1.0 large,
     /// `Top -44`, `SetPadding(13)`, bg `TITLE_BG`.
     pub header: [f32; 4],
@@ -458,9 +461,14 @@ pub(crate) fn layout(screen: Vec2, header_w: f32) -> Layout {
         20.0,
         [0.0; 4],
     );
-    // `:354-369` — the titles: Top 10, Left 25 / -25 (HAlign 0 / 1).
-    let available_title = [panel_inner[0] + 25.0, panel_inner[1] + 10.0];
-    let enabled_title = [panel_inner[0] + panel_inner[2] - 25.0, panel_inner[1] + 10.0];
+    // `:354-369` — the titles: Top 10, Width (-25, 0.5), Left 25 / -25
+    // (HAlign 0 / 1). The element box's left edge is the aligned position
+    // (`UIElement.cs:319`), so HAlign 1 + Left -25 lands the enabled box at
+    // the panel centre, not at the right edge. The text is then centred in
+    // that box (`UIText.cs:84/93/154`). K9-2.
+    let title_w = panel_inner[2] * 0.5 - 25.0;
+    let available_title = [panel_inner[0] + 25.0, panel_inner[1] + 10.0, title_w, 16.0];
+    let enabled_title = [panel_inner[0] + panel_inner[2] * 0.5, panel_inner[1] + 10.0, title_w, 16.0];
     // `:370-378` — the header: 1.0 large, HAlign 0.5, Top -44, padding 13.
     let header = uistate::resolve(
         root,
@@ -719,6 +727,37 @@ pub(crate) fn titles(available: usize, enabled: usize) -> (String, String) {
     )
 }
 
+/// `UIText.DrawSelf`'s horizontal origin (`UIText.cs:84/93/154`):
+/// `position.X += (innerWidth - textSize.X) * TextOriginX`, and the ctor pins
+/// `TextOriginX = 0.5` (`UIText.cs:84`). The titles are the only labels here
+/// that keep the ctor origin, so their text is centred in the element box
+/// rather than left/right-aligned. K9-2.
+pub(crate) fn centred_x(rect: [f32; 4], text_w: f32) -> f32 {
+    rect[0] + (rect[2] - text_w) * 0.5
+}
+
+/// K9-1r: `UIScrollbar.ViewPosition`'s setter clamp (`UIScrollbar.cs:43-46`)
+/// re-run after `PopulatePackList` reshapes the two views. A toggle/offset
+/// moves a row across lists, so the stale offsets may exceed the new
+/// `content - view` range; the hit table and the scrolled rows read the raw
+/// values, so clamp them at the mutation site. The range is `panel.rs`'s
+/// [`crate::ui::panel::clamp_view`] convention through the shared
+/// `char_select::clamp_scroll`.
+pub(crate) fn clamp_scrolls(state: &mut PackSelectionState, l: &Layout) {
+    let available_h = kit::pack_content_height(state.available().len());
+    let enabled_h = kit::pack_content_height(state.enabled().len());
+    state.available_scroll = crate::ui::char_select::clamp_scroll(
+        state.available_scroll,
+        l.available_list[3],
+        available_h,
+    );
+    state.enabled_scroll = crate::ui::char_select::clamp_scroll(
+        state.enabled_scroll,
+        l.enabled_list[3],
+        enabled_h,
+    );
+}
+
 // --- Utils.OpenFolder -------------------------------------------------------
 
 /// The OS shell-open invocation for `path` — the `Process.Start(folderPath)`
@@ -838,12 +877,27 @@ pub(crate) fn draw(
     draw_list(r, lookups, state, &l, &available, false, divider_h, mouse);
     draw_list(r, lookups, state, &l, &enabled, true, divider_h, mouse);
 
-    // The titles (`:354-369`, `UpdateTitles`): UIText scale 1, the enabled
-    // one right-aligned (HAlign 1 + TextOriginX 0.5 over its -25-wide box).
+    // The titles (`:354-369`, `UpdateTitles`): UIText scale 1, both centred
+    // in their half-column boxes (the ctor TextOriginX 0.5, `UIText.cs:84`).
     let (avail_title, en_title) = titles(available.len(), enabled.len());
-    text::border_string(r, lookups, l.available_title[0], l.available_title[1] - 2.0, [1.0; 4], &avail_title);
+    let avail_w = text::hud_text_width(r, lookups, &avail_title, 1.0);
+    text::border_string(
+        r,
+        lookups,
+        centred_x(l.available_title, avail_w),
+        l.available_title[1] - 2.0,
+        [1.0; 4],
+        &avail_title,
+    );
     let en_w = text::hud_text_width(r, lookups, &en_title, 1.0);
-    text::border_string(r, lookups, l.enabled_title[0] - en_w, l.enabled_title[1] - 2.0, [1.0; 4], &en_title);
+    text::border_string(
+        r,
+        lookups,
+        centred_x(l.enabled_title, en_w),
+        l.enabled_title[1] - 2.0,
+        [1.0; 4],
+        &en_title,
+    );
 
     // The header (`:370-378`): 1.0 large, padding 13, TITLE_BG.
     uistate::draw_text_panel(
@@ -928,6 +982,10 @@ fn draw_list(
     };
     let content_h = kit::pack_content_height(view.len());
     let row_rect = [list[0], list[1] - scroll, list[2], list[3]];
+    // `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
+    // `UIElement.cs:222-237`): the rows clip at the list's outer rect, so a
+    // straddling card cannot paint over the column title above it. K9-3.
+    r.push_clip(list);
     for (row, &store) in view.iter().enumerate() {
         let card = kit::pack_card(row_rect, row, divider_h);
         // The viewport filter (UIList.cs:59's OverflowHidden).
@@ -936,6 +994,7 @@ fn draw_list(
         }
         draw_pack_card(r, lookups, &state.packs.packs[store], &card, enabled_list, row, view.len(), mouse);
     }
+    r.pop_clip();
     // The scrollbar (always a child on this screen, `:379-386`/`:412-418`;
     // AutoHide is false — the ctor never sets it, `UIScrollbar.cs:29`).
     panel::draw_scrollbar(r, lookups, bar, list[3], content_h, scroll, false);
@@ -1224,5 +1283,46 @@ mod selection_menu_tests {
         let (a, e) = titles(3, 2);
         assert_eq!(a, "Available Packs (3)");
         assert_eq!(e, "Enabled Packs (2)");
+    }
+
+    /// K9-2: the title `UIText` boxes (`:354-369`) are the half-column boxes
+    /// `[P+25, 0.5W-25]` and `[P+0.5W, 0.5W-25]` (the enabled `HAlign 1 +
+    /// Left -25` resolves to the centre, not the right edge), and
+    /// `TextOriginX = 0.5` centres the text in them (`UIText.cs:84/93/154`).
+    #[test]
+    fn the_title_text_is_centred_in_its_element_box() {
+        let l = layout(Vec2::new(1600.0, 900.0), 200.0);
+        // panel_inner = [400, 252, 800, 526]: the two 375 px boxes.
+        assert_eq!(l.available_title, [425.0, 262.0, 375.0, 16.0]);
+        assert_eq!(l.enabled_title, [800.0, 262.0, 375.0, 16.0]);
+        // A 130 px label lands at box.x + (375-130)/2 — a 122.5 px shift
+        // from the old left/right-edge draw (K9-2's reported ~122 px).
+        assert_eq!(centred_x(l.available_title, 130.0), 547.5);
+        assert_eq!(centred_x(l.enabled_title, 130.0), 922.5);
+    }
+
+    /// K9-1r: after `PopulatePackList` reshapes the views, the stale scroll
+    /// offsets clamp to `content - view` (the `UIScrollbar.ViewPosition`
+    /// setter, `UIScrollbar.cs:43-46`).
+    #[test]
+    fn the_scroll_offsets_clamp_after_populate() {
+        let l = layout(Vec2::new(1600.0, 900.0), 200.0);
+        // Ten disabled packs: one 107 px pitch each, a 487 px viewport.
+        let mut s = PackSelectionState::new();
+        s.packs.packs = (0..10)
+            .map(|i| pack(&format!("Pack {i}"), &format!("{i}.zip"), false, 0))
+            .collect();
+        s.populate();
+        s.available_scroll = 9999.0;
+        s.enabled_scroll = 9999.0;
+        clamp_scrolls(&mut s, &l);
+        assert!((l.available_list[3] - 487.0).abs() < 0.01, "the 487 px list");
+        assert_eq!(s.available_scroll, 10.0 * 107.0 - l.available_list[3]);
+        assert_eq!(s.enabled_scroll, 0.0, "an empty enabled list cannot scroll");
+        // A shrinking view pulls an in-range offset back to the new tail.
+        s.packs.packs.truncate(3);
+        s.populate();
+        clamp_scrolls(&mut s, &l);
+        assert_eq!(s.available_scroll, 0.0, "3 cards fit the 487 px view");
     }
 }
