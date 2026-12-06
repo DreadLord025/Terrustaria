@@ -179,6 +179,13 @@ pub struct World {
     /// (`WorldFile.cs:1256-1259`). Distinct from `forest_bg_styles` (the treeBG1..4
     /// setBG styles) — the C# keeps them as two separate arrays.
     pub tree_style: [i32; 4],
+    /// `WorldGen.TreeTops._variations` (`TreeTopsInfo.cs:45`, 13 areas —
+    /// `AreaId.Count` `:41`). The network `7 WorldInfo` body carries one byte
+    /// per area (`SyncSend`, `:70-76`); `CopyExistingWorldInfo` (`:222-237`)
+    /// seeds 0..3 from `tree_style` and 4..12 from the biome `setBG` styles.
+    /// Recorded by R-L7-2 so the wire value survives on a client and is the
+    /// look-up source for [`crate::tree`]'s future variation render.
+    pub tree_tops: [u8; 13],
     /// `WorldGen.treeBG1..4` (`setBG` slots 0/10/11/12): the four pairwise-distinct
     /// forest tree-set styles rolled by `RandomizeBackgrounds`
     /// (`WorldGen.cs:7949-7968`). `SetForestBGSet` (`WorldGen.cs:7639-7768`) expands
@@ -1266,6 +1273,7 @@ impl World {
             // wired tail rolls them. treeStyle starts at 0 (`:7128-7131`).
             tree_x: [width, width, width],
             tree_style: [0; 4],
+            tree_tops: [0; 13],
             forest_bg_styles: [0; 4],
             underworld_bg_style: 0,
             corrupt_bg_style: 0,

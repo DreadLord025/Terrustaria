@@ -2544,8 +2544,8 @@ impl App {
             } => {
                 let (sx, sy) = (section_x as i32, section_y as i32);
                 let (gx, gy) = (
-                    net::covered_sections_x(self.world.width),
-                    net::covered_sections_y(self.world.height),
+                    net::stream_sections_x(self.world.width),
+                    net::stream_sections_y(self.world.height),
                 );
                 if sx < 0 || sy < 0 || sx >= gx || sy >= gy {
                     return; // the SendSection bounds gate
@@ -4330,7 +4330,7 @@ impl App {
     /// cadence tick (the C#'s `SendSection` pushes them inline).
     fn host_stream_sections(&mut self, server: &net::Server, id: u32, cx: i32, cy: i32) {
         let (w, h) = (self.world.width, self.world.height);
-        let (gx, gy) = (net::covered_sections_x(w), net::covered_sections_y(h));
+        let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
         let sx0 = (net::section_x(cx) - 2).clamp(0, gx - 1);
         let sy0 = (net::section_y(cy) - 1).clamp(0, gy - 1);
         let sx1 = (net::section_x(cx) + 2).clamp(0, gx - 1);
@@ -4383,7 +4383,7 @@ impl App {
             return;
         }
         let (w, h) = (self.world.width, self.world.height);
-        let (gx, gy) = (net::covered_sections_x(w), net::covered_sections_y(h));
+        let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
         let now = self.game_update_count;
         let NetRole::Host(server) = &self.net else {
             return;
@@ -4411,7 +4411,7 @@ impl App {
     /// `SendSection` walk, `Lang.inter[44]` "Receiving tile data").
     fn pending_sections(&self, server: &net::Server) -> Vec<(u32, i32, i32, i32)> {
         let (w, h) = (self.world.width, self.world.height);
-        let (gx, gy) = (net::covered_sections_x(w), net::covered_sections_y(h));
+        let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
         let mut out = Vec::new();
         for (id, p) in &self.remote_players {
             server.ensure_sections(*id, w, h);
@@ -4631,12 +4631,31 @@ impl App {
             if c.index < 0 {
                 continue; // `num4 >= 0 && num4 < 8000` (`:2428`)
             }
-            if let Some(slot) =
-                Self::materialise_chest_slot(chests, c.index as usize)
-            {
-                slot.tile = (c.x as i32, c.y as i32);
-                slot.name = c.name.clone();
+            let idx = c.index as usize;
+            if idx >= crate::chest::MAX_CHESTS {
+                continue;
             }
+            while chests.len() <= idx {
+                chests.push(crate::chest::WorldChest {
+                    tile: crate::chest::unplaced_tile(),
+                    max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+                    ..Default::default()
+                });
+            }
+            // `Chest.CreateWorldChest(num4, x, y)` + `chest.name = name`
+            // (`NetMessage.cs:2428-2430`): the C# REPLACES the array slot with
+            // a brand-new chest and `FillWithEmptyInstances()` zeroes every
+            // item (`Chest.cs:104-110`, `:157-164`). The old path reused the
+            // live slot and kept its contents, which a re-streamed section
+            // would then leak across (R-L7-7).
+            let max_items = crate::chest::DEFAULT_MAX_ITEMS as usize;
+            chests[idx] = crate::chest::WorldChest {
+                tile: (c.x as i32, c.y as i32),
+                slots: vec![crate::item::EMPTY_SLOT; max_items],
+                name: c.name.clone(),
+                max_items,
+                ..Default::default()
+            };
         }
         for s in &block.signs {
             if s.index < 0 || s.index >= crate::signs::MAX_SIGNS {
@@ -5027,9 +5046,10 @@ impl App {
         }
         // W4-g52 audit — the join bundle's `MessageBuffer.cs:851-866` tail:
         // one `23` + `54` per live NPC slot, one `27` per pet/netImportant
-        // projectile. (The `57` evil bytes, the `103`/`101`/`136` event-state
-        // pushes and the banner module's full state are f21/d99/d94/d92-lane
-        // codecs — they land with those merges.) The `23` body stamps the
+        // projectile. (The `57` evil bytes and the `103`/`101`/`136`
+        // event-state pushes are f21/d99/d94/d92-lane codecs — they land with
+        // those merges. The banner `FullState` now closes the tail below.) The
+        // `23` body stamps the
         // cadence's stores (uid, generation, last-info) exactly like a
         // cadence first sight, so the next tick does not re-send the spawn;
         // the C# cadence re-sends on its own netSpam budget regardless.
@@ -5190,6 +5210,15 @@ impl App {
                 }),
             );
         }
+        // `MessageBuffer.cs:866` — `BannerSystem.NetBannersModule.WriteFullState()`
+        // to the joining slot only (R-L7-5).
+        server.send(
+            id,
+            &S2c::NetModule {
+                module: crate::app::netmodules::module_id::BANNERS,
+                body: self.banner_full_state().encode(),
+            },
+        );
         log::info!("slot {id} fully joined");
     }
 
@@ -5221,16 +5250,32 @@ impl App {
         self.net_last_recv = Instant::now();
         match msg {
             // `case 132` — a peer's positional legacy sound
-            // (`MessageBuffer.cs:4134-4146`). The port has no
-            // `SoundID.SoundByIndex` (the alphabetical field index) mapping,
-            // so the decoded body is dropped instead of kicking. L7-9.
+            // (`MessageBuffer.cs:4134-4146`): `SoundID.SoundByIndex[key]`
+            // resolves the style, then `SoundEngine.PlaySound` plays it with
+            // the optional style/volume/pitch overrides (R-L7-4). The C#
+            // server ignores 132 (`Main.netMode == 1` gate); so does the port.
             S2c::PlayLegacySound(s) => {
-                log::debug!(
-                    "net: legacy sound {} at ({}, {}) dropped (no index map)",
-                    s.sound_index,
-                    s.x,
-                    s.y
-                );
+                let Some(def) = crate::audio::sound_by_index(s.sound_index) else {
+                    log::debug!(
+                        "net: legacy sound index {} out of range at ({}, {})",
+                        s.sound_index,
+                        s.x,
+                        s.y
+                    );
+                    return;
+                };
+                if self
+                    .audio
+                    .play_net_legacy_sound(def, s.x, s.y, s.style, s.volume, s.pitch)
+                    .is_none()
+                {
+                    log::debug!(
+                        "net: legacy sound {} at ({}, {}) muted or unloaded",
+                        def.name,
+                        s.x,
+                        s.y
+                    );
+                }
             }
             // `case 37` — the server wants the password; auto-pass is on for
             // the join the user started (`MessageBuffer.cs:2203-2216`).
@@ -7367,6 +7412,148 @@ impl App {
         }
     }
 
+    /// The reader half of the `7 WorldInfo` eleven flag groups
+    /// (`NetMessage.cs:285-389` → `MessageBuffer.cs:532-631`): every bit now
+    /// lands on its World field / seed mask. Shared by
+    /// [`App::apply_world_info_repush`] and [`App::client_install_world`] so
+    /// the two can never drift (R-L7-1). The non-World homes (Sandstorm,
+    /// BirthdayParty, LanternNight) stay at the call sites.
+    fn apply_world_flags(world: &mut World, f: &[net::BitsByte; 11]) {
+        world.shadow_orb_smashed = f[0].get(0);
+        world.downed_eoc = f[0].get(1);
+        world.downed_eow = f[0].get(2);
+        world.downed_skeletron = f[0].get(3);
+        world.hard_mode = f[0].get(4);
+        world.downed_clown = f[0].get(5);
+        world.downed_plant_boss = f[0].get(7);
+        world.downed_mech_boss1 = f[1].get(0);
+        world.downed_mech_boss2 = f[1].get(1);
+        world.downed_mech_boss3 = f[1].get(2);
+        world.crimson = f[1].get(5);
+        world.pumpkin_moon = f[1].get(6);
+        world.snow_moon = f[1].get(7);
+        world.fast_forward_to_dawn = f[2].get(1);
+        world.slime_rain = f[2].get(2);
+        world.downed_slime_king = f[2].get(3);
+        world.downed_queen_bee = f[2].get(4);
+        world.downed_fishron = f[2].get(5);
+        world.downed_martians = f[2].get(6);
+        world.downed_ancient_cultist = f[2].get(7);
+        world.downed_moon_lord = f[3].get(0);
+        world.downed_halloween_king = f[3].get(1);
+        world.downed_halloween_tree = f[3].get(2);
+        world.downed_christmas_ice_queen = f[3].get(3);
+        world.downed_christmas_santank = f[3].get(4);
+        world.downed_christmas_tree = f[3].get(5);
+        world.downed_golem = f[3].get(6);
+        world.downed_pirates = f[4].get(0);
+        world.downed_frost = f[4].get(1);
+        world.downed_goblins = f[4].get(2);
+        world.dd2_event_ongoing = f[4].get(4);
+        world.dd2_downed_t1 = f[4].get(5);
+        world.dd2_downed_t2 = f[4].get(6);
+        world.dd2_downed_t3 = f[4].get(7);
+        world.combat_book_was_used = f[5].get(0);
+        world.downed_tower_solar = f[5].get(2);
+        world.downed_tower_vortex = f[5].get(3);
+        world.downed_tower_nebula = f[5].get(4);
+        world.downed_tower_stardust = f[5].get(5);
+        world.force_halloween_for_today = f[5].get(6);
+        world.force_xmas_for_today = f[5].get(7);
+        world.bought_cat = f[6].get(0);
+        world.bought_dog = f[6].get(1);
+        world.bought_bunny = f[6].get(2);
+        world.downed_empress_of_light = f[6].get(5);
+        world.downed_queen_slime = f[6].get(6);
+        world.downed_deerclops = f[7].get(2);
+        world.unlocked_slime_blue_spawn = f[7].get(5);
+        world.combat_book_volume_two_was_used = f[7].get(6);
+        world.peddlers_satchel_was_used = f[7].get(7);
+        world.unlocked_slime_green_spawn = f[8].get(0);
+        world.unlocked_slime_old_spawn = f[8].get(1);
+        world.unlocked_slime_purple_spawn = f[8].get(2);
+        world.unlocked_slime_rainbow_spawn = f[8].get(3);
+        world.unlocked_slime_red_spawn = f[8].get(4);
+        world.unlocked_slime_yellow_spawn = f[8].get(5);
+        world.unlocked_slime_copper_spawn = f[8].get(6);
+        world.fast_forward_to_dusk = f[8].get(7);
+        world.unlocked_truffle_spawn = f[9].get(2);
+        world.skyblock_low_tiles = f[10].get(0);
+        // The seed groups (the C# writes `Main.drunkWorld`/`getGoodWorld`/
+        // the world-select booleans into the same bytes). Rebuild both masks
+        // from the header: an in-world re-push carries the host's current
+        // seed set, so a client's stale mask must not survive.
+        world.seeds = tr_core::seeds::SeedFlags::default();
+        if f[6].get(4) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::DRUNK);
+        }
+        if f[6].get(7) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        }
+        if f[7].get(0) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        }
+        if f[7].get(1) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::DONT_STARVE);
+        }
+        if f[7].get(3) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::NOT_THE_BEES);
+        }
+        if f[7].get(4) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        }
+        if f[9].get(0) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::NO_TRAPS);
+        }
+        if f[9].get(1) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::ZENITH);
+        }
+        if f[9].get(6) {
+            world.seeds.insert(tr_core::seeds::SeedFlags::SKYBLOCK);
+        }
+        world.micro_seeds = tr_core::seeds::MicroSeedFlags::default();
+        if f[9].get(3) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+        }
+        if f[9].get(4) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
+        }
+        if f[9].get(5) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        }
+        if f[9].get(7) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        }
+        if f[10].get(1) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN);
+        }
+        if f[10].get(2) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS);
+        }
+        if f[10].get(3) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING);
+        }
+        if f[10].get(4) {
+            world
+                .micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING);
+        }
+    }
+
     /// W4-g52 audit — the in-world `7 WorldInfo` re-push apply
     /// (`MessageBuffer.cs:473-658`, the `netMode == 1` reader minus the
     /// `State == 3` walk): the header fields with a port home land on the
@@ -7406,47 +7593,12 @@ impl App {
         w.set_surface_bg_style(8, info.backgrounds[10] as i32);
         w.invasion_type = info.invasion_type as i32;
         w.invasion_goblins = w.invasion_type == 1;
-        // The 11 flag groups (`NetMessage.cs:285-389` write order): the
-        // downed/event bits with World fields; the pet/seed/holiday bits
-        // are constants-off or generation-time (never rewritten mid-run).
-        let f = &info.world_flags;
-        w.shadow_orb_smashed = f[0].get(0);
-        w.downed_eoc = f[0].get(1);
-        w.downed_eow = f[0].get(2);
-        w.downed_skeletron = f[0].get(3);
-        w.hard_mode = f[0].get(4);
-        w.downed_plant_boss = f[0].get(7);
-        w.downed_mech_boss1 = f[1].get(0);
-        w.downed_mech_boss2 = f[1].get(1);
-        w.downed_mech_boss3 = f[1].get(2);
-        w.pumpkin_moon = f[1].get(6);
-        w.snow_moon = f[1].get(7);
-        w.fast_forward_to_dawn = f[2].get(1);
-        w.slime_rain = f[2].get(2);
-        w.downed_slime_king = f[2].get(3);
-        w.downed_queen_bee = f[2].get(4);
-        w.downed_fishron = f[2].get(5);
-        w.downed_martians = f[2].get(6);
-        w.downed_ancient_cultist = f[2].get(7);
-        w.downed_moon_lord = f[3].get(0);
-        w.downed_golem = f[3].get(6);
-        w.downed_pirates = f[4].get(0);
-        w.downed_frost = f[4].get(1);
-        w.downed_goblins = f[4].get(2);
-        w.dd2_event_ongoing = f[4].get(4);
-        w.dd2_downed_t1 = f[4].get(5);
-        w.dd2_downed_t2 = f[4].get(6);
-        w.dd2_downed_t3 = f[4].get(7);
-        w.combat_book_was_used = f[5].get(0);
-        w.downed_tower_solar = f[5].get(2);
-        w.downed_tower_vortex = f[5].get(3);
-        w.downed_tower_nebula = f[5].get(4);
-        w.downed_tower_stardust = f[5].get(5);
-        w.downed_queen_slime = f[6].get(6);
-        w.downed_deerclops = f[7].get(2);
-        w.unlocked_slime_rainbow_spawn = f[8].get(3);
-        w.unlocked_slime_red_spawn = f[8].get(4);
-        w.fast_forward_to_dusk = f[8].get(7);
+        // The 11 flag groups (`NetMessage.cs:285-389` write order) — the
+        // shared reader half lands all of them, including the seeds (R-L7-1).
+        Self::apply_world_flags(w, &info.world_flags);
+        // R-L7-2 — `WorldGen.TreeTops.SyncReceive`: the 13 area styles land
+        // in the world store (the C# also calls `DoTreeFX`, an empty stub).
+        w.tree_tops = info.tree_tops;
         // The three event-state homes the C# reader owns outside World:
         // `Sandstorm.Happening` (`:576`), `BirthdayParty.ManualParty`
         // (`:571`) and `LanternNight.ManualLanterns` (`:583`). The C#
@@ -7455,9 +7607,12 @@ impl App {
         // the source's, kept verbatim. The `flag8` StartSlimeRain/
         // StopSlimeRain pair (`:641-648`) stays flag-only here (the
         // machines draw RNG; the re-push must not consume a stream).
-        self.sandstorm.happening = f[4].get(3);
-        self.world_events.manual_party = f[3].get(7);
-        self.world_events.manual_lanterns = f[5].get(1);
+        self.sandstorm.happening = info.world_flags[4].get(3);
+        self.world_events.manual_party = info.world_flags[3].get(7);
+        self.world_events.manual_lanterns = info.world_flags[5].get(1);
+        // `NPC.freeCake` (`NetMessage.cs:347`): the `WorldEvents` latch the
+        // Party Girl's dialogue reads (`npc_chat`).
+        self.world_events.free_cake = info.world_flags[6].get(3);
         // `Main.maxRaining` + `Main.raining = maxRaining > 0f`
         // (`MessageBuffer.cs:530-531`); the rain machine keeps its own
         // timer (the header carries no rainTime — the C# re-derives it).
@@ -7674,51 +7829,13 @@ impl App {
         // The 11 flag groups' world-field homes (`NetMessage.cs:285-389`),
         // applied on the install exactly as the in-world re-push does
         // (`apply_world_info_repush`) — the C# reader writes them at every
-        // state (`MessageBuffer.cs:655-659`).
-        {
-            let f = &info.world_flags;
-            world.shadow_orb_smashed = f[0].get(0);
-            world.downed_eoc = f[0].get(1);
-            world.downed_eow = f[0].get(2);
-            world.downed_skeletron = f[0].get(3);
-            world.hard_mode = f[0].get(4);
-            world.downed_plant_boss = f[0].get(7);
-            world.downed_mech_boss1 = f[1].get(0);
-            world.downed_mech_boss2 = f[1].get(1);
-            world.downed_mech_boss3 = f[1].get(2);
-            world.pumpkin_moon = f[1].get(6);
-            world.snow_moon = f[1].get(7);
-            world.fast_forward_to_dawn = f[2].get(1);
-            world.slime_rain = f[2].get(2);
-            world.downed_slime_king = f[2].get(3);
-            world.downed_queen_bee = f[2].get(4);
-            world.downed_fishron = f[2].get(5);
-            world.downed_martians = f[2].get(6);
-            world.downed_ancient_cultist = f[2].get(7);
-            world.downed_moon_lord = f[3].get(0);
-            world.downed_golem = f[3].get(6);
-            world.downed_pirates = f[4].get(0);
-            world.downed_frost = f[4].get(1);
-            world.downed_goblins = f[4].get(2);
-            world.dd2_event_ongoing = f[4].get(4);
-            world.dd2_downed_t1 = f[4].get(5);
-            world.dd2_downed_t2 = f[4].get(6);
-            world.dd2_downed_t3 = f[4].get(7);
-            world.combat_book_was_used = f[5].get(0);
-            world.downed_tower_solar = f[5].get(2);
-            world.downed_tower_vortex = f[5].get(3);
-            world.downed_tower_nebula = f[5].get(4);
-            world.downed_tower_stardust = f[5].get(5);
-            world.downed_queen_slime = f[6].get(6);
-            world.downed_deerclops = f[7].get(2);
-            world.combat_book_volume_two_was_used = f[7].get(6);
-            world.peddlers_satchel_was_used = f[7].get(7);
-            world.unlocked_slime_rainbow_spawn = f[8].get(3);
-            world.unlocked_slime_red_spawn = f[8].get(4);
-            world.fast_forward_to_dusk = f[8].get(7);
-        }
+        // state (`MessageBuffer.cs:655-659`). R-L7-1: the shared helper
+        // carries every bit, seeds included.
+        Self::apply_world_flags(&mut world, &info.world_flags);
+        // R-L7-2 — `WorldGen.TreeTops.SyncReceive`.
+        world.tree_tops = info.tree_tops;
         // The sections fill the world; the stream must cover the whole grid.
-        let want = net::covered_sections_x(world.width) * net::covered_sections_y(world.height);
+        let want = net::stream_sections_x(world.width) * net::stream_sections_y(world.height);
         let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
         // The join install rebuilds `Main.chest[]` from the streamed trailer
         // (`Chest.CreateWorldChest`); stale menu-world slots must not survive.
@@ -7732,7 +7849,7 @@ impl App {
                 block,
             );
         }
-        let (gx, gy) = (net::covered_sections_x(world.width), net::covered_sections_y(world.height));
+        let (gx, gy) = (net::stream_sections_x(world.width), net::stream_sections_y(world.height));
         for sy in 0..gy {
             for sx in 0..gx {
                 if !seen.contains(&(sx, sy)) {
@@ -7748,6 +7865,15 @@ impl App {
         // so the shared `enter_loaded_world` tail must NOT carry the clear:
         // it would clobber the single-player restore).
         crate::world_events::world_clear(&mut self.world_events);
+        // The event-state homes outside World (`MessageBuffer.cs:571-583`) —
+        // applied AFTER the clear-world pass (which resets the manual party/
+        // lantern flags and `NPC.freeCake`); the C# `MessageBuffer` header
+        // reader lands them at every state. R-L7-1 nit: the install used to
+        // leave `Sandstorm.Happening`/`freeCake` at their defaults.
+        self.sandstorm.happening = info.world_flags[4].get(3);
+        self.world_events.manual_party = info.world_flags[3].get(7);
+        self.world_events.manual_lanterns = info.world_flags[5].get(1);
+        self.world_events.free_cake = info.world_flags[6].get(3);
         self.lantern_sky.reset();
         self.world = world;
         self.liquids = LiquidSystem::new(&self.world);
@@ -7795,27 +7921,31 @@ impl App {
 
     /// Builds the `7 WorldInfo` body from the live world (`App.world`).
     /// W4-g52 audit — the port-owned fields are filled (the re-pushes at
-    /// `Main.cs:64560`/`:65361`/`:65409`/`:64359` carry the LIVE flags);
-    /// the fields without a port home still ride vanilla defaults
-    /// (ANALYSIS "7 WorldInfo fields without a port home").
+    /// `Main.cs:64560`/`:65361`/`:65409`/`:64359` carry the LIVE flags).
+    /// R-L7-1: every flag of the C# writer's eleven groups
+    /// (`NetMessage.cs:285-389`) now maps to a port field — the downed/pet/
+    /// holiday/latch bits included — so a client sees the true world state.
     fn world_info(&self) -> net::WorldInfo {
         let w = &self.world;
-        // The 11 flag groups, `NetMessage.cs:285-389`'s write order — the
-        // bits with a World field; the pet/holiday/secret-seed bits the
-        // port pins at generation stay 0 mid-run (the seed groups ride
-        // `w.seeds` where the flag exists).
+        // The 11 flag groups, `NetMessage.cs:285-389`'s write order. The
+        // four seed groups ride `w.seeds` (the classic flags) and
+        // `w.micro_seeds` (the modular ones); the rest are World fields.
         let mut f = [net::BitsByte::new(); 11];
         f[0].set(0, w.shadow_orb_smashed);
         f[0].set(1, w.downed_eoc);
         f[0].set(2, w.downed_eow);
         f[0].set(3, w.downed_skeletron);
         f[0].set(4, w.hard_mode);
+        // `NPC.downedClown` (`NetMessage.cs:291`).
+        f[0].set(5, w.downed_clown);
         f[0].set(7, w.downed_plant_boss);
         f[1].set(0, w.downed_mech_boss1);
         f[1].set(1, w.downed_mech_boss2);
         f[1].set(2, w.downed_mech_boss3);
         f[1].set(3, w.downed_mech_boss_any());
         f[1].set(4, self.rain.cloud_bg() >= 1.0);
+        // `WorldGen.crimson` (`NetMessage.cs:300`).
+        f[1].set(5, w.crimson);
         f[1].set(6, w.pumpkin_moon);
         f[1].set(7, w.snow_moon);
         f[2].set(1, w.fast_forward_to_dawn);
@@ -7826,6 +7956,12 @@ impl App {
         f[2].set(6, w.downed_martians);
         f[2].set(7, w.downed_ancient_cultist);
         f[3].set(0, w.downed_moon_lord);
+        // The seasonal moon bosses (`NetMessage.cs:315-319`).
+        f[3].set(1, w.downed_halloween_king);
+        f[3].set(2, w.downed_halloween_tree);
+        f[3].set(3, w.downed_christmas_ice_queen);
+        f[3].set(4, w.downed_christmas_santank);
+        f[3].set(5, w.downed_christmas_tree);
         f[3].set(6, w.downed_golem);
         f[3].set(7, crate::world_events::party_is_up(&self.world_events));
         f[4].set(0, w.downed_pirates);
@@ -7842,7 +7978,18 @@ impl App {
         f[5].set(3, w.downed_tower_vortex);
         f[5].set(4, w.downed_tower_nebula);
         f[5].set(5, w.downed_tower_stardust);
+        // `Main.forceHalloweenForToday` / `forceXMasForToday`
+        // (`NetMessage.cs:340-341`).
+        f[5].set(6, w.force_halloween_for_today);
+        f[5].set(7, w.force_xmas_for_today);
+        // `NPC.boughtCat/Dog/Bunny` + `NPC.freeCake` + the seed + the
+        // Empress (`NetMessage.cs:344-350`).
+        f[6].set(0, w.bought_cat);
+        f[6].set(1, w.bought_dog);
+        f[6].set(2, w.bought_bunny);
+        f[6].set(3, self.world_events.free_cake);
         f[6].set(4, w.seeds.contains(tr_core::seeds::SeedFlags::DRUNK));
+        f[6].set(5, w.downed_empress_of_light);
         f[6].set(6, w.downed_queen_slime);
         f[6].set(7, w.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY));
         f[7].set(0, w.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY));
@@ -7850,14 +7997,37 @@ impl App {
         f[7].set(2, w.downed_deerclops);
         f[7].set(3, w.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES));
         f[7].set(4, w.seeds.contains(tr_core::seeds::SeedFlags::REMIX));
+        // `NPC.unlockedSlimeBlueSpawn` (`NetMessage.cs:359`).
+        f[7].set(5, w.unlocked_slime_blue_spawn);
         f[7].set(6, w.combat_book_volume_two_was_used);
         f[7].set(7, w.peddlers_satchel_was_used);
+        // The town-slime latches (`NetMessage.cs:364-370`), all eight now.
+        f[8].set(0, w.unlocked_slime_green_spawn);
+        f[8].set(1, w.unlocked_slime_old_spawn);
+        f[8].set(2, w.unlocked_slime_purple_spawn);
         f[8].set(3, w.unlocked_slime_rainbow_spawn);
         f[8].set(4, w.unlocked_slime_red_spawn);
+        f[8].set(5, w.unlocked_slime_yellow_spawn);
+        f[8].set(6, w.unlocked_slime_copper_spawn);
         f[8].set(7, w.fast_forward_to_dusk);
         f[9].set(0, w.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS));
         f[9].set(1, w.seeds.contains(tr_core::seeds::SeedFlags::ZENITH));
+        // `NPC.unlockedTruffleSpawn` (`NetMessage.cs:376`).
+        f[9].set(2, w.unlocked_truffle_spawn);
+        // `Main.vampireSeed` / `infectedSeed` / `teamBasedSpawnsSeed` /
+        // `dualDungeonsSeed` (`NetMessage.cs:377-379`, `:381`) — the micro
+        // seed flags.
+        f[9].set(3, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM));
+        f[9].set(4, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED));
+        f[9].set(5, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS));
         f[9].set(6, w.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK));
+        f[9].set(7, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS));
+        // The skyblock/holiday/lightning micro group (`NetMessage.cs:384-388`).
+        f[10].set(0, w.skyblock_low_tiles);
+        f[10].set(1, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN));
+        f[10].set(2, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS));
+        f[10].set(3, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING));
+        f[10].set(4, w.micro_seeds.contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING));
         // `NetMessage.cs:246-258`'s 13-byte bg block, verbatim wire order:
         // the four forest `treeBG` slots (setBG ids 0/10/11/12), then
         // corrupt(1), jungle(2), snow(3), hallow(4), crimson(5), desert(6),
@@ -7930,7 +8100,26 @@ impl App {
                 w.cave_back_style[2] as u8,
                 w.cave_back_style[3] as u8,
             ],
-            tree_tops: [0; net::TREE_TOPS_BYTES],
+            // `TreeTops.SyncSend` (`TreeTopsInfo.cs:70-76`), 13 bytes:
+            // `CopyExistingWorldInfo` (`:222-237`) = the four forest
+            // `treeStyle` slots then corruption/jungle/snow/hallow/crimson/
+            // desert/ocean/mushroom/underworld `BG` styles. R-L7-2: the port
+            // used to pin this at `[0; 13]`.
+            tree_tops: [
+                w.tree_style[0] as u8,
+                w.tree_style[1] as u8,
+                w.tree_style[2] as u8,
+                w.tree_style[3] as u8,
+                w.corrupt_bg_style,
+                w.jungle_bg_style,
+                w.snow_bg_style,
+                w.hallow_bg_style,
+                w.crimson_bg_style,
+                w.desert_bg_style,
+                w.ocean_bg_style,
+                w.mushroom_bg_style,
+                w.underworld_bg_style,
+            ],
             // `NetMessage.cs:281-284`: `!raining` forces the wire 0.
             max_raining: if self.rain.is_raining() {
                 self.rain.max_raining()
@@ -19907,5 +20096,319 @@ mod w4_g71_bg_net_tests {
             client.world.game_mode, 1,
             "the in-world re-push applies the GameMode byte"
         );
+    }
+}
+
+#[cfg(test)]
+mod r_l7_net_flags_tests {
+    //! R-L7-1/2/5/7 regression: the `7 WorldInfo` bit map, the tree-tops
+    //! store, the module 11-14 semantics and the fresh-chest trailer.
+
+    use super::*;
+    use crate::app::netmodules::{CraftingRequest, LeashedMessage, ModuleBody, UnbreakableWall};
+    use crate::app::netmodules::module_id;
+
+    fn app() -> App {
+        super::handshake_tests::apps().0
+    }
+
+    /// R-L7-1 — every one of the 30 formerly-unwritten producer bits rides
+    /// `bitsByte4..14`, and the reader/repush restores every field and both
+    /// seed masks.
+    #[test]
+    fn r_l7_1_world_info_maps_every_flag_bit_and_seed() {
+        use tr_core::seeds::{MicroSeedFlags, SeedFlags};
+        let mut app = app();
+        app.world_events.free_cake = true;
+        {
+            let w = &mut app.world;
+            // f0.b5 / f1.b5.
+            w.downed_clown = true;
+            w.crimson = true;
+            // f3.b1-5.
+            w.downed_halloween_king = true;
+            w.downed_halloween_tree = true;
+            w.downed_christmas_ice_queen = true;
+            w.downed_christmas_santank = true;
+            w.downed_christmas_tree = true;
+            // f5.b6-7.
+            w.force_halloween_for_today = true;
+            w.force_xmas_for_today = true;
+            // f6.b0-3, b5.
+            w.bought_cat = true;
+            w.bought_dog = true;
+            w.bought_bunny = true;
+            w.downed_empress_of_light = true;
+            // f7.b5.
+            w.unlocked_slime_blue_spawn = true;
+            // f8.b0-2, b5-6.
+            w.unlocked_slime_green_spawn = true;
+            w.unlocked_slime_old_spawn = true;
+            w.unlocked_slime_purple_spawn = true;
+            w.unlocked_slime_yellow_spawn = true;
+            w.unlocked_slime_copper_spawn = true;
+            // f9.b2.
+            w.unlocked_truffle_spawn = true;
+            // f10.b0.
+            w.skyblock_low_tiles = true;
+            // The classic seeds (f6.b4/b7, f7.b0/1/3/4, f9.b0/1/6).
+            for bit in [
+                SeedFlags::DRUNK,
+                SeedFlags::FOR_THE_WORTHY,
+                SeedFlags::TENTH_ANNIVERSARY,
+                SeedFlags::DONT_STARVE,
+                SeedFlags::NOT_THE_BEES,
+                SeedFlags::REMIX,
+                SeedFlags::NO_TRAPS,
+                SeedFlags::ZENITH,
+                SeedFlags::SKYBLOCK,
+            ] {
+                w.seeds.insert(bit);
+            }
+            // The modular seeds (f9.b3-5/b7, f10.b1-4).
+            for bit in [
+                MicroSeedFlags::VAMPIRISM,
+                MicroSeedFlags::WORLD_IS_INFECTED,
+                MicroSeedFlags::TEAM_BASED_SPAWNS,
+                MicroSeedFlags::DUAL_DUNGEONS,
+                MicroSeedFlags::ENDLESS_HALLOWEEN,
+                MicroSeedFlags::ENDLESS_CHRISTMAS,
+                MicroSeedFlags::MORE_LIGHTNING,
+                MicroSeedFlags::NO_LIGHTNING,
+            ] {
+                w.micro_seeds.insert(bit);
+            }
+        }
+        let info = app.world_info();
+        let f = &info.world_flags;
+        assert!(f[0].get(5), "f0.b5 downedClown");
+        assert!(f[1].get(5), "f1.b5 crimson");
+        for b in 1..=5 {
+            assert!(f[3].get(b), "f3.b{b} seasonal / Christmas boss");
+        }
+        assert!(f[5].get(6) && f[5].get(7), "f5.b6/7 force season today");
+        for b in 0..=3 {
+            assert!(f[6].get(b), "f6.b{b} bought pet / free cake");
+        }
+        assert!(f[6].get(5), "f6.b5 downedEmpressOfLight");
+        assert!(f[7].get(5), "f7.b5 unlockedSlimeBlueSpawn");
+        for b in [0, 1, 2, 5, 6] {
+            assert!(f[8].get(b), "f8.b{b} town-slime latch");
+        }
+        assert!(f[9].get(2), "f9.b2 unlockedTruffleSpawn");
+        for b in [3, 4, 5, 7] {
+            assert!(f[9].get(b), "f9.b{b} modular seed");
+        }
+        for b in 0..=4 {
+            assert!(f[10].get(b), "f10.b{b} skyblock / holiday / lightning");
+        }
+        // The reader/repush half.
+        let mut other = app();
+        other.apply_world_info_repush(&info);
+        let w = &other.world;
+        assert!(w.downed_clown && w.crimson);
+        assert!(
+            w.downed_halloween_king
+                && w.downed_halloween_tree
+                && w.downed_christmas_ice_queen
+                && w.downed_christmas_santank
+                && w.downed_christmas_tree
+        );
+        assert!(w.force_halloween_for_today && w.force_xmas_for_today);
+        assert!(w.bought_cat && w.bought_dog && w.bought_bunny);
+        assert!(other.world_events.free_cake, "NPC.freeCake rides f6.b3");
+        assert!(w.downed_empress_of_light);
+        assert!(w.unlocked_slime_blue_spawn);
+        assert!(
+            w.unlocked_slime_green_spawn
+                && w.unlocked_slime_old_spawn
+                && w.unlocked_slime_purple_spawn
+                && w.unlocked_slime_yellow_spawn
+                && w.unlocked_slime_copper_spawn
+        );
+        assert!(w.unlocked_truffle_spawn);
+        assert!(w.skyblock_low_tiles);
+        for bit in [
+            SeedFlags::DRUNK,
+            SeedFlags::FOR_THE_WORTHY,
+            SeedFlags::TENTH_ANNIVERSARY,
+            SeedFlags::DONT_STARVE,
+            SeedFlags::NOT_THE_BEES,
+            SeedFlags::REMIX,
+            SeedFlags::NO_TRAPS,
+            SeedFlags::ZENITH,
+            SeedFlags::SKYBLOCK,
+        ] {
+            assert!(w.seeds.contains(bit), "seed bit {bit:#x} survives");
+        }
+        for bit in [
+            MicroSeedFlags::VAMPIRISM,
+            MicroSeedFlags::WORLD_IS_INFECTED,
+            MicroSeedFlags::TEAM_BASED_SPAWNS,
+            MicroSeedFlags::DUAL_DUNGEONS,
+            MicroSeedFlags::ENDLESS_HALLOWEEN,
+            MicroSeedFlags::ENDLESS_CHRISTMAS,
+            MicroSeedFlags::MORE_LIGHTNING,
+            MicroSeedFlags::NO_LIGHTNING,
+        ] {
+            assert!(
+                w.micro_seeds.contains(bit),
+                "micro seed bit {bit:#x} survives"
+            );
+        }
+    }
+
+    /// R-L7-2 — the 13-byte tree-tops body derives from `tree_style` + the
+    /// biome `setBG` styles (`TreeTopsInfo.CopyExistingWorldInfo`) and lands
+    /// back on the client.
+    #[test]
+    fn r_l7_2_tree_tops_derive_and_install() {
+        let mut app = app();
+        app.world.tree_style = [1, 2, 3, 4];
+        app.world.corrupt_bg_style = 5;
+        app.world.jungle_bg_style = 6;
+        app.world.snow_bg_style = 7;
+        app.world.hallow_bg_style = 8;
+        app.world.crimson_bg_style = 9;
+        app.world.desert_bg_style = 10;
+        app.world.ocean_bg_style = 11;
+        app.world.mushroom_bg_style = 12;
+        app.world.underworld_bg_style = 13;
+        let info = app.world_info();
+        assert_eq!(info.tree_tops, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        let mut client = app();
+        client.apply_world_info_repush(&info);
+        assert_eq!(client.world.tree_tops, info.tree_tops);
+    }
+
+    /// R-L7-7 — a re-streamed `10` chest trailer replaces the slot with a
+    /// fresh empty chest (`Chest.CreateWorldChest`), it does not keep items.
+    #[test]
+    fn r_l7_7_chest_trailer_replaces_with_a_fresh_chest() {
+        let mut app = app();
+        let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
+        app.world_chests.clear();
+        app.world_chests.push(crate::chest::WorldChest {
+            tile: (3, 3),
+            max_items: max,
+            slots: vec![crate::item::ItemSlot {
+                kind: 22,
+                count: 99,
+                ..crate::item::EMPTY_SLOT
+            }; max],
+            ..Default::default()
+        });
+        let block = net::TileBlock {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+            records: Vec::new(),
+            chests: vec![net::BlockChest {
+                index: 0,
+                x: 7,
+                y: 8,
+                name: "Loot".into(),
+            }],
+            signs: Vec::new(),
+            tile_entities: Vec::new(),
+        };
+        App::apply_tile_block_trailer(&mut app.world, &mut app.world_chests, &block);
+        let c = &app.world_chests[0];
+        assert_eq!(c.tile, (7, 8));
+        assert_eq!(c.name, "Loot");
+        assert_eq!(c.slots.len(), max, "FillWithEmptyInstances sized the chest");
+        assert!(
+            c.slots.iter().all(|s| s.kind == 0 && s.count == 0),
+            "the previous items must be wiped"
+        );
+    }
+
+    /// R-L7-5 — module 11 (banners) full state, the join push and the
+    /// kill/claim updates apply to `App.banners`.
+    #[test]
+    fn r_l7_5_banner_full_state_and_updates_apply() {
+        let mut host = app();
+        host.banners.set_kill_count(5, 42);
+        host.banners.set_claim_count(5, 2);
+        let body = host.banner_full_state().encode();
+        let mut client = app();
+        client.client_module(module_id::BANNERS, &body);
+        assert_eq!(client.banners.kills(5), 42);
+        assert_eq!(client.banners.claimable(5), 2);
+        let body = crate::app::netmodules::BannerMessage::KillCount {
+            banner: 5,
+            count: 7,
+        }
+        .encode();
+        client.client_module(module_id::BANNERS, &body);
+        assert_eq!(client.banners.kills(5), 7);
+    }
+
+    /// R-L7-5 — module 12 (crafting requests) verifies and consumes the named
+    /// chests, and refuses an over-demand.
+    #[test]
+    fn r_l7_5_crafting_request_verifies_and_consumes() {
+        let mut app = app();
+        let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
+        app.world_chests.clear();
+        app.world_chests.push(crate::chest::WorldChest {
+            tile: (3, 3),
+            max_items: max,
+            slots: vec![
+                crate::item::ItemSlot {
+                    kind: 22,
+                    count: 5,
+                    ..crate::item::EMPTY_SLOT
+                };
+                max
+            ],
+            ..Default::default()
+        });
+        let req = CraftingRequest {
+            items: vec![(22, 3)],
+            chests: vec![0],
+        };
+        let updates = app.consume_crafting_request(&req).expect("approved");
+        assert_eq!(app.world_chests[0].slots[0].count, 2);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].kind, 22);
+        let over = CraftingRequest {
+            items: vec![(22, 99)],
+            chests: vec![0],
+        };
+        assert!(app.consume_crafting_request(&over).is_none());
+        assert_eq!(
+            app.world_chests[0].slots[0].count, 2,
+            "a refused request consumes nothing"
+        );
+    }
+
+    /// R-L7-5 — modules 13/14 land in `App.net_stores`.
+    #[test]
+    fn r_l7_5_leashed_and_unbreakable_apply() {
+        let mut client = app();
+        let body = LeashedMessage::FullSync {
+            slot: 4,
+            kind: 2,
+            anchor_x: 10,
+            anchor_y: -4,
+            payload: vec![9, 8],
+        }
+        .encode();
+        client.client_module(module_id::LEASHED_ENTITY, &body);
+        let e = client.net_stores.leashed.get(&4).expect("leashed slot");
+        assert_eq!(e.kind, 2);
+        assert_eq!(e.payload, vec![9, 8]);
+        let body = LeashedMessage::Remove { slot: 4 }.encode();
+        client.client_module(module_id::LEASHED_ENTITY, &body);
+        assert!(!client.net_stores.leashed.contains_key(&4));
+        let body = UnbreakableWall {
+            player: 3,
+            inside: true,
+        }
+        .encode();
+        client.client_module(module_id::UNBREAKABLE_WALL, &body);
+        assert_eq!(client.net_stores.unbreakable_walls.get(&3), Some(&true));
     }
 }

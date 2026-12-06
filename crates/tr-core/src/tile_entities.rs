@@ -459,6 +459,59 @@ impl TeData {
             _ => Self::read(r, kind)?,
         })
     }
+
+    /// `WriteExtraData(writer, networkSend: false)` — the C# SAVE shape,
+    /// which is also what a `10` tile-block trailer writes
+    /// (`NetMessage.cs:2229` passes no `networkSend`, so the default
+    /// `false` applies) and what `TileEntity.Read(reader, 326)` reads back
+    /// (`MessageBuffer.cs:2454`). Differs from the port's `.trwld`
+    /// [`TeData::write`] in exactly three arms (R-L7-3):
+    /// * the one-slot item kinds write the raw `short type, byte prefix,
+    ///   short stack` triple with NO presence byte (`TEItemFrame.cs:40-45`;
+    ///   an empty frame writes the air triple);
+    /// * the training dummy's NPC slot is a `(short)` (`TETrainingDummy.cs:
+    ///   119-122`), not the port's widened `i32`;
+    /// * the logic sensor writes `(byte)check, bool On` and NOTHING else
+    ///   (`TELogicSensor.cs:380-387`'s `!networkSend` arm — `CountedData`
+    ///   is runtime-only in the C#).
+    ///
+    /// The HatRack, DisplayDoll, anchor and None arms are
+    /// `networkSend`-independent and ride [`TeData::write`] unchanged.
+    pub fn write_cs_save(&self, w: &mut Writer) {
+        match self {
+            TeData::Item(item) => item.unwrap_or_default().write(w),
+            TeData::Dummy(npc) => w.i16(*npc as i16),
+            TeData::Logic { check, on, .. } => {
+                w.u8(*check);
+                w.boolean(*on);
+            }
+            _ => self.write(w),
+        }
+    }
+
+    /// `ReadExtraData(reader, gameVersion, networkSend: false)` — the inverse
+    /// of [`TeData::write_cs_save`]. The one-slot kinds read the raw triple
+    /// (an air triple folds back to `None`), the dummy reads a `(short)`,
+    /// the logic sensor reads `check` + `On` and keeps `counted = 0` (the C#
+    /// ctor default).
+    pub fn read_cs_save(r: &mut Reader<'_>, kind: TeKind) -> Option<Self> {
+        Some(match kind {
+            TeKind::ItemFrame
+            | TeKind::WeaponsRack
+            | TeKind::FoodPlatter
+            | TeKind::DeadCellsDisplayJar => {
+                let item = TeItem::read(r)?;
+                TeData::Item(if item.is_air() { None } else { Some(item) })
+            }
+            TeKind::TrainingDummy => TeData::Dummy(r.i16()? as i32),
+            TeKind::LogicSensor => TeData::Logic {
+                check: r.u8()?,
+                on: r.boolean()?,
+                counted: 0,
+            },
+            _ => Self::read(r, kind)?,
+        })
+    }
 }
 
 /// One placed entity (`TileEntity.ID/Position/type`, `TileEntity.cs:11-17`).
@@ -529,6 +582,31 @@ impl TileEntity {
             kind,
             data,
         })
+    }
+
+    /// `TileEntity.Write(writer, ent, networkSend: false)` — the C# SAVE shape
+    /// used by the `10` trailer (`NetMessage.cs:2226-2230`): the type byte,
+    /// the StoredID, the position, then [`TeData::write_cs_save`]. This is the
+    /// C#-compatible twin of [`TileEntity::write`] (which is the port's own
+    /// `.trwld` shape). R-L7-3.
+    pub fn write_cs_save(&self, w: &mut Writer) {
+        w.u8(self.kind as u8);
+        w.u32(self.id);
+        w.i16(self.x);
+        w.i16(self.y);
+        self.data.write_cs_save(w);
+    }
+
+    /// `TileEntity.Read(reader, gameVersion, networkSend: false)` — the inverse
+    /// of [`TileEntity::write_cs_save`], used by the `10` trailer's
+    /// `DecompressTileBlock_Inner` tail (`MessageBuffer.cs:2454`).
+    pub fn read_cs_save(r: &mut Reader<'_>) -> Option<Self> {
+        let kind = TeKind::from_id(r.u8()?)?;
+        let id = r.u32()?;
+        let x = r.i16()?;
+        let y = r.i16()?;
+        let data = TeData::read_cs_save(r, kind)?;
+        Some(Self { id, x, y, kind, data })
     }
 }
 
@@ -2162,5 +2240,85 @@ mod save_load_tests {
         for (after, want) in books.live_entities().zip(before.live_entities()) {
             assert_eq!(after, want);
         }
+    }
+}
+
+#[cfg(test)]
+mod r_l7_te_save_tests {
+    //! R-L7-3: the `10` trailer writes/reads the C# SAVE shape
+    //! (`networkSend:false`), not the port's `.trwld` shape.
+
+    use super::*;
+
+    fn round(kind: TeKind, data: TeData) -> (Vec<u8>, TeData) {
+        let e = TileEntity {
+            id: 7,
+            x: 1,
+            y: 2,
+            kind,
+            data,
+        };
+        let mut w = Writer::new();
+        e.write_cs_save(&mut w);
+        let bytes = w.into_inner();
+        let mut r = Reader::new(&bytes);
+        let back = TileEntity::read_cs_save(&mut r).expect("cs save body");
+        assert_eq!((back.id, back.x, back.y, back.kind), (7, 1, 2, kind));
+        (bytes, back.data)
+    }
+
+    #[test]
+    fn item_frame_cs_save_has_no_presence_byte() {
+        let item = TeData::Item(Some(TeItem {
+            kind: 22,
+            prefix: 3,
+            stack: 5,
+        }));
+        // header 9 (kind+id+x+y) + triple 5 — NO presence byte.
+        let (bytes, back) = round(TeKind::ItemFrame, item.clone());
+        assert_eq!(bytes.len(), 14);
+        assert_eq!(back, item);
+        // The port `.trwld` form adds the presence byte (header + 1 + triple).
+        let mut w = Writer::new();
+        TileEntity {
+            id: 7,
+            x: 1,
+            y: 2,
+            kind: TeKind::ItemFrame,
+            data: item,
+        }
+        .write(&mut w);
+        assert_eq!(w.into_inner().len(), 15);
+        // An empty frame is the air triple in the C# save shape.
+        let (bytes, back) = round(TeKind::ItemFrame, TeData::Item(None));
+        assert_eq!(bytes.len(), 14);
+        assert_eq!(back, TeData::Item(None));
+    }
+
+    #[test]
+    fn dummy_and_logic_cs_save_shapes() {
+        // `TETrainingDummy.cs:119-122`: `(short)npc`.
+        let (bytes, back) = round(TeKind::TrainingDummy, TeData::Dummy(42));
+        assert_eq!(bytes.len(), 11);
+        assert_eq!(back, TeData::Dummy(42));
+        // `TELogicSensor.cs:380-387` (`!networkSend`): `(byte)check, bool On`,
+        // no `CountedData`.
+        let (bytes, back) = round(
+            TeKind::LogicSensor,
+            TeData::Logic {
+                check: 2,
+                on: true,
+                counted: 99,
+            },
+        );
+        assert_eq!(bytes.len(), 11);
+        assert_eq!(
+            back,
+            TeData::Logic {
+                check: 2,
+                on: true,
+                counted: 0
+            }
+        );
     }
 }

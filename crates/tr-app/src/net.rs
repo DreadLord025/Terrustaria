@@ -1319,12 +1319,32 @@ pub fn sections_y(world_h: i32) -> i32 {
 /// trailing strip included, so a miniature/test world whose size is not a
 /// 200 (or 150) multiple still streams every tile. For every vanilla world
 /// size this equals [`sections_x`]/[`sections_y`].
+///
+/// R-L7-9: production streaming uses the floor [`stream_sections_x`] grid now
+/// (the C# `Main.maxSections`); this ceil form is kept for the section
+/// census test and any full-coverage caller.
+#[allow(dead_code)]
 pub fn covered_sections_x(world_w: i32) -> i32 {
     (world_w.max(0) + SECTION_W - 1) / SECTION_W
 }
 
+#[allow(dead_code)]
 pub fn covered_sections_y(world_h: i32) -> i32 {
     (world_h.max(0) + SECTION_H - 1) / SECTION_H
+}
+
+/// The streaming grid: the C# `Main.maxSectionsX/Y` count (floor, `Main.cs:
+/// 66792-66793`) with a one-section floor so a sub-section test world still
+/// streams. R-L7-9: the port's streaming used the ceil [`covered_sections_x`]
+/// grid, which sends one extra trailing row/column for a non-vanilla world
+/// size and can push a C# client past `Main.tile`; the faithful stream walks
+/// the floor grid (vanilla sizes divide exactly, so this is identical there).
+pub fn stream_sections_x(world_w: i32) -> i32 {
+    sections_x(world_w).max(1)
+}
+
+pub fn stream_sections_y(world_h: i32) -> i32 {
+    sections_y(world_h).max(1)
 }
 
 // ===========================================================================
@@ -2272,10 +2292,10 @@ impl PlayerInfo {
 pub const TREE_TOPS_BYTES: usize = 13;
 
 /// `msg 7 WorldInfo`'s body (`NetMessage.cs:224-412`; the read side is
-/// `MessageBuffer.cs:473-658`). The field order is 1:1. Fields the port has
-/// no home for yet (background styles, cave backups, the tree tops, the seed
-/// flags, the ore tiers) ride the wire as vanilla zeros/defaults and are
-/// listed in `docs/ANALYSIS.md`.
+/// `MessageBuffer.cs:473-658`). The field order is 1:1. The background
+/// styles, cave backups, tree tops, seed flags and ore tiers all have port
+/// homes now; the fields with no home keep vanilla defaults and are listed in
+/// `docs/ANALYSIS.md`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldInfo {
     /// `Main.time` in day ticks (`NetMessage.cs:226`'s `(int)Main.time`).
@@ -8419,10 +8439,11 @@ impl TileBlock {
         }
         inner.extend_from_slice(&(self.tile_entities.len() as i16).to_le_bytes());
         for e in &self.tile_entities {
-            // `TileEntity.Write(writer, ent)` (`:2229`) — the save form
-            // (id included), matching `TileEntity::read` on the client.
+            // `TileEntity.Write(writer, ent)` (`:2229`) — the C# SAVE form
+            // (type+id+x+y then `WriteExtraData(..., networkSend:false)`),
+            // matching `TileEntity::read_cs_save` on the client (R-L7-3).
             let mut tw = tr_core::binio::Writer::new();
-            e.write(&mut tw);
+            e.write_cs_save(&mut tw);
             inner.extend_from_slice(&tw.into_inner());
         }
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
@@ -8448,6 +8469,13 @@ impl TileBlock {
         let y = b.i32()?;
         let w = b.i16()?;
         let h = b.i16()?;
+        // L7-8: bound the claimed section size BEFORE the `with_capacity` so a
+        // corrupt/hostile `w=h=32767` cannot ask for a ~1e9-record (20+ GB)
+        // allocation. The C# writer always emits a real section (<= 200x150).
+        if w < 0 || h < 0 || w as i32 > SECTION_W || h as i32 > SECTION_H {
+            log::warn!("net: tile block {w}x{h} exceeds a section; dropped");
+            return None;
+        }
         let want = (w as i32 * h as i32).max(0) as usize;
         let mut records: Vec<TileRecord> = Vec::with_capacity(want);
         while records.len() < want {
@@ -8493,7 +8521,7 @@ impl TileBlock {
         let mut tr = tr_core::binio::Reader::new(b.rest()?);
         let mut tile_entities = Vec::with_capacity(te_count as usize);
         for _ in 0..te_count {
-            tile_entities.push(tr_core::tile_entities::TileEntity::read(&mut tr)?);
+            tile_entities.push(tr_core::tile_entities::TileEntity::read_cs_save(&mut tr)?);
         }
         Some(Self {
             x,
@@ -9654,8 +9682,8 @@ impl Server {
     /// bookkeeping.
     pub fn ensure_sections(&self, id: u32, world_w: i32, world_h: i32) {
         let want =
-            (covered_sections_x(world_w) * covered_sections_y(world_h)).max(0) as usize;
-        let w = covered_sections_x(world_w);
+            (stream_sections_x(world_w) * stream_sections_y(world_h)).max(0) as usize;
+        let w = stream_sections_x(world_w);
         if let Ok(mut s) = self.slots.lock() {
             if let Some(c) = s.get_mut(&id) {
                 if c.sections.len() != want || c.sections_w != w {
@@ -19707,7 +19735,46 @@ impl TileEntityData {
     }
 }
 
+#[cfg(test)]
+mod r_l7_9_stream_and_bounds_tests {
+    //! R-L7-8 (the oversized `10` section dimensions) and R-L7-9 (the floor
+    //! streaming grid).
 
+    use super::*;
+    use flate2::write::DeflateEncoder;
+    use flate2::Compression;
+    use std::io::Write;
 
+    fn deflated(inner: &[u8]) -> Vec<u8> {
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(inner).expect("deflate");
+        enc.finish().expect("finish")
+    }
 
+    #[test]
+    fn r_l7_8_tile_block_rejects_oversized_dimensions_before_allocating() {
+        let mut inner = Vec::new();
+        inner.extend_from_slice(&0i32.to_le_bytes());
+        inner.extend_from_slice(&0i32.to_le_bytes());
+        inner.extend_from_slice(&i16::MAX.to_le_bytes());
+        inner.extend_from_slice(&i16::MAX.to_le_bytes());
+        let blob = deflated(&inner);
+        let mut r = NetReader::new(&blob);
+        // Without the guard this would request `32767 * 32767` `TileRecord`s
+        // (~20 GB); the bound rejects it up front.
+        assert!(TileBlock::decode_from(&mut r).is_none());
+    }
 
+    #[test]
+    fn r_l7_9_the_stream_grid_is_the_csharp_floor_grid() {
+        assert_eq!(stream_sections_x(4200), 21);
+        assert_eq!(stream_sections_y(1200), 8);
+        // Floor, not ceil: 4201 still streams 21 columns (the C#
+        // `Main.maxSectionsX = maxTilesX / 200`).
+        assert_eq!(stream_sections_x(4201), 21);
+        assert_eq!(stream_sections_y(1201), 8);
+        // A sub-section test world still streams one section.
+        assert_eq!(stream_sections_x(64), 1);
+        assert_eq!(stream_sections_y(64), 1);
+    }
+}

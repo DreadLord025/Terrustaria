@@ -498,6 +498,10 @@ pub(crate) struct App {
     /// flight (W4-e24). The single-player loopback adds then removes it
     /// within one claim, so it reads empty between claims.
     pub(crate) fake_cursor: banners::FakeCursorItem,
+    /// The mirrored state of the `82` NetModule systems whose gameplay stores
+    /// are otherwise unported (module 13 leashed entities, module 14
+    /// unbreakable-wall scan). R-L7-5.
+    pub(crate) net_stores: netmodules::NetStores,
     /// The homeless town NPCs' look-for-home timer (`lookForHomeTimeout`'s
     /// stand-in; M4-TOWN-1).
     pub(crate) town_look_timer: f32,
@@ -6744,6 +6748,7 @@ impl App {
                 banners
             },
             fake_cursor: banners::FakeCursorItem::default(),
+            net_stores: netmodules::NetStores::default(),
             town_look_timer: 0.0,
             town_arrival: crate::town_arrival::ArrivalState::new(),
             town_spawn: crate::town_spawn::TownSpawnStatics::default(),

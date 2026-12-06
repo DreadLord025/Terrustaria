@@ -884,6 +884,13 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Zombie_118", 67),
     ("Zombie_119", 67),
     ("Zombie_120", 67),
+    // R-L9-1 — the case-66 three-slot moan bank (`LegacySoundPlayer.cs:
+    // 1180-1199`): `Main.rand.Next(121, 124)` picks one, volume ×0.45. The
+    // `Sounds/Zombie_121..123.xnb` assets are a dedicated case (independent
+    // of the critter slots 118-120 above).
+    ("Zombie_121", 66),
+    ("Zombie_122", 66),
+    ("Zombie_123", 66),
     ("Zombie_126", 68),
     ("Zombie_127", 68),
     ("Zombie_128", 68),
@@ -1382,6 +1389,55 @@ pub(crate) const PLAYER_VOICE_CUES: &[&str] = &[
 /// seam, S1-E-21 wave A).
 pub(crate) fn sfx_cue_registered(cue: &str) -> bool {
     SFX_CUES.iter().any(|(n, _)| *n == cue)
+}
+
+/// `SoundID.SoundByIndex` (`SoundID.cs:1232-1252`): the `LegacySoundStyle`
+/// fields sorted by **field name** (`list.Sort(string.Compare(a.Name,
+/// b.Name))`, `:1241`) and indexed 0..N-1 — the key space the `132
+/// PlayLegacySound` body carries (`MessageBuffer.cs:4139`). Built once from
+/// the generated [`crate::soundid::SOUND_STYLES`] (the ctor-order table); a
+/// `str::cmp` byte compare matches the C# ordinal compare for the ASCII field
+/// names. R-L7-4.
+pub fn sound_by_index(index: u16) -> Option<&'static crate::soundid::SoundStyleDef> {
+    use std::sync::OnceLock;
+    static BY_INDEX: OnceLock<Vec<&'static crate::soundid::SoundStyleDef>> = OnceLock::new();
+    let table = BY_INDEX.get_or_init(|| {
+        let mut v: Vec<&'static crate::soundid::SoundStyleDef> =
+            crate::soundid::SOUND_STYLES.iter().collect();
+        v.sort_by(|a, b| a.name.cmp(b.name));
+        v
+    });
+    table.get(index as usize).copied()
+}
+
+/// Resolve a `LegacySoundStyle` to a loaded SFX bank asset name (R-L7-4's
+/// `132` play path). `Style` is the effective style after an override; the
+/// `sound_id` switch maps the four families the bank names structurally
+/// (`Item_<n>`, `NPC_Hit_<n>`, `NPC_Killed_<n>`, the `42` trackable) and
+/// otherwise picks the first cue registered under that legacy id. `None` is a
+/// bank gap (the sound simply does not play, as in C#).
+fn net_sound_cue(
+    def: &crate::soundid::SoundStyleDef,
+    style: i32,
+) -> Option<&'static str> {
+    let named = |s: String| SFX_CUES.iter().map(|(n, _)| *n).find(|n| *n == s.as_str());
+    match def.sound_id {
+        2 => named(format!("Item_{style}")),
+        3 => named(format!("NPC_Hit_{style}")),
+        4 => named(format!("NPC_Killed_{style}")),
+        42 => {
+            let base = def.trackable?;
+            SFX_CUES
+                .iter()
+                .map(|(n, _)| *n)
+                .find(|n| *n == base)
+                .or_else(|| named(format!("{base}_0")))
+        }
+        id => SFX_CUES
+            .iter()
+            .find(|(_, t)| *t == u32::from(id))
+            .map(|(n, _)| *n),
+    }
 }
 
 
@@ -3917,28 +3973,89 @@ impl Audio {
         self.play_proj_sound_scaled((id, style), x, y, pitch_offset, volume_scale, rng)
     }
 
+    /// R-L9-1 — `LegacySoundPlayer` case 66 (`LegacySoundPlayer.cs:1180-1199`):
+    /// `num = Main.rand.Next(121, 124)` picks one of the three `Zombie_121..123`
+    /// moan slots; a playing instance in ANY of the three slots cancels the
+    /// play (the guard reads all three, then plays the picked one); the
+    /// instance volume is the attenuated `num2 * 0.45`, and the pitch is
+    /// `Main.rand.Next(-15, 16) * 0.01`. The int overload draws no
+    /// `GetRandomPitch`; the attenuation walk gates everything first.
+    pub fn play_zombie_case66(
+        &mut self,
+        x: f32,
+        y: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        // The attenuation gate (`LegacySoundPlayer.cs:369-436`) runs before the
+        // case's draws; a muted/out-of-range play consumes nothing.
+        if sound::play_sound(66, x, y, self.listener, 1.0).is_none() {
+            return None;
+        }
+        let slot = rng.next_range(121, 124) as usize;
+        if self.zombie_playing(121)
+            || self.zombie_playing(122)
+            || self.zombie_playing(123)
+        {
+            return None;
+        }
+        let cue = match slot {
+            121 => "Zombie_121",
+            122 => "Zombie_122",
+            _ => "Zombie_123",
+        };
+        let pitch = rng.next_range(-15, 16) as f32 * 0.01;
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sink = self.emit(cue, x, y, 0.45, pitch)?;
+        if let Some(old) = self.zombie_slots.insert(slot, sink) {
+            old.detach();
+        }
+        Some(cue)
+    }
+
+    /// `MessageBuffer.cs:4134-4144` — the `132 PlayLegacySound` client play.
+    /// `def` is `SoundID.SoundByIndex[key]`; `style`/`volume`/`pitch` are the
+    /// optional overrides (`None` = the style's own field). C# clamps a wire
+    /// volume to 0..1 and a wire pitch to -1..1 and otherwise uses
+    /// `legacySoundStyle.Volume` / `GetRandomPitch()`; this mirrors that and
+    /// then plays the resolved bank asset at the attenuated volume. R-L7-4.
+    pub fn play_net_legacy_sound(
+        &mut self,
+        def: &crate::soundid::SoundStyleDef,
+        x: f32,
+        y: f32,
+        style: Option<i32>,
+        volume: Option<f32>,
+        pitch: Option<f32>,
+    ) -> Option<&'static str> {
+        let style = style.unwrap_or(def.style);
+        let volume = volume.unwrap_or(def.volume).clamp(0.0, 1.0);
+        let pitch = match pitch {
+            Some(p) => p.clamp(-1.0, 1.0),
+            None => {
+                let draw = self.sound_style_random.next_float();
+                sound::get_random_pitch(def.pitch_variance, draw)
+            }
+        };
+        let cue = net_sound_cue(def, style)?;
+        // The attenuation gate first (it is pure, so `emit` re-running it is
+        // idempotent); a refused play must not look successful.
+        if sound::play_sound(u32::from(def.sound_id), x, y, self.listener, volume)
+            .is_none()
+        {
+            return None;
+        }
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.emit(cue, x, y, volume, pitch);
+        Some(cue)
+    }
+
     /// S1-E-21h d77 — the `volumeScale`-carrying peer of
     /// [`Audio::play_proj_sound`]: the queue's sixth term. The DD2 Goblin
     /// Bomb's `Kill()` cue (`Projectile.cs:71906`) plays
     /// `SoundID.DD2_GoblinBomb = new LegacySoundStyle(2, 14).WithVolume(0.5f)`
-    /// (`SoundID.cs:1596`) — the SAME case-2 style-14 asset as `Item14`
-    /// (which the id-2 style lookup resolves), but the C# style object
-    /// carries `type.Volume = 0.5`; the queue reproduces that as
-    /// `volume_scale = 0.5` (`SoundEngine.cs:99`'s
-    /// `type.Volume * volumeScale` with the call's own scale 1). Every
-    /// other queued cue keeps 1.0. The scale folds into
-    /// [`Audio::play_use_sound_scaled`].
-    /// S1-E-21h f1 — the `volumeScale`-carrying peer of
-    /// [`Audio::play_proj_sound`]: the queue's sixth term (d77's seam,
-    /// `9d35874a`, adopted so both branches push the 6-tuple). The DD2
-    /// Goblin Bomb's `Kill()` cue (`Projectile.cs:71906`) plays
     /// (`SoundID.cs:1596`) — the SAME case-2 style-14 asset as `Item14`,
-    /// but the style object carries `type.Volume = 0.5`; the queue
-    /// reproduces that as `volume_scale = 0.5` (`SoundEngine.cs:99`'s
-    /// f1 queued cue keeps 1.0. KEEP-ONE at merge: d77's drain routes the
-    /// int ids 0/13/6/4/29 BEFORE this call, so its copy of this fn drops
-    /// the int match below — f1 keeps it here (its drain special-cases
-    /// only id 0), and at scale 1.0 both shapes play identically.
+    /// with `volume_scale = 0.5`. The int ids 0/13/4/29 and (3,29)/(42,274)
+    /// route before the case-2 fallthrough.
     pub fn play_proj_sound_scaled(
         &mut self,
         (id, style): (u16, i32),
@@ -3985,6 +4102,11 @@ impl Audio {
         }
         if id == 42 && style == 274 {
             return self.play_npc_hit_sound("rainbow_boulder", x, y, rng);
+        }
+        // R-L9-1 — case 66 (the three-slot zombie moan pool); the int overload
+        // carries no style, the case picks the slot itself.
+        if id == 66 {
+            return self.play_zombie_case66(x, y, rng);
         }
         if id != 2 {
             return None;
@@ -11458,5 +11580,48 @@ fn ambient_cue_stop_step(
         (0.0, AmbientCueAction::StopZeroFade)
     } else {
         (fade, AmbientCueAction::SetVolume)
+    }
+}
+
+#[cfg(test)]
+mod r_l9_case66_tests {
+    //! R-L9-1: the case-66 zombie moan pool and the `SoundID.SoundByIndex`
+    //! map.
+
+    use super::*;
+
+    #[test]
+    fn r_l9_1_sound_by_index_is_the_alphabetical_field_table() {
+        let count = crate::soundid::SOUND_STYLES.len();
+        let names: Vec<&str> = (0..count as u16)
+            .filter_map(sound_by_index)
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names.len(), count, "every style is indexed");
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "the map is sorted by field name");
+        assert!(sound_by_index(count as u16).is_none());
+    }
+
+    #[test]
+    fn r_l9_1_zombie_121_123_are_the_case_66_bank() {
+        for cue in ["Zombie_121", "Zombie_122", "Zombie_123"] {
+            assert!(
+                SFX_CUES.iter().any(|(n, t)| *n == cue && *t == 66),
+                "{cue} must map to legacy case 66"
+            );
+        }
+    }
+
+    #[test]
+    fn r_l9_1_case66_draws_the_slot_and_pitch() {
+        let mut audio = Audio::new(None);
+        // Unpositioned (`x == -1`) passes the attenuation gate, so the case's
+        // `Next(121,124)` + `Next(-15,16)` draws both run.
+        let mut rng = tr_core::unified_random::UnifiedRandom::new(7);
+        let before = rng.clone();
+        let _ = audio.play_zombie_case66(-1.0, -1.0, &mut rng);
+        assert_ne!(rng, before, "the slot and pitch draws are consumed");
     }
 }

@@ -5704,6 +5704,7 @@ pub(crate) mod front_flow_tests {
             emote_scroll_drag: None,
             banners: crate::banners::BannerSystem::default(),
             fake_cursor: crate::banners::FakeCursorItem::default(),
+            net_stores: crate::app::netmodules::NetStores::default(),
             town_look_timer: 0.0,
             town_arrival: crate::town_arrival::ArrivalState::new(),
             town_spawn: crate::town_spawn::TownSpawnStatics::default(),
