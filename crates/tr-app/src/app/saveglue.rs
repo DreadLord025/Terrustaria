@@ -75,8 +75,9 @@ fn backup_path(path: &std::path::Path, i: usize) -> std::path::PathBuf {
 /// 8-byte dungeon anchor, the packed `variants` block, the banner-claimable
 /// section (u32 count + 6 bytes per entry), the v20 creative-powers section
 /// (u32 count + per record: u16 id, kind byte, 1-byte bool or 4-byte f32) and
-/// the v21 Angler section (u32 name count + u32-length strings + 2 bools) and
-/// the v22 saved/unlocked-seller tail (13 booleans, T21-2).
+/// the v21 Angler section (u32 name count + u32-length strings + 2 bools), the
+/// v22 saved/unlocked-seller tail (13 booleans, T21-2) and the v23
+/// length-footered world tail (T21-3/T21-4).
 #[cfg(test)]
 fn last_played_offset(
     len: usize,
@@ -84,9 +85,10 @@ fn last_played_offset(
     claimable: usize,
     creative_bytes: usize,
     angler_bytes: usize,
+    v23_bytes: usize,
 ) -> usize {
     // The v22 tail (`save.rs::V22_FLAGS_LEN`): five `saved*` + eight
-    // `unlocked*Spawn` bytes, written LAST (T21-2).
+    // `unlocked*Spawn` bytes, written after v21.
     const V22_TAIL_BYTES: usize = 5 + 8;
     len - 8
         - variants
@@ -95,8 +97,23 @@ fn last_played_offset(
         - creative_bytes
         - angler_bytes
         - V22_TAIL_BYTES
+        - v23_bytes
         - 115
         + 107
+}
+
+/// The v23 world-tail length for `world` (`save.rs::write_flags_v23`): the
+/// fixed fields, the celebrant list, the manifest string and the u32 footer.
+#[cfg(test)]
+fn v23_section_bytes(world: &tr_core::World) -> usize {
+    4 + 4 + 4 + 4         // cloudBGActive, numClouds, wind, cultist
+        + 2 + 4 + 4       // party bools, cooldown, celebrant count
+        + world.party_celebrants.len() * 4
+        + 4 + 3           // lantern cooldown + three bools
+        + 13 * 4          // TreeTops variations
+        + 2               // forceHalloween/XMas
+        + 4 + world.manifest_json.len()
+        + 4 // the total-length footer
 }
 
 /// The exact v21 Angler section length the `.trwld` writer emits for a world's
@@ -259,6 +276,12 @@ impl App {
         self.world.lantern_night_next_night_is_genuine =
             self.world_events.next_night_is_lantern_night;
         self.world.wind_speed_target = self.wind.speed_target;
+        // D5-15 — `SaveWorldFlags:1326-1328` writes the LIVE cloud machine
+        // (`Main.cloudBGActive`/`numClouds`), not the last loaded defaults. The
+        // live owner is `App.cloud_field`; the `World` fields are the file
+        // snapshot the load restores (and `cloud.rs::load_from_world` re-rolls).
+        self.world.num_clouds = self.cloud_field.num_clouds;
+        self.world.cloud_bg_active = self.cloud_field.cloud_bg_active as i32;
         // W4-f45 Ph4 — `BannerSystem.Save` (`BannerSystem.cs:172-186`): both
         // sparse banner maps densify into the C#'s 293-entry arrays (the
         // banner ids ARE the array indices — `bestiary::npc_to_banner`
@@ -958,10 +981,35 @@ impl App {
             return;
         }
         let Some(m) = self.map.as_mut() else { return };
-        // K5-7: `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`) reads the map
-        // from the ACTIVE PLAYER's folder. The legacy shared `<world>.map`
-        // beside the `.trwld` stays as the second candidate for pre-K5-7 saves.
+        // D4-A2 / K5-7: `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`) reads
+        // the map from the ACTIVE PLAYER's folder under the C#
+        // `WorldFileData.MapFileName` (numeric `WorldId`, or the `UniqueId`
+        // GUID for `UseGuidAsMapName` worlds, with the `<WorldId>.map`
+        // fallback when the GUID file is absent). This is the PRIMARY name; the
+        // port's K5-7 stem sidecar and the legacy shared `<world>.map` are the
+        // fallbacks for pre-K5-7 saves. The C# only falls back when the
+        // candidate is ABSENT (`FileUtilities.Exists`), so an existing corrupt
+        // primary is `.bad`-copied by `Map::load` rather than silently skipped.
         if let Some(player) = self.play_player.as_deref() {
+            let candidates = tr_core::map::vanilla_map_paths(
+                player,
+                self.world.world_id,
+                self.world.generator_version,
+                &self.world.unique_id,
+            );
+            for candidate in &candidates {
+                // The second candidate is the GUID-name fallback and only
+                // applies when the first is absent (`FileUtilities.Exists`).
+                if !candidate.exists() {
+                    continue;
+                }
+                if m.load(&self.world, candidate) {
+                    log::info!("map: loaded {}", candidate.display());
+                }
+                // `TryGetMapPath` returned this path: a corrupt file becomes
+                // `<path>.bad` inside `Map::load`; do not fall through.
+                return;
+            }
             let path = persist::map_path_for_player(&self.world_path, player);
             if m.load(&self.world, &path) {
                 log::info!("map: loaded {}", path.display());
@@ -971,33 +1019,6 @@ impl App {
         let path = persist::map_path(&self.world_path);
         if m.load(&self.world, &path) {
             log::info!("map: loaded {}", path.display());
-            return;
-        }
-        // D4-A2: `WorldMap.Load` / `TryGetMapPath` (`WorldMap.cs:184-242`)
-        // reads a vanilla `.map` for the active world/player. Its folder is the
-        // `.plr` stem; the numeric/GUID name and the `<WorldId>.map` fallback
-        // are `map_file_name` / `vanilla_map_paths`. The primary candidate wins:
-        // the C# only falls back when it is ABSENT (`TryGetMapPath` checks
-        // `FileUtilities.Exists`), so an existing corrupt file is `.bad`-copied
-        // by `Map::load` instead of being silently replaced by the fallback.
-        let Some(player) = self.play_player.as_deref() else { return };
-        let candidates = tr_core::map::vanilla_map_paths(
-            player,
-            self.world.world_id,
-            self.world.generator_version,
-            &self.world.unique_id,
-        );
-        let Some(primary) = candidates.first() else { return };
-        let map_path = if primary.exists() {
-            primary
-        } else {
-            match candidates.get(1) {
-                Some(fallback) => fallback,
-                None => return,
-            }
-        };
-        if m.load(&self.world, map_path) {
-            log::info!("map: loaded {}", map_path.display());
         }
     }
 }
@@ -1519,6 +1540,7 @@ mod tests {
             claimable,
             creative_power_bytes(&app.creative_powers),
             angler_section_bytes(&app.world),
+            v23_section_bytes(&app.world),
         );
         assert_eq!(
             &one[stamp_at..stamp_at + 8],
@@ -2503,6 +2525,7 @@ mod chest_save_tests {
             claimable,
             creative_power_bytes(&app.creative_powers),
             angler_section_bytes(&app.world),
+            v23_section_bytes(&app.world),
         );
         assert_eq!(
             &second[stamp_at..stamp_at + 8],

@@ -1075,6 +1075,12 @@ pub struct World {
     /// count (the C# casts to a short on write). The g69 CloudField lane's
     /// `update_num_clouds` walk owns the live value; the file round-trips it.
     pub num_clouds: i32,
+    /// `WorldGen.Manifest` (`WorldFile.cs:1429` write / `:2503` read): the
+    /// world-generation manifest JSON. `WorldFile.SaveWorldFlags` writes
+    /// `WorldGen.Manifest.Serialize()`; the port has no generator manifest for
+    /// its own worlds (the empty string, the fresh-world arm), but a retail
+    /// `.wld`'s manifest must survive an import/re-save (D5-6).
+    pub manifest_json: String,
     /// `NPC.savedBartender` (`NPC.cs:6283`, set at `:52960`'s
     /// `AI_007_TownEntities_UpdateSavedStates`): the bound bartender's
     /// rescue flag. The rescue path is unported, so the file round-trips.
@@ -1438,6 +1444,7 @@ impl World {
             wind_speed_target: 0.0,
             cloud_bg_active: 0,
             num_clouds: 0,
+            manifest_json: String::new(),
             saved_bartender: false,
             // W4-f45 Ph4: the dense banner array starts at the C# length, all
             // zero (`BannerSystem.cs:1454`'s cctor); the angler list empty;

@@ -16,8 +16,11 @@ pub use colors::{
     color_table, dirt_gradient, rock_gradient, sky_gradient, LIQUID_COLORS, MapColorTable,
 };
 pub use file::{
-    decode_tiles, encode_tiles, guid_string, map_file_name, read_map_prefix, vanilla_map_paths,
-    write_map_header, write_option_tables, MapHeader, MapPrefix, MAP_FORMAT_VERSION,
+    decode_tiles, decode_tiles_compressed, decode_tiles_v1, encode_tiles, guid_string,
+    map_file_name, read_map_metadata, read_map_prefix, vanilla_map_paths, write_map_header,
+    write_map_header_with_metadata, write_option_tables, MapHeader, MapPrefix,
+    MAP_FORMAT_VERSION, MAP_METADATA_MIN_RELEASE, MAP_VERSION_COMPRESSED_FLAG,
+    MAP_VERSION_RELEASE_MASK,
 };
 pub use option::get_tile_base_option;
 use option::{get_background_type, get_tile_type, get_wall_type};

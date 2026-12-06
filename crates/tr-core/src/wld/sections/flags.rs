@@ -9,7 +9,7 @@
 //! skipping", no state widening). Unowned mandatory fields are written as the
 //! C# default; each such block carries its deviation line.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use crate::binio::Writer;
 use crate::wld::Reader;
@@ -218,11 +218,12 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.lantern_night_genuine); // _tempLanternNightGenuine
     w.boolean(world.lantern_night_manual); // _tempLanternNightManual
     w.boolean(world.lantern_night_next_night_is_genuine); // _tempLanternNightNextNightIsGenuine
-                      // WorldFile.cs:1385: `WorldGen.TreeTops.Save` — the tree-top variation
-                      // table has no port state; written at its C# length, all zero.
+    // WorldFile.cs:1385: `WorldGen.TreeTops.Save` (`TreeTopsInfo.cs:47-54`) —
+    // the 13 `_variations` `i32` entries. `World.tree_tops` owns the values
+    // (it was added by the R-L7-2 network tail; D5-4 now persists it).
     w.i32(TREE_TOP_VARIATIONS);
-    for _ in 0..TREE_TOP_VARIATIONS {
-        w.i32(0); // _variations
+    for &variation in &world.tree_tops {
+        w.i32(i32::from(variation)); // _variations
     }
     // WorldFile.cs:1386-1391: the forced seasonal events, the four
     // pre-hardmode ore tiers (`World.ore_tiers`, `:1388-1391`) and the pets
@@ -296,10 +297,11 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:567-570`)
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:579-582`)
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:583-586`)
-                      // WorldFile.cs:1429: the world-generation manifest. The port has no
-                      // JSON manifest, so the empty .NET string is written (deviation: the
-                      // generator's own metadata is not persisted).
-    w.cs_string("");
+    // WorldFile.cs:1429: `WorldGen.Manifest.Serialize()` (`WorldManifest.cs:
+    // 31-50`) as a .NET string. A port-generated world has no manifest (empty
+    // string, the fresh-world arm); a retail `.wld`'s JSON survives the
+    // import/re-save via `World.manifest_json` (D5-6).
+    w.cs_string(&world.manifest_json);
 }
 
 /// WorldFile.cs:1240-1249: the game mode and the nine world-flavour bools
@@ -702,7 +704,13 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     // count must not over-skip into the next flags field (D5-5).
     if version >= 211 {
         let tops = r.i32()?;
-        r.skip((tops.clamp(0, TREE_TOP_VARIATIONS) as usize) * 4)?;
+        // `TreeTopsInfo.cs:63-67`: `for (i = 0; i < num && i < 13; i++)` — the
+        // C# consumes only `min(count, 13)` ints; it does NOT skip an excess
+        // count (D5-5), so the cursor must stay exactly here too.
+        let count = tops.clamp(0, TREE_TOP_VARIATIONS) as usize;
+        for i in 0..count {
+            world.tree_tops[i] = r.i32()? as u8;
+        }
     }
     // WorldFile.cs:2244-2278 — forced seasons, ore tiers, pets, post-1.4 bosses, the
     // unlocked spawns and the combat books.
@@ -840,29 +848,13 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if (299..313).contains(&version) {
         r.skip(4)?;
     }
-    // WorldFile.cs:2503 — `WorldGen.Manifest` as a .NET string.
+    // WorldFile.cs:2503 — `WorldGen.Manifest` as a .NET string (D5-6: keep the
+    // retail JSON so an import/re-save does not blank it).
     if version >= 299 {
-        skip_one_string(r)?;
+        // `.NET` string; the reader's `string()` already bails on a bad prefix.
+        world.manifest_json = r.string()?;
     }
     Ok(())
-}
-
-/// Skips one 7-bit-prefixed string without decoding it.
-fn skip_one_string(r: &mut Reader) -> Result<()> {
-    let mut len = 0usize;
-    let mut shift = 0u32;
-    loop {
-        let b = r.u8()?;
-        len |= ((b & 0x7f) as usize) << shift;
-        if b & 0x80 == 0 {
-            break;
-        }
-        shift += 7;
-        if shift > 28 {
-            bail!("bad string length prefix in the flags block");
-        }
-    }
-    r.skip(len)
 }
 
 /// `Main.FakeLoadInvasionStart` (`Main.cs:64488-64514`): the pre-107 load's

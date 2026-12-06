@@ -30,6 +30,11 @@ use crate::assets;
 /// `Main.cloud[200]` (`Main.cs:66843`).
 pub(crate) const CLOUD_SLOTS: usize = 200;
 
+/// The load-time weather stream's seed mixed into the world seed. `:761`'s
+/// `weatherCounter` draw and `:2144`'s `cloudBGActive` re-roll share this one
+/// stream (`WorldGen.genRand` in the C# — the recorded NamedRngs deviation).
+const LOAD_WEATHER_SEED: u64 = 0x5745_4154_4845_5221;
+
 /// `CloudID.Sets.RareClouds_Normal` (`CloudID.cs:18-22`).
 const RARE_NORMAL: [i32; 20] = [
     22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
@@ -250,8 +255,45 @@ impl CloudField {
     /// this the counter starts 0, the first `UpdateClouds` tick decrements to
     /// −1 and runs the 1–3-minute jump (`Main.cs:59007-59032`) on frame 1.
     pub(crate) fn arm_weather_counter(&mut self, world_seed: u64) {
-        let mut rng = UnifiedRandom::new((world_seed ^ 0x5745_4154_4845_5221) as i32);
+        let mut rng = UnifiedRandom::new((world_seed ^ LOAD_WEATHER_SEED) as i32);
         self.weather_counter = rng.next_range(3600, 18000);
+    }
+
+    /// `WorldFile.cs:2142-2147`: on load the C# derives `cloudBGAlpha` from
+    /// the saved `cloudBGActive`, then **re-rolls** the countdown
+    /// (`-genRand.Next(8640, 86400)`), reads `numClouds` and copies
+    /// `windSpeedTarget` into `windSpeedCurrent`. The port's live cloud machine
+    /// is this field (not `World`), so without this it started with the
+    /// ctor's `num_clouds = 200`/`cloud_bg_active = 0` and the saved values
+    /// were dead (D5-15).
+    ///
+    /// The re-roll draws on a dedicated world-seeded stream: the first draw
+    /// repeats `:761`'s `weatherCounter` (already armed by
+    /// [`CloudField::arm_weather_counter`]) and the second is the
+    /// `cloudBGActive` value, matching the C# genRand order. The port has no
+    /// live `WorldGen.genRand` at install time (the recorded NamedRngs
+    /// deviation, same as L1-7).
+    pub(crate) fn load_from_world(&mut self, world: &World) {
+        // `0` is also the pre-v23 absent default (a `.trwld` written before
+        // T21-3, or a freshly generated world that has not run the C#
+        // `WorldGen.RandomizeWeather` roll). The C# pre-62 arm calls
+        // `RandomizeWeather` in that case, so keep the ctor's 200 rather than
+        // forcing an empty sky; a v23 file's real 0 is the only loss.
+        if world.num_clouds > 0 {
+            self.num_clouds = world.num_clouds;
+            self.num_clouds_temp = world.num_clouds;
+        }
+        // `:2143`: alpha is 1 only for an active bank; the port's alpha is
+        // derived from the same live value at draw time.
+        self.cloud_bg_active = if world.cloud_bg_active >= 1 {
+            1.0
+        } else {
+            0.0
+        };
+        let mut rng = UnifiedRandom::new((world.seed ^ LOAD_WEATHER_SEED) as i32);
+        let _ = rng.next_range(3600, 18000); // `:761`'s weatherCounter draw
+        self.cloud_bg_active = -rng.next_range(8640, 86400) as f32; // `:2144`
+        self.reset_pending = true; // `Cloud.resetClouds` (`:762`)
     }
 
     /// `Cloud.resetClouds` (`Cloud.cs:39-58`). The caller applies the
