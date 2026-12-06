@@ -1515,7 +1515,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `Player.cs:47371-47378`: the shooting styles' `itemRotation` —
             // `atan2(aimY * direction, aimX * direction) - fullRotation`. The
             // port keeps the aim as an angle, so the mirrored `atan2` is the
-            // angle + PI when the player faces left.
+            // NORMALIZED aim + PI when the player faces left (F3-1).
             let dir = p.facing as f32;
             let item_rotation =
                 crate::player::item_rotation_for_aim(app.swing_aim, p.facing, p.full_rotation);
@@ -1542,7 +1542,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // `Player.cs:47371-47378`: the shooting styles' `itemRotation` —
                 // `atan2(aimY * direction, aimX * direction) - fullRotation`.
                 // The port keeps the aim as an angle, so the mirrored
-                // `atan2` is the angle + PI when the player faces left.
+                // `atan2` is the NORMALIZED aim + PI when the player faces
+                // left (F3-1).
                 item_rotation,
                 // `num21 = itemRotation * direction` (`Player.cs:36423`).
                 aim_relative: item_rotation * dir,
