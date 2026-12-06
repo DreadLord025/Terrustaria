@@ -4410,11 +4410,10 @@ impl App {
         // pump queues empty on every world load — no armed timer or device
         // cooldown crosses worlds (W4-f11 lifecycle census, fold-133).
         self.wiring.clear_all();
-        // W4-c24c — `Player.OnEnterWorld`'s tail (`Player.cs:325`): the
-        // research-achievement recount runs forced on the world-enter, so a
-        // loaded tracker already past half the catalog grants TRASH_COMPACTOR
-        // without waiting for a new sacrifice.
-        let _ = self.achievements.check_research(&self.research, true);
+        // F5-R — the forced research-achievement recount is the
+        // `crate::research::check_research_achievement` call below (the ONE
+        // implementation + App.last_research_version latch). The duplicate
+        // `AchievementsManager::check_research` call was removed.
         // W4-c36 — `AchievementsHelper.Initialize` (`AchievementsHelper.cs:
         // 89-92`) arms `OnPlayerEnteredWorld` on `Player.Hooks.OnEnterWorld`;
         // the port's world-entry tail is this fn (every install route calls

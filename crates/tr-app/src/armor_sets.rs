@@ -113,6 +113,14 @@ pub enum SetFlag {
     /// `onHitPetal = true`, the strike-grant flag `Player.OnHit`'s petal arm
     /// (`:6964-6982`) consumes to spawn the 221 FlowerPetal.
     OnHitPetal,
+    /// F4-S1 — `Benefits.Palladium` (`ArmorSetBonuses.cs:210-213`):
+    /// `onHitRegen = true`; `Player.OnHit` (`:6942-6945`) re-grants Rapid
+    /// Healing (58) for 300 ticks.
+    OnHitRegen,
+    /// F4-S1 — `Benefits.Titanium` (`ArmorSetBonuses.cs:220-223`):
+    /// `onHitTitaniumStorm = true`; `Player.OnHit` (`:6928-6937`) sets the
+    /// 10-tick cooldown, re-grants Titanium Storm (306) and spawns a 908.
+    OnHitTitaniumStorm,
     /// W4-e1 — `Benefits.Solar` (`ArmorSetBonuses.cs:37-40`): the Solar Flare
     /// set's shield-charge machine (`ApplySetBonus_Solar`,
     /// `Player.cs:16366-16439`, dust site 16389). The machine runs in
@@ -199,6 +207,66 @@ pub const SETS: &[ArmorSetRow] = &[
         legs: 1214,
         primary: PrimaryPart::Head,
         flags: &[SetFlag::OnHitPetal],
+    },
+    // F4-S1 — `:463-465` Benefits.Palladium: the three head variants
+    // (1205/1206/1207) over the shared body 1208 + legs 1209 →
+    // `onHitRegen`.
+    ArmorSetRow {
+        name: "Palladium",
+        text_key: "ArmorSetBonus.Palladium",
+        head: 1205,
+        body: 1208,
+        legs: 1209,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitRegen],
+    },
+    ArmorSetRow {
+        name: "Palladium",
+        text_key: "ArmorSetBonus.Palladium",
+        head: 1206,
+        body: 1208,
+        legs: 1209,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitRegen],
+    },
+    ArmorSetRow {
+        name: "Palladium",
+        text_key: "ArmorSetBonus.Palladium",
+        head: 1207,
+        body: 1208,
+        legs: 1209,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitRegen],
+    },
+    // F4-S1 — `:469-471` Benefits.Titanium: the three head variants
+    // (1215/1216/1217) over the shared body 1218 + legs 1219 →
+    // `onHitTitaniumStorm`.
+    ArmorSetRow {
+        name: "Titanium",
+        text_key: "ArmorSetBonus.Titanium",
+        head: 1215,
+        body: 1218,
+        legs: 1219,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitTitaniumStorm],
+    },
+    ArmorSetRow {
+        name: "Titanium",
+        text_key: "ArmorSetBonus.Titanium",
+        head: 1216,
+        body: 1218,
+        legs: 1219,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitTitaniumStorm],
+    },
+    ArmorSetRow {
+        name: "Titanium",
+        text_key: "ArmorSetBonus.Titanium",
+        head: 1217,
+        body: 1218,
+        legs: 1219,
+        primary: PrimaryPart::Head,
+        flags: &[SetFlag::OnHitTitaniumStorm],
     },
     // `:416` — Benefits.Fossil.
     ArmorSetRow {
@@ -479,6 +547,41 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
         p.equipped[1] as i32,
         p.equipped[2] as i32,
     );
+    // F4-7 — the completed set's SCALAR rows (`set_stats`) and its
+    // `statDefense` bonus (`set_bonus_defense`) belong to `UpdateArmorSets`
+    // (`Player.cs:25685` = `ArmorSetBonuses.GetCompleteSet(...).Effect`),
+    // i.e. AFTER `UpdateBuffs` (`:25566`) and `UpdateEquips` (`:25633`).
+    // They were applied in the `ResetEffects` block before, so the Sunflower
+    // (146) `moveSpeed *= 1.1` arm multiplied the armor/set moveSpeed adds
+    // (Ninja+Sunflower 1.32 instead of the C# 1.30). Applied here they land
+    // on the base `1.0`, like the source.
+    p.stat_defense += tr_core::armor_sets::set_bonus_defense(head, body, legs);
+    if let Some((_set, set)) = tr_core::armor_sets::set_stats(head, body, legs) {
+        p.melee_damage += set.melee_damage;
+        p.ranged_damage += set.ranged_damage;
+        p.magic_damage += set.magic_damage;
+        p.minion_damage += set.minion_damage;
+        p.melee_crit += set.melee_crit;
+        p.ranged_crit += set.ranged_crit;
+        p.magic_crit += set.magic_crit;
+        p.move_speed += set.move_speed;
+        p.melee_speed_bonus += set.melee_speed;
+        p.pick_speed_bonus += set.pick_speed;
+        p.mana_max += set.mana_max;
+        p.max_minions += set.max_minions;
+        p.mana_cost += set.mana_cost;
+        // S1-P-i27 — the Tiki set's `whipRangeMultiplier += 0.2f`
+        // (`ArmorSetBonuses.cs:15`); the whip sweep reads the field.
+        p.whip_range_multiplier += set.whip_range;
+        p.endurance += set.endurance;
+        p.thorns += set.thorns;
+        p.cactus_thorns |= set.cactus_thorns;
+        p.turtle_thorns |= set.turtle_thorns;
+        p.whip_use_time_multiplier *= set.whip_use_time_mult;
+        if set.dash_type != 0 {
+            p.dash_type = set.dash_type;
+        }
+    }
     let Some(row) = complete_set(head, body, legs) else {
         return;
     };
@@ -528,6 +631,12 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
             // `onHitPetal = true`. `Player.OnHit` (`:6964-6982`) spawns the
             // 221 FlowerPetal on the next melee/projectile strike.
             SetFlag::OnHitPetal => p.on_hit_petal = true,
+            // F4-S1 — `ArmorSetBonuses.cs:210-213` Benefits.Palladium:
+            // `onHitRegen = true` (the OnHit buff-58 re-grant).
+            SetFlag::OnHitRegen => p.on_hit_regen = true,
+            // F4-S1 — `ArmorSetBonuses.cs:220-223` Benefits.Titanium:
+            // `onHitTitaniumStorm = true` (the OnHit buff-306 + 908 spawn).
+            SetFlag::OnHitTitaniumStorm => p.on_hit_titanium_storm = true,
             // W4-e1 — `:37-40` Benefits.Solar: the shield-charge machine
             // (`ApplySetBonus_Solar` `Player.cs:16366-16439`, dust 16389).
             // The machine queues the gain burst; the drain replays it.

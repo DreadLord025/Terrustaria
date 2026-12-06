@@ -233,7 +233,10 @@ pub fn update_buff_frame(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
-        if buff <= 0 || p.buffs.buff_time[j] <= 0 {
+        // F4-6 — the C# `buffTime <= 0` skip (`:9867-9870`) runs BEFORE the
+        // decrement, so a buff that reached 0 this tick still runs its arm;
+        // the purge moved to `:25608`. Allow `time == 0` here.
+        if buff <= 0 || p.buffs.buff_time[j] < 0 {
             j += 1; // `:9867-9870`
             continue;
         }

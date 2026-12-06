@@ -29326,8 +29326,23 @@ impl ProjectilePool {
                 let (px, py) = npcs[idx].center();
                 let victim_chaseable = chaseable(&npcs[idx]);
                 let victim_vel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
+                // F4-S1 — `Player.OnHit`'s `flag` (`:6919-6923`): a statue /
+                // Target Dummy (488) victim or a live Titanium Storm cooldown
+                // blocks the storm arm.
+                let victim_blocked = npcs[idx].spawned_from_statue
+                    || npcs[idx].kind.net_id() == 488;
                 if let Some(pl) = player.as_deref_mut() {
                     pl.on_hit_dodge_grant();
+                    // F4-S1 — `:6928-6937`, `:6942-6945`: Titanium Storm +
+                    // Palladium regen. The 908 spawns at `base.Center` with
+                    // damage 50 / knockback 15 / zero velocity.
+                    let cooldown_blocked = pl.titanium_storm_cooldown > 0;
+                    if pl.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+                        let (cx, cy) = pl.center();
+                        self.spawn_with_data_ai_owned(
+                            908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
+                        );
+                    }
                     // H6-5 - `Player.OnHit`'s `onHitPetal` arm
                     // (`Player.cs:6964-6982`) runs with the victim centre.
                     self.petal_on_hit(pl, px, py, rng);

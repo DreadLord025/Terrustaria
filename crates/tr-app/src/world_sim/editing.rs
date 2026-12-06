@@ -13558,10 +13558,21 @@ fn resolve_melee_strike(
                             crate::projectile::chaseable(&app.npcs[idx]);
                         let victim_vel =
                             Vec2::new(app.npcs[idx].vx, app.npcs[idx].vy);
+                        // F4-S1 — the OnHit `flag` (`Player.cs:6919-6923`).
+                        let victim_blocked = app.npcs[idx].spawned_from_statue
+                            || app.npcs[idx].kind.net_id() == 488;
                         let petal_rng =
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         if let Some(p) = app.player.as_mut() {
                             p.on_hit_dodge_grant();
+                            // F4-S1 — Titanium Storm (`:6928-6937`).
+                            let cooldown_blocked = p.titanium_storm_cooldown > 0;
+                            if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+                                let (cx, cy) = p.center();
+                                app.projectiles.spawn_with_data_ai_owned(
+                                    908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
+                                );
+                            }
                             app.projectiles.petal_on_hit(p, ncx, ncy, petal_rng);
                             app.projectiles.crystal_leaf_on_hit(
                                 p,

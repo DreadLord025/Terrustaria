@@ -269,6 +269,12 @@ pub struct Auras {
     pub sunflower: bool,
     pub cat_bast: bool,
     pub shadow_candle: bool,
+    /// `Player.SceneMetrics.ZoneWaterCandle` -> `AddBuff(86, 2)`
+    /// (`Player.cs:25520-25523`, F5-A4): the Water Candle indicator buff.
+    pub water_candle: bool,
+    /// `Player.SceneMetrics.ZonePeaceCandle` -> `AddBuff(157, 2)`
+    /// (`Player.cs:25524-25527`, F5-A4): the Peace Candle indicator buff.
+    pub peace_candle: bool,
     /// The Strong Wind grant gate (`Player.cs:25556-25559`):
     /// `!behindBackWall && ZoneSandstorm` → `AddBuff(194, 2)`. Derived in
     /// [`SceneMetrics::auras`] from the two scan flags (W4-c40).
@@ -581,6 +587,8 @@ impl SceneMetrics {
             sunflower: self.has_sunflower,
             cat_bast: self.has_cat_bast,
             shadow_candle: self.shadow_candle_count > 0,
+            water_candle: self.zone_water_candle,
+            peace_candle: self.zone_peace_candle,
             // `Player.cs:25556`: `!this.behindBackWall && this.ZoneSandstorm`
             // (the player flags mirror the scan, `:16715`).
             sandstorm_wind: !self.behind_backwall && self.zone_sandstorm,

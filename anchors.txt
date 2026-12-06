@@ -3418,3 +3418,15 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/player.rs|fn grant_armor_benefits|F4-7 - GrantArmorBenefits (per-piece statDefense/damage/moveSpeed) runs inside UpdateEquips, after UpdateBuffs (Sunflower base-only)
+crates/tr-app/src/player.rs|self.remove_expired_buffs();|F4-6 - expired-buff purge at the C# :25608 slot, after the effect chain and before UpdateEquips
+crates/tr-app/src/player.rs|fn try_place_flowers_on_tile|F4-15 - Flower/Fairy Boots DoBootsEffect_PlaceFlowersOnTile
+crates/tr-app/src/player.rs|fn spawn_hallucination|F4-15 - Bone Helm (5100) SpawnHallucination spawns the 964 shadow
+crates/tr-app/src/player.rs|if self.moon_lord_legs {|F4-14 - Moon Lord Legs (5001) UpdateJumpHeight row
+crates/tr-app/src/player.rs|fn titanium_storm_on_hit|F4-S1 - Titanium set on-hit (306 + 908)
+crates/tr-app/src/armor_sets.rs|OnHitTitaniumStorm|F4-S1 - Palladium/Titanium set rows (onHitRegen/onHitTitaniumStorm)
+crates/tr-app/src/armor_sets.rs|tr_core::armor_sets::set_stats|F4-7 - set_stats/set_bonus_defense applied in UpdateArmorSets, after UpdateEquips
+crates/tr-app/src/player.rs|if self.auras.water_candle {|F5-A1/F5-A4 - scene grants before UpdateProjectileCaches/UpdateBuffs, incl. Water/Peace Candle 86/157
+crates/tr-app/src/world_sim/player.rs|reset_minion_counts|F5-A2/F5-A3/F5-7 - summon arms + pet grants in-tick, achievement tail pre-movement, one pet path
+crates/tr-app/src/player.rs|self.buffs.add_buff(187, 3600);|F4-S2 - Stardust set grants buff 187 and spawns the 623 guardian (ApplySetBonus_Stardust)
+crates/tr-app/src/player.rs|self.pending_progression_events.push(38)|F5-A2 - ON_FLEEK/MINI_ME evaluated in-tick before movement and queued for the world-sim drain
