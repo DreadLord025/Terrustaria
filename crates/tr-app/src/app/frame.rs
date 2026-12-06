@@ -2387,11 +2387,11 @@ mod tests {
         );
     }
 
-    /// S1-B-8 phase 2: the duplicated `update_camera_at_draw` pair moved into
-    /// `draw_half_pre_snapshots` verbatim — both calls, no dedupe (the plan's
-    /// constraint; the dedupe needs its own pixel-identity proof).
+    /// S1-B-8 phase 2 / E6-7: `Main.DoDraw_UpdateCameraPosition` is called
+    /// ONCE per drawn frame in `draw_half_pre_snapshots` (`Main.cs:61832`).
+    /// The old duplicated pair doubled the lerp/decay rate and was dropped.
     #[test]
-    fn s1_b_8_phase2_the_camera_at_draw_pair_is_preserved() {
+    fn s1_b_8_phase2_the_camera_at_draw_call_is_singular() {
         let spine = include_str!("frame/world.rs")
             .split("pub(super) fn draw_half_pre_snapshots")
             .nth(1)
@@ -2400,8 +2400,8 @@ mod tests {
             .matches("crate::world_sim::camera::update_camera_at_draw")
             .count();
         assert_eq!(
-            calls, 2,
-            "the duplicated camera-at-draw pair is preserved verbatim in the spine"
+            calls, 1,
+            "the camera-at-draw walks once per frame (Main.cs:61832)"
         );
         // The orchestrator's own body carries no camera walk (they all live in
         // the spine now).

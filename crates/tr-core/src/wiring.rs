@@ -406,6 +406,10 @@ pub struct DeviceShot {
     pub knock_back: f32,
     pub ai0: f32,
     pub ai1: f32,
+    /// E5-3: the firework fountain's `419 + Main.rand.Next(4)` roll is drawn
+    /// app-side only after the `aiStyle == 73` dedupe passes (`Wiring.cs:1540-
+    /// 1544`). `kind` then carries the base 419 until the drain resolves it.
+    pub deferred_roll: bool,
 }
 
 /// A trap emission request (`HitWireSingle`'s case 137, `Wiring.cs:1760-1993`):
@@ -627,12 +631,16 @@ impl Wiring {
                         2 => 300,
                         3 => 30,
                         4 => 15,
-                        _ => 0,
+                        // `Wiring.cs:192-205`: no `default` arm — an unknown
+                        // `frameX / 18` keeps the raw value as the period
+                        // (E5-9).
+                        raw => raw as i32,
                     };
                     let time = self.mech_time(num);
                     // `Math.IEEERemainder(t, p) == 0` is exactly `t % p == 0`
-                    // for the zero test.
-                    if period > 0 && time % period == 0 {
+                    // for the zero test; `p == 0` yields NaN in the C# and
+                    // therefore never trips.
+                    if period != 0 && time % period == 0 {
                         self.set_mech_time(num, 18000);
                         self.trip_wire(world, mech.x, mech.y, 1, 1);
                     }
@@ -759,9 +767,8 @@ impl Wiring {
             return;
         };
         let (kind, frame_x, frame_y) = (tile.kind, tile.frame_x, tile.frame_y);
-        if !world.tile_active(i, j) {
-            return;
-        }
+        // E5-6: no `active()` gate — the C# only checks InWorld/tile != null
+        // (`Wiring.cs:259-264`); an actuated (inActive) switch still fires.
         // The standard switches/levers/plates: a 1×1 trip (`:265-272`).
         if matches!(kind, 135 | 314 | 423 | 428 | 442 | 476) {
             self.switch_clicks.push((i * 16, j * 16)); // `PlaySound(28)` `:267`
@@ -1751,6 +1758,7 @@ impl Wiring {
             knock_back,
             ai0,
             ai1,
+            deferred_roll: false,
         });
     }
 
@@ -1821,6 +1829,7 @@ impl Wiring {
             knock_back: 3.5,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
     }
 
@@ -1854,6 +1863,7 @@ impl Wiring {
             knock_back: 7.0,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
         // `:62175-62177`: both fixture tiles deactivate.
         for (tx, ty) in [(i, j), (i, j + 1)] {
@@ -1906,6 +1916,7 @@ impl Wiring {
             knock_back: 0.0,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
     }
 
@@ -1913,8 +1924,8 @@ impl Wiring {
     /// fountain — `CheckMech(30)` and `419 + Main.rand.Next(4)` with the
     /// tile anchor riding `ai0/ai1`. The C#'s pool scan (an existing
     /// `aiStyle == 73` projectile with the same `ai[0]/ai[1]` skips the shot)
-    /// reads the app's pool and runs there (decision D1); the roll therefore
-    /// happens before the dedupe — the recorded deviation.
+    /// reads the app's pool; the request is emitted with `deferred_roll` and
+    /// the app draws the kind only after the dedupe passes (E5-3).
     fn firework_fountain(&mut self, i: i32, j: i32, frame_x: i16, frame_y: i16) {
         // `:1524-1530`: the 1×2 anchor's two SkipWire calls (`:1526-1527` —
         // the C# fountain skips exactly the left column, unlike the box's
@@ -1926,10 +1937,11 @@ impl Wiring {
         if !self.check_mech(num70, num69, 30) {
             return;
         }
-        // `:1540-1544`: `419 + Next(4)`, anchored at the fountain tile.
-        let kind = 419 + self.rand_next(4) as u16;
+        // `:1540-1544`: `419 + Next(4)`, anchored at the fountain tile. E5-3:
+        // the roll waits for the app's live-projectile dedupe (`if (!flag5)`);
+        // `kind` carries the base 419 until the drain resolves it.
         self.device_shots.push(DeviceShot {
-            kind,
+            kind: 419,
             x: num70 as f32 * 16.0 + 8.0,
             y: num69 as f32 * 16.0 + 2.0,
             vx: 0.0,
@@ -1938,6 +1950,7 @@ impl Wiring {
             knock_back: 0.0,
             ai0: num70 as f32,
             ai1: num69 as f32,
+            deferred_roll: true,
         });
     }
 
@@ -1956,6 +1969,7 @@ impl Wiring {
             knock_back: 10.0,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
     }
 
@@ -1975,6 +1989,7 @@ impl Wiring {
             knock_back: 10.0,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
     }
 
@@ -2006,6 +2021,7 @@ impl Wiring {
             knock_back: 2.0,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
     }
 
@@ -2030,6 +2046,7 @@ impl Wiring {
             knock_back: 0.0,
             ai0: 0.0,
             ai1: 0.0,
+            deferred_roll: false,
         });
     }
 
@@ -2285,8 +2302,12 @@ impl Wiring {
                     if flag3 {
                         world.set_tile_frame_x(lamp_x, i, 36);
                     }
-                    // `Wiring.SkipWire(lampX, i); WorldGen.SquareTileFrame…`
+                    // `Wiring.SkipWire(lampX, i); WorldGen.SquareTileFrame(lampX, i);`
+                    // (`Wiring.cs:800-801`, E5-5).
                     self.skip.insert((lamp_x, i));
+                    let drops =
+                        crate::edit::square_tile_frame_default(world, lamp_x, i, self.rand_mut());
+                    self.actuation_drops.extend(drops);
                     let mut flag7 = !flag3 || flag6;
                     if flag6 {
                         // The faulty lamp: a random share of the on-lamps
@@ -2525,6 +2546,10 @@ impl Wiring {
                 }
                 self.skip.insert((i, j)); // `Wiring.SkipWire(i, j)` (`:1064`)
                 world.set_tile_frame_x(i, j, frame_x + num50);
+                // `Wiring.cs:1066` — the frame change re-frames the lamp/gate
+                // stack (E5-4; the 144/421/422 arms above do the same).
+                let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
+                self.actuation_drops.extend(drops);
                 self.lamps_to_check.push_back((i, j));
             }
             // The statue (105): the style parse + the CheckMech cooldown + the
@@ -2561,7 +2586,7 @@ impl Wiring {
                         self.teleport[0].1 += 0.5;
                     }
                 } else if self.teleport[0].0 as i32 != anchor_x
-                    || self.teleport[0].1 as i32 != j
+                    || self.teleport[0].1 != j as f32
                 {
                     self.teleport[1] = (anchor_x as f32, j as f32);
                     if half_brick {
@@ -3596,7 +3621,8 @@ impl Wiring {
 }
 
 /// `HitSwitch`'s negative-frame corner arithmetic (`Wiring.cs:300-314`):
-/// `-(frame / 18) % 4` (wrapped by +2 when below −1) offsets from the tile.
+/// `-(frame / 18) % 4` (wrapped by +2 when below −1) offsets the X only; the
+/// Y offset is the raw `-(frameY / 18)` (E5-10).
 fn corner_from_frame(frame_x: i16, frame_y: i16, i: i32, j: i32) -> (i32, i32) {
     let wrap = |v: i32| {
         let mut n = v % 4;
@@ -3607,7 +3633,7 @@ fn corner_from_frame(frame_x: i16, frame_y: i16, i: i32, j: i32) -> (i32, i32) {
     };
     (
         wrap(-(frame_x as i32 / 18)) + i,
-        wrap(-(frame_y as i32 / 18)) + j,
+        -(frame_y as i32 / 18) + j,
     )
 }
 

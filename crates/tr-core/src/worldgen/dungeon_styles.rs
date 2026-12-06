@@ -185,6 +185,19 @@ impl DungeonStyleData {
     }
 }
 
+/// `DungeonGenerationStyles.Temple.WallIsInStyle(wall, includeWindows: true,
+/// includeExtras: false)` — the dual-dungeons wire guard
+/// (`Player.cs:46932-46941`: `dualDungeonsSeed && y > worldSurface &&
+/// Temple.WallIsInStyle(tile.wall, includeWindows: true)`). E5-7: the TEMPLE
+/// room wants 87 (brick), 92 (glass), 42 (closed glass) and 24 (edge).
+pub fn wall_is_temple_style(wall: u16) -> bool {
+    use super::dungeon_room_content::TEMPLE as TEMPLE_ROOM;
+    wall == TEMPLE_ROOM.brick_wall
+        || wall == TEMPLE_ROOM.window_glass_wall
+        || wall == TEMPLE_ROOM.window_edge_wall
+        || wall == TEMPLE_ROOM.window_closed_glass_wall
+}
+
 /// `DungeonGenerationStyles.Snow` (`DungeonGenerationStyles.cs:352-392`).
 pub static SNOW: DungeonStyleData = DungeonStyleData {
     style: 2,

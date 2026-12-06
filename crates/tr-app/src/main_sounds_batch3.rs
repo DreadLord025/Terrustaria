@@ -280,14 +280,11 @@ pub fn fullscreen_map_close_cue(hovered: bool, click_edge: bool) -> Option<u32> 
 /// `can_toggle` is `CanTogglePanControlModeWithInteract()`, `right_just_pressed`
 /// is the `Utils.JustBecameTrue(Main.mouseRight, ...)` edge (`:62752`).
 ///
-/// **W4-g23 wiring census: DEFERRED — no live consumer.** The port's
-/// `world_sim/camera.rs::update_camera_pan` ports the `UpdateCameraPan`
-/// walk (`:62680-62720`) but not the `GetPlayerControlledCameraPan` source
-/// (`:62748-62832`): `PlayerInput.CurrentProfile.PanControl_Keyboard`,
-/// `hasClickPanOn`, `GetPanControlValues` (the scope/binocular pan factors)
-/// and the `_panControlKeyAvailable` latch are unported. The vanilla
-/// default mode is `Hold` (0), so the Click arm is unreachable without the
-/// profile UI anyway. Stays unwired behind witnesses.
+/// **W4-g23 wiring census: WIRED (E6-9).** The port's
+/// `world_sim/camera.rs::get_player_controlled_camera_pan` reads the
+/// `PlayerInput.CurrentProfile.PanControl_Keyboard` mode, `GetPanControlValues`
+/// (the held-item pan factors) and the `_panControlKeyAvailable` latch; this
+/// helper stays the pure toggle predicate (cue 12 is left to the audio lane).
 pub fn click_pan_toggle(
     mode_is_click: bool,
     can_toggle: bool,

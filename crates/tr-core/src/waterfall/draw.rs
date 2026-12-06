@@ -3,7 +3,7 @@
 //! (finding, frame counters, cadence) stays readable; the walk is a faithful
 //! port and keeps the original local numbering (`num11`..`num34`).
 
-use super::{AmbientScan, ScreenInfo, WaterfallDraw, WaterfallManager, GFX_QUALITY};
+use super::{AmbientScan, ScreenInfo, WaterfallDraw, WaterfallManager};
 use crate::lighting::{DynamicLight, LightMap, LightStyle};
 use crate::tile::Tile;
 use crate::tile_light::FastRandom;
@@ -745,7 +745,7 @@ impl WaterfallManager {
                     || (tile6.active() && (tile6.kind == 189 || tile6.kind == 196))
                     || (tile5.active() && (tile5.kind == 189 || tile5.kind == 196))
                 {
-                    num22 = (40.0 * (world.width as f32 / 4200.0) * GFX_QUALITY) as i32;
+                    num22 = (40.0 * (world.width as f32 / 4200.0) * self.gfx_quality) as i32;
                 }
                 if !in_world(world, num13, num14) {
                     break;

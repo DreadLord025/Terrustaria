@@ -16,6 +16,49 @@ use crate::registry;
 use crate::spawner;
 use tr_core::UnifiedRandom;
 
+/// `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`): the player must be
+/// alive, the Journey spawn-rate slider must not be at the exact-disable
+/// point, and no Moon Lord core (`NPCID.MoonLordCore`, 398) may sit within
+/// `NPC.MoonLordFightingDistance` (`NPC.cs:95154` = 4500) of the player.
+/// E3-7: the Deerclops midnight gate (`Main.cs:65128`) reads this alongside
+/// `!NPC.AnyDanger()`.
+pub(crate) fn can_spawn_enemies_near(app: &App, player: &crate::player::Player) -> bool {
+    if player.dead {
+        return false;
+    }
+    if app.active_player_difficulty() == 3 && app.creative_powers.spawn_rate_disabled() {
+        return false;
+    }
+    // `player.isNearNPC(398, range)` (`Player.cs:53867-53883`): the strict
+    // `< range` distance against the NPC's Center.
+    let (px, py) = player.center();
+    const MOON_LORD_FIGHTING_DISTANCE: f32 = 4500.0;
+    !app.npcs.iter().any(|n| {
+        if n.hp <= 0 || n.kind != NpcKind::MoonLordCore {
+            return false;
+        }
+        let (cx, cy) = n.center();
+        ((cx - px).powi(2) + (cy - py).powi(2)).sqrt() < MOON_LORD_FIGHTING_DISTANCE
+    })
+}
+
+/// `NPC.AnyDanger()` (`NPC.cs:80243-80288`, the default
+/// `quickBossNPCCheck: false` arm): the Moon Lord countdown, a live
+/// invasion, the moon/DD2 events, or an active boss/danger NPC.
+/// E3-7: the Deerclops arm's final gate (`Main.cs:65128`).
+pub(crate) fn any_danger(app: &App) -> bool {
+    let w = &app.world;
+    w.moon_lord_countdown > 0
+        || w.invasion_type > 0
+        || w.snow_moon
+        || w.pumpkin_moon
+        || w.dd2_event_ongoing
+        || app
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind))
+}
+
 /// `NPC.OnGameEventClearedForTheFirstTime` case 16/17/18
 /// (`NPC.cs:78780-78788`): when a mech boss falls and ALL THREE are downed
 /// in hardmode, `WorldGen.GeneratePlanteraBulbOnAllMechsDefeated`

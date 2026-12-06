@@ -2065,7 +2065,6 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         return;
     };
     let (w, h) = (p.width as i32, p.height as i32);
-    let (pw, ph) = (p.width, p.height);
     let old_rect = EffectRect { x: req.old_x as i32, y: req.old_y as i32, width: w, height: h };
     // `:37444` — the Entry effect BEFORE the position write; style 10's
     // `otherPosition` is newPos on this leg (gap 2).
@@ -2092,18 +2091,38 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
     }
     // `:37456-37463` — the myPlayer camera transition (SP: always
     // myPlayer): style 1 arms the 10-tick lerp speedup delay, else 0.
-    // The OLD centre feeds the tracking-arm compensation (the port's
-    // `start_camera_transition_for_player_teleport` distance gate).
+    // E6-8: `oldPosition` is the OLD top-left `Player.position`; the live
+    // `CurrentPan` is folded in and cleared, and a jump at/over
+    // `BlackFadeDist` snaps instead of lerping.
     {
-        let old_center = Vec2::new(req.old_x + pw * 0.5, req.old_y + ph * 0.5);
+        let (old_position, player_position, player_bottom, gfx_off_y) = match app.player.as_ref() {
+            Some(p) => (
+                Vec2::new(req.old_x, req.old_y),
+                Vec2::new(p.x, p.y),
+                Vec2::new(
+                    p.x + crate::player::WIDTH as f32 * 0.5,
+                    p.y + crate::player::HEIGHT as f32,
+                ),
+                p.gfx_off_y,
+            ),
+            None => return,
+        };
         let delay = if req.style == 1 { 10 } else { 0 };
+        let bfd = crate::world_sim::camera::black_fade_dist(app);
         let mut state = std::mem::take(&mut app.camera_state);
+        let mut camera = app.camera;
         crate::world_sim::camera::start_camera_transition_for_player_teleport(
             &mut state,
-            old_center,
+            &mut camera,
+            old_position,
+            player_position,
+            player_bottom,
+            gfx_off_y,
+            bfd,
             0.1,
             delay,
         );
+        app.camera = camera;
         app.camera_state = state;
     }
     let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width: w, height: h };

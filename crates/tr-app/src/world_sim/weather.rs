@@ -13,8 +13,8 @@
 //! therefore has no field to set (there is no `World.raining`), and the
 //! runtime owner (`App::rain`, `App::wind`) is not reachable from it. The arm
 //! lands with a `Rain::start_year_long_event`-style entry on this module once
-//! the worldgen can receive a callback (the same shape the
-//! `moreLightning`/`noLightning` `ThunderInputs` feed below uses).
+//! the worldgen can receive a callback (the same runtime-owner seam shape the
+//! weather tick uses for the wind/cloud statics).
 
 use glam::Vec2;
 
@@ -111,22 +111,11 @@ fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
             app.scene_metrics.center[1],
         ],
         world_surface_px: app.world.world_surface as f32 * TILE_PX,
-        // M5-SEED-2: the lightning micro seeds (`Main.moreLightningSeed` /
-        // `Main.noLightningSeed`, set by `InitializeSecretSeeds`
-        // `WorldGen.cs:580-586`) plus `Main.IsItRaining` — the three
-        // `WorldGen.SpawnStormLightning` (`:71866-71881`) inputs `thunder_step`
-        // reads. A classic world leaves them off, so its chain is unchanged.
-        // g67b IsItRaining fix: `:71871` reads `cloudAlpha > 0`
-        // (`Main.cs:2597`), NOT the event flag.
-        raining: app.rain.is_it_raining(),
-        more_lightning: app
-            .world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING),
-        no_lightning: app
-            .world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING),
+        // E3-9: `Main.cs:58710` gates the whole `NewLightning` body on
+        // `Main.FlashyEffectsWorld` (the "Thunder Effects" setting), and
+        // `:58782` appends `!Main.remixWorld` to the storm-arm else-if.
+        flashy_effects_world: app.settings.flashy_effects_world,
+        remix_world: app.wind.remix_world,
     }
 }
 
@@ -181,6 +170,13 @@ fn post_tick_time(app: &App, dt: f32) -> f64 {
 }
 
 pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
+    // E3-1 remainder: `Main.UpdateTime` reads `Main.time` AFTER the
+    // `Main.time += Main.dayRate` add (`Main.cs:64960-64962`). The tick runs
+    // before `time_phase`, so the post-add clock is predicted once here and
+    // used by every post-add gate (travelling merchant / homeless bounds).
+    // The slime-rain gate at `:64925` is genuinely pre-add and keeps
+    // `world.time`.
+    let post = post_tick_time(app, dt);
     // The lightning chain's cross-system inputs (vanilla reads Main statics
     // live per call; the port snapshots them per frame like `update_rain`).
     let weather = thunder_inputs(app);
@@ -284,6 +280,16 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
                 rain.raw_alpha(),
                 rain.cloud_bg(),
             );
+        }
+        // E3-5: `Main.cs:64825-64831` — the first statements of
+        // `Main.UpdateTime`, which runs after the dayRate `UpdateWeather`
+        // loop and before the ladyBug/rain section: a lantern night clears
+        // the overcast and caps the cloud deck at 30.
+        if lanterns_up {
+            app.cloud_field.cloud_bg_active = 0.0;
+            if app.cloud_field.num_clouds > 30 {
+                app.cloud_field.num_clouds = 30;
+            }
         }
         // (2c) `Main.cs:17249-17254`: `Cloud.UpdateClouds` — once per tick,
         // gated on the view being above the surface line
@@ -592,12 +598,12 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
             .iter()
             .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant);
         if travel_present {
-            if !world.day_time || world.time > 48600.0 {
+            if !world.day_time || post > 48600.0 {
                 unspawn_travel_npc(&mut app.npcs, app.player.as_ref(), &mut app.chat);
             }
         } else if !world.is_fast_forwarding()
             && world.day_time
-            && world.time < 27000.0
+            && post < 27000.0
             && travel_visit_roll(world, app.rngs.stream(crate::app::RngKey::UpdateTime))
         {
             // `:65027-65034`'s resident gate — the town NPCs, the Old
@@ -629,7 +635,7 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
         // roll AND the whole `SpawnHomelessNPC` body ride `UpdateTime`.
         // The NO_HOBO notifications accumulate and fire after the closure
         // (the `notify_progression_net` borrow seam, the growth precedent).
-        if not_client && (!world.day_time || world.time > 48600.0) {
+        if not_client && (!world.day_time || post > 48600.0) {
             crate::town_spawn::unspawn_homeless_npc(
                 &mut app.npcs,
                 app.player.as_ref(),
@@ -637,7 +643,7 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
             );
         } else if not_client
             && world.day_time
-            && world.time < 27000.0
+            && post < 27000.0
             && !world.is_fast_forwarding()
             // `GetWorldUpdateRate() > 0` (`WorldGen.cs:72020-72030`): the
             // FreezeTime power / a zero time-rate slider stop it.
@@ -678,7 +684,6 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
     // inside `if (!Main.dayTime)` (`Main.cs:65064`) and under
     // `if (Main.netMode != 1)` (`:65120`), so a day-time 16200 pass or a
     // client never spawns it.
-    let post = post_tick_time(app, dt);
     let crossed = !app.world.day_time
         && !app.is_client()
         && night_pre
@@ -692,10 +697,19 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
     }
     if crossed {
         let zone_snow = app.scene_metrics.zone_snow;
+        let town_npcs = app.scene_metrics.town_npc_count;
+        let can_spawn_enemies = app
+            .player
+            .as_ref()
+            .is_some_and(|p| crate::world_sim::npcs::can_spawn_enemies_near(app, p));
+        let any_danger = crate::world_sim::npcs::any_danger(app);
         let passed = deerclops_roll(
             &app.world,
             app.player.as_ref(),
             zone_snow,
+            town_npcs,
+            can_spawn_enemies,
+            any_danger,
             // `Main.cs:65121-65134` runs inside `Main.UpdateTime` — the
             // `UpdateTime` stream.
             app.rngs.stream(crate::app::RngKey::UpdateTime),
@@ -767,9 +781,11 @@ pub(crate) fn meteor_night_bookend(app: &mut App) {
 
 /// `Main.cs:64932-64947`'s roll shape: `num3 = (int)(450000.00000000006 /
 /// dayRate)` — halved before the first King, x1.5 hardmode after, x5 without
-/// a fight-ready player; the classic requires ready (`(flag3 || expertMode)`
-/// folds to `ready`), and the roll is `Main.rand.Next(num3) == 0` — one
-/// `Next(num3)` draw, consumed only when the gates pass (`&&` order).
+/// a fight-ready player; the classic requires `(flag3 || expertMode)`, the
+/// roll is `Main.rand.Next(num3) == 0` — one `Next(num3)` draw, consumed
+/// only when the gates pass (`&&` order). E3-8: `Main.expertMode`
+/// (`Main.cs:2700`, `Difficulty >= Expert`) includes Expert/Master and the
+/// FTW difficulty bump (`:2712-2715`).
 pub(crate) fn slime_rain_roll(
     world: &tr_core::World,
     ready: bool,
@@ -789,7 +805,11 @@ pub(crate) fn slime_rain_roll(
     if !ready {
         num3 *= 5;
     }
-    ready && num3 > 0 && rng.next_max(num3) == 0
+    let expert = world.game_mode >= 1
+        || world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    (ready || expert) && num3 > 0 && rng.next_max(num3) == 0
 }
 
 /// `Main.StopSlimeRain()` (`Main.cs:64787-64820`): the single-player arm —
@@ -873,15 +893,20 @@ pub(crate) fn start_slime_rain(
 /// `!downedDeerclops || Next(4) == 0` repeat roll (`:65123` — the first
 /// encounter is guaranteed and draws nothing; afterwards one `Next(4)`
 /// draw, 1-in-4; the pre-P2 arm had this polarity flipped and now resolves
-/// toward the C#), and the player gates (above the surface, ZoneSnow, no
-/// nearby town NPCs, `statLifeMax2 >= 200 || statDefense >= 9`). The
-/// `CanSpawnEnemiesNear` and `AnyDanger` arms fold (no danger scan
-/// ported). The world/player/zone inputs are discrete params so the
-/// caller can borrow the `UpdateTime` stream alongside them.
+/// toward the C#), and the player gates in the C# order:
+/// `!dead`, `!(position.Y >= worldSurface*16)`, `ZoneSnow`,
+/// `townNPCs <= 0`, `(statLifeMax2 >= 200 || statDefense >= 9)`,
+/// `CanSpawnEnemiesNear`, `!AnyDanger` (`:65128`). E3-7: the town count is
+/// `Player.townNPCs` (`Player.cs:16692` = `SceneMetrics.TownNPCCount`), the
+/// life threshold is the EFFECTIVE `stat_life_max2` (Lifeforce raises it),
+/// and the two NPC scans are `world_sim::npcs` helpers.
 pub(crate) fn deerclops_roll(
     world: &tr_core::World,
     player: Option<&crate::player::Player>,
     zone_snow: bool,
+    town_npcs: i32,
+    can_spawn_enemies: bool,
+    any_danger: bool,
     rng: &mut UnifiedRandom,
 ) -> bool {
     if world.downed_deerclops && rng.next_max(4) != 0 {
@@ -893,7 +918,10 @@ pub(crate) fn deerclops_roll(
     if p.dead
         || p.y >= (world.world_surface * 16.0) as f32
         || !zone_snow
-        || !(p.max_hp >= 200 || p.stat_defense >= 9)
+        || town_npcs > 0
+        || !(p.stat_life_max2 >= 200 || p.stat_defense >= 9)
+        || !can_spawn_enemies
+        || any_danger
     {
         return false;
     }
@@ -1211,6 +1239,7 @@ mod tests {
         player.x = 30.0 * 16.0;
         player.y = 100.0 * 16.0;
         player.max_hp = 200;
+        player.stat_life_max2 = 200;
         app.player = Some(player);
         app.world = big;
         app.scene_metrics.zone_snow = true;
@@ -1579,6 +1608,28 @@ mod tests {
         update_world_tick(&mut plain, STEP);
         assert!(plain.rain.is_raining(), "the gates-down twin starts rain");
         assert_eq!(plain.wind.wind_counter(), 59);
+    }
+
+    #[test]
+    fn e3_5_the_lantern_night_clears_the_overcast_and_caps_the_cloud_deck() {
+        // `Main.cs:64825-64831`: the first statements of `Main.UpdateTime` —
+        // after UpdateWeather's cloud walk, before the rain section.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world_events.manual_lanterns = true;
+        app.cloud_field.cloud_bg_active = 5.0;
+        // `update_num_clouds` may walk the counter inside the tick; the arm
+        // must still leave it at <= 30.
+        app.cloud_field.num_clouds = 60;
+        update_world_tick(&mut app, STEP);
+        assert_eq!(
+            app.cloud_field.cloud_bg_active, 0.0,
+            "the lantern night clears `Main.cloudBGActive`"
+        );
+        assert!(
+            app.cloud_field.num_clouds <= 30,
+            "the cloud deck caps at 30, got {}",
+            app.cloud_field.num_clouds
+        );
     }
 
     #[test]
@@ -1987,22 +2038,28 @@ mod tests {
         player.x = 30.0 * 16.0;
         player.y = 118.0 * 16.0;
         player.max_hp = 200;
+        player.stat_life_max2 = 200;
         app.player = Some(player);
         app.world = big;
         // The base life refuses (the player gates run after the roll arm).
         app.player.as_mut().unwrap().max_hp = 100;
+        app.player.as_mut().unwrap().stat_life_max2 = 100;
         app.player.as_mut().unwrap().stat_defense = 0;
         let mut rng = UnifiedRandom::new(42);
         assert!(!crate::world_sim::weather::deerclops_roll(
             &app.world,
             app.player.as_ref(),
             true,
+            0,
+            true,
+            false,
             &mut rng,
         ));
         // The guaranteed first: `!downedDeerclops` passes `Main.cs:65123`'s
         // leftmost `||` operand with NO draw — twin equality pins it (the
         // pre-P2 arm had this polarity flipped; resolved toward the C#).
         app.player.as_mut().unwrap().max_hp = 200;
+        app.player.as_mut().unwrap().stat_life_max2 = 200;
         app.scene_metrics.zone_snow = true;
         let mut fresh = UnifiedRandom::new(42);
         let pristine = fresh.clone();
@@ -2010,6 +2067,9 @@ mod tests {
             &app.world,
             app.player.as_ref(),
             app.scene_metrics.zone_snow,
+            0,
+            true,
+            false,
             &mut fresh,
         ));
         assert_eq!(fresh, pristine, "the first encounter draws nothing");
@@ -2020,12 +2080,18 @@ mod tests {
             &app.world,
             app.player.as_ref(),
             app.scene_metrics.zone_snow,
+            0,
+            true,
+            false,
             &mut fresh,
         ));
         assert!(crate::world_sim::weather::deerclops_roll(
             &app.world,
             app.player.as_ref(),
             app.scene_metrics.zone_snow,
+            0,
+            true,
+            false,
             &mut fresh,
         ));
         // The spawn + the death flag.
