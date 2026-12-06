@@ -30568,6 +30568,15 @@ mod s1_p_i08_throw_tests {
     #[test]
     fn w4_g90_the_loaf_use_widens_the_live_crafting_reach() {
         let mut app = potion_press_app(5326, 2);
+        // K7-X1 makes a fresh Journey world's Infinite Placement Range start
+        // ON (`CreativePowers.cs:736` -> `Player.cs:18822-18825`, x2 + 8),
+        // which alone already reaches the bench. Disable it so this witness
+        // isolates the loaf's own `TB = 4` (`Player.cs:35671`); the attack-up
+        // of the power is pinned separately (creative.rs's K7-X1 test).
+        app.creative_powers.set(
+            crate::creative::PowerId::FarPlacementRange,
+            crate::creative::PowerState::Toggle(false),
+        );
         // The flow rig's 8x8 air world grows to 40x40; the player parks at
         // tile (20,20), the bench sits at (28,20) — 8 tiles right, inside
         // the eaten (9,7) reach, outside the default (5,3).
