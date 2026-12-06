@@ -331,6 +331,20 @@ impl App {
     self.drop_right_edge =
         self.place_down && !self.place_prev_down && !over_ui_slot;
     self.update_player(dt);
+    // F-01: `Player.ItemCheck` (`Player.cs:28285`) is the TAIL of
+    // `Player.Update` — i.e. `UpdateWorld_Players` (`Main.cs:17840`), the
+    // first entity phase — NOT a post-world pass. `update_editing` is the
+    // ItemCheck port; it now runs right after `update_player` under the same
+    // step gate, so a shot/mine/place sees the PRE-update NPC/projectile/item
+    // state and the projectiles it spawns are advanced this tick.
+    self.phase("editing");
+    self.update_editing(dt, screen);
+    // NOTE (#6, deep_ws_player, DEFERRED): the C# `PlayerFrame` (`:28286`)
+    // follows `ItemCheckWrapped` (`:28285`), but the port's `update_frames`
+    // lives inside `update_with_grapple_pooled` (called by `update_player`),
+    // so moving it after this call needs the frame derivation split out of
+    // that seam plus the ~50 `update_player` test rigs updated. Left as a
+    // follow-up: a second call here would double the frame RNG draws.
     // `UpdateTimeRate` (`Main.cs:6199-6218`): the rate is ×5 while
     // every active player is fully asleep
     // (`PlayerSleepingHelper.FullyFallenAsleep`, 120 ticks).
@@ -648,6 +662,10 @@ impl App {
     // `Main.UpdateWorld_Time` (`Main.cs:18083`) — `Main.UpdateTime`
     // runs after the entity half, never before it.
     self.phase("time");
+    // F-06b: `Main.UpdateTime`'s rain/slime/event/travel block — now inside
+    // the step-gated time phase (it used to ride the `!paused`-only weather
+    // cluster, so a stepper-blocked frame still advanced it).
+    crate::world_sim::weather::update_world_time(self, dt);
     // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
     // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
     // independent of the day rate — the C# runs UpdateTime even while
@@ -688,6 +706,14 @@ impl App {
             }
         }
     }
+    // F-07: `Main.UpdateTime`'s post-add blocks, after `Main.time` is
+    // written (`Main.cs:64962`): the Moon-Lord countdown (`:64973-64994`,
+    // the boss spawn + shake), the tax pump (`:64995-65003`) and the dawn
+    // `StartInvasion` resolve (`:65454`). They used to run in the NPC phase
+    // before the clock add; now they see the advanced clock exactly as C#.
+    crate::world_sim::lunar::update_moon_lord_countdown(self);
+    crate::world_sim::clock::update_taxes(&mut self.world, self.world.day_rate());
+    crate::world_sim::npcs::resolve_pending_invasion(self);
     }
 
     /// `WorldGen.UpdateWorld`'s walk (`WorldGen.cs:71495-71630`):
@@ -767,7 +793,10 @@ impl App {
                     // of the `Rain.MakeRain` slot (`:17220`).
                     self.update_bg_flash_values();
                     self.phase("weather");
-                    crate::world_sim::weather::update_world_tick(self, dt);
+                    // F-06a: only the pre-gate weather half (MakeRain /
+                    // updateCloudLayer / UpdateWeather / clouds / stars). The
+                    // `Main.UpdateTime` half moved to `time_phase` (F-06b).
+                    crate::world_sim::weather::update_world_weather(self, dt);
                     self.phase("rain");
                     self.update_rain(dt, screen);
                     // S1-B-3 Phase 2 (decision #5): `scene_state` moved out of
@@ -925,21 +954,34 @@ impl App {
     }
     }
 
-    /// S1-B-3 (batch review fix 1): the tile-edit and net halves ride the
-    /// step gate — a stepper-blocked frame cannot mine, place or sync.
-    fn editing_net_phase(&mut self, dt: f32, screen: Vec2) {
-                    self.phase("editing");
-                    self.update_editing(dt, screen);
-                    // `Main.cs:18077` — `CombatText.UpdateCombatText()` inside the
-                    // world update, on the same step gate as the strike that
-                    // spawns the numbers.
-                    crate::combat_text::update_all(&mut self.combat_texts);
-                    // `Main.cs:18078` — `PopupText.UpdateItemText()` right after
-                    // the combat-text walk (`UpdateWorld_FloatingText`, W4-g57):
-                    // the reforge popups' rise/fade clock. Visual only — no RNG.
-                    self.update_popup_texts(screen);
-                    self.phase("net");
-                    self.net_tick(dt);
+    /// `Main.UpdateWorld_FloatingText` (`Main.cs:17791-17793`): the combat
+    /// text + popup text walks, between `UpdateWorld_Dust` (`:17783`) and
+    /// `UpdateWorld_Time` (`:17797`). F-02: they used to run in the late
+    /// editing/net pass after worldgen; now they sit at the C# slot.
+    fn floating_text_phase(&mut self, screen: Vec2) {
+        self.phase("floating_text");
+        // `:17791` — `CombatText.UpdateCombatText()`.
+        crate::combat_text::update_all(&mut self.combat_texts);
+        // `:17793` — `PopupText.UpdateItemText()` right after the combat-text
+        // walk (W4-g57): the reforge popups' rise/fade clock. Visual only.
+        self.update_popup_texts(screen);
+    }
+
+    /// S1-B-3: the net sync rides the step gate (a stepper-blocked frame
+    /// cannot sync). `update_editing` is now inside `players_phase` (F-01)
+    /// and the floating text moved to its own C# slot (F-02).
+    fn net_phase(&mut self, dt: f32) {
+        self.phase("net");
+        self.net_tick(dt);
+    }
+
+    /// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`), between
+    /// `TileEntity.PerformUpdates` (`:71510`) and the liquid pass (`:71526`).
+    /// F-15: the tower-flag resync / all-four-down `StartImpendingDoom` check
+    /// now runs every fixed world tick, not only on a tower kill.
+    fn lunar_apocalypse_phase(&mut self) {
+        self.phase("lunar_apocalypse");
+        crate::world_sim::lunar::update_lunar_apocalypse(self);
     }
 
     /// `PopupText.UpdateItemText` (`Main.cs:18078`, W4-g57): the pool's
@@ -1284,52 +1326,70 @@ impl App {
     /// branch's own, unchanged.
     pub(super) fn update_world_frame(&mut self, dt: f32, screen: Vec2) {
         self.in_world_click_cluster();
-        let paused = self.in_world_pause_gates();
-        let step_allowed = self.in_world_step_gate(paused);
-        if step_allowed {
-            self.world_step_head();
-            self.players_phase(dt, screen);
-            self.npcs_phase(dt);
-            self.gores_phase();
-            self.projectiles_phase(dt);
-            self.items_phase(dt);
-            self.dust_phase(dt);
-        }
+        // F-09: the gfx-quality budgets (`Main.cs:17054-17113`) are computed
+        // long before the entity phase, so this frame's `dust_phase` reads the
+        // SAME-frame `maxDustToDraw` instead of the previous frame's.
+        self.gfx_quality_apply();
+        // F-10: `DoUpdate_AnimateBackgrounds` (`Main.cs:17052`) precedes
+        // `AnimateTiles` (`:17150`).
+        self.animate_backgrounds_phase();
         self.waterfalls_phase(dt, screen);
         // `Main.AnimateTiles` (`Main.cs:17150`) — the pre-gate Animate
         // cluster, right after `DoUpdate_AnimateWalls` (`:17149`); the
         // waterfall pass above stands in for the walls animator's slot.
         self.animate_tiles_phase(dt);
-        self.animate_backgrounds_phase();
-        // E3-1: C# runs `Rain.MakeRain` + every `UpdateWeather` iteration
-        // (`Main.cs:17220-17231`) BEFORE `Main.UpdateWorld_Time`'s
-        // `Main.time += Main.dayRate` (`Main.cs:64961-64962`, reached via
-        // `DoUpdateInWorld_Inner` at `:17797`). The weather tick therefore
-        // sees the PRE-add clock; the clock and the world-gen walk follow.
+        // F-04: `SkyManager.Instance.Update` (`Main.cs:17139`) is pre-gate,
+        // before the pause gate and before `UpdateWindyDayState` (`:17185`).
+        self.event_skies_phase(dt);
+        // F-03: `Main.UpdateWindyDayState` (`:17185`) is pre-gate too.
+        self.windy_day_phase();
+        // `Main.CanPauseGame` (`Main.cs:17194`): the pause gate AFTER the
+        // sky/windy pre-gate cluster, exactly as the C#.
+        let paused = self.in_world_pause_gates();
+        let step_allowed = self.in_world_step_gate(paused);
         if !paused {
+            // F-05: `AmbienceServer.Update` (`Main.cs:17214`) runs BEFORE the
+            // flash decay / MakeRain / updateCloudLayer / UpdateWeather
+            // (`:17218-17231`).
+            self.ambience_phase(dt);
+            // F-06a: `Rain.MakeRain`/`updateCloudLayer`/`UpdateWeather`/clouds
+            // are pre-gate and now BEFORE the entity step, so the players/NPCs
+            // read the weather state C# has already advanced. The
+            // `Main.UpdateTime` half moved to `time_phase` (F-06b).
             self.weather_cluster(dt, screen);
         }
         if step_allowed {
+            self.world_step_head();
+            // F-01: `Player.Update` + `ItemCheck` (the `editing` phase) run in
+            // the first entity phase (`Main.cs:17754-17757`/`:17840`).
+            self.players_phase(dt, screen);
+            // F-08/F-14 run inside `update_npcs`'s head (spawn, then the
+            // pressure-plate wake-up) before the AI cycle.
+            self.npcs_phase(dt);
+            self.gores_phase();
+            self.projectiles_phase(dt);
+            self.items_phase(dt);
+            self.dust_phase(dt);
+            // F-02: `UpdateWorld_FloatingText` (`Main.cs:17791`) after Dust,
+            // before `UpdateWorld_Time` (`:17797`).
+            self.floating_text_phase(screen);
             self.time_phase(dt);
             self.wiring_phase(dt);
             self.tile_entities_phase(dt);
+            // F-15: `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`).
+            self.lunar_apocalypse_phase();
             self.liquids_phase(dt);
             self.growth_phase(dt);
-        }
-        self.windy_day_phase();
-        if !paused {
-            self.ambience_phase(dt);
-            self.event_skies_phase(dt);
-        }
-        if step_allowed {
-            self.editing_net_phase(dt, screen);
+            // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806-17808`): the
+            // net sync after `WorldGen.UpdateWorld`, on the step gate.
+            self.net_phase(dt);
         }
         if !paused {
             self.map_phase(dt);
         }
         // W4-f46 salvage (research/84 §3): the reveal driver
         // (`Main.cs:61863-61899`) sits in `DoDraw`, after
-        // `MapUpdateQueue.Update()` (`:61862`) — the call moved to the
+        // `MapUpdateQueue.Update()` (`:61862`) - the call moved to the
         // draw half (`frame/draw.rs`, ahead of `WorldMap::prepare`).
         if step_allowed {
             self.camera_scene_tail(dt, screen);
@@ -1337,7 +1397,6 @@ impl App {
         if !paused {
             self.chat_phase();
         }
-        self.gfx_quality_apply();
     }
 
     /// The draw-half pre-snapshot spine (S1-B-8 phase 2): the drawn-flag,

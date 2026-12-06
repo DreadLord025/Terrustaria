@@ -158,6 +158,14 @@ pub struct Rain {
     /// `CalculateWaterStyle` value in — the fountain head arm included
     /// (`Main.cs:57390-57393`).
     pub water_style: u32,
+    /// F-13 (deep_worldsim) — a DELIBERATE DEVIATION: the C#'s
+    /// `Rain.NewRain`/`Rain.Update` draw the bare `Main.rand` stream
+    /// (`Rain.cs:54-55,120,159-162,202-205`), but the port keeps its private
+    /// splitmix stream here (the `UnifiedRandom` world-tick stream is only
+    /// used by the weather/event halves). Threading `app.rngs.global()`
+    /// through `update`/`tick`/`spawn`/`update_drops` changes the drop and
+    /// splash draw stream the whole rain test suite pins; it is recorded as a
+    /// follow-up rather than folded in blind. See `docs/ANALYSIS.md`.
     rng: u64,
     forced: Option<f32>,
     accum: f32,

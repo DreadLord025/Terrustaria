@@ -333,6 +333,11 @@ pub struct Wiring {
     /// plate (the players standing on it); the port has one player, so the
     /// set of the held plates is the same state.
     pressure_plates_pressed: HashSet<(i32, i32)>,
+    /// `PressurePlateHelper.NeedsFirstUpdate` (`PressurePlateHelper.cs:13`):
+    /// armed at world load so the first `PressurePlateHelper.Update`
+    /// (`Main.cs:17763-17765`) pokes every plate the save recorded pressed
+    /// and then clears the store (`:19-31`). F-14.
+    needs_first_update: bool,
     /// The announcement-box hits (`HitWireSingle`'s case 425,
     /// `Wiring.cs:1177-1236`): the `(num7, num8)` 2×2 anchor and the sign
     /// text for `Main.NewTextMultiline`. The app layer drains, applies the
@@ -510,6 +515,30 @@ impl Wiring {
     /// reproducible; the port seeds the same generator from the world.
     pub fn seed_rand(&mut self, seed: u64) {
         self.rand = UnifiedRandom::new(seed as i32);
+        // `LoadWeightedPressurePlates` (`WorldFile.cs:3373-3384`) arms
+        // `PressurePlateHelper.NeedsFirstUpdate = true`; `seed_rand` is the
+        // once-per-world-load hook (`app/mod.rs`'s `enter_loaded_world`), so
+        // F-14's one-shot wake-up rides it.
+        self.needs_first_update = true;
+    }
+
+    /// `PressurePlateHelper.Update` (`PressurePlateHelper.cs:19-31`): on the
+    /// first update after a load, poke every plate the save recorded pressed
+    /// (the `PressurePlatesPressed` keys — the port's `World.pressure_plates`
+    /// store), then clear it and drop the flag. The player's live position
+    /// re-derives the pressed set from the next `UpdatePlayerPosition`.
+    pub fn pressure_plate_wakeup(&mut self, world: &mut World) {
+        if !self.needs_first_update {
+            return;
+        }
+        self.needs_first_update = false;
+        // `foreach (var key in PressurePlatesPressed.Keys) PokeLocation(key)`.
+        let plates = std::mem::take(&mut world.pressure_plates);
+        for p in &plates {
+            self.poke_location(world, p.x, p.y);
+        }
+        // `PressurePlatesPressed.Clear()` (`:28`).
+        self.pressure_plates_pressed.clear();
     }
 
     /// `Main.rand.Next(n)` (`Utilities/UnifiedRandom.cs:134-141`) — the one
