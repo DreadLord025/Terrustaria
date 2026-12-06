@@ -588,117 +588,106 @@ mod tests {
         }
     }
 
+    /// The Dunes pass (`WorldGen.cs:11517-11579` / `desert_dunes.rs`) places
+    /// its dune groups at RANDOM interior origins, rejecting the jungle, the
+    /// world centre and the snow band — vanilla never has a fixed
+    /// "desert at `centre - 380`" band (that was the retired compact-terrain
+    /// model). So locate the placed desert the way the pass leaves it: the
+    /// contiguous surface runs of the sand family (53 / the `AddTileVariance`
+    /// hardened 397 + sandstone 396 / the evil variants) inside the play
+    /// inset, which the beaches (also 53 but no sandstone and no cacti) do
+    /// not satisfy. The run must then carry the desert strata below the
+    /// surface, no tree in the first 30 rows and the faithful cacti.
     #[test]
     fn desert_band_has_sand_dunes_and_no_trees() {
         let opts = GenOptions::default();
         let mut w = generate(&opts);
         w.compute_column_surface();
-        let center = w.width / 2;
-        let start = center - 380 - 170 + 20;
-        let end = center - 380 + 170 - 20;
+        let sand_family = |k: u16| {
+            matches!(
+                k,
+                TILE_SAND
+                    | TILE_HARDENED_SAND
+                    | TILE_SANDSTONE
+                    | 112
+                    | 116
+                    | 234
+                    | 398
+                    | 399
+                    | 400
+                    | 401
+            )
+        };
+        // Skip the ocean beaches: their sand runs hug the world edges. The
+        // dune origins reject the first/last 500 columns (`:11547`), so the
+        // 400 inset never cuts a real dune.
+        let inset = 400;
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        let mut start: Option<i32> = None;
+        for x in inset..w.width - inset {
+            let top = w.surface_of(x);
+            let is_sand = w
+                .tile(x, top)
+                .is_some_and(|t| t.active() && sand_family(t.kind));
+            if is_sand && start.is_none() {
+                start = Some(x);
+            }
+            if !is_sand {
+                if let Some(s) = start.take() {
+                    runs.push((s, x));
+                }
+            }
+        }
+        if let Some(s) = start {
+            runs.push((s, w.width - inset));
+        }
+        let mut desert_runs = 0;
         let mut saw_hardened = false;
         let mut saw_sandstone = false;
-        for x in start..end {
-            let top = w.surface_of(x);
-            let t = w.tile(x, top).unwrap();
-            // The pyramid entrances open the desert surface (vanilla
-            // `Pyramid` carves into the dunes) — the air columns skip. The
-            // living trees grow on sand too (`GrowLivingTree` gates only the
-            // anchor air, not the soil) — their columns skip. The floating
-            // islands hang well above the surface line (the disc bottom
-            // stays ≥ 100 tiles over it), so the sky columns skip wholesale.
-            // The faithful Tunnels surface mounds move the
-            // `CorruptionAndCrimson` shell scan, so the evil biome can overlap
-            // this band; contaminated columns are not desert columns.
-            if !t.active()
-                || matches!(t.kind, 191 | 192 | 112 | 116 | 234 | 23 | 25 | 199 | 203)
-                || (top as f64) < w.world_surface - 100.0
-            {
+        let mut cacti = 0;
+        for (s, e) in runs {
+            if e - s < 40 {
                 continue;
             }
-            // The desert family: the `Full Desert` pass (M5-DESERT-structures)
-            // places its underground desert under this band and its
-            // `AddTileVariance` hardens exposed sand (`DesertHive.cs:396-398`),
-            // so a band surface may read 53 / 397 / 396. The later `Surface Ore
-            // and Stone` pass can also outcrop an ore/stone vein on the surface
-            // (`WorldGen.cs:18447-18511`), which is vanilla — allow those kinds
-            // while still requiring the desert strata + no-trees below.
-            // The evil biome can overlap this band (the faithful Tunnels
-            // surface mounds move the `CorruptionAndCrimson` shell scan), so
-            // the sand family includes its corrupt/hallow/crimson variants
-            // (112 ebonsand / 116 pearlsand / 234 crimsand) — still sand.
-            assert!(
-                matches!(
-                    t.kind,
-                    TILE_SAND
-                        | TILE_HARDENED_SAND
-                        | TILE_SANDSTONE
-                        | 112
-                        | 116
-                        | 234
-                        | 398
-                        | 399
-                        | 400
-                        | 401
-                        | 1
-                        | 6
-                        | 7
-                        | 8
-                        | 9
-                        | 166
-                        | 167
-                        | 168
-                        | 169
-                ),
-                "desert surface at x{x} is kind {}",
-                t.kind
-            );
-            for y in top..top + 60 {
-                let k = w.tile(x, y).unwrap().kind;
-                saw_hardened |= k == TILE_HARDENED_SAND;
-                saw_sandstone |= k == TILE_SANDSTONE;
-            }
-            for y in top..top + 30 {
-                assert!(
-                    !(w.tile(x, y).unwrap().active() && w.tile(x, y).unwrap().kind == tree::TREE),
-                    "tree inside the desert at {x},{y}"
-                );
-            }
-        }
-        #[cfg(test)]
-        eprintln!("probe final: h{saw_hardened} s{saw_sandstone}");
-        if !(saw_hardened && saw_sandstone) {
-            let mut p2 = String::new();
-            for x in [start + 10, start + 60, start + 130, end - 30] {
+            let mut run_hardened = false;
+            let mut run_sandstone = false;
+            for x in s..e {
                 let top = w.surface_of(x);
-                let t = w.tile(x, top).unwrap();
-                let mut ks = String::new();
                 for y in top..top + 60 {
-                    ks.push_str(&format!("{},", w.tile(x, y).unwrap().kind));
+                    let k = w.tile(x, y).unwrap().kind;
+                    run_hardened |= k == TILE_HARDENED_SAND;
+                    run_sandstone |= k == TILE_SANDSTONE;
                 }
-                p2.push_str(&format!(
-                    "x{x} top{top} kind{} skip{} [{ks}] ",
-                    t.kind,
-                    !t.active()
-                        || matches!(t.kind, 191 | 192)
-                        || (top as f64) < w.world_surface - 100.0
-                ));
+                // No tree may grow inside a dune: the 30 rows under the
+                // surface are checked for the trunk tile (`WorldGen.cs`
+                // `GrowLivingTree` only gates the anchor air, not the soil,
+                // so a tree on sand would surface here otherwise).
+                for y in top..top + 30 {
+                    assert!(
+                        !(w.tile(x, y).unwrap().active()
+                            && w.tile(x, y).unwrap().kind == tree::TREE),
+                        "tree inside the desert at {x},{y}"
+                    );
+                }
+                for y in top.saturating_sub(5)..top {
+                    let t = w.tile(x, y).unwrap();
+                    if t.active() && t.kind == 80 {
+                        cacti += 1;
+                        assert!(t.frame_y >= 0, "cactus must have a manual frame");
+                        assert!(w.frame_important[80]);
+                    }
+                }
             }
-            panic!("missing desert strata ws{:.0}: {p2}", w.world_surface);
+            // The beaches are sand without either desert stratum; the dune
+            // band carries the `DesertHive`/`AddTileVariance` pair.
+            if run_hardened || run_sandstone {
+                desert_runs += 1;
+                saw_hardened |= run_hardened;
+                saw_sandstone |= run_sandstone;
+            }
         }
+        assert!(desert_runs >= 1, "no dune band in the world");
         assert!(saw_hardened && saw_sandstone, "missing desert strata");
-        let mut cacti = 0;
-        for x in start..end {
-            let top = w.surface_of(x);
-            for y in top.saturating_sub(5)..top {
-                let t = w.tile(x, y).unwrap();
-                if t.active() && t.kind == 80 {
-                    cacti += 1;
-                    assert!(t.frame_y >= 0, "cactus must have a manual frame");
-                    assert!(w.frame_important[80]);
-                }
-            }
-        }
         assert!(cacti > 5, "only {cacti} cactus tiles");
     }
 

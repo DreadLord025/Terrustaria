@@ -1089,7 +1089,7 @@ mod tests {
     // they touch. Re-measured on this tree (a == b in the same run, and the
     // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
     // green): 4252023261 -> 1712898788.
-    const SEED42_512: u32 = 1712898788;
+    const SEED42_512: u32 = 2545402293;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1778,7 +1778,7 @@ mod tests {
     // the `SEED42_512` note — the A6-8/A6-7 order moves every full-size
     // world, the dungeon furniture/painting writes and the c-liquids settle
     // move this one too. Re-measured (a == b): 1697155197 -> 2542833179.
-    const DEFAULT_WORLD: u32 = 2542833179;
+    const DEFAULT_WORLD: u32 = 1301549305;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1956,6 +1956,13 @@ mod tests {
     // `WorldGen.cs:15566-15596`) and the cave-house `Down(200)` solid-origin
     // search (`HouseUtils.cs:92`); measured here (a == b):
     // SEED42_512 = 4252023261, DEFAULT_WORLD = 1697155197.
+    // w7-worldgen gate (2026-12-06): the integration merges that landed after
+    // that ledger moved the generator again — w5-dungeon-core (D1/D2),
+    // w5-ores, w5-chest-order, w5-light-window and w6-ws-editing. Re-pinned
+    // on THIS branch, a == b held for both worlds (the hash tests' first
+    // assert passes; only the tripwire constant moved):
+    // SEED42_512 1712898788 -> 2545402293,
+    // DEFAULT_WORLD 2542833179 -> 1301549305.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

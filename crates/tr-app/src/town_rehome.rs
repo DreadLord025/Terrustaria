@@ -284,8 +284,10 @@ mod tests {
 
     /// `CheckForHousesNearAPlayer` (`WorldGen.cs:71661-71672`): a house-wall
     /// pick runs the relocation-only `SpawnTownNPC` — a homeless Guide of the
-    /// prioritized type moves into the scored spot, the room registers and the
-    /// prioritized slot zeroes (`:5455-5461`).
+    /// prioritized type moves into the scored spot and the prioritized slot
+    /// zeroes (`:5455-5461`). The relocation arm writes the NPC's `home` only;
+    /// it does NOT call `TownManager.SetRoom` (I8-21), so the room registry
+    /// stays empty.
     #[test]
     fn a_house_wall_pick_relocates_the_homeless_guide() {
         let mut w = ground();
@@ -312,7 +314,11 @@ mod tests {
         let (hx, hy) = npcs[i].home.unwrap();
         assert!((60..=71).contains(&hx) && (100..=108).contains(&hy));
         assert!(!npcs[i].homeless_despawn);
-        assert_eq!(rooms.has_room(22), Some((hx, hy)), "the room registers");
+        assert_eq!(
+            rooms.has_room(22),
+            None,
+            "the relocation arm does not SetRoom (I8-21)"
+        );
         assert_eq!(state.prioritized, None, "the prioritized slot zeroes");
     }
 
