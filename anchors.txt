@@ -3418,3 +3418,19 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/npc.rs|fn axis_style17|W5-NPC-WIRE - aiStyle 17 (Vulture/Raven) wired to npc_ai_style17
+crates/tr-app/src/npc.rs|fn axis_style18|W5-NPC-WIRE - aiStyle 18 (six jellyfish/swimmers) wired to ai_018_arm with the expert shield
+crates/tr-app/src/npc.rs|fn axis_style20|W5-NPC-WIRE - aiStyle 20 (SpikeBall) wired to npc_ai_style20
+crates/tr-app/src/npc.rs|fn axis_style23|W5-NPC-WIRE - aiStyle 23 (CursedHammer/EnchantedSword/CrimsonAxe) wired to npc_ai_style23
+crates/tr-app/src/npc.rs|fn axis_style25|W5-NPC-WIRE - aiStyle 25 Mimic/IceMimic unfrozen via npc_ai_style25
+crates/tr-app/src/npc.rs|fn axis_style40|W5-NPC-WIRE - aiStyle 40 (five wall crawlers) wired to npc_ai_style40 with the 472 spit/transform drains
+crates/tr-app/src/npc.rs|fn axis_style73|W5-NPC-WIRE-F2 - aiStyle 73 (MartianTurret) calls style73_step, not the dead style-74 adapter
+crates/tr-app/src/npc.rs|fn ai_112_fairy|W5-NPC-WIRE - aiStyle 112 (fairy critters) axis restored, style112_step
+crates/tr-app/src/npc.rs|fn ai_113_balloon|W5-NPC-WIRE - aiStyle 113 (WindyBalloon) axis restored, style113_step
+crates/tr-app/src/npc.rs|fn ai_114_dragonfly|W5-NPC-WIRE - aiStyle 114 (seven dragonflies) axis restored, style114_step
+crates/tr-app/src/npc.rs|NpcKind::RaggedCasterOpenCoat|W5-NPC-WIRE-F1 - the eight missing aiStyle-8 dungeon casters joined the live kind or-pattern
+crates/tr-app/src/npc_ai_style3.rs|NpcKind::DesertScorpionWalk|W5-NPC-WIRE - the five aiStyle-3 walk forms of the style-40 family claim AI_003_Fighters
+crates/tr-app/src/npc.rs|fungi_spore_light|W5-NPC-WIRE - style-50 FungiSpore consumes the per-tick Next(28,42) light draw
+crates/tr-app/src/npc/data.rs|pub fn ai_style(self) -> u8|W5-NPC-WIRE-F6 - ai_style deduped and #[deny(unreachable_patterns)] armed
+crates/tr-app/src/npc/data.rs|NpcKind::Everscream => FrostDefaults|W5-NPC-WIRE-F5 - Everscream/SantaNK1 noGravity+noTileCollide flags match the C# per-tick writes
+crates/tr-app/src/world_sim/npcs.rs|wants_balloon_slave.take()|W5-NPC-WIRE - style-113 balloon slave spawn/ride/pop drain restored

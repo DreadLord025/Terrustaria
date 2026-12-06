@@ -82,6 +82,16 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
             | NpcKind::Scarecrow9
             | NpcKind::Scarecrow10
             | NpcKind::Splinterling
+            // W5 npc-wire (verifier A): the five aiStyle-3 WALK forms of the
+            // style-40 wall-crawler family (WallCreeper 164 / JungleCreeper
+            // 236 / BlackRecluse 163 / BloodCrawler 239 / DesertScorpionWalk
+            // 530). They were missing from both the claim and the kind match,
+            // so they froze in `_ => {}`; `AI_003_Fighters` is the walker.
+            | NpcKind::WallCreeper
+            | NpcKind::JungleCreeper
+            | NpcKind::BlackRecluse
+            | NpcKind::BloodCrawler
+            | NpcKind::DesertScorpionWalk
     )
 }
 

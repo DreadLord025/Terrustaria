@@ -3058,13 +3058,16 @@ impl NpcKind {
                 no_gravity: false,
                 no_tile_collide: false,
             },
+            // F5: the C# AI writes `noGravity = true; noTileCollide = true`
+            // every tick (`NPC.cs:32764-32765`); the static table must match
+            // or the knockback Y-pop uses the grounded 0.5 instead of 0.75.
             NpcKind::Everscream => FrostDefaults {
                 vanilla_type: 344,
                 ai_style: 57,
                 scale: 1.0,
                 alpha: 0,
-                no_gravity: false,
-                no_tile_collide: false,
+                no_gravity: true,
+                no_tile_collide: true,
             },
             // ---- slice B (S1-F-13c, kinds 345-352): NPC.cs:13369-13487.
             NpcKind::IceQueen => FrostDefaults {
@@ -3078,13 +3081,14 @@ impl NpcKind {
             // `NPC.cs:13386-13399` — the Santa-NK1: SetDefaults writes neither
             // flag; the AI itself sets noGravity + noTileCollide every tick
             // (`:33684-33685`).
+            // F5: `NPC.cs:33684-33685` writes both flags every tick.
             NpcKind::SantaNK1 => FrostDefaults {
                 vanilla_type: 346,
                 ai_style: 61,
                 scale: 1.0,
                 alpha: 0,
-                no_gravity: false,
-                no_tile_collide: false,
+                no_gravity: true,
+                no_tile_collide: true,
             },
             // `NPC.cs:13400-13415` — the Elf Copter (`:13412-13413`).
             NpcKind::ElfCopter => FrostDefaults {
@@ -5892,6 +5896,7 @@ impl NpcKind {
     /// `NPC.AI` (`NPC.cs:19819-41132`, the `if (this.aiStyle == N)` chain).
     /// Every row is the `SetDefaults` assignment for the kind's vanilla
     /// `NPCID` (the citation is the `this.aiStyle = N;` line). S1-D-2.
+    #[deny(unreachable_patterns)]
     pub fn ai_style(self) -> u8 {
         match self {
             // aiStyle 0 - NPC.cs:10248, :10262, :10498, :13507, :13801, :16657
@@ -6021,12 +6026,10 @@ impl NpcKind {
             | NpcKind::TownSlimeYellow
             | NpcKind::TownSlimeCopper => 7,
             // W4-e21 — PartyBunny (540) aiStyle 7; Bunny (46) is the d34 arm above.
-            NpcKind::PartyBunny => 7,
             // aiStyle 8 - NPC.cs:9083, :9125, :9326, :14978, :15690
             NpcKind::GoblinSorcerer | NpcKind::Tim | NpcKind::DarkCaster | NpcKind::FireImp | NpcKind::DesertDjinn => 8,
             // aiStyle 8 - NPC.cs:9083, :9125, :9326, :11158, :14978, :15690, :17727
-            NpcKind::GoblinSorcerer | NpcKind::Tim | NpcKind::DarkCaster | NpcKind::FireImp | NpcKind::DesertDjinn
-            | NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => 8,
+            NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => 8,
             // aiStyle 9 - NPC.cs:9097, :9139, :15703
             NpcKind::ChaosBall | NpcKind::BurningSphere | NpcKind::WaterSphere => 9,
             // aiStyle 9 — the spit/flare family (W4-d23): 112 (`NPC.cs:10330`),
@@ -6082,8 +6085,7 @@ impl NpcKind {
             // aiStyle 17 — W4-f42: the Vulture (`NPC.cs:9558`).
             // aiStyle 19 — W4-f42: the Antlion (`NPC.cs:9670`).
             // aiStyle 44 — W4-f42: the Flying Antlion (`NPC.cs:14872`).
-            | NpcKind::Dolphin
-            | NpcKind::Pufferfish
+            NpcKind::Pufferfish
             | NpcKind::Orca => 16,
             // aiStyle 17 — W4-f42: the Vulture (`NPC.cs:9558`).
             NpcKind::Vulture => 17,
@@ -6303,13 +6305,11 @@ impl NpcKind {
             // aiStyle 3 - W4-d35 (A; NPC.cs :9732, :9786, :9799).
             NpcKind::GoblinScout
             | NpcKind::ArmoredSkeleton
-            | NpcKind::Mummy => 3,
+            => 3,
             // aiStyle 22 - W4-d35 (A; NPC.cs :9772).
             // aiStyle 24 - W4-d35 (A; NPC.cs :9747).
             NpcKind::Bird => 24,
             // aiStyle 3 - W4-d35 (B; NPC.cs :9812, :9825).
-            NpcKind::DarkMummy
-            | NpcKind::LightMummy => 3,
             // aiStyle 22 - W4-d35 (B; NPC.cs :9852).
             // aiStyle 23 - W4-d35 (B; NPC.cs :9879, :9892).
             NpcKind::CursedHammer
@@ -6342,7 +6342,6 @@ impl NpcKind {
             NpcKind::SkeletonArcher
             | NpcKind::ChaosElemental => 3,
             // aiStyle 9 - W4-d35 (F; NPC.cs :10326).
-            NpcKind::VileSpit => 9,
             // aiStyle 14 - W4-d35 (F; NPC.cs :10466).
             // aiStyle 3 - W4-d35 (G; NPC.cs :10763).
             NpcKind::PossessedArmor => 3,
@@ -6353,7 +6352,6 @@ impl NpcKind {
             NpcKind::AngryBones => 3,   // :9112
             NpcKind::OldMan => 7,       // :9203
             NpcKind::ManEater => 13,    // :9299
-            NpcKind::Bunny => 7,        // :9340
             NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => 6, // :9230/:9247/:9265
             NpcKind::CorruptBunny => 3,  // :9352
             NpcKind::Snatcher => 13,         // :9480
@@ -6464,7 +6462,6 @@ impl NpcKind {
             // W4-d42 - the NPCID 578-582 SetDefaults rows.
             NpcKind::DD2LightningBug => 111,
             NpcKind::BartenderUnconscious => 0,
-            NpcKind::WalkingAntlion => 3,
             NpcKind::LarvaeAntlion => 3,
             // W4-d42 - the NPCID 583-587 SetDefaults rows.
             NpcKind::ZombieMerman => 3,
@@ -6489,7 +6486,6 @@ impl NpcKind {
             NpcKind::Turtle => 7,
             NpcKind::TurtleJungle => 7,
             NpcKind::BloodNautilus => 117,
-            NpcKind::BloodSquid => 5,
             // W4-d42 - the NPCID 620-624 SetDefaults rows.
             NpcKind::GoblinShark => 107,
             NpcKind::BloodEelHead => 6,
@@ -6503,7 +6499,6 @@ impl NpcKind {
             NpcKind::Dandelion => 119,
             NpcKind::IceMimic => 25,
             // W4-d42 - the NPCID 630-630 SetDefaults rows.
-            NpcKind::BloodMummy => 3,
             // W4-c3 (the style-10 family): aiStyle 10 - NPC.cs:17741
             // (the WaterBoltMimic 694); the 34/289 aiStyle-10 rows are
             // d34/d38's above (E8 keep-both, same axis machine).
@@ -6511,7 +6506,7 @@ impl NpcKind {
             // aiStyle 68 — W4-c10, the waterfowl SWIMMERS: `NPC.cs:13629`
             // (363), `:13653` (365), `:16755` (603), `:16825` (609) — the
             // four `this.aiStyle = 68;` rows of the SetDefaults census.
-            NpcKind::Duck2 | NpcKind::DuckWhite2 | NpcKind::Seagull2 | NpcKind::Grebe2 => 68,
+            NpcKind::Duck2 | NpcKind::DuckWhite2 => 68,
             // W4-c4 (the style-44 swimmers): aiStyle 44 - NPC.cs:11889
             // (the FlyingFish 224), :14845 (the GiantFlyingAntlion 509),
             // :14872 (the FlyingAntlion 581), :16627 (the EyeballFlyingFish
@@ -6569,11 +6564,10 @@ impl NpcKind {
             // (363), `:13653` (365), `:16755` (603), `:16825` (609) — the
             // four `this.aiStyle = 68;` rows of the SetDefaults census.
             // E8 merge: Seagull2/Grebe2's 68 rows are d42's above.
-            NpcKind::Duck2 | NpcKind::DuckWhite2 => 68,
             // W4-d25 STYLE-26 wiring: aiStyle 26 — `NPC.cs:9930` (86) /
             // `:10965` (155) / `:15976` (546). The Unicorn row mirrors
             // d35 (C).
-            NpcKind::Unicorn | NpcKind::Wolf | NpcKind::Tumbleweed => 26,
+             NpcKind::Wolf | NpcKind::Tumbleweed => 26,
             // W4-d120 — the four town kinds' aiStyle 7 (`NPC.cs:10797`/
             // `:11009`/`:11258`/`:11688`); the bound Tavernkeep's aiStyle 0
             // (`:16560`).
@@ -6588,7 +6582,6 @@ impl NpcKind {
             // `:9601`), 69 19 (`:9670`), 70 20 (`:9685`), 75/82 22
             // (`:9777`/`:9858`), 83/84 23 (`:9883`/`:9896`), 85 25
             // (`:9909`).
-            NpcKind::Antlion => 19,
             NpcKind::SpikeBall => 20,
             // W4-g8 lane 1 batch 2 — the `SetDefaults` aiStyle rows: 103 18
             // (`NPC.cs:10221`), 122/169/182 22 (`:10484`/`:11118`/`:11322`),
@@ -6605,8 +6598,6 @@ impl NpcKind {
             // (`NPC.cs:9154`), 62/93/121/137/150/151/152/158/226 14
             // (`:9572`/`:10052`/`:10470`/`:10739`/`:10890`/`:10905`/
             // `:10921`/`:15471`/`:11916`).
-            NpcKind::Demon | NpcKind::GiantBat | NpcKind::Slimer | NpcKind::IlluminantBat
-            | NpcKind::IceBat | NpcKind::Lavabat | NpcKind::GiantFlyingFox => 14,
             // W4-g8 lane 1 batch 4 — the `SetDefaults` aiStyle rows: 221 18
             // (`NPC.cs:11845`), 48/156 14 (`:9364`/`:10979`).
             // W4-g8 machine round 3 — the Vampire 159's aiStyle 3
@@ -6615,31 +6606,14 @@ impl NpcKind {
             // The dragonflies (W4-d33) — aiStyle 114 (`NPC.cs:16725`, the
             // shared 595-601 row): `AI_114_Dragonflies`
             // (`NPC.cs:47716-47886`).
-            NpcKind::BlackDragonfly
-            | NpcKind::BlueDragonfly
-            | NpcKind::GreenDragonfly
-            | NpcKind::OrangeDragonfly
-            | NpcKind::RedDragonfly
-            | NpcKind::YellowDragonfly
-            | NpcKind::GoldDragonfly => 114,
             // The fairy critters (W4-d33 wiring) — aiStyle 112
             // (`NPC.cs:16587`, the shared 583-585 row): `AI_112_FairyCritter`
             // (`NPC.cs:48088-48650`). The windy balloon — aiStyle 113
             // (`NPC.cs:16711`): `AI_113_WindyBalloon` (`:47888-48065`).
             // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
-            NpcKind::FairyCritterPink
-            | NpcKind::FairyCritterGreen
-            | NpcKind::FairyCritterBlue => 112,
-            NpcKind::WindyBalloon => 113,
             // W4-d9 wiring (d40 rows): the SetDefaults aiStyle rows —
             // the dragon family 6 (`NPC.cs:14420`/`:14438`/`:14457`),
             // the 521 squidhead 86 (`NPC.cs:15772`).
-            NpcKind::CultistDragonHead
-            | NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3
-            | NpcKind::CultistDragonBody4
-            | NpcKind::CultistDragonTail => 6,
             NpcKind::AncientCultistSquidhead => 86,
             // W4-d39: the Butterfly's `SetDefaults` row — 356 aiStyle 65
             // (`NPC.cs:13535`); the scorpion pair 7 (`:13665`), the
@@ -6677,7 +6651,6 @@ impl NpcKind {
             | NpcKind::TombCrawlerBody
             | NpcKind::TombCrawlerTail => 6,
             // W4-d41 — aiStyle 9, the Solar Flare (`NPC.cs:15398`).
-            NpcKind::SolarFlare => 9,
             // W4-d41 — aiStyle 99, the Solar Goop (`NPC.cs:15413`).
             NpcKind::SolarGoop => 99,
             // W4-d41 — aiStyle 100, the Ancient Light (`NPC.cs:15784`).
@@ -6704,7 +6677,7 @@ impl NpcKind {
             NpcKind::SlimeSpiked | NpcKind::SandSlime => 1,
             // W4-d41 — aiStyle 7, the critters (`NPC.cs:15877`/`:15889`/
             // `:9340`); aiStyle 26, the tumbler (`:15976`).
-            NpcKind::SquirrelRed | NpcKind::SquirrelGold | NpcKind::PartyBunny => 7,
+            NpcKind::SquirrelRed | NpcKind::SquirrelGold => 7,
             // W4-d41 — aiStyle 39, the shelly pair (`NPC.cs:14682`).
             NpcKind::GiantShelly | NpcKind::GiantShelly2 => 39,
             // The Frog walker (W4-e26, E8 keep-one) — aiStyle 7
@@ -6724,12 +6697,10 @@ impl NpcKind {
             // (`:13549`), 359 67 (`:13577`).
             // W4-f18 batch 2 — 360 67 (`NPC.cs:13589`), 361/362/364 7
             // (`:13603`/`:13615`/`:13639`), 363 68 (`:13627`).
-            NpcKind::Frog | NpcKind::Duck | NpcKind::DuckWhite => 7,
             // W4-f18 batch 3 — 365 68 (`NPC.cs:13651`), 366/367 7
             // (`:13663`), 374 66 (`:13764`), 375 6 (`:13779`).
             // W4-f18 batch 4 — 377 1 (`NPC.cs:13813`), 378 41
             // (`:13827`), 379/380 3 (`:13841`), 430 3 (`:8614`).
-            NpcKind::ArmedZombie => 3,
             // The shimmer transform target (W4-c9's rowing, adopted by
             // W4-g62) — `NPC.cs:17583`.
             // W4-d42 - the NPCID 620-624 SetDefaults rows.
@@ -6738,23 +6709,12 @@ impl NpcKind {
             NpcKind::OwlMimic => 24,
             NpcKind::StatueMimic => 126,
             NpcKind::MossZombie => 3,
-            NpcKind::Orca => 16,
-            NpcKind::LibrarianSkeleton => 8,
-            NpcKind::TownSlimeCopper => 7,
             NpcKind::BoundTownSlimeOld => 1,
             NpcKind::BoundTownSlimePurple => 125,
             NpcKind::BoundTownSlimeYellow => 7,
-            NpcKind::Pufferfish => 16,
-            NpcKind::TownSlimeOld => 7,
-            NpcKind::TownSlimePurple => 7,
-            NpcKind::TownSlimeRainbow => 7,
-            NpcKind::TownSlimeRed => 7,
-            NpcKind::TownSlimeYellow => 7,
             NpcKind::YellowCockatiel => 24,
             NpcKind::GrayCockatiel => 24,
-            NpcKind::TownSlimeGreen => 7,
             NpcKind::Stinkbug => 115,
-            NpcKind::TownSlimeBlue => 7,
             NpcKind::ScarletMacaw => 24,
             NpcKind::BlueMacaw => 24,
             NpcKind::Toucan => 24,
@@ -6769,7 +6729,6 @@ impl NpcKind {
             NpcKind::EmpressButterfly => 65,
             NpcKind::GemBunnyAmber => 7,
             NpcKind::HellButterfly => 65,
-            NpcKind::TownBunny => 7,
             NpcKind::GemBunnyTopaz => 7,
             NpcKind::GemBunnySapphire => 7,
             NpcKind::GemBunnyEmerald => 7,
@@ -6780,8 +6739,6 @@ impl NpcKind {
             NpcKind::GemSquirrelDiamond => 7,
             NpcKind::GemSquirrelAmber => 7,
             NpcKind::GemBunnyAmethyst => 7,
-            NpcKind::TownCat => 7,
-            NpcKind::TownDog => 7,
             NpcKind::GemSquirrelAmethyst => 7,
             NpcKind::GemSquirrelTopaz => 7,
             NpcKind::GemSquirrelSapphire => 7,
@@ -6839,37 +6796,20 @@ impl NpcKind {
             NpcKind::Crimera
             | NpcKind::MossHornet
             | NpcKind::Moth => 5,
-            NpcKind::CultistDragonHead
-            | NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody4
-            | NpcKind::CultistDragonTail => 6,
             // aiStyle 1 — doc-sweep lane 36, the ShimmerSlime
             // (`NPC.cs:17570`), the shared slime family.
-            NpcKind::ShimmerSlime => 1,
             // W4-f18 first-20 port — the critters' aiStyle rows: 355/358
             // 64 (`NPC.cs:13521`/`:13563`), 356 65 (`:13535`), 357 66
             // (`:13549`), 359 67 (`:13577`).
-            NpcKind::Firefly | NpcKind::LightningBug => 64,
-            NpcKind::Butterfly => 65,
             // (f18's Worm 66 arm deduped into the W4-c10 crawler group above.)
-            NpcKind::Snail => 67,
             // W4-f18 batch 2 — 360 67 (`NPC.cs:13589`), 361/362/364 7
             // (`:13603`/`:13615`/`:13639`), 363 68 (`:13627`).
-            NpcKind::GlowingSnail => 67,
-            NpcKind::Frog => 7, // (f18 Duck/DuckWhite members deduped into the c10 walker group above)
             // (f18's Duck2 68 arm deduped into the W4-c10 swimmer group above.)
             // W4-f18 batch 3 — 365 68 (`NPC.cs:13651`), 366/367 7
             // (`:13663`), 374 66 (`:13764`), 375 6 (`:13779`).
             // (f18's DuckWhite2 68 arm deduped into the W4-c10 swimmer group above.)
-            NpcKind::ScorpionBlack | NpcKind::Scorpion => 7,
-            NpcKind::TruffleWorm => 66,
-            NpcKind::TruffleWormDigger => 6,
             // W4-f18 batch 4 — 377 1 (`NPC.cs:13813`), 378 41
             // (`:13827`), 379/380 3 (`:13841`), 430 3 (`:8614`).
-            NpcKind::Grasshopper => 1,
-            NpcKind::ChatteringTeethBomb => 41,
-            NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => 3,
-            NpcKind::ArmedZombie => 3,
 
             // RESTORE-5: 688-roster tail — the C# `SetDefaults` aiStyle rows
             // (`NPC.cs` 34/63/64/85/169/182 + the jellyfish pair).

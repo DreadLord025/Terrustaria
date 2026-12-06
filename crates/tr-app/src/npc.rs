@@ -8310,9 +8310,9 @@ impl Npc {
             // `else if (this.aiStyle == 50)` (`NPC.cs:31651-31716`) - the
             // spore pair (FungiSpore 261 / Spore 265). S1-D-3-wire-plantera-
             // minions: the pure module `npc_ai_style50.rs` claims the axis;
-            // the arm is RNG-free by construction (the FungiSpore light's
-            // one `Next(28,42)` is the documented draw-pass skip).
-            50 => self.ai_050_spore_family(world, player),
+            // the arm now consumes the FungiSpore light's one
+            // `Next(28,42)` (finding 13, `NPC.cs:92386`).
+            50 => self.ai_050_spore_family(world, player, rng),
             // `else if (this.aiStyle == 51)` (`NPC.cs:31717-32075`) вЂ” the
             // Plantera (262), the style's only user. W4-d28 axis census:
             // the faithful machine (`npc_ai_plantera::step`, ba8159fc)
@@ -8599,6 +8599,74 @@ impl Npc {
             125 => self.axis_style125(world, player, rng, dust, dust_ctx, gore),
             126 => self.axis_style126(world, player, rng, dust, dust_ctx, gore),
             127 => self.axis_style127(world, player, rng, dust, dust_ctx, gore),
+            // ---- W5 npc-wire: the zero-reference style modules ----
+            // Each block below wires an already-ported machine onto the
+            // aiStyle axis (the W3 arch-wiring pattern). The style values
+            // are the C# `NPC.AI()` dispatch keys; the kind arms in
+            // `update_kind_ai` become `unreachable!` markers. No module
+            // body is changed — only the dispatch seam is added.
+            //
+            // NOTE (F1, verifier B): aiStyle 8 STAYS on the kind arm in
+            // `update_kind_ai` — the live `npc_ai_bat::ai_style_8_step`
+            // already covers every type branch; the eight missing kinds
+            // are appended to that or-pattern instead of adding an axis
+            // arm (no new machine code).
+            // `if (this.aiStyle == 17)` (`NPC.cs:24022-24152`) — the perched
+            // flyers. Vulture (61) and Raven (301); the module's
+            // `ai_style17` is the faithful perch/startle/flight machine.
+            17 => self.axis_style17(world, player),
+            // `if (this.aiStyle == 18)` (`NPC.cs:24153-24406`) — the
+            // jellyfish/swimmer family (Blue/Pink/GreenJellyfish, Squid,
+            // BloodJelly, FungoFish). The module's `ai_018_arm` carries the
+            // expert zap-shield + the wet/dry machine; light out to the
+            // queue.
+            18 => self.axis_style18(world, player),
+            // `if (this.aiStyle == 20)` (`NPC.cs:24537-24614`) — the
+            // SpikeBall (70). The module's `ai_style20` + the raw
+            // noGravity/noTileCollide integration.
+            20 => self.axis_style20(world, player, rng),
+            // `if (this.aiStyle == 23)` (`NPC.cs:25235-25312`) — the
+            // possessed weapons (CursedHammer 83 / EnchantedSword 84 /
+            // CrimsonAxe 179). The module's `ai_style23` + the per-type
+            // light + the raw integration (both flags true every tick).
+            23 => self.axis_style23(world, player),
+            // The aiStyle-25 chest's non-frost members: Mimic (85) and
+            // IceMimic (629). PresentMimic (341) keeps the frost_mob arm
+            // above; these two ride `npc_ai_style25::ai_style25` (the
+            // unfreezing fix for finding 4).
+            25 if self.kind == NpcKind::Mimic || self.kind == NpcKind::IceMimic => {
+                self.axis_style25(world, player)
+            }
+            // The aiStyle-26 gallopers: Unicorn (86) and Wolf (155). The
+            // Horseman/Hellhound/StardustSpiderSmall/NebulaBeast guards
+            // above keep their own machines; these two ride the already-
+            // ported `ai_026_gallop_family` (finding 7).
+            26 if self.kind == NpcKind::Unicorn || self.kind == NpcKind::Wolf => {
+                self.ai_026_gallop_family(world, player)
+            }
+            // `if (this.aiStyle == 40)` (`NPC.cs:29666-29898`) — the five
+            // wall-crawler forms (WallCreeperWall/JungleCreeperWall/
+            // BlackRecluseWall/BloodCrawlerWall/DesertScorpionWall). The
+            // module's `style40_step` + the expert spit/transform drains.
+            40 => self.axis_style40(world, player, rng, gore),
+            // `else if (this.aiStyle == 73)` (`NPC.cs:35102-35217`) — the
+            // Martian Turret (387). F2: the adapter now calls the style-73
+            // machine (the old body mistakenly called `style74_step`).
+            73 => self.axis_style73(world, player, rng, dust, dust_ctx),
+            // `else if (this.aiStyle == 112)` (`NPC.cs:41068-41071`) — the
+            // fairy critters (583-585). Restores the W4-d33 axis wiring
+            // lost in the integration merge.
+            112 => self.ai_112_fairy(world, player, rng, dust, dust_ctx),
+            // `else if (this.aiStyle == 113)` (`NPC.cs:41072-41075`) — the
+            // Windy Balloon (594).
+            113 => self.ai_113_balloon(world, player, rng),
+            // `else if (this.aiStyle == 114)` (`NPC.cs:41076-41079`) — the
+            // seven dragonflies (595-601).
+            114 => self.ai_114_dragonfly(world, player, rng),
+            // NOTE (finding F4): `NpcKind::DeadlySphere` (467, aiStyle 85)
+            // has no ported machine (`npc_ai_style85.rs` does not exist);
+            // it still falls through to `update_kind_ai`'s `_ => {}` and
+            // stays frozen until the machine is ported.
             // S1-D-4c fallback contract: the arms above claim EVERY aiStyle
             // that has a retired kind arm in `update_kind_ai` (the
             // `unreachable!("aiStyle N rides the style axis")` markers). A
@@ -12557,7 +12625,7 @@ impl Npc {
     /// S1-D-3-wire-plantera-minions: the aiStyle-50 family arm — the spore
     /// pair (`NPC.AI()`'s `else if (this.aiStyle == 50)` block,
     /// `NPC.cs:31651-31716`). The machine lives in `npc_ai_style50.rs`
-    /// (`ai_style50`, RNG-free by construction); this seam feeds the
+    /// (`ai_style50`); this seam also draws the spore light; it feeds the
     /// session player as the one `TargetCandidate` (the port is
     /// single-player, `npc_target::session_candidate`), classic difficulty
     /// (`expert = false`, the port's stock) and ticker 0 (the
@@ -12573,13 +12641,24 @@ impl Npc {
     /// else the blocked-axis collision with the `collideX/Y` latches the
     /// NEXT tick's contact-death gate reads.
     ///
-    /// RNG: the arm draws NOTHING (module docs). The FungiSpore's
-    /// per-tick `UpdateNPC_CastLights` `Next(28,42)` (`NPC.cs:92386`) is
-    /// the documented visual skip — the `npc_lights.rs` precedent: an
-    /// arm that draws `Main.rand` for dust/light stays unported whole so
-    /// the stream is untouched (`fungi_spore_light` keeps the maths for
-    /// the light-pass wave).
-    fn ai_050_spore_family(&mut self, world: &World, player: &Player) {
+    /// RNG: the arm consumes the FungiSpore's per-tick
+    /// `UpdateNPC_CastLights` `Next(28, 42)` (`NPC.cs:92386`) at the top
+    /// of the tick (finding 13) ? the C# draws it BEFORE `AI()` for the
+    /// same NPC, so this is the same slot order. The stand-in 255 feeds
+    /// `Main.mouseTextColor` (not plumbed into `Npc::update`); the DRAW
+    /// is the stream-critical part.
+    fn ai_050_spore_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // Finding 13: `UpdateNPC_CastLights` consumes ONE
+        // `Next(28, 42)` every tick for the type-261 FungiSpore
+        // (`NPC.cs:92384-92386`) BEFORE `AI()`; skipping it desynced the
+        // UpdateNPCs stream. The arm previously drew nothing.
+        // `Main.mouseTextColor` is not plumbed into `Npc::update`, so the
+        // 255 stand-in feeds the colour term; the DRAW is what matters for
+        // the stream.
+        let (w, h) = self.size();
+        let (lx, ly, rgb) =
+            crate::npc_ai_style50::fungi_spore_light(self.x, self.y, (w, h), 255, rng);
+        self.wants_ai_light.push((lx, ly, rgb));
         let players = [crate::npc_target::session_candidate(player)];
         let outcome = crate::npc_ai_style50::ai_style50(
             self,
@@ -13991,6 +14070,268 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
+    /// W5 npc-wire — the aiStyle-17 adapter: the Vulture (61) and the Raven
+    /// (301) both ride the faithful `npc_ai_style17::ai_style17` perch /
+    /// startle / flight machine (`NPC.cs:24022-24152`). The machine returns
+    /// the tick's `noGravity` (false on the perch, true in flight) for the
+    /// integration split; the wet stamp feeds the wet-float tail. RNG-free
+    /// by construction (the module's witness pins it).
+    fn axis_style17(&mut self, world: &World, player: &Player) {
+        let (w, h) = self.size();
+        self.wet = is_wet(world, self.x, self.y, w, h);
+        let players = [crate::npc_target::session_candidate(player)];
+        let no_gravity = crate::npc_ai_style17::ai_style17(self, world, &players, 0);
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), no_gravity);
+    }
+
+    /// W5 npc-wire — the aiStyle-18 adapter: the six jellyfish/swimmer kinds
+    /// ride `npc_ai_style18::ai_018_arm` (`NPC.cs:24153-24406`). The vanilla
+    /// type (`cs_id`) picks the per-type lights and the expert shield rows;
+    /// the arm is RNG-free, writes `dontTakeDamage`, and hands the light out.
+    /// noGravity true, noTileCollide false (the wobble is a normal
+    /// flyer-collision body).
+    fn axis_style18(&mut self, world: &World, player: &Player) {
+        let (w, h) = self.size();
+        self.wet = is_wet(world, self.x, self.y, w, h);
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        let players = [cand];
+        let ctx = crate::npc_ai_style18::Ai18Ctx {
+            players: &players,
+            player_wet: player.wet,
+            expert: player.buffs.expert_mode,
+            ticker: 0,
+        };
+        let ty = self.kind.cs_id() as i32;
+        let fx = crate::npc_ai_style18::ai_018_arm(ty, self, world, &ctx);
+        if let Some((x, y, rgb)) = fx.light {
+            self.wants_ai_light.push((x, y, rgb));
+        }
+        self.axis_band_integrate(world, false, true);
+    }
+
+    /// W5 npc-wire — the aiStyle-20 adapter: the SpikeBall (70) rides
+    /// `npc_ai_style20::ai_style20` (`NPC.cs:24537-24614`). The only draw is
+    /// the init `Next(15)` on the caller's stream; the body is noGravity +
+    /// noTileCollide (the away-launch bounce).
+    fn axis_style20(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        let players = [crate::npc_target::session_candidate(player)];
+        crate::npc_ai_style20::ai_style20(self, world, &players, 0, rng);
+        self.axis_band_integrate(world, true, true);
+    }
+
+    /// W5 npc-wire — the aiStyle-23 adapter: the possessed weapons
+    /// (CursedHammer 83 / EnchantedSword 84 / CrimsonAxe 179) ride
+    /// `npc_ai_style23::ai_style23` (`NPC.cs:25235-25312`). RNG-free; the
+    /// per-type light feeds `wants_ai_light`; both movement flags are true
+    /// every tick, so the raw add runs.
+    fn axis_style23(&mut self, world: &World, player: &Player) {
+        let players = [crate::npc_target::session_candidate(player)];
+        let ty = self.kind.cs_id() as i32;
+        let (x, y, rgb) = crate::npc_ai_style23::ai_style23(ty, self, world, &players, 0);
+        self.wants_ai_light.push((x, y, rgb));
+        self.axis_band_integrate(world, true, true);
+    }
+
+    /// W5 npc-wire — the aiStyle-25 adapter for the non-frost chests:
+    /// Mimic (85) and IceMimic (629) ride `npc_ai_style25::ai_style25`
+    /// (`NPC.cs:25538-25630`). RNG-free; the normal walker tail applies
+    /// (gravity + tile collision).
+    fn axis_style25(&mut self, world: &World, player: &Player) {
+        let players = [crate::npc_target::session_candidate(player)];
+        let ty = self.kind.cs_id() as i32;
+        crate::npc_ai_style25::ai_style25(ty, self, world, &players, 0);
+        self.axis_band_integrate(world, false, false);
+    }
+
+    /// W5 npc-wire — the aiStyle-40 adapter: the five wall-crawler forms
+    /// ride `npc_ai_style40::style40_step` (`NPC.cs:29666-29898`). The
+    /// machine writes the velocity + the expert WebSpit / wall-to-walk
+    /// Transform requests; `justHit` is the one-tick flag. noGravity true,
+    /// noTileCollide false (the C# sets only noGravity, `:29675`).
+    fn axis_style40(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        use crate::npc_ai_style40::Style40Type;
+        let kind = match self.kind {
+            NpcKind::WallCreeperWall => Style40Type::WallCreeperWall,
+            NpcKind::JungleCreeperWall => Style40Type::JungleCreeperWall,
+            NpcKind::BlackRecluseWall => Style40Type::BlackRecluseWall,
+            NpcKind::BloodCrawlerWall => Style40Type::BloodCrawlerWall,
+            NpcKind::DesertScorpionWall => Style40Type::DesertScorpionWall,
+            _ => {
+                debug_assert!(false, "aiStyle 40 without a wall-crawler kind");
+                return;
+            }
+        };
+        let players = [crate::npc_target::session_candidate(player)];
+        let ctx = crate::npc_ai_style40::Style40Context {
+            kind,
+            expert: player.buffs.expert_mode,
+            net_mode: 0,
+            just_hit: self.just_hit,
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style40::style40_step(self, world, &players, &ctx, rng);
+        if let Some(s) = out.spit {
+            // `Projectile.NewProjectile(..., Type: 472)` (`NPC.cs:29866`).
+            self.wants_hostile_shot
+                .push((472u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        if let Some(t) = out.transform {
+            // `Transform(walkId, ..., withReposition: false)` + the
+            // `localAI[1] = 12` re-stamp (`NPC.cs:29888-29892`).
+            self.x = t.x;
+            self.y = t.y;
+            self.wants_transform = Some(t.walk_net_id);
+            self.local_ai[1] = 12.0;
+        }
+        self.axis_band_integrate(world, false, true);
+    }
+
+    /// W4-d33 restored — the aiStyle-112 adapter (the fairy critters
+    /// 583-585). Feeds `cs_id()` (the colour/treasure gates), the session
+    /// player + the sim-stamped `fairy_neighbors` pool and
+    /// `time_for_visuals`; the integration branch follows the LAST
+    /// `noTileCollide` write.
+    fn ai_112_fairy(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        let cand = crate::npc_target::session_candidate(player);
+        let neighbors = self.fairy_neighbors.clone();
+        let time_for_visuals = self.time_for_visuals;
+        let mut env = crate::npc_ai_style112::Style112Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+            players: &[cand],
+            neighbors: &neighbors,
+            net_mode: 0,
+            time_for_visuals,
+            ticker: 0,
+            local_player: Some((
+                player.x,
+                player.y,
+                crate::player::WIDTH as i32,
+                crate::player::HEIGHT as i32,
+                player.dead,
+            )),
+        };
+        let out = crate::npc_ai_style112::style112_step(self, self.kind.cs_id() as i32, &mut env);
+        let no_tile = out.no_tile_collide.unwrap_or(false);
+        self.drain_style112_out(out);
+        if no_tile {
+            self.integrate_no_tile_collide();
+        } else {
+            let (w, h) = self.size();
+            self.wet = is_wet(world, self.x, self.y, w, h);
+            self.integrate_flyer_collision(world);
+        }
+    }
+
+    /// The aiStyle-112 outcome drain: the chimes ride `wants_sound`; the
+    /// bestiary event rides `wants_fairy_bestiary_event`; the despawn is
+    /// the silent sparkle removal (no checkDead/loot).
+    fn drain_style112_out(&mut self, out: crate::npc_ai_style112::Style112Outcome) {
+        for (ty, style, x, y) in out.sounds {
+            let cue = match (ty, style) {
+                (27, _) => NpcSoundCue::FairyChime,
+                (2, 4) => NpcSoundCue::Item4,
+                _ => continue,
+            };
+            self.wants_sound.push(NpcSoundRequest { cue, x, y });
+        }
+        let _ = out.lava_immune; // no Npc field — the module's seam
+        let _ = out.dont_take_damage_from_hostiles; // the pair's twin
+        let _ = out.light; // the draw-side feed (npc_lights)
+        if out.bestiary_event {
+            self.wants_fairy_bestiary_event = true;
+        }
+        if out.died {
+            self.despawn_timer = 0;
+            self.damage_override = Some(0);
+        }
+    }
+
+    /// W4-d33 restored — the aiStyle-113 adapter (the Windy Balloon 594).
+    /// The slave link rides the sim-stamped `balloon_slave_view`; the
+    /// scratch gore pool keeps the argument + pool draws on the caller's
+    /// stream in C# order (the solo `update_rng` convention).
+    fn ai_113_balloon(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        let cand = crate::npc_target::session_candidate(player);
+        let wind = self.wind_speed_target;
+        let slave = self.balloon_slave_view;
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut env = crate::npc_ai_style113::Style113Env {
+            world,
+            gore: &mut gore,
+            rng,
+            players: &[cand],
+            wind_speed_target: wind,
+            net_mode: 0,
+            slave,
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style113::style113_step(self, &mut env);
+        self.drain_style113_out(out);
+        let (w, h) = self.size();
+        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.integrate_flyer_collision(world);
+    }
+
+    /// The aiStyle-113 outcome drain: the spawn request queues on
+    /// `wants_balloon_slave`; the ride/pop side effects queue for the sim's
+    /// slave pass. The pop's NPCDeath63 is played once by the death retain.
+    fn drain_style113_out(&mut self, out: crate::npc_ai_style113::Style113Outcome) {
+        if let Some(spawn) = out.spawn {
+            self.wants_balloon_slave = Some((spawn.x as f32, spawn.y as f32, spawn.variant));
+        }
+        self.balloon_slave_ride = out.slave_ride;
+        self.balloon_pop_rewind = out.pop_rewind;
+        self.balloon_slave_release = out.slave_release;
+        let _ = out.sounds; // the death retain owns the NPCDeath63 play
+        if out.died {
+            self.damage_override = Some(0);
+        }
+    }
+
+    /// W4-d33 restored — the aiStyle-114 adapter (the seven dragonflies
+    /// 595-601). The session player is the one `DragonflyPlayer`; the
+    /// threat scan reads the sim-stamped `dragonfly_neighbors` pool;
+    /// noGravity true with tile collision (the Goldfish/ladybug shape).
+    fn ai_114_dragonfly(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        let (w, h) = self.size();
+        self.wet = is_wet(world, self.x, self.y, w, h);
+        let p = crate::npc_target::session_candidate(player);
+        let players = [crate::npc_ai_style114::DragonflyPlayer {
+            active: p.active,
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+        }];
+        let neighbors = self.dragonfly_neighbors.clone();
+        let mut env = crate::npc_ai_style114::Style114Env {
+            world,
+            rng,
+            neighbors: &neighbors,
+            players: &players,
+            net_mode: 0,
+            world_surface: world.world_surface,
+        };
+        crate::npc_ai_style114::style114_step(self, &mut env);
+        self.integrate_flyer_collision(world);
+    }
+
     /// The `AI()` aiStyle-116 arm (`NPC.cs:47518-47578`), the Water Striders.
     fn axis_style116(
         &mut self,
@@ -14657,11 +14998,11 @@ impl Npc {
                 unreachable!("aiStyle 72 rides the style axis (S1-D-3-wire-smallkinds)")
             }
             // The Tesla Turret: aiStyle 73's warp-in machine
-            // (`NPC.cs:35102-35216` вЂ” the 120-tick teleport-in alpha ramp,
-            // then the aim/fire cycle). The Engineer's placement arm
-            // (`NPC.cs:59004-59030`) and the machine ride a LATER wave вЂ”
-            // the stand-in holds still.
-            NpcKind::MartianTurret => {}
+            // (`NPC.cs:35102-35216`) now rides the style axis through
+            // `axis_style73` -> `npc_ai_style73::style73_step` (F2).
+            NpcKind::MartianTurret => {
+                unreachable!("aiStyle 73 rides the style axis (W5 npc-wire)")
+            }
             // The pirate ship: aiStyle 93's crew-carrier machine; its
             // cannons' aiStyle-75 ride claims the style axis.
             NpcKind::FlyingDutchman => self.update_flying_dutchman(world, player, rng),
@@ -14864,7 +15205,11 @@ impl Npc {
             // noGravity/noTileCollide flags. (f42's FlyingAntlion kind arm
             // deduped into the W4-c4 style-44 unreachable group below вЂ”
             // the axis' 44 arm claims it first.)
-            NpcKind::Vulture => self.update_vulture(world, player),
+            // W5 npc-wire: Vulture + Raven both carry aiStyle 17; the axis
+            // now claims the style (`npc_ai_style17`), so this is a marker.
+            NpcKind::Vulture | NpcKind::Raven => {
+                unreachable!("aiStyle 17 rides the style axis (W5 npc-wire)")
+            }
             NpcKind::Antlion => self.update_antlion(world, player, rng),
             // W4-f42 вЂ” the Tumbleweed (546, aiStyle 26) rides the shared
             // AI_026_Unicorns core with the 546 branches woven in.
@@ -14890,7 +15235,22 @@ impl Npc {
                 unreachable!("aiStyle 5 rides the style axis (S1-D-2)")
             }
             // The leeches ride the worm pass (aiStyle 6 вЂ” the chain move).
-            NpcKind::GoblinSorcerer | NpcKind::Tim | NpcKind::DarkCaster | NpcKind::FireImp | NpcKind::DesertDjinn => {
+            // F1 (verifier B): the live `ai_style_8_step` covers every type
+            // branch; the eight dungeon-caster kinds were simply missing
+            // from this or-pattern and froze in `_ => {}`. No new code.
+            NpcKind::GoblinSorcerer
+            | NpcKind::Tim
+            | NpcKind::DarkCaster
+            | NpcKind::FireImp
+            | NpcKind::DesertDjinn
+            | NpcKind::RaggedCaster
+            | NpcKind::RaggedCasterOpenCoat
+            | NpcKind::Necromancer
+            | NpcKind::NecromancerArmored
+            | NpcKind::DiabolistRed
+            | NpcKind::DiabolistWhite
+            | NpcKind::RuneWizard
+            | NpcKind::LibrarianSkeleton => {
                 self.update_caster(world, player, rng, dust, dust_ctx)
             }
             // S1-D-3: the aiStyle-9 sphere family (25/30+665/33) rides the
@@ -15196,8 +15556,10 @@ impl Npc {
             // W-6: the named machine (`npc_ai_frost_mob.rs`) rides the
             // style axis above вЂ” this arm is unreachable through
             // `update_rng` (the walker stand-in is retired).
-            NpcKind::PresentMimic => {
-                unreachable!("aiStyle 25's PresentMimic rides the style axis (S1-D-3 W-6)")
+            // W5 npc-wire: Mimic (85) and IceMimic (629) join the aiStyle-25
+            // axis claim (finding 4) alongside the PresentMimic frost arm.
+            NpcKind::PresentMimic | NpcKind::Mimic | NpcKind::IceMimic => {
+                unreachable!("aiStyle 25 rides the style axis (W5 npc-wire)")
             }
             // The Everscream (344, aiStyle 57): S1-F-13c wiring landed its
             // named machine (`npc_ai_frost_boss_b.rs`, the type-344 branches
@@ -15334,6 +15696,56 @@ impl Npc {
             NpcKind::PalworldCattivaDistressed | NpcKind::PalworldFoxsparksDistressed => {
                 unreachable!("aiStyle 127 rides the style axis (W3 arch wiring)")
             }
+            // ---- W5 npc-wire marker arms ----
+            // Every style below is now claimed by the style axis above; a
+            // direct `update_kind_ai` caller panics instead of silently
+            // taking the old tail no-op (the S1-D-4c one-live-arm rule).
+            NpcKind::BlueJellyfish
+            | NpcKind::PinkJellyfish
+            | NpcKind::GreenJellyfish
+            | NpcKind::Squid
+            | NpcKind::BloodJelly
+            | NpcKind::FungoFish => {
+                unreachable!("aiStyle 18 rides the style axis (W5 npc-wire)")
+            }
+            NpcKind::SpikeBall => {
+                unreachable!("aiStyle 20 rides the style axis (W5 npc-wire)")
+            }
+            NpcKind::CursedHammer | NpcKind::EnchantedSword | NpcKind::CrimsonAxe => {
+                unreachable!("aiStyle 23 rides the style axis (W5 npc-wire)")
+            }
+            // aiStyle 26's Unicorn (86) / Wolf (155) — the other 26 kinds
+            // keep their own guard arms above.
+            NpcKind::Unicorn | NpcKind::Wolf => {
+                unreachable!("aiStyle 26's gallopers ride the style axis (W5 npc-wire)")
+            }
+            NpcKind::JungleCreeperWall
+            | NpcKind::BlackRecluseWall
+            | NpcKind::BloodCrawlerWall
+            | NpcKind::WallCreeperWall
+            | NpcKind::DesertScorpionWall => {
+                unreachable!("aiStyle 40 rides the style axis (W5 npc-wire)")
+            }
+            NpcKind::FairyCritterPink | NpcKind::FairyCritterGreen | NpcKind::FairyCritterBlue => {
+                unreachable!("aiStyle 112 rides the style axis (W5 npc-wire)")
+            }
+            NpcKind::WindyBalloon => {
+                unreachable!("aiStyle 113 rides the style axis (W5 npc-wire)")
+            }
+            NpcKind::BlackDragonfly
+            | NpcKind::BlueDragonfly
+            | NpcKind::GreenDragonfly
+            | NpcKind::OrangeDragonfly
+            | NpcKind::RedDragonfly
+            | NpcKind::YellowDragonfly
+            | NpcKind::GoldDragonfly => {
+                unreachable!("aiStyle 114 rides the style axis (W5 npc-wire)")
+            }
+            // STYLE-85 GAP (verifier B): `DeadlySphere` (467) has NO
+            // ported machine (`npc_ai_style85.rs` does not exist). It is
+            // explicitly a no-op here and is recorded as an unported
+            // remainder in the task report — NOT wired.
+            NpcKind::DeadlySphere => {}
             // The 688-roster tail: kinds whose AI rides the style axis or
             // ships unwired in the kind match take no extra step here.
             _ => {}
@@ -16136,6 +16548,43 @@ impl Npc {
                     &mut self.sprite_dir,
                     &mut self.rotation,
                 );
+            }
+            // W4-d33 restored — the fairy critters' `case 583..585`
+            // (`NPC.cs:69835-69848`): rotation = vx * 0.1; the counter
+            // advances the 4-row strip.
+            NpcKind::FairyCritterPink
+            | NpcKind::FairyCritterGreen
+            | NpcKind::FairyCritterBlue => {
+                self.rotation = self.vx * 0.1;
+                let (row, counter) =
+                    crate::npc_ai_style112::fairy_find_frame(self.frame, self.frame_counter);
+                self.frame = row;
+                self.frame_counter = counter;
+            }
+            // W4-d33 restored — the windy balloon's `case 594`
+            // (`NPC.cs:67993-67997`): spriteDirection = 1 and frame.Y =
+            // (int)ai[2] (the raw colour column on the 8-wide strip).
+            NpcKind::WindyBalloon => {
+                self.sprite_dir = 1;
+                self.frame = self.ai[2] as u32;
+            }
+            // W4-d33 restored — the dragonflies' `case 595..601`
+            // (`NPC.cs:72722-72738`): direction flip + the 12-wrap counter,
+            // row = counter / 3 over the 4-row strip.
+            NpcKind::BlackDragonfly
+            | NpcKind::BlueDragonfly
+            | NpcKind::GreenDragonfly
+            | NpcKind::OrangeDragonfly
+            | NpcKind::RedDragonfly
+            | NpcKind::YellowDragonfly
+            | NpcKind::GoldDragonfly => {
+                self.sprite_dir = self.facing;
+                let (row, counter) = crate::npc_ai_style114::dragonfly_find_frame(
+                    self.frame,
+                    self.frame_counter,
+                );
+                self.frame = row;
+                self.frame_counter = counter;
             }
             // The ForceBubble has NO `FindFrame` case (`NPC.cs:66684-
             // 77370` has no `case 384`; the post-switch tail is aiStyle-39
@@ -20713,6 +21162,16 @@ impl Npc {
     /// (`SlimeBodyItemDropRule`) drops it. The `ai[1] > 0` content stat rows
     /// (`:60694-61040`) remain the content slice.
     fn update_slime_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // W4-d33 restored — `AI_001_Slimes`' balloon-slave leash
+        // (`NPC.cs:61046-61052`): `ai[0] == -999` pins frame 0, zeroes the
+        // counter + rotation and RETURNS (the balloon's ride pass owns the
+        // position/velocity; the release writes ai[0] = 0).
+        if self.ai[0] == -999.0 {
+            self.frame = 0;
+            self.frame_counter = 0.0;
+            self.rotation = 0.0;
+            return;
+        }
         let (w, h) = self.size();
         // `NPC.UpdateNPC`'s wet stamp (`NPC.cs:92526`) — the wet tail and
         // the gravity merge read it; `UpdateCollision`/`WetCollision`
@@ -33174,7 +33633,7 @@ impl Npc {
     /// `UpdateCollision` — folded to the blocked-axis collision with the
     /// `collideX/Y` latches (the spore family's `:92538-92544` fold; the
     /// turret never walks, so the slope/stair tails stay inert).
-    fn ai_073_martian_turret(
+    fn axis_style73(
         &mut self,
         world: &World,
         player: &Player,
@@ -33182,61 +33641,68 @@ impl Npc {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        let cand = crate::npc_target::session_candidate(player);
-        let mut env = crate::npc_ai_style74::Style74Env {
+        // F2: the machine is `style73_step` (NOT the style-74 drone). The
+        // session player is the one candidate (the S1-D-3p convention).
+        let players = [crate::npc_target::session_candidate(player)];
+        let out = crate::npc_ai_style73::style73_step(
+            self,
             world,
-            players: &[cand],
-            // The `EverLastingTicker` stand-in (the zombie convention): 0
-            // until the caller migration.
-            ticker: 0,
-            dust,
-            dust_ctx,
+            &players,
+            // The `EverLastingTicker` stand-in (the zombie convention).
+            0,
+            self.kind.cs_id() as i32,
+            self.just_hit,
+            // The port is the single-player host.
+            0,
+            self.difficulty,
             rng,
-            // The port is single-difficulty classic until the difficulty
-            // system lands (`GameDifficultyLevel.cs:18`, the module's seam).
-            difficulty: 1.0,
-        };
-        let out = crate::npc_ai_style74::style74_step(self, &mut env);
-        // `:35310`/`:35358`/`:35394` — the difficulty-scaled kb write rides
-        // the style-39 override seam (`knock_back_resist()` prefers it).
-        if let Some(kb) = out.knock_back_resist {
-            self.kb_resist_override = Some(kb);
+        );
+        // `:35167`/`:35175` - the fade/solid light feeds the per-NPC light
+        // queue (`wants_ai_light`, the S1-F-13c threading).
+        if let Some(light) = out.light {
+            self.wants_ai_light.push(light);
         }
-        // `:35462` — the implosion's AddLight is the draw-side feed's (the
-        // style-72 pop precedent, `npc_lights::npc_light`).
-        let _ = out.light;
-        if out.sound_item14 {
-            // `:35495` — PlaySound(SoundID.Item14, base.position): the
-            // queued-cue seam (the Golem fist's dash-launch precedent);
-            // the sim drains it on the UpdateNPCs stream after this tick.
-            self.wants_sound.push(NpcSoundRequest {
-                cue: NpcSoundCue::Item14,
-                x: self.x,
-                y: self.y,
-            });
+        // `:35131-35166` - the materialize ring's eight type-226 dust
+        // placements in C# order, through the live pool on the caller's
+        // `UpdateNPCs` stream (`turret_materialize_ring`).
+        if let Some(plan) = out.materialize_dust {
+            let (cx, cy) = self.center();
+            crate::npc_ai_style73::turret_materialize_ring(
+                cx,
+                cy,
+                &plan.placements,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        } else {
+            // `NPC.FindFrame` case 387 (`NPC.cs:71663-71696`) - the solid
+            // strip advances; the fade ticks pin row 0 inside the arm.
+            let (row, counter) = crate::npc_ai_style73::turret_find_frame(
+                self.frame,
+                self.frame_counter,
+                self.ai[0],
+            );
+            self.frame = row;
+            self.frame_counter = counter;
         }
-        // `:35496-35498` — life = 0 (the arm wrote it) + HitEffect +
-        // active = false. The death feed (`world_sim/npcs.rs`'s death
-        // retain) owns the HitEffect dust/gore draws; the damage zero
-        // mirrors the mid-update deactivation (no contact on the death
-        // tick — the style-70 detonation precedent).
-        if out.died {
-            self.damage_override = Some(0);
-            // `:35497` — the fuse calls `HitEffect()` with NO arguments:
-            // the C# defaults `hitDirection = 0` (`NPC.cs:81654`), so the
-            // death feed's dust SpeedX reads 0, not the last strike's side.
-            self.last_hit_dir = 0;
-            return;
+        // `:35215` - the type-435 bolt. The sim's hostile-shot drain owns
+        // the projectile spawn (the style-111 precedent).
+        if let Some(bolt) = out.shot {
+            self.wants_hostile_shot.push((
+                bolt.projectile_type as u16,
+                bolt.x,
+                bolt.y,
+                bolt.vx,
+                bolt.vy,
+                bolt.damage,
+            ));
         }
-        // `NPC.UpdateNPC`'s noTileCollide/noGravity integration
-        // (`NPC.cs:90490-90498`): both kinds' SetDefaults rows carry both
-        // flags (`:13935-13951`/`:15368-15381`), so the raw position add
-        // runs after AI() — including the state-3 ticks (velocity is 0
-        // there, a cited no-op).
-        self.x += self.vx;
-        self.y += self.vy;
-                }
-
+        // `NPC.UpdateNPC`'s gravity + `UpdateCollision` tail (`:90465-`)
+        // - 387's SetDefaults writes neither flag, so the normal body runs.
+        self.axis_band_integrate(world, false, false);
+    }
 
     /// W4-g6 low-1 — the bridge into `npc_findframe_low1`'s pure
     /// machines: copy the four `FindFrame` fields out, run one tick,
@@ -55892,6 +56358,196 @@ mod w3_arch_wiring_tests {
             assert_eq!(n, 1, "{kind} must keep exactly one marker arm in update_kind_ai");
         }
         assert!(body.contains("rides the style axis (W3 arch wiring)"));
+    }
+
+    /// W5 npc-wire — every zero-reference style module now has an axis arm.
+    /// WRITTEN, NOT RUN (code-only mode).
+    #[test]
+    fn w5_npc_wire_the_axis_claims_every_ported_style() {
+        let src = include_str!("npc.rs");
+        for arm in [
+            "17 => self.axis_style17(world, player)",
+            "18 => self.axis_style18(world, player)",
+            "20 => self.axis_style20(world, player, rng)",
+            "23 => self.axis_style23(world, player)",
+            "40 => self.axis_style40(world, player, rng, gore)",
+            "73 => self.axis_style73(world, player, rng, dust, dust_ctx)",
+            "112 => self.ai_112_fairy(world, player, rng, dust, dust_ctx)",
+            "113 => self.ai_113_balloon(world, player, rng)",
+            "114 => self.ai_114_dragonfly(world, player, rng)",
+        ] {
+            assert!(src.contains(arm), "missing axis arm: {arm}");
+        }
+        assert!(
+            src.contains(
+                "25 if self.kind == NpcKind::Mimic || self.kind == NpcKind::IceMimic"
+            ),
+            "the aiStyle-25 Mimic/IceMimic guard is missing"
+        );
+        assert!(
+            src.contains(
+                "26 if self.kind == NpcKind::Unicorn || self.kind == NpcKind::Wolf"
+            ),
+            "the aiStyle-26 Unicorn/Wolf guard is missing"
+        );
+        // F1 (verifier B): style 8 deliberately stays on the kind arm.
+        assert!(
+            !src.contains("8 => self.update_caster"),
+            "aiStyle 8 must stay on the update_kind_ai caster or-pattern"
+        );
+    }
+
+    /// F1 — all thirteen aiStyle-8 caster kinds share the live or-pattern.
+    /// WRITTEN, NOT RUN.
+    #[test]
+    fn w5_npc_wire_style8_kind_arm_covers_every_caster() {
+        let src = include_str!("npc.rs");
+        let start = src.find("fn update_kind_ai").expect("the kind dispatch");
+        let rest = &src[start..];
+        let end = rest.find("\n    }").expect("the fn's closing brace");
+        let body = &rest[..end];
+        for kind in [
+            "GoblinSorcerer",
+            "Tim",
+            "DarkCaster",
+            "FireImp",
+            "DesertDjinn",
+            "RaggedCaster",
+            "RaggedCasterOpenCoat",
+            "Necromancer",
+            "NecromancerArmored",
+            "DiabolistRed",
+            "DiabolistWhite",
+            "RuneWizard",
+            "LibrarianSkeleton",
+        ] {
+            let needle = format!("NpcKind::{kind}");
+            let n = body
+                .match_indices(needle.as_str())
+                .filter(|(i, _)| {
+                    let rest = &body[i + needle.len()..];
+                    !rest
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                })
+                .count();
+            assert_eq!(n, 1, "{kind} must be in exactly one aiStyle-8 arm");
+        }
+    }
+
+    /// F2 — the style-73 adapter calls its OWN machine, never style 74.
+    /// WRITTEN, NOT RUN.
+    #[test]
+    fn w5_npc_wire_style73_uses_its_own_machine() {
+        let src = include_str!("npc.rs");
+        let start = src.find("fn axis_style73").expect("the style-73 adapter");
+        let rest = &src[start..];
+        let end = rest.find("\n    }").expect("the fn's closing brace");
+        let body = &rest[..end];
+        assert!(
+            body.contains("npc_ai_style73::style73_step"),
+            "the style-73 adapter must call style73_step"
+        );
+        assert!(
+            !body.contains("npc_ai_style74::"),
+            "the dead style-74 call must not survive in the style-73 adapter"
+        );
+    }
+
+    /// Findings 1-7 — the previously frozen kinds now have a marker or guard
+    /// in `update_kind_ai` (so `_ => {}` no longer catches them).
+    /// WRITTEN, NOT RUN.
+    #[test]
+    fn w5_npc_wire_no_target_kind_falls_through() {
+        let src = include_str!("npc.rs");
+        let start = src.find("fn update_kind_ai").expect("the kind dispatch");
+        let rest = &src[start..];
+        let end = rest.find("\n    }").expect("the fn's closing brace");
+        let body = &rest[..end];
+        for kind in [
+            "Raven",
+            "BlueJellyfish",
+            "PinkJellyfish",
+            "GreenJellyfish",
+            "Squid",
+            "BloodJelly",
+            "FungoFish",
+            "SpikeBall",
+            "CursedHammer",
+            "EnchantedSword",
+            "CrimsonAxe",
+            "Mimic",
+            "IceMimic",
+            "Unicorn",
+            "Wolf",
+            "JungleCreeperWall",
+            "BlackRecluseWall",
+            "BloodCrawlerWall",
+            "WallCreeperWall",
+            "DesertScorpionWall",
+            "FairyCritterPink",
+            "FairyCritterGreen",
+            "FairyCritterBlue",
+            "WindyBalloon",
+            "BlackDragonfly",
+            "BlueDragonfly",
+            "GreenDragonfly",
+            "OrangeDragonfly",
+            "RedDragonfly",
+            "YellowDragonfly",
+            "GoldDragonfly",
+        ] {
+            assert!(
+                body.contains(&format!("NpcKind::{kind}")),
+                "{kind} still has no arm in update_kind_ai"
+            );
+        }
+        // The DeadlySphere (style 85) machine is NOT ported: it is recorded
+        // as an explicit no-op, not left implicit in the wildcard.
+        assert!(body.contains("NpcKind::DeadlySphere => {}"));
+    }
+
+    /// F6 — `ai_style()` carries `#[deny(unreachable_patterns)]` and every
+    /// kind appears exactly once after the duplicate sweep. WRITTEN, NOT RUN.
+    #[test]
+    fn w5_npc_wire_ai_style_has_no_duplicate_kinds() {
+        let data = include_str!("npc/data.rs");
+        assert!(
+            data.contains("#[deny(unreachable_patterns)]\n    pub fn ai_style(self) -> u8"),
+            "the ai_style deny attribute is missing"
+        );
+        let start = data
+            .find("pub fn ai_style(self) -> u8")
+            .expect("the ai_style fn");
+        let rest = &data[start..];
+        let end = rest.find("\n    }").expect("the fn's closing brace");
+        let body = &rest[..end];
+        let mut counts = std::collections::BTreeMap::new();
+        let mut idx = 0;
+        while let Some(pos) = body[idx..].find("NpcKind::") {
+            let name_start = idx + pos + "NpcKind::".len();
+            let name: String = body[name_start..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            *counts.entry(name).or_insert(0u32) += 1;
+            idx = name_start;
+        }
+        assert!(counts.len() > 600, "the ai_style scan found only {} kinds", counts.len());
+        for (kind, n) in &counts {
+            assert_eq!(*n, 1, "{kind} appears {n} times in ai_style (unreachable duplicate)");
+        }
+    }
+
+    /// F5 — the frost bosses' static flags match the C# per-tick writes.
+    /// WRITTEN, NOT RUN.
+    #[test]
+    fn w5_npc_wire_frost_boss_flags_are_airborne() {
+        for kind in [NpcKind::Everscream, NpcKind::SantaNK1] {
+            assert!(kind.no_gravity(), "{kind:?} must be noGravity");
+            assert!(kind.no_tile_collide(), "{kind:?} must be noTileCollide");
+        }
     }
 
     fn w3_world() -> World {
