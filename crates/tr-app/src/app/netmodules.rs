@@ -641,26 +641,31 @@ impl App {
                 // (outside every swap — `app/rng.rs`'s `global`).
                 self.chat
                     .send(&msg.text, &name, self.rngs.global(), &mut self.emotes);
-                let new_lines: Vec<(String, [u8; 3])> = self
+                let new_lines: Vec<(String, [u8; 3], bool)> = self
                     .chat
                     .messages
                     .iter()
                     .take(self.chat.messages.len().saturating_sub(before).max(0))
-                    .map(|l| (l.text.clone(), l.color))
+                    .map(|l| (l.text.clone(), l.color, l.broadcast))
                     .collect();
                 // `ChatHelper.BroadcastChatMessageAs` broadcasts to everyone
-                // (no ignoreClient): the sender sees its own line through the
-                // relay like every other peer.
-                for (text, color) in new_lines {
+                // (no ignoreClient); a targeted command's line goes only to
+                // the caller (`ChatHelper.SendChatMessageToClient`, F10).
+                for (text, color, broadcast) in new_lines {
                     let sm = ServerMessage {
                         author: from as u8,
                         text,
                         color: net::Rgb(color[0], color[1], color[2]),
                     };
-                    server.broadcast(&S2c::NetModule {
+                    let msg = S2c::NetModule {
                         module: module_id::TEXT,
                         body: sm.encode(),
-                    });
+                    };
+                    if broadcast {
+                        server.broadcast(&msg);
+                    } else {
+                        server.send(from, &msg);
+                    }
                 }
             }
             module_id::PING => {

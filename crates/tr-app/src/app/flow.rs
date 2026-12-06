@@ -5935,6 +5935,7 @@ pub(crate) mod front_flow_tests {
             no_throw: 0,
             block_interaction_with_projectiles: 3,
             last_mouse_interface: false,
+            chat_mouse_interface: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
             ui_right_release_latch: true,

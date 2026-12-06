@@ -4476,6 +4476,10 @@ impl App {
                                 sandstorm.happening,
                             );
                         }
+                        // `ChatManager.WaveColor` reads the live
+                        // `Main.mouseTextColor` (`ChatManager.cs:37-42`); the
+                        // monitor carries it into the pure draw.
+                        self.chat.wave_color = self.mouse_text_color;
                         ui::draw_hud(
                             renderer,
                             *camera,
@@ -5560,6 +5564,7 @@ impl App {
                                 // `DrawPendingMouseText` (`:62161`) is the
                                 // hover-text pass the map's own `MouseText`
                                 // (`:56046-56049`) already covers.
+                                self.chat.wave_color = self.mouse_text_color;
                                 ui::draw_chat(renderer, lookups, screen, &mut self.chat);
                             }
                             // The `else if self.map_style == 1` minimap branch

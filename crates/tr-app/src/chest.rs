@@ -2134,6 +2134,25 @@ pub(crate) fn can_favorite_at(context: i32) -> bool {
     matches!(context, 0 | 1 | 2 | 32)
 }
 
+/// `ItemSlot.canShareAt` (`ItemSlot.cs:400-426`): the contexts whose
+/// Alt/FavoriteKey hover with the chat open lights `cursorOverride = 2`
+/// (`ItemSlot.cs:611-615`) and appends the item tag (`:737-743`). The port's
+/// live contexts are the inventory grid (0), coins/ammo (1/2), chest (3),
+/// banks (4..12/32) and the equip cells.
+pub(crate) fn can_share_at(context: i32) -> bool {
+    matches!(
+        context,
+        0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 15 | 16 | 22 | 23 | 24 | 25
+            | 26
+            | 27
+            | 32
+            | 33
+            | 35
+            | 38
+            | 39
+    )
+}
+
 /// `ItemSlot.retainFavoriteOnMoveAt` (`ItemSlot.cs:390-394`): the contexts
 /// whose `MouseItemSwap` keeps the favorite flag (`:1255-1263` — every other
 /// context clears it on both sides). Context 3 is not in the table, so

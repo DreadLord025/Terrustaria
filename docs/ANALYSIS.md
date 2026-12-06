@@ -28970,6 +28970,10 @@ sets as kinds/hide/share); v6-and-older files load on loadout 0 with empty sets.
   F2 light mode, F3 workbench — the S1-E-29 deviation); the loadout swap is
   reachable through the button UI and the `try_switching_loadout` API. The
   Next/PreviousLoadout triggers have no vanilla keyboard default.
+  The lighting cycle rides the port's F2 (vanilla Shift+F9,
+  `Main.cs:18475-18490`) and F9 is the port's save key (vanilla F9 has no
+  action in `DoUpdate`, `Main.cs:17152-17157`). Both are deliberate
+  deviations, recorded here per the S1-E-29 policy.
 - The `ParticleOrchestraType.LoadoutChange` tail of `TrySwitchingLoadout`
   (`:5675-5679` → `ParticleOrchestrator.Spawn_LoadOutChange`,
   `ParticleOrchestrator.cs:2370-2399`) is the particle-system lane's (the port's

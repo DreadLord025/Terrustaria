@@ -41,6 +41,29 @@ pub const SPECIAL_CONTROLS: [&str; 22] = [
     "sp14", "sp15", "sp16", "sp17", "sp18", "sp19", "sp20", "sp21", "sp22",
 ];
 
+/// The keyboard gameplay rows that map onto the port's live
+/// [`crate::input_map::Action`] table (`Main.cUp`..`Main.cMount`,
+/// `Main.cs:67163-67176` / the menuMode-27 row order `Main.cs:50505-50520`).
+/// The remaining vanilla triggers (`ToggleCreativeMenu`, `Hotbar*`,
+/// `Loadout*`, `ViewZoom*`, `ToggleCameraMode`) are profile-only until the
+/// extended trigger table lands (ANALYSIS "The manage-controls screen").
+pub const ACTION_BINDS: [(&str, crate::input_map::Action); 14] = [
+    ("Up", crate::input_map::Action::Up),
+    ("Down", crate::input_map::Action::Down),
+    ("Left", crate::input_map::Action::Left),
+    ("Right", crate::input_map::Action::Right),
+    ("Jump", crate::input_map::Action::Jump),
+    ("Throw", crate::input_map::Action::Throw),
+    ("Inventory", crate::input_map::Action::Inventory),
+    ("QuickHeal", crate::input_map::Action::QuickHeal),
+    ("QuickMana", crate::input_map::Action::QuickMana),
+    ("QuickBuff", crate::input_map::Action::QuickBuff),
+    ("Grapple", crate::input_map::Action::Hook),
+    ("SmartSelect", crate::input_map::Action::Torch),
+    ("SmartCursor", crate::input_map::Action::Smart),
+    ("QuickMount", crate::input_map::Action::Mount),
+];
+
 /// `_BindingsFullLine` (static ctor `:1053-1058`) — the rows that take the
 /// whole line even when the pairing pass would halve them.
 pub const BINDINGS_FULL_LINE: [&str; 26] = [
@@ -560,6 +583,32 @@ impl ManageControlsState {
             *list = vec![key.to_string()]; // `:1652`
         }
         self.fix_derped_rebinds();
+    }
+
+    /// `CheckRebindingProcessKeyboard` writes the live
+    /// `PlayerInput.CurrentProfile.KeyStatus` (`PlayerInput.cs:1646-1652`) —
+    /// the table `Processkey` reads immediately. The port keeps that live
+    /// table in `settings.keybinds`/`App.keybinds`, so push the keyboard
+    /// gameplay rows back after every accepted bind. Returns whether a row
+    /// changed (the caller then re-seeds `App.keybinds`).
+    pub fn sync_action_binds(
+        &self,
+        out: &mut [String; crate::input_map::BIND_COUNT],
+    ) -> bool {
+        let cur = self.registry.current();
+        let mut changed = false;
+        for &(bind, action) in &ACTION_BINDS {
+            let name = cur.input_modes[0]
+                .get(bind)
+                .and_then(|keys| keys.first())
+                .cloned()
+                .unwrap_or_default();
+            if out[action.index()] != name {
+                out[action.index()] = name;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// `PlayerInput.FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): the
