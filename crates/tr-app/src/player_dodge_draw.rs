@@ -73,9 +73,9 @@
 //!
 //! No draws in any of the three shield arms (pure `sin` of the global
 //! clock); the RNG contract lives only in the shadow ghosts. The shield
-//! layer's own draw wiring stays with the f48 parry machine's follow-up
-//! (the Acc_Shield sheets are unported); the afterimage fns above are
-//! wired (the W4-d115 wiring round).
+//! layer's own draw wiring now lives in `render/player_layers.rs`
+//! (`shield_layers`, with the `cShield` dye wired from the visible accessory
+//! slot); the afterimage fns above are wired (the W4-d115 wiring round).
 #![allow(dead_code)] // the shield-layer fns await the f48 draw follow-up; the afterimage fns are wired
 
 use glam::Vec2;

@@ -804,6 +804,37 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `TextureAssets.PlayerHairAlt` (`Player_HairAlt_1`): the alternate
         // hair strip (`PlayerDrawLayers.cs:2104-2109`).
         "Player_HairAlt_1",
+        // W5-player-visual — the `UseNormalLayers` sheets the extra layers
+        // read (`PlayerDrawLayers.cs:222-2601`, `:2912-4091`): the carpet,
+        // stool, debuff/aura glow masks, pulley, solar shields, ice barrier,
+        // frozen/webbed wraps, the Eyebrella cloud (`Projectile_238`) and the
+        // eyelid strip (`Players[skinVar, 15]`).
+        "Player_0_15",
+        "FlyingCarpet",
+        "PlayerPulley",
+        "Frozen",
+        "IceBarrier",
+        "Projectile_238",
+        "Extra_31",
+        "Extra_32",
+        "Extra_61",
+        "Extra_62",
+        "Extra_63",
+        "Extra_74",
+        "Extra_102",
+        "Extra_152",
+        "Glow_25",
+        "Glow_217",
+        "Glow_310",
+        // `TextureAssets.Gem[j]` (`AssetInitializer.cs:455-458`) — the CTG
+        // orbiting large-gem icons (`DrawPlayer_36_CTG`, `:3928-4005`).
+        "Gem_0",
+        "Gem_1",
+        "Gem_2",
+        "Gem_3",
+        "Gem_4",
+        "Gem_5",
+        "Gem_6",
         // W4-c46 — `TextureAssets.Ghost` (`Images/Ghost`,
         // `AssetInitializer.cs:318`): the hardcore ghost's 4-row sheet
         // (`LegacyPlayerRenderer.DrawGhost`, `:514-524`).
