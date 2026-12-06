@@ -3418,3 +3418,24 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/render/bg.rs|fn cave_slice_mode|J5-11 - rock/magma GetColor9Slice/GetColor4Slice sub-quad selection (NotRetro, <230, q1/q2)
+crates/tr-app/src/render/bg.rs|fn push_cave_sub_quad|J5-11 - the per-sub-quad back-sprite push (jittered sx/sy, 4/8 px grid)
+crates/tr-app/src/render/bg.rs|fn nine_slice_layout|J5-11 - the 4/8/4 px 9-slice cell grid and neighbour map
+crates/tr-app/src/render/bg.rs|fn draw_background_draw_underworld_black_box|W5-BGSKY - remixWorld && maxTilesX < 5000 black-box skip (Main.cs:53384)
+crates/tr-app/src/render/bg.rs|background_enabled: bool|W5-BGSKY - Main.BackgroundEnabled gates the cave backdrop too (Main.cs:52806-52810)
+crates/tr-app/src/render/bg.rs|1.0 - shimmer|W5-BGSKY - the flat cave arms dim RGBA by 1-localShimmerAlpha (Main.cs:53322/53641/53718/53761)
+crates/tr-app/src/render/lantern_sky.rs|let px = position.x as i32|J5-14 - LanternSky cull rect is (-1000,-1000,screen), truncated int position
+crates/tr-app/src/render/sky.rs|draw_change_overlay(r, camera, zoom, screen, flash_power)|J5-7 - underworld area-12 style-change overlay (Main.cs:52680)
+crates/tr-app/src/render/sky.rs|camera.y - screen.y * 0.5 / zoom|J5 zoom-space residue - background view_top uses screen/bgZoom (main.cs:62032)
+crates/tr-app/src/app/capture_render.rs|cw.mushroom_influence|J5 capture - live cloud/mushroom/eclipse/zoom/time flash fields in the chunk passes
+crates/tr-app/src/render/screen_fx.rs|size[0] * 0.5, size[1] * 0.5|J6-3 - XNA origin is scaled with the sprite (sparkle/arcs/glint/lens)
+crates/tr-app/src/render/screen_fx.rs|[c[0] * op, c[1] * op, c[2] * op, c[3] * op]|J6-4 - ScreenDarkness frontColor*op scales every channel
+crates/tr-app/src/render/screen_fx.rs|let num = sheet.width as f32 * zoom;|J6-5 - obstruction sheet width + 10 px shift are world units
+crates/tr-app/src/render/screen_fx.rs|let union_1x1|J6-6 - Rectangle.Union of two 1x1 rects (bars are not 1 px short)
+crates/tr-app/src/app/filters.rs|let render_zoom =|J6-7 - UnscaledScreenSize divides by ForcedMinimumZoom * GameZoomTarget
+crates/tr-core/src/scene.rs|pub fn blood_moon_opacity|J6-8 - blood-moon remix depth formula + shimmerAlpha term
+crates/tr-core/src/scene.rs|pub deerclops_blizzard_smoothed|J6-9 - Deerclops-near blizzard MoveTowards fade + remix cloudAlpha 0.4
+crates/tr-app/src/render/screen_fx.rs|let screen_position_y = camera.y - screen.y * 0.5;|J6-10 - flare Y drift uses the restored unscaled screenPosition
+crates/tr-app/src/render/screen_fx.rs|(1.0 - mushroom)|J6-11 - flare visibilities fade by SmoothedMushroomLightInfluence
+crates/tr-app/src/app/frame/draw.rs|settings.foreground_sunlight && not_retro|J6-12 - HorizonHelper.SunVisibilityEnabled reads the Foreground Sunlight setting + NotRetro
+crates/tr-app/src/render/bg_target.rs|let mut x = plan.position[0];|J5 zoom-space - the underworld layer plan is bg-space, scaled to framebuffer px on push

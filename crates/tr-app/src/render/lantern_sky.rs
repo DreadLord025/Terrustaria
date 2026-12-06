@@ -330,12 +330,13 @@ impl LanternSky {
                 position.x += 4000.0;
             }
             position.x -= 500.0;
-            // `:234`: the cull rect (-1000, -1000, screen+1000, screen+1000).
-            if position.x < -1000.0
-                || position.y < -1000.0
-                || position.x >= screen.x + 1000.0
-                || position.y >= screen.y + 1000.0
-            {
+            // `:234`: `Rectangle(-1000, -1000, screenW + 1000, screenH + 1000)`
+            // has Right/Bottom == `screenW`/`screenH`, and `Contains` takes the
+            // FLOAT position through `(int)` truncation first (J5-14). The port
+            // must not draw the extra 1000 px past the edge.
+            let px = position.x as i32;
+            let py = position.y as i32;
+            if px < -1000 || py < -1000 || px >= screen.x as i32 || py >= screen.y as i32 {
                 continue;
             }
             // The source rect: variant column `FrameWidth * Variant`.
