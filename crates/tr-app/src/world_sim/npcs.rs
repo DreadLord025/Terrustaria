@@ -9880,6 +9880,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // N16 (wyvern wiring): the Wyvern family's own AI_006 path — the same
     // after-the-step position (the family is NOT `is_worm()` either).
     update_wyverns(app);
+    // ACCEPTED DEVIATION (W5 npc-wire, deep_npc_ai_1 finding 14): these
+    // four pool passes run AFTER the per-slot `NPC.UpdateNPC` loop, while
+    // the C# interleaves them at each NPC's own slot turn
+    // (`Main.cs:17948-17952`). Their `Main.rand` draws therefore land
+    // after every other NPC's AI draws instead of in slot order. Moving
+    // them into the loop is a separate refactor (the chains scan the whole
+    // pool and need a per-slot hook + a stream witness); until then the
+    // reordered stream is the recorded deviation.
     // `EmoteBubble.UpdateAll` (`EmoteBubble.cs:46-63`): the bubble lifetimes
     // tick on the world update.
     app.emotes.update_all();
@@ -11700,7 +11708,99 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.next_npc_uid = next;
         app.npcs.extend(new_bubbles);
     }
-    // W4-c6 style-59 wiring — the Pumpking's blade pair (`NPC.cs:33093-33103`,
+    // W4-d33 restored - the aiStyle-113 balloon's slave spawn + ride/pop
+    // drain (`NPC.cs:47895-47912` / `:48044-48045` / `:81805-81811`). The
+    // module raised the requests inside its tick; the sim resolves them
+    // here (the ForceBubble carrier_uid convention - the list compacts).
+    {
+        let mut new_slaves: Vec<Npc> = Vec::new();
+        let mut next = app.next_npc_uid;
+        for n in app.npcs.iter_mut() {
+            if n.kind != NpcKind::WindyBalloon {
+                continue;
+            }
+            if let Some((x, y, variant)) = n.wants_balloon_slave.take() {
+                let slime_variant = match variant {
+                    -4 => SlimeVariant::Pinky,
+                    -7 => SlimeVariant::Purple,
+                    -3 => SlimeVariant::Green,
+                    _ => SlimeVariant::Blue,
+                };
+                let stats = slime_variant.stats();
+                let (sw, sh) = NpcKind::Slime.size();
+                let (sw, sh) = (sw * stats.scale, sh * stats.scale);
+                let mut s = Npc::new(NpcKind::Slime, x - sw * 0.5, y - sh, 1, 0.0);
+                s.slime = slime_variant;
+                s.max_hp = stats.life;
+                s.hp = stats.life;
+                s.scale = stats.scale;
+                s.encourage_despawn(937);
+                s.uid = next;
+                next += 1;
+                s.ai[0] = -999.0;
+                s.net_update = true;
+                s.carrier_uid = n.uid;
+                n.carrier_uid = s.uid;
+                n.ai[1] = s.scale;
+                n.net_update = true;
+                new_slaves.push(s);
+            }
+        }
+        app.next_npc_uid = next;
+        app.npcs.extend(new_slaves);
+    }
+    // The balloon's per-tick slave ride + pop side effects
+    // (`NPC.cs:48044-48045` / `:47943` / `:81805-81811`).
+    {
+        let mut rides: Vec<(u32, Option<(glam::Vec2, glam::Vec2)>, Option<f32>, bool)> =
+            Vec::new();
+        for n in app.npcs.iter_mut() {
+            if n.kind != NpcKind::WindyBalloon || n.carrier_uid == 0 {
+                continue;
+            }
+            let ride = n.balloon_slave_ride.take();
+            let rewind = n.balloon_pop_rewind.take();
+            let release = std::mem::take(&mut n.balloon_slave_release);
+            if ride.is_some() || rewind.is_some() || release {
+                rides.push((n.carrier_uid, ride, rewind, release));
+            }
+        }
+        for (uid, ride, rewind, release) in rides {
+            let Some(s) = app.npcs.iter_mut().find(|m| m.uid == uid) else {
+                continue;
+            };
+            if let Some((center, vel)) = ride {
+                let (sw, sh) = s.size();
+                s.x = center.x - sw * 0.5;
+                s.y = center.y - sh * 0.5;
+                s.vx = vel.x;
+                s.vy = vel.y;
+            }
+            if let Some(dx) = rewind {
+                s.x -= dx;
+            }
+            if release {
+                s.ai[0] = 0.0;
+                s.y -= 10.0;
+                s.net_update = true;
+                s.carrier_uid = 0;
+            }
+        }
+    }
+    // W4-d33 restored - the aiStyle-112 fairies' bestiary-nearby drain
+    // (`NPC.cs:48642-48648` -> FIND_A_FAIRY).
+    {
+        let mut fairy_near = false;
+        for n in app.npcs.iter_mut() {
+            if std::mem::take(&mut n.wants_fairy_bestiary_event) {
+                fairy_near = true;
+            }
+        }
+        if fairy_near {
+            let _ = app.achievements.notify_fairy_nearby();
+        }
+    }
+    // W4-c6 style-59 wiring - the Pumpking's blade pair (`NPC.cs:33093-33103`,
     // the aiStyle-58 init arm): the carrier raised `wants_blade_pair`; the
     // drain spawns the two 328s Bottom-placed at the carrier's TRUNCATED
     // centre (`NewNPC`, `NPC.cs:80770` — `(int)base.Center.X/Y`), LEFT first
