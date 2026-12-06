@@ -270,8 +270,10 @@ pub fn load_vault_favorites(world: &Path) -> Option<[bool; crate::bank::BANK_SLO
 }
 
 /// The explored-map sidecar (`<world>.map`) next to the world file. Vanilla names
-/// it `<worldName>.map` under the player directory (`MapHelper.cs:3038`); this
-/// engine keeps it beside the `.trwld` like the player sidecar.
+/// it `<worldName>.map` under the player directory (`MapHelper.cs:3038`); the
+/// save half now prefers the per-player vanilla path when a `.plr` is parked
+/// (`saveglue::save_map`, D4-A1) and keeps this world-adjacent file as the
+/// no-player fallback (and the load-side's first attempt).
 pub fn map_path(world: &Path) -> PathBuf {
     world.with_extension("map")
 }

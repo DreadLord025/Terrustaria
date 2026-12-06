@@ -93,6 +93,13 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// all, so a reload of a port world forgot today's hand-in. A pre-v21 file
 /// loads the empty/false set (the pre-section vanilla arm, and the `App::new`
 /// derive still runs for whichever list it has).
+/// v22 appended the `SaveWorldFlags` boolean tail the port had World fields
+/// for but never wrote: `savedWizard`/`savedStylist`/`savedTaxCollector`/
+/// `savedGolfer`/`savedBartender` (`WorldFile.cs:1294,1336-1338,1373`) and the
+/// eight `unlocked*Spawn` seller unlocks (`:1399-1406`, T21-2). A pre-v22 file
+/// loads them false — the vanilla's own reset arm — and, crucially, the new
+/// tail rides AFTER v21's Angler section so every already-written v21 file
+/// still parses byte-for-byte.
 ///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
@@ -103,7 +110,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` —
 /// no writer or loader site in `WorldFile.cs`) reset on load by design, so
 /// the port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -296,7 +303,7 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v21) and rewrites its header
+/// `.trwld` buffer written by the current writer (v22) and rewrites its header
 /// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
 /// `24 + name_len + 8`, right after the size block) and patches the version
 /// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
@@ -778,6 +785,48 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
         u8::from(world.angler_quest_finished),
         u8::from(world.angler_quest_turned_in),
     ])?;
+    // v22: the saved/unlocked seller booleans (T21-2) — the remaining
+    // `SaveWorldFlags` lines the port had World fields for but never wrote.
+    // Appended LAST so a pre-v22 (`<= 21`) file ends exactly at the Angler
+    // trailer and the new tail is simply absent.
+    write_flags_v22(w, world)?;
+    Ok(())
+}
+
+/// The fixed size of the v22 flags tail — five `saved*` booleans
+/// (`WorldFile.cs:1294,1336-1338,1373`) and eight `unlocked*Spawn` booleans
+/// (`:1399-1406`), one byte each. The back-compat tests subtract it from the
+/// end of a current-writer payload.
+const V22_FLAGS_LEN: usize = 5 + 8;
+
+/// v22: `SaveWorldFlags`'s saved/unlocked seller booleans, in the C# write
+/// order. The `.trwld` used to persist only `savedGoblin` (v6), so a native
+/// reload forgot which bound NPCs had been rescued and which sellers the
+/// player had already unlocked for respawn (T21-2).
+fn write_flags_v22(w: &mut impl Write, world: &World) -> Result<()> {
+    w.write_all(&[
+        // `WorldFile.cs:1294` — `NPC.savedWizard`.
+        u8::from(world.saved_wizard),
+        // `:1336-1338` — `NPC.savedStylist`/`savedTaxCollector`/`savedGolfer`.
+        u8::from(world.saved_stylist),
+        u8::from(world.saved_tax_collector),
+        u8::from(world.saved_golfer),
+        // `:1373` — `NPC.savedBartender`.
+        u8::from(world.saved_bartender),
+        // `:1399-1406` — the eight `unlocked*Spawn` seller unlocks
+        // (`unlockedMerchantSpawn`, `unlockedDemolitionistSpawn`,
+        // `unlockedPartyGirlSpawn`, `unlockedDyeTraderSpawn`,
+        // `unlockedTruffleSpawn`, `unlockedArmsDealerSpawn`,
+        // `unlockedNurseSpawn`, `unlockedPrincessSpawn`).
+        u8::from(world.unlocked_merchant_spawn),
+        u8::from(world.unlocked_demolitionist_spawn),
+        u8::from(world.unlocked_party_girl),
+        u8::from(world.unlocked_dye_trader_spawn),
+        u8::from(world.unlocked_truffle_spawn),
+        u8::from(world.unlocked_arms_dealer_spawn),
+        u8::from(world.unlocked_nurse_spawn),
+        u8::from(world.unlocked_princess),
+    ])?;
     Ok(())
 }
 
@@ -795,8 +844,8 @@ const V6_FLAGS_LEN: usize = 16 + 16 + 14 * 4 + 2 * 8 + 4;
 fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
     // `_tempBloodMoon`/`_tempEclipse` (`:1277-1278`), the downed-boss ladder
     // (`:1282-1294`: Boss1/2/3, QueenBee, MechBoss1/2/3, PlantBoss, GolemBoss,
-    // SlimeKing, savedGoblin — the port has no MechBossAny/savedWizard/savedMech
-    // state), the invasion downed flags (`:1296-1299`) and
+    // SlimeKing, savedGoblin — `savedWizard`/`savedMech`/`savedStylist` etc.
+    // ride the v22 tail below), the invasion downed flags (`:1296-1299`) and
     // `unlockedSlimeBlueSpawn` (`:1398`).
     w.write_all(&[
         u8::from(world.blood_moon),
@@ -1258,8 +1307,34 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         world.angler_quest_finished = r.u8()? != 0;
         world.angler_quest_turned_in = r.u8()? != 0;
     }
+    // v22: the saved/unlocked seller booleans (see the writer's citation). A
+    // pre-v22 file keeps the `World::new` false defaults — the vanilla reset
+    // arm — and a v21 file (whose stream ends at the Angler trailer) is not
+    // asked for these bytes.
+    if version >= 22 {
+        read_flags_v22(&mut r, &mut world)?;
+    }
     world.revision = 0;
     Ok((world, side))
+}
+
+/// The v22 reader — the exact inverse of [`write_flags_v22`].
+fn read_flags_v22(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
+    let a = r.take(V22_FLAGS_LEN)?;
+    world.saved_wizard = a[0] != 0;
+    world.saved_stylist = a[1] != 0;
+    world.saved_tax_collector = a[2] != 0;
+    world.saved_golfer = a[3] != 0;
+    world.saved_bartender = a[4] != 0;
+    world.unlocked_merchant_spawn = a[5] != 0;
+    world.unlocked_demolitionist_spawn = a[6] != 0;
+    world.unlocked_party_girl = a[7] != 0;
+    world.unlocked_dye_trader_spawn = a[8] != 0;
+    world.unlocked_truffle_spawn = a[9] != 0;
+    world.unlocked_arms_dealer_spawn = a[10] != 0;
+    world.unlocked_nurse_spawn = a[11] != 0;
+    world.unlocked_princess = a[12] != 0;
+    Ok(())
 }
 
 /// The v21 Angler reader — the name list half of the exact inverse of the v21
@@ -1911,7 +1986,8 @@ mod tests {
             - v18_tail_len(buf)
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
-            - EMPTY_ANGLER_TRAILER;
+            - EMPTY_ANGLER_TRAILER
+            - V22_FLAGS_LEN;
         u16::from_le_bytes([buf[end - 10], buf[end - 9]])
     }
 
@@ -1923,7 +1999,8 @@ mod tests {
             - v18_tail_len(buf)
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
-            - EMPTY_ANGLER_TRAILER;
+            - EMPTY_ANGLER_TRAILER
+            - V22_FLAGS_LEN;
         u64::from_le_bytes(buf[end - 8..end].try_into().unwrap())
     }
 
@@ -2986,12 +3063,14 @@ mod tests {
             }
         }
         // The block is dense width*height and rides just ahead of the
-        // claimable/creative/angler trailers (empty u32 counts here).
+        // claimable/creative/angler/v22 trailers (empty counts / false flags
+        // here).
         assert_eq!(v18_tail_len(&buf), 16 * 12);
         let after_variants = buf.len()
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
-            - EMPTY_ANGLER_TRAILER;
+            - EMPTY_ANGLER_TRAILER
+            - V22_FLAGS_LEN;
         assert_eq!(
             &buf[after_variants - 16 * 12..after_variants],
             w.variants.as_slice()
@@ -3031,7 +3110,16 @@ mod tests {
         }
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        buf.truncate(buf.len() - 5); // inside the dense variants block
+        // The dense block is followed by the claimable/creative/angler/v22
+        // trailers; cut past all of them and 5 bytes into the variants.
+        buf.truncate(
+            buf.len()
+                - (EMPTY_CLAIMABLE_TRAILER
+                    + EMPTY_CREATIVE_TRAILER
+                    + EMPTY_ANGLER_TRAILER
+                    + V22_FLAGS_LEN
+                    + 5),
+        ); // inside the dense variants block
         assert!(parse(&buf).is_err());
     }
 
@@ -3325,5 +3413,77 @@ mod tests {
         assert!(old.angler_who_finished_today.is_empty());
         assert!(!old.angler_quest_finished);
         assert!(!old.angler_quest_turned_in);
+    }
+
+    /// T21-2 — the `.trwld` v22 saved/unlocked seller booleans
+    /// (`WorldFile.cs:1294,1336-1338,1373,1399-1406`): the five `saved*`
+    /// rescue flags and the eight `unlocked*Spawn` seller unlocks survive a
+    /// reload of a port-native world.
+    #[test]
+    fn t21_2_the_saved_and_unlocked_seller_flags_round_trip_in_v22() {
+        let mut w = World::new("Saves".into(), 32, 32);
+        w.saved_wizard = true;
+        w.saved_stylist = true;
+        w.saved_tax_collector = true;
+        w.saved_golfer = true;
+        w.saved_bartender = true;
+        w.unlocked_merchant_spawn = true;
+        w.unlocked_demolitionist_spawn = true;
+        w.unlocked_party_girl = true;
+        w.unlocked_dye_trader_spawn = true;
+        w.unlocked_truffle_spawn = true;
+        w.unlocked_arms_dealer_spawn = true;
+        w.unlocked_nurse_spawn = true;
+        w.unlocked_princess = true;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let (back, _) = parse(&buf).unwrap();
+        assert!(back.saved_wizard, "savedWizard :1294");
+        assert!(back.saved_stylist, "savedStylist :1336");
+        assert!(back.saved_tax_collector, "savedTaxCollector :1337");
+        assert!(back.saved_golfer, "savedGolfer :1338");
+        assert!(back.saved_bartender, "savedBartender :1373");
+        assert!(back.unlocked_merchant_spawn, "unlockedMerchantSpawn :1399");
+        assert!(
+            back.unlocked_demolitionist_spawn,
+            "unlockedDemolitionistSpawn :1400"
+        );
+        assert!(back.unlocked_party_girl, "unlockedPartyGirlSpawn :1401");
+        assert!(back.unlocked_dye_trader_spawn, "unlockedDyeTraderSpawn :1402");
+        assert!(back.unlocked_truffle_spawn, "unlockedTruffleSpawn :1403");
+        assert!(back.unlocked_arms_dealer_spawn, "unlockedArmsDealerSpawn :1404");
+        assert!(back.unlocked_nurse_spawn, "unlockedNurseSpawn :1405");
+        assert!(back.unlocked_princess, "unlockedPrincessSpawn :1406");
+    }
+
+    /// T21-2 back-compat: an already-written v21 file ends at the Angler
+    /// trailer. Stripping exactly the v22 tail and patching the version to 21
+    /// must still parse — the new section is never requested for `version < 22`.
+    #[test]
+    fn t21_2_a_written_v21_file_still_parses_without_the_v22_tail() {
+        let mut w = World::new("Backcompat".into(), 32, 32);
+        w.saved_wizard = true; // the current writer sets the v22 bit...
+        w.angler_who_finished_today = vec!["Baelin".into()];
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        // ...but the v21-shaped file does not carry the tail at all.
+        buf.truncate(buf.len() - V22_FLAGS_LEN);
+        buf[8..12].copy_from_slice(&21u32.to_le_bytes());
+        let (old, _) = parse(&buf).unwrap();
+        assert_eq!(old.angler_who_finished_today, vec!["Baelin".to_string()]);
+        // The absent v22 section loads the `World::new` false defaults.
+        assert!(!old.saved_wizard);
+        assert!(!old.saved_stylist);
+        assert!(!old.saved_tax_collector);
+        assert!(!old.saved_golfer);
+        assert!(!old.saved_bartender);
+        assert!(!old.unlocked_merchant_spawn);
+        assert!(!old.unlocked_demolitionist_spawn);
+        assert!(!old.unlocked_party_girl);
+        assert!(!old.unlocked_dye_trader_spawn);
+        assert!(!old.unlocked_truffle_spawn);
+        assert!(!old.unlocked_arms_dealer_spawn);
+        assert!(!old.unlocked_nurse_spawn);
+        assert!(!old.unlocked_princess);
     }
 }
