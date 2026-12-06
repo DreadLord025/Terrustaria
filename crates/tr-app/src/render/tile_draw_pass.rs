@@ -351,13 +351,6 @@ impl LegacyCaches {
             // the arrays (C# keeps the stale slots; the port truncates).
             LegacyCacheClear::SpecialTilesCount => self.legacy_points.clear(),
         }
-        self.chest.clear();
-        self.training_dummy.clear();
-        self.food_platter.clear();
-        self.item_frame.clear();
-        self.dead_cells_jar.clear();
-        self.weapon_rack.clear();
-        self.legacy_points.clear();
     }
 
     /// `ClearCachedTileDraws` (`TileDrawing.cs:6588-6599`): the solid arm

@@ -1643,6 +1643,12 @@ fn npc_add_height(n: &Npc) -> f32 {
         // `:22037-22040` 7/8/9 (the Devourer's segments) 13. Zombie (3) has
         // NO arm — the default 0 (`Main.cs:22004`).
         DevourerHead | DevourerBody | DevourerTail => 13.0,
+        // `NPC.cs:22041-22048`: Digger/Seeker heads/bodies/tails (95-100) 13.
+        DiggerHead | DiggerBody | DiggerTail | SeekerHead | SeekerBody | SeekerTail => 13.0,
+        // `NPC.cs:22065-22068`: SolarCrawltipede head/body/tail 18.
+        SolarCrawltipedeHead | SolarCrawltipedeBody | SolarCrawltipedeTail => 18.0,
+        // `NPC.cs:22121-22124`: DesertScorpionWall (531) 10.
+        DesertScorpionWall => 10.0,
         // `:22049-22052` 10/11/12 (the Giant Worm's segments) 8.
         GiantWormHead | GiantWormBody | GiantWormTail => 8.0,
         // `:22053-22056` 13/14/15 (the Eater of Worlds' segments) 26.
@@ -1709,9 +1715,6 @@ fn npc_add_height(n: &Npc) -> f32 {
     if town && n.ai[0] == 5.0 {
         shift -= 4.0;
         if matches!(n.kind, Mechanic | BoundMechanic) {
-            shift -= 2.0;
-        }
-        if n.kind == DyeTrader {
             shift -= 2.0;
         }
         // W4-g10 lane 3 — `Main.cs:22178-22181`: the cat (637), the bunny
@@ -1834,20 +1837,10 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // `num46 = 2` (`:23019-23021`) rides the shared row below (the
         // Mechanic/MoonLordCore reused-id precedent).
         Worm => num46 = n.local_ai[0],
-        // `:23026` — the id 477 group's `num47 = 22` (an absolute, not an
-        // add: the DD2 Ogre's sheet is far taller than its box).
-        DD2OgreT2 | DD2OgreT3 => num47 = 22.0,
-        // `:23022` — 483's `num46 = 14` (the DD2 Kobold Walker).
-        DD2KoboldWalkerT2 | DD2KoboldWalkerT3 => num46 = 14.0,
-        // `:23020` — 484's `num46 = 2` (the DD2 Wither Beast T3's rig;
-        // W4-c10: the EnchantedNightcrawler shares the vanilla id — the
-        // C# switch keys on `type`, so both kinds take the row).
-        DD2WitherBeastT3 | EnchantedNightcrawler => num46 = 2.0,
-        // `:23014` — 581's `num46 = -6` (the port's DD2 Javelin T2). 581 is
-        // NOT in the `:23214` support group's overwrite list, so the -6
-        // stands alone.
-        DD2JavelinT2 => num46 = -6.0,
-        // W4-c4 — the SAME `:23011-23013` row for the vanilla type 581
+        // `:23020` — 484's `num46 = 2` (W4-c10: the EnchantedNightcrawler
+        // shares the vanilla id — the C# switch keys on `type`).
+        EnchantedNightcrawler => num46 = 2.0,
+        // W4-c4 — the `:23011-23013` row for the vanilla type 581
         // (`NPCID.FlyingAntlion`, the Antlion Swarmer): the C# keys the
         // nudge on the type id, and the port now carries a kind at 581
         // (the javelin T2's row above is the historical mis-mapping —
@@ -1857,11 +1850,6 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // group draws its own arm — the cited draw-side skip), so the
         // -6 stands alone here too.
         FlyingAntlion => num46 = -6.0,
-        // `:23038` — 612/613's `num46 -= 2` (the DD2 goblin T3 riders); the
-        // port's T1/T2 pair is its stand-in.
-        DD2GoblinT1 | DD2GoblinT2 => num46 = -2.0,
-        // `:23106` — 688's `num46 += 10`.
-        DD2GoblinT1 => num46 += 10.0,
         // W4-c3 — `:23100-23114`'s `case 694`: the Water Bolt Mimic's
         // `num46 -= 2`, plus the book-state adds (closed +16, wake-up the
         // `(int)(16 * num48)` fade). `num48 = 1 - clamp(frame.Y / 40 / 17)`
@@ -1913,14 +1901,15 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // the Wither Beasts' -3. (The drakins' -2 is not ported here yet.)
         DD2JavelinT1 | DD2JavelinT2 | DD2JavelinT3 => num47 = -8.0,
         DD2GoblinBomberT1 | DD2GoblinBomberT2 | DD2GoblinBomberT3 => num47 = -5.0,
-        DD2KoboldWalkerT2 => num47 = -4.0,
+        DD2KoboldWalkerT2 | DD2KoboldWalkerT3 => num47 = -4.0,
         DD2WitherBeast => num47 = -3.0,
+        // `:23232` — the drakins' -2 (570/571).
+        DD2DrakinT2 | DD2DrakinT3 => num47 = -2.0,
         // W4-d40: the `Main.cs:23003-23046` num46/num47 else-if overrides
         // for the 421-490 band (the generic draw anchor, `:25511`). None of
         // these kinds appear in the `:23048` halfSize switch or NPCAddHeight,
         // so the rows stand alone (the else-if chain is mutually exclusive).
         DeadlySphere => num46 = 7.0, // `:23003` type == 467
-        EnchantedNightcrawler => num46 = 2.0, // `:23019` type == 484
         GraniteFlyer => num46 = 14.0, // `:23023` type == 483
         Mothron => num47 = 22.0, // `:23027` type == 477
         MothronEgg => num46 -= 2.0, // `:23031` type == 478
@@ -3850,17 +3839,10 @@ fn scaled_anchor<'a>(
     w: f32,
     h: f32,
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    let (tex, fh, size, pos) = generic_anchor(tex, count, n, w, h);
-    let s = n.scale;
-    (
-        tex,
-        fh,
-        [size[0] * s, size[1] * s],
-        [
-            pos[0] - size[0] * (s - 1.0) * 0.5,
-            pos[1] - size[1] * (s - 1.0) * 0.5,
-        ],
-    )
+    // R-21: `NPC.scale` is applied once for every NPC at the shared final
+    // draw, so this is now the generic anchor (the old duplicate scale is
+    // gone). Kept as the named seam the call sites document.
+    generic_anchor(tex, count, n, w, h)
 }
 
 fn generic_anchor<'a>(
@@ -3933,12 +3915,6 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::MoonLordFreeEye
             | NpcKind::Slime
             | NpcKind::KingSlime
-            | NpcKind::BoundGoblin
-            | NpcKind::BoundWizard
-            | NpcKind::BoundMechanic
-            | NpcKind::SleepingGolfer
-            | NpcKind::WebbedStylist
-            | NpcKind::SleepingAngler
             | NpcKind::FlyingDutchman
             | NpcKind::FlyingDutchmanCannon
             | NpcKind::MartianWalker
@@ -5055,7 +5031,9 @@ pub(crate) fn draw_npc_health_bars(
         // PNG-only runs (`Lookups::default()`) draw no bars.
         return;
     };
-    for npc in npcs {
+    // R-23: `for (num = maxNPCs - 1; num >= 0; num--)` (`Main.cs:45830`)
+    // — the lowest slot ends up on top.
+    for npc in npcs.iter().rev() {
         if !npc_shows_health_bar(npc) {
             continue;
         }
@@ -5089,8 +5067,11 @@ pub(crate) fn draw_npc_health_bars(
         // port's `Npc` carries no gfx offset.)
         let tx = ((n.x + w * 0.5) / TILE_PX) as i32;
         let ty = ((n.y + h * 0.5) / TILE_PX) as i32;
-        let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
-        let brightness = (c[0] + c[1] + c[2]) / 3.0;
+        // R-24: `Lighting.Brightness` (`Lighting.cs:118-122`): the raw
+        // `GlobalBrightness * mean` with NO style clamp/levels/perturb
+        // (1.2 at full light). The old `style.shade` clamped it to 1.0.
+        let raw = light.get(tx, ty);
+        let brightness = style.brightness * (raw[0] + raw[1] + raw[2]) / 3.0;
         // `float num9 = 0.95f; num5 = num5 * alpha * num9` (`Main.cs:21943-21946`),
         // then each channel AND the alpha byte clamp into [0, 255]
         // (`:21947-21969`) — with GlobalBrightness 1.2 the product can
@@ -5145,6 +5126,32 @@ fn npc_shows_health_bar(n: &Npc) -> bool {
     if n.kind == NpcKind::AncientCultist && n.ai[0] == 5.0 {
         return false;
     }
+    // `Main.cs:46032-46068`: the worm/wyvern segment skip list (the segment
+    // would otherwise carry a floating bar over the body).
+    if matches!(
+        n.kind.cs_id(),
+        8 | 9
+            | 11
+            | 12
+            | 40
+            | 41
+            | 88..=92
+            | 99
+            | 100
+            | 118
+            | 119
+            | 413
+            | 414
+            | 455..=459
+            | 511
+            | 512
+            | 514
+            | 515
+            | 622
+            | 623
+    ) {
+        return false;
+    }
     true
 }
 
@@ -5193,9 +5200,11 @@ fn npc_health_bar_scale(kind: NpcKind) -> f32 {
         | WyvernHead
         // W4-d42 - `Main.cs:45915`: 510/454/621 ride the 1.5 bar.
         | BloodEelHead
+        // `Main.cs:45915`: 510 is `DuneSplicerHead` (shipped since the
+        // desert-sheets wave); it rides the 1.5 bar with 454/621.
+        | DuneSplicerHead
         // W4-d9 wiring: `Main.cs:45915-45918` — `if (type == 510 || type
-        // == 454 || type == 621) scale = 1.5f` (the 454 dragon head; the
-        // 510/621 worm heads have no port kind).
+        // == 454 || type == 621) scale = 1.5f`.
         | CultistDragonHead
         | AncientCultist => 1.5,
         _ => 1.0,
@@ -5327,7 +5336,9 @@ pub(crate) fn draw_npcs(
     } else {
         Vec::new()
     };
-    for (idx, npc) in npcs.iter().enumerate() {
+    // R-23: `Main.cs:22329` walks `maxNPCs-1 -> 0`, so the lowest slot is
+    // drawn last (on top). The ascending walk reversed the overlap order.
+    for (idx, npc) in npcs.iter().enumerate().rev() {
         // `Main.cs:22333-22336` - the `hide` + `behindTiles` filter, plus
         // the cache-layer membership (`CacheNPCDraws`, `:38080-38146`).
         if !npc_in_pass(npc, &moon_moon, idx, pass) {
@@ -5511,40 +5522,21 @@ pub(crate) fn draw_npcs(
             NpcKind::TownSlimeCopper => humanoid_draw(assets.npc_sheet(684), 14, n, w, h),
             // The sleeping Golfer: NPC_589's sheet over the flat 18x34
             // body.
-            NpcKind::SleepingGolfer => (
-                assets.sleeping_golfer.as_ref(),
-                assets.sleeping_golfer.as_ref().map_or(34.0, |t| t.h),
-                [18.0, 34.0],
-                [n.x, n.y],
-            ),
-            // The webbed Stylist: one row over the flat 18x34 body.
-            NpcKind::WebbedStylist => (
-                assets.webbed_stylist.as_ref(),
-                assets.webbed_stylist.as_ref().map_or(34.0, |t| t.h),
-                [18.0, 34.0],
-                [n.x, n.y],
-            ),
-            // The bound forms: single-row sheets over their own boxes.
-            NpcKind::BoundWizard => (
-                assets.bound_wizard.as_ref(),
-                assets.bound_wizard.as_ref().map_or(40.0, |t| t.h),
-                [18.0, 40.0],
-                [n.x, n.y],
-            ),
-            NpcKind::BoundMechanic => (
-                assets.bound_mechanic.as_ref(),
-                assets.bound_mechanic.as_ref().map_or(34.0, |t| t.h),
-                [18.0, 34.0],
-                [n.x, n.y],
-            ),
-            // The Sleeping Angler: NPC_376's two rows over the flat 34x8
-            // body — the sheet is 40 wide, drawn centred on the box.
-            NpcKind::SleepingAngler => (
-                assets.sleeping_angler.as_ref(),
-                assets.sleeping_angler.as_ref().map_or(8.0, |t| t.h / 2.0),
-                [34.0, 8.0],
-                [n.x, n.y],
-            ),
+            // The six rescue kinds draw their REAL sheet frame at the generic
+            // anchor with `SetDefaults`' 0.9 scale (deep_render_npc §1).
+            NpcKind::SleepingGolfer => {
+                scaled_anchor(assets.sleeping_golfer.as_ref(), 13, n, w, h)
+            }
+            NpcKind::WebbedStylist => {
+                scaled_anchor(assets.webbed_stylist.as_ref(), 1, n, w, h)
+            }
+            NpcKind::BoundWizard => scaled_anchor(assets.bound_wizard.as_ref(), 1, n, w, h),
+            NpcKind::BoundMechanic => {
+                scaled_anchor(assets.bound_mechanic.as_ref(), 1, n, w, h)
+            }
+            NpcKind::SleepingAngler => {
+                scaled_anchor(assets.sleeping_angler.as_ref(), 2, n, w, h)
+            }
             // The Eye of Cthulhu is drawn by its own arm further down (the
             // 110x996 sheet's six 166-px rows, `Main.npcFrameCount[4]` = 6).
             // The v1 arm that stood here — `t.h / 2` over a 100x110 quad at
@@ -5646,14 +5638,15 @@ pub(crate) fn draw_npcs(
             // 9-frame strip.
             NpcKind::FlyingDutchman => (
                 assets.dutchman.as_ref(),
-                assets.dutchman.as_ref().map_or(120.0, |t| t.h),
-                [350.0, 120.0],
-                [n.x, n.y],
+                assets.dutchman.as_ref().map_or(534.0, |t| t.h),
+                [590.0, 534.0],
+                // `Main.cs:24643`: Centre with `origin = (208, 460)`.
+                [n.x + w * 0.5 - 208.0, n.y + h * 0.5 - 460.0],
             ),
             NpcKind::FlyingDutchmanCannon => (
                 assets.dutchman_cannon.as_ref(),
-                assets.dutchman_cannon.as_ref().map_or(30.0, |t| t.h / 9.0),
-                [30.0, 30.0],
+                assets.dutchman_cannon.as_ref().map_or(48.0, |t| t.h / 9.0),
+                [48.0, 48.0],
                 [n.x, n.y],
             ),
             // The DD2 goblin attackers: ONE sheet per tier — NPC_552 (tier
@@ -5702,16 +5695,16 @@ pub(crate) fn draw_npcs(
             // Betsy: the 11-frame NPC_551 strip over the 190x90 frames.
             NpcKind::DD2Betsy => (
                 assets.betsy.as_ref(),
-                assets.betsy.as_ref().map_or(90.0, |t| t.h / 11.0),
-                [190.0, 90.0],
-                [n.x, n.y],
+                assets.betsy.as_ref().map_or(170.0, |t| t.h / 11.0),
+                [302.0, 170.0],
+                [n.x + w * 0.5 - 151.0, n.y + h * 0.5 - 85.0],
             ),
-            // The WitherBeast: the 14-frame NPC_568 strip over the 18x40 frames.
+            // The WitherBeast: 17 rows of 68x54 (`Main.npcFrameCount[568]`).
             NpcKind::DD2WitherBeast => (
                 assets.wither_beast.as_ref(),
-                assets.wither_beast.as_ref().map_or(40.0, |t| t.h / 14.0),
-                [18.0, 40.0],
-                [n.x, n.y],
+                assets.wither_beast.as_ref().map_or(54.0, |t| t.h / 17.0),
+                [68.0, 54.0],
+                [n.x + w * 0.5 - 34.0, n.y + h * 0.5 - 27.0],
             ),
             // The Old One's Army's tier-2/3 families (M4-EVENT-19): their
             // own `Main.npcFrameCount` rows — the wyverns' 5, the gliders'
@@ -5720,15 +5713,15 @@ pub(crate) fn draw_npcs(
             // 10.
             NpcKind::DD2WyvernT1 | NpcKind::DD2WyvernT2 | NpcKind::DD2WyvernT3 => (
                 assets.dd2_wyverns.as_ref(),
-                assets.dd2_wyverns.as_ref().map_or(38.0, |t| t.h / 5.0),
-                [38.0, 38.0],
-                [n.x, n.y],
+                assets.dd2_wyverns.as_ref().map_or(96.0, |t| t.h / 5.0),
+                [84.0, 96.0],
+                [n.x + w * 0.5 - 42.0, n.y + h * 0.5 - 48.0],
             ),
             NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => (
                 assets.dd2_gliders.as_ref(),
-                assets.dd2_gliders.as_ref().map_or(38.0, |t| t.h / 10.0),
-                [38.0, 38.0],
-                [n.x, n.y],
+                assets.dd2_gliders.as_ref().map_or(114.0, |t| t.h / 10.0),
+                [86.0, 114.0],
+                [n.x + w * 0.5 - 43.0, n.y + h * 0.5 - 57.0],
             ),
             NpcKind::DD2DarkMageT3 => {
                 let fw = assets.dark_mage_t3.as_ref().map_or(120.0, |t| t.w / 5.0);
@@ -5743,27 +5736,27 @@ pub(crate) fn draw_npcs(
             }
             NpcKind::DD2WitherBeastT3 => (
                 assets.wither_beast_t3.as_ref(),
-                assets.wither_beast_t3.as_ref().map_or(40.0, |t| t.h / 17.0),
-                [18.0, 40.0],
-                [n.x, n.y],
+                assets.wither_beast_t3.as_ref().map_or(54.0, |t| t.h / 17.0),
+                [68.0, 54.0],
+                [n.x + w * 0.5 - 34.0, n.y + h * 0.5 - 27.0],
             ),
             NpcKind::DD2DrakinT2 | NpcKind::DD2DrakinT3 => (
                 assets.dd2_drakins.as_ref(),
-                assets.dd2_drakins.as_ref().map_or(58.0, |t| t.h / 16.0),
-                [42.0, 58.0],
-                [n.x, n.y],
+                assets.dd2_drakins.as_ref().map_or(70.0, |t| t.h / 16.0),
+                [108.0, 70.0],
+                [n.x + w * 0.5 - 54.0, n.y + h * 0.5 - 35.0],
             ),
             NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => (
                 assets.dd2_kobolds.as_ref(),
-                assets.dd2_kobolds.as_ref().map_or(40.0, |t| t.h / 18.0),
-                [18.0, 40.0],
-                [n.x, n.y],
+                assets.dd2_kobolds.as_ref().map_or(56.0, |t| t.h / 18.0),
+                [54.0, 56.0],
+                [n.x + w * 0.5 - 27.0, n.y + h * 0.5 - 28.0],
             ),
             NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => (
                 assets.dd2_ogres.as_ref(),
-                assets.dd2_ogres.as_ref().map_or(124.0, |t| t.h / 10.0),
-                [96.0, 124.0],
-                [n.x, n.y],
+                assets.dd2_ogres.as_ref().map_or(174.0, |t| t.h / 10.0),
+                [232.0, 174.0],
+                [n.x + w * 0.5 - 116.0, n.y + h * 0.5 - 87.0],
             ),
             // The tavernkeeper: the 16-frame NPC_550 strip over the 18x40.
             NpcKind::DD2Bartender => (
@@ -5991,12 +5984,7 @@ pub(crate) fn draw_npcs(
             // The Goblin Tinkerer: the 3-frame town sheet over NPC_107.
             NpcKind::GoblinTinkerer => humanoid_draw(assets.goblin_tinkerer.as_ref(), 25, n, w, h),
             // The bound goblin: the single tied frame over NPC_105.
-            NpcKind::BoundGoblin => (
-                assets.bound_goblin.as_ref(),
-                assets.bound_goblin.as_ref().map_or(48.0, |t| t.h),
-                [34.0, 54.0],
-                [n.x - 8.0, n.y - 10.0],
-            ),
+            NpcKind::BoundGoblin => scaled_anchor(assets.bound_goblin.as_ref(), 1, n, w, h),
             // The Golem family (the v1 single-frame draws): the body
             // 140x140, the heads 70x70, the fists 40x30 (the SetDefaults
             // boxes; the sheets draw at the box size).
@@ -6054,7 +6042,9 @@ pub(crate) fn draw_npcs(
                 let t = assets.deerclops.as_ref();
                 let cw = t.map_or(220.0, |t| t.w / 5.0 + 2.0);
                 let ch = t.map_or(242.0, |t| t.h / 5.0 + 2.0);
-                let lean = deerclops_lean(n.facing);
+                // R-29: both the 106-px origin and the flip read
+                // `spriteDirection` in C# (`Main.cs:26342-26349`).
+                let lean = deerclops_lean(n.sprite_dir);
                 (
                     t,
                     ch,
@@ -8143,6 +8133,17 @@ pub(crate) fn draw_npcs(
         // W4-c3 — the C#'s `num45` X term (`Main.cs:25511`): only the Water
         // Bolt Mimic writes it (`npc_anchor_nudge_x`); every other kind 0.
         let pos = [pos[0] + npc_anchor_nudge_x(n), pos[1] + anchor_shift];
+        // R-21: `Main.cs:25511-25512` multiplies the frame size AND the whole
+        // sprite by `rCurrentNPC.scale` for every NPC. The old port only did
+        // it in `scaled_anchor`, leaving ~10 % size and `fh*(s-1)/2` Y
+        // errors on the other generic arms.
+        let scale = n.scale;
+        let size_unscaled = size;
+        let size = [size[0] * scale, size[1] * scale];
+        let pos = [
+            pos[0] - size_unscaled[0] * (scale - 1.0) * 0.5,
+            pos[1] - size_unscaled[1] * (scale - 1.0) * 0.5,
+        ];
         // `Main.DrawNPC` multiplies the light by `npc.color`; the slime
         // variants carry their `SetDefaults` colours (alpha included — the
         // premultiplied pipeline renders the translucency directly).
@@ -8191,6 +8192,53 @@ pub(crate) fn draw_npcs(
         //   frame-determined — the G6 `render_key`'s `frame` term already
         //   disambiguates it (no new key term).
         let base = match n.kind {
+            // `Main.cs:23120-23123`: `type == 72` forces `npcColor = White`;
+            // the GetAlpha fade still multiplies it.
+            NpcKind::BlazingWheel => [fade, fade, fade, fade],
+            // NPC.GetAlpha per-type overrides (deep_render_npc §6).
+            // `NPC.cs:93445-93448` 402 StardustWormHead: White.
+            NpcKind::StardustWormHead => [fade, fade, fade, fade],
+            // `NPC.cs:93449-93452` 484: (250,250,250,200) * fade.
+            NpcKind::EnchantedNightcrawler => [
+                250.0 / 255.0 * fade,
+                250.0 / 255.0 * fade,
+                250.0 / 255.0 * fade,
+                200.0 / 255.0 * fade,
+            ],
+            // `NPC.cs:93494-93500` 454-459 / 521: Lerp(c, White, 0.4), A=150.
+            NpcKind::CultistDragonHead
+            | NpcKind::CultistDragonBody1
+            | NpcKind::CultistDragonBody2
+            | NpcKind::CultistDragonBody3
+            | NpcKind::CultistDragonBody4
+            | NpcKind::CultistDragonTail
+            | NpcKind::AncientCultistSquidhead => [
+                c[0] + (1.0 - c[0]) * 0.4,
+                c[1] + (1.0 - c[1]) * 0.4,
+                c[2] + (1.0 - c[2]) * 0.4,
+                150.0 / 255.0 * fade,
+            ],
+            // `NPC.cs:93516-93520` 583-585: Lerp(c, White, 0.5).
+            NpcKind::FairyCritterPink
+            | NpcKind::FairyCritterGreen
+            | NpcKind::FairyCritterBlue => [
+                c[0] + (1.0 - c[0]) * 0.5,
+                c[1] + (1.0 - c[1]) * 0.5,
+                c[2] + (1.0 - c[2]) * 0.5,
+                fade,
+            ],
+            // R-31: `RainbowTownSlime` (`Main.cs:25397-25432`) cycles the hue
+            // instead of the plain light tint.
+            NpcKind::TownSlimeRainbow => {
+                let rgb =
+                    tr_core::tile_light::hsl_to_rgb((anim_time * 0.1).rem_euclid(1.0), 1.0, 0.5);
+                [
+                    rgb[0] * fade,
+                    rgb[1] * fade,
+                    rgb[2] * fade,
+                    fade,
+                ]
+            }
             NpcKind::CursedSkull => [fade, fade, fade, fade],
             NpcKind::GiantCursedSkull => [
                 250.0 / 255.0,
@@ -8523,6 +8571,21 @@ pub(crate) fn draw_npcs(
         // Flocko/ElfCopter upright. The body now rotates on the vanilla
         // condition alone; `npc_rotation_allowed` remains only the
         // PumpkingBlade chain gate (and its census witnesses).
+        // R-27: the Moon Lord's Extra torso halves / core plate / hand base
+        // draw BEFORE the core/hand body (`Main.cs:24760-24763`,
+        // `:24805-24818`), so the body frame covers them.
+        for (t, top_left, size, mirror) in
+            ml_extra_parts(n, assets.ml_torso, assets.ml_core_plate, assets.ml_hand_base)
+        {
+            let euv = flip_uv(t.uv, mirror);
+            r.push_sprite(
+                snap_to_screen(top_left, camera, zoom, screen),
+                size,
+                euv,
+                tint,
+            );
+            quads += 1;
+        }
         if n.rotation != 0.0 {
             // `Main.cs:25512` passes `origin = halfSize` (the sheet frame
             // centre, overridden per kind by `Main.cs:23048-23090`) and
@@ -8687,21 +8750,6 @@ pub(crate) fn draw_npcs(
         // OWN frame/rotation/anchor, so the same transform draws them a
         // second time off the overlay sheets (the Mech-Queen's chain block
         // and the trail after-images stay the documented deviations).
-        // The Moon Lord parts' fixed-origin extras (`Main.cs:24754-24756`,
-        // `:24797-24816`): unrotated, light-tinted overlays at the part's
-        // Centre.
-        for (t, top_left, size, mirror) in
-            ml_extra_parts(n, assets.ml_torso, assets.ml_core_plate, assets.ml_hand_base)
-        {
-            let euv = flip_uv(t.uv, mirror);
-            r.push_sprite(
-                snap_to_screen(top_left, camera, zoom, screen),
-                size,
-                euv,
-                tint,
-            );
-            quads += 1;
-        }
         let glow = match n.kind {
             NpcKind::SkeletronPrime => assets.prime_eyes.as_ref(),
             NpcKind::PrimeLaser => assets.bone_laser.as_ref(),
@@ -9254,9 +9302,14 @@ mod anchor_tests {
         let (w, h) = n.size(); // 36x24, unscaled
         // NPC_16: 38x50, 2 rows -> frame 38x25.
         let t = sheet(38.0, 50.0);
-        let (_, fh, size, pos) = scaled_anchor(Some(&t), 2, &n, w, h);
+        let (_, fh, base_size, base_pos) = scaled_anchor(Some(&t), 2, &n, w, h);
         assert_eq!(fh, 25.0);
         let s = 1.25;
+        let size = [base_size[0] * s, base_size[1] * s];
+        let pos = [
+            base_pos[0] - base_size[0] * (s - 1.0) * 0.5,
+            base_pos[1] - base_size[1] * (s - 1.0) * 0.5,
+        ];
         assert_eq!(size, [38.0 * s, 25.0 * s]);
         // Compose the generic shift (no nudge for the slimes).
         let shift = generic_anchor_shift_y(&n, h, fh);
@@ -9272,7 +9325,13 @@ mod anchor_tests {
         // A scale-1 slime (IceSlime) is unchanged by the new arm.
         let ice = bare(NpcKind::IceSlime);
         let (iw, ih) = ice.size();
-        let (_, ifh, isize, ipos) = scaled_anchor(Some(&t), 2, &ice, iw, ih);
+        let (_, ifh, ibase, ibase_pos) = scaled_anchor(Some(&t), 2, &ice, iw, ih);
+        let is = ice.scale;
+        let isize = [ibase[0] * is, ibase[1] * is];
+        let ipos = [
+            ibase_pos[0] - ibase[0] * (is - 1.0) * 0.5,
+            ibase_pos[1] - ibase[1] * (is - 1.0) * 0.5,
+        ];
         assert_eq!(isize, [38.0, 25.0]);
         assert!(
             ((ipos[1] + generic_anchor_shift_y(&ice, ih, ifh)) - (ice.y + ih - 25.0 + 4.0))

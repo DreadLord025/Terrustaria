@@ -662,6 +662,8 @@ pub(crate) const WORLD_ICON_SHEETS: &[&str] = &[
 ];
 
 pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
+        // `WallDrawing.cs:184-196`: the blend-outline strip texture.
+        "Wall_Outline",
         "Background_0",
         // Underground: `Background_1` is the surface transition row, `Background_2`
         // the tiled dirt backdrop (`_drawBackground_backTexture[0]/[1]`).
@@ -3514,6 +3516,13 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_327",
     "Glow_334",
     "Glow_335",
+    // The animated 347 wall's glitter overlay (`WallDrawing.cs:150-154`,
+    // `TextureAssets.GlowMask[361]`).
+    "Glow_361",
+    // The ash-tree (634) nature glowmask pair (`TileDrawing.cs:8150-8153`,
+    // `:8198-8201`, `:8246-8249`, `GlowMask[316]/[317]`).
+    "Glow_316",
+    "Glow_317",
     // W4-g35 entity glow consumers: the NPC `Main.DrawNPC` arms
     // (`npc_glow.rs` census, `Main.cs:23406-26297`), the projectile
     // `proj.glowMask` overlay (`Main.cs:34855-34942`, the
@@ -3797,6 +3806,9 @@ pub struct TypeTex {
 #[derive(Clone, Debug)]
 pub struct WallTex {
     pub sheet: String,
+    /// The wall sheet rect, for the animated `+ Main.wallFrame[wall] * 180`
+    /// source rows (`WallDrawing.cs:119-126`).
+    pub rect: tr_render::SheetRect,
     /// `Framing.wallFrameLookup` cells: `row * 13 + col`. Each entry is the 32x32
     /// sprite `WallDrawing.DrawWalls` draws 8 px up/left of the cell.
     /// `None` when the sheet has no such cell.
@@ -6100,6 +6112,7 @@ atlas.sheet("NPC_442").copied(),
             if let Some(slot) = me.walls.get_mut(wall as usize) {
                 *slot = Some(WallTex {
                     sheet: name,
+                    rect,
                     frames,
                 });
             }
@@ -6530,12 +6543,26 @@ atlas.sheet("NPC_442").copied(),
     ///
     /// Wall sheets use 36 px cells with the 16x16 art inset by 8 px, and cells are
     /// addressed by column/row rather than by pixel offset (`Framing.wallFrameLookup`).
-    pub fn wall_tex(&self, wall: u16, col: u8, row: u8) -> Option<FrameTex> {
+    pub fn wall_tex(&self, wall: u16, col: u8, row: u8, frame: i32) -> Option<FrameTex> {
         let wt = self.walls.get(wall as usize)?.as_ref()?;
         if col as usize >= WALL_COLS || row as usize >= WALL_ROWS {
             return None;
         }
-        wt.frames[row as usize * WALL_COLS + col as usize]
+        if frame == 0 {
+            return wt.frames[row as usize * WALL_COLS + col as usize];
+        }
+        // `WallDrawing.cs:120`: `sourceRectangle.Y = wallFrameY() +
+        // Main.wallFrame[wall] * 180`. Animated sheets stack the 5-row 180 px
+        // cell block; anything past the sheet returns None.
+        let fx = col as i16 * 36;
+        let fy = row as i16 * 36 + frame as i16 * 180;
+        if fy < 0 || fx as u32 + 32 > wt.rect.width || fy as u32 + 32 > wt.rect.height {
+            return None;
+        }
+        Some(FrameTex {
+            uv: uv_rect(&wt.rect, self.atlas_size, fx as i32, fy as i32, 32, 32),
+            opaque: false,
+        })
     }
 }
 

@@ -106,7 +106,9 @@ pub(crate) fn draw_wof(
     // The wall NPC itself (the body's X/direction/spriteDirection reads,
     // `:38416-38425`). The sim's mirror carries the index; the pool scan
     // finds the slot (the compacting pool's index IS the mirror's).
-    let Some(wall) = ctx.npcs.iter().find(|n| n.kind == NpcKind::WallOfFlesh && n.hp > 0) else {
+    // R-34: the C# gates on `active` (`Main.cs:38392`); the port has no
+    // `active` field, so `hp > -1` keeps the death-animation frames alive.
+    let Some(wall) = ctx.npcs.iter().find(|n| n.kind == NpcKind::WallOfFlesh && n.hp > -1) else {
         return 0;
     };
     let mut quads = 0;
@@ -118,7 +120,7 @@ pub(crate) fn draw_wof(
     }
     // `:38390-38396` — the Hungry ropes (every live aiStyle-29 slot).
     for n in ctx.npcs {
-        if n.hp > 0 && n.kind.ai_style() == 29 {
+        if n.hp > -1 && n.kind.ai_style() == 29 {
             quads += draw_rope_to_the_hungry(r, sheets, ctx, wall, n, light, style, anim_time, camera, zoom, screen);
         }
     }
