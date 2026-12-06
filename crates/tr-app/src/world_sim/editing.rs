@@ -9090,6 +9090,12 @@ fn item_use_visuals_tick(app: &mut App) {
                 frost_burn: p.frost_burn,
                 magma_stone: p.magma_stone,
                 melee: def.melee,
+                // F8-5 — the C# melee-dust gate reads
+                // `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic`
+                // (`:44918`/`:44925`/`:45017`); the generated ItemDef does not
+                // carry the two flags, so the item censuses feed them.
+                no_melee: crate::item::no_melee(held.kind),
+                no_use_graphic: crate::item::no_use_graphic(held.kind),
             };
             // `:44756-44795` — the dust-only PRE arms, before the gore lane's
             // 65/3065 arms (the module doc's source order).

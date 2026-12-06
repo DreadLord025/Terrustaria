@@ -3091,19 +3091,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if let Some(burst) = p.take_splash_dust() {
                 crate::player_dust::drain_splash_dust(app, burst);
             }
-            // W4-g66 gap-fill — the wall-cling dust (`Player.cs:26758-26766`,
-            // `WallClimbMovement`/`WallslideMovement` `:21607-21840`): the
-            // type-31 puff sits between the dash burst and DoubleJumpVisuals
-            // in the C# call order, same `UpdatePlayers` stream.
-            if let Some(burst) = p.take_wall_dust() {
-                crate::player_trail_dust::drain_wall_dust(app, burst);
-            }
-            // W4-g66 — `DoubleJumpVisuals` (`Player.cs:26767`, `:21892-22021`):
-            // the per-tick performing-jump trail follows the dash burst in
-            // the C# call order, on the same `UpdatePlayers` stream.
-            if let Some(burst) = p.take_double_jump_dust() {
-                crate::player_trail_dust::drain_double_jump_visuals(app, burst);
-            }
             // W4-g66 — `WingAirVisuals` (`Player.cs:26817`, `:30750-31013`):
             // the flag19 flying tick's per-wing rolls, snapshotted BEFORE
             // `WingMovement` shaped the velocity.
@@ -3143,16 +3130,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             }
             // W4-g66 — the wing-glide dust (`Player.cs:27040-27315`): the
             // jump-held falling arm's per-wing rolls; the frame machines ran
-            // in the tick (`wing_glide_frames`).
-            if let Some(burst) = p.take_wing_glide_dust() {
-                crate::player_wing_dust::drain_wing_glide(app, burst);
-            }
+            // in the tick (`wing_glide_frames`). F8-2/F8-3/F8-4: f3's
+            // `player_dust::drain_wing_glide` above is the single consumer
+            // (the g66 copy here was dead — the f3 call had already taken the
+            // snapshot). The wings-4 Item13 cadence stays in the tick.
             // W4-g66 — `FloorVisuals` → `MakeFloorDust` (`Player.cs:28271`,
             // `:23790-24043`): the landing burst / running puffs after the
             // movement block, before `PlayerFrame`'s draws (`:28286`). The
-            // landing Item177 cue rides inside the drain, before the loop.
+            // landing Item177 cue drains separately above; F8-2 keeps f3's
+            // drain (integer half) as the single floor consumer.
             if let Some(burst) = p.take_floor_dust() {
-                crate::player_trail_dust::drain_floor_dust(app, burst);
+                crate::player_dust::drain_floor_dust(app, burst);
             }
             // W4-g66 — `PlayerFrame`'s walking-effect rolls
             // (`Player.cs:35996-36136`): inside `PlayerFrame` (`:28286`),
@@ -3164,7 +3152,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // (`Player.cs:36164-36198`): the mount animator runs after the
             // walking block, same `UpdatePlayers` stream.
             if let Some(burst) = p.take_rudolph_trail() {
-                crate::player_trail_dust::drain_rudolph_trail(app, burst);
+                crate::player_wing_dust::drain_rudolph_trail(app, burst);
             }
             // S1-E-21f — the liquid entry/exit splash: case 19's playing
             // guard refuses BEFORE the one pitch draw
@@ -3180,13 +3168,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             }
             // W4-f3 — the floor dust (`Player.cs:23790-24043`, `MakeFloorDust`):
             // the `FloorVisuals` call (`:28271`) queues the floor-tile snapshot;
-            // the drain replays the per-iteration gate rolls + the NewDust chain
-            // on the `UpdatePlayers` stream (the shimmer orchestrator + Item177
-            // cue are cited seams). It drains AFTER the splash sound (`:28271`
-            // follows `:27783`), the e1 execution order.
-            if let Some(burst) = p.take_floor_dust() {
-                crate::player_dust::drain_floor_dust(app, burst);
-            }
+            // F8-2 moved the single consumer up to the g66 slot (before the
+            // `PlayerFrame` walking effects), and it now runs f3's drain (the
+            // integer-half form). The shimmer orchestrator + Item177 cue are
+            // cited seams; the landing cue drains separately above.
             // W4-e10 — the petrification transition (`Player.cs:25225-
             // 25232`, between the drown check and `UpdateManaRegen`): the
             // case-0 Dig play at the top-left (the `Next(3)` variation +

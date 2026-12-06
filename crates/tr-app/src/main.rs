@@ -761,11 +761,12 @@ mod recall_teleport;
 // (`Player.JumpMovement`, Player.cs:20818-21012) first; the tick queues the
 // box/velocity snapshot, this module replays on the `UpdatePlayers` stream.
 mod player_dust;
-// W4-g66: the movement-trail drain lanes — the DoubleJumpVisuals and
-// floor-dust chains first. Same snapshot-then-replay convention as
-// `player_dust`.
+// W4-g66: the movement-trail drain lanes — the boot flames/walk effects
+// (`player_boot_dust`) and the WingAir/WingFrame/Rudolph drains
+// (`player_wing_dust`). Same snapshot-then-replay convention as
+// `player_dust`; the DoubleJumpVisuals/floor chains live in `player_dust`
+// (F8-2 removed the dead `player_trail_dust` duplicate module).
 mod player_boot_dust;
-mod player_trail_dust;
 mod player_wing_dust;
 // W4-g89f: the Rod of Discord 1326 / Rod of Harmony 5335 use path —
 // ItemCheck_UseTeleportRod (Player.cs:45476-45534) + the chaos-state tax.
