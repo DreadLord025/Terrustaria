@@ -21,12 +21,16 @@
 //!   `Main.cs:28499-28669`). The coil items have NO `createTile`
 //!   (`Item.cs:12697-12711`/`:27730-27743`/`:28530-28558`), so the chain of
 //!   rope links trailing the thrown coil IS the placement preview.
-//!   UNWIRED draw half (the g82b draw lane's): `draw_with_hand`
-//!   (`projectile.rs`) must call [`draw_coil_chain`] gated on [`is_coil`]
-//!   INSTEAD of the generic sprite light tint (each link carries its own
-//!   `Lighting.GetColor`), and the `Chain16`/`Chain38`/`Chain39`/
-//!   `Chains_4..7` sheets must join the `assets.rs` static list (the
-//!   `FishingLine` precedent). The contract is documented in
+//!   WIRED: `draw_with_hand` (`projectile.rs`) calls [`draw_coil_chain`]
+//!   gated on [`is_coil`] AHEAD of the generic sprite emit (each link
+//!   carries its own `Lighting.GetColor`; the coil's own sprite still
+//!   takes the generic path — the C# chain arms are one branch of a
+//!   non-returning if/else chain, `Main.cs:28381-28669`), and the
+//!   `Chain16`/`Chain38`/`Chain39`/`Chains_4..7` sheets sit in the
+//!   `assets.rs` static list (the `FishingLine` precedent). The call was
+//!   landed in `2e9019c5b`, dropped by the `dd56e879f` lossless-union
+//!   merge and restored by F7-1 (`f7_1_draw_with_hand_calls_the_coil_chain`
+//!   pins it from the source text). The contract is documented in
 //!   docs/ANALYSIS.md "The rope-coil lane extras (W4-d4 union)".
 //!
 //! The usability walk (`Player.PlaceThing_Tiles_CheckRopeUsability`,
@@ -408,7 +412,6 @@ pub(crate) struct CoilLink {
 /// * 505 → `Chains[4 + i%2]` = `Chains_4`/`Chains_5` — indices 0/1.
 /// * 506 → `Chains[6 + i%2]` = `Chains_6`/`Chains_7` — indices 0/1.
 /// The asset names the wiring step adds to the `assets.rs` static list.
-#[allow(dead_code)] // the draw wiring (g82b) resolves the names
 pub(crate) fn coil_chain_sheets(kind: u16) -> &'static [&'static str] {
     match kind {
         VINE_ROPE_COIL => &["Chain38", "Chain39"],
@@ -484,9 +487,8 @@ pub(crate) fn coil_chain_segments(p: &Projectile) -> Vec<CoilLink> {
 /// `Lighting.GetColor((int)x/16, (int)(y/16f))` at the LINK's position
 /// (not the coil's). `sheet_uv` resolves the packed sheet by name (the
 /// wiring step's `assets.rs` addition); returns the quad count.
-/// UNWIRED — the g82b draw lane calls it from `draw_with_hand` (module
-/// doc); the witnesses exercise the geometry, not the emit.
-#[allow(dead_code)] // the draw wiring (g82b) consumes the emit half
+/// WIRED — `Projectile::draw_with_hand` calls it ahead of the sprite emit
+/// (the F7-1 restore of the `2e9019c5b` call the `dd56e879f` merge dropped).
 pub(crate) fn draw_coil_chain(
     p: &Projectile,
     r: &mut tr_render::SpriteRenderer,
@@ -1109,5 +1111,46 @@ mod tests {
         // And an UNPLACED coil (ai1 == 0) refunds the coil item itself —
         // the throw that never lands costs nothing.
         assert_eq!(coil_death_drop(171, 0.0), Some((985, 1)));
+    }
+
+    // F7-1 — the merge-loss regression guard (two verifiers): the
+    // `draw_coil_chain` call landed in `2e9019c5b` and the `dd56e879f`
+    // "lossless union" merge dropped it, leaving the preview undrawn.
+    // `SpriteRenderer` needs a GPU handle, so the emit is pinned from the
+    // SOURCE TEXT (the `projectile.rs` dispatch-census precedent): the
+    // call must sit in `draw_with_hand`, gated on `is_coil`, AHEAD of the
+    // generic sprite emit (`Main.cs:28499-28669` draws the chain, then the
+    // generic emit at `:30136` still runs — the C# arm never returns).
+    #[test]
+    fn f7_1_draw_with_hand_calls_the_coil_chain() {
+        let src = include_str!("projectile.rs").replace("\r\n", "\n");
+        let start = src.find("pub fn draw_with_hand(").expect("the draw entry");
+        let body = &src[start..];
+        let end = body
+            .find("/// `Main.DrawProj_LightsBane`")
+            .expect("the next item after draw_with_hand");
+        let body = &body[..end];
+        let gate = body
+            .find("if crate::projectile_rope_coil::is_coil(self.kind) {")
+            .expect("the is_coil gate (F7-1)");
+        let call = body
+            .find("crate::projectile_rope_coil::draw_coil_chain(")
+            .expect("the draw_coil_chain call (F7-1 restore)");
+        assert!(gate < call, "the call must sit inside the is_coil gate");
+        let args_end = call
+            + body[call..]
+                .find(");")
+                .expect("the call's closing paren");
+        assert!(
+            body[call..args_end].contains("|name| lookups.coil_chain_uv(name)"),
+            "the chain sheets must resolve through Lookups::coil_chain_uv"
+        );
+        let emit = body
+            .find("lookups.proj_frame(self.kind")
+            .expect("the generic sprite emit");
+        assert!(
+            call < emit,
+            "the chain draws AHEAD of the generic sprite emit (:30136)"
+        );
     }
 }
