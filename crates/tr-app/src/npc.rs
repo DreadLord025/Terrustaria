@@ -10137,6 +10137,7 @@ impl Npc {
     /// stat ladder's reset value (`NPC.cs:53013-53022` resets `defense` to
     /// `defDefense` every tick, so the ladder must start from the kind row,
     /// not last tick's override).
+    #[deny(unreachable_patterns)]
     pub fn base_defense(&self) -> i32 {
         if self.kind == NpcKind::Slime {
             return self.slime.stats().defense;
@@ -10254,26 +10255,6 @@ impl Npc {
             NpcKind::SolarCrawltipedeTail => 0,
             NpcKind::StardustWormHead => 10,
             NpcKind::SolarSpearman => 28,
-            NpcKind::SolarCrawltipedeHead => 1000,
-            NpcKind::SolarCrawltipedeBody => 1000,
-            NpcKind::SolarCrawltipedeTail => 0,
-            NpcKind::StardustWormHead => 10,
-            NpcKind::SolarSpearman => 28,
-            NpcKind::SolarCrawltipedeHead => 1000,
-            NpcKind::SolarCrawltipedeBody => 1000,
-            NpcKind::SolarCrawltipedeTail => 0,
-            NpcKind::StardustWormHead => 10,
-            NpcKind::SolarSpearman => 28,
-            NpcKind::SolarCrawltipedeHead => 1000,
-            NpcKind::SolarCrawltipedeBody => 1000,
-            NpcKind::SolarCrawltipedeTail => 0,
-            NpcKind::StardustWormHead => 10,
-            NpcKind::SolarSpearman => 28,
-            NpcKind::SolarCrawltipedeHead => 1000,
-            NpcKind::SolarCrawltipedeBody => 1000,
-            NpcKind::SolarCrawltipedeTail => 0,
-            NpcKind::StardustWormHead => 10,
-            NpcKind::SolarSpearman => 28,
             NpcKind::SolarSelenian => 30,
             NpcKind::NebulaFloater => 20,
             NpcKind::BrainSuckler => 34,
@@ -10281,9 +10262,6 @@ impl Npc {
             NpcKind::VortexHunter => 44,
             NpcKind::VortexAlien => 20,
             NpcKind::VortexHeadcrab => 6,
-            NpcKind::NebulaFloater => 20,
-            NpcKind::BrainSuckler => 34,
-            NpcKind::Predictor => 30,
             NpcKind::MoonLordHead => 50,
             NpcKind::MoonLordHand => 40,
             NpcKind::MoonLordCore => 70,
@@ -10355,7 +10333,8 @@ impl Npc {
             | NpcKind::WyvernBody2
             | NpcKind::WyvernBody3
             | NpcKind::WyvernTail => 20,
-            NpcKind::Guide => 15,
+            // `NPC.cs:9057`: the Guide's defense is 30, not the town 15.
+            NpcKind::Guide => 30,
             // `SetDefaults` case 17: defense 15.
             NpcKind::Merchant => 15,
             NpcKind::Dryad => 15,
@@ -10422,13 +10401,9 @@ impl Npc {
             NpcKind::LeechTail => 10,
             // `NPC.cs:8709` (the eye defense 12; the AI zeroes it in the
             // final phase) / `:8721` (the servant 0).
-            NpcKind::EyeOfCthulhu => 12,
             NpcKind::ServantOfCthulhu => 0,
             // `SetDefaults` case 471: defense 26; the frost trio: 20/26/22.
             NpcKind::GoblinSummoner => 26,
-            NpcKind::SnowmanGangsta => 20,
-            NpcKind::SnowBalla => 26,
-            NpcKind::MysterySnowman => 22,
             // The Pumpkin Moon family (`S1-F-13b`): the 305-314 group's five
             // pair rows (`NPC.cs:12929-12977` — 18/14/16/14/26), 315 40
             // (`:12978`), 326 32 (`:13129`), 327 40 (`:13142`), 325 34
@@ -10683,7 +10658,6 @@ impl Npc {
             NpcKind::BoneLee => 42,
             NpcKind::GiantCursedSkull => 20,
             NpcKind::Paladin => 50,
-            NpcKind::SkeletonSniper => 28,
             // W4-d38 b1 — SetDefaults defense rows.
             NpcKind::RaggedCaster => 20,
             NpcKind::RaggedCasterOpenCoat => 28,
@@ -10815,7 +10789,6 @@ impl Npc {
             NpcKind::SandsharkCrimson => 22,
             NpcKind::SandsharkHallow => 26,
             // E8 merge: the c10 12-critter defense tail dropped (d40/c8's rows).
-            NpcKind::Slime => unreachable!(),
             _ => 0,
         }
     }
@@ -10823,6 +10796,7 @@ impl Npc {
     /// `NPC.value` in copper — `NPCLoot_DropMoney`'s base
     /// (blue `NPC.cs:8576` 25, demon eye 75, Wandering Eye 500, zombie 60,
     /// King Slime 10000).
+    #[deny(unreachable_patterns)]
     pub fn value(&self) -> f32 {
         if self.kind == NpcKind::Slime {
             return self.slime.stats().value;
@@ -10833,59 +10807,17 @@ impl Npc {
             NpcKind::EmpressOfLight => 250_000.0,
             // `NPC.cs:14130`: the core alone carries a value (1 platinum
             // = 1000000 copper); the parts are value 0.
-            NpcKind::VortexHunter => 1200.0,
-            NpcKind::NebulaFloater => 400.0,
-            NpcKind::DD2LanePortal => 0.0,
-            NpcKind::VortexAlien => 400.0,
-            NpcKind::VortexHeadcrab => 100.0,
-            NpcKind::StardustSpiderBig => 900.0,
-            NpcKind::StardustSpiderSmall => 30.0,
-            NpcKind::StardustSoldier => 900.0,
-            NpcKind::SolarDrakomire => 700.0,
-            NpcKind::SolarDrakomireRider => 700.0,
-            NpcKind::SolarSroller => 700.0,
-            NpcKind::SolarCorite => 800.0,
-            NpcKind::SolarSelenian => 900.0,
-            NpcKind::SolarCrawltipedeHead => 700.0,
-            NpcKind::SolarCrawltipedeBody => 30.0,
-            NpcKind::SolarCrawltipedeTail => 30.0,
-            NpcKind::StardustWormHead => 700.0,
-            NpcKind::SolarSpearman => 900.0,
-            NpcKind::SolarCrawltipedeHead => 700.0,
-            NpcKind::SolarCrawltipedeBody => 30.0,
-            NpcKind::SolarCrawltipedeTail => 30.0,
-            NpcKind::StardustWormHead => 700.0,
-            NpcKind::SolarSpearman => 900.0,
-            NpcKind::SolarCrawltipedeHead => 700.0,
-            NpcKind::SolarCrawltipedeBody => 30.0,
-            NpcKind::SolarCrawltipedeTail => 30.0,
-            NpcKind::StardustWormHead => 700.0,
-            NpcKind::SolarSpearman => 900.0,
-            NpcKind::SolarCrawltipedeHead => 700.0,
-            NpcKind::SolarCrawltipedeBody => 30.0,
-            NpcKind::SolarCrawltipedeTail => 30.0,
-            NpcKind::StardustWormHead => 700.0,
-            NpcKind::SolarSpearman => 900.0,
-            NpcKind::SolarCrawltipedeHead => 700.0,
-            NpcKind::SolarCrawltipedeBody => 30.0,
-            NpcKind::SolarCrawltipedeTail => 30.0,
-            NpcKind::StardustWormHead => 700.0,
-            NpcKind::SolarSpearman => 900.0,
-            NpcKind::SolarCrawltipedeHead => 700.0,
-            NpcKind::SolarCrawltipedeBody => 30.0,
-            NpcKind::SolarCrawltipedeTail => 30.0,
-            NpcKind::StardustWormHead => 700.0,
-            NpcKind::SolarSpearman => 900.0,
-            NpcKind::VortexTower => 0.0,
-            // The lane gate: value 0 (`NPC.cs`'s case 549).
-            NpcKind::DD2LanePortal => 0.0,
-            NpcKind::BrainSuckler => 60.0,
-            NpcKind::Predictor => 900.0,
             NpcKind::MoonLordCore => 1_000_000.0,
             NpcKind::MoonLordHead
             | NpcKind::MoonLordHand
             | NpcKind::MoonLordFreeEye
             | NpcKind::MoonLordLeechBlob => 0.0,
+            // The Celestial-pillar mobs write no `value` row: the
+            // `SetDefaults` head default 0f (`NPC.cs:8544`; 402 is an
+            // explicit `value = 0f` at `:15019`, the 405-429 and 518
+            // blocks set none). They fall through to `_ => 0.0`. The old
+            // arms here were a merge pile with the SolarCrawltipede /
+            // StardustWormHead / SolarSpearman groups repeated six times.
             NpcKind::DemonEye => 75.0,
             NpcKind::WanderingEye => 500.0,
             // `:17461`'s buyPrice(0, 5) = 5 gold = 50000 copper.
@@ -10898,16 +10830,17 @@ impl Npc {
             NpcKind::Zombie => 60.0,
             // `SetDefaults` case 21: value 100; case 44: 200; case 49: 60.
             NpcKind::Skeleton => 100.0,
-            NpcKind::UndeadMiner => 200.0,
-            NpcKind::CaveBat => 60.0,
-            // `SetDefaults` case 51: value 80; case 60: 120; case 66: 300.
+            // `NPC.cs:9319`/`:9385`/`:9636`/`:8746`/`:9075`.
+            NpcKind::UndeadMiner => 250.0,
+            NpcKind::CaveBat => 90.0,
+            // `SetDefaults` case 51: value 80; case 60: 120; case 66: 1000.
             NpcKind::JungleBat => 80.0,
             NpcKind::Hellbat => 120.0,
-            NpcKind::VoodooDemon => 300.0,
-            // `SetDefaults` case 6: value 150; case 42: 200; case 23: 250.
-            NpcKind::EaterOfSouls => 150.0,
+            NpcKind::VoodooDemon => 1000.0,
+            // `NPC.cs:8746`/`:9075`: 90 and 80.
+            NpcKind::EaterOfSouls => 90.0,
             NpcKind::Hornet => 200.0,
-            NpcKind::MeteorHead => 250.0,
+            NpcKind::MeteorHead => 80.0,
             // The casters: `SetDefaults` value 200/5000/140/350.
             // `NPC.cs`'s cases 26 (100) / 27+111 (200) / 28 (150) / 29 (200)
             // / 471 (5000).
@@ -10982,21 +10915,9 @@ impl Npc {
             | NpcKind::SolarTower => 0.0,
             // Lunatic Cultist (439): value 100000f (`NPC.cs:14226`). S1-D-3b.
             NpcKind::AncientCultist => 100000.0,
-            NpcKind::VortexTower => 0.0, // the C# value = 0 for the pillars
-            NpcKind::DD2LanePortal => 0.0,
-            // The Moon Lord family's kb: 0 across the parts (`NPC.cs` rows).
-            NpcKind::MoonLordHead
-            | NpcKind::MoonLordHand
-            | NpcKind::MoonLordCore
-            | NpcKind::MoonLordFreeEye
-            | NpcKind::MoonLordLeechBlob => 0.0,
-            // The shards' kb: 0.3/0.4/0.03/0.2/0.4/0.6 (`NPC.cs`'s rows).
-            NpcKind::StardustCellBig => 0.3,
-            NpcKind::StardustCellSmall => 0.4,
-            NpcKind::StardustJellyfishBig => 0.03,
-            NpcKind::NebulaBeast => 0.2,
-            NpcKind::VortexRifleman => 0.4,
-            NpcKind::VortexSoldier => 0.6,
+            // The shards' knockBackResist (0.3/0.4/0.03/0.2/0.4/0.6,
+            // `NPC.cs:9525-9551`) is the kb table, not a coin value; the
+            // old arms here misread it as copper. They fall to 0.
             // The pirates: 700/1000/1000/1500/50000 (`NPC.cs`'s cases 212-216).
             NpcKind::PirateDeckhand => 700.0,
             NpcKind::PirateCaptainsMate => 1000.0,
@@ -11010,8 +10931,6 @@ impl Npc {
             | NpcKind::GolemFistLeft
             | NpcKind::GolemFistRight
             | NpcKind::GolemHeadFree => 0.0,
-            // The frost trio: value 400.
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => 400.0,
             NpcKind::Tim => 5000.0,
             NpcKind::DarkCaster => 140.0,
             NpcKind::FireImp => 350.0,
@@ -11109,8 +11028,7 @@ impl Npc {
             // The hungry/leech rows carry no value line (119 neither,
             // `NPC.cs:10437-10452`).
             NpcKind::Hungry | NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => 0.0,
-            // `NPC.cs:8713` (the eye value 30000); the servant has no row.
-            NpcKind::EyeOfCthulhu => 30_000.0,
+            // The servant has no value row (`NPC.cs:8713`).
             NpcKind::ServantOfCthulhu => 0.0,
             // The Pumpkin Moon family (`S1-F-13b`): the 305-314 group's
             // 1200 (`NPC.cs:12929-12977`), 315 10000 (`:12978`), 326 2000
@@ -56492,5 +56410,73 @@ mod w3_arch_wiring_tests {
         n.hp = n.max_hp;
         n.apply_scale_stats(&master, None);
         assert_eq!(n.difficulty, crate::npc_scaling::MASTER);
+    }
+}
+
+
+#[cfg(test)]
+mod w5_npc_stats_tests {
+    use super::*;
+
+    fn bare(kind: NpcKind) -> Npc {
+        Npc::new(kind, 0.0, 0.0, 1, 0.0)
+    }
+
+    /// F-1 — the early enemies' `NPC.value` coin bases (`NPC.cs:9319/9385/
+    /// 9636/8746/9075`). WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_early_enemy_coin_values_match_csharp() {
+        for (kind, want) in [
+            (NpcKind::UndeadMiner, 250.0),
+            (NpcKind::CaveBat, 90.0),
+            (NpcKind::VoodooDemon, 1000.0),
+            (NpcKind::EaterOfSouls, 90.0),
+            (NpcKind::MeteorHead, 80.0),
+        ] {
+            assert_eq!(bare(kind).value(), want, "{kind:?} NPC.value (copper)");
+        }
+    }
+
+    /// F-2/F-3 — the Celestial-pillar mobs write no `value` row and the
+    /// shards' entries were knockBackResist, not copper (`NPC.cs:8544`,
+    /// `:15019`, `:9525-9551`). WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_pillar_and_shard_values_are_zero() {
+        for kind in [
+            NpcKind::VortexHunter,
+            NpcKind::NebulaFloater,
+            NpcKind::VortexAlien,
+            NpcKind::VortexHeadcrab,
+            NpcKind::StardustSpiderBig,
+            NpcKind::StardustSpiderSmall,
+            NpcKind::StardustSoldier,
+            NpcKind::SolarDrakomire,
+            NpcKind::SolarDrakomireRider,
+            NpcKind::SolarSroller,
+            NpcKind::SolarCorite,
+            NpcKind::SolarSelenian,
+            NpcKind::SolarCrawltipedeHead,
+            NpcKind::SolarCrawltipedeBody,
+            NpcKind::SolarCrawltipedeTail,
+            NpcKind::StardustWormHead,
+            NpcKind::SolarSpearman,
+            NpcKind::NebulaBeast,
+            NpcKind::BrainSuckler,
+            NpcKind::Predictor,
+            NpcKind::StardustCellBig,
+            NpcKind::StardustCellSmall,
+            NpcKind::StardustJellyfishBig,
+            NpcKind::VortexRifleman,
+            NpcKind::VortexSoldier,
+        ] {
+            assert_eq!(bare(kind).value(), 0.0, "{kind:?} has no value row");
+        }
+    }
+
+    /// F-8 — the Guide is defense 30 (`NPC.cs:9057`), not the town 15.
+    /// WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_guide_defense_is_30() {
+        assert_eq!(bare(NpcKind::Guide).base_defense(), 30);
     }
 }

@@ -169,1211 +169,554 @@ impl Default for NpcBuffs {
     }
 }
 
-/// `NPCID.Sets.ShimmerImmunity` (`NPCID.cs:10467`) — the verbatim id list
-/// (`CreateBoolSet` default-false, the listed ids TRUE). The buff-353
-/// immune flag (`NPC.cs:17838`) reads it; the ShimmerGun's NPC contact
-/// (`Projectile.cs:29039`) and the shimmer wet contact
-/// (`NPC.cs:93073`) both ride `AddBuff`'s immune guard.
-/// RETIRE KEEP-ONE (research/330 §5a): W4-c9's `shimmer_immune(cs_id)`
-/// (`2042d77f1`, 3 h earlier) ports the SAME :17838 write with the
-/// set-exact range-compressed predicate — c9 WINS first-claim; this
-/// const + the `for_kind` write below DROP at merge (the S1–S3 hunks),
-/// the set-gate witness folds onto c9's fn. f47's flag READS compose
-/// with either writer unchanged.
-const SHIMMER_IMMUNITY: &[u16] = &[
-    637, 638, 656, 670, 684, 678, 679, 680, 681, 682, 683, 356, 669, 676, 244, 677, 594, 667,
-    662, 5, 115, 116, 139, 245, 247, 248, 246, 249, 344, 325, 50, 535, 657, 658, 659, 660, 668,
-    25, 30, 33, 70, 72, 665, 666, 112, 516, 517, 518, 519, 520, 521, 522, 523, 381, 382, 383,
-    384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 399, 400, 401,
-    402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417, 418, 419,
-    420, 421, 423, 424, 425, 426, 427, 428, 429, 548, 549, 551, 552, 553, 554, 555, 556, 557,
-    558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575,
-    576, 577, 578,
-];
-
-/// The roster's slice of `NPCID.Sets.DebuffImmunitySets` (`NPCID.cs:6075+`):
-/// the `SpecificallyImmuneTo` data of each ported kind. DemonEye (2,
-/// `NPCID.cs:6085`), Zombie (3, `NPCID.cs:6086`) and WanderingEye (133,
-/// `NPCID.cs:6905`) have null entries — no immunity, like the C# else-branch
-/// (`NPC.cs:17826-17832`). The slime variants all share type 1.
-/// `ImmuneToAllBuffsThatAreNotWhips` rows (the Poltergeist 330, the Force
-/// Bubble 384, the saucer family 392-395) have no slot field here — this
-/// table carries `SpecificallyImmuneTo` only, so those kinds ride `&[]`
-/// (the port's documented gap, see the family arms below).
-/// `ImmuneToWhips` rides [`whip_immune`] separately.
+/// The roster's slice of `NPCID.Sets.DebuffImmunitySets` (`NPCID.cs:6075+`)
+/// — each ported kind's `SpecificallyImmuneTo` list, keyed on the C#
+/// `NPC.type` (the [`crate::npc::NpcKind::cs_id`] / WIRE_IDS mapping).
+/// Kinds with a null or absent `DebuffImmunitySets` entry answer `&[]`, like
+/// the C# else-branch (`NPC.cs:17823-17828`). The
+/// `ImmuneToAllBuffsThatAreNotWhips` rows are modelled separately by
+/// [`immune_to_all_buffs_that_are_not_whips`] and `ImmuneToWhips` by
+/// [`whip_immune`] — both applied by `NpcBuffs::for_kind` in the C#
+/// `ApplyToNPC` order. This table used to be a merge pile with dozens of
+/// unreachable duplicate arms (the first arm silently won); it is now one
+/// live arm per immunity set, regenerated from the C# dictionary.
 fn debuff_immune_ids(kind: NpcKind) -> &'static [i32] {
     match kind {
-        // `{ 1, SpecificallyImmuneTo: [20] }` (`NPCID.cs:6079-6084`).
-        NpcKind::Slime => &[20],
-        // King Slime: `{ 50, [20, 31] }` (`NPCID.cs:6386-6392`).
-        // The Guide: no immunities (the town NPCs have no data rows).
-        NpcKind::Guide => &[],
-        NpcKind::Merchant => &[],
-        NpcKind::Dryad => &[],
-        NpcKind::Nurse => &[],
-        NpcKind::ArmsDealer => &[],
-        NpcKind::Demolitionist => &[],
-        NpcKind::Painter => &[],
-        NpcKind::WitchDoctor => &[],
-        NpcKind::Clothier => &[],
-        // `NPCID.cs:8247-8253`: the Travelling Merchant's `SpecificallyImmuneTo`
-        // row — the Confused debuff (31).
-        NpcKind::TravellingMerchant => &[31],
-        // `NPCID.cs:8254-8259` and `:8303-8308`: the Angler's and the
-        // Sleeping Angler's `SpecificallyImmuneTo` row — the Confused
-        // debuff (31).
-        NpcKind::Angler => &[31],
-        NpcKind::SleepingAngler => &[31],
-        // `NPCID.cs:8254-8308` has no `DebuffImmunitySets` row for 106/
-        // 108/123/124 — the same empty row as the rest of the town set.
-        NpcKind::Wizard => &[],
-        NpcKind::BoundWizard => &[],
-        NpcKind::Mechanic => &[],
-        NpcKind::BoundMechanic => &[],
-        // `NPCID.cs:8143-8148`/`:8604-8610`: the Stylist's, the webbed
-        // Stylist's and the Tax Collector's `SpecificallyImmuneTo` rows —
-        // the Confused debuff (31).
-        NpcKind::Stylist => &[31],
-        NpcKind::WebbedStylist => &[31],
-        NpcKind::TaxCollector => &[31],
-        // `NPCID.cs:6080-6089`: the Golfer's and the sleeping Golfer's
-        // `SpecificallyImmuneTo` rows — the Confused debuff (31).
-        NpcKind::Golfer => &[31],
-        NpcKind::SleepingGolfer => &[31],
-        // `NPCID.cs`'s DebuffImmunitySets has no row for 633/663.
-        NpcKind::Zoologist => &[],
-        NpcKind::Princess => &[],
-        // `NPCID.cs`'s DebuffImmunitySets has no row for 207/208.
-        NpcKind::DyeTrader => &[],
-        NpcKind::PartyGirl => &[],
-        NpcKind::EyeOfCthulhu => &[],
-        NpcKind::QueenBee => &[],
-        NpcKind::SkeletronHead => &[],
-        NpcKind::WallOfFlesh => &[],
-        NpcKind::TheDestroyer => &[],
-        // 135/136/139 have no DebuffImmunitySets rows (`NPCID.cs:6075+`).
-        NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail | NpcKind::Probe => &[],
-        NpcKind::SkeletronPrime => &[],
-        NpcKind::Retinazer => &[],
-        NpcKind::Spazmatism => &[],
-        NpcKind::Plantera => &[],
-        // The Plantera minions (S1-D-3-wire-plantera-minions): no
-        // `NPCID.Sets.SpecificallyImmuneTo` rows exist for 261/263/264/265
-        // (`ID/NPCID.cs` - the four ids have no Sets entries at all).
-        NpcKind::FungiSpore | NpcKind::PlanterasHook | NpcKind::PlanterasTentacle | NpcKind::Spore => &[],
-        NpcKind::BrainOfCthulhu => &[],
-        NpcKind::Creeper => &[],
-        NpcKind::GoblinPeon => &[],
-        NpcKind::GoblinThief => &[],
-        NpcKind::GoblinWarrior => &[],
-        NpcKind::GoblinArcher => &[],
-        NpcKind::BoundGoblin => &[],
-        NpcKind::GoblinTinkerer => &[],
-        // W4-g4 P9 — the skeleton family's rows (`NPCID.cs:6207-6212`/
-        // `:6357-6362`): Skeleton 21 and UndeadMiner 44 are [20] (the
-        // derived 30/375 ride `for_kind`); the cave bat 49 has no row.
-        // The old "no immunity data rows" fold was wrong.
-        NpcKind::Skeleton | NpcKind::UndeadMiner => &[20],
-        NpcKind::CaveBat => &[],
-        NpcKind::JungleBat | NpcKind::Hellbat | NpcKind::VoodooDemon => &[],
-        // The hovers: the Eater of Souls has no immunity row (the Hornet's
-        // venom-immunity rides the hornet projectile set — folded out).
-        NpcKind::EaterOfSouls | NpcKind::MeteorHead => &[],
-        NpcKind::Hornet => &[20],
-        // The volley bees: `NPCID.Sets.DebuffImmunitySets` rows 210/211
-        // — `SpecificallyImmuneTo = { 20, 31 }` (`NPCID.cs:7312-7325`).
-        NpcKind::Bee | NpcKind::BeeSmall => &[20, 31],
-        // The casters' `NPCID.Sets.DebuffImmunitySets` rows (W4-g5 RETIRE
-        // census — the base comment "no debuff-immunity rows in the data"
-        // was wrong; the rows exist): 29 {31} (`NPCID.cs:6244-6250`),
-        // 45 {20,31} (`:6364-6368`), 32 {20,31} (`:6272-6278`),
-        // 24 {24,31,323} (`:6227-6233`), 533 the 14-row set (`:9085-9095`).
-        // The Fire Imp's `lavaImmune` rides the liquid system separately.
-        NpcKind::GoblinSorcerer => &[31],
-        NpcKind::Tim | NpcKind::DarkCaster => &[20, 31],
-        NpcKind::FireImp => &[24, 31, 323],
-        NpcKind::DesertDjinn => &[20, 24, 31, 39, 44, 69, 70, 395, 153, 189, 203, 204, 323, 324],
-        // The spheres: 25/30/33 each {31} (`NPCID.cs:6234-6240`/`:6251-6257`/
-        // `:6279-6285`); the 665 ChaosBallTim clone shares the 30's row
-        // (`:6258-6264`) — the R4 fold keeps ONE kind, so the {31} row
-        // covers both net ids.
-        NpcKind::ChaosBall | NpcKind::BurningSphere | NpcKind::WaterSphere => &[31],
-        // The swimmers: no debuff-immunity rows.
-        NpcKind::Goldfish | NpcKind::Piranha | NpcKind::Shark => &[],
-        // W4-c4 (the style-16 swimmers): `Sets.DebuffImmunitySets` rows
-        // 57/157/241/465/592/607/615 are `{ SpecificallyImmuneTo: [31] }`
-        // (`NPCID.cs:6075+` — On Fire! immunity, the wyvern precedent);
-        // 688/692 have NO row (the null else-branch, `NPC.cs:17822-17828`).
-        // E8 merge drops: CorruptGoldfish/BloodFeeder (d34/d37 rows
-        // above own them), Pufferfish/Orca (d43 lands later - the null
-        // else-branch already covers their absence).
-        NpcKind::Arapaima
-        | NpcKind::CrimsonGoldfish
-        | NpcKind::GoldGoldfish
-        | NpcKind::Pupfish
-        | NpcKind::Dolphin => &[31],
-        // The worms: no debuff-immunity rows.
-        NpcKind::DevourerHead
-        | NpcKind::DevourerBody
-        | NpcKind::DevourerTail
-        | NpcKind::GiantWormHead
-        | NpcKind::GiantWormBody
-        | NpcKind::GiantWormTail
-        | NpcKind::EaterOfWorldsHead
-        | NpcKind::EaterOfWorldsBody
-        | NpcKind::EaterOfWorldsTail => &[],
-        // The wyvern family: `{ 87..92, SpecificallyImmuneTo: [31] }`
-        // (`NPCID.cs:6600-6641`) — On Fire! immunity, all six kinds.
-        NpcKind::WyvernHead
-        | NpcKind::WyvernLegs
-        | NpcKind::WyvernBody
-        | NpcKind::WyvernBody2
-        | NpcKind::WyvernBody3
-        | NpcKind::WyvernTail => &[31],
-        NpcKind::KingSlime => &[20, 31],
-        // The eye and the servant: no `DebuffImmunitySets` rows.
-        NpcKind::EyeOfCthulhu | NpcKind::ServantOfCthulhu => &[],
-        // The hungry/leeches: no `DebuffImmunitySets` rows (119 neither).
-        NpcKind::Hungry | NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => &[],
-        // The goblins: the invasion four have no `DebuffImmunitySets`
-        // rows (`NPCID.cs:6241-6243`/`:6756`); W4-g4 P9 — the Summoner
-        // 471 is [31, 153] (`NPCID.cs:8767-8771`) — Confused-immune, so
-        // its P2 phase machine never sees the buff-31 latch.
-        NpcKind::GoblinThief
-        | NpcKind::GoblinWarrior
-        | NpcKind::GoblinArcher
-        | NpcKind::GoblinPeon => &[],
-        NpcKind::GoblinSummoner => &[31, 153],
-        // W4-g4 P9 — the frost trio's rows (`NPCID.cs:6970-6990`): the
-        // Gangsta 143, the Stabby 144 (the port's SnowBalla) and the
-        // Balla 145 (the port's MysterySnowman) are [20, 44, 324].
-        NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => &[20, 44, 324],
-        // The martians (`S1-F-13d` audit — `NPCID.Sets.DebuffImmunitySets`,
-        // `NPCID.cs:8338-8401`/`:8423-8428`/`:9032-9037`): the Officer 383,
-        // the Grunt 385, the Engineer 386, the Zapper 389, the rider 390,
-        // the carrier 391 and the Ray Gunner 382 are null rows; the Brain
-        // Scrambler 381 is [31] (`:8339-8343`), the drone 388 and the
-        // probe 399 are [20, 31] (`:8363-8368`/`:8423-8428`), the walker
-        // 520 is [20, 24, 31, 323] (`:9032-9037`), the Tesla Turret 387 is
-        // [20, 31] (`:8356-8361`). The Force Bubble 384 (`:8347-8353`)
-        // and the saucer family 392-395 (`:8373-8401`) carry
-        // `ImmuneToAllBuffsThatAreNotWhips = true` — the mask loop is
-        // unmodelled, so they ride `&[]` (the documented gap; the
-        // saucer's `ImmuneToWhips` rides `whip_immune`).
-        NpcKind::MartianOfficer
-        | NpcKind::GrayGrunt
-        | NpcKind::MartianEngineer
-        | NpcKind::GigaZapper
-        | NpcKind::RayGunner
-        | NpcKind::ScutlixRider
-        | NpcKind::Scutlix
-        | NpcKind::ForceBubble
-        | NpcKind::MartianSaucer
-        | NpcKind::MartianSaucerTurret
-        | NpcKind::MartianSaucerCannon
-        | NpcKind::MartianSaucerCore => &[],
-        NpcKind::BrainScrambler => &[31],
-        NpcKind::MartianDrone | NpcKind::MartianProbe | NpcKind::MartianTurret => &[20, 31],
-        NpcKind::MartianWalker => &[20, 24, 31, 323],
-        // W4-g4 P9 — the DD2 rows (`NPCID.cs:9183-9390`), per kind:
-        // the crystal 548 / bartender 550 / goblins 552-554 / bombers
-        // 555-557 / wyverns 558-560 / javelineers 561-563 / dark mages
-        // 564+565 / wither beasts 568+569 / drakins 570-571 / kobolds
-        // 572-575 / ogres 576-577 are ALL [31] (Confused-immune); Betsy
-        // 551 is [24, 31, 323] (`:9205-9210`); the skeletons 566/567 are
-        // [20, 31] (`:9310-9322`). The lane portal 549 is the
-        // `ImmuneToAllBuffsThatAreNotWhips + ImmuneToWhips` mask
-        // (`:9190-9196`) — the mask loop is unmodelled, `&[]` stands in
-        // (the documented gap) and `ImmuneToWhips` rides `whip_immune`.
-        NpcKind::DD2EterniaCrystal
-        | NpcKind::DD2Bartender
-        | NpcKind::DD2GoblinT1
-        | NpcKind::DD2GoblinT2
-        | NpcKind::DD2GoblinT3
-        | NpcKind::DD2GoblinBomberT1
-        | NpcKind::DD2GoblinBomberT2
-        | NpcKind::DD2GoblinBomberT3
-        | NpcKind::DD2WyvernT1
-        | NpcKind::DD2WyvernT2
-        | NpcKind::DD2WyvernT3
-        | NpcKind::DD2JavelinT1
-        | NpcKind::DD2JavelinT2
-        | NpcKind::DD2JavelinT3
-        | NpcKind::DD2DarkMage
-        | NpcKind::DD2DarkMageT3
-        | NpcKind::DD2WitherBeast
-        | NpcKind::DD2WitherBeastT3
-        | NpcKind::DD2DrakinT2
-        | NpcKind::DD2DrakinT3
-        | NpcKind::DD2KoboldWalkerT2
-        | NpcKind::DD2KoboldWalkerT3
-        | NpcKind::DD2KoboldFlyerT2
-        | NpcKind::DD2KoboldFlyerT3
-        | NpcKind::DD2OgreT2
-        | NpcKind::DD2OgreT3 => &[31],
-        NpcKind::DD2Betsy => &[24, 31, 323],
-        NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3 => &[20, 31],
-        // W4-g4 P9 — the lunar-mob rows (`NPCID.cs:8445-8560`/`:9019`):
-        // the worm head 402, cells 405/406, jellyfish 407, crawltipede
-        // 412-414, floater 420, suckler 421, headcrab 428 and spearman
-        // 518 are [31]; the Corite 418 is [20, 24, 31, 323]
-        // (`:8521-8526`). The spiders 409/410, soldier 411, drakomire
-        // 415 + rider 416, sroller 417, selenian 419, beast 423,
-        // predictor 424, rifleman 425, hunter 426, alien 427 and
-        // soldier 429 are null rows (`:8493-8495`/`:8517-8519`/
-        // `:8527`/`:8549-8553`/`:8561`) — Confused CAN land on them.
-        NpcKind::StardustWormHead
-        | NpcKind::StardustCellBig
-        | NpcKind::StardustCellSmall
-        | NpcKind::StardustJellyfishBig
-        | NpcKind::SolarCrawltipedeHead
-        | NpcKind::SolarCrawltipedeBody
-        | NpcKind::SolarCrawltipedeTail
-        | NpcKind::NebulaFloater
-        | NpcKind::BrainSuckler
-        | NpcKind::VortexHeadcrab
-        | NpcKind::SolarSpearman => &[31],
-        NpcKind::SolarCorite => &[20, 24, 31, 323],
-        // The null-row remainder: the towers 422/493/507/517 and the
-        // cultist 439 carry `ImmuneToAllBuffsThatAreNotWhips`
-        // (`NPCID.cs:8543-8548`/`:8590`/`:8910`/`:8954`/`:9012`) — the
-        // unmodelled mask rides `&[]` (the documented gap); the
-        // Dutchman pair 491/492 has no rows.
-        NpcKind::FlyingDutchman
-        | NpcKind::FlyingDutchmanCannon
-        | NpcKind::AncientCultist
-        | NpcKind::StardustTower
-        | NpcKind::NebulaTower
-        | NpcKind::SolarTower
-        | NpcKind::VortexTower
-        | NpcKind::MoonLordHead
-        | NpcKind::MoonLordHand
-        | NpcKind::MoonLordCore
-        | NpcKind::MoonLordFreeEye
-        | NpcKind::MoonLordLeechBlob
-        | NpcKind::VortexHunter
-        | NpcKind::VortexAlien
-        | NpcKind::Predictor
-        | NpcKind::StardustSpiderBig
-        | NpcKind::StardustSpiderSmall
-        | NpcKind::StardustSoldier
-        | NpcKind::SolarDrakomire
-        | NpcKind::SolarDrakomireRider
-        | NpcKind::SolarSroller
-        | NpcKind::SolarSelenian
-        | NpcKind::DD2LanePortal
-        | NpcKind::NebulaBeast
-        | NpcKind::VortexRifleman
-        | NpcKind::VortexSoldier => &[],
-        // The pirates: W4-g4 P9 — the Captain 216 is [31]
-        // (`NPCID.cs:7331-7336`, Confused-immune); the Deckhand 212,
-        // Mate 213, Deadeye 214 and Crossbower 215 are null rows
-        // (`:7326-7329`).
-        NpcKind::PirateDeckhand
-        | NpcKind::PirateCaptainsMate
-        | NpcKind::PirateArcher
-        | NpcKind::PirateCorsair => &[],
-        NpcKind::PirateCaptain => &[31],
-        NpcKind::Golem
-        | NpcKind::GolemHead
-        | NpcKind::GolemFistLeft
-        | NpcKind::GolemFistRight
-        | NpcKind::GolemHeadFree => &[],
-        NpcKind::Deerclops => &[],
-        NpcKind::SkeletronHand => &[],
-        NpcKind::WallOfFleshEye => &[],
-        NpcKind::PrimeCannon => &[],
-        NpcKind::PrimeSaw => &[],
-        NpcKind::PrimeVice => &[],
-        NpcKind::PrimeLaser => &[],
-        // The Pumpkin Moon family (`S1-F-13b` — `Sets.DebuffImmunitySets`,
-        // `NPCID.cs:6075+`): the 305-314 group and the Splinterling have no
-        // row; 315 and 327 the ({20, 24, 31, 323}) row (`:7945`/`:7997`), 325
-        // the ({20, 31}) row (`:7989`), 329 the ({20, 24, 323}) row
-        // (`:8011`). 330's row is `ImmuneToAllBuffsThatAreNotWhips = true`
-        // (`:8018`) — this table carries `SpecificallyImmuneTo` only and the
-        // mask loop is unmodelled, so the kind rides `&[]` here (the port's
-        // documented gap for every such row).
-        NpcKind::Scarecrow1
-        | NpcKind::Scarecrow2
-        | NpcKind::Scarecrow3
-        | NpcKind::Scarecrow4
-        | NpcKind::Scarecrow5
-        | NpcKind::Scarecrow6
-        | NpcKind::Scarecrow7
-        | NpcKind::Scarecrow8
-        | NpcKind::Scarecrow9
-        | NpcKind::Scarecrow10
-        | NpcKind::Splinterling
-        | NpcKind::Poltergeist => &[],
-        NpcKind::HeadlessHorseman => &[20, 24, 31, 323],
-        NpcKind::MourningWood => &[20, 31],
-        NpcKind::Pumpking => &[20, 24, 31, 323],
-        // W4-c6 style-59 wiring: the blade's `Sets.DebuffImmunitySets` row
-        // (`NPCID.cs:8002-8008`): {20, 24, 31, 323} — the carrier's row.
-        NpcKind::Hellhound => &[20, 24, 323],
-        // The Frost Moon family (`S1-F-13c` slice B — `Sets.DebuffImmunitySets`,
-        // `NPCID.cs:8104-8141`): 345/346/352 the ({20, 31, 44, 324}) row
-        // (`:8104-8110`/`:8111-8117`/`:8135-8141`), 347 the ({31}) row
-        // (`:8118-8124`), 348/349/350 the null rows (`:8125-8127`), 351 the
-        // ({44, 324}) row (`:8128-8134`).
-        NpcKind::IceQueen | NpcKind::SantaNK1 | NpcKind::Flocko => &[20, 31, 44, 324],
-        NpcKind::ElfCopter => &[31],
-        NpcKind::Nutcracker | NpcKind::NutcrackerSpinning | NpcKind::ElfArcher => &[],
-        NpcKind::Krampus => &[44, 324],
-        // The Frost Moon family, slice A (`S1-F-13c` —
-        // `Sets.DebuffImmunitySets`, `NPCID.cs:8062-8102`): the 338-340 trio
-        // and the Yeti the ({44, 324}) row (Frostburn + Frozen), 341 the
-        // ({20, 24, 31, 323}) row, 344 the ({20, 31, 44, 324}) row; 342's
-        // row is `null` (`:8089`).
-        NpcKind::ZombieElf
-        | NpcKind::ZombieElfBeard
-        | NpcKind::ZombieElfGirl
-        | NpcKind::Yeti => &[44, 324],
-        NpcKind::PresentMimic => &[20, 24, 31, 323],
-        NpcKind::GingerbreadMan => &[],
-        NpcKind::Everscream => &[20, 31, 44, 324],
-        NpcKind::DemonEye | NpcKind::Zombie | NpcKind::WanderingEye => &[],
-        // S1-D-3ff wave A — the `DebuffImmunitySets` rows verbatim:
-        // 16/71/81/138/183/225 `[20]` (`NPCID.cs:6171-6177`/`:6516-6522`/
-        // `:6557-6563`/`:6934-6940`/`:7189-7195`/`:7381-7387`), 59
-        // `[20, 24, 323]` (`:6431-6437`), 147/184 `[20, 44, 324]`
-        // (`:6997-7003`/`:7196-7202`), 161 `[44, 324]` (`:7065-7071`);
-        // the five eyes and 52/53/132/186-189/200/223 are null rows
-        // (`:7214-7218`/`:6394-6395`/`:6904`/`:7210-7213`/`:7248`/
-        // `:7379`) — no immunity, the C# else-branch.
-        NpcKind::MotherSlime
-        | NpcKind::DungeonSlime
-        | NpcKind::CorruptSlime
-        | NpcKind::IlluminantSlime
-        | NpcKind::Crimslime
-        | NpcKind::UmbrellaSlime => &[20],
-        NpcKind::LavaSlime => &[20, 24, 323],
-        NpcKind::IceSlime | NpcKind::SpikedIceSlime => &[20, 44, 324],
-        NpcKind::ZombieEskimo => &[44, 324],
-        NpcKind::CataractEye
-        | NpcKind::SleepyEye
-        | NpcKind::DialatedEye
-        | NpcKind::GreenEye
-        | NpcKind::PurpleEye
-        | NpcKind::DoctorBones
-        | NpcKind::TheGroom
-        | NpcKind::BaldZombie
-        | NpcKind::PincushionZombie
-        | NpcKind::SlimedZombie
-        | NpcKind::SwampZombie
-        | NpcKind::TwiggyZombie
-        | NpcKind::FemaleZombie
-        | NpcKind::ZombieRaincoat
-        // S1-D-3z — the holiday zombies' null `DebuffImmunitySets` rows
-        // (`NPCID.cs:7964-7966` for 319-321, `:8024-8025` for 331-332).
-        | NpcKind::ZombieDoctor
-        | NpcKind::ZombieSuperman
-        | NpcKind::ZombiePixie
-        | NpcKind::ZombieXmas
-        | NpcKind::ZombieSweater
-        // S1-D-3z — the blood-moon pair's null `DebuffImmunitySets` rows
-        // (`NPCID.cs:8892-8893`).
-        | NpcKind::BloodZombie
-        | NpcKind::Drippler => &[],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::ArmedZombie
-        | NpcKind::ArmedZombiePincussion
-        | NpcKind::ArmedZombieSlimed
-        | NpcKind::ArmedZombieSwamp => &[],
-        NpcKind::ArmedZombieEskimo => &[44, 324],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::ArmedZombieTwiggy
-        | NpcKind::ArmedZombieCenx
-        | NpcKind::CultistBossClone => &[],
-        NpcKind::CultistTablet
-        | NpcKind::CultistDevote => &[31],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::GoldBird
-        | NpcKind::GoldBunny
-        | NpcKind::GoldButterfly
-        | NpcKind::GoldFrog
-        | NpcKind::GoldGrasshopper => &[31],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::GoldMouse
-        | NpcKind::GoldWorm => &[31],
-        NpcKind::BoneThrowingSkeleton
-        | NpcKind::BoneThrowingSkeleton2
-        | NpcKind::BoneThrowingSkeleton3 => &[20],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::BoneThrowingSkeleton4 => &[20],
-        NpcKind::SkeletonMerchant => &[31],
-        | NpcKind::CultistDragonBody2 => &[],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::CultistDragonBody3
-        | NpcKind::CultistDragonTail
-        | NpcKind::Butcher => &[],
-        NpcKind::CreatureFromTheDeep => &[31],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::Fritz
-        | NpcKind::Nailhead
-        | NpcKind::CrimsonBunny
-        | NpcKind::Psycho => &[],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::DeadlySphere => &[20, 24, 31, 323],
-        NpcKind::DrManFly
-        | NpcKind::ThePossessed
-        | NpcKind::CrimsonPenguin => &[],
-        NpcKind::ShadowFlameApparition => &[31, 153],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::BigMimicCorruption
-        | NpcKind::BigMimicCrimson
-        | NpcKind::BigMimicHallow
-        | NpcKind::BigMimicJungle => &[20, 24, 31, 323],
-        NpcKind::Mothron => &[31],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::MothronEgg
-        | NpcKind::MothronSpawn
-        | NpcKind::Medusa => &[31],
-        NpcKind::GreekSkeleton => &[20],
-        NpcKind::GraniteGolem => &[20, 24, 31, 323],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::GraniteFlyer => &[20, 24, 31, 323],
-        NpcKind::EnchantedNightcrawler
-        | NpcKind::Grubby
-        | NpcKind::Sluggy
-        | NpcKind::Buggy => &[31],
-        // W4-d40: the `DebuffImmunitySets` rows (`NPCID.cs`).
-        NpcKind::TargetDummy => &[31],
-        // S1-D-3 W-9 fishron wiring — 370/371/372/373 have NO
-        // `DebuffImmunitySets` rows (`NPCID.cs:6075+`'s dictionary carries
-        // no 370-373 keys) — the null-row else-branch, no immunity.
-        NpcKind::DukeFishron
-        | NpcKind::DetonatingBubble
-        | NpcKind::Sharkron
-        | NpcKind::Sharkron2 => &[],
-        // The small-kinds wiring wave: none of 72/250/288/384 has a
-        // `DebuffImmunitySets` row (`NPCID.cs:6075+` has no entry for
-        // them) — the C# else-branch's no-immunity (`NPC.cs:17826-17832`).
-        NpcKind::BlazingWheel
-        | NpcKind::AngryNimbus
-        | NpcKind::DungeonSpirit => &[],
-        // W4-d34 kinds 1-70 (`NPCID.cs` DebuffImmunitySets).
-        NpcKind::AngryBones => &[20],          // :6266-6270
-        NpcKind::CursedSkull => &[20, 31],     // :6287-6291
-        NpcKind::OldMan => &[31],              // :6308-6312
-        NpcKind::ManEater => &[20, 31],        // :6350-6354
-        NpcKind::Bunny => &[31],               // :6371-6375
-        NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => &[20, 24, 31, 323], // :6322-6340
-        NpcKind::CorruptBunny => &[],          // :6377 null row
-        NpcKind::Harpy => &[31],               // :6379-6383
-        NpcKind::Snatcher => &[31],            // :6410-6416
-        NpcKind::CorruptGoldfish => &[31],     // :6417-6423
-        NpcKind::Vulture => &[31],             // :6445-6451
-        NpcKind::Demon => &[24, 31, 153, 323], // :6452-6458
-        NpcKind::BlueJellyfish => &[31],       // :6459-6465
-        NpcKind::Crab => &[31],                // :6487-6493
-        // The Dungeon Guardian's ImmuneToAllBuffsThatAreNotWhips +
-        // ImmuneToWhips row (`NPCID.cs:6495-6501`) — the mask loop rides the
-        // documented `&[]` gap (the saucer-family precedent); the whip tag
-        // rides `whip_immune` below.
-        NpcKind::DungeonGuardian => &[],
-        // W4-d38 b7 — SpecificallyImmuneTo {20}.
-        NpcKind::SlimeRibbonWhite
-        | NpcKind::SlimeRibbonYellow
-        | NpcKind::SlimeRibbonGreen
-        | NpcKind::SlimeRibbonRed => &[20],
-        // W4-d38 b7 — SpecificallyImmuneTo {31}.
-        NpcKind::BunnyXmas => &[31],
-        // W4-d38 b6 — null DebuffImmunitySets row.
-        NpcKind::DemonEyeSpaceship => &[],
-        // W4-d38 b6 — SpecificallyImmuneTo {20}.
-        NpcKind::SkeletonTopHat
-        | NpcKind::SkeletonAstonaut
-        | NpcKind::SkeletonAlien => &[20],
-        // W4-d38 b6 — SpecificallyImmuneTo {20, 24, 31, 323}.
-        NpcKind::PumpkingBlade => &[20, 24, 31, 323],
-        // W4-d38 b5 — SpecificallyImmuneTo {20}.
-        NpcKind::SlimeMasked
-        | NpcKind::HoppinJack => &[20],
-        // W4-d38 b5 — SpecificallyImmuneTo {31}.
-        NpcKind::BunnySlimed => &[31],
-        // W4-d38 b5 — SpecificallyImmuneTo {20, 24, 31, 39, 44, 69, 70, 395, 153, 189, 203, 204, 323, 324}.
-        NpcKind::Ghost => &[20, 24, 31, 39, 44, 69, 70, 395, 153, 189, 203, 204, 323, 324],
-        // W4-d38 b5 — null DebuffImmunitySets row.
-        NpcKind::DemonEyeOwl => &[],
-        // W4-d38 b4 — SpecificallyImmuneTo {31}.
-        NpcKind::BirdBlue
-        | NpcKind::BirdRed
-        | NpcKind::Squirrel
-        | NpcKind::Mouse
-        | NpcKind::Raven => &[31],
-        // W4-d38 b3 — SpecificallyImmuneTo {20}.
-        NpcKind::TacticalSkeleton
-        | NpcKind::SkeletonCommando
+        // `SpecificallyImmuneTo = [20]`
+        NpcKind::AngryBones
         | NpcKind::AngryBonesBig
+        | NpcKind::AngryBonesBigHelmet
         | NpcKind::AngryBonesBigMuscle
-        | NpcKind::AngryBonesBigHelmet => &[20],
-        // W4-d38 b2 — SpecificallyImmuneTo {20, 31}.
-        NpcKind::DiabolistWhite
-        | NpcKind::GiantCursedSkull => &[20, 31],
-        // W4-d38 b2 — SpecificallyImmuneTo {20}.
-        NpcKind::BoneLee
-        | NpcKind::SkeletonSniper => &[20],
-        // W4-d38 b2 — SpecificallyImmuneTo {20, 31, 69}.
-        NpcKind::Paladin => &[20, 31, 69],
-        // W4-d38 b1 — SpecificallyImmuneTo {20, 31}.
-        NpcKind::RaggedCaster
-        | NpcKind::RaggedCasterOpenCoat
-        | NpcKind::Necromancer
-        | NpcKind::NecromancerArmored
-        | NpcKind::DiabolistRed => &[20, 31],
-        // W4-d37 — the NPCID 211-280 band's `DebuffImmunitySets` rows
-        // verbatim (`NPCID.cs:6075+`'s dictionary). The `[31]` Confused row:
-        // the beetles/snail/squid (`:7341`/`:7348`/`:7355`/`:7362`/`:7369`),
-        // the pirate + goldfish (`:7407`/`:7414`), the blood feeder/jelly
-        // (`:7491`/`:7498`), the fungo fish (`:7572`). The `[20, 31]` row:
-        // the hornets (`:7421`-`:7449`), the fungi bulbs (`:7581`/`:7588`).
-        // The `[20]` Poisoned row: the crawlers/wall crawlers/rainbow slime
-        // (`:7456`-`:7484`/`:7512`), the rusty + blue armored bones
-        // (`:7651`-`:7700`). The `[20, 31, 44, 324]` ice golem (`:7505`).
-        // The `[20, 69]` ichor sticker (`:7644`). The `[20, 24, 323]` hell
-        // armored bones (`:7707`-`:7728`). The null rows (no immunity): the
-        // flying fish/snake (`:7380`/`:7388`), eyezor/parrot (`:7557`/
-        // `:7558`), the mushroom zombies/anomura/mushi (`:7566`/`:7567`/
-        // `:7575`/`:7576`). The reaper's `ImmuneToAllBuffsThatAreNotWhips`
-        // (`:7559-7564`) is the documented mask-loop gap — `&[]` here.
-        NpcKind::CochinealBeetle
-        | NpcKind::CyanBeetle
-        | NpcKind::LacBeetle
-        | NpcKind::SeaSnail
-        | NpcKind::Squid
-        | NpcKind::Pirate
-        | NpcKind::GoldfishWalker
-        | NpcKind::BloodFeeder
-        | NpcKind::BloodJelly
-        | NpcKind::FungoFish => &[31],
-        NpcKind::HornetFatty
-        | NpcKind::HornetHoney
-        | NpcKind::HornetLeafy
-        | NpcKind::HornetSpikey
-        | NpcKind::HornetStingy
-        | NpcKind::FungiBulb
-        | NpcKind::GiantFungiBulb => &[20, 31],
-        NpcKind::JungleCreeper
-        | NpcKind::JungleCreeperWall
+        | NpcKind::ArmoredSkeleton
+        | NpcKind::BlackRecluse
         | NpcKind::BlackRecluseWall
         | NpcKind::BloodCrawler
         | NpcKind::BloodCrawlerWall
+        | NpcKind::BlueArmoredBones
+        | NpcKind::BlueArmoredBonesMace
+        | NpcKind::BlueArmoredBonesNoPants
+        | NpcKind::BlueArmoredBonesSword
+        | NpcKind::BoneLee
+        | NpcKind::BoneThrowingSkeleton
+        | NpcKind::BoneThrowingSkeleton2
+        | NpcKind::BoneThrowingSkeleton3
+        | NpcKind::BoneThrowingSkeleton4
+        | NpcKind::ChaosElemental
+        | NpcKind::CorruptSlime
+        | NpcKind::Crimslime
+        | NpcKind::DesertScorpionWalk
+        | NpcKind::DesertScorpionWall
+        | NpcKind::DungeonSlime
+        | NpcKind::FaceMonster
+        | NpcKind::GreekSkeleton
+        | NpcKind::HeadacheSkeleton
+        | NpcKind::HoppinJack
+        | NpcKind::IlluminantBat
+        | NpcKind::IlluminantSlime
+        | NpcKind::JungleCreeper
+        | NpcKind::JungleCreeperWall
+        | NpcKind::Lihzahrd
+        | NpcKind::LihzahrdCrawler
+        | NpcKind::MisassembledSkeleton
+        | NpcKind::MotherSlime
+        | NpcKind::PantlessSkeleton
         | NpcKind::RainbowSlime
         | NpcKind::RustyArmoredBonesAxe
         | NpcKind::RustyArmoredBonesFlail
         | NpcKind::RustyArmoredBonesSword
         | NpcKind::RustyArmoredBonesSwordNoArmor
-        | NpcKind::BlueArmoredBones
-        | NpcKind::BlueArmoredBonesMace
-        | NpcKind::BlueArmoredBonesNoPants
-        | NpcKind::BlueArmoredBonesSword => &[20],
-        NpcKind::IceGolem => &[20, 31, 44, 324],
-        NpcKind::IchorSticker => &[20, 69],
-        NpcKind::HellArmoredBones
-        | NpcKind::HellArmoredBonesSpikeShield
-        | NpcKind::HellArmoredBonesMace
-        | NpcKind::HellArmoredBonesSword => &[20, 24, 323],
-        NpcKind::FlyingFish
-        | NpcKind::FlyingSnake
-        | NpcKind::Eyezor
-        | NpcKind::Parrot
-        | NpcKind::Reaper
-        | NpcKind::ZombieMushroom
-        | NpcKind::ZombieMushroomHat
-        | NpcKind::AnomuraFungus
-        | NpcKind::MushiLadybug => &[],
-        // W4-d42 - the NPCID 578-582 immunity rows (`NPCID.cs:9395+`).
-        // The null rows + the fairies' ImmuneToAllBuffsThatAreNotWhips
-        // (the mask loop is unmodelled - the documented gap; the
-        // fairies' ImmuneToWhips rides `whip_immune`).
-        NpcKind::WalkingAntlion
-        | NpcKind::LarvaeAntlion => &[],
-        NpcKind::DD2LightningBug
-        | NpcKind::BartenderUnconscious => &[31],
-        // W4-d42 - the NPCID 583-587 immunity rows (`NPCID.cs:9395+`).
-        // The null rows + the fairies' ImmuneToAllBuffsThatAreNotWhips
-        // (the mask loop is unmodelled - the documented gap; the
-        // fairies' ImmuneToWhips rides `whip_immune`).
-        NpcKind::ZombieMerman => &[],
-        // W4-d42 - the NPCID 590-594 immunity rows (`NPCID.cs:9395+`).
-        // The null rows + the fairies' ImmuneToAllBuffsThatAreNotWhips
-        // (the mask loop is unmodelled - the documented gap; the
-        // fairies' ImmuneToWhips rides `whip_immune`).
-        NpcKind::TorchZombie
-        | NpcKind::ArmedTorchZombie => &[],
-        NpcKind::GoldGoldfishWalker => &[31],
-        // W4-d42 - the NPCID 600-604 immunity rows (`NPCID.cs:9395+`).
-        NpcKind::Seagull
-        | NpcKind::Seagull2 => &[31],
-        // W4-d42 - the NPCID 605-609 immunity rows (`NPCID.cs:9395+`).
-        NpcKind::Grebe
-        | NpcKind::Grebe2 => &[31],
-        // W4-d42 - the NPCID 610-614 immunity rows (`NPCID.cs:9395+`).
-        NpcKind::Rat
-        | NpcKind::Owl
-        | NpcKind::WaterStrider
-        | NpcKind::GoldWaterStrider
-        | NpcKind::ExplosiveBunny => &[31],
-        // W4-d42 - the NPCID 615-619 immunity rows (`NPCID.cs:9395+`).
-        // W4-d11 DOC-SWEEP — the BloodSquid's `DebuffImmunitySets` row:
-        // SpecificallyImmuneTo {31} (Confused, `NPCID.cs:9648-9654`). The d42
-        // grouped row below already carries it; d11's arm de-dupes onto it.
-        NpcKind::Turtle
-        | NpcKind::TurtleJungle
-        | NpcKind::BloodNautilus
-        | NpcKind::BloodSquid => &[31],
-        // W4-d42 - the NPCID 620-624 immunity rows (`NPCID.cs:9395+`).
-        NpcKind::GoblinShark
-        | NpcKind::BloodEelHead
+        | NpcKind::SandSlime
+        | NpcKind::Skeleton
+        | NpcKind::SkeletonAlien
+        | NpcKind::SkeletonArcher
+        | NpcKind::SkeletonAstonaut
+        | NpcKind::SkeletonCommando
+        | NpcKind::SkeletonSniper
+        | NpcKind::SkeletonTopHat
+        | NpcKind::Slime
+        | NpcKind::SlimeMasked
+        | NpcKind::SlimeRibbonGreen
+        | NpcKind::SlimeRibbonRed
+        | NpcKind::SlimeRibbonWhite
+        | NpcKind::SlimeRibbonYellow
+        | NpcKind::SlimeSpiked
+        | NpcKind::Slimer
+        | NpcKind::SpikedJungleSlime
+        | NpcKind::SporeSkeleton
+        | NpcKind::SwampThing
+        | NpcKind::TacticalSkeleton
+        | NpcKind::UmbrellaSlime
+        | NpcKind::UndeadMiner
+        | NpcKind::WallCreeper
+        | NpcKind::WallCreeperWall => &[20],
+        // `SpecificallyImmuneTo = [31]`
+        NpcKind::AncientDoom
+        | NpcKind::AncientLight
+        | NpcKind::Angler
+        | NpcKind::AnglerFish
+        | NpcKind::Antlion
+        | NpcKind::Arapaima
+        | NpcKind::ArmsDealer
+        | NpcKind::BartenderUnconscious
+        | NpcKind::Bird
+        | NpcKind::BirdBlue
+        | NpcKind::BirdRed
+        | NpcKind::BlackDragonfly
         | NpcKind::BloodEelBody
+        | NpcKind::BloodEelHead
         | NpcKind::BloodEelTail
-        | NpcKind::Gnome => &[31],
-        // W4-d42 - the NPCID 625-629 immunity rows (`NPCID.cs:9395+`).
-        NpcKind::SeaTurtle
-        | NpcKind::Seahorse
-        | NpcKind::GoldSeahorse
-        | NpcKind::Dandelion => &[31],
-        NpcKind::IceMimic => &[20, 24, 31, 44, 323, 324],
-        // W4-d42 - the NPCID 630-630 immunity rows (`NPCID.cs:9395+`).
-        // The null rows + the fairies' ImmuneToAllBuffsThatAreNotWhips
-        // (the mask loop is unmodelled - the documented gap; the
-        // fairies' ImmuneToWhips rides `whip_immune`).
-        NpcKind::BloodMummy => &[],
-        // W4-d35 (A): the 73/74/75/77/78 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::GoblinScout => &[],
-        NpcKind::Bird => &[31],
-        NpcKind::Pixie => &[],
-        NpcKind::ArmoredSkeleton => &[20],
-        // W4-d35 (B): the 79/80/82/83/84 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::DarkMummy => &[],
-        NpcKind::LightMummy => &[],
-        // 82: ImmuneToAllBuffsThatAreNotWhips - unmodelled mask, &[] (Poltergeist precedent).
-        NpcKind::Wraith => &[],
-        NpcKind::CursedHammer => &[20, 24, 31, 323],
-        // W4-d35 (C): the 85/86/93/94/95 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::Mimic => &[20, 31],
-        NpcKind::Unicorn => &[],
-        NpcKind::GiantBat => &[],
-        NpcKind::Corruptor => &[31],
-        // W4-d35 (D): the 96/97/98/99/100 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::DiggerBody => &[31],
-        NpcKind::DiggerTail => &[31],
-        NpcKind::SeekerHead => &[31],
-        NpcKind::SeekerBody => &[31],
-        // W4-d35 (E): the 101/102/103/104/109 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::Clinger => &[39, 31],
-        NpcKind::AnglerFish => &[31],
-        NpcKind::GreenJellyfish => &[31],
-        NpcKind::Werewolf => &[],
-        // W4-d35 (F): the 110/112/116/120/121 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::SkeletonArcher => &[20],
-        NpcKind::VileSpit => &[31],
-        NpcKind::TheHungryII => &[31],
-        NpcKind::ChaosElemental => &[20],
-        // W4-d35 (G): the 122/137/140 DebuffImmunitySets rows (NPCID.cs).
-        NpcKind::Gastropod => &[20, 31],
-        NpcKind::IlluminantBat => &[20],
-        NpcKind::PossessedArmor => &[20, 24, 323],
-        NpcKind::Slimer => &[20],
-        NpcKind::Clown => &[31],
-        NpcKind::SeekerTail => &[31],
-        NpcKind::DiggerHead => &[31],
-        NpcKind::EnchantedSword => &[20, 24, 31, 323],
-        NpcKind::Mummy => &[],
-        // W4-c3: the WaterBoltMimic carries `SpecificallyImmuneTo =
-        // { 20, 31 }` (`NPCID.cs:10066-10072`) - Poisoned + On Fire!;
-        // the 34/289 rows are d34/d38's above (E8 keep-both).
-        NpcKind::WaterBoltMimic => &[20, 31],
-        // W4-c10 — none of 362-365/602/603/608/609 has a
-        // `DebuffImmunitySets` row (`NPCID.cs:6075+`'s dictionary carries
-        // no waterfowl keys) — the null-row else-branch, no immunity.
-        NpcKind::Duck
+        | NpcKind::BloodFeeder
+        | NpcKind::BloodJelly
+        | NpcKind::BloodNautilus
+        | NpcKind::BloodSquid
+        | NpcKind::BlueDragonfly
+        | NpcKind::BlueJellyfish
+        | NpcKind::BlueMacaw
+        | NpcKind::BoundGoblin
+        | NpcKind::BoundMechanic
+        | NpcKind::BoundTownSlimeOld
+        | NpcKind::BoundWizard
+        | NpcKind::BrainOfCthulhu
+        | NpcKind::BrainScrambler
+        | NpcKind::BrainSuckler
+        | NpcKind::Buggy
+        | NpcKind::Bunny
+        | NpcKind::BunnySlimed
+        | NpcKind::BunnyXmas
+        | NpcKind::BurningSphere
+        | NpcKind::Butterfly
+        | NpcKind::ChaosBall
+        | NpcKind::ChaosBallTim
+        | NpcKind::ChatteringTeethBomb
+        | NpcKind::Clothier
+        | NpcKind::Clown
+        | NpcKind::CochinealBeetle
+        | NpcKind::CorruptGoldfish
+        | NpcKind::Corruptor
+        | NpcKind::Crab
+        | NpcKind::Crawdad
+        | NpcKind::Crawdad2
+        | NpcKind::CreatureFromTheDeep
+        | NpcKind::Creeper
+        | NpcKind::Crimera
+        | NpcKind::CrimsonGoldfish
+        | NpcKind::CultistArcherBlue
+        | NpcKind::CultistArcherWhite
+        | NpcKind::CultistDevote
+        | NpcKind::CultistTablet
+        | NpcKind::CyanBeetle
+        | NpcKind::Cyborg
+        | NpcKind::DD2Bartender
+        | NpcKind::DD2DarkMage
+        | NpcKind::DD2DarkMageT3
+        | NpcKind::DD2DrakinT2
+        | NpcKind::DD2DrakinT3
+        | NpcKind::DD2EterniaCrystal
+        | NpcKind::DD2GoblinBomberT1
+        | NpcKind::DD2GoblinBomberT2
+        | NpcKind::DD2GoblinBomberT3
+        | NpcKind::DD2GoblinT1
+        | NpcKind::DD2GoblinT2
+        | NpcKind::DD2GoblinT3
+        | NpcKind::DD2JavelinT1
+        | NpcKind::DD2JavelinT2
+        | NpcKind::DD2JavelinT3
+        | NpcKind::DD2KoboldFlyerT2
+        | NpcKind::DD2KoboldFlyerT3
+        | NpcKind::DD2KoboldWalkerT2
+        | NpcKind::DD2KoboldWalkerT3
+        | NpcKind::DD2LightningBug
+        | NpcKind::DD2OgreT2
+        | NpcKind::DD2OgreT3
+        | NpcKind::DD2WitherBeast
+        | NpcKind::DD2WitherBeastT3
+        | NpcKind::DD2WyvernT1
+        | NpcKind::DD2WyvernT2
+        | NpcKind::DD2WyvernT3
+        | NpcKind::Dandelion
+        | NpcKind::Deerclops
+        | NpcKind::Demolitionist
+        | NpcKind::Derpling
+        | NpcKind::DetonatingBubble
+        | NpcKind::DevourerBody
+        | NpcKind::DevourerHead
+        | NpcKind::DevourerTail
+        | NpcKind::DiggerBody
+        | NpcKind::DiggerHead
+        | NpcKind::DiggerTail
+        | NpcKind::Dolphin
+        | NpcKind::Dryad
+        | NpcKind::Duck
         | NpcKind::Duck2
         | NpcKind::DuckWhite
         | NpcKind::DuckWhite2
-        | NpcKind::Seagull
-        | NpcKind::Seagull2
-        | NpcKind::Grebe
-        | NpcKind::Grebe2 => &[],
-        // W4-c10 roster tail — all twelve critters carry the
-        // `SpecificallyImmuneTo = { 31 }` Confused row
-        // (`NPCID.cs:8170-8176` (357), `:8611-8660` (442-448),
-        // `:8857-8885` (484-487)).
-        NpcKind::Worm
+        | NpcKind::DukeFishron
+        | NpcKind::DuneSplicerBody
+        | NpcKind::DuneSplicerHead
+        | NpcKind::DuneSplicerTail
+        | NpcKind::DyeTrader
+        | NpcKind::EaterOfSouls
+        | NpcKind::ElfCopter
+        | NpcKind::EmpressOfLight
+        | NpcKind::EnchantedNightcrawler
+        | NpcKind::ExplosiveBunny
+        | NpcKind::EyeOfCthulhu
+        | NpcKind::Firefly
+        | NpcKind::Frog
+        | NpcKind::FungiSpore
+        | NpcKind::FungoFish
+        | NpcKind::GemBunnyAmber
+        | NpcKind::GemBunnyAmethyst
+        | NpcKind::GemBunnyDiamond
+        | NpcKind::GemBunnyEmerald
+        | NpcKind::GemBunnyRuby
+        | NpcKind::GemBunnySapphire
+        | NpcKind::GemBunnyTopaz
+        | NpcKind::GemSquirrelAmber
+        | NpcKind::GemSquirrelAmethyst
+        | NpcKind::GemSquirrelDiamond
+        | NpcKind::GemSquirrelEmerald
+        | NpcKind::GemSquirrelRuby
+        | NpcKind::GemSquirrelSapphire
+        | NpcKind::GemSquirrelTopaz
+        | NpcKind::GiantShelly
+        | NpcKind::GiantShelly2
+        | NpcKind::GiantWormBody
+        | NpcKind::GiantWormHead
+        | NpcKind::GiantWormTail
+        | NpcKind::GlowingSnail
+        | NpcKind::Gnome
+        | NpcKind::GoblinShark
+        | NpcKind::GoblinSorcerer
+        | NpcKind::GoblinTinkerer
         | NpcKind::GoldBird
         | NpcKind::GoldBunny
         | NpcKind::GoldButterfly
+        | NpcKind::GoldDragonfly
         | NpcKind::GoldFrog
+        | NpcKind::GoldGoldfish
+        | NpcKind::GoldGoldfishWalker
         | NpcKind::GoldGrasshopper
+        | NpcKind::GoldLadyBug
         | NpcKind::GoldMouse
+        | NpcKind::GoldSeahorse
+        | NpcKind::GoldWaterStrider
         | NpcKind::GoldWorm
-        | NpcKind::EnchantedNightcrawler
+        | NpcKind::Goldfish
+        | NpcKind::GoldfishWalker
+        | NpcKind::Golfer
+        | NpcKind::Grasshopper
+        | NpcKind::GrayCockatiel
+        | NpcKind::Grebe
+        | NpcKind::Grebe2
+        | NpcKind::GreenDragonfly
+        | NpcKind::GreenJellyfish
         | NpcKind::Grubby
-        | NpcKind::Sluggy
-        | NpcKind::Buggy => &[31],
-        // W4-c4 (the style-44 swimmers): none of 224/509/581/587 has a
-        // `DebuffImmunitySets` row (`NPCID.cs:6075+`'s dictionary carries
-        // no such keys) — the null-row else-branch, no immunity.
-        NpcKind::FlyingFish
-        | NpcKind::GiantFlyingAntlion
-        | NpcKind::FlyingAntlion
-        | NpcKind::EyeballFlyingFish => &[],
-        // The dragonflies (W4-d33): all seven share the
-        // `SpecificallyImmuneTo = [31]` (Confused) rows
-        // (`NPCID.cs:9473-9521` — 595 through 601 each carry one; the
-        // c8 crawlers' same-band precedent).
-        NpcKind::BlackDragonfly
-        | NpcKind::BlueDragonfly
-        | NpcKind::GreenDragonfly
+        | NpcKind::Guide
+        | NpcKind::HallowBoss
+        | NpcKind::Harpy
+        | NpcKind::HellButterfly
+        | NpcKind::Herpling
+        | NpcKind::Hungry
+        | NpcKind::LacBeetle
+        | NpcKind::LadyBug
+        | NpcKind::Lavafly
+        | NpcKind::LeechBody
+        | NpcKind::LeechHead
+        | NpcKind::LeechTail
+        | NpcKind::LightningBug
+        | NpcKind::LostGirl
+        | NpcKind::Maggot
+        | NpcKind::MagmaSnail
+        | NpcKind::Mechanic
+        | NpcKind::Medusa
+        | NpcKind::Merchant
+        | NpcKind::MoonLordCore
+        | NpcKind::MoonLordFreeEye
+        | NpcKind::MoonLordHand
+        | NpcKind::MoonLordHead
+        | NpcKind::MoonLordLeechBlob
+        | NpcKind::Mothron
+        | NpcKind::MothronEgg
+        | NpcKind::MothronSpawn
+        | NpcKind::Mouse
+        | NpcKind::NebulaFloater
+        | NpcKind::Nurse
+        | NpcKind::OldMan
         | NpcKind::OrangeDragonfly
+        | NpcKind::Orca
+        | NpcKind::Owl
+        | NpcKind::OwlMimic
+        | NpcKind::Painter
+        | NpcKind::PalworldCattivaDistressed
+        | NpcKind::PalworldFoxsparksDistressed
+        | NpcKind::PartyBunny
+        | NpcKind::PartyGirl
+        | NpcKind::Penguin
+        | NpcKind::PenguinBlack
+        | NpcKind::PinkJellyfish
+        | NpcKind::Piranha
+        | NpcKind::Pirate
+        | NpcKind::PirateCaptain
+        | NpcKind::Princess
+        | NpcKind::PrismaticLacewing
+        | NpcKind::Pufferfish
+        | NpcKind::Pupfish
+        | NpcKind::Rat
+        | NpcKind::Raven
         | NpcKind::RedDragonfly
-        | NpcKind::YellowDragonfly
-        | NpcKind::GoldDragonfly => &[31],
-        // The fairy critters (W4-d33 wiring): `ImmuneToAllBuffsThatAre
-        // NotWhips = true` + `ImmuneToWhips = true` (`NPCID.cs:9410-
-        // 9433`, 583/584/585 each) — the mask loop is unmodelled, so
-        // they ride `&[]` (the ForceBubble documented gap); the whip
-        // tag gate reads `whip_immune` below. The windy balloon 594:
-        // `SpecificallyImmuneTo = [31]` (`NPCID.cs:9466-9472`).
-        // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
-        NpcKind::FairyCritterPink
-        | NpcKind::FairyCritterGreen
-        | NpcKind::FairyCritterBlue => &[],
-        NpcKind::WindyBalloon => &[31],
-        // W4-c7: none of 355/358/654/677 has a `DebuffImmunitySets` row
-        // (`NPCID.cs:6075+`'s dictionary carries no keys for them) — the
-        // C# else-branch's no-immunity (`NPC.cs:17826-17832`).
-        NpcKind::Firefly | NpcKind::LightningBug | NpcKind::Lavafly | NpcKind::Shimmerfly => &[],
-        // W4-c8 — the crawling-critter family's `SpecificallyImmuneTo`
-        // rows: all nine carry `{ 31 }` (Confused) — `NPCID.cs:8171-8175`
-        // (357), `:8290-8294` (374), `:8297-8301` (375), `:8654-8658`
-        // (448), `:8858-8862` (484), `:8865-8869` (485), `:8872-8876`
-        // (486), `:8879-8883` (487), `:9551-9555` (606).
-        // E8 merge: the GoldWorm/EnchantedNightcrawler/Grubby/Sluggy/
-        // Buggy rows are d40's above (the dup drop - same {31} values).
-        NpcKind::Worm
-        | NpcKind::TruffleWorm
-        | NpcKind::TruffleWormDigger
-        | NpcKind::Maggot => &[31],
-        // The snail family + its shimmer target (W4-c9): none of
-        // 359/360/655/677 has a `DebuffImmunitySets` row (`NPCID.cs:6075+`
-        // carries no entry for them) — the null-row else-branch.
-        // E8 merge: Shimmerfly's null row is c7's above; the 5 gold
-        // {31} rows are d40's above (the dup drops).
-        NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => &[],
-        // W4-c10 merge FIX: the C# NPCID.cs DebuffImmunitySets HAS {31}
-        // rows for 362-365 (re-read at this splice - the c10 null claim
-        // was wrong); the Seagull/Grebe {31} rows are d42's above.
-        NpcKind::Duck
-        | NpcKind::Duck2
-        | NpcKind::DuckWhite
-        | NpcKind::DuckWhite2 => &[31],
-        // E8 merge: the c10 12-critter {31} tail dropped (d40/c8's rows above).
-        // The man-eater family (W4-d23): the `DebuffImmunitySets` rows —
-        // 43 `{20,31}` (`NPCID.cs:6349-6355`), 56 `{31}` (`:6410-6416`),
-        // 101 `{39,31}` (`:6692-6698`), 175 `{20,31}` (`:7139-7145`),
-        // 259/260 `{20,31}` (`:7577-7590`). The 20⇒30+375 derived rule
-        // (`NPC.cs:17828-17833`) applies in `for_kind`.
-        NpcKind::ManEater | NpcKind::AngryTrapper | NpcKind::FungiBulb | NpcKind::GiantFungiBulb => &[20, 31],
-        NpcKind::Snatcher => &[31],
-        NpcKind::Clinger => &[39, 31],
-        // The aiStyle-9 spit/flare family (W4-d23): 112/666 `{31}`
-        // (`NPCID.cs:6758-6764`/`:6765-6771`), 516 `{31}` (`:9005-9011`).
-        NpcKind::VileSpit | NpcKind::VileSpitEoW | NpcKind::SolarFlare => &[31],
-        // The aiStyle-14 flyer family (W4-d23): the `DebuffImmunitySets`
-        // rows — 48 `{31}` (`NPCID.cs:6378-6384`), 62/156
-        // `{24,31,153,323}` (`:6452-6458`/`:7042-7048`), 121/137 `{20}`
-        // (`:6827-6833`/`:6927-6933`), 150 `{44,324}` (`:7018-7024`),
-        // 151 `{24,323}` (`:7025-7031`), 660 `{20,31}` (`:9917-9923`);
-        // 93/152/158/159/226 are null rows (`:6642`/`:7032`/`:7056-7057`/
-        // `:7388`), 634 null (`:9741`). The 20⇒30+375 derived rule
-        // (`NPC.cs:17828-17833`) applies in `for_kind`.
-        NpcKind::Harpy => &[31],
-        NpcKind::Demon | NpcKind::RedDevil => &[24, 31, 153, 323],
-        NpcKind::Slimer | NpcKind::IlluminantBat => &[20],
-        NpcKind::IceBat => &[44, 324],
-        NpcKind::Lavabat => &[24, 323],
-        NpcKind::QueenSlimeMinionPurple => &[20, 31],
-        NpcKind::GiantBat
-        | NpcKind::GiantFlyingFox
-        | NpcKind::VampireBat
-        | NpcKind::Vampire
-        | NpcKind::FlyingSnake
-        | NpcKind::SporeBat => &[],
-        // W4-d25 STYLE-26 wiring: 86's `DebuffImmunitySets` row is null
-        // (`NPCID.cs:6599`), 155's is null (`:7041`) — no immunity.
-        // The Unicorn row mirrors d35 (C). 546 is SpecificallyImmuneTo[31]
-        // (Confused) (`NPCID.cs:9169`).
-        NpcKind::Unicorn | NpcKind::Wolf => &[],
-        NpcKind::Tumbleweed => &[31],
-        // W4-e21 — PartyBunny (540) debuff immunity: C# NPCID.cs:9127-9131 gives
-        // {31} (identical to Bunny 46, d34's arm above). The merged PartyBunny
-        // variant needs its own arm for match exhaustiveness; the e21 "no
-        // DebuffImmunitySets row" claim is corrected against the source here.
-        NpcKind::PartyBunny => &[31],
-        // W4-d120 — all five carry `SpecificallyImmuneTo {31}` (the
-        // Confused debuff; `NPCID.cs`'s DebuffImmunitySets rows for
-        // 142/160/178/209/579).
-        NpcKind::SantaClaus
-        | NpcKind::Truffle
-        | NpcKind::Steampunker
-        | NpcKind::Cyborg
-        // W4-d125: 636 (`NPCID.cs:9749-9755`) and 661 (`:9923-9929`)
-        // both carry `SpecificallyImmuneTo = { 31 }` — Confused.
-        | NpcKind::EmpressOfLight | NpcKind::PrismaticLacewing => &[31],
-        // W4-g5 — the two casters' `SpecificallyImmuneTo` rows: {20, 31}
-        // (`NPCID.cs:7119-7125` the RuneWizard, `:10060-10066` the
-        // LibrarianSkeleton).
-        NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => &[20, 31],
-        // W4-g8 lane 1 batch 1 — the `Sets.DebuffImmunitySets` rows
-        // (`NPCID.cs:6075+`): 61/63/64/69 `[31]`, 70 `[20, 24, 31, 39, 70,
-        // 395, 323]`, 83/84 `[20, 24, 31, 323]`, 75/85 `[20, 31]`. The
-        // Wraith 82's row is `ImmuneToAllBuffsThatAreNotWhips = true` — the
-        // mask loop is unmodelled, so it rides `&[]` (the Force Bubble /
-        // saucer family's documented gap above).
-        NpcKind::SpikeBall => &[20, 24, 31, 39, 70, 395, 323],
-        // W4-g8 lane 1 batch 2 — the `Sets.DebuffImmunitySets` rows: 103/
-        // 174/177/195 `[31]`, 122/182 `[20, 31]`, 164/165 `[20]`, 169
-        // `[20, 31, 44, 324]`, 179 `[20, 24, 31, 323]`; 196 has no row
-        // (the null-row else-branch, no immunity).
-        NpcKind::WallCreeper | NpcKind::WallCreeperWall => &[20],
-        NpcKind::IceElemental => &[20, 31, 44, 324],
-        NpcKind::CrimsonAxe => &[20, 24, 31, 323],
-        NpcKind::Nymph => &[],
-        // W4-g8 lane 1 batch 3 — the `Sets.DebuffImmunitySets` rows: 34
-        // `[20, 31]`, 62 `[24, 31, 153, 323]`, 121/137 `[20]`, 150
-        // `[44, 324]`, 151 `[24, 323]`; 93/152/158/226 have no row (the
-        // null-row else-branch, no immunity).
-        NpcKind::GiantBat | NpcKind::GiantFlyingFox | NpcKind::VampireBat | NpcKind::FlyingSnake => &[],
-        // W4-g8 lane 1 batch 4 — the `Sets.DebuffImmunitySets` rows: 48/221
-        // `[31]`, 156 `[24, 31, 153, 323]`.
-        // W4-g8 machine round 3 — 159 has a null row (`NPCID.cs:7057`
-        // `{ 159, null }`, the else-branch: no immunity).
-        NpcKind::Vampire => &[],
-        // The dragonflies (W4-d33): all seven share the
-        // `SpecificallyImmuneTo = [31]` (Confused) rows
-        // (`NPCID.cs:9473-9521` — 595 through 601 each carry one; the
-        // c8 crawlers' same-band precedent).
-        NpcKind::BlackDragonfly
-        | NpcKind::BlueDragonfly
-        | NpcKind::GreenDragonfly
-        | NpcKind::OrangeDragonfly
-        | NpcKind::RedDragonfly
-        | NpcKind::YellowDragonfly
-        | NpcKind::GoldDragonfly => &[31],
-        // The fairy critters (W4-d33 wiring): `ImmuneToAllBuffsThatAre
-        // NotWhips = true` + `ImmuneToWhips = true` (`NPCID.cs:9410-
-        // 9433`, 583/584/585 each) — the mask loop is unmodelled, so
-        // they ride `&[]` (the ForceBubble documented gap); the whip
-        // tag gate reads `whip_immune` below. The windy balloon 594:
-        // `SpecificallyImmuneTo = [31]` (`NPCID.cs:9466-9472`).
-        // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
-        NpcKind::FairyCritterPink
-        | NpcKind::FairyCritterGreen
-        | NpcKind::FairyCritterBlue => &[],
-        NpcKind::WindyBalloon => &[31],
-        // W4-e21 — the bunny pair (46/540) has NO `DebuffImmunitySets` row
-        // (`NPCID.cs:6075+`'s dictionary carries no 46/540 keys) — the C#
-        // else-branch's no-immunity (`NPC.cs:17826-17832`).
-        NpcKind::Bunny | NpcKind::PartyBunny => &[],
-        // W4-f42 — the sandstorm debris + desert family: none has a
-        // `DebuffImmunitySets` row (`NPCID.cs:6075+`) — the no-immunity
-        // else-branch.
-        NpcKind::Tumbleweed
-        | NpcKind::Vulture
-        | NpcKind::Antlion
-        | NpcKind::Mummy
-        | NpcKind::DarkMummy
-        | NpcKind::BloodMummy
-        | NpcKind::LightMummy
-        | NpcKind::WalkingAntlion
-        | NpcKind::FlyingAntlion => &[],
-        // W4-d9 wiring (d40 rows): the dragon family's
-        // `ImmuneToAllBuffsThatAreNotWhips` rows carry NO
-        // `SpecificallyImmuneTo` list (the &[] mask gap, `NPCID.cs`'s
-        // DebuffImmunitySets) — the null-row else-branch, no immunity.
-        | NpcKind::CultistDragonBody2
-        | NpcKind::CultistDragonBody3
-        | NpcKind::CultistDragonHead
-        | NpcKind::CultistDragonBody1
-        | NpcKind::CultistDragonBody4
-        | NpcKind::CultistDragonTail => &[],
-        // W4-d9 wiring: the 521 squidhead's 14-id `SpecificallyImmuneTo`
-        // row (`NPCID.cs:9040-9048`).
-        NpcKind::AncientCultistSquidhead => &[20, 24, 31, 39, 44, 69, 70, 395, 153, 189, 203, 204, 323, 324],
-        // W4-d39: the Butterfly's `{ 356, [31] }` row (`NPCID.cs:8164`
-        // — the single Confused immunity, the catchable-critter set);
-        // the scorpion pair `:8234`/`:8241`, the grasshopper `:8311`
-        // — all the same `[31]` row.
-        NpcKind::Butterfly
-        | NpcKind::ScorpionBlack
+        | NpcKind::SandShark
+        | NpcKind::SandsharkCorrupt
+        | NpcKind::SandsharkCrimson
+        | NpcKind::SandsharkHallow
+        | NpcKind::SantaClaus
+        | NpcKind::ScarletMacaw
         | NpcKind::Scorpion
-        | NpcKind::Grasshopper => &[31],
-        // W4-d39 batch 3: the teeth bomb (`NPCID.cs:8318`) + the archer
-        // pair (`:8325`/`:8332`) — the same single `[31]` Confused row.
-        NpcKind::ChatteringTeethBomb
-        | NpcKind::CultistArcherBlue
-        | NpcKind::CultistArcherWhite => &[31],
-        // W4-d41: the DD2 SetDefaults census — the crystal 548
-        // (`NPCID.cs:9182-9188`), the Tavernkeep 550 (`:9197-9203`) and
-        // the etherian goblin 552 (`:9211-9217`) each carry the Confused
-        // (31) row; Betsy 551 carries `{24, 31, 323}` (`:9204-9210`).
-        NpcKind::DD2EterniaCrystal | NpcKind::DD2Bartender | NpcKind::DD2GoblinT1 => &[31],
-        NpcKind::DD2Betsy => &[24, 31, 323],
-        // The lane portal 549 (`NPCID.cs:9189-9196`) is an
-        // `ImmuneToAllBuffsThatAreNotWhips` + `ImmuneToWhips` row — the
-        // NotWhips mask is the documented unmodelled gap (`&[]` above),
-        // the whip half rides `whip_immune`.
-        NpcKind::DD2LanePortal => &[],
-        // W4-d41 — the cavern crawdads/shellies: `{ 494..497,
-        // SpecificallyImmuneTo: [31] }` (`NPCID.cs:8916-8943`) — the
-        // Confused debuff, all four.
-        NpcKind::Crawdad | NpcKind::Crawdad2 | NpcKind::GiantShelly | NpcKind::GiantShelly2 => &[31],
-        // W4-d41 — the salamanders: `{ 498..506, null }`
-        // (`NPCID.cs:8944-8952`) — no immunity rows, the C# else-branch.
-        NpcKind::Salamander
-        | NpcKind::Salamander2
-        | NpcKind::Salamander3
-        | NpcKind::Salamander4
-        | NpcKind::Salamander5
-        | NpcKind::Salamander6
-        | NpcKind::Salamander7
-        | NpcKind::Salamander8
-        | NpcKind::Salamander9 => &[],
-        // W4-d41 — the antlions: `{ 508, null }` / `{ 509, null }`
-        // (`NPCID.cs:8960-8961`) — no immunity rows.
-        NpcKind::GiantWalkingAntlion | NpcKind::GiantFlyingAntlion => &[],
-        // W4-d41 — the Dune Splicer chain: `{ 510..512,
-        // SpecificallyImmuneTo: [31] }` (`NPCID.cs:8962-8983`) — the
-        // Confused debuff, all three.
-        NpcKind::DuneSplicerHead
-        | NpcKind::DuneSplicerBody
-        | NpcKind::DuneSplicerTail => &[31],
-        // W4-d41 — the Tomb Crawler chain: `{ 513..515,
-        // SpecificallyImmuneTo: [31] }` (`NPCID.cs:8984-9003`); the
-        // solar fragments: `{ 516, [31] }` / `{ 519, [31] }`
-        // (`:9004-9010`/`:9025-9031`).
-        NpcKind::TombCrawlerHead
-        | NpcKind::TombCrawlerBody
-        | NpcKind::TombCrawlerTail
+        | NpcKind::ScorpionBlack
+        | NpcKind::SeaSnail
+        | NpcKind::SeaTurtle
+        | NpcKind::Seagull
+        | NpcKind::Seagull2
+        | NpcKind::Seahorse
+        | NpcKind::SeekerBody
+        | NpcKind::SeekerHead
+        | NpcKind::SeekerTail
+        | NpcKind::ServantOfCthulhu
+        | NpcKind::Shark
+        | NpcKind::Sharkron
+        | NpcKind::Sharkron2
+        | NpcKind::Shimmerfly
+        | NpcKind::SkeletonMerchant
+        | NpcKind::SleepingAngler
+        | NpcKind::SleepingGolfer
+        | NpcKind::Sluggy
+        | NpcKind::Snail
+        | NpcKind::Snatcher
+        | NpcKind::SolarCrawltipedeBody
+        | NpcKind::SolarCrawltipedeHead
+        | NpcKind::SolarCrawltipedeTail
         | NpcKind::SolarFlare
-        | NpcKind::SolarGoop => &[31],
-        // W4-d41 — the ancient orbs: `{ 522, [31] }` / `{ 523, [31] }`
-        // (`NPCID.cs:9050-9063`); the desert ghouls: `{ 524..527, null }`
-        // (`:9064-9067`) — no immunity rows.
-        NpcKind::AncientLight | NpcKind::AncientDoom => &[31],
-        NpcKind::DesertGhoul
-        | NpcKind::DesertGhoulCorruption
-        | NpcKind::DesertGhoulCrimson => &[],
-        // W4-d41 — the hallowed ghoul + the lamias: `{ 527..529, null }`
-        // (`NPCID.cs:9064-9069`); the sand poachers: `{ 530, [20] }` /
-        // `{ 531, [20] }` (`:9070-9083`).
-        NpcKind::DesertGhoulHallow
-        | NpcKind::DesertLamiaLight
-        | NpcKind::DesertLamiaDark => &[],
-        NpcKind::DesertScorpionWalk | NpcKind::DesertScorpionWall => &[20],
-        // W4-d41 — the basilisk: `{ 532, null }` (`NPCID.cs:9084`); the
-        // tortured soul: `{ 534, null }` (`:9096`); the spiked slime:
-        // `{ 535, [20] }` (`:9097-9103`); the bride: `{ 536, null }`
-        // (`:9104`); the sand slime: `{ 537, [20] }` (`:9105-9111`).
-        NpcKind::DesertBeast | NpcKind::DemonTaxCollector | NpcKind::TheBride => &[],
-        NpcKind::SlimeSpiked | NpcKind::SandSlime => &[20],
-        // W4-d41 — the critters: `{ 538..540, [31] }`
-        // (`NPCID.cs:9112-9132`); the tumbler: `{ 546, [31] }`
-        // (`:9168-9174`).
-        // The luck critters (W4-e26, E8 keep-one): none of 361/604/605
-        // has a `DebuffImmunitySets` row (`NPCID.cs:6075+`'s dictionary
-        // carries no entry for them) — the null-row else-branch
-        // (`NPC.cs:17822-17828`), no immunity. The Duck dropped to c10.
-        NpcKind::Frog | NpcKind::LadyBug | NpcKind::GoldLadyBug => &[],
-        // W4-g10 lane 3 — the town pets: `NPCID.cs`'s DebuffImmunitySets has
-        // no row for 637/638/656/670/678-684 — the null-row else-branch, no
-        // W4-g10 lane 3 - the town pets: `NPCID.cs`'s DebuffImmunitySets has
-        // no row for 637/638/656/670/678-684 - the null-row else-branch, no
-        // immunity (`NPC.cs:17826-17832`), same as the town residents.
-        NpcKind::TownCat
-        | NpcKind::TownDog
+        | NpcKind::SolarGoop
+        | NpcKind::SolarSpearman
+        | NpcKind::Spore
+        | NpcKind::Squid
+        | NpcKind::Squirrel
+        | NpcKind::SquirrelGold
+        | NpcKind::SquirrelRed
+        | NpcKind::StardustCellBig
+        | NpcKind::StardustCellSmall
+        | NpcKind::StardustJellyfishBig
+        | NpcKind::StardustWormHead
+        | NpcKind::Steampunker
+        | NpcKind::Stinkbug
+        | NpcKind::Stylist
+        | NpcKind::TargetDummy
+        | NpcKind::TaxCollector
+        | NpcKind::TheHungryII
+        | NpcKind::TombCrawlerBody
+        | NpcKind::TombCrawlerHead
+        | NpcKind::TombCrawlerTail
+        | NpcKind::Toucan
         | NpcKind::TownBunny
+        | NpcKind::TownCat
+        | NpcKind::TownDog
         | NpcKind::TownSlimeBlue
+        | NpcKind::TownSlimeCopper
         | NpcKind::TownSlimeGreen
         | NpcKind::TownSlimeOld
         | NpcKind::TownSlimePurple
         | NpcKind::TownSlimeRainbow
         | NpcKind::TownSlimeRed
         | NpcKind::TownSlimeYellow
-        | NpcKind::TownSlimeCopper => &[],
-        // Doc-sweep lane 36 — 676 has no `DebuffImmunitySets` row
-        // (`NPCID.cs:6075+` carries no 676 entry) — the C# else-branch's
-        // no-immunity (`NPC.cs:17826-17832`).
-        NpcKind::ShimmerSlime => &[],
-        // W4-f18 first-20 port — the critters' `SpecificallyImmuneTo`
-        // rows: 355-359 each immune to the Confused debuff (31)
-        // (`NPCID.cs:8156-8190`).
-        NpcKind::Firefly
-        | NpcKind::Butterfly
-        | NpcKind::Worm
-        | NpcKind::LightningBug
-        | NpcKind::Snail => &[31],
-        // W4-f18 batch 2 — the critters' `SpecificallyImmuneTo` rows:
-        // 360-364 each immune to the Confused debuff (31)
-        // (`NPCID.cs:8191-8232`).
-        NpcKind::GlowingSnail
-        | NpcKind::Frog
-        | NpcKind::Duck
-        | NpcKind::Duck2
-        | NpcKind::DuckWhite => &[31],
-        // W4-f18 batch 3 — the critters' `SpecificallyImmuneTo` rows:
-        // 365-367/374/375 each immune to the Confused debuff (31)
-        // (`NPCID.cs:8233-8246` / the 374/375 rows).
-        NpcKind::DuckWhite2
-        | NpcKind::ScorpionBlack
-        | NpcKind::Scorpion
-        | NpcKind::TruffleWorm
-        | NpcKind::TruffleWormDigger => &[31],
-        // W4-f18 batch 4 — 377-380 each immune to the Confused debuff (31)
-        // (`NPCID.cs`'s 377/378/379/380 rows); the ArmedZombie 430 has NO
-        // `DebuffImmunitySets` row (the null-row else-branch, no immunity).
-        NpcKind::Grasshopper
-        | NpcKind::ChatteringTeethBomb
-        | NpcKind::ArmedZombie => &[],
-        // The Shimmerfly 677 (W4-c9's kind, rowed by W4-g62): the
-        // `DebuffImmunitySets` row `{ 677, SpecificallyImmuneTo: [31] }`
-        // (`NPCID.cs:10015-10021`) — the poisoned-debuff immunity.
-        // W4-d42 - the NPCID 620-624 immunity rows (`NPCID.cs:9395+`).
-            NpcKind::PalworldCattivaDistressed => &[31],
-            NpcKind::PalworldFoxsparksDistressed => &[31],
-            NpcKind::OwlMimic => &[31],
-            NpcKind::StatueMimic => &[],
-            NpcKind::MossZombie => &[],
-            NpcKind::Orca => &[31],
-            NpcKind::BoundTownSlimeOld => &[31],
-            NpcKind::BoundTownSlimePurple => &[],
-            NpcKind::BoundTownSlimeYellow => &[],
-            NpcKind::Pufferfish => &[31],
-            NpcKind::YellowCockatiel => &[31],
-            NpcKind::GrayCockatiel => &[31],
-            NpcKind::Stinkbug => &[31],
-            NpcKind::ScarletMacaw => &[31],
-            NpcKind::BlueMacaw => &[31],
-            NpcKind::Toucan => &[31],
-            NpcKind::PirateGhost => &[],
-            NpcKind::TorchGod => &[],
-            NpcKind::ChaosBallTim => &[31],
-            NpcKind::VileSpitEaterOfWorlds => &[31],
-            NpcKind::GoldenSlime => &[],
-            NpcKind::QueenSlimeBoss => &[20, 31],
-            NpcKind::QueenSlimeMinionBlue => &[20, 31],
-            NpcKind::QueenSlimeMinionPink => &[20, 31],
-            NpcKind::EmpressButterfly => &[31],
-            NpcKind::GemBunnyAmber => &[31],
-            NpcKind::HellButterfly => &[31],
-            NpcKind::GemBunnyTopaz => &[31],
-            NpcKind::GemBunnySapphire => &[31],
-            NpcKind::GemBunnyEmerald => &[31],
-            NpcKind::GemBunnyRuby => &[31],
-            NpcKind::GemBunnyDiamond => &[31],
-            NpcKind::GemSquirrelEmerald => &[31],
-            NpcKind::GemSquirrelRuby => &[31],
-            NpcKind::GemSquirrelDiamond => &[31],
-            NpcKind::GemSquirrelAmber => &[31],
-            NpcKind::GemBunnyAmethyst => &[31],
-            NpcKind::GemSquirrelAmethyst => &[31],
-            NpcKind::GemSquirrelTopaz => &[31],
-            NpcKind::GemSquirrelSapphire => &[31],
-            NpcKind::RockGolem => &[20, 24, 31, 323],
-            NpcKind::MaggotZombie => &[],
-            NpcKind::SporeBat => &[],
-            NpcKind::SporeSkeleton => &[20],
-            NpcKind::HallowBoss => &[31],
-        // W4-d36 census batch 0 (`NPCID.cs:6955-7040`): 141 {20,70,395},
-        // 148/149 {31}, 153 null-row (no immunity), 154 {44,324}.
-        NpcKind::ToxicSludge => &[20, 70, 395],
-        NpcKind::Penguin
-        | NpcKind::PenguinBlack => &[31],
-        NpcKind::GiantTortoise => &[],
-        NpcKind::IceTortoise => &[44, 324],
-        // W4-d36 E4 (`NPCID.cs:7041`): 155 null-row (no immunity).
-        NpcKind::Wolf => &[],
-        // W4-d36 E4b (`NPCID.cs:7072`): 162 null-row (no immunity).
-        NpcKind::Frankenstein => &[],
-        // W4-d36 E4 batch 2 (`NPCID.cs:7074`/`:7095`/`:7102`):
-        // 163/166 {20}, 167 {20,44,324}.
-        NpcKind::BlackRecluse
-        | NpcKind::SwampThing => &[20],
-        NpcKind::UndeadViking => &[20, 44, 324],
-        // W4-d36 E4 batch 3 (`NPCID.cs:7108`/`:7116`/`:7117`/`:7174`):
-        // 168/170/171/180 null-rows (no immunity); 181 {20} (`:7175-7181`,
-        // the poisoned row — the Face Monster).
-        NpcKind::CorruptPenguin
-        | NpcKind::PigronCorruption
-        | NpcKind::PigronHallow
-        | NpcKind::PigronCrimson => &[],
-        NpcKind::FaceMonster => &[20],
-        // W4-d36 E4 batch 4 (`NPCID.cs:7203-7209`/`:7227-7233`/`:7234-7240`/
-        // `:7241-7247`): 185 {44,324} (the frost pair — NO 20), 197
-        // {20,44,324} (the UndeadViking row), 198/199 {20}.
-        NpcKind::SnowFlinx => &[44, 324],
-        NpcKind::ArmoredViking => &[20, 44, 324],
-        NpcKind::Lihzahrd
-        | NpcKind::LihzahrdCrawler => &[20],
-        // W4-d36 E4 batch 5 (`NPCID.cs:7249-7255`/`:7256-7262`/`:7263-
-        // 7269`/`:7270-7276`/`:7284-7290`): the bone trio + the Spiked
-        // Jungle Slime {20}; the Icy Merman {44,324} (the frost pair —
-        // NO 20, the SnowFlinx shape).
-        NpcKind::HeadacheSkeleton
-        | NpcKind::MisassembledSkeleton
-        | NpcKind::PantlessSkeleton
-        | NpcKind::SpikedJungleSlime => &[20],
-        NpcKind::IcyMerman => &[44, 324],
-        // W4-d36 hover batch (`NPCID.cs:7125`/`:7146`/`:7277`): 173 {31},
-        // 176/205 {20,31}.
-        NpcKind::Crimera => &[31],
-        NpcKind::MossHornet
-        | NpcKind::Moth => &[20, 31],
-        // W4-d120 - all five carry `SpecificallyImmuneTo {31}` (the
-        // Confused debuff; `NPCID.cs`'s DebuffImmunitySets rows for
-        // 142/160/178/209/579).
-        NpcKind::SantaClaus
+        | NpcKind::TravellingMerchant
         | NpcKind::Truffle
-        | NpcKind::Steampunker
-        | NpcKind::Cyborg
-        | NpcKind::CultistArcherBlue
-        | NpcKind::CultistArcherWhite => &[31],
-        NpcKind::ArmedZombie => &[],
-        // W4-f42 — the sandstorm debris + desert family: none has a
-        // `DebuffImmunitySets` row (`NPCID.cs:6075+`) — the no-immunity
-        // else-branch.
-        NpcKind::Tumbleweed
+        | NpcKind::TruffleWorm
+        | NpcKind::TruffleWormDigger
+        | NpcKind::Tumbleweed
+        | NpcKind::Turtle
+        | NpcKind::TurtleJungle
+        | NpcKind::VileSpit
+        | NpcKind::VileSpitEoW
+        | NpcKind::VortexHeadcrab
         | NpcKind::Vulture
-        | NpcKind::Antlion
-        | NpcKind::Mummy
-        | NpcKind::DarkMummy
-        | NpcKind::BloodMummy
-        | NpcKind::LightMummy
-        | NpcKind::WalkingAntlion
-        | NpcKind::FlyingAntlion => &[],
-        // The merge-dropped rows (`NPCID.cs:6467` PinkJellyfish 64, `:7133`
-        // Herpling 174, `:7154` Derpling 177, `:7183` FloatyGross 182,
-        // `:7220` LostGirl 195, `:9113`/`:9120` SquirrelRed/Gold 538/539).
-        NpcKind::PinkJellyfish
-        | NpcKind::Herpling
-        | NpcKind::Derpling
-        | NpcKind::LostGirl
-        | NpcKind::SquirrelRed
-        | NpcKind::SquirrelGold => &[31],
-        NpcKind::FloatyGross => &[20, 31],
-        // bestiary-roster — 541-545 carry no `DebuffImmunitySets` row
-        // (`NPCID.cs`), i.e. the C# null arm: no specifically-immune list.
-        NpcKind::SandElemental
-        | NpcKind::SandShark
-        | NpcKind::SandsharkCorrupt
-        | NpcKind::SandsharkCrimson
-        | NpcKind::SandsharkHallow => &[],
+        | NpcKind::WaterSphere
+        | NpcKind::WaterStrider
+        | NpcKind::WebbedStylist
+        | NpcKind::WindyBalloon
+        | NpcKind::WitchDoctor
+        | NpcKind::Wizard
+        | NpcKind::Worm
+        | NpcKind::WyvernBody
+        | NpcKind::WyvernBody2
+        | NpcKind::WyvernBody3
+        | NpcKind::WyvernHead
+        | NpcKind::WyvernLegs
+        | NpcKind::WyvernTail
+        | NpcKind::YellowCockatiel
+        | NpcKind::YellowDragonfly
+        | NpcKind::Zoologist => &[31],
+        // `SpecificallyImmuneTo = [20, 31]`
+        NpcKind::AngryNimbus
+        | NpcKind::AngryTrapper
+        | NpcKind::Bee
+        | NpcKind::BeeSmall
+        | NpcKind::CursedSkull
+        | NpcKind::DD2SkeletonT1
+        | NpcKind::DD2SkeletonT3
+        | NpcKind::DarkCaster
+        | NpcKind::DiabolistRed
+        | NpcKind::DiabolistWhite
+        | NpcKind::FloatyGross
+        | NpcKind::FungiBulb
+        | NpcKind::Gastropod
+        | NpcKind::GiantCursedSkull
+        | NpcKind::GiantFungiBulb
+        | NpcKind::Hornet
+        | NpcKind::HornetFatty
+        | NpcKind::HornetHoney
+        | NpcKind::HornetLeafy
+        | NpcKind::HornetSpikey
+        | NpcKind::HornetStingy
+        | NpcKind::KingSlime
+        | NpcKind::LibrarianSkeleton
+        | NpcKind::ManEater
+        | NpcKind::MartianDrone
+        | NpcKind::MartianProbe
+        | NpcKind::MartianTurret
+        | NpcKind::Mimic
+        | NpcKind::MossHornet
+        | NpcKind::Moth
+        | NpcKind::MourningWood
+        | NpcKind::Necromancer
+        | NpcKind::NecromancerArmored
+        | NpcKind::Plantera
+        | NpcKind::PlanterasHook
+        | NpcKind::PlanterasTentacle
+        | NpcKind::PrimeCannon
+        | NpcKind::PrimeLaser
+        | NpcKind::PrimeSaw
+        | NpcKind::PrimeVice
+        | NpcKind::QueenBee
+        | NpcKind::QueenSlimeBoss
+        | NpcKind::QueenSlimeMinionBlue
+        | NpcKind::QueenSlimeMinionPink
+        | NpcKind::QueenSlimeMinionPurple
+        | NpcKind::RaggedCaster
+        | NpcKind::RaggedCasterOpenCoat
+        | NpcKind::Retinazer
+        | NpcKind::RuneWizard
+        | NpcKind::SandElemental
+        | NpcKind::SkeletronHand
+        | NpcKind::Spazmatism
+        | NpcKind::Tim
+        | NpcKind::WaterBoltMimic => &[20, 31],
+        // `SpecificallyImmuneTo = [20, 69]`
+        NpcKind::IchorSticker => &[20, 69],
+        // `SpecificallyImmuneTo = [24, 323]`
+        NpcKind::Hellbat
+        | NpcKind::Lavabat => &[24, 323],
+        // `SpecificallyImmuneTo = [31, 153]`
+        NpcKind::GoblinSummoner
+        | NpcKind::ShadowFlameApparition => &[31, 153],
+        // `SpecificallyImmuneTo = [39, 31]`
+        NpcKind::Clinger => &[39, 31],
+        // `SpecificallyImmuneTo = [44, 324]`
+        NpcKind::ArmedZombieEskimo
+        | NpcKind::IceBat
+        | NpcKind::IceTortoise
+        | NpcKind::IcyMerman
+        | NpcKind::Krampus
+        | NpcKind::SnowFlinx
+        | NpcKind::Yeti
+        | NpcKind::ZombieElf
+        | NpcKind::ZombieElfBeard
+        | NpcKind::ZombieElfGirl
+        | NpcKind::ZombieEskimo => &[44, 324],
+        // `SpecificallyImmuneTo = [20, 24, 323]`
+        NpcKind::HellArmoredBones
+        | NpcKind::HellArmoredBonesMace
+        | NpcKind::HellArmoredBonesSpikeShield
+        | NpcKind::HellArmoredBonesSword
+        | NpcKind::Hellhound
+        | NpcKind::LavaSlime
+        | NpcKind::PossessedArmor => &[20, 24, 323],
+        // `SpecificallyImmuneTo = [20, 31, 69]`
+        NpcKind::Paladin => &[20, 31, 69],
+        // `SpecificallyImmuneTo = [20, 44, 324]`
+        NpcKind::ArmoredViking
+        | NpcKind::IceSlime
+        | NpcKind::MysterySnowman
+        | NpcKind::SnowBalla
+        | NpcKind::SnowmanGangsta
+        | NpcKind::SpikedIceSlime
+        | NpcKind::UndeadViking => &[20, 44, 324],
+        // `SpecificallyImmuneTo = [20, 70, 395]`
+        NpcKind::ToxicSludge => &[20, 70, 395],
+        // `SpecificallyImmuneTo = [24, 31, 323]`
+        NpcKind::DD2Betsy
+        | NpcKind::FireImp
+        | NpcKind::WallOfFlesh
+        | NpcKind::WallOfFleshEye => &[24, 31, 323],
+        // `SpecificallyImmuneTo = [31, 30, 375]`
+        NpcKind::EaterOfWorldsBody
+        | NpcKind::EaterOfWorldsHead
+        | NpcKind::EaterOfWorldsTail => &[31, 30, 375],
+        // `SpecificallyImmuneTo = [20, 24, 31, 323]`
+        NpcKind::BigMimicCorruption
+        | NpcKind::BigMimicCrimson
+        | NpcKind::BigMimicHallow
+        | NpcKind::BigMimicJungle
+        | NpcKind::BoneSerpentBody
+        | NpcKind::BoneSerpentHead
+        | NpcKind::BoneSerpentTail
+        | NpcKind::CrimsonAxe
+        | NpcKind::CursedHammer
+        | NpcKind::DeadlySphere
+        | NpcKind::EnchantedSword
+        | NpcKind::Golem
+        | NpcKind::GolemFistLeft
+        | NpcKind::GolemFistRight
+        | NpcKind::GolemHead
+        | NpcKind::GolemHeadFree
+        | NpcKind::GraniteFlyer
+        | NpcKind::GraniteGolem
+        | NpcKind::HeadlessHorseman
+        | NpcKind::MartianWalker
+        | NpcKind::MeteorHead
+        | NpcKind::PresentMimic
+        | NpcKind::Pumpking
+        | NpcKind::PumpkingBlade
+        | NpcKind::RockGolem
+        | NpcKind::SolarCorite => &[20, 24, 31, 323],
+        // `SpecificallyImmuneTo = [20, 31, 44, 324]`
+        NpcKind::Everscream
+        | NpcKind::Flocko
+        | NpcKind::IceElemental
+        | NpcKind::IceGolem
+        | NpcKind::IceQueen
+        | NpcKind::SantaNK1 => &[20, 31, 44, 324],
+        // `SpecificallyImmuneTo = [24, 31, 153, 323]`
+        NpcKind::Demon
+        | NpcKind::RedDevil
+        | NpcKind::VoodooDemon => &[24, 31, 153, 323],
+        // `SpecificallyImmuneTo = [20, 31, 169, 337, 344]`
+        NpcKind::SkeletronHead
+        | NpcKind::SkeletronPrime => &[20, 31, 169, 337, 344],
+        // `SpecificallyImmuneTo = [20, 24, 31, 44, 323, 324]`
+        NpcKind::IceMimic => &[20, 24, 31, 44, 323, 324],
+        // `SpecificallyImmuneTo = [20, 24, 31, 39, 70, 395, 323]`
+        NpcKind::SpikeBall => &[20, 24, 31, 39, 70, 395, 323],
+        // `SpecificallyImmuneTo = [20, 24, 31, 39, 44, 69, 70, 395, 153, 189, 203, 204, 323, 324]`
+        NpcKind::AncientCultistSquidhead
+        | NpcKind::DesertDjinn
+        | NpcKind::Ghost => &[20, 24, 31, 39, 44, 69, 70, 395, 153, 189, 203, 204, 323, 324],
+        // Port-local aliases that share their canonical kind's C# row:
+        // EmpressButterfly → PrismaticLacewing (661), VileSpitEaterOfWorlds
+        // → VileSpitEoW (666), both `[31]`.
+        NpcKind::EmpressButterfly | NpcKind::VileSpitEaterOfWorlds => &[31],
+        _ => &[],
     }
 }
-
 /// `NPCID.Sets.ShimmerImmunity` (`NPCID.cs:10467`) — the C# `NPC.type`
 /// ids whose `SetDefaults` writes `buffImmune[353] = true` (`NPC.cs:17838`).
 /// The set verbatim, compressed to ranges where the C# lists contiguous
@@ -1454,11 +797,60 @@ pub fn whip_immune(kind: NpcKind) -> bool {
             // W4-d41 — the BlazingWheel 72's `ImmuneToWhips` row
             // (`NPCID.cs:6524-6529`) — the wheel is on the ported roster.
             | NpcKind::DD2LanePortal
+            | NpcKind::CultistBossClone
             | NpcKind::FairyCritterPink
             | NpcKind::FairyCritterGreen
             | NpcKind::FairyCritterBlue
             | NpcKind::BoundTownSlimePurple
             | NpcKind::BoundTownSlimeYellow
+    )
+}
+
+/// `NPCDebuffImmunityData.ImmuneToAllBuffsThatAreNotWhips` (`NPCID.cs:6075+`)
+/// — the 37 rows that mark every buff except the two NPC-whip debuffs
+/// (`BuffID.Sets.IsAnNPCWhipDebuff` = 310/362, `BuffID.cs:46`). The C#
+/// `ApplyToNPC` mask loop overwrites the whole `buffImmune` array; the
+/// `SpecificallyImmuneTo` list is applied afterwards (`NPC.cs:17818-17833`).
+fn immune_to_all_buffs_that_are_not_whips(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::AncientCultist
+        | NpcKind::BlazingWheel
+        | NpcKind::BoundTownSlimePurple
+        | NpcKind::BoundTownSlimeYellow
+        | NpcKind::CultistBossClone
+        | NpcKind::CultistDragonBody1
+        | NpcKind::CultistDragonBody2
+        | NpcKind::CultistDragonBody3
+        | NpcKind::CultistDragonBody4
+        | NpcKind::CultistDragonHead
+        | NpcKind::CultistDragonTail
+        | NpcKind::DD2LanePortal
+        | NpcKind::DungeonGuardian
+        | NpcKind::DungeonSpirit
+        | NpcKind::FairyCritterBlue
+        | NpcKind::FairyCritterGreen
+        | NpcKind::FairyCritterPink
+        | NpcKind::FlyingDutchman
+        | NpcKind::FlyingDutchmanCannon
+        | NpcKind::ForceBubble
+        | NpcKind::MartianSaucer
+        | NpcKind::MartianSaucerCannon
+        | NpcKind::MartianSaucerCore
+        | NpcKind::MartianSaucerTurret
+        | NpcKind::NebulaTower
+        | NpcKind::PirateGhost
+        | NpcKind::Poltergeist
+        | NpcKind::Probe
+        | NpcKind::Reaper
+        | NpcKind::SolarTower
+        | NpcKind::StardustTower
+        | NpcKind::StatueMimic
+        | NpcKind::TheDestroyer
+        | NpcKind::TheDestroyerBody
+        | NpcKind::TheDestroyerTail
+        | NpcKind::VortexTower
+        | NpcKind::Wraith
     )
 }
 
@@ -1470,6 +862,16 @@ impl NpcBuffs {
     /// (no roster entry carries 69) and stays unconditional like the original.
     pub fn for_kind(kind: NpcKind) -> Self {
         let mut buffs = Self::default();
+        // `ApplyToNPC` (`NPCDebuffImmunityData.cs:11-24`): the whip mask,
+        // then the `SpecificallyImmuneTo` list.
+        let all_not_whips = immune_to_all_buffs_that_are_not_whips(kind);
+        let whips = whip_immune(kind);
+        if all_not_whips || whips {
+            for i in 1..BUFF_ID_COUNT {
+                let is_whip = i == 310 || i == 362;
+                buffs.buff_immune[i] = (is_whip && whips) || (!is_whip && all_not_whips);
+            }
+        }
         for &id in debuff_immune_ids(kind) {
             buffs.buff_immune[id as usize] = true;
         }
@@ -1483,17 +885,12 @@ impl NpcBuffs {
         // `NPC.cs:17838` — `buffImmune[353] = NPCID.Sets.ShimmerImmunity
         // [this.type]`: the unconditional post-dictionary write, keyed on
         // the C# `NPC.type` (the roster's `cs_id`), NOT the debuff rows
-        // above. The set (`NPCID.cs:10467`) is ported above as
-        // `shimmer_immune`. W4-c9: without the write the Shimmerfly 677
-        // (a set member) accepts buff 353 and re-shimmers; the snail
-        // trio (non-members) stays susceptible — the aiStyle-67 probe
-        // owns their transform (`NPC.cs:34350-34360`).
+        // above. The set (`NPCID.cs:10467`) is the range-compressed
+        // `shimmer_immune` predicate. The Shimmerfly 677 (a set member)
+        // rejects buff 353 so it never re-shimmers; the snail trio
+        // (non-members) stays susceptible — the aiStyle-67 probe owns
+        // their transform (`NPC.cs:34350-34360`).
         buffs.buff_immune[353] = shimmer_immune(kind.cs_id());
-        // [type]` (W4-d6 residual 9: the ShimmerGun's buff-353 contact
-        // reads it through `AddBuff`'s immune guard). The verbatim set
-        // (`NPCID.cs:10467`, `CreateBoolSet` default-false + the listed
-        // ids true), keyed on the C# type via `cs_id`.
-        buffs.buff_immune[353] = SHIMMER_IMMUNITY.contains(&kind.cs_id());
         buffs
     }
 
@@ -2157,10 +1554,13 @@ mod tests {
         }
         // The set is EXACTLY the :10467 list — the 422 gap stays false
         // (the list jumps 421 → 423) and 550 is absent (549 → 551).
-        assert!(!SHIMMER_IMMUNITY.contains(&422));
-        assert!(!SHIMMER_IMMUNITY.contains(&550));
-        assert!(SHIMMER_IMMUNITY.contains(&421) && SHIMMER_IMMUNITY.contains(&423));
-        assert_eq!(SHIMMER_IMMUNITY.len(), 131, "the :10467 list length");
+        assert!(!shimmer_immune(422));
+        assert!(!shimmer_immune(550));
+        assert!(shimmer_immune(421) && shimmer_immune(423));
+        let set_len = (0..NpcKind::CS_ID_COUNT as u16)
+            .filter(|&id| shimmer_immune(id))
+            .count();
+        assert_eq!(set_len, 131, "the :10467 list length");
     }
 
     #[test]
@@ -2614,5 +2014,159 @@ mod tests {
         // Absent → no-op.
         b.remove_buff(353);
         assert_eq!(b.find_buff_index(20), Some(0));
+    }
+}
+
+
+#[cfg(test)]
+mod w5_npc_stats_tests {
+    use super::*;
+
+    fn immune(kind: NpcKind, id: usize) -> bool {
+        NpcBuffs::for_kind(kind).buff_immune[id]
+    }
+
+    /// F-4 — the town roster's `SpecificallyImmuneTo = [31]` rows were all
+    /// dropped by the merge. WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_town_npcs_are_confused_immune() {
+        for kind in [
+            NpcKind::Guide,
+            NpcKind::Merchant,
+            NpcKind::Dryad,
+            NpcKind::Nurse,
+            NpcKind::ArmsDealer,
+            NpcKind::Demolitionist,
+            NpcKind::Painter,
+            NpcKind::WitchDoctor,
+            NpcKind::Clothier,
+            NpcKind::Wizard,
+            NpcKind::BoundWizard,
+            NpcKind::Mechanic,
+            NpcKind::BoundMechanic,
+            NpcKind::Angler,
+            NpcKind::Stylist,
+            NpcKind::TaxCollector,
+            NpcKind::Golfer,
+            NpcKind::DyeTrader,
+            NpcKind::PartyGirl,
+            NpcKind::Zoologist,
+            NpcKind::Princess,
+            NpcKind::SantaClaus,
+            NpcKind::Truffle,
+            NpcKind::Steampunker,
+            NpcKind::Cyborg,
+        ] {
+            assert!(immune(kind, 31), "{kind:?} is Confused-immune (NPCID.cs:6075+)");
+        }
+    }
+
+    /// F-4 — the combat roster's non-empty rows. WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_combat_immunities_match_csharp() {
+        assert!(immune(NpcKind::Hornet, 20) && immune(NpcKind::Hornet, 31));
+        assert!(immune(NpcKind::Hellbat, 24) && immune(NpcKind::Hellbat, 323));
+        assert!(!immune(NpcKind::Hellbat, 31));
+        for id in [24, 31, 153, 323] {
+            assert!(immune(NpcKind::VoodooDemon, id), "VoodooDemon {id}");
+        }
+        assert!(immune(NpcKind::EaterOfSouls, 31));
+        for id in [20, 24, 31, 323] {
+            assert!(immune(NpcKind::MeteorHead, id), "MeteorHead {id}");
+            assert!(immune(NpcKind::Golem, id), "Golem {id}");
+            assert!(immune(NpcKind::GolemHead, id), "GolemHead {id}");
+        }
+        for id in [30, 31, 375] {
+            assert!(immune(NpcKind::EaterOfWorldsHead, id), "EoW {id}");
+            assert!(immune(NpcKind::EaterOfWorldsBody, id), "EoW body {id}");
+            assert!(immune(NpcKind::EaterOfWorldsTail, id), "EoW tail {id}");
+        }
+        for id in [20, 31, 169, 337, 344] {
+            assert!(immune(NpcKind::SkeletronHead, id), "Skeletron {id}");
+            assert!(immune(NpcKind::SkeletronPrime, id), "Prime {id}");
+        }
+        for id in [24, 31, 323] {
+            assert!(immune(NpcKind::WallOfFlesh, id), "WoF {id}");
+            assert!(immune(NpcKind::WallOfFleshEye, id), "WoF eye {id}");
+        }
+        for kind in [
+            NpcKind::MoonLordHead,
+            NpcKind::MoonLordHand,
+            NpcKind::MoonLordCore,
+            NpcKind::MoonLordFreeEye,
+            NpcKind::MoonLordLeechBlob,
+            NpcKind::Firefly,
+            NpcKind::Lavafly,
+            NpcKind::Shimmerfly,
+            NpcKind::Snail,
+            NpcKind::GlowingSnail,
+            NpcKind::MagmaSnail,
+            NpcKind::Duck,
+            NpcKind::TownBunny,
+            NpcKind::TownCat,
+            NpcKind::TownDog,
+            NpcKind::SandElemental,
+            NpcKind::SandShark,
+            NpcKind::Sharkron,
+            NpcKind::Sharkron2,
+        ] {
+            assert!(immune(kind, 31), "{kind:?} is Confused-immune");
+        }
+        for kind in [
+            NpcKind::DevourerHead,
+            NpcKind::DevourerBody,
+            NpcKind::DevourerTail,
+            NpcKind::GiantWormHead,
+            NpcKind::GiantWormBody,
+            NpcKind::GiantWormTail,
+            NpcKind::Hungry,
+            NpcKind::LeechHead,
+            NpcKind::LeechBody,
+            NpcKind::LeechTail,
+            NpcKind::Shark,
+            NpcKind::Piranha,
+            NpcKind::Goldfish,
+            NpcKind::Antlion,
+            NpcKind::Frog,
+            NpcKind::LadyBug,
+            NpcKind::GoldLadyBug,
+        ] {
+            assert!(immune(kind, 31), "{kind:?} is Confused-immune");
+        }
+    }
+
+    /// F-5 — the 37 `ImmuneToAllBuffsThatAreNotWhips` rows set every
+    /// non-whip buff; `ImmuneToWhips` adds the two whip ids (310/362).
+    /// WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_all_not_whips_mask_is_modelled() {
+        assert!(immune_to_all_buffs_that_are_not_whips(NpcKind::TheDestroyer));
+        assert!(immune_to_all_buffs_that_are_not_whips(NpcKind::MartianSaucer));
+        assert!(!immune_to_all_buffs_that_are_not_whips(NpcKind::Zombie));
+        // Non-whip debuffs are refused, the whip debuffs are not (no
+        // ImmuneToWhips on the Destroyer).
+        for id in [20, 24, 31, 39, 44, 153, 323, 324] {
+            assert!(immune(NpcKind::TheDestroyer, id), "Destroyer non-whip {id}");
+        }
+        assert!(!immune(NpcKind::TheDestroyer, 310));
+        assert!(!immune(NpcKind::TheDestroyer, 362));
+        // BlazingWheel carries both flags.
+        assert!(immune(NpcKind::BlazingWheel, 31));
+        assert!(immune(NpcKind::BlazingWheel, 310) && immune(NpcKind::BlazingWheel, 362));
+        assert!(whip_immune(NpcKind::CultistBossClone));
+    }
+
+    /// F-4 — the regenerated table is one live arm per kind: a spot-check
+    /// that no later duplicate can shadow a different value.
+    /// WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_immunity_table_has_one_arm_per_kind() {
+        // These used to be early `&[]` arms shadowing later correct rows.
+        assert_eq!(debuff_immune_ids(NpcKind::Duck), &[31]);
+        assert_eq!(debuff_immune_ids(NpcKind::Firefly), &[31]);
+        assert_eq!(debuff_immune_ids(NpcKind::Snail), &[31]);
+        assert_eq!(debuff_immune_ids(NpcKind::Hornet), &[20, 31]);
+        assert_eq!(debuff_immune_ids(NpcKind::Tumbleweed), &[31]);
+        assert_eq!(debuff_immune_ids(NpcKind::Vulture), &[31]);
     }
 }

@@ -7779,7 +7779,6 @@ impl NpcKind {
             NpcKind::Clown => (34.0, 78.0),
             // W4-d35 (F): the 110/112/116/120/121 SetDefaults boxes.
             NpcKind::SkeletonArcher => (18.0, 40.0),
-            NpcKind::VileSpit => (14.0, 14.0),
             NpcKind::TheHungryII => (30.0, 32.0),
             NpcKind::ChaosElemental => (18.0, 40.0),
             // (The effective Slimer row is the earlier 44x33 arm; the old
@@ -8003,10 +8002,12 @@ impl NpcKind {
             NpcKind::ManEater | NpcKind::Snatcher | NpcKind::Clinger | NpcKind::AngryTrapper => (30.0, 30.0),
             NpcKind::FungiBulb => (20.0, 20.0),
             NpcKind::GiantFungiBulb => (36.0, 36.0),
-            // The aiStyle-9 spit/flare family (W4-d23): 112/666 16x16
-            // (`NPC.cs:10328-10329`/`:17420-17421`), 516 26x26
+            // The aiStyle-9 spit/flare family (W4-d23): 112 and 666 are
+            // both 16x16 at scale 0.9, so the final hitbox is 14x14
+            // (`NPC.cs:10328-10339`/`:17418-17431`); 516 is 26x26
             // (`:15396-15397`).
-            NpcKind::VileSpit | NpcKind::VileSpitEoW => (16.0, 16.0),
+            NpcKind::VileSpit => (14.0, 14.0),
+            NpcKind::VileSpitEoW => (14.0, 14.0),
             NpcKind::SolarFlare => (26.0, 26.0),
             // W4-d25 STYLE-26 wiring: 86 46x42 (`NPC.cs:9928-9929`),
             // 155 46x30 (`:10963-10964`), 546 30x30 (`:15974-15975`).
@@ -9266,11 +9267,12 @@ impl NpcKind {
             | NpcKind::Golfer
             | NpcKind::DyeTrader
             | NpcKind::PartyGirl
-            | NpcKind::Zoologist => 9,
+            | NpcKind::Zoologist
+            // `NPCID.cs:10464`: the Stylist (353) reserves 9 attack rows.
+            | NpcKind::Stylist => 9,
             NpcKind::Dryad
             | NpcKind::Clothier
             | NpcKind::Wizard
-            | NpcKind::Stylist
             | NpcKind::Princess
             // W4-d120 — the Truffle's 7 attack rows (`NPCID.cs:10464`).
             | NpcKind::Truffle => 7,
@@ -10496,6 +10498,7 @@ impl NpcKind {
     /// `NPC.defDamage`'s stand-in — the kind's `SetDefaults` contact
     /// damage. `pub(crate)` since S1-D-3: the aiStyle-3 ladder's charge
     /// family (`NPC.cs:58266`/`:58308`) restores/boosts it from `npc_ai`.
+    #[deny(unreachable_patterns)]
     pub(crate) fn contact_damage(self) -> i32 {
         match self {
             NpcKind::Slime => 7,         // NPC.cs:8571
@@ -10673,26 +10676,6 @@ impl NpcKind {
             NpcKind::SolarCrawltipedeTail => 50,
             NpcKind::StardustWormHead => 80,
             NpcKind::SolarSpearman => 80,
-            NpcKind::SolarCrawltipedeHead => 120,
-            NpcKind::SolarCrawltipedeBody => 80,
-            NpcKind::SolarCrawltipedeTail => 50,
-            NpcKind::StardustWormHead => 80,
-            NpcKind::SolarSpearman => 80,
-            NpcKind::SolarCrawltipedeHead => 120,
-            NpcKind::SolarCrawltipedeBody => 80,
-            NpcKind::SolarCrawltipedeTail => 50,
-            NpcKind::StardustWormHead => 80,
-            NpcKind::SolarSpearman => 80,
-            NpcKind::SolarCrawltipedeHead => 120,
-            NpcKind::SolarCrawltipedeBody => 80,
-            NpcKind::SolarCrawltipedeTail => 50,
-            NpcKind::StardustWormHead => 80,
-            NpcKind::SolarSpearman => 80,
-            NpcKind::SolarCrawltipedeHead => 120,
-            NpcKind::SolarCrawltipedeBody => 80,
-            NpcKind::SolarCrawltipedeTail => 50,
-            NpcKind::StardustWormHead => 80,
-            NpcKind::SolarSpearman => 80,
             NpcKind::SolarSelenian => 90,
             NpcKind::NebulaFloater => 75,
             NpcKind::BrainSuckler => 70,
@@ -10753,7 +10736,6 @@ impl NpcKind {
             // W4-e21 — the bunny pair: damage 0 (`NPC.cs:9341`).
             NpcKind::Bunny | NpcKind::PartyBunny => 0,
             // W4-e21 — PartyBunny (540) contact damage 0; Bunny (46) is the d34 arm above.
-            NpcKind::PartyBunny => 0,
             // The worms: the head hits hardest, the tail softest
             // (`:8763`'s 31/16/13, `:8850`'s 8/4/4, `:8903`'s 22/13/11).
             NpcKind::DevourerHead => 31,
@@ -10772,10 +10754,10 @@ impl NpcKind {
             | NpcKind::WyvernBody2
             | NpcKind::WyvernBody3
             | NpcKind::WyvernTail => 40,
-            NpcKind::Guide => 0,
+            // `NPC.cs:9056`: the Guide's contact damage is 10.
+            NpcKind::Guide => 10,
             NpcKind::KingSlime => 40,
             // `NPC.cs:8707` (the eye damage 15) / `:8720` (the servant 12).
-            NpcKind::EyeOfCthulhu => 15,
             NpcKind::ServantOfCthulhu => 12,
             // The Pumpkin Moon family (`S1-F-13b`): the 305-314 group's five
             // pair rows (`NPC.cs:12929-12977` — 60/52/78/66/52),
@@ -10969,7 +10951,6 @@ impl NpcKind {
             NpcKind::AngryBones => 26,   // :9113
             NpcKind::OldMan => 10,       // :9204
             NpcKind::ManEater => 34,     // :9300
-            NpcKind::Bunny => 0,         // :9341
             NpcKind::BoneSerpentHead => 36,   // :9232
             NpcKind::BoneSerpentBody => 20,   // :9249
             NpcKind::BoneSerpentTail => 16,   // :9267
@@ -11105,26 +11086,11 @@ impl NpcKind {
             NpcKind::Duck
             | NpcKind::Duck2
             | NpcKind::DuckWhite
-            | NpcKind::DuckWhite2
-            | NpcKind::Seagull
-            | NpcKind::Seagull2
-            | NpcKind::Grebe
-            | NpcKind::Grebe2 => 0,
+            | NpcKind::DuckWhite2 => 0,
             // W4-c10 roster tail — the twelve critters' `damage = 0` rows
             // (`NPC.cs:13550`, `:14252`/`:14267`/`:14280`/`:14295`/
             // `:14308`/`:14323`/`:14337`, the `:14581` range row).
-            NpcKind::Worm
-            | NpcKind::GoldBird
-            | NpcKind::GoldBunny
-            | NpcKind::GoldButterfly
-            | NpcKind::GoldFrog
-            | NpcKind::GoldGrasshopper
-            | NpcKind::GoldMouse
-            | NpcKind::GoldWorm
-            | NpcKind::EnchantedNightcrawler
-            | NpcKind::Grubby
-            | NpcKind::Sluggy
-            | NpcKind::Buggy => 0,
+            NpcKind::Worm => 0,
             // W4-c4 (the style-44 swimmers): 224 9 (`NPC.cs:11890`),
             // 509 34 (`:14846`), 581 29 (`:14873`), 587 35 (`:16628`).
             // E8 merge: FlyingFish's 9 is d37's row above.
@@ -11154,8 +11120,7 @@ impl NpcKind {
             // (`NPC.cs:13550`/`:13767`/`:13782`/`:14337`/`:14581`/
             // `:16786`) — the friendly critters never hurt the player.
             // E8 merge: the 5 d40-owned dups dropped (rows above).
-            NpcKind::Worm
-            | NpcKind::TruffleWorm
+            NpcKind::TruffleWorm
             | NpcKind::TruffleWormDigger
             | NpcKind::Maggot => 0,
             // The snail family + its shimmer target (W4-c9): damage 0
@@ -11167,26 +11132,14 @@ impl NpcKind {
             // (`NPC.cs:13618`/`:13630`/`:13642`/`:13654`/`:16744`/
             // `:16756`/`:16814`/`:16826`).
             // E8 merge: Seagull/Grebe's damage rows are d42's above.
-            NpcKind::Duck
-            | NpcKind::Duck2
-            | NpcKind::DuckWhite
-            | NpcKind::Duck
-            | NpcKind::Duck2
-            | NpcKind::DuckWhite
-            | NpcKind::DuckWhite2 => 0,
             // E8 merge: the c10 12-critter damage tail dropped (d40/c8's rows).
             // The man-eater family (W4-d23): 43 34 (`NPC.cs:9300`), 56 25
             // (`:9481`), 101 70 (`:10194`), 175 100 (`:11215`), 259 24
             // (`:12339`), 260 70 (`:12355`).
-            NpcKind::ManEater => 34,
-            NpcKind::Snatcher => 25,
-            NpcKind::Clinger => 70,
             NpcKind::AngryTrapper => 100,
-            NpcKind::FungiBulb => 24,
-            NpcKind::GiantFungiBulb => 70,
             // The aiStyle-9 spit/flare family (W4-d23): 112/666 dmg 65
             // (`NPC.cs:10331`/`:17423`), 516 dmg 100 (`:15399`).
-            NpcKind::VileSpit | NpcKind::VileSpitEoW => 65,
+            NpcKind::VileSpitEoW => 65,
             NpcKind::SolarFlare => 100,
             // The aiStyle-14 flyer family (W4-d23): 48 dmg 25
             // (`NPC.cs:9365`), 62 32 (`:9573`), 93 45 (`:10053`), 121 45
@@ -11197,7 +11150,6 @@ impl NpcKind {
             NpcKind::GiantBat | NpcKind::Slimer => 45,
             NpcKind::Harpy => 25,
             NpcKind::Demon => 32,
-            NpcKind::GiantBat | NpcKind::Slimer => 45,
             NpcKind::IlluminantBat => 75,
             NpcKind::IceBat => 18,
             NpcKind::Lavabat | NpcKind::RedDevil | NpcKind::QueenSlimeMinionPurple => 50,
@@ -11208,15 +11160,14 @@ impl NpcKind {
             // W4-d25 STYLE-26 wiring: 86/155 dmg 65 (`NPC.cs:9931`/
             // `:10966`), 546 dmg 30 (`:15977`). The Unicorn row mirrors
             // d35 (C).
-            NpcKind::Unicorn | NpcKind::Wolf => 65,
+            NpcKind::Wolf => 65,
             NpcKind::Tumbleweed => 30,
             // W4-d120 — SetDefaults damage rows: all five write 10
             // (`NPC.cs:10798`/`:11010`/`:11259`/`:11689`/`:16561`).
             NpcKind::SantaClaus
             | NpcKind::Truffle
             | NpcKind::Steampunker
-            | NpcKind::Cyborg
-            | NpcKind::BartenderUnconscious => 10,
+            | NpcKind::Cyborg => 10,
             // W4-d125: 636 damage 80 (`NPC.cs:17194` — AI_120's tail
             // rewrites it per tick from defDamage, 9999 enraged), 661
             // damage 0 (`:17355`).
@@ -11258,20 +11209,9 @@ impl NpcKind {
             // W4-g8 machine round 3 — the Vampire 159's 80
             // (`NPC.cs:15486`).
             // The dragonflies (W4-d33): damage 0 each (`NPC.cs:16726`).
-            NpcKind::BlackDragonfly
-            | NpcKind::BlueDragonfly
-            | NpcKind::GreenDragonfly
-            | NpcKind::OrangeDragonfly
-            | NpcKind::RedDragonfly
-            | NpcKind::YellowDragonfly
-            | NpcKind::GoldDragonfly => 0,
             // The fairy critters (W4-d33 wiring): damage 0 each
             // (`NPC.cs:16588`); the windy balloon damage 0 (`:16712`).
             // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
-            NpcKind::FairyCritterPink
-            | NpcKind::FairyCritterGreen
-            | NpcKind::FairyCritterBlue
-            | NpcKind::WindyBalloon => 0,
             // W4-f42 — the sandstorm debris + desert family's `damage`:
             // 546 30 (`NPC.cs:15977`), 61 15 (`:9559`), 69 10 (`:9671`),
             // 78 50 (`:9804`), 79/630 60 (`:9817`/`:17112`), 80 55
@@ -11279,9 +11219,6 @@ impl NpcKind {
             // W4-d9 wiring (d40 rows): the SetDefaults damage rows — the
             // dragon head 100 (`NPC.cs:14422`), the bodies/tail 50
             // (`:14440`/`:14459`), the 521 squidhead 90 (`NPC.cs:15773`).
-            NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3 => 50,
             NpcKind::AncientCultistSquidhead => 90,
             // W4-d39: the Butterfly's `damage = 0` row
             // (`NPC.cs:13536`); the scorpion pair `:13665`, the
@@ -11346,7 +11283,8 @@ impl NpcKind {
             NpcKind::SandSlime => 15,
             // W4-d41 — the critters' damage 0 (`NPC.cs:15878`/`:15890`/
             // `:9341`), the tumbler's 30 (`:15977`).
-            NpcKind::SquirrelRed | NpcKind::SquirrelGold | NpcKind::PartyBunny => 0,
+            NpcKind::SquirrelRed
+            | NpcKind::SquirrelGold => 0,
             // The luck critters (W4-e26, E8 keep-one): damage 0 each
             // (`NPC.cs:13606` / `:16768`).
             NpcKind::Frog | NpcKind::LadyBug | NpcKind::GoldLadyBug => 0,
@@ -11369,19 +11307,14 @@ impl NpcKind {
             NpcKind::ShimmerSlime => 20,
             // W4-f18 first-20 port — the critters' `damage = 0` rows
             // (`NPC.cs:13522`/`:13536`/`:13550`/`:13564`/`:13578`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::Worm | NpcKind::LightningBug | NpcKind::Snail => 0,
             // W4-f18 batch 2 — the critters' `damage = 0` rows
             // (`NPC.cs:13588`/`:13602`/`:13614`/`:13626`/`:13638`).
-            NpcKind::GlowingSnail | NpcKind::Frog | NpcKind::Duck | NpcKind::Duck2 | NpcKind::DuckWhite => 0,
             // W4-f18 batch 3 — the critters' `damage = 0` rows
             // (`NPC.cs:13650`/`:13662`/`:13763`/`:13778`).
-            NpcKind::DuckWhite2 | NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => 0,
             // W4-f18 batch 4 — 377 0 (`NPC.cs:13812`), 378 120
             // (`:13826`), 379/380 45 (`:13840`), 430 14 (`:8613`).
-            NpcKind::Grasshopper => 0,
             // The Shimmerfly (W4-c9's rowing, adopted by W4-g62):
             // damage 0 (`NPC.cs:17584`).
-            NpcKind::Shimmerfly => 0,
             // W4-d42 - the NPCID 620-624 SetDefaults rows.
             NpcKind::PalworldCattivaDistressed => 0,
             NpcKind::PalworldFoxsparksDistressed => 0,
@@ -11410,8 +11343,6 @@ impl NpcKind {
             NpcKind::EmpressButterfly => 0,
             NpcKind::GemBunnyAmber => 0,
             NpcKind::HellButterfly => 0,
-            NpcKind::Lavafly => 0,
-            NpcKind::MagmaSnail => 0,
             NpcKind::GemBunnyTopaz => 0,
             NpcKind::GemBunnySapphire => 0,
             NpcKind::GemBunnyEmerald => 0,
@@ -11468,45 +11399,23 @@ impl NpcKind {
             NpcKind::MossHornet => 70,
             NpcKind::Moth => 70,
             NpcKind::CultistDragonHead => 100,
-            | NpcKind::CultistDragonBody4
-            | NpcKind::Cyborg => 10,
             // W4-d120 - SetDefaults damage rows: all five write 10
             // (`NPC.cs:10798`/`:11010`/`:11259`/`:11689`/`:16561`).
-            NpcKind::SantaClaus
-            | NpcKind::Truffle
-            | NpcKind::Steampunker
-            | NpcKind::Cyborg
-            | NpcKind::BartenderUnconscious => 10,
             // Doc-sweep lane 36 — 676 damage 20 (`NPC.cs:17571`).
-            NpcKind::ShimmerSlime => 20,
             NpcKind::FlyingSnake => 85,
-            NpcKind::SporeBat => 13,
             // W4-f18 first-20 port — the critters' `damage = 0` rows
             // (`NPC.cs:13522`/`:13536`/`:13550`/`:13564`/`:13578`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::LightningBug | NpcKind::Snail => 0,
             // W4-f18 batch 2 — the critters' `damage = 0` rows
             // (`NPC.cs:13588`/`:13602`/`:13614`/`:13626`/`:13638`).
-            NpcKind::GlowingSnail | NpcKind::Frog => 0,
             // W4-f18 batch 3 — the critters' `damage = 0` rows
             // (`NPC.cs:13650`/`:13662`/`:13763`/`:13778`).
-            NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => 0,
             // W4-f18 batch 4 — 377 0 (`NPC.cs:13812`), 378 120
             // (`:13826`), 379/380 45 (`:13840`), 430 14 (`:8613`).
-            NpcKind::Grasshopper => 0,
-            NpcKind::ChatteringTeethBomb => 120,
-            NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => 45,
-            NpcKind::ArmedZombie => 14,
             // W4-f42 — the sandstorm debris + desert family's `damage`:
             // 546 30 (`NPC.cs:15977`), 61 15 (`:9559`), 69 10 (`:9671`),
             // 78 50 (`:9804`), 79/630 60 (`:9817`/`:17112`), 80 55
             // (`:9830`), 580 25 (`:14859`), 581 29 (`:14873`).
-            NpcKind::Tumbleweed => 30,
             NpcKind::Vulture => 15,
-            NpcKind::Antlion => 10,
-            NpcKind::Mummy => 50,
-            NpcKind::DarkMummy | NpcKind::BloodMummy => 60,
-            NpcKind::LightMummy => 55,
-            NpcKind::WalkingAntlion => 25,
 
             // RESTORE-5: 688-roster tail contact-damage rows
             // (`NPC.cs` SetDefaults).
@@ -12778,5 +12687,35 @@ mod i4_review_tests {
                 .unwrap_or_else(|| panic!("vanilla type {id} did not decode"));
             assert_eq!(got, want, "vanilla type {id}");
         }
+    }
+}
+
+
+#[cfg(test)]
+mod w5_npc_stats_tests {
+    use super::*;
+
+    /// F-9 — the Guide's contact damage is 10 (`NPC.cs:9056`).
+    /// WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_guide_contact_damage_is_10() {
+        assert_eq!(NpcKind::Guide.contact_damage(), 10);
+    }
+
+    /// F-6 — the Stylist reserves 9 attack rows (`NPCID.cs:10464`); the
+    /// Truffle keeps its 7. WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_stylist_extra_frames_is_9() {
+        assert_eq!(NpcKind::Stylist.extra_frames_count(), 9);
+        assert_eq!(NpcKind::Truffle.extra_frames_count(), 7);
+    }
+
+    /// F-7 — VileSpit (112) and VileSpitEoW (666) are both 16x16 at scale
+    /// 0.9, so the final hitbox is 14x14 (`NPC.cs:10328-10339`/
+    /// `:17418-17431`). WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_vile_spit_sizes_match_csharp() {
+        assert_eq!(NpcKind::VileSpit.size(), (14.0, 14.0));
+        assert_eq!(NpcKind::VileSpitEoW.size(), (14.0, 14.0));
     }
 }

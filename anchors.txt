@@ -3531,3 +3531,9 @@ crates/tr-app/src/assets.rs|l8-assets L8-5|l8-assets L8-5 - the 13 Old One's Arm
 crates/tr-app/src/app/mod.rs|fn ensure_world_sheets|l8-assets L8-3 - the safe-point lazy Tiles_*/Wall_* repack (TileDrawing.cs:531-533, WallDrawing.cs:118)
 crates/tr-app/src/spawner.rs|fn boss_awoken_text|l8-assets LOC-3 - Announcement.HasAwoken switch (125 -> misc[48], silent 50/82/126/316/398/551/662, ChatColors.BossOrEvent) plus the NewNPC type-50 arm
 crates/tr-app/src/chat.rs|crate::lang::mp(9)|l8-assets LOC-4 - /roll builds its line from Lang.mp[9] (RollCommand.cs:14)
+crates/tr-app/src/npc.rs|pub fn value|w5-npc-stats - NPC.value coin table: early-enemy fixes (250/90/1000/90/80), pillar/shard rows removed (NPC.cs:8544/9319/9385/9636/8746/9075/9525-9551)
+crates/tr-app/src/npc.rs|pub fn base_defense|w5-npc-stats - base_defense Guide = 30 (NPC.cs:9057)
+crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide contact 10 (NPC.cs:9056), Stylist extra frames 9, VileSpit 16x16 / VileSpitEoW 14x14
+crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
+crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
+crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
