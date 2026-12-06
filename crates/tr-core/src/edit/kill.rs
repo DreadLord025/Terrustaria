@@ -6180,12 +6180,19 @@ pub(crate) fn remove_tile(world: &mut World, x: i32, y: i32) -> Option<u16> {
     }
     let kind = t.kind;
     let i = world.index(x, y);
-    world.tiles[i] = Tile {
+    // `WorldGen.cs:63885-63890` — the clear sets `frameX = frameY = -1`,
+    // drops the half-brick and resets the frame number (B2-6; the rest of the
+    // `Tile.Clear` state is the `Tile::default` body). Paint/coating/slope are
+    // already zeroed by the default; `flags` keeps only the liquid kind bits.
+    let mut cleared = Tile {
         wall: t.wall,
         liquid: t.liquid,
         flags: liquid_flags(t.flags),
         ..Default::default()
     };
+    cleared.frame_x = -1;
+    cleared.frame_y = -1;
+    world.tiles[i] = cleared;
     world.revision = world.revision.wrapping_add(1);
     world.mark_chunk(x, y);
     Some(kind)

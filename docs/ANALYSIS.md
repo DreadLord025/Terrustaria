@@ -403,9 +403,10 @@ Ported pieces (`tr-core/src/framing.rs`):
    - `TileID.Sets.HasSlopeFrames` (84245) has no grass-family member; the slope-frame
      block is not ported. The large-frame `frameNumber == 3` row shift (84785) cannot
      trigger either вЂ” no grass-family tile sets `tileLargeFrames`.
-   - The ore side of the grassв†”ore merge (WorldGen.cs:82147-82150) still falls into the
-     known gap of the merge-relation extractor (top-level `TileMergeAttempt` calls):
-     ore tiles next to grass show edge frames where the original merges them.
+   - The ore side of the grass↔ore merge (WorldGen.cs:82147-82150) is now ported in the
+     generic merge chain (`frame_of_variant`: `SET_ORE(me)` folds `SET_GRASS`
+     neighbours), matching the grass-side arm (`grass_frame_of`,
+     `WorldGen.cs:82143-82145`). B1-5 closed.
 
 6. **SelfFrame8Way** (W4-d110) — `Framing.SelfFrame8Way` + `BlockStyle`/`FindBlockStyle`/
    `WillItBlend` (`Framing.cs:9-23, 92-98, 141-144, 180-324`) and the full 47-row

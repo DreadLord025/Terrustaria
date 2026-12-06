@@ -10,8 +10,8 @@ use crate::world::World;
 
 mod place;
 pub use place::{
-    place_alch, place_chest, place_item_tile, place_object, place_tile, place_tile_forced,
-    place_torch,
+    place_alch, place_chest, place_item_tile, place_item_tile_kills, place_object, place_tile,
+    place_tile_forced, place_torch,
 };
 mod wall;
 // S1-P-i33 — the wall-edit table (drop conversions, the FULL Main.wallHouse,

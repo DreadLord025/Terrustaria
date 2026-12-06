@@ -1105,12 +1105,45 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         _ => {}
     }
 
-    // `WorldGen.cs:81562-81700` — the pre-merge block that runs before the
-    // per-type/grass switches. It operates on the raw neighbour kinds and
-    // their stored frame rows / slope / half-brick flags, changing only the
-    // four side slots. Ported in the same order as the C#; the `num` here is
-    // the normalised framing type (`Main.tileStone[num]` already folded at
-    // :81416-81419), exactly as the C# uses `num` after the stone fold.
+    // B1-ORDER: `WorldGen.TileFrameCosmetic` runs the early directed merges
+    // (`TileMergeAttempt(0, Dirt)` at :81516 and the brick/pile switch at
+    // :81517-81561) BEFORE the pre-merge block below; this port compresses
+    // those per-type calls into the generated directed-pair table (`td::merges`).
+    // The blend-all/dirt/forced families stay after the block, exactly as the
+    // C# orders :81731+ after :81562-81700. The only order-sensitive arm is the
+    // half-brick own-side test at :81685-81694: half-brick 147 next to full 38
+    // must already read `left == 147` (C# case 147 folds the brick), not the raw
+    // 38. Grass ids return into `grass_frame_of` before the generic families,
+    // so the directed phase is skipped for them there (that path re-runs its own
+    // `TileMergeAttempt(0, Dirt)` + chains).
+    let mut dir = [
+        up,
+        down,
+        left,
+        right,
+        ul.map_or(-1, neighbour),
+        ur.map_or(-1, neighbour),
+        dl.map_or(-1, neighbour),
+        dr.map_or(-1, neighbour),
+    ];
+    if !is_grass_family(me) {
+        for v in dir.iter_mut() {
+            if *v >= 0 && *v != num && (td::merges(me, *v as u16) || td::merges(*v as u16, me)) {
+                *v = num;
+            }
+        }
+        up = dir[0];
+        down = dir[1];
+        left = dir[2];
+        right = dir[3];
+    }
+
+    // `WorldGen.cs:81562-81700` — the pre-merge block that runs after the
+    // directed phase and before the per-type/grass switches. It operates on the
+    // neighbour kinds and their stored frame rows / slope / half-brick flags,
+    // changing only the four side slots. Ported in the same order as the C#;
+    // the `num` here is the normalised framing type (`Main.tileStone[num]`
+    // already folded at :81416-81419), exactly as the C# uses `num`.
     {
         // `:81565-81586` — the stone/moss family gate (`flag`/`flag4`).
         let flag = matches!(num, 1 | 25 | 117 | 147 | 161 | 163 | 164 | 200 | 203 | 225)
@@ -1229,17 +1262,10 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         down = num;
     }
 
-    // Neighbour slots: up, down, left, right, then the four corners.
-    let n = [
-        up,
-        down,
-        left,
-        right,
-        ul.map_or(-1, neighbour),
-        ur.map_or(-1, neighbour),
-        dl.map_or(-1, neighbour),
-        dr.map_or(-1, neighbour),
-    ];
+    // Neighbour slots: up, down, left, right, then the four corners. The sides
+    // carry the pre-merge block's writes; the corners keep the directed-phase
+    // verdicts from `dir` (the pre-merge block never touches corners).
+    let n = [up, down, left, right, dir[4], dir[5], dir[6], dir[7]];
     // The grass family branches off here with the raw neighbour types
     // (WorldGen.cs:82184): its chains compare against the bare base-dirt id,
     // which the generic merges below would fold away.
@@ -1267,16 +1293,20 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         }
     }
 
-    // Same type always merges, plus the directed pairs extracted from
-    // `TileFrameCosmetic` (mostly the per-type `switch (num)` cases).
-    for v in n.iter_mut() {
-        if *v >= 0 && *v != num && (td::merges(me, *v as u16) || td::merges(*v as u16, me)) {
-            *v = num;
-        }
-    }
+    // The directed phase already ran on `dir` BEFORE the pre-merge block
+    // (B1-ORDER, `WorldGen.cs:81516-81561`); nothing re-applies it here.
 
     // Set-based merge families, in the same order as the original.
-    if td::TILE_BLEND_ALL.has(me) && !td::TILE_ROPE.has(me) {
+    // `WorldGen.cs:81731-81734` — the reverse blend-all direction: any solid
+    // non-rope tile whose kind is in `BlockMergesWithMergeAllBlock` folds a
+    // `tileBlendAll` neighbour (marble 357) into itself. The port previously
+    // only carried the `:81735` arm, so 357 next to stone kept an open frame.
+    if !td::TILE_ROPE.has(me) && td::MERGES_WITH_ALL.has(me) {
+        merge(&mut n, num, |v| td::TILE_BLEND_ALL.has(v));
+    }
+    // `WorldGen.cs:81735-81738` — the forward direction (`tileBlendAll` folds
+    // `BlockMergesWithMergeAllBlock`); C# has no `tileRope` guard here.
+    if td::TILE_BLEND_ALL.has(me) {
         merge(&mut n, num, |v| td::MERGES_WITH_ALL.has(v));
     }
     if td::SET_FORCED_DIRT_MERGING.has(me) {
@@ -1355,6 +1385,23 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         merge(&mut n, num, |v| {
             td::TILE_MOSS.has(v) || td::SET_TILE_MOSS_BRICK.has(v)
         });
+    }
+    // `WorldGen.cs:82135-82142` — stone (already normalised to 1 by the
+    // `Main.tileStone` fold at :81416-81419) folds moss neighbours, and brick
+    // 38 folds moss-brick neighbours. Both arms are siblings of the moss/dirt
+    // chain above in the C#; neither kind can be in both, so order is inert.
+    if me == 1 {
+        merge(&mut n, num, |v| td::TILE_MOSS.has(v));
+    }
+    if me == 38 {
+        merge(&mut n, num, |v| td::SET_TILE_MOSS_BRICK.has(v));
+    }
+    // `WorldGen.cs:82143-82150` — the reverse grass/ore merge. The grass side
+    // (`Conversion.Grass[num] -> Ore`) rides `grass_frame_of`; this is the
+    // generic `Ore[num] -> Conversion.Grass` arm that was missing, so an ore
+    // tile next to grass kept an open frame. (B1-5)
+    if td::SET_ORE.has(me) {
+        merge(&mut n, num, |v| td::SET_GRASS.has(v));
     }
     // W4-g82 — `TileFrameCosmetic`'s rope arm (`WorldGen.cs:81894-81931`,
     // the `else if (Main.tileRope[num])` between the dirt branch and the
@@ -2005,6 +2052,65 @@ mod tests {
             (t.frame_x, t.frame_y)
         );
     }
+
+    /// B1-3 — `TileFrameCosmetic:81731-81734`: a solid non-rope tile in
+    /// `BlockMergesWithMergeAllBlock` (stone 1) folds a `tileBlendAll` (marble
+    /// 357) neighbour. A 357 above stone must frame exactly like a 1 above it.
+    #[test]
+    fn b1_3_reverse_blend_all_merges_marble_into_stone() {
+        fn frame_with_above(above: u16) -> (i16, i16) {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, 1);
+            solid(&mut w, 5, 4, above);
+            frame_of_variant(&w, 5, 5, 0).unwrap()
+        }
+        assert_eq!(frame_with_above(357), frame_with_above(1), "marble 357 folds");
+    }
+
+    /// B1-4 — `WorldGen.cs:82135-82142`: stone 1 folds moss neighbours and
+    /// brick 38 folds moss-brick neighbours (`merges(1,179) = merges(38,512)
+    /// = 0`, so only these explicit arms cover them).
+    #[test]
+    fn b1_4_stone_and_brick_fold_their_moss_variants() {
+        fn frame_above(me: u16, above: u16) -> (i16, i16) {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, me);
+            solid(&mut w, 5, 4, above);
+            frame_of_variant(&w, 5, 5, 0).unwrap()
+        }
+        assert_eq!(frame_above(1, 179), frame_above(1, 1), "stone folds moss");
+        assert_eq!(frame_above(38, 512), frame_above(38, 38), "brick folds moss-brick");
+    }
+
+    /// B1-5 — `WorldGen.cs:82143-82150`: the ore side of the grass↔ore merge.
+    /// Iron ore 8 next to grass 2 must frame like 8 next to 8.
+    #[test]
+    fn b1_5_ore_folds_grass() {
+        fn frame_above(above: u16) -> (i16, i16) {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, 8);
+            solid(&mut w, 5, 4, above);
+            frame_of_variant(&w, 5, 5, 0).unwrap()
+        }
+        assert_eq!(frame_above(2), frame_above(8), "grass 2 folds into ore 8");
+    }
+
+    /// B1-ORDER — the directed phase (`WorldGen.cs:81516-81561`) must run
+    /// BEFORE the half-brick own-side test (`:81685-81694`): half-brick 147
+    /// next to full brick 38 reads 147 (C# `case 147` folds the brick), so the
+    /// side stays instead of being blanked to -1.
+    #[test]
+    fn b1_order_half_brick_sees_the_directed_merge() {
+        fn frame_with_left(left: u16) -> (i16, i16) {
+            let mut w = World::new("t".into(), 11, 11);
+            solid(&mut w, 5, 5, 147);
+            w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_HALF_BRICK;
+            solid(&mut w, 4, 5, left);
+            frame_of_variant(&w, 5, 5, 0).unwrap()
+        }
+        assert_eq!(frame_with_left(38), frame_with_left(147), "38 folds before the test");
+    }
+
 
     #[test]
     fn important_tiles_are_left_alone() {

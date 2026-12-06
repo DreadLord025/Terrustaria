@@ -1053,7 +1053,9 @@ pub fn draw_data(
         }
         // `case 541` (EchoBlock, invisible blocks, 6004-6006) and
         // `case 507 / 508` (StarryGlassBlocks, tileFrameCounter, 6007-6013):
-        // no static part — documented deviations.
+        // no static part here. The live behaviour lives in the render unit
+        // (`crates/tr-app/src/drawdata_cases_b.rs`: 507/508 twinkle
+        // `add_fr_y`, 541 the `90/0` `show_invisible_blocks` pair). B1-8.
         // `case 336`-group — LivingFire family: animation row * 90, top 2
         // (TileDrawing.cs:6014-6022).
         336 | 340 | 341 | 342 | 343 | 344 => {
