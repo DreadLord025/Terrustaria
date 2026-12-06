@@ -1590,6 +1590,11 @@ impl WorldMap {
 // ---------------------------------------------------------------------------
 
 /// Writes header + option tables + deflated body (`MapHelper.InternalSaveMap`).
+///
+/// A map loaded from one of the legacy shapes (Version1/compressed/raw
+/// Version2) is rewritten here as v326, so the next save upgrades it in place
+/// (the C# never rewrites on load itself — it marks `loadMap` and the normal
+/// world save does the same upgrade).
 pub fn save_map_file(
     world: &World,
     map: &[MapTile],
@@ -1602,7 +1607,15 @@ pub fn save_map_file(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let header = tr_core::map::write_map_header(world);
+    // D4-3 — `MapHelper.cs:3051` `Main.MapFileMetadata.IncrementAndWrite`:
+    // read the existing file's revision (0 when absent/pre-135) and write
+    // `old + 1`; the favourite bit rides along (`FileMetadata.cs:22-33`).
+    let (revision, favourite) = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| tr_core::map::read_map_metadata(&bytes))
+        .unwrap_or((0, false));
+    let header =
+        tr_core::map::write_map_header_with_metadata(world, revision.saturating_add(1), favourite);
     let tables = tr_core::map::write_option_tables();
     let body = tr_core::map::encode_tiles(map, world.width as usize, world.height as usize);
     // The C# `DeflateStream` is raw deflate (no zlib/gzip wrapper); its
@@ -1632,29 +1645,93 @@ pub fn load_map_file(
     let Ok(bytes) = std::fs::read(path) else {
         return Ok(false);
     };
+    // `WorldMap.cs:193-208`: mask the compressed bit, accept `release <= 326`,
+    // `<= 91` -> LoadMapVersion1, compressed -> LoadMapVersionCompressed,
+    // otherwise LoadMapVersion2. `release < 93` Version2 bodies are raw.
+    let Some(first) = bytes.get(0..4) else {
+        return Ok(false);
+    };
+    let raw = u32::from_le_bytes(first.try_into().unwrap());
+    let compressed = raw & tr_core::map::MAP_VERSION_COMPRESSED_FLAG != 0;
+    let release = raw & tr_core::map::MAP_VERSION_RELEASE_MASK;
+    if release == 0 || release > tr_core::map::MAP_FORMAT_VERSION {
+        return Ok(false);
+    }
+
+    if compressed {
+        let Some(prefix) = tr_core::map::read_map_prefix(&bytes)? else {
+            return Ok(false);
+        };
+        if !same_world(world, &prefix.header) {
+            return Ok(false);
+        }
+        let Some(body) = bytes.get(prefix.body_offset..) else {
+            return Ok(false);
+        };
+        let chunks = match inflate_compressed_chunks(
+            body,
+            world.width as usize,
+            world.height as usize,
+        ) {
+            Ok(c) => c,
+            Err(_) => return Ok(false),
+        };
+        let tiles = match tr_core::map::decode_tiles_compressed(
+            &chunks,
+            &prefix.header,
+            &prefix.tile_options,
+            &prefix.wall_options,
+            world.width as usize,
+            world.height as usize,
+        ) {
+            Ok(tiles) => tiles,
+            Err(_) => return Ok(false),
+        };
+        return finish_load(map, &tiles);
+    }
+
+    if release <= 91 {
+        // `LoadMapVersion1`: no metadata/option tables; the body reads its own
+        // name/id/size and rejects a mismatch (`MapHelper.cs:3593`).
+        let tiles = match tr_core::map::decode_tiles_v1(
+            &bytes[4..],
+            release,
+            &world.name,
+            world.world_id,
+            world.width,
+            world.height,
+            world.world_surface,
+            world.rock_layer,
+        ) {
+            Ok(Some(tiles)) => tiles,
+            _ => return Ok(false),
+        };
+        return finish_load(map, &tiles);
+    }
+
     let Some(prefix) = tr_core::map::read_map_prefix(&bytes)? else {
         return Ok(false);
     };
-    let header = &prefix.header;
-    // `MapHelper.cs:3763` compares `Main.worldID` (`ActiveWorldFileData.WorldId`),
-    // not the worldgen seed (D4-1).
-    if header.world_id != world.world_id
-        || header.width != world.width
-        || header.height != world.height
-    {
+    if !same_world(world, &prefix.header) {
         return Ok(false);
     }
-    let Some(deflated) = bytes.get(prefix.body_offset..) else {
+    let Some(raw_body) = bytes.get(prefix.body_offset..) else {
         return Ok(false);
     };
-    let mut decoder = flate2::read::DeflateDecoder::new(deflated);
-    let mut body = Vec::new();
-    if decoder.read_to_end(&mut body).is_err() {
-        return Ok(false);
-    }
+    // `MapHelper.cs:3929`: release < 93 is the uncompressed body.
+    let body = if release < 93 {
+        raw_body.to_vec()
+    } else {
+        let mut decoder = flate2::read::DeflateDecoder::new(raw_body);
+        let mut body = Vec::new();
+        if decoder.read_to_end(&mut body).is_err() {
+            return Ok(false);
+        }
+        body
+    };
     let tiles = match tr_core::map::decode_tiles(
         &body,
-        header,
+        &prefix.header,
         &prefix.tile_options,
         &prefix.wall_options,
         world.width as usize,
@@ -1665,11 +1742,71 @@ pub fn load_map_file(
         Ok(tiles) => tiles,
         Err(_) => return Ok(false),
     };
+    finish_load(map, &tiles)
+}
+
+/// `MapHelper.cs:3763` compares `Main.worldID` (`ActiveWorldFileData.WorldId`),
+/// not the worldgen seed (D4-1), plus the size pair.
+fn same_world(world: &World, header: &tr_core::map::MapHeader) -> bool {
+    header.world_id == world.world_id
+        && header.width == world.width
+        && header.height == world.height
+}
+
+fn finish_load(map: &mut [MapTile], tiles: &[MapTile]) -> std::io::Result<bool> {
     if map.len() != tiles.len() {
         return Ok(false);
     }
-    map.copy_from_slice(&tiles);
+    map.copy_from_slice(tiles);
     Ok(true)
+}
+
+/// `MapHelper.LoadMapVersionCompressed:3524-3584`: the body is one row-major
+/// `i32` chunk size per 64×64 chunk, each positive size followed by a
+/// zlib-compressed (`ZlibCodec`) 64×64 `MapTile` array; size 0 is an all-default
+/// chunk. `DecompressChunk` zero-fills the tail below the inflated length.
+fn inflate_compressed_chunks(
+    body: &[u8],
+    width: usize,
+    height: usize,
+) -> std::io::Result<Vec<Vec<u8>>> {
+    use std::io::Read;
+    let chunk_bytes = 64 * 64 * 4; // `sizeof(MapTile) * 64 * 64` (`:3373`)
+    let chunks_x = width.div_ceil(64);
+    let chunks_y = height.div_ceil(64);
+    let total = chunks_x * chunks_y;
+    let mut chunks = Vec::with_capacity(total);
+    let mut pos = 0usize;
+    for _ in 0..total {
+        let Some(size_bytes) = body.get(pos..pos + 4) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "truncated .map chunk size",
+            ));
+        };
+        let size = i32::from_le_bytes(size_bytes.try_into().unwrap());
+        pos += 4;
+        if size <= 0 {
+            chunks.push(Vec::new());
+            continue;
+        }
+        let size = size as usize;
+        let Some(src) = body.get(pos..pos.saturating_add(size)) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "truncated .map chunk",
+            ));
+        };
+        pos += size;
+        let mut out = vec![0u8; chunk_bytes];
+        let mut decoder = flate2::read::ZlibDecoder::new(src);
+        let mut inflated = Vec::new();
+        decoder.read_to_end(&mut inflated)?;
+        let n = inflated.len().min(out.len());
+        out[..n].copy_from_slice(&inflated[..n]);
+        chunks.push(out);
+    }
+    Ok(chunks)
 }
 
 #[cfg(test)]
@@ -1770,6 +1907,25 @@ mod tests {
     }
 
     // ---- Task 9: `.map` persistence (`WorldMap::load` + `persist::map_path`) ----
+
+    /// D4-3 — `MapHelper.cs:3051` `MapFileMetadata.IncrementAndWrite`: the
+    /// first save writes revision 1, each re-save reads the old one and writes
+    /// `old + 1`.
+    #[test]
+    fn re_saving_increments_the_map_revision() {
+        let world = test_world();
+        let tiles = test_tiles(40, 40);
+        let dir = unique_dir("maprev");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rev.map");
+        save_map_file(&world, &tiles, &path).unwrap();
+        let first = std::fs::read(&path).unwrap();
+        assert_eq!(tr_core::map::read_map_metadata(&first), Some((1, false)));
+        save_map_file(&world, &tiles, &path).unwrap();
+        let second = std::fs::read(&path).unwrap();
+        assert_eq!(tr_core::map::read_map_metadata(&second), Some((2, false)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// A successful load copies the tiles and arms the whole-texture upload; a
     /// missing file changes nothing.

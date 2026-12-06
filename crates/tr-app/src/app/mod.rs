@@ -5406,10 +5406,21 @@ impl App {
         play_player: Option<PathBuf>,
     ) -> App {
         let mut world = world;
+        // Only a world read from an existing file runs
+        // `WorldFile.cs:761-762`/`:2142-2147` (the weather re-arm, the
+        // cloudBGActive re-roll, the numClouds/wind restore). A `.trwld` load
+        // reports `version = 0`, so the explicit `loaded` flag (not the
+        // version) is the discriminator.
+        let world_was_loaded = sections.loaded;
         let mut cloud_field = crate::cloud::CloudField::new(world.seed);
         // `WorldFile.cs:761` — the weather counter re-arm on every world
         // load (L1-7); without it frame 1 runs the cloud jump.
         cloud_field.arm_weather_counter(world.seed);
+        if world_was_loaded {
+            // D5-15 — `:2142-2147`: sync numClouds + re-roll the overcast
+            // countdown instead of leaving the ctor's stale 200/0.
+            cloud_field.load_from_world(&world);
+        }
         // W4-g70: snapshot the forest styles before `world` moves into the
         // struct literal — the live hill ids seed from them.
         let forest_styles = world.forest_bg_styles;
@@ -7307,9 +7318,12 @@ impl App {
             app.world.lantern_night_next_night_is_genuine;
         // `LoadWorldFlags:2146-2147`: the wind target restores BOTH the
         // target and the current (`Main.windSpeedCurrent = windSpeedTarget`).
-        // The native `.trwld` stores no wind target, so this half stays the
-        // `.wld` flags block's.
-        if from_wld {
+        // v23 stores the target in the native `.trwld` too, so a loaded world
+        // of either format applies it. A pre-v23 `.trwld` / freshly generated
+        // world reports the `World::new` 0 default (C# runs
+        // `WorldGen.RandomizeWeather` there, `WorldGen.cs:7770-7779`), so keep
+        // the seeded `Wind::new` value instead of forcing dead calm.
+        if world_was_loaded && (from_wld || app.world.wind_speed_target != 0.0) {
             app.wind.speed_target = app.world.wind_speed_target;
             app.wind.speed_current = app.world.wind_speed_target;
         }
@@ -7346,6 +7360,11 @@ pub(crate) struct WorldSections {
     pub version: i32,
     /// Whether `data` came from a `.wld`'s section table.
     pub from_wld: bool,
+    /// Whether the world came from an existing file (either format) rather
+    /// than a fresh generation / the front-end backdrop. Distinguishes the
+    /// world-load tail (`.wld` version or `.trwld`, which reports `version = 0`)
+    /// from a newly generated world, which otherwise looks identical here.
+    pub loaded: bool,
 }
 
 impl Default for WorldSections {
@@ -7355,6 +7374,7 @@ impl Default for WorldSections {
             data: wld::sections::SectionData::default(),
             version: 0,
             from_wld: false,
+            loaded: false,
         }
     }
 }
@@ -7465,6 +7485,7 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
             world,
             WorldSections {
                 native,
+                loaded: true,
                 ..WorldSections::default()
             },
         )
@@ -7487,6 +7508,7 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
                 data: loaded.sections,
                 version: loaded.version,
                 from_wld: true,
+                loaded: true,
                 ..WorldSections::default()
             },
         )

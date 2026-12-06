@@ -97,7 +97,9 @@ impl KillTracker {
 
     /// The `(credit id, count)` pairs — the save order `Save` walks the
     /// dictionary in (`:76-85`); the port's iteration order is the sorted
-    /// map's (documented deviation: the C# dictionary order is unspecified).
+    /// map's (D5-13, documented deviation in `docs/ANALYSIS.md`: the C#
+    /// dictionary order is unspecified, so only the bytes differ, never the
+    /// content).
     pub fn pairs(&self) -> impl Iterator<Item = (&str, i32)> {
         self.counts.iter().map(|(k, v)| (k.as_str(), *v))
     }

@@ -3418,3 +3418,10 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-core/src/map/file.rs|pub fn decode_tiles_v1|D4-2 - .map LoadMapVersion1 (MapHelper.cs:3587-3747): the pre-92 per-column run body loads instead of rejecting the file
+crates/tr-core/src/map/file.rs|pub fn decode_tiles_compressed|D4-2 - .map LoadMapVersionCompressed (MapHelper.cs:3347-3584): the chunked zlib body (64x64 MapTile chunks) loads and remaps Type through array7
+crates/tr-core/src/map/file.rs|pub fn read_map_metadata|D4-3 - .map FileMetadata revision: save reads the old Revision and writes old+1 (IncrementAndWrite, MapHelper.cs:3051; FileMetadata.cs:22-33)
+crates/tr-core/src/save.rs|fn write_flags_v23|T21-3/T21-4 - .trwld v23 appends the remaining SaveWorldFlags world tail (cloudBGActive/numClouds/wind, cultist, party, lantern, tree-tops, force-season, manifest) after the fixed v22 header 5 + tail 13
+crates/tr-core/src/wld/sections/flags.rs|for &variation in &world.tree_tops|D5-4 - .wld flags write/read the 13 TreeTopsInfo _variations through World.tree_tops instead of always-zero/skip
+crates/tr-core/src/wld/sections/flags.rs|world.manifest_json|D5-6 - .wld flags preserve the WorldGen.Manifest JSON string through World.manifest_json instead of writing an empty string
+crates/tr-app/src/cloud.rs|fn load_from_world|D5-15 - world load syncs CloudField numClouds and re-rolls cloudBGActive (WorldFile.cs:2142-2147) instead of keeping the ctor stale 0/200

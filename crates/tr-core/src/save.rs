@@ -110,16 +110,26 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `SaveWorldFlags` before the tiles, so a pre-v22 `.trwld` lists the
 /// defaults (all-false seeds, Classic evil, no hardmode/completion).
 ///
+/// v23 appended the remaining `SaveWorldFlags` world-tail state (T21-3/T21-4)
+/// that the port had `World` fields for but never wrote: `cloudBGActive`
+/// (`WorldFile.cs:1326`), `numClouds`/`windSpeedTarget` (`:1327-1328`), the
+/// cultist delay (`:1340`), the party quad + celebrant list (`:1361-1368`), the
+/// lantern quad (`:1381-1384`), the 13 tree-top variations (`TreeTopsInfo.cs:
+/// 47-54`), the two `*ForToday` force-season bools (`:1386-1387`) and the
+/// world-generation manifest string (`:1429`). The section is appended after
+/// v22's fixed 13-byte tail — v22's header 5 + tail 13 layout is untouched —
+/// and ends with a `u32` block-length footer so the test-only downgrade can
+/// peel it without parsing. A pre-v23 file keeps the `World::new` defaults.
+///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
 /// (`Bestiary.Sights`/`Chats`) and the CreativePowers table live on the
 /// App side in this port (`tr-app/src/town.rs`, `bestiary.rs`, `creative.rs`),
 /// and `tr-core` cannot see them — they need a `WorldSide` twin on the app's
-/// save path, which is the recorded M6-SAVE-1b remainder. The vanilla's own
-/// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` —
-/// no writer or loader site in `WorldFile.cs`) reset on load by design, so
-/// the port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 22;
+/// save path, which is the recorded M6-SAVE-1b remainder. `Main.weatherCounter`
+/// is re-armed on every load (`WorldFile.cs:761`), so it is intentionally not a
+/// file field (L1-7 closes the live re-arm instead).
+pub const VERSION: u32 = 23;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -312,17 +322,31 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v22) and rewrites it as an
-/// older `version` — removes the v22 listing flags (5 bytes, sitting right
-/// after the `GameMode` i32 at `24 + name_len + 8 + 4`) and the appended
-/// 13-byte seller-flags tail when the target is below 22, removes the v19
-/// `GameMode` i32 when the target is below 19, then patches the version field.
+/// `.trwld` buffer written by the current writer (v23) and rewrites it as an
+/// older `version` — peels the v23 length-footered world tail, removes the v22
+/// listing flags (5 bytes, sitting right after the `GameMode` i32 at
+/// `24 + name_len + 8 + 4`) and the appended 13-byte seller-flags tail when
+/// the target is below 22, removes the v19 `GameMode` i32 when the target is
+/// below 19, then patches the version field.
 /// The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
 /// `#[doc(hidden)]` because this is a test seam, not a save API.
 #[doc(hidden)]
 pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
     let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+    // v23's variable-length world tail sits AFTER v22's fixed 13 bytes, so it
+    // is peeled first. The block ends with a u32 total-length footer; the
+    // footer value includes itself.
+    if current >= 23 && version < 23 && bytes.len() >= V23_LEN_FOOTER {
+        let len = u32::from_le_bytes(
+            bytes[bytes.len() - V23_LEN_FOOTER..]
+                .try_into()
+                .unwrap(),
+        ) as usize;
+        if len >= V23_MIN_LEN && len <= bytes.len().saturating_sub(24 + name_len + 8) {
+            bytes.truncate(bytes.len() - len);
+        }
+    }
     // v22's seed bitmask + hardmode/evil/Moon-Lord sit right after GameMode.
     if current >= 22 && version < 22 {
         let at = 24 + name_len + 8 + 4; // magic+version+seed(8)+nameLen(4)+name+size(8)+gameMode(4)
@@ -816,9 +840,12 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     ])?;
     // v22: the saved/unlocked seller booleans (T21-2) — the remaining
     // `SaveWorldFlags` lines the port had World fields for but never wrote.
-    // Appended LAST so a pre-v22 (`<= 21`) file ends exactly at the Angler
-    // trailer and the new tail is simply absent.
+    // Appended so a pre-v22 (`<= 21`) file ends exactly at the Angler trailer
+    // and the new tail is simply absent.
     write_flags_v22(w, world)?;
+    // v23: the remaining `SaveWorldFlags` world tail (T21-3/T21-4). It rides
+    // after v22's fixed 13-byte tail, so the v22 layout is unchanged.
+    write_flags_v23(w, world)?;
     Ok(())
 }
 
@@ -856,6 +883,65 @@ fn write_flags_v22(w: &mut impl Write, world: &World) -> Result<()> {
         u8::from(world.unlocked_nurse_spawn),
         u8::from(world.unlocked_princess),
     ])?;
+    Ok(())
+}
+
+/// The v23 trailer's length footer width: a `u32` copy of the block's total
+/// byte length (including this footer), so the test-only
+/// [`downgrade_trwld_header`] can peel a variable-length block without parsing
+/// it. A reader ignores it (append-only files may carry trailing bytes).
+const V23_LEN_FOOTER: usize = 4;
+
+/// The smallest v23 trailer (empty celebrant list + empty manifest): the fixed
+/// fields plus the length footer. Used only to sanity-check the downgrade peel
+/// against a truncated buffer.
+const V23_MIN_LEN: usize = 4 + 4 + 4 + 4 + 2 + 4 + 4 + 4 + 3 + 13 * 4 + 2 + 4 + 4;
+
+/// v23: the remaining `SaveWorldFlags` world-tail state (T21-3/T21-4). The
+/// `.trwld` had `World` fields for all of these but no writer, so a native
+/// reload reset the event/wind progress and the tree-top variations. The block
+/// rides after v22's fixed 13-byte tail and is length-footered as described on
+/// [`V23_LEN_FOOTER`].
+fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
+    let mut b: Vec<u8> = Vec::new();
+    // `WorldFile.cs:1326-1328` — `Main.cloudBGActive`, `numClouds` (the C#
+    // `short` cast), `windSpeedTarget`.
+    b.write_all(&world.cloud_bg_active.to_le_bytes())?;
+    b.write_all(&world.num_clouds.to_le_bytes())?;
+    b.write_all(&world.wind_speed_target.to_le_bytes())?;
+    // `:1340` — `WorldFile._tempCultistDelay`.
+    b.write_all(&world.cultist_delay.to_le_bytes())?;
+    // `:1361-1368` — the party quad and `TempPartyCelebratingNPCs`.
+    b.write_all(&[u8::from(world.party_manual), u8::from(world.party_genuine)])?;
+    b.write_all(&world.party_cooldown.to_le_bytes())?;
+    b.write_all(&(world.party_celebrants.len() as u32).to_le_bytes())?;
+    for &slot in &world.party_celebrants {
+        b.write_all(&slot.to_le_bytes())?;
+    }
+    // `:1381-1384` — the lantern-night snapshot.
+    b.write_all(&world.lantern_night_cooldown.to_le_bytes())?;
+    b.write_all(&[
+        u8::from(world.lantern_night_genuine),
+        u8::from(world.lantern_night_manual),
+        u8::from(world.lantern_night_next_night_is_genuine),
+    ])?;
+    // `:1385` — `WorldGen.TreeTops.Save` (`TreeTopsInfo.cs:47-54`).
+    for &variation in &world.tree_tops {
+        b.write_all(&i32::from(variation).to_le_bytes())?;
+    }
+    // `:1386-1387` — `forceHalloweenForToday`/`forceXMasForToday`.
+    b.write_all(&[
+        u8::from(world.force_halloween_for_today),
+        u8::from(world.force_xmas_for_today),
+    ])?;
+    // `:1429` — `WorldGen.Manifest.Serialize()` (D5-6): the file's own u32
+    // length + UTF-8 convention (like the chest names / angler list).
+    let manifest = world.manifest_json.as_bytes();
+    b.write_all(&(manifest.len() as u32).to_le_bytes())?;
+    b.write_all(manifest)?;
+    let total = b.len() + V23_LEN_FOOTER;
+    b.write_all(&(total as u32).to_le_bytes())?;
+    w.write_all(&b)?;
     Ok(())
 }
 
@@ -1351,6 +1437,12 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 22 {
         read_flags_v22(&mut r, &mut world)?;
     }
+    // v23: the remaining `SaveWorldFlags` world tail (T21-3/T21-4). A pre-v23
+    // file keeps the `World::new` defaults; the length footer after the block
+    // is deliberately left unread (append-only trailing bytes).
+    if version >= 23 {
+        read_flags_v23(&mut r, &mut world)?;
+    }
     world.revision = 0;
     Ok((world, side))
 }
@@ -1371,6 +1463,41 @@ fn read_flags_v22(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     world.unlocked_arms_dealer_spawn = a[10] != 0;
     world.unlocked_nurse_spawn = a[11] != 0;
     world.unlocked_princess = a[12] != 0;
+    Ok(())
+}
+
+/// The v23 reader — the exact inverse of [`write_flags_v23`]. The trailing
+/// length footer is not consumed (see the writer).
+fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
+    world.cloud_bg_active = r.i32()?;
+    world.num_clouds = r.i32()?;
+    world.wind_speed_target = r.f32()?;
+    world.cultist_delay = r.i32()?;
+    world.party_manual = r.u8()? != 0;
+    world.party_genuine = r.u8()? != 0;
+    world.party_cooldown = r.i32()?;
+    let celebrants = r.u32()? as usize;
+    if celebrants > 1 << 16 {
+        bail!("bad party celebrant count {celebrants}");
+    }
+    world.party_celebrants.clear();
+    for _ in 0..celebrants {
+        world.party_celebrants.push(r.i32()?);
+    }
+    world.lantern_night_cooldown = r.i32()?;
+    world.lantern_night_genuine = r.u8()? != 0;
+    world.lantern_night_manual = r.u8()? != 0;
+    world.lantern_night_next_night_is_genuine = r.u8()? != 0;
+    for variation in &mut world.tree_tops {
+        *variation = r.i32()? as u8;
+    }
+    world.force_halloween_for_today = r.u8()? != 0;
+    world.force_xmas_for_today = r.u8()? != 0;
+    let manifest_len = r.u32()? as usize;
+    if manifest_len > 1 << 20 {
+        bail!("bad world manifest length {manifest_len}");
+    }
+    world.manifest_json = String::from_utf8_lossy(r.take(manifest_len)?).into_owned();
     Ok(())
 }
 
@@ -2017,6 +2144,16 @@ mod tests {
     /// count + the two SP bools — the writer always emits the section.
     const EMPTY_ANGLER_TRAILER: usize = 4 + 2;
 
+    /// The v23 world-tail's size for a `World::new`/`WorldSide::default` world:
+    /// its `u32` total-length footer carries the exact value for any content.
+    fn v23_tail_len(buf: &[u8]) -> usize {
+        let version = u32::from_le_bytes(buf[8..12].try_into().unwrap());
+        if version < 23 || buf.len() < V23_LEN_FOOTER {
+            return 0;
+        }
+        u32::from_le_bytes(buf[buf.len() - V23_LEN_FOOTER..].try_into().unwrap()) as usize
+    }
+
     fn back_flags(buf: &[u8]) -> u16 {
         let end = buf.len()
             - EMPTY_V16_TAIL
@@ -2024,6 +2161,7 @@ mod tests {
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
+            - v23_tail_len(buf)
             - V22_FLAGS_LEN;
         u16::from_le_bytes([buf[end - 10], buf[end - 9]])
     }
@@ -2037,6 +2175,7 @@ mod tests {
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
+            - v23_tail_len(buf)
             - V22_FLAGS_LEN;
         u64::from_le_bytes(buf[end - 8..end].try_into().unwrap())
     }
@@ -3107,6 +3246,7 @@ mod tests {
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
+            - v23_tail_len(&buf)
             - V22_FLAGS_LEN;
         assert_eq!(
             &buf[after_variants - 16 * 12..after_variants],
@@ -3128,9 +3268,12 @@ mod tests {
         w.downed_fishron = true;
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // Peel the dense v18 block and downgrade the version to 17.
-        buf.truncate(buf.len() - v18_tail_len(&buf));
+        // Peel the dense v18 block and downgrade the version to 17. The v23
+        // trailer is stripped by the shared downgrader, so compute the dense
+        // block's length first.
+        let v18 = v18_tail_len(&buf);
         downgrade(&mut buf, 17);
+        buf.truncate(buf.len().saturating_sub(v18));
         let (back, _) = parse(&buf).unwrap();
         assert!(!back.variants_from_save, "a pre-v18 file re-rolls");
         assert!(back.variants.iter().all(|&v| v == 0), "the zeros of World::new");
@@ -3154,6 +3297,7 @@ mod tests {
                 - (EMPTY_CLAIMABLE_TRAILER
                     + EMPTY_CREATIVE_TRAILER
                     + EMPTY_ANGLER_TRAILER
+                    + v23_tail_len(&buf)
                     + V22_FLAGS_LEN
                     + 5),
         ); // inside the dense variants block
@@ -3525,5 +3669,62 @@ mod tests {
         assert!(!old.unlocked_arms_dealer_spawn);
         assert!(!old.unlocked_nurse_spawn);
         assert!(!old.unlocked_princess);
+    }
+
+    /// T21-3/T21-4 — the `.trwld` v23 world tail: the cloud/wind timer, the
+    /// cultist/party/lantern progress, the tree-top variations, the force-season
+    /// pair and the manifest string round-trip; a v22-shaped file (the v23
+    /// footer peeled) keeps the `World::new` defaults. The v22 header 5 + tail
+    /// 13 layout is untouched by the append.
+    #[test]
+    fn t23_1_the_world_tail_round_trips_in_v23() {
+        let mut w = World::new("WorldTail".into(), 32, 32);
+        w.cloud_bg_active = -4321;
+        w.num_clouds = 77;
+        w.wind_speed_target = 0.42;
+        w.cultist_delay = 123;
+        w.party_manual = true;
+        w.party_genuine = true;
+        w.party_cooldown = 9;
+        w.party_celebrants = vec![3, 7];
+        w.lantern_night_cooldown = 4;
+        w.lantern_night_genuine = true;
+        w.lantern_night_manual = true;
+        w.lantern_night_next_night_is_genuine = true;
+        w.tree_tops = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+        w.force_halloween_for_today = true;
+        w.force_xmas_for_today = true;
+        w.manifest_json = "{\"Version\":326,\"GitSHA\":\"abc\"}".into();
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        assert_eq!(&buf[8..12], VERSION.to_le_bytes());
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(back.cloud_bg_active, -4321);
+        assert_eq!(back.num_clouds, 77);
+        assert!((back.wind_speed_target - 0.42).abs() < f32::EPSILON);
+        assert_eq!(back.cultist_delay, 123);
+        assert!(back.party_manual && back.party_genuine);
+        assert_eq!(back.party_cooldown, 9);
+        assert_eq!(back.party_celebrants, vec![3, 7]);
+        assert_eq!(back.lantern_night_cooldown, 4);
+        assert!(back.lantern_night_genuine);
+        assert!(back.lantern_night_manual);
+        assert!(back.lantern_night_next_night_is_genuine);
+        assert_eq!(back.tree_tops, w.tree_tops);
+        assert!(back.force_halloween_for_today && back.force_xmas_for_today);
+        assert_eq!(back.manifest_json, w.manifest_json);
+
+        // A v22-shaped file (the v23 tail peeled, the version patched) loads
+        // the World::new defaults for every v23 field.
+        downgrade_trwld_header(&mut buf, 22);
+        let (old, _) = parse(&buf).unwrap();
+        assert_eq!(old.cloud_bg_active, 0);
+        assert_eq!(old.num_clouds, 0);
+        assert_eq!(old.cultist_delay, 86400); // `CultistRitual.delayStart`
+        assert!(old.party_celebrants.is_empty());
+        assert_eq!(old.tree_tops, [0; 13]);
+        assert!(!old.force_halloween_for_today);
+        assert!(!old.force_xmas_for_today);
+        assert!(old.manifest_json.is_empty());
     }
 }

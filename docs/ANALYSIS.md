@@ -239,7 +239,8 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   refused rather than overwritten (`LoadWeightedPressurePlates`' dictionary key).
 - **Collections**: the C#'s `Dictionary`/`HashSet` enumeration order is unspecified; the
   port stores sorted maps/sets, so a save is deterministic and differs from a vanilla
-  file only in order, never in content.
+  file only in order, never in content (D5-13: the bestiary kill pairs are one such
+  `BTreeMap` — a documented byte-order deviation, not a content difference).
 - **Bestiary**: the sightings/chats stay empty until the recording behaviour lands
   (owner decision, state + IO only); the kill clamp is one-sided (the file keeps the raw
   value, the in-memory tracker clamps it).
