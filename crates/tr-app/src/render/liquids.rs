@@ -1204,9 +1204,14 @@ mod tests {
         assert!(gate < dd, "the :872 return precedes GetTileDrawData");
         let end = gate + src[gate..].find("let vine_cell").unwrap();
         let block = &src[gate..end];
-        assert!(block.contains("scratch.cur.push"), "breaks the dark run");
+        assert!(block.contains("emit_dark_run("), "breaks the dark run");
         assert!(block.contains("run_start = -1"));
         assert!(block.contains("continue;"), "no tile-pass sprite");
+        // The helper still emits the run's quad (the pre-refactor block pushed
+        // the span straight into `scratch.cur`).
+        let helper = &src[src.find("fn emit_dark_run(").unwrap()..];
+        let helper = &helper[..helper.find("stats.dark_rects += 1;").unwrap()];
+        assert!(helper.contains("r.push_sprite("), "the run still draws");
         assert!(src[..gate].contains("TileDrawing.cs:872-875"), "citation");
     }
 
