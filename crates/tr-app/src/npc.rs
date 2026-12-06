@@ -8559,6 +8559,16 @@ impl Npc {
             // adapter owns the state pack/unpack, the rage write-back and
             // the noTileCollide integration tail.
             120 => self.ai_120_empress(world, player, rng),
+            // `else if (this.aiStyle == 83)` (`NPC.cs:36757-36925`) — the
+            // cultist ritual (CultistTablet 437 / CultistDevote 438). W4-d31
+            // wiring (the d10 activation contract): the faithful
+            // `npc_ai_style83::style83_step` claims the axis. The SOLO path
+            // (a bare `update_rng`) runs it over a one-slot pool; the SIM's
+            // pooled path (the aiStyle-83 arm in `world_sim/npcs.rs`) runs
+            // it over the whole `App::npcs` so the ritual slot links
+            // resolve. RESTORED from `1f0bd6385` — the `dd56e879f` merge
+            // dropped this arm with its `update_rng_style83_solo` wrapper.
+            83 => self.update_rng_style83_solo(world, player, rng),
             // S1-D-4c fallback contract: the arms above claim EVERY aiStyle
             // that has a retired kind arm in `update_kind_ai` (the
             // `unreachable!("aiStyle N rides the style axis")` markers). A
@@ -8688,8 +8698,57 @@ impl Npc {
             self.y += self.vy;
         }
         self.on_ground = self.collide_y && self.vy >= 0.0;
+    }
 
-        }    /// The SOLO aiStyle-83 step (`NPC.cs:36757-36925`) for a bare
+    /// The SOLO aiStyle-83 step (`NPC.cs:36757-36925`) for a bare
+    /// `update_rng` caller (the W4-d31 wiring wave, the style75 solo
+    /// precedent): the faithful `style83_step` over a ONE-slot pool (no
+    /// siblings — the ritual links read unresolved, the module's wiring
+    /// guards skip them). The SIM's pooled path (the aiStyle-83 arm in
+    /// `world_sim/npcs.rs`'s tick closure) is the live route; this wrapper
+    /// queues the out-requests (`wants_ritual` / `wants_hostile_shot_ai`)
+    /// for the caller to drain. Restored verbatim from `1f0bd6385` after the
+    /// `dd56e879f` merge dropped the `83 =>` arm, this wrapper and
+    /// `drain_style83_out`.
+    fn update_rng_style83_solo(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+    ) {
+        let cand = crate::npc_target::session_candidate(player);
+        let npc_type = self.kind.cs_id() as i32;
+        let just_hit = self.just_hit;
+        let mut pool = [self.clone()];
+        let out = crate::npc_ai_style83::style83_step(
+            &mut pool,
+            0,
+            world,
+            &[cand],
+            npc_type,
+            &|n: &Npc| n.kind.cs_id() as i32,
+            just_hit,
+            0,
+            rng,
+        );
+        *self = pool[0].clone();
+        self.drain_style83_out(out);
+    }
+
+    /// Land a `Style83Out` on this NPC (the solo queue — the sim's pooled
+    /// path drains the same requests with the full pool seams): the 526
+    /// shots ride `wants_hostile_shot_ai` (the C# call sites pass
+    /// `Main.myPlayer`, the sim's ritual drain re-pins the owner — the
+    /// fishron `spawn_hostile_ai_owned` precedent); the spawn/link/
+    /// tablet_destroyed requests queue on `wants_ritual`. `out.died`: the
+    /// module already set hp = 0 (the death pass owns the HitEffect +
+    /// deactivation pair); `out.light` is the draw-side feed's
+    /// (`app/frame/draw.rs`'s style-83 arm, the style72 precedent).
+    fn drain_style83_out(&mut self, mut out: crate::npc_ai_style83::Style83Out) {
+        self.wants_hostile_shot_ai.append(&mut out.shots);
+        let _ = out.light.take();
+        self.wants_ritual = Some(out);
+    }
 
     /// W4-b2b wiring вЂ” the aiStyle-2 family arm: `NPC.AI()`'s
     /// `if (this.aiStyle == 2)` block (`NPC.cs:19950-19954`) through the
@@ -12268,6 +12327,15 @@ impl Npc {
             // write (`:32662`) already landed on the NPC inside the arm.
             self.encourage_despawn(0);
         }
+        // `NPC.UpdateNPC`'s movement tail (`NPC.cs:90490-90503`): type 267
+        // sets BOTH `noGravity` and `noTileCollide` in `SetDefaults`
+        // (`NPC.cs:12466-12467`), so the `else` branch runs the raw
+        // `position += velocity` (no gravity, no `UpdateCollision`). The
+        // style-55 arm's early `return`s exit `AI()`, not `UpdateNPC`, so
+        // the tail runs EVERY tick; without it the live Creepers only ever
+        // rewrote their velocity and never moved (the I3-4 defect). The
+        // port's `integrate_no_tile_collide` is that raw-add tail.
+        self.integrate_no_tile_collide();
     }
 
     /// S1-D-3 prime wiring: the aiStyle-34/35/36 family arm — `NPC.AI()`'s
@@ -12757,6 +12825,15 @@ impl Npc {
             // update's tail).
             self.damage_override = Some(0);
         }
+        // `NPC.UpdateNPC`'s movement tail (`NPC.cs:90490-90503`): type 371
+        // sets BOTH `noGravity` and `noTileCollide` in `SetDefaults`
+        // (`NPC.cs:13729-13730`), so the `else` branch runs
+        // `oldPosition = position; oldDirection = direction;
+        // position += velocity;` — no gravity, no `UpdateCollision`. The
+        // port's `integrate_no_tile_collide` (the shared raw-add tail) is
+        // that integration; without it the arm only rewrote the velocity
+        // and the bubble froze in place (the I3-2 defect).
+        self.integrate_no_tile_collide();
     }
 
     /// S1-D-3 W-9 wiring — the aiStyle-71 adapter: the Sharkron pair's
@@ -37316,6 +37393,80 @@ mod tests {
         assert!(c.despawn_expired(), "EncourageDespawn(0) — removed this tick");
         assert!(c.net_update, "netUpdate = true (:32662)");
         assert_eq!(rng, mirror, "the despawn arm draws nothing");
+    }
+
+    /// I3-2 — the Detonating Bubble (371, aiStyle 70) must integrate the
+    /// position every tick, not only rewrite the velocity. `SetDefaults`
+    /// sets `noGravity` + `noTileCollide` (`NPC.cs:13729-13730`), so the
+    /// `NPC.UpdateNPC` tail (`:90494-90503`) is the raw `position +=
+    /// velocity`. The arm (`:34884-34957`) only steers; the old port froze
+    /// the bubble in place. WRITTEN NOT RUN (code-only mode).
+    #[test]
+    fn fix_i3_bubble_integrates_its_position() {
+        let w = ground_air();
+        let mut player = crate::player::Player::spawn(&w);
+        player.x = 2000.0;
+        player.y = 1000.0;
+        let mut b = Npc::new(NpcKind::DetonatingBubble, 1000.0, 1000.0, 1, 0.0);
+        b.hp = b.max_hp;
+        let (x0, y0) = (b.x, b.y);
+        let mut rng = UnifiedRandom::new(7);
+        b.ai_070_bubble(&w, &player, &mut rng);
+        // The arm steered (the far target), then the tail added the post-AI
+        // velocity: `x == x0 + vx` exactly.
+        assert!(
+            b.vx != 0.0 || b.vy != 0.0,
+            "the aiStyle-70 arm steers the bubble"
+        );
+        assert_eq!(b.x, x0 + b.vx, "the raw integration (`:90496-90498`)");
+        assert_eq!(b.y, y0 + b.vy, "the raw integration (`:90496-90498`)");
+    }
+
+    /// I3-4 — the Creeper (267, aiStyle 55) must integrate the position the
+    /// same way: `SetDefaults` sets `noGravity` + `noTileCollide`
+    /// (`NPC.cs:12466-12467`), so the raw-add tail (`:90494-90503`) runs
+    /// every tick. The style-55 arm's early `return`s leave `AI()`, never
+    /// `UpdateNPC`. WRITTEN NOT RUN (code-only mode).
+    #[test]
+    fn fix_i3_creeper_integrates_its_position() {
+        let mut w = ground_air();
+        w.brain_present = true;
+        w.brain_x = 100.0 * 16.0;
+        w.brain_y = 100.0 * 16.0;
+        let player = crate::player::Player::spawn(&w);
+        // Far outside the 90-px ring: the arm blends the velocity home and
+        // returns without touching the position.
+        let mut c = Npc::new(NpcKind::Creeper, 110.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        c.hp = c.max_hp;
+        let (x0, y0) = (c.x, c.y);
+        let mut rng = UnifiedRandom::new(1);
+        c.ai_055_creeper_family(&w, &player, &mut rng);
+        assert!(c.vx != 0.0, "the orbit steers the Creeper (not frozen)");
+        assert_eq!(c.x, x0 + c.vx, "the raw integration (`:90496-90498`)");
+        assert_eq!(c.y, y0 + c.vy, "the raw integration (`:90496-90498`)");
+    }
+
+    /// The aiStyle-83 merge-loss — the `83 =>` arm existed in `1f0bd6385`
+    /// and was dropped by `dd56e879f`. A bare `update_rng` on a
+    /// CultistTablet (437) must route through `update_rng_style83_solo`
+    /// (not fall to the no-op kind arm) and queue a `Style83Out` on
+    /// `wants_ritual`. WRITTEN NOT RUN (code-only mode).
+    #[test]
+    fn fix_i3_style83_solo_arm_is_wired() {
+        let w = ground_air();
+        let mut player = crate::player::Player::spawn(&w);
+        player.x = 1000.0;
+        player.y = 1000.0;
+        let mut t = Npc::new(NpcKind::CultistTablet, 1000.0, 1000.0, 1, 0.0);
+        t.hp = t.max_hp;
+        let mut rng = UnifiedRandom::new(11);
+        // The bare update must not panic and must land the ritual request:
+        // `drain_style83_out` always queues the out-struct.
+        t.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert!(
+            t.wants_ritual.is_some(),
+            "the restored 83 => arm ran `update_rng_style83_solo`"
+        );
     }
 
     #[test]
