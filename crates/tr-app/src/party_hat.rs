@@ -131,6 +131,10 @@ fn hat_offset_y(ty: i32) -> i32 {
     match ty {
         227 => 4,
         107 | 108 | 208 | 124 | 588 | 663 => 2,
+        // `NPCID.cs:10462`: Santa 142→2, Truffle 160→-10, Cyborg 209→4.
+        142 => 2,
+        160 => -10,
+        209 => 4,
         17 => 2,
         38 => 8,
         54 => 4,
@@ -142,7 +146,7 @@ fn hat_offset_y(ty: i32) -> i32 {
 
 /// `NPCID.Sets.NPCFramingGroup` (`NPCID.cs:10486`) → the
 /// `TownNPCsFramingGroups` row (`:10488-10537`). The ported kinds land in
-/// groups 0/1/2; the per-frame Y offset is `array[frame]` (clamped to 0 when
+/// groups 0/1/2/3; the per-frame Y offset is `array[frame]` (clamped to 0 when
 /// the frame index runs past the row, `Main.cs:26918-26921`).
 fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     const GROUP0: [i32; 26] = [
@@ -154,14 +158,21 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     const GROUP2: [i32; 25] = [
         0, 0, 0, -2, -2, -2, 0, 0, -2, -2, -2, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
+    // `NPCID.cs:10486`/`:10508-10513`: Truffle 160 rides group 3.
+    const GROUP3: [i32; 22] = [
+        0, 0, -2, 0, 0, 0, 0, -2, -2, -2, 0, 0, 0, 0, -2, -2, 0, 0, 0, 0, 0, 0,
+    ];
     let group = match ty {
-        18 | 20 | 208 | 124 | 353 | 633 => 1,
+        // `NPCID.cs:10486`: Steampunker 178 → group 1, Truffle 160 → group 3.
+        18 | 20 | 208 | 178 | 124 | 353 | 633 => 1,
         369 => 2,
+        160 => 3,
         _ => 0,
     };
     let row: &[i32] = match group {
         1 => &GROUP1,
         2 => &GROUP2,
+        3 => &GROUP3,
         _ => &GROUP0,
     };
     let idx = frame as usize;
@@ -187,7 +198,8 @@ fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
             38 => -8,
             124 => -2,
             588 => -4,
-            108 => -6,
+            // `Main.cs:27087-27089`: the Mechanic and the Steampunker (178).
+            108 | 178 => -6,
             663 => -8,
             _ => -4,
         }
@@ -199,8 +211,10 @@ fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
         227 => -4,
         228 => -2,
         17 | 18 | 19 | 20 | 22 | 124 | 353 | 633 => -1,
-        38 | 54 | 107 | 108 | 207 => -3,
-        208 | 369 => 1,
+        // `Main.cs:27147-27156`: Truffle 160 and Cyborg 209 are −3.
+        38 | 54 | 107 | 108 | 160 | 207 | 209 => -3,
+        // `Main.cs:27157-27161`: Steampunker 178 is +1 with 208/369.
+        178 | 208 | 369 => 1,
         _ => 0,
     };
     (num3, num4, num6, num7)
@@ -391,5 +405,33 @@ mod tests {
             "town pets carry townNPC = true, so they hat up"
         );
         assert!(!uses_party_hat(&pet, false), "no party, no hat");
+    }
+}
+
+
+#[cfg(test)]
+mod w5_npc_stats_tests {
+    use super::*;
+
+    /// F-11..F-13 — the party-hat offsets for the ported town kinds:
+    /// Santa 142, Truffle 160, Steampunker 178, Cyborg 209.
+    /// `NPCID.cs:10462/10486`, `Main.cs:27066-27162`. WRITTEN NOT RUN
+    /// (code-only).
+    #[test]
+    fn w5_npc_stats_party_hat_offsets_match_csharp() {
+        assert_eq!(hat_offset_y(142), 2);
+        assert_eq!(hat_offset_y(160), -10);
+        assert_eq!(hat_offset_y(209), 4);
+
+        // Steampunker rides framing group 1, Truffle group 3.
+        assert_eq!(framing_group_offset(178, 3), -2); // GROUP1[3]
+        assert_eq!(framing_group_offset(160, 2), -2); // GROUP3[2]
+        assert_eq!(framing_group_offset(160, 12), 0); // GROUP3[12]
+
+        // The attack-pose Y lift and the closing X offset.
+        assert_eq!(hat_type_offsets(178, true).2, -6);
+        assert_eq!(hat_type_offsets(160, false).3, -3);
+        assert_eq!(hat_type_offsets(209, false).3, -3);
+        assert_eq!(hat_type_offsets(178, false).3, 1);
     }
 }
