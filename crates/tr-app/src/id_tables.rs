@@ -1901,6 +1901,138 @@ pub enum FaceSlotLayer {
     FaceFlower,
 }
 
+/// `ArmorIDs.Head.Sets.HidesHead` (`ArmorIDs.cs:37`):
+/// `CreateBoolSet(false, 38, 135, 269, 282, 288)`. Under one of these the
+/// face block (`PlayerDrawLayers.cs:2512`, `:2544`) is skipped entirely.
+pub const HIDES_HEAD: [i16; 5] = [38, 135, 269, 282, 288];
+
+/// `ArmorIDs.Head.Sets.HidesHead[head]` (`PlayerDrawLayers.cs:2512`).
+pub fn hides_head(slot: i16) -> bool {
+    HIDES_HEAD.contains(&slot)
+}
+
+/// `ArmorIDs.Head.Sets.UseSkinColor` (`ArmorIDs.cs:36`):
+/// `CreateBoolSet(false, 274, 277)`. These helmets tint with `colorHead`
+/// (the skin light/dye) instead of `colorArmorHead` (`:2089-2093`,
+/// `:2266-2274`).
+pub fn head_uses_skin_color(slot: i16) -> bool {
+    matches!(slot, 274 | 277)
+}
+
+/// `ArmorIDs.Head.Sets.CanDrawOnVelociraptorMount` (`ArmorIDs.cs:43`).
+/// Mount 54 hides every other helmet (`PlayerDrawLayers.cs:2049-2055`).
+pub const CAN_DRAW_ON_VELOCIRAPTOR_MOUNT: [i16; 136] = [
+    212, 241, 274, 277, 5, 278, 34, 205, 41, 42, 30, 8, 84, 79, 33, 91, 90, 99, 35, 4, 256, 257, 36,
+    85, 80, 1, 112, 2, 215, 201, 202, 199, 194, 206, 262, 259, 234, 226, 238, 250, 280, 232, 225,
+    223, 224, 219, 220, 216, 263, 273, 264, 267, 18, 19, 24, 21, 26, 25, 16, 14, 12, 275, 65, 51,
+    56, 40, 29, 81, 94, 95, 62, 67, 44, 68, 121, 114, 116, 113, 92, 106, 100, 96, 97, 141, 143,
+    145, 139, 140, 144, 126, 130, 133, 159, 158, 161, 166, 183, 181, 178, 184, 182, 13, 64, 60, 59,
+    73, 63, 117, 138, 160, 10, 235, 197, 195, 203, 191, 228, 233, 227, 217, 218, 245, 243, 244,
+    242, 231, 229, 222, 265, 272, 279, 15, 163, 288, 289, 290,
+];
+
+/// `ArmorIDs.Head.Sets.CanDrawOnVelociraptorMount[head]`.
+pub fn can_draw_head_on_velociraptor(slot: i16) -> bool {
+    CAN_DRAW_ON_VELOCIRAPTOR_MOUNT.contains(&slot)
+}
+
+/// `ArmorIDs.Face.Sets.CanDrawOnVelociraptorMount` (`ArmorIDs.cs:2361`).
+pub fn can_draw_face_on_velociraptor(slot: i16) -> bool {
+    matches!(slot, 1 | 6 | 9 | 8 | 19 | 7 | 20 | 21 | 23)
+}
+
+/// `ArmorIDs.Body.Sets.shouldersAreAlwaysInTheBack` (`ArmorIDs.cs:715`):
+/// body 190 clears `compShoulderOverFrontArm` (`PlayerDrawSet.cs:2028-2031`).
+pub fn shoulders_always_in_the_back(body: i16) -> bool {
+    body == 190
+}
+
+/// `ShouldOverrideLegs_CheckPants` (`PlayerDrawLayers.cs:1177-1200`): the
+/// armor-leg slots whose pants layer is the armor set's own art, so the skin
+/// bottom and the `Player_0_11/12` pair are skipped (`:1152`, `:1243`,
+/// `:1452`, `:1527`, `:1711`).
+pub fn legs_override_pants(legs: i16) -> bool {
+    matches!(legs, 55 | 63 | 67 | 106 | 138 | 140 | 143 | 217 | 222 | 226 | 228)
+}
+
+/// `ShouldOverrideLegs_CheckShoes` (`PlayerDrawLayers.cs:1202-1209`): shoe 15
+/// (the frog-leg shoe) suppresses the skin/pants/shoes stack and draws the
+/// `Acc_Shoes` layer instead.
+pub fn shoe_overrides_legs(shoe: i16) -> bool {
+    shoe == 15
+}
+
+/// `PlayerDrawSet.hidesBottomSkin` (`PlayerDrawSet.cs:1790`): legs 20/21/214/
+/// 215/216 or body 93.
+pub fn hides_bottom_skin(body: i16, legs: i16) -> bool {
+    matches!(legs, 20 | 21 | 214 | 215 | 216) || body == 93
+}
+
+/// `PlayerDrawSet.hidesTopSkin` (`PlayerDrawSet.cs:1789`): body 82/83/93/21/22.
+pub fn hides_top_skin(body: i16) -> bool {
+    matches!(body, 82 | 83 | 93 | 21 | 22)
+}
+
+/// `ArmorIDs.Shoe.Sets.MaleToFemaleID` (`ArmorIDs.cs:1980`): shoe 25 draws as
+/// 26 on a female player (`Player.cs:36914-36917`).
+pub fn male_to_female_shoe(shoe: i16) -> i16 {
+    if shoe == 25 { 26 } else { -1 }
+}
+
+/// `ArmorIDs.Back.Sets.DrawInBackpackLayer` (`ArmorIDs.cs:1802`).
+pub fn back_draw_in_backpack(slot: i16) -> bool {
+    matches!(slot, 7 | 8 | 9 | 10 | 15 | 16 | 32 | 33)
+}
+
+/// `ArmorIDs.Back.Sets.DrawInTailLayer` (`ArmorIDs.cs:1803`).
+pub fn back_draw_in_tail(slot: i16) -> bool {
+    matches!(slot, 18 | 19 | 21 | 25 | 26 | 27 | 28)
+}
+
+/// `ArmorIDs.Back.Sets.IsACape` (`ArmorIDs.cs:1804`).
+pub fn back_is_cape(slot: i16) -> bool {
+    matches!(slot, 1 | 2 | 3 | 4 | 5 | 6 | 14 | 24 | 34 | 36 | 39 | 41)
+}
+
+/// `ArmorIDs.Neck.Sets.IsAScarf` (`ArmorIDs.cs:2289`).
+pub fn neck_is_scarf(slot: i16) -> bool {
+    matches!(slot, 8 | 9)
+}
+
+/// `ArmorIDs.Waist.Sets.UsesTorsoFraming` (`ArmorIDs.cs:2068`):
+/// `CreateBoolSet(false, 5, 10, 10, 12, 17)`.
+pub fn waist_uses_torso_framing(slot: i16) -> bool {
+    matches!(slot, 5 | 10 | 12 | 17)
+}
+
+/// `ArmorIDs.Balloon.Sets.UsesTorsoFraming` (`ArmorIDs.cs:2433`): slot 18.
+pub fn balloon_uses_torso_framing(slot: i16) -> bool {
+    slot == 18
+}
+
+/// `ArmorIDs.Balloon.Sets.DrawInFrontOfBackArmLayer` (`ArmorIDs.cs:2432`):
+/// slot 18.
+pub fn balloon_draws_in_front(slot: i16) -> bool {
+    slot == 18
+}
+
+/// `ArmorIDs.Front.Sets.DontDrawIfWearingAScarfOrCape` (`ArmorIDs.cs:1919`):
+/// slot 13.
+pub fn front_dont_draw_if_scarf_or_cape(slot: i16) -> bool {
+    slot == 13
+}
+
+/// `ItemID.Sets.ItemIconPulse` (`ItemID.cs:1319`): the held-item glow's
+/// `Main.essScale` pulse in `ItemSlot.GetItemLight` (`ItemSlot.cs:3782-3790`).
+pub const ITEM_ICON_PULSE: [u16; 12] = [
+    520, 521, 575, 549, 548, 547, 3456, 3457, 3458, 3459, 3580, 3581,
+];
+
+/// `ItemID.Sets.ItemIconPulse[type]`.
+pub fn item_icon_pulse(kind: u16) -> bool {
+    ITEM_ICON_PULSE.contains(&kind)
+}
+
 /// `ArmorIDs.Face` — `(face_id, const name)` verbatim.
 pub const ARMOR_FACE: &[(i32, &str)] = &[
     (1, "NaturesGift"),
