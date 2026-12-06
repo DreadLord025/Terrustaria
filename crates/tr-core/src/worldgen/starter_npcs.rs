@@ -47,6 +47,12 @@ use crate::world::World;
 /// `NPC.direction` write; `given_name_key` non-empty = a fixed name key
 /// (the anniversary arms), empty = the kind's rolled name; `variation` the
 /// `townNpcVariationIndex` write (−1 = untouched).
+///
+/// Every record is homeless (`NPC.homeless = true` on each write,
+/// `WorldGen.cs:19712/19736/19747/…/19895`); `home_x`/`home_y` are the
+/// independent `homeTileX/Y` fallback, NOT a housed anchor. The App
+/// materialises these with `home = None` (W5-NPC-ACTIVE) so the port's
+/// `home == None` homeless model matches.
 #[derive(Clone, Debug)]
 pub struct StarterNpc {
     pub kind: u16,

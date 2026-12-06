@@ -3706,3 +3706,11 @@ crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide 
 crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
 crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
 crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
+crates/tr-app/src/npc.rs|let active_range_x = (crate::spawner::S_WIDTH as f64 * 2.1) as f32|W5-NPC-ACTIVE - CheckActive flag2 keep-alive: ±activeRange (sWidth/sHeight*2.1), boss and the 7/10/13/35/36/39/87/127-131/392-394/491/492 + 399/583-585 switch arms (NPC.cs:77894-78006)
+crates/tr-app/src/world_sim/npcs.rs|fn nearby_active_npcs|W5-NPC-ACTIVE - nearbyActiveNPCs census: ±activeRange, npcSlots, slime-rain 0.65, 25/30/33 + releaseOwner/lifeMax exclusions (NPC.cs:77902-77924)
+crates/tr-app/src/spawner.rs|fn npc_slots|W5-NPC-ACTIVE - the NPC.npcSlots SetDefaults table (NPC.cs:6177/8426-17858) feeding the CheckActive crowd census
+crates/tr-app/src/world_sim/npcs.rs|ambient_spawn_pass(app)|W5-NPC-ACTIVE - ambient NPC spawn runs BEFORE the per-NPC loop (Main.cs:17759-17770: UpdateWorld_SpawnNPCs then UpdateWorld_NPCs)
+crates/tr-app/src/world_sim/npcs.rs|fn would_npc_be_discouraged|W5-NPC-ACTIVE - CheckRespawns gates: !dead, RespawnAttemptLocked, WouldNPCBeDiscouraged, timeLeft+3600, value/SpawnedFromStatue, SpecialSpawningRules (CoinLossRevengeSystem.cs:172-210/212-250/391-457)
+crates/tr-app/src/app/mod.rs|npc.home = None|W5-NPC-ACTIVE - starter NPCs materialise homeless (home == None) while the ledger keeps homeTileX/Y (WorldGen.cs:19712-19895)
+crates/tr-app/src/world_sim/npcs.rs|old_man.home = Some(|W5-NPC-ACTIVE - the Old Man (37) Dungeon arm: !downedBoss3, no live 37, dungeonX/Y >= 0, homeless=false/home=dungeon (Main.cs:65770-65784)
+crates/tr-app/src/world_sim/weather.rs|roofline_span(world, best_x, best_y)|W5-NPC-ACTIVE - SpawnTravelNPC roofline walk reuses town_spawn::roofline_span and the surface scan adds Collision.SolidTiles (WorldGen.cs:5310-5318/5365)

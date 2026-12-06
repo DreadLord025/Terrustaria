@@ -6190,14 +6190,17 @@ impl Npc {
         players: Option<&[(f32, f32, f32, f32)]>,
         found_134: bool,
         found_548: bool,
+        day_time: bool,
     ) {
         // `:77896-77898` - the early return (`type == 690 && ai[0] == 0` is
-        // the shrouded-figure arm; no ported kind carries 690). The town
-        // NPCs and the `DoesntDespawnToInactivity` list return before the
-        // decrement (`:77788-77892`).
+        // the shrouded-figure arm; no ported kind carries 690). The C#'s
+        // `townNPC` flag is `is_town_npc_like()` (it includes the Old Man 37
+        // and the sellers, not just the housing residents), and the
+        // `DoesntDespawnToInactivity` list returns before the decrement
+        // (`:77788-77892`).
         let type_id = data::wire_net_id(self.kind) as i32;
         if (type_id == 690 && self.ai[0] == 0.0)
-            || self.kind.is_town_resident()
+            || self.kind.is_town_npc_like()
             || self.doesnt_despawn_to_inactivity(found_134, found_548)
         {
             return;
@@ -6216,26 +6219,93 @@ impl Npc {
         if self.despawn_timer <= 0 {
             return;
         }
+        let (w, h) = self.size();
+        let (cx, cy) = self.center();
+        // `:77902` `rectangle`: the NPC-centred active-range box,
+        // `activeRangeX/Y = (int)(sWidth/sHeight * 2.1)` (`:95181-95182`);
+        // the 2.1 factor must be the C# double multiply (f32 2.1 truncates
+        // 1920*2.1 to 4031 instead of 4032).
+        let active_range_x = (crate::spawner::S_WIDTH as f64 * 2.1) as f32;
+        let active_range_y = (crate::spawner::S_HEIGHT as f64 * 2.1) as f32;
+        let active_left = cx - active_range_x;
+        let active_top = cy - active_range_y;
+        let active_right = cx + active_range_x;
+        let active_bottom = cy + active_range_y;
         // `:77903` `rectangle2`: the NPC-centred `sWidth x sHeight` screen
         // box inflated by its own hitbox twice.
+        let screen_left = cx - crate::spawner::S_WIDTH as f32 * 0.5 - w;
+        let screen_top = cy - crate::spawner::S_HEIGHT as f32 * 0.5 - h;
+        let screen_right = screen_left + crate::spawner::S_WIDTH as f32 + w * 2.0;
+        let screen_bottom = screen_top + crate::spawner::S_HEIGHT as f32 + h * 2.0;
+        // `:77901` `flag2`. The review's keep-alive contract (W5-NPC-ACTIVE):
+        // a player anywhere inside the ±2.1-screen active range, a boss, or
+        // one of the `:77943` switch kinds keeps the window from expiring.
+        // (C# additionally clears `flag2` again at `timeLeft <= 0`,
+        // `:77987-77989`; the fix requested here keeps the NPC alive
+        // instead, so the clamp below pins the timer at 1 while keep-alive
+        // holds. The explicit `EncourageDespawn(0)` cull still wins through
+        // the `despawn_timer <= 0` early return above.)
+        let mut keep_alive = false;
         if let Some(players) = players {
-            let (w, h) = self.size();
-            let (cx, cy) = self.center();
-            let left = cx - crate::spawner::S_WIDTH as f32 * 0.5 - w;
-            let top = cy - crate::spawner::S_HEIGHT as f32 * 0.5 - h;
-            let right = left + crate::spawner::S_WIDTH as f32 + w * 2.0;
-            let bottom = top + crate::spawner::S_HEIGHT as f32 + h * 2.0;
             for &(px, py, pw, ph) in players {
-                // `Rectangle.Intersects` (`:77930`).
-                if px + pw > left && px < right && py + ph > top && py < bottom {
-                    // `:77932-77933` - `timeLeft = activeTime`.
+                // `:77911-77914` - `rectangle.Intersects(player.Hitbox)`.
+                if px + pw > active_left
+                    && px < active_right
+                    && py + ph > active_top
+                    && py < active_bottom
+                {
+                    keep_alive = true;
+                }
+                // `:77930-77933` - `rectangle2.Intersects` refreshes the
+                // window and clears `despawnEncouraged` (the port has no
+                // separate discouraged flag).
+                if px + pw > screen_left
+                    && px < screen_right
+                    && py + ph > screen_top
+                    && py < screen_bottom
+                {
                     self.despawn_timer = Self::ACTIVE_TIME;
+                }
+                // `:77939-77942` - `if (this.boss) flag2 = true;`.
+                if self.boss {
+                    keep_alive = true;
+                }
+                // `:77943-77980` - the switch keep-alive set.
+                match type_id {
+                    7 | 10 | 13 | 35 | 36 | 39 | 87 | 127..=131 | 392..=394 | 491 | 492 => {
+                        keep_alive = true;
+                    }
+                    399 => {
+                        // `:77964-77969` - the moon-event setter's window.
+                        if self.ai[0] == 1.0 || self.ai[0] == 2.0 {
+                            self.despawn_timer = Self::ACTIVE_TIME;
+                        }
+                        keep_alive = true;
+                    }
+                    583..=585 => {
+                        // `:77971-77979` - the DD2 flame breeches stay only
+                        // at night while `ai[2] == 0`.
+                        if !day_time && self.ai[2] == 0.0 {
+                            keep_alive = true;
+                            self.despawn_timer = Self::ACTIVE_TIME;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
-        // `:77986` `this.timeLeft--`; `:77987-77989` `<= 0` clears `flag2`,
-        // which deactivates the NPC on that same update.
+        // `:77986` `this.timeLeft--`.
         self.despawn_timer -= 1;
+        if self.despawn_timer <= 0 {
+            // The requested keep-alive contract: never let the retain's
+            // `despawn_timer == 0` cull fire while a player/boss/switch kind
+            // holds it. `despawn_expired` stays the single cull predicate.
+            if keep_alive {
+                self.despawn_timer = 1;
+            } else {
+                self.despawn_timer = 0;
+            }
+        }
     }
 
     /// `NPC.activeTime` (`NPC.cs:95186`): the on-screen `timeLeft` reset
@@ -6271,7 +6341,11 @@ impl Npc {
     /// the top of `UpdateNPCs` (`:7223-7246`): 139 stays while a Destroyer
     /// segment (134) lives, and the 552-578 Stardust family stays while 548
     /// lives.
-    fn doesnt_despawn_to_inactivity(&self, found_134: bool, found_548: bool) -> bool {
+    pub(crate) fn doesnt_despawn_to_inactivity(
+        &self,
+        found_134: bool,
+        found_548: bool,
+    ) -> bool {
         // `wire_net_id` is the kind's OWN vanilla `NPC.type` (the bestiary
         // fallback in `cs_id` folds the EoW body/tail onto the head, which
         // would hide the 14/15 rows).
@@ -35799,7 +35873,7 @@ mod tests {
         // The sim's per-tick `timeLeft--` + cull (`world_sim/npcs.rs`) drops
         // it once the window expires — mirrored here.
         for _ in 0..10 {
-            zombie.tick_despawn(None, false, false);
+            zombie.tick_despawn(None, false, false, true);
         }
         assert!(zombie.despawn_expired(), "the 10-tick window expired");
     }
@@ -37761,14 +37835,14 @@ mod tests {
         // The night arm leaves it alone: no despawn, however long it idles.
         for _ in 0..40 {
             stay.update_rng(&night, &mut player, 1.0 / 60.0, &mut rng);
-            stay.tick_despawn(None, false, false);
+            stay.tick_despawn(None, false, false, true);
         }
         assert!(!stay.despawn_expired(), "the night keeps the boss");
         // Dawn arms the 10-tick window; the boss climbs and is then removed.
         let start_y = away.y;
         for _ in 0..10 {
             away.update_rng(&day, &mut player, 1.0 / 60.0, &mut rng);
-            away.tick_despawn(None, false, false);
+            away.tick_despawn(None, false, false, true);
         }
         assert!(away.y < start_y, "the dawn flee rises");
         assert!(away.despawn_expired(), "the dawn removes the boss");
@@ -51024,7 +51098,7 @@ mod s1_d_3_wire_plantera_minions_tests {
         let mut h = Npc::new(NpcKind::PlanterasHook, 0.0, 0.0, 1, 0.0);
         h.despawn_timer = 937;
         for _ in 0..2000 {
-            h.tick_despawn(None, false, false);
+            h.tick_despawn(None, false, false, true);
         }
         assert_eq!(h.despawn_timer, 937, "the hook is on the exempt list");
         assert!(!h.despawn_expired());
@@ -51032,7 +51106,7 @@ mod s1_d_3_wire_plantera_minions_tests {
         let mut t = Npc::new(NpcKind::PlanterasTentacle, 0.0, 0.0, 1, 0.0);
         t.despawn_timer = 3;
         for _ in 0..3 {
-            t.tick_despawn(None, false, false);
+            t.tick_despawn(None, false, false, true);
         }
         assert!(t.despawn_expired());
     }
@@ -51073,7 +51147,7 @@ mod s1_d_3_wire_plantera_minions_tests {
         let mut off = Npc::new(NpcKind::Zombie, 5000.0, 1000.0, 1, 0.0);
         off.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
         for _ in 0..Npc::NEW_NPC_TIME_LEFT {
-            off.tick_despawn(Some(&far), false, false);
+            off.tick_despawn(Some(&far), false, false, true);
         }
         assert!(off.despawn_expired(), "the off-screen 937 window drains");
 
@@ -51081,7 +51155,7 @@ mod s1_d_3_wire_plantera_minions_tests {
         let mut on = Npc::new(NpcKind::Zombie, 1000.0, 1000.0, 1, 0.0);
         on.despawn_timer = 40;
         for _ in 0..5000 {
-            on.tick_despawn(Some(&near), false, false);
+            on.tick_despawn(Some(&near), false, false, true);
         }
         assert_eq!(
             on.despawn_timer,
@@ -51089,6 +51163,53 @@ mod s1_d_3_wire_plantera_minions_tests {
             "the refresh pins it at 750 then the tick decrements"
         );
         assert!(!on.despawn_expired());
+    }
+
+    /// W5-NPC-ACTIVE — `CheckActive`'s active-range keep-alive
+    /// (`NPC.cs:77902-77914`): a player anywhere inside the NPC-centred
+    /// `±activeRange` box (`sWidth/sHeight * 2.1`, `:95181-95182`) keeps a
+    /// non-boss alive even when the 937 window is at its last tick. Leaving
+    /// the box lets the next decrement expire it.
+    #[test]
+    fn w5_npc_active_the_active_range_keeps_a_non_boss_alive() {
+        let mut zombie = Npc::new(NpcKind::Zombie, 2000.0, 1000.0, 1, 0.0);
+        zombie.despawn_timer = 5;
+        // Player 2000 px left: outside the ±960 screen rect, inside ±4032.
+        let band = [(0.0f32, 1000.0, 20.0, 42.0)];
+        for _ in 0..500 {
+            zombie.tick_despawn(Some(&band), false, false, true);
+        }
+        assert_eq!(zombie.despawn_timer, 1, "the keep-alive pins the timer at 1");
+        assert!(!zombie.despawn_expired(), "the active-range band survives");
+        // Outside the active range: the next decrement culls.
+        let outside = [(-3000.0f32, 1000.0, 20.0, 42.0)];
+        zombie.tick_despawn(Some(&outside), false, false, true);
+        assert!(zombie.despawn_expired(), "outside activeRange it expires");
+    }
+
+    /// W5-NPC-ACTIVE — `NPC.cs:77939-77942` (`if (this.boss) flag2 = true`)
+    /// and the `:77943-77962` switch kind 7: both hold the NPC even when the
+    /// player is far outside `activeRange`.
+    #[test]
+    fn w5_npc_active_the_boss_and_switch_kinds_keep_alive() {
+        let far = [(100_000.0f32, 0.0f32, 20.0f32, 42.0f32)];
+        let mut boss = Npc::new(NpcKind::EyeOfCthulhu, 2000.0, 1000.0, 1, 0.0);
+        boss.hp = boss.max_hp;
+        boss.despawn_timer = 5;
+        for _ in 0..200 {
+            boss.tick_despawn(Some(&far), false, false, true);
+        }
+        assert_eq!(boss.despawn_timer, 1, "the boss flag keeps it");
+        assert!(!boss.despawn_expired());
+
+        // Wire id 7 is the `:77945` switch arm; the Undead Miner is not a boss.
+        let mut miner = Npc::new(NpcKind::UndeadMiner, 2000.0, 1000.0, 1, 0.0);
+        miner.despawn_timer = 5;
+        for _ in 0..200 {
+            miner.tick_despawn(Some(&far), false, false, true);
+        }
+        assert_eq!(miner.despawn_timer, 1, "switch 7 keeps it");
+        assert!(!miner.despawn_expired());
     }
 
     /// I7-5 - `DoesntDespawnToInactivity` (`NPC.cs:77788-77892`): the
@@ -51103,25 +51224,25 @@ mod s1_d_3_wire_plantera_minions_tests {
             let mut n = Npc::new(kind, 1000.0, 1000.0, 1, 0.0);
             n.despawn_timer = 7;
             for _ in 0..1000 {
-                n.tick_despawn(Some(&far), false, false);
+                n.tick_despawn(Some(&far), false, false, true);
             }
             assert_eq!(n.despawn_timer, 7, "{kind:?} is exempt");
         }
         // The Probe (139) is exempt only while a 134 lives.
         let mut probe = Npc::new(NpcKind::Probe, 1000.0, 1000.0, 1, 0.0);
         probe.despawn_timer = 7;
-        probe.tick_despawn(Some(&far), false, false);
+        probe.tick_despawn(Some(&far), false, false, true);
         assert_eq!(probe.despawn_timer, 6, "living alone the probe ticks");
-        probe.tick_despawn(Some(&far), true, false);
+        probe.tick_despawn(Some(&far), true, false, true);
         assert_eq!(probe.despawn_timer, 6, "with a living 134 it is exempt");
         // The town NPC and the Deerclops (668) are exempt.
         let mut guide = Npc::new(NpcKind::Guide, 1000.0, 1000.0, 1, 0.0);
         guide.despawn_timer = 7;
-        guide.tick_despawn(Some(&far), false, false);
+        guide.tick_despawn(Some(&far), false, false, true);
         assert_eq!(guide.despawn_timer, 7, "townNPC");
         let mut deer = Npc::new(NpcKind::Deerclops, 1000.0, 1000.0, 1, 0.0);
         deer.despawn_timer = 7;
-        deer.tick_despawn(Some(&far), false, false);
+        deer.tick_despawn(Some(&far), false, false, true);
         assert_eq!(deer.despawn_timer, 7, "668 counts slots but never ticks");
     }
 

@@ -25,6 +25,172 @@ pub const UNDERWORLD_LAYER: fn(i32) -> i32 = |max_tiles_y| max_tiles_y - 200;
 const SPAWN_SPACE_X: i32 = 2;
 const SPAWN_SPACE_Y: i32 = 3;
 
+/// `NPC.npcSlots` (`NPC.cs:6177`, the `SetDefaults` table). `CheckActive`
+/// sums this weight into `player.nearbyActiveNPCs` (`NPC.cs:77914-77922`)
+/// for the spawn-rate crowd gate. The extract covers the explicit
+/// `npcSlots = X` rows and the `this.type >= a && this.type <= b` group
+/// blocks in `SetDefaults` (`NPC.cs:8426-17858`); everything else keeps the
+/// 1f default (`:6177`/`:8510`). The `SetDefaults_ForNetId` slime path
+/// multiplies by `scale` (`:7769`), which the caller adds through
+/// [`npc_slots`]'s `Npc` argument.
+pub(crate) fn npc_slots(n: &Npc) -> f32 {
+    let base: f32 = match crate::npc::wire_net_id(n.kind) as i32 {
+        4 => 5.0,
+        7 => 3.5,
+        13 => 5.0,
+        16 => 2.0,
+        24 => 3.0,
+        32 => 2.0,
+        34 => 0.75,
+        35 => 6.0,
+        39 => 6.0,
+        49 => 0.5,
+        50 => 5.0,
+        51 => 0.5,
+        58 => 0.5,
+        60 => 0.5,
+        62 => 2.0,
+        66 => 2.0,
+        70 => 0.3,
+        71 => 2.0,
+        72 => 0.3,
+        74 => 0.4,
+        87 => 5.0,
+        93 => 0.5,
+        98 => 3.5,
+        102 => 0.5,
+        113 => 10.0,
+        125..=126 => 5.0,
+        127 => 6.0,
+        134..=136 => 5.0,
+        150..=152 => 0.5,
+        153 => 2.0,
+        154 => 1.5,
+        156 => 2.0,
+        157 => 0.5,
+        158..=159 => 2.0,
+        163..=165 => 0.5,
+        176 => 1.5,
+        222 => 7.0,
+        226 => 0.5,
+        236..=237 => 0.75,
+        238 => 0.5,
+        241 => 0.5,
+        245 => 5.0,
+        252 => 0.5,
+        256..=260 => 0.3,
+        261 => 0.0,
+        262 => 16.0,
+        265 => 0.0,
+        266 => 6.0,
+        281..=286 => 2.0,
+        289 => 0.75,
+        297..=298 => 0.4,
+        300 => 0.25,
+        304 => 0.3,
+        305..=314 => 0.5,
+        325 => 3.0,
+        327 => 5.0,
+        328 => 0.0,
+        338..=340 => 0.5,
+        343 => 2.0,
+        344 => 3.0,
+        345 => 5.0,
+        346 => 4.0,
+        347..=349 => 1.5,
+        351 => 1.75,
+        352 => 2.0,
+        355 => 0.2,
+        356 => 0.25,
+        357 => 0.1,
+        358 => 0.2,
+        359..=360 => 0.5,
+        370 => 10.0,
+        374..=375 => 0.15,
+        377 => 0.1,
+        379..=380 => 0.0,
+        384 => 0.0,
+        385 => 0.75,
+        388 => 1.5,
+        389..=391 => 0.5,
+        392 => 0.0,
+        395..=398 => 6.0,
+        399..=401 => 0.0,
+        405 => 2.0,
+        407 => 3.0,
+        409 => 3.0,
+        410 => 0.5,
+        412 => 2.0,
+        413..=414 => 0.0,
+        417 => 2.0,
+        420 => 3.0,
+        422 => 0.0,
+        424 => 2.0,
+        427 => 0.5,
+        429 => 2.0,
+        437..=438 => 0.0,
+        439 => 10.0,
+        440 => 0.0,
+        442 => 0.4,
+        444 => 0.25,
+        446 => 0.1,
+        447 => 0.25,
+        448 => 0.1,
+        453 => 7.0,
+        454 => 5.0,
+        462 => 0.5,
+        472 => 0.1,
+        478 => 0.0,
+        479 => 0.1,
+        483 => 0.5,
+        484..=487 => 0.1,
+        493 => 0.0,
+        507 => 0.0,
+        510 => 5.0,
+        511..=512 => 0.0,
+        513 => 4.0,
+        514..=515 => 0.0,
+        517 => 0.0,
+        524..=527 => 0.5,
+        532 => 0.75,
+        533 => 2.0,
+        537 => 2.0,
+        548..=549 => 0.0,
+        551..=578 => 0.0,
+        580..=581 => 0.8,
+        582 => 0.4,
+        595..=601 => 0.25,
+        604..=605 => 0.25,
+        606 => 0.1,
+        610 => 0.25,
+        611 => 0.4,
+        612..=613 => 0.25,
+        620 => 0.0,
+        621 => 5.0,
+        622..=623 => 0.0,
+        634 => 0.5,
+        636 => 16.0,
+        653 => 0.25,
+        654 => 0.2,
+        655 => 0.5,
+        657 => 5.0,
+        661 => 0.25,
+        668 => 10.0,
+        669 => 0.25,
+        677 => 0.2,
+        689 => 0.4,
+        690 => 0.0,
+        693 => 2.0,
+        _ => 1.0,
+    };
+    // `:7769` — the negative-net-id slime variants' `npcSlots *= scale`.
+    if n.kind == NpcKind::Slime {
+        base * n.scale
+    } else {
+        base
+    }
+}
+
 // The spawner's draws are `Main.rand.Next(...)` under the `SpawnNPC` swap —
 // the persistent `UnifiedRandom` stream the npcs pass binds per tick
 // (`world_sim/npcs.rs`).
@@ -3735,6 +3901,21 @@ pub fn spawn_faelings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// W5-NPC-ACTIVE — `npc_slots` reads the `SetDefaults` table
+    /// (`NPC.cs:6177`), including the `type >= a && type <= b` groups and the
+    /// slime `npcSlots *= scale` variant path (`:7769`).
+    #[test]
+    fn w5_npc_active_npc_slots_reads_the_setdefaults_table() {
+        let zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_slots(&zombie), 1.0, "the untouched 1f default");
+        let eye = Npc::new(NpcKind::EyeOfCthulhu, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_slots(&eye), 5.0, "Eye of Cthulhu (`:8718`)");
+        let miner = Npc::new(NpcKind::UndeadMiner, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_slots(&miner), 3.5, "the wire-id 7 row (`:8765`)");
+        let slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_slots(&slime), slime.scale, "the slime scale path");
+    }
 
     /// W4-f42 — `Spawner.Spawning_SandstoneCheck` (`NPC.cs:5452-5491`): the
     /// 8×9 sand scan counts ≥ 40 (5 full rows) — 4 rows (36) fail, and a

@@ -6941,6 +6941,119 @@ fn pillar_roster(npcs: &[Npc]) -> crate::npc_ai_pillar::PillarRoster {
     r
 }
 
+/// `player.nearbyActiveNPCs` (`NPC.cs:77902-77924`): the `CheckActive`
+/// crowd census the spawner gates read. Per active player, every enemy NPC
+/// whose OWN `activeRangeX/Y` box (`sWidth/sHeight * 2.1`, `:95181-95182`)
+/// intersects the player hitbox adds `npcSlots` — `0.65 * npcSlots` for the
+/// slime-rain slime (`:77916-77918`, `Main.slimeRainNPCSlots = 0.65`,
+/// `Main.cs:66803`). The `:77914` exclusion triple (25/30/33), the
+/// `releaseOwner != 255` wild-only gate and `lifeMax > 0` all apply. The
+/// port's kind table lives in `spawner::npc_slots`.
+fn nearby_active_npcs(
+    npcs: &[crate::npc::Npc],
+    slime_rain: bool,
+    player: &crate::player::Player,
+) -> f32 {
+    let (px, py, pw, ph) = (player.x, player.y, player.width, player.height);
+    // `(int)(sWidth * 2.1)` in the C# double arithmetic (`:95181-95182`).
+    let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as f32;
+    let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as f32;
+    // `NPC.CheckActive`'s early returns (`:77896-77898`) happen BEFORE the
+    // census, so town NPCs and the `DoesntDespawnToInactivity` kinds never
+    // add slots. The two dynamic arms read the same per-tick flags the
+    // despawn pass builds (`:7223-7246`).
+    let found_134 = npcs
+        .iter()
+        .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 134);
+    let found_548 = npcs
+        .iter()
+        .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 548);
+    npcs
+        .iter()
+        .filter(|n| {
+            n.hp > 0
+                && n.max_hp > 0
+                && n.release_owner == 255
+                && !n.kind.is_town_npc_like()
+                && !n.doesnt_despawn_to_inactivity(found_134, found_548)
+        })
+        .filter(|n| {
+            let ty = crate::npc::wire_net_id(n.kind) as i32;
+            !matches!(ty, 25 | 30 | 33)
+        })
+        .filter(|n| {
+            // `:77911` — the NPC-centred `rectangle` vs the player hitbox.
+            let (cx, cy) = n.center();
+            cx + active_range_x > px
+                && cx - active_range_x < px + pw
+                && cy + active_range_y > py
+                && cy - active_range_y < py + ph
+        })
+        .map(|n| {
+            let slots = spawner::npc_slots(n);
+            let ty = crate::npc::wire_net_id(n.kind) as i32;
+            if slime_rain && ty == 1 {
+                slots * 0.65
+            } else {
+                slots
+            }
+        })
+        .sum()
+}
+
+/// `NPCID.Sets.SpecialSpawningRules` entries whose value is 0
+/// (`NPCID.cs:5885-5893`). `RevengeMarker.SpawnEnemy` writes the carrier's
+/// top-left tile into `ai[0]/ai[1]` for exactly these ids
+/// (`CoinLossRevengeSystem.cs:181-187`).
+const SPECIAL_SPAWNING_RULES_ZERO: &[i32] = &[43, 56, 101, 175, 259, 260];
+
+/// `RevengeMarker.WouldNPCBeDiscouraged` (`CoinLossRevengeSystem.cs:212-250`).
+/// The marker keeps only the kind (the C# stores the net id + ai style at
+/// cache time); the ai-style arm is recovered from [`NpcKind::ai_style`].
+/// The player position passed to the aiStyle-2/3 helpers is
+/// `playerTarget.position` (`:217`/`:219`), not the NPC's.
+fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> bool {
+    let Some(p) = app.player.as_ref() else {
+        return false;
+    };
+    let ty = crate::npc::wire_net_id(m.kind) as i32;
+    match m.kind.ai_style() as i32 {
+        // `:216-217` — the floating-eye day/zone gate.
+        2 => crate::npc_ai_eye::despawn_discouraged(
+            ty,
+            p.y,
+            app.world.world_surface,
+            app.world.day_time,
+            app.scene_metrics.zone_graveyard,
+        ),
+        // `:218-219` — the fighter gate. The C# passes `npcInstance = null`,
+        // so the `SpawnedFromStatue`/graveyard/ai reads are bypassed; a
+        // synthetic probe carries only the kind + the player's position.
+        3 => {
+            let mut probe = Npc::new(m.kind, 0.0, p.y, 1, 0.0);
+            probe.spawned_from_statue = false;
+            probe.target_zone_graveyard = false;
+            !crate::npc_ai::fighters_not_discouraged(&probe, &app.world)
+        }
+        // `:220-241` — the aiStyle-6 by-type day/surface gate.
+        6 => {
+            let mut flag = false;
+            match ty {
+                513 => flag = !app.scene_metrics.zone_underground_desert,
+                10 | 39 | 95 | 117 | 510 => flag = true,
+                _ => {}
+            }
+            flag && (p.y as f64) < app.world.world_surface * 16.0
+        }
+        // `:242-249` — the default net-id switch.
+        _ => match ty {
+            253 => !app.world.eclipse,
+            490 => app.world.day_time,
+            _ => false,
+        },
+    }
+}
+
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // W4-c8 sweep — `Main.BestiaryTracker.Sights.ScanWorldForFinds()`
     // (`Main.cs:17912-17915`, under `netMode != 1` — the port folds
@@ -7347,34 +7460,96 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.revenge_markers.retain(|m| !m.expired(app.revenge_tick));
     }
     // `CheckRespawns` (:391-457, called from the spawn pass `NPC.cs:80176`):
-    // a marker whose outer box (2608x1840 :514) holds the player respawns
-    // its carrier once at `_location` with `extraValue = _coinsValue` and
-    // `life = lifeMax * max(0.5, hpPercent)` (:172-210), and the marker
-    // removes itself (:455).
+    // - `:404` — only `player.active && !player.dead` builds the box list;
+    //   an empty list returns at `:409`.
+    // - `:413` — `RemoveExpiredOrInvalidMarkers()` first.
+    // - `:424-440` — the OUTER `2608x1840` player box (`:514`) picks the
+    //   carrier; `RespawnAttemptLocked` skips an already-attempted marker.
+    // - `:442-446` — `WouldNPCBeDiscouraged` calls `SetToExpire()`.
+    // - `:172-210` — `SpawnEnemy` stamps `timeLeft += 3600`, `extraValue`,
+    //   `value`, `SpawnedFromStatue`, the special-rule tile ai and
+    //   `life = lifeMax * max(0.5, hpPercent)`.
+    // - `:455` — the spawned markers are removed (the markers kept in
+    //   `list2` are the spawned ones, subtracted via `Except`).
     if !app.revenge_markers.is_empty() {
-        if let Some(p) = app.player.as_ref() {
+        if let Some(p) = app.player.as_ref().filter(|p| !p.dead) {
             let (pcx, pcy) = p.center();
             let outer = [pcx - 2608.0 * 0.5, pcy - 1840.0 * 0.5, 2608.0, 1840.0];
-            let mut done = Vec::new();
-            for m in &app.revenge_markers {
+            let markers = std::mem::take(&mut app.revenge_markers);
+            let mut kept = Vec::with_capacity(markers.len());
+            let mut carriers = Vec::new();
+            for mut m in markers {
+                // `:413`'s expired/invalid sweep (`IsExpired` `:152-158`).
+                if m.expired(app.revenge_tick) {
+                    continue;
+                }
                 let b = m.hitbox();
                 let hits = outer[0] < b[0] + b[2]
                     && outer[0] + outer[2] > b[0]
                     && outer[1] < b[1] + b[3]
                     && outer[1] + outer[3] > b[1];
-                if hits {
-                    done.push(m.unique_id);
-                    let mut carrier = Npc::new(m.kind, m.location.x, m.location.y, 1, 0.0);
-                    carrier.extra_value = m.coins_value;
-                    carrier.hp = (carrier.max_hp as f32 * m.hp_percent.max(0.5)) as i32;
-                    carrier.hp = carrier.hp.max(1);
-                    app.npcs.push(carrier);
+                if !hits {
+                    // `:431-434` — the player left the outer box: clear the
+                    // attempt latch.
+                    m.respawn_locked = false;
+                    kept.push(m);
+                    continue;
                 }
+                if m.respawn_locked {
+                    // `:437-440` — one attempt per player visit.
+                    kept.push(m);
+                    continue;
+                }
+                m.respawn_locked = true;
+                if would_npc_be_discouraged(app, &m) {
+                    // `:442-446`.
+                    m.force_expire = true;
+                    kept.push(m);
+                    continue;
+                }
+                // `:172-210` `SpawnEnemy`.
+                let (cw, ch) = m.kind.size();
+                let mut carrier = Npc::new(
+                    m.kind,
+                    m.location.x - cw * 0.5,
+                    m.location.y - ch * 0.5,
+                    1,
+                    0.0,
+                );
+                // `:188` `nPC.timeLeft += 3600` on top of `NewNPC`'s 937.
+                carrier.despawn_timer = Npc::NEW_NPC_TIME_LEFT + 3600;
+                carrier.extra_value = m.coins_value;
+                carrier.value_override = Some(m.base_value);
+                carrier.spawned_from_statue = m.spawned_from_statue;
+                // `:181-187` — `SpecialSpawningRules == 0` writes the
+                // top-left tile coordinates into `ai[0]/ai[1]`; the C#
+                // `NewNPC` Bottom anchor is applied first.
+                if SPECIAL_SPAWNING_RULES_ZERO
+                    .contains(&(crate::npc::wire_net_id(m.kind) as i32))
+                {
+                    carrier.ai[0] = (carrier.x / TILE_PX) as i32 as f32;
+                    carrier.ai[1] = (carrier.y / TILE_PX) as i32 as f32;
+                }
+                carrier.hp =
+                    (carrier.max_hp as f32 * m.hp_percent.max(0.5)) as i32;
+                carrier.hp = carrier.hp.max(1);
+                carriers.push(carrier);
+                // `:455` — spawned markers are dropped.
             }
-            app.revenge_markers.retain(|m| !done.contains(&m.unique_id));
+            app.revenge_markers = kept;
+            app.npcs.extend(carriers);
         }
     }
     app.npc_timer -= dt;
+    // W5-NPC-ACTIVE (review deep_ws_npcs #3) — `Main.DoUpdateInWorld_Inner`
+    // runs `UpdateWorld_SpawnNPCs` (`Main.cs:17759-17762`) BEFORE
+    // `UpdateWorld_NPCs` (`:17767-17770`), so a natural spawn gets its first
+    // `UpdateNPC` on the SAME tick. The old tail call spawned after the
+    // per-NPC loop; the nested `ambient_spawn_pass` below now runs here,
+    // before `npc_step` and the death/despawn passes. The `SpawnNpc` stream
+    // has no draws until the `Next(spawnRate)` gate, so the C# stage split
+    // is preserved.
+    ambient_spawn_pass(app);
     // Fixed 60 Hz NPC simulation, like NPC.cs. Updating per rendered frame made
     // enemies move faster on high-refresh displays.
     // The Golem's anchor write (`NPC.cs:19507`'s `NPC.golemBoss`): the
@@ -9788,8 +9963,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .npcs
         .iter()
         .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 548);
+    let day_time = app.world.day_time;
     for n in app.npcs.iter_mut() {
-        n.tick_despawn(Some(&player_hitboxes), found_134, found_548);
+        n.tick_despawn(Some(&player_hitboxes), found_134, found_548, day_time);
     }
     // I5-6 — `NPC.CheckActive`'s deactivate block (`NPC.cs:77991-78004`)
     // is the ONLY `CacheEnemy` call site (`:78002`): a carrier that times
@@ -9819,6 +9995,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 expiration_tick: revenge_tick + crate::revenge::expiration_addon(n.extra_value),
                 unique_id: revenge_tick.wrapping_mul(31) + n.extra_value,
                 force_expire: false,
+                spawned_from_statue: n.spawned_from_statue,
+                respawn_locked: false,
             });
         }
         false
@@ -10034,6 +10212,36 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // releases the `npcs` borrow (`notify_progression_net` needs `&mut App`).
         for _ in 0..rehomed {
             let _ = app.notify_progression_net(8);
+        }
+        // `Main.cs:65770-65784` — the Old Man (37) Dungeon arm, under the
+        // `WorldGen.prioritizedTownNPCType == 0` head (the C# resets it at
+        // `:65567`; the port's ladder call below re-derives it). Spawned
+        // homed to the Dungeon entrance (`homeless = false`, `homeTile =
+        // dungeonX/Y`), only while Skeletron is downed and no Old Man lives.
+        // Runs on the 7200-tick check boundary only.
+        if is_check {
+            app.town_arrival.prioritized = None;
+            if !app.world.downed_skeletron
+                && !app
+                    .npcs
+                    .iter()
+                    .any(|n| n.hp > 0 && n.kind == NpcKind::OldMan)
+                && app.world.dungeon_x >= 0
+                && app.world.dungeon_y >= 0
+            {
+                let (w, h) = NpcKind::OldMan.size();
+                let mut old_man = Npc::new(
+                    NpcKind::OldMan,
+                    app.world.dungeon_x as f32 * TILE_PX + 8.0 - w * 0.5,
+                    app.world.dungeon_y as f32 * TILE_PX - h,
+                    1,
+                    0.0,
+                );
+                // `:65781-65783` — a housed town NPC, not homeless.
+                old_man.home = Some((app.world.dungeon_x, app.world.dungeon_y));
+                old_man.stamp_new_npc_window();
+                app.npcs.push(old_man);
+            }
         }
         let max_hp = app.player.as_ref().map_or(0, |p| p.max_hp);
         let residents = app
@@ -12434,6 +12642,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             log::info!("player died; the respawn timer is running");
         }
     }
+    fn ambient_spawn_pass(app: &mut App) {
     // `NPC.SpawnNPC` (`NPC.cs:80170-80176`): one ambient spawn call per 60 Hz
     // world update under `Main.SwapRandom("SpawnNPC")` (`Main.cs:17886-17890`
     // nested in the `SpawnNPCs` stage). The stream is PERSISTENT — the C#
@@ -12473,14 +12682,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 let (pcx, pcy) = player.center();
                 let view_w = spawner::S_WIDTH as f32;
                 let view_h = spawner::S_HEIGHT as f32;
-                let nearby = app
-                    .npcs
-                    .iter()
-                    .filter(|n| {
-                        let (cx, cy) = n.center();
-                        (cx - pcx).abs() < view_w * 0.5 && (cy - pcy).abs() < view_h * 0.5
-                    })
-                    .count() as f32;
+                // `:5897`'s `nearbyActiveNPCs` is the SAME census the spawn
+                // gate uses (`:77914-77922`), not a local ±screen recount.
+                let nearby = nearby_active_npcs(&app.npcs, app.world.slime_rain, player);
                 if !player.dead
                     && (pcy as f64) <= app.world.world_surface * 16.0 + (view_h * 0.5) as f64
                     && nearby <= 15.0
@@ -12580,18 +12784,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 return None;
             }
             let (pcx, pcy) = player.center();
-            // `player.nearbyActiveNPCs` (NPC.cs:77902-77922): enemy NPCs
-            // within the screen-size rect around the player, counted as
-            // one slot each (`npcSlots == 1` for the implemented kinds).
-            let nearby = app
-                .npcs
-                .iter()
-                .filter(|n| {
-                    let (cx, cy) = n.center();
-                    (cx - pcx).abs() < spawner::S_WIDTH as f32 * 0.5
-                        && (cy - pcy).abs() < spawner::S_HEIGHT as f32 * 0.5
-                })
-                .count() as f32;
+            // `player.nearbyActiveNPCs` (`NPC.cs:77902-77924`): the
+            // `±activeRange` census with `npcSlots`, the slime-rain 0.65
+            // discount and the `:77914` exclusions (see the helper).
+            let nearby = nearby_active_npcs(&app.npcs, app.world.slime_rain, player);
             Some(spawner::SpawnContext {
                 // `Player.UpdateBiomes` (`Player.cs:16692-16730`): the
                 // player's zone flags come from the scene metrics, and the
@@ -12841,6 +13037,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.npcs.push(n);
     }
     app.npc_timer = 1.0 / 60.0;
+    }
 }
 
 /// `CountKillForBannersAndDropThem`'s `plr` pick (`NPC.cs:79814-79818`):
@@ -14556,6 +14753,44 @@ mod tests {
 
     use super::*;
     use tr_core::World;
+
+    /// W5-NPC-ACTIVE — the `CheckActive` census (`NPC.cs:77902-77924`) reads
+    /// the ±`activeRange` band with `npcSlots`, not ±`S_WIDTH*0.5`, and
+    /// applies the 25/30/33 + `releaseOwner`/`lifeMax` exclusions.
+    #[test]
+    fn w5_npc_active_nearby_census_uses_the_active_range_slots_and_exclusions() {
+        fn at(kind: NpcKind, x: f32) -> Npc {
+            let mut n = Npc::new(kind, x, 0.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n
+        }
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 0.0;
+        player.y = 0.0;
+        app.player = Some(player);
+        // Inside ±4032: 1 + 5 + 3.5 slots. The 5000 px zombie is outside.
+        let mut released = at(NpcKind::Zombie, 300.0);
+        released.release_owner = 0;
+        let mut no_life = at(NpcKind::Zombie, 400.0);
+        no_life.max_hp = 0;
+        app.npcs = vec![
+            at(NpcKind::Zombie, 2000.0),
+            at(NpcKind::EyeOfCthulhu, 2500.0),
+            at(NpcKind::UndeadMiner, 3000.0),
+            at(NpcKind::Zombie, 5000.0),
+            released,
+            no_life,
+        ];
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(nearby_active_npcs(&app.npcs, app.world.slime_rain, p), 1.0 + 5.0 + 3.5);
+        // The slime-rain discount (`:77916-77918`) is type 1 × 0.65.
+        app.npcs = vec![at(NpcKind::Slime, 1000.0)];
+        app.world.slime_rain = true;
+        let slots = crate::spawner::npc_slots(&app.npcs[0]);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(nearby_active_npcs(&app.npcs, app.world.slime_rain, p), slots * 0.65);
+    }
 
     // ---- D1 (I8-3 / I6-3): the TownOutputs drain -----------------------
 
@@ -34982,15 +35217,15 @@ mod i_tail_tests {
         let mut n = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
         n.stamp_new_npc_window();
         for _ in 0..(Npc::NEW_NPC_TIME_LEFT - 1) {
-            n.tick_despawn(Some(&far), false, false);
+            n.tick_despawn(Some(&far), false, false, false);
         }
         assert_eq!(n.despawn_timer, 1, "the last tick is still live");
-        n.tick_despawn(Some(&far), false, false);
+        n.tick_despawn(Some(&far), false, false, false);
         assert!(n.despawn_expired(), "the 937th decrement culls");
         // The internal-part sentinel is untouched by `CheckActive`.
         let mut internal = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
         for _ in 0..2000 {
-            internal.tick_despawn(Some(&far), false, false);
+            internal.tick_despawn(Some(&far), false, false, false);
         }
         assert_eq!(internal.despawn_timer, -1, "the -1 sentinel never ticks");
         assert!(!internal.despawn_expired());

@@ -365,7 +365,7 @@ pub(crate) fn drain_town_spawn_requests(
 /// three cells above are each `!active || !tileSolid || tileSolidTop`; the
 /// right walk is the `for` twin. Returns `(minValue, num4)` — the inclusive
 /// pick band. ZERO draws.
-fn roofline_span(world: &World, best_x: i32, best_y: i32) -> (i32, i32) {
+pub(crate) fn roofline_span(world: &World, best_x: i32, best_y: i32) -> (i32, i32) {
     let standable = |x: i32| -> bool {
         let floor_ok = worldgen_solid_tile(world, x, best_y)
             || world
