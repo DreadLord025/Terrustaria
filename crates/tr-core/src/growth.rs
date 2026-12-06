@@ -3230,6 +3230,10 @@ pub(super) mod tests {
         let mut w = world();
         w.world_surface = 100.0;
         put(&mut w, 100, 200, 80, 0);
+        // Sand base: GrowCactus's SquareTileFrame runs CheckCactus, which kills
+        // a cactus whose stack base is not on sand (:54139) — the real cactus
+        // sits on a sand floor.
+        put(&mut w, 100, 201, 53, 0);
         let i = w.index(100, 200);
         w.tiles[i].set_paint(7);
         let mut rng = UnifiedRandom::new(3);
