@@ -162,6 +162,31 @@ pub(crate) fn update_pressure_plates(
     }
 }
 
+/// `PressurePlateHelper.Update` (`Main.cs:17763-17765`): the load-time
+/// wake-up (F-14). The C# pokes every `PressurePlatesPressed` entry and clears
+/// the dict while `NeedsFirstUpdate` (`PressurePlateHelper.cs:19-31`); this
+/// runs between `UpdateWorld_SpawnNPCs` (`:17759`) and `UpdateWorld_NPCs`
+/// (`:17767`). The pokes queue `HitSwitch` clicks/doors, played on the
+/// `UpdatePressurePlates` stream (the C# `SwapRandom` at the call site).
+pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
+    app.wiring.pressure_plate_wakeup(&mut app.world);
+    for (px, py) in app.wiring.take_switch_clicks() {
+        app.audio.play_switch_click(
+            px as f32,
+            py as f32,
+            app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+        );
+    }
+    for (open, px, py) in app.wiring.take_door_cues() {
+        app.audio.play_door_sound(
+            open,
+            px as f32,
+            py as f32,
+            app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+        );
+    }
+}
+
 /// Fixed 60 Hz wiring stepping: the mech queue's timers/traps plus the
 /// teleporter events computed by the last `TripWire` (`Wiring.cs:651-661`).
 /// The engine half (`Wiring::update` + the pad pairs) lives in
@@ -277,7 +302,14 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     ) {
                         continue;
                     }
-                    let npc_id = app.wiring.select_random(choices);
+                    // F-12: `Wiring.UpdateMech` runs inside
+                    // `Main.SwapRandom("UpdateWorldGen")` (`Main.cs:17802`), so
+                    // the statue pick is an `UpdateWorldGen` draw, not the
+                    // private engine stream.
+                    let npc_id = {
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+                        choices[rng.next_max(choices.len() as i32) as usize]
+                    };
                     if let Some(mut npc) = statue_npc(npc_id, x, y) {
                         npc.spawned_from_statue = true;
                         app.npcs.push(npc);
@@ -323,7 +355,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                             .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
                         app.world.halloween,
                         app.world.xmas,
-                        app.wiring.rand_mut(),
+                        app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
                     );
                     app.items.push(crate::item::ItemDrop {
                         kind,
@@ -380,7 +412,12 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     if candidates.is_empty() {
                         continue;
                     }
-                    let roll = app.wiring.rand_next(candidates.len() as i32) as usize;
+                    // F-12: the statue teleport pick rides `UpdateWorldGen`
+                    // (the `Main.SwapRandom("UpdateWorldGen")` writer).
+                    let roll = app
+                        .rngs
+                        .stream(crate::app::RngKey::UpdateWorldGen)
+                        .next_max(candidates.len() as i32) as usize;
                     let slot = candidates[roll];
                     let (w, h) = app.npcs[slot].size();
                     npc_teleports.push(crate::main_dust::NpcTeleportReq {
@@ -433,7 +470,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // their frames (the transfer touches only liquid), so the liquid
         // wake is the whole observable here.
         for (px, py) in app.wiring.take_pump_wakes() {
-            app.liquids.wake_around(&mut app.world, app.wiring.rand_mut(), px, py, 1);
+            // F-12: the pump wake's draws join `UpdateWorldGen`.
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+            app.liquids.wake_around(&mut app.world, rng, px, py, 1);
         }
         // The trap emissions (`HitWireSingle`'s case 137): the spear's
         // proximity cap reads the pool, so the drain splits it from the
@@ -606,7 +645,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             // S1-L-6c contract; the C# truth is `UpdateWorldGen` — ANALYSIS).
             // The position is the C# `Item.NewItem` rect CENTRE (the g78
             // FIX-ONCE, `ObjectDrop::spawn_center_px`).
-            let rng = app.wiring.rand_mut();
+            // F-12: the actuation drops' `Item.NewItem` draws ride the
+            // `UpdateWorldGen` stream (the `Main.cs:17802` swap).
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
             // W4-g78 FIX-ONCE (research/375 §2) × g34 (research/204 §7.4, the
             // batch-H keep-one): the actuation cascade's `Check*` drops spawn
             // at the C# rect CENTRE (the obsolete `Item.NewItem` overload's
@@ -1144,7 +1185,10 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
             // played only on the empty-slot fill, never on a stack merge or
             // the coin arm (W4-f11 fidelity port, research-71 §3b.1).
             if via_empty_slot {
-                app.audio.play_pickup_sound(false, app.wiring.rand_mut());
+                app.audio.play_pickup_sound(
+                    false,
+                    app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                );
             }
             // `:2669-2671`: the drop's stack carries the leftover (a partial
             // merge); `TurnToAir` only when it emptied. `SyncItem`/
@@ -1227,7 +1271,7 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
             mode,
             kind,
             app.world.hard_mode,
-            app.wiring.rand_mut(),
+            app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
         );
         if item_type > 0 {
             // `:2575-2578`: `--item2.stack <= 0` → TurnToAir.
@@ -1238,7 +1282,7 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
             }
             // `:2579`: `Item.NewItem(source, num*16, num2*16, 32, 32, ...)` —
             // the centre is `(ax*16+16, ay*16+16)`.
-            let rng = app.wiring.rand_mut();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
             crate::world_sim::items::spawn_item_drop_px(
                 &mut app.items,
                 rng,
@@ -2128,18 +2172,20 @@ mod tests {
             // Halloween alone.
             let mut app = app_with(105, statue_style * 36, 0);
             app.world.halloween = true;
-            let peek = app.wiring.rand_mut().peek();
+            // F-12: the statue remap rides the `UpdateWorldGen` stream.
+            let key = crate::app::RngKey::UpdateWorldGen;
+            let peek = app.rngs.stream(key).peek();
             trip_and_tick(&mut app);
             assert_eq!(app.items.len(), 1);
             assert_eq!(app.items[0].kind, halloween_kind, "style {statue_style} halloween");
-            assert_eq!(app.wiring.rand_mut().peek(), peek, "the deterministic remap draws nothing");
+            assert_eq!(app.rngs.stream(key).peek(), peek, "the deterministic remap draws nothing");
             // Christmas alone.
             let mut app = app_with(105, statue_style * 36, 0);
             app.world.xmas = true;
-            let peek = app.wiring.rand_mut().peek();
+            let peek = app.rngs.stream(key).peek();
             trip_and_tick(&mut app);
             assert_eq!(app.items[0].kind, xmas_kind, "style {statue_style} christmas");
-            assert_eq!(app.wiring.rand_mut().peek(), peek);
+            assert_eq!(app.rngs.stream(key).peek(), peek);
         }
     }
 
@@ -2150,27 +2196,29 @@ mod tests {
     #[test]
     fn s1_p_i52_the_both_seasons_statue_drop_draws_once_on_the_wiring_stream() {
         use tr_core::unified_random::UnifiedRandom;
+        let key = crate::app::RngKey::UpdateWorldGen;
         let mut app = app_with(105, 37 * 36, 0);
         app.world.halloween = true;
         app.world.xmas = true;
-        app.wiring.seed_rand(11);
+        // F-12: seed the `UpdateWorldGen` stream (the production stream).
+        *app.rngs.stream(key) = UnifiedRandom::new(11);
         let mut twin = UnifiedRandom::new(11);
         let want = [1734u16, 1867][twin.next_max(2) as usize];
         trip_and_tick(&mut app);
         assert_eq!(app.items.len(), 1);
         assert_eq!(app.items[0].kind, want, "the Next(2) pick");
-        assert_eq!(app.wiring.rand_mut().peek(), twin.peek(), "exactly one draw");
+        assert_eq!(app.rngs.stream(key).peek(), twin.peek(), "exactly one draw");
         // The anniversary world: Next(3), list {1734, 1867, 58}.
         let mut app = app_with(105, 37 * 36, 0);
         app.world
             .seeds
             .insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-        app.wiring.seed_rand(11);
+        *app.rngs.stream(key) = UnifiedRandom::new(11);
         let mut twin = UnifiedRandom::new(11);
         let want = [1734u16, 1867, 58][twin.next_max(3) as usize];
         trip_and_tick(&mut app);
         assert_eq!(app.items[0].kind, want, "the anniversary Next(3) pick");
-        assert_eq!(app.wiring.rand_mut().peek(), twin.peek());
+        assert_eq!(app.rngs.stream(key).peek(), twin.peek());
     }
 
     /// A CAP-blocked statue spawn consumes NO remap draw — the C# evaluates
@@ -2187,10 +2235,11 @@ mod tests {
                 58, 1, 0, 160.0, 320.0, 0.0, 0.0, 0.0,
             ));
         }
-        let peek = app.wiring.rand_mut().peek();
+        let key = crate::app::RngKey::UpdateWorldGen;
+        let peek = app.rngs.stream(key).peek();
         trip_and_tick(&mut app);
         assert_eq!(app.items.len(), 10, "the cap refused the spawn");
-        assert_eq!(app.wiring.rand_mut().peek(), peek, "no remap draw on a refusal");
+        assert_eq!(app.rngs.stream(key).peek(), peek, "no remap draw on a refusal");
     }
 
     #[test]
@@ -2656,7 +2705,9 @@ mod tests {
         // wiring RNG is seeded so the roll is deterministic — silt's coin arm
         // (`num7 = 1`, `Next(0, 2) == 0`) fires on the first draw for seed 7.
         let mut app = app_with(219, 0, 0);
-        app.wiring.seed_rand(7);
+        // F-12: the extractinator roll rides `UpdateWorldGen`.
+        *app.rngs.stream(crate::app::RngKey::UpdateWorldGen) =
+            tr_core::UnifiedRandom::new(7);
         // The chest sits at (12, 20) — inside the 8×8 search region around the
         // anchor (10, 20), and NOT on the extractinator's own cells.
         let idx = chest_at(&mut app, 12, 20, vec![slot(424, 3)]);
@@ -2673,7 +2724,9 @@ mod tests {
         // and no drop spawns. The scan continues to earlier slots; with only the
         // dirt slot the whole hit is a no-op.
         let mut app = app_with(219, 0, 0);
-        app.wiring.seed_rand(7);
+        // F-12: the extractinator roll rides `UpdateWorldGen`.
+        *app.rngs.stream(crate::app::RngKey::UpdateWorldGen) =
+            tr_core::UnifiedRandom::new(7);
         let idx = chest_at(&mut app, 12, 20, vec![slot(2, 3)]);
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
@@ -2689,8 +2742,10 @@ mod tests {
     fn w4_f11_the_hopper_empty_slot_fill_draws_the_case7_pitch() {
         use tr_core::unified_random::UnifiedRandom;
         // Empty chest → the dirt drop enters via the empty-slot arm.
+        let key = crate::app::RngKey::UpdateWorldGen;
         let mut app = app_with(21, 0, 0);
-        app.wiring.seed_rand(7);
+        // F-12: the case-7 pitch rides `UpdateWorldGen`.
+        *app.rngs.stream(key) = UnifiedRandom::new(7);
         let idx = chest_at(&mut app, 10, 20, vec![]);
         app.items.push(crate::item::ItemDrop::new(
             2, 5, 0, 10.0 * 16.0 + 16.0, 20.0 * 16.0 + 16.0, 0.0, 0.0, 0.0,
@@ -2701,13 +2756,13 @@ mod tests {
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert!(slots.iter().any(|s| s.kind == 2 && s.count == 5), "the dirt landed");
         assert_eq!(
-            app.wiring.rand_mut().peek(),
+            app.rngs.stream(key).peek(),
             witness.peek(),
-            "exactly one case-7 pitch draw on the wiring stream"
+            "exactly one case-7 pitch draw on the UpdateWorldGen stream"
         );
         // The stack-merge arm plays no cue: a second same-kind drop merges
         // into the landed stack without touching the stream.
-        let peek = app.wiring.rand_mut().peek();
+        let peek = app.rngs.stream(key).peek();
         app.items.push(crate::item::ItemDrop::new(
             2, 3, 0, 10.0 * 16.0 + 16.0, 20.0 * 16.0 + 16.0, 0.0, 0.0, 0.0,
         ));
@@ -2718,9 +2773,9 @@ mod tests {
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert!(slots.iter().any(|s| s.kind == 2 && s.count == 8), "the merge ran");
-        assert_eq!(app.wiring.rand_mut().peek(), peek, "the stack merge is draw-free");
+        assert_eq!(app.rngs.stream(key).peek(), peek, "the stack merge is draw-free");
         // The coin arm plays no cue either (the coin merge is draw-free).
-        let peek = app.wiring.rand_mut().peek();
+        let peek = app.rngs.stream(key).peek();
         app.items.push(crate::item::ItemDrop::new(
             71, 4, 0, 10.0 * 16.0 + 16.0, 20.0 * 16.0 + 16.0, 0.0, 0.0, 0.0,
         ));
@@ -2730,7 +2785,7 @@ mod tests {
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert!(slots.iter().any(|s| s.kind == 71 && s.count == 4), "the coins landed");
-        assert_eq!(app.wiring.rand_mut().peek(), peek, "the coin arm is draw-free");
+        assert_eq!(app.rngs.stream(key).peek(), peek, "the coin arm is draw-free");
     }
 
     /// W4-f11 port (research-71 §3b.3): `Utils.CoinsSplit`

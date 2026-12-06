@@ -170,67 +170,35 @@ fn post_tick_time(app: &App, dt: f32) -> f64 {
 }
 
 pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
-    // E3-1 remainder: `Main.UpdateTime` reads `Main.time` AFTER the
-    // `Main.time += Main.dayRate` add (`Main.cs:64960-64962`). The tick runs
-    // before `time_phase`, so the post-add clock is predicted once here and
-    // used by every post-add gate (travelling merchant / homeless bounds).
-    // The slime-rain gate at `:64925` is genuinely pre-add and keeps
-    // `world.time`.
-    let post = post_tick_time(app, dt);
-    // The lightning chain's cross-system inputs (vanilla reads Main statics
-    // live per call; the port snapshots them per frame like `update_rain`).
+    // Test-compat combined driver (the weather + UpdateTime halves in one
+    // call). Production calls the two halves at their own phase slots:
+    // `update_world_weather` pre-gate in `weather_cluster`, `update_world_time`
+    // inside the step-gated `time_phase` (F-06).
+    update_world_weather(app, dt);
+    if dt > 0.0 {
+        update_world_time(app, dt);
+    }
+}
+
+/// The pre-gate weather half of `update_world_tick`: `Rain.MakeRain`
+/// (`Main.cs:17222`), `updateCloudLayer` (`:17226`), the `UpdateWeather`
+/// dayRate walk (`:17228-17231`), `Cloud.UpdateClouds` (`:17249-17254`)
+/// and `Star.UpdateStars` (`:17251-17253`). Runs BEFORE the entity step
+/// (F-06a); the `Main.UpdateTime` half lives in [`update_world_time`].
+pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
     let weather = thunder_inputs(app);
-    // `Main.cs:64899`'s `statLifeMax >= 120` scan, folded to the port's one
-    // player (`Main.player[i].statLifeMax`). The same flag feeds
-    // `Wind.any_player_120_life` (`Main.cs:58863-58871`, `:58889-58892`) — the
-    // 0.35 walk cap applies until some player crosses 120 max life (S1-L-2).
     let any_player_120 = app.player.as_ref().is_some_and(|p| p.max_hp >= 120);
     app.wind.any_player_120_life = any_player_120;
-    // `FreezeWindDirectionAndStrength.Enabled` (`Main.cs:58854`): the walk
-    // gate — the drift toward the target still runs while frozen
-    // (`Wind::update_rain`'s `frozen` early-return sits after the drift).
     app.wind.frozen = app.creative_powers.freeze_wind();
-    // `LanternNight.LanternsUp` (`Main.cs:58856-58859`): the wind walk's own
-    // early-out, written per tick from the event state BEFORE the walk (the
-    // C# reads the live static; the port snapshots it like `any_player_120`).
-    // The lantern walk itself runs later inside this tick (step 4), so the
-    // flag carries the previous tick's event state into the walk — the same
-    // one-tick shape the `UpdateTime`-after-`UpdateWeather` port order gives
-    // every event flag the weather reads.
     app.wind.lanterns_up = crate::world_events::lanterns_up(&app.world_events);
-    // The crossing samples: the Deerclops's midnight (`Main.cs:65121`'s
-    // `num4 < 16200 && time >= 16200`) and the night bookend's 54000
-    // StartNight crossing (`Main.cs:65149` -> `:65230`).
-    // E3-2: `Main.time` is the PRE-add value here (the frame runs the weather
-    // tick before `time_phase`, `Main.cs:17220-17231` vs `:64961-64962`);
-    // both crossings compare it with the POST-add `Main.time`.
-    let night_pre = app.world.time < 16200.0;
-    let mut night_raining = false;
-    // W4-g52 audit — `Main.oldMaxRaining` (`Main.cs:64952-64958`): the
-    // strength-change detector for the `SendData(7)` re-push.
-    let mut old_max_raining = app.rain.max_raining();
-    let mut max_raining_changed = false;
-    // The homeless-arrival NO_HOBO count (W4-d119 phase 2) — fired after
-    // the tick closure (the `notify_progression_net` &mut App seam).
-    let mut homeless_events = 0u32;
-    // `Main.cs:65043`'s `Main.netMode != 1` gate — the whole homeless block
-    // is server/single-player only (computed before the field destructure).
-    let not_client = !app.is_client();
-    // The screen size is an `App` method; hoisting it keeps the tick
-    // closure from capturing `*app` (the destructured fields stay split).
-    let (scr_w, scr_h) = app.screen_size();
     let App {
         world_tick_step,
         world,
         rain,
         wind,
-        sandstorm,
-        scene_state,
         ..
     } = app;
     world_tick_step.tick(dt, |_| {
-        // `FreezeRainPower.Enabled` (`Main.cs:64866`/`:64893` read the manager
-        // live per arm; the port snapshots per step like the other inputs).
         rain.set_freeze_rain(app.creative_powers.freeze_rain());
         // (1) `Main.cs:58739`: `currentDayRateIteration == 0` — thunder once.
         // M6-AUDIO-1: the strike returns its cue and position
@@ -314,7 +282,53 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
             );
             app.cloud_field.update_clouds(&env, &app.lookups);
         }
-        // W4-f39 (folded, final phase): `Main.cs:64846`'s outer gate —
+        // (2c) `Main.cs:17249-17254`: `Star.UpdateStars` — once per tick,
+        // gated on the view being above the surface line
+        // (`screenPosition.Y < worldSurface * 16 + 16`), ahead of
+        // `Cloud.UpdateClouds` (the C# order). W4-g70 lane 8: the live
+        // pool's twinkle/rotation/fadeIn/falling walk + the noon respawn
+        // scan. The screen size reads the gpu config directly (the
+        // closure holds disjoint field borrows).
+        let (_sw, sh) = app
+            .gpu
+            .as_ref()
+            .map_or((1280.0, 720.0), |g| (g.config.width as f32, g.config.height as f32));
+        let view_top = app.camera.y - sh * 0.5;
+        if view_top < world.world_surface as f32 * TILE_PX + 16.0 {
+            app.stars.update_stars(world.day_time, world.time, day_rate);
+        }
+    });
+    world_tick_step.cap_backlog();
+}
+
+/// The `Main.UpdateTime` half of `update_world_tick` (F-06b/F-07): the
+/// slime clock, `Rain::update_time`, the event walks, the slime roll, the
+/// travel/homeless scheduling and the boundary rolls. Runs once per
+/// step-gated `time_phase`, AFTER the entity half, matching
+/// `Main.UpdateWorld_Time` (`Main.cs:18083` -> `Main.UpdateTime`).
+pub(crate) fn update_world_time(app: &mut App, dt: f32) {
+    // E3-1 remainder: the post-add clock (`Main.cs:64960-64962`) for every
+    // post-add gate below (travelling merchant / homeless bounds/crossings).
+    let post = post_tick_time(app, dt);
+    let any_player_120 = app.player.as_ref().is_some_and(|p| p.max_hp >= 120);
+    let night_pre = app.world.time < 16200.0;
+    let mut night_raining = false;
+    let mut old_max_raining = app.rain.max_raining();
+    let mut max_raining_changed = false;
+    let mut homeless_events = 0u32;
+    let not_client = !app.is_client();
+    let (scr_w, scr_h) = app.screen_size();
+    {
+        let App {
+            world,
+            rain,
+            wind,
+            sandstorm,
+            scene_state,
+            ..
+        } = app;
+        let day_rate = world.day_rate();
+        // W4-f39 (folded, final phase): `Main.cs:64846`'s outer gate -
         // `(isThereAWorldSurface || remixWorld)` (`isThereAWorldSurface` =
         // `worldSurface > 50.0`, `Main.cs:2788`) wraps the WHOLE slime-clock
         // + rain + slime-roll block (`:64847-64951`). `Rain::update_time`
@@ -342,21 +356,6 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
                     world.slime_rain_time = 0.0;
                 }
             }
-        }
-        // (2c) `Main.cs:17249-17254`: `Star.UpdateStars` — once per tick,
-        // gated on the view being above the surface line
-        // (`screenPosition.Y < worldSurface * 16 + 16`), ahead of
-        // `Cloud.UpdateClouds` (the C# order). W4-g70 lane 8: the live
-        // pool's twinkle/rotation/fadeIn/falling walk + the noon respawn
-        // scan. The screen size reads the gpu config directly (the
-        // closure holds disjoint field borrows).
-        let (_sw, sh) = app
-            .gpu
-            .as_ref()
-            .map_or((1280.0, 720.0), |g| (g.config.width as f32, g.config.height as f32));
-        let view_top = app.camera.y - sh * 0.5;
-        if view_top < world.world_surface as f32 * TILE_PX + 16.0 {
-            app.stars.update_stars(world.day_time, world.time, day_rate);
         }
         // (3) `Main.cs:64833-64949`: Main.UpdateTime's rain section — the
         // `ladyBugRainBoost` drain, the `rainTime` drain + strength-change roll
@@ -687,8 +686,7 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
                 }
             }
         }
-    });
-    world_tick_step.cap_backlog();
+    }
     // The homeless-arrival NO_HOBO rows (`WorldGen.cs:5460`/`:5780`), after
     // the mutable pass releases the field borrows.
     for _ in 0..homeless_events {
@@ -761,6 +759,7 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
         );
     }
 }
+
 
 /// `Main.cs:64927-64948`'s roll shape: `num3 = (int)(450000.00000000006 /
 /// dayRate)` — halved before the first King (INTEGER division, `:64930`),

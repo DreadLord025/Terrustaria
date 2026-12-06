@@ -823,6 +823,29 @@ pub(crate) fn can_start_invasion(world: &tr_core::World, player_life_max: i32) -
     world.invasion_type == 0 && player_life_max >= 200
 }
 
+/// `UpdateTime_StartDay`'s `StartInvasion()` resolve (`Main.cs:65454`),
+/// relocated out of `update_npcs` (F-07) into the `time_phase` after the
+/// clock add. The dawn roll (`roll_dawn_events`) arms
+/// `invasion_arm_pending`; this consumes it under the players' 200-life
+/// gate and runs `Main.StartInvasion()`'s body on the `UpdateTime` stream.
+pub(crate) fn resolve_pending_invasion(app: &mut App) {
+    if !app.world.invasion_arm_pending {
+        return;
+    }
+    app.world.invasion_arm_pending = false;
+    // The armed type: 1 for the goblin dawn roll, 3 for the pirate roll
+    // (`Main.cs:65454`/`:65464`).
+    let invasion_type = app.world.invasion_arm_pending_type.max(1);
+    let life_max = app.player.as_ref().map(|p| p.max_hp).unwrap_or(0);
+    if can_start_invasion(&app.world, life_max) {
+        // `Main.StartInvasion()`'s full body (`Main.cs:64435-64486`),
+        // called from `UpdateTime_StartDay` (`:65454`) — its `Next(2)`
+        // side roll rides the `UpdateTime` stream.
+        let num = 1; // the session player (the multiplayer count folds)
+        start_invasion_in(app, num, invasion_type, Some(crate::app::RngKey::UpdateTime));
+    }
+}
+
 /// `Main.StartInvasion(type)` (`Main.cs:64435-64486`): the stale-type
 /// clear, the active-invasion early return, the size
 /// `80 + 40 x the qualifying players` (+40+20x for the pirates' type 3,
@@ -7039,7 +7062,15 @@ fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> boo
 }
 
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
-    // W4-c8 sweep — `Main.BestiaryTracker.Sights.ScanWorldForFinds()`
+    // F-08: `Main.UpdateWorld_SpawnNPCs` (`Main.cs:17759-17762`) runs
+    // BEFORE `UpdateWorld_NPCs` (`:17767`). The ambient spawn now opens
+    // the NPC phase so a new enemy acts on its spawn tick (the C# order).
+    spawn_npcs(app);
+    // F-14: `PressurePlateHelper.Update` (`Main.cs:17763-17765`) sits between
+    // `UpdateWorld_SpawnNPCs` and `UpdateWorld_NPCs`: the one-shot load wake-up
+    // pokes every plate the save recorded pressed (then clears the store).
+    crate::world_sim::wiring::update_pressure_plate_wakeup(app);
+    // W4-c8 sweep - `Main.BestiaryTracker.Sights.ScanWorldForFinds()`
     // (`Main.cs:17912-17915`, under `netMode != 1` — the port folds
     // true): the critter proximity scan runs BEFORE the `UpdateNPC`
     // loop (`:17948-17952`), so a critter that despawns this tick still
@@ -7079,9 +7110,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.world.bought_bunny = false;
         app.world.after_party_of_doom = false;
     }
-    // `Main.UpdateTime`'s Moon-Lord block (`Main.cs:64987-64994`): the
-    // apocalypse's countdown ticks down and at zero the boss spawns.
-    crate::world_sim::lunar::update_moon_lord_countdown(app);
+    // F-07: the Moon-Lord countdown (`Main.cs:64987-64994`) moved out of the
+    // NPC phase into `time_phase`'s `update_world_time` + the after-add slot
+    // (`world.rs::time_phase`), matching `Main.UpdateTime`'s real position.
     // The stable identity (`NPC.whoAmI`, `NPC.cs:6145`): every NPC takes
     // its id once. The C#'s boss-part links (`ai[3]`, `localAI[0..2]`)
     // point at these ids; the port's list compacts every frame, so the
@@ -7395,9 +7426,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 && crate::ui::housing::type_to_head_index(n.kind.net_id()) > 0
         })
         .count() as i32;
-    // `Main.cs:64995-65003`'s pump.
-    let rate = app.world.day_rate();
-    crate::world_sim::clock::update_taxes(&mut app.world, rate);
+    // F-07: `Main.cs:64995-65003`'s tax pump moved into `time_phase` (after
+    // the clock add) — the census above stays here (it is `UpdateWorld_NPCs`
+    // state); only the pump's call site moved.
     // The Scutlix rider's carrier write-through (`AI_075`'s type-390
     // arm) — the PRE-pass: the rider's `carrier_x/y` reads the carrier's
     // live centre before the AI tick (the vanilla reads `nPC5.Center`
@@ -7407,24 +7438,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // snapshot (ascending slot order = the linear scan's visit order);
     // the pass mirrors its own `hp = 0` kills via `snap.kill`.
     carrier_link_pre_pass(&mut app.npcs, &mut snap);
-    // `UpdateTime_StartDay`'s `StartInvasion()` resolve (`Main.cs:65454`):
-    // the morning roll's pending flag + the players' life-max gate. The
-    // march state (the type/x/warn) rides the World — `invasion_goblins`
-    // (the item-path flag) stays synced for the panel/kill paths.
-    if app.world.invasion_arm_pending {
-        app.world.invasion_arm_pending = false;
-        // The armed type: 1 for the goblin dawn roll, 3 for the pirate roll
-        // (`Main.cs:65454`/`:65464`).
-        let invasion_type = app.world.invasion_arm_pending_type.max(1);
-        let life_max = app.player.as_ref().map(|p| p.max_hp).unwrap_or(0);
-        if can_start_invasion(&app.world, life_max) {
-            // `Main.StartInvasion()`'s full body (`Main.cs:64435-64486`),
-            // called from `UpdateTime_StartDay` (`:65454`) — its `Next(2)`
-            // side roll rides the `UpdateTime` stream.
-            let num = 1; // the session player (the multiplayer count folds)
-            start_invasion_in(app, num, invasion_type, Some(RngKey::UpdateTime));
-        }
-    }
+    // F-07: `UpdateTime_StartDay`'s `StartInvasion()` resolve
+    // (`Main.cs:65454`) moved into `time_phase` after the clock add — see
+    // [`resolve_pending_invasion`], called from `world.rs::time_phase`.
     // `Main.UpdateInvasion` (`Main.cs:64328-64386`): the per-tick state
     // machine before the spawn pass (the C# calls it from `UpdateAudio`'s
     // family each update).
@@ -7525,15 +7541,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     app.npc_timer -= dt;
-    // W5-NPC-ACTIVE (review deep_ws_npcs #3) — `Main.DoUpdateInWorld_Inner`
-    // runs `UpdateWorld_SpawnNPCs` (`Main.cs:17759-17762`) BEFORE
-    // `UpdateWorld_NPCs` (`:17767-17770`), so a natural spawn gets its first
-    // `UpdateNPC` on the SAME tick. The old tail call spawned after the
-    // per-NPC loop; the nested `ambient_spawn_pass` below now runs here,
-    // before `npc_step` and the death/despawn passes. The `SpawnNpc` stream
-    // has no draws until the `Next(spawnRate)` gate, so the C# stage split
-    // is preserved.
-    ambient_spawn_pass(app);
     // Fixed 60 Hz NPC simulation, like NPC.cs. Updating per rendered frame made
     // enemies move faster on high-refresh displays.
     // The Golem's anchor write (`NPC.cs:19507`'s `NPC.golemBoss`): the
@@ -12826,7 +12833,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             log::info!("player died; the respawn timer is running");
         }
     }
-    fn ambient_spawn_pass(app: &mut App) {
+}
+
+/// `Main.UpdateWorld_SpawnNPCs` (`Main.cs:17759-17762`) -> `NPC.SpawnNPC`
+/// (`NPC.cs:80170-80176`): one ambient spawn attempt per world update. F-08
+/// moved it out of the tail of [update_npcs] to the phase head - the C#
+/// spawns BEFORE `UpdateWorld_NPCs`, so a fresh enemy gets its AI tick
+/// and is visible to the same tick census. The Slime-Rain sky arm runs
+/// under the same `SpawnNPC` stream before the regular spawner.
+pub(crate) fn spawn_npcs(app: &mut App) {
     // `NPC.SpawnNPC` (`NPC.cs:80170-80176`): one ambient spawn call per 60 Hz
     // world update under `Main.SwapRandom("SpawnNPC")` (`Main.cs:17886-17890`
     // nested in the `SpawnNPCs` stage). The stream is PERSISTENT — the C#
@@ -13221,7 +13236,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.npcs.push(n);
     }
     app.npc_timer = 1.0 / 60.0;
-    }
 }
 
 /// `CountKillForBannersAndDropThem`'s `plr` pick (`NPC.cs:79814-79818`):
@@ -35449,6 +35463,41 @@ mod i_tail_tests {
         assert_eq!(
             super::destroyer_loot_anchor(&slime, &npcs, &[], (5000.0, 0.0)),
             (9.0, 9.0)
+        );
+    }
+
+    /// W5-WORLD-ORDER F-08 (written, not run): `Main.UpdateWorld_SpawnNPCs`
+    /// (`Main.cs:17759`) runs BEFORE `UpdateWorld_NPCs` (`:17767`) — the
+    /// ambient spawn now opens the NPC phase, before the main AI loop, so a
+    /// fresh enemy acts on its spawn tick.
+    #[test]
+    fn w5_world_order_f08_spawn_precedes_the_ai_loop() {
+        let src = include_str!("npcs.rs");
+        let spawn = src.find("spawn_npcs(app);").expect("the spawn call");
+        let ai = src
+            .find("for (i, n) in app.npcs.iter_mut().enumerate()")
+            .expect("the AI loop");
+        assert!(spawn < ai, "SpawnNPCs must precede UpdateWorld_NPCs");
+    }
+
+    /// W5-WORLD-ORDER F-14 (written, not run): the one-shot load wake-up pokes
+    /// the saved plates, then clears the store and disarms
+    /// (`PressurePlateHelper.cs:19-31`).
+    #[test]
+    fn w5_world_order_f14_the_load_wakeup_pokes_once_and_clears() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world.pressure_plates =
+            vec![tr_core::wld::sections::WldPressurePlate { x: 33, y: 21 }];
+        app.wiring.seed_rand(1);
+        crate::world_sim::wiring::update_pressure_plate_wakeup(&mut app);
+        assert!(app.world.pressure_plates.is_empty(), "the load store cleared");
+        // A second call is a no-op: the flag disarmed after the first.
+        app.world.pressure_plates =
+            vec![tr_core::wld::sections::WldPressurePlate { x: 1, y: 2 }];
+        crate::world_sim::wiring::update_pressure_plate_wakeup(&mut app);
+        assert!(
+            !app.world.pressure_plates.is_empty(),
+            "a second wake-up leaves the new entries alone"
         );
     }
 }

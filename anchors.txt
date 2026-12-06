@@ -3717,7 +3717,7 @@ crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cybo
 crates/tr-app/src/npc.rs|let active_range_x = (crate::spawner::S_WIDTH as f64 * 2.1) as f32|W5-NPC-ACTIVE - CheckActive flag2 keep-alive: ±activeRange (sWidth/sHeight*2.1), boss and the 7/10/13/35/36/39/87/127-131/392-394/491/492 + 399/583-585 switch arms (NPC.cs:77894-78006)
 crates/tr-app/src/world_sim/npcs.rs|fn nearby_active_npcs|W5-NPC-ACTIVE - nearbyActiveNPCs census: ±activeRange, npcSlots, slime-rain 0.65, 25/30/33 + releaseOwner/lifeMax exclusions (NPC.cs:77902-77924)
 crates/tr-app/src/spawner.rs|fn npc_slots|W5-NPC-ACTIVE - the NPC.npcSlots SetDefaults table (NPC.cs:6177/8426-17858) feeding the CheckActive crowd census
-crates/tr-app/src/world_sim/npcs.rs|ambient_spawn_pass(app)|W5-NPC-ACTIVE - ambient NPC spawn runs BEFORE the per-NPC loop (Main.cs:17759-17770: UpdateWorld_SpawnNPCs then UpdateWorld_NPCs)
+crates/tr-app/src/world_sim/npcs.rs|spawn_npcs(app)|W5-NPC-ACTIVE - ambient NPC spawn runs BEFORE the per-NPC loop (Main.cs:17759-17770: UpdateWorld_SpawnNPCs then UpdateWorld_NPCs)
 crates/tr-app/src/world_sim/npcs.rs|fn would_npc_be_discouraged|W5-NPC-ACTIVE - CheckRespawns gates: !dead, RespawnAttemptLocked, WouldNPCBeDiscouraged, timeLeft+3600, value/SpawnedFromStatue, SpecialSpawningRules (CoinLossRevengeSystem.cs:172-210/212-250/391-457)
 crates/tr-app/src/app/mod.rs|npc.home = None|W5-NPC-ACTIVE - starter NPCs materialise homeless (home == None) while the ledger keeps homeTileX/Y (WorldGen.cs:19712-19895)
 crates/tr-app/src/world_sim/npcs.rs|old_man.home = Some(|W5-NPC-ACTIVE - the Old Man (37) Dungeon arm: !downedBoss3, no live 37, dungeonX/Y >= 0, homeless=false/home=dungeon (Main.cs:65770-65784)
@@ -3853,3 +3853,14 @@ crates/tr-app/src/chat.rs|pub fn outgoing_command|w6-net-audio - the client send
 crates/tr-app/src/app/netmodules.rs|"Say" | "" =>|w6-net-audio - the host dispatches chat by command id, bare text + author
 crates/tr-app/src/app/netmodules.rs|<{name}>|w6-net-audio - the client prepends the author name tag (ChatHelper.cs:88)
 crates/tr-app/src/render/player_layers.rs|fn draw_shadow_for|W5-player-visual - F-1 invis draw gate (ShouldNotDraw => shadow 1), F-2 light samples at Position + Size*(.25/.5/.75), and the ~25 UseNormalLayers additions (carpet/stool, debuff/aura, back-head, coats, magilum, pulley, solar shield, frozen/webbed/ice/CTG, Eyebrella, eyelid, front-acc halves)
+crates/tr-app/src/app/frame/world.rs|self.update_editing(dt, screen);|W5-WORLD-ORDER - F-01 ItemCheck runs inside the player phase (Main.cs:17840 Player.Update -> Player.cs:28285)
+crates/tr-app/src/app/frame/world.rs|fn floating_text_phase|W5-WORLD-ORDER - F-02 UpdateWorld_FloatingText between Dust and Time (Main.cs:17791)
+crates/tr-app/src/app/frame/world.rs|fn lunar_apocalypse_phase|W5-WORLD-ORDER - F-15 UpdateLunarApocalypse every world tick (WorldGen.cs:71511)
+crates/tr-app/src/app/frame/world.rs|fn net_phase|W5-WORLD-ORDER - the net sync split out after the worldgen walk (Main.cs:17806)
+crates/tr-app/src/world_sim/weather.rs|pub(crate) fn update_world_time|W5-WORLD-ORDER - F-06b the Main.UpdateTime rain/slime/event half in the step-gated time phase
+crates/tr-app/src/world_sim/weather.rs|pub(crate) fn update_world_weather|W5-WORLD-ORDER - F-06a the pre-gate MakeRain/UpdateWeather/cloud half
+crates/tr-app/src/world_sim/npcs.rs|pub(crate) fn spawn_npcs|W5-WORLD-ORDER - F-08 ambient SpawnNPCs at the NPC phase head (Main.cs:17759)
+crates/tr-app/src/world_sim/npcs.rs|pub(crate) fn resolve_pending_invasion|W5-WORLD-ORDER - F-07 the dawn StartInvasion resolve in the time phase (Main.cs:65454)
+crates/tr-core/src/wiring.rs|pub fn pressure_plate_wakeup|W5-WORLD-ORDER - F-14 PressurePlateHelper.Update load wake-up (PressurePlateHelper.cs:19-31)
+crates/tr-app/src/world_sim/wiring.rs|pub(crate) fn update_pressure_plate_wakeup|W5-WORLD-ORDER - F-14 the load wake-up phase at Main.cs:17763-17765
+crates/tr-app/src/world_sim/wiring.rs|RngKey::UpdateWorldGen|W5-WORLD-ORDER - F-12 every wiring roll rides the UpdateWorldGen stream (Main.cs:17802)

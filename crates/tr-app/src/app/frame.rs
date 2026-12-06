@@ -854,8 +854,28 @@ mod tests {
     ///   and the map.
     ///
     /// Every phase name is emitted once per in-world frame.
-    const WORLD_PHASES: [&str; 24] = [
+    const WORLD_PHASES: [&str; 26] = [
+        // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`, W4-g70): the
+        // pre-gate forest-set hill animators, now BEFORE `AnimateTiles` (F-10).
+        "animate_backgrounds",
+        "waterfalls",
+        // `Main.AnimateTiles` (`Main.cs:17150`): the pre-gate Animate cluster.
+        "animate_tiles",
+        // `SkyManager.Instance.Update` (`Main.cs:17139`, F-04): the event skies
+        // (lantern / party / sandstorm / slime), pre-gate, before windy-day.
+        "event_skies",
+        // `Main.UpdateWindyDayState` (`Main.cs:17185`, F-03): pre-gate.
+        "windy_day",
+        // F-05: `AmbienceServer.Update` (`Main.cs:17214`) before the weather.
+        "ambience",
+        // F-06a: `Rain.MakeRain` + `UpdateWeather` (`Main.cs:17222-17231`).
+        "weather",
+        "rain",
+        // --- the `DoUpdateInWorld` step body (`Main.cs:17278`) ---
         "players",
+        // F-01: `Player.ItemCheck` (`Player.cs:28285`) is the tail of
+        // `Player.Update`, i.e. inside `UpdateWorld_Players` (`Main.cs:17840`).
+        "editing",
         "npcs",
         // `Main.UpdateWorld_Gores` (`Main.cs:17971`, called at `:17771`) sits
         // between the NPCs and the projectiles.
@@ -863,42 +883,27 @@ mod tests {
         "projectiles",
         "items",
         "dust",
-        "waterfalls",
-        // `Main.AnimateTiles` (`Main.cs:17150`): the pre-gate Animate
-        // cluster's tile animator, right after `DoUpdate_AnimateWalls`
-        // (`:17149`) — the S1-G-1f wiring ticks it beside the waterfalls.
-        "animate_tiles",
-        // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`, W4-g70): the
-        // forest-set hill animators, pre-gate, before the gfx budgets.
-        "animate_backgrounds",
-        // `Rain.MakeRain` (`Main.cs:17220-17223`) precedes
-        // `UpdateWeather` (`:17228-17231`).
-        "rain",
-        "weather",
-        // E3-1: the clock (`Main.cs:64961-64962`) and `WorldGen.UpdateWorld`
-        // follow the pre-clock weather/rain cluster (`:17220-17231`).
+        // `Main.UpdateWorld_FloatingText` (`Main.cs:17791-17793`, F-02): the
+        // combat + popup text walk between Dust and Time.
+        "floating_text",
+        // E3-1: `Main.UpdateWorld_Time` (`Main.cs:17795` -> `:64961-64962`),
+        // including the rain/slime half (F-06b).
         "time",
         "wiring",
         "tile_entities",
+        // `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`, F-15).
+        "lunar_apocalypse",
         "liquids",
         "growth",
-        "windy_day",
-        "ambience",
-        // `SkyManager.Instance.Update` (`Main.cs:17139`, `SkyManager.cs:24-46`):
-        // the event skies (lantern / party / sandstorm / slime) step after the
-        // ambience cluster and inside the same `!paused` arm.
-        "event_skies",
-        "editing",
+        // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806`).
         "net",
         "map",
         // S1-B-3 Phase 2 (decision #5): `SceneState.Update` sits in
         // `DoUpdateInWorld_Inner`'s step-gated tail (`Main.cs:17816`), after
-        // the camera walks — it stepped from the post-rain slot down here.
+        // the camera walks.
         "scene_state",
         // `Main.chatMonitor.Update()` (`Main.cs:17282`): after the gated
-        // `DoUpdateInWorld` (`:17278-17281`), before the `!paused` gate's
-        // siblings end — the chat corner-visibility timers decay on every
-        // unpaused frame, stepper-blocked included.
+        // `DoUpdateInWorld`, under the `!paused` arm.
         "chat",
     ];
 
@@ -1134,7 +1139,13 @@ mod tests {
         assert!(app.game_paused, "the achievements overlay pauses");
         assert_eq!(
             phase_trace::take(),
-            ["waterfalls", "animate_tiles", "animate_backgrounds", "windy_day"]
+            [
+                "animate_backgrounds",
+                "waterfalls",
+                "animate_tiles",
+                "event_skies",
+                "windy_day",
+            ]
         );
         // The overlay's close route (`loop.rs`'s Escape arm).
         app.achievements_open = false;
@@ -1160,7 +1171,13 @@ mod tests {
         assert!(app.game_paused, "the gate wrote gamePaused (Main.cs:17197)");
         assert_eq!(
             phase_trace::take(),
-            ["waterfalls", "animate_tiles", "animate_backgrounds", "windy_day"],
+            [
+                "animate_backgrounds",
+                "waterfalls",
+                "animate_tiles",
+                "event_skies",
+                "windy_day",
+            ],
             "a paused frame keeps only the pre-gate Animate cluster alive"
         );
         app.ingame_options.open = false;
@@ -1245,7 +1262,13 @@ mod tests {
         app.frame();
         assert_eq!(
             phase_trace::take(),
-            ["waterfalls", "animate_tiles", "animate_backgrounds", "windy_day"]
+            [
+                "animate_backgrounds",
+                "waterfalls",
+                "animate_tiles",
+                "event_skies",
+                "windy_day",
+            ]
         );
         // The positive control: the same frames unpaused move everything.
         app.ingame_options.open = false;
@@ -1771,17 +1794,17 @@ mod tests {
         assert_eq!(
             phase_trace::take(),
             [
+                "animate_backgrounds",
                 "waterfalls",
                 "animate_tiles",
-                "animate_backgrounds",
-                "rain",
-                "weather",
+                "event_skies",
                 "windy_day",
                 "ambience",
-                "event_skies",
+                "weather",
+                "rain",
                 "map",
                 // `Main.chatMonitor.Update()` (`Main.cs:17282`) sits after
-                // the `DoUpdateInWorld` gate — it ticks on blocked frames.
+                // the `DoUpdateInWorld` gate - it ticks on blocked frames.
                 "chat",
             ],
             "a stepper-blocked frame runs no editing or net pass"
@@ -2263,7 +2286,9 @@ mod tests {
             "windy_day_phase",
             "ambience_phase",
             "event_skies_phase",
-            "editing_net_phase",
+            "floating_text_phase",
+            "net_phase",
+            "lunar_apocalypse_phase",
             "map_phase",
             "camera_scene_tail",
             "chat_phase",
@@ -2300,47 +2325,46 @@ mod tests {
             calls,
             vec![
                 "in_world_click_cluster",
+                // F-09: the gfx budgets are pre-gate, before the entity step.
+                "gfx_quality_apply",
+                // F-10: backgrounds BEFORE the Animate cluster.
+                "animate_backgrounds_phase",
+                "waterfalls_phase",
+                "animate_tiles_phase",
+                // F-04: SkyManager pre-gate.
+                "event_skies_phase",
+                // F-03: WindyDay pre-gate.
+                "windy_day_phase",
                 "in_world_pause_gates",
                 "in_world_step_gate",
+                // F-05: ambience before the weather cluster.
+                "ambience_phase",
+                // F-06a: the pre-gate weather half before the entity step.
+                "weather_cluster",
                 "world_step_head",
                 "players_phase",
                 "npcs_phase",
                 // `Main.UpdateWorld_Gores` (`Main.cs:17971`, called at
-                // `:17771-17774`): between the NPCs and the projectiles
-                // — landed on main with the S1-E-2 gores port; the pin
-                // gains the phase at the C#'s position.
+                // `:17771-17774`): between the NPCs and the projectiles.
                 "gores_phase",
                 "projectiles_phase",
                 "items_phase",
                 "dust_phase",
-                "waterfalls_phase",
-                // `Main.AnimateTiles` (`Main.cs:17150`, after
-                // `DoUpdate_AnimateWalls` `:17149`): the pre-gate Animate
-                // cluster's tile animator — S1-G-1f wiring adds the phase
-                // at the C#'s position (the waterfall pass stands in for
-                // the walls animator's slot).
-                "animate_tiles_phase",
-                // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`): the
-                // pre-gate forest-set hill animators.
-                "animate_backgrounds_phase",
-                "weather_cluster",
+                // F-02: UpdateWorld_FloatingText between Dust and Time.
+                "floating_text_phase",
                 "time_phase",
                 "wiring_phase",
                 "tile_entities_phase",
+                // F-15: UpdateLunarApocalypse after TileEntity.PerformUpdates.
+                "lunar_apocalypse_phase",
                 "liquids_phase",
                 "growth_phase",
-                "windy_day_phase",
-                "ambience_phase",
-                // `SkyManager.Instance.Update` (`Main.cs:17139`): the event
-                // skies step right after the ambience cluster.
-                "event_skies_phase",
-                "editing_net_phase",
+                // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806`).
+                "net_phase",
                 "map_phase",
                 "camera_scene_tail",
-                // `Main.chatMonitor.Update()` (`Main.cs:17282`) — after
-                // the gated `DoUpdateInWorld`, under the `!paused` arm.
+                // `Main.chatMonitor.Update()` (`Main.cs:17282`) - under `!paused`.
                 "chat_phase",
-                "gfx_quality_apply",
             ],
             "the orchestrator's call order is the frozen phase order"
         );
@@ -2369,26 +2393,35 @@ mod tests {
         let arm = |gate: &str, call: &str| {
             format!("{} {{\n            self.{};\n        }}", gate, call)
         };
+        // F-03/F-04: `SkyManager.Instance.Update` (`Main.cs:17139`) and
+        // `UpdateWindyDayState` (`:17185`) are PRE-gate — they run before
+        // `in_world_pause_gates`.
         assert!(
-            orch.contains(&arm("if !paused", "weather_cluster(dt, screen)")),
-            "weather under !paused"
+            orch.contains("self.event_skies_phase(dt);")
+                && orch.contains("self.windy_day_phase();")
+                && orch.find("self.event_skies_phase(dt);").unwrap()
+                    < orch.find("self.in_world_pause_gates();").unwrap(),
+            "event skies + windy day are pre-gate"
         );
-        // `SkyManager.Instance.Update` (`Main.cs:17139`) rides the same pause
-        // arm, right after `Main.Ambience` (`:17233`).
+        // F-05/F-06a: ambience (`:17214`) and the pre-gate weather half
+        // (`:17222-17231`) share the `!paused` arm, before the step body.
         assert!(
-            orch.contains(&format!(
-                "if !paused {{\n            self.ambience_phase(dt);\n            \
-                 self.event_skies_phase(dt);\n        }}"
-            )),
-            "ambience + event skies under !paused"
+            orch.contains("self.ambience_phase(dt);")
+                && orch.contains("self.weather_cluster(dt, screen);")
+                && orch.find("self.ambience_phase(dt);").unwrap()
+                    < orch.find("self.weather_cluster(dt, screen);").unwrap()
+                && orch.find("self.weather_cluster(dt, screen);").unwrap()
+                    < orch.find("self.world_step_head();").unwrap(),
+            "ambience + weather under !paused before the step"
         );
         assert!(
             orch.contains(&arm("if !paused", "map_phase(dt)")),
             "map under !paused"
         );
         assert!(
-            orch.contains(&arm("if step_allowed", "editing_net_phase(dt, screen)")),
-            "editing/net under the step gate"
+            orch.contains("self.players_phase(dt, screen);")
+                && orch.contains("self.net_phase(dt);"),
+            "players (with ItemCheck) + net ride the step gate"
         );
         assert!(
             orch.contains(&arm("if step_allowed", "camera_scene_tail(dt, screen)")),
