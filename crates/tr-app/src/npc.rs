@@ -6213,6 +6213,19 @@ impl Npc {
     /// = 937 at `activeTime = 750` (`:95186`).
     pub(crate) const NEW_NPC_TIME_LEFT: i32 = 937;
 
+    /// `NPC.NewNPC`'s stock `timeLeft` stamp (`NPC.cs:80772`): every NPC
+    /// created through `NewNPC` (the natural spawner's `SpawnNPC` ->
+    /// `SpawnAnNPC` -> `NewNPC`, the slime-rain sky slime, the NPC-release
+    /// arms) leaves with `timeLeft = (int)(activeTime * 1.25)` = 937, so
+    /// `CheckActive`'s off-screen inactivity window runs (I5-7).
+    ///
+    /// Internal parts and bosses do NOT ride this stamp: `Npc::new` keeps
+    /// the `-1` sentinel (the `DoesntDespawnToInactivity` machinery reads it)
+    /// and `SpawnBoss` multiplies the window by 20 (`stamp_boss_spawn`).
+    pub(crate) fn stamp_new_npc_window(&mut self) {
+        self.despawn_timer = Self::NEW_NPC_TIME_LEFT;
+    }
+
     /// `NPC.cs:77987-77996`: `timeLeft <= 0` sets `flag2 = false`, which
     /// deactivates the NPC on that same update.
     pub(crate) fn despawn_expired(&self) -> bool {
@@ -6316,6 +6329,9 @@ impl Npc {
         npc.slime = variant;
         npc.max_hp = stats.life;
         npc.hp = stats.life;
+        // `SlimeRainSpawns` creates the sky slime through `NPC.NewNPC`
+        // (`NPC.cs:5954`), so it carries the stock 937 window (`:80772`).
+        npc.stamp_new_npc_window();
         npc
     }
 
@@ -49217,6 +49233,28 @@ mod s1_d_3_wire_plantera_minions_tests {
             Some(hook.center()),
             "the hook kind resolves to 263 through cs_id"
         );
+    }
+}
+
+/// I5-7 — `NPC.NewNPC`'s stock `timeLeft` window (`NPC.cs:80772`): the
+/// slime-rain sky slime is created through `NewNPC` (`:5954`), so it must
+/// carry 937; the raw `Npc::new` `-1` sentinel stays reserved for the AI's
+/// internal parts and the boss callers that stamp separately.
+#[cfg(test)]
+mod i5_7_tests {
+    use super::*;
+
+    #[test]
+    fn i5_7_the_slime_rain_spawn_carries_the_new_npc_window() {
+        let slime = Npc::spawn_slime_sky(100.0, 100.0, SlimeVariant::Blue);
+        assert_eq!(
+            slime.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT,
+            "NewNPC's activeTime * 1.25 (:80772)"
+        );
+        // The raw constructor keeps the internal-part sentinel.
+        let internal = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        assert_eq!(internal.despawn_timer, -1, "Npc::new stays the -1 sentinel");
     }
 }
 
