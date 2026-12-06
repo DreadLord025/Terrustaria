@@ -721,8 +721,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // interrupt below (ItemCheck's arm) cannot unblock the switch on
         // the same tick; the switch lands the NEXT tick.
         let channel = app.player.as_ref().is_some_and(|p| p.channel);
-        let can_change =
-            app.swing <= 0.0 && app.reuse_delay <= 0.0 && !channel && app.item_time <= 0.0;
+        // `Player.cs:428-438` + `:4068-4078` (F3-6): `UsingOrReusingItem`
+        // includes `pendingItemReuse`, so a buffered switch waits for it.
+        let can_change = app.swing <= 0.0
+            && app.reuse_delay <= 0.0
+            && !channel
+            && app.item_time <= 0.0
+            && !app.pending_item_reuse;
         // `ItemCheck` (`Player.cs:42800-42807`): a buffered change forces
         // `flag5 = false`, and `!flag5` clears `channel` the SAME tick —
         // the switch itself then lands next tick once `channel` is off.
@@ -1478,7 +1483,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             let kind = held.kind;
             let use_style = crate::item::use_style(kind);
             let hold_style = crate::item::hold_style(kind);
-            let swinging = app.swing > 0.0 && held.count > 0;
+            // F3-8 — `Player.cs:43317-43326` leaves `type != 0` with a zero
+            // stack and still plays the swing/pose; gate on the kind, not the
+            // count.
+            let swinging = app.swing > 0.0 && held.kind != 0;
             // `ItemCanBeVisuallyHeld`'s two reachable gates: the 55/56/61
             // mounts hold nothing (`MountID.Sets.DontHoldItems`,
             // `MountID.cs:46`) and the umbrella hold (4) is off while
@@ -1490,9 +1498,16 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // 4/5/6 arms all refuse while petting.
             let mounted_blocks_hold = p.mount.is_active() && matches!(p.mount.kind(), 55 | 56 | 61);
             let petting_blocks_hold = p.petting.is_petting && matches!(hold_style, 4 | 5 | 6);
-            let can_visually_hold = !mounted_blocks_hold
+            // F3-5 — `PlayerDrawLayers.cs:3077-3089` (`flag2 = holdStyle != 0
+            // && !pulley`) and `CanVisuallyHoldItem` (`Player.cs:50196-50237`):
+            // a rope ticks no held sprite at all, and holdStyle 8 refuses while
+            // `spectating < 0` (the normal single-player state; the port's
+            // `ghost` is the closest stand-in, not used here).
+            let can_visually_hold = !p.pulley
+                && !mounted_blocks_hold
                 && !petting_blocks_hold
-                && (hold_style != 4 || (!p.pulley && p.vy == 0.0 && !p.mount.is_active()));
+                && hold_style != 8
+                && (hold_style != 4 || (p.vy == 0.0 && !p.mount.is_active()));
             // The hooks' centroid relative to the body centre
             // (`Player.cs:36497-36503`): the C# averages ONLY the registered
             // attached hooks (`grappling[0..grapCount]`), not every aiStyle-7
@@ -1539,6 +1554,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 swing_anim: app.swing,
                 swing_anim_max: app.swing_max,
                 use_animation: crate::registry::get(kind).map_or(0, |d| i32::from(d.use_animation)),
+                // `itemTimeMax`'s style-13 stand-in (F3-4): the prefix-aware
+                // `useTime` in ticks.
+                use_time_ticks: super::editing::held_use_time_ticks(held),
                 // `Player.cs:47371-47378`: the shooting styles' `itemRotation` —
                 // `atan2(aimY * direction, aimX * direction) - fullRotation`.
                 // The port keeps the aim as an angle, so the mirrored

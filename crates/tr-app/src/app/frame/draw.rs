@@ -2503,12 +2503,12 @@ impl App {
                                 Some(_)
                                     if *swing > 0.0
                                         || inventory.get(*selected).is_some_and(|s| {
-                                            s.count > 0 && item::hold_style(s.kind) != 0
+                                            s.kind != 0 && item::hold_style(s.kind) != 0
                                         }) =>
                                 {
                                     inventory
                                         .get(*selected)
-                                        .filter(|slot| slot.count > 0)
+                                        .filter(|slot| slot.kind != 0)
                                         .map(|slot| {
                                             // The builders consume the remaining
                                             // use fraction (`itemAnimation /
@@ -5690,12 +5690,12 @@ impl App {
                                 Some(_)
                                     if *swing > 0.0
                                         || inventory.get(*selected).is_some_and(|s| {
-                                            s.count > 0 && item::hold_style(s.kind) != 0
+                                            s.kind != 0 && item::hold_style(s.kind) != 0
                                         }) =>
                                 {
                                     inventory
                                         .get(*selected)
-                                        .filter(|slot| slot.count > 0)
+                                        .filter(|slot| slot.kind != 0)
                                         .map(|slot| {
                                             (
                                                 slot.kind,

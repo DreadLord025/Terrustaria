@@ -44,8 +44,11 @@ fn top_slope(t: &Tile) -> bool {
     s == 1 || s == 2
 }
 
-fn in_world(world: &World, x: i32, y: i32) -> bool {
-    x >= 0 && y >= 0 && x < world.width && y < world.height
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`): the tile must
+/// sit `fluff` cells inside every border. The StepUp/StepDown scans pass 1
+/// (F1-25), matching the source's `WorldGen.InWorld(i, j, 1)`.
+fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
+    x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
 /// Vanilla scans up to `maxTilesY - 40`, the row where the underworld boundary
@@ -582,7 +585,8 @@ pub fn step_up(
     let num2 = ((vx + width * 0.5 + (width * 0.5 + 1.0) * num as f32) / TILE_PX) as i32;
     let num3 = ((pos[1] + height - 1.0) / TILE_PX) as i32;
     let num4 = height as i32 / 16 + if height as i32 % 16 != 0 { 1 } else { 0 };
-    if !in_world(world, num2, num3) || num3 >= scan_bottom(world) {
+    // `:3646` — `WorldGen.InWorld(num2, num3, 1)`.
+    if !in_world_fluff(world, num2, num3, 1) || num3 >= scan_bottom(world) {
         return;
     }
     if world.tile(num2, num3).is_none() {
@@ -929,7 +933,8 @@ pub fn step_down(
     let num6 = world.height as f32 - 42.0;
     for i in num..=num2 {
         for j in num3..=num3 + 1 {
-            if !in_world(world, i, j) {
+            // `:3579` — `WorldGen.InWorld(i, j, 1)`.
+            if !in_world_fluff(world, i, j, 1) {
                 continue;
             }
             let t = world.tile(i, j);
