@@ -36,10 +36,15 @@
 //! cited per entry) — c32 deferred the lookup to the tr-app `itemdata`
 //! seam; the values are boot-static, so the pure port needs no item store.
 //!
-//! UNWIRED: no pipeline step calls this module — the dual-dungeon content
-//! passes run only under `dualDungeons` (d107's pruning lane owns the
-//! wiring), so no RNG draw and no tile write happens in a classic world:
-//! both world-hash pins stay, the `a == b` halves are untouched.
+//! WIRED: `dungeon.rs::generate_dungeon` calls [`bookshelves`] on every
+//! world, [`ground_furniture`]/[`paintings`] on a classic world and
+//! [`ground_furniture_dual`] on a `dualDungeons` world (the C#
+//! `DungeonType.DualDungeon` dispatch at `DungeonCrawler.cs:499` →
+//! `DungeonGlobalGroundFurniture.cs:19-32`). Each pass carries its own
+//! per-pass stream, so a classic world's draws/tiles are unchanged.
+//! `furniture_style_items` carries every `DungeonGenerationStyles` row the
+//! dual quads can reach, including style 7 (`GlowingMushroom`) and its
+//! mushroom item rows.
 
 use crate::tile::FLAG_ACTIVE;
 use crate::world::World;
@@ -379,6 +384,28 @@ pub(crate) const JUNGLE: RoomStyle = RoomStyle {
     platform_items: &[632],
     bookshelf_min_max: None,
     sub_styles: &[BEEHIVE, LIVING_MAHOGANY],
+};
+
+/// `DungeonGenerationStyles.GlowingMushroom` (`:594-633`) — style 7,
+/// brick 59 / grass 70 / wall 80; `PlatformItemTypes` = `[2549]`. The
+/// `DungeonGenerationStyles` row the R2 table omitted (the w2-dungeon-content
+/// report's `furniture_style_items` gap): `GetStyleForWall`/the furniture
+/// substitution read it whenever a mushroom-styled dungeon cell appears.
+pub(crate) const GLOWING_MUSHROOM: RoomStyle = RoomStyle {
+    style: 7,
+    brick_tile: 59,
+    brick_grass_tile: Some(70),
+    brick_cracked_tile: 123,
+    brick_wall: 80,
+    extra_tiles: &[],
+    extra_walls: &[],
+    pit_trap_tile: 123,
+    window_glass_wall: 90,
+    window_closed_glass_wall: 60,
+    window_edge_wall: 78,
+    platform_items: &[2549],
+    bookshelf_min_max: None,
+    sub_styles: &[],
 };
 
 /// `DungeonGenerationStyles.Temple` (`:760-797`).
@@ -1610,6 +1637,23 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2099, 3893]),
             clock: Some(&[2602, 3898]),
         },
+        // GlowingMushroom (`:594-633`).
+        7 => FurnitureStyleItems {
+            table: Some(&[2550]),
+            workbench: Some(&[814]),
+            candle: Some(&[2542]),
+            vase_or_statue: None,
+            bookcase: Some(&[2540]),
+            chair: Some(&[810]),
+            bed: Some(&[2538]),
+            piano: Some(&[2548]),
+            dresser: Some(&[2545]),
+            sofa: Some(&[2413]),
+            bathtub: Some(&[2537]),
+            lamp: Some(&[2547]),
+            candelabra: Some(&[2541]),
+            clock: Some(&[2599]),
+        },
         // Jungle (`:736-751`).
         8 => FurnitureStyleItems {
             table: Some(&[639]),
@@ -2007,6 +2051,23 @@ fn furniture_tile(item: i32) -> Option<(u16, i32)> {
         5748 => (93, 47),  // Gothic Lamp
         5750 => (87, 47),  // Gothic Piano
         5753 => (89, 51),  // Gothic Sofa
+        // GlowingMushroom rows (`DungeonGenerationStyles.cs:594-633`; the
+        // `(createTile, placeStyle)` pairs from `Item.SetDefaults` —
+        // `itemdata.rs` ids 810/814/2413/2537/2538/2540-2542/2545/2547/2548/
+        // 2550/2599).
+        810 => (15, 9),    // Mushroom Chair
+        814 => (18, 7),    // Mushroom Work Bench
+        2413 => (89, 17),  // Mushroom Sofa
+        2537 => (90, 18),  // Mushroom Bathtub
+        2538 => (79, 23),  // Mushroom Bed
+        2540 => (101, 24), // Mushroom Bookcase
+        2541 => (100, 19), // Mushroom Candelabra
+        2542 => (33, 19),  // Mushroom Candle
+        2545 => (88, 17),  // Mushroom Dresser
+        2547 => (93, 19),  // Mushroom Lamp
+        2548 => (87, 22),  // Mushroom Piano
+        2550 => (14, 27),  // Mushroom Table
+        2599 => (104, 16), // Mushroom Clock
         _ => return None,
     })
 }
@@ -2057,6 +2118,7 @@ fn actually_generate_furniture(
     world: &mut World,
     fp: &DungeonFootprint,
     styles: &[RoomStyle],
+    dungeon_walls: &[u16],
     wall_type: u16,
     i: i32,
     j: i32,
@@ -2086,7 +2148,7 @@ fn actually_generate_furniture(
     }
     let cell_wall = wall_gen(world, num3, j);
     if active_gen(world, num3, j)
-        || !is_dungeon_wall(cell_wall)
+        || !dungeon_walls.contains(&cell_wall)
         || !solid_gen(world, num3, j + 1)
         || kind_gen(world, num3, j + 1) == 48
     {
@@ -2460,6 +2522,7 @@ pub(crate) fn ground_furniture(
                 world,
                 fp,
                 styles,
+                DUNGEON_WALLS,
                 wall_type,
                 x,
                 k - 1,
@@ -2473,6 +2536,190 @@ pub(crate) fn ground_furniture(
         }
         if !keep {
             j += 1;
+        }
+    }
+}
+
+// --- the dual GroundFurniture pass ------------------------------------------
+
+/// `DungeonBounds.RandomPointInBounds` (`DungeonBounds.cs:103-106`):
+/// `Next(Left, Right + 1)`, `Next(Top, Bottom + 1)` — the stored bounds are
+/// the C# setters' `[10, maxTilesX-10]` clamps (`:53-99`).
+fn random_point_in_bounds(
+    inner: (i32, i32, i32, i32),
+    max_x: i32,
+    max_y: i32,
+    r: &mut Rng,
+) -> (i32, i32) {
+    let (left, top, right, bottom) = inner;
+    let x = r.range(
+        left.clamp(10, max_x - 10),
+        (right.clamp(10, max_x - 10) + 1).min(max_x - 9),
+    );
+    let y = r.range(
+        top.clamp(10, max_y - 10),
+        (bottom.clamp(10, max_y - 10) + 1).min(max_y - 9),
+    );
+    (x, y)
+}
+
+/// `DungeonGlobalGroundFurniture.GroundFurniture_DualDungeons`
+/// (`:35-182`) — the `DungeonType.DualDungeon` arm. The C# walks the live
+/// `data.dungeonRooms`/`data.dungeonHalls` objects: for each generated room
+/// (default count 4) and hall (default count 6) it makes up to 50
+/// `RandomPointInBounds` attempts, rejects non-dungeon-wall / active cells,
+/// descends with `FirstSolid` (rooms unbounded, halls clamped to the hall
+/// `Bounds`), then calls `ActuallyGenerateFurniture`.
+///
+/// Per-room `flag2` is `settings.StyleData.Style == 0 && (alch || bewitch)`
+/// (`:78`/`:120`), so the first call spends the alch/bewitch budget only on
+/// style-0 rooms; every other call uses a zeroed shared counter
+/// (`ref alchTableCount2, ref alchTableCount2` — the C# alias). The port
+/// passes one live counter plus a zeroed twin so the alias's "always take
+/// the alch arm when >0" behaviour is reproduced verbatim.
+///
+/// `styles` is the dungeon's `dungeonGenerationStyles` quad; the wall-keyed
+/// substitution inside [`actually_generate_furniture`] is the dual
+/// style-substitution placement.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ground_furniture_dual(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    rooms: &[super::dungeon::DungeonRoomRecord],
+    halls: &[super::dungeon::DungeonHallRecord],
+    styles: &[RoomStyle],
+    r: &mut Rng,
+) {
+    let has_style0 = styles.iter().any(|s| s.style == 0);
+    let (mut alch, mut bewitch, mut candles) =
+        dual_furniture_budgets(world.width, 1.0, has_style0);
+    let max_x = world.width;
+    let max_y = world.height;
+    // `DungeonUtils.IsConsideredDungeonWall` reads the per-dungeon clone
+    // (`GenVars.isDungeonWall`), which the dual set walk extends with every
+    // quad style's brick/extra walls (`DungeonCrawler.cs:133-183`).
+    let sets = DungeonTileSets::build(styles, true);
+    let dungeon_walls: &[u16] = &sets.is_dungeon_wall;
+
+    for room in rooms {
+        // `GetFurnitureCount(4)` — the base returns the default
+        // (`DungeonRoom.cs:261-264`); every Legacy room is `generated`.
+        let mut count = 4;
+        let mut flag2 = room.style == 0 && (alch > 0 || bewitch > 0);
+        let mut tries = 50;
+        while count > 0 {
+            tries -= 1;
+            if tries <= 0 {
+                break;
+            }
+            let (px, py) = random_point_in_bounds(room.inner, max_x, max_y, r);
+            if !dungeon_walls.contains(&wall_gen(world, px, py)) || active_gen(world, px, py) {
+                continue;
+            }
+            // `:88`: `FirstSolid(ceiling: false, currentPoint, null)`, then
+            // `Y--`; the placement's `wallType` is the CELL's wall.
+            let (fx, mut fy) = first_solid(world, false, (px, py), None, CrackedSolidity(false));
+            fy -= 1;
+            let wall = wall_gen(world, fx, fy);
+            let before_alch = alch;
+            let before_bewitch = bewitch;
+            let mut alch2 = 0;
+            let mut zero = 0;
+            let placed = if flag2 {
+                let placed = actually_generate_furniture(
+                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch, &mut bewitch, &mut candles, true,
+                    false, r,
+                );
+                if placed {
+                    true
+                } else {
+                    actually_generate_furniture(
+                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        false, tries > 25, r,
+                    )
+                }
+            } else {
+                let placed = actually_generate_furniture(
+                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, false,
+                    tries > 25, r,
+                );
+                if placed {
+                    true
+                } else {
+                    actually_generate_furniture(
+                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        false, tries > 25, r,
+                    )
+                }
+            };
+            if (flag2 && before_alch != alch) || before_bewitch != bewitch {
+                flag2 = false;
+            }
+            if placed {
+                count -= 1;
+            }
+        }
+    }
+
+    for hall in halls {
+        // `GetFurnitureCount(6)` — the hall default (`DungeonHall.cs:54-57`).
+        let mut count = 6;
+        let mut flag2 = hall.style == 0 && (alch > 0 || bewitch > 0);
+        let mut tries = 50;
+        // `:121-122`: the hall `Bounds` clamps the FirstSolid walk.
+        let mut hall_bounds = DungeonBounds::new(max_x, max_y);
+        hall_bounds.set_bounds(hall.bounds.0, hall.bounds.1, hall.bounds.2, hall.bounds.3);
+        while count > 0 {
+            tries -= 1;
+            if tries <= 0 {
+                break;
+            }
+            let (px, py) = random_point_in_bounds(hall.bounds, max_x, max_y, r);
+            if !dungeon_walls.contains(&wall_gen(world, px, py)) || active_gen(world, px, py) {
+                continue;
+            }
+            // `:123`: `FirstSolid(ceiling: false, currentPoint, bounds)`.
+            let (fx, mut fy) =
+                first_solid(world, false, (px, py), Some(&hall_bounds), CrackedSolidity(false));
+            fy -= 1;
+            let wall = wall_gen(world, fx, fy);
+            let before_alch = alch;
+            let before_bewitch = bewitch;
+            let mut alch2 = 0;
+            let mut zero = 0;
+            let placed = if flag2 {
+                let placed = actually_generate_furniture(
+                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch, &mut bewitch, &mut candles, true,
+                    false, r,
+                );
+                if placed {
+                    true
+                } else {
+                    actually_generate_furniture(
+                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        true, true, r,
+                    )
+                }
+            } else {
+                let placed = actually_generate_furniture(
+                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, true,
+                    true, r,
+                );
+                if placed {
+                    true
+                } else {
+                    actually_generate_furniture(
+                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        true, true, r,
+                    )
+                }
+            };
+            if (flag2 && before_alch != alch) || before_bewitch != bewitch {
+                flag2 = false;
+            }
+            if placed {
+                count -= 1;
+            }
         }
     }
 }
@@ -3645,6 +3892,149 @@ mod tests {
         // Legacy: attempts = 2000*num*scalar; non-dual candles −1.
         assert_eq!(legacy_furniture_budgets(4200, 1.0, true, false), (2000, 2, 2, -1));
         assert_eq!(legacy_furniture_budgets(4200, 1.0, true, true), (2000, 2, 2, 5));
+    }
+
+    /// The style-7 (`GlowingMushroom`) row + its mushroom item table
+    /// (`DungeonGenerationStyles.cs:594-633`): the dual quad's table the R2
+    /// slice omitted, plus the item→`(createTile, placeStyle)` rows
+    /// (`Item.SetDefaults`; `itemdata.rs`).
+    #[test]
+    fn w2_dungeon_dual_style7_rows() {
+        let s = GLOWING_MUSHROOM;
+        assert_eq!(s.style, 7);
+        assert_eq!((s.brick_tile, s.brick_grass_tile, s.brick_wall), (59, Some(70), 80));
+        assert_eq!((s.window_glass_wall, s.window_closed_glass_wall), (90, 60));
+        assert_eq!(s.window_edge_wall, 78);
+        assert_eq!(s.platform_items, &[2549][..]);
+        let lists = furniture_style_items(7).expect("the GlowingMushroom row");
+        assert_eq!(lists.table, Some(&[2550][..]));
+        assert_eq!(lists.workbench, Some(&[814][..]));
+        assert_eq!(lists.chair, Some(&[810][..]));
+        assert_eq!(lists.bed, Some(&[2538][..]));
+        assert_eq!(lists.sofa, Some(&[2413][..]));
+        assert_eq!(lists.lamp, Some(&[2547][..]));
+        assert_eq!(lists.candelabra, Some(&[2541][..]));
+        assert_eq!(lists.clock, Some(&[2599][..]));
+        assert_eq!(lists.vase_or_statue, None);
+        // Style 0 is the empty wrapper (the caller keeps the defaults).
+        assert!(furniture_style_items(0).is_none());
+        for (item, tile, style) in [
+            (810, 15, 9),
+            (814, 18, 7),
+            (2413, 89, 17),
+            (2537, 90, 18),
+            (2538, 79, 23),
+            (2540, 101, 24),
+            (2541, 100, 19),
+            (2542, 33, 19),
+            (2545, 88, 17),
+            (2547, 93, 19),
+            (2548, 87, 22),
+            (2550, 14, 27),
+            (2599, 104, 16),
+        ] {
+            assert_eq!(furniture_tile(item), Some((tile, style)), "item {item}");
+        }
+    }
+
+    /// The dual `GroundFurniture_DualDungeons` arm (`:35-182`): it walks the
+    /// room/hall records (not the wall box), spends the alch budget on the
+    /// style-0 rooms first and replays deterministically. The quad includes
+    /// the style-0 wrapper so `has_style0` is true (`alch` = 1 on a 300-wide
+    /// test world).
+    #[test]
+    fn w2_dungeon_dual_ground_furniture_places_and_replays() {
+        use super::super::dungeon::{DungeonHallRecord, DungeonRoomRecord};
+
+        fn room(width: i32, height: i32) -> World {
+            let mut w = World::new("dual-furniture".into(), width, height);
+            w.world_surface = 10.0;
+            for x in 0..width {
+                for y in 20..=150 {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.wall = 7;
+                    }
+                }
+                if let Some(t) = w.tile_mut(x, 150) {
+                    t.kind = 41;
+                    t.flags |= FLAG_ACTIVE;
+                }
+            }
+            w
+        }
+        let room_rec = DungeonRoomRecord {
+            start: (60, 80),
+            end: (240, 80),
+            strength: 40,
+            inner: (40, 20, 260, 149),
+            outer: (30, 15, 270, 155),
+            style: 0,
+        };
+        let hall_rec = DungeonHallRecord {
+            start: (60.0, 80.0),
+            end: (240.0, 80.0),
+            start_dir: (1.0, 0.0),
+            end_dir: (1.0, 0.0),
+            strength: 6,
+            steps: 20,
+            bounds: (40, 20, 260, 149),
+            style: 0,
+        };
+        let fp = DungeonFootprint {
+            left: 20,
+            right: 279,
+            top: 20,
+            bottom: 150,
+            wall: 7,
+            cracked: 481,
+        };
+        let styles = [
+            CAVERN,
+            CORRUPTION,
+            JUNGLE,
+            current_dungeon_style(41, 481, 7, 91, 96, 8),
+        ];
+        let is_furniture = |kind: u16| {
+            matches!(
+                kind,
+                14 | 15 | 18 | 33 | 79 | 87 | 88 | 89 | 90 | 93 | 100 | 101 | 104 | 105
+                    | 354
+                    | 355
+            )
+        };
+        let run = || {
+            let mut w = room(300, 400);
+            let mut rng = Rng::from_seed(0xD00D_5EED);
+            ground_furniture_dual(
+                &mut w,
+                &fp,
+                std::slice::from_ref(&room_rec),
+                std::slice::from_ref(&hall_rec),
+                &styles,
+                &mut rng,
+            );
+            let count = w
+                .tiles
+                .iter()
+                .filter(|t| t.active() && is_furniture(t.kind))
+                .count();
+            let alch = w
+                .tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == 355)
+                .count();
+            let stream = rng.0.next_max(1_000_000);
+            (count, alch, stream)
+        };
+        let (count_a, alch_a, stream_a) = run();
+        let (count_b, alch_b, stream_b) = run();
+        assert!(count_a > 0, "the dual furniture pass placed nothing");
+        assert!(alch_a > 0, "the style-0 room must spend the alch budget first");
+        assert_eq!(
+            (count_a, alch_a, stream_a),
+            (count_b, alch_b, stream_b),
+            "the dual pass replays"
+        );
     }
 
     /// D-1 witness: the classic `GroundFurniture` pass draws from the wall
