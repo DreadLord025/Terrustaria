@@ -107,6 +107,52 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
             };
         }
     }
+    // `:59431-59449` — the tile-81 (coral) anchor: the cell above must be
+    // inactive and the cell below active, solid, un-sloped and not a half
+    // brick. The C# creates a null cell as a fresh inactive one first.
+    if num == 81 {
+        let above_ok = world.tile(x, y - 1).is_none_or(|t| !t.active());
+        let below_ok = world.tile(x, y + 1).is_some_and(|t| {
+            t.active() && is_solid_kind(t.kind) && !t.half_brick() && t.slope() == 0
+        });
+        if !above_ok || !below_ok {
+            return false;
+        }
+    }
+    // `:59450-59453` — a drip tile refuses when the cell above is null (the C#
+    // reads a fresh inactive cell) or carries a bottom slope.
+    if td::SET_IS_A_DRIP_TILE.has(num)
+        && world.tile(x, y - 1).is_none_or(|t| t.bottom_slope())
+    {
+        return false;
+    }
+    // `:59454-59472` — a liquid-filled cell refuses the listed kinds. The
+    // torch arm routes above (`place_torch` owns its `WaterPlacement` gate);
+    // the port's tiles carry no `checkingLiquid` bit, so that half folds to
+    // false (the `place_torch` precedent).
+    if t.liquid > 0
+        && matches!(
+            num,
+            3 | 20
+                | 24
+                | 27
+                | 32
+                | 51
+                | 69
+                | 72
+                | 201
+                | 352
+                | 529
+                | 624
+                | 700
+                | 637
+                | 656
+                | 701
+                | 697
+        )
+    {
+        return false;
+    }
     let i = world.index(x, y);
     let mut tile = Tile {
         kind: num,
@@ -843,10 +889,11 @@ mod tests {
     #[test]
     fn test_DW_2_1_non_registry_kinds_keep_the_legacy_path() {
         // Dirt (tile 0) has no registry entry: the legacy single-tile write
-        // runs, generic framing assigned.
+        // runs, generic framing assigned. The cell must be in the interior —
+        // `TileFrame` returns within five tiles of the edge.
         let mut w = object_world();
-        assert!(place_item_tile(&mut w, 5, 19, 0, 0, 1));
-        let t = *w.tile(5, 19).unwrap();
+        assert!(place_item_tile(&mut w, 10, 19, 0, 0, 1));
+        let t = *w.tile(10, 19).unwrap();
         assert!(t.active() && t.kind == 0);
         assert!(t.frame_x >= 0 && t.frame_y >= 0);
         // The torch keeps its explicit frame through the same fallback
@@ -1617,5 +1664,59 @@ mod tests {
         assert!(!m.echo_monolith, "frameY < 54: the placed monolith is unlit");
         // The registry def is the CustomPlace route (not the legacy write).
         assert!(crate::tileobject::routes_through_tile_object(657, 0));
+    }
+
+    /// `WorldGen.cs:59431-59449` — the tile-81 (coral) anchor gate: the cell
+    /// above must be inactive and the cell below active, solid, flat and not a
+    /// half brick.
+    #[test]
+    fn w5_the_coral_81_placement_gates_on_above_and_below() {
+        // Free above, solid stone below → the coral places.
+        let mut w = ground_world();
+        assert!(place_tile(&mut w, 10, 19, 81));
+        assert_eq!(w.tile(10, 19).unwrap().kind, 81);
+        // An active cell above refuses.
+        let mut w = ground_world();
+        set_active(&mut w, 10, 18, 1);
+        assert!(!place_tile(&mut w, 10, 19, 81));
+        // A half-brick floor refuses.
+        let mut w = ground_world();
+        w.tile_mut(10, 20).unwrap().flags |= crate::tile::FLAG_HALF_BRICK;
+        assert!(!place_tile(&mut w, 10, 19, 81));
+        // A sloped floor refuses.
+        let mut w = ground_world();
+        w.tile_mut(10, 20).unwrap().set_slope(1);
+        assert!(!place_tile(&mut w, 10, 19, 81));
+        // An inactive/non-solid floor refuses.
+        let mut w = ground_world();
+        w.tiles[w.index(10, 20)] = Tile::default();
+        assert!(!place_tile(&mut w, 10, 19, 81));
+    }
+
+    /// `WorldGen.cs:59450-59453` — `TileID.Sets.IsADripTile` refuses when the
+    /// cell above is null (read as a fresh inactive cell) or a bottom slope.
+    #[test]
+    fn w5_the_drip_placement_gates_on_the_above_bottom_slope() {
+        let mut w = ground_world();
+        assert!(place_tile(&mut w, 10, 19, 373), "a flat above places the drip");
+        assert_eq!(w.tile(10, 19).unwrap().kind, 373);
+        let mut w = ground_world();
+        w.tile_mut(10, 18).unwrap().set_slope(3); // Tile.bottomSlope
+        assert!(!place_tile(&mut w, 10, 19, 373), "a bottom-slope above refuses");
+    }
+
+    /// `WorldGen.cs:59454-59472` — a liquid-filled cell refuses the listed
+    /// non-torch kinds (the torch arm routes through `place_torch`).
+    #[test]
+    fn w5_the_legacy_place_refuses_the_liquid_kind_list() {
+        let mut w = ground_world();
+        assert!(place_tile(&mut w, 10, 19, 3), "a dry cell accepts tile 3");
+        let mut w = ground_world();
+        set_liquid(&mut w, 10, 19, 128, false);
+        assert!(!place_tile(&mut w, 10, 19, 3), "liquid refuses tile 3");
+        // A kind outside the list still places under liquid (the eq gate).
+        let mut w = ground_world();
+        set_liquid(&mut w, 10, 19, 128, false);
+        assert!(place_tile(&mut w, 10, 19, 0), "dirt is not in the list");
     }
 }

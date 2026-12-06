@@ -852,7 +852,17 @@ fn will_it_blend(my: u16, other: u16) -> bool {
     if td::TILE_BRICK.has(my) && td::TILE_BRICK.has(other) {
         return true;
     }
-    td::SET_GEMSPARK_FRAMING_TYPES[other as usize] == td::SET_GEMSPARK_FRAMING_TYPES[my as usize]
+    // `Framing.cs:190`: `GemsparkFramingTypes[other] == GemsparkFramingTypes[my]`.
+    // The C# would throw on an out-of-range id; the port refuses to panic and
+    // treats an unknown id as the 0 default (the old direct index panicked).
+    td::SET_GEMSPARK_FRAMING_TYPES
+        .get(other as usize)
+        .copied()
+        .unwrap_or(0)
+        == td::SET_GEMSPARK_FRAMING_TYPES
+            .get(my as usize)
+            .copied()
+            .unwrap_or(0)
 }
 
 /// The `Framing.Add8WayLookup` rows (`Framing.cs:45-91`), in `(col, row)`
@@ -1741,6 +1751,25 @@ pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
     reframe_area_inner(world, cx, cy, radius, reset, false, true);
 }
 
+/// `WorldGen.TileFrame`'s five-tile edge guard (`WorldGen.cs:81330`): no
+/// framing, inactive clear or torch check within five tiles of any edge.
+#[inline]
+fn tile_frame_edge(x: i32, y: i32, world: &World) -> bool {
+    x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5
+}
+
+/// `WorldGen.TileFrame`'s inactive head (`WorldGen.cs:81338-81343`):
+/// `halfBrick(false); ClearBlockPaintAndCoating(); slope(0)`. The port has no
+/// `invisibleBlock` tile bit — Echo rides the world's sparse extras byte.
+fn clear_inactive_tile_frame(world: &mut World, idx: usize, x: i32, y: i32) {
+    let t = &mut world.tiles[idx];
+    t.flags &= !crate::tile::FLAG_HALF_BRICK;
+    t.set_paint(0);
+    t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+    t.set_slope(0);
+    world.set_invisible_block(x, y, false);
+}
+
 fn reframe_area_inner(
     world: &mut World,
     cx: i32,
@@ -1766,20 +1795,30 @@ fn reframe_area_inner(
             // C# passes `resetFrame` — the centre tile/wall — and is consumed
             // from `world.frame_rng` (the port's `genRand` stand-in).
             let centre = x == cx && y == cy;
-            if with_tiles && active && !important.get(kind as usize).copied().unwrap_or(false) {
-                let variant = if centre && reset {
-                    let rolled = world.frame_rng.next_range(0, 3) as usize;
-                    world.set_frame_number(idx, rolled as u8);
-                    rolled
-                } else {
-                    world.frame_number(idx) as usize
-                };
-                if let Some(f) = frame_of_variant(world, x, y, variant) {
-                    tiles.push((x, y, f));
+            // `:81330` — `TileFrame` returns inside the five-tile edge: no
+            // frame, no inactive clear, no torch check. The wall half
+            // (`SquareWallFrame`) has no such guard and still runs below.
+            let tile_edge = tile_frame_edge(x, y, world);
+            if with_tiles && !tile_edge {
+                if !active {
+                    // `:81338-81343` — wipe the stale half-brick/paint/
+                    // coating/slope of an empty cell BEFORE the active return.
+                    clear_inactive_tile_frame(world, idx, x, y);
+                } else if !important.get(kind as usize).copied().unwrap_or(false) {
+                    let variant = if centre && reset {
+                        let rolled = world.frame_rng.next_range(0, 3) as usize;
+                        world.set_frame_number(idx, rolled as u8);
+                        rolled
+                    } else {
+                        world.frame_number(idx) as usize
+                    };
+                    if let Some(f) = frame_of_variant(world, x, y, variant) {
+                        tiles.push((x, y, f));
+                    }
                 }
-            }
-            if with_tiles && active && td::SET_TORCHES.has(kind) {
-                torches.push((x, y));
+                if active && td::SET_TORCHES.has(kind) {
+                    torches.push((x, y));
+                }
             }
             if with_walls {
                 // `Framing.cs:328-342`: the head runs for EVERY tile (the wall
@@ -1866,15 +1905,22 @@ pub fn section_tile_frame(
             };
             let idx = world.index(x, y);
             let (active, kind, wall) = (t.active(), t.kind, t.wall);
-            if active && !important.get(kind as usize).copied().unwrap_or(false) {
-                let rolled = world.frame_rng.next_range(0, 3) as usize;
-                world.set_frame_number(idx, rolled as u8);
-                if let Some(f) = frame_of_variant(world, x, y, rolled) {
-                    tiles.push((x, y, f));
+            // `WorldGen.TileFrame`'s head (`:81330-81343`): every cell here is
+            // a `Reframe` → `TileFrame(reset: true)`; the five-tile edge
+            // returns, and an inactive cell is wiped before the active gate.
+            if !tile_frame_edge(x, y, world) {
+                if !active {
+                    clear_inactive_tile_frame(world, idx, x, y);
+                } else if !important.get(kind as usize).copied().unwrap_or(false) {
+                    let rolled = world.frame_rng.next_range(0, 3) as usize;
+                    world.set_frame_number(idx, rolled as u8);
+                    if let Some(f) = frame_of_variant(world, x, y, rolled) {
+                        tiles.push((x, y, f));
+                    }
                 }
-            }
-            if active && td::SET_TORCHES.has(kind) {
-                torches.push((x, y));
+                if active && td::SET_TORCHES.has(kind) {
+                    torches.push((x, y));
+                }
             }
             if wall != 0 {
                 let rolled = wall_reset_roll(&mut world.frame_rng, wall);
@@ -2352,20 +2398,22 @@ mod tests {
     /// block (385) takes the same isolated cell as a gemspark. Code-only.
     #[test]
     fn w4_d110_the_crystal_block_rides_the_8way_arm() {
-        let mut w = World::new("t".into(), 11, 11);
-        solid(&mut w, 5, 5, 385);
+        // `reframe_area` mirrors `TileFrame`'s five-tile edge return, so the
+        // relayout must happen in the interior (an 11×11 world is all edge).
+        let mut w = World::new("t".into(), 15, 15);
+        solid(&mut w, 7, 7, 385);
         frame_world(&mut w);
-        let t = *w.tile(5, 5).unwrap();
-        let v = w.frame_number(w.index(5, 5)) as i16;
+        let t = *w.tile(7, 7).unwrap();
+        let v = w.frame_number(w.index(7, 7)) as i16;
         assert_eq!((t.frame_x, t.frame_y), ((9 + v) * 18, 3 * 18));
         // Two crystal blocks side by side join through tileBrick
         // (`Framing.cs:186-189`, both are `Main.tileBrick`): the left cell
         // joins its right side only — mask 4 → col 9, variant row
         // (`Framing.cs:49`).
-        solid(&mut w, 6, 5, 385);
-        reframe_area(&mut w, 5, 5, 2, false);
-        let t = *w.tile(5, 5).unwrap();
-        let v = w.frame_number(w.index(5, 5)) as i16;
+        solid(&mut w, 8, 7, 385);
+        reframe_area(&mut w, 7, 7, 2, false);
+        let t = *w.tile(7, 7).unwrap();
+        let v = w.frame_number(w.index(7, 7)) as i16;
         assert_eq!((t.frame_x, t.frame_y), ((9) * 18, v * 18));
     }
 
@@ -2525,19 +2573,22 @@ mod tests {
             }
         }
         frame_world(&mut w);
-        let ring: Vec<(usize, u8, i16, i16)> = [(3, 4), (4, 3), (5, 4), (4, 5), (3, 3), (5, 5)]
-            .iter()
-            .map(|&(x, y)| {
-                let idx = w.index(x, y);
-                let t = w.tiles[idx];
-                (idx, w.variants[idx], t.frame_x, t.frame_y)
-            })
-            .collect();
-        let centre_idx = w.index(4, 4);
+        // The five-tile `TileFrame` edge return means the behaviour must be
+        // exercised in the interior (12,12), not at (4,4).
+        let ring: Vec<(usize, u8, i16, i16)> =
+            [(11, 12), (12, 11), (13, 12), (12, 13), (11, 11), (13, 13)]
+                .iter()
+                .map(|&(x, y)| {
+                    let idx = w.index(x, y);
+                    let t = w.tiles[idx];
+                    (idx, w.variants[idx], t.frame_x, t.frame_y)
+                })
+                .collect();
+        let centre_idx = w.index(12, 12);
 
         // The reset roll comes off the world's framing stream.
         w.seed_frame_rng();
-        reframe_area(&mut w, 4, 4, 2, true);
+        reframe_area(&mut w, 12, 12, 2, true);
 
         for (idx, variant, fx, fy) in ring {
             assert_eq!(w.variants[idx], variant, "ring variant changed");
@@ -2554,7 +2605,7 @@ mod tests {
         // And without reset (`resetFrame: false`) nothing re-rolls: the centre
         // keeps its stored variant.
         let before = w.variants[centre_idx];
-        reframe_area(&mut w, 4, 4, 2, false);
+        reframe_area(&mut w, 12, 12, 2, false);
         assert_eq!(w.variants[centre_idx], before);
     }
 
@@ -2968,5 +3019,85 @@ mod tests {
             let f = frame_of_variant(&w, 5, 5, 0).unwrap();
             assert_eq!(f, (108, 0), "thorn {thorn} merges grass {grass}");
         }
+    }
+
+    /// `WorldGen.cs:81338-81343` — `TileFrame` wipes an INACTIVE cell
+    /// (`halfBrick(false)`, `ClearBlockPaintAndCoating` (paint/Glow/Echo),
+    /// `slope(0)`) before it returns; `reframe_tiles_area` now mirrors it.
+    #[test]
+    fn w5_the_reframe_clears_an_inactive_cell_like_tile_frame() {
+        let mut w = World::new("t".into(), 20, 20);
+        let i = w.index(10, 10);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        w.tiles[i].set_paint(13);
+        w.tiles[i].set_slope(2);
+        w.set_invisible_block(10, 10, true);
+        reframe_tiles_area(&mut w, 10, 10, 1, false);
+        let t = *w.tile(10, 10).unwrap();
+        assert!(!t.half_brick(), "halfBrick(false)");
+        assert_eq!(t.paint(), 0, "ClearBlockPaintAndCoating");
+        assert!(!t.fullbright_block(), "the Glow bit is cleared");
+        assert_eq!(t.slope(), 0, "slope(0)");
+        assert!(!w.invisible_block(10, 10), "the Echo bit is cleared");
+    }
+
+    /// `WorldGen.cs:81330` — `TileFrame` returns within five tiles of any
+    /// edge, so neither the inactive clear nor the active re-frame runs there.
+    #[test]
+    fn w5_the_reframe_leaves_the_five_tile_edge_alone() {
+        let mut w = World::new("t".into(), 20, 20);
+        let i = w.index(4, 10);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].set_paint(5);
+        w.tiles[i].set_slope(3);
+        reframe_tiles_area(&mut w, 4, 10, 1, false);
+        let t = *w.tile(4, 10).unwrap();
+        assert!(
+            t.half_brick() && t.paint() == 5 && t.slope() == 3,
+            "an edge inactive cell is untouched"
+        );
+        // An ACTIVE edge tile is not re-framed either.
+        solid(&mut w, 4, 11, 1);
+        let before = {
+            let t = w.tile(4, 11).unwrap();
+            (t.frame_x, t.frame_y)
+        };
+        reframe_tiles_area(&mut w, 4, 11, 1, true);
+        let t = w.tile(4, 11).unwrap();
+        assert_eq!((t.frame_x, t.frame_y), before, "the edge is not framed");
+    }
+
+    /// `WorldGen.SectionTileFrame` runs `Reframe` → `TileFrame(reset: true)`
+    /// per cell (`:80348-80358`): the five-tile edge returns, the interior
+    /// inactive cell is wiped, and the interior active cell re-rolls.
+    #[test]
+    fn w5_the_section_frame_clears_interior_inactive_but_not_the_edge() {
+        let mut w = World::new("t".into(), 400, 300);
+        let edge_i = w.index(4, 10);
+        w.tiles[edge_i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[edge_i].set_paint(9);
+        let inner_i = w.index(10, 10);
+        w.tiles[inner_i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[inner_i].set_paint(9);
+        section_tile_frame(&mut w, 0, 0, 0, 0);
+        let edge = *w.tile(4, 10).unwrap();
+        assert!(
+            edge.half_brick() && edge.paint() == 9,
+            "the section edge cell is skipped"
+        );
+        let inner = *w.tile(10, 10).unwrap();
+        assert!(
+            !inner.half_brick() && inner.paint() == 0,
+            "the interior inactive cell is cleared"
+        );
+    }
+
+    /// `Framing.cs:190` — the gemspark lookup is indexed by a tile id; the
+    /// old direct index panicked for an id >= `TILE_COUNT`. The guard folds
+    /// an unknown id to the 0 default.
+    #[test]
+    fn w5_the_gemspark_blend_lookup_guards_out_of_range_ids() {
+        assert_eq!(td::SET_GEMSPARK_FRAMING_TYPES.get(65535usize).copied(), None);
+        let _ = will_it_blend(1, 65535);
     }
 }

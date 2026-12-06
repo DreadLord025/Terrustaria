@@ -331,10 +331,11 @@ fn count_near_blocks_types(world: &World, i: i32, j: i32, radius: i32, cap: i32,
 /// crystal-shard arm, the chlorophyte arms (the 60-grass seeding
 /// `:69652-69660`, the 211/346 growth + the single type-9 purge pick
 /// `:69661-69701`), then the three infection loops (corruption `:69706`,
-/// crimson `:69795`, hallow `:69884`) with the `continue`-retry semantics
-/// (an out-of-world pick or a sunflower-blocked pick re-draws; a defended
-/// cell, an unconvertible target or a failed `Next(2)` re-roll ends the
-/// loop).
+/// crimson `:69795`, hallow `:69884`) with the C# `while (flag)`-exit
+/// semantics: each loop sets its flag false at the top, so an out-of-world
+/// pick or a sunflower-blocked pick hits `continue` with flag2 already false
+/// and ENDS the loop — it does not re-draw `Main.rand`. A defended cell, an
+/// unconvertible target or a failed `Next(2)` re-roll ends the loop too.
 ///
 /// Deviations: the C#'s `Main.rand` purge-pick draws (`:69693-69694`) ride
 /// the same stream as `genRand` under the SwapRandom (the port's single
@@ -474,16 +475,21 @@ pub fn hard_update_world_gated(
 
 /// The evil infection loop (`WorldGen.cs:69706-69883`, the corruption and
 /// crimson bodies are identical bar the conversion type): the ±3 pick, the
-/// `InWorld(…, 10)` retry, the chlorophyte defence (the remix purge), the
-/// sunflower retry, then the per-kind ladder — each convertible kind rolls
+/// `InWorld(…, 10)` gate, the chlorophyte defence (the remix purge), the
+/// sunflower gate, then the per-kind ladder — each convertible kind rolls
 /// `Next(2) == 0` to re-draw and converts with `walls: false`. An
-/// unconvertible target ends the loop (the C#'s `flag2` stays false).
+/// out-of-world pick, a sunflower-blocked pick, a defended cell and an
+/// unconvertible target all END the loop (the C#'s `flag2` stays false, so
+/// its `continue` hits the false condition).
 fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut UnifiedRandom) {
     loop {
         let tx = x + rng.next_range(-3, 4);
         let ty = y + rng.next_range(-3, 4);
         if !in_world(world, tx, ty, 10) {
-            continue;
+            // `:69714-69717`: `continue` lands on the `while (flag2)` test,
+            // and `flag2` was set false at the top (`:69711`) — the loop
+            // EXITS, it does not re-draw.
+            break;
         }
         if nearby_chlorophyte(world, tx, ty, rng) {
             chlorophyte_defense(world, tx, ty);
@@ -492,7 +498,8 @@ fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut
             break;
         }
         if count_near_blocks_types(world, tx, ty, 2, 1, &[27]) > 0 {
-            continue;
+            // `:69724-69727`: same `continue`-with-flag2-false exit.
+            break;
         }
         let Some(t) = world.tile(tx, ty) else {
             break;
@@ -535,7 +542,9 @@ fn spread_loop_hallow(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom
         if !in_world(world, tx, ty, 10)
             || count_near_blocks_types(world, tx, ty, 2, 1, &[27]) > 0
         {
-            continue;
+            // `:69892-69896`: `while (flag4)` with `flag4 = false` at the top
+            // — an out-of-world/sunflower pick EXITS, no re-draw.
+            break;
         }
         let Some(t) = world.tile(tx, ty) else {
             break;
@@ -2983,10 +2992,10 @@ mod tests {
 
     #[test]
     fn the_sunflower_and_chlorophyte_defend() {
-        // The sunflower (27) within 2 tiles stops the spread. The C#'s
-        // `continue` re-draws a sunflower-blocked pick (`:69724-69727`), so
-        // the assertion is statistical: over many seeds the guarded cell
-        // converts far less often than the open one.
+        // The sunflower (27) within 2 tiles stops the spread. The C#
+        // `continue` at `:69724-69727` lands on a false `while (flag2)`, so a
+        // sunflower-blocked pick ENDS the iteration without converting and
+        // without a re-draw; the guarded cell stays natural across seeds.
         let mut guarded_hits = 0;
         let mut open_hits = 0;
         for seed in 1u64..60 {
@@ -3221,5 +3230,62 @@ mod tests {
         convert_sized(&mut w, 400, 200, 11, 0);
         assert!(!w.tile(400, 200).unwrap().active());
         assert_eq!(w.tile(400, 200).unwrap().wall, 0);
+    }
+
+    /// `WorldGen.cs:69714-69717` / `:69892-69896`: the C# `while (flag2)`
+    /// sets `flag2 = false` before the body, so an out-of-world pick's
+    /// `continue` EXITS the loop. The Rust must consume exactly the two pick
+    /// draws — the old `continue` re-drew (and looped forever at a border
+    /// source).
+    #[test]
+    fn the_out_of_world_pick_ends_the_infection_loop_without_redraw() {
+        // Source in the corner band: every ±3 pick (3..9) is inside the
+        // `InWorld(…, 10)` margin, so the first pick always exits.
+        let mut w = world();
+        put(&mut w, 6, 6, 25);
+        let mut rng = UnifiedRandom::new(7);
+        spread_loop(&mut w, 6, 6, 1, &mut rng);
+        let mut expected = UnifiedRandom::new(7);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "evil: exactly the pick draws, no retry");
+
+        let mut rng = UnifiedRandom::new(7);
+        spread_loop_hallow(&mut w, 6, 6, &mut rng);
+        let mut expected = UnifiedRandom::new(7);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "hallow: exactly the pick draws, no retry");
+    }
+
+    /// `WorldGen.cs:69724-69727` / `:69892-69896`: a sunflower-blocked pick
+    /// also `continue`s into the false `while (flag)` condition — it exits
+    /// rather than re-drawing a new target.
+    #[test]
+    fn the_sunflower_pick_ends_the_infection_loop_without_redraw() {
+        let mut w = world();
+        put(&mut w, 200, 200, 25);
+        // Ring the ±3 pick box with sunflowers; every pick sees one within
+        // the radius-2 count, so the first pick always exits.
+        for x in 197..=203 {
+            for y in 197..=203 {
+                if (x, y) != (200, 200) {
+                    put(&mut w, x, y, 27);
+                }
+            }
+        }
+        let mut rng = UnifiedRandom::new(11);
+        spread_loop(&mut w, 200, 200, 1, &mut rng);
+        let mut expected = UnifiedRandom::new(11);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "evil: exactly the pick draws");
+
+        let mut rng = UnifiedRandom::new(11);
+        spread_loop_hallow(&mut w, 200, 200, &mut rng);
+        let mut expected = UnifiedRandom::new(11);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "hallow: exactly the pick draws");
     }
 }
