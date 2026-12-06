@@ -100,6 +100,15 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// loads them false — the vanilla's own reset arm — and, crucially, the new
 /// tail rides AFTER v21's Angler section so every already-written v21 file
 /// still parses byte-for-byte.
+/// v22 appended the listing flags the world-select cards read without the
+/// tile body (K5-9/K5-10): the classic seed bitmask (`World.seeds`, the C#'
+/// `WorldFileData` `ZenithWorld`/`DrunkWorld`/`ForTheWorthy`/`NotTheBees`/
+/// `Anniversary`/`DontStarve`/`RemixWorld`/`NoTrapsWorld`/`SkyblockWorld`
+/// nine booleans), the hardmode flag, the world evil and the Moon Lord
+/// defeat. These already ride the v6/v7 flags block after the tiles, but the
+/// listing only reads the fixed header prefix; the C# `.wld` writes them in
+/// `SaveWorldFlags` before the tiles, so a pre-v22 `.trwld` lists the
+/// defaults (all-false seeds, Classic evil, no hardmode/completion).
 ///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
@@ -308,11 +317,25 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 /// `24 + name_len + 8`, right after the size block) and patches the version
 /// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
 /// `#[doc(hidden)]` because this is a test seam, not a save API.
+/// as an older `version` — removes the v22 listing flags (5 bytes) when the
+/// target is below 22 and the v19 `GameMode` i32 (which sits at
+/// `24 + name_len + 8`, right after the size block) when the target is below
+/// 19, then patches the version field. The old-format tests (`tr-core` and
+/// `tr-app`) and fixtures use it; `#[doc(hidden)]` because this is a test seam,
+/// not a save API.
 #[doc(hidden)]
 pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
-    if current >= 19 {
-        let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+    let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+    // v22's seed bitmask + hardmode/evil/Moon-Lord sit right after GameMode.
+    if current >= 22 && version < 22 {
+        let at = 24 + name_len + 8 + 4; // magic+version+seed(8)+nameLen(4)+name+size(8)+gameMode(4)
+        bytes.drain(at..at + 5);
+        // ...and the appended 13-byte seller-flags tail (T21-2).
+        let len = bytes.len();
+        bytes.truncate(len.saturating_sub(V22_FLAGS_LEN));
+    }
+    if current >= 19 && version < 19 {
         let at = 24 + name_len + 8;
         bytes.drain(at..at + 4);
     }
@@ -436,6 +459,16 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     // (`:1985`). A pre-v19 `.trwld` has no such byte and loads as 0/Classic
     // (K5-1: the card's difficulty and the Journey join gate read it).
     w.write_all(&world.game_mode.to_le_bytes())?;
+    // v22: the listing flags the world-select cards read without the tile body
+    // (K5-9/K5-10) — the classic seed bitmask + hardmode/evil/Moon-Lord. The
+    // same values also ride the v6/v7 flags block after the tiles; this is the
+    // fixed-header copy the C# `SaveWorldFlags` writes before the tiles.
+    w.write_all(&world.seeds.sum().to_le_bytes())?;
+    w.write_all(&[
+        u8::from(world.hard_mode),
+        u8::from(world.crimson),
+        u8::from(world.downed_moon_lord),
+    ])?;
     w.write_all(&world.spawn_x.to_le_bytes())?;
     w.write_all(&world.spawn_y.to_le_bytes())?;
     w.write_all(&world.world_surface.to_le_bytes())?;
@@ -1030,6 +1063,14 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     // file keeps `World::new`'s Classic 0 (K5-1).
     if version >= 19 {
         world.game_mode = r.i32()?;
+    }
+    // v22: the fixed-header listing flags (K5-9/K5-10). The v6/v7 blocks below
+    // re-read the same values; this seeds them for the header-only listing.
+    if version >= 22 {
+        world.seeds = crate::seeds::SeedFlags::from_sum(r.u16()?);
+        world.hard_mode = r.u8()? != 0;
+        world.crimson = r.u8()? != 0;
+        world.downed_moon_lord = r.u8()? != 0;
     }
     world.spawn_x = r.i32()?;
     world.spawn_y = r.i32()?;
@@ -3377,7 +3418,7 @@ mod tests {
         // A pre-v20 file: keep the v19 `GameMode` header field (only the v20
         // tail is what a 19 reader must not read), patch the version, and the
         // reader stops before the tail and keeps the empty default.
-        buf[8..12].copy_from_slice(&19u32.to_le_bytes());
+        downgrade_trwld_header(&mut buf, 19);
         let (_, old) = parse(&buf).unwrap();
         assert!(
             old.creative_powers.records.is_empty(),
@@ -3408,7 +3449,7 @@ mod tests {
         assert!(back.angler_quest_turned_in, "the SP hand-in bool survives");
         // A pre-v21 file (only the section version-gated off, the GameMode
         // header untouched) loads the `World::new` empty/false defaults.
-        buf[8..12].copy_from_slice(&20u32.to_le_bytes());
+        downgrade_trwld_header(&mut buf, 20);
         let (old, _) = parse(&buf).unwrap();
         assert!(old.angler_who_finished_today.is_empty());
         assert!(!old.angler_quest_finished);

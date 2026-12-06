@@ -89,7 +89,11 @@ impl CreativePowers {
                 (PowerId::FreezeTime, PowerState::Toggle(false)),
                 (PowerId::TimeRate, PowerState::Slider(1.0)),
                 (PowerId::Godmode, PowerState::Toggle(false)),
-                (PowerId::FarPlacementRange, PowerState::Toggle(false)),
+                // `FarPlacementRangePower`'s ctor sets `base._defaultToggleState
+                // = true` (`CreativePowers.cs:736`), and a fresh Journey world's
+                // `ResetDataForNewPlayer` copies that default (`:749-752`), so
+                // the force is ON until the player turns it off (K7-X1).
+                (PowerId::FarPlacementRange, PowerState::Toggle(true)),
                 (PowerId::StopBiomeSpread, PowerState::Toggle(false)),
                 // The weather powers' fresh state: the wind target 0
                 // (`Main.windSpeedTarget` starts 0), the rain cache 0 (no
@@ -431,7 +435,9 @@ mod tests {
         // `:730`, `:1540`).
         let mut p = CreativePowers::new();
         assert!(!p.god_mode());
-        assert!(!p.far_placement_range());
+        // `FarPlacementRangePower._defaultToggleState = true` (`:736`) — the
+        // fresh Journey world's "Infinite Placement Range" starts ON (K7-X1).
+        assert!(p.far_placement_range());
         assert!(!p.stop_biome_spread());
         // `AllowedToSpreadInfections` starts `true` (`WorldGen.cs:71502`).
         assert!(p.allowed_to_spread_infections());

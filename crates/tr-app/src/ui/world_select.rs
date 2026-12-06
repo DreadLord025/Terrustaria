@@ -207,15 +207,7 @@ pub fn difficulty_text_with_ftw(game_mode: u8, ftw: bool) -> (String, [u8; 4]) {
     }
 }
 
-/// The draw-side [`difficulty_text_with_ftw`] with `ftw = false` — the port
-/// stores no FTW flag on `save_list::WorldEntry` (the `.trwld` header the port
-/// reads pre-dates it), so every card today takes the no-bump chain (W4-d81
-/// census row 1; the full helper is ready for the flag's landing).
-pub fn difficulty_text(game_mode: u8) -> (String, [u8; 4]) {
-    difficulty_text_with_ftw(game_mode, false)
-}
-
-// --- AWorldListItem's icon helpers (W4-d81 census row 1) ------------------------
+// --- AWorldListItem's icon helpers (K5-10) --------------------------------------
 
 /// The `WorldFileData` flags `AWorldListItem`'s icon walk reads
 /// (`AWorldListItem.cs:87-200`). Pure data so the name builders stay testable
@@ -246,6 +238,37 @@ pub struct WorldIconFlags {
     pub no_traps: bool,
     /// `SkyblockWorld` (`:121`, `:159`).
     pub skyblock: bool,
+}
+
+impl WorldIconFlags {
+    /// K5-10 — the flags `AWorldListItem.GetIcon`/`GetIcons`/`GetSeedIcon`
+    /// (`AWorldListItem.cs:87-200`) read, from the v22 world-entry header. A
+    /// pre-v22 entry reports `seeds == 0` and `crimson == false`, i.e. the
+    /// plain-corruption icon (the old fixed `IconCrimson` was the deviation).
+    pub fn from_entry(entry: &save_list::WorldEntry) -> Self {
+        use tr_core::seeds::SeedFlags as F;
+        let f = F::from_sum(entry.seeds);
+        Self {
+            hardmode: entry.hard_mode,
+            // `WorldFileData.HasCorruption` = `!crimson` (`:194-197`).
+            corruption: !entry.crimson,
+            zenith: f.contains(F::ZENITH),
+            drunk: f.contains(F::DRUNK),
+            ftw: f.contains(F::FOR_THE_WORTHY),
+            bees: f.contains(F::NOT_THE_BEES),
+            anniversary: f.contains(F::TENTH_ANNIVERSARY),
+            dont_starve: f.contains(F::DONT_STARVE),
+            remix: f.contains(F::REMIX),
+            no_traps: f.contains(F::NO_TRAPS),
+            skyblock: f.contains(F::SKYBLOCK),
+        }
+    }
+}
+
+/// `GetSeedIcon` produces the C# asset path (`Images/UI/Icon…`); the atlas
+/// stores the same sheet without the `Images/` content root (K5-10).
+fn atlas_icon_name(name: &str) -> &str {
+    name.strip_prefix("Images/").unwrap_or(name)
 }
 
 /// `GetSeedIcon` (`AWorldListItem.cs:187-200`): `"Images/UI/Icon"` +
@@ -567,9 +590,7 @@ pub fn card_layout(row_rect: [f32; 4], index: usize, has_been_played: bool) -> C
 /// that squeezes the completion overlay's *element box* to the 60x58 icon
 /// inner, while `UIImage.DrawSelf` still draws the texture at its own size
 /// from that box's position.
-#[allow(dead_code)] // pins tested only; consumed by Task 8 (the overlays
-// stay unconditionally off until the world creator's data lands).
-pub fn overlay_rects(icon: [f32; 4]) -> [[f32; 4]; 3] {
+pub fn overlay_rects(icon: [f32; 4], has_been_played: bool) -> [[f32; 4]; 3] {
     // The element box: 64x70 clamped to the 60x58 icon inner by the Fill
     // maxima. Resolved with the pre-clamped size so the alignment matches the
     // C# (`x += parentW*HAlign - W*HAlign` on the clamped W/H).
@@ -609,8 +630,12 @@ pub fn overlay_rects(icon: [f32; 4]) -> [[f32; 4]; 3] {
     [
         [completion[0], completion[1], 64.0, 70.0],
         [mixed[0], mixed[1], 22.0, 18.0],
+        // `Left = num2 - 2` where the played icon's `num2 -= 24` only runs when
+        // that icon exists (`:173-186` vs `:187-199`); `DrawSelf` then shrinks
+        // the 24x28 around its centre (`+24*0.125`, `+28*0.125`).
         [
-            icon[0] + icon[2] - 50.0 + 24.0 * 0.125,
+            icon[0] + icon[2] - 2.0 - if has_been_played { 24.0 } else { 0.0 }
+                + 24.0 * 0.125,
             icon[1] - 6.0 + 28.0 * 0.125,
             24.0 * 0.75,
             28.0 * 0.75,
@@ -901,8 +926,11 @@ fn draw_card(
     entry: &save_list::WorldEntry,
     active_difficulty: u8,
     mouse: Vec2,
+    anim_time: f32,
 ) {
     let c = card_layout(l.inner_list(), index, entry.has_been_played);
+    // K5-9/K5-10 — the v22 header flags the card's difficulty/icon read.
+    let flags = WorldIconFlags::from_entry(entry);
     let hovered = in_rect(mouse, c.card); // `MouseOver`/`MouseOut` (`:475-485`)
     let joinable = joinable(active_difficulty, entry.difficulty);
     let (bg, border) = card_colors(hovered, joinable);
@@ -938,7 +966,9 @@ fn draw_card(
         c.difficulty_panel[1],
         c.difficulty_panel[2],
     );
-    let (diff_text, diff_color) = difficulty_text(entry.difficulty);
+    // K5-9: the `ForTheWorthy` bump (`AWorldListItem.cs:63-66`), live now that
+    // the v22 header carries the seed bitmask.
+    let (diff_text, diff_color) = difficulty_text_with_ftw(entry.difficulty, flags.ftw);
     let diff_w = hud_text_width(r, lookups, &diff_text, 1.0);
     border_string(
         r,
@@ -985,13 +1015,40 @@ fn draw_card(
     );
 
     // Children, in append order (`:70/:102/:111/:144/:158/:160/:165/:174`).
-    // The 60x58 world icon (`AWorldListItem.cs:181-184`): the fixed
-    // `IconCrimson` sheet whole — `GetIcon()`'s seed-variant list needs evil /
-    // hardmode data the port does not store, so no cycling (documented
-    // deviation), and the `IconCompletion`/`IconMixedSeed` overlays stay off
-    // (their geometry is pinned by [`overlay_rects`]).
-    if let Some(sheet) = lookups.ui_world_icon {
+    // The 60x58 world icon (`AWorldListItem.cs:181-184`): K5-10 cycles the
+    // `GetIcons()` list (`UICyclingImage`, 45 updates/frame) — the first icon
+    // for a Zenith world (the animated sheet is not packed) then the seed
+    // variants, so the multi-seed worlds visibly alternate.
+    let cycle = icon_name_list(&flags);
+    let icons: Vec<String> = if flags.zenith {
+        let mut v = vec![first_icon_name(&flags)];
+        v.extend(cycle.iter().cloned());
+        v
+    } else {
+        cycle.clone()
+    };
+    let frames = (anim_time.max(0.0) * 60.0) as usize;
+    let idx = if icons.is_empty() { 0 } else { (frames / 45) % icons.len() };
+    let icon_name = atlas_icon_name(&icons[idx]);
+    if let Some(sheet) = lookups.world_icons.get(icon_name) {
+        push_whole(r, lookups, sheet, c.icon, [1.0; 4]);
+    } else if let Some(sheet) = lookups.ui_world_icon {
+        // A missing variant (a stripped content pack) keeps the old plain icon.
         push_whole(r, lookups, &sheet, c.icon, [1.0; 4]);
+    }
+    // The status overlays, children of the icon (`UIWorldListItem.cs:71-93`):
+    // `IconCompletion` when the Moon Lord is down, `IconMixedSeed` when
+    // `GetIcons().Count >= 2 && !ZenithWorld`.
+    let overlays = overlay_rects(c.icon, entry.has_been_played);
+    if entry.defeated_moon_lord {
+        if let Some(sheet) = lookups.ui_icon_completion {
+            push_whole(r, lookups, &sheet, overlays[0], [1.0; 4]);
+        }
+    }
+    if cycle.len() >= 2 && !flags.zenith {
+        if let Some(sheet) = lookups.ui_icon_mixed_seed {
+            push_whole(r, lookups, &sheet, overlays[1], [1.0; 4]);
+        }
     }
     // The buttons (`:94-158`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.
@@ -1074,10 +1131,31 @@ fn draw_card(
     }
 
     // The played-status icon, the card's last child (`:171-186`); it carries
-    // hover handlers in the source but no click.
+    // hover handlers in the source but no click. K5-10: the newly-generated
+    // badge shares the same right-hand label (`NewlyGeneratedMouseOver`/
+    // `HasPlayedMouseOver`, `:308-318`).
     if let Some(rect) = c.played_icon {
         if let Some(sheet) = lookups.ui_icon_played_before {
             push_whole(r, lookups, &sheet, rect, [1.0; 4]);
+        }
+    }
+    let status_label = if entry.newly_generated && in_rect(mouse, overlays[2]) {
+        Some(status_icon_label_key(true))
+    } else if c.played_icon.is_some_and(|r| in_rect(mouse, r)) {
+        Some(status_icon_label_key(false))
+    } else {
+        None
+    };
+    if let Some(key) = status_label {
+        let text = crate::lang::text(key);
+        let w = hud_text_width(r, lookups, &text, 1.0);
+        border_string(r, lookups, c.delete_label[0] - w, c.delete_label[1] - 2.0, [1.0; 4], &text);
+    }
+    // `IconNewlyGenerated` (`UIWorldListItem.cs:187-199`): the sibling just
+    // left of the played icon (`:186`'s `num2 -= 24`), 24x28 at 0.75 (K5-10).
+    if entry.newly_generated {
+        if let Some(sheet) = lookups.ui_icon_newly_generated {
+            push_whole(r, lookups, &sheet, overlays[2], [1.0; 4]);
         }
     }
 }
@@ -1108,6 +1186,7 @@ pub fn draw(
     active_difficulty: u8,
     scroll: f32,
     mouse: Vec2,
+    anim_time: f32,
 ) {
     let l = resolved_layout(screen, header_w, worlds.len()).with_scroll(scroll, worlds.len());
     // `_containerPanel`: bg `(33, 43, 79) * 0.8` (`:49`), border the `UIPanel`
@@ -1121,7 +1200,7 @@ pub fn draw(
     // scissor clips it.
     r.push_clip(l.list);
     for (i, entry) in worlds.iter().enumerate() {
-        draw_card(r, lookups, &l, i, entry, active_difficulty, mouse);
+        draw_card(r, lookups, &l, i, entry, active_difficulty, mouse, anim_time);
     }
     r.pop_clip();
     // The scrollbar draws only while attached (a `Recalculate`-appended panel
@@ -1361,7 +1440,7 @@ mod tests {
             is_favorite: favorite,
             valid: true,
             has_been_played: played,
-            path: None,
+            ..save_list::WorldEntry::default()
         }
     }
 
@@ -1558,7 +1637,7 @@ mod tests {
         // icon element (497, 238, 60, 58). All stay undrawn (no Moon Lord /
         // mixed-seed / newly-generated data) — this pins the geometry for the
         // record.
-        let o = overlay_rects([497.0, 238.0, 60.0, 58.0]);
+        let o = overlay_rects([497.0, 238.0, 60.0, 58.0], true);
         // IconCompletion: `HAlign/VAlign 0.5, Top -10, Left -3` (`:75-78`) —
         // the element box clamps to the 60x58 parent (`MaxWidth`/`MaxHeight =
         // Fill`, `UIElement.cs:33-34`), so x = 497 - 3 + 0.5*(60-60) = 494 and
@@ -1574,21 +1653,35 @@ mod tests {
         // is x = 557 - 24 - 26 = 507, y = 232; the 24x28 texture draws 18x21
         // from the shrunk-around-centre origin (24*0.125 / 28*0.125 in).
         assert_eq!(o[2], [510.0, 235.5, 18.0, 21.0]);
+        // Without the played icon (`_hasBeenPlayedByActivePlayer == false`) the
+        // `num2 -= 24` never runs, so the badge sits 24 px further right.
+        let o = overlay_rects([497.0, 238.0, 60.0, 58.0], false);
+        assert_eq!(o[2], [558.0, 235.5, 18.0, 21.0]);
     }
 
     #[test]
     fn difficulty_texts_follow_the_getdifficulty_map() {
         // `AWorldListItem.cs:43-85` + the `UI.*` strings ("Normal" is
         // "Classic", `Main.cs:66765-66768` for the colours).
-        assert_eq!(difficulty_text(0), (crate::lang::text("UI.Normal"), [255, 255, 255, 255]));
-        assert_eq!(difficulty_text(1), (crate::lang::text("UI.Expert"), uistate::MC_COLOR));
-        assert_eq!(difficulty_text(2), (crate::lang::text("UI.Master"), uistate::HC_COLOR));
-        assert_eq!(difficulty_text(3), (crate::lang::text("UI.Creative"), uistate::CREATIVE_MODE_COLOR));
+        assert_eq!(
+            difficulty_text_with_ftw(0, false),
+            (crate::lang::text("UI.Normal"), [255, 255, 255, 255])
+        );
+        assert_eq!(
+            difficulty_text_with_ftw(1, false),
+            (crate::lang::text("UI.Expert"), uistate::MC_COLOR)
+        );
+        assert_eq!(
+            difficulty_text_with_ftw(2, false),
+            (crate::lang::text("UI.Master"), uistate::HC_COLOR)
+        );
+        assert_eq!(
+            difficulty_text_with_ftw(3, false),
+            (crate::lang::text("UI.Creative"), uistate::CREATIVE_MODE_COLOR)
+        );
         // GameMode 3 returns before the switch (`:47-52`).
         // The `default` arm catches every other GameMode (`:69-71`).
-        assert_eq!(difficulty_text(9).0, crate::lang::text("UI.Normal"));
-        // The draw wrapper pins ftw = false (`save_list::WorldEntry` has no
-        // FTW flag yet), so `num == 4` stays unreachable through it.
+        assert_eq!(difficulty_text_with_ftw(9, false).0, crate::lang::text("UI.Normal"));
     }
 
     #[test]
@@ -1615,8 +1708,37 @@ mod tests {
             difficulty_text_with_ftw(3, true),
             (crate::lang::text("UI.Creative"), uistate::CREATIVE_MODE_COLOR)
         );
-        // The no-bump chain is the wrapper's behaviour.
-        assert_eq!(difficulty_text_with_ftw(2, false), difficulty_text(2));
+        // A non-FTW Master world stays Master (`num == 3`, no bump).
+        assert_eq!(difficulty_text_with_ftw(2, false).0, crate::lang::text("UI.Master"));
+    }
+
+    /// K5-10 — the v22 `WorldEntry` header bits build the same icon flags the
+    /// C# reads from `WorldFileData`.
+    #[test]
+    fn k5_10_the_entry_seed_bits_drive_the_icon_flags() {
+        use tr_core::seeds::SeedFlags as F;
+        let mut e = save_list::WorldEntry::default();
+        assert!(
+            WorldIconFlags::from_entry(&e).corruption,
+            "the default (crimson=false) is the corruption evil"
+        );
+        e.crimson = true; // HasCorruption = false
+        e.hard_mode = true;
+        let mut f = F::none();
+        f.insert(F::DRUNK);
+        f.insert(F::FOR_THE_WORTHY);
+        e.seeds = f.sum();
+        let flags = WorldIconFlags::from_entry(&e);
+        assert!(flags.drunk && flags.ftw && flags.hardmode && !flags.corruption);
+        // `GetIcon` order: Drunk outranks FTW; `GetIcons` lists both.
+        assert_eq!(first_icon_name(&flags), "Images/UI/IconHallowCorruptionCrimson");
+        assert_eq!(
+            icon_name_list(&flags),
+            vec![
+                "Images/UI/IconHallowCorruptionCrimson".to_string(),
+                "Images/UI/IconHallowCrimsonFTW".to_string(),
+            ]
+        );
     }
 
     #[test]

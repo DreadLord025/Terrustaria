@@ -138,7 +138,7 @@ pub const TRWLD_MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `save.rs:126-142` writes/reads it, `Main.cs` has no counterpart — the
 /// listing stands in for `WorldFileData` (`WorldFileData.cs:75`'s `IsValid`
 /// is `LoadStatus == Ok`, the port's `valid` below).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct TrwldHeader {
     /// The world name; `None` when the prefix is truncated before it.
     pub name: Option<String>,
@@ -149,6 +149,17 @@ pub struct TrwldHeader {
     /// (`save.rs`'s writer / `WorldFile.cs:1240`); a pre-v19 `.trwld` has no
     /// field and reports 0/Classic (the pre-K5-1 hard-code).
     pub game_mode: u8,
+    /// v22: the classic seed bitmask (`World.seeds`, the C#
+    /// `WorldFileData` nine booleans — K5-9/K5-10); a pre-v22 header reports 0.
+    pub seeds: u16,
+    /// v22: `WorldFileData.IsHardMode` (`AWorldListItem.cs:190`); pre-v22 false.
+    pub hard_mode: bool,
+    /// v22: `WorldFileData.HasCorruption` is `!crimson` (`:194-197`); pre-v22
+    /// false (crimson), matching the old fixed `IconCrimson`.
+    pub crimson: bool,
+    /// v22: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`); pre-v22
+    /// false.
+    pub defeated_moon_lord: bool,
     /// The prefix parses and passes the plausibility guard.
     pub valid: bool,
 }
@@ -162,47 +173,76 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
     let mut r = Reader::new(data);
     // magic (`save.rs:128-130`)
     if r.take(8) != Some(TRWLD_MAGIC.as_slice()) {
-        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     }
     let Some(version) = r.u32() else {
-        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
     if version == 0 || version > version_ceiling {
-        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     }
     // seed (`save.rs:135`) — not needed past here.
     if r.take(8).is_none() {
-        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     }
     let Some(name_len) = r.u32() else {
-        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
     let name = r
         .take(name_len as usize)
         .map(String::from_utf8_lossy)
         .map(|s| s.into_owned());
     let Some(width) = r.i32() else {
-        return TrwldHeader { name, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
     let Some(height) = r.i32() else {
-        return TrwldHeader { name, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
     // The plausibility guard `save.rs:140-142` — a world the port cannot load
     // stays listed but not valid.
     if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
-        return TrwldHeader { name, width: 1, game_mode: 0, valid: false };
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     }
     // v19: `Main.GameMode` (`WorldFile.cs:1240`/`:1985`); a pre-v19 header
     // stops at the size block and reports Classic.
     let game_mode = if version >= 19 {
         match r.u32() {
             Some(v) => v.min(u8::MAX as u32) as u8,
-            None => return TrwldHeader { name, width: 1, game_mode: 0, valid: false },
+            None => return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() },
         }
     } else {
         0
     };
-    TrwldHeader { name, width, game_mode, valid: true }
+    // v22: the fixed-header listing flags (K5-9/K5-10). A pre-v22 header keeps
+    // the all-false defaults (the old fixed `IconCrimson`/Classic card look).
+    let mut seeds = 0u16;
+    let mut hard_mode = false;
+    let mut crimson = false;
+    let mut defeated_moon_lord = false;
+    if version >= 22 {
+        match (r.u16(), r.u8(), r.u8(), r.u8()) {
+            (Some(s), Some(h), Some(c), Some(m)) => {
+                seeds = s;
+                hard_mode = h != 0;
+                crimson = c != 0;
+                defeated_moon_lord = m != 0;
+            }
+            // A truncated v22 flag block fails the header (the listing falls
+            // back to `FromInvalidWorld`'s defaults, like every other prefix
+            // miss above).
+            _ => return TrwldHeader { name, width, game_mode, valid: false, ..Default::default() },
+        }
+    }
+    TrwldHeader {
+        name,
+        width,
+        game_mode,
+        seeds,
+        hard_mode,
+        crimson,
+        defeated_moon_lord,
+        valid: true,
+    }
 }
 
 /// A little-endian writer over an owned buffer, the counterpart of [`Reader`]
@@ -475,6 +515,11 @@ mod tests {
         if version >= 19 {
             buf.extend_from_slice(&0u32.to_le_bytes());
         }
+        // v22's seed bitmask + hardmode/evil/Moon-Lord (K5-9/K5-10).
+        if version >= 22 {
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&[0, 0, 0]);
+        }
         buf
     }
 
@@ -502,6 +547,32 @@ mod tests {
         // A v19 header truncated before the GameMode is not valid.
         data.truncate(n - 2);
         assert!(!read_trwld_header(&data, 19).valid);
+    }
+
+    #[test]
+    fn trwld_header_reads_the_v22_listing_flags() {
+        // v22 appends the seed bitmask + hardmode/evil/Moon-Lord after GameMode
+        // (K5-9/K5-10), so the world-select cards can cycle the seed icons,
+        // apply the FTW difficulty bump and draw the completion overlay without
+        // the tile body. FTW = bit 4, Crimson evil, hardmode + Moon Lord set.
+        let mut data = trwld_header_bytes(22, "Worthy", 6400, 1800);
+        let n = data.len();
+        // GameMode i32 sits just before the 5-byte v22 block.
+        data[n - 9..n - 5].copy_from_slice(&1u32.to_le_bytes()); // Expert
+        // The v22 block: seeds u16 + hardmode, crimson, moonlord.
+        data[n - 5..n - 3].copy_from_slice(&4u16.to_le_bytes()); // FOR_THE_WORTHY
+        data[n - 3..n].copy_from_slice(&[1, 1, 1]);
+        let h = read_trwld_header(&data, 22);
+        assert_eq!(h.name.as_deref(), Some("Worthy"));
+        assert_eq!(h.seeds, 4);
+        assert!(h.hard_mode && h.crimson && h.defeated_moon_lord);
+        assert!(h.valid);
+        // A pre-v22 header keeps the all-false defaults.
+        let old = trwld_header_bytes(21, "Old", 6400, 1800);
+        let h = read_trwld_header(&old, 22);
+        assert_eq!(h.seeds, 0);
+        assert!(!h.hard_mode && !h.crimson && !h.defeated_moon_lord);
+        assert!(h.valid);
     }
 
     #[test]

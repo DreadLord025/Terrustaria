@@ -274,8 +274,29 @@ pub fn load_vault_favorites(world: &Path) -> Option<[bool; crate::bank::BANK_SLO
 /// save half now prefers the per-player vanilla path when a `.plr` is parked
 /// (`saveglue::save_map`, D4-A1) and keeps this world-adjacent file as the
 /// no-player fallback (and the load-side's first attempt).
+/// The legacy explored-map sidecar (`<world>.map`) next to the world file.
+/// Vanilla names the map after the *active player* (`WorldMap.TryGetMapPath`,
+/// `WorldMap.cs:233-242`); this shared file is the pre-K5-7 carrier and stays
+/// only as the no-player fallback (see [`map_path_for_player`]).
 pub fn map_path(world: &Path) -> PathBuf {
     world.with_extension("map")
+}
+
+/// K5-7 — the explored-map sidecar for the **active player**:
+/// `<Players>/<plr-stem>/<world-stem>.map`, the port's stand-in for
+/// `WorldMap.TryGetMapPath`'s `playerFileData.Path` minus `.plr` +
+/// `WorldFileData.MapFileName` (`WorldMap.cs:233-242`). The C# name is the
+/// world's `WorldId`/`UniqueId` (`WorldFileData.cs:95-104`); the port's header
+/// carries neither, so the stable-mtime world **stem** is the documented
+/// stand-in. `player_path` is the `.plr`/`.trplayer` path, matching the C#'s
+/// `Substring(0, Length - 4)` folder derivation.
+pub fn map_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
+    let folder = player_path.with_extension("");
+    let stem = world
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    folder.join(format!("{stem}.map"))
 }
 
 pub fn save(

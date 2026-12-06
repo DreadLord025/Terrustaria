@@ -904,32 +904,18 @@ impl App {
     /// never produced the per-player file the C# load side reads first. The
     /// world-adjacent sidecar stays the fallback when no `.plr` is parked
     /// (`play_player == None`).
+    /// `MapHelper.SaveMap` (`MapHelper.cs:3007`): write the explored map into
+    /// the ACTIVE player's folder (`WorldMap.TryGetMapPath`, `WorldMap.cs:
+    /// 233-242` — K5-7), falling back to the legacy `<world>.map` beside the
+    /// `.trwld` only when no player is selected. Gated on `Main.mapEnabled`
+    /// (`MapHelper.cs:3009`).
     pub(crate) fn save_map(&self) {
         if !self.settings.map_enabled {
             return;
         }
         let Some(map) = self.map.as_ref() else { return };
         let path = match self.play_player.as_deref() {
-            Some(player) => {
-                // `playerPath.Substring(0, Length - 4)` — the `.plr` stem
-                // (`vanilla_map_paths` derives the same folder).
-                let folder = player.with_extension("");
-                // `CurrentWorldData.MapFileName` (`WorldFileData.cs:97-106`):
-                // the GUID for generator-version >= `GUID_MAP_NAME_MIN_VERSION`,
-                // else the numeric `WorldId`.
-                let name = tr_core::map::map_file_name(
-                    self.world.world_id,
-                    self.world.generator_version,
-                    &self.world.unique_id,
-                );
-                if let Err(e) = std::fs::create_dir_all(&folder) {
-                    // `Utils.TryCreatingDirectory` (`MapHelper.cs:3036`) is
-                    // best-effort; a failed create surfaces on the write below.
-                    log::warn!("map folder create failed: {e}");
-                }
-                folder.join(format!("{name}.map"))
-            }
-            // No parked character: keep the port's own sidecar convention.
+            Some(player) => persist::map_path_for_player(&self.world_path, player),
             None => persist::map_path(&self.world_path),
         };
         if let Err(e) = map::save_map_file(&self.world, &map.tiles, &path) {
@@ -944,8 +930,16 @@ impl App {
             return;
         }
         let Some(m) = self.map.as_mut() else { return };
-        // The port sidecar beside the world file stays first (the port's own
-        // convention; both `.trwld` and `.wld` may carry one).
+        // K5-7: `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`) reads the map
+        // from the ACTIVE PLAYER's folder. The legacy shared `<world>.map`
+        // beside the `.trwld` stays as the second candidate for pre-K5-7 saves.
+        if let Some(player) = self.play_player.as_deref() {
+            let path = persist::map_path_for_player(&self.world_path, player);
+            if m.load(&self.world, &path) {
+                log::info!("map: loaded {}", path.display());
+                return;
+            }
+        }
         let path = persist::map_path(&self.world_path);
         if m.load(&self.world, &path) {
             log::info!("map: loaded {}", path.display());

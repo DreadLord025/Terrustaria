@@ -606,7 +606,10 @@ pub(crate) fn draw_publish_worlds(
         text::border_string(r, lookups, row.name_pos[0], row.name_pos[1], [1.0; 4], &entry.name);
         // The difficulty plate (`:119-125`): GetDifficulty's label+colour.
         kit::draw_info_plate(r, lookups, row.plate1);
-        let (diff_text, diff_color) = crate::ui::world_select::difficulty_text(entry.difficulty);
+        let (diff_text, diff_color) = crate::ui::world_select::difficulty_text_with_ftw(
+            entry.difficulty,
+            crate::ui::world_select::WorldIconFlags::from_entry(entry).ftw,
+        );
         draw_plate_text(r, lookups, row.plate1, &diff_text, color::tint(diff_color));
         // The size plate (`:126-137`): "{0} World", White.
         kit::draw_info_plate(r, lookups, row.plate2);
@@ -820,7 +823,10 @@ pub(crate) fn draw_import_worlds(
         }
         // The three plates (`:170-197`): difficulty, size, created.
         draw_import_plate(r, lookups, row.plate1);
-        let (diff_text, diff_color) = crate::ui::world_select::difficulty_text(entry.difficulty);
+        let (diff_text, diff_color) = crate::ui::world_select::difficulty_text_with_ftw(
+            entry.difficulty,
+            crate::ui::world_select::WorldIconFlags::from_entry(entry).ftw,
+        );
         draw_import_plate_text(r, lookups, row.plate1, &diff_text, color::tint(diff_color));
         draw_import_plate(r, lookups, row.plate2);
         let size_text = crate::lang::text_args(
@@ -989,6 +995,7 @@ mod tests {
             valid: true,
             has_been_played: false,
             path: Some(std::path::PathBuf::from(file)),
+            ..save_list::WorldEntry::default()
         };
         let mut worlds = vec![
             w("Beta", false, "b.trwld"),

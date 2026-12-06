@@ -985,6 +985,8 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.active_difficulty,
                     d.scroll,
                     d.mouse,
+                    // `UICyclingImage` ticks every update (45 frames/step).
+                    d.anim_time,
                 );
             }
             FrontScreen::CharCreation(state) => {
@@ -5800,6 +5802,7 @@ pub(crate) mod front_flow_tests {
             favorite_slots: Vec::new(),
             play_world: None,
             world_gen_job: None,
+            newly_generated_world: None,
             capture: crate::capture::CaptureManager::default(),
             invasion_spawn_timer: 0.0,
             spawn_no_cycle: false,
@@ -6331,6 +6334,7 @@ pub(crate) mod front_flow_tests {
                 valid: true,
                 has_been_played: false,
                 path: Some(PathBuf::from("World 1.trwld")),
+                ..ui::save_list::WorldEntry::default()
             }],
         );
         let l = ui::char_select::resolved_layout(
@@ -6416,6 +6420,7 @@ pub(crate) mod front_flow_tests {
             valid: true,
             has_been_played: false,
             path: None,
+            ..ui::save_list::WorldEntry::default()
         }
     }
 
@@ -7711,6 +7716,7 @@ pub(crate) mod front_flow_tests {
             valid: true,
             has_been_played: false,
             path: Some(path.clone()),
+            ..ui::save_list::WorldEntry::default()
         };
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![world]);
         app.menu_server = true;
@@ -7745,6 +7751,7 @@ pub(crate) mod front_flow_tests {
             valid: true,
             has_been_played: false,
             path: Some(std::path::PathBuf::from("solo.trwld")),
+            ..ui::save_list::WorldEntry::default()
         };
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![world]);
         app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldPlay(0));

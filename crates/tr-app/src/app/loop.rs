@@ -546,6 +546,32 @@ impl ApplicationHandler for App {
                             }
                             return;
                         }
+                        // K7-X2: the crafting panel's OWN `UISearchBar`
+                        // (`NewCraftingUI.cs:206`) — its buffer is the separate
+                        // `crafting::SEARCH_TEXT` store, never `journey.search`.
+                        if crate::ui::crafting::search_focused() {
+                            match code {
+                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
+                                    crate::ui::crafting::set_search_focused(false);
+                                }
+                                KeyCode::Backspace => {
+                                    let mut s = crate::ui::crafting::search_text();
+                                    s.pop();
+                                    crate::ui::crafting::set_search_text(&s);
+                                }
+                                _ => {}
+                            }
+                            if let Some(text) = event.text.as_ref() {
+                                let mut s = crate::ui::crafting::search_text();
+                                for ch in text.chars() {
+                                    if !ch.is_control() && s.chars().count() < 50 {
+                                        s.push(ch);
+                                    }
+                                }
+                                crate::ui::crafting::set_search_text(&s);
+                            }
+                            return;
+                        }
                         // The bestiary search bar's input latch
                         // (`UISearchBar.DrawSelf:145-167`): while writing,
                         // Enter/Escape end the input (NOT the screen),
@@ -1801,6 +1827,7 @@ impl App {
     pub(crate) fn text_input_active(&self) -> bool {
         self.chat.open
             || self.journey.search_writing
+            || crate::ui::crafting::search_focused()
             || (self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text)
     }
 
@@ -2043,6 +2070,18 @@ impl App {
                         self.journey.search.push(ch);
                     }
                 }
+            }
+            return;
+        }
+        if crate::ui::crafting::search_focused() {
+            if let Some(text) = text {
+                let mut s = crate::ui::crafting::search_text();
+                for ch in text.chars() {
+                    if !ch.is_control() && s.chars().count() < 50 {
+                        s.push(ch);
+                    }
+                }
+                crate::ui::crafting::set_search_text(&s);
             }
             return;
         }

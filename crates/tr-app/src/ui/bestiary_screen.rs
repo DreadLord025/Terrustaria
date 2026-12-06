@@ -79,6 +79,10 @@ pub struct BestiaryUi {
     /// per-hover `PlaySound(12)` edges the immediate draw did not tick
     /// (`GroupOptionButton.DrawSelf:212-223`, `UIImageButton.MouseOver:61`).
     pub hover_sounds: super::bestiary_hover::BestiaryHoverSounds,
+    /// The active world's `Main.expertMode` (K6-13r): Expert AND Master
+    /// worlds read true. The EoW/Pirate stat adjustments and the `ByStat`
+    /// sorts read it through `bestiary_stats`/`working_set`.
+    pub expert: bool,
 }
 
 impl Default for BestiaryUi {
@@ -96,6 +100,7 @@ impl Default for BestiaryUi {
             info_scroll: 0.0,
             info_scroll_drag: None,
             hover_sounds: super::bestiary_hover::BestiaryHoverSounds::default(),
+            expert: false,
         }
     }
 }
@@ -116,7 +121,7 @@ impl BestiaryUi {
         self.filterer
             .active
             .retain(|&i| bf::filter_available(i, tracker));
-        self.working = bf::working_set(tracker, &self.filterer, &self.sorter);
+        self.working = bf::working_set(tracker, &self.filterer, &self.sorter, self.expert);
         let capacity = grid_capacity(screen);
         self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());
         // The refill recreates every card button (`UIBestiaryEntryGrid.cs:37-71`),
