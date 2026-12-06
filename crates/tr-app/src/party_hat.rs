@@ -51,10 +51,13 @@ pub(crate) enum PartyHatColor {
 /// caller adds `n.hp > 0` (the living roster), the HitEffect caller gates
 /// `hp <= 0` itself (d55's `npc_hit_effect_a.rs` shape).
 ///
-/// The port's `is_town_npc_like` is the `townNPC` flag set; the bound forms
-/// (37/453) have no ported kind, so the explicit exclusions are the Tax
-/// Collector (441, in the flag set) and the Zoologist (633). The frame gate
-/// (`frame.Height > 0`) is always true for a drawn NPC.
+/// The port's [`NpcKind::is_town_npc_flag`] is the C# `townNPC` boolean: the
+/// `is_town_npc_like` set MINUS the Skeleton Merchant (453), whose
+/// `isLikeATownNPC` row never sets `townNPC` (`NPC.cs:6856-6864`). The
+/// explicit exclusions above are the Tax Collector (441), the bound old man
+/// (37) — both hold `townNPC = true` — and the Zoologist (633). Town pets
+/// keep the flag, so they wear the hat (the C# has no `IsTownPet` gate
+/// here). The frame gate (`frame.Height > 0`) is always true for a drawn NPC.
 pub(crate) fn uses_party_hat(n: &Npc, party_is_up: bool) -> bool {
     let ty = n.kind.net_id();
     if ty == 441 || ty == 37 || ty == 633 {
@@ -65,8 +68,8 @@ pub(crate) fn uses_party_hat(n: &Npc, party_is_up: bool) -> bool {
     }
     // `ForcePartyHatOn` (no ported writer) and the bestiary/portrait-dummy
     // gates fold to false; the `frame.Height > 0 && townNPC` half is the
-    // town-flag set. NO life term (the C# property has none — see above).
-    n.kind.is_town_npc_like() && party_is_up
+    // C#-flag set. NO life term (the C# property has none — see above).
+    n.kind.is_town_npc_flag() && party_is_up
 }
 
 /// `NPC.GetPartyHatColor` (`NPC.cs:66636-66659`): the name-hash colour.
@@ -366,5 +369,27 @@ mod tests {
         let mut tax = Npc::new(NpcKind::TaxCollector, 0.0, 0.0, 1, 0.0);
         tax.hp = 0;
         assert!(!uses_party_hat(&tax, true), "the Tax Collector never hats");
+    }
+
+    /// I9-26 — `NPC.UsesPartyHat`'s body is `frame.Height > 0 && townNPC`
+    /// (`NPC.cs:66629`). The Skeleton Merchant (453) is `isLikeATownNPC`, NOT
+    /// `townNPC` (`:6856-6864`), so it must not hat; the pre-fix
+    /// `is_town_npc_like` arm dressed it. A town pet DOES hold `townNPC =
+    /// true` and keeps its hat.
+    #[test]
+    fn i9_26_uses_party_hat_reads_the_townnpc_flag() {
+        let mut skeleton = Npc::new(NpcKind::SkeletonMerchant, 0.0, 0.0, 1, 0.0);
+        skeleton.hp = skeleton.max_hp;
+        assert!(
+            !uses_party_hat(&skeleton, true),
+            "453 is isLikeATownNPC, not townNPC — no hat"
+        );
+        let mut pet = Npc::new(NpcKind::TownCat, 0.0, 0.0, 1, 0.0);
+        pet.hp = pet.max_hp;
+        assert!(
+            uses_party_hat(&pet, true),
+            "town pets carry townNPC = true, so they hat up"
+        );
+        assert!(!uses_party_hat(&pet, false), "no party, no hat");
     }
 }

@@ -3297,3 +3297,7 @@ crates/tr-app/src/itemdata.rs|pub fn canonical_type|G3-8 - REDIRECTS (1803-1807 
 crates/tr-app/src/bestiary.rs|pub use crate::bestiary_roster::ENTRIES;|bestiary-roster: ENTRIES = the vanilla database.Entries 546 (per-NPC rows + AddTownNPCs_Manual; Hide rows removed; completion 546/546 fires BOOK_WORM)
 crates/tr-app/src/bestiary.rs|pub fn vanilla_roster_len|k6-data-p1 K6-26 - completion denominator is the full 546-row vanilla roster (ContentSamples.NpcBestiarySortingId)
 crates/tr-app/src/ui/bestiary.rs|fn bestiary_wet_y_shift|k6-data-p1 K6-23 - NPCBestiaryDrawOffset.IsWet lifts the Orca 692 portrait (Main.cs:23071-23074)
+
+crates/tr-app/src/npc/data.rs|pub fn is_town_npc_flag|I9-15b - the C# townNPC boolean (is_town_npc_like minus Skeleton Merchant 453) now drives the EoC nightly census (Main.cs:65274), the party-hat gate (NPC.cs:66629) and CanNPCParty (BirthdayParty.cs:62); the housing-only is_town_npc is no longer a stand-in
+crates/tr-app/src/world_events.rs|pub(crate) fn can_npc_party|I9-1 - BirthdayParty.CanNPCParty (BirthdayParty.cs:60-71): townNPC && aiStyle != 0 && type != 37/453/441 && !IsTownPet; the old is_town_npc_like arm let the town pets and the Skeleton Merchant (453) party
+crates/tr-app/src/world_sim/clock.rs|fn start_night_prelude|I9-17b - UpdateTime_StartNight freeCake clear + BirthdayParty/LanternNight CheckNight pair run BEFORE the natural EoC/mech/blood rolls (Main.cs:65222-65226 precede :65251+), matching the C# order on the one UpdateTime stream; the duplicate Game.BirthdayParty broadcast (I9-2) collapsed to one

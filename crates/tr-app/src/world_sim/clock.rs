@@ -42,12 +42,14 @@ pub(crate) fn night_boss_ctx(app: &App) -> NightBossCtx {
             .player
             .as_ref()
             .is_some_and(|p| p.max_hp >= 200 && p.stat_defense > 10),
-        // `:65272-65279`: every active `townNPC` counts (pets and the
-        // Skeleton Merchant/Old Man included, unlike the party filter).
+        // `:65272-65279`: every active `townNPC` counts — the pets, the Old
+        // Man (37) and the Tax Collector (441) included. `Main.cs:65274`
+        // reads the flag itself, so the Skeleton Merchant (453), whose
+        // `isLikeATownNPC` row never sets `townNPC`, is NOT counted (I9-15b).
         town_npc_count: app
             .npcs
             .iter()
-            .filter(|n| n.hp > 0 && n.kind.is_town_npc_like())
+            .filter(|n| n.hp > 0 && n.kind.is_town_npc_flag())
             .count() as i32,
         // `:65084-65090`: any active `NPC.boss`.
         any_boss_alive: app.npcs.iter().any(|n| n.hp > 0 && n.boss),
@@ -352,6 +354,13 @@ pub(crate) fn advance_time_with_events(
     // `UpdateTime_StartNight`'s natural boss rolls (`Main.cs:65251-65332`)
     // read the live player/town-census/boss flags.
     let boss = night_boss_ctx(app);
+    // `Main.cs:65222-65226`: on a dusk cross the freeCake clear and the
+    // BirthdayParty/LanternNight `CheckNight()` pair run BEFORE the natural
+    // rolls (`:65251+`) — the C# order, and the lantern draw must precede the
+    // EoC/mech draws on the one UpdateTime stream (I9-17b).
+    if crosses_dusk(&app.world, dt) {
+        start_night_prelude(app);
+    }
     let ((blood_moon_started, eclipse_started), boss_events) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
         advance_time_with_bosses(
@@ -383,10 +392,12 @@ pub(crate) fn advance_time_with_events(
     (blood_moon_started, eclipse_started, boss_events)
 }
 
-/// The app-level `UpdateTime_StartNight` tail: the achievement fan-out, the
-/// eclipse clear and the event schedulers (`Main.cs:65242-65352`). Split out
-/// so `Main.SkipToTime` (`Main.cs:65178-65197`) — the Journey set-night
-/// buttons — replays exactly the same boundary as the natural dusk wrap.
+/// The app-level `UpdateTime_StartNight` tail: the achievement fan-out and
+/// the eclipse clear (`Main.cs:65242-65246`/`:65348-65353`). Split out so
+/// `Main.SkipToTime` (`Main.cs:65178-65197`) — the Journey set-night buttons
+/// — replays exactly the same boundary as the natural dusk wrap. The
+/// pre-roll block (the `freeCake` clear and the `CheckNight` pair) lives in
+/// [`start_night_prelude`], which must run BEFORE the rolls — I9-17b.
 fn apply_start_night(app: &mut App, eclipse_was_up: bool, blood_moon_started: bool) {
     // The eclipse/blood-moon farewell rows ride before the scheduler block:
     // the RNG borrow below (`UpdateTime`'s stream) is exclusive, so the
@@ -402,22 +413,41 @@ fn apply_start_night(app: &mut App, eclipse_was_up: bool, blood_moon_started: bo
     if blood_moon_started {
         let _ = app.notify_progression_net(4);
     }
-    // The event schedulers' draws ride the same UpdateTime stream the
-    // boundary rolls consumed (S1-A-10: one stream, the C#'s
-    // `UpdateWorld_Time` order).
-    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-    // StartNight: the eclipse row cleared above, then the world clear.
+    // StartNight: the eclipse row cleared above, then the world clear. The
+    // `NPC.freeCake` clear, the town-spawn reset and the
+    // BirthdayParty/LanternNight `CheckNight()` pair are NOT here: they run
+    // in [`start_night_prelude`] BEFORE the natural EoC/mech/blood rolls
+    // (`Main.cs:65222-65226` precede `:65251+`) — I9-17b.
     app.world.eclipse = false;
+}
+
+/// `UpdateTime_StartNight`'s app-side pre-roll block (`Main.cs:65222-65229`):
+/// the `NPC.freeCake` clear, the `BirthdayParty.CheckNight()` /
+/// `LanternNight.CheckNight()` pair, then the daily town-spawn reset. Called
+/// BEFORE [`advance_time_with_bosses`]'s natural rolls: the C# runs the pair
+/// at `:65225-65226`, before the EoC draw at `:65269`, so the lantern draw
+/// and the party farewell precede the roll outcomes on the one `UpdateTime`
+/// stream (I9-17b, S1-F-14).
+fn start_night_prelude(app: &mut App) {
     // `Main.cs:65222` — `NPC.freeCake = false` on EVERY dusk (W4-d120): the
     // cake gift only lives for the party day it was earned on; the
     // FreeCakeDialogue's talk arm (`world_sim/npcs.rs`) consumes it before
-    // then, else the latch dies here (ahead of the event pair, beside
-    // `ResetBadgerHatTime`).
+    // then, else the latch dies here.
     app.world_events.free_cake = false;
-    // `Main.cs:65222`: `NPC.freeCake = false` — BEFORE the event pair
-    // (`:65225-65226`), so the cake condition dies with the dusk even when no
-    // party was up to broadcast the farewell.
-    app.world_events.free_cake = false;
+    // `Main.cs:65225-65226`: `BirthdayParty.CheckNight()` then
+    // `LanternNight.CheckNight()` — S1-F-14. The party half clears the
+    // genuine/manual party and broadcasts the keyed `Lang.misc[99]` farewell;
+    // the lantern half draws its 1/14 roll (only post-Moon-Lord) on the
+    // `UpdateTime` stream.
+    let gates = crate::world_events::LanternGates::from_world(&app.world, &app.npcs);
+    crate::world_events::check_night_party(&mut app.world_events, &mut app.chat);
+    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+    crate::world_events::check_night_lanterns(
+        &mut app.world_events,
+        &gates,
+        app.world.downed_moon_lord,
+        &mut |lo, hi| rng.next_range(lo, hi),
+    );
     // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
     // (`Main.cs:65228-65229`): the daily town-spawn scheduler restarts. The
     // starfall boost was already rolled by `start_night` (`Star.NightSetup`,
@@ -425,16 +455,18 @@ fn apply_start_night(app: &mut App, eclipse_was_up: bool, blood_moon_started: bo
     // was a dead second roll (never read) and is gone (review P2).
     app.town_arrival.prioritized = None;
     app.town_arrival.check_for_spawns = 0;
-    // `UpdateTime_StartNight`'s event pair (`Main.cs:65225-65226`):
-    // `BirthdayParty.CheckNight()` then `LanternNight.CheckNight()` — S1-F-14.
-    let gates = crate::world_events::LanternGates::from_world(&app.world, &app.npcs);
-    crate::world_events::check_night_party(&mut app.world_events, &mut app.chat);
-    crate::world_events::check_night_lanterns(
-        &mut app.world_events,
-        &gates,
-        app.world.downed_moon_lord,
-        &mut |lo, hi| rng.next_range(lo, hi),
-    );
+}
+
+/// The dusk boundary this call is about to cross: `Main.time`'s `> 54000`
+/// test (`Main.cs:65148`) on the same post-add value
+/// [`advance_time_with_bosses`] computes (`Main.time += dt * 60 * dayRate`;
+/// the 0.1 s clamp lives at the caller, `app/frame.rs`). Used by
+/// [`advance_time_with_events`] so [`start_night_prelude`] runs only on a
+/// real dusk, before the rolls.
+fn crosses_dusk(world: &World, dt: f32) -> bool {
+    let rate = f64::from(world.day_rate());
+    let t = world.time + dt as f64 * 60.0 * rate;
+    world.day_time && t > 54000.0
 }
 
 /// The app-level `UpdateTime_StartDay` tail: the achievement fan-out, the
@@ -502,28 +534,6 @@ fn apply_start_day(app: &mut App, blood_moon_was_up: bool, eclipse_started: bool
             crate::chat::broadcast_death_text(&mut app.chat, &text, [255, 0, 160]);
         }
         let _ = app.notify_progression_net(25);
-        // `BirthdayParty.cs:127-139` — the `Game.BirthdayParty_1/2/3`
-        // broadcast names the celebrants (`GetGivenOrTypeNetName`),
-        // `new Color(255, 0, 160)`.
-        let names: Vec<String> = app
-            .world_events
-            .celebrating_npcs
-            .iter()
-            .filter_map(|&i| app.npcs.get(i))
-            .map(|n| {
-                if n.given_name.is_empty() {
-                    crate::lang::npc_name(n.kind.net_id())
-                } else {
-                    n.given_name.clone()
-                }
-            })
-            .collect();
-        let key = format!("Game.BirthdayParty_{}", names.len());
-        crate::chat::broadcast_death_text(
-            &mut app.chat,
-            &crate::lang::text_args(&key, &names),
-            [255, 0, 160],
-        );
     }
     crate::world_events::check_morning_lanterns(&mut app.world_events);
 }
@@ -695,6 +705,10 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             app.world.total_invasion_points,
         );
         if app.world.day_time {
+            // `Main.cs:65222-65226`: the freeCake clear + the CheckNight pair
+            // run before `start_night`'s rolls (I9-17b); the `boss` snapshot
+            // above is read-only and unaffected.
+            start_night_prelude(app);
             let (blood_moon_started, boss_events) = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
                 start_night(&mut app.world, rng, any_over_120, boss)
@@ -2033,5 +2047,132 @@ mod tests {
         );
         assert!(app.chat.messages.iter().any(|m| m.text
             == crate::lang::invasion_wave_text(1, &[338, 342])));
+    }
+
+    // ---- I9-1 / I9-2 / I9-15b / I9-17b: the party/hat/hourly censuses ----
+
+    /// I9-15b — `Main.cs:65272-65279` counts `active && townNPC` only. The
+    /// Skeleton Merchant (453) is `isLikeATownNPC`, NOT `townNPC`
+    /// (`NPC.cs:6856-6864`), so it must not inflate the `>= 4` EoC gate,
+    /// while the Old Man (37), the Tax Collector (441) and the town pets all
+    /// hold `townNPC = true` and DO count.
+    #[test]
+    fn i9_15b_the_eoc_census_counts_the_townnpc_flag_only() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.npcs.clear();
+        for kind in [
+            crate::npc::NpcKind::Merchant,
+            crate::npc::NpcKind::SkeletonMerchant, // isLikeATownNPC, not townNPC
+            crate::npc::NpcKind::OldMan,
+            crate::npc::NpcKind::TaxCollector,
+            crate::npc::NpcKind::TownCat,
+        ] {
+            let mut n = crate::npc::Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.hp = n.max_hp;
+            app.npcs.push(n);
+        }
+        assert_eq!(
+            night_boss_ctx(&app).town_npc_count,
+            4,
+            "453 is excluded; 37/441/the pet are townNPC"
+        );
+    }
+
+    /// I9-2 — `BirthdayParty.cs:127-139` formats the `Game.BirthdayParty_{n}`
+    /// start row exactly ONCE. The pre-fix dawn arm re-declared the same
+    /// block after `CheckForAchievement`, double-broadcasting the party.
+    /// The seed search is deterministic (UnifiedRandom), so no fixed seed.
+    #[test]
+    fn i9_2_the_party_start_broadcasts_exactly_once() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        for seed in 0..20_000 {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            for (i, kind) in [
+                crate::npc::NpcKind::PartyGirl,
+                crate::npc::NpcKind::Guide,
+                crate::npc::NpcKind::Merchant,
+                crate::npc::NpcKind::Nurse,
+                crate::npc::NpcKind::Dryad,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut n = crate::npc::Npc::new(kind, 32.0, 32.0, 1, 0.0);
+                n.hp = n.max_hp;
+                n.given_name = format!("Name{i}");
+                app.npcs.push(n);
+            }
+            // `check_morning_party`'s first draw is `Next(10)`; search a seed
+            // that returns 0 so the party comes up.
+            *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
+            app.chat.messages.clear();
+            apply_start_day(&mut app, false, false);
+            if !app.world_events.genuine_party {
+                continue;
+            }
+            let count = app
+                .chat
+                .messages
+                .iter()
+                .filter(|m| m.text.contains("throwing a party"))
+                .count();
+            assert_eq!(count, 1, "Game.BirthdayParty_1..3 must broadcast once");
+            return;
+        }
+        panic!("no seed in 0..20_000 armed the party");
+    }
+
+    /// I9-17b — `Main.cs:65225` runs `BirthdayParty.CheckNight()` BEFORE the
+    /// natural EoC roll (`:65269`+). The pre-fix tail fired the farewell
+    /// after the roll; now the dusk farewell lands first in the chat log,
+    /// and the lantern draw (zero here: no Moon Lord, no armed night) rides
+    /// ahead of the EoC sample.
+    #[test]
+    fn i9_17b_the_dusk_party_farewell_precedes_the_night_roll() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("t".into(), 200, 200);
+        // A 200-life/11-defence player plus four town NPCs: the EoC arm can fire.
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.max_hp = 200;
+        p.stat_defense = 11;
+        app.player = Some(p);
+        for kind in [
+            crate::npc::NpcKind::PartyGirl,
+            crate::npc::NpcKind::Guide,
+            crate::npc::NpcKind::Merchant,
+            crate::npc::NpcKind::Nurse,
+        ] {
+            let mut n = crate::npc::Npc::new(kind, 32.0, 32.0, 1, 0.0);
+            n.hp = n.max_hp;
+            app.npcs.push(n);
+        }
+        // A genuine party up, so `CheckNight` broadcasts the misc[99] farewell.
+        app.world_events.genuine_party = true;
+        app.world.day_time = true;
+        app.world.time = 53999.0;
+        app.world.downed_eoc = false;
+        // The first post-starfall roll lands the EoC; the lantern check draws
+        // nothing (no Moon Lord, no armed lantern night), so the prelude's
+        // zero draws do not shift this seed.
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) =
+            stream_with_night_roll(|r| r.next_max(3) == 0);
+        let (_, _, events) = advance_time_with_events(&mut app, 5.0, true);
+        assert!(events.eye_spawned, "the EoC roll fired");
+        // The app layer emits the night-roll broadcasts after the boundary.
+        broadcast_night_boss_events(&mut app, events);
+        let pos = |needle: &str| app.chat.messages.iter().position(|m| m.text == needle);
+        let farewell = pos(&crate::lang::misc(99)).expect("the dusk farewell");
+        let eoc = pos(&crate::lang::misc(9)).expect("the EoC misc[9] line");
+        assert!(
+            farewell < eoc,
+            "CheckNight precedes the night roll (I9-17b): {farewell} !< {eoc}"
+        );
     }
 }

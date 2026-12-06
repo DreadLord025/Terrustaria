@@ -261,15 +261,21 @@ pub(crate) fn check_night_party(ev: &mut WorldEvents, chat: &mut ChatMonitor) {
 
 /// `BirthdayParty.CanNPCParty` (`BirthdayParty.cs:60-71`): an active town
 /// NPC with a non-zero aiStyle, excluding the bound old man (37), the
-/// skeleton merchant (453) and the tax collector (441), and every town pet.
-/// The port's `is_town_npc_like` is the `townNPC` flag set (the housing kinds
-/// plus the eleven sellers); the bound forms carry aiStyle 0 and no ported
-/// kind, so the 37/453 exclusions fold into the flag set and 441 is the only
-/// explicit exclusion the roster carries. No town pet has a ported kind.
+/// skeleton merchant (453), the tax collector (441) and every town pet.
+///
+/// The port's [`NpcKind::is_town_npc_flag`] is the C# `townNPC` boolean
+/// (it already folds out the Skeleton Merchant 453, whose
+/// `isLikeATownNPC` row never sets `townNPC` — `NPC.cs:6856-6864`); the
+/// earlier `is_town_npc_like` predicate wrongly admitted the pets and the
+/// skeleton merchant (I9-1). The 37/441 literals stay explicit because both
+/// hold `townNPC = true`; `IsTownPet` (`:66-69`) is the separate pet gate.
 pub(crate) fn can_npc_party(n: &Npc) -> bool {
     n.hp > 0
-        && n.kind.is_town_npc_like()
-        && n.kind != crate::npc::NpcKind::TaxCollector
+        && n.kind.is_town_npc_flag()
+        && n.kind.ai_style() != 0
+        && n.kind.net_id() != 37
+        && n.kind.net_id() != 441
+        && !n.kind.is_town_pet()
 }
 
 /// `BirthdayParty.CheckMorning` → `NaturalAttempt` (`BirthdayParty.cs:73-143`):
@@ -998,5 +1004,48 @@ mod tests {
                 "id {id} is a skip row (`NPC.cs:78789-78792`)"
             );
         }
+    }
+
+    /// I9-1 — `BirthdayParty.CanNPCParty` (`BirthdayParty.cs:60-71`) is
+    /// `townNPC && aiStyle != 0 && type != 37/453/441 && !IsTownPet`. The old
+    /// `is_town_npc_like` arm let the Skeleton Merchant (453) and every town
+    /// pet throw parties; the old man (37) slipped through as well.
+    #[test]
+    fn i9_1_can_npc_party_matches_the_csharp_townnpc_gate() {
+        let parties = |kind| {
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.hp = n.max_hp;
+            can_npc_party(&n)
+        };
+        // The ordinary towns party.
+        assert!(parties(NpcKind::Merchant));
+        assert!(parties(NpcKind::Guide));
+        assert!(parties(NpcKind::PartyGirl));
+        // 37 Old Man and 441 Tax Collector are townNPC but excluded by type
+        // (`BirthdayParty.cs:62`).
+        assert!(!parties(NpcKind::OldMan), "37 is excluded by type");
+        assert!(!parties(NpcKind::TaxCollector), "441 is excluded by type");
+        // 453 Skeleton Merchant is isLikeATownNPC, NOT townNPC.
+        assert!(!parties(NpcKind::SkeletonMerchant), "453 is not townNPC");
+        // Every town pet is excluded by `IsTownPet` (`:66-69`).
+        for pet in [
+            NpcKind::TownCat,
+            NpcKind::TownDog,
+            NpcKind::TownBunny,
+            NpcKind::TownSlimeBlue,
+            NpcKind::TownSlimeGreen,
+            NpcKind::TownSlimeOld,
+            NpcKind::TownSlimePurple,
+            NpcKind::TownSlimeRainbow,
+            NpcKind::TownSlimeRed,
+            NpcKind::TownSlimeYellow,
+            NpcKind::TownSlimeCopper,
+        ] {
+            assert!(!parties(pet), "{pet:?} is a town pet");
+        }
+        // A dead NPC never parties (`!active`).
+        let mut dead = Npc::new(NpcKind::Merchant, 0.0, 0.0, 1, 0.0);
+        dead.hp = 0;
+        assert!(!can_npc_party(&dead));
     }
 }

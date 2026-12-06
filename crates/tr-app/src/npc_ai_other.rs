@@ -174,11 +174,12 @@ fn skeleton(cs: i32) -> bool {
     )
 }
 
-/// `NPC.townNPC` (`NPC.cs:90479`) — the port's `is_town_npc_like` minus the
-/// Skeleton Merchant 453, whose `isLikeATownNPC` row (`NPC.cs:6860`) does
-/// NOT set `townNPC` (`:14399-14412`). Only 453 can drown wrongly.
+/// `NPC.townNPC` (`NPC.cs:90479`) — [`NpcKind::is_town_npc_flag`], the port's
+/// `is_town_npc_like` minus the Skeleton Merchant 453, whose
+/// `isLikeATownNPC` row (`NPC.cs:6860`) does NOT set `townNPC`
+/// (`:14399-14412`). Only 453 can drown wrongly.
 fn is_town_npc_flag(kind: NpcKind) -> bool {
-    kind.is_town_npc_like() && kind != NpcKind::SkeletonMerchant
+    kind.is_town_npc_flag()
 }
 
 /// `Rectangle.Intersects` (`x/y/w/h` rects).
