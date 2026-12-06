@@ -3242,6 +3242,7 @@ impl Projectile {
         player: Option<&crate::player::Player>,
         rng: &mut dyn tr_core::loot::DropRng,
         wind: f32,
+        local_owner: u8,
     ) {
         // `:23207-23210` вЂ” `Main.windPhysics`'s head (the general tail at
         // `:16777` applies the same term again to every eligible style, and
@@ -3333,34 +3334,34 @@ impl Projectile {
             // rest, the +0.1 fall and the two-mode frame/rotation machine.
             // The C# arm owns no `ai[0]` counter (its clock is `localAI[0]`).
             861 => {
-                // `:23431-23448` вЂ” the `Main.myPlayer == this.owner` block:
+                // `:23431-23448` - the `Main.myPlayer == this.owner` block:
                 // the 30-tick pickup grace, then any live player whose
-                // hitbox overlaps picks the stick up (`Kill`). The port has
-                // a single player and the pool's `simulated` gate already
-                // pins the arm to the owner's machine, so the 255-slot scan
-                // folds to the owner test: the `whoAmI != owner` arm is
-                // unreachable and `!(localAI[0] < 30)` is the whole gate.
-                self.local_ai[0] += 1.0;
-                if self.local_ai[0] > 30.0 {
-                    self.local_ai[0] = 30.0;
-                }
-                if self.local_ai[0] >= 30.0 {
-                    if let Some(p) = player {
-                        if !p.dead {
-                            let mine = tr_core::whip::Rect::new(
-                                self.pos.x as i32,
-                                self.pos.y as i32,
-                                self.w as i32,
-                                self.h as i32,
-                            );
-                            let theirs = tr_core::whip::Rect::new(
-                                p.x as i32,
-                                p.y as i32,
-                                crate::player::WIDTH as i32,
-                                p.height as i32,
-                            );
-                            if mine.intersects(theirs) {
-                                self.kill();
+                // hitbox overlaps picks the stick up (`Kill`). The port's
+                // 255-slot scan folds to the explicit owner test (F6): a
+                // foreign owner neither advances the timer nor kills.
+                if self.owner as u8 == local_owner {
+                    self.local_ai[0] += 1.0;
+                    if self.local_ai[0] > 30.0 {
+                        self.local_ai[0] = 30.0;
+                    }
+                    if self.local_ai[0] >= 30.0 {
+                        if let Some(p) = player {
+                            if !p.dead {
+                                let mine = tr_core::whip::Rect::new(
+                                    self.pos.x as i32,
+                                    self.pos.y as i32,
+                                    self.w as i32,
+                                    self.h as i32,
+                                );
+                                let theirs = tr_core::whip::Rect::new(
+                                    p.x as i32,
+                                    p.y as i32,
+                                    crate::player::WIDTH as i32,
+                                    p.height as i32,
+                                );
+                                if mine.intersects(theirs) {
+                                    self.kill();
+                                }
                             }
                         }
                     }
@@ -3465,7 +3466,9 @@ impl Projectile {
             // (`:23578-23588`) is MP-only and skipped. The C# `return`
             // leaves AI() only вЂ” HandleMovement still runs (`:17015`).
             166 => {
-                if self.ai[1] == 1.0 {
+                // `:23568` - the whole town-NPC scan is gated on
+                // `owner == Main.myPlayer` (F5).
+                if self.owner as u8 == local_owner && self.ai[1] == 1.0 {
                     let mine = tr_core::whip::Rect::new(
                         self.pos.x as i32,
                         self.pos.y as i32,
@@ -9659,8 +9662,9 @@ impl Projectile {
         // `:24346-24357`: the 502 Meowmere star's velocity rotation (the
         // d75 part-5 row arms it): `rotation = velocity.ToRotation() + π/2`
         // and `spriteDirection = direction = Sign(velocity.X)` on a non-zero
-        // X; every other kind keeps `rotation += 0.3f * direction` (nothing
-        // in this arm writes `direction` — the Entity default 1 carries it).
+        // X; every other kind keeps `rotation += 0.3f * direction` (the arm
+        // does not write `direction` itself — the pool's post-movement
+        // `AutomaticallyChangesDirection` write owns it).
         if self.kind == MEOWMERE {
             self.rot = self.vel.y.atan2(self.vel.x) + std::f32::consts::FRAC_PI_2;
             if self.vel.x != 0.0 {
@@ -9668,7 +9672,9 @@ impl Projectile {
                 self.sprite_direction = self.direction;
             }
         } else {
-            self.rot += 0.3;
+            // `:24356`: `rotation += 0.3f * (float)base.direction` — the
+            // per-kind direction (F2; the global write keeps it live).
+            self.rot += 0.3 * self.direction as f32;
         }
         // `:24358-24361`: the fall clamp.
         if self.vel.y > 16.0 {
@@ -9789,7 +9795,8 @@ impl Projectile {
             self.ai[1] = 1.0;
             self.wants_sound = Some((2, 8, self.pos.x, self.pos.y, 0.0, 1.0));
         }
-        self.rot += 0.8;
+        // `:25458`: `rotation += (float)base.direction * 0.8f` (F3).
+        self.rot += 0.8 * self.direction as f32;
         self.ai[0] += 1.0;
         if self.ai[0] >= 30.0 {
             if self.ai[0] < 100.0 {
@@ -13397,11 +13404,18 @@ impl Projectile {
         if self.ai_style_is_yoyo() && self.ai[0] != -2.0 {
             if let (Some(line), Some(hand)) = (lookups.fishing_line, owner_hand) {
                 let atlas = (1u32.max(line.width), 1u32.max(line.height));
-                let (cx, cy) = (self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-                let sag = 0.0; // the speed curvature rides the follow-up row
                 // `:27943-27945` — the yoyo string's `pos.Y += gfxOffY`.
                 let hand = (hand.0, hand.1 + owner_gfx_off_y);
-                for seg in crate::yoyo_string::string_segments(hand, (cx, cy), sag) {
+                // D4-#13: the C# walk reads the projectile's top-left and
+                // `width/height` (it derives `Center` and the `h*0.1f` target
+                // itself) plus the velocity for the sag.
+                for seg in crate::yoyo_string::string_segments(
+                    hand,
+                    (self.pos.x, self.pos.y),
+                    self.w,
+                    self.h,
+                    (self.vel.x, self.vel.y),
+                ) {
                     let uv = assets::uv_rect(
                         &line,
                         atlas,
@@ -21194,6 +21208,26 @@ const AI_STYLE_1_RIDERS: [u16; 5] = [
 /// in a later phase or not at all.
 fn uses_wind_physics(ai_style: u8) -> bool {
     matches!(ai_style, 2 | 8 | 24 | 28 | 29)
+}
+
+/// `Projectile.AutomaticallyChangesDirection` (`Projectile.cs:17281-17288`):
+/// after every `HandleMovement` sub-step the `Update` loop rewrites
+/// `direction = sign(velocity.X)` unless the style/state is exempt. The
+/// exemptions: aiStyle 3/7/13 while `ai[0] == 1f`, the styles 65/69/114/123/
+/// 112/67/26/15, the per-kind `manualDirectionChange` flag, and aiStyle 150.
+/// The port's arms that pin their own facing carry the data flag; every other
+/// style takes the central write (the F1 fix — previously only aiStyle 149).
+fn automatically_changes_direction(
+    ai_style: u8,
+    ai0: f32,
+    manual_direction_change: bool,
+) -> bool {
+    let style_one_tick_return = (ai_style == 3 || ai_style == 7 || ai_style == 13) && ai0 == 1.0;
+    let fixed_style = matches!(ai_style, 65 | 69 | 114 | 123 | 112 | 67 | 26 | 15);
+    if style_one_tick_return || fixed_style || manual_direction_change {
+        return false;
+    }
+    ai_style != 150
 }
 
 /// `Terraria.Utilities.LCG32Random` (`Utilities/LCG32Random.cs:5-44`) вЂ” the
@@ -38590,7 +38624,14 @@ impl ProjectilePool {
                         // arm rides inside `ai_style2`'s per-kind ladder.
                         2 => {
                             let wind = self.wind_speed;
-                            self.slots[i].ai_style2(world, npcs, player.as_deref(), rng, wind);
+                            self.slots[i].ai_style2(
+                                world,
+                                npcs,
+                                player.as_deref(),
+                                rng,
+                                wind,
+                                local_owner,
+                            );
                         }
                         // S1-D-4 — `AI()`'s `else if (this.aiStyle == 58)`
                         // (`Projectile.cs:28906-28937`): SantaNK1's present
@@ -42860,13 +42901,19 @@ impl ProjectilePool {
                     if data.ai_style == 149 || data.ai_style == 150 {
                         self.slots[i].old_position = self.slots[i].pos;
                     }
-                    // `AutomaticallyChangesDirection` (`:17281-17288`)
-                    // excludes aiStyle 150 but NOT 149: the ball's
-                    // direction follows `velocity.X`'s sign every
-                    // sub-step (`:17016-17026`, after HandleMovement —
-                    // the golf skip is inside UpdatePosition, so this
-                    // write still runs).
-                    if data.ai_style == 149 {
+                    // `AutomaticallyChangesDirection` (`:17281-17288`) runs
+                    // for every projectile after HandleMovement: the
+                    // `direction = sign(velocity.X)` write (`:17016-17026`)
+                    // unless the style/state is exempt (the 3/7/13 one-tick
+                    // returns, 65/69/114/123/112/67/26/15, the per-kind
+                    // manualDirectionChange flag, and 150). This is the F1
+                    // fix: previously only the 149 golf ball took it, so the
+                    // aiStyle-2/8/18/23 arms read a stale default direction.
+                    if automatically_changes_direction(
+                        data.ai_style,
+                        self.slots[i].ai[0],
+                        data.manual_direction_change,
+                    ) {
                         self.slots[i].direction =
                             if self.slots[i].vel.x < 0.0 { -1 } else { 1 };
                     }
@@ -45069,7 +45116,7 @@ mod s1_e_21h_sound_tests {
                 tile_collide: false,
                 ..Default::default()
             };
-            p.ai_style2(&w, &[], None, &mut tr_core::tile_light::FastRandom::new(0), 0.0);
+            p.ai_style2(&w, &[], None, &mut tr_core::tile_light::FastRandom::new(0), 0.0, 0);
             assert_eq!(
                 p.wants_sound,
                 Some((2, style, 64.0, 64.0, 0.0, 1.0)),
@@ -45077,7 +45124,7 @@ mod s1_e_21h_sound_tests {
             );
             assert_eq!(p.ai[0], 1.0, "kind {kind}: the counter bumped after the cue");
             p.wants_sound = None;
-            p.ai_style2(&w, &[], None, &mut tr_core::tile_light::FastRandom::new(0), 0.0);
+            p.ai_style2(&w, &[], None, &mut tr_core::tile_light::FastRandom::new(0), 0.0, 0);
             assert_eq!(p.wants_sound, None, "kind {kind}: one cue per life");
         }
     }
@@ -61031,6 +61078,27 @@ mod magic_ai_tests {
         );
     }
 
+    /// D4 F1 — `AutomaticallyChangesDirection` (`Projectile.cs:17281-17288`):
+    /// the style/state exemptions, including the per-kind
+    /// `manualDirectionChange` flag from `ProjData`.
+    #[test]
+    fn d4_f1_automatically_changes_direction_matches_the_csharp() {
+        assert!(automatically_changes_direction(1, 0.0, false));
+        assert!(automatically_changes_direction(2, 0.0, false));
+        assert!(automatically_changes_direction(149, 0.0, false));
+        // The aiStyle 3/7/13 one-tick returns only at `ai[0] == 1f`.
+        assert!(!automatically_changes_direction(3, 1.0, false));
+        assert!(automatically_changes_direction(3, 2.0, false));
+        assert!(!automatically_changes_direction(7, 1.0, false));
+        assert!(!automatically_changes_direction(13, 1.0, false));
+        for s in [65u8, 69, 114, 123, 112, 67, 26, 15, 150] {
+            assert!(!automatically_changes_direction(s, 0.0, false), "style {s}");
+        }
+        // manualDirectionChange rows are exempt on an otherwise normal style.
+        assert!(!automatically_changes_direction(159, 0.0, true));
+        assert!(automatically_changes_direction(159, 0.0, false));
+    }
+
     #[test]
     fn test_dw_3_3_the_ported_arrow_arm_stays_wind_free() {
         // The pre-existing deviation: the ported aiStyle-1 arrow arm has no
@@ -70301,7 +70369,7 @@ mod s1_d_4b_8_tests {
 
     /// One arm tick with no player and no NPCs вЂ” the plain-flight shape.
     fn tick(p: &mut Projectile, w: &World, rng: &mut CountingRng) {
-        p.ai_style2(w, &[], None, rng, 0.0);
+        p.ai_style2(w, &[], None, rng, 0.0, 0);
     }
 
     /// The dispatch test: every aiStyle-2 row the pool carries reaches the
@@ -70457,20 +70525,59 @@ mod s1_d_4b_8_tests {
         player.x = 100.0;
         player.y = 100.0;
         let mut p = just(861);
+        p.owner = 0; // the C# `owner == Main.myPlayer` gate (local owner 0)
         p.pos = Vec2::new(100.0, 100.0);
         p.vel = Vec2::new(2.0, 0.0);
         let mut rng = CountingRng::new();
         for _ in 0..29 {
-            p.ai_style2(&w, &[], Some(&player), &mut rng, 0.0);
+            p.ai_style2(&w, &[], Some(&player), &mut rng, 0.0, 0);
             // Keep the stick on the player while it decelerates.
             p.pos = Vec2::new(100.0, 100.0);
             p.vel = Vec2::new(2.0, 0.0);
         }
         assert!(p.active, "the grace period holds");
         assert_eq!(p.local_ai[0], 29.0);
-        p.ai_style2(&w, &[], Some(&player), &mut rng, 0.0);
+        p.ai_style2(&w, &[], Some(&player), &mut rng, 0.0, 0);
         assert!(!p.active, "tick 30 picks the stick up");
         assert_eq!(p.local_ai[0], 30.0, "the cap");
+    }
+
+    /// F5/F6 — the 861/166 `owner == Main.myPlayer` gates fold to
+    /// `local_owner`: a foreign owner neither advances the pickup timer nor
+    /// kills the Rotten Egg on a town NPC. (`Projectile.cs:23431`/`:23568`.)
+    #[test]
+    fn s1_d_4b_8_the_owner_gate_guards_861_and_166() {
+        let w = ground_world();
+        let mut guide = Npc::spawn_guide(&w, 30).expect("the Guide spawns");
+        guide.x = 100.0;
+        guide.y = 100.0;
+        let npcs = [guide];
+        let mut rng = CountingRng::new();
+        // 861: a foreign owner leaves the grace timer at 0.
+        let mut p = just(861);
+        p.pos = Vec2::new(100.0, 100.0);
+        p.vel = Vec2::new(2.0, 0.0);
+        for _ in 0..31 {
+            p.ai_style2(&w, &[], None, &mut rng, 0.0, 1);
+            p.pos = Vec2::new(100.0, 100.0);
+            p.vel = Vec2::new(2.0, 0.0);
+        }
+        assert!(p.active, "a foreign owner does not trigger the pickup");
+        assert_eq!(p.local_ai[0], 0.0, "the timer is owner-gated");
+        // 166: a foreign owner does not run the town-NPC kill.
+        let mut egg = just(SNOWBALL);
+        egg.pos = Vec2::new(104.0, 104.0);
+        egg.ai[1] = 1.0;
+        egg.ai_style2(&w, &npcs, None, &mut rng, 0.0, 1);
+        assert!(egg.active, "a foreign owner's egg survives the NPC");
+        assert_eq!(egg.ai[0], 1.0, "the age counter still runs");
+        // The local owner still kills.
+        let mut egg2 = just(SNOWBALL);
+        egg2.owner = 0;
+        egg2.pos = Vec2::new(104.0, 104.0);
+        egg2.ai[1] = 1.0;
+        egg2.ai_style2(&w, &npcs, None, &mut rng, 0.0, 0);
+        assert!(!egg2.active);
     }
 
     /// `:23240-23244` + `:23632-23649` вЂ” the 304: the spawn latch (alpha 0),
@@ -70518,24 +70625,26 @@ mod s1_d_4b_8_tests {
         guide.y = 100.0;
         let npcs = [guide];
         let mut p = just(SNOWBALL);
+        p.owner = 0; // the C# `owner == Main.myPlayer` gate (local owner 0)
         p.pos = Vec2::new(104.0, 104.0);
         p.ai[1] = 1.0;
         let mut rng = CountingRng::new();
-        p.ai_style2(&w, &npcs, None, &mut rng, 0.0);
+        p.ai_style2(&w, &npcs, None, &mut rng, 0.0, 0);
         assert!(!p.active, "the town-NPC overlap kills the egg");
         assert_eq!(p.ai[0], 0.0, "the return precedes the age counter");
         // The plain snowball (`ai[1] == 0`) passes the same NPC.
         let mut p2 = just(SNOWBALL);
+        p2.owner = 0;
         p2.pos = Vec2::new(104.0, 104.0);
         p2.vel = Vec2::new(4.0, 0.0);
-        p2.ai_style2(&w, &npcs, None, &mut rng, 0.0);
+        p2.ai_style2(&w, &npcs, None, &mut rng, 0.0, 0);
         assert!(p2.active);
         assert_eq!(p2.ai[0], 1.0);
         for _ in 0..18 {
-            p2.ai_style2(&w, &npcs, None, &mut rng, 0.0);
+            p2.ai_style2(&w, &npcs, None, &mut rng, 0.0, 0);
         }
         assert_eq!(p2.vel.y, 0.0, "no gravity before tick 20");
-        p2.ai_style2(&w, &npcs, None, &mut rng, 0.0);
+        p2.ai_style2(&w, &npcs, None, &mut rng, 0.0, 0);
         assert!((p2.vel.y - 0.3).abs() < 1e-6);
         assert!((p2.vel.x - 4.0 * 0.98).abs() < 1e-6);
     }
@@ -70612,7 +70721,7 @@ mod s1_d_4b_8_tests {
         let mut p = just(SHURIKEN);
         p.vel = Vec2::new(0.0, 40.0);
         let mut rng = CountingRng::new();
-        p.ai_style2(&w, &[], None, &mut rng, 2.0);
+        p.ai_style2(&w, &[], None, &mut rng, 2.0, 0);
         assert!((p.vel.x - 0.2).abs() < 1e-6, "the wind head");
         assert_eq!(p.vel.y, 32.0, "the clamp");
     }

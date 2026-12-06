@@ -3827,3 +3827,14 @@ crates/tr-core/src/edit.rs|t.set_paint(paint);|ED-13 - OpenDoor writes the full 
 crates/tr-app/src/world_sim/editing/block_swap.rs|fn play_kill_sounds|ED-14 - the ReplaceTile kill-effects play through the faithful KillTile_PlaySounds dispatcher with the active stream (WorldGen.cs:66427-66448)
 crates/tr-app/src/world_sim/editing/block_swap.rs|stream(crate::app::RngKey::UpdatePlayers)|ED-15 - attempt_fossil_shattering rolls on the active Main.rand (UpdatePlayers) stream, not frame_rng (WorldGen.cs:4445, 63484-63515)
 crates/tr-app/src/world_sim/editing/block_swap.rs|let staff_bonus = super::staff_of_regrowth|ED-16 - ReplaceTile drops read the player staffOfRegrowthBonus instead of a hard-coded false (WorldGen.cs:65686)
+crates/tr-app/src/projectile.rs|fn automatically_changes_direction|w6-proj-rest - D4 F1 AutomaticallyChangesDirection central direction=sign(velocity.X) write
+crates/tr-app/src/projectile/data.rs|pub manual_direction_change: bool|w6-proj-rest - D4 F1 ProjData.manualDirectionChange (the 27 SetDefaults rows)
+crates/tr-app/src/projectile.rs|self.rot += 0.3 * self.direction as f32|w6-proj-rest - D4 F2 aiStyle-8 ball of fire rotation x direction
+crates/tr-app/src/projectile.rs|self.rot += 0.8 * self.direction as f32|w6-proj-rest - D4 F3 aiStyle-18 demon scythe rotation x direction
+crates/tr-app/src/projectile.rs|self.owner as u8 == local_owner && self.ai[1] == 1.0|w6-proj-rest - D4 F5 aiStyle-2 166 snowball Main.myPlayer gate
+crates/tr-app/src/projectile.rs|if self.owner as u8 == local_owner {|w6-proj-rest - D4 F6 aiStyle-2 861 glowstick Main.myPlayer gate
+crates/tr-app/src/projectile_ai_dd2_shots.rs|let dir = p.direction;|w6-proj-rest - D4 #9 706/709 read base.direction
+crates/tr-app/src/projectile_ai_moonlord.rs|as i64) as u8|w6-proj-rest - D4 #10 638 alpha (byte) cast
+crates/tr-app/src/projectile_ai_style86.rs|rng.next_double()|w6-proj-rest - D4 #11 464 RandomVector2 NextDouble
+crates/tr-app/src/yoyo_string.rs|let rgb: [f32; 3] = match string_color_id|w6-proj-rest - D4 #6 string colour floor before the switch
+crates/tr-app/src/yoyo_string.rs|pub fn string_segments(|w6-proj-rest - D4 #13 yoyo string C# walk geometry

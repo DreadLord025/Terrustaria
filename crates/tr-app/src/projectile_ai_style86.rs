@@ -126,9 +126,11 @@ pub(crate) fn ai_ice_mist(p: &mut Projectile, rng: &mut dyn DropRng) -> bool {
     for num706 in 0..6 {
         let _spoke = center(p) + rotate(spinningpoint, num706 as f32 * (PI * 2.0) / 6.0);
         for _ in 0..2 {
-            // RandomVector2(-8,8)/2 — two NextDouble draws (Utils.cs:2433).
-            let _ = rng.next_float();
-            let _ = rng.next_float();
+            // `Utils.RandomVector2` (`Utils.cs:2431-2433`) draws
+            // `NextDouble` twice, not `NextFloat` (D4-#11; the same Sample
+            // step, the values are discarded).
+            let _ = rng.next_double();
+            let _ = rng.next_double();
         }
     }
     false
