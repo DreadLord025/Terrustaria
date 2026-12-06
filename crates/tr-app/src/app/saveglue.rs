@@ -914,12 +914,40 @@ impl App {
             return;
         }
         let Some(map) = self.map.as_ref() else { return };
-        let path = match self.play_player.as_deref() {
-            Some(player) => persist::map_path_for_player(&self.world_path, player),
-            None => persist::map_path(&self.world_path),
-        };
-        if let Err(e) = map::save_map_file(&self.world, &map.tiles, &path) {
-            log::warn!("map save failed: {e}");
+        match self.play_player.as_deref() {
+            Some(player) => {
+                // D4-A1: `InternalSaveMap` (`MapHelper.cs:3033-3038`):
+                // `playerPath[..-4]` (the `.plr` stem folder) +
+                // `ActiveWorldFileData.MapFileName.map`.
+                let folder = player.with_extension("");
+                let name = tr_core::map::map_file_name(
+                    self.world.world_id,
+                    self.world.generator_version,
+                    &self.world.unique_id,
+                );
+                if let Err(e) = std::fs::create_dir_all(&folder) {
+                    log::warn!("map folder create failed: {e}");
+                }
+                let vanilla = folder.join(format!("{name}.map"));
+                if let Err(e) = map::save_map_file(&self.world, &map.tiles, &vanilla) {
+                    log::warn!("map save failed: {e}");
+                }
+                // K5-7: the listing cannot parse the v6 ids from its 8 KiB
+                // header slice, so the world-stem sidecar is also written as
+                // the `has_been_played` carrier (documented port stand-in).
+                let stem = persist::map_path_for_player(&self.world_path, player);
+                if stem != vanilla {
+                    if let Err(e) = map::save_map_file(&self.world, &map.tiles, &stem) {
+                        log::warn!("map save failed: {e}");
+                    }
+                }
+            }
+            // No parked character: keep the port's own sidecar convention.
+            None => {
+                if let Err(e) = map::save_map_file(&self.world, &map.tiles, &persist::map_path(&self.world_path)) {
+                    log::warn!("map save failed: {e}");
+                }
+            }
         }
     }
 
