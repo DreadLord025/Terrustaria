@@ -694,6 +694,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 let count = items[i].count;
                 let prefix = items[i].prefix;
                 let favorite = |idx: usize| app.favorite_slots.contains(&idx);
+                // K1-6: snapshot the grid so the pickup walk can mark the
+                // slots it filled as `Item.newAndShiny` (`GetItemSettings.
+                // MakeNewAndShiny`, `GetItemSettings.cs:47-49`).
+                let before_slots: [(u16, u32); crate::item::INV] =
+                    std::array::from_fn(|i| (inventory[i].kind, inventory[i].count));
                 let mut remaining = crate::item::deposit_pickup(
                     inventory,
                     &mut app.equip.ammo,
@@ -720,6 +725,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         }
                     },
                 );
+                for i in 0..crate::item::INV {
+                    if inventory[i].count > before_slots[i].1
+                        || (inventory[i].count > 0 && inventory[i].kind != before_slots[i].0)
+                    {
+                        app.new_and_shiny[i] = true;
+                    }
+                }
                 // `:39395-39398` — the vault is the LAST resort, after every
                 // inventory pass failed (the old port routed it FIRST).
                 // S1-P-i43 — the fills chime per accepted slot INSIDE the

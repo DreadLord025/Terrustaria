@@ -6055,6 +6055,26 @@ impl App {
                         }
                         _ => {} // the other blocks are the equip lanes'
                     }
+                    // `:414-430` + `:452` — the blocked flag calls
+                    // `ItemSlot.IndicateBlockedSlot(slot)` (K1-23). The port
+                    // keys the pulse map by `(context, local slot)`.
+                    if item.blocked && value.count > 0 {
+                        let key = match slot {
+                            0..=49 => Some((0, slot as i32)),
+                            50..=53 => Some((1, slot as i32 - 50)),
+                            54..=57 => Some((2, slot as i32 - 54)),
+                            s if (player_item_slot::bank_1_0(3)
+                                ..player_item_slot::bank_1_0(3) + 40)
+                                .contains(&s) =>
+                            {
+                                Some((32, (s - player_item_slot::bank_1_0(3)) as i32))
+                            }
+                            _ => None,
+                        };
+                        if let Some((ctx, local)) = key {
+                            self.slot_glow.add_blocked_pulse(ctx, local);
+                        }
+                    }
                     return;
                 }
                 let peer = player_id as u32;

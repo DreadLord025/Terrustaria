@@ -4076,6 +4076,20 @@ impl App {
                                         .map_or(0, |p| p.misc_counter),
                                     disco: self.disco,
                                     global_time: anim_time % 3600.0,
+                                    ess_scale: self.ess_scale,
+                                    g_fade: 255,
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                    potion_delay: player
+                                        .as_ref()
+                                        .map_or(0, |p| p.potion_delay),
+                                    mana_potion_delay: player
+                                        .as_ref()
+                                        .map_or(0, |p| p.mana_potion_delay),
+                                    expert_mode: player
+                                        .as_ref()
+                                        .is_some_and(|p| p.buffs.expert_mode),
                                     ..ui::UiPulse::default()
                                 },
                                 ui_mouse,
@@ -4332,6 +4346,14 @@ impl App {
                                             settings.mouse_border_color,
                                         ),
                                         holding_item: !self.mouse_item.is_air(),
+                                        ess_scale: self.ess_scale,
+                                        g_fade: 255,
+                                        inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                        potion_delay: p.potion_delay,
+                                        mana_potion_delay: p.mana_potion_delay,
+                                        expert_mode: p.buffs.expert_mode,
                                     },
                                 },
                             );
@@ -4530,6 +4552,20 @@ impl App {
                                 // (`Main.cs:20203-20211`, K8-4).
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
+                                ess_scale: self.ess_scale,
+                                g_fade: 255,
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.potion_delay),
+                                mana_potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.mana_potion_delay),
+                                expert_mode: player
+                                    .as_ref()
+                                    .is_some_and(|p| p.buffs.expert_mode),
                             },
                             m_h,
                             self.map_style,
@@ -5065,6 +5101,20 @@ impl App {
                                 // (`Main.cs:20203-20211`, K8-4).
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
+                                ess_scale: self.ess_scale,
+                                g_fade: 255,
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.potion_delay),
+                                mana_potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.mana_potion_delay),
+                                expert_mode: player
+                                    .as_ref()
+                                    .is_some_and(|p| p.buffs.expert_mode),
                             },
                         );
                     }

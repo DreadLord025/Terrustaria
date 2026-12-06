@@ -953,28 +953,30 @@ pub fn draw(
                 let t = crate::registry::get(recipe.create.0)?.tile?;
                 Some((lookups.plain_tex(t)?.uv, 16.0, 16.0))
             });
-        if let Some((uv, w, h)) = icon {
-            // `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2515`, `:2880-2881`) via
-            // `DrawItem_GetColorAndScale` (`:2966-2975`): the icon centres on
-            // `position + value.Size()/2 * inventoryScale` (`:2499`, `:2515`)
-            // — the cell's centre — at `inventoryScale * fit`. The fit runs
-            // only when width OR height exceeds the 32 px sizeLimit, and the
-            // denominator is the height when `Width <= Height`, else the
-            // width (`:2967-2969`). The tint is `DrawSlot`'s lightColor
-            // (`NewCraftingUI.cs:74`), which context 41 multiplies into the
-            // icon (`ItemSlot.cs:2340-2343`).
-            let fit = if w > 32.0 || h > 32.0 {
-                if w <= h { 32.0 / h } else { 32.0 / w }
-            } else {
-                1.0
+        if icon.is_some() {
+            // K2-15 — the shared `DrawItemIcon` pass: the animation frame
+            // (`ItemSlot.cs:2856-2865`), the `GetItemLight` pulse/disco tint
+            // and scale (`:2874/2961-2976`) and the `GetAlpha` chain
+            // (`:2881`). The tint is the slot's `lightColor` (`:2340-2343`).
+            let product = crate::item::ItemSlot {
+                kind: recipe.create.0,
+                name: "",
+                count: 1,
+                prefix: 0,
             };
-            let s = GRID_INVENTORY_SCALE * fit;
-            let (dw, dh) = (w * s, h * s);
-            r.push_ui_sprite(
-                [cell[0] + cell[2] * 0.5 - dw * 0.5, cell[1] + cell[3] * 0.5 - dh * 0.5],
-                [dw, dh],
-                uv,
+            super::slot::draw_item_icon_pulse(
+                r,
+                lookups,
+                &product,
+                (
+                    cell[0] + cell[2] * 0.5,
+                    cell[1] + cell[3] * 0.5,
+                ),
+                GRID_INVENTORY_SCALE,
                 super::crafting_grid::slot_tint(&entry),
+                32.0,
+                1.0,
+                pulse,
             );
         } else {
             // Items without an extracted sprite (the atlas carries only the
@@ -1239,6 +1241,7 @@ fn draw_detail_area(
         cell,
         GRID_INVENTORY_SCALE,
         light,
+        pulse,
     );
     if recipe.create.1 > 1 {
         draw_stack_count(
@@ -1316,7 +1319,7 @@ fn draw_detail_area(
             false,
         );
         let mat_cell = [pos[0], pos[1], 52.0 * scale, 52.0 * scale];
-        draw_recipe_product(r, lookups, req.item, mat_cell, scale, mat_light);
+        draw_recipe_product(r, lookups, req.item, mat_cell, scale, mat_light, pulse);
         // `ItemSlot.Draw`'s context-43 stack text (`ItemSlot.cs:2697-2706`):
         // the authored requirement count lives on `requiredItem[j].stack`.
         if req.stack > 1 {
@@ -1390,12 +1393,13 @@ fn draw_recipe_product(
     cell: [f32; 4],
     scale: f32,
     light: [f32; 4],
+    pulse: super::UiPulse,
 ) {
     let icon = lookups.item_icon(kind).or_else(|| {
         let t = crate::registry::get(kind)?.tile?;
         Some((lookups.plain_tex(t)?.uv, 16.0, 16.0))
     });
-    let Some((uv, w, h)) = icon else {
+    if icon.is_none() {
         r.push_ui_sprite(
             [
                 cell[0] + cell[2] * 0.5 - 16.0,
@@ -1406,26 +1410,28 @@ fn draw_recipe_product(
             [0.5; 4],
         );
         return;
+    }
+    // K2-15 — the shared `DrawItemIcon` pass (animation frame, GetItemLight
+    // pulse/disco + scale, GetAlpha); see `draw_recipe_product`'s grid twin.
+    let product = crate::item::ItemSlot {
+        kind,
+        name: "",
+        count: 1,
+        prefix: 0,
     };
-    let fit = if w > 32.0 || h > 32.0 {
-        if w <= h {
-            32.0 / h
-        } else {
-            32.0 / w
-        }
-    } else {
-        1.0
-    };
-    let s = scale * fit;
-    let (dw, dh) = (w * s, h * s);
-    r.push_ui_sprite(
-        [
-            cell[0] + cell[2] * 0.5 - dw * 0.5,
-            cell[1] + cell[3] * 0.5 - dh * 0.5,
-        ],
-        [dw, dh],
-        uv,
+    super::slot::draw_item_icon_pulse(
+        r,
+        lookups,
+        &product,
+        (
+            cell[0] + cell[2] * 0.5,
+            cell[1] + cell[3] * 0.5,
+        ),
+        scale,
         light,
+        32.0,
+        1.0,
+        pulse,
     );
 }
 

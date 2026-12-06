@@ -1408,6 +1408,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // W4-g56 — `ItemSlot.cs:2155-2158`: the favorited void-vault slot
         // (context 32) swaps to `Inventory_Back19`.
         "Inventory_Back19",
+        // K1-23/K1-5: the blocked-slot pulse (`ItemSlot.cs:2368`) and the
+        // carried-item highlight (`:2397`).
+        "Inventory_Back21",
+        "Inventory_Back22",
+        // K1-13: `TextureAssets.Cd` loads `Images/CoolDown` (`ItemSlot.cs:
+        // 2717-2732`).
+        "CoolDown",
         "Inventory_Back5",
         "Inventory_Back9",
         "Inventory_Back14",
@@ -4398,6 +4405,13 @@ pub struct Lookups {
     pub ui_back18: Option<tr_render::SheetRect>,
     /// `Inventory_Back24`: the selected-recipe grid overlay (`ItemSlot.cs:2371-2374`).
     pub ui_back24: Option<tr_render::SheetRect>,
+    /// `Inventory_Back21`: the blocked-slot pulse frame (K1-23, `:2368`).
+    pub ui_back21: Option<tr_render::SheetRect>,
+    /// `Inventory_Back22`: the carried-item highlight frame (K1-5, `:2397`).
+    pub ui_back22: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Cd` (`Images/CoolDown`): the potion/mana cooldown ring
+    /// and the expert-only marker (K1-13, `:2717-2732`).
+    pub ui_cd: Option<tr_render::SheetRect>,
     /// `UI/PanelBackground`: the panel background 9-slice (`UIPanel.cs:30`).
     pub ui_panel_bg: Option<tr_render::SheetRect>,
     /// `UI/PanelBorder`: the panel border 9-slice (`UIPanel.cs:26`).
@@ -5030,6 +5044,9 @@ impl Lookups {
             torch_biome: atlas.sheet("Extra_211").copied(),
             ui_back18: atlas.sheet("Inventory_Back18").copied(),
             ui_back24: atlas.sheet("Inventory_Back24").copied(),
+            ui_back21: atlas.sheet("Inventory_Back21").copied(),
+            ui_back22: atlas.sheet("Inventory_Back22").copied(),
+            ui_cd: atlas.sheet("CoolDown").copied(),
             ui_panel_bg: atlas.sheet("UI/PanelBackground").copied(),
             ui_panel_border: atlas.sheet("UI/PanelBorder").copied(),
             ui_settings_inputs: atlas.sheet("UI/Settings_Inputs").copied(),

@@ -3418,3 +3418,14 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/ui/slot.rs|fn should_highlight_slot_for_mouse_item|W5-K1-5 - the carried-item Inventory_Back22 slot highlight (ItemSlot.cs:1302-1359, :2376-2398)
+crates/tr-app/src/ui/slot.rs|new_and_shiny|W5-K1-6 - Item.newAndShiny gold Back15 frame gated by Options.HighlightNewItems (ItemSlot.cs:2160-2165)
+crates/tr-app/src/ui/slot.rs|fn draw_item_icon_pulse|W5-K1-10 - the DrawItem_GetColorAndScale/GetItemLight/GetAlpha icon chain (ItemSlot.cs:2874,2961-2976,2881)
+crates/tr-app/src/ui/slot.rs|fn item_animation|W5-K1-11 - Main.itemAnimations DrawAnimationVertical frames (Main.cs:3641-3667; DrawAnimationVertical.cs:41-68)
+crates/tr-app/src/ui/slot.rs|ui_cd|W5-K1-13 - the TextureAssets.Cd potion/mana cooldown ring and expertOnly marker (ItemSlot.cs:2717-2732)
+crates/tr-app/src/ui/glow.rs|fn add_blocked_pulse|W5-K1-23 - the blocked-slot Inventory_Back21 pulse (ItemSlot.cs:555-567,2355-2369)
+crates/tr-app/src/ui/slot.rs|fn get_dim_item_fade|W5-K1-4r - the misc-equip 16-20 GetDimSlotForMouseItem arms (ItemSlot.cs:1389-1406)
+crates/tr-app/src/ui/crafting.rs|draw_item_icon_pulse|W5-K2-15 - the crafting product icon animation/light/GetAlpha pass (ItemSlot.cs:2856-2929)
+crates/tr-app/src/render/entities.rs|hair_set.back_hair_draw|W5-K4-4 - the preview back-hair split: 54-px back strip + 26-px front fringe (PlayerDrawSet.cs:1770-1788)
+crates/tr-app/src/ui/char_creation.rs|hair_set.back_hair_draw|W5-K4-4 - the character-creation preview back-hair split (PlayerDrawSet.cs:1770-1788)
+crates/tr-app/src/assets.rs|CoolDown|W5-K1-13 - TextureAssets.Cd loads Images/CoolDown; Back21/Back22 packed for the new highlight/pulse arms
