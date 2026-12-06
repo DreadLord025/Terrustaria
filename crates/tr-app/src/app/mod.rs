@@ -3210,10 +3210,10 @@ impl App {
         world_sim::liquids::update_liquids(self, dt);
     }
 
-    /// Fixed 60 Hz `WaterfallManager.UpdateFrame` / `FindWaterfalls`, matching the
-    /// original's per-update tick and 30-tick rescan cadence.
-    pub(crate) fn update_waterfalls(&mut self, dt: f32, screen: Vec2) {
-        world_sim::liquids::update_waterfalls(self, dt, screen);
+    /// Fixed 60 Hz `WaterfallManager.UpdateFrame` (the animation counters).
+    /// E6-12: `FindWaterfalls` runs from the draw half (`find_waterfalls_at_draw`).
+    pub(crate) fn update_waterfalls(&mut self, dt: f32) {
+        world_sim::liquids::update_waterfalls(self, dt);
     }
 
     pub(crate) fn update_wiring(&mut self, dt: f32) {

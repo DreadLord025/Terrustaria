@@ -498,6 +498,39 @@ impl TileFilter {
     }
 }
 
+/// `Main.DoDraw_Waterfalls`'s quad pass (`Main.cs:63306-63320`): the buffered
+/// `WaterfallDraw` list into `r`. Shared by the fused `All` path's
+/// non-solid→falls→solid split and the gated `ScreenExtras` direct-screen
+/// block (E6-10).
+fn emit_waterfall_quads(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    anim_time: f32,
+    stats: &mut TileDrawStats,
+    quads: Vec<tr_core::waterfall::WaterfallDraw>,
+) {
+    for d in quads {
+        // `WaterfallManager.DrawWaterfall(int, ...)`'s type-25 arm
+        // (`WaterfallManager.cs:972-980`): the shimmer fall replaces the tint
+        // with the self-luminous base + sparkle pair.
+        if d.texture == 25 {
+            stats.waterfalls +=
+                crate::render::liquids::draw_shimmer_fall(r, lookups, anim_time, &d);
+            continue;
+        }
+        let Some(uv) = lookups.waterfall_uv(d.texture as usize, d.source) else {
+            continue;
+        };
+        r.push_sprite(
+            d.pos,
+            [d.source[2] as f32, d.source[3] as f32],
+            flip_uv(uv, d.flip),
+            d.color,
+        );
+        stats.waterfalls += 1;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Records one draw phase for the order-pinning test (`S1-B-7`) — the
 /// `Main.DoDraw` sequence (`Main.cs:62249-62326`) made assertable.
@@ -875,39 +908,19 @@ pub(crate) fn draw_tiles(
     }
 
     // `Main.DoDraw_Waterfalls`: vanilla draws falls after the non-solid tile pass
-    // and before solid tiles. This renderer keeps one row-major tile pass, so the
-    // falls are emitted here; tile quads drawn later occlude their base, while a
-    // wall behind a fall is drawn over it (documented approximation). The quads
-    // were walked once per frame in the pre-draw phase (`App::frame`), which also
-    // collects their `AddLight` list for the light map — keeping the walk out of
-    // the G6-cached path makes the light feed deterministic per frame index.
-    // S1-G-13 consumers: under a split tile half the falls stay in the
-    // scratch for the direct-screen extras' `DoDraw_Waterfalls` push
-    // (`Main.cs:63306-63320`, between the tile2 and tile composites); the
-    // fused default AND the extras block emit them here (the fused path's
-    // documented approximation keeps them early; the extras block sits at
-    // the C# site).
-    if matches!(tile_filter, TileFilter::All | TileFilter::ScreenExtras) {
-        for d in std::mem::take(&mut scratch.waterfall_quads) {
-            // `WaterfallManager.DrawWaterfall(int, ...)`'s type-25 arm
-            // (`WaterfallManager.cs:972-980`): the shimmer fall replaces the tint
-            // with the self-luminous base + sparkle pair.
-            if d.texture == 25 {
-                stats.waterfalls +=
-                    crate::render::liquids::draw_shimmer_fall(r, lookups, anim_time, &d);
-                continue;
-            }
-            let Some(uv) = lookups.waterfall_uv(d.texture as usize, d.source) else {
-                continue;
-            };
-            r.push_sprite(
-                d.pos,
-                [d.source[2] as f32, d.source[3] as f32],
-                flip_uv(uv, d.flip),
-                d.color,
-            );
-            stats.waterfalls += 1;
-        }
+    // and before solid tiles. E6-10: the fused `All` path emits them between
+    // the cell loops below; this first block is the gated DIRECT-SCREEN extras
+    // half, whose `DoDraw_Waterfalls` site (`Main.cs:63306-63320`) sits before
+    // its behind-tiles NPCs. Under a split tile half the falls stay in the
+    // scratch for that extras push.
+    if tile_filter == TileFilter::ScreenExtras {
+        emit_waterfall_quads(
+            r,
+            lookups,
+            anim_time,
+            stats,
+            std::mem::take(&mut scratch.waterfall_quads),
+        );
     }
 
     // `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
@@ -1103,14 +1116,16 @@ pub(crate) fn draw_tiles(
     // leaf RNG (`EmitTreeLeaves`) the tile halves already rolled. The cell
     // loop runs only for the fused default and the tile-target callbacks.
     let skip_cells = matches!(tile_filter, TileFilter::ScreenExtras | TileFilter::Screen);
-    // R-13: `Main.DrawTiles` runs the non-solid layer, then the solid layer
-    // (`TileDrawing.cs:876-888`; `Main.cs:56957/56982`). The fused pass used
-    // one mixed row-major walk, so a `tileTop < 0` cell could be covered by a
-    // later solid block. Two whole-area passes reproduce the C# order.
-    let layer_passes = if tile_filter == TileFilter::All { 2 } else { 1 };
-    for (ty, pass_solid) in (0..layer_passes)
-        .flat_map(|p| (y0..=y1).map(move |t| (t, p == 1)))
-    {
+    // E6-10: the fused `All` path replays the C# order
+    // `DoDraw_Tiles_NonSolid` → `DoDraw_Waterfalls` → `DoDraw_Tiles_Solid`
+    // (`Main.cs:63280-63295`). The split halves already run in that order
+    // through their own callbacks, so they keep a single pass. Each cell
+    // body still executes exactly once; only the two half-passes' row
+    // order changes to match the C#.
+    let split_solid = tile_filter == TileFilter::All;
+    let solid_passes: &[bool] = if split_solid { &[false, true] } else { &[false] };
+    for &pass_solid in solid_passes {
+    for ty in y0..=y1 {
         if skip_cells {
             break;
         }
@@ -1134,6 +1149,12 @@ pub(crate) fn draw_tiles(
                 let raw_l = light.get(tx, ty);
                 let inactive = tile.flags & tr_core::tile::FLAG_INACTIVE != 0;
                 let active = tile.active();
+                // E6-10: `TileDrawing.Draw(solidLayer)`'s per-cell split
+                // (`TileDrawing.cs:517`, `IsTileDrawLayerSolid != solidLayer`)
+                // for the fused path's two passes.
+                if split_solid && tile_draw_layer_solid(tile.kind) != pass_solid {
+                    continue;
+                }
                 // J1-4 — `DrawSingleTile`'s Spelunker arm (`TileDrawing.cs:
                 // 920-937`). The C# admits EVERY `Main.IsTileSpelunkable`
                 // type (the 49-id `tileSpelunker` table, `Main.cs:9420-9467`,
@@ -2734,6 +2755,19 @@ pub(crate) fn draw_tiles(
         if run_start >= 0 {
             emit_dark_run(r, white, run_start, x1, ty, &mut stats);
         }
+    }
+    // E6-10: between the two fused passes — after the non-solid tiles' sprites
+    // and black coverage, before the solid cells
+    // (`Main.cs:63280` → `:63281` → `:63295`).
+    if split_solid && !pass_solid {
+        emit_waterfall_quads(
+            r,
+            lookups,
+            anim_time,
+            stats,
+            std::mem::take(&mut scratch.waterfall_quads),
+        );
+    }
     }
 
     // S1-G-13 consumers: the layer callbacks (solid/nonSolid halves, the

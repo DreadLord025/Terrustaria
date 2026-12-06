@@ -35,17 +35,17 @@
 //! `TR_RAIN=<intensity>` pins the weather for screenshots; `TR_NO_WEATHER` disables
 //! the scheduler.
 //!
-//! M5-SEED-2: the two lightning micro seeds (`moreLightning`/`noLightning`,
-//! `WorldGen.cs:580-586`) gate the storm-lightning roll that
-//! [`Rain::thunder_step`] performs — `noLightning` alone suppresses it,
-//! `moreLightning` alone doubles its rate and lets rain (not only a storm)
-//! arm it. The gates mirror `WorldGen.SpawnStormLightning`
-//! (`WorldGen.cs:71864-71884`), the port's stand-in for the C#'s damaging
-//! strike roll. Deferred with it: the thunder-bolt projectile arms
-//! (`Projectile.cs:12776`'s `1090` heal/colour pair, `:14823`'s `1091`
-//! colour and `:39871`'s `!Main.moreLightningSeed && Main.noLightningSeed`
-//! skip) — the port spawns no thunder-bolt projectile, so those three arms
-//! have no seam yet.
+//! M5-SEED-2 / E3-10: the two lightning micro seeds
+//! (`moreLightning`/`noLightning`, `WorldGen.cs:580-586`) gate
+//! `WorldGen.SpawnStormLightning` (`WorldGen.cs:71864-71884`), NOT the
+//! ambient `Main.UpdateWeather` chain [`Rain::thunder_step`] ports. That
+//! seed chain's port stand-in lives in `storm_lightning.rs` (not called from
+//! production); the ambient chain is gated only on `Main.IsItStorming` (and
+//! the graveyard arm), per `Main.cs:58782-58833`. Deferred with the separate
+//! chain: the thunder-bolt projectile arms (`Projectile.cs:12776`'s `1090`
+//! heal/colour pair, `:14823`'s `1091` colour and `:39871`'s
+//! `!Main.moreLightningSeed && Main.noLightningSeed` skip) — the port spawns
+//! no thunder-bolt projectile, so those three arms have no seam yet.
 
 use glam::Vec2;
 use tr_core::World;
@@ -166,7 +166,7 @@ pub struct Rain {
 /// The cross-system inputs of the vanilla lightning chain
 /// (`Main.UpdateWeather`, `Main.cs:58784-58829`): the vanilla reads them
 /// from Main statics.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct ThunderInputs {
     /// `Main.IsItStorming` (the Wind sticky flag).
     pub storming: bool,
@@ -192,17 +192,34 @@ pub struct ThunderInputs {
     /// `Main.worldSurface * 16` (`Main.cs:58764`'s `num2`): the strike's y
     /// clamp.
     pub world_surface_px: f32,
-    /// M5-SEED-2: `Main.IsItRaining` — the `SpawnStormLightning` rain gate
-    /// `moreLightning` relaxes (`WorldGen.cs:71872`: `!IsItStorming &&
-    /// (!flag || !IsItRaining)` → return). A classic world never reads it.
-    pub raining: bool,
-    /// M5-SEED-2: `Main.moreLightningSeed` (`WorldGen.cs:580-582`'s
-    /// `SecretSeed.moreLightning.Enabled` write) — the storm-lightning gates
-    /// `:71866-71881`.
-    pub more_lightning: bool,
-    /// M5-SEED-2: `Main.noLightningSeed` (`WorldGen.cs:584-586`) — the
-    /// suppression arm `:71866-71868`.
-    pub no_lightning: bool,
+    /// E3-9: `Main.FlashyEffectsWorld` — the "Thunder Effects" setting. The
+    /// whole `NewLightning` body is gated on it (`Main.cs:58710`).
+    pub flashy_effects_world: bool,
+    /// E3-9: `Main.remixWorld` — the storm-arm else-if appends
+    /// `!Main.remixWorld` (`Main.cs:58782`).
+    pub remix_world: bool,
+}
+
+impl Default for ThunderInputs {
+    fn default() -> Self {
+        // The C# defaults: `FlashyEffectsWorld` true, `remixWorld` false, the
+        // strike cue enabled. Tests that pin the chain start from a classic
+        // world.
+        Self {
+            storming: false,
+            wind_target: 0.0,
+            max_raining: 0.0,
+            atmo: 0.0,
+            above_rock_layer: false,
+            graveyard_intensity: 0.0,
+            shimmer_alpha: 0.0,
+            thunder_skip_sound: false,
+            scene_center: [0.0, 0.0],
+            world_surface_px: 0.0,
+            flashy_effects_world: true,
+            remix_world: false,
+        }
+    }
 }
 
 /// One thunder strike cue (`Main.cs:58747-58766`), produced by
@@ -510,12 +527,12 @@ impl Rain {
         (self.next_u64() >> 40) as f32 / (1u32 << 24) as f32
     }
 
-    /// `Main.NewLightning` (`Main.cs:58708-58733`): the tiered thunder delay,
-    /// the distance copy, and the flash rise/decay rates. `FlashyEffectsWorld`
-    /// is true for the non-drunk worlds the port generates; the shimmer mute
-    /// reads the live `shimmerAlpha`.
-    fn new_lightning(&mut self, shimmer_alpha: f32) {
-        if shimmer_alpha > 0.0 {
+    /// `Main.NewLightning` (`Main.cs:58708-58733`): the whole body is gated
+    /// on `Main.FlashyEffectsWorld && !(Main.shimmerAlpha > 0f)` (E3-9), then
+    /// the tiered thunder delay, the distance copy, and the flash rise/decay
+    /// rates.
+    fn new_lightning(&mut self, flashy_effects_world: bool, shimmer_alpha: f32) {
+        if !flashy_effects_world || shimmer_alpha > 0.0 {
             return;
         }
         self.thunder_delay = if self.range(0, 3) == 0 {
@@ -721,41 +738,24 @@ impl Rain {
             if self.flash < 0.0 {
                 self.flash = 0.0;
             }
-        } else if self.thunder_delay <= 0 && weather.above_rock_layer && weather.atmo >= 1.0 {
-            // M5-SEED-2: the storm-lightning gates of `WorldGen.SpawnStormLightning`
-            // (`WorldGen.cs:71864-71884`), the damaging strike roll the port's
-            // thunder chain stands in for (the port has no thunder-bolt
-            // projectile yet — see the module note). They mirror the C#'s
-            // first three statements:
-            //
-            // - `:71866-71869` — `if (Main.noLightningSeed && !Main.moreLightningSeed)
-            //   return;` suppresses the STORM lightning. The two-set
-            //   combination is NOT suppressed (`flag`, `:71870`, is false),
-            //   so it behaves exactly like a classic world. The graveyard arm
-            //   below is a different chain (`Main.cs:58830-58833`) and carries
-            //   no seed gate in vanilla, so it keeps running.
-            // - `:71872-71874` — `if (!Main.IsItStorming && (!flag || !Main.IsItRaining))
-            //   return;`: the storm arm normally requires `IsItStorming`;
-            //   `moreLightning` alone relaxes it to storming OR raining.
-            // - `:71875-71881` — the base interval (150) is halved under the
-            //   same flag (the port's own chain window, 600/1600, halves the
-            //   same way). The C#'s extra `* Main.cloudAlpha` for a rain
-            //   without a storm has no port input — `ThunderInputs` carries
-            //   no `cloudAlpha`, so the storm case alone is modelled.
-            let more_only = weather.more_lightning && !weather.no_lightning;
-            let storm_gate = !(weather.no_lightning && !weather.more_lightning)
-                && (weather.storming || (more_only && weather.raining));
-            // `:58784-58829`: the storming roll. The tier multipliers shrink
-            // the delay window with heavier rain and stronger wind targets.
-            if storm_gate {
+        } else if self.thunder_delay <= 0
+            && weather.above_rock_layer
+            && weather.atmo >= 1.0
+            && !weather.remix_world
+        {
+            // `Main.cs:58782-58829`: the ambient chain gated ONLY on
+            // `IsItStorming` (plus the graveyard arm). E3-10: the
+            // `noLightning`/`moreLightning` seed gates belong to
+            // `WorldGen.SpawnStormLightning` (`WorldGen.cs:71866-71881`),
+            // a DIFFERENT chain that the port's `storm_lightning.rs`
+            // stand-in models and production does not call. E3-9:
+            // `!Main.remixWorld` sits on the outer else-if (`:58782`).
+            if weather.storming {
+                // `:58784-58829`: the storming roll. The tier multipliers
+                // shrink the delay window with heavier rain and stronger
+                // wind targets.
                 let mut num3 = 600.0f32;
                 let mut num4 = 1600.0f32;
-                // `:71875-71881`: `num = (int)((float)num / num2)` with
-                // `num2 = 2f` — the moreLightning world strikes twice as often.
-                if more_only {
-                    num3 *= 0.5;
-                    num4 *= 0.5;
-                }
                 if weather.max_raining > 0.8 {
                     num3 *= 0.6;
                     num4 *= 0.8;
@@ -784,11 +784,11 @@ impl Rain {
                     * ((1.0 - weather.max_raining + 1.0) / 2.0)
                     * ((1.0 - weather.wind_target + 1.0) / 2.0);
                 if self.range(0, num5.max(1.0) as u32) == 0 {
-                    self.new_lightning(weather.shimmer_alpha);
+                    self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
                 }
             } else if weather.graveyard_intensity >= 0.9 && self.range(0, 120) == 0 {
                 // `:58830-58833`: the graveyard lightning.
-                self.new_lightning(weather.shimmer_alpha);
+                self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
             }
         }
         strike
@@ -2421,13 +2421,12 @@ mod tests {
         assert_eq!(rain.thunder_step(weather, &|_| false), None);
     }
 
-    // M5-SEED-2: the `moreLightning` / `noLightning` micro seeds
-    // (`WorldGen.cs:580-586`) gate the storm-lightning roll — the port's
-    // `WorldGen.SpawnStormLightning` stand-in (`WorldGen.cs:71864-71884`):
-    // `noLightning` alone suppresses it, `moreLightning` alone doubles its
-    // rate and lets rain (not only a storm) arm it.
+    // E3-9/E3-10: the ambient `Main.UpdateWeather` chain is gated ONLY on
+    // `Main.IsItStorming` (`Main.cs:58782-58833`); the `noLightning` /
+    // `moreLightning` seeds belong to `WorldGen.SpawnStormLightning`, and
+    // `FlashyEffectsWorld` / `!remixWorld` gate the chain.
     #[test]
-    fn the_lightning_micro_seeds_gate_the_storm_roll() {
+    fn e3_9_e3_10_the_ambient_lightning_reads_flashy_and_remix_not_seeds() {
         // The chain's arming inputs: `Main.atmo == 1` (the surface band) and
         // a tile centre above the rock layer, with no pending thunder delay.
         // Every case is counted, not sampled: one arm = the flash's rising
@@ -2452,85 +2451,75 @@ mod tests {
             }
             n
         };
-        // The classic storm arms (the base rate), `noLightning` alone never
-        // does, and the two-set combination replays the classic exactly.
         let base = arms(41, storm);
         assert!(base > 0, "the classic storm roll armed");
+        // `:58710`: the "Thunder Effects" off arm suppresses `NewLightning`.
         assert_eq!(
             arms(
                 41,
                 ThunderInputs {
-                    no_lightning: true,
+                    flashy_effects_world: false,
                     ..storm
                 }
             ),
             0,
-            "noLightning suppresses the storm"
+            "FlashyEffectsWorld off suppresses the chain"
         );
+        // The shimmer mute (`:58710`'s `!(shimmerAlpha > 0f)`).
         assert_eq!(
             arms(
                 41,
                 ThunderInputs {
-                    no_lightning: true,
-                    more_lightning: true,
+                    shimmer_alpha: 0.5,
                     ..storm
                 }
             ),
-            base,
-            "both-set replays the classic"
+            0,
+            "shimmer mutes NewLightning"
         );
-        // `moreLightning` alone relaxes the gate to storming OR raining, and
-        // halves the window (`:71875-71881`): the rain-only input a classic
-        // world ignores now arms, and the storm arms roughly twice as often.
-        let rain_only = ThunderInputs {
-            storming: false,
-            raining: true,
-            atmo: 1.0,
-            above_rock_layer: true,
-            graveyard_intensity: 0.0,
-            ..Default::default()
-        };
-        assert_eq!(arms(41, rain_only), 0, "rain alone never storms");
-        let boosted = arms(
-            41,
-            ThunderInputs {
-                more_lightning: true,
-                ..rain_only
-            },
+        // `:58782`: the whole else-if is `&& !Main.remixWorld`.
+        assert_eq!(
+            arms(
+                41,
+                ThunderInputs {
+                    remix_world: true,
+                    ..storm
+                }
+            ),
+            0,
+            "remix worlds carry no ambient lightning"
         );
-        assert!(boosted > 0, "moreLightning storms in the rain");
-        let boosted_storm = arms(
-            41,
-            ThunderInputs {
-                more_lightning: true,
-                ..storm
-            },
-        );
-        assert!(
-            boosted_storm > base,
-            "the halved window strikes more often: base {base}, storm {boosted_storm}"
-        );
-        // The graveyard arm is a different chain (`Main.cs:58830-58833`) and
-        // carries no seed gate in vanilla, so `noLightning` must leave it
-        // armed — the suppression applies to the storm roll only.
+        // The graveyard arm rides the same outer gate and is seed-free.
         let graveyard = ThunderInputs {
             storming: false,
-            raining: true,
             atmo: 1.0,
             above_rock_layer: true,
             graveyard_intensity: 1.0,
             ..Default::default()
         };
         assert!(arms(41, graveyard) > 0, "the graveyard chain arms");
-        assert!(
+        assert_eq!(
             arms(
                 41,
                 ThunderInputs {
-                    no_lightning: true,
+                    remix_world: true,
                     ..graveyard
                 }
-            ) > 0,
-            "noLightning leaves the graveyard chain alone"
+            ),
+            0,
+            "remix suppresses the graveyard arm too"
+        );
+        // E3-10: rain alone (no storm) never arms the ambient chain.
+        assert_eq!(
+            arms(
+                41,
+                ThunderInputs {
+                    storming: false,
+                    ..storm
+                }
+            ),
+            0,
+            "rain without a storm does not arm the ambient chain"
         );
     }
 

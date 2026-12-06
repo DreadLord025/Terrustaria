@@ -960,8 +960,11 @@ world; loaded `.wld` files expose their own liquids.
 ### Waterfall overlay
 
 `tr-core/src/waterfall/` ports `Terraria.WaterfallManager`; `world_sim/liquids.rs`
-runs it on the 60 Hz clock and `render/tiles.rs` emits the quads between the
-non-solid and solid tile passes (`Main.DoDraw_Waterfalls`).
+ticks the animation counters on the 60 Hz clock, the draw half runs
+`FindWaterfalls` after the draw-time camera update (E6-12), and
+`render/tiles.rs` emits the quads between the non-solid and solid tile passes
+(`Main.DoDraw_Waterfalls`, E6-10). The scan/draw budgets read the live
+`Main.gfxQuality` (E6-11).
 
 - `FindWaterfalls` keeps the 30-tick cadence (`findWaterfallCount < 30 && !forced`), the
   `waterfallDist = (int)(75 * gfxQuality) + 25` scan rectangle around the view, the
@@ -37697,7 +37700,8 @@ pre-world cluster (weather/rain/scene_state/windy_day/ambience) keeps its
 in-world-branch placement вЂ” moving it to the C#'s pre-`DoUpdateInWorld` slots
 (`Main.cs:17146-17231`) is a behaviour change owed to research/39 seed #2's
 data-driven tick plan; the duplicated `update_camera_at_draw` pair
-(S1-B-4) survives verbatim inside `draw_half_pre_snapshots`; the inline
+(S1-B-4) is CLOSED (E6-7): `draw_half_pre_snapshots` now runs the C# single
+call (`Main.cs:61832`), so the lerp/decay rate no longer doubles; the inline
 1600Г—900 `screen` fallback stays distinct from `App::screen_size()`; the
 dust+minecart and time+event fusions stay as landed. The split is proven
 pixel-transparent: `TR_SEED=1 TR_SHOT TR_CAM=400,300 TR_DAY=0.5` pairs are

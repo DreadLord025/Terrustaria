@@ -11,8 +11,8 @@
 //!   convention — vanilla rolls `Main.rand`, one shared stream); since S1-E-1
 //!   phase 2 the spawn goes through the shared `DustPool` (`App.dust`) and
 //!   the pool's own rolls ride this same stream via `SplitmixRand`;
-//! * `Main.gfxQuality` is pinned to its no-pressure value (1.0): the emit
-//!   budget and the pool's off-screen cull/deaths bound the population;
+//! * `Main.gfxQuality` is passed in live (`Main.cs:17056-17101`): the emit
+//!   budget scales with `gfxQuality * 0.5 + 0.5` (`Sandstorm.cs:163`);
 //! * the budget subtracts the live type-268 slots (`Sandstorm.cs:166`'s
 //!   `Dust.SandStormCount` consumer) until E-3's shared head feeds
 //!   `pool.sand_storm_count`;
@@ -30,8 +30,10 @@ use crate::assets;
 use crate::rain::light_at;
 use tr_core::lighting::LightMap;
 
-/// `Main.maxScreenW` — the width the spawn density normalises to.
-const MAX_SCREEN_W: f32 = 1920.0;
+/// `Main.maxScreenW` (`Main.cs:3706-3713`): `GraphicsProfile.HiDef` sets
+/// 4096 (the PC default), so the spawn density normalises to 4096, matching
+/// `snow.rs`'s constant. E3-6: the old 1920 doubled the budget on HiDef.
+const MAX_SCREEN_W: f32 = 4096.0;
 
 pub struct Sand {
     rng: u64,
@@ -81,6 +83,7 @@ impl Sand {
         severity: f32,
         show_visuals: bool,
         wind_speed_current: f32,
+        gfx_quality: f32,
         ctx: &SpawnCtx,
         world: &World,
         pool: &mut DustPool,
@@ -104,14 +107,16 @@ impl Sand {
         let num4 = 2000.0 / desert_sand as f32;
         let num5 = (3.0 / num4).clamp(0.77, 1.0);
         let num6 = num4 as i32;
-        // `:159-166`: the budget — `gfxQuality` pinned 1.0, and the C# line
-        // subtracts `Dust.SandStormCount` (the live 268 population, which the
-        // pool's slots hold until E-3's shared head maintains the static).
+        // `:159-166`: the budget — `num7 = (int)(1000 * screenWidth /
+        // maxScreenW)` (the C# truncates to int, E3-6), `gfxQuality` live,
+        // and the C# line subtracts `Dust.SandStormCount` (the live 268
+        // population, which the pool's slots hold until E-3's shared head
+        // maintains the static).
         let screen = ctx.screen_size;
-        let num7 = 1000.0 * (screen.x / MAX_SCREEN_W);
+        let num7 = (1000.0 * (screen.x / MAX_SCREEN_W)) as i32 as f32;
         let num8 = 20.0 * severity;
-        let mut num9 =
-            num7 * (0.5 + 0.5) + num7 * 0.1 - crate::minecart::live_type(pool, 268) as f32;
+        let mut num9 = num7 * (gfx_quality * 0.5 + 0.5) + num7 * 0.1
+            - crate::minecart::live_type(pool, 268) as f32;
         if num9 <= 0.0 {
             return;
         }
@@ -149,7 +154,6 @@ impl Sand {
         // `Main.screenPosition` — the world px of the screen's top-left; the
         // spawn positions are pre-offset UI px, scaled into the world view.
         let screen_pos = ctx.screen_position;
-        let px = tr_core::TILE_PX;
 
         let mut attempts = 0;
         while (attempts as f32) < num8 {
@@ -175,10 +179,15 @@ impl Sand {
             // zoom 1 the two spaces coincide; the stand-in's `/ zoom` scaling
             // retires with the pool migration).
             let mut pos = screen_pos + pos;
-            // `:211-215`: the wall gate — no sand behind walls (and none
-            // outside the world, where `tile` reads nothing).
-            let tx = (pos.x / px).floor() as i32;
-            let ty = (pos.y / px).floor() as i32;
+            // `:211-215`: the wall gate — no sand behind walls; E3-11: the
+            // C# `(int)position.X / 16` truncates toward zero (Rust's i32
+            // division does too; the old `floor` differed below x=0) and
+            // `WorldGen.InWorld(..., fluff: 10)` rejects the 10-tile border.
+            let tx = (pos.x as i32) / 16;
+            let ty = (pos.y as i32) / 16;
+            if tx < 10 || ty < 10 || tx >= world.width - 10 || ty >= world.height - 10 {
+                continue;
+            }
             let Some(t) = world.tile(tx, ty) else {
                 continue;
             };
@@ -438,7 +447,7 @@ mod tests {
         world: &World,
         severity: f32,
     ) {
-        sand.emit_dust(metrics, severity, true, 1.0, &sand_ctx(), world, pool);
+        sand.emit_dust(metrics, severity, true, 1.0, 1.0, &sand_ctx(), world, pool);
     }
 
     fn live_268(pool: &DustPool) -> usize {
@@ -452,12 +461,12 @@ mod tests {
         let m = metrics_with(&[], 500);
         let mut s = Sand::new(7);
         let mut pool = DustPool::new();
-        s.emit_dust(&m, 1.0, false, 1.0, &sand_ctx(), &w, &mut pool);
+        s.emit_dust(&m, 1.0, false, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "visuals off — no dust");
-        s.emit_dust(&m, 1.0, true, 0.005, &sand_ctx(), &w, &mut pool);
+        s.emit_dust(&m, 1.0, true, 0.005, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "dead calm — no dust");
         let thin = metrics_with(&[], 99);
-        s.emit_dust(&thin, 1.0, true, 1.0, &sand_ctx(), &w, &mut pool);
+        s.emit_dust(&thin, 1.0, true, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "under 100 sand tiles — no dust");
     }
 
@@ -470,7 +479,7 @@ mod tests {
         let mut s = Sand::new(7);
         let mut pool = DustPool::new();
         emit(&mut s, &mut pool, &m, &w, 1.0);
-        let budget = 1000.0 * (SCREEN.x / 1920.0) * 1.1;
+        let budget = ((1000.0 * (SCREEN.x / 4096.0)) as i32) as f32 * 1.1;
         assert!(live_268(&pool) > 0, "the storm throws sand");
         assert!(
             (live_268(&pool) as f32) <= budget,
@@ -491,7 +500,7 @@ mod tests {
         let mut s = Sand::new(7);
         let mut pool = DustPool::new();
         // Fill every slot the budget could spend: `num9` goes ≤ 0.
-        let budget = (1000.0 * (SCREEN.x / 1920.0) * 1.1).ceil() as usize;
+        let budget = (((1000.0 * (SCREEN.x / 4096.0)) as i32) as f32 * 1.1).ceil() as usize;
         for i in 0..budget {
             let d = pool.slot_mut(i);
             d.active = true;
@@ -762,7 +771,7 @@ mod tests {
                 game_paused: paused,
                 ..sand_ctx()
             };
-            s.emit_dust(&m, 1.0, true, 1.0, &ctx, &w, &mut pool);
+            s.emit_dust(&m, 1.0, true, 1.0, 1.0, &ctx, &w, &mut pool);
             assert_eq!(live_268(&pool), 0, "the ctx gate refused the emit");
             assert!(!pool.slot(DUST_SENTINEL).active, "the sentinel stays dead");
         }
@@ -787,7 +796,7 @@ mod tests {
         for wind in [0.6_f32, -0.6] {
             let mut s = Sand::new(11);
             let mut pool = DustPool::new();
-            s.emit_dust(&m, severity, true, wind, &sand_ctx(), &w, &mut pool);
+            s.emit_dust(&m, severity, true, wind, 1.0, &sand_ctx(), &w, &mut pool);
             let n = live_268(&pool);
             assert!(n > 0, "the storm threw sand at wind {wind}");
             let num3 = wind.signum() * (0.9 + 0.1 * wind.abs());
@@ -810,7 +819,7 @@ mod tests {
         // Dead calm: the :153 gate refuses every spawn.
         let mut s = Sand::new(11);
         let mut pool = DustPool::new();
-        s.emit_dust(&m, severity, true, 0.005, &sand_ctx(), &w, &mut pool);
+        s.emit_dust(&m, severity, true, 0.005, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "dead calm throws no debris");
     }
 
@@ -836,7 +845,7 @@ mod tests {
             let mut s = Sand::new(seed);
             let start = s.rng;
             let mut pool = DustPool::new();
-            s.emit_dust(&m, 0.025, true, 1.0, &sand_ctx(), &w, &mut pool);
+            s.emit_dust(&m, 0.025, true, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
             // Count the steps: replay the splitmix from `start` to the
             // advanced state.
             let mut twin = start;

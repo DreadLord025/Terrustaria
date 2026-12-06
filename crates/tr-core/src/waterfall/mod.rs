@@ -21,11 +21,6 @@ pub const MAX_TYPES: usize = 28;
 /// `WaterfallManager.maxWaterfallCountDefault`.
 const MAX_WATERFALL_COUNT_DEFAULT: usize = 1000;
 
-/// `Main.gfxQuality`: the original adapts this to the frame rate. A fixed 1.0
-/// uses the full waterfall distance (100 tiles) and count (1000), which is what
-/// a machine holding 60 FPS converges to.
-const GFX_QUALITY: f32 = 1.0;
-
 #[derive(Clone, Copy, Default, Debug)]
 struct Waterfall {
     x: i32,
@@ -124,6 +119,14 @@ pub struct WaterfallManager {
     quality_max: usize,
     current_max: usize,
     waterfall_dist: i32,
+    /// `WaterfallManager.maxWaterfallCount` (`WaterfallManager.cs:81-85`):
+    /// `preferences.Get("WaterfallDrawLimit", 1000)`. The setting UI is not
+    /// ported, so it stays at the vanilla default; the field keeps the
+    /// formula structural for a future settings seam.
+    max_waterfall_count: usize,
+    /// `Main.gfxQuality` (`WaterfallManager.cs:116-117`/`:952`), fed live by
+    /// the app's `gfx_quality` pass (E6-11). 1.0 = the full distance/count.
+    gfx_quality: f32,
     find_waterfall_count: i32,
     /// Bumped when a rescan changes the list, for the G6 world-range cache.
     list_revision: u64,
@@ -179,7 +182,9 @@ impl WaterfallManager {
             waterfalls: vec![Waterfall::default(); MAX_WATERFALL_COUNT_DEFAULT],
             quality_max: MAX_WATERFALL_COUNT_DEFAULT,
             current_max: 0,
-            waterfall_dist: (75.0 * GFX_QUALITY) as i32 + 25,
+            waterfall_dist: (75.0 * 1.0) as i32 + 25,
+            max_waterfall_count: MAX_WATERFALL_COUNT_DEFAULT,
+            gfx_quality: 1.0,
             // The original increments before testing `< 30`; starting at 29 makes
             // the first update perform the initial scan (the load-time forced scan).
             find_waterfall_count: 29,
@@ -353,8 +358,8 @@ impl WaterfallManager {
         }
         self.find_waterfall_count = 0;
 
-        self.waterfall_dist = (75.0 * GFX_QUALITY) as i32 + 25;
-        self.quality_max = (MAX_WATERFALL_COUNT_DEFAULT as f32 * GFX_QUALITY) as usize;
+        self.waterfall_dist = (75.0 * self.gfx_quality) as i32 + 25;
+        self.quality_max = (self.max_waterfall_count as f32 * self.gfx_quality) as usize;
         let mut current = 0usize;
         let mut next: Vec<Waterfall> = Vec::with_capacity(self.quality_max.min(64));
 
@@ -464,6 +469,13 @@ impl WaterfallManager {
     /// `LightParams::draw_invisible_walls` (`Main.cs:58023-58030`).
     pub fn set_show_invisible(&mut self, show: bool) {
         self.show_invisible_blocks_and_walls = show;
+    }
+
+    /// `Main.gfxQuality` (`Main.cs:953`) for the waterfall budgets
+    /// (`WaterfallManager.cs:116-117`/`:952`, E6-11): the app feeds its
+    /// live `gfx_quality.quality` before each scan/draw.
+    pub fn set_gfx_quality(&mut self, quality: f32) {
+        self.gfx_quality = quality.clamp(0.0, 1.0);
     }
 
     /// `WaterfallManager.Draw` (`WaterfallManager.cs:1118-1174`): resets

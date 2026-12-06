@@ -610,11 +610,31 @@ pub(crate) fn spawn_recall(app: &mut App) {
     }
     // `:37676` StartCameraTransitionForPlayerTeleport(oldPos, 0.1, 0) — the
     // Spawn lerp (delay 0, NOT the Teleport style-1 potion-recall 10).
-    let mut state = std::mem::take(&mut app.camera_state);
-    crate::world_sim::camera::start_camera_transition_for_player_teleport(
-        &mut state, old_pos, 0.1, 0,
-    );
-    app.camera_state = state;
+    // E6-8: the live pan is folded/cleared and the BlackFadeDist gate decides
+    // lerp vs snap.
+    {
+        let player_position = Vec2::new(p.x, p.y);
+        let player_bottom = Vec2::new(
+            p.x + crate::player::WIDTH as f32 * 0.5,
+            p.y + crate::player::HEIGHT as f32,
+        );
+        let bfd = crate::world_sim::camera::black_fade_dist(app);
+        let mut state = std::mem::take(&mut app.camera_state);
+        let mut camera = app.camera;
+        crate::world_sim::camera::start_camera_transition_for_player_teleport(
+            &mut state,
+            &mut camera,
+            old_pos,
+            player_position,
+            player_bottom,
+            p.gfx_off_y,
+            bfd,
+            0.1,
+            0,
+        );
+        app.camera = camera;
+        app.camera_state = state;
+    }
     // `:37677` UpdateBiomesIfMovedEnoughForBlackFade — the black fade is M6
     // cinematics (dropped). The unported Spawn tails are cited in the module doc.
     // `:37569` Main.instantBGTransitionCounter = 10 (the local-player Spawn

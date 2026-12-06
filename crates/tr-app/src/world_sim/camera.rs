@@ -50,6 +50,13 @@ pub(crate) struct CameraState {
     pub current_pan: Vec2,
     pub camera_x: f32,
     pub camera_y: f32,
+    /// `Main._panControlKeyAvailable` (`Main.cs:62752`): the
+    /// `Utils.JustBecameTrue(Main.mouseRight, ...)` edge latch. The C# keeps
+    /// it static; the single-player port keeps it on the camera state.
+    pub pan_control_key_available: bool,
+    /// `Player.hasClickPanOn` (`Player.cs:2854`): the Click-mode pan toggle.
+    /// Single-player, so the camera state is the port seam.
+    pub has_click_pan_on: bool,
 }
 
 impl CameraState {
@@ -61,13 +68,133 @@ impl CameraState {
     }
 }
 
+/// `Main.BlackFadeDist` (`Main.cs:3031`): `Camera.UnscaledSize.Length()/2 +
+/// 100`.
+pub(crate) fn black_fade_dist(app: &App) -> f32 {
+    let (sw, sh) = screen_size(app);
+    (sw * sw + sh * sh).sqrt() / 2.0 + 100.0
+}
+
+/// `Player.GetPanControlValues` (`Player.cs:6273-6295`): the scope/binocular
+/// pan factors. The port's `Player.scope` (the scope item's zoom state) is not
+/// ported, so the binoculars' 0.8 arm folds to its 2/3 value and the plain
+/// scoped 0.5 arm is absent; the held-item arms are verbatim.
+fn pan_control_values(player: &crate::player::Player) -> (f32, bool) {
+    let mut pan_factor = -1.0f32;
+    let mut needs_mouse_right = true;
+    // `HeldItem.type == 1254` (Sniper Rifle, scoped) → 2/3.
+    if player.held_item_kind == 1254 {
+        pan_factor = 2.0 / 3.0;
+    }
+    // `HeldItem.type == 1299` (Binoculars) → 2/3, no RMB.
+    if player.held_item_kind == 1299 {
+        pan_factor = 2.0 / 3.0;
+        needs_mouse_right = false;
+    }
+    (pan_factor, needs_mouse_right)
+}
+
+/// `Player.CanTogglePanControlModeWithInteract` (`Player.cs:6250-6271`): the
+/// no-gamepad half. `PlayerInput.GrappleAndInteractAreShared` /
+/// `GrappleInstructionOccupied` have no ported consumer yet, so the final
+/// guard is open (the default `PanControl_Keyboard` is `Hold`, which the C#
+/// also admits).
+fn can_toggle_pan_control_mode(player: &crate::player::Player) -> bool {
+    let (pan_factor, _) = pan_control_values(player);
+    pan_factor > 0.0
+}
+
+/// `Main.GetPlayerControlledCameraPan` (`Main.cs:62748-62823`), the desktop
+/// arms. The port has no gamepad input (`PlayerInput.UsingGamepad == false`),
+/// so the gamepad block (thumbstick/smart-cursor, `maxPanSpeed = 48`) folds
+/// away; the Click-mode toggle cue (12) is the only cosmetic omission.
+fn get_player_controlled_camera_pan(
+    app: &App,
+    state: &mut CameraState,
+    target_pan: &mut Vec2,
+    max_pan_speed: &mut f32,
+) -> bool {
+    let Some(player) = app.player.as_ref() else {
+        return false;
+    };
+    // `Utils.JustBecameTrue(Main.mouseRight, ref _panControlKeyAvailable)`.
+    let just_became_true = app.place_down && !state.pan_control_key_available;
+    state.pan_control_key_available = app.place_down;
+    if player.dead {
+        return false;
+    }
+    // `(noThrow > 0 || lastMouseInterface) && CurrentPan == Zero`.
+    if (app.no_throw > 0 || app.last_mouse_interface) && state.current_pan == Vec2::ZERO {
+        return false;
+    }
+    let mode = app
+        .ingame_options
+        .controls
+        .registry
+        .current()
+        .pan_control_keyboard;
+    if mode != crate::input_profiles::ButtonControlMode::Click {
+        state.has_click_pan_on = false;
+    }
+    if player.mount.is_active() && crate::mount::dont_hold_items(player.mount.kind()) {
+        return false;
+    }
+    let (pan_factor, mut needs_mouse_right) = pan_control_values(player);
+    if pan_factor <= 0.0 {
+        return false;
+    }
+    if mode == crate::input_profiles::ButtonControlMode::OffAlways && needs_mouse_right {
+        return false;
+    }
+    if mode == crate::input_profiles::ButtonControlMode::Hold
+        && !app.place_down
+        && needs_mouse_right
+    {
+        return false;
+    }
+    let (sw, sh) = screen_size(app);
+    // `new Vector2(Clamp(mouseX, 0, screenWidth), Clamp(mouseY, 0,
+    // screenHeight)) / Camera.UnscaledSize * 2 - Vector2.One`.
+    let vector = Vec2::new(
+        app.mouse_pos.x.clamp(0.0, sw),
+        app.mouse_pos.y.clamp(0.0, sh),
+    ) / Vec2::new(sw.max(1.0), sh.max(1.0))
+        * 2.0
+        - Vec2::ONE;
+    if mode == crate::input_profiles::ButtonControlMode::OnAlways {
+        needs_mouse_right = false;
+    }
+    let mut mouse_right = app.place_down;
+    if mode == crate::input_profiles::ButtonControlMode::Click {
+        mouse_right = false;
+    }
+    // `:62796-62800`: the Click-mode toggle (`CanTogglePanControlModeWithInteract`
+    // && the just-pressed edge). The cue-12 play is left to the audio lane.
+    if mode == crate::input_profiles::ButtonControlMode::Click
+        && can_toggle_pan_control_mode(player)
+        && just_became_true
+    {
+        state.has_click_pan_on = !state.has_click_pan_on;
+    }
+    if state.has_click_pan_on {
+        needs_mouse_right = false;
+    }
+    if (needs_mouse_right && !mouse_right) || app.inventory[app.selected].kind == 58 {
+        return false;
+    }
+    // `targetPan = vector * Camera.ScaledSize / 2 * panFactor`;
+    // `ScaledSize = UnscaledSize` at the port's zoom frame (`screen/zoom`).
+    *target_pan = vector * Vec2::new(sw, sh) / app.zoom * 0.5 * pan_factor;
+    *max_pan_speed = 36.0;
+    true
+}
+
 /// `Main.UpdateCameraPan` (`Main.cs:62673-62717`, the update tail
 /// `:17814`): the NaN guards, then the pan walks toward its target — the
-/// C#'s tracking sources (the spectate/drone/golf cameras, `:62722-62745`)
-/// have no ported consumers, so the target stays `Vector2.Zero` with the
-/// plain 36 px/tick speed (`:62684`). The `BlackFadeDist` snap arm
-/// (`:62706-62711`) keeps its distance gate; the black fade itself is the
-/// M6 cinematics scope.
+/// tracking sources (spectate/drone/golf) have no ported consumers; E6-9
+/// ports `GetPlayerControlledCameraPan` (hold RMB / Click-mode pan) and
+/// leaves `maxPanSpeed` 36 desktop / 48 gamepad. The `BlackFadeDist` snap
+/// arm (`:62706-62711`) uses the same distance the teleport transition reads.
 pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
     if state.current_pan.x.is_nan() {
         state.current_pan.x = 0.0;
@@ -75,13 +202,11 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
     if state.current_pan.y.is_nan() {
         state.current_pan.y = 0.0;
     }
-    let target_pan = Vec2::ZERO;
-    let max_pan_speed = 36.0;
+    let mut target_pan = Vec2::ZERO;
+    let mut max_pan_speed = 36.0;
+    let _ = get_player_controlled_camera_pan(app, state, &mut target_pan, &mut max_pan_speed);
     // `:62706-62714`: the fade-distance snap, else `MoveTowards`.
-    let black_fade_dist = {
-        let (sw, sh) = screen_size(app);
-        ((sw * sw + sh * sh).sqrt()) / 2.0 + 100.0
-    };
+    let black_fade_dist = black_fade_dist(app);
     if state.current_pan.distance(target_pan) >= black_fade_dist {
         state.current_pan = target_pan;
     } else {
@@ -210,19 +335,38 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
     app.camera = screen;
 }
 
-/// `Main.StartCameraTransitionForPlayerTeleport`
-/// (`Main.cs:62572-62588`, the C# call site `Player.cs:37463` —
-/// `Player.Teleport`, the potion-recall `lerpSpeedupDelay = 10`): the
-/// tracking-arm's pan compensation has no ported tracking consumers, so the
-/// port runs the distance gate and the lerp set.
+/// `Main.StartCameraTransitionForPlayerTeleport` (`Main.cs:62572-62588`,
+/// the C# call site `Player.cs:37463` — `Player.Teleport`, the potion-recall
+/// `lerpSpeedupDelay = 10`): the tracking-arm's pan compensation has no
+/// ported tracking consumers, so the live pan is folded into the old position
+/// and cleared. Under `BlackFadeDist` the lerp is armed; beyond it the
+/// vanilla runs `BlackFadeCameraTeleport` (M6 cinematics, unported) and
+/// snaps to `PlayerFocusedScreenPosition`, which is the fallback here.
 pub(crate) fn start_camera_transition_for_player_teleport(
     state: &mut CameraState,
+    camera: &mut Vec2,
     old_position: Vec2,
+    player_position: Vec2,
+    player_bottom: Vec2,
+    gfx_off_y: f32,
+    black_fade_dist: f32,
     lerp: f32,
     lerp_speedup_delay: i32,
 ) {
-    let _ = old_position; // the tracking arm's pan compensation (`:62576-62579`)
-    state.set_camera_lerp(lerp, lerp_speedup_delay);
+    // `:62576-62579`: `oldPosition += CurrentPan; CurrentPan = Zero`.
+    let old_position = old_position + state.current_pan;
+    state.current_pan = Vec2::ZERO;
+    if old_position.distance(player_position) < black_fade_dist {
+        state.set_camera_lerp(lerp, lerp_speedup_delay);
+        return;
+    }
+    // The black fade is M6 cinematics; the C# ends this arm with
+    // `screenPosition = PlayerFocusedScreenPosition()` — snap the centre to
+    // the player-focused position (the same expression `update_camera_at_draw`
+    // uses, with `CurrentPan` just cleared).
+    *camera = player_bottom
+        + Vec2::new(0.0, gfx_off_y - 21.0)
+        + Vec2::new(state.camera_x, state.camera_y);
 }
 
 #[cfg(test)]
@@ -315,7 +459,19 @@ mod tests {
         app.player = Some(player);
         app.follow_player = true;
         let mut state = CameraState::default();
-        start_camera_transition_for_player_teleport(&mut state, Vec2::ZERO, 0.1, 0);
+        let mut camera = app.camera;
+        start_camera_transition_for_player_teleport(
+            &mut state,
+            &mut camera,
+            Vec2::ZERO,
+            Vec2::ZERO,
+            Vec2::ZERO,
+            0.0,
+            black_fade_dist(&app),
+            0.1,
+            0,
+        );
+        app.camera = camera;
         assert_eq!(state.camera_lerp, 0.1);
         // The draw arm lerps toward the player while the lerp lives (the
         // player sits inside the play area — the clamp holds the camera on
@@ -349,5 +505,34 @@ mod tests {
             state.camera_lerp, 0.0,
             "the < 0.25 catch clears the transition once the camera lands"
         );
+    }
+
+    /// E6-9 — the player-controlled pan: with binoculars held (`panFactor`
+    /// 2/3, `needsMouseRight`) and RMB down, the pointer at the view's right
+    /// edge walks `CurrentPan` toward `vector * ScaledSize/2 * panFactor`
+    /// (`Main.cs:62748-62823`).
+    #[test]
+    fn e6_9_the_hold_rmb_pan_moves_the_current_pan() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.held_item_kind = 1254; // Sniper Rifle (scoped)
+        app.player = Some(player);
+        app.place_down = true;
+        let (sw, sh) = screen_size(&app);
+        app.mouse_pos = Vec2::new(sw, sh * 0.5);
+        let mut state = CameraState::default();
+        update_camera_pan(&mut app, &mut state);
+        assert!(
+            state.current_pan.x > 0.0,
+            "RMB + binoculars pans toward the right edge ({})",
+            state.current_pan.x
+        );
+        assert_eq!(state.current_pan.y, 0.0, "the pointer's y is centred");
+        // Without the held pan item the C# refuses (`panFactor <= 0`).
+        app.player.as_mut().unwrap().held_item_kind = 0;
+        let mut state = CameraState::default();
+        update_camera_pan(&mut app, &mut state);
+        assert_eq!(state.current_pan, Vec2::ZERO, "no scope item, no pan");
     }
 }

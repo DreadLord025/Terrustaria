@@ -448,6 +448,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         sandstorm.severity,
         show,
         wind.speed_current,
+        app.gfx_quality.quality,
         &ctx,
         world,
         &mut app.dust,
