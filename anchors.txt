@@ -3273,3 +3273,8 @@ crates/tr-app/src/render/player_layers.rs|fn adjustments_for_wolf_mount|f6-mount
 crates/tr-app/src/render/player_layers.rs|pub(crate) fn hair_settings|f6-mounts-p2 - GetHairSettings face arms: PreventHairDraw {2,3,4,19} and non-zero faceHead under head != 0 (Player.cs:16905-16912)
 crates/tr-app/src/player.rs|fn update_visible_face_accessory|f6-mounts-p2 - Player.face/faceHead derive from the eighteen Item.faceSlot assignments via UpdateVisibleAccessory's face-head split (Player.cs:36931-36949)
 crates/tr-app/src/player.rs|pub c_wings|f6-mounts-p2 - Player.cWings mirrors UpdateItemDye's wingSlot arm (Player.cs:9721-9724) and apply_dye stamps it on the wing strips
+crates/tr-app/src/projectile.rs|fn crystal_leaf_on_hit|h-proj-tail2 H6 - Player.OnHit Crystal Leaf arm fires the 227 at petalTimer 50
+crates/tr-app/src/projectile.rs|fn raven_move|h-proj-tail2 H3-6 - the 317 Raven blocked-move 0.6x tile bounce
+crates/tr-app/src/projectile.rs|held_shoot.is_some_and(is_a_phaseblade)|h-proj-tail2 H2-6 - phaseblade retract on the held use key
+crates/tr-app/src/projectile.rs|let cap = if over_ground { 5 } else { 2 };|h-proj-tail2 H2-5 - rain-cloud frames wrap ground 3 / air 6
+crates/tr-app/src/projectile.rs|sits on the turret|h-proj-tail2 H3-5 - aiStyle 84 turret beam stays on proj.Center, no UpdatePosition integrate

@@ -6658,7 +6658,9 @@ impl Projectile {
         melee_speed: f32,
         catch_allowed: bool,
     ) {
-        self.ai_boomerang_full(world, owner, melee_speed, catch_allowed, &[], 0);
+        self.ai_boomerang_full(
+            world, owner, melee_speed, catch_allowed, &[], 0, false, None, false,
+        );
     }
 
     /// `AI_003_Boomerang`'s generic arms (`Projectile.cs:39024-39341` the
@@ -6694,8 +6696,13 @@ impl Projectile {
         catch_allowed: bool,
         npcs: &[Npc],
         local_owner: u8,
+        // H2-6 - `Player.controlUseItem` / the held item's `shoot` id
+        // (`:39009`). The live dispatch snapshots both from `FlailInputs`.
+        control_use_item: bool,
+        held_shoot: Option<u16>,
+        player_dead: bool,
     ) {
-        // H2-2 — the 866 Bouncing Shield's per-tick homing needs the NPC list;
+        // H2-2 - the 866 Bouncing Shield's per-tick homing needs the NPC list;
         // the other ported boomerang kinds never read it. Kept as a thin
         // `#[cfg(test)]` wrapper so the 25+ existing boomerang witnesses stay
         // source-compatible.
@@ -6736,6 +6743,19 @@ impl Projectile {
             }
             if self.rot > std::f32::consts::PI * 2.0 {
                 self.rot -= std::f32::consts::PI * 2.0;
+            }
+            // `:39009-39013` - H2-6: while the selected item still shoots a
+            // phaseblade, the owner is this machine's player, the blade is
+            // outbound, the owner is alive and the use key is held, the blade
+            // retracts (`ai[0] = 1`). `IsAPhaseblade[HeldItem.shoot]` reads
+            // the flail-inputs `selected_shoot` snapshot.
+            if held_shoot.is_some_and(is_a_phaseblade)
+                && catch_allowed
+                && self.ai[0] != 1.0
+                && !player_dead
+                && control_use_item
+            {
+                self.ai[0] = 1.0;
             }
         }
         if self.ai[0] == 0.0 {
@@ -12838,7 +12858,36 @@ impl Projectile {
         }
     }
 
-    /// `Projectile.cs:20445` + `:18308-18316` — the 580 ritual bolt's
+    /// `HandleMovement`'s aiStyle-54 arm (`Projectile.cs:18362-18371`): the
+    /// Raven (317) keeps `tileCollide = true` while following (the row leaves
+    /// the stock true and `:17516-17519` sets `flag6`), so a blocked axis
+    /// reflects at 0.6x the pre-collision velocity instead of dying. The
+    /// return state (`:28621-28657`) clears `tileCollide`, which takes the
+    /// plain integrate below. H3-6 - the arm used to phase through walls.
+    fn raven_move(&mut self, world: &World) {
+        if !self.tile_collide {
+            self.pos += self.vel;
+            return;
+        }
+        let last = self.vel;
+        let (cw, ch, ox, oy) = self.collision_params();
+        let cx = self.pos.x + ox;
+        let cy = self.pos.y + oy;
+        let hit_x = crate::player::collides_rect(world, cx + last.x, cy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx, cy + last.y, cw, ch);
+        self.pos += last;
+        // `:18364-18371` - the per-axis 0.6x reversal (the C#'s
+        // `velocity.X != lastVelocity.X` is the blocked-axis test; the probe
+        // above is its stand-in).
+        if hit_x {
+            self.vel.x = last.x * -0.6;
+        }
+        if hit_y {
+            self.vel.y = last.y * -0.6;
+        }
+    }
+
+    /// `Projectile.cs:20445` + `:18308-18316` - the 580 ritual bolt's
     /// `UpdatePosition`: the free `position += velocity` every sub-step,
     /// and the type-580 collision answer — on a tile hit the bolt nudges
     /// once, zeroes the velocity and latches `localAI[1] += 2` (which also
@@ -24162,6 +24211,93 @@ impl ProjectilePool {
         }
     }
 
+    /// H6 - `Player.OnHit`'s Crystal Leaf arm (`Player.cs:6983-7028`):
+    /// with the buff-60 flag (`pet_flags[226]`), `petalTimer == 0` and a
+    /// chaseable victim, the first active owned 226 leaf fires a 227 at the
+    /// victim (`crystalLeafDamage` 100 / `crystalLeafKB` 10). The C# walk
+    /// `break`s on the first owned 226 whose centre is >1200 px from the
+    /// victim, so a far leaf suppresses the shot even when a nearer one
+    /// follows. Zero `Main.rand` draws.
+    pub(crate) fn crystal_leaf_on_hit(
+        &mut self,
+        player: &mut crate::player::Player,
+        x: f32,
+        y: f32,
+        victim_chaseable: bool,
+        victim_vel: Vec2,
+    ) {
+        if !player.pet_flags[usize::from(crate::projectile_ai_style42::CRYSTAL_LEAF)]
+            || player.petal_timer != 0
+            || !victim_chaseable
+        {
+            return;
+        }
+        // `:6996-7002` - the slot-order walk; >1200 px breaks out with no shot.
+        let mut found = None;
+        for p in self.slots.iter() {
+            if !(p.active
+                && p.owner == 0
+                && p.kind == crate::projectile_ai_style42::CRYSTAL_LEAF)
+            {
+                continue;
+            }
+            let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            if Vec2::new(x, y).distance(c) > 1200.0 {
+                return;
+            }
+            found = Some((c, p.pos));
+            break;
+        }
+        let Some((center, leaf_pos)) = found else {
+            return;
+        };
+        // `:7006` - the shared petalTimer (50 for the Crystal Leaf).
+        player.petal_timer = 50;
+        // `:7007-7017` - the 12 px/tick shot from the leaf's (position +
+        // PLAYER half-size) point toward the victim centre.
+        let speed = 12.0;
+        let num10 = 180.0f32;
+        let mut dir = Vec2::new(x, y)
+            - Vec2::new(
+                leaf_pos.x + player.width * 0.5,
+                leaf_pos.y + player.height * 0.5,
+            );
+        let dist = dir.length();
+        if dist < speed * num10 {
+            if dist == 0.0 {
+                dir = Vec2::ZERO;
+            } else {
+                dir *= speed / dist;
+            }
+            // `:7018-7024` - the interception solve overrides the lead when it
+            // lands inside 180 ticks.
+            if let Some(chase) =
+                get_chase_results(center, speed * num10, Vec2::new(x, y), victim_vel)
+            {
+                if chase.interception_time <= 180.0 {
+                    dir = chase.chaser_velocity / num10;
+                }
+            }
+            // `:7025` - `NewProjectile(leaf.Center.X - 4, leaf.Center.Y, ...
+            // 227)`; the spawn takes the top-left, so the 14x14 box is
+            // re-centred.
+            let (hw, hh) = proj_data(crate::projectile_ai_style42::CRYSTAL_LEAF_SHOT)
+                .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
+            self.spawn_with_data_ai_owned(
+                crate::projectile_ai_style42::CRYSTAL_LEAF_SHOT,
+                0,
+                center.x - 4.0 - hw,
+                center.y - hh,
+                dir.x,
+                dir.y,
+                crate::projectile_ai_style42::CRYSTAL_LEAF_DAMAGE,
+                crate::projectile_ai_style42::CRYSTAL_LEAF_KB,
+                0.0,
+                0.0,
+            );
+        }
+    }
+
     fn tag_on_hit(
         &mut self,
         slot: usize,
@@ -27365,12 +27501,16 @@ impl ProjectilePool {
         let bottom = (self.slots[slot].pos.y + self.slots[slot].h) as i32;
         let over_ground = !solid_tiles(world, cx as f32, bottom as f32, 2.0, 20.0);
         // `:27996-28005`: the 6-frame sheet вЂ” the ground-bound cloud wraps at
-        // 2, the free cloud at 5 (the frame machine runs every tick).
+        // 2, the free cloud at 5 (the frame machine runs every tick). H2-5 -
+        // `flag21` starts true and is CLEARED by the solid-tile probe, so the
+        // C# wrap `(!flag21 && frame > 2) || frame > 5` means: over solid
+        // ground wrap at 2 (3 frames), in open air at 5 (6 frames). The old
+        // `if over_ground {2} else {5}` inverted the pair.
         self.slots[slot].frame_counter += 1;
         if self.slots[slot].frame_counter > 8 {
             self.slots[slot].frame_counter = 0;
             self.slots[slot].frame += 1;
-            let cap = if over_ground { 2 } else { 5 };
+            let cap = if over_ground { 5 } else { 2 };
             if self.slots[slot].frame > cap {
                 self.slots[slot].frame = 0;
             }
@@ -29162,11 +29302,17 @@ impl ProjectilePool {
                 && !matches!(self.slots[slot].kind, 221 | 227 | 614 | 729 | 908 | 977)
             {
                 let (px, py) = npcs[idx].center();
+                let victim_chaseable = chaseable(&npcs[idx]);
+                let victim_vel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
                 if let Some(pl) = player.as_deref_mut() {
                     pl.on_hit_dodge_grant();
-                    // H6-5 — `Player.OnHit`'s `onHitPetal` arm
+                    // H6-5 - `Player.OnHit`'s `onHitPetal` arm
                     // (`Player.cs:6964-6982`) runs with the victim centre.
                     self.petal_on_hit(pl, px, py, rng);
+                    // H6 - the Crystal Leaf arm (`:6983-7028`) follows; the
+                    // shared petalTimer the petal arm just set suppresses it
+                    // on the same hit, as in the C#.
+                    self.crystal_leaf_on_hit(pl, px, py, victim_chaseable, victim_vel);
                 }
             }
             // W4-g3 DOC-SWEEP — `Damage_PVE_Inner`'s type-317 arm
@@ -35726,6 +35872,11 @@ impl ProjectilePool {
                             // the catch's `Main.myPlayer == owner` gate
                             // (`:39551`) rides the local-owner comparison.
                             let catch_allowed = self.slots[i].owner == local_owner;
+                            // `:39009` reads `Main.player[owner].dead`; the
+                            // flail snapshot's `player_dead` only means
+                            // "there is no local player", so read the live
+                            // flag here.
+                            let owner_dead = player.as_ref().is_some_and(|p| p.dead);
                             self.slots[i].ai_boomerang_full(
                                 world,
                                 owner,
@@ -35733,6 +35884,9 @@ impl ProjectilePool {
                                 catch_allowed,
                                 &npcs[..],
                                 local_owner,
+                                flail_inputs.control_use_item,
+                                flail_inputs.selected_shoot,
+                                owner_dead,
                             );
                         }
                         // S1-P-i17 — `AI()`'s `else if (this.aiStyle == 5)`
@@ -37601,11 +37755,11 @@ impl ProjectilePool {
                                     dust,
                                     dust_ctx,
                                 );
-                                // `HandleMovement`: `tileCollide = false`
-                                // (`:6912`) — `UpdatePosition` integrates
-                                // the unit heading (`:19858`/`:20445`).
-                                let vel = self.slots[i].vel;
-                                self.slots[i].pos += vel;
+                                // H3-5 - `UpdatePosition` returns early for
+                                // aiStyle 84 (`:20435`), so the beam sits
+                                // exactly on the turret centre set above
+                                // (`:31413`); the old `pos += vel` added a
+                                // one-pixel heading offset.
                             }
                             _ => self.slots[i].ai_phasmal_deathray_dust(
                                 &*world,
@@ -39895,14 +40049,18 @@ impl ProjectilePool {
                         // so the pool pre-computes it (the `minion_separation`
                         // helper, 0.05 / manhattan-width — the Raven is not the
                         // Tempest, so the base pair applies). The movement is
-                        // `UpdatePosition`'s `position += velocity` (aiStyle 54 is
-                        // not in the skip list; the 317 slope-correction fall case
-                        // stays unported — ANALYSIS). No `Main.rand` draw.
+                        // `HandleMovement`'s aiStyle-54 bounce (`:18362-18371`):
+                        // a blocked axis reflects at 0.6x (`raven_move`); the
+                        // return state's `tileCollide = false` falls through to
+                        // the plain integrate. The 317 slope-correction arm
+                        // stays unported - ANALYSIS. No `Main.rand` draw.
                         54 => {
                             let (sep, _queue) = self.slots[i].minion_separation(&self.slots, i);
                             self.slots[i].ai_raven(world, sep, player.as_deref_mut(), npcs);
-                            let vel = self.slots[i].vel;
-                            self.slots[i].pos += vel;
+                            // H3-6 - the blocked-move 0.6x bounce
+                            // (`:18362-18371`); the return state's
+                            // `tileCollide = false` takes the free integrate.
+                            self.slots[i].raven_move(world);
                         }
                         // S1-D-5: the duplicate `99 => { ai_yoyo ... }` arm
                         // that sat here was unreachable behind the live one
@@ -60024,7 +60182,7 @@ mod magic_ai_tests {
         let p = &mut pool.slots_mut()[slot];
         p.local_ai[0] = 10.0;
         p.ai[0] = 0.0;
-        p.ai_boomerang_full(&w, None, 1.0, true, &npcs, 0);
+        p.ai_boomerang_full(&w, None, 1.0, true, &npcs, 0, false, None, false);
         let p = &pool.slots()[slot];
         assert_eq!(p.ai[1], 0.0, "the LOS scan stored the NPC index (`:39227-39228`)");
         assert!(p.vel.x > 4.0, "the 0.25 accel steers at the target: {:?}", p.vel);
@@ -67140,9 +67298,9 @@ mod s1_d_4b_3_tests {
         // (`:31413`), age 1 (`:31526`), the sin scale (`:31532`).
         assert_eq!(beam.local_ai[0], 1.0, ":31526");
         let (bx, by) = (beam.pos.x + beam.w * 0.5, beam.pos.y + beam.h * 0.5);
-        // The centre rides the turret + one integration of the unit
-        // heading (the arm's `UpdatePosition`).
-        assert!((bx - 316.0).abs() < 2.0 && (by - 316.0).abs() < 2.0, "hangs on the turret");
+        // H3-5 - `UpdatePosition` returns early for aiStyle 84 (`:20435`), so
+        // the centre is the turret centre exactly, with no heading step.
+        assert!((bx - 316.0).abs() < 1e-4 && (by - 316.0).abs() < 1e-4, "sits on the turret");
         assert!(beam.uses_local_immunity && beam.local_hit_cooldown == 10, ":6913-6914");
         // The `ai1` key probe resolves: the beam survives its second tick.
         tick(&mut pool, &mut w, &mut p, &mut npcs, &mut Script::new(&[]));
@@ -84253,5 +84411,288 @@ mod b2_projectile_rng_witnesses {
             "five sub-steps of (3,4): got {moved:?}"
         );
         assert!(rng.ranges.is_empty(), "the wand gate waits 8 sub-steps");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// h-proj-tail2 ledger (WRITTEN NOT RUN): the H2-5/H2-6/H3-6/H6 tails.
+// (H3-5 is pinned by the tightened centre assertion in the existing
+// `s1_d_4b_3` turret witness.)
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod h_proj_tail2_ledger {
+    use super::*;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+    use tr_core::World;
+
+    fn world(w: i32, h: i32) -> World {
+        World::new("h-proj-tail2".into(), w, h)
+    }
+
+    fn put_solid(w: &mut World, x: i32, y: i32) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
+    /// H2-5 - `Projectile.cs:27989-28005`: `flag21` starts true and is cleared
+    /// by `Collision.SolidTiles`, so `(!flag21 && frame > 2) || frame > 5`
+    /// wraps over solid ground at 2 (3 frames) and in open air at 5 (6
+    /// frames). The old arm had the caps inverted. WRITTEN NOT RUN.
+    #[test]
+    fn h2_5_raining_cloud_frames_wrap_ground_three_air_six() {
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(RAIN_CLOUD_RAINING, 200.0, 200.0, 0.0, 0.0, 30, 0.0)
+            .expect("the 238 row");
+
+        // Open air: no solid below -> flag21 true -> six frames (wrap > 5).
+        let air = world(64, 64);
+        pool.slots_mut()[slot].frame_counter = 8;
+        pool.slots_mut()[slot].frame = 2;
+        pool.nimbus_step(slot, &air, &mut rng);
+        assert_eq!(
+            pool.slots()[slot].frame,
+            3,
+            "in air frame 2 survives the wrap (:28001)"
+        );
+
+        // Solid ground: the 2x20 probe under the cloud finds the block ->
+        // wrap > 2 (three frames).
+        let mut ground = world(64, 64);
+        let d = proj_data(RAIN_CLOUD_RAINING).expect("the 238 row");
+        let cx = (200.0 + d.w * 0.5) as i32;
+        let bottom = (200.0 + d.h) as i32;
+        for tx in (cx / 16)..=((cx + 2) / 16) {
+            for ty in (bottom / 16)..=((bottom + 20) / 16) {
+                put_solid(&mut ground, tx, ty);
+            }
+        }
+        pool.slots_mut()[slot].frame_counter = 8;
+        pool.slots_mut()[slot].frame = 2;
+        pool.nimbus_step(slot, &ground, &mut rng);
+        assert_eq!(
+            pool.slots()[slot].frame,
+            0,
+            "over ground the sheet wraps at 3 (:28001)"
+        );
+    }
+
+    /// H2-6 - `Projectile.cs:39009-39013`: while the selected item still
+    /// shoots a phaseblade, the owner is local/alive and the use key is held,
+    /// the outbound blade retracts (`ai[0] = 1`). WRITTEN NOT RUN.
+    #[test]
+    fn h2_6_phaseblade_retracts_while_the_held_use_key_stays() {
+        let w = world(64, 64);
+        let mk = || Projectile {
+            active: true,
+            kind: 1059, // a phaseblade (`ProjectileID.Sets.IsAPhaseblade`, :192)
+            owner: 0,
+            pos: Vec2::new(200.0, 200.0),
+            w: 20.0,
+            h: 20.0,
+            vel: Vec2::new(8.0, 0.0),
+            time_left: 600,
+            ai: [0.0; 4],
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut p = mk();
+        p.ai_boomerang_full(
+            &w,
+            Some((512.0, 512.0)),
+            1.0,
+            true,
+            &[],
+            0,
+            true,
+            Some(1059),
+            false,
+        );
+        assert_eq!(p.ai[0], 1.0, ":39011 the held use key retracts the blade");
+
+        let mut released = mk();
+        released.ai_boomerang_full(
+            &w,
+            Some((512.0, 512.0)),
+            1.0,
+            true,
+            &[],
+            0,
+            false,
+            Some(1059),
+            false,
+        );
+        assert_eq!(released.ai[0], 0.0, "a released key keeps the blade outbound");
+
+        let mut other_item = mk();
+        other_item.ai_boomerang_full(
+            &w,
+            Some((512.0, 512.0)),
+            1.0,
+            true,
+            &[],
+            0,
+            true,
+            Some(6),
+            false,
+        );
+        assert_eq!(
+            other_item.ai[0], 0.0,
+            "a different held item's shoot never retracts"
+        );
+
+        let mut dead_owner = mk();
+        dead_owner.ai_boomerang_full(
+            &w,
+            Some((512.0, 512.0)),
+            1.0,
+            true,
+            &[],
+            0,
+            true,
+            Some(1059),
+            true,
+        );
+        assert_eq!(dead_owner.ai[0], 0.0, "a dead owner never retracts");
+    }
+
+    /// H3-6 - `Projectile.cs:18362-18371`: the Raven (317, aiStyle 54) keeps
+    /// `tileCollide = true` while following, and a blocked axis reflects at
+    /// 0.6x the pre-collision velocity; the return state's false takes the
+    /// free integrate. WRITTEN NOT RUN.
+    #[test]
+    fn h3_6_the_raven_bounces_off_solid_tiles() {
+        let mut w = world(64, 64);
+        // The box (64..84) moving +8 lands in tile 5 (80..96): block it.
+        for ty in 4..=6 {
+            for tx in 5..=6 {
+                put_solid(&mut w, tx, ty);
+            }
+        }
+        let mut p = Projectile {
+            active: true,
+            kind: 317,
+            owner: 0,
+            pos: Vec2::new(64.0, 64.0),
+            w: 20.0,
+            h: 20.0,
+            vel: Vec2::new(8.0, 0.0),
+            tile_collide: true,
+            ..Default::default()
+        };
+        p.raven_move(&w);
+        assert!(
+            (p.vel.x + 4.8).abs() < 1e-4,
+            "the 0.6x reversal (:18366): {}",
+            p.vel.x
+        );
+        assert_eq!(p.pos.x, 72.0, "the blocked step still integrates");
+
+        // The return state clears tileCollide -> the free integrate never bounces.
+        p.pos = Vec2::new(64.0, 64.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        p.tile_collide = false;
+        p.raven_move(&w);
+        assert_eq!(p.vel.x, 8.0, "no bounce on the return (:28621-28657)");
+        assert_eq!(p.pos.x, 72.0);
+    }
+
+    /// H6 - `Player.cs:6983-7028`: the Crystal Leaf OnHit arm. With the
+    /// buff-60 flag and `petalTimer == 0`, the first owned 226 within 1200 px
+    /// fires a 227 at the victim and arms the shared 50-tick timer.
+    /// WRITTEN NOT RUN.
+    #[test]
+    fn h6_crystal_leaf_on_hit_fires_the_227() {
+        let w = world(64, 64);
+        let mut pool = ProjectilePool::new();
+        let _leaf = pool
+            .spawn_with_data(
+                crate::projectile_ai_style42::CRYSTAL_LEAF,
+                200.0,
+                200.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+            )
+            .expect("the 226 CrystalLeaf row");
+        let mut player = crate::player::Player::spawn(&w);
+        player.pet_flags[usize::from(crate::projectile_ai_style42::CRYSTAL_LEAF)] = true;
+
+        pool.crystal_leaf_on_hit(&mut player, 250.0, 220.0, true, Vec2::ZERO);
+        assert_eq!(player.petal_timer, 50, ":7006 the shared Crystal Leaf timer");
+        let shot = pool
+            .slots()
+            .iter()
+            .find(|p| {
+                p.active && p.kind == crate::projectile_ai_style42::CRYSTAL_LEAF_SHOT
+            })
+            .expect("the 227 CrystalLeafShot spawned");
+        assert_eq!(
+            shot.damage,
+            crate::projectile_ai_style42::CRYSTAL_LEAF_DAMAGE,
+            ":7025 crystalLeafDamage 100"
+        );
+        assert!(
+            (shot.knock_back - crate::projectile_ai_style42::CRYSTAL_LEAF_KB).abs() < 1e-6,
+            ":7025 crystalLeafKB 10"
+        );
+        assert!(
+            (shot.vel.length() - 12.0).abs() < 1e-4,
+            ":7007 the 12 px/tick lead"
+        );
+
+        // The shared timer suppresses a second shot on the same hit.
+        pool.crystal_leaf_on_hit(&mut player, 250.0, 220.0, true, Vec2::ZERO);
+        let shots = pool
+            .slots()
+            .iter()
+            .filter(|p| {
+                p.active && p.kind == crate::projectile_ai_style42::CRYSTAL_LEAF_SHOT
+            })
+            .count();
+        assert_eq!(shots, 1, "petalTimer != 0 refuses the second shot");
+    }
+
+    /// H6 - the two refusals: a first owned 226 farther than 1200 px `break`s
+    /// the C# walk with no shot (`Player.cs:7002-7005`), and a non-chaseable
+    /// victim refuses the whole arm (`:6987-6995`). Neither touches the timer.
+    /// WRITTEN NOT RUN.
+    #[test]
+    fn h6_crystal_leaf_guards_far_leaf_and_non_chaseable() {
+        let w = world(64, 64);
+        let mut pool = ProjectilePool::new();
+        let far = pool
+            .spawn_with_data(
+                crate::projectile_ai_style42::CRYSTAL_LEAF,
+                1900.0,
+                200.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+            )
+            .expect("the 226 row");
+        let mut player = crate::player::Player::spawn(&w);
+        player.pet_flags[usize::from(crate::projectile_ai_style42::CRYSTAL_LEAF)] = true;
+        pool.crystal_leaf_on_hit(&mut player, 250.0, 220.0, true, Vec2::ZERO);
+        assert_eq!(player.petal_timer, 0, "a far leaf suppresses the shot");
+        assert!(
+            !pool
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == crate::projectile_ai_style42::CRYSTAL_LEAF_SHOT),
+            "no 227 for a >1200 px leaf"
+        );
+
+        // Near leaf, but the victim cannot be chased.
+        pool.slots_mut()[far].pos = Vec2::new(200.0, 200.0);
+        pool.crystal_leaf_on_hit(&mut player, 250.0, 220.0, false, Vec2::ZERO);
+        assert_eq!(player.petal_timer, 0, "a non-chaseable victim refuses");
     }
 }

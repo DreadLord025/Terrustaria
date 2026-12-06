@@ -12924,15 +12924,28 @@ fn resolve_melee_strike(
                     // grant — RNG-free); H6-5 wires the Orichalcum
                     // `onHitPetal` arm (`:6964-6982`), whose draws ride the
                     // same `UpdatePlayers` stream in C# order (after the
-                    // StatusToNPC rolls). The titanium/regen/stardust/
-                    // crystal-leaf arms remain unported families.
+                    // StatusToNPC rolls). H6 wires the Crystal Leaf
+                    // `crystalLeaf` arm (`:6983-7028`) after the petal one;
+                    // the titanium/regen/stardust arms remain unported
+                    // families.
                     if app.npcs[idx].hp > 5 {
                         let (ncx, ncy) = app.npcs[idx].center();
+                        let victim_chaseable =
+                            crate::projectile::chaseable(&app.npcs[idx]);
+                        let victim_vel =
+                            Vec2::new(app.npcs[idx].vx, app.npcs[idx].vy);
                         let petal_rng =
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         if let Some(p) = app.player.as_mut() {
                             p.on_hit_dodge_grant();
                             app.projectiles.petal_on_hit(p, ncx, ncy, petal_rng);
+                            app.projectiles.crystal_leaf_on_hit(
+                                p,
+                                ncx,
+                                ncy,
+                                victim_chaseable,
+                                victim_vel,
+                            );
                         }
                     }
                     // W4-c28: `NPC.AddBuff`'s net branches
