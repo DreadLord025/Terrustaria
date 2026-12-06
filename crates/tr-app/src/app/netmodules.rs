@@ -741,7 +741,11 @@ impl App {
                 let Some(kind) = crate::npc::kind_from_net_id(bk.npc_net_id as i32) else {
                     return;
                 };
-                let entry = crate::bestiary::entry_for_npc(kind.0, kind.1);
+                // A `Hide = true` kind has no roster entry (`bestiary-roster`);
+                // the C# tracker would key a credit no `BestiaryEntry` reads.
+                let Some(entry) = crate::bestiary::try_entry_for_npc(kind.0, kind.1) else {
+                    return;
+                };
                 self.bestiary
                     .kills
                     .set_kill_count_directly(entry.credit_id, bk.kill_count as i32);

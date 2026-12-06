@@ -100,7 +100,12 @@ pub fn inferno_aura_scan(
         // mutable buff write below — NLL). The slime variants carry distinct
         // ids (`entry_for_npc(kind, variant)`, the bestiary convention), so
         // the scan reads the live variant, not `net_id()`'s Blue default.
-        let net_id = crate::bestiary::entry_for_npc(n.kind, n.slime).net_id;
+        // `Hide = true` kinds have no entry; their vanilla net id still
+        // resolves through `NpcKind::net_id`'s `WIRE_IDS` fallback
+        // (bestiary-roster).
+        let net_id = crate::bestiary::try_entry_for_npc(n.kind, n.slime)
+            .map(|e| e.net_id)
+            .unwrap_or_else(|| n.kind.net_id());
         let dx = pcx - ncx;
         let dy = pcy - ncy;
         if (dx * dx + dy * dy).sqrt() > radius {

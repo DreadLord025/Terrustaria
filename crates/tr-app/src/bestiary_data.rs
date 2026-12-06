@@ -90,8 +90,12 @@ const OLD_MAN_GATES: &[Gate] = &[
 /// chat provider — the Guide included (research/30 gap #5: it must NOT
 /// ride the kill ladder).
 const TOWN_NET_IDS: &[i32] = &[
-    17, 18, 19, 20, 22, 38, 54, 107, 108, 124, 207, 208, 227, 228, 353, 368, 369, 441, 550, 588,
-    633, 663,
+    // `AddTownNPCs_Manual` verbatim (`BestiaryDatabaseNPCsPopulator.cs:802-844`):
+    // shop NPCs, the bound/rescue forms' freed rows, the tavernkeep, the
+    // travelling merchant and the eleven town pets.
+    17, 18, 19, 20, 22, 37, 38, 54, 107, 108, 124, 142, 160, 178, 207, 208, 209, 227, 228, 229,
+    353, 368, 369, 441, 453, 550, 588, 633, 637, 638, 656, 663, 670, 678, 679, 680, 681, 682,
+    683, 684,
 ];
 
 /// `NPC.CountsAsACritter` (`NPC.cs:6887-6897`): `lifeMax <= 5 &&
@@ -298,6 +302,7 @@ pub fn set_defaults_boss(net_id: i32) -> bool {
             | 398
             | 439
             | 636
+            | 657
             | 668
     )
 }
@@ -330,6 +335,11 @@ pub fn rarity(net_id: i32) -> i32 {
         442 | 443 | 444 | 445 | 446 | 447 | 448 | 592 | 601 | 605 | 613 | 627 => 3,
         85 | 375 | 629 => 4,
         473 | 474 | 475 | 476 => 5,
+        // bestiary-roster — the missing per-NPC `rarity` rows for the 96
+        // added database entries (`NPC.SetDefaults`, `FillNpcRarities`).
+        172 => 4,                                   // RuneWizard
+        195 | 196 | 205 | 534 | 536 | 687 => 2,     // LostGirl/Nymph/Moth/TorturedSoul/Bride/MysticFrog
+        539 => 3,                                   // SquirrelGold
         _ => 0,
     }
 }

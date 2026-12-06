@@ -21,6 +21,14 @@ pub enum SlimeVariant {
     Purple,
     Red,
     Yellow,
+    /// `NPCID.JungleSlime` (-10) — the jungle slime
+    /// (`NPC.SetDefaultsFromNetId` case -10, `NPC.cs:7747-7754`): 60 HP /
+    /// 18 damage / 6 defense, scale 1.1, green tint, value 500.
+    Jungle,
+    /// `NPCID.Slimeling` (-1) — King Slime's spawn
+    /// (`NPC.SetDefaultsFromNetId` case -1, `NPC.cs:7660-7668`): 90 HP /
+    /// 45 damage / 10 defense, scale 0.6, value 100.
+    Slimeling,
 }
 
 /// One slime variant's `SetDefaults` line (`NPC.cs:7653-8000` for the net ids,
@@ -117,6 +125,27 @@ impl SlimeVariant {
                 gel: (2, 5),
                 value: 10.0,
             },
+            // `NPC.cs:7747-7754` case -10.
+            SlimeVariant::Jungle => SlimeStats {
+                life: 60,
+                damage: 18,
+                defense: 6,
+                scale: 1.1,
+                color: [143, 215, 93, 100],
+                gel: (0, 0),
+                value: 500.0,
+            },
+            // `NPC.cs:7660-7668` case -1 — no `color` write, so the class
+            // default white stands.
+            SlimeVariant::Slimeling => SlimeStats {
+                life: 90,
+                damage: 45,
+                defense: 10,
+                scale: 0.6,
+                color: [255, 255, 255, 255],
+                gel: (0, 0),
+                value: 100.0,
+            },
         }
     }
 
@@ -134,6 +163,8 @@ impl SlimeVariant {
             SlimeVariant::Purple => "Purple Slime",
             SlimeVariant::Red => "Red Slime",
             SlimeVariant::Yellow => "Yellow Slime",
+            SlimeVariant::Jungle => "Jungle Slime",
+            SlimeVariant::Slimeling => "Slimeling",
         }
     }
 
@@ -149,6 +180,8 @@ impl SlimeVariant {
             SlimeVariant::Purple => crate::loot_db::PURPLE_SLIME,
             SlimeVariant::Red => crate::loot_db::RED_SLIME,
             SlimeVariant::Yellow => crate::loot_db::YELLOW_SLIME,
+            SlimeVariant::Jungle => crate::loot_db::JUNGLE_SLIME,
+            SlimeVariant::Slimeling => crate::loot_db::SLIMELING,
         }
     }
 
@@ -1409,6 +1442,13 @@ impl NpcKind {
             NpcKind::VampireBat => 405,
             NpcKind::Vampire => 400,
             NpcKind::VileSpitEoW => 411,
+            // bestiary-roster: the five Desert rows (free-band ids, one
+            // live arm each; `WIRE_IDS` carries their vanilla 541-545).
+            NpcKind::SandElemental => 810,
+            NpcKind::SandShark => 811,
+            NpcKind::SandsharkCorrupt => 812,
+            NpcKind::SandsharkCrimson => 813,
+            NpcKind::SandsharkHallow => 814,
         }
     }
 
@@ -2297,6 +2337,11 @@ impl NpcKind {
             405 => NpcKind::VampireBat,
             400 => NpcKind::Vampire,
             411 => NpcKind::VileSpitEoW,
+            810 => NpcKind::SandElemental,
+            811 => NpcKind::SandShark,
+            812 => NpcKind::SandsharkCorrupt,
+            813 => NpcKind::SandsharkCrimson,
+            814 => NpcKind::SandsharkHallow,
             _ => return None,
         })
     }
@@ -2780,7 +2825,15 @@ impl NpcKind {
         // than panicking the whole tick.
         crate::bestiary::try_entry_for_npc(self, SlimeVariant::Blue)
             .map(|e| e.net_id)
-            .unwrap_or_else(|| self.cs_id() as i32)
+            .unwrap_or_else(|| {
+                // The `Hide = true` rows have no roster entry; their vanilla
+                // net id still rides `WIRE_IDS` (the spawn/save seam).
+                WIRE_IDS
+                    .iter()
+                    .find(|(kind, _)| *kind == self)
+                    .map(|&(_, id)| id as i32)
+                    .unwrap_or_else(|| self.cs_id() as i32)
+            })
     }
 
     /// The family-scoped defaults above, or `None` outside the 16 kinds.
@@ -6733,6 +6786,12 @@ impl NpcKind {
             | NpcKind::Pixie
             | NpcKind::Wraith => 22,
             NpcKind::Mimic => 25,
+            // bestiary-roster — `NPC.cs:15898-15975`.
+            NpcKind::SandElemental => 102,
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => 103,
 }
     }
 
@@ -8181,6 +8240,13 @@ impl NpcKind {
             // squirrel pair 18x20 (`:15875-15876`/`:15887-15888`).
             NpcKind::PinkJellyfish | NpcKind::SolarGoop => (26.0, 26.0),
             NpcKind::SquirrelRed | NpcKind::SquirrelGold => (18.0, 20.0),
+            // bestiary-roster — `NPC.cs:15898-15975`: the Sand Elemental's
+            // 30x76 box and the four Sand Sharks' 100x24 boxes.
+            NpcKind::SandElemental => (30.0, 76.0),
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => (100.0, 24.0),
 }
     }
 
@@ -8848,11 +8914,18 @@ impl NpcKind {
             // net ids (none in the port's kind set) and the air sentinel stay
             // `u16::MAX` (the caps can never match them).
             _ => {
-                // The kinds without a bestiary entry (the boss segments the
-                // roster skips) keep the sentinel — the caps never match them.
+                // The kinds without a bestiary entry (`Hide = true` rows the
+                // roster excludes) still speak their vanilla id through
+                // `WIRE_IDS`; the caps read it (e.g. the Cultist Tablet 437
+                // gate, `world_sim/npcs.rs`). Only an id no table carries
+                // keeps the sentinel — bestiary-roster.
                 match crate::bestiary::try_entry_for_npc(self, SlimeVariant::Blue) {
                     Some(e) if e.net_id > 0 => e.net_id as u16,
-                    _ => u16::MAX,
+                    _ => WIRE_IDS
+                        .iter()
+                        .find(|(kind, _)| *kind == self)
+                        .map(|&(_, id)| id as u16)
+                        .unwrap_or(u16::MAX),
                 }
             }
         }
@@ -10269,6 +10342,12 @@ impl NpcKind {
             NpcKind::Wraith => 160,
             NpcKind::BlueJellyfish => 34,
             NpcKind::Pixie => 150,
+            // bestiary-roster — `NPC.cs:15898-15975`.
+            NpcKind::SandElemental => 5000,
+            NpcKind::SandShark => 360,
+            NpcKind::SandsharkCorrupt => 380,
+            NpcKind::SandsharkCrimson => 400,
+            NpcKind::SandsharkHallow => 450,
 }
     }
 
@@ -11298,6 +11377,12 @@ impl NpcKind {
             NpcKind::Gastropod => 60,
             NpcKind::Pixie => 55,
             NpcKind::Wraith => 65,
+            // bestiary-roster — `NPC.cs:15898-15975`.
+            NpcKind::SandElemental => 40,
+            NpcKind::SandShark => 50,
+            NpcKind::SandsharkCorrupt => 60,
+            NpcKind::SandsharkCrimson => 64,
+            NpcKind::SandsharkHallow => 54,
 }
     }
 }
@@ -11846,6 +11931,12 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
     (NpcKind::QueenSlimeMinionPurple, 660),
     (NpcKind::Wolf, 155),
     (NpcKind::Tumbleweed, 546),
+    // bestiary-roster: the five Desert rows (`NPC.cs:15898-15975`).
+    (NpcKind::SandElemental, 541),
+    (NpcKind::SandShark, 542),
+    (NpcKind::SandsharkCorrupt, 543),
+    (NpcKind::SandsharkCrimson, 544),
+    (NpcKind::SandsharkHallow, 545),
     (NpcKind::SantaClaus, 142),
     (NpcKind::Truffle, 160),
     (NpcKind::Steampunker, 178),
@@ -12062,6 +12153,16 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         .iter()
         .find(|e| e.net_id == net_id)
         .map(|e| (e.kind, e.variant.unwrap_or(SlimeVariant::Blue)))
+        // The `Hide = true` rows (`NPCID.Sets.NPCBestiaryDrawOffset`) have no
+        // `database.Entries` row but still resolve through the port's vanilla
+        // id table (`WIRE_IDS`) — the spawn/save/net seam needs the kind even
+        // when the bestiary excludes the entry (`bestiary-roster`).
+        .or_else(|| {
+            WIRE_IDS
+                .iter()
+                .find(|(_, id)| *id as i32 == net_id)
+                .map(|&(kind, _)| (kind, SlimeVariant::Blue))
+        })
         // The modern net records whose bestiary row has not landed still
         // resolve through the shared id table (the wire id IS
         // `NpcKind::to_u16` - the Pufferfish 688 family is the W4-c4 case).

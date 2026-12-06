@@ -1364,6 +1364,13 @@ fn debuff_immune_ids(kind: NpcKind) -> &'static [i32] {
         | NpcKind::SquirrelRed
         | NpcKind::SquirrelGold => &[31],
         NpcKind::FloatyGross => &[20, 31],
+        // bestiary-roster — 541-545 carry no `DebuffImmunitySets` row
+        // (`NPCID.cs`), i.e. the C# null arm: no specifically-immune list.
+        NpcKind::SandElemental
+        | NpcKind::SandShark
+        | NpcKind::SandsharkCorrupt
+        | NpcKind::SandsharkCrimson
+        | NpcKind::SandsharkHallow => &[],
     }
 }
 

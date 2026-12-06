@@ -8,6 +8,8 @@ use tr_core::loot::{gel, normalvs_expert, CommonDrop, ItemDropDatabase};
 /// The slime colour family's vanilla net ids (`Lang.cs:520-533`,
 /// `NPC.SetDefaultsFromNetId`).
 pub const BLUE_SLIME: i32 = 1;
+pub const SLIMELING: i32 = -1;
+pub const JUNGLE_SLIME: i32 = -10;
 pub const GREEN_SLIME: i32 = -3;
 pub const PINKY: i32 = -4;
 pub const BABY_SLIME: i32 = -5;
