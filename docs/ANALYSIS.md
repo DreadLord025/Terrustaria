@@ -3933,27 +3933,29 @@ production call-sites yet вЂ” M3-ITEM-2+ adopt the seam. All `Item_<id>` ico
 at startup (Phase 4).
 
 Deliberate deviations recorded:
-- **Named skips** (`gen.py` `THIS_SKIP_FIELDS`): sound (`UseSound` bank/style),
-  color, glowMask, stringColor, dye/hairDye (M3-DYES-1 owns the shader registry),
-  mountType, tileWand, fishingPole, makeNPC, lifeRegen, quest/expert/shop flags,
-  vanity/noWet/mech/noMelee/noUseGraphic/paint/flame, and the equip-slot tail
-  (wing/hand/back/waist/face/balloon/neck/shield/front/beard/voice) are parsed but
-  not provisioned вЂ” each skip carries a reason string; nothing is dropped silently.
-  Consequence for the melee arm (BUG-09): `ItemDef` has no `noMelee`, so the
-  vanilla's `damage > 0 && !noMelee` melee-hit gate (`Player.cs:43648`) is
-  approximated by the editing path's `held_use_ammo == 0` вЂ” the ammo shooters are
-  refused, but a non-ammo projectile weapon (a magic staff, the Terra Blade, a
-  boomerang вЂ” all `noMelee = true` in `Item.SetDefaults`) can still swing its own
-  melee damage at an NPC, which the vanilla refuses. Observed (throwaway rig, not
-  a test): the Wooden Boomerang (284) takes 9 off a defence-2 blue slime on its
-  first swing, because in the port's rig the throw is press-edge gated and the
-  melee arm does not wait for it; the Space Gun (127) escapes it only because the
-  `gunProj` id-keyed table gives it a `useAmmo`, so the `held_use_ammo == 0` gate
-  refuses it. M3-ITEM owns the field; do not approximate by excluding every
-  `projectile` item, because the Enchanted Sword (989) melees *and* shoots in
-  vanilla.
-- **`Main.infectedSeed` conditional** (Item.cs:2180, id 66): the seed branch is not
-  evaluated; the base value is kept, the site is recorded by the generator.
+- **Item defaults coverage (G3, 2026-12)**: `gen.py` now provisions every scalar
+  field the parsed `SetDefaults` ranges write. The `ItemDef` row carries
+  `no_melee`/`no_use_graphic`/`no_wet`/`shoots_every_use`/`flame`/`sentry`/
+  `dd2_summon`/`cart_track`/`expert_only`/`is_a_shop_item`/`buy`/`alpha`/
+  `voice_slot`/`bonus_tag_damage`/`armor_penetration`/`mana_increase`/
+  `string_color` plus the twelve equip slots (`hand_on`/`hand_off`/`back`/
+  `front`/`shoe`/`waist`/`wing`/`shield`/`neck`/`face`/`balloon`/`beard`). Only
+  the XNA `Color` struct stays in `THIS_SKIP_FIELDS` (its RHS is
+  `new Color(...)`/`Main.player[..].shirtColor`, outside the scalar evaluator);
+  `check_assignable` makes any other unprovisioned `this.F` write fail loudly
+  rather than vanish at emit. The consumer halves (the F2 melee-contact /
+  enchant-dust gates, F5/J3 torch pose, F3 shoot cadence, J4 held-item draw)
+  still need to read the new columns; until they do, the old approximations
+  remain. `no_use_graphic()` already reads the column (G3-9), which closes the
+  hand-census gap for the drills/chainsaws inheriting case 2773/2774.
+- **`Main.infectedSeed` conditional** (Item.cs:2180-2183, id 66): emitted as data
+  (`INFECTED_SEED_SHOOT_SPEED: &[(66, 2.2)]` + `shoot_speed_for_seed`), not baked
+  into the base row. The F3 `Player.ItemCheck` shoot seam must apply it at
+  runtime; the table itself is world-independent.
+- **Key-mould redirect** (Item.cs:48917-48920): `set_defaults(1803..1807)` re-points
+  the C# `type` to 1533..1537. `ITEMS[id]` stays keyed by array position (and its
+  `id` field), so `REDIRECTS` + `canonical_type(id)` carry the C# mapping for
+  consumers that key on `Item.type` (G3-8).
 - **Slots are i16** (в€’1 = none): slot 0 is real (the Familiar set, ids 269-271);
   consumers adapted (`render/entities.rs`, `render/player_layers.rs`).
 - **Wall ids are the faithful 1.4.5 numbering** (`WallID.Dirt = 16`,
@@ -78831,9 +78833,9 @@ never suppressed. `isDisplayDollOrInanimate` folds false. `wings`/`wingsLogic`
 are the SAME port field (`player.rs:5156-5161`), so `WingFrame`'s
 `flag = wingsLogic != wings` (`:29470`) folds false and the wing-28 `!flag`
 gate is always open; the merman `wings = 0` clear (`:25581`) is an unported
-swim-visual sibling. `noMelee`/`noUseGraphic` have no `ItemDef` fields — the
-phase-blade gate reduces to the 18-kind list (all 18 verified
-`noMelee = noUseGraphic = false` per-case in `Item.cs`) and the Chillet swing
+swim-visual sibling. `noMelee`/`noUseGraphic` are now `ItemDef` columns (G3,
+2026-12); this phase-blade gate still reduces to the 18-kind list (all 18
+verified `noMelee = noUseGraphic = false` per-case in `Item.cs`) and the Chillet swing
 gate reads the `melee` class flag + useStyle 1. `gravDir` is 1.
 `should_float_in_water` widened `pub(crate)` for the wing gate.
 **What stays dropped (the other 4 of the 14):** the wing-27 Shroomite light

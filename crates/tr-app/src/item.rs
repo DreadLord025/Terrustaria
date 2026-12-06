@@ -84,58 +84,17 @@ pub(crate) fn hold_style(kind: u16) -> u8 {
 /// and `DrawPlayer_30_BladedGlove` skips on it (`:3760`). The release
 /// lanterns/doves (4682/4702), the boomerangs, the spears, the whips, the
 /// kites, the golf balls, the bombs and the captured critters all carry it —
-/// the projectile IS the visual. W4-f40 DOC-SWEEP: the census is the
-/// `SetDefaults1-5` case groups whose body sets `noUseGraphic = true`
-/// directly OR calls one of the six helpers that set it
-/// (`DefaultToGolfBall` `:35454`, `DefaultToBomb` `:47781`, `DefaultToWhip`
-/// `:47822`, `DefaultToKite` `:47835`, `DefaultToCapturedCritter` `:48010`,
-/// `DefaultToSpear` `:48035`); the range-expression helper calls
-/// (`type - 4367 + 766` etc.) expand to their case-group ids. The seven
-/// modern metal shortswords (`3483/3489/3495/3501/3507/3513/3519`) set it
-/// through their `SetDefaults1(6)` base row (`Item.cs:1452-1462`), not their
-/// own case body. 398 kinds.
+/// the projectile IS the visual.
+///
+/// G3-9: this reads the generated `ItemDef.no_use_graphic` column (G3-2)
+/// rather than the old hand census. The census missed the drills that inherit
+/// case 2774 (2779 Nebula, 2784 Solar Flare, 3464 Stardust — `Item.cs:
+/// 26576-26581`, `:26603-26608`, `:31066-31071`) and the 2778/2783/3463
+/// chainsaw clones; the generator now propagates them from the C# bodies and
+/// the `DefaultTo*` helpers.
 pub(crate) fn no_use_graphic(kind: u16) -> bool {
-    NO_USE_GRAPHIC.contains(&kind)
+    registry::get(kind).map_or(false, |d| d.no_use_graphic)
 }
-
-/// The `noUseGraphic` census (see [`no_use_graphic`]); sorted, extracted from
-/// `Item.cs`'s `SetDefaults` case groups + the six helper call-sites.
-const NO_USE_GRAPHIC: [u16; 398] = [
-    6, 42, 55, 84, 119, 154, 161, 162, 163, 166, 167, 168,
-    185, 191, 215, 220, 235, 261, 274, 277, 279, 280, 284, 287,
-    383, 384, 385, 386, 387, 388, 389, 390, 406, 422, 423, 437,
-    486, 517, 537, 550, 561, 579, 670, 756, 801, 802, 859, 939,
-    949, 985, 1122, 1130, 1168, 1186, 1189, 1190, 1193, 1196, 1197, 1200,
-    1203, 1204, 1227, 1228, 1231, 1232, 1236, 1237, 1238, 1239, 1240, 1241,
-    1259, 1262, 1273, 1324, 1325, 1338, 1513, 1569, 1571, 1800, 1809, 1825,
-    1829, 1913, 1915, 1916, 1918, 1947, 1992, 1994, 1995, 1996, 1997, 1998,
-    1999, 2000, 2001, 2002, 2003, 2004, 2006, 2007, 2015, 2016, 2017, 2018,
-    2019, 2121, 2122, 2123, 2156, 2157, 2205, 2331, 2332, 2342, 2352, 2353,
-    2360, 2424, 2436, 2437, 2438, 2585, 2586, 2590, 2611, 2673, 2740, 2773,
-    2774, 2795, 2798, 2800, 2882, 2889, 2890, 2891, 2892, 2893, 2894, 2895,
-    2896, 3005, 3012, 3020, 3021, 3022, 3023, 3030, 3053, 3054, 3079, 3080,
-    3094, 3098, 3105, 3115, 3116, 3191, 3192, 3193, 3194, 3196, 3197, 3262,
-    3269, 3278, 3279, 3280, 3281, 3282, 3283, 3284, 3285, 3286, 3287, 3288,
-    3289, 3290, 3291, 3292, 3368, 3378, 3379, 3384, 3389, 3473, 3475, 3477,
-    3483, 3489, 3495, 3501, 3507, 3513, 3519,
-    3540, 3541, 3542, 3543, 3547, 3548, 3563, 3564, 3572, 3623, 3821, 3835,
-    3836, 3854, 3858, 3930, 3989, 4061, 4068, 4069, 4070, 4144, 4242, 4243,
-    4244, 4245, 4246, 4247, 4248, 4249, 4250, 4251, 4252, 4253, 4254, 4255,
-    4257, 4272, 4274, 4334, 4335, 4336, 4337, 4338, 4339, 4340, 4359, 4361,
-    4362, 4363, 4367, 4368, 4369, 4370, 4371, 4373, 4374, 4375, 4379, 4395,
-    4400, 4418, 4419, 4423, 4463, 4464, 4465, 4480, 4482, 4610, 4611, 4612,
-    4613, 4648, 4649, 4650, 4651, 4669, 4670, 4671, 4672, 4674, 4675, 4676,
-    4677, 4678, 4679, 4680, 4681, 4682, 4683, 4684, 4702, 4722, 4743, 4759,
-    4760, 4764, 4765, 4766, 4788, 4789, 4790, 4791, 4792, 4793, 4794, 4795,
-    4796, 4818, 4824, 4825, 4826, 4827, 4828, 4831, 4832, 4833, 4834, 4835,
-    4836, 4837, 4838, 4839, 4840, 4841, 4842, 4843, 4844, 4845, 4847, 4849,
-    4908, 4909, 4911, 4912, 4913, 4914, 4923, 4956, 4961, 4980, 4981, 4986,
-    5011, 5012, 5074, 5130, 5132, 5212, 5285, 5294, 5298, 5300, 5311, 5312,
-    5313, 5350, 5451, 5461, 5473, 5474, 5475, 5476, 5477, 5478, 5479, 5480,
-    5510, 5511, 5519, 5525, 5526, 5542, 5572, 5577, 5594, 5595, 5597, 5600,
-    5640, 5641, 5642, 5662, 5663, 5664, 5665, 5666, 5667, 5669, 5687, 5688,
-    5738, 6148, 6149, 6150, 6151, 6173, 6174,
-];
 
 // S1-P-i43's not_ammo/fits_ammo_slot/can_fill_empty_ammo_slot copies were
 // deduped at gate V4 — the S1-P-i47 canonical block below (the pickup
@@ -2315,6 +2274,22 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
 mod tests {
     use super::*;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    /// G3-9: the held-item draw gate reads the generated `no_use_graphic`
+    /// column, so the drills/chainsaws that inherit the 2773/2774 template are
+    /// included. The old hand census stopped at 398 kinds and missed
+    /// 2779 (Nebula Drill, `Item.cs:26576-26581`), 2784 (Solar Flare Drill,
+    /// `:26603-26608`) and 3464 (Stardust Drill, `:31066-31071`).
+    #[test]
+    fn g3_9_no_use_graphic_covers_the_inherited_drills() {
+        assert!(no_use_graphic(2779), "Nebula Drill draws no held sprite");
+        assert!(no_use_graphic(2784), "Solar Flare Drill draws no held sprite");
+        assert!(no_use_graphic(3464), "Stardust Drill draws no held sprite");
+        assert!(no_use_graphic(2773), "Vortex Chainsaw (case 2773)");
+        // A plain held item still draws.
+        assert!(!no_use_graphic(4), "Iron Broadsword keeps its held sprite");
+        assert!(!no_use_graphic(1), "Iron Pickaxe keeps its held sprite");
+    }
 
     /// W4-g15 lane 5 — `Main.DrawItem`'s shimmer fade (`Main.cs:38621-
     /// 38634`): a shimmered drop replaces ALL channels with the byte

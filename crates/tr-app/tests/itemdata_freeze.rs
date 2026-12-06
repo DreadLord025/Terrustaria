@@ -19,10 +19,11 @@
 
 use std::path::PathBuf;
 
-/// Re-pinned for W4-g35 (the `glow_mask` field added to every generated
-/// row — the glow-mask records wave; the sdcall/type-repoint interpreter
-/// fixes also restored the 52/2779/2781/2784/2786/3464/3466 case bodies).
-const DATA_FNV1A64: u64 = 0x6ae0_b5a6_da9d_5ec4;
+/// Re-pinned for G3 (the 29 provisioned `SetDefaults` behaviour/equipment
+/// columns — noMelee/noUseGraphic/noWet/shootsEveryUse, flame, sentry,
+/// the shop flags, alpha/stringColor, the equip slots, etc. — plus the
+/// `REDIRECTS` and `INFECTED_SEED_SHOOT_SPEED` tables).
+const DATA_FNV1A64: u64 = 0x9ecd_1e17_a138_9c92;
 /// `ItemID.Count` (`ItemID.cs:14861`) — the number of `ItemDef` rows.
 const ROWS: usize = 6196;
 
