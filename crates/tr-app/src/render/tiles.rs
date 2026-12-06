@@ -2918,6 +2918,19 @@ pub(crate) fn draw_tiles(
             show_invisible_blocks,
         );
     }
+    // PP4: the `DrawNPCDirect` bone-arm tip puffs (`Main.cs:22740-22745` /
+    // `:22816-22821`) are draw-path spawns. They ride the frame's
+    // `main_rand` (the `Main.rand` stand-in) and the `emit_effects` gate
+    // (`FocusHelper.AllowMiscDustEffects` stand-in), beside the normal NPC
+    // pass exactly where the C# runs them.
+    crate::main_dust_b::spawn_bone_arm_dust(
+        npcs,
+        main_rand,
+        dust,
+        spawn_ctx,
+        world,
+        emit_effects,
+    );
     // Main.cs:22320,63305 - normal NPC pass (non-behind-tiles). The party
     // hats ride it (`Main.DrawNPCExtras`, W4-c39): the colour hash reads the
     // moon phase + day flag, the strip rides the lookups.

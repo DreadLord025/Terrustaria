@@ -76,15 +76,14 @@ pub(crate) fn handled_elsewhere(dust_type: i32) -> bool {
 
 /// `Main.DrawDust`'s light byte colour (`:38968`): `Lighting.GetColor` sampled
 /// at `(int)((pos + 4) / 16)` per axis, the byte truncation the rain/snow
-/// passes use, alpha 255.
-fn light_bytes(light: &LightMap, p: Vec2) -> Color {
+/// passes use, alpha 255. `Lighting.GetColor` multiplies the raw engine
+/// colour by `GlobalBrightness` before the `*255` (`Lighting.cs:216-242`:
+/// `num = GlobalBrightness * 255`), so the brightness is applied here.
+fn light_bytes(light: &LightMap, p: Vec2, brightness: f32) -> Color {
     let c = light_at(light, p + Vec2::splat(4.0));
-    Color::new(
-        ((c[0] * 255.0) as i32).min(255) as u8,
-        ((c[1] * 255.0) as i32).min(255) as u8,
-        ((c[2] * 255.0) as i32).min(255) as u8,
-        255,
-    )
+    let num = brightness * 255.0;
+    let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
+    Color::new(byte(c[0]), byte(c[1]), byte(c[2]), 255)
 }
 
 /// The XNA `SpriteBatch.Draw(..., origin, rotation, scale)` top-left: the
@@ -124,10 +123,16 @@ fn quad_at(
 fn trail_tint(
     d: &Dust,
     light: &LightMap,
+    brightness: f32,
     globals: &DustDrawGlobals,
     rng: &mut impl DustRng,
 ) -> Color {
-    tr_core::dust_table::get_alpha_with_globals(d, light_bytes(light, d.position), globals, rng)
+    tr_core::dust_table::get_alpha_with_globals(
+        d,
+        light_bytes(light, d.position, brightness),
+        globals,
+        rng,
+    )
 }
 
 /// One trail arm (`:38859-38966`): `j` copies stepped back along the dust
@@ -172,6 +177,7 @@ pub(crate) fn plan(
     pool: &mut DustPool,
     lookups: &assets::Lookups,
     light: &LightMap,
+    brightness: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
@@ -219,18 +225,18 @@ pub(crate) fn plan(
         let t = d.dust_type;
         // `:38859-38966` — the trail arms, before the main sprite.
         if (130..=134).contains(&t) {
-            let tint = trail_tint(&d, light, globals, rng);
+            let tint = trail_tint(&d, light, brightness, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 278 {
-            let tint = trail_tint(&d, light, globals, rng);
+            let tint = trail_tint(&d, light, brightness, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if (219..=223).contains(&t) && d.fade_in == 0.0 {
-            let tint = trail_tint(&d, light, globals, rng);
+            let tint = trail_tint(&d, light, brightness, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 264 && d.fade_in == 0.0 {
             // `:38901-38921`: the tint is dimmed by 0.3 and the overlay pass
             // re-derives from that dimmed colour.
-            let base = trail_tint(&d, light, globals, rng);
+            let base = trail_tint(&d, light, brightness, globals, rng);
             let dimmed = crate::render::special_tiles::xna_scale_color(
                 [base.r, base.g, base.b, base.a],
                 0.3,
@@ -268,7 +274,7 @@ pub(crate) fn plan(
                 j += 1;
             }
         } else if (t == 226 || t == 272) && d.fade_in == 0.0 {
-            let tint = trail_tint(&d, light, globals, rng);
+            let tint = trail_tint(&d, light, brightness, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 331 && d.fade_in == 0.0 {
             // `:38947-38966`: `color3 = GetColor(GetAlpha(White))`.
@@ -281,7 +287,7 @@ pub(crate) fn plan(
         }
 
         // `:38968-38977` — the light, the white overrides, `GetAlpha`.
-        let mut new_color = light_bytes(light, d.position);
+        let mut new_color = light_bytes(light, d.position, brightness);
         if matches!(t, 6 | 15 | 59..=64) {
             new_color = Color::WHITE;
         }
@@ -347,13 +353,14 @@ pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     light: &LightMap,
+    brightness: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
     globals: &DustDrawGlobals,
     rng: &mut impl DustRng,
 ) {
-    for q in plan(pool, lookups, light, camera, zoom, screen, globals, rng) {
+    for q in plan(pool, lookups, light, brightness, camera, zoom, screen, globals, rng) {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
 }
@@ -413,6 +420,7 @@ mod tests {
             pool,
             &lookups(),
             &LightMap::default(),
+            tr_core::lighting::GLOBAL_BRIGHTNESS,
             CAMERA,
             1.0,
             SCREEN,
@@ -579,6 +587,7 @@ mod tests {
             &mut pool,
             &lookups(),
             &LightMap::default(),
+            1.0,
             CAMERA,
             1.0,
             SCREEN,
@@ -615,6 +624,7 @@ mod tests {
             &mut pool,
             &lookups(),
             &LightMap::default(),
+            1.0,
             CAMERA,
             1.0,
             SCREEN,
@@ -638,6 +648,7 @@ mod tests {
             &mut pool,
             &lookups(),
             &LightMap::default(),
+            1.0,
             CAMERA,
             1.0,
             SCREEN,

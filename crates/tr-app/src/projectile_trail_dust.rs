@@ -156,51 +156,10 @@ pub(crate) fn poisoned_knife_drip(
     );
 }
 
-/// Sites 23296/23302/23306 — the 162 Frost Shard's `ai[0] == 3f` burst
-/// (`Projectile.cs:23289-23318`): 10× dust 31 (×0.5 velocity + v×0.1),
-/// then 5× the dust-6 pair (the noGravity ×3 + v×0.2, then the plain ×2
-/// + v×0.3), then the gore's `Next(61,64)` ARGUMENT draw (the body is
-/// W4-d55's). The 281 twin shares the shape at `:23337-23363` (its own
-/// arm, aiStyle 49 — [`bunny_burst`]).
-pub(crate) fn frost_shard_burst(
-    p: &TrailSlot,
-    rng: &mut dyn DropRng,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    // `:23294-23299` — the 10 smoke puffs.
-    for _ in 0..10 {
-        let idx = dust.new_dust(
-            &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
-            31, 0.0, 0.0, 100, Color::default(), 1.5,
-        );
-        let d = dust.slot_mut(idx);
-        d.velocity *= 0.5; // `:23297`
-        d.velocity += p.vel * 0.1; // `:23298`
-    }
-    // `:23300-23309` — the 5 ember pairs.
-    for _ in 0..5 {
-        let idx = dust.new_dust(
-            &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
-            6, 0.0, 0.0, 100, Color::default(), 2.0,
-        );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:23303`
-        d.velocity *= 3.0; // `:23304`
-        d.velocity += p.vel * 0.2; // `:23305`
-        let idx = dust.new_dust(
-            &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
-            6, 0.0, 0.0, 100, Color::default(), 1.0,
-        );
-        let d = dust.slot_mut(idx);
-        d.velocity *= 2.0; // `:23307`
-        d.velocity += p.vel * 0.3; // `:23308`
-    }
-    // `:23312` — the gore's type roll stays on the stream (the body is
-    // the gore lane's; the position/scale/velocity writes ride it).
-    let _ = rng.next_range(61, 64);
-}
+// PP3: the 162 Frost Shard burst (`frost_shard_burst`) is the canonical
+// `projectile_dust.rs::style2_burst_31_6` shape; the duplicate copy that
+// lived here was dead (zero callers) and has been removed. The 281 twin
+// ([`bunny_burst`]) stays because `projectile_ai_style49.rs` wires it.
 
 /// Sites 23386/23392/23396 — the Dutchman shell 240's `ai[0] == 3f`
 /// burst (`Projectile.cs:23379-23408`): 7× dust 31, 3× the dust-6 pair,
@@ -370,13 +329,15 @@ pub(crate) fn starfury_spark(
     }
 }
 
-/// Site 24056 — the `ai[1] == 1 || type == 92` arm's 1-in-10 sparkle
+/// Site 24054 — the `ai[1] == 1 || type == 92` arm's 1-in-10 sparkle
 /// (`Projectile.cs:24051-24061`): light 0.9 (the machine keeps the
-/// write), `Next(10) == 0` → dust 58 at v×0.5, alpha 150, scale 1.2;
-/// then the `Next(20) == 0` gore gate whose taken branch draws
-/// `Next(16,18)` for the type (the body is W4-d55's). BOTH gate draws
-/// run every tick the arm is reached. The 955 Star Cannon star shares
-/// the arm when bounced (`ai[1] == 1`) — kind > 400, W4-g64's gate.
+/// write), `Next(10) == 0` → dust 58 at v×0.5, alpha 150, scale 1.2.
+/// The following `Next(20) == 0` gore gate and its `Next(16,18)` type
+/// argument belong to the gore lane ([`crate::projectile_gore_a::
+/// ai_style2_gore`]); the caller runs it immediately after this dust
+/// half, so the gate is drawn exactly once per tick. The 955 Star
+/// Cannon star shares the arm when bounced (`ai[1] == 1`) — kind > 400,
+/// W4-g64's gate.
 pub(crate) fn falling_star_sparkle(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -391,122 +352,18 @@ pub(crate) fn falling_star_sparkle(
             58, p.vel.x * 0.5, p.vel.y * 0.5, 150, Color::default(), 1.2,
         );
     }
-    // `:24058-24061` — the gore gate + its type argument (the body is
-    // the gore lane's; the velocity argument is a fixed expression).
-    if rng.next_range(0, 20) == 0 {
-        let _ = rng.next_range(16, 18);
-    }
 }
 
 // ---------------------------------------------------------------------------
 // aiStyle 8 — the bouncing casters (`Projectile.cs:24233-24365`).
 // ---------------------------------------------------------------------------
 
-/// Sites 24261/24276/24286/24296 — the Water Bolt 27's lava-bounce
-/// burst + the bounced trail (`Projectile.cs:24245-24301`).
-/// `lava_bounce` fires the 4× dust 31 (×0.6 velocity, Y −2) + the
-/// `Next(3)` gore gate (`Next(61,64)` argument) at the bounce tick;
-/// the per-tick tail draws the `ai[1]==1 && Next(2)==0` centre puff
-/// (dust 31, ×0.2) and the `ai[1]==0 || Next(5)==0` five-point 172
-/// trail (+ the nested `Next(5)==0` sixth at 0.6). The C# order: the
-/// bounce block first (inside the lava probe), then the two tails.
-pub(crate) fn water_bolt_bounce(
-    p: &TrailSlot,
-    rng: &mut dyn DropRng,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    // `:24259-24264` — the 4 lava puffs.
-    for _ in 0..4 {
-        let idx = dust.new_dust(
-            &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
-            31, 0.0, 0.0, 100, Color::default(), 1.5,
-        );
-        let d = dust.slot_mut(idx);
-        d.velocity *= 0.6; // `:24262`
-        d.velocity.y -= 2.0; // `:24263`
-    }
-    // `:24265-24271` — the gore gate + type argument.
-    if rng.next_range(0, 3) == 0 {
-        let _ = rng.next_range(61, 64);
-    }
-}
-
-/// The Water Bolt's per-tick dust tail (`Projectile.cs:24274-24300`),
-/// AFTER the lava probe. `bounced` is `ai[1] == 1f` (the read happens
-/// after the probe may have set it — the machine passes the live flag).
-pub(crate) fn water_bolt_trail(
-    p: &TrailSlot,
-    bounced: bool,
-    rng: &mut dyn DropRng,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    // `:24274-24278` — the bounced centre puff: the `Next(2)` gate is
-    // drawn ONLY when bounced (the C# `&&` short-circuit).
-    if bounced && rng.next_range(0, 2) == 0 {
-        let idx = dust.new_dust(
-            &mut DustDraw(rng), ctx, world, p.center(), 0, 0,
-            31, 0.0, 0.0, 100, Color::default(), 0.8,
-        );
-        dust.slot_mut(idx).velocity *= 0.2; // `:24277`
-    }
-    // `:24279-24300` — the five-point trail: `ai[1]==0 || Next(5)==0`
-    // (the roll skipped when unbounced — the `||` short-circuit).
-    if !bounced || rng.next_range(0, 5) == 0 {
-        for i in 0..5 {
-            let ox = p.vel.x / 3.0 * i as f32; // `:24283`
-            let oy = p.vel.y / 3.0 * i as f32; // `:24284`
-            // `:24285-24286` — the 4-px inset box.
-            let idx = dust.new_dust(
-                &mut DustDraw(rng), ctx, world,
-                Vec2::new(p.pos.x + 4.0, p.pos.y + 4.0),
-                p.w as i32 - 8, p.h as i32 - 8,
-                172, 0.0, 0.0, 100, Color::default(), 1.2,
-            );
-            let d = dust.slot_mut(idx);
-            d.no_gravity = true; // `:24287`
-            d.velocity *= 0.1; // `:24288`
-            d.velocity += p.vel * 0.1; // `:24289`
-            d.position.x -= ox; // `:24290`
-            d.position.y -= oy; // `:24291`
-        }
-        // `:24293-24299` — the nested 1-in-5 sixth puff.
-        if rng.next_range(0, 5) == 0 {
-            let idx = dust.new_dust(
-                &mut DustDraw(rng), ctx, world,
-                Vec2::new(p.pos.x + 4.0, p.pos.y + 4.0),
-                p.w as i32 - 8, p.h as i32 - 8,
-                172, 0.0, 0.0, 100, Color::default(), 0.6,
-            );
-            let d = dust.slot_mut(idx);
-            d.velocity *= 0.25; // `:24297`
-            d.velocity += p.vel * 0.5; // `:24298`
-        }
-    }
-}
-
-/// Site 24311 — the cursed flames 95/96's per-tick flame
-/// (`Projectile.cs:24309-24313`): one dust 75 at `position + velocity`,
-/// speeds = velocity, alpha 100, scale `3 * this.scale`, noGravity.
-/// No gate draws.
-pub(crate) fn cursed_flame_trail(
-    p: &TrailSlot,
-    rng: &mut dyn DropRng,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    let idx = dust.new_dust(
-        &mut DustDraw(rng), ctx, world,
-        Vec2::new(p.pos.x + p.vel.x, p.pos.y + p.vel.y),
-        p.w as i32, p.h as i32,
-        75, p.vel.x, p.vel.y, 100, Color::default(), 3.0 * p.scale,
-    );
-    dust.slot_mut(idx).no_gravity = true; // `:24312`
-}
+// PP3: the Water Bolt 27's lava-bounce burst/trail (`water_bolt_bounce`,
+// `water_bolt_trail`) and the cursed flames 95/96 trail
+// (`cursed_flame_trail`) are canonical in `projectile_dust.rs`
+// (`style8_water_bolt_lava` / `_trail` / `_172`, `style8_cursed_flame`);
+// the duplicates that lived here were dead (zero callers) and have been
+// removed. The C# order is unchanged in the canonical lane.
 
 /// Sites 24318/24328 — the Ball of Frost 253's 2× dust 135
 /// (`Projectile.cs:24314-24323`) and the default arm's 2× dust 6
@@ -2523,25 +2380,6 @@ mod tests {
         assert!((d.scale - 0.75).abs() < 0.2, "0.75 × the ±0.2 jitter");
     }
 
-    /// W4-g63 — the 162 burst: 10 + 5×2 = 20 dusts, then the gore
-    /// argument roll LAST; the ember pair's first dust is noGravity.
-    #[test]
-    fn w4_g63_the_frost_shard_burst_draws_twenty_and_the_gore_roll() {
-        let w = world();
-        let c = ctx(&w);
-        let p = slot(Vec2::new(100.0, 100.0), Vec2::new(3.0, -1.0));
-        let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
-        frost_shard_burst(&p, &mut rng, &mut dust, &c, &w);
-        assert_eq!(live(&dust), 20, "10 smoke + 5 pairs");
-        assert_eq!(*rng.ranges.last().unwrap(), (61, 64), "the gore roll last");
-        let types: Vec<i32> = dust.slots()[..20].iter().map(|d| d.dust_type).collect();
-        assert_eq!(types[..10], [31; 10]);
-        assert_eq!(types[10..], [6; 10]);
-        assert!(dust.slot(10).no_gravity, "the pair's first is noGravity");
-        assert!(!dust.slot(11).no_gravity, "the pair's second is not");
-    }
-
     /// W4-g63 — the 240 burst: 7 + 3×2 = 13 dusts + the gore roll.
     #[test]
     fn w4_g63_the_dutchman_shell_burst_draws_thirteen() {
@@ -2584,30 +2422,6 @@ mod tests {
         terra_beam_trail(&p, &mut rng, &mut dust, &c, &w);
         assert_eq!(live(&dust), 0);
         assert!(rng.ranges.is_empty());
-    }
-
-    /// W4-g63 — the Water Bolt tail: unbounced draws NO centre-puff
-    /// gate (the `&&` short-circuit), the five-point trail runs (the
-    /// `||` left operand), the nested `Next(5)` sixth fires on roll 0.
-    #[test]
-    fn w4_g63_the_water_bolt_trail_short_circuits_like_the_csharp() {
-        let w = world();
-        let c = ctx(&w);
-        let p = slot(Vec2::new(100.0, 100.0), Vec2::new(6.0, 0.0));
-        let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
-        water_bolt_trail(&p, false, &mut rng, &mut dust, &c, &w);
-        // No (0,2) centre gate; the trail's nested (0,5) fires.
-        assert!(!rng.ranges.contains(&(0, 2)), "the unbounced puff gate skips");
-        assert_eq!(live(&dust), 6, "5 trail + the nested sixth");
-        // Bounced + roll 0: the centre puff fires, then the trail gate
-        // (0,5)==0 runs the trail, then the early-return gate is NOT
-        // reached (the C# order: puff, trail gate, trail, sixth).
-        let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
-        water_bolt_trail(&p, true, &mut rng, &mut dust, &c, &w);
-        assert_eq!(rng.ranges[0], (0, 2), "the bounced puff gate first");
-        assert_eq!(live(&dust), 7, "the centre puff + 5 + the sixth");
     }
 
     /// W4-g63 — the Aqua gravity trail's early return: bounced +

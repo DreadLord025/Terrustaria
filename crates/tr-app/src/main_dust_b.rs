@@ -1,14 +1,7 @@
-//! W4-g12 — the Main.cs `Dust.NewDust*` sites, batch 2 of 3 (sites 9-16 of
-//! the research/64 census; g11 owns 1-8, g13 owns 17-23 — the line-order
-//! thirds split in `docs/research/64-dust-main-sites-claims.md`).
+//! `Main.cs` `Dust.NewDust*` draw-site batch 2 (the research/64 census
+//! sites 12-16).
 //!
 //! Batch ledger (C# `Dust.NewDust*` line = site id):
-//! - 13390 — `TeleportEffect` case 10: the 267 sparkle lane
-//!   (`Main.cs:13381-13418`, `NewDustDirect` + `CloneDust`).
-//! - 13438 — `TeleportEffect` case 11: the 50× `NewDustPerfect` 267 burst
-//!   (`Main.cs:13419-13446`).
-//! - 13452 — `TeleportEffect` case 13: the 21× type-27 smoke
-//!   (`Main.cs:13447-13462`).
 //! - 22744 — `DrawNPCDirect`'s `type == 36` bone-arm chain, the j == 1
 //!   hand-tip puff (type 5, `Main.cs:22701-22748`).
 //! - 22820 — `DrawNPCDirect`'s `aiStyle >= 33 && <= 36` bone-arm chain,
@@ -17,268 +10,38 @@
 //!   core arm, three of the four `flag8`-gated type-6 puffs
 //!   (`Main.cs:24701-24764`; the fourth, `:24756`, is g13's site 17).
 //!
-//! ## Staged, not wired (the e2-batch-1 / d50 lane pattern)
+//! PP4: the old batch also duplicated `TeleportEffect` cases 10/11/13,
+//! which had already landed canonically in `teleport_dust.rs` (g11) —
+//! those copies were dead (zero callers) and are removed here. The two
+//! bone-arm chains are now WIRED from the `render/tiles.rs` NPC pass via
+//! [`spawn_bone_arm_dust`], so the Skeletron hand / Prime limb tip puffs
+//! actually spawn; the Moon Lord core arm stays dead-gated.
 //!
-//! None of the eight sites has a live ported machine yet:
-//! * `Main.TeleportEffect` (`Main.cs:13233-13464`) is unported — the
-//!   recall doc's "separate follow-up" (`recall_teleport.rs` header,
-//!   ANALYSIS "The recall / mirror teleport (S1-P-i38)"). The port's
-//!   `Player::teleport_style` (`player.rs`) is the movement-relevant core
-//!   only; its live callers are the Queen Slime hook
-//!   (`projectile.rs`'s 935 arm → `p.teleport`, `Projectile.cs:52775` →
-//!   `DoQueenSlimeHookTeleport` → `Teleport(vector, 10)`,
-//!   `Player.cs:22742-22755`) and the wiring teleporter pad
-//!   (`world_sim/wiring.rs`, `Wiring.cs:3154` — style 0, g11's cases).
-//!   The wiring wave ports `Player.Teleport`/`NPC.Teleport`
-//!   (`Player.cs:37414-37496`, `NPC.cs:81035-81058`) and calls these
-//!   case arms at the Entry/Exit `TeleportEffect` sites with
-//!   `dustCountMult = MathHelper.Clamp(1f - teleportTime * 0.99f,
-//!   0.01f, 1f)` (`Player.cs:37442`). Cases 10/11/13 read neither `side`
-//!   nor `extraInfo`; case 10 reads `otherPosition` (the Exit leg's
-//!   pre-teleport position, `Player.cs:37443`/`:37489`).
-//! * The two bone-arm chains' SPRITE draws (`TextureAssets.BoneArm`/
-//!   `BoneArm2`/`BoneArm3`, the `localAI[3]` texture pick) are ported as
-//!   the staged geometry plan `bone_arm_sprites` (W4-g12 render-sweep-2:
-//!   per-leg anchor + `atan2 - 1.57` rotation over the SAME
-//!   `bone_arm_leg` walk the dust rides). `render/entities.rs` draws the
-//!   hand/limb sheets only; the wiring wave resolves the head snapshot
-//!   (`Main.npc[(int)ai[1]]` — the limb spawn's ctx-seam stand-in,
-//!   `npc_ai_prime_limbs.rs`) + the sheet pick and pushes the quads at
-//!   the j/k == 1 leg, beside the dust call below.
-//! * The Moon Lord core arm is parked (`render/entities.rs::
-//!   ml_extra_parts`, ANALYSIS M4-NPC-3v). **Dead-gate census finding:**
-//!   `flag8` (`Main.cs:24703`) is initialised `false` and NEVER assigned
-//!   `true` anywhere in the type-398 block (the only `flag8` reads are
-//!   the four `if (flag8)` dust gates `:24734/:24746/:24750/:24754`) —
-//!   all four puffs are dead code in 1.4.5.8. The port keeps the gate
-//!   verbatim (the caller passes `false`); the witness pins zero spawns
-//!   AND zero draws on the dead path.
+//! ## RNG contract
 //!
-//! ## RNG contract (research/64: one slot per C# pass, S1-A-10)
-//!
-//! * The `TeleportEffect` arms take the caller's `UnifiedRandom`: the
-//!   C# executes them inside `Player.Teleport`/`NPC.Teleport`, i.e.
-//!   under the `Main.SwapRandom("UpdatePlayers")` (`Main.cs:17754`) or
-//!   `("UpdateNPCs")` (`:17767`) block of whichever pass teleports —
-//!   never a new stream. Argument draws run BEFORE the pool internals
-//!   (C# evaluates arguments first; case 10's named arguments evaluate
-//!   in written order — `newColor`'s hue float first), the post-spawn
-//!   writes after (the sentinel slot takes them, `Dust.cs:79`).
 //! * The two bone-arm sites are DRAW-path (`DrawNPCs`, `Main.cs:63390`/
-//!   `:63406` — outside every `SwapRandom`). They follow the port's
-//!   draw-dust precedent (ANALYSIS "Mushroom glow RNG" / the
-//!   `leaf_rng`/`TrySparkling` frame-pinned streams, `frame/draw.rs`):
-//!   the wiring wave feeds a frame-derived stream, NEVER a simulation
-//!   stream — a draw-time draw on a stage stream would desync the
-//!   fixed-step order. The emitters are generic over `DustRng` so the
-//!   draw thread can pass its own adapter. The C# gate
-//!   `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39` =
-//!   `!WorldUpdateStepper.DrawnThisUpdate`) is the `allow_misc_dust`
-//!   parameter — the port tracks the flag 1:1 (`stepper.
-//!   drawn_this_update`, `frame/world.rs:90/:681`).
-//! * The Moon Lord puffs are draw-path too (same precedent); the dead
-//!   gate means no stream ever moves on the live path.
+//!   `:63406` — outside every `SwapRandom`). [`spawn_bone_arm_dust`] is
+//!   called from `render/tiles.rs` with the frame's `main_rand` (the
+//!   `Main.rand` stand-in): never a simulation stream. The `NewDust`
+//!   internals therefore roll on `main_rand`, exactly like the C#.
+//!   The C# gate `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`
+//!   = `!WorldUpdateStepper.DrawnThisUpdate`) is the `allow_misc_dust`
+//!   parameter; `render/tiles.rs` passes its existing `emit_effects`
+//!   flag (the `_isActiveAndNotPaused` stand-in).
+//! * The Moon Lord puffs are draw-path too; the dead `flag8` gate means
+//!   no stream ever moves on the live path.
 //!
-//! Sounds: case 10 plays `SoundID.Item8` at `effectRect.Center` AFTER
-//! the loop (`:13416`), case 13 BEFORE it (`:13449`); both are the
-//! style façade + case-2 pitch draw (`play_npc_item_cue`, the d52
-//! precedent — the façade's `GetRandomPitch` NextFloat rides the
-//! audio-only stream, the case-2 `Next(-6,7)` the caller's). Case 11
-//! plays nothing. WRITTEN NOT RUN (code-only mode): the witnesses below
-//! are compiled by the merge-verify wave, not executed here.
-#![allow(dead_code)] // STAGED (the e2-batch-1/d50 pattern): the wiring wave ports TeleportEffect's callers + the bone-arm draws; the witnesses stay as the audit cross-check
+//! The bone-arm SPRITE draws (`TextureAssets.BoneArm`/`BoneArm2`/
+//! `BoneArm3`, the `localAI[3]` pick) remain the staged geometry plan
+//! [`bone_arm_sprites`]; `render/entities.rs` draws the Prime arm bones.
+//! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by
+//! the merge-verify wave, not executed here.
+#![allow(dead_code)]
 
-use crate::audio::Audio;
 use glam::Vec2;
-use tr_core::particles::{Color, DustPool, DustRng, SpawnCtx, DUST_SENTINEL};
+use tr_core::particles::{Color, DustPool, DustRng, SpawnCtx};
 use tr_core::unified_random::UnifiedRandom;
-use tr_core::whip::Rect;
 use tr_core::World;
-
-/// Site 9 — `TeleportEffect` case 10 (`Main.cs:13381-13418`): the
-/// Rod-of-Discord-style 267 sparkle lane. `rect` is the caller's
-/// `getRect()` (the C# inflates it 15×15 here); `mult` is
-/// `dustCountMult`; `other_position` is the `otherPosition` argument
-/// (the Exit leg's pre-teleport position). Per dust the C# draws:
-/// fadeIn `NextFloat`, scale `NextFloat` (the two locals, `:13388-13389`),
-/// the hue `NextFloat` inside the `newColor` named argument (`:13390`,
-/// written first → evaluated first), then the `NewDustDirect` internals
-/// (type 267, alpha 127, zero speeds), then the post chain: the
-/// `Next(20,70)` scale roll + the n<10/n<5 bonuses (all DEAD — the
-/// `scale = scale` local write at `:13406` overwrites them, the draws
-/// still ride the stream), the gated `vector * 0.1 * NextFloat`
-/// velocity pull, `noGravity`/`noLight`, the local scale/fadeIn writes,
-/// and the `CloneDust` (scale/fadeIn ×0.65, white) when the slot is not
-/// the sentinel. The Item8 cue plays AFTER the loop (`:13416`).
-pub fn teleport_effect_case10(
-    rect: Rect,
-    mult: f32,
-    other_position: Vec2,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-    audio: &mut Audio,
-) {
-    let mut rect = rect;
-    rect.inflate(15, 15); // `:13383`
-    let num7 = (60.0f32 * mult) as i32; // `:13384`
-    let top_left = Vec2::new(rect.x as f32, rect.y as f32);
-    let vector = other_position - top_left; // `:13385`
-    for n in 0..num7 {
-        let fade_in = 0.4 + rng.next_float(); // `:13388`
-        let scale = 0.4 + rng.next_float(); // `:13389`
-        // `:13390` — the newColor argument's hue draw, then the pool.
-        let hue = 0.66f32 + rng.next_float() * 0.24;
-        let [r, g, b, a] = crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
-        let idx = dust.new_dust_direct(
-            rng,
-            ctx,
-            world,
-            top_left,
-            rect.w,
-            rect.h,
-            267,
-            0.0,
-            0.0,
-            127,
-            Color::new(r, g, b, a),
-            1.0,
-        );
-        // `:13391-13399` — the dead scale ladder (the draws stay).
-        {
-            let d = dust.slot_mut(idx);
-            d.scale = rng.next_range(20, 70) as f32 * 0.01;
-            if n < 10 {
-                d.scale += 0.25;
-            }
-            if n < 5 {
-                d.scale += 0.25;
-            }
-        }
-        // `:13400-13402` — the gated velocity pull toward otherPosition.
-        if (n as f32) < (num7 as f32) * 0.8 {
-            let pull = rng.next_float();
-            dust.slot_mut(idx).velocity += vector * 0.1 * pull;
-        }
-        // `:13404-13407` — the flags, then the local overwrites.
-        {
-            let d = dust.slot_mut(idx);
-            d.no_gravity = true;
-            d.no_light = true;
-            d.scale = scale;
-            d.fade_in = fade_in;
-        }
-        // `:13408-13414` — the white 0.65× clone (sentinel excluded).
-        if idx != DUST_SENTINEL {
-            let c = dust.clone_dust(rng, ctx, world, idx);
-            let d = dust.slot_mut(c);
-            d.scale *= 0.65;
-            d.fade_in *= 0.65;
-            d.color = Color::new(255, 255, 255, 255);
-        }
-    }
-    // `:13416` — Item8 at the inflated rect's Centre (integer halves).
-    let cx = (rect.x + rect.w / 2) as f32;
-    let cy = (rect.y + rect.h / 2) as f32;
-    audio.play_npc_item_cue(8, cx, cy, rng);
-}
-
-/// Site 10 — `TeleportEffect` case 11 (`Main.cs:13419-13446`): the
-/// 50× type-267 `NewDustPerfect` burst (the Shellphone/no-space style).
-/// Per dust: the `Next(4)` colour pick FIRST (`:13423`), then the
-/// `NextVector2FromRectangle` position pair (two `NextFloat`s,
-/// `Utils.cs:1256-1259`), then the Perfect internals (0×0 box), then
-/// `noGravity`, the picked colour (0/1 → (100,255,100), 2 → Yellow,
-/// 3 → White — the initial `Color.Green` is always overwritten),
-/// `velocity *= 2`, `scale = 0.8 + NextFloat() * 0.6`, `fadeIn = 0.5`.
-/// NO sound in this case.
-pub fn teleport_effect_case11(
-    rect: Rect,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    for _ in 0..50 {
-        let num4 = rng.next_max(4); // `:13423`
-        let color = match num4 {
-            0 | 1 => Color::new(100, 255, 100, 255), // `:13429`
-            2 => Color::new(255, 255, 0, 255),       // `:13432`
-            _ => Color::WHITE,                       // `:13435`
-        };
-        // `:13438` — NextVector2FromRectangle: X float then Y float.
-        let px = rect.x as f32 + rng.next_float() * rect.w as f32;
-        let py = rect.y as f32 + rng.next_float() * rect.h as f32;
-        let idx = dust.new_dust_perfect(
-            rng,
-            ctx,
-            world,
-            Vec2::new(px, py),
-            267,
-            None,
-            0,
-            Color::default(),
-            1.0,
-        );
-        // `:13439-13443` — the post chain, sentinel included.
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.color = color;
-        d.velocity *= 2.0;
-        d.scale = 0.8 + rng.next_float() * 0.6;
-        d.fade_in = 0.5;
-    }
-}
-
-/// Site 11 — `TeleportEffect` case 13 (`Main.cs:13447-13462`): the
-/// Mystic-Frog-style 21× type-27 smoke. The Item8 cue plays FIRST
-/// (`:13449`, at the UN-inflated rect's Centre), then per dust: the
-/// `NextVector2FromRectangle` position pair, the `Next(1,3)` scale
-/// ARGUMENT (`:13452`, evaluated after the position), the `NewDust`
-/// internals (2×2 box → the pool's <5 clamp, alpha 100), then
-/// `velocity *= 1.75`, the `i % 3 == 0` extra `*= 1.5`,
-/// `noLightEmittance` and `noGravity`.
-pub fn teleport_effect_case13(
-    rect: Rect,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-    audio: &mut Audio,
-) {
-    // `:13449` — the Vector2 façade truncates; the cue precedes the loop.
-    let cx = (rect.x + rect.w / 2) as f32;
-    let cy = (rect.y + rect.h / 2) as f32;
-    audio.play_npc_item_cue(8, cx, cy, rng);
-    for i in 0..21 {
-        let px = rect.x as f32 + rng.next_float() * rect.w as f32;
-        let py = rect.y as f32 + rng.next_float() * rect.h as f32;
-        let scale_arg = rng.next_range(1, 3) as f32; // `:13452`
-        let idx = dust.new_dust(
-            rng,
-            ctx,
-            world,
-            Vec2::new(px, py),
-            2,
-            2,
-            27,
-            0.0,
-            0.0,
-            100,
-            Color::default(),
-            scale_arg,
-        );
-        // `:13453-13459` — the velocity ladder + flags, sentinel included.
-        let d = dust.slot_mut(idx);
-        d.velocity *= 1.75;
-        if i % 3 == 0 {
-            d.velocity *= 1.5;
-        }
-        d.no_light_emittance = true;
-        d.no_gravity = true;
-    }
-}
 
 /// One leg of the shared two-hop bone-arm walk
 /// (`Main.cs:22706-22724` / `:22791-22809`, identical in both arms):
@@ -473,6 +236,63 @@ pub fn prime_limb_bone_dust<R: DustRng>(
     );
 }
 
+/// PP4 wiring — resolve the Skeletron hand / Prime limb head and run the
+/// bone-arm dust chain for every live NPC. Called from `render/tiles.rs`'
+/// NPC pass with the frame's `Main.rand` stream and the draw-side
+/// `FocusHelper.AllowMiscDustEffects` stand-in (`allow_misc_dust`).
+/// No-op when the gate is closed (zero draws, zero RNG).
+pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
+    npcs: &[crate::npc::Npc],
+    rng: &mut R,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    allow_misc_dust: bool,
+) {
+    if !allow_misc_dust {
+        return;
+    }
+    for n in npcs {
+        if n.hp <= 0 {
+            continue;
+        }
+        let head_kind = match n.kind {
+            crate::npc::NpcKind::SkeletronHand => crate::npc::NpcKind::SkeletronHead,
+            crate::npc::NpcKind::PrimeCannon
+            | crate::npc::NpcKind::PrimeSaw
+            | crate::npc::NpcKind::PrimeVice
+            | crate::npc::NpcKind::PrimeLaser => crate::npc::NpcKind::SkeletronPrime,
+            _ => continue,
+        };
+        // `Main.npc[(int)ai[1]]` (the C# trusts the slot); the port falls
+        // back to the live head when the limb's write-through has not
+        // landed yet (the render/entities.rs Prime-bone convention).
+        let head = if n.ai[1] >= 0.0 {
+            npcs.get(n.ai[1] as usize)
+                .filter(|c| c.kind == head_kind && c.hp > 0)
+        } else {
+            None
+        }
+        .or_else(|| npcs.iter().find(|c| c.kind == head_kind && c.hp > 0));
+        let Some(head) = head else { continue };
+        let (hw, _hh) = n.size();
+        let (hx, hy) = head.size();
+        let head_cx = head.x + (hx as i32 / 2) as f32;
+        let head_cy = head.y + (hy as i32 / 2) as f32;
+        if n.kind == crate::npc::NpcKind::SkeletronHand {
+            skeletron_hand_bone_dust(
+                n.x, n.y, hw, n.ai[0], head_cx, head_cy, hx as i32, hy as i32,
+                allow_misc_dust, rng, dust, ctx, world,
+            );
+        } else {
+            prime_limb_bone_dust(
+                n.x, n.y, hw, n.ai[0], head_cx, head_cy, hx as i32, hy as i32,
+                allow_misc_dust, rng, dust, ctx, world,
+            );
+        }
+    }
+}
+
 /// Sites 14/15/16 — `DrawNPCDirect`'s `type == 398` Moon Lord core arm
 /// (`Main.cs:24701-24764`), the first three of the four `flag8`-gated
 /// type-6 puffs (the fourth, `:24756`, is g13's). The caller resolves
@@ -533,213 +353,6 @@ mod tests {
 
     fn active(pool: &DustPool) -> Vec<usize> {
         (0..6000).filter(|&i| pool.slot(i).active).collect()
-    }
-
-    /// A headless Audio with the listener parked on the rect centre so
-    /// the Item8 attenuation gate passes (the case-2 pitch draw rides).
-    fn audio_at(x: f32, y: f32) -> Audio {
-        let mut a = Audio::new(None);
-        a.set_listener(crate::sound::Listener {
-            camera_center: (x, y),
-            sound_volume: 1.0,
-            ambient_volume: 1.0,
-            quiet_ambient_sounds: false,
-            game_menu: false,
-            generating_or_loading: false,
-            server: false,
-        });
-        a
-    }
-
-    /// The six `NewDust` default-block draws on a mirror stream
-    /// (`Dust.cs:153-193`; the <5 clamp makes a 0/2-box roll `Next(1)`).
-    fn mirror_internals(rng: &mut UnifiedRandom, w: i32, h: i32) {
-        let _ = rng.next_max((w.max(5)) - 4);
-        let _ = rng.next_max((h.max(5)) - 4);
-        let _ = rng.next_range(-20, 21);
-        let _ = rng.next_range(-20, 21);
-        let _ = rng.next_max(3);
-        let _ = rng.next_range(-20, 21);
-    }
-
-    /// W4-g12 site 9: the case-10 draw sequence mirrors exactly — per
-    /// dust the three argument floats, the internals, the dead
-    /// `Next(20,70)`, the gated pull float (n < num7*0.8), and the
-    /// clone's six internals; the final stream states agree and the
-    /// records pin the local-overwrite + white-0.65×-clone shape.
-    #[test]
-    fn w4_g12_case10_mirrors_the_sparkle_lane_and_clone() {
-        let w = world();
-        let c = ctx();
-        let rect = Rect::new(400, 400, 20, 42);
-        let other = Vec2::new(900.0, 300.0);
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(7);
-        let mut audio = audio_at(425.0, 436.0);
-        teleport_effect_case10(rect, 1.0, other, &mut rng, &mut pool, &c, &w, &mut audio);
-        // The mirror: 60 iterations + the trailing case-2 pitch draw.
-        let mut mirror = UnifiedRandom::new(7);
-        let mut locals = Vec::new();
-        let num7 = 60;
-        for n in 0..num7 {
-            let fi = 0.4 + mirror.next_float();
-            let sc = 0.4 + mirror.next_float();
-            let _hue = mirror.next_float();
-            mirror_internals(&mut mirror, 50, 72); // inflated 20+30 × 42+30
-            let _dead = mirror.next_range(20, 70);
-            if (n as f32) < (num7 as f32) * 0.8 {
-                let _pull = mirror.next_float();
-            }
-            mirror_internals(&mut mirror, 0, 0); // CloneDust's NewDust
-            locals.push((fi, sc));
-        }
-        let _pitch = mirror.next_range(-6, 7); // the Item8 case-2 draw
-        assert_eq!(rng, mirror, "the case-10 draw sequence is exact");
-        let act = active(&pool);
-        assert_eq!(act.len(), 120, "60 originals + 60 clones");
-        for (k, &(fi, sc)) in locals.iter().enumerate() {
-            let o = pool.slot(act[2 * k]);
-            let cl = pool.slot(act[2 * k + 1]);
-            assert_eq!(o.dust_type, 267);
-            assert_eq!(o.alpha, 127);
-            assert!(o.no_gravity && o.no_light);
-            assert_eq!(o.fade_in, fi, "the local fadeIn overwrites");
-            assert_eq!(o.scale, sc, "the dead Next(20,70) ladder is overwritten");
-            assert_eq!(cl.scale, sc * 0.65);
-            assert_eq!(cl.fade_in, fi * 0.65);
-            assert_eq!(cl.color, Color::new(255, 255, 255, 255));
-            assert_eq!(cl.position, o.position, "CloneDust copies the position");
-        }
-    }
-
-    /// W4-g12 site 9: the count truncates `(int)(60f * mult)` and the
-    /// menu-guard refusal still burns the argument draws — the sentinel
-    /// takes the post writes and NO clone fires (idx == 6000).
-    #[test]
-    fn w4_g12_case10_mult_truncates_and_refusal_burns_arguments() {
-        let w = world();
-        let mut c = ctx();
-        c.game_menu = true;
-        let rect = Rect::new(400, 400, 20, 42);
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(9);
-        let mut audio = audio_at(425.0, 436.0);
-        teleport_effect_case10(rect, 0.3, Vec2::ZERO, &mut rng, &mut pool, &c, &w, &mut audio);
-        assert!(active(&pool).is_empty(), "the menu guard refuses every slot");
-        // 18 iterations × (3 argument floats + Next(20,70) + the gated
-        // pull float for n < 14.4) — no internals, no clone draws.
-        let mut mirror = UnifiedRandom::new(9);
-        for n in 0..18 {
-            let _ = mirror.next_float();
-            let _ = mirror.next_float();
-            let _ = mirror.next_float();
-            let _ = mirror.next_range(20, 70);
-            if (n as f32) < 18.0 * 0.8 {
-                let _ = mirror.next_float();
-            }
-        }
-        let _pitch = mirror.next_range(-6, 7);
-        assert_eq!(rng, mirror, "refused spawns still burn the argument draws");
-        // The sentinel took the last local writes (the C#'s Main.dust[6000]).
-        let s = pool.slot(DUST_SENTINEL);
-        assert!(s.no_gravity && s.no_light);
-    }
-
-    /// W4-g12 site 10: the case-11 sequence — Next(4) colour pick, the
-    /// position pair, the Perfect internals, the scale float — ×50, no
-    /// sound; the colours/scale/fadeIn/velocity-doubling pin.
-    #[test]
-    fn w4_g12_case11_mirrors_the_perfect_burst() {
-        let w = world();
-        let c = ctx();
-        let rect = Rect::new(300, 300, 40, 60);
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(13);
-        teleport_effect_case11(rect, &mut rng, &mut pool, &c, &w);
-        let mut mirror = UnifiedRandom::new(13);
-        let mut picks = Vec::new();
-        for _ in 0..50 {
-            let pick = mirror.next_max(4);
-            let _px = mirror.next_float();
-            let _py = mirror.next_float();
-            mirror_internals(&mut mirror, 0, 0);
-            let sc = 0.8 + mirror.next_float() * 0.6;
-            picks.push((pick, sc));
-        }
-        assert_eq!(rng, mirror, "the case-11 draw sequence is exact");
-        let act = active(&pool);
-        assert_eq!(act.len(), 50);
-        for (k, &(pick, sc)) in picks.iter().enumerate() {
-            let d = pool.slot(act[k]);
-            assert_eq!(d.dust_type, 267);
-            assert!(d.no_gravity);
-            assert_eq!(d.fade_in, 0.5);
-            assert_eq!(d.scale, sc);
-            let want = match pick {
-                0 | 1 => Color::new(100, 255, 100, 255),
-                2 => Color::new(255, 255, 0, 255),
-                _ => Color::WHITE,
-            };
-            assert_eq!(d.color, want);
-            assert!(d.position.x >= 300.0 && d.position.x < 340.0);
-            assert!(d.position.y >= 300.0 && d.position.y < 360.0);
-        }
-    }
-
-    /// W4-g12 site 11: the case-13 Item8 pitch draw precedes the 21
-    /// smoke dusts; each dust draws the position pair + the Next(1,3)
-    /// scale argument BEFORE the internals; the velocity ladder pins
-    /// (×1.75, extra ×1.5 on i%3==0) and the two flags.
-    #[test]
-    fn w4_g12_case13_sound_first_then_the_smoke_ladder() {
-        let w = world();
-        let c = ctx();
-        let rect = Rect::new(500, 500, 30, 50);
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(17);
-        let mut audio = audio_at(515.0, 525.0);
-        teleport_effect_case13(rect, &mut rng, &mut pool, &c, &w, &mut audio);
-        let mut mirror = UnifiedRandom::new(17);
-        let _pitch = mirror.next_range(-6, 7); // the Item8 cue FIRST
-        let mut scales = Vec::new();
-        for _ in 0..21 {
-            let _px = mirror.next_float();
-            let _py = mirror.next_float();
-            let sc = mirror.next_range(1, 3);
-            mirror_internals(&mut mirror, 2, 2);
-            scales.push(sc);
-        }
-        assert_eq!(rng, mirror, "the case-13 draw sequence is exact");
-        let act = active(&pool);
-        assert_eq!(act.len(), 21);
-        for (i, &sc) in scales.iter().enumerate() {
-            let d = pool.slot(act[i]);
-            assert_eq!(d.dust_type, 27);
-            assert_eq!(d.alpha, 100);
-            assert!(d.no_gravity && d.no_light_emittance);
-            // The rolled velocity jitter is in [-2,2]; the ladder is
-            // ×1.75 (×1.5 more on i%3==0) — re-derive via a mirror pool.
-            let mut mp = DustPool::new();
-            let mut mr = UnifiedRandom::new(17);
-            let _ = mr.next_range(-6, 7);
-            for _ in 0..i {
-                let _ = mr.next_float();
-                let _ = mr.next_float();
-                let _ = mr.next_range(1, 3);
-                mirror_internals(&mut mr, 2, 2);
-            }
-            let px = 500.0 + mr.next_float() * 30.0;
-            let py = 500.0 + mr.next_float() * 50.0;
-            let sarg = mr.next_range(1, 3) as f32;
-            let mi = mp.new_dust(&mut mr, &c, &w, Vec2::new(px, py), 2, 2, 27, 0.0, 0.0, 100, Color::default(), sarg);
-            let mut want = mp.slot(mi).velocity * 1.75;
-            if i % 3 == 0 {
-                want *= 1.5;
-            }
-            assert_eq!(d.velocity, want);
-            assert_eq!(d.scale, mp.slot(mi).scale, "the Next(1,3) scale argument");
-            assert_eq!(sc as f32, sarg, "the two mirrors agree on the scale roll");
-        }
     }
 
     /// W4-g12 site 12: the bone-arm chain's two-hop geometry pins the
@@ -842,6 +455,44 @@ mod tests {
         assert_eq!(d.velocity, mp.slot(mi).velocity);
         assert_eq!(d.scale, mp.slot(mi).scale);
         assert_eq!(rng, mr);
+    }
+
+    /// PP4 — the render-pass helper resolves the head and runs the bone
+    /// chain for both the Skeletron hand and a Prime limb; the closed gate
+    /// spawns nothing and draws no RNG.
+    #[test]
+    fn pp4_spawn_bone_arm_dust_wires_the_hand_and_the_prime_limb() {
+        use crate::npc::{Npc, NpcKind};
+        let w = world();
+        let c = ctx();
+        let mut head = Npc::new(NpcKind::SkeletronHead, 800.0, 400.0, 0, 0.0);
+        head.hp = 100;
+        let mut hand = Npc::new(NpcKind::SkeletronHand, 600.0, 500.0, 1, 0.0);
+        hand.hp = 100;
+        hand.ai[0] = 1.0;
+        hand.ai[1] = 1.0;
+        let mut prime = Npc::new(NpcKind::PrimeSaw, 600.0, 500.0, 2, 0.0);
+        prime.hp = 100;
+        prime.ai[0] = -1.0;
+        prime.ai[1] = 3.0;
+        let mut prime_head = Npc::new(NpcKind::SkeletronPrime, 800.0, 400.0, 3, 0.0);
+        prime_head.hp = 100;
+        // The head lives at the limb's `ai[1]` slot (`Main.npc[(int)ai[1]]`).
+        let list = [hand, head, prime, prime_head];
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(23);
+        let mut closed = UnifiedRandom::new(23);
+        spawn_bone_arm_dust(&list, &mut closed, &mut pool, &c, &w, false);
+        assert!(active(&pool).is_empty(), "closed gate: no puffs");
+        assert_eq!(closed, UnifiedRandom::new(23), "closed gate: no draws");
+        spawn_bone_arm_dust(&list, &mut rng, &mut pool, &c, &w, true);
+        let live = active(&pool);
+        assert_eq!(live.len(), 2, "one hand puff + one Prime limb puff");
+        for &i in &live {
+            let d = pool.slot(i);
+            assert!(d.no_gravity);
+            assert!(matches!(d.dust_type, 5 | 6));
+        }
     }
 
     /// W4-g12 sites 14/15/16: the dead flag8 gate spawns nothing and

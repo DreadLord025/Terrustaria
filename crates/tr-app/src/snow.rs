@@ -306,6 +306,7 @@ pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     light: &LightMap,
+    brightness: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
@@ -329,7 +330,14 @@ pub(crate) fn draw(
             continue;
         }
         // `:38968`: the light at `(int)(pos + 4.0) / 16` per axis.
-        let c = light_at(light, d.position + Vec2::splat(4.0));
+        // `Lighting.GetColor` multiplies by `GlobalBrightness`
+        // (`Lighting.cs:224`), so the draw-side float tint carries it.
+        let raw = light_at(light, d.position + Vec2::splat(4.0));
+        let c = [
+            (raw[0] * brightness).min(1.0),
+            (raw[1] * brightness).min(1.0),
+            (raw[2] * brightness).min(1.0),
+        ];
         // `:39015-39017`: `newColor == Color.Black` deactivates — the
         // GetAlpha default at alpha 0 is the light itself.
         if !c.iter().any(|&v| v > 0.0) {

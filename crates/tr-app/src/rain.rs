@@ -1544,11 +1544,13 @@ impl Rain {
     /// range (G6) is unaffected by the moving drops. The C#'s in-draw
     /// `rain.Update()` (`:38819-38822`) rides the 60 Hz accumulator instead
     /// (`update_drops`) — the recorded cadence deviation.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         r: &mut SpriteRenderer,
         lookups: &assets::Lookups,
         light: &LightMap,
+        brightness: f32,
         camera: Vec2,
         zoom: f32,
         screen: Vec2,
@@ -1595,7 +1597,7 @@ impl Rain {
             };
             let c = light_tile(d.pos);
             // `:38813-38817`: the XNA byte chain (GetColor → *0.85 → shimmer).
-            let tint = rain_tint(c, shimmer_alpha);
+            let tint = rain_tint(c, brightness, shimmer_alpha);
             r.push_fx_sprite_rot(
                 to_screen(d.pos),
                 [DROP_W * d.scale * zoom, DROP_H * d.scale * zoom],
@@ -1641,14 +1643,12 @@ pub(crate) fn rain_light_tile(p: Vec2) -> (i32, i32) {
 /// (`Lighting.cs:224-240`, alpha 255), `* 0.85f` byte-casts every channel,
 /// then `shimmerAlpha > 0` multiplies by `1 - shimmerAlpha` with another byte
 /// cast. Returns the normalised `[f32; 4]` the sprite pipeline consumes.
-pub(crate) fn rain_tint(light: [f32; 3], shimmer_alpha: f32) -> [f32; 4] {
-    let byte = |v: f32| (v.min(255.0) as i32) as u8;
-    let c = [
-        byte(light[0] * 255.0),
-        byte(light[1] * 255.0),
-        byte(light[2] * 255.0),
-        255u8,
-    ];
+pub(crate) fn rain_tint(light: [f32; 3], brightness: f32, shimmer_alpha: f32) -> [f32; 4] {
+    // `Lighting.GetColor` multiplies the raw sample by `GlobalBrightness`
+    // before the `*255` (`Lighting.cs:216-242`, the `:38813` call site).
+    let num = brightness * 255.0;
+    let byte = |v: f32| ((v * num).min(255.0) as i32) as u8;
+    let c = [byte(light[0]), byte(light[1]), byte(light[2]), 255u8];
     let mut out = [0.0; 4];
     for k in 0..4 {
         let mut b = (c[k] as f32 * 0.85) as i32 as u8;
@@ -1748,6 +1748,7 @@ pub(crate) fn draw_splashes(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     light: &LightMap,
+    brightness: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
@@ -1767,11 +1768,14 @@ pub(crate) fn draw_splashes(
         }
         // `:38968`: `Lighting.GetColor((int)((double)pos.X + 4.0) / 16, …)`
         // as XNA bytes (the gore-pass convention, `render/gore.rs`).
-        let c = light_at(light, d.position + Vec2::splat(4.0));
+        let raw = light_at(light, d.position + Vec2::splat(4.0));
+        // `Lighting.GetColor`'s `GlobalBrightness` multiply (`Lighting.cs:224`).
+        let num = brightness * 255.0;
+        let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
         let new_color = tr_core::particles::Color::new(
-            ((c[0] * 255.0) as i32).min(255) as u8,
-            ((c[1] * 255.0) as i32).min(255) as u8,
-            ((c[2] * 255.0) as i32).min(255) as u8,
+            byte(raw[0]),
+            byte(raw[1]),
+            byte(raw[2]),
             255,
         );
         let tint = tr_core::dust_table::get_alpha(&d, new_color);
@@ -2338,21 +2342,25 @@ mod tests {
         // * (1 - shimmerAlpha) (another byte cast) — two truncations, alpha
         // included (255 * 0.85 = 216).
         let white = [1.0, 1.0, 1.0];
-        let t = rain_tint(white, 0.0);
+        let t = rain_tint(white, 1.0, 0.0);
         assert_eq!(t, [216.0 / 255.0; 4]);
-        let t = rain_tint(white, 0.5);
+        let t = rain_tint(white, 1.0, 0.5);
         // 216 * 0.5 = 108 exactly.
         assert_eq!(t, [108.0 / 255.0; 4]);
         // A mid light: (int)(0.5*255) = 127; 127*0.85 = 107.95 → 107;
         // shimmer 0.25: 107*0.75 = 80.25 → 80. Alpha 216*0.75 = 162.
-        let t = rain_tint([0.5, 0.5, 0.5], 0.25);
+        let t = rain_tint([0.5, 0.5, 0.5], 1.0, 0.25);
         assert_eq!(t[0], 80.0 / 255.0);
         assert_eq!(t[3], 162.0 / 255.0);
         // Overbright light clamps at 255 before the scale (`Lighting.cs:228`).
-        let t = rain_tint([1.4, 1.4, 1.4], 0.0);
+        let t = rain_tint([1.4, 1.4, 1.4], 1.0, 0.0);
         assert_eq!(t, [216.0 / 255.0; 4]);
         // Zero shimmer alpha skips the second multiply entirely (`> 0f`).
-        assert_eq!(rain_tint(white, 0.0), rain_tint(white, -0.1));
+        assert_eq!(rain_tint(white, 1.0, 0.0), rain_tint(white, 1.0, -0.1));
+        // PP2: GlobalBrightness 1.2 scales the raw sample before the byte
+        // truncation (`Lighting.cs:224`): (int)(0.5 * 1.2 * 255) = 153.
+        let t = rain_tint([0.5, 0.5, 0.5], 1.2, 0.0);
+        assert_eq!(t[0], 130.0 / 255.0, "153 * 0.85 = 130.05 → 130");
     }
 
     #[test]

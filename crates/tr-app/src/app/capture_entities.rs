@@ -223,13 +223,23 @@ pub(crate) fn draw_capture_entity_tail(
         );
     }
     // The capture keeps the shimmer ramp at 0 (no aether pass in a chunk).
-    ents.rain
-        .draw(renderer, cw.lookups, cw.light, camera, 1.0, screen, 0.0);
+    ents.rain.draw(
+        renderer,
+        cw.lookups,
+        cw.light,
+        cw.style.brightness,
+        camera,
+        1.0,
+        screen,
+        0.0,
+    );
     crate::render::gore::draw(
         &*cw.gore, renderer, cw.lookups, cw.light, cw.style, cw.anim_time,
         camera, 1.0, screen,
     );
-    crate::sand::draw(&mut *cw.dust, renderer, cw.lookups, cw.light, camera, 1.0, screen);
+    crate::sand::draw(
+        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, screen,
+    );
     crate::minecart::draw(
         &mut *cw.dust, renderer, cw.lookups, cw.light, camera, 1.0, screen,
     );
