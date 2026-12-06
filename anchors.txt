@@ -3531,3 +3531,5 @@ crates/tr-app/src/assets.rs|l8-assets L8-5|l8-assets L8-5 - the 13 Old One's Arm
 crates/tr-app/src/app/mod.rs|fn ensure_world_sheets|l8-assets L8-3 - the safe-point lazy Tiles_*/Wall_* repack (TileDrawing.cs:531-533, WallDrawing.cs:118)
 crates/tr-app/src/spawner.rs|fn boss_awoken_text|l8-assets LOC-3 - Announcement.HasAwoken switch (125 -> misc[48], silent 50/82/126/316/398/551/662, ChatColors.BossOrEvent) plus the NewNPC type-50 arm
 crates/tr-app/src/chat.rs|crate::lang::mp(9)|l8-assets LOC-4 - /roll builds its line from Lang.mp[9] (RollCommand.cs:14)
+crates/tr-app/src/map.rs|let mut x0 = ax;|W5-LIGHT-WINDOW - ExportToMiniMap exports the caller's visible rect (LightingEngine.cs:252 collapses to it because _activeProcessedArea is already +28), not a second 28-tile inset
+crates/tr-core/src/lighting/mod.rs|water_decay: [f32; 3]|W5-LIGHT-WINDOW - LightDecayThroughWater persists across frames; UpdateLightDecay's no-default switch keeps the previous vector for unlisted water styles (LightingEngine.cs:147-182)

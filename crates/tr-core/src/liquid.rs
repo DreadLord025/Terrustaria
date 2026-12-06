@@ -679,6 +679,13 @@ impl LiquidSystem {
     /// caller's own — the port's frame loop never runs under generation
     /// (worldgen completes before the loop starts).
     pub fn update_world_tick(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) -> bool {
+        // `Main.cs:17799`: every 60 Hz tick re-arms `Main.tileSolid[379] =
+        // true` before `UpdateWorld_WorldGenAndInvasion`, NOT only on the
+        // 30 Hz liquid pass (`Liquid.cs:451`). `clear_bubble_for_entities`
+        // drops it at the tick head (`:17753`); without this arm the odd
+        // ticks would leave the bubble non-solid through the whole worldgen
+        // half of the frame.
+        self.bubble_solid = true;
         self.skip_count += 1;
         if self.skip_count > 1 {
             self.update(world, rng);
@@ -1629,13 +1636,17 @@ impl LiquidSystem {
         false
     }
 
-    /// `WorldGen.SolidTile` (`WorldGen.cs:69957-69965`): nactive solid, not
-    /// a solid-top, not a half-brick, slope 0.
+    /// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:69957-69965`): the LIVE table
+    /// read — nactive solid, not a solid-top, not a half-brick, slope 0.
+    /// `kind_solid` applies the pass-scoped `Main.tileSolid` pokes
+    /// (`tilesIgnoreWater` 546/boulders, `worldGenTilesIgnoreWater`
+    /// 10/190/191/192, the bubble 379), which the static `TILE_SOLID` set does
+    /// not know about.
     fn check_solid(&self, world: &World, x: i32, y: i32) -> bool {
         world.tile(x, y).is_some_and(|t| {
             t.active()
                 && t.flags & crate::tile::FLAG_INACTIVE == 0
-                && td::TILE_SOLID.has(t.kind)
+                && self.kind_solid(t.kind)
                 && !td::TILE_SOLID_TOP.has(t.kind)
                 && !t.half_brick()
                 && t.slope() == 0
@@ -1739,11 +1750,11 @@ fn get_liquid_change_type(liquid_type: u8, other_liquid_type: u8) -> TileChangeT
 /// point (the `x` cell is written by both walks, as in the C#).
 fn liquid_overwrite_strip(world: &mut World, x: i32, y: i32, liquid_type: i32) {
     // `Tile.liquidType(int)` (`Tile.cs:216-233`) switches over 0..=3 with NO
-    // `default` arm: any other value — including `CreateLiquidMergeTile`'s
-    // `-1` (`Liquid.cs:1331`) — is a NO-OP, it does not wrap to the shimmer
-    // code. (The `-1` arm is unreachable: `get_liquid_merge_types` only
-    // yields 56/229/230/659, but the refusal stays faithful rather than
-    // masking the low bits — C1-3.)
+    // `default` arm, so any other value — the `-1` initialiser in
+    // `CreateLiquidMergeTile` (`Liquid.cs:1331`), or a stray code — is a
+    // silent NO-OP. It must not wrap to the shimmer branch: masking the low
+    // bits (`& 3`) would turn `-1` into 3 and re-type the whole strip to
+    // shimmer (C1-3). `set_kind` writes the two header bits only.
     let code = match liquid_type {
         0..=3 => liquid_type as u8,
         _ => return,
@@ -1910,14 +1921,6 @@ impl LiquidSystem {
     // above (which also arms the STRICT generatingWorld flag + the re-type
     // lines — the fuller C# context).
 
-    /// `Liquid.tilesIgnoreWater` (`Liquid.cs:69-73`): the grate 546 and the
-    /// boulder family lose solidity while `ignore` is up. The runtime
-    /// `UpdateLiquid` wraps itself in it (`:986`/`:1157`); the gen callers
-    /// (`QuickWater`, `SettleWaterAt`, `WaterCheck`) drive it directly.
-    pub fn tiles_ignore_water(&mut self, ignore: bool) {
-        self.ignore_solids = ignore;
-    }
-
     /// `Liquid.worldGenTilesIgnoreWater` (`Liquid.cs:75-81`): the doors
     /// 10/192 and the living-wood/leaf pair 191/190 lose solidity for the
     /// whole gen settle pass (`WorldGen.cs:16156`/`:16207`).
@@ -1951,21 +1954,6 @@ impl LiquidSystem {
         }
         self.active.clear();
         self.buffer.clear();
-    }
-
-    /// The reaction check the `SettleWaterAt` tail's `AttemptToMove*`
-    /// family calls (`Liquid.cs:284-286`): kind 1 → `LavaCheck`, 2 →
-    /// `HoneyCheck`, 3 → `ShimmerCheck` (`Liquid.cs:1445-1468`). The g47
-    /// `attempt_to_move_*` methods carry their own arms; this export is
-    /// for a gen-local `settle_water_at` copy that stays gen-local
-    /// (research/252 step 6's keep-both option).
-    pub fn liquid_reaction_check(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom, x: i32, y: i32, kind: u8) {
-        match kind {
-            1 => self.lava_check(world, x, y, rng),
-            2 => self.honey_check(world, x, y, rng),
-            3 => self.shimmer_check(world, x, y, rng),
-            _ => {}
-        }
     }
 
     /// The gen settle loop (`WorldGen.cs:16158-16206`, the
@@ -2563,6 +2551,36 @@ mod tests {
         // at the next tick's head, before the entity half.
         sys.clear_bubble_for_entities();
         assert!(!sys.bubble_solid, "the stock bubble is not solid");
+    }
+
+    #[test]
+    fn check_solid_reads_the_live_solid_table() {
+        // `LiquidCheck` starts with `WorldGen.SolidTile(x, y)` (`Liquid.cs:1225`),
+        // the LIVE overload that reads `Main.tileSolid[type]` — so the bubble
+        // 379 follows `bubble_solid`, and the grate 546 follows
+        // `Liquid.tilesIgnoreWater`. A static `TILE_SOLID` read ignored both.
+        let w = {
+            let mut w = World::new("liquid".into(), 21, 23);
+            let i = w.index(10, 10);
+            w.tiles[i] = Tile { kind: 379, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            let i = w.index(11, 11);
+            w.tiles[i] = Tile { kind: 546, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w
+        };
+        let mut sys = LiquidSystem::new(&w);
+        assert!(!sys.check_solid(&w, 10, 10), "stock 379 is not solid");
+        sys.bubble_solid = true;
+        assert!(sys.check_solid(&w, 10, 10), "Liquid.Update's tileSolid[379]=true");
+        sys.bubble_solid = false;
+
+        assert!(sys.check_solid(&w, 11, 11), "546 is solid by default");
+        sys.ignore_solids = true;
+        assert!(
+            !sys.check_solid(&w, 11, 11),
+            "tilesIgnoreWater clears tileSolid[546] for the pass"
+        );
     }
 
     #[test]
@@ -4215,6 +4233,22 @@ mod liquid_force_settle {
         }
         assert_eq!(w.tiles, w2.tiles, "the driver is a pure 2-tick divider");
         assert_eq!(sys.active_len(), sys2.active_len());
+    }
+
+    #[test]
+    fn update_world_tick_arms_the_bubble_every_tick() {
+        // `Main.cs:17799` sets `Main.tileSolid[379] = true` on EVERY 60 Hz
+        // tick, before the worldgen half — not just on the 30 Hz liquid pass
+        // (`Liquid.cs:451`). `clear_bubble_for_entities` (`:17753`) drops it
+        // at the tick head, so the non-pass tick still needs the re-arm.
+        let mut w = World::new("liquid".into(), 8, 8);
+        let mut sys = LiquidSystem::new(&w);
+        sys.clear_bubble_for_entities();
+        assert!(!sys.update_world_tick(&mut w, &mut rng()), "tick 1 counts only");
+        assert!(
+            sys.bubble_solid,
+            ":17799 arms 379 even when this tick runs no liquid pass"
+        );
     }
 
     #[test]

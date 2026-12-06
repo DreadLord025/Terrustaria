@@ -946,20 +946,24 @@ impl WorldMap {
         let Some(p) = player else {
             return;
         };
-        // `LightingEngine.cs:252`: the processed area minus 28 tiles per side
-        // (`Rectangle(X + 28, Y + 28, W - 56, H - 56)` — half-open edges).
-        // The engine's exported `area` is the caller's visible rect
-        // (half-open), not the padded computation storage.
+        // `LightingEngine.cs:252`: `Rectangle(_activeProcessedArea.X + 28,
+        // .Y + 28, .Width - 56, .Height - 56)`. `_activeProcessedArea` is the
+        // SCAN rect, which `ProcessScan` already inflated by 28 (`:117`), so
+        // that rectangle reduces to EXACTLY the caller's visible rect — there
+        // is no second inset. `visible_*` below already holds that half-open
+        // rect, so it is exported as-is; the old `+28/-28` shrank an 80x60
+        // window to 24x4 (64x12 for a 120x68 screen) and only the fallback
+        // rescued the test.
         let (ax, ay, aw, ah) = (
             light.visible_x0,
             light.visible_y0,
             light.visible_w,
             light.visible_h,
         );
-        let mut x0 = ax + 28;
-        let mut y0 = ay + 28;
-        let mut x1 = ax + aw - 28;
-        let mut y1 = ay + ah - 28;
+        let mut x0 = ax;
+        let mut y0 = ay;
+        let mut x1 = ax + aw;
+        let mut y1 = ay + ah;
         // `:253-255`: `Rectangle(0, 0, maxX, maxY).Inflate(-40, -40)` —
         // the half-open world rect [40, maxX - 40) x [40, maxY - 40).
         x0 = x0.max(40);
@@ -984,9 +988,10 @@ impl WorldMap {
         x1 = x1.min(cx - zw / 2 + zw);
         y1 = y1.min(cy - zh / 2 + zh);
         if x0 >= x1 || y0 >= y1 {
-            // The requested visible rect can fall inside the 28-tile inset
-            // at a world edge (a near-column spawn); the engine's padded
-            // compute rect still spans the playable area there, so retry
+            // At a world edge (a near-column spawn) the visible rect can be
+            // empty after the 40-tile play inset / scene-area clip; the
+            // engine's padded compute rect (`light.x0/w` + the same ±28 that
+            // produced `visible_*`) still spans the playable area, so retry
             // with that (the e18 rect witness prefers the visible rect
             // whenever it is live).
             let bx0 = (light.x0 + 28).max(40).max(cx - zw / 2);
@@ -2398,25 +2403,43 @@ mod tests {
 
     #[test]
     fn reveal_window_marks_tiles_around_the_player() {
-        let world = ground_world();
+        // A 260x200 world keeps the whole 120x68 visible rect inside the
+        // 40-tile world inset (`LightingEngine.cs:253-255`), so the export
+        // rect is exactly the visible rect. The previous `+28/-28` inset
+        // shrank this same window to 64x12 (the review's measurement) while
+        // this test only looked at the player cell, so it never noticed.
+        let mut world = World::new("t".into(), 260, 200);
+        world.world_surface = 160.0; // every cell seedable, all-air map
         let mut p = Player::spawn(&world);
-        // The world's 40-tile border bands are un-revealable
-        // (`LightingEngine.cs:253-255`'s inset + `ClearEdges`) — spawn mid-map.
-        p.x = 100.0 * TILE_PX;
+        p.x = 130.0 * TILE_PX;
+        p.y = 100.0 * TILE_PX;
         let px = (p.x / TILE_PX) as i32;
         let py = (p.y / TILE_PX) as i32;
+        let (vx0, vy0, vx1, vy1) = (px - 60, py - 34, px + 60, py + 34);
         let light = LightMap::compute(
             &world,
-            px - 40,
-            py - 30,
-            px + 40,
-            py + 30,
+            vx0,
+            vy0,
+            vx1,
+            vy1,
             &LightParams::default(),
         );
+        assert_eq!((light.visible_w, light.visible_h), (120, 68));
         let mut m = WorldMap::new(&world);
         m.map_delay = 0; // the mapTime witness, not the mapDelay one
         m.update(&world, Some(&p), &light, true, 0.3);
-        assert!(m.tiles[world.index(px, py)].light > 0);
+        // `LightingEngine.cs:252` exports the visible rect itself (the
+        // `_activeProcessedArea ±28` collapses because the scan area is
+        // already padded). Assert the whole window, not one cell.
+        assert_eq!(
+            m.update_map,
+            Some([vx0, vy0, 120, 68]),
+            "ExportToMiniMap must reveal the full visible rect"
+        );
+        // The far corners of the window are part of the reveal — the old
+        // inset left them unread.
+        assert!(m.tiles[world.index(px - 59, py - 33)].light > 0);
+        assert!(m.tiles[world.index(px + 59, py + 33)].light > 0);
     }
 
     #[test]

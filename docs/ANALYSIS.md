@@ -754,8 +754,13 @@ mode solid blocks are further split into 3Г—3 (or 2Г—2) light slices.
 
 Ported in `tr-core/src/lighting/`:
 
-1. **Region** вЂ” `AREA_PADDING = 28` around the visible tile rect, `NON_VISIBLE_PADDING = 18`
-   rows/columns that the sweeps stop before, exactly as `LightingEngine` does.
+1. **Region** вЂ” `AREA_PADDING = 28` plus the port's D3 `CACHE_MARGIN = 32` of extra computed
+   context around the visible tile rect. The *exported/valid* rect is still the
+   caller's visible rect, but the extra 32 tiles are swept by the blur as well,
+   so the port's border values carry up to 60 tiles where vanilla stops at 28 -
+   a deliberate D2/D3 performance deviation, not `AREA_PADDING = 28` in the
+   storage. `NON_VISIBLE_PADDING = 18` rows/columns that the sweeps stop before,
+   exactly as `LightingEngine` does.
 2. **Seeds** (`TileLightScanner.GetTileLight`), per tile in this order:
    - `ApplySurfaceLight` вЂ” for `y <= column_surface(x)` (the first solid tile of that
      column; the original uses the global `worldSurface`, which leaves hills above the
@@ -771,6 +776,14 @@ Ported in `tr-core/src/lighting/`:
    - `ApplyTileLight` вЂ” the full 147-case switch (see "Per-type tile light" below).
    - `ApplyLiquidLight` вЂ” lava/shimmer self-illumination; the original compares every
      channel against the unscaled base and then stores the scaled value.
+   - **Deviation (deep-water RNG):** the `tile.liquid >= 200` / `liquidAlpha[13]`
+     blue boost draws `next_float()` from the PER-TILE `FastRandom`
+     (`FastRandom::with_modifier(x, y)`) instead of C#'s
+     `Main.rand.NextFloat()` (`TileLightScanner.cs:3160-3166`). Vanilla's scan is
+     `FastParallel.For` over one shared `UnifiedRandom`, so reproducing the exact
+     stream would need shared mutable state across Rayon tasks and would change
+     every affected light byte. The value range (`0..0.13`) is the same; the
+     stream is not yet 1:1 (deep_core_liquids F4).
 3. **Decay per tile** (`LightDecayThrough*`): air `0.91`, solid `0.56`, cracked bricks `0.8`,
    water `(0.88, 0.96, 1.015)В·0.91` with a per-cell jitter, honey `(0.75, 0.7, 0.6)В·0.91`.
    This is why surface dirt is already ~half as bright one tile under the grass вЂ” `0.56` per
@@ -4034,8 +4047,12 @@ blocks. Colours are the original `MapHelper` lookup tables
 `tools/gen_map_colors.py`), so each tile/wall shows a single flat colour;
 `MapTile` also carries the `GetTileBaseOption` type index, the per-tile light
 byte and the liquid kind. A tile is revealed by reading the light map
-(`WorldMap.UpdateLighting` / `LightingEngine.ExportToMiniMap`): a 75x47 window
-around the player four times a second (`map.rs::reveal_rect`), written into a
+(`WorldMap.UpdateLighting` / `LightingEngine.ExportToMiniMap`): the exported
+area is exactly the caller's visible rect (`Main.GetAreaToLight`, ~120x68 at
+1920x1080 - `LightingEngine.cs:252`'s `_activeProcessedArea +28/-56` cancels
+because the scan rect is already padded at `:117`; it is NOT the earlier
+75x47 claim and must not be inset again), intersected with the world's
+40-tile border and `MapHelper.sceneArea`, written into a
 world-sized RGBA texture (one texel per tile) with `SpriteRenderer::
 write_map_region`. The texture is drawn at `Main.DrawMap`'s geometry: the
 fullscreen map (`M`, `Main.mapFullscreenScale` = 2.5 opened, wheel or key zoom,

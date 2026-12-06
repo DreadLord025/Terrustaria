@@ -558,10 +558,13 @@ impl LegacyLighting {
     /// at `:457-467` kept verbatim: inside the gate `R` is set
     /// UNCONDITIONALLY while `G`/`B` keep their own `< _skyColor` guards.
     fn update_light_to_sky_color(&mut self, world: &World, tr: f32, tg: f32, tb: f32) {
-        let num = self.expanded[0].clamp(0, world.width - 1);
-        let num2 = self.expanded[1].clamp(0, world.width - 1);
-        let num3 = self.expanded[2].clamp(0, world.height - 1);
-        let num4 = self.expanded[3].clamp(0, world.world_surface as i32 - 1);
+        // `:437-440` uses `Utils.Clamp`, which tests the max FIRST
+        // (`Utils.cs:223-234`), so `worldSurface < 1` folds onto -1 instead of
+        // panicking on a reversed range (`i32::clamp(0, -1)`).
+        let num = crate::wind::cs_clamp(self.expanded[0], 0, world.width - 1);
+        let num2 = crate::wind::cs_clamp(self.expanded[1], 0, world.width - 1);
+        let num3 = crate::wind::cs_clamp(self.expanded[2], 0, world.height - 1);
+        let num4 = crate::wind::cs_clamp(self.expanded[3], 0, world.world_surface as i32 - 1);
         if !((num3 as f64) < world.world_surface) {
             return;
         }
@@ -1545,6 +1548,19 @@ mod tests {
     fn camera() -> ([f32; 2], [f32; 2]) {
         // The torch centred in a 320x240 backbuffer.
         ([48.0 * 16.0 - 160.0, 48.0 * 16.0 - 120.0], [320.0, 240.0])
+    }
+
+    #[test]
+    fn update_light_to_sky_color_clamps_max_first_without_panicking() {
+        // `LegacyLighting.cs:440`: `Utils.Clamp(_expandedRectBottom, 0,
+        // (int)Main.worldSurface - 1)`. `torch_world` has `worldSurface = 0`,
+        // so the max is -1; Rust `i32::clamp(0, -1)` panics, while C#'s
+        // max-first `Utils.Clamp` folds onto -1 and the `:441` gate returns.
+        let w = torch_world();
+        assert_eq!(w.world_surface, 0.0);
+        let mut e = LegacyLighting::new(LightMode::Retro);
+        e.expanded = [0, 10, 0, 5];
+        e.update_light_to_sky_color(&w, 1.0, 1.0, 1.0);
     }
 
     /// Run the engine until a fresh pre-render has been published (count 2
