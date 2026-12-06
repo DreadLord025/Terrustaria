@@ -1192,12 +1192,12 @@ fn place_sunflower(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &
     if y as f64 > world_surface - 1.0 && !world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
         return;
     }
-    // `:59454-59471` тАФ the liquid gate (both columns; tile 27 is in the
-    // refusal list). No draw on refusal.
-    for i in x..x + 2 {
-        if world.tile(i, y).is_some_and(|t| t.liquid > 0) {
-            return;
-        }
+    // `:59454-59471` тАФ the PlaceTile liquid gate (one anchor cell; tile 27 is in the
+    // refusal list). `tile = Main.tile[i, j]` is the ONE anchor cell passed
+    // to `PlaceTile(j, k - 1, 27)` (`:19922`), not both columns (A1-4). No
+    // draw on refusal.
+    if world.tile(x, y).is_some_and(|t| t.liquid > 0) {
+        return;
     }
     // `:53642-53664` тАФ the clear box + the floor.
     for i in x..x + 2 {
@@ -4809,6 +4809,32 @@ mod d105_tests {
         let mut rng = Rng::from_seed(3);
         place_sunflower(&mut w, 40, 49, 40.0, &mut rng);
         assert!(!w.tiles.iter().any(|t| t.active() && t.kind == 27));
+    }
+
+    /// A1-4: the `PlaceTile` liquid gate reads ONE anchor cell `(x, y)` — a
+    /// liquid only in the second sunflower column (`x + 1`) does not refuse;
+    /// liquid in the anchor column does (no write, no draw).
+    #[test]
+    fn place_sunflower_liquid_gate_reads_one_cell() {
+        // Liquid only in the right column: the anchor is dry, so it places.
+        let mut w = grass_world(100, 100, 50);
+        let right = w.index(41, 49);
+        w.tiles[right].liquid = 255;
+        let mut rng = Rng::from_seed(3);
+        place_sunflower(&mut w, 40, 49, 80.0, &mut rng);
+        assert!(
+            w.tiles.iter().any(|t| t.active() && t.kind == 27),
+            "the right-column liquid does not block the dry anchor"
+        );
+        // Liquid in the anchor column refuses without a draw.
+        let mut w = grass_world(100, 100, 50);
+        let anchor = w.index(40, 49);
+        w.tiles[anchor].liquid = 255;
+        let mut rng = Rng::from_seed(3);
+        let mut replay = Rng::from_seed(3);
+        place_sunflower(&mut w, 40, 49, 80.0, &mut rng);
+        assert!(!w.tiles.iter().any(|t| t.active() && t.kind == 27));
+        assert_eq!(rng.next_u32(), replay.next_u32(), "no draw on refusal");
     }
 
     /// The pass (`:19898-19939`): the band attempts plant sunflowers on the

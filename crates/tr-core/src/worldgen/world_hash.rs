@@ -1072,6 +1072,15 @@ mod tests {
     // runs with the actual seed; the Gems → GravitatingSand order swap
     // (A6-6) also moves the sand. Re-measured on the merged tree:
     // 3055080160 -> 1570385628 (overall 3613081019 -> 1570385628).
+    // w2-pipeline-order (2026-12-06, code-only): A6-8 reorders the block to
+    // Silt → Shinies → Webs → Underworld (`WorldGen.cs:13143`/`:13182`/
+    // `:13607`/`:13645`) and A6-7 moves Wood Tree Walls to immediately after
+    // Living Trees. Underworld now runs after Shinies/Webs (its ash wash and
+    // hellstone see the ore veins) and the wood-wall sweep runs before the
+    // cave-wall retextures — both move every full-size pin BY DESIGN. The
+    // A10-6 `start_in_hardmode` stream fix (no classic pin) and the A1-5 remix
+    // lava-line override (remix only) are flag-scoped. Re-pin DEFERRED to the
+    // gate (no compiler here).
     const SEED42_512: u32 = 4252023261;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its

@@ -1640,13 +1640,20 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // draws from its own `pass_rng("Silt")` stream, so the insertion shifts
     // no other step's ledger.
     step!("silt", "Silt", step_silt),
-    step!("ash blobs", "Underworld", step_ash_blobs),
+    // The vanilla OresAndShinies slot (`WorldGen.cs:13182`): after Silt
+    // (`:13143`) and before Webs (`:13607`) — A6-8. Own `pass_rng("Shinies")`
+    // stream, so the move is RNG-neutral for every other step.
     step!("ores and gems", "Shinies", step_ores),
     // The vanilla Webs slot (`WorldGen.cs:13607`): after Shinies (`:13182`)
-    // and before Underworld (`:13645`) — W4-d102 pass 2. Own
+    // and before Underworld (`:13645`) — W4-d102 pass 2 / A6-8. Own
     // `pass_rng("Webs")` stream; the first-`numMCaves` anchor override is a
     // no-op until d101's Mount Caves producer lands.
     step!("webs", "Webs", step_webs),
+    // The vanilla Underworld slot (`WorldGen.cs:13645`): after Webs (`:13607`)
+    // and before Corruption (`:13866`) — A6-8. The C# registers it LAST of the
+    // Silt → Shinies → Webs → Underworld block (the port originally ran it
+    // between Silt and Shinies). Own `pass_rng("Underworld")` stream.
+    step!("ash blobs", "Underworld", step_ash_blobs),
     // The vanilla Corruption slot (`WorldGen.cs:13866`): after Shinies
     // (`:13182`) and Underworld (`:13645`), before Lakes (`:14556`) — the
     // M5-BIOME phase-4 move (was between `mud caves to grass` and
@@ -1854,6 +1861,13 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // micro_finish/structures copies dropped; the d103 slots sit after
     // `waterfalls` below (the vanilla :16697/:16755 relative order).
     step!("living trees", "Living Trees", step_living_trees),
+    // The vanilla Wood Tree Walls slot (`WorldGen.cs:15717`): immediately
+    // after Living Trees (`:15476`) and before Cave Walls (`:17711`) — A6-7
+    // (the W4-g36 A4 landing kept it after `cave walls`). The `altars` step
+    // sits earlier in the port's pre-scaffold order (the C# `:15750` slot is
+    // after Wood Tree Walls), a separate ordering deviation. RNG-free (the C#
+    // body draws nothing), so the move shifts no step's ledger.
+    step!("wood tree walls", "Wood Tree Walls", step_wood_tree_walls),
     // The vanilla Waterfalls slot (`WorldGen.cs:16610`): after Smooth World
     // (`:16419`) and Living Trees (`:15476`), before Planting Trees
     // (`:20179`) — W4-d103 pass 20. The executed chain's Living Trees sits
@@ -1893,11 +1907,6 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // over the islands ledger (the `w4_g44_the_island_houses_step_follows_
     // the_islands` witness pins it); d103's after-cave-walls duplicate
     // dropped at the merge.
-    // The vanilla Wood Tree Walls slot (`WorldGen.cs:15717`): immediately
-    // after Living Trees (`:15476`), before Altars (`:15750`) — W4-g36
-    // A4. RNG-free (the C# body draws nothing), so the insertion shifts
-    // no step's ledger.
-    step!("wood tree walls", "Wood Tree Walls", step_wood_tree_walls),
     // The vanilla Floating Island Houses slot (`WorldGen.cs:17859`):
     // after the `Living Trees` block (`:16419` region, the port's compact
     // chain order) and before Planting Trees (`:19940`) — W4-d104 pass 28.
@@ -2378,7 +2387,7 @@ fn step_terrain_fill(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
@@ -2399,12 +2408,22 @@ fn step_terrain_fill(
     // `GenVars.waterLine`, `lavaLine = num13 + Next(50, 80)`. Drawn from the
     // pass's own fresh stream (the per-pass contract) — the port's Terrain
     // stand-in otherwise draws nothing, so no existing draw shifts.
-    let (water_line, lava_line) = {
+    let (water_line, mut lava_line) = {
         let mut trng = streams.pass_rng();
         let water_line = ((layers.rock_layer + height as f64) as i32) / 2 + trng.range(-100, 20);
         let lava_line = water_line + trng.range(50, 80);
         (water_line, lava_line)
     };
+    // `TerrainPass.cs:213-216` (A1-5): the remix override — `lavaLine =
+    // (int)(Main.worldSurface * 4.0 + num4) / 5`. Both `Next` draws above
+    // still run (so the FinalCleanup stream advances identically on every
+    // seed), then the remix world overwrites the value. `layers.rock_layer`
+    // is the port's `Main.rockLayer` anchor standing in for the raw
+    // `GenVars.rockLayer` (`num4`); the compact model keeps no separate raw
+    // rock line (ANALYSIS "OresAndShinies fidelity (M5-ORES-1)").
+    if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
+        lava_line = ((layers.world_surface * 4.0 + layers.rock_layer) as i32) / 5;
+    }
     gv.water_line = water_line;
     gv.lava_line = lava_line;
     // The chest-stocking seam reads it off the World (the `ChestSiteEvent`
@@ -4170,10 +4189,20 @@ fn step_wet_jungle(
     world: &mut World,
     gv: &mut GenVars,
     _streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:15812`: the pass body is `if (!Skyblock.denyAllGeneration
+    // && !SecretSeed.noSurface.Enabled)` — A6-5 (the port ran it
+    // unconditionally). `Skyblock.denyAllGeneration` is not modelled, so the
+    // `noSurface` gate is the one that moves.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     // `SurfaceWaterInJungle` draws nothing — no stream needed.
     let (surface_low, world_surface) = {
         let l = gv.layers();
@@ -6030,9 +6059,10 @@ mod tests {
         // W4-d101 pass 9: `granite and marble` splits into `marble` +
         // `granite` (vanilla `:12757` / `:12839`) — same order, same
         // streams, +1 row.
-        // W4-d102: + `silt` (vanilla "Silt", `WorldGen.cs:13143`) between
-        // `dirt to mud` and `ash blobs`; + `webs` (vanilla "Webs", `:13607`)
-        // between `ores and gems` and `evil`; + `slush` (vanilla "Slush",
+        // W4-d102: + `silt` (vanilla "Silt", `WorldGen.cs:13143`) after
+        // `dirt to mud`; the A6-8 order is `silt` → `ores and gems` (Shinies,
+        // `:13182`) → `webs` (Webs, `:13607`) → `ash blobs` (Underworld,
+        // `:13645`) before `evil`; + `slush` (vanilla "Slush",
         // `:14697`) between `liquids` and `dungeon`; + `mountain caves`
         // (vanilla "Mountain Caves", `:14873`) between `constant lava
         // layer` and `beaches`; + `gems` (vanilla "Gems", `:15050`)
@@ -6102,9 +6132,9 @@ mod tests {
                 "generate ice biome",
                 "dirt to mud",
                 "silt",
-                "ash blobs",
                 "ores and gems",
                 "webs",
+                "ash blobs",
                 "evil",
                 "liquids",
                 "slush",
@@ -6160,6 +6190,7 @@ mod tests {
                 "shell piles",
                 "slopes",
                 "living trees",
+                "wood tree walls",
                 "waterfalls",
                 "wall variety",
                 "life crystals",
@@ -6167,7 +6198,6 @@ mod tests {
                 "surface chests",
                 "water chests",
                 "cave walls",
-                "wood tree walls",
                 "floating island houses",
                 "quick cleanup",
                 "hellforge",
@@ -6394,7 +6424,7 @@ mod tests {
     /// DW-3.3: the two M5-BIOME phase-3 steps sit in their vanilla
     /// positions тАФ `mud caves to grass` immediately after `jungle`
     /// (vanilla `:12466` тЖТ `:12468`) and `dirt to mud` between
-    /// `dirt-in-stone blobs` and `ash blobs` (the vanilla DirtToMud <
+    /// `dirt-in-stone blobs` and `silt` (the vanilla DirtToMud <
     /// Shinies and DirtToMud < Underworld relative pairs, research ┬з5.3).
     /// M5-SEED-1 inserts the Constant's `wavy caves` between them (the
     /// vanilla Wavy Caves slot, `:12271`), so the dirt-to-mud adjacency is
@@ -6408,7 +6438,11 @@ mod tests {
         // `WorldGen.cs:12162`) + wavy caves (M5-SEED-1).
         assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 8);
         assert_eq!(names[pos("dirt to mud") + 1], "silt");
-        assert_eq!(names[pos("silt") + 1], "ash blobs");
+        // A6-8: the vanilla block is Silt → Shinies → Webs → Underworld
+        // (`WorldGen.cs:13143` → `:13182` → `:13607` → `:13645`).
+        assert_eq!(names[pos("silt") + 1], "ores and gems");
+        assert_eq!(names[pos("ores and gems") + 1], "webs");
+        assert_eq!(names[pos("webs") + 1], "ash blobs");
         // The vanilla chain carries both passes in the same relative order.
         let chain: Vec<&str> = VANILLA_CHAIN
             .iter()
@@ -6418,6 +6452,24 @@ mod tests {
         let cpos = |n: &str| chain.iter().position(|s| *s == n).unwrap();
         assert!(cpos("Mud Caves To Grass") == cpos("Jungle") + 1);
         assert!(cpos("Dirt To Mud") < cpos("Shinies") && cpos("Dirt To Mud") < cpos("Underworld"));
+    }
+
+    /// A1-5 — `TerrainPass.cs:213-216`: after the two water/lava `Next`
+    /// draws, a remix world overwrites the lava line with
+    /// `(int)(Main.worldSurface * 4.0 + num4) / 5`. The port's `rock_layer`
+    /// stands in for the raw `num4` (see the step's comment); the final
+    /// `world.world_surface`/`rock_layer` are the published anchors.
+    #[test]
+    fn a1_5_the_remix_lava_line_uses_the_override() {
+        let w = crate::worldgen::generate(&GenOptions {
+            width: 512,
+            height: 512,
+            seed: 42,
+            flags: crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::REMIX),
+            ..Default::default()
+        });
+        let expected = ((w.world_surface * 4.0 + w.rock_layer) as i32) / 5;
+        assert_eq!(w.lava_line, expected);
     }
 
     /// DW-2.3: the three M5-OCEAN phase-2 ocean steps sit in their vanilla
@@ -6532,7 +6584,9 @@ mod tests {
         // after Living Trees (`:15476` тАФ the executed chain runs it after
         // `slopes`) and before Planting Trees (`:20179`); the vanilla
         // Smooth World (`:16419`) < Waterfalls pair holds too.
-        assert_eq!(names[pos("living trees") + 1], "waterfalls");
+        // A6-7: Wood Tree Walls runs immediately after Living Trees.
+        assert_eq!(names[pos("living trees") + 1], "wood tree walls");
+        assert_eq!(names[pos("wood tree walls") + 1], "waterfalls");
         assert_eq!(names[pos("waterfalls") + 1], "wall variety");
         assert_eq!(names[pos("wall variety") + 1], "life crystals");
         assert_eq!(names[pos("life crystals") + 1], "statues");
@@ -6543,8 +6597,7 @@ mod tests {
         // stays g44's (over the islands ledger, the adjacency witness pins
         // it); d103's after-cave-walls duplicate dropped тАФ the chain goes
         // straight to the Grass Wall + planting family here (d106 R1).
-        assert_eq!(names[pos("cave walls") + 1], "wood tree walls");
-        assert_eq!(names[pos("wood tree walls") + 1], "floating island houses");
+        assert_eq!(names[pos("cave walls") + 1], "floating island houses");
         assert_eq!(names[pos("floating island houses") + 1], "quick cleanup");
         assert_eq!(names[pos("quick cleanup") + 1], "hellforge");
         assert_eq!(names[pos("hellforge") + 1], "spreading grass");
@@ -6627,8 +6680,9 @@ mod tests {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(names[pos("ores and gems") + 1], "webs");
-        // + webs (W4-d102, the vanilla Webs slot `WorldGen.cs:13607`).
-        assert_eq!(pos("evil"), pos("ores and gems") + 2);
+        // + webs (W4-d102, the vanilla Webs slot `WorldGen.cs:13607`) and the
+        // A6-8 Underworld slot after it (`:13645`), before `evil`.
+        assert_eq!(pos("evil"), pos("ores and gems") + 3);
         // W4-c30: the DitherSnakePass slot sits between Lakes (`:14556`,
         // the port's `liquids`) and Dungeon (`:14757`) — `:14755`.
         assert_eq!(names[pos("evil") + 1], "liquids");

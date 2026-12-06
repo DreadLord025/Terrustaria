@@ -165,16 +165,37 @@ impl NewWorldDraft {
     ///
     /// A blank base with no micro-seeds keeps returning `""`: [`seed_value`]
     /// already maps that to the same `crc32(name)` stand-in the port used
-    /// before K5-11, so existing blank-seed worlds keep their seed.
+    /// before K5-11, so existing blank-seed worlds keep their seed — except in
+    /// the Halloween window, where `SetSeedToRandomWithCurrentEvents` writes
+    /// `pumpkinseason|<random>` (A10-7b, `WorldFileData.cs:404-412`).
     pub fn finish_seed_text(&self, name: &str) -> String {
+        // `Main.isHalloweenDateNow` (`Main.cs:13141-13155`) is the season
+        // seam, read here at the one production call site and injected into
+        // the pure resolver so witnesses pin the date.
+        let (month, day) = tr_core::season::now_month_day();
+        self.finish_seed_text_on(name, tr_core::season::is_halloween_date(month, day))
+    }
+
+    /// [`Self::finish_seed_text`] with the Halloween window injected — the
+    /// test seam (a `true` matches `Main.isHalloweenDateNow` during Oct 10-31
+    /// / Nov 1).
+    pub fn finish_seed_text_on(&self, name: &str, halloween: bool) -> String {
+        let random_base = |base_name: &str| halloween_random_base(base_name, halloween);
         let base = if self.seed.is_empty() {
             if self.secret_texts.is_empty() {
-                String::new() // `seed_value`'s `crc32(name)` stand-in
+                if halloween {
+                    // A blank base still takes
+                    // `SetSeedToRandomWithCurrentEvents`, so the Halloween
+                    // prefix lands even with no entered micro-seeds.
+                    random_base(name)
+                } else {
+                    String::new() // `seed_value`'s `crc32(name)` stand-in
+                }
             } else {
-                random_base_seed_text(name)
+                random_base(name)
             }
         } else if self.is_special_seed_text {
-            random_base_seed_text(name)
+            random_base(name)
         } else {
             truncate_user_string(&self.seed, MAX_USER_SEED_TEXT_LENGTH)
         };
@@ -1155,9 +1176,11 @@ pub fn seed_value(name: &str, seed_text: &str) -> u64 {
 /// seeds arrive with M5-SEED-2.
 ///
 /// The blank case: `SetSeedToRandomWithCurrentEvents`
-/// (`UIWorldCreation.cs:852-855`) picks a fresh random text (so no secret
-/// unless Halloween's `pumpkinseason` prefix, micro-seed territory) — the
-/// port's deterministic name-hash stand-in therefore yields a classic world.
+/// (`UIWorldCreation.cs:852-855`) picks a fresh random text — the port's
+/// deterministic name-hash stand-in therefore yields a classic world, except
+/// in the Halloween window, where A10-7b prepends `pumpkinseason|`
+/// (`finish_seed_text_on`) and resolves the `halloweenGen` micro seed. This
+/// function reads only the classic flags; the micro half is [`seed_identity`].
 pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
     if seed_text.is_empty() {
         return tr_core::seeds::SeedFlags::none();
@@ -1342,6 +1365,20 @@ pub(crate) fn truncate_user_string(s: &str, length: usize) -> String {
 /// not from the typed text.
 fn random_base_seed_text(name: &str) -> String {
     ((crc32(name) as u32) & 0x7FFF_FFFF).to_string()
+}
+
+/// `SetSeedToRandomWithCurrentEvents`'s Halloween prefix
+/// (`WorldFileData.cs:404-412`, A10-7b): inside the window a random base is
+/// written as `pumpkinseason|<random>` (`SecretSeed.halloweenGen` is enabled
+/// and the `pumpkinseason` plaintext rides the joined text, so
+/// `resolve_seed_text` resolves `HALLOWEEN_GEN`). Outside the window the plain
+/// random base is returned.
+fn halloween_random_base(name: &str, halloween: bool) -> String {
+    if halloween {
+        format!("pumpkinseason|{}", random_base_seed_text(name))
+    } else {
+        random_base_seed_text(name)
+    }
 }
 
 /// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`) → `TrimUserString(s,
@@ -2037,15 +2074,15 @@ mod tests {
         // A 50-char seed trims to exactly 40 (`Utils.TrimUserString`).
         let mut d = NewWorldDraft::new(0, 0);
         d.seed = "x".repeat(50);
-        assert_eq!(d.finish_seed_text("W").chars().count(), 40);
-        assert_eq!(d.finish_seed_text("W"), "x".repeat(40));
+        assert_eq!(d.finish_seed_text_on("W", false).chars().count(), 40);
+        assert_eq!(d.finish_seed_text_on("W", false), "x".repeat(40));
 
         // A blank base with micro-seeds gets a random base before the join:
         // no trailing `|`, and the base is non-empty.
         let mut d = NewWorldDraft::new(0, 0);
         d.seed.clear();
         d.secret_texts = vec!["pumpkinseason".into()];
-        let joined = d.finish_seed_text("W");
+        let joined = d.finish_seed_text_on("W", false);
         assert!(joined.starts_with("pumpkinseason|"), "{joined}");
         let base = joined.trim_start_matches("pumpkinseason|");
         assert!(!base.is_empty(), "the blank base was randomised: {joined}");
@@ -2056,7 +2093,7 @@ mod tests {
         let mut special = NewWorldDraft::new(0, 0);
         special.seed = "fortheworthy".into();
         special.is_special_seed_text = true;
-        let random_text = special.finish_seed_text("W");
+        let random_text = special.finish_seed_text_on("W", false);
         assert_ne!(random_text, "fortheworthy");
         assert!(random_text.chars().all(|c| c.is_ascii_digit()), "{random_text}");
         assert_ne!(
@@ -2068,9 +2105,45 @@ mod tests {
         // A plain non-special text is untouched (under the cap).
         let mut plain = NewWorldDraft::new(0, 0);
         plain.seed = "12345".into();
-        assert_eq!(plain.finish_seed_text("W"), "12345");
+        assert_eq!(plain.finish_seed_text_on("W", false), "12345");
         // The raw join the music read uses still keeps its old shape.
         assert_eq!(plain.effective_seed_text(), "12345");
+    }
+
+    /// A10-7b — `SetSeedToRandomWithCurrentEvents` (`WorldFileData.cs:404-412`):
+    /// inside the Halloween window a random base is `pumpkinseason|<random>`,
+    /// which resolves the `halloweenGen` micro seed; outside the window the
+    /// base stays the plain random hash (a blank/no-seed base stays `""`).
+    #[test]
+    fn a10_7b_halloween_prepends_pumpkinseason() {
+        let mut blank = NewWorldDraft::new(0, 0);
+        blank.seed.clear();
+        // Outside the window: the blank/no-seed base keeps returning "".
+        assert_eq!(blank.finish_seed_text_on("W", false), "");
+        // Inside: even the blank base becomes `pumpkinseason|<random>`.
+        let on = blank.finish_seed_text_on("W", true);
+        assert!(on.starts_with("pumpkinseason|"), "{on}");
+        let base = on.trim_start_matches("pumpkinseason|");
+        assert!(
+            !base.is_empty() && base.chars().all(|c| c.is_ascii_digit()),
+            "{base}"
+        );
+        let (_classic, micro) = seed_identity(&on);
+        assert!(
+            micro.contains(tr_core::seeds::MicroSeedFlags::HALLOWEEN_GEN),
+            "the prefix resolves halloweenGen"
+        );
+        // A special-seed text also gets the prefix.
+        let mut special = NewWorldDraft::new(0, 0);
+        special.seed = "fortheworthy".into();
+        special.is_special_seed_text = true;
+        assert!(special
+            .finish_seed_text_on("W", true)
+            .starts_with("pumpkinseason|"));
+        // Outside the window the special base is a plain numeric hash.
+        let off = special.finish_seed_text_on("W", false);
+        assert!(!off.starts_with("pumpkinseason|"), "{off}");
+        assert!(off.chars().all(|c| c.is_ascii_digit()), "{off}");
     }
 
     /// A10-2 — `GetOptionFromSeedText` runs for EVERY seed text

@@ -363,6 +363,10 @@ fn place_tree_tile(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16
 /// active tile breaks the scan; on jungle grass the two tiles above fill
 /// with water (`liquid = 255`, `liquidType(0)` = clear the lava/honey/
 /// shimmer bits).
+///
+/// The `!SecretSeed.noSurface.Enabled` gate (`WorldGen.cs:15812`, A6-5)
+/// lives in the caller (`pipeline::step_wet_jungle`) — this body is the
+/// ungated inner loop.
 pub(crate) fn pass_wet_jungle(world: &mut World, world_surface_low: f64, world_surface: f64) {
     for i in 0..world.width {
         let mut j = world_surface_low as i32;
