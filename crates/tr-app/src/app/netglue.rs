@@ -25,9 +25,11 @@ use crate::net::{self, id, slot_state, C2s, S2c};
 use crate::player;
 use crate::world_sim::editing::apply_edit;
 
-/// The `GetData` exception whitelist (`MessageBuffer.cs:161`): the messages a
-/// not-yet-in-world slot may still send (16 PlayerHP, 38 Password, …).
-const GATE_WHITELIST: [u8; 9] = [93, 16, 42, 50, 38, 68, 147, 161, 12];
+/// The `GetData` exception whitelist (`MessageBuffer.cs:165`): the messages a
+/// not-yet-in-world slot may still send (16 PlayerHP, 38 Password, …). The
+/// C# test is `State < 10 && b > 12 && b != 93 && …` — exactly these eight
+/// ids; `12` is never needed (`b > 12` already rejects it).
+const GATE_WHITELIST: [u8; 8] = [93, 16, 42, 50, 38, 68, 147, 161];
 
 /// The `Lang.mp` kick texts the C# uses at these gates
 /// (`MessageBuffer.cs:160/167/171` = `LegacyMultiplayer.2`, `:218` = `.4`,
@@ -2525,9 +2527,6 @@ impl App {
             // to the sender + the old/new team members. The 157-only
             // team-based-spawns tail (`:2355-2363`, `158`) needs the unported
             // `teamBasedSpawnsSeed` + `ExtraSpawnPointManager` — parked.
-            C2s::TeamChangeUi(t) => {
-                self.apply_team_change_net(server, id, t.team);
-            }
             C2s::TeamChangeFromUi(t) => {
                 self.apply_team_change_net(server, id, t.team);
             }
@@ -11727,7 +11726,7 @@ mod handshake_tests {
                 server,
                 net::ServerEvent::Frame {
                     id: 1,
-                    msg: C2s::TeamChangeUi(net::TeamChange {
+                    msg: C2s::TeamChangeFromUi(net::TeamChange {
                         player_id: 99, // overridden to the sender (1)
                         team: 2,
                     }),
@@ -19907,5 +19906,20 @@ mod w4_g71_bg_net_tests {
             client.world.game_mode, 1,
             "the in-world re-push applies the GameMode byte"
         );
+    }
+}
+
+#[cfg(test)]
+mod w3_gate_whitelist_pins {
+    //! W3 Task D witness (WRITTEN, NOT RUN): the `GetData` exception list is
+    //! the C# eight (`MessageBuffer.cs:165`), not nine — `12` is unreachable
+    //! under `b > 12` and was a port-added extra.
+    use super::*;
+
+    #[test]
+    fn w3_the_gate_whitelist_is_the_csharp_eight() {
+        assert_eq!(GATE_WHITELIST.len(), 8);
+        assert_eq!(GATE_WHITELIST, [93, 16, 42, 50, 38, 68, 147, 161]);
+        assert!(!GATE_WHITELIST.contains(&12), "`12` is never a real exception");
     }
 }

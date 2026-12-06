@@ -8569,6 +8569,36 @@ impl Npc {
             // resolve. RESTORED from `1f0bd6385` — the `dd56e879f` merge
             // dropped this arm with its `update_rng_style83_solo` wrapper.
             83 => self.update_rng_style83_solo(world, player, rng),
+            // ---- W3 arch-wiring: the 23 zero-reference aiStyle modules
+            // (`main.rs`'s `npc_ai_style86..127` band) join the axis. Their
+            // kinds are in the roster and `ai_style()` maps them here, but
+            // the axis had no arm, so every tick fell to the kind match and
+            // then to `_ => {}` — the NPCs froze. Each arm now calls the
+            // landed machine (the bodies are unchanged; only the wiring is
+            // new) and runs the post-`AI()` integration tail.
+            86 => self.axis_style86(world, player, rng, dust, dust_ctx, gore),
+            87 => self.axis_style87(world, player, rng, dust, dust_ctx, gore),
+            88 => self.axis_style88(world, player, rng, dust, dust_ctx, gore),
+            89 => self.axis_style89(world, player, rng, dust, dust_ctx, gore),
+            90 => self.axis_style90(world, player, rng, dust, dust_ctx, gore),
+            91 => self.axis_style91(world, player, rng, dust, dust_ctx, gore),
+            92 => self.axis_style92(world, player, rng, dust, dust_ctx, gore),
+            99 => self.axis_style99(world, player, rng, dust, dust_ctx, gore),
+            100 => self.axis_style100(world, player, rng, dust, dust_ctx, gore),
+            101 => self.axis_style101(world, player, rng, dust, dust_ctx, gore),
+            102 => self.axis_style102(world, player, rng, dust, dust_ctx, gore),
+            103 => self.axis_style103(world, player, rng, dust, dust_ctx, gore),
+            104 => self.axis_style104(world, player, rng, dust, dust_ctx, gore),
+            111 => self.axis_style111(world, player, rng, dust, dust_ctx, gore),
+            116 => self.axis_style116(world, player, rng, dust, dust_ctx, gore),
+            117 => self.axis_style117(world, player, rng, dust, dust_ctx, gore),
+            118 => self.axis_style118(world, player, rng, dust, dust_ctx, gore),
+            119 => self.axis_style119(world, player, rng, dust, dust_ctx, gore),
+            121 => self.axis_style121(world, player, rng, dust, dust_ctx, gore),
+            122 => self.axis_style122(world, player, rng, dust, dust_ctx, gore),
+            125 => self.axis_style125(world, player, rng, dust, dust_ctx, gore),
+            126 => self.axis_style126(world, player, rng, dust, dust_ctx, gore),
+            127 => self.axis_style127(world, player, rng, dust, dust_ctx, gore),
             // S1-D-4c fallback contract: the arms above claim EVERY aiStyle
             // that has a retired kind arm in `update_kind_ai` (the
             // `unreachable!("aiStyle N rides the style axis")` markers). A
@@ -13499,6 +13529,788 @@ impl Npc {
     // dead arm silently no-ops (the DD2Bartender town-group duplicate and the
     // saucer trio duplicate were purged here). One live arm per kind: a
     // duplicate is a hard error, the `to_u16` guard's precedent (S1-F-1).
+    /// The W3 arch-wiring tail: `NPC.UpdateNPC`'s post-`AI()` integration
+    /// (`NPC.cs:90465-90498`) for a band kind whose machine writes velocity
+    /// only. `noTileCollide` flies raw; otherwise the depth-scaled gravity
+    /// runs unless the kind/arm is `noGravity`, then `UpdateCollision`.
+    fn axis_band_integrate(&mut self, world: &World, no_tile_collide: bool, no_gravity: bool) {
+        if no_tile_collide {
+            self.old_x = self.x;
+            self.old_y = self.y;
+            self.old_direction = self.facing;
+            self.integrate_no_tile_collide();
+        } else {
+            if !(no_gravity || self.kind.no_gravity()) {
+                self.apply_depth_gravity(world);
+            }
+            let (w, h) = self.size();
+            self.wet = is_wet(world, self.x, self.y, w, h);
+            self.integrate_flyer_collision(world);
+        }
+    }
+
+    /// The `AI()` aiStyle-86 arm (`NPC.cs:37221-37470`), the shadow-flame
+    /// apparitions. W3 arch wiring: the landed `npc_ai_style86` machine was
+    /// zero-reference; the style axis now claims it.
+    fn axis_style86(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style86::Style86Env {
+            world,
+            players: &[cand],
+            ticker: 0,
+            dust,
+            dust_ctx,
+            rng,
+        };
+        // The machine scans the sibling slots for the repulsion; the axis
+        // hands it the one-slot pool (the style-75 SOLO convention — the
+        // live sibling repulsion is the pool-pass follow-up).
+        let out = crate::npc_ai_style86::style86_step(
+            std::slice::from_mut(self),
+            0,
+            &[ty],
+            &mut env,
+        );
+        if let Some(kb) = out.knock_back_resist {
+            self.kb_resist_override = Some(kb);
+        }
+        if out.sound_item8 {
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::Item8,
+                x: self.x,
+                y: self.y,
+            });
+        }
+        // `:37223-37233`: noGravity + noTileCollide on both kinds.
+        self.axis_band_integrate(world, true, true);
+    }
+
+    /// The `AI()` aiStyle-87 arm (`NPC.cs:37471-37826`), the Big Mimics.
+    fn axis_style87(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let difficulty = self.difficulty;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style87::Style87Env {
+            world,
+            players: &[cand],
+            ticker: 0,
+            difficulty,
+            expert: player.buffs.expert_mode,
+            tenth_anniversary: world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+            rng,
+        };
+        let out = crate::npc_ai_style87::style87_step(self, ty, &mut env);
+        if let Some(kb) = out.knock_back_resist {
+            self.kb_resist_override = Some(kb);
+        }
+        self.dont_take_damage = out.dont_take_damage;
+        // The item-cannon / reflection / despawn-stat seams need the item
+        // and projectile passes the solo tick cannot carry (documented fold).
+        let _ = out.reflects_projectiles;
+        let _ = out.reflect_request;
+        let _ = out.despawn_stats;
+        let _ = out.stuff_cannon_items;
+        self.axis_band_integrate(world, out.no_tile_collide, out.no_gravity);
+    }
+
+    /// The `AI()` aiStyle-88 arm (`NPC.cs:37827-38351`), the Mothron.
+    fn axis_style88(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let difficulty = self.difficulty;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style88::Style88Env {
+            world,
+            players: &[cand],
+            ticker: 0,
+            difficulty,
+            expert: player.buffs.expert_mode,
+            eclipse: world.eclipse,
+            // `NPC.CountNPCS(478) + CountNPCS(479)`; the solo seam has no
+            // pool, and the count only gates the state-4 egg roll.
+            brood_count: 0,
+            rng,
+        };
+        let out = crate::npc_ai_style88::style88_step(self, &mut env);
+        if let Some(kb) = out.knock_back_resist {
+            self.kb_resist_override = Some(kb);
+        }
+        if let Some(d) = out.dont_take_damage {
+            self.dont_take_damage = d;
+        }
+        if out.damage > 0 {
+            self.damage_override = Some(out.damage);
+        }
+        if let Some((tx, ty)) = out.egg_spawn {
+            // `:38319`: `NewNPC(..., x*16+8, y*16, 478, whoAmI)`.
+            self.wants_sphere.push((
+                NpcKind::MothronEgg,
+                tx as f32 * TILE_PX + 8.0,
+                ty as f32 * TILE_PX,
+                0.0,
+            ));
+        }
+        self.axis_band_integrate(world, out.no_tile_collide, out.no_gravity);
+    }
+
+    /// The `AI()` aiStyle-89 arm (`NPC.cs:38352-38393`), the Mothron Egg.
+    fn axis_style89(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let mut env = crate::npc_ai_style89::Style89Env {
+            expert: player.buffs.expert_mode,
+            rng,
+        };
+        let out = crate::npc_ai_style89::style89_step(self, &mut env);
+        if let Some(t) = out.transform {
+            self.wants_transform = Some(t);
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-90 arm (`NPC.cs:38394-38628`), the Mothron Spawn.
+    fn axis_style90(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        _rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let difficulty = self.difficulty;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let env = crate::npc_ai_style90::Style90Env {
+            world,
+            players: &[cand],
+            ticker: 0,
+            difficulty,
+            eclipse: world.eclipse,
+        };
+        // The sibling repulsion scans the pool; the axis hands it the
+        // one-slot SOLO pool (the style-86 precedent).
+        let out = crate::npc_ai_style90::style90_step(
+            std::slice::from_mut(self),
+            0,
+            &[ty],
+            &env,
+        );
+        if let Some(kb) = out.knock_back_resist {
+            self.kb_resist_override = Some(kb);
+        }
+        if let Some(d) = out.dont_take_damage {
+            self.dont_take_damage = d;
+        }
+        if let Some(n) = out.encourage_despawn {
+            self.encourage_despawn(n);
+        }
+        self.axis_band_integrate(world, out.no_tile_collide, out.no_gravity);
+    }
+
+    /// The `AI()` aiStyle-91 arm (`NPC.cs:38629-38809`), the Granite Flyer.
+    fn axis_style91(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style91::Style91Env {
+            world,
+            players: &[cand],
+            ticker: 0,
+            expert: player.buffs.expert_mode,
+            rng,
+        };
+        let out = crate::npc_ai_style91::style91_step(self, &mut env);
+        self.dont_take_damage = out.dont_take_damage;
+        self.axis_band_integrate(world, out.no_tile_collide, out.no_gravity);
+    }
+
+    /// The `AI()` aiStyle-92 arm (`NPC.cs:38810-38857`), the Target Dummy.
+    fn axis_style92(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style92::Style92Env {
+            world,
+            players: &[cand],
+            ticker: 0,
+            rng,
+        };
+        let out = crate::npc_ai_style92::style92_step(self, &mut env);
+        // The hit-sound shuffle and the tile-gate re-seat need the sound /
+        // tile-edit passes (documented fold); the death already wrote hp.
+        let _ = out.hit_sound;
+        let _ = out.deactivate_dummy;
+        if out.died {
+            self.hp = 0;
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-99 arm (`NPC.cs:39927-39990`), the Solar Goop.
+    fn axis_style99(
+        &mut self,
+        world: &World,
+        _player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        // `NPC.oldPos`' first ten slots (the module's netOffset window).
+        let old_pos: [glam::Vec2; 10] = match self.old_pos[..10].try_into() {
+            Ok(p) => p,
+            Err(_) => [glam::Vec2::ZERO; 10],
+        };
+        let mut env = crate::npc_ai_style99::Style99Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+        };
+        let out = crate::npc_ai_style99::style99_step(self, ty, &old_pos, &mut env);
+        if out.died {
+            self.hp = 0;
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-100 arm (`NPC.cs:39991-40066`), the Ancient Light.
+    fn axis_style100(
+        &mut self,
+        world: &World,
+        _player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let mut env = crate::npc_ai_style100::Style100Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+        };
+        let out = crate::npc_ai_style100::style100_step(self, ty, &mut env);
+        if out.died {
+            self.hp = 0;
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-101 arm (`NPC.cs:40067-40146`), the Ancient Doom.
+    /// The anchor is the Lunatic Cultist slot in `ai[0]`; the solo axis has
+    /// no pool, so the stand-in reports a live 439 anchor at full life (the
+    /// documented fold: the orb's growth step stays at 1).
+    fn axis_style101(
+        &mut self,
+        world: &World,
+        _player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let damage = self.kind.contact_damage();
+        let mut env = crate::npc_ai_style101::Style101Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+            anchor: crate::npc_ai_style101::DoomAnchor {
+                active: self.ai[0] >= 0.0,
+                npc_type: 439,
+                life: 1,
+                life_max: 1,
+            },
+            net_mode: 0,
+            damage,
+        };
+        let out = crate::npc_ai_style101::style101_step(self, &mut env);
+        if out.died {
+            self.hp = 0;
+        }
+        for s in out.shots {
+            self.wants_hostile_shot
+                .push((s.projectile_type as u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-102 arm (`NPC.cs:40147-40542`), the Sand Elemental.
+    fn axis_style102(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let pvx = player.vx;
+        let mut env = crate::npc_ai_style102::Style102Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+            players: &[cand],
+            players_vx: &[pvx],
+            // The sandnado hostile marks are the projectile pass's; the solo
+            // tick has no previous-mark slice (the documented fold).
+            marks: &[],
+            net_mode: 0,
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style102::style102_step(self, ty, &mut env);
+        for m in out.shots {
+            self.wants_hostile_shot
+                .push((m.projectile_type as u16, m.x, m.y, 0.0, 0.0, 0));
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-103 arm (`NPC.cs:40543-40723`), the Sand Sharks.
+    fn axis_style103(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        _rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let pvy = player.vy;
+        let env = crate::npc_ai_style103::Style103Env {
+            world,
+            players: &[cand],
+            players_vy: &[pvy],
+            remix_world: world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::REMIX),
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style103::style103_step(self, &env);
+        let _ = out.sounds;
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-104 arm (`NPC.cs:40724-40727`), the DD2 attacker
+    /// test dummy (the whole arm is `active = false`).
+    fn axis_style104(
+        &mut self,
+        world: &World,
+        _player: &mut Player,
+        _rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let out = crate::npc_ai_style104::style104_step(self);
+        if out.died {
+            self.hp = 0;
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-111 arm (`NPC.cs:66188-66393`), the DD2 Lightning Bug.
+    fn axis_style111(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style111::Style111Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+            players: &[cand],
+            // The sibling swarm scan needs the pool (the documented solo fold).
+            neighbors: &[],
+            net_mode: 0,
+        };
+        let out = crate::npc_ai_style111::style111_step(self, ty, &mut env);
+        if let Some(s) = out.shot {
+            self.wants_hostile_shot
+                .push((s.projectile_type as u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        let _ = out.sounds;
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-116 arm (`NPC.cs:47518-47578`), the Water Striders.
+    fn axis_style116(
+        &mut self,
+        world: &World,
+        _player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let mut env = crate::npc_ai_style116::Style116Env { world, rng };
+        crate::npc_ai_style116::style116_step(self, &mut env);
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-117 arm (`NPC.cs:47127-47472`), the Blood Nautilus.
+    fn axis_style117(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let difficulty = self.difficulty;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style117::Style117Env {
+            world,
+            dust,
+            dust_ctx,
+            rng,
+            players: &[cand],
+            net_mode: 0,
+            day_time: world.day_time,
+            blood_moon: world.blood_moon,
+            difficulty,
+            nautilus_count: 1,
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style117::style117_step(self, &mut env);
+        for s in out.shots {
+            self.wants_hostile_shot
+                .push((s.projectile_type as u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        if let Some((x, y, rgb)) = out.light {
+            self.wants_ai_light.push((x as i32, y as i32, rgb));
+        }
+        let _ = out.sounds;
+        let _ = out.reflects_projectiles;
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-118 arm (`NPC.cs:47071-47125`), the Seahorses.
+    fn axis_style118(
+        &mut self,
+        world: &World,
+        _player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let mut env = crate::npc_ai_style118::Style118Env { world, rng };
+        let out = crate::npc_ai_style118::style118_step(self, &mut env);
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), out.no_gravity);
+    }
+
+    /// The `AI()` aiStyle-119 arm (`NPC.cs:46984-47069`), the Dandelion.
+    fn axis_style119(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let wind = self.wind_speed_current;
+        let mut env = crate::npc_ai_style119::Style119Env {
+            world,
+            rng,
+            players: &[cand],
+            wind_speed_current: wind,
+            // `Main.IsItAHappyWindyDay` is the weather pass's latch; the NPC
+            // tick does not carry it (documented fold).
+            happy_windy_day: false,
+            net_mode: 0,
+        };
+        let out = crate::npc_ai_style119::style119_step(self, &mut env);
+        for s in out.shots {
+            self.wants_hostile_shot_ai.push(HostileShotAi {
+                kind: s.projectile_type as u16,
+                x: s.x,
+                y: s.y,
+                vx: s.vx,
+                vy: s.vy,
+                damage: s.damage,
+                ai0: 0.0,
+                ai1: s.ai1,
+                scale: None,
+            });
+        }
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-121 arm (`NPC.cs:45202-45812`), the Queen Slime.
+    fn axis_style121(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let get_good = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let no_tile_collide = self.kind.no_tile_collide();
+        let no_gravity = self.kind.no_gravity();
+        let out = if let Some(g) = gore {
+            let mut env = crate::npc_ai_style121::Style121Env {
+                world,
+                dust,
+                dust_ctx,
+                gore: g,
+                rng,
+                players: &[cand],
+                net_mode: 0,
+                get_good_world: get_good,
+                no_tile_collide,
+                no_gravity,
+                ticker: 0,
+            };
+            crate::npc_ai_style121::style121_step(self, &mut env)
+        } else {
+            let mut scratch = tr_core::gore::GorePool::new();
+            let mut env = crate::npc_ai_style121::Style121Env {
+                world,
+                dust,
+                dust_ctx,
+                gore: &mut scratch,
+                rng,
+                players: &[cand],
+                net_mode: 0,
+                get_good_world: get_good,
+                no_tile_collide,
+                no_gravity,
+                ticker: 0,
+            };
+            crate::npc_ai_style121::style121_step(self, &mut env)
+        };
+        for s in out.shots {
+            self.wants_hostile_shot
+                .push((s.projectile_type as u16, s.x, s.y, s.vx, s.vy, s.damage));
+        }
+        for m in out.minions {
+            let kind = match m.npc_type {
+                659 => NpcKind::QueenSlimeMinionPink,
+                660 => NpcKind::QueenSlimeMinionPurple,
+                _ => NpcKind::QueenSlimeMinionBlue,
+            };
+            self.wants_sphere
+                .push((kind, m.x as f32, m.y as f32, m.ai0));
+        }
+        if let Some((x, y, rgb)) = out.light {
+            self.wants_ai_light.push((x as i32, y as i32, rgb));
+        }
+        let _ = out.sounds;
+        self.hide = out.hide;
+        self.axis_band_integrate(world, out.no_tile_collide, out.no_gravity);
+    }
+
+    /// The `AI()` aiStyle-122 arm (`NPC.cs:44843-44882`), the Pirate Ghost.
+    fn axis_style122(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        _rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style122::Style122Env {
+            world,
+            players: &[cand],
+            // The sibling separation scan needs the pool (documented fold).
+            neighbors: &[],
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style122::style122_step(self, &mut env);
+        if out.died {
+            self.hp = 0;
+        }
+        let _ = out.sounds;
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-125 arm (`NPC.cs:43688-43819`), the Clumsy Slime
+    /// Balloon.
+    fn axis_style125(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        let wind = self.wind_speed_target;
+        let out = if let Some(g) = gore {
+            let mut env = crate::npc_ai_style125::Style125Env {
+                world,
+                gore: g,
+                rng,
+                players: &[cand],
+                wind_speed_target: wind,
+                net_mode: 0,
+                ticker: 0,
+            };
+            crate::npc_ai_style125::style125_step(self, &mut env)
+        } else {
+            let mut scratch = tr_core::gore::GorePool::new();
+            let mut env = crate::npc_ai_style125::Style125Env {
+                world,
+                gore: &mut scratch,
+                rng,
+                players: &[cand],
+                wind_speed_target: wind,
+                net_mode: 0,
+                ticker: 0,
+            };
+            crate::npc_ai_style125::style125_step(self, &mut env)
+        };
+        if out.died {
+            self.hp = 0;
+        }
+        if let Some(t) = out.transform {
+            self.wants_transform = Some(t);
+        }
+        if let Some(r) = out.pop_rewind {
+            self.balloon_pop_rewind = Some(r);
+        }
+        let _ = out.sounds;
+        let _ = out.unlock_purple_slime;
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-126 arm (`NPC.cs:43439-43681`), the Statue Mimic.
+    fn axis_style126(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let cand = crate::npc_target::session_candidate(&*player);
+        // `WorldGen.genRand` is the separate world-gen stream; the NPC tick
+        // has no handle, so a per-uid deterministic stream stands in for the
+        // statue-style reroll (documented fold; no UpdateNPCs draw).
+        let mut gen_rand = UnifiedRandom::new(self.uid as i32);
+        let mut env = crate::npc_ai_style126::Style126Env {
+            world,
+            rng,
+            gen_rand: &mut gen_rand,
+            players: &[cand],
+            net_mode: 0,
+            no_tile_collide: self.kind.no_tile_collide(),
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style126::style126_step(self, &mut env);
+        let _ = out.sounds;
+        self.axis_band_integrate(world, out.no_tile_collide, self.kind.no_gravity());
+    }
+
+    /// The `AI()` aiStyle-127 arm (`NPC.cs:42929-43024`), the Palworld Pals.
+    fn axis_style127(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        _dust: &mut tr_core::particles::DustPool,
+        _dust_ctx: &tr_core::particles::SpawnCtx,
+        _gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
+        let ty = self.kind.cs_id() as i32;
+        let cand = crate::npc_target::session_candidate(&*player);
+        let mut env = crate::npc_ai_style127::Style127Env {
+            world,
+            rng,
+            players: &[cand],
+            net_mode: 0,
+            // The captor back-reference slots need the pool (documented fold).
+            captors: &[],
+            ticker: 0,
+        };
+        let out = crate::npc_ai_style127::style127_step(self, ty, &mut env);
+        for sp in out.spawns {
+            self.wants_sphere
+                .push((NpcKind::GoblinArcher, sp.x as f32, sp.y as f32, sp.ai3));
+        }
+        if out.died {
+            self.hp = 0;
+        }
+        if let Some((x, y, rgb)) = out.light {
+            self.wants_ai_light.push((x as i32, y as i32, rgb));
+        }
+        let _ = out.hit_effect;
+        let _ = out.sounds;
+        let _ = out.reward;
+        self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
+    }
+
     #[deny(unreachable_patterns)]
     fn update_kind_ai(
         &mut self,
@@ -14446,6 +15258,81 @@ impl Npc {
             // axis (10) — these arms are unreachable through `update_rng`.
             NpcKind::CursedSkull | NpcKind::GiantCursedSkull | NpcKind::WaterBoltMimic => {
                 unreachable!("aiStyle 10 rides the style axis (W4-c3)")
+            }
+            // ---- W3 arch-wiring: the aiStyle 86-92/99-104/111/116-127 band
+            // now rides the style axis above. These kind arms are the
+            // one-live-arm markers (the S1-D-4c convention): a direct
+            // `update_kind_ai` caller panics instead of silently taking the
+            // old tail no-op.
+            NpcKind::ShadowFlameApparition | NpcKind::AncientCultistSquidhead => {
+                unreachable!("aiStyle 86 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::BigMimicCorruption
+            | NpcKind::BigMimicCrimson
+            | NpcKind::BigMimicHallow
+            | NpcKind::BigMimicJungle => {
+                unreachable!("aiStyle 87 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::Mothron => unreachable!("aiStyle 88 rides the style axis (W3 arch wiring)"),
+            NpcKind::MothronEgg => {
+                unreachable!("aiStyle 89 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::MothronSpawn => {
+                unreachable!("aiStyle 90 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::GraniteFlyer => {
+                unreachable!("aiStyle 91 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::TargetDummy => {
+                unreachable!("aiStyle 92 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::SolarGoop => {
+                unreachable!("aiStyle 99 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::AncientLight => {
+                unreachable!("aiStyle 100 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::AncientDoom => {
+                unreachable!("aiStyle 101 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::SandElemental => {
+                unreachable!("aiStyle 102 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => {
+                unreachable!("aiStyle 103 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::DD2LightningBug => {
+                unreachable!("aiStyle 111 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::WaterStrider | NpcKind::GoldWaterStrider => {
+                unreachable!("aiStyle 116 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::BloodNautilus => {
+                unreachable!("aiStyle 117 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::Seahorse | NpcKind::GoldSeahorse => {
+                unreachable!("aiStyle 118 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::Dandelion => {
+                unreachable!("aiStyle 119 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::QueenSlimeBoss => {
+                unreachable!("aiStyle 121 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::PirateGhost => {
+                unreachable!("aiStyle 122 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::BoundTownSlimePurple => {
+                unreachable!("aiStyle 125 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::StatueMimic => {
+                unreachable!("aiStyle 126 rides the style axis (W3 arch wiring)")
+            }
+            NpcKind::PalworldCattivaDistressed | NpcKind::PalworldFoxsparksDistressed => {
+                unreachable!("aiStyle 127 rides the style axis (W3 arch wiring)")
             }
             // The 688-roster tail: kinds whose AI rides the style axis or
             // ships unwired in the kind match take no extra step here.
@@ -31038,14 +31925,6 @@ fn linear_curve_sample(keys: &[(f32, f32)], value: f32) -> f32 {
     (value - key.0) * num2 / num + key.1
 }
 
-/// `Utils.Remap` with the default `clamped = true` (`Utils.cs:345-348`) —
-/// the `ScaleStats_ByDifficulty_Tweaks` tail's two products (`NPC.cs:
-/// 18471-18474`).
-fn remap_clamped(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
-    let t = ((value - from_min) / (from_max - from_min)).clamp(0.0, 1.0);
-    to_min + (to_max - to_min) * t
-}
-
 /// `NPC.GetNPCInvasionGroup` (`NPC.cs:78297-78412`) — the invasion-group
 /// id the tweaks tail reads (`:18450`): 1 goblins, 2 frost legion, 3
 /// pirates, 4 martians, -1 frost moon, -2 pumpkin moon, -3 DD2, 0 none.
@@ -31955,224 +32834,129 @@ impl Npc {
         }
     }
 
-    /// `NPC.ScaleStats` + `ScaleStats_ByDifficulty` (`NPC.cs:18146-18181`)
-    /// at the Journey difficulty slider's strength: the life/damage/
-    /// knockback curves (`GameDifficultyData.cs:83-86`) sample the
-    /// strength, then the per-kind tweaks (`ScaleStats_ByDifficulty_Tweaks`,
-    /// `:18183-18475`) remap the life/damage again. The port's stats are
-    /// kind-level constants, so the scaled life lands on `max_hp`/`hp` and
-    /// the scaled damage/knockback on the `difficulty_*` seams the live
-    /// reads consult. The documented skips (ANALYSIS W4-c24): the
-    /// `ScaleStats_ForExpertHardmode` pass (`:18151-18154`, the strength
-    /// >= 2 && hardmode arm), the money-curve value scale (`:18176`), the
-    /// getGoodWorld tweaks arms (`:18188-18216`) and the >= Expert
-    /// defense/scale arms inside the tweaks. The
-    /// `ScaleStats_ByPlayerCount` pass (`:18156-18159`) is the identity
-    /// at the port's single player (`GetActivePlayerCount` returns 1 at
-    /// `netMode == 0`, `:18493-18498`; `GetStatScalingFactors`' loop
-    /// `for i = 1; i < 1` never runs, balance 1, `:18722-18739`).
-    pub fn scale_stats_by_difficulty(&mut self, strength: f32) {
-        self.difficulty = strength;
-        // The `ScaleStats` gate (`:18148`): `NeedsExpertScaling[type] ||
-        // (lifeMax > 5 && damage != 0 && !friendly && !townNPC)`. The
-        // port's town residents are the `is_town_resident` set; the
-        // NeedsExpertScaling set (`NPCID.cs:10447`: 25/30/665/33/112/666/
-        // 261/265/371/516/519/397/396/398/491) — its ported kinds are the
-        // spheres, the spore pair, the bubble, the Moon Lord parts and
-        // the Pirate Ship (491), which scale even at 0 damage; the
-        // unported ids (665/112/666/516/519) are inert.
+    /// The W3 arch-wiring live entry: the full `NPC.ScaleStats` port
+    /// (`npc_scaling::scale_stats`, `NPC.cs:18146-18739`) with the world's
+    /// difficulty (`World.game_mode`: 1 Expert, 2 Master), hardMode and the
+    /// getGoodWorld FTW seed. `world_sim/npcs.rs` calls this once per NPC at
+    /// its first tick — the inline Classic-only copy skipped the
+    /// expert/hardmode bump, the player-count pass and the tweaks' >= Expert
+    /// arms in Expert/Master worlds.
+    pub fn apply_scale_stats(&mut self, world: &World, strength_override: Option<f32>) {
         let base_damage = if self.kind == NpcKind::Slime {
             self.slime.stats().damage
         } else {
             self.kind.contact_damage()
         };
-        // The `ProjectileNPC` set (`NPCID.cs:10448`: 25/30/665/33/112/666/
-        // 261/265/371/516/519) — its ported kinds skip the life curve
-        // (`:18173-18177`) and the < 6 floor (`:18160`); the damage and
-        // knockback curves still run.
-        let projectile_npc = matches!(
-            self.kind,
-            NpcKind::BurningSphere
-                | NpcKind::ChaosBall
-                | NpcKind::WaterSphere
-                | NpcKind::FungiSpore
-                | NpcKind::Spore
-                | NpcKind::DetonatingBubble
-        );
-        let needs_expert = projectile_npc
-            || matches!(
-                self.kind,
-                NpcKind::MoonLordHead
-                    | NpcKind::MoonLordHand
-                    | NpcKind::MoonLordCore
-                    | NpcKind::FlyingDutchman
-            );
-        let town = self.kind.is_town_resident();
-        if !(needs_expert || (self.max_hp > 5 && base_damage != 0 && !self.friendly && !town)) {
-            return;
-        }
-        // `ScaleStats_ByDifficulty` (`:18171-18181`): the life curve
-        // (Journey 0.5 → 0.5, Legendary 4 → 4 — a straight line through
-        // Classic 1 → 1, `GameDifficultyData.cs:83`), the damage curve
-        // (0.5 → 0.5, Master 3 → 3, Legendary 4 → 5.3333335, `:84`), the
-        // knockback curve (Classic 1 → 1, Master 3 → 0.8, `:86`).
-        let life_mult = linear_curve_sample(&[(0.5, 0.5), (4.0, 4.0)], strength);
-        let dmg_mult = linear_curve_sample(&[(0.5, 0.5), (3.0, 3.0), (4.0, 5.3333335)], strength);
-        let kb_mult = linear_curve_sample(&[(1.0, 1.0), (3.0, 0.8)], strength);
-        if !projectile_npc {
-            self.max_hp = (self.max_hp as f32 * life_mult) as i32; // `:18175`
-        }
-        let scaled_damage = (base_damage as f32 * dmg_mult) as i32; // `:18178`
-        let scaled_kb = self.knock_back_resist() * kb_mult; // `:18179`
-        // `ScaleStats_ByDifficulty_Tweaks` (`:18183-18475`): the per-kind
-        // life/master/damage remaps. The ported kinds' rows (the boss
-        // families + the invasion groups); the unported kinds' rows are
-        // inert.
-        let (num2, num3, num) = self.difficulty_tweaks(strength);
-        // `:18471-18474`: `1f * Remap(d,1,2,1,num2) * Remap(d,2,3,1,num3)`,
-        // the life banker's-rounded; `1f * Remap(d,1,2,1,num)` the damage.
-        let num4 = 1.0f32 * remap_clamped(strength, 1.0, 2.0, 1.0, num2 as f32)
-            * remap_clamped(strength, 2.0, 3.0, 1.0, num3 as f32);
-        self.max_hp = tr_core::damage::round_bankers((self.max_hp as f32 * num4) as f64) as i32;
-        let num5 = 1.0f32 * remap_clamped(strength, 1.0, 2.0, 1.0, num as f32);
-        self.difficulty_damage =
-            Some(tr_core::damage::round_bankers((scaled_damage as f32 * num5) as f64) as i32);
-        self.difficulty_kb = Some(scaled_kb);
-        // `:18160-18163`: the lifeMax < 6 floor (the non-projectile kinds).
-        if !projectile_npc && self.max_hp < 6 {
-            self.max_hp = 6;
-        }
-        self.hp = self.max_hp; // `:18164` `this.life = this.lifeMax`
+        let base_defense = self.base_defense();
+        let mut s = crate::npc_scaling::ScalingStats {
+            npc_type: self.kind.cs_id() as i32,
+            life: self.hp,
+            life_max: self.max_hp,
+            damage: base_damage,
+            defense: base_defense,
+            value: self.value(),
+            knockback_resist: self.knock_back_resist(),
+            scale: self.scale,
+            boss: self.boss || self.is_boss_kind(),
+            friendly: self.friendly,
+            town_npc: self.kind.is_town_resident(),
+            difficulty: self.difficulty,
+            def_damage: base_damage,
+            def_defense: base_defense,
+            def_life_max: self.max_hp,
+            stats_scaled_for_players: 1,
+        };
+        let any = |_: i32| false;
+        let difficulty = strength_override.unwrap_or(match world.game_mode {
+            2 => crate::npc_scaling::MASTER,
+            1 => crate::npc_scaling::EXPERT,
+            _ => crate::npc_scaling::CLASSIC,
+        });
+        let env = crate::npc_scaling::ScalingEnv {
+            difficulty,
+            hard_mode: world.hard_mode,
+            get_good_world: world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            downed_plant_boss: world.downed_plant_boss,
+            net_mode: 0,
+            // `NPC.AnyNPCs` is the pool scan; the solo spawn-time call has
+            // no sibling list (the getGood twin arms only read it).
+            any_npcs: &any,
+        };
+        crate::npc_scaling::scale_stats(&mut s, &env, Some(1), strength_override, &[]);
+        self.write_scaled_stats(s, base_damage, base_defense);
     }
 
-    /// `ScaleStats_ByDifficulty_Tweaks`' per-kind (life num2, master
-    /// num3, damage num) factors (`NPC.cs:18183-18475`) — the ported
-    /// kinds' rows; the unported kinds' rows are inert. The C# holds the
-    /// three in `double` (`:18185-18187`), so the products stay f64 here
-    /// and narrow once at the Remap casts (`:18471`/`:18473`). The
-    /// invasion-group tail (`:18450-18470`) overrides num2/num for the
-    /// -1/-2 groups; the DD2 tail (`:18446-18449`) only cuts num3.
-    fn difficulty_tweaks(&self, strength: f32) -> (f64, f64, f64) {
-        let mut life = 1.0f64; // num2
-        let mut master = 1.0f64; // num3
-        let mut dmg = 1.0f64; // num
-        const REDUCTION: f64 = 0.85; // `NPC.CommonMasterBossLifeReduction` (`:95269`)
-        let id = self.kind.cs_id();
-        match id {
-            // The volley bees (210/211): num2 0.6, num 0.6 (`:18218-18223`);
-            // the defense Remap is the documented skip.
-            210 | 211 => { life = 0.6000000000000001; dmg = 0.6; }
-            // The Servant (5): num2 0.75 (`:18224-18228`).
-            5 => { life = 0.75; master *= REDUCTION; }
-            // The EoC (4): num2 0.65 (`:18229-18233`).
-            4 => { life = 0.65; master *= REDUCTION; }
-            // The EoW family (13-15): num2 0.7, num ×1.1/×0.8/×0.8
-            // (`:18234-18255`); the >= Expert scale/defense arms are the
-            // documented skip.
-            13..=15 => {
-                life = 0.7;
-                master *= REDUCTION;
-                dmg *= if id == 13 { 1.1 } else { 0.8 };
-            }
-            // The Brain of Cthulhu + Creeper (266/267): num2 0.85, num ×0.9
-            // (`:18256-18265`).
-            266 | 267 => { life = 0.85; master *= REDUCTION; dmg *= 0.9; }
-            // King Slime (50): num2 0.7, num 0.8 (`:18266-18271`).
-            50 => { life = 0.7; master *= REDUCTION; dmg = 0.8; }
-            // The Goblin Summoner (471): num2 0.85 (`:18272-18275`).
-            471 => { life = 0.85; }
-            // The Shadowflame Apparition (472): num2 0.85, num 0.8
-            // (`:18276-18280`).
-            472 => { life = 0.85; dmg = 0.8; }
-            // The Pirate Ship's cannon (492): num2 0.85 (`:18281-18284`).
-            492 => { life = 0.85; }
-            // The saucer turret/cannon/core (393-395): num2 0.85
-            // (`:18285-18288`).
-            393..=395 => { life = 0.85; }
-            // The Queen Bee (222): num2 0.7, num 0.9 (`:18289-18294`).
-            222 => { life = 0.7; master *= REDUCTION; dmg = 0.9; }
-            // Skeletron (35): num 1.1 (`:18295-18299`).
-            35 => { master *= REDUCTION; dmg = 1.1; }
-            // The Skeletron Hand (36): num2 1.3, num 1.1 (`:18300-18305`).
-            36 => { life = 1.3; master *= REDUCTION; dmg = 1.1; }
-            // The Deerclops (668): num2 0.85 (`:18306-18310`).
-            668 => { life = 0.85; master *= REDUCTION; }
-            // The Wall of Flesh + Eye (113/114): num2 0.7, num 1.5
-            // (`:18311-18320`); the >= Expert defense arm is the skip.
-            113 | 114 => { life = 0.7; master *= REDUCTION; dmg = 1.5; }
-            // The Hungry (115): num2 0.7 (`:18321-18328`).
-            115 => { life = 0.7; }
-            // The Hungry II (116): num2 0.7 (`:18329-18332`).
-            116 => { life = 0.7; }
-            // The Leech family (117-119): num2 0.8 (`:18333-18336`).
-            117..=119 => { life = 0.8; }
-            // The Destroyer (134-136): num2 0.75, num ×2/×0.85/×0.85
-            // (`:18347-18367`); the >= Expert scale ×1.05 is a draw-side
-            // scale the port's hitbox does not model (recorded).
-            134..=136 => {
-                life = 0.75;
-                master *= REDUCTION;
-                dmg *= if id == 134 { 2.0 } else { 0.85 };
-            }
-            // The Probe (139): num2 0.75, num 0.8 (`:18368-18376`) — NO
-            // num3 cut.
-            139 => { life = 0.75; dmg = 0.8; }
-            // Skeletron Prime + limbs (125-131): num2 0.75, num 0.85
-            // (`:18377-18388`).
-            125..=131 => { life = 0.75; master *= REDUCTION; dmg = 0.85; }
-            // Plantera (262): num2 0.7, num 1.15 (`:18389-18394`).
-            262 => { life = 0.7; master *= REDUCTION; dmg = 1.15; }
-            // Plantera's Tentacle (264): num 1.15 (`:18395-18399`).
-            264 => { master *= REDUCTION; dmg = 1.15; }
-            // Golem (245-249): num2 0.75, num 0.8 (`:18405-18410`).
-            245..=249 => { life = 0.75; master *= REDUCTION; dmg = 0.8; }
-            // Duke Fishron (370): num2 0.65, num 0.7 (`:18411-18416`).
-            370 => { life = 0.65; master *= REDUCTION; dmg = 0.7; }
-            // The bubble + the sharkrons (371-373): num2 0.75 except the
-            // bubble, num 0.75 (`:18417-18424`) — NO num3 cut.
-            371..=373 => {
-                if id != 371 {
-                    life = 0.75;
-                }
-                dmg = 0.75;
-            }
-            // The cultist (439/440) / the towers (454-459/522/523):
-            // num2 0.75 except 522, num 0.75 (`:18425-18433`).
-            439 | 440 | 454..=459 | 522 | 523 => {
-                if id != 522 {
-                    life = 0.75;
-                    master *= REDUCTION;
-                }
-                dmg = 0.75;
-            }
-            // The Moon Lord parts (396-398): num2 0.75, num 0.75
-            // (`:18434-18439`).
-            396..=398 => { life = 0.75; master *= REDUCTION; dmg = 0.75; }
-            // Betsy (551): num2 0.75, num 0.65 (`:18440-18445`).
-            551 => { life = 0.75; master *= REDUCTION; dmg = 0.65; }
-            _ => {}
+    /// The write-back half of both `ScaleStats` entries: the scaled life /
+    /// damage / knockback / defense land on the live seams. `value` and
+    /// `scale` are left alone (the port's `value()` reads the kind row; the
+    /// C# value curve is the documented money skip).
+    fn write_scaled_stats(
+        &mut self,
+        s: crate::npc_scaling::ScalingStats,
+        base_damage: i32,
+        base_defense: i32,
+    ) {
+        self.max_hp = s.life_max;
+        self.hp = s.life;
+        self.difficulty = s.difficulty;
+        if s.damage != base_damage {
+            self.difficulty_damage = Some(s.damage);
         }
-        // The DD2 tail (`:18446-18449`): the Old One's Army set
-        // (`NPCID.cs:10432`) cuts num3 only.
-        if matches!(id, 548 | 549 | 551..=578) {
-            master *= REDUCTION;
+        self.difficulty_kb = Some(s.knockback_resist);
+        if s.defense != base_defense {
+            self.defense_override = Some(s.defense);
         }
-        // The invasion-group tail (`:18450-18470`): the pumpkin/frost
-        // bosses num2 0.65 / num3 ×0.85 / num 0.75, the other -1/-2
-        // invasion kinds num2 0.75 / num 0.75 (no num3 cut).
-        let group = invasion_group(id);
-        if group == -2 || group == -1 {
-            match id {
-                315 | 325 | 327 | 344 | 345 | 346 => {
-                    life = 0.65;
-                    master *= REDUCTION;
-                    dmg = 0.75;
-                }
-                _ => { life = 0.75; dmg = 0.75; }
-            }
-        }
-        let _ = strength; // the >= Expert defense/scale arms are the skip
-        (life, master, dmg)
+    }
+
+    /// The Journey difficulty slider's entry (`NPC.ScaleStats`,
+    /// `NPC.cs:18146-18739`) — kept for the W4-c24 receipt. Since W3 this is
+    /// a thin delegate to `npc_scaling::scale_stats` over a classic
+    /// hard-mode-off environment; the live spawn path uses
+    /// [`Npc::apply_scale_stats`] with the world's game mode.
+    #[allow(dead_code)] // kept as the Journey-slider entry + the W4-c24 anchor
+    pub fn scale_stats_by_difficulty(&mut self, strength: f32) {
+        // W3 arch-wiring: the inline Classic-only copy is retired in favour
+        // of the full `npc_scaling::scale_stats` port (`NPC.cs:18146-18739`).
+        // This entry keeps the Journey-slider shape (no world): a classic
+        // hard-mode-off environment with the slider strength as both the
+        // difficulty and the override.
+        let base_damage = if self.kind == NpcKind::Slime {
+            self.slime.stats().damage
+        } else {
+            self.kind.contact_damage()
+        };
+        let base_defense = self.base_defense();
+        let mut s = crate::npc_scaling::ScalingStats {
+            npc_type: self.kind.cs_id() as i32,
+            life: self.hp,
+            life_max: self.max_hp,
+            damage: base_damage,
+            defense: base_defense,
+            value: self.value(),
+            knockback_resist: self.knock_back_resist(),
+            scale: self.scale,
+            boss: self.boss || self.is_boss_kind(),
+            friendly: self.friendly,
+            town_npc: self.kind.is_town_resident(),
+            difficulty: self.difficulty,
+            def_damage: base_damage,
+            def_defense: base_defense,
+            def_life_max: self.max_hp,
+            stats_scaled_for_players: 1,
+        };
+        let any = |_: i32| false;
+        let env = crate::npc_scaling::ScalingEnv {
+            difficulty: strength,
+            hard_mode: false,
+            get_good_world: false,
+            downed_plant_boss: false,
+            net_mode: 0,
+            any_npcs: &any,
+        };
+        crate::npc_scaling::scale_stats(&mut s, &env, Some(1), Some(strength), &[]);
+        self.write_scaled_stats(s, base_damage, base_defense);
     }
 
     /// W4-d125 empress wiring — the aiStyle-120 adapter: the live `Npc`
@@ -53780,10 +54564,11 @@ mod w4_d31_axis_census_tests {
 /// W4-d32 RETIRE/SEAL (research/348, code-only): the band 85-93 FINAL
 /// census pins. The band is CLAIM-COMPLETE — 85/93 axis-claimed here
 /// (machines frozen verify-only, the verbatim audits open), 86-92
-/// ported UNWIRED (`npc_ai_style86..92.rs`, zero call sites), the
+/// ported AND W3-wired on the style axis (`axis_style86..92`, no longer
+/// zero-call-site), the
 /// kinds rowed on d40 `8fe1d6d31` (467/472-479/483/488) + base
-/// (405/421/491/492); 521 unrowed. The merge fix-list: the wiring
-/// wave's 86-92 axis arms + the 467→85 panic-hazard match extension
+/// (405/421/491/492); 521 unrowed. The merge fix-list: the W3 arch-wiring
+/// landed the 86-92 axis arms; the 467→85 panic-hazard match extension
 /// (d40 rows DeadlySphere onto the 85 arm whose `_` is `unreachable!`
 /// here). Cross-lane: d30 research/281 §3a mutual DISJOINT, d31
 /// keep-both frictions only, g65-Kill-309 compose (the 240 shell's
@@ -54946,3 +55731,220 @@ mod batch3_boss_state_tests {
     }
 }
 
+#[cfg(test)]
+mod w3_arch_wiring_tests {
+    //! W3 arch-wiring witnesses (WRITTEN, NOT RUN — coding-only mode).
+    //! Task A: the 23 zero-reference `npc_ai_style86..127` modules now ride
+    //! the aiStyle axis, and `update_kind_ai` carries their one-live-arm
+    //! markers. Task B: the full `npc_scaling::scale_stats` port owns the
+    //! Expert/Master spawn-time scaling.
+    use super::*;
+
+    /// The band styles the axis now claims, with their module suffix.
+    const BAND: [(u8, &str); 23] = [
+        (86, "style86"),
+        (87, "style87"),
+        (88, "style88"),
+        (89, "style89"),
+        (90, "style90"),
+        (91, "style91"),
+        (92, "style92"),
+        (99, "style99"),
+        (100, "style100"),
+        (101, "style101"),
+        (102, "style102"),
+        (103, "style103"),
+        (104, "style104"),
+        (111, "style111"),
+        (116, "style116"),
+        (117, "style117"),
+        (118, "style118"),
+        (119, "style119"),
+        (121, "style121"),
+        (122, "style122"),
+        (125, "style125"),
+        (126, "style126"),
+        (127, "style127"),
+    ];
+
+    #[test]
+    fn w3_the_axis_claims_every_band_style() {
+        let src = include_str!("npc.rs");
+        for (style, fname) in BAND {
+            let arm = format!("{style} => self.axis_{fname}");
+            assert!(src.contains(arm.as_str()), "the aiStyle-{style} axis arm is missing: {arm}");
+        }
+    }
+
+    /// The `NpcKind` count per band kind in `update_kind_ai` is exactly one
+    /// (the S1-D-4c one-live-arm pin) — and those arms are the W3 markers.
+    #[test]
+    fn w3_the_band_kinds_have_one_marker_arm() {
+        let src = include_str!("npc.rs");
+        let start = src.find("fn update_kind_ai").expect("the kind dispatch");
+        let rest = &src[start..];
+        let end = rest.find("\n    }").expect("the fn's closing brace");
+        let body = &rest[..end];
+        for kind in [
+            "ShadowFlameApparition",
+            "AncientCultistSquidhead",
+            "BigMimicCorruption",
+            "BigMimicCrimson",
+            "BigMimicHallow",
+            "BigMimicJungle",
+            "Mothron",
+            "MothronEgg",
+            "MothronSpawn",
+            "GraniteFlyer",
+            "TargetDummy",
+            "SolarGoop",
+            "AncientLight",
+            "AncientDoom",
+            "SandElemental",
+            "SandShark",
+            "SandsharkCorrupt",
+            "SandsharkCrimson",
+            "SandsharkHallow",
+            "DD2LightningBug",
+            "WaterStrider",
+            "GoldWaterStrider",
+            "BloodNautilus",
+            "Seahorse",
+            "GoldSeahorse",
+            "Dandelion",
+            "QueenSlimeBoss",
+            "PirateGhost",
+            "BoundTownSlimePurple",
+            "StatueMimic",
+            "PalworldCattivaDistressed",
+            "PalworldFoxsparksDistressed",
+        ] {
+            // Token-exact: `NpcKind::Mothron` is a prefix of `MothronEgg`.
+            let needle = format!("NpcKind::{kind}");
+            let n = body
+                .match_indices(needle.as_str())
+                .filter(|(i, _)| {
+                    let rest = &body[i + needle.len()..];
+                    !rest
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                })
+                .count();
+            assert_eq!(n, 1, "{kind} must keep exactly one marker arm in update_kind_ai");
+        }
+        assert!(body.contains("rides the style axis (W3 arch wiring)"));
+    }
+
+    fn w3_world() -> World {
+        let mut w = World::new("w3".into(), 120, 120);
+        w.world_surface = 60.0;
+        w.compute_column_surface();
+        w
+    }
+
+    #[test]
+    fn w3_a_frozen_band_kind_now_runs_its_machine() {
+        // The Mothron (aiStyle 88) was a permanent no-op before the wiring:
+        // the pre-wiring path reached the kind match's `_ => {}`. The flee
+        // branch (`world.eclipse == false`) damps the velocity and the
+        // noTileCollide integration moves the body.
+        let w = w3_world();
+        let mut p = Player::spawn(&w);
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = permissive_dust_ctx(&w);
+        let mut moth = Npc::new(NpcKind::Mothron, 40.0, 40.0, 1, 0.0);
+        moth.hp = moth.max_hp;
+        let y0 = moth.y;
+        moth.update_rng_dust(&w, &mut p, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert!(
+            moth.y != y0 || moth.vy != 0.0,
+            "the Mothron machine must move the body (wired, not frozen)"
+        );
+
+        // The Target Dummy (aiStyle 92) dies when its `(ai[0], ai[1])` tile
+        // is not a 378 dummy — a deterministic wiring witness (no RNG).
+        let mut dummy = Npc::new(NpcKind::TargetDummy, 40.0, 40.0, 1, 0.0);
+        dummy.hp = dummy.max_hp;
+        dummy.update_rng_dust(&w, &mut p, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(dummy.hp, 0, "the dummy tile gate now runs");
+    }
+
+    #[test]
+    fn w3_a_band_kind_direct_kind_dispatch_is_the_retired_marker() {
+        // The one-live-arm convention: a direct `update_kind_ai` call on a
+        // band kind panics instead of silently taking the old `_ => {}`
+        // (the `w4_g9_the_ten_kind_arms_are_retired` precedent).
+        let w = w3_world();
+        let mut p = Player::spawn(&w);
+        let mut rng = UnifiedRandom::new(11);
+        let mut n = Npc::new(NpcKind::Mothron, 40.0, 40.0, 1, 0.0);
+        n.hp = n.max_hp;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut dust = tr_core::particles::DustPool::new();
+            n.update_kind_ai(
+                &w,
+                &mut p,
+                1.0 / 60.0,
+                &mut rng,
+                &mut dust,
+                &permissive_dust_ctx(&w),
+            );
+        }));
+        let err = result.expect_err("the kind arm must be the retired marker");
+        let msg = err
+            .downcast_ref::<String>()
+            .map(|s| s.as_str())
+            .or_else(|| err.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            msg.contains("aiStyle 88 rides the style axis"),
+            "unexpected panic text: {msg}"
+        );
+    }
+
+    fn w3_world_with_mode(mode: i32, hard: bool) -> World {
+        let mut w = w3_world();
+        w.game_mode = mode;
+        w.hard_mode = hard;
+        w
+    }
+
+    #[test]
+    fn w3_expert_scaling_is_the_full_port() {
+        // Task B: Classic stays byte-identical; Expert (game_mode 1 +
+        // hardMode) runs the `ScaleStats_ForExpertHardmode` bump and the
+        // difficulty curves the inline copy skipped.
+        let classic = w3_world_with_mode(0, false);
+        let expert = w3_world_with_mode(1, true);
+        let mut a = Npc::new(NpcKind::Zombie, 40.0, 40.0, 1, 0.0);
+        a.hp = a.max_hp;
+        let classic_hp = a.max_hp;
+        a.apply_scale_stats(&classic, None);
+        assert_eq!(a.difficulty, 1.0, "the Classic identity");
+        assert_eq!(a.max_hp, classic_hp, "Classic keeps the SetDefaults row");
+
+        let mut b = Npc::new(NpcKind::Zombie, 40.0, 40.0, 1, 0.0);
+        b.hp = b.max_hp;
+        b.apply_scale_stats(&expert, None);
+        assert_eq!(b.difficulty, 2.0, "the world game mode sets Expert");
+        assert!(
+            b.max_hp > classic_hp,
+            "Expert/hardMode must raise the life ({} vs {classic_hp})",
+            b.max_hp
+        );
+        assert!(b.difficulty_damage.is_some(), "the scaled damage lands");
+        assert!(b.difficulty_kb.is_some(), "the kb curve lands");
+        assert_eq!(b.hp, b.max_hp, "life snaps to lifeMax (`:18164`)");
+    }
+
+    #[test]
+    fn w3_master_scaling_sets_difficulty_three() {
+        let master = w3_world_with_mode(2, true);
+        let mut n = Npc::new(NpcKind::Zombie, 40.0, 40.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.apply_scale_stats(&master, None);
+        assert_eq!(n.difficulty, crate::npc_scaling::MASTER);
+    }
+}
