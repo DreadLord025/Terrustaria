@@ -3491,3 +3491,12 @@ crates/tr-core/src/worldgen/desert.rs|!= (0, 0, 0, 0)|A3-10 - the desert hive bo
 crates/tr-core/src/worldgen/cave_walls.rs|seen.contains(&(x, y))|A9-4 - count_tiles records only open cells and pops left/right/up/down to match nextCount's DFS and solid-cell recount (WorldGen.cs:9546-9633)
 crates/tr-core/src/worldgen/biomes.rs|D-6|D-6 - the dungeon position is pinned to the far-right edge of the vanilla Next(0.8w, rightBeachStart-50) range, a recorded stronger-than-side-only deviation (WorldGen.cs:11447)
 crates/tr-app/src/app/mod.rs|A9-5|A9-5 - the boot surface RandomizeBackgrounds leg is not called; only the cave leg dead-store runs, bounded to the pre-load menu frame (Main.cs:6594-6603)
+crates/tr-app/src/npc.rs|fn find_frame_unwired_waves|W5-ARCH-DEAD - the zero-reference FindFrame waves (npc_findframe_extra1/13/7b/7d/7e/7f/7g/7h/7i/7k/mid1/pet) ride find_frame's fallthrough arm
+crates/tr-app/src/world_sim/npcs.rs|fn death_hit_effect_dispatch|W5-ARCH-DEAD - NPC.HitEffect waves A-E dispatch on the death batch (npc_hit_effect_a..e), gated against the g60 dust lane
+crates/tr-app/src/projectile.rs|1077 => {|W5-ARCH-DEAD - the bomb-family Kill gores wire projectile_gore_m/n/o (frost/fluid/bundle/rocket/cluster/dynamite/sticky/scarab/big/confetti)
+crates/tr-app/src/world_sim/growth.rs|fn spawn_storm_lightning_tick|W5-ARCH-DEAD - WorldGen.SpawnStormLightning at UpdateWorld:71535 (1091 bolt, 500 damage, UpdateWorldGen stream)
+crates/tr-app/src/world_sim/editing.rs|crate::rod_teleport::rod_item_check|W5-ARCH-DEAD - the Rod of Discord 1326 / Rod of Harmony 5335 ItemCheck_UseTeleportRod arm
+crates/tr-app/src/render/tiles.rs|crate::tile_draw_particles::emit_living_tree_leaf|W5-ARCH-DEAD - tile_draw_particles becomes the one leaf-emission owner (foliage duplicate retired from the draw path)
+crates/tr-core/src/tile_light/palette.rs|let _ = self.next_bits(31);|W5-ARCH-DEAD - FastRandom.Next(x,x) consumes one 31-bit draw like FastRandom.cs:63-76
+crates/tr-app/src/app/rng.rs|RESERVED_UNPORTED_STAGES|W5-ARCH-DEAD - the seven unported SwapRandom keys are the documented reserved set
+crates/tr-app/src/npc.rs|crate::npc_hit_effect_e::moon_lord_core_open_gores|W5-ARCH-DEAD - the Moon Lord core open gores (npc_hit_effect_e) precede the 50-dust burst

@@ -688,7 +688,7 @@ pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
 /// The lane's kind gate (the census's eligible set, minus c12's
 /// 388/418). Kept as a table so the wrapper can skip the snapshot for
 /// the ~570 uncovered types.
-fn lane_covers(ty: u16) -> bool {
+pub(crate) fn lane_covers(ty: u16) -> bool {
     matches!(
         ty,
         668 | 552..=554 | 561..=563 | 555..=557 | 551 | 558..=560 | 566 | 567

@@ -8671,9 +8671,10 @@ impl Npc {
         rng: &mut UnifiedRandom,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
     ) {
         if self.kind == NpcKind::MoonLordCore {
-            self.moon_core_open_burst(world, rng, dust, dust_ctx);
+            self.moon_core_open_burst(world, rng, dust, dust_ctx, gore);
             return;
         }
         self.find_frame();
@@ -20539,11 +20540,457 @@ impl Npc {
             // case-445 arm above owns it.
             // E8 merge: the c10 GoldGrasshopper/GoldMouse find_frame dups
             // dropped - c9's case-446/447 arms above own them.
-            _ => {}
+            // W5 arch-dead: the zero-reference FindFrame waves ride the
+            // fallthrough arm. Every arm above keeps precedence; only kinds
+            // no direct arm claims reach the dispatcher. The bodies are the
+            // landed modules unchanged (npc_findframe_extra1/13/7b..7k/mid1/
+            // pet + the extra7/9/10 bridges), so this is pure wiring.
+            _ => self.find_frame_unwired_waves(),
         }
     }
 
-    /// `NPC.AI()`'s aiStyle-0 block (`NPC.cs:19821-19943`) — the bound
+    /// W5 arch-dead wiring — the FindFrame waves that had zero production
+    /// call sites. `find_frame`'s direct arms keep precedence, so a kind the
+    /// port already handles never reaches here; the match below is the
+    /// per-kind entry into the landed pure machines.
+    fn find_frame_unwired_waves(&mut self) {
+        use crate::npc_findframe_extra13::FindFrameExtra13Kind as E13;
+        use crate::npc_findframe_extra1::FindFrameExtra1Kind as E1;
+        use crate::npc_findframe_extra7b::FindFrameExtra7bKind as E7b;
+        use crate::npc_findframe_extra7d::FindFrameExtra7dKind as E7d;
+        use crate::npc_findframe_extra7e::FindFrameExtra7eKind as E7e;
+        use crate::npc_findframe_extra7f::FindFrameExtra7fKind as E7f;
+        use crate::npc_findframe_extra7g::FindFrameExtra7gKind as E7g;
+        use crate::npc_findframe_extra7h::FindFrameExtra7hKind as E7h;
+        use crate::npc_findframe_extra7i::FindFrameExtra7iKind as E7i;
+        use crate::npc_findframe_extra7k::FindFrameExtra7kKind as E7k;
+        use crate::npc_findframe_mid1::FindFrameMid1Kind as Mid1;
+        match self.kind {
+            // npc_findframe_extra1 (`NPC.cs:66684-77370`, wave 1).
+            NpcKind::Slimer => self.find_frame_wave_extra1(E1::Slimer),
+            NpcKind::IlluminantBat => self.find_frame_wave_extra1(E1::IlluminantBat),
+            NpcKind::ToxicSludge => self.find_frame_wave_extra1(E1::ToxicSludge),
+            NpcKind::SantaClaus => self.find_frame_wave_extra1(E1::SantaClaus),
+            NpcKind::Penguin => self.find_frame_wave_extra1(E1::Penguin),
+            NpcKind::PenguinBlack => self.find_frame_wave_extra1(E1::PenguinBlack),
+            NpcKind::FaceMonster => self.find_frame_wave_extra1(E1::FaceMonster),
+            NpcKind::FloatyGross => self.find_frame_wave_extra1(E1::FloatyGross),
+            NpcKind::SnowFlinx => self.find_frame_wave_extra1(E1::SnowFlinx),
+            NpcKind::LostGirl => self.find_frame_wave_extra1(E1::LostGirl),
+            NpcKind::Nymph => self.find_frame_wave_extra1(E1::Nymph),
+            NpcKind::Lihzahrd => self.find_frame_wave_extra1(E1::Lihzahrd),
+            NpcKind::LihzahrdCrawler => self.find_frame_wave_extra1(E1::LihzahrdCrawler),
+            NpcKind::HeadacheSkeleton => self.find_frame_wave_extra1(E1::HeadacheSkeleton),
+            NpcKind::MisassembledSkeleton => {
+                self.find_frame_wave_extra1(E1::MisassembledSkeleton)
+            }
+            // npc_findframe_extra13 — the DD2 skeleton/drakin walks.
+            NpcKind::DD2SkeletonT1 => self.find_frame_wave_extra13(E13::DD2SkeletonT1),
+            NpcKind::DD2SkeletonT3 => self.find_frame_wave_extra13(E13::DD2SkeletonT3),
+            NpcKind::DD2DrakinT2 => self.find_frame_wave_extra13(E13::DD2DrakinT2),
+            NpcKind::DD2DrakinT3 => self.find_frame_wave_extra13(E13::DD2DrakinT3),
+            // npc_findframe_extra7b — the Big Mimics, Mothron, Medusa,
+            // GreekSkeleton, Granite pair, grub trio and TargetDummy. The
+            // crawler kinds are intercepted by `find_frame_world`'s slope
+            // path, so their variants here are unreachable in production.
+            NpcKind::BigMimicCorruption => {
+                self.find_frame_wave_extra7b(E7b::BigMimicCorruption, 0, false)
+            }
+            NpcKind::BigMimicCrimson => {
+                self.find_frame_wave_extra7b(E7b::BigMimicCrimson, 0, false)
+            }
+            NpcKind::BigMimicHallow => {
+                self.find_frame_wave_extra7b(E7b::BigMimicHallow, 0, false)
+            }
+            NpcKind::BigMimicJungle => {
+                self.find_frame_wave_extra7b(E7b::BigMimicJungle, 0, false)
+            }
+            NpcKind::Mothron => self.find_frame_wave_extra7b(E7b::Mothron, 0, false),
+            NpcKind::MothronSpawn => self.find_frame_wave_extra7b(E7b::MothronSpawn, 0, false),
+            NpcKind::Medusa => self.find_frame_wave_extra7b(E7b::Medusa, 0, false),
+            NpcKind::GreekSkeleton => self.find_frame_wave_extra7b(E7b::GreekSkeleton, 0, false),
+            NpcKind::GraniteGolem => self.find_frame_wave_extra7b(E7b::GraniteGolem, 0, false),
+            NpcKind::GraniteFlyer => self.find_frame_wave_extra7b(E7b::GraniteFlyer, 0, false),
+            NpcKind::EnchantedNightcrawler => {
+                self.find_frame_wave_extra7b(E7b::EnchantedNightcrawler, 0, false)
+            }
+            NpcKind::Grubby => self.find_frame_wave_extra7b(E7b::Grubby, 0, false),
+            NpcKind::Sluggy => self.find_frame_wave_extra7b(E7b::Sluggy, 0, false),
+            NpcKind::Buggy => self.find_frame_wave_extra7b(E7b::Buggy, 0, false),
+            // npc_findframe_extra7d / 7e — the desert ghoul/lamia/scorpion.
+            NpcKind::SolarFlare => self.find_frame_wave_extra7d(E7d::SolarFlare),
+            NpcKind::AncientCultistSquidhead => {
+                self.find_frame_wave_extra7d(E7d::AncientCultistSquidhead)
+            }
+            NpcKind::AncientDoom => self.find_frame_wave_extra7d(E7d::AncientDoom),
+            NpcKind::DesertGhoul => self.find_frame_wave_extra7d(E7d::DesertGhoul),
+            NpcKind::DesertGhoulCorruption => {
+                self.find_frame_wave_extra7d(E7d::DesertGhoulCorruption)
+            }
+            NpcKind::DesertGhoulCrimson => self.find_frame_wave_extra7e(E7e::DesertGhoulCrimson),
+            NpcKind::DesertGhoulHallow => self.find_frame_wave_extra7e(E7e::DesertGhoulHallow),
+            NpcKind::DesertLamiaLight => self.find_frame_wave_extra7e(E7e::DesertLamiaLight),
+            NpcKind::DesertLamiaDark => self.find_frame_wave_extra7e(E7e::DesertLamiaDark),
+            NpcKind::DesertScorpionWalk => self.find_frame_wave_extra7e(E7e::DesertScorpionWalk),
+            NpcKind::DesertScorpionWall => self.find_frame_wave_extra7f(E7f::DesertScorpionWall),
+            NpcKind::DesertBeast => self.find_frame_wave_extra7f(E7f::DesertBeast),
+            NpcKind::DemonTaxCollector => self.find_frame_wave_extra7f(E7f::DemonTaxCollector),
+            NpcKind::SlimeSpiked => self.find_frame_wave_extra7f(E7f::SlimeSpiked),
+            NpcKind::TheBride => self.find_frame_wave_extra7f(E7f::TheBride),
+            // The golem's three pose booleans are caller-resolved
+            // (`Main.player`/hitbox/`Collision.CanHit`); the world-free hook
+            // has no player, so they ride false (the module's documented
+            // seam) and the armed-zombie rows step normally.
+            NpcKind::ArmedZombieTwiggy => self.find_frame_wave_extra7g(E7g::ArmedZombieTwiggy),
+            NpcKind::ArmedZombieCenx => self.find_frame_wave_extra7g(E7g::ArmedZombieCenx),
+            NpcKind::RockGolem => self.find_frame_wave_extra7g(E7g::RockGolem),
+            NpcKind::MaggotZombie => self.find_frame_wave_extra7g(E7g::MaggotZombie),
+            NpcKind::SporeSkeleton => self.find_frame_wave_extra7g(E7g::SporeSkeleton),
+            NpcKind::HallowBoss => self.find_frame_wave_extra7h(E7h::HallowBoss),
+            NpcKind::GemSquirrelAmethyst => {
+                self.find_frame_wave_extra7h(E7h::GemSquirrelAmethyst)
+            }
+            NpcKind::GemSquirrelTopaz => self.find_frame_wave_extra7h(E7h::GemSquirrelTopaz),
+            NpcKind::GemSquirrelSapphire => {
+                self.find_frame_wave_extra7h(E7h::GemSquirrelSapphire)
+            }
+            NpcKind::GemSquirrelEmerald => self.find_frame_wave_extra7h(E7h::GemSquirrelEmerald),
+            NpcKind::GemSquirrelRuby => self.find_frame_wave_extra7h(E7h::GemSquirrelRuby),
+            NpcKind::GemSquirrelDiamond => self.find_frame_wave_extra7h(E7h::GemSquirrelDiamond),
+            NpcKind::GemSquirrelAmber => self.find_frame_wave_extra7h(E7h::GemSquirrelAmber),
+            NpcKind::GemBunnyAmethyst => self.find_frame_wave_extra7i(E7i::GemBunnyAmethyst),
+            NpcKind::GemBunnyTopaz => self.find_frame_wave_extra7i(E7i::GemBunnyTopaz),
+            NpcKind::GemBunnySapphire => self.find_frame_wave_extra7i(E7i::GemBunnySapphire),
+            NpcKind::GemBunnyEmerald => self.find_frame_wave_extra7i(E7i::GemBunnyEmerald),
+            // Queen Slime family + the Empress butterfly + PirateGhost. The
+            // half-life/no-gravity inputs are resolved from the live NPC.
+            NpcKind::QueenSlimeBoss => self.find_frame_wave_extra7k(E7k::QueenSlimeBoss),
+            NpcKind::QueenSlimeMinionBlue => {
+                self.find_frame_wave_extra7k(E7k::QueenSlimeMinionBlue)
+            }
+            NpcKind::QueenSlimeMinionPink => {
+                self.find_frame_wave_extra7k(E7k::QueenSlimeMinionPink)
+            }
+            NpcKind::QueenSlimeMinionPurple => {
+                self.find_frame_wave_extra7k(E7k::QueenSlimeMinionPurple)
+            }
+            NpcKind::EmpressButterfly => self.find_frame_wave_extra7k(E7k::EmpressButterfly),
+            NpcKind::PirateGhost => self.find_frame_wave_extra7k(E7k::PirateGhost),
+            // npc_findframe_mid1 — the bats/RedDevil/Arapaima/Vampire/town-
+            // humanoid/BlackRecluse/WallCreeper wave.
+            NpcKind::IceBat => self.find_frame_wave_mid1(Mid1::IceBat),
+            NpcKind::Lavabat => self.find_frame_wave_mid1(Mid1::Lavabat),
+            NpcKind::GiantFlyingFox => self.find_frame_wave_mid1(Mid1::GiantFlyingFox),
+            NpcKind::RedDevil => self.find_frame_wave_mid1(Mid1::RedDevil),
+            NpcKind::Arapaima => self.find_frame_wave_mid1(Mid1::Arapaima),
+            NpcKind::VampireBat => self.find_frame_wave_mid1(Mid1::VampireBat),
+            NpcKind::Vampire => self.find_frame_wave_mid1(Mid1::Vampire),
+            NpcKind::Truffle => self.find_frame_wave_mid1(Mid1::Truffle),
+            NpcKind::Frankenstein => self.find_frame_wave_mid1(Mid1::Frankenstein),
+            NpcKind::BlackRecluse => self.find_frame_wave_mid1(Mid1::BlackRecluse),
+            NpcKind::WallCreeper => self.find_frame_wave_mid1(Mid1::WallCreeper),
+            NpcKind::WallCreeperWall => self.find_frame_wave_mid1(Mid1::WallCreeperWall),
+            // npc_findframe_pet — the town pets' humanoid-group arm
+            // (`NPC.cs:68622-68633`).
+            NpcKind::TownCat
+            | NpcKind::TownDog
+            | NpcKind::TownBunny
+            | NpcKind::TownSlimeBlue
+            | NpcKind::TownSlimeGreen
+            | NpcKind::TownSlimeOld
+            | NpcKind::TownSlimePurple
+            | NpcKind::TownSlimeRainbow
+            | NpcKind::TownSlimeRed
+            | NpcKind::TownSlimeYellow
+            | NpcKind::TownSlimeCopper => crate::npc_findframe_pet::town_pet_find_frame(self),
+            // The extra7/9/10 bridges (AncientCultist / FlyingDutchmanCannon
+            // / DD2LanePortal) were defined but never called.
+            _ => self.find_frame_extra_bridges(),
+        }
+    }
+
+    /// The extra-1 bridge (`npc_findframe_extra1`, the wave-A precedent):
+    /// copy the five `FindFrame` fields out, run one tick, copy back.
+    fn find_frame_wave_extra1(&mut self, kind: crate::npc_findframe_extra1::FindFrameExtra1Kind) {
+        let mut s = crate::npc_findframe_extra1::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai0: self.local_ai[0],
+        };
+        let i = crate::npc_findframe_extra1::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai: self.ai,
+        };
+        crate::npc_findframe_extra1::find_frame_extra1(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+        self.local_ai[0] = s.local_ai0;
+    }
+
+    /// The extra-13 bridge — the DD2 skeleton/drakin walks; same copy shape.
+    fn find_frame_wave_extra13(
+        &mut self,
+        kind: crate::npc_findframe_extra13::FindFrameExtra13Kind,
+    ) {
+        let mut s = crate::npc_findframe_extra13::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+        };
+        let i = crate::npc_findframe_extra13::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai0: self.ai[0],
+            ai1: self.ai[1],
+            ai2: self.ai[2],
+        };
+        crate::npc_findframe_extra13::find_frame_extra13(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    /// The extra-7b bridge (`npc_findframe_extra7b`): the caller resolves the
+    /// crawler slope probe and the Target Dummy's `frameX >= 36` read; the
+    /// world-free hook passes 0/false (the documented seam).
+    fn find_frame_wave_extra7b(
+        &mut self,
+        kind: crate::npc_findframe_extra7b::FindFrameExtra7bKind,
+        slope: i32,
+        frame_x36: bool,
+    ) {
+        let mut s = crate::npc_findframe_extra7b::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        let i = crate::npc_findframe_extra7b::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai: self.ai,
+            slope,
+            frame_x36,
+        };
+        crate::npc_findframe_extra7b::find_frame_extra7b(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7d(
+        &mut self,
+        kind: crate::npc_findframe_extra7d::FindFrameExtra7dKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7d::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            direction: self.facing,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        let i = crate::npc_findframe_extra7d::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            flare_row_draw: self.frame,
+            flare_counter_draw: self.frame_counter as u32,
+        };
+        crate::npc_findframe_extra7d::find_frame_extra7d(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7e(
+        &mut self,
+        kind: crate::npc_findframe_extra7e::FindFrameExtra7eKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7e::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            direction: self.facing,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        let i = crate::npc_findframe_extra7e::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+        };
+        crate::npc_findframe_extra7e::find_frame_extra7e(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7f(
+        &mut self,
+        kind: crate::npc_findframe_extra7f::FindFrameExtra7fKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7f::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        let i = crate::npc_findframe_extra7f::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai_action: self.ai_action,
+        };
+        crate::npc_findframe_extra7f::find_frame_extra7f(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7g(
+        &mut self,
+        kind: crate::npc_findframe_extra7g::FindFrameExtra7gKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7g::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        // The golem's three booleans need the player reference the world-free
+        // hook does not carry; false is the module's documented seam default.
+        let i = crate::npc_findframe_extra7g::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai2: self.ai[2],
+            golem_facing_player: false,
+            golem_overlapping: false,
+            golem_can_hit: false,
+        };
+        crate::npc_findframe_extra7g::find_frame_extra7g(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7h(
+        &mut self,
+        kind: crate::npc_findframe_extra7h::FindFrameExtra7hKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7h::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        let i = crate::npc_findframe_extra7h::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai3: self.ai[3],
+        };
+        crate::npc_findframe_extra7h::find_frame_extra7h(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7i(
+        &mut self,
+        kind: crate::npc_findframe_extra7i::FindFrameExtra7iKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7i::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        let i = crate::npc_findframe_extra7i::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+        };
+        crate::npc_findframe_extra7i::find_frame_extra7i(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    fn find_frame_wave_extra7k(
+        &mut self,
+        kind: crate::npc_findframe_extra7k::FindFrameExtra7kKind,
+    ) {
+        let mut s = crate::npc_findframe_extra7k::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            local_ai: [self.local_ai[0], self.local_ai[1]],
+        };
+        // `:66850` — INTEGER `life <= lifeMax / 2`; `noGravity` from the kind.
+        let half_life = self.hp <= self.max_hp / 2;
+        let i = crate::npc_findframe_extra7k::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai: [self.ai[0], self.ai[1]],
+            ai_action: self.ai_action,
+            half_life,
+            no_gravity: self.kind.no_gravity(),
+        };
+        crate::npc_findframe_extra7k::find_frame_extra7k(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    /// The mid-1 bridge (`npc_findframe_mid1`): the four fields plus `wet`
+    /// and the four `ai` slots (the fish/jelly gates).
+    fn find_frame_wave_mid1(&mut self, kind: crate::npc_findframe_mid1::FindFrameMid1Kind) {
+        let mut s = crate::npc_findframe_mid1::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+        };
+        let i = crate::npc_findframe_mid1::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            wet: self.wet,
+            ai: self.ai,
+        };
+        crate::npc_findframe_mid1::find_frame_mid1(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+    }
+
+    /// `NPC.AI()`'s aiStyle-0 block (`NPC.cs:19821-19943`) - the bound
     /// rescue NPCs (105/106/123/354/376/579/589), the Torch God (the
     /// style's remaining ported kind) and the floating victims that
     /// share it. I1-4. The C# order:
@@ -33404,12 +33851,16 @@ impl Npc {
         rng: &mut UnifiedRandom,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
     ) {
         if self.ai[0] <= 0.0 {
             self.frame = 0;
             return;
         }
         if self.frame == 0 {
+            // W5 arch-dead: the four 619-622 core-open gores precede the
+            // dust loop in the C# statement order (`NPC.cs:71929-71939`).
+            crate::npc_hit_effect_e::moon_lord_core_open_gores(self, gore, rng, world);
             let (w, h) = self.size();
             for _ in 0..50 {
                 self.frame = 1;

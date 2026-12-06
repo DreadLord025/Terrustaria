@@ -2399,6 +2399,72 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
     }
 }
 
+/// W5 arch-dead — the canonical `NPC.HitEffect` gore dispatcher. Waves A/B
+/// (`npc_hit_effect_a::hit_effect`, which chains wave B) and C/D are called
+/// here with the death batch's `UpdateNPCs` stream. The dust-bearing death
+/// halves owned by `npc_death_dust` are SKIPPED (the g60 keep-one contract:
+/// that lane already consumed the same C# statement draws); the kinds it does
+/// not cover keep the full HitEffect body.
+fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
+    if crate::npc_death_dust::lane_covers(npc.kind.to_u16()) {
+        return;
+    }
+    let ctx = app.spawn_ctx();
+    let hit_dir = npc.last_hit_dir;
+    let ty = npc.kind.cs_id() as i32;
+    let inputs = crate::npc_hit_effect_a::HitEffectInputs {
+        town_npc: npc.kind.is_town_npc_flag(),
+        uses_party_hat: crate::party_hat::uses_party_hat(
+            npc,
+            crate::world_events::party_is_up(&app.world_events),
+        ),
+        is_shimmer_variant: crate::npc_hit_effect_a::is_shimmer_variant(ty, npc.variation_index),
+        given_or_type_name: npc.given_name.clone(),
+        who_am_i: npc.uid as i32,
+        moon_phase: app.world.moon_phase as i32,
+        day_time: app.world.day_time,
+        // `NPC.daybreak` (`NPC.cs:6275`) — buff 189 (the Daybreak debuff).
+        daybreak: npc.buffs.find_buff_index(189).is_some(),
+    };
+    let out = crate::npc_hit_effect_a::hit_effect(
+        npc,
+        ty,
+        &inputs,
+        hit_dir,
+        0.0,
+        &mut app.gore,
+        &mut app.dust,
+        &ctx,
+        app.rngs.stream(RngKey::UpdateNpcs),
+        &app.world,
+    );
+    if out.unlock_slime_purple {
+        app.world.unlocked_slime_purple_spawn = true;
+    }
+    let _out_c = crate::npc_hit_effect_c::hit_effect_c(
+        npc,
+        ty,
+        hit_dir as f32,
+        0.0,
+        &mut app.gore,
+        &mut app.dust,
+        &ctx,
+        app.rngs.stream(RngKey::UpdateNpcs),
+        &app.world,
+    );
+    let _out_d = crate::npc_hit_effect_d::hit_effect_d(
+        npc,
+        ty,
+        hit_dir as f32,
+        0.0,
+        &mut app.gore,
+        &mut app.dust,
+        &ctx,
+        app.rngs.stream(RngKey::UpdateNpcs),
+        &app.world,
+    );
+}
+
 /// W4-d80 — one drained tracked-sound intent (`NpcSoundCue`'s DD2 arms):
 /// the ensure/play/follow/stop dance against the pool, the handle floats
 /// written back into `Npc.local_ai`. The C# sites play at `base.Center`;
@@ -8988,7 +9054,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].update_trails();
                         // the HitEffect + deactivation pair. W4-f4: the
                         // dust-aware frame seam (the core's open burst).
-                        npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx);
+                        npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     }
                     let n = &mut npcs[i];
@@ -10065,7 +10131,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // The draw-free invasion/moon reports (`checkDead`'s tail, `:78230-
     // 78275`) are consolidated after the loot — they draw nothing, so the
     // `UpdateNPCs` stream is byte-identical to the per-NPC interleave.
-    for npc in &dead {
+    for npc in &mut dead {
         // `NPC.checkDead`'s carrier guard (`NPC.cs:78040-78042`): a linked
         // segment never runs the death events — the carrier's death carries
         // them (the loot, coins, bestiary credit and banners alike).
@@ -10191,6 +10257,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 &app.world,
             );
         }
+        // W5 arch-dead — the canonical `NPC.HitEffect` gore table
+        // (`npc_hit_effect_a..e`). The g60 dust lane above owns the
+        // dust-bearing halves; `death_hit_effect_dispatch` skips exactly
+        // those kinds so one C# statement keeps one draw.
+        death_hit_effect_dispatch(app, npc);
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the
         // faithful case-4 path (S1-E-21 wave C): the volume arms + the
