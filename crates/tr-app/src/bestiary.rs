@@ -755,7 +755,7 @@ pub fn entry_for_npc(kind: NpcKind, variant: SlimeVariant) -> &'static BestiaryE
                     _ => true,
                 }
         })
-        .expect("every ported NPC kind has a bestiary entry")
+        .unwrap_or_else(|| panic!("every ported NPC kind has a bestiary entry: {kind:?}"))
 }
 
 /// `NPCKillsTracker`'s per-entry progress line — the kill count against the
@@ -1100,15 +1100,13 @@ mod tests {
             546,
             "the decompiled 1.4.5.8 bestiary roster"
         );
-        // A hidden catalog row (BurningSphere 25) is NOT a vanilla entry:
-        // killing it must not move the bar.
-        let hidden = ENTRIES
-            .iter()
-            .find(|e| e.net_id == 25)
-            .expect("the port catalog carries BurningSphere");
-        assert!(!in_vanilla_bestiary_roster(hidden.net_id));
+        // A hidden boss-part id (BurningSphere 25) is NOT a vanilla entry:
+        // killing it must not move the bar (the roster omits every
+        // `NPCBestiaryDrawOffset.Hide` row).
+        assert!(ENTRIES.iter().all(|e| e.net_id != 25));
+        assert!(!in_vanilla_bestiary_roster(25));
         let mut b = WorldBestiary::new();
-        b.kills.register_kill(hidden.credit_id);
+        b.kills.register_kill("BurningSphere");
         assert_eq!(completion_percent_world(&b), 0.0, "hidden row excluded");
         assert_eq!(completion_percent(&b.kills), 0.0, "hidden row excluded");
         // A real roster row (BlueSlime 1) moves the bar by exactly 1/546.
@@ -1116,14 +1114,13 @@ mod tests {
         assert!(in_vanilla_bestiary_roster(slime.net_id));
         b.kills.register_kill(slime.credit_id);
         assert_eq!(completion_percent(&b.kills), 1.0 / 546.0);
-        // The narrowed catalog cannot cover the whole roster: some vanilla
-        // rows are still unported (the I10/G data gap), so max < 1.
+        // The roster now covers the whole vanilla set: every entry is real.
         let shared = ENTRIES
             .iter()
             .filter(|e| in_vanilla_bestiary_roster(e.net_id))
             .count();
-        assert!(shared < vanilla_roster_len());
-        assert!(shared < ENTRIES.len(), "hidden rows are filtered out");
+        assert_eq!(shared, vanilla_roster_len());
+        assert_eq!(shared, ENTRIES.len());
     }
 
     /// W4-c8 final — the GENERIC critter gate

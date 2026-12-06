@@ -1125,7 +1125,7 @@ fn stock_chest(
     // living-tree/flag5/flag12 extras fire (A7-5).
     let family_main = ev.main_item == 0
         && !(ctx.dungeon && chest_style != 0)
-        && (ctx.desert || ctx.ice || (ev.hell && band != Band::Surface) || chest_style == 15);
+        && (ctx.desert || ctx.ice || ev.hell || chest_style == 15);
     let has_main = preset_main || family_main;
     // A7-20: the C# resolves the family main (`num10` for desert/ice/hell/
     // style-15) BEFORE the band loot rows (`:36023-36125` vs `:36218`);

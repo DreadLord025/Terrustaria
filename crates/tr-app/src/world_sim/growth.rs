@@ -61,10 +61,9 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
     // 31719`): the dev trigger `TR_HARDMODE=1` runs the runner half only —
     // `start_hardmode`'s chat/achievement follow-up stays off so a benched
     // run does not paint the chat log.
-    let rng = app.rngs.stream(RngKey::UpdateWorldGen);
     if !app.world.hard_mode && crate::env::hardmode_forced() {
         app.world.hard_mode = true;
-        run_hardmode_init(&mut app.world, rng);
+        run_hardmode_init(&mut app.world, app.rngs.stream(RngKey::UpdateWorldGen));
     }
     let raining = app.rain.is_raining();
     let day_time = app.world.day_time;
@@ -73,7 +72,19 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
     // growth loops, on the same `UpdateWorldGen` stream. Each relocated NPC
     // fires NO_HOBO (8) once the borrow releases (`SpawnTownNPC:5460`).
     let mut relocated = 0u32;
-    app.growth_step.tick(dt.min(0.25), |_| {
+    // The stepper is swapped out so the tick closure can borrow `app` whole:
+    // `resolve_growth_edit_kills` needs `&mut App`, and a `&mut app.growth_step`
+    // receiver cannot coexist with the closure's unique access. The live
+    // stepper (with its accumulator) is put back right after the tick.
+    let mut growth_step = std::mem::replace(
+        &mut app.growth_step,
+        super::step::FixedStepper::new(1.0 / 60.0, 8),
+    );
+    growth_step.tick(dt.min(0.25), |_| {
+        // The RNG stream is re-borrowed from inside the closure: the old
+        // outer `let rng = app.rngs.stream(..)` made the closure capture
+        // `app` while `app.rngs` was already borrowed.
+        let rng = app.rngs.stream(RngKey::UpdateWorldGen);
         // `WorldGen.UpdateWorld`'s head statics (`WorldGen.cs:71535-71549`,
         // W4-d119 phase 2): the rate-0 early return gates the homeless-spawn
         // timeout decay (once per call while positive) and the
@@ -217,6 +228,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // `UpdateWorldGen` stream.
         crate::world_sim::editing::resolve_growth_edit_kills(app, growth_kills);
     });
+    app.growth_step = growth_step;
     app.growth_step.cap_backlog();
     // The relocation NO_HOBO notifications after the mutable pass (the borrow
     // seam — `notify_progression_net` needs `&mut App`; one per move-in,

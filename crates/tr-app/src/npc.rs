@@ -38483,7 +38483,7 @@ mod tests {
             .collect();
         roster.sort_by_key(|k| k.to_u16());
         roster.dedup();
-        assert_eq!(roster.len(), 688, "the full from_u16 roster");
+        assert_eq!(roster.len(), 693, "the full from_u16 roster");
         let mut gaps = Vec::new();
         for kind in roster {
             match kind.ai_style() {

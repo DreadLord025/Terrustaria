@@ -16,8 +16,8 @@ pub use colors::{
     color_table, dirt_gradient, rock_gradient, sky_gradient, LIQUID_COLORS, MapColorTable,
 };
 pub use file::{
-    decode_tiles, encode_tiles, read_map_prefix, write_map_header, write_option_tables, MapHeader,
-    MapPrefix, MAP_FORMAT_VERSION,
+    decode_tiles, encode_tiles, guid_string, map_file_name, read_map_prefix, vanilla_map_paths,
+    write_map_header, write_option_tables, MapHeader, MapPrefix, MAP_FORMAT_VERSION,
 };
 pub use option::get_tile_base_option;
 use option::{get_background_type, get_tile_type, get_wall_type};

@@ -12194,7 +12194,7 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
     (NpcKind::RockGolem, 631),
     (NpcKind::MaggotZombie, 632),
     (NpcKind::SporeSkeleton, 635),
-    (NpcKind::HallowBoss, 10773),
+    (NpcKind::HallowBoss, 636),
     (NpcKind::ToxicSludge, 141),
     (NpcKind::Penguin, 148),
     (NpcKind::PenguinBlack, 149),
@@ -12474,7 +12474,7 @@ mod wire_id_tests {
                 other => failures.push((kind, wire, other)),
             }
         }
-        assert_eq!(checked, 688, "the roster is the enum's 688 kinds");
+        assert_eq!(checked, 693, "the roster is the enum's 693 kinds");
         assert!(
             failures.is_empty(),
             "wire id round-trip failures: {failures:?}"

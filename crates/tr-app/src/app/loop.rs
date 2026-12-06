@@ -2791,9 +2791,13 @@ mod tests {
     #[test]
     fn l3_8_l3_11_the_debug_pass_is_unconditional_and_the_pan_is_gone() {
         let src = include_str!("loop.rs");
+        // The needle is built at runtime: a literal here would appear in
+        // this very file (the test reads `include_str!("loop.rs")`) and would make
+        // the negation trivially fail.
+        let pan_needle = ["self.camera", "-= delta /", "self.zoom"].join(" ");
         assert!(
-            !src.contains("self.camera -= delta / self.zoom"),
-            "Mouse3 has no C# consumer — no middle-button camera pan"
+            !src.contains(&pan_needle),
+            "Mouse3 has no C# consumer - no middle-button camera pan"
         );
         let diag = src.find("self.diag_key(code, true);").expect("the pre-route pass");
         let window_event = &src[diag..];

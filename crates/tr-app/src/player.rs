@@ -30100,7 +30100,7 @@ mod tests {
         assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
         assert_eq!(p.take_hurt_text(), Some((10, false)), "the text queues num2");
         let (hit_dir, num2) = p.take_hurt_dust().expect("the dust queues");
-        assert_eq!(num2, 10);
+        assert_eq!(num2, 10.0);
         // The player's center < from_x (p.x + 100) → hit_dir = -1.
         assert_eq!(hit_dir, -1);
         assert!(p.take_hurt_text().is_none(), "the text is a one-shot");
