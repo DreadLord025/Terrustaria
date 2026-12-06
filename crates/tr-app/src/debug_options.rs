@@ -20,6 +20,30 @@
 //! (`ToolkitDebugCommands.cs:107`, the processors are unported — the value
 //! stores). The `QuickLoad` probe/response arms stay parked (the harness
 //! is unported, `Testing/QuickLoad.cs`).
+//!
+//! `DebugOptions.hideWater` (`Testing/DebugOptions.cs:56`, static-ctor
+//! default `false` at `:90`) is a process-wide static too, and unlike the
+//! three `94 DevCommands` synced values it is mirrored here as an atomic:
+//! the liquid passes (`render::liquids`) are free functions without `App`
+//! access. `Main.DrawWaters` early-returns on it (`Main.cs:57467-57470`)
+//! and `TileDrawing.DrawTile_LiquidBehindTile` refuses on it
+//! (`TileDrawing.cs:3858`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// `DebugOptions.hideWater` (`DebugOptions.cs:56`, default false).
+static HIDE_WATER: AtomicBool = AtomicBool::new(false);
+
+/// `DebugOptions.hideWater`.
+pub(crate) fn hide_water() -> bool {
+    HIDE_WATER.load(Ordering::Relaxed)
+}
+
+/// `ToolkitDebugCommands.HideWater` (`:627-633`): flips the static and
+/// returns the NEW value (`true` = water hidden).
+pub(crate) fn toggle_hide_water() -> bool {
+    !HIDE_WATER.fetch_xor(true, Ordering::Relaxed)
+}
 
 /// The three shared statics with the C# static-ctor defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -11,8 +11,10 @@ use crate::world::World;
 
 /// `LiquidRenderer.CACHE_PADDING`.
 pub const CACHE_PADDING: i32 = 2;
-/// `LiquidRenderer.cs:253` — pass 3 iterates `rectangle.Height - 10` rows; the
-/// last 10 rows of the padded rectangle are fade targets only (C1-8).
+/// `LiquidRenderer.cs:253` — pass 3 iterates `rectangle.Height - 10` rows. The
+/// rectangle is the draw area plus the 2-row cache padding on each side, so
+/// that covers the first `draw_h - 8` draw-area rows: the bottom EIGHT are
+/// fade targets only (C1-8).
 const BOTTOM_MARGIN: i32 = 10;
 
 const WATERFALL_LENGTH: [i32; 4] = [10, 3, 2, 10];
@@ -127,8 +129,9 @@ pub fn build_with_bubbles(
     let w = draw_w + CACHE_PADDING * 2;
     // `LiquidRenderer.cs:163` — `rectangle.Height = drawArea.Height + 4`, i.e.
     // the 2-row cache padding on both sides and NO extra bottom rows. Pass 3's
-    // `rectangle.Height - 10` iteration stays in bounds because it stops at
-    // `draw_h - 6` and a fade writes at most 10 rows down (C1-8).
+    // `rectangle.Height - 10` iteration stays in bounds: it stops 10 padded
+    // rows up, so the draw area's bottom EIGHT rows are fade targets only
+    // (C1-8).
     let h = draw_h + CACHE_PADDING * 2;
     let len = (w * h) as usize;
     let mut cache = vec![Cache::default(); len];
@@ -700,7 +703,8 @@ mod tests {
         }
         // Area tall enough for pass 3 to reach row 6 as a source
         // (`LiquidRenderer.cs:253`: processed rows are `rectangle.Height - 10`
-        // = `draw_h - 6`, so a source needs `y < y1 - 7`).
+        // padded rows = the first `draw_h - 8` draw rows, so a source needs
+        // `y < y1 - 7`).
         let out = build(&w, 2, 2, 8, 16);
         let mid = out
             .iter()
@@ -935,7 +939,7 @@ mod tests {
             ..Default::default()
         };
         // A tall-enough draw area that pass 3 reaches the half-brick row
-        // (`draw_h >= 7`, target row in the top `draw_h - 6` rows).
+        // (`draw_h >= 10`, target row inside the top `draw_h - 8` rows).
         let out = build(&w, 0, 0, 5, 9);
         let d = out
             .iter()
@@ -945,11 +949,12 @@ mod tests {
     }
 
     /// C1-8 (`LiquidRenderer.cs:163`/`:253`): `rectangle.Height =
-    /// drawArea.Height + 4`, pass 3 runs `rectangle.Height - 10` = `draw_h - 6`
-    /// rows, so the last six draw-area rows are fade targets only. The old
-    /// port allocated +10 rows and gave them `Opacity = 1`.
+    /// drawArea.Height + 4`, pass 3 runs `rectangle.Height - 10` = the first
+    /// `draw_h - 8` draw-area rows, so the last EIGHT draw-area rows are fade
+    /// targets only. The old port allocated +10 rows and gave them
+    /// `Opacity = 1`.
     #[test]
-    fn c1_8_the_bottom_six_rows_are_fade_only() {
+    fn c1_8_the_bottom_eight_rows_are_fade_only() {
         let mut w = block(10, 10);
         // Only the bottom row of the 7-row draw area holds liquid.
         set_water(&mut w, 2, 6);

@@ -61,6 +61,12 @@ pub(crate) fn draw_waters(
     // the submerged-lava fade.
     lava_opacity: f32,
 ) -> u32 {
+    // `Main.DrawWaters` (`Main.cs:57467-57470`): `DebugOptions.hideWater`
+    // returns before any liquid pass runs (foreground, background AND the
+    // shimmer pass); the `/hidewater` toggle owns the static.
+    if crate::debug_options::hide_water() {
+        return 0;
+    }
     let mut quads = 0;
     let mut fading = false;
     for j in 0..15 {
@@ -614,8 +620,9 @@ pub(crate) fn water_mask_rects(draws: &[tr_core::liquid_draw::LiquidDraw]) -> Ve
 /// liquid like air, so the behind-mask never draws for it (the C# refuses
 /// before the neighbour-liquid scan). The C#'s half-brick +
 /// `waterfallManager.CheckForWaterfall` clause stays a recorded deviation
-/// (the port has no waterfall probe here); `DebugOptions.hideWater` rides
-/// the caller's `env::no_liqbehind()` gate.
+/// (the port has no waterfall probe here). `DebugOptions.hideWater`
+/// (`TileDrawing.cs:3858`) is the `debug_options::hide_water()` gate below;
+/// `TR_NO_LIQBEHIND` is the port-only A/B pin.
 fn liquid_behind_refused(tile: &tr_core::tile::Tile, blocks_behind: bool) -> bool {
     // `TileDrawing.cs:3858` verbatim terms the port carries.
     if !tile.active()
@@ -788,7 +795,7 @@ pub(crate) fn draw_tile_liquid_behind(
     // `BlocksWaterDrawingBehindSelf`: chests and friends never draw water behind
     // themselves, and while sloped they fall back to the plain liquid frame.
     const BLOCKS_WATER_BEHIND: [u16; 5] = [54, 541, 328, 459, 470];
-    if crate::env::no_liqbehind() {
+    if crate::env::no_liqbehind() || crate::debug_options::hide_water() {
         return 0;
     }
     let blocks_behind = BLOCKS_WATER_BEHIND.contains(&tile.kind);

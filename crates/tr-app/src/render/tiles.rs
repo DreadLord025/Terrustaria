@@ -745,17 +745,33 @@ pub(crate) fn draw_tiles(
     // background pass and the translucent foreground pass consume this record.
     // W4-f6 wiring: the bubble cells drain `world_dust::lava_bubbles` on the
     // renderer's private `_random` (the `Dust.lavaBubbles < 200` gate + the
-    // two independent `Next` rolls live in the emitter).
-    let (liquid_draws, bubble_cells) = tr_core::liquid_draw::build_with_bubbles(world, x0, y0, x1, y1);
-    for cell in bubble_cells {
-        crate::world_dust::lava_bubbles(
-            cell,
-            dust.lava_bubbles,
-            liquid_rand,
-            dust,
-            spawn_ctx,
-            world,
-        );
+    // two independent `Next` rolls live in the emitter). The split layer path
+    // calls this function once per tile half, so only the fused `All` walk or
+    // the split `Solid` half owns the per-frame drain — otherwise the private
+    // stream advanced (and bubbles spawned) 2-3× per frame (F-2, the C#
+    // `InternalPrepareDraw` runs once in `DrawWaters`, `Main.cs:57495`).
+    // `build` itself is RNG-free.
+    // `Main.DrawWaters` returns before `PrepareDraw` while
+    // `DebugOptions.hideWater` is set (`Main.cs:57467-57470`, the
+    // `PrepareDraw` call at `:57495`), so the drain is off too.
+    let emit_bubbles = !crate::debug_options::hide_water()
+        && matches!(tile_filter, TileFilter::All | TileFilter::Solid);
+    let (liquid_draws, bubble_cells) = if emit_bubbles {
+        tr_core::liquid_draw::build_with_bubbles(world, x0, y0, x1, y1)
+    } else {
+        (tr_core::liquid_draw::build(world, x0, y0, x1, y1), Vec::new())
+    };
+    if emit_bubbles {
+        for cell in bubble_cells {
+            crate::world_dust::lava_bubbles(
+                cell,
+                dust.lava_bubbles,
+                liquid_rand,
+                dust,
+                spawn_ctx,
+                world,
+            );
+        }
     }
     // M1.4-BG-18 phase 4: the same records feed the WaterDistortion mask.
     scratch.water_rects = crate::render::liquids::water_mask_rects(&liquid_draws);
