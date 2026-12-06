@@ -459,16 +459,20 @@ pub(crate) fn hair_dye_shader_index(kind: u16) -> i32 {
 pub(crate) const TEAM_DYE_SHADER_INDEX: u8 = 9;
 
 /// `Player.cs:47371-47378`: the shooting styles' `itemRotation` —
-/// `atan2(aimY * direction, aimX * direction) - fullRotation`. The port keeps
-/// the aim as an angle, so the mirrored `atan2` is the angle + PI when the
-/// player faces left.
+/// `atan2(aimY * direction, aimX * direction) - fullRotation`. `aim` is the
+/// `atan2` angle of the aim vector, so the C# mirrors the VECTOR: multiplying
+/// both components by the direction flips it into the opposite half-plane and
+/// `atan2` folds the result back into `(-PI, PI]`. For direction +1 that is
+/// `aim`; for −1 it is the NORMALIZED `aim + PI`, not the raw sum — the raw
+/// `aim + PI` escapes the `atan2` range and the later `itemRotation *
+/// direction` body-row read (`:36423`) then lands in the wrong half-sector
+/// for a left-facing down-left/left aim (F3-1).
 pub fn item_rotation_for_aim(aim: f32, facing: i32, full_rotation: f32) -> f32 {
-    let mirrored = if facing < 0 {
-        std::f32::consts::PI
-    } else {
-        0.0
-    };
-    aim + mirrored - full_rotation
+    let dir = if facing < 0 { -1.0 } else { 1.0 };
+    // `:47371` — `atan2(sin(aim) * dir, cos(aim) * dir)` in the same
+    // `(-PI, PI]` range as `Math.Atan2`.
+    let mirrored = (aim.sin() * dir).atan2(aim.cos() * dir);
+    mirrored - full_rotation
 }
 
 /// `ItemCheck_ApplyUseStyle`'s Princess Weapon (5065) use-time sparkle
@@ -14749,10 +14753,13 @@ impl Player {
             // `(sliding || velocity.Y == 0) && (releaseJump || (autoJump &&
             // (velocity.Y == 0 || sliding)))`; the port's `on_ground` is the
             // post-collision `vy == 0` latch and `jump_pressed` the press
-            // edge (the release-latch stand-in). The auto-jump repeat arm is
-            // folded (the port has no auto-jump repeat trigger — the mount
-            // head-set's `justJumped` refill covers the flight gates).
-            if (self.on_ground || self.sliding) && jump_pressed {
+            // edge (the release-latch stand-in). F1-9: the `autoJump` term is
+            // live — a constant-jump mount (3/43/50) or the auto-jump gear
+            // re-triggers the ground jump on every held, grounded tick (the
+            // vanilla bounce), where the press-edge-only gate stalled it.
+            if (self.on_ground || self.sliding)
+                && (jump_pressed || (self.auto_jump && (self.on_ground || self.sliding)))
+            {
                 // `Player.cs:20671-20675`: the cart nudge — the mount jump
                 // lifts the magnet a hair off the rail line so the ride state
                 // machine cannot re-catch the jump.
@@ -34850,6 +34857,50 @@ mod tests {
         assert!(p.mount.fly_time() > 0, "ResetFlightTime refilled (:26777)");
     }
 
+    /// F1-9 — `Player.cs:20670`: the ground-jump gate is
+    /// `releaseJump || (autoJump && (velocity.Y == 0 || sliding))`. The port
+    /// only honoured the press edge, so the constant-jump mounts (3/43/50)
+    /// stalled when the button stayed held; they must re-trigger the ground
+    /// jump on every grounded, held tick (the vanilla bounce).
+    #[test]
+    fn f1_9_constant_jump_mounts_bounce_while_jump_is_held() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for _ in 0..60 {
+            p.update(&w, PlayerInput::default());
+        }
+        assert!(p.set_mount(3, false), "the Slime mount equips");
+        assert!(p.mount.auto_jump(), "Slime is a constant-jump mount");
+        // One long hold — no second press edge is ever delivered.
+        let held = PlayerInput {
+            jump: true,
+            ..Default::default()
+        };
+        let mut bounces = 0;
+        let mut prev_vy = 0.0;
+        for _ in 0..180 {
+            p.update(&w, held);
+            if p.vy < 0.0 && prev_vy >= 0.0 {
+                bounces += 1; // a fresh jump (rising from rest/apex)
+            }
+            prev_vy = p.vy;
+        }
+        assert!(
+            bounces >= 3,
+            "the held constant-jump mount must bounce repeatedly, saw {bounces}"
+        );
+        // The same hold on a plain player stays grounded (no auto-jump).
+        let mut bare = Player::spawn(&w);
+        for _ in 0..60 {
+            bare.update(&w, PlayerInput::default());
+        }
+        bare.update(&w, held);
+        for _ in 0..60 {
+            bare.update(&w, held);
+        }
+        assert!(bare.on_ground, "the press edge does not repeat without autoJump");
+    }
+
     const EMPTY_ITEM_SLOT: crate::item::ItemSlot = crate::item::ItemSlot {
         kind: 0,
         name: "",
@@ -38190,19 +38241,72 @@ mod s1_player_composite_tests {
 
     #[test]
     fn s1_pc_the_item_rotation_mirrors_the_aim_with_the_direction() {
-        // `Player.cs:47378`: `itemRotation = atan2(aimY * direction, aimX *
-        // direction) - fullRotation` — the mirrored `atan2` is the aim + PI
-        // when the player faces left (not the negated angle).
+        // `Player.cs:47371`: `itemRotation = atan2(aimY * direction, aimX *
+        // direction) - fullRotation` — the mirrored vector is folded back
+        // into atan2's (-PI, PI] range, so facing left is the NORMALIZED
+        // aim + PI, not the raw sum (F3-1).
         let right = item_rotation_for_aim(0.75, 1, 0.0);
         assert!((right - 0.75).abs() < 1e-6, "facing right keeps the aim");
         let left = item_rotation_for_aim(0.75, -1, 0.0);
+        let expected = 0.75 - std::f32::consts::PI; // wrap(0.75 + PI)
         assert!(
-            (left - (0.75 + std::f32::consts::PI)).abs() < 1e-6,
-            "facing left mirrors the aim vector"
+            (left - expected).abs() < 1e-6,
+            "facing left mirrors the aim vector into (-PI, PI]: {left} != {expected}"
         );
         // The sleep pose's `fullRotation` rides the subtraction.
         let asleep = item_rotation_for_aim(0.75, 1, std::f32::consts::FRAC_PI_2);
         assert!((asleep - (0.75 - std::f32::consts::FRAC_PI_2)).abs() < 1e-6);
+    }
+
+    /// F3-1 — the angle table for the lower-left / left / upper-left aims.
+    /// `atan2` lives in `(-PI, PI]`, so a left-facing player reads the
+    /// normalized mirror (`aim + PI` wrapped), NOT the raw `aim + PI`:
+    /// down-left `3PI/4 -> -PI/4`, left `PI -> 0`, up-left `-3PI/4 -> PI/4`.
+    #[test]
+    fn f3_1_item_rotation_normalizes_the_mirrored_aim() {
+        use std::f32::consts::PI;
+        // (label, aim, itemRotation facing right, itemRotation facing left)
+        let cases = [
+            ("down-left", 3.0 * PI / 4.0, 3.0 * PI / 4.0, -PI / 4.0),
+            // The atan2 seam: -PI and PI are the same direction vector.
+            ("left", PI, -PI, 0.0),
+            ("up-left", -3.0 * PI / 4.0, -3.0 * PI / 4.0, PI / 4.0),
+        ];
+        for (label, aim, right, left) in cases {
+            let r = item_rotation_for_aim(aim, 1, 0.0);
+            assert!(
+                (r - right).abs() < 1e-5,
+                "{label}: facing right {r} != {right}"
+            );
+            let l = item_rotation_for_aim(aim, -1, 0.0);
+            assert!(
+                (l - left).abs() < 1e-5,
+                "{label}: facing left {l} != {left}"
+            );
+            assert!(
+                (-PI - 1e-5..=PI + 1e-5).contains(&l),
+                "{label}: the mirror escaped atan2's (-PI, PI] range: {l}"
+            );
+        }
+    }
+
+    /// F3-1 — the style-5 body rows (`Player.cs:36415-36441`) read
+    /// `itemRotation * direction` (`:36423`). With the raw `aim + PI` mirror
+    /// the lower-left and left sectors landed in row 2; the normalized mirror
+    /// gives row 4 / row 3 / row 2 for down-left / left / up-left.
+    #[test]
+    fn f3_1_shooting_body_rows_use_the_normalized_mirror() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for (label, aim, expected_row) in [
+            ("down-left", 3.0 * std::f32::consts::PI / 4.0, 4),
+            ("left", std::f32::consts::PI, 3),
+            ("up-left", -3.0 * std::f32::consts::PI / 4.0, 2),
+        ] {
+            let item_rotation = item_rotation_for_aim(aim, -1, 0.0);
+            p.apply_item_use_frame(0.5, 5, item_rotation * -1.0);
+            assert_eq!(p.body_frame, expected_row, "{label} body row");
+        }
     }
 
     /// S1-P-i04 — the swing direction gate (`Player.cs:19837`):
