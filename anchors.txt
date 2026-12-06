@@ -3418,3 +3418,15 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-core/src/worldgen/micro_surface.rs|spread::convert_cleanse_cell(world, x, y, &mut rng.0, tiles, walls)|F1 - DoNoInfection purifies via Convert type 0 with the per-cell tiles/walls flags (WorldGen.cs:1905-1948, :55527-55664); it never zeroes tiles
+crates/tr-core/src/worldgen/micro_surface.rs|pub(crate) fn world_is_frozen|F2 - DoWorldIsFrozen draws Next(3) per ROW in the band condition (WorldGen.cs:2227-2229)
+crates/tr-core/src/worldgen/micro_surface.rs|fn hallow_on_the_surface|F3/F7 - DoHallowOnSurface per-row Next(3) band; noSurface rockLayer/2 only when worldIsInfected AND noInfection (WorldGen.cs:1957-1963)
+crates/tr-core/src/worldgen/micro_surface.rs|fn surface_is_desert(|F4 - DoSurfaceIsDesert per-row Next(3); 23->112 + 53 neighbours ->112, 199->234 + neighbours ->234, 109->116 (WorldGen.cs:2512-2590)
+crates/tr-core/src/worldgen/micro_surface.rs|fn surface_is_desert_finish|F5 - DoSurfaceIsDesertFinish per-column SolidTile3 / 7-row sand skin / wall-fence state machine (WorldGen.cs:2287-2353)
+crates/tr-core/src/worldgen/micro_surface.rs|let _jungle_hut = reset.range(0, 5);|F6 - crimsonLeft is the Reset stream's SECOND draw (jungleHut Next(5) then Next(2)), WorldGen.cs:11167/:11216
+crates/tr-core/src/worldgen/passes1.rs|num3 *= 1.5;|F8 - Mountinater remix scales only the live num3; the scaled num2 copy is dead (WorldGen.cs:79488-79526)
+crates/tr-core/src/worldgen/passes2.rs|const BASELINE_WALLS: [u16; 3] = [1, 187, 216];|F9 - Webs' wall gate counts wall 2, which DirtWallBackgrounds paints (WorldGen.cs:11858-11893)
+crates/tr-core/src/worldgen/surface.rs|F10: the C# does not test liquid|F10 - Spreading Grass drops the undeclared liquid==0 gates (WorldGen.cs:18250-18329)
+crates/tr-core/src/worldgen/biome_detail.rs|snow_min_x[y as usize]|F11 - Exposed Gems uses gv.lava_line and the per-row snowMinX/MaxX band (WorldGen.cs:20704-20705)
+crates/tr-core/src/worldgen/pipeline.rs|not_the_bees::not_the_bees(world, gv, &mut rng, _opts);|F12 - Fragile Ice runs NotTheBees + the second DoWorldIsFrozen hook before the carve (WorldGen.cs:16671-16681)
+crates/tr-core/src/worldgen/terrain.rs|rock_raw = max(0.43*height|F13 - rockLayer comment names the 0.43*height num8 analogue (TerrainPass.cs:208-210)

@@ -188,12 +188,17 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
 /// below the surface tile, painting dirt 0 into inactive cells only. Draw
 /// order: `Next(80,120)` steps → `Next(40,55)` height → the two velocity
 /// draws → per iteration `Next(4)` shrink + `Next(80,120)` radius wobble +
-/// the two velocity drifts. Remix widens both budgets ×1.5 (`:79491-79495`).
+/// the two velocity drifts. Remix scales only the live height `num3`
+/// (`:79491-79495`); the `num2` copy it also scales is dead (F8).
 fn mountinater(world: &mut World, rng: &mut Rng, i: i32, j: i32, remix: bool) {
     let mut num = rng.range(80, 120) as f64;
     let mut num3 = rng.range(40, 55) as f64;
     if remix {
-        num *= 1.5;
+        // C# `Mountinater` (`WorldGen.cs:79488-79495`): `num2 = num` is the
+        // copy the remix branch scales, but `num2` is OVERWRITTEN at `:79526`
+        // (`num2 = num * Next(80,120) * 0.01`) before any read — dead. Scaling
+        // the live `num` would change the loop length, the disc radius and the
+        // RNG draw count, so only `num3` scales.
         num3 *= 1.5;
     }
     let (mut cx, mut cy) = (i as f64, j as f64 + num3 / 2.0);

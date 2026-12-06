@@ -102,12 +102,19 @@ pub(crate) fn pass_silt(
 const TILE_COBWEB: i32 = 51;
 
 /// The walls the port's terrain pre-lays under every solid row
-/// (`terrain.rs:343-351`) — the deviation counterpart of the C#'s `wall > 0`
+/// (`terrain.rs:353-360`) — the deviation counterpart of the C#'s `wall > 0`
 /// (the `spider_gem_moss.rs::BASELINE_WALLS` precedent): vanilla leaves the
 /// underground wall 0 until `Cave Walls` runs, so its surface-gate
 /// `wall > 0` only counts walls a pass painted; the port reads its baseline
 /// walls as unwalled.
-const BASELINE_WALLS: [u16; 4] = [1, 2, 187, 216];
+///
+/// F9: wall 2 is NOT excluded — `DirtWallBackgrounds` (`:11858-11893`) paints
+/// wall 2 over the near-surface band before Webs, so vanilla's `wall > 0` is
+/// true there. Above the surface the port's terrain pre-lay leaves wall 0
+/// (it only sets walls below `top + 2`, `terrain.rs:353`), so dropping 2 here
+/// matches vanilla exactly; below the surface the `num > worldSurface` arm
+/// short-circuits the gate before `walled` is consulted.
+const BASELINE_WALLS: [u16; 3] = [1, 187, 216];
 
 /// `tile.wall > 0` with the port's baseline-wall adaptation (see
 /// [`BASELINE_WALLS`]).

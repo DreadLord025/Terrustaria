@@ -3268,7 +3268,21 @@ fn step_fragile_ice(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    biome_detail::pass_fragile_ice(world, world.width * 2 / 3, &mut streams.pass_rng());
+    // `:16671-16681` — the two seed hooks run FIRST on the pass stream:
+    // `NotTheBees()` under `notTheBees`, then a second `DoWorldIsFrozen()` under
+    // `worldIsFrozen` (which zeroes the scan start, F12).
+    let mut rng = streams.pass_rng();
+    not_the_bees::not_the_bees(world, gv, &mut rng, _opts);
+    let mut y0 = world.world_surface as i32;
+    if _opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::WORLD_IS_FROZEN)
+    {
+        let active = crate::seeds::active_secret_seed_count(_opts.micro_flags);
+        micro_surface::world_is_frozen(world, &mut rng, _opts.micro_flags, active);
+        y0 = 0;
+    }
+    biome_detail::pass_fragile_ice(world, world.width * 2 / 3, y0, &mut rng);
 }
 
 fn step_underground_jungle_trees(
@@ -3301,10 +3315,16 @@ fn step_exposed_gems(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    let rock_layer = gv.layers().rock_layer;
+    let lava_line = gv.lava_line;
+    let remix = _opts.flags.contains(crate::seeds::SeedFlags::REMIX);
     biome_detail::pass_exposed_gems(
         world,
-        world.width * 2 / 3,
-        gv.layers().rock_layer,
+        lava_line,
+        rock_layer,
+        remix,
+        &gv.snow_min_x,
+        &gv.snow_max_x,
         &mut streams.pass_rng(),
     );
 }
