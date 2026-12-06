@@ -1033,6 +1033,11 @@ fn main() -> Result<()> {
     // The one `Settings::load()` of the process: the value read for the culture
     // above is the master copy `App` keeps and the menu clones, so every
     // consumer sees the same config (the owner's read-once rule).
+    // The empty sentinel is the lobby boot (`load_world("")` builds the
+    // in-memory backdrop); a real path is `TR_WORLD`/the positional arg and
+    // enters that world immediately. Capture the split before the path moves
+    // into `App::new`.
+    let boot_world = !world_path.as_os_str().is_empty();
     let mut app = app::App::new(
         settings,
         world,
@@ -1046,6 +1051,14 @@ fn main() -> Result<()> {
         // `CharPlay` (the W4-f44 hydration seam).
         None,
     );
+    // L1-11 — `playWorldCallBack`'s "world is live" tail (`WorldGen.cs:
+    // 6755-6845`, called from `Player.Spawn`/`Hooks.EnterWorld`): the boot
+    // with a real path skipped it, leaving the lobby menu over the loaded
+    // world and no season/NPC/achievement re-derivation. `swap_world` and the
+    // net install already run it; this is the third world-install route.
+    if boot_world {
+        app.enter_loaded_world();
+    }
     // `MapHelper.LoadMap`: restore the explored map from the `.map` sidecar.
     app.static_sheets = boot_static;
     app.fonts_cache = boot_fonts;

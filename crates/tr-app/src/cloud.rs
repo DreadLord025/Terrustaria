@@ -211,15 +211,13 @@ pub(crate) struct CloudField {
     /// `Main.numClouds` (`Main.cs:1259`) — init 200 (`Main.cs:66839-66840`
     /// copies it to `numCloudsTemp`). The C# then re-rolls it
     /// `Main.rand.Next(200)` at content load (`Main.cs:10876`); the port
-    /// keeps the ctor 200 — a documented init deviation (docs/research/117):
-    /// `weatherCounter` starts 0, so the FIRST `update_num_clouds` tick
-    /// fires the jump (`:59007-59031`) and overwrites `numClouds` with the
-    /// clamped temp before any in-world draw reads it; wiring the load-time
-    /// draw would shift the bare global stream every sibling witness pins.
+    /// keeps the ctor 200 — a documented init deviation (docs/research/117).
     pub num_clouds: i32,
     /// `Main.numCloudsTemp` (`Main.cs:1261`).
     pub num_clouds_temp: i32,
-    /// `Main.weatherCounter` (`Main.cs:1257`) — the jump cadence.
+    /// `Main.weatherCounter` (`Main.cs:1257`) — the jump cadence. The ctor's
+    /// 0 is only the static default; [`CloudField::arm_weather_counter`] runs
+    /// the world-load re-arm (`WorldFile.cs:761`) before the first tick.
     pub weather_counter: i32,
     /// `Main.cloudBGActive` (`Main.cs:551`) — the overcast state machine's
     /// value: >0 active (≥1 while the deck shows), <0 the cooldown climb.
@@ -241,6 +239,19 @@ impl CloudField {
             cloud_bg_active: 0.0,
             reset_pending: true,
         }
+    }
+
+    /// `WorldFile.LoadWorld`'s weather re-arm (`WorldFile.cs:761`):
+    /// `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)`. The C#
+    /// draws from `WorldGen.genRand` (the world-generation stream); the port
+    /// has no live `genRand` at world install, so a dedicated load-time stream
+    /// stands in — it must NOT advance the cloud deck's own `rand` (whose
+    /// draws the frame witnesses pin) nor the bare global stream. Without
+    /// this the counter starts 0, the first `UpdateClouds` tick decrements to
+    /// −1 and runs the 1–3-minute jump (`Main.cs:59007-59032`) on frame 1.
+    pub(crate) fn arm_weather_counter(&mut self, world_seed: u64) {
+        let mut rng = UnifiedRandom::new((world_seed ^ 0x5745_4154_4845_5221) as i32);
+        self.weather_counter = rng.next_range(3600, 18000);
     }
 
     /// `Cloud.resetClouds` (`Cloud.cs:39-58`). The caller applies the
@@ -1115,6 +1126,33 @@ mod tests {
         assert!((f.slots[0].position.x - (500.0 - 100.0 * cloud_parallax(0.8))).abs() < 1e-4);
         assert!((f.slots[1].position.x - (500.0 - 100.0 * cloud_parallax(1.3))).abs() < 1e-4);
         assert_eq!(f.slots[2].position.x, 500.0, "inactive slots never move");
+    }
+
+    /// L1-7 — `WorldFile.LoadWorld` re-arms the counter with
+    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:761`); the load
+    /// stream is the dedicated stand-in and never advances the deck's own
+    /// `rand` (the frame witnesses pin its draws).
+    #[test]
+    fn l1_7_the_world_load_arms_the_weather_counter() {
+        let mut f2 = field();
+        f2.arm_weather_counter(0xDEAD_BEEF);
+        assert!(
+            (3600..18000).contains(&f2.weather_counter),
+            "the re-arm range is `Next(3600, 18000)`"
+        );
+        // The same seed arms the same value (deterministic world install).
+        let mut f3 = field();
+        f3.arm_weather_counter(0xDEAD_BEEF);
+        assert_eq!(f2.weather_counter, f3.weather_counter);
+        // The deck's own stream starts where it did (the load draw is a
+        // separate stand-in stream).
+        let expected = {
+            let mut base = field();
+            base.rand.next()
+        };
+        let mut f4 = field();
+        f4.arm_weather_counter(7);
+        assert_eq!(f4.rand.next(), expected);
     }
 
     #[test]

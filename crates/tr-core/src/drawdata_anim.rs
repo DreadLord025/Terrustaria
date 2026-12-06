@@ -31,9 +31,9 @@ use crate::unified_random::UnifiedRandom;
 
 /// `Main.tileFrame` / `Main.tileFrameCounter` (`Main.cs:1596-1597`, allocated
 /// `new int[TileID.Count]` at `Main.cs:66976-66977`) plus
-/// `Main.weatherVaneBobframe` (`Main.cs:2237`). All zero-initialised — the
-/// world-load reset is `Main.tileFrame[l] = 0; Main.tileFrameCounter[l] = 0`
-/// (`Main.cs:8393-8394`).
+/// `Main.weatherVaneBobframe` (`Main.cs:2237`). All zero-initialised once by
+/// the boot path (`Initialize_AlmostEverything`, `Main.cs:8393-8394`); they
+/// are PROCESS state, never re-zeroed by `LoadWorld`/`clearWorld`.
 #[derive(Clone, Debug)]
 pub struct TileAnimator {
     /// `Main.tileFrame[type]` — the animation row `draw_data` consumes.
@@ -59,9 +59,9 @@ impl TileAnimator {
         }
     }
 
-    /// The world-load reset (`Main.cs:8393-8394`): every `tileFrame[l]` and
-    /// `tileFrameCounter[l]` back to 0; `weatherVaneBobframe` resets with
-    /// them (`Main.cs:67242`).
+    /// The process-boot zeroing (`Main.cs:8393-8394`, called once from
+    /// `Initialize_AlmostEverything`): every `tileFrame[l]` and
+    /// `tileFrameCounter[l]` back to 0. There is no world-load caller.
     pub fn reset(&mut self) {
         *self = Self::new();
     }

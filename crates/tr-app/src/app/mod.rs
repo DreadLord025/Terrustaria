@@ -570,6 +570,11 @@ pub(crate) struct App {
     /// fresh per `UIWorldCreationAdvanced` ctor, ticked once per UI update
     /// while the screen is live (W4-d85 doc-sweep).
     pub(crate) world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch,
+    /// L2-8 — the secret-seeds list's Back restores the SAME
+    /// `UIWorldCreationAdvanced` instance (`UIWorldCreationAdvancedSecretSeeds
+    /// List.cs:386-391`), so its glitch walker must not restart. Set by the
+    /// `SecretSeedsBack` flow hop and consumed by [`App::enter_front`].
+    pub(crate) world_advanced_keep_glitch: bool,
     /// `Main.IssueReporter` (`Main.cs:2169`, created `:10832`) — the
     /// general issue log the reports page reads (`OpenReportsMenu`,
     /// `:52352-52363`). Empty in the port: the only non-Steam producer is
@@ -1385,7 +1390,6 @@ pub(crate) struct App {
     /// head through [`App::update_view_zoom_keys`]).
     pub(crate) step_input_was: bool,
     pub(crate) mouse_down: bool,
-    pub(crate) last_mouse: Vec2,
     /// `Main.mouseX`/`Main.mouseY` at the previous `UpdateMainMouse`
     /// (`PlayerInput.cs:911-917`: `lastMouseX = mouseX; mouseX =
     /// PlayerInput.MouseX`) — the per-frame snapshot the W4-d10
@@ -2104,8 +2108,31 @@ mod frame_key {
                 && !enter.contains("self.cage_anim.warm_up("),
             "no per-world cage reset or warm-up (:8387-8395 covers tileFrame only)"
         );
-        assert!(enter.contains("self.tile_anim.reset();"), "the tileFrame reset stays");
+        // L1-9 — `Initialize_AlmostEverything` is boot-only: the C# has NO
+        // tileFrame reset in `LoadWorld`/`clearWorld`, and the animator is
+        // carried across `swap_world`'s rebuild. The old per-load reset was a
+        // miscitation of `Main.cs:8393-8394`.
+        assert!(
+            !enter.contains("self.tile_anim.reset();"),
+            "tileFrame/tileFrameCounter are process state — no per-world reset"
+        );
     }
+    /// L1-11 — a boot with a real world path (`TR_WORLD`/positional) must run
+    /// the `playWorldCallBack` "world is live" tail, not only `swap_world`
+    /// and the net install. The boot path's sentinel split + call site.
+    #[test]
+    fn l1_11_the_boot_world_path_runs_the_world_entry_tail() {
+        let main = include_str!("../main.rs");
+        assert!(
+            main.contains("let boot_world = !world_path.as_os_str().is_empty();"),
+            "the boot path distinguishes the lobby sentinel"
+        );
+        assert!(
+            main.contains("app.enter_loaded_world();"),
+            "the boot world-install path runs the shared world-entry tail"
+        );
+    }
+
     /// W4-d58 key-coverage witness: the chest lid frames feed the chest
     /// rewrite inside the cached world range (`CacheSpecialDraws_Part2`,
     /// `TileDrawing.cs:4309-4320`), so two frames that differ only in a
@@ -4343,11 +4370,17 @@ impl App {
         // live player (`Main.ActivePlayerFileData.Player`'s colours; the
         // wings-33/38 dust arms read them).
         self.apply_session_appearance();
-        // S1-G-1f: the world-load animator reset (`Main.cs:8393-8394` —
-        // `tileFrame[l] = 0; tileFrameCounter[l] = 0`, and
-        // `weatherVaneBobframe = 0` at `:67242`).
-        self.tile_anim.reset();
-        self.tile_anim_step = FixedStepper::new(1.0 / 60.0, 8);
+        // `Player.Spawn` (`Player.cs:37569`): `Main.instantBGTransitionCounter
+        // = 10` on world entry (the C# also rescans the waterfalls with
+        // `instant: true`, `Main.cs:61841`; the port's rescan reads the same
+        // counter in `world_sim/liquids.rs:76`). The static ctor default 2
+        // (`Main.cs:66738`, `App::new`) is only the pre-entry value (L1-8).
+        self.bg_instant = 10;
+        // L1-9: `Main.tileFrame`/`tileFrameCounter` are PROCESS state — the
+        // C# zeroes them once in `Initialize_AlmostEverything` (`Main.cs:
+        // 8393-8394`, called from `:6609-6610`), never in `LoadWorld` or
+        // `clearWorld`. The animator therefore survives a world load (and is
+        // carried across `swap_world`'s rebuild); there is no per-load reset.
         // W4-g34 union (research/197 §2.5/§3): the cage tables are PROCESS
         // state — NO world-entry reset. The `:8387-8395` zero loop above
         // covers `tileFrame`/`tileFrameCounter` ONLY; the cage arrays are
@@ -4546,7 +4579,13 @@ impl App {
             // ctor's `ProvideUIElement` closures start their glitch state
             // at 0 (`WorldSeedOption_Everything.cs:76-78`).
             FrontScreen::WorldCreationAdvanced(_) => {
-                self.world_advanced_glitch = ui::world_creation_advanced::EverythingGlitch::default();
+                // L2-8 — a fresh ctor starts the glitch at 0, but the
+                // secret-seeds Back restores the live instance; only rebuild
+                // when this is not that return hop.
+                if !std::mem::take(&mut self.world_advanced_keep_glitch) {
+                    self.world_advanced_glitch =
+                        ui::world_creation_advanced::EverythingGlitch::default();
+                }
             }
             FrontScreen::SecretSeedsList(_) => {}
             // `UIResourcePackInfoMenu` has no `OnActivate` override — the
@@ -5193,6 +5232,17 @@ impl App {
         // survives `Main.LoadWorld`): the fresh `App::new` re-reads the
         // parked `.plr` and hydrates the live Player (W4-f44 SEAL).
         let play_player = self.play_player.take();
+        // L1-9 — `Main.tileFrame`/`tileFrameCounter` (and the animator's
+        // fixed-step phase) are PROCESS state: `Initialize_AlmostEverything`
+        // zeroes them once at boot (`Main.cs:8393-8394`), never on a world
+        // load. The fresh `App::new` builds a zeroed animator, so carry the
+        // live one across the swap or animated-tile phase restarts per Play.
+        let carried_tile_anim = std::mem::replace(
+            &mut self.tile_anim,
+            tr_core::drawdata_anim::TileAnimator::new(),
+        );
+        let carried_tile_step =
+            std::mem::replace(&mut self.tile_anim_step, FixedStepper::new(1.0 / 60.0, 8));
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
@@ -5212,6 +5262,8 @@ impl App {
         // overwrite ONLY their three registry rows; every per-world row
         // keeps the new world's loaded state.
         self.research = carried_research;
+        self.tile_anim = carried_tile_anim;
+        self.tile_anim_step = carried_tile_step;
         self.session_draft = carried_draft;
         self.player_name = carried_name;
         self.journey.spawn_rate_cache = carried_spawn_cache;
@@ -5329,7 +5381,10 @@ impl App {
         play_player: Option<PathBuf>,
     ) -> App {
         let mut world = world;
-        let cloud_field = crate::cloud::CloudField::new(world.seed);
+        let mut cloud_field = crate::cloud::CloudField::new(world.seed);
+        // `WorldFile.cs:761` — the weather counter re-arm on every world
+        // load (L1-7); without it frame 1 runs the cloud jump.
+        cloud_field.arm_weather_counter(world.seed);
         // W4-g70: snapshot the forest styles before `world` moves into the
         // struct literal — the live hill ids seed from them.
         let forest_styles = world.forest_bg_styles;
@@ -6654,6 +6709,7 @@ impl App {
             debug_loadouts_last_search: String::new(),
             debug_loadouts_scroll: 0.0,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
+            world_advanced_keep_glitch: false,
             issue_reporter: ui::reports::GeneralIssueReporter::default(),
             issue_indicator: ui::reports::IssueIndicator::default(),
             // The filter bits default to all-on (`SetState(value: true)`);
@@ -6933,7 +6989,6 @@ impl App {
             step_input_down: false,
             step_input_was: false,
             mouse_down: false,
-            last_mouse: Vec2::ZERO,
             mouse_tick_prev: Vec2::ZERO,
             mouse_tick_delta: Vec2::ZERO,
             last_frame: Instant::now(),

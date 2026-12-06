@@ -2029,6 +2029,12 @@ impl FrontScreenBehaviours for FrontScreen {
                     // the bare global stand-in (the front end runs outside
                     // every swap).
                     ui::world_creation_advanced::Click::Randomize => {
+                        // L2-2 — the icon is a `GroupOptionButton`, whose
+                        // `LeftMouseDown` plays 12 before `ClickRandomizeSeed`
+                        // (`UIWorldCreationAdvanced.cs:406-419`,
+                        // `GroupOptionButton.cs:253-256`). The handler itself
+                        // is silent.
+                        app.audio.play("Menu_Tick");
                         let seed = app.rngs.global().next().to_string();
                         if let Some(FrontScreen::WorldCreationAdvanced(draft)) = app.front.as_mut() {
                             draft.seed = seed;
@@ -2039,7 +2045,10 @@ impl FrontScreenBehaviours for FrontScreen {
                     // `Click_SetSeed` → `OpenSeedInputMenu` (`:447-450`):
                     // the same keyboard the base screen opens, returning
                     // to the Advanced tab (`GoBackHere` → `_goBackTarget`).
+                    // L2-2 — `OpenSeedInputMenu` plays 10 itself
+                    // (`UIWorldCreation.cs:702-708`).
                     ui::world_creation_advanced::Click::Seed => {
+                        app.audio.play("Menu_Open");
                         let Some(front) = app.front.clone() else {
                             return None;
                         };
@@ -2066,8 +2075,14 @@ impl FrontScreenBehaviours for FrontScreen {
                         }
                         None
                     }
-                    // `SecretSeedButton_OnLeftClick` (`:206-211`).
+                    // `SecretSeedButton_OnLeftClick` (`:206-211`): the button
+                    // is a `GroupOptionButton` (its `LeftMouseDown` plays 12,
+                    // `GroupOptionButton.cs:253-256`) and the handler plays 12
+                    // again (`:209`); the single-voice pool folds the pair
+                    // into one audible tick. L2-3.
                     ui::world_creation_advanced::Click::SecretSeeds => {
+                        app.audio.play_menu("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         Some(FlowClick::SecretSeedsOpen)
                     }
                     // `Click_GoBack` → `GoBack` (`:470-481`): sound 11 +
@@ -2453,6 +2468,16 @@ impl FrontScreenBehaviours for FrontScreen {
             // multi-line sign edit); the submit rides the Save button or
             // the dialog's Save interaction.
             FrontScreen::Keyboard(_) => {
+                // L2-5 — `Main.GetInputText`'s clipboard/edit accelerators
+                // (`Main.cs:20029-20062`): Ctrl+Z clear, Ctrl+X copy+clear,
+                // Ctrl+C/Insert copy, Ctrl+V / Shift+Insert paste,
+                // Shift+Delete copy+clear. The window's `Keys` state is
+                // `App.physical_keys` (the event carries only the edge).
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if front_keyboard_shortcut(app, code) {
+                        return;
+                    }
+                }
                 if let Some(text) = event.text.as_ref() {
                     for ch in text.chars() {
                         if !ch.is_control() {
@@ -2506,15 +2531,10 @@ impl FrontScreenBehaviours for FrontScreen {
             // of scope, §J.3). The W4-d85 screens' `IHaveBackButtonCommand`
             // Escape arms run through the same Back hops their Apply/Back
             // panels use (the port's Escape stand-in, the keyboard's
-            // `TryEscapingMenu` pattern).
-            FrontScreen::Reports(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    app.audio.play("Menu_Close");
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, FlowClick::ReportsBack);
-                    }
-                }
-            }
+            // `TryEscapingMenu` pattern). `UIReportsPage` is a plain
+            // `UIState` with NO `IHaveBackButtonCommand` (`UIReportsPage.cs:
+            // 16`), so it deliberately has no Escape arm (L2-7): its Back
+            // panel is the only close route.
             FrontScreen::WorldCreationAdvanced(_) => {
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
                     app.audio.play("Menu_Close");
@@ -2534,6 +2554,81 @@ impl FrontScreenBehaviours for FrontScreen {
             _ => {}
         }
     }
+}
+
+/// L2-5 — `Main.GetInputText`'s Ctrl/Shift edit accelerators
+/// (`Main.cs:20029-20062`) over the live virtual-keyboard session. Returns
+/// `true` when the key was consumed (the caller must not also append the
+/// event text). The C# reads held `Keyboard.GetState()`; the port's held set
+/// is `App.physical_keys`. Copy/cut write the sanitized text to the same
+/// `IClipboard` bridge the creator's Copy/Paste buttons use
+/// (`ui::clipboard`).
+fn front_keyboard_shortcut(app: &mut App, code: KeyCode) -> bool {
+    let held = |c: KeyCode| app.physical_keys.contains(&c);
+    let ctrl = held(KeyCode::ControlLeft) || held(KeyCode::ControlRight);
+    let alt = held(KeyCode::AltLeft) || held(KeyCode::AltRight);
+    let shift = held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight);
+    // `Main.cs:20029`: the Ctrl arm is `PressingControl && !PressingAlt`.
+    if ctrl && !alt {
+        match code {
+            KeyCode::KeyZ => {
+                if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
+                    s.state.text.clear();
+                }
+                return true;
+            }
+            KeyCode::KeyX => {
+                if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
+                    ui::clipboard::set_text(&s.state.text);
+                    s.state.text.clear();
+                }
+                return true;
+            }
+            KeyCode::KeyC | KeyCode::Insert => {
+                if let Some(FrontScreen::Keyboard(s)) = app.front.as_ref() {
+                    ui::clipboard::set_text(&s.state.text);
+                }
+                return true;
+            }
+            KeyCode::KeyV => {
+                if let Some(text) = ui::clipboard::get_text() {
+                    let allow_newline = app.sign_editing();
+                    let text =
+                        ui::keyboard::sanitize_clipboard_text(&text, allow_newline);
+                    if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
+                        ui::keyboard::write_str(&mut s.state, &text);
+                    }
+                }
+                return true;
+            }
+            _ => return false,
+        }
+    }
+    // `Main.cs:20051-20061`: the Shift arm's two independent ifs.
+    if shift {
+        match code {
+            KeyCode::Delete => {
+                if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
+                    ui::clipboard::set_text(&s.state.text);
+                    s.state.text.clear();
+                }
+                return true;
+            }
+            KeyCode::Insert => {
+                if let Some(text) = ui::clipboard::get_text() {
+                    let allow_newline = app.sign_editing();
+                    let text =
+                        ui::keyboard::sanitize_clipboard_text(&text, allow_newline);
+                    if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
+                        ui::keyboard::write_str(&mut s.state, &text);
+                    }
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 impl App {
@@ -3333,6 +3428,60 @@ impl App {
                     self.front_pointer(),
                 )
             }
+            // L2-6 — the six screens the W4-g22 hover census skipped. Their
+            // interactive elements are `UITextPanel`s with `FadedMouseOver`
+            // (`UIReportsPage.cs:213-217`, `UIResourcePackInfoMenu.cs:
+            // 175-179`, `UIResourcePackSelectionMenu.cs:490-495`,
+            // `UIWorldCreationAdvanced.cs:483-487`, `...SecretSeedsList.cs:
+            // 393-406`) or `GroupOptionButton`s (`GroupOptionButton.cs:
+            // 212-223`), so every click-table hit is a sounding element.
+            FrontScreen::Reports(_) => {
+                ui::reports::back_hit(screen, self.front_pointer()).then_some(4000)
+            }
+            FrontScreen::ResourcePackInfo(_) => {
+                let l = ui::resource_pack_info::layout(screen, 0.0);
+                ui::resource_pack_info::click_at(&l, self.front_pointer()).then_some(4001)
+            }
+            FrontScreen::ResourcePackSelection(state) => {
+                let header_w = self.front_header_w(&crate::lang::text("UI.ResourcePacks"));
+                let l = ui::resource_packs::layout(screen, header_w);
+                let divider_h = self.lookups.ui_divider.map_or(4.0, |s| s.height as f32);
+                let (available, enabled) = (state.available(), state.enabled());
+                let click = ui::resource_packs::click_at(
+                    &l,
+                    &available,
+                    &enabled,
+                    state.available_scroll,
+                    state.enabled_scroll,
+                    divider_h,
+                    self.front_pointer(),
+                );
+                (!matches!(click, ui::resource_packs::Click::None)).then_some(4002)
+            }
+            FrontScreen::WorldCreationAdvanced(draft) => {
+                let click = ui::world_creation_advanced::click_at(
+                    draft,
+                    screen,
+                    self.front_pointer(),
+                );
+                (!matches!(click, ui::world_creation_advanced::Click::None)).then_some(4003)
+            }
+            FrontScreen::SecretSeedsList(state) => {
+                let rows = ui::secret_seeds_list::interface_rows(&state.draft);
+                let root = ui::secret_seeds_list::root_rect(screen);
+                let panel = ui::secret_seeds_list::panel_rect(&root);
+                let inner = ui::secret_seeds_list::list_container_inner(&panel);
+                let attached =
+                    ui::secret_seeds_list::content_height(rows.len()) > inner[3];
+                let click = ui::secret_seeds_list::click_at(
+                    screen,
+                    self.front_pointer(),
+                    rows.len(),
+                    state.scroll,
+                    attached,
+                );
+                (!matches!(click, ui::secret_seeds_list::Click::None)).then_some(4004)
+            }
             _ => None,
         }
     }
@@ -3410,6 +3559,9 @@ impl App {
                     // played its own 12 in the creator's click arm; the state
                     // change itself is silent in C# (no generic 10).
                     | FlowClick::WorldAdvancedOpen
+                    // L2-3: the secret-seeds button + handler play 12 in the
+                    // click arm; the hop is silent, never the generic 10.
+                    | FlowClick::SecretSeedsOpen
                     // K9-6: `Publish` opens the form with no cue (the list
                     // item's own button already played 12); the form's
                     // Back/Publish handlers play nothing in the source.
@@ -3449,6 +3601,12 @@ impl App {
             FlowClick::CharDelete(i) | FlowClick::WorldDelete(i) => Some(i),
             _ => None,
         };
+        // L2-8 — the secret-seeds Back restores the SAME live Advanced state
+        // (`UIWorldCreationAdvancedSecretSeedsList.cs:386-391`), so
+        // `enter_front` must not rebuild its glitch walker.
+        if matches!(click, FlowClick::SecretSeedsBack) {
+            self.world_advanced_keep_glitch = true;
+        }
         // `UICharacterListItem.PlayGame` (`:256-261`) → `SelectPlayer`: the
         // card's `.plr` is the active player. The port's CharPlay was
         // routing-only (spec §9.4); the Journey research counts ride the
@@ -3838,6 +3996,205 @@ pub(crate) mod front_flow_tests {
         assert_eq!(front, Some(FrontScreen::WorldCreationAdvanced(draft.clone())));
         let (front, _, _) = next_flow_state(front, None, None, FlowClick::WorldAdvancedBack);
         assert_eq!(front, Some(FrontScreen::WorldCreation(draft)));
+    }
+
+    /// L2-2 — the Advanced tab's randomize icon is a `GroupOptionButton`
+    /// (`LeftMouseDown` → 12, `UIWorldCreationAdvanced.cs:406-419`,
+    /// `GroupOptionButton.cs:253-256`) and the seed plate's
+    /// `OpenSeedInputMenu` plays 10 (`UIWorldCreation.cs:702-708`). Both were
+    /// silent in the port.
+    #[test]
+    fn l2_2_the_advanced_randomize_and_seed_play_their_cues() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let draft = ui::world_creation::NewWorldDraft::new(0, 0);
+        let front = FrontScreen::WorldCreationAdvanced(draft);
+        app.front = Some(front.clone());
+        let (sw, sh) = app.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let root = ui::world_creation_advanced::root_rect(screen);
+        let info = ui::world_creation_advanced::info_rect(
+            &ui::world_creation_advanced::panel_rect(&root),
+        );
+        // Randomize icon → one 12.
+        let before = app.audio.played_count();
+        assert_eq!(
+            front.click(
+                &mut app,
+                screen,
+                centre(ui::world_creation_advanced::random_rect(&info)),
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the randomize icon's GroupOptionButton tick"
+        );
+        // Seed plate → 10 + the keyboard opens over the Advanced tab.
+        let before = app.audio.played_count();
+        assert_eq!(
+            front.click(
+                &mut app,
+                screen,
+                centre(ui::world_creation_advanced::seed_plate_rect(&info)),
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "OpenSeedInputMenu's sound 10"
+        );
+        assert!(matches!(app.front, Some(FrontScreen::Keyboard(_))));
+    }
+
+    /// L2-3 — the secret-seeds button is a `GroupOptionButton` whose
+    /// `LeftMouseDown` plays 12 and whose handler plays 12 again
+    /// (`UIWorldCreationAdvanced.cs:172-193`, `:206-211`); the single-voice
+    /// pool folds the pair into one audible tick. The hop must NOT fall
+    /// through to the generic `Menu_Open` (10).
+    #[test]
+    fn l2_3_the_secret_seeds_button_plays_menu_tick_not_open() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut draft = ui::world_creation::NewWorldDraft::new(0, 0);
+        draft.secret_texts.push("secret".into());
+        let front = FrontScreen::WorldCreationAdvanced(draft);
+        app.front = Some(front.clone());
+        let (sw, sh) = app.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let root = ui::world_creation_advanced::root_rect(screen);
+        let info = ui::world_creation_advanced::info_rect(
+            &ui::world_creation_advanced::panel_rect(&root),
+        );
+        let list = ui::world_creation_advanced::list_rect(&info);
+        let rect = ui::world_creation_advanced::secret_rect(
+            &list,
+            tr_core::seeds::OPTION_TABLE.len(),
+        );
+        let before = app.audio.played_count();
+        assert_eq!(
+            front.click(&mut app, screen, centre(rect), false),
+            Some(FlowClick::SecretSeedsOpen)
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "the button + handler 12s (one audible voice)"
+        );
+        // The generic activation cue must not add a 10 on the hop: the full
+        // click path plays only the arm's two 12s.
+        app.front = Some(front);
+        app.pointer.tick(300.0);
+        app.mouse_pos = centre(rect);
+        let before = app.audio.played_count();
+        app.handle_front_click();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "two 12s, never the generic Menu_Open 10"
+        );
+    }
+
+    /// L2-5 — the virtual keyboard honours `Main.GetInputText`'s Ctrl+Z
+    /// clear (`Main.cs:20029-20033`) instead of only the printable/backspace
+    /// edges. (The copy/paste halves ride the same `ui::clipboard` bridge as
+    /// the creator buttons and are exercised by the binding tests.)
+    #[test]
+    fn l2_5_the_keyboard_text_shortcuts_edit_the_box() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.open_keyboard(
+            ui::keyboard::Request {
+                label: "Name".into(),
+                initial: "abc".into(),
+                allow_empty: true,
+                max_length: 20,
+                context: ui::keyboard::Context::Text,
+            },
+            FrontScreen::WorldSelect,
+        );
+        app.physical_keys.insert(KeyCode::ControlLeft);
+        let before = app.audio.played_count();
+        assert!(front_keyboard_shortcut(&mut app, KeyCode::KeyZ));
+        let Some(FrontScreen::Keyboard(s)) = app.front.as_ref() else {
+            panic!("the keyboard is live");
+        };
+        assert!(s.state.text.is_empty(), "Ctrl+Z clears the box");
+        // The shortcut consumed the key, so no text change cue plays here.
+        assert_eq!(app.audio.played_count(), before);
+    }
+
+    /// L2-6 — the reports page's Back panel is a `FadedMouseOver` target
+    /// (`UIReportsPage.cs:213-217`), so hovering it must answer a sounding
+    /// hit for the loop's 12.
+    #[test]
+    fn l2_6_the_reports_back_panel_is_a_hover_target() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = Some(FrontScreen::Reports(Box::new(ReportsState {
+            reports: Vec::new(),
+            scroll: 0.0,
+            back_front: None,
+            back_page: None,
+            back_faded: false,
+        })));
+        let (sw, sh) = app.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let back = ui::reports::back_rect(&ui::reports::container_rect(screen));
+        app.mouse_pos = Vec2::new(back[0] + back[2] * 0.5, back[1] + back[3] * 0.5);
+        assert_eq!(app.front_hit(), Some(4000));
+        app.mouse_pos = Vec2::new(1.0, 1.0);
+        assert_eq!(app.front_hit(), None, "off every element");
+    }
+
+    /// L2-8 — the secret-seeds Back restores the SAME Advanced instance
+    /// (`UIWorldCreationAdvancedSecretSeedsList.cs:386-391`): its Everything
+    /// glitch walker keeps its phase; opening the tab from the base creator
+    /// still starts a fresh walker.
+    #[test]
+    fn l2_8_the_secret_seeds_back_keeps_the_advanced_glitch() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let draft = ui::world_creation::NewWorldDraft::new(0, 0);
+        let seeds = FrontScreen::SecretSeedsList(Box::new(SecretSeedsState {
+            draft: draft.clone(),
+            scroll: 0.0,
+        }));
+        app.front = Some(seeds.clone());
+        app.world_advanced_glitch =
+            ui::world_creation_advanced::EverythingGlitch { counter: 4, frame: 9, variation: 2 };
+        app.apply_front_flow(seeds, FlowClick::SecretSeedsBack);
+        assert_eq!(
+            app.world_advanced_glitch,
+            ui::world_creation_advanced::EverythingGlitch { counter: 4, frame: 9, variation: 2 },
+            "the live instance's glitch phase survives the Back"
+        );
+        // A fresh open from the base creator rebuilds it at the ctor default.
+        let base = FrontScreen::WorldCreation(draft);
+        app.front = Some(base.clone());
+        app.apply_front_flow(base, FlowClick::WorldAdvancedOpen);
+        assert_eq!(
+            app.world_advanced_glitch,
+            ui::world_creation_advanced::EverythingGlitch::default(),
+            "a new UIWorldCreationAdvanced starts the glitch at 0"
+        );
+    }
+
+    /// L1-8 / L1-9 — world entry sets `instantBGTransitionCounter = 10`
+    /// (`Player.cs:37569`) and does NOT re-zero `Main.tileFrame`/
+    /// `tileFrameCounter` (a boot-only `Initialize_AlmostEverything` reset,
+    /// `Main.cs:8393-8394`).
+    #[test]
+    fn l1_8_l1_9_world_entry_arms_bg_instant_and_keeps_tile_frames() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.bg_instant = 2;
+        app.tile_anim.tile_frame[4] = 7;
+        app.tile_anim.tile_frame_counter[4] = 3;
+        app.tile_anim.weather_vane_bobframe = 5;
+        app.enter_loaded_world();
+        assert_eq!(app.bg_instant, 10, "Player.cs:37569");
+        assert_eq!(app.tile_anim.tile_frame[4], 7, "tileFrame is process state");
+        assert_eq!(app.tile_anim.tile_frame_counter[4], 3);
+        assert_eq!(app.tile_anim.weather_vane_bobframe, 5);
     }
 
     /// W4-d85 row 11 — an option click toggles through the draft and the
@@ -5293,7 +5650,8 @@ pub(crate) mod front_flow_tests {
     ) -> App {
         let world = World::new("flow".into(), 8, 8);
         let liquids = LiquidSystem::new(&world);
-        let cloud_field = crate::cloud::CloudField::new(world.seed);
+        let mut cloud_field = crate::cloud::CloudField::new(world.seed);
+        cloud_field.arm_weather_counter(world.seed); // L1-7 (`WorldFile.cs:761`)
         let world_seed = world.seed;
         let liquid_rand = tr_core::UnifiedRandom::new(world_seed as i32);
         let section_manager = crate::map_sections::MapSections::new(world.width, world.height);
@@ -5329,6 +5687,7 @@ pub(crate) mod front_flow_tests {
             debug_loadouts_last_search: String::new(),
             debug_loadouts_scroll: 0.0,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
+            world_advanced_keep_glitch: false,
             issue_reporter: ui::reports::GeneralIssueReporter::default(),
             issue_indicator: ui::reports::IssueIndicator::default(),
             achievements_scroll_drag: None,
@@ -5673,7 +6032,6 @@ pub(crate) mod front_flow_tests {
             step_input_down: false,
             step_input_was: false,
             mouse_down: false,
-            last_mouse: Vec2::ZERO,
             mouse_tick_prev: Vec2::ZERO,
             mouse_tick_delta: Vec2::ZERO,
             last_frame: Instant::now(),
