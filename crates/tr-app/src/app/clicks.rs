@@ -28,6 +28,9 @@ const CURSOR_TO_CHEST: i32 = 9;
 /// The favorite override's cursor id — `Main.cursorOverride = 3`
 /// (`ItemSlot.cs:616-619`).
 const CURSOR_FAVORITE: i32 = 3;
+/// The chat-share override's cursor id — `Main.cursorOverride = 2`
+/// (`ItemSlot.cs:611-615`, `Main.cs:39811`).
+const CURSOR_CHAT: i32 = 2;
 /// `AlternateClickAction.Trash`'s cursor id (`ItemSlot.cs:213`): the
 /// Shift-click quick-trash (`GetAlternateClickAction`'s tail, `:679-682`).
 const CURSOR_TRASH: i32 = 6;
@@ -483,8 +486,72 @@ impl App {
     /// inline block and the minimap-frame hover ride their own flags
     /// (`minimap_hover`); the crafting panel's `mouseInterface` is the
     /// covering gate the chest draw already reads.
+    /// The hovered chat snippet (`ChatManager.cs:220-236`): row anchor
+    /// `(88, h - 30 - 28 - i*22)` + the same per-span x advance the draw
+    /// uses. Only the `CheckForHover` kinds (item/achievement) answer.
+    fn chat_hovered_span(&self) -> Option<crate::chat::ChatSpan> {
+        if self.front.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let p = self.hud_pointer();
+        let (_, sh) = self.hud_screen_size();
+        let font = self.lookups.ui_font.as_ref();
+        for (row, line) in self.chat.visible_lines(self.chat.open).enumerate() {
+            let y = sh - 30.0 - 28.0 - row as f32 * 22.0;
+            if p.y < y || p.y > y + 22.0 {
+                continue;
+            }
+            let mut x = 88.0;
+            for span in &line.spans {
+                let w = if matches!(span.kind, crate::chat::ChatSnippetKind::Glyph(_)) {
+                    26.0
+                } else {
+                    crate::ui::text_wrap::measure_string(font, &span.text).0
+                };
+                if p.x >= x && p.x <= x + w {
+                    if matches!(
+                        span.kind,
+                        crate::chat::ChatSnippetKind::Item
+                            | crate::chat::ChatSnippetKind::Achievement
+                    ) {
+                        return Some(span.clone());
+                    }
+                }
+                x += w;
+            }
+        }
+        None
+    }
+
+    /// `RemadeChatMonitor.cs:98-107`: the hovered snippet sets
+    /// `LocalPlayer.mouseInterface`; an item snippet lights `Main.HoverItem`
+    /// (`ItemTagHandler.cs:29-33`), an achievement snippet opens the screen
+    /// on a click (`AchievementTagHandler.cs:21-25`).
+    pub(crate) fn update_chat_interaction(&mut self) {
+        let hovered = self.chat_hovered_span();
+        self.chat_mouse_interface = hovered.is_some();
+        self.chat.hover_item = match &hovered {
+            Some(span) if matches!(span.kind, crate::chat::ChatSnippetKind::Item) => {
+                crate::chat::item_from_tag(&span.text_original)
+            }
+            _ => None,
+        };
+        if let Some(span) = hovered {
+            if matches!(span.kind, crate::chat::ChatSnippetKind::Achievement)
+                && self.ui_left_press
+            {
+                if let Some(name) = crate::chat::achievement_from_tag(&span.text_original) {
+                    self.open_achievements_and_goto(name);
+                    // The click belongs to the chat link (the C# draw's
+                    // hovered-snippet `OnClick`, `RemadeChatMonitor.cs:105`).
+                    self.ui_left_press = false;
+                }
+            }
+        }
+    }
+
     pub(crate) fn mouse_interface_now(&self) -> bool {
-        if self.minimap_hover.is_some() {
+        if self.minimap_hover.is_some() || self.chat_mouse_interface {
             return true;
         }
         if !self.inventory_open {
@@ -695,6 +762,17 @@ impl App {
         if k >= crate::inv::COINS {
             return;
         }
+        // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`): the
+        // chat share eats the press before the favorite/movement arms.
+        if left && self.cursor_override == CURSOR_CHAT {
+            let item = if context == 1 {
+                self.equip.coins[k].clone()
+            } else {
+                self.equip.ammo[k].clone()
+            };
+            self.share_item_to_chat(&item);
+            return;
+        }
         // `OverrideLeftClick`'s cursor-3 arm (`ItemSlot.cs:745-755`): the
         // favorite toggle eats the press before the movement arms.
         if left && self.cursor_override == CURSOR_FAVORITE {
@@ -827,6 +905,13 @@ impl App {
     /// `RightClick` ladder's vanity swap (`:1678-1684`) or the shared paced
     /// pickup split.
     fn equip_slot_click(&mut self, context: i32, idx: usize, left: bool, right_edge: bool) {
+        // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`) — the
+        // chat share — consumes the press before the loadout-share arm.
+        if left && self.cursor_override == CURSOR_CHAT {
+            let item = self.equip_cell(context, idx).clone();
+            self.share_item_to_chat(&item);
+            return;
+        }
         // `OverrideLeftClick`'s cursor-3 arm (`ItemSlot.cs:745-756`): the
         // equip contexts are `canLoadoutShareAt`, so Alt+click toggles the
         // loadout share (`ToggleLoadoutShare`, `:879-889`) and consumes the
@@ -3577,21 +3662,6 @@ impl App {
                         // (a `45` stand-in would skip the `b == 157` team-spawn
                         // tail — not faithful). The host apply is g49's lane.
                         self.send_team_change(i as u8);
-                        // is not ported — no team spawn seeds yet). The port
-                        // sends the `45` body (the `157` tail is the unported
-                        // team-spawn seed; `MessageBuffer.cs:2325-2364` reads
-                        // both through the same arm).
-                        let me = self.local_id as u8;
-                        let msg = crate::net::TeamChange { player_id: me, team: i as u8 };
-                        match &self.net {
-                            crate::app::NetRole::Host(server) => {
-                                server.broadcast(&crate::net::S2c::TeamChange(msg));
-                            }
-                            crate::app::NetRole::Client(client) => {
-                                client.send(&crate::net::C2s::TeamChange(msg));
-                            }
-                            crate::app::NetRole::Off => {}
-                        }
                     }
                     None => {}
                 }
@@ -3880,6 +3950,16 @@ impl App {
                 // the press before the movement arms, sound 12 on both
                 // flips (`ToggleFavorited`, `:873-877`). The favorite bit
                 // rides `Player.vault_favorites` (the `.plr` per-slot bools).
+                if left
+                    && chest_open == -5
+                    && self.cursor_override == CURSOR_CHAT
+                {
+                    // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`).
+                    if let Some(item) = self.player.as_ref().map(|p| p.banks[bi][bank_idx].clone()) {
+                        self.share_item_to_chat(&item);
+                    }
+                    return;
+                }
                 if left
                     && chest_open == -5
                     && self.cursor_override == CURSOR_FAVORITE
@@ -4256,6 +4336,14 @@ impl App {
         // `:915-918`). `cursor_override == 3` is the Alt+hover gate
         // `evaluate_cursor_override` set this frame, so Alt held never falls
         // through to the pickup arm.
+        // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`): the
+        // chat-share consumes the left click before the favorite/movement
+        // arms.
+        if left && self.cursor_override == CURSOR_CHAT {
+            let item = self.inventory[slot].clone();
+            self.share_item_to_chat(&item);
+            return;
+        }
         if left && self.cursor_override == CURSOR_FAVORITE {
             if self.toggle_favorite(slot) != 0 {
                 self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
@@ -4773,6 +4861,33 @@ impl App {
     /// inventory grid slot (context 0 → cursor 9 when the open chest can take
     /// it, `:680-686` via `TryPlacingInChest(justCheck: true)`). The
     /// Control-in-use trash arm (`:637-643`) and the gamepad arms are out.
+    /// `ItemSlot.OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`):
+    /// append `ItemTagHandler.GenerateTag(item)` to the chat and play 12 when
+    /// it fit. The world-item path opens the chat first (`Main.cs:39814-39821`);
+    /// the inventory row rides `Main.drawingPlayerChat` (`:611-615`).
+    fn share_item_to_chat(&mut self, item: &ItemSlot) {
+        if item.count == 0 {
+            return;
+        }
+        if !self.chat.open {
+            // `Main.OpenPlayerChat` (`Main.cs:18268-18287`): sound 10 BEFORE
+            // the text reset.
+            self.audio.play("Menu_Open");
+            self.chat.open = true;
+            self.chat.text.clear();
+        }
+        let tag = crate::chat::item_tag(item.kind, item.prefix, item.count);
+        let (sw, _sh) = self.hud_screen_size();
+        // The in-world HUD is unscaled (K10), so `ChatLineWidthLimit` uses 1.0.
+        let width_limit = crate::chat::chat_line_width_limit(sw, 1.0);
+        let font = self.lookups.ui_font.as_ref();
+        if self.chat.add_chat_text(&tag, width_limit, |t| {
+            crate::ui::text_wrap::measure_string(font, t).0
+        }) {
+            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+        }
+    }
+
     fn evaluate_cursor_override(&mut self) {
         // `ItemSlot.cs:611-620`: `Main.keyState.IsKeyDown(Main.FavoriteKey)`
         // + `canFavoriteAt[context]` → `Main.cursorOverride = 3`. The port's
@@ -4787,9 +4902,16 @@ impl App {
                 } else {
                     self.equip.ammo[k]
                 };
-                if item.count > 0 && chest::can_favorite_at(ctx) {
-                    self.cursor_override = CURSOR_FAVORITE;
-                    return;
+                if item.count > 0 {
+                    if self.chat.open && chest::can_share_at(ctx) {
+                        // `ItemSlot.cs:611-615`: the chat-open share arm wins.
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
+                    }
+                    if chest::can_favorite_at(ctx) {
+                        self.cursor_override = CURSOR_FAVORITE;
+                        return;
+                    }
                 }
             }
             // W4-g56 — the void vault's cells (context 32) favorite too
@@ -4801,19 +4923,28 @@ impl App {
                         .player
                         .as_ref()
                         .is_some_and(|p| p.banks[3][idx].count > 0);
-                    if stocked && chest::can_favorite_at(32) {
-                        self.cursor_override = CURSOR_FAVORITE;
-                        return;
+                    if stocked {
+                        if self.chat.open && chest::can_share_at(32) {
+                            self.cursor_override = CURSOR_CHAT;
+                            return;
+                        }
+                        if chest::can_favorite_at(32) {
+                            self.cursor_override = CURSOR_FAVORITE;
+                            return;
+                        }
                     }
                 }
             }
             if let Some(slot) = self.slot_at_mouse() {
-                if slot < crate::item::INV
-                    && self.inventory[slot].count > 0
-                    && chest::can_favorite_at(0)
-                {
-                    self.cursor_override = CURSOR_FAVORITE;
-                    return;
+                if slot < crate::item::INV && self.inventory[slot].count > 0 {
+                    if self.chat.open && chest::can_share_at(0) {
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
+                    }
+                    if chest::can_favorite_at(0) {
+                        self.cursor_override = CURSOR_FAVORITE;
+                        return;
+                    }
                 }
             }
             // `ItemSlot.cs:616-619` + `:752-756`: the equip contexts
@@ -4831,11 +4962,15 @@ impl App {
                 cell,
                 ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
             ) {
-                if self.equip_cell(ctx, idx).count > 0
-                    && ui::loadout::can_loadout_share_at(ctx)
-                {
-                    self.cursor_override = CURSOR_FAVORITE;
-                    return;
+                if self.equip_cell(ctx, idx).count > 0 {
+                    if self.chat.open && chest::can_share_at(ctx) {
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
+                    }
+                    if ui::loadout::can_loadout_share_at(ctx) {
+                        self.cursor_override = CURSOR_FAVORITE;
+                        return;
+                    }
                 }
             }
         }

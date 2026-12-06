@@ -96,10 +96,10 @@ pub fn front_grid(real_w: f32, real_h: f32) -> (f32, f32, f32) {
 ///
 /// `parent` is the parent's INNER rect (`Recalculate`, `UIElement.cs:287-288`);
 /// `min_w/min_h/max_w` are the **resolved** pixel values — `MinWidth`/`MinHeight`
-/// are `StyleDimension.Empty` (0) and `MaxWidth` is `StyleDimension.Fill`
-/// (`= parent width`, `UIElement.cs:33-39`) by default, and every P6 setter
-/// overrides them with pixels-only dimensions (0%); pass `parent[2]` as `max_w`
-/// for the default `Fill`.
+/// are `StyleDimension.Empty` (0) and `MaxWidth`/`MaxHeight` are
+/// `StyleDimension.Fill` (`= parent width/height`, `UIElement.cs:33-39`) by
+/// default, so this wrapper passes `parent[2]`/`parent[3]` for the default
+/// `Fill` clamps (`:313-316`).
 ///
 /// The `UIList` parent special case (`UIElement.cs:288-291`) lives in
 /// [`resolve_in_list`]: an element whose `Parent` is a `UIList` resolves its
@@ -911,10 +911,30 @@ mod tests {
         for (w, h, ha, va) in cases {
             let old = resolve(ROOT, Style::px(0.0), Style::px(0.0), w, h, ha, va, 0.0, 0.0, ROOT[2], [0.0; 4]);
             let new = resolve_with_margins(
-                ROOT, Style::px(0.0), Style::px(0.0), w, h, ha, va, 0.0, 0.0, ROOT[2], f32::MAX, [0.0; 4], [0.0; 4],
+                ROOT, Style::px(0.0), Style::px(0.0), w, h, ha, va, 0.0, 0.0, ROOT[2], ROOT[3], [0.0; 4], [0.0; 4],
             );
             assert_eq!(old, new);
         }
+    }
+
+    /// `UIElement.cs:35`/`:313-316`: the default `MaxHeight = Fill` clamps
+    /// `Height` to the parent height (F7).
+    #[test]
+    fn resolve_clamps_height_to_the_parent() {
+        let r = resolve(
+            [0.0, 0.0, 100.0, 100.0],
+            Style::px(0.0),
+            Style::px(0.0),
+            Style::px(50.0),
+            Style::pct(2.0),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            100.0,
+            [0.0; 4],
+        );
+        assert_eq!(r[3], 100.0, "height clamped to the parent's Fill");
     }
 
     #[test]

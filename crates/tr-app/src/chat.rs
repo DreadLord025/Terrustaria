@@ -438,6 +438,61 @@ pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
     spans
 }
 
+/// `ItemTagHandler.GenerateTag` (`ItemTagHandler.cs:100-115`): `[i/p{prefix},
+/// s{stack}:{type}]` with the leading separators (`/p`, `/s`) only until the
+/// first optional part is present (`[i/s5:2]`, `[i/p3,s5:2]`).
+pub fn item_tag(kind: u16, prefix: u16, stack: u32) -> String {
+    let mut text = String::from("[i");
+    let mut flag = false;
+    if prefix != 0 {
+        text.push_str(if flag { ",p" } else { "/p" });
+        text.push_str(&prefix.to_string());
+        flag = true;
+    }
+    if stack != 1 {
+        text.push_str(if flag { ",s" } else { "/s" });
+        text.push_str(&stack.to_string());
+        flag = true;
+    }
+    text.push(':');
+    text.push_str(&kind.to_string());
+    text.push(']');
+    text
+}
+
+/// `ItemTagHandler.Parse`'s item half (`ItemTagHandler.cs:58-97`): the
+/// `[i…]` tag back to the hovered item (`Main.HoverItem`, `:29-33`). The
+/// prefix/stack options are the `p{n}`/`s{n}` fields; a bad id yields None.
+pub(crate) fn item_from_tag(tag: &str) -> Option<crate::item::ItemSlot> {
+    let body = tag.strip_prefix("[i")?.strip_suffix(']')?;
+    let (opts, kind) = body.split_once(':')?;
+    let kind: u16 = kind.parse().ok()?;
+    if kind == 0 {
+        return None;
+    }
+    let mut prefix = 0u16;
+    let mut count = 1u32;
+    for part in opts.split(',').filter(|p| !p.is_empty()) {
+        let part = part.trim_start_matches('/');
+        if let Some(v) = part.strip_prefix('p') {
+            prefix = v.parse().ok()?;
+        } else if let Some(v) = part.strip_prefix('s') {
+            count = v.parse().ok()?;
+        }
+    }
+    let mut item = crate::item::EMPTY_SLOT;
+    item.kind = kind;
+    item.count = count.max(1);
+    item.prefix = prefix;
+    Some(item)
+}
+
+/// The achievement name carried by an `[a:NAME]` snippet, for the click's
+/// `OpenAchievementsAndGoto` (`AchievementTagHandler.cs:21-25`).
+pub fn achievement_from_tag(tag: &str) -> Option<&str> {
+    tag.strip_prefix("[a:")?.strip_suffix(']')
+}
+
 /// `Main.GetInputText`'s Backspace trim (`Main.cs:20108-20112`): parse the
 /// live line as `ChatManager.ParseMessage` does and, when the last snippet
 /// carries `TextSnippet.DeleteWhole` (the item `[i:…]` / glyph `[g:…]` tags —
@@ -492,9 +547,19 @@ pub struct ChatLine {
     lines: Vec<String>,
     /// The wrapped rows as spans — what the draw walks (`:83`).
     span_lines: Vec<Vec<ChatSpan>>,
+    /// `ChatHelper.SendChatMessageToClient` vs `BroadcastChatMessage`
+    /// (`ChatHelper.cs:15-65`): false for a targeted command's output (the
+    /// host relay must not fan it out) — F10.
+    pub broadcast: bool,
     /// `ChatMessageContainer._widthLimitInPixels` (`:17`): the width the
     /// rows were wrapped at; `i32::MIN` = still unprepared.
     wrap_width: i32,
+    /// `ChatMessageContainer._widthLimitInPixels`'s fixed override (`-1` =
+    /// follow the live `Main.ChatLineWidthLimit`). `NewTextMultiline`'s
+    /// callers pass 460/other fixed widths (`Wiring.cs:1204/1215`,
+    /// `MessageBuffer.cs:3755`); `OnWidthLimitChanged` invalidates only the
+    /// `-1` containers (F7).
+    width_limit: i32,
 }
 
 impl ChatLine {
@@ -636,6 +701,19 @@ pub struct ChatMonitor {
     pub open: bool,
     /// `Main.chatText`.
     pub text: String,
+    /// The input changed since the last `DoUpdate_HandleChat` trim pass
+    /// (`Main.cs:18338-18346` trims only inside `if (text != Main.chatText)`).
+    /// The draw's width trim gates on this and clears it (F13).
+    pub text_dirty: bool,
+    /// `Main.mouseTextColor` (`Main.cs:18216-18223`, 190..=255) — the
+    /// `ChatManager.WaveColor` pulse (`ChatManager.cs:37-42`,
+    /// `TextSnippet.GetVisibleColor` `:41-48`). The App copies it before the
+    /// draw; `0` is the derive-default sentinel and reads as 255.
+    pub wave_color: u8,
+    /// `Main.HoverItem` set by a hovered `[i:…]` chat snippet
+    /// (`ItemTagHandler.ItemSnippet.OnHover`, `ItemTagHandler.cs:29-33`).
+    /// The HUD draw merges it into the tooltip hover chain (F4).
+    pub(crate) hover_item: Option<crate::item::ItemSlot>,
     /// `Main.textBlinkerCount` — frames since the cursor last toggled
     /// (advanced by the chat draw, `Main.cs:40928-40944`).
     pub blink_timer: u32,
@@ -683,20 +761,53 @@ impl ChatMonitor {
     /// timer — the new line belongs to the always-visible corner set
     /// immediately.
     pub fn new_text(&mut self, text: impl Into<String>, color: [u8; 3]) {
-        let raw = text.into();
-        self.new_text_wire(raw.clone(), raw, color);
+        self.new_text_with_limit(text, color, -1);
     }
 
-    /// [`ChatMonitor::new_text`] with a distinct wire form: `text` is parsed
-    /// and drawn (the Say line carries the `<name>` prefix), while `original`
-    /// is what the host relays (`app/loop.rs`). The C# puts the **bare** text
-    /// on the wire and each receiver prepends `[n:name]`
-    /// (`ChatHelper.cs:81-98`, F3), so the Say path passes the bare text here.
+    /// `Main.NewTextMultiline` with the container's fixed `_widthLimitInPixels`
+    /// (`ChatMessageContainer.cs:13-43`): `-1` follows the live
+    /// `ChatLineWidthLimit`, a non-negative value wraps at that width forever
+    /// (`Wiring.cs:1204/1215` sign text, `MessageBuffer.cs:3755` net text).
+    pub fn new_text_with_limit(
+        &mut self,
+        text: impl Into<String>,
+        color: [u8; 3],
+        width_limit: i32,
+    ) {
+        let raw = text.into();
+        self.push_text(raw.clone(), raw, color, width_limit, true);
+    }
+
+    /// `ChatHelper.SendChatMessageToClient` (`ChatHelper.cs:15-44`): the
+    /// targeted commands' output (`/help`, `/players`, `/p`'s no-team error)
+    /// stays local - the host relay skips `ChatLine::broadcast == false`
+    /// lines (F10).
+    pub fn new_text_local(&mut self, text: impl Into<String>, color: [u8; 3]) {
+        let raw = text.into();
+        self.push_text(raw.clone(), raw, color, -1, false);
+    }
+
+    /// `ChatMonitor::new_text` with a distinct wire form: `text` is parsed and
+    /// drawn (the Say line carries the name prefix), while `original` is what
+    /// the host relays (`app/loop.rs`). The C# puts the **bare** text on the
+    /// wire and each receiver prepends `[n:name]` (`ChatHelper.cs:81-98`, F3),
+    /// so the Say path passes the bare text here.
     pub fn new_text_wire(
         &mut self,
         text: impl Into<String>,
         original: impl Into<String>,
         color: [u8; 3],
+    ) {
+        self.push_text(text, original, color, -1, true);
+    }
+
+    fn push_text(
+        &mut self,
+        text: impl Into<String>,
+        original: impl Into<String>,
+        color: [u8; 3],
+        width_limit: i32,
+        broadcast: bool,
     ) {
         // `ChatMessageContainer.SetContents` stores the original text + base
         // colour; the `ChatManager.ParseMessage` walk happens in `Refresh`
@@ -715,9 +826,11 @@ impl ChatMonitor {
                 color,
                 time_left: MESSAGE_SHOW_TIME,
                 spans,
+                broadcast,
                 lines: Vec::new(),
                 span_lines: Vec::new(),
                 wrap_width: i32::MIN,
+                width_limit,
             },
         );
         while self.messages.len() > MESSAGE_CAP {
@@ -767,15 +880,23 @@ impl ChatMonitor {
     ) {
         let culture = crate::lang::active_culture();
         for line in &mut self.messages {
-            if line.wrap_width != width_limit {
+            // `OnWidthLimitChanged` invalidates only the `-1` containers
+            // (`ChatMessageContainer.cs:39-43`); a fixed-width line keeps its
+            // own limit across resizes (F7).
+            let limit = if line.width_limit < 0 {
+                width_limit
+            } else {
+                line.width_limit
+            };
+            if line.wrap_width != limit {
                 line.span_lines =
-                    layout_snippets(font, &line.spans, width_limit as f32, MAX_CHAT_LINES, culture);
+                    layout_snippets(font, &line.spans, limit as f32, MAX_CHAT_LINES, culture);
                 line.lines = line
                     .span_lines
                     .iter()
                     .map(|row| row.iter().map(|s| s.text.as_str()).collect())
                     .collect();
-                line.wrap_width = width_limit;
+                line.wrap_width = limit;
             }
         }
     }
@@ -787,9 +908,31 @@ impl ChatMonitor {
     /// (or more) per pass, so the input can never run off-screen (K8-6). The
     /// caller supplies the `GetStringSize` measure (the Mouse_Text sheet).
     pub fn trim_input_width(&mut self, width_limit: i32, measure: impl Fn(&str) -> f32) {
+        // `Main.cs:18338-18346` runs only inside `if (text != Main.chatText)`
+        // — a resize with no input change never trims (F13).
+        if !self.text_dirty {
+            return;
+        }
+        self.text_dirty = false;
         let max = (width_limit - 10) as f32;
+        // `ChatManager.GetStringSize` measures the PARSED snippets
+        // (`:18341`), not the raw markup; the glyph's `UniqueDraw` is
+        // 26*scale (`ChatManager.cs:138-148`).
+        let measure_spans = |text: &str| -> f32 {
+            parse_message(text, [255, 255, 255])
+                .iter()
+                .map(|span| {
+                    if matches!(span.kind, ChatSnippetKind::Glyph(_)) {
+                        26.0
+                    } else {
+                        measure(&span.text)
+                    }
+                })
+                .sum()
+        };
+        let mut trimmed = false;
         loop {
-            let x = measure(&self.text);
+            let x = measure_spans(&self.text);
             if x <= max {
                 break;
             }
@@ -802,57 +945,113 @@ impl ChatMonitor {
                 break; // no progress (empty/measure constant) — never spin
             }
             self.text = crate::ui::search_bar::trim_user_string(&self.text, keep);
+            trimmed = true;
             if self.text.is_empty() {
                 break;
             }
         }
+        if trimmed && !self.pending_cues.contains(&12) {
+            // `Main.cs:18347-18350`: the trim counts as a change → sound 12;
+            // the same update's typed change already queued one, so don't
+            // double it.
+            self.pending_cues.push(12);
+        }
     }
 
-    /// `RemadeChatMonitor.Update` (`:115-129`) → each container's
-    /// `ChatMessageContainer.Update` (`ChatMessageContainer.cs:45-52`):
-    /// one tick off every live `_timeLeft`, once per game update
-    /// (`Main.cs:17282` — after the gated `DoUpdateInWorld`, so it runs
-    /// on stepper-blocked frames but not while the game or focus pause
-    /// holds). The width-limit re-parse lives in [`Self::prepare_wrap`]
-    /// (the C# invalidates here and re-wraps on the next `Refresh`, `:117-124`).
-    pub fn update(&mut self) {
+    /// `ChatManager.AddChatText` (`ChatManager.cs:118-128`): append `tag`
+    /// only while `GetStringSize(chatText + tag).X <= screenWidth - 330`
+    /// (the port's `ChatLineWidthLimit - 10`); returns whether it appended.
+    /// The caller opens the chat and plays 12 on `true` (ItemSlot.cs:735-743,
+    /// Main.cs:39814-39821).
+    pub fn add_chat_text(
+        &mut self,
+        tag: &str,
+        width_limit: i32,
+        measure: impl Fn(&str) -> f32,
+    ) -> bool {
+        let max = (width_limit - 10) as f32;
+        let mut candidate = self.text.clone();
+        candidate.push_str(tag);
+        // `GetStringSize` parses the markup; measure the visible snippets.
+        let visible: String = parse_message(&candidate, [255, 255, 255])
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect();
+        if measure(&visible) > max {
+            return false;
+        }
+        self.text = candidate;
+        self.text_dirty = true;
+        true
+    }
+
+    /// `DoUpdate_HandleChat`'s input half (`Main.cs:18314-18350`): runs once
+    /// per update BEFORE the `CanPauseGame` return (`:17159` vs `:17194`), so
+    /// the scroll poll, the Backspace repeat machine and the blinker keep
+    /// running while an auto-pause holds the world (F8). Closed, it is the
+    /// C# `ChatMonitor.ResetOffset()` (`:18314-18318`) every frame.
+    pub fn input_tick(&mut self) {
         // `Main.DrawPlayerChat`'s blinker (`Main.cs:40932-40946`): the C#
         // advances it once per DRAWN frame while the input is open. The port
         // draws at the monitor's rate (often > 60 Hz), so the counter rides
         // the fixed 60 Hz update instead — the vanilla XNA draw rate.
-        if self.open {
-            self.blink_timer = self.blink_timer.wrapping_add(1);
-            if self.blink_timer >= 20 {
-                self.blink_timer = 0;
-                self.blink_on = !self.blink_on;
-            }
-            // `Main.cs:18321-18330`: the scroll polls the key state once per
-            // update — Up's `if` wins over Down's `else if`, and `Offset(0)`
-            // is a no-op. The event loop mirrors the held keys into the two
-            // flags (K8-13b: no OS-repeat dependence).
-            if self.scroll_up_held {
-                self.offset(1);
-            } else if self.scroll_down_held {
-                self.offset(-1);
-            }
-            // `Main.cs:20089-20107`: the held-Backspace repeat machine. The
-            // press edge is consumed by `backspace_press` (the event loop),
-            // which also sets `backspace_held_old`; here only the held&old
-            // countdown can fire.
-            if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
-                if !self.text.is_empty() {
-                    delete_last_token(&mut self.text);
-                    // `Main.cs:18347-18350`: any change plays 12.
-                    self.pending_cues.push(12);
-                }
-            }
-            self.backspace_held_old = self.backspace_held;
+        if !self.open {
+            // `Main.cs:18314-18318`: every update with `!drawingPlayerChat`
+            // runs `Main.chatMonitor.ResetOffset()` (the corner log's window
+            // starts at the newest line again).
+            self.reset_offset();
+            return;
         }
+        self.blink_timer = self.blink_timer.wrapping_add(1);
+        if self.blink_timer >= 20 {
+            self.blink_timer = 0;
+            self.blink_on = !self.blink_on;
+        }
+        // `Main.cs:18321-18330`: the scroll polls the key state once per
+        // update — Up's `if` wins over Down's `else if`. The event loop
+        // mirrors the held keys into the two flags (K8-13b).
+        if self.scroll_up_held {
+            self.offset(1);
+        } else if self.scroll_down_held {
+            self.offset(-1);
+        } else {
+            // `Main.cs:18321-18330` always calls `Offset(linesOffset)`, even
+            // at 0; `ClampMessageIndex` re-clamps the window (F17).
+            self.offset(0);
+        }
+        // `Main.cs:20089-20107`: the held-Backspace repeat machine. The
+        // press edge is consumed by `backspace_press` (the event loop),
+        // which also sets `backspace_held_old`; here only the held&old
+        // countdown can fire.
+        if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
+            if !self.text.is_empty() {
+                delete_last_token(&mut self.text);
+                // `Main.cs:18347-18350`: any change plays 12.
+                self.pending_cues.push(12);
+            }
+        }
+        self.backspace_held_old = self.backspace_held;
+    }
+
+    /// `chatMonitor.Update()` (`Main.cs:17282`) → each container's
+    /// `ChatMessageContainer.Update` (`ChatMessageContainer.cs:45-52`):
+    /// one tick off every live `_timeLeft`, once per game update **outside**
+    /// the `DoUpdateInWorld` gate. It sits after `CanPauseGame` (`:17194-
+    /// 17199`), so the in-game pause freezes the timer (the `!paused` call).
+    pub fn decay(&mut self) {
         for line in &mut self.messages {
             if line.time_left > 0 {
                 line.time_left -= 1;
             }
         }
+    }
+
+    /// The pre-split convenience used by the unit witnesses: one input tick
+    /// plus the timer decay. The frame loop calls [`Self::input_tick`] from
+    /// the input section and [`Self::decay`] under its own pause gate.
+    pub fn update(&mut self) {
+        self.input_tick();
+        self.decay();
     }
 
     /// The press edge of `Main.GetInputText`'s Backspace arm
@@ -1008,7 +1207,10 @@ impl ChatMonitor {
                 // `PartyChatCommand` (`:11-20`): no team -> the no-team
                 // error; the port is single-player (team 0), so the error
                 // arm always applies.
-                self.new_text(crate::lang::text("LegacyMultiplayer.10"), COLOR_SERVER_MESSAGE);
+                self.new_text_local(
+                    crate::lang::text("LegacyMultiplayer.10"),
+                    COLOR_SERVER_MESSAGE,
+                );
             }
             "Roll" => {
                 // `RollCommand.ProcessIncomingMessage` (`:14-18`):
@@ -1080,12 +1282,13 @@ impl ChatMonitor {
                     .map(|k| crate::lang::text(*k))
                     .collect::<Vec<_>>()
                     .join("\n");
-                self.new_text(text, COLOR_SERVER_MESSAGE);
+                self.new_text_local(text, COLOR_SERVER_MESSAGE);
             }
             "Playing" => {
                 // `ListPlayersCommand` (`:8-14`): the online roster joined
-                // with ", " — the port is always the one local player.
-                self.new_text(player_name, COLOR_SERVER_MESSAGE);
+                // with ", " — the port is always the one local player; the
+                // line is targeted at the caller (`SendChatMessageToClient`).
+                self.new_text_local(player_name, COLOR_SERVER_MESSAGE);
             }
             "Death" => {
                 // `DeathCommand` (`:11-18`): the singular/plural keys by the
@@ -1164,10 +1367,13 @@ impl ChatMonitor {
     /// `NameTagHandler.GenerateTag(name)` (`[n:Belsin]`), which
     /// `NameTagHandler.Parse` renders as `<Belsin>` (`NameTagHandler.cs:9-12`).
     fn say(&mut self, text: &str, player_name: &str, color: [u8; 3]) {
+        // `ChatHelper.cs:88` prefixes `NameTagHandler.GenerateTag(name)`
+        // (`NameTagHandler.cs:13-16` escapes `[`/`]`), so markup in a name is
+        // data, not a live tag (F9).
+        let escaped = player_name.replace('[', "\\[").replace(']', "\\]");
         // The displayed line carries the name prefix; the wire/original form
-        // stays bare so the receiver prepends it exactly once (F3,
-        // `ChatHelper.cs:88`).
-        self.new_text_wire(format!("<{player_name}> {text}"), text.to_string(), color);
+        // stays bare so the receiver prepends it exactly once (F3).
+        self.new_text_wire(format!("[n:{escaped}] {text}"), text.to_string(), color);
         // `SayChatCommand.ProcessIncomingMessage` broadcasts AS the client
         // (`ChatHelper.cs:86-87`): the author's overhead arms with the
         // BARE text in the same `Player.ChatColor()`.
@@ -1917,6 +2123,23 @@ mod tests {
         assert_eq!(chat.messages[0].spans[0].color, [255, 255, 255]);
     }
 
+    /// `ItemTagHandler.GenerateTag` (`ItemTagHandler.cs:100-115`) and
+    /// `ChatManager.AddChatText` (`ChatManager.cs:118-128`, F5).
+    #[test]
+    fn the_item_tag_round_trips_and_add_chat_text_gates_on_width() {
+        assert_eq!(item_tag(2, 0, 1), "[i:2]");
+        assert_eq!(item_tag(2, 0, 5), "[i/s5:2]");
+        assert_eq!(item_tag(2, 3, 5), "[i/p3,s5:2]");
+        let item = item_from_tag("[i/p3,s5:2]").unwrap();
+        assert_eq!((item.kind, item.prefix, item.count), (2, 3, 5));
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        let measure = |t: &str| t.chars().count() as f32;
+        assert!(chat.add_chat_text("[i:2]", 200, measure));
+        assert!(chat.text.ends_with("[i:2]"));
+        assert!(!chat.add_chat_text("[i:2]", 20, measure), "width limit refuses");
+    }
+
     /// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:115-127`): an index below
     /// 26 is a `GlyphSnippet` (the port has no glyph sheet, so the visible
     /// text is empty and the layout reserves 26 px); a bad index stays text.
@@ -2009,10 +2232,10 @@ mod tests {
         chat.scroll_up_held = false;
         chat.update();
         assert_eq!(chat.start_line, 2);
-        // Closed: `DoUpdate_HandleChat` returns before the poll (`:18314`).
+        // Closed: `Main.cs:18314-18318` resets the offset every update.
         chat.open = false;
         chat.update();
-        assert_eq!(chat.start_line, 2);
+        assert_eq!(chat.start_line, 0);
     }
 
     /// `Main.GetInputText`'s Backspace machine (`Main.cs:20089-20107`):

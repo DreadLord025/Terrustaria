@@ -1257,12 +1257,14 @@ impl App {
     /// (`:17194-17199`) sits before it, so the in-game pause freezes the
     /// timers — the `!paused` arm. The front-end/focus returns
     /// (`:17166-17175`, `:17127-17138`) skip the whole branch already.
+    /// The INPUT half (`DoUpdate_HandleChat`, `:17159`) is a separate call
+    /// at the top of [`Self::update_world_frame`], before the pause gates.
     fn chat_phase(&mut self) {
     self.phase("chat");
     // `RemadeChatMonitor.Update` (`:115-129`): every container's
     // `ChatMessageContainer.Update` (`ChatMessageContainer.cs:45-52`) —
     // the 600-tick corner-visibility countdown.
-    self.chat.update();
+    self.chat.decay();
     }
 
     /// The gfx-quality budgets (`Main.cs:17056-17101`, S1-B-6).
@@ -1290,6 +1292,15 @@ impl App {
     /// orchestrator the S1-B-1 order pin walks. Every gate arm is the
     /// branch's own, unchanged.
     pub(super) fn update_world_frame(&mut self, dt: f32, screen: Vec2) {
+        // `DoUpdate_HandleChat` (`Main.cs:17159`) runs before the
+        // `CanPauseGame` return (`:17194-17199`): the scroll poll, the
+        // Backspace repeat machine and the blinker keep ticking under an
+        // auto-pause (F8). The container decay stays in `chat_phase`.
+        self.chat.input_tick();
+        // `RemadeChatMonitor.DrawChat`'s hover/click tail (`:98-107`): the
+        // chat snippet under the pointer sets mouseInterface / HoverItem and
+        // opens an achievement on a click.
+        self.update_chat_interaction();
         self.in_world_click_cluster();
         let paused = self.in_world_pause_gates();
         let step_allowed = self.in_world_step_gate(paused);

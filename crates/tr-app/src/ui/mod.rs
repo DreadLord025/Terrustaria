@@ -2284,7 +2284,10 @@ pub fn draw_hud(
             let ctx = journey_hover.as_ref().map_or(34, |h| h.context);
             (ctx, item)
         })
-        .or(hover_item);
+        .or(hover_item)
+        // F4 — a hovered chat item snippet (`ItemTagHandler.cs:29-33`) is
+        // `Main.HoverItem`; context 0 (the plain inventory tooltip chain).
+        .or_else(|| chat_state.hover_item.as_ref().map(|item| (0, item)));
     // W4-f28 — the hovered instance's `ItemSlot.MouseHover` stamps
     // (`ItemSlot.cs:3183-3198`) + the full HoverRef→context map (the e16
     // salvage, research/128 §4.3): context 8 stamps wornArmor, 9/11 stamp
@@ -3236,29 +3239,48 @@ pub fn draw_chat(
             }];
             spans = fallback.as_slice();
         }
+        let wave = |c: [u8; 3]| -> [f32; 4] {
+            // `ChatManager.WaveColor` (`ChatManager.cs:37-42`): Lerp toward
+            // black by `1 - mouseTextColor/255` (RGB x m/255), alpha = m/255.
+            let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
+            let f = m as f32 / 255.0;
+            [
+                c[0] as f32 / 255.0 * f,
+                c[1] as f32 / 255.0 * f,
+                c[2] as f32 / 255.0 * f,
+                f,
+            ]
+        };
+        let is_glyph = |span: &crate::chat::ChatSpan| {
+            matches!(span.kind, crate::chat::ChatSnippetKind::Glyph(_))
+        };
         for [dx, dy] in CHAT_SHADOW {
             let mut x = anchor.x;
             for span in spans {
-                x += text::hud_text_run(
-                    r,
-                    lookups,
-                    x + dx,
-                    anchor.y + dy,
-                    1.0,
-                    [0.0, 0.0, 0.0, 1.0],
-                    &span.text,
-                );
+                if is_glyph(span) {
+                    // `ChatManager.cs:138-148`: the glyph's `UniqueDraw` is
+                    // 26*scale; the row advance must match the wrap (F12).
+                    x += 26.0;
+                } else {
+                    x += text::hud_text_run(
+                        r,
+                        lookups,
+                        x + dx,
+                        anchor.y + dy,
+                        1.0,
+                        [0.0, 0.0, 0.0, 1.0],
+                        &span.text,
+                    );
+                }
             }
         }
         let mut x = anchor.x;
         for span in spans {
-            let c = [
-                span.color[0] as f32 / 255.0,
-                span.color[1] as f32 / 255.0,
-                span.color[2] as f32 / 255.0,
-                1.0,
-            ];
-            x += text::hud_text_run(r, lookups, x, anchor.y, 1.0, c, &span.text);
+            if is_glyph(span) {
+                x += 26.0;
+                continue;
+            }
+            x += text::hud_text_run(r, lookups, x, anchor.y, 1.0, wave(span.color), &span.text);
         }
     }
     if !chat.open {
@@ -3300,30 +3322,57 @@ pub fn draw_chat(
             }
         }
     }
-    // The input text (`:40986-40994`): white at `(88, screenHeight - 30)`,
-    // the `|` blinker appended while `textBlinkerState == 1`. The C#
-    // `DrawColorCodedStringWithShadow` draws the four ±2 shadow passes here
-    // too (K8-14).
-    let cursor = if chat.blink_on { "|" } else { "" };
-    let input = format!("{}{}", chat.text, cursor);
-    for [dx, dy] in CHAT_SHADOW {
-        text::hud_text(
-            r,
-            lookups,
-            88.0 + dx,
-            screen.y - 30.0 + dy,
-            1.0,
-            [0.0, 0.0, 0.0, 1.0],
-            &input,
-        );
+    // The input text (`:40974-40994`): the C# runs
+    // `ChatManager.ParseMessage(Main.chatText, Color.White)`, appends the
+    // blinker snippet, then draws with `DrawColorCodedStringWithShadow` — so
+    // typed `[c/HEX:]`/`[i:]`/`[a:]` previews colour-coded instead of raw
+    // markup (F3). The four ±2 shadow passes stay (K8-14).
+    let mut input_spans = crate::chat::parse_message(&chat.text, [255, 255, 255]);
+    if chat.blink_on {
+        input_spans.push(crate::chat::ChatSpan {
+            text: "|".into(),
+            color: [255, 255, 255],
+            kind: crate::chat::ChatSnippetKind::Text,
+            delete_whole: false,
+            text_original: "|".into(),
+        });
     }
-    text::hud_text(
-        r,
-        lookups,
-        88.0,
-        screen.y - 30.0,
-        1.0,
-        [1.0, 1.0, 1.0, 1.0],
-        &input,
-    );
+    let is_glyph = |span: &crate::chat::ChatSpan| {
+        matches!(span.kind, crate::chat::ChatSnippetKind::Glyph(_))
+    };
+    for [dx, dy] in CHAT_SHADOW {
+        let mut x = 88.0;
+        for span in &input_spans {
+            if is_glyph(span) {
+                x += 26.0;
+            } else {
+                x += text::hud_text_run(
+                    r,
+                    lookups,
+                    x + dx,
+                    screen.y - 30.0 + dy,
+                    1.0,
+                    [0.0, 0.0, 0.0, 1.0],
+                    &span.text,
+                );
+            }
+        }
+    }
+    let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
+    let f = m as f32 / 255.0;
+    let mut x = 88.0;
+    for span in &input_spans {
+        if is_glyph(span) {
+            x += 26.0;
+            continue;
+        }
+        // `ChatManager.WaveColor` over the default-White input snippet.
+        let c = [
+            span.color[0] as f32 / 255.0 * f,
+            span.color[1] as f32 / 255.0 * f,
+            span.color[2] as f32 / 255.0 * f,
+            f,
+        ];
+        x += text::hud_text_run(r, lookups, x, screen.y - 30.0, 1.0, c, &span.text);
+    }
 }

@@ -743,23 +743,31 @@ impl App {
                             &mut self.emotes,
                             None,
                         );
-                        let new_lines: Vec<(String, [u8; 3])> = self
+                        let new_lines: Vec<(String, [u8; 3], bool)> = self
                             .chat
                             .messages
                             .iter()
                             .take(self.chat.messages.len().saturating_sub(before).max(0))
-                            .map(|l| (l.original.clone(), l.color))
+                            .map(|l| (l.original.clone(), l.color, l.broadcast))
                             .collect();
-                        for (text, color) in new_lines {
+                        // `ChatHelper.BroadcastChatMessageAs` fans out; a
+                        // targeted command's line (`new_text_local`, F10) goes
+                        // only to the caller (`SendChatMessageToClient`).
+                        for (text, color, broadcast) in new_lines {
                             let sm = ServerMessage {
                                 author: 255,
                                 text,
                                 color: net::Rgb(color[0], color[1], color[2]),
                             };
-                            server.broadcast(&S2c::NetModule {
+                            let msg = S2c::NetModule {
                                 module: module_id::TEXT,
                                 body: sm.encode(),
-                            });
+                            };
+                            if broadcast {
+                                server.broadcast(&msg);
+                            } else {
+                                server.send(from, &msg);
+                            }
                         }
                     }
                 }

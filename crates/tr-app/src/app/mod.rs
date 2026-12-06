@@ -1058,6 +1058,10 @@ pub(crate) struct App {
     /// recomputes it at the interface-draw tail from the same hover
     /// surfaces that set `mouseInterface` (the slot/panel hit tests).
     pub(crate) last_mouse_interface: bool,
+    /// The chat snippet hover's `Main.LocalPlayer.mouseInterface`
+    /// (`RemadeChatMonitor.cs:98-107`), cached once per update so the many
+    /// world-input `mouse_interface_now` reads stay cheap.
+    pub(crate) chat_mouse_interface: bool,
     /// W4-g56 — the per-slot `TryInteractingWithVoidLens` answers
     /// (`Main.cs:27924`), computed once per draw at the draw head
     /// (`void_lens::update_selection`) and read by the projectile draw
@@ -4164,12 +4168,11 @@ impl App {
             let tag = format!("[a:{name}]");
             let line = crate::lang::text_args("Achievements.Completed", &[tag]);
             self.chat.new_text(line, [255, 255, 255]);
-            // `Main.NewText`'s `SoundEngine.PlaySound(12)` tail.
-            self.audio.play_menu("Menu_Tick");
             // `Main.NewText`'s `SoundEngine.PlaySound(12)` tail — W4-g23
             // centralized it in `ChatMonitor::new_text`; drain the queue
             // here so the cue still fires inside this subscriber (the
-            // per-frame drain in `frame()` covers the other callers).
+            // per-frame drain in `frame()` covers the other callers). The
+            // old explicit `play_menu` here played it twice (F18).
             self.chat.drain_new_text_cues(&self.audio);
             // `if (SoundEngine.FindActiveSound(SoundID.AchievementComplete)
             // == null) SoundEngine.PlayTrackedSound(...)` (`:731-734`).
@@ -6927,6 +6930,7 @@ impl App {
             cursor_item_icon_id: 0,
             block_interaction_with_projectiles: 3,
             last_mouse_interface: false,
+            chat_mouse_interface: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
             new_and_shiny: [false; crate::item::INV],
