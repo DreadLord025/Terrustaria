@@ -3023,8 +3023,11 @@ impl App {
                     // (the C#'s CacheProjDraws routes it out of the main
                     // walk).
                     if let Some(pl) = player.as_ref() {
+                        let local_owner = self.local_id as u8;
                         for p in projectiles.slots().iter().filter(|p| p.active) {
-                            if p.kind == crate::projectile::WIRE_KITE {
+                            // `Main.cs:31622-31625`: the placement ghost is
+                            // drawn only by the owning player.
+                            if p.kind == crate::projectile::WIRE_KITE && p.owner == local_owner {
                                 crate::render::wire_kite::draw_wire_kite(
                                     renderer,
                                     lookups,

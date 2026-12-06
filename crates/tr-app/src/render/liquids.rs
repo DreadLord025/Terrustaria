@@ -22,6 +22,19 @@ pub(crate) fn is_liquid_style_water(style: usize) -> bool {
     style != 1 && style != 11 && style != 14
 }
 
+/// The C# `num10` assignment of `DrawTile_LiquidBehindTile`'s per-neighbour
+/// switches (`TileDrawing.cs:3882-4009`): water sets only `flag6`, so it
+/// returns `None` (the style then falls back to `Main.waterStyle`); lava,
+/// honey and shimmer return their texture index.
+fn behind_tex_for(kind: tr_core::tile::LiquidKind) -> Option<usize> {
+    match kind {
+        tr_core::tile::LiquidKind::Water => None,
+        tr_core::tile::LiquidKind::Lava => Some(1),
+        tr_core::tile::LiquidKind::Honey => Some(11),
+        tr_core::tile::LiquidKind::Shimmer => Some(14),
+    }
+}
+
 /// `Main.DrawWaters`' pass sequence (`Main.cs:57497-57506` plus the `DrawLiquid`
 /// tail at `Main.cs:57529-57532`): every non-current water style with a
 /// non-zero `liquidAlpha` draws its water cells first (`waterOnly: true`, the
@@ -44,6 +57,9 @@ pub(crate) fn draw_waters(
     pass: LiquidPass,
     water_style: usize,
     liquid_alpha: &[f32; 15],
+    // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:651-653`):
+    // the submerged-lava fade.
+    lava_opacity: f32,
 ) -> u32 {
     let mut quads = 0;
     let mut fading = false;
@@ -59,7 +75,7 @@ pub(crate) fn draw_waters(
         };
         quads += draw_liquids(
             r, world, lookups, atlas, light, style, anim_time, liquid_frames, draws, pass,
-            j, alpha, true,
+            j, alpha, true, lava_opacity,
         );
         fading = true;
     }
@@ -79,6 +95,7 @@ pub(crate) fn draw_waters(
         water_style,
         alpha,
         false,
+        lava_opacity,
     );
     // `if (!waterOnly) { LiquidRenderer.Instance.DrawShimmer(...); }`.
     quads += draw_shimmer(
@@ -110,6 +127,7 @@ pub(crate) fn draw_liquids(
     water_style: usize,
     global_alpha: f32,
     water_only: bool,
+    lava_opacity: f32,
 ) -> u32 {
     // `LiquidRenderer.Update` (`LiquidRenderer.cs:831-847`): body/edge rows
     // advance with the WIND-driven `_animationFrame`, interior rows with the
@@ -170,11 +188,13 @@ pub(crate) fn draw_liquids(
         } else {
             d.opacity * default_opacity
         };
-        // `case 0: num *= globalAlpha` (`LiquidRenderer.cs:649`) — the biome
-        // pass's `liquidAlpha`; lava's `player.lavaOpacity` factor is not
-        // modelled (the player has no submersion state in this port).
+        // `case 0: num *= globalAlpha` (`LiquidRenderer.cs:647-650`) and
+        // `case 1: num *= player.lavaOpacity` (`:651-653`). Honey (`case 2`)
+        // takes no extra factor.
         if d.liquid_type == 0 {
             alpha *= global_alpha;
+        } else if d.liquid_type == 1 {
+            alpha *= lava_opacity;
         }
         let alpha = alpha.min(1.0);
         // `Lighting.GetCornerColors` interpolates between the four corners on the
@@ -250,9 +270,6 @@ pub(crate) fn draw_shimmer(
     draws: &[tr_core::liquid_draw::LiquidDraw],
     pass: LiquidPass,
 ) -> u32 {
-    // `Main.timeForVisualEffects` (`Main.cs:19751`-shaped wrap at 216000).
-    let tve = (anim_time * 60.0) % 216000.0;
-    let anim_frame = ((anim_time * 8.0) as i32) & 15;
     // `Main.timeForVisualEffects` is a DOUBLE tick counter (`Main.cs:1181`,
     // `++` then wrap at 216000, `Main.cs:17162-17164`). The product runs in
     // f64 so whole ticks stay exact through the f32 narrowing (f32 holds
@@ -759,6 +776,14 @@ pub(crate) fn draw_tile_liquid_behind(
     tile: &tr_core::tile::Tile,
     water_style: usize,
     waterfall: &tr_core::waterfall::WaterfallManager,
+    // `Main.liquidAlpha` (`Main.cs:1103`) for the water cross-fade
+    // (`TileDrawing.cs:4126-4148`).
+    liquid_alpha: &[f32; 15],
+    // `Main.player[Main.myPlayer].lavaOpacity` (`TileDrawing.cs:4087`).
+    lava_opacity: f32,
+    // The C# `DrawTile_LiquidBehindTile(solidLayer, ...)` argument; only the
+    // shimmer tint's `0.75` factor reads it (`:4147`).
+    solid_layer: bool,
 ) -> u32 {
     // `BlocksWaterDrawingBehindSelf`: chests and friends never draw water behind
     // themselves, and while sloped they fall back to the plain liquid frame.
@@ -771,7 +796,16 @@ pub(crate) fn draw_tile_liquid_behind(
         return 0;
     }
     let slope = tile.slope();
-    let neighbor = |dx: i32, dy: i32| world.tile(tx + dx, ty + dy).copied().unwrap_or_default();
+    // `TileDrawing.cs:3835-3856`: a 379 (bubble) neighbour contributes no
+    // liquid and no liquid type to the mask scan.
+    let neighbor = |dx: i32, dy: i32| {
+        let t = world.tile(tx + dx, ty + dy).copied().unwrap_or_default();
+        if t.kind == 379 {
+            tr_core::tile::Tile::default()
+        } else {
+            t
+        }
+    };
     let right = neighbor(1, 0);
     let left = neighbor(-1, 0);
     // `TileDrawing.cs:3858`'s spout clause (before the neighbour-liquid scan,
@@ -783,37 +817,64 @@ pub(crate) fn draw_tile_liquid_behind(
     let above = neighbor(0, -1);
     let below = neighbor(0, 1);
     let mut level = 0i32;
-    let mut kind = tile.liquid_kind();
+    // `num10` (`TileDrawing.cs:3868`): set only by the non-water contributors;
+    // water sets `flag6` and leaves the style alone. `None` falls back to
+    // `Main.waterStyle` (`:4020-4023`).
+    let mut tex_style: Option<usize> = None;
     let mut flag_self = false;
     let mut flag_left = false;
     let mut flag_right = false;
     let mut flag_above = false;
     let mut flag_below = false;
-    // `flag5`: the tile's own liquid only counts when the block is not full size.
-    if tile.liquid > 0 && (slope != 0 || (tile.half_brick() && tile.liquid > 160)) {
+    // `flag6` (`TileDrawing.cs:3869`): any contributor is water. Only then is
+    // the `liquidAlpha` cross-fade armed (`:4127-4138`).
+    let mut flag_water = false;
+    // `TileDrawing.cs:3872-3875`: a 379 cell holding liquid never draws the
+    // behind mask.
+    if tile.kind == 379 && tile.liquid > 0 {
+        return 0;
+    }
+    let mut note_contributor = |kind: tr_core::tile::LiquidKind| match behind_tex_for(kind) {
+        Some(style) => tex_style = Some(style),
+        None => flag_water = true,
+    };
+    if tile.kind == 546 && tile.liquid > 0 {
+        // `TileDrawing.cs:3876-3898`: the full-cell 546 arm claims the cell
+        // and all four sides except `flag3` (above).
         flag_self = true;
-        kind = tile.liquid_kind();
-        level = tile.liquid as i32;
-    }
-    if left.liquid > 0 && slope != 1 && slope != 3 {
+        flag_below = true;
         flag_left = true;
-        kind = left.liquid_kind();
-        level = level.max(left.liquid as i32);
-    }
-    if right.liquid > 0 && slope != 2 && slope != 4 {
         flag_right = true;
-        kind = right.liquid_kind();
-        level = level.max(right.liquid as i32);
-    }
-    if above.liquid > 0 && slope != 3 && slope != 4 {
-        flag_above = true;
-        kind = above.liquid_kind();
-    }
-    if below.liquid > 0 && slope != 1 && slope != 2 {
-        if below.liquid > 240 {
-            flag_below = true;
+        note_contributor(tile.liquid_kind());
+        level = tile.liquid as i32;
+    } else {
+        // `flag5`: the tile's own liquid only counts when the block is not
+        // full size (`TileDrawing.cs:3901-3923`).
+        if tile.liquid > 0 && (slope != 0 || (tile.half_brick() && tile.liquid > 160)) {
+            flag_self = true;
+            note_contributor(tile.liquid_kind());
+            level = tile.liquid as i32;
         }
-        kind = below.liquid_kind();
+        if left.liquid > 0 && slope != 1 && slope != 3 {
+            flag_left = true;
+            note_contributor(left.liquid_kind());
+            level = level.max(left.liquid as i32);
+        }
+        if right.liquid > 0 && slope != 2 && slope != 4 {
+            flag_right = true;
+            note_contributor(right.liquid_kind());
+            level = level.max(right.liquid as i32);
+        }
+        if above.liquid > 0 && slope != 3 && slope != 4 {
+            flag_above = true;
+            note_contributor(above.liquid_kind());
+        }
+        if below.liquid > 0 && slope != 1 && slope != 2 {
+            if below.liquid > 240 {
+                flag_below = true;
+            }
+            note_contributor(below.liquid_kind());
+        }
     }
     if !(flag_self || flag_left || flag_right || flag_above || flag_below) {
         return 0;
@@ -822,12 +883,7 @@ pub(crate) fn draw_tile_liquid_behind(
         flag_left = true;
         flag_right = true;
     }
-    let tex = match kind {
-        tr_core::tile::LiquidKind::Lava => 1,
-        tr_core::tile::LiquidKind::Honey => 11,
-        tr_core::tile::LiquidKind::Shimmer => 14,
-        tr_core::tile::LiquidKind::Water => water_style,
-    };
+    let tex = tex_style.unwrap_or(water_style);
     // `(!flag3 || !(flag | flag2)) && !(flag4 & flag3)`: liquid on every side keeps
     // the default full-cell rect at the tile origin instead of a partial strip.
     let partial = (!flag_above || !(flag_left || flag_right)) && !(flag_below && flag_above);
@@ -836,10 +892,10 @@ pub(crate) fn draw_tile_liquid_behind(
         px = tx as f32 * TILE_PX;
         py = ty as f32 * TILE_PX;
         src_x = 0;
-        // The default rect skips the four surface rows of `Liquid_*`; the slope
-        // masks are full-cell triangles, so shifting them would open a seam along
-        // the diagonal.
-        src_y = if slope != 0 { 0 } else { 4 };
+        // `TileDrawing.cs:4025-4026`: the non-partial rect always starts at
+        // `(0, 4, 16, 16)`; a slope mask is selected by the UV function, not
+        // by a Y shift (`DrawPartialLiquid`, `:4504-4518`).
+        src_y = 4;
         src_w = 16;
         src_h = 16;
     } else if flag_above {
@@ -888,10 +944,19 @@ pub(crate) fn draw_tile_liquid_behind(
         };
         px = x;
     }
-    // `num15`: 1.0 at/above the surface, otherwise 0.5 (0.6/0.9 in front of a
-    // wall), with the half-brick and open-corner exceptions.
+    // `num15` (`TileDrawing.cs:4083-4104`): 0.5 base, lava follows the
+    // player's `lavaOpacity`, honey is pulled to at least 1 (so the
+    // underground honey mask stays opaque, NOT 0.5). The surface/wall
+    // override is gated exactly as the source.
     let mut opacity = 0.5f32;
-    if ty as f64 <= world.world_surface {
+    match tex {
+        1 => opacity = lava_opacity,          // `:4086-4088`
+        11 => opacity = (opacity * 1.7).max(1.0), // `:4089-4091`
+        _ => {}
+    }
+    if (tex != 1 || lava_opacity >= 1.0)
+        && (ty as f64 <= world.world_surface || opacity > 1.0)
+    {
         opacity = 1.0;
         if tile.wall == 21 {
             opacity = 0.9;
@@ -899,15 +964,10 @@ pub(crate) fn draw_tile_liquid_behind(
             opacity = 0.6;
         }
     }
+    // `:4105-4108`: a half-brick under liquid with a wall behind zeroes the
+    // whole mask.
     if tile.half_brick() && above.liquid > 0 && tile.wall > 0 {
         opacity = 0.0;
-    }
-    // Fully submerged cells sit under an opaque water column: their open corner is
-    // deep water, not a window to the parallax. (The original keys this on the
-    // average surface height; per-cell submersion reads the same at the shoreline
-    // and avoids semi-transparent holes below a lake.)
-    if above.liquid > 0 {
-        opacity = 1.0;
     }
     if slope == 4 && left.liquid == 0 && !solid_full(world, tx - 1, ty) {
         opacity = 0.0;
@@ -918,53 +978,113 @@ pub(crate) fn draw_tile_liquid_behind(
     if opacity <= 0.0 || src_w == 0 || src_h == 0 {
         return 0;
     }
-    let uv = if slope != 0 && !blocks_behind {
-        lookups.liquid_slope_uv(tex, slope, src_y, src_h)
-    } else {
-        // `Liquid_*` is 16 px tall; the original's 4..20 strip relies on texture
-        // clamp, which for these uniform body rows is the same as cropping.
-        let h = src_h.min(16u32.saturating_sub(src_y as u32)).max(1);
-        lookups.liquid_part_uv(tex, src_x, src_y, src_w, h)
-    };
-    let Some(uv) = uv else {
-        return 0;
-    };
-    let corners = light.corner4(tx, ty);
-    let mut quads = 0;
+    // `Lighting.GetCornerColors` (`TileDrawing.cs:4024`).
+    let mut corners = light.corner4(tx, ty);
+    // `:4121-4125`: the half-brick under surface liquid zeroes only the two
+    // TOP vertices when the cell is below the world surface (the whole-quad
+    // zero above is the separate wall clause).
+    if tile.half_brick() && above.liquid > 0 && ty as f64 > world.world_surface {
+        corners[0] = [0.0, 0.0, 0.0];
+        corners[1] = [0.0, 0.0, 0.0];
+    }
     let xs = [0u32, src_w / 3, src_w * 2 / 3, src_w];
     let ys = [0u32, src_h / 3, src_h * 2 / 3, src_h];
-    for i in 0..3 {
-        for j in 0..3 {
-            let cw = xs[i + 1] - xs[i];
-            let ch = ys[j + 1] - ys[j];
-            if cw == 0 || ch == 0 {
-                continue;
+    // One `DrawPartialLiquid` draw of `tex`: the same geometry and corners,
+    // reused for the cross-fade pass and the main quad. `shade = false` is
+    // the shimmer palette path (the C# writes the colours directly).
+    let mut push_pass = |tex: usize, corners: &[[f32; 3]; 4], alpha: f32, shade: bool| -> u32 {
+        let uv = if slope != 0 && !blocks_behind {
+            lookups.liquid_slope_uv(tex, slope, src_y, src_h)
+        } else {
+            // `Liquid_*` is 16 px tall; the original's 4..20 strip relies on
+            // texture clamp, which for these uniform body rows is the same as
+            // cropping.
+            let h = src_h.min(16u32.saturating_sub(src_y as u32)).max(1);
+            lookups.liquid_part_uv(tex, src_x, src_y, src_w, h)
+        };
+        let Some(uv) = uv else {
+            return 0;
+        };
+        let mut quads = 0;
+        for i in 0..3 {
+            for j in 0..3 {
+                let cw = xs[i + 1] - xs[i];
+                let ch = ys[j + 1] - ys[j];
+                if cw == 0 || ch == 0 {
+                    continue;
+                }
+                let u = (xs[i] + xs[i + 1]) as f32 * 0.5 / src_w as f32;
+                let v = (ys[j] + ys[j + 1]) as f32 * 0.5 / src_h as f32;
+                let light_tint = bilerp_corners(*corners, u, v);
+                let tint = if shade {
+                    style.shade(light_tint, tx, ty, anim_time)
+                } else {
+                    light_tint
+                };
+                r.push_sprite(
+                    [px + xs[i] as f32, py + ys[j] as f32],
+                    [cw as f32, ch as f32],
+                    sub_uv_frac(
+                        uv,
+                        xs[i] as f32,
+                        ys[j] as f32,
+                        cw as f32,
+                        ch as f32,
+                        src_w as f32,
+                        src_h as f32,
+                    ),
+                    [
+                        tint[0].min(1.0),
+                        tint[1].min(1.0),
+                        tint[2].min(1.0),
+                        alpha,
+                    ],
+                );
+                quads += 1;
             }
-            let u = (xs[i] + xs[i + 1]) as f32 * 0.5 / src_w as f32;
-            let v = (ys[j] + ys[j + 1]) as f32 * 0.5 / src_h as f32;
-            let tint = style.shade(bilerp_corners(corners, u, v), tx, ty, anim_time);
-            r.push_sprite(
-                [px + xs[i] as f32, py + ys[j] as f32],
-                [cw as f32, ch as f32],
-                sub_uv_frac(
-                    uv,
-                    xs[i] as f32,
-                    ys[j] as f32,
-                    cw as f32,
-                    ch as f32,
-                    src_w as f32,
-                    src_h as f32,
-                ),
-                [
-                    tint[0].min(1.0),
-                    tint[1].min(1.0),
-                    tint[2].min(1.0),
-                    opacity,
-                ],
-            );
-            quads += 1;
+        }
+        quads
+    };
+    let mut quads = 0;
+    // `:4126-4138`: the water cross-fade — the first OTHER water style with a
+    // non-zero `liquidAlpha` draws the mask once first.
+    let mut fading = false;
+    if flag_water {
+        for i in 0..15 {
+            if is_liquid_style_water(i) && liquid_alpha[i] > 0.0 && i != tex {
+                quads += push_pass(i, &corners, opacity, true);
+                fading = true;
+                break;
+            }
         }
     }
+    // `:4145-4148`: `SetShimmerVertexColors` replaces the lightmap tint with
+    // the self-luminous base palette (white × `solidLayer?0.75:1` ×
+    // `GetShimmerBaseColor` per corner). The override runs AFTER the water
+    // cross-fade pass, which uses the lightmap corners.
+    let mut shimmer_alpha: Option<f32> = None;
+    if tex == 14 {
+        let val = if solid_layer { 0.75 } else { 1.0 };
+        let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
+        corners = [
+            [tx, ty],
+            [tx + 1, ty],
+            [tx, ty + 1],
+            [tx + 1, ty + 1],
+        ]
+        .map(|[cx, cy]| {
+            let b = tr_core::tile_light::shimmer_base_color(cx, cy, tve);
+            [b[0] * val, b[1] * val, b[2] * val]
+        });
+        shimmer_alpha = Some(val);
+    }
+    // `:4139-4149`: the main quad. `num16 = flag7 ? liquidAlpha[num10] : 1`;
+    // shimmer replaces the tint and ignores the cross-fade multiplier.
+    let alpha = match shimmer_alpha {
+        Some(val) => val,
+        None => opacity * if fading { liquid_alpha[tex] } else { 1.0 },
+    };
+    quads += push_pass(tex, &corners, alpha, shimmer_alpha.is_none());
     quads
 }
 

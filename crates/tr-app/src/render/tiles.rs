@@ -804,6 +804,8 @@ pub(crate) fn draw_tiles(
     // (`Main.RenderBackgroundWater`, `Main.cs:55183-55198` drives
     // `DrawWaters(isBackground: true)`), and the direct-screen block draws
     // no liquids at all (the composites carry them).
+    // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:651-653`).
+    let lava_opacity = player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0);
     if tile_filter == TileFilter::All && !crate::env::no_liqback() {
         stats.liquids += draw_waters(
             r,
@@ -818,6 +820,7 @@ pub(crate) fn draw_tiles(
             LiquidPass::Background,
             water_style,
             liquid_alpha,
+            lava_opacity,
         );
     }
 
@@ -1827,6 +1830,9 @@ pub(crate) fn draw_tiles(
                         tile,
                         water_style,
                         waterfall,
+                        liquid_alpha,
+                        lava_opacity,
+                        true,
                     );
                 }
                 // W4-g12 doc-sweep: the glowing-mushroom cap
@@ -2811,6 +2817,7 @@ pub(crate) fn draw_tiles(
             LiquidPass::Foreground,
             water_style,
             liquid_alpha,
+            lava_opacity,
         );
     }
     if let Some((tx, ty)) = edit_target {

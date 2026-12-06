@@ -29,10 +29,26 @@ use tr_core::gore::GorePool;
 const TILE_PX: f32 = 16.0;
 
 /// `Gore.Update`'s light tail, one `AddLight` per glowing active slot
-/// (`Gore.cs:1059-1082`). Pure over the pool.
+/// (`Gore.cs:1059-1082`), plus the SpecialAI-7 lightning-bunny sparks
+/// (`Gore.cs:256-258`). Pure over the pool.
 pub(crate) fn feed_gore_lights(pool: &GorePool, lights: &mut EntityLights) {
     for gore in pool.slots().iter().take(600) {
-        if !gore.active || gore.light <= 0.0 {
+        if !gore.active {
+            continue;
+        }
+        // `Gore.UpdateLightningBunnySparks` (`Gore.cs:243-260`) returns before
+        // the tail light block, so its slots are handled here instead: the
+        // amount is the alpha ramp `(255 - alpha) / 255 * scale` and the
+        // anchor is `position + Width/2, Height/2` (the FRAMED cell, scaled —
+        // unlike the tail's whole-sheet `Width()`).
+        if tr_core::gore_id::special_ai_checked(gore.gore_type) == 7 {
+            let num = (255.0 - gore.alpha as f32) / 255.0 * gore.scale;
+            let x = ((gore.position.x + gore.width() / 2.0) / TILE_PX) as i32;
+            let y = ((gore.position.y + gore.height() / 2.0) / TILE_PX) as i32;
+            lights.add(x, y, [num * 0.4, num, num]);
+            continue;
+        }
+        if gore.light <= 0.0 {
             continue;
         }
         // `Gore.cs:1061-1063`.
@@ -171,5 +187,35 @@ mod tests {
         feed_gore_lights(&pool, &mut lights);
         lights.end_frame();
         assert!(lights.visible().is_empty());
+    }
+
+    /// The SpecialAI-7 lightning-bunny sparks (`Gore.cs:243-260`) emit their
+    /// own light from the alpha ramp, not the `light` field: the amount is
+    /// `(255 - alpha)/255 * scale` with `num*0.4` on red, and the anchor is
+    /// the framed cell centre (`Gore.Width`/`Height`, `:44-66`).
+    #[test]
+    fn lightning_bunny_sparks_emit_the_alpha_ramp_light() {
+        let mut pool = GorePool::new();
+        {
+            let g = slot(&mut pool, 0);
+            g.active = true;
+            g.gore_type = 1225; // SpecialAI 7 (`GoreID.cs:20`)
+            g.light = 0.0;
+            g.scale = 1.0;
+            g.alpha = 0;
+            g.position = Vec2::new(32.0, 32.0);
+            g.texture_size = None; // unloaded: Width = Height = 1f
+        }
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&pool, &mut lights);
+        lights.end_frame();
+        let got = lights.visible();
+        assert_eq!(got.len(), 1);
+        // (32 + 1/2) / 16 = 2.031 -> 2.
+        assert_eq!(got[0].x, 2);
+        assert_eq!(got[0].y, 2);
+        assert!((got[0].rgb[0] - 0.4).abs() < 1e-6, "num * 0.4");
+        assert!((got[0].rgb[1] - 1.0).abs() < 1e-6, "num");
+        assert!((got[0].rgb[2] - 1.0).abs() < 1e-6, "num");
     }
 }

@@ -70,6 +70,9 @@ pub(crate) struct CaptureWorld<'a> {
     /// (`LiquidRenderer.cs:844-845`): the capture threads the live clock's
     /// current pair (the C# DrawCapture reads the live statics).
     pub liquid_frames: (i32, i32),
+    /// `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:651-653`):
+    /// the capture threads the live player's submersion fade.
+    pub lava_opacity: f32,
     /// `Main.cloudAlpha` (`rain.visual_alpha()`) — the case-83 herb gate.
     pub rain_cloud_alpha: f32,
     /// `Main.critterCage` (`Main.cs:1445`) — the tile pass clears/sets it.
@@ -440,6 +443,7 @@ fn render_capture_layer(
             crate::render::liquids::draw_waters(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light, cw.style,
                 cw.anim_time, cw.liquid_frames, &draws, pass, ws, liquid_alpha,
+                cw.lava_opacity,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }
