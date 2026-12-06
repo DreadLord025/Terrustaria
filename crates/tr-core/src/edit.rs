@@ -21,7 +21,8 @@ mod wall;
 // Player.cs:45924 gate actually reads, not the housing room-check subset).
 pub use wall::{
     break_wall, can_player_smash_wall, kill_wall, kill_wall_drop, kill_wall_sound,
-    near_friendly_wall, place_wall, replace_wall, wall_house, WallBreak, WALL_COUNT,
+    kill_wall_with_drops, near_friendly_wall, place_wall, replace_wall, wall_house, WallBreak,
+    WALL_COUNT,
 };
 mod hammer;
 pub use hammer::{
@@ -47,11 +48,11 @@ pub use replace::{
 mod kill;
 pub use kill::{
     actuation_square_frame, actuation_square_frame_legacy, can_kill_tile, check_alch,
-    check_lily_pad, item_drop_chests, kill_tile, kill_tile_legacy, kill_tile_sound,
-    kill_tile_with_chests, pot_break_sound, solid_tile,
+    check_lily_pad, check_tile_breakability, item_drop_chests, kill_tile, kill_tile_legacy,
+    kill_tile_sound, kill_tile_with_chests, pot_break_sound, solid_tile,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
-    BulbSummonEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent, SoundCue,
-    TileKill, TreeDropEvent,
+    BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent,
+    SoundCue, TileKill, TreeDropEvent,
 };
 mod shift;
 // W4-c42 batch 2 — the wired trapdoor/tall-gate shifts (`WorldGen.cs:51447-
@@ -1404,15 +1405,21 @@ pub fn open_door(
     if !validate_tile_square(world, num6, num, 1, 3, 10, drops, rng) {
         return false;
     }
-    // Paint caches (:37676-37690), read before any write — always at column
-    // `i` (`num6` is reassigned only afterwards), one per door row, so the
-    // closed door's paint carries onto both written columns in either
-    // direction.
-    let cache: [u8; 3] = [
-        world.tile(i, num).map_or(0, |t| t.paint()),
-        world.tile(i, num + 1).map_or(0, |t| t.paint()),
-        world.tile(i, num + 2).map_or(0, |t| t.paint()),
-    ];
+    // `BlockColorAndCoating` caches (:37676-37690), read before any write —
+    // always at column `i` (`num6` is reassigned only afterwards), one per
+    // door row. Each row carries the closed door's paint AND the coating
+    // (`color`/`fullbrightBlock`/`invisibleBlock`, `TileColorCache.cs`), so
+    // opening a glowing/echo-coated door keeps both halves (ED-13).
+    let mut cache = [(0u8, false, false); 3];
+    for dy in 0..3usize {
+        if let Some(t) = world.tile(i, num + dy as i32) {
+            cache[dy] = (
+                t.paint(),
+                t.fullbright_block(),
+                world.invisible_block(i, num + dy as i32),
+            );
+        }
+    }
     let num7;
     if direction == -1 {
         num6 = i - 1; // :37698-37702
@@ -1471,13 +1478,21 @@ pub fn open_door(
     // num8 + dy*18`, `UseBlockColors(cache)` row by row.
     for dy in 0..3i32 {
         for dx in 0..2i32 {
+            let (paint, fullbright, invisible) = cache[dy as usize];
             let t = world.tile_mut(num6 + dx, num + dy).unwrap();
             t.flags |= crate::tile::FLAG_ACTIVE;
             t.kind = 11;
             t.frame_y = (num8 + dy * 18) as i16;
             t.frame_x = (num2 + dx * 18) as i16;
-            t.set_paint(cache[dy as usize]);
+            // `UseBlockColors(cache)` (`:37740` etc., ED-13): paint + coating.
+            t.set_paint(paint);
+            if fullbright {
+                t.flags |= crate::tile::FLAG_FULLBRIGHT;
+            } else {
+                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+            }
             touch(world, num6 + dx, num + dy);
+            world.set_invisible_block(num6 + dx, num + dy, invisible);
         }
     }
     // The trailing `WorldGen.TileFrame` 4x4 loop (:37778-37784): door cells
@@ -1654,11 +1669,11 @@ pub fn close_door(
         return false;
     }
     // The write (:31871-31891): the hinge column becomes the closed door —
-    // `frameX = genRand.Next(3) * 18 + num6`, `frameY` deliberately NOT
-    // rewritten (vanilla quirk) — and the other column deactivates. The port
-    // has no runtime `WorldGen.genRand` stream to draw from (and introducing
-    // one would touch the determinism invariant), so the frame variant is
-    // always 0 — the same value a fresh style-0 placement writes.
+    // `frameX = genRand.Next(3) * 18 + num6`, drawn PER row (`:31886` is
+    // inside the 2x3 write loop, so a close consumes three `Next(3)`
+    // draws) — `frameY` deliberately NOT rewritten (vanilla quirk), and the
+    // other column deactivates. ED-12: the active `genRand` stream is the
+    // caller's (`rng`), not a constant 0.
     for l in num7..num7 + 2 {
         for m in num3..num3 + 3 {
             let Some(t) = world.tile_mut(l, m) else {
@@ -1667,7 +1682,8 @@ pub fn close_door(
             if t.active() && t.kind == 11 {
                 if l == num2 {
                     t.kind = 10;
-                    t.frame_x = num6 as i16;
+                    // `frameX = genRand.Next(3) * 18 + num6` (`:31886`, ED-12).
+                    t.frame_x = (num6 + rng.next_range(0, 3) * 18) as i16;
                 } else {
                     t.flags &= !crate::tile::FLAG_ACTIVE;
                 }
@@ -1951,8 +1967,8 @@ pub fn solid_tile_no_attach(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-fn after_edit(world: &mut World, x: i32, y: i32) {
-    after_edit_with(world, x, y, true);
+fn after_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
+    after_edit_with(world, x, y, true)
 }
 
 /// [`after_edit`] with the C# `SquareTileFrame(i, j, resetFrame)` flag
@@ -1961,7 +1977,7 @@ fn after_edit(world: &mut World, x: i32, y: i32) {
 /// `SquareTileFrame(..., resetFrame: false)` (`Wiring.cs:3217`/`:3228`,
 /// `WorldGen.cs:59262`/`:59286`) - the centre tile/wall variant must be
 /// reused, not re-rolled. B3-13.
-fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) {
+fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
     world.recompute_column_surface(x);
     // `SquareTileFrame` (`WorldGen.cs:80185-80196`) is the TILE walk only;
     // `Framing.WallFrame` belongs to the separate `SquareWallFrame`
@@ -1969,7 +1985,7 @@ fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) {
     // behind the cell (the vine/seaweed/support arms keep the mini-cave
     // wall frame; `edit/wall.rs` calls `reframe_area` for its own wall
     // writes).
-    framing::reframe_tiles_area(world, x, y, 2, reset);
+    framing::reframe_tiles_area(world, x, y, 2, reset)
 }
 
 // Gate merge (i31 ⨉ i42): the i42 torch-flatten copies of
@@ -2866,6 +2882,11 @@ mod tests {
         // i-1 gets `frameX = 36`, column i `frameX = 54`.
         let mut w = closed_door_world();
         w.tile_mut(10, 17).unwrap().set_paint(3);
+        // ED-13 — the `BlockColorAndCoating` cache carries the Glow/Echo
+        // coating, not just paint (`TileColorCache.cs`), so the opened rows
+        // must keep both halves.
+        w.tile_mut(10, 17).unwrap().flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(10, 17, true);
         let mut drops = Vec::new();
         assert!(open_door(&mut w, 10, 18, -1, &mut drops, None, &mut rng()));
         for (y, fy) in [(17i32, 0i16), (18, 18), (19, 36)] {
@@ -2881,6 +2902,14 @@ mod tests {
         // door's paint onto the new hinge column too.
         assert_eq!(w.tile(10, 17).unwrap().paint(), 3);
         assert_eq!(w.tile(9, 17).unwrap().paint(), 3);
+        // ED-13 — the coating travels with the paint on both written columns
+        // and only on the cached row.
+        assert!(w.tile(9, 17).unwrap().fullbright_block(), "hinge Glow row 0");
+        assert!(w.tile(10, 17).unwrap().fullbright_block(), "leaf Glow row 0");
+        assert!(w.invisible_block(9, 17), "hinge Echo row 0");
+        assert!(w.invisible_block(10, 17), "leaf Echo row 0");
+        assert!(!w.tile(9, 18).unwrap().fullbright_block(), "row 1 uncoated");
+        assert!(!w.invisible_block(9, 18), "row 1 uncoated");
     }
 
     #[test]
@@ -2894,16 +2923,25 @@ mod tests {
             let mut w = doorway_world();
             let cells = open_the_door(&mut w, false);
             let mut drops = Vec::new();
-            assert!(close_door(
-                &mut w,
-                click.0,
-                click.1,
-                false,
-                &no_blocker,
-                &mut drops,
-                None,
-                &mut rng()
-            ));
+            // ED-12 — the close draws `genRand.Next(3)` once per hinge row
+            // (`:31886`); mirror the draws from an identical stream.
+            let mut r = rng();
+            let mut expect_r = rng();
+            let variants: Vec<i16> = (0..3)
+                .map(|_| (expect_r.next_range(0, 3) * 18) as i16)
+                .collect();
+            assert!(
+                close_door(
+                    &mut w,
+                    click.0,
+                    click.1,
+                    false,
+                    &no_blocker,
+                    &mut drops,
+                    None,
+                    &mut r
+                )
+            );
             assert!(drops.is_empty());
             let written: Vec<_> = (0..3)
                 .flat_map(|dy| [(10, 17 + dy), (11, 17 + dy)])
@@ -2912,7 +2950,7 @@ mod tests {
             for (k, (active, kind, fx, fy)) in got.iter().enumerate() {
                 if k % 2 == 0 {
                     assert!(*active && *kind == 10, "hinge cell {k}");
-                    assert_eq!(*fx, 0, "hinge cell {k}"); // genRand variant 0 (see the port note)
+                    assert_eq!(*fx, variants[k / 2], "hinge cell {k} (ED-12 genRand variant)");
                     // `frameY` is not rewritten (:31880-31886): the style-0
                     // open rows 0/18/36 stay.
                     assert_eq!(*fy, (k / 2) as i16 * 18, "hinge cell {k}");
@@ -2927,11 +2965,16 @@ mod tests {
         let mut w = doorway_world();
         open_the_door(&mut w, true);
         let mut drops = Vec::new();
-        assert!(close_door(&mut w, 10, 18, false, &no_blocker, &mut drops, None, &mut rng()));
+        let mut r = rng();
+        let mut expect_r = rng();
+        let variants: Vec<i16> = (0..3)
+            .map(|_| (expect_r.next_range(0, 3) * 18) as i16)
+            .collect();
+        assert!(close_door(&mut w, 10, 18, false, &no_blocker, &mut drops, None, &mut r));
         for dy in 0..3i32 {
             let hinge = w.tile(10, 17 + dy).unwrap();
             assert!(hinge.active() && hinge.kind == 10, "left hinge row {dy}");
-            assert_eq!(hinge.frame_x, 0);
+            assert_eq!(hinge.frame_x, variants[dy as usize], "left hinge row {dy}");
             assert!(!w.tile(9, 17 + dy).unwrap().active(), "left leaf row {dy}");
         }
     }
