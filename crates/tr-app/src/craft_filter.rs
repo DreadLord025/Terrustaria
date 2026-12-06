@@ -8,9 +8,11 @@
 //! available recipe through the board, and `:604-607` shows only the survivors in
 //! the grid.
 //!
-//! Deliberate deviations (docs/ANALYSIS.md): `Item.tileWand` and the `BySearch`
-//! tooltip scan are not carried (see the arms below), and the search box keeps no
-//! text because the port has no keyboard text field.
+//! Deliberate deviations (docs/ANALYSIS.md): the `BySearch` tooltip scan is not
+//! carried here (see the arm below), and the search box keeps no text because
+//! the port has no keyboard text field. W6-UI-CRAFT: `Item.tileWand` is now a
+//! generated `ItemDef` field, so the three `ItemFilters` arms that consult it
+//! (BuildingBlock/Tools/Consumables) are 1:1.
 
 use crate::itemdata::ItemDef;
 use crate::sortdata::{PROJ_HOOK, TILE_FRAME_IMPORTANT};
@@ -157,11 +159,10 @@ fn fits_filter(kind: FilterKind, d: &ItemDef) -> bool {
         FilterKind::Vanity => is_armor_matching_social(d, true),
 
         // `:73-88`: `createWall != -1 || tileWand != -1 || (createTile != -1 &&
-        // !tileFrameImportant[createTile])`. `tileWand` is not carried by
-        // `ItemDef`, so a wand whose `createTile` is frame-important falls
-        // through to Misc here (docs/ANALYSIS.md).
+        // !tileFrameImportant[createTile])`. W6-UI-CRAFT: the `tileWand` arm
+        // is carried now that `ItemDef.tile_wand` is generated.
         FilterKind::BuildingBlock => {
-            if d.wall.is_some() {
+            if d.wall.is_some() || d.tile_wand != -1 {
                 return true;
             }
             match d.tile {
@@ -181,21 +182,22 @@ fn fits_filter(kind: FilterKind, d: &ItemDef) -> bool {
         FilterKind::MiscAccessories => is_accessory_of_type(d, true),
 
         // `:352-365`: the two hard-listed ids, else a consumable that places
-        // nothing (`createTile`/`createWall`/`tileWand` all -1).
+        // nothing (`createTile`/`createWall`/`tileWand` all -1). W6-UI-CRAFT.
         FilterKind::Consumables => {
             if d.id == 267 || d.id == 1307 {
                 return true;
             }
-            d.consumable && d.tile.is_none() && d.wall.is_none()
+            d.consumable && d.tile.is_none() && d.wall.is_none() && d.tile_wand == -1
         }
 
-        // `:146-173`: the four tool stats, the tile wand (not carried), then
-        // the hand-listed ids.
+        // `:146-173`: the four tool stats, the tile wand, then the hand-listed
+        // ids. W6-UI-CRAFT: the `tileWand` arm is carried.
         FilterKind::Tools => {
             d.pick > 0
                 || d.axe > 0
                 || d.hammer > 0
                 || d.fishing_pole > 0
+                || d.tile_wand != -1
                 || TOOLS_EXTRA_IDS.contains(&d.id)
         }
 
@@ -375,6 +377,27 @@ mod tests {
         );
         assert!(fits_filter(FilterKind::Tools, def(213)), "a listed id");
         assert!(!fits_filter(FilterKind::Tools, def(4)), "Iron Broadsword");
+    }
+
+    /// W6-UI-CRAFT: the `tileWand != -1` arms (`ItemFilters.cs:79-82`,
+    /// `:164-167`, `:359`) — `ItemDef.tile_wand` is generated now.
+    #[test]
+    fn tile_wands_follow_the_tile_wand_arms() {
+        // Hive Wand (1129): tile_wand 1124, and NOT in TOOLS_EXTRA_IDS, so the
+        // restored Tools arm is what classifies it as a tool.
+        let hive = def(1129);
+        assert_eq!(hive.tile_wand, 1124);
+        assert!(!TOOLS_EXTRA_IDS.contains(&1129));
+        assert!(fits_filter(FilterKind::Tools, hive));
+        // A tile wand with no createTile/createWall is still a BuildingBlock.
+        let mut bare_wand = *hive;
+        bare_wand.tile = None;
+        bare_wand.wall = None;
+        assert!(fits_filter(FilterKind::BuildingBlock, &bare_wand));
+        // ... and a CONSUMABLE tile wand is not a Consumable (`:359`).
+        let mut consumable_wand = bare_wand;
+        consumable_wand.consumable = true;
+        assert!(!fits_filter(FilterKind::Consumables, &consumable_wand));
     }
 
     /// `Materials` is `entry.material` (`ItemFilters.cs:447`).

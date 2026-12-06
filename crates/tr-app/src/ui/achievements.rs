@@ -465,8 +465,11 @@ pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
     in_rect(back_rect(panel), mouse)
 }
 
+/// `UIElement.ContainsPoint` → `Rectangle.Contains(point.ToPoint())`
+/// (`UIElement.cs:354-357`): XNA `Rectangle` is left/top INCLUSIVE and
+/// right/bottom EXCLUSIVE, matching [`super::in_rect`]. W6-UI-CRAFT.
 fn in_rect(r: [f32; 4], p: Vec2) -> bool {
-    p.x >= r[0] && p.x <= r[0] + r[2] && p.y >= r[1] && p.y <= r[1] + r[3]
+    p.x >= r[0] && p.x < r[0] + r[2] && p.y >= r[1] && p.y < r[1] + r[3]
 }
 
 /// `Achievements.<NAME>_Name` (`Achievement.FriendlyName`'s key).
@@ -929,16 +932,10 @@ fn draw_row(
     let name_x = cat_x + 4.0 + 17.0;
     let name = lang::text(&name_key(a.name));
     let name_color = lerp(if locked { SILVER } else { GOLD }, [1.0; 4], if hover { 0.5 } else { 0.0 });
-    push_clipped_text(
-        r,
-        lookups,
-        name_x,
-        cat_y,
-        0.85,
-        name_color,
-        &name,
-        text_w - (name_x - text_x),
-    );
+    // `DrawColorCodedStringWithShadow(..., maxWidth = num2)` (`:99,124`):
+    // the FULL panel width, even though the name is drawn at `vector4`
+    // (already +21 px past `vector2`). W6-UI-CRAFT.
+    push_clipped_text(r, lookups, name_x, cat_y, 0.85, name_color, &name, text_w);
 
     // The description row — `position = vector2 + UnitY*27 + vector`
     // (`:126`), the bottom splice at that origin, then the text at +8/+4
@@ -1349,6 +1346,18 @@ mod tests {
         // A narrow screen clamps to MinWidth 700 (`600 + 100`).
         let narrow = panel_rect(Vec2::new(640.0, 480.0), true);
         assert_eq!(narrow[2], 700.0);
+    }
+
+    /// W6-UI-CRAFT: XNA `Rectangle.Contains` is right/bottom EXCLUSIVE
+    /// (`UIElement.cs:354-357`); the old inclusive helper made a 1-px edge
+    /// strip hoverable.
+    #[test]
+    fn hit_tests_match_xna_rectangle_contains() {
+        let r = [10.0, 20.0, 30.0, 40.0];
+        assert!(in_rect(r, Vec2::new(10.0, 20.0)), "left/top inclusive");
+        assert!(in_rect(r, Vec2::new(39.9, 59.9)));
+        assert!(!in_rect(r, Vec2::new(40.0, 30.0)), "right edge excluded");
+        assert!(!in_rect(r, Vec2::new(20.0, 60.0)), "bottom edge excluded");
     }
 
     #[test]
