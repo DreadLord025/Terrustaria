@@ -4053,11 +4053,11 @@ mod tests {
         let binds = crate::input_map::default_binds();
         app.keys.clear();
         app.keys.insert(KeyCode::KeyW);
-        let input = player_input(&app, &binds, false, false, false);
+        let input = player_input(&app, &binds, false, false, false, false);
         assert!(input.up, "W is controlUp");
         assert!(!input.jump, "W must not feed controlJump");
         app.keys.insert(KeyCode::Space);
-        let input = player_input(&app, &binds, false, false, false);
+        let input = player_input(&app, &binds, false, false, false, false);
         assert!(input.jump, "Space is controlJump");
     }
 
