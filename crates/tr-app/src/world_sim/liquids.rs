@@ -47,17 +47,19 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
     crate::world_sim::editing::resolve_liquid_edit_kills(app, pending_kills);
 }
 
-/// Fixed 60 Hz `WaterfallManager.UpdateFrame` / `FindWaterfalls`, matching the
-/// original's per-update tick and 30-tick rescan cadence.
-pub(crate) fn update_waterfalls(app: &mut App, dt: f32, screen: Vec2) {
+/// Fixed 60 Hz `WaterfallManager.UpdateFrame` only — the animation counters.
+/// E6-12: `FindWaterfalls` runs at the C# draw site (`Main.cs:61841`, after
+/// `DoDraw_UpdateCameraPosition`), not on this update-phase accumulator.
+pub(crate) fn update_waterfalls(app: &mut App, dt: f32) {
     let waterfall = &mut app.waterfall;
-    let steps = app
-        .waterfall_step
+    app.waterfall_step
         .tick(dt.min(0.25), |_| waterfall.update_tick());
     app.waterfall_step.cap_backlog();
-    if steps == 0 {
-        return;
-    }
+}
+
+/// `Main.cs:61841`: `waterfallManager.FindWaterfalls(instantBGTransitionCounter
+/// == 10)` once per drawn frame, after the draw-time camera update.
+pub(crate) fn find_waterfalls_at_draw(app: &mut App, screen: Vec2, forced: bool) {
     // `WaterfallManager.cs:119-122`: the scan rectangle truncates the raw
     // unscaled `Main.screenPosition`/screen size (`(int)` casts, no zoom
     // divide, no floor/ceil); the `-1`/`+2` margins live inside
@@ -69,10 +71,8 @@ pub(crate) fn update_waterfalls(app: &mut App, dt: f32, screen: Vec2) {
         screen.x,
         screen.y,
     );
-    // `Main.cs:61841`: `FindWaterfalls(Main.instantBGTransitionCounter == 10)`
-    // — the spawn/teleport instant-BG window (`Player.cs:37569` /
-    // `Main.cs:62559` set 10; `DrawBG` decrements at `:64039-64041`, which
-    // runs after this pass in the port's frame order).
-    let forced = app.bg_instant == 10;
+    // `Main.cs:61841`: `FindWaterfalls(Main.instantBGTransitionCounter == 10)`;
+    // the forced flag is sampled by the caller before `DrawBG`'s counter
+    // decrement (`update_bg_visibility`).
     app.waterfall.find_waterfalls(&app.world, view, forced);
 }

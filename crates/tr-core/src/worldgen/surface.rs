@@ -418,7 +418,7 @@ pub(crate) fn pass_spreading_grass(
                         for l in (j - 1)..=(j + 1) {
                             if world
                                 .tile(k, l)
-                                .is_some_and(|t| t.active() && t.kind == 0 && t.liquid == 0)
+                                .is_some_and(|t| t.active() && t.kind == 0)
                             {
                                 let covered = world.tile(k, l - 1).is_some_and(|t| t.active());
                                 if let Some(t) = world.tile_mut(k, l) {
@@ -465,11 +465,9 @@ pub(crate) fn pass_spreading_grass(
                             _ => {}
                         }
                         if let Some(t) = world.tile_mut(i, j) {
-                            // Underwater surface cells stay dirt (the reported
-                            // lake/ocean-floor grass fix).
-                            if t.liquid == 0 {
-                                t.kind = num2;
-                            }
+                            // `:18315` — `Main.tile[i, j].type = num2` with no
+                            // liquid gate (F10: the C# does not test liquid).
+                            t.kind = num2;
                         }
                     }
                 }
@@ -484,7 +482,7 @@ pub(crate) fn pass_spreading_grass(
         while (num4 as f64) < world_surface - 1.0 {
             if world.tile(num3, num4).is_some_and(|t| t.active()) {
                 if flag2
-                    && world.tile(num3, num4).is_some_and(|t| t.kind == 0 && t.liquid == 0)
+                    && world.tile(num3, num4).is_some_and(|t| t.kind == 0)
                 {
                     // The LIVE call `grassSpread = 0; SpreadGrass(num3,
                     // num4)` (`:18333-18334`) тАФ the default `repeat: true`

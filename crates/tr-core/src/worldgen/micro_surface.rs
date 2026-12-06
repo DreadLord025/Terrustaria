@@ -20,9 +20,12 @@
 //!   worldgen behaviour yet (`noSurface`'s sweeps are M5-SEED-2's deferred
 //!   family; skyblock is a classic seed none of the port's passes model), so
 //!   those inner branches take their non-flag path.
-//! - `DoSurfaceIsDesertFinish` (`:2287-2353`) re-frames the pass's tiles;
-//!   the port carries no `TileFrame`, so only the tile/wall writes are
-//!   ported and the frame arm is documented out.
+//! - `DoSurfaceIsDesertFinish` (`:2287-2353`) is the full per-column
+//!   `SolidTile3`/wall-fence state machine; only its `TileFrame` calls
+//!   (`:2301-2304`) are the documented drop (the port carries no frame pass).
+//! - `DoNoInfection` (`:1905-1948`) purifies through `Convert(...,0,...)`
+//!   ([`spread::convert_cleanse_cell`] with the per-cell `tiles`/`walls`
+//!   bits) — it never zeroes tiles/walls.
 
 use crate::spread;
 use crate::world::World;
@@ -62,7 +65,7 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
         world_is_frozen(world, rng, micro, active);
     }
     if micro.contains(MicroSeedFlags::NO_INFECTION) {
-        no_infection(world, micro);
+        no_infection(world, rng, micro);
     }
     if micro.contains(MicroSeedFlags::HALLOW_ON_THE_SURFACE) {
         hallow_on_the_surface(world, rng, micro);
@@ -114,12 +117,44 @@ fn solid(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
 }
 
-/// `WorldGen.SolidTile3` (`:7597-7600`) — the tile's own `solidTop` bit
-/// gate (`Main.tileSolidTop[type] && !halfBrick`), i.e. "standable".
-fn solid_top(world: &World, x: i32, y: i32) -> bool {
+/// `WorldGen.SolidTile3` (`WorldGen.cs:70474-70485`): `nactive &&
+/// tileSolid[type] && !tileSolidTop[type]` — a full solid block, not a
+/// platform/top tile. (The old `solid_top` helper read the wrong bit.)
+fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
-        t.active() && crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+        t.active()
+            && crate::tiledata::TILE_SOLID.has(t.kind)
+            && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
     })
+}
+
+/// `WallID.Sets.Fences` (`WallID.cs:96`) — the fence walls the desert-finish
+/// wall-clear spares (`WorldGen.cs:2347`).
+const FENCE_WALLS: [u16; 12] =
+    [150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317];
+
+/// `WorldGen.FindLowestCloud` (`WorldGen.cs:25362-25386`): the lowest row
+/// (`20..worldSurface`) holding an active cloud tile; 0 when none. `noSurface`
+/// pins 150 (`:25364-25367`). The C# caches it in `GenVars.lowestCloud`; the
+/// port computes it here (a single call from the desert finish).
+fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
+    if no_surface {
+        return 150;
+    }
+    let mut lowest = 0i32;
+    let mut i = 20i32;
+    while (i as f64) < world.world_surface && i < world.height {
+        let mut j = 20i32;
+        while j < world.width - 20 {
+            if active_at(world, j, i) && crate::tiledata::SET_CLOUDS.has(kind_at(world, j, i)) {
+                lowest = i;
+                break;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    lowest
 }
 
 // --- arms ------------------------------------------------------------------
@@ -130,89 +165,164 @@ fn solid_top(world: &World, x: i32, y: i32) -> bool {
 /// (no `noSurface` world state; documented at the module doc). Called from
 /// `cleanup::final_cleanup` (the C#'s Final Cleanup head, `:22146-22149`,
 /// W4-d106 R6) on a fresh `pass_rng("DoSurfaceIsDesert")` copy. `ws` is the
-/// real `Main.worldSurface` layer anchor (`gv.layers()`) — the port's
-/// `world.world_surface` is only written at the world tail, after this pass.
+/// real `Main.worldSurface` layer anchor (`gv.layers()`).
+///
+/// `:2514` — `for (n = 0; (double)n < worldSurface + Next(3); n++)`: the
+/// `Next(3)` is a CONDITION draw re-evaluated on every row (the band wobbles
+/// per row; the stream advances once per visited row), like
+/// `surface_is_mushrooms`. The nine conversion arms are separate `if`s whose
+/// sources/targets are disjoint; the 23/199/109 arms re-skin the 7×7 `53`
+/// neighbourhood to 112/234/116 (`:2545-2583`), and the wall clear is gated
+/// on `active && type == 53` (`:2585`).
 pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64, _micro: MicroSeedFlags, _active: u32) {
-    let band = ws as i32 + rng.range(0, 3);
     for x in 0..world.width {
-        for y in 0..band.min(world.height) {
-            if !active_at(world, x, y) {
-                continue;
-            }
-            let kind = kind_at(world, x, y);
-            let new = match kind {
-                1 => Some(396),
-                25 => Some(398),
-                203 => Some(399),
-                117 => Some(402),
-                0 | 2 => Some(53),
-                23 => Some(112),
-                109 => Some(116),
-                _ => None,
-            };
-            if let Some(k) = new {
-                set_kind(world, x, y, k);
-                // The 23/109 arms re-skin the 7x3 neighbourhood's sand
-                // (`:2564-2592`): 234 for the corrupt-grass arm, 116 for the
-                // hardensand arm.
-                let neighbour = if kind == 23 { 234 } else { 116 };
-                for nx in x - 3..=x + 3 {
-                    for ny in y - 3..=y + 3 {
-                        if kind_at(world, nx, ny) == 53 {
-                            set_kind(world, nx, ny, neighbour);
+        let mut y = 0i32;
+        while (y as f64) < ws + rng.range(0, 3) as f64 && y < world.height {
+            if active_at(world, x, y) {
+                let kind = kind_at(world, x, y);
+                if kind == 1 {
+                    set_kind(world, x, y, 396);
+                }
+                if kind == 25 {
+                    set_kind(world, x, y, 398);
+                }
+                if kind == 203 {
+                    set_kind(world, x, y, 399);
+                }
+                if kind == 117 {
+                    set_kind(world, x, y, 402);
+                }
+                if kind == 0 {
+                    set_kind(world, x, y, 53);
+                }
+                if kind == 2 {
+                    set_kind(world, x, y, 53);
+                }
+                if kind == 23 {
+                    set_kind(world, x, y, 112);
+                    for nx in x - 3..=x + 3 {
+                        for ny in y - 3..=y + 3 {
+                            if kind_at(world, nx, ny) == 53 {
+                                set_kind(world, nx, ny, 112);
+                            }
+                        }
+                    }
+                }
+                if kind == 199 {
+                    set_kind(world, x, y, 234);
+                    for nx in x - 3..=x + 3 {
+                        for ny in y - 3..=y + 3 {
+                            if kind_at(world, nx, ny) == 53 {
+                                set_kind(world, nx, ny, 234);
+                            }
+                        }
+                    }
+                }
+                if kind == 109 {
+                    set_kind(world, x, y, 116);
+                    for nx in x - 3..=x + 3 {
+                        for ny in y - 3..=y + 3 {
+                            if kind_at(world, nx, ny) == 53 {
+                                set_kind(world, nx, ny, 116);
+                            }
                         }
                     }
                 }
             }
-            // The dirt/sandstone walls under the sand clear (`:2598-2601`).
+            // `:2585` — the dirt/sandstone walls under the sand clear, gated on
+            // `active && type == 53` (the type is re-read after the arms).
             let wall = wall_at(world, x, y);
-            if matches!(wall, 2 | 59) && kind_at(world, x, y) == 53 {
+            if matches!(wall, 2 | 59) && active_at(world, x, y) && kind_at(world, x, y) == 53 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = 0;
                 }
             }
+            y += 1;
         }
     }
 }
 
-/// `DoSurfaceIsDesertFinish` (`WorldGen.cs:2287-2353`): the wall-63→2
-/// conversion and the sand-skinning of the 397/396/ore/40 columns under 7
-/// solid rows. The `TileFrame` calls and the `roundLandmasses`/skyblock wall
-/// suppression are documented out (no frame pass; the flags' behaviour is
-/// deferred).
-fn surface_is_desert_finish(world: &mut World, _rng: &mut super::Rng, _micro: MicroSeedFlags) {
-    let surface = world.world_surface as i32;
-    for x in 0..world.width {
-        for y in 0..(world.height - 5).max(0) {
-            // `if (wall == 63) wall = 2` (`:2317-2320`).
+/// `DoSurfaceIsDesertFinish` (`WorldGen.cs:2287-2353`): the per-column
+/// `i ∈ 5..width-5`, `j ∈ 5..=worldSurface` state machine. It clear-converts
+/// wall 63→2 (`:2297`), skips rows at/below `FindLowestCloud()+1` (`:2289`,
+/// `:2305`), latches the first `SolidTile3` row, skins `397/396/ore/40 → 53`
+/// for the next seven rows (gated on `SolidTile3(j+1)`), then runs the
+/// `num2 == 0/1/2` wall-fencing machine (`:2321-2350`): wall-2 fill under a
+/// sand→non-sand boundary, wall-2 clear before the first solid, and the
+/// `type==53`/non-fence clear. The `TileFrame` calls (`:2301-2304`) are the
+/// documented frame-pass drop.
+fn surface_is_desert_finish(world: &mut World, _rng: &mut super::Rng, micro: MicroSeedFlags) {
+    let no_surface = micro.contains(MicroSeedFlags::NO_SURFACE);
+    let cloud_line = find_lowest_cloud(world, no_surface) + 1;
+    let skyblock = world.seeds.contains(SeedFlags::SKYBLOCK);
+    let round_landmasses = micro.contains(MicroSeedFlags::ROUND_LANDMASSES);
+    for x in 5..(world.width - 5).max(5) {
+        let mut num2 = 0i32;
+        let mut flag = false;
+        let mut num3 = 7i32;
+        let mut y = 5i32;
+        while (y as f64) <= world.world_surface && y < world.height {
+            // `:2297-2300` — the cloud wall clear.
             if wall_at(world, x, y) == 63 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = 2;
                 }
             }
-            // The sand-skinning: `!surfaceIsDesertNoSurfaceCleanup` arm —
-            // 397/396/ore/40 → 53 when the seven rows above are solid
-            // (`:2321-2352`).
-            let underworld = world.height as i32 - 200;
-            if y >= underworld {
+            // `:2301-2304` — the `TileFrame(i, j)` calls are the documented drop.
+            if y <= cloud_line {
+                y += 1;
                 continue;
             }
-            let kind = kind_at(world, x, y);
-            if !matches!(kind, 397 | 396 | 40) && !crate::tiledata::SET_ORE.has(kind) {
-                continue;
+            // `:2309-2312` — the first solid row latches `flag`.
+            if solid_tile3(world, x, y) {
+                flag = true;
             }
-            let mut solids = 0;
-            for k in (y - 7).max(0)..y {
-                if solid(world, x, k) {
-                    solids += 1;
+            // `:2313-2320` — the seven-row sand skin.
+            if flag && num3 > 0 {
+                num3 -= 1;
+                let kind = kind_at(world, x, y);
+                if (matches!(kind, 397 | 396 | 40) || crate::tiledata::SET_ORE.has(kind))
+                    && solid_tile3(world, x, y + 1)
+                {
+                    set_kind(world, x, y, 53);
                 }
             }
-            if solids == 7 {
-                set_kind(world, x, y, 53);
+            // `:2321-2331` — the wall-fence latch (sand → other → fence).
+            if solid_tile3(world, x, y)
+                && (solid_tile3(world, x - 1, y) || wall_at(world, x - 1, y) > 0)
+                && (solid_tile3(world, x + 1, y) || wall_at(world, x + 1, y) > 0)
+            {
+                let kind = kind_at(world, x, y);
+                if num2 == 0 && matches!(kind, 53 | 112 | 234 | 116) {
+                    num2 = 1;
+                }
+                if num2 == 1 && !matches!(kind, 53 | 112 | 234 | 116) {
+                    num2 = 2;
+                }
             }
+            if num2 == 2 && (skyblock || round_landmasses) {
+                num2 = 0;
+            }
+            let wall = wall_at(world, x, y);
+            let kind = kind_at(world, x, y);
+            if num2 == 2 {
+                if wall == 0 {
+                    if let Some(t) = world.tile_mut(x, y) {
+                        t.wall = 2;
+                    }
+                }
+            } else if !flag && wall == 2 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = 0;
+                }
+            } else if active_at(world, x, y) && kind == 53 && !FENCE_WALLS.contains(&wall) {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = 0;
+                }
+            }
+            y += 1;
         }
     }
-    let _ = surface;
 }
 
 /// `DoSurfaceIsInSpace` (`WorldGen.cs:2069-2085`): the cloud wall 73 clears
@@ -291,14 +401,22 @@ fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
 /// `DoWorldIsFrozen` (`WorldGen.cs:2216-2285`): the per-column band
 /// `UnderworldLayer - maxTilesY/10 + Next(3)` (the rock layer when ≥6
 /// secrets are active) with the direct tile/wall conversions.
-fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlags, active: u32) {
+///
+/// `:2229` — `for (j = 0; j < num + Next(3); j++)`: the `Next(3)` is a
+/// CONDITION draw re-evaluated on every row, so the band wobbles per row and
+/// the stream advances once per visited row (NOT once per column). The C#
+/// per-row ledger matches `surface_is_mushrooms`'s condition-draw loop.
+///
+/// Called a second time from the FragileIce pass when `worldIsFrozen`
+/// (`WorldGen.cs:16677-16681`); `pub(crate)` for that hook.
+pub(crate) fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlags, active: u32) {
     let mut top = (world.height as i32 - 200) - world.height / 10;
     if active >= 6 {
         top = world.rock_layer as i32;
     }
-    let band = top + rng.range(0, 3);
     for x in 0..world.width {
-        for y in 0..band.min(world.height) {
+        let mut y = 0i32;
+        while (y as f64) < top as f64 + rng.range(0, 3) as f64 && y < world.height {
             let kind = kind_at(world, x, y);
             let new = match kind {
                 1 => Some(161),
@@ -318,6 +436,7 @@ fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFla
                     t.wall = 40;
                 }
             }
+            y += 1;
         }
     }
 }
@@ -328,27 +447,36 @@ fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFla
 /// reader here, so both arms are documented out (a worldgen no-op).
 fn world_is_frozen_finish(_world: &mut World, _rng: &mut super::Rng) {}
 
-/// `DoNoInfection` (`WorldGen.cs:1905-1948`): the whole-world clear — every
-/// tile except mushroom grass (70) and every wall except the mushroom wall
-/// (80) converts to the plain flavour; with `worldIsInfected` also on the
-/// other seed's evil stone/walls (203/25, 83/3) stay.
-fn no_infection(world: &mut World, micro: MicroSeedFlags) {
+/// `DoNoInfection` (`WorldGen.cs:1905-1948`): the secret seed PURIFIES the
+/// world through `Convert(i, j, 0, 0, flag, flag2)` (`:1944`) — it never zeroes
+/// tiles. `flag`/`flag2` are the "may convert tile/wall" bits: everything
+/// except mushroom grass 70 / mushroom wall 80, narrowed by the kept other-seed
+/// evil stone/walls (203/25, 83/3) when `worldIsInfected` is also on
+/// (`:1917-1941`). Type 0 maps ebonstone→stone, corrupt/crimson/hallow
+/// grass→grass, sands→sand, ice→ice, etc. (`:55527-55664`), leaving ordinary
+/// tiles untouched — see [`spread::convert_cleanse_cell`].
+fn no_infection(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
+    // `:1907-1910` — the skyblock early-out.
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
     let keep_evil = micro.contains(MicroSeedFlags::WORLD_IS_INFECTED);
     for x in 0..world.width {
         for y in 0..world.height {
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
-            let clear_tile = kind != 70 && !(keep_evil && matches!(kind, 203 | 25));
-            let clear_wall = wall != 80 && !(keep_evil && matches!(wall, 83 | 3));
-            if clear_tile {
-                if let Some(t) = world.tile_mut(x, y) {
-                    t.kind = 0;
+            let mut tiles = kind != 70;
+            let mut walls = wall != 80;
+            if keep_evil {
+                if tiles && matches!(kind, 203 | 25) {
+                    tiles = false;
+                }
+                if walls && matches!(wall, 83 | 3) {
+                    walls = false;
                 }
             }
-            if clear_wall {
-                if let Some(t) = world.tile_mut(x, y) {
-                    t.wall = 0;
-                }
+            if tiles || walls {
+                spread::convert_cleanse_cell(world, x, y, &mut rng.0, tiles, walls);
             }
         }
     }
@@ -357,23 +485,29 @@ fn no_infection(world: &mut World, micro: MicroSeedFlags) {
 /// `DoHallowOnSurface` (`WorldGen.cs:1950-2015`): the per-column band
 /// `worldSurface + Next(3)` with the hallow conversion (type 2), walls
 /// included.
+///
+/// F3: `:1963` — `for (j = 0; j < num + Next(3); j++)` draws `Next(3)` on
+/// every row (a condition draw), so the band wobbles per row and the stream
+/// advances once per visited row.
+///
+/// F7: `:1957-1959` — the noSurface depth is `rockLayer/2` ONLY when BOTH
+/// `worldIsInfected` and `noInfection` are enabled; otherwise the full
+/// `rockLayer` (`(!worldIsInfected || !noInfection) ? rockLayer : rockLayer/2`).
 fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
     let mut top = world.world_surface as i32;
-    // The noSurface arm's depth: the rock layer (half when noInfection too).
+    // The noSurface arm's depth: the rock layer, halved only when the
+    // worldIsInfected + noInfection pair is both on.
     if micro.contains(MicroSeedFlags::NO_SURFACE) {
         let rock = world.rock_layer as i32;
-        top = if micro.contains(MicroSeedFlags::NO_INFECTION) {
-            rock / 2
-        } else {
-            rock
-        };
+        let halve = micro.contains(MicroSeedFlags::WORLD_IS_INFECTED)
+            && micro.contains(MicroSeedFlags::NO_INFECTION);
+        top = if halve { rock / 2 } else { rock };
     }
     for x in 0..world.width {
-        // `for (j = 0; j < num + WorldGen.genRand.Next(3); j++)`
-        // (`WorldGen.cs:1963`) — the Next(3) is inside the column loop, so
-        // every column draws its own band depth (one draw per column).
-        let band = top + rng.range(0, 3);
-        for y in 0..band.min(world.height) {
+        // `for (j = 0; j < num + Next(3); j++)` (`:1963`) — the Next(3) is a
+        // per-row condition draw (F3).
+        let mut y = 0i32;
+        while (y as f64) < top as f64 + rng.range(0, 3) as f64 && y < world.height {
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
             let tiles = matches!(kind, 2 | 161 | 53 | 396 | 397)
@@ -390,6 +524,7 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
                     }
                 }
             }
+            y += 1;
         }
     }
 }
@@ -411,14 +546,16 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     } else if micro.contains(MicroSeedFlags::HALLOW_ON_THE_SURFACE) {
         start = world.world_surface as i32 - 3;
     }
-    // The drunk half split (`:2046-2052`): the port's `crimson_left` slice
-    // rides the pipeline's GenVars; micro_seeds can't reach it here, so the
-    // split is re-derived the same way the evil pass does — from the Reset
-    // stream.
+    // The drunk half split (`:2046-2052`): `GenVars.crimsonLeft` is the SECOND
+    // draw of the Reset stream — `Reset` draws `GenVars.jungleHut = Next(5)`
+    // first (`:11167`) and `crimsonLeft = Next(2)` second (`:11216-11223`).
+    // Replaying both keeps the exact ledgers (a bare `range(0, 2)` would read
+    // the jungleHut word).
     let drunk = opts.flags.contains(SeedFlags::DRUNK);
     let crimson_left = if drunk {
         let mut reset = super::pipeline::Streams::new(opts.seed).pass_rng();
-        reset.range(0, 2) == 1
+        let _jungle_hut = reset.range(0, 5); // `:11167`
+        reset.range(0, 2) == 1 // `:11216`
     } else {
         false
     };
@@ -753,5 +890,215 @@ mod tests {
         // Red-before: the retired `(micro, classic)` form returned 3 when
         // DRUNK|FOR_THE_WORTHY rode the classic argument.
         assert_eq!(active_secret_seed_count(micro), 1);
+    }
+
+    // --- F1..F7 regression tests (deep_worldgen_terrain audit) ---------------
+
+    fn put(w: &mut World, x: i32, y: i32, kind: u16, wall: u16, active: bool) {
+        let i = w.index(x, y);
+        w.tiles[i] = crate::tile::Tile {
+            kind,
+            wall,
+            ..Default::default()
+        };
+        if active {
+            w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        }
+    }
+
+    /// F1 (`WorldGen.cs:1905-1948`, `:55527-55664`): `no_infection` PURIFIES
+    /// through Convert type 0 — it never zeroes tiles. Ebonstone→stone,
+    /// corrupt grass→grass, ordinary stone/dirt/sand untouched, mushroom
+    /// grass 70 / wall 80 kept.
+    #[test]
+    fn f1_no_infection_purifies_through_convert_type0() {
+        let mut w = World::new("t".into(), 12, 12);
+        w.world_surface = 6.0;
+        w.rock_layer = 8.0;
+        put(&mut w, 2, 2, 1, 0, true); // ordinary stone stays stone
+        put(&mut w, 3, 2, 25, 0, true); // ebonstone -> stone
+        put(&mut w, 4, 2, 23, 0, true); // corrupt grass -> grass
+        put(&mut w, 5, 2, 0, 0, true); // dirt stays dirt
+        put(&mut w, 6, 2, 53, 0, true); // sand stays sand
+        put(&mut w, 7, 2, 70, 80, true); // mushroom grass/wall kept
+        let mut rng = super::super::Rng(0x51EED);
+        no_infection(&mut w, &mut rng, MicroSeedFlags::none());
+        assert_eq!(w.tile(2, 2).unwrap().kind, 1, "ordinary stone untouched");
+        assert_eq!(w.tile(3, 2).unwrap().kind, 1, "ebonstone purified to stone");
+        assert_eq!(w.tile(4, 2).unwrap().kind, 2, "corrupt grass purified");
+        assert_eq!(w.tile(5, 2).unwrap().kind, 0, "dirt untouched");
+        assert_eq!(w.tile(6, 2).unwrap().kind, 53, "sand untouched");
+        assert_eq!(w.tile(7, 2).unwrap().kind, 70, "mushroom grass kept");
+        assert_eq!(w.tile(7, 2).unwrap().wall, 80, "mushroom wall kept");
+        // The world was not destroyed into dirt: the stone still exists.
+        assert!(
+            w.tiles.iter().filter(|t| t.active() && t.kind == 1).count() >= 2,
+            "the world keeps its stone"
+        );
+    }
+
+    /// F2 (`WorldGen.cs:2227-2229`): the `Next(3)` band is drawn per ROW, not
+    /// per column — the stream advances once per visited row.
+    #[test]
+    fn f2_world_is_frozen_draws_next3_per_row() {
+        let mut w = World::new("t".into(), 8, 50);
+        w.rock_layer = 20.0;
+        put(&mut w, 1, 5, 1, 0, true);
+        put(&mut w, 1, 25, 1, 0, true);
+        let mut rng = super::super::Rng(0x1234);
+        world_is_frozen(&mut w, &mut rng, MicroSeedFlags::none(), 6);
+        assert_eq!(w.tile(1, 5).unwrap().kind, 161, "stone in the band freezes");
+        assert_eq!(w.tile(1, 25).unwrap().kind, 1, "below the band untouched");
+        let mut replay = super::super::Rng(0x1234);
+        for _x in 0..8 {
+            let mut y = 0i32;
+            while (y as f64) < 20.0 + replay.range(0, 3) as f64 && y < 50 {
+                y += 1;
+            }
+        }
+        assert_eq!(rng.0, replay.0, "one Next(3) per visited row");
+    }
+
+    /// F3/F7 (`WorldGen.cs:1957-1963`): hallow's band is per row, and the
+    /// noSurface half-band applies only when worldIsInfected AND noInfection
+    /// are both on.
+    #[test]
+    fn f3_hallow_draws_next3_per_row_and_f7_halves_only_for_the_pair() {
+        let mk = |micro: MicroSeedFlags| {
+            let mut w = World::new("t".into(), 8, 60);
+            w.world_surface = 12.0;
+            w.rock_layer = 40.0;
+            put(&mut w, 1, 5, 2, 0, true);
+            let mut rng = super::super::Rng(0xA11CE);
+            hallow_on_the_surface(&mut w, &mut rng, micro);
+            (w, rng)
+        };
+        // F3: noSurface off -> top = worldSurface (12); one Next(3)/row.
+        let (w, rng) = mk(MicroSeedFlags::none());
+        assert_eq!(w.tile(1, 5).unwrap().kind, 109, "grass -> hallow grass");
+        let mut replay = super::super::Rng(0xA11CE);
+        for _x in 0..8 {
+            let mut y = 0i32;
+            while (y as f64) < 12.0 + replay.range(0, 3) as f64 && y < 60 {
+                y += 1;
+            }
+        }
+        assert_eq!(rng.0, replay.0, "one Next(3) per visited row");
+        // F7: noSurface alone (no worldIsInfected) -> full rockLayer, not half.
+        let (_, rng_ns) = mk(MicroSeedFlags::from(MicroSeedFlags::NO_SURFACE));
+        let mut replay = super::super::Rng(0xA11CE);
+        for _x in 0..8 {
+            let mut y = 0i32;
+            while (y as f64) < 40.0 + replay.range(0, 3) as f64 && y < 60 {
+                y += 1;
+            }
+        }
+        assert_eq!(rng_ns.0, replay.0, "noSurface alone keeps the full rockLayer");
+        // Both flags -> rockLayer/2.
+        let (_, rng_pair) = mk(MicroSeedFlags::from(
+            MicroSeedFlags::NO_SURFACE
+                | MicroSeedFlags::WORLD_IS_INFECTED
+                | MicroSeedFlags::NO_INFECTION,
+        ));
+        let mut replay = super::super::Rng(0xA11CE);
+        for _x in 0..8 {
+            let mut y = 0i32;
+            while (y as f64) < 20.0 + replay.range(0, 3) as f64 && y < 60 {
+                y += 1;
+            }
+        }
+        assert_eq!(rng_pair.0, replay.0, "the pair halves the noSurface band");
+    }
+
+    /// F4 (`WorldGen.cs:2512-2590`): the 23/199/109 arms re-skin their 7×7
+    /// `53` neighbours to 112/234/116 (23 was wrongly 234), and the band is
+    /// drawn per row.
+    #[test]
+    fn f4_desert_neighbours_are_112_234_116() {
+        let mut w = World::new("t".into(), 24, 20);
+        w.world_surface = 8.0;
+        put(&mut w, 5, 4, 23, 0, true);
+        put(&mut w, 7, 4, 53, 0, true);
+        put(&mut w, 14, 4, 199, 0, true);
+        put(&mut w, 16, 4, 53, 0, true);
+        put(&mut w, 20, 4, 109, 0, true);
+        put(&mut w, 22, 4, 53, 0, true);
+        let mut rng = super::super::Rng(0xD35E47);
+        surface_is_desert(&mut w, &mut rng, 8.0, MicroSeedFlags::none(), 0);
+        assert_eq!(w.tile(5, 4).unwrap().kind, 112, "corrupt grass -> 112");
+        assert_eq!(w.tile(7, 4).unwrap().kind, 112, "23 neighbour -> 112 (not 234)");
+        assert_eq!(w.tile(14, 4).unwrap().kind, 234, "crimson grass -> 234");
+        assert_eq!(w.tile(16, 4).unwrap().kind, 234, "199 neighbour -> 234");
+        assert_eq!(w.tile(20, 4).unwrap().kind, 116, "hardened-sand arm -> 116");
+        assert_eq!(w.tile(22, 4).unwrap().kind, 116, "109 neighbour -> 116");
+        let mut replay = super::super::Rng(0xD35E47);
+        for _x in 0..24 {
+            let mut y = 0i32;
+            while (y as f64) < 8.0 + replay.range(0, 3) as f64 && y < 20 {
+                y += 1;
+            }
+        }
+        assert_eq!(rng.0, replay.0, "one Next(3) per visited row");
+    }
+
+    /// F5 (`WorldGen.cs:2287-2353`): the per-column SolidTile3/fence state
+    /// machine — the seven-row sand skin and the wall-63 clear after the
+    /// first solid.
+    #[test]
+    fn f5_desert_finish_skins_sand_and_clears_cloud_wall() {
+        let mut w = World::new("t".into(), 30, 40);
+        w.world_surface = 20.0;
+        w.rock_layer = 25.0;
+        for y in 8..=20 {
+            put(&mut w, 10, y, 1, 0, true);
+        }
+        put(&mut w, 10, 9, 397, 0, true); // under a solid row -> skins to 53
+        if let Some(t) = w.tile_mut(10, 12) {
+            t.wall = 63;
+        }
+        surface_is_desert_finish(&mut w, &mut super::super::Rng(1), MicroSeedFlags::none());
+        assert_eq!(w.tile(10, 9).unwrap().kind, 53, "397 sand skin -> 53");
+        assert_eq!(w.tile(10, 12).unwrap().wall, 2, "cloud wall 63 -> 2");
+    }
+
+    /// F6 (`WorldGen.cs:11216-11223`): the drunk half-split uses the SECOND
+    /// Reset draw (`crimsonLeft`), not the first (`jungleHut`).
+    #[test]
+    fn f6_crimson_left_is_the_second_reset_draw() {
+        let mut distinguished = false;
+        for seed in 1..=20u64 {
+            // The correct read: jungleHut Next(5), then crimsonLeft Next(2).
+            let mut reset = super::super::Rng(seed);
+            let _jungle_hut = reset.range(0, 5);
+            let second = reset.range(0, 2) == 1;
+            // The old, wrong read: crimsonLeft as the first draw.
+            let mut first_rng = super::super::Rng(seed);
+            let first = first_rng.range(0, 2) == 1;
+            distinguished |= first != second;
+
+            let mut w = World::new("t".into(), 10, 20);
+            w.world_surface = 5.0;
+            w.rock_layer = 12.0;
+            put(&mut w, 1, 12, 1, 0, true); // left half
+            put(&mut w, 8, 12, 1, 0, true); // right half
+            let opts = GenOptions {
+                width: 10,
+                height: 20,
+                seed,
+                flags: SeedFlags::from(SeedFlags::DRUNK),
+                crimson: false,
+                ..Default::default()
+            };
+            let mut rng = super::super::Rng(seed);
+            world_is_infected(&mut w, &mut rng, MicroSeedFlags::none(), &opts);
+            let expect_left = crate::spread::convert_tile(1, second).unwrap();
+            let expect_right = crate::spread::convert_tile(1, !second).unwrap();
+            assert_eq!(w.tile(1, 12).unwrap().kind, expect_left, "seed {seed} left");
+            assert_eq!(w.tile(8, 12).unwrap().kind, expect_right, "seed {seed} right");
+        }
+        assert!(
+            distinguished,
+            "some seed must distinguish the first and second Reset draws"
+        );
     }
 }

@@ -319,12 +319,14 @@ pub(crate) fn draw_tile_outlines(
         let tx = state.smart_cursor_x;
         let ty = state.smart_cursor_y;
         // `Lighting.GetColor(Main.SmartCursorX, Main.SmartCursorY)` (`:46625`)
-        // as XNA bytes — the tile pass's `cell_bytes` convention.
+        // as XNA bytes — `GetColor` multiplies by `GlobalBrightness`
+        // before the `* 255` trunc (`Lighting.cs:224-239`).
         let cell = light.get(tx, ty);
+        let num = tr_core::lighting::GLOBAL_BRIGHTNESS * 255.0;
         let cell_bytes = [
-            (cell[0] * 255.0).min(255.0) as u8,
-            (cell[1] * 255.0).min(255.0) as u8,
-            (cell[2] * 255.0).min(255.0) as u8,
+            (cell[0] * num).min(255.0) as u8,
+            (cell[1] * num).min(255.0) as u8,
+            (cell[2] * num).min(255.0) as u8,
         ];
         // `TextureAssets.MagicPixel` is a 1x1 white texture (`:46626`'s
         // `Rectangle(0, 0, 1, 1)`); the renderer's `white_uv()` is its
@@ -433,12 +435,13 @@ pub(crate) fn draw_tile_outlines(
         }
         // `Lighting.GetColor(x, y)` (`TileDrawing.cs:871`) as XNA bytes —
         // the `cell_bytes` convention (`tiles.rs:725-730`), the RAW light
-        // (the outline gate runs before the actuation ghost).
+        // with `GlobalBrightness` (`Lighting.cs:224-239`) before the trunc.
         let cell = light.get(x, y);
+        let num = tr_core::lighting::GLOBAL_BRIGHTNESS * 255.0;
         let cell_bytes = [
-            (cell[0] * 255.0).min(255.0) as u8,
-            (cell[1] * 255.0).min(255.0) as u8,
-            (cell[2] * 255.0).min(255.0) as u8,
+            (cell[0] * num).min(255.0) as u8,
+            (cell[1] * num).min(255.0) as u8,
+            (cell[2] * num).min(255.0) as u8,
         ];
         // The glow result is discarded here (the outline pass draws none), so
         // the disco/tile-frame inputs are the neutral/first-frame values.

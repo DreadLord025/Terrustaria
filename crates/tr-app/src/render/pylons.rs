@@ -641,15 +641,12 @@ pub(crate) fn draw_pylons_trophies_void(
             ((uv[3] - uv[1]) * r.atlas_size.1 as f32).round(),
         ])
     };
-    let Some(pylon_sheet) = sheet_px("Extra_181") else {
-        return 0;
-    };
-    let Some(trophy_sheet) = sheet_px("Extra_198") else {
-        return 0;
-    };
-    let Some(lens_sheet) = sheet_px("Projectile_734") else {
-        return 0;
-    };
+    // R-39: one missing sheet must not disable the other two families; the
+    // fallback sizes keep the scan running and the missing sheet's UV lookup
+    // drops only its own sprites.
+    let pylon_sheet = sheet_px("Extra_181").unwrap_or([54.0 * 14.0, 62.0 * 8.0]);
+    let trophy_sheet = sheet_px("Extra_198").unwrap_or([54.0, 70.0 * 28.0]);
+    let lens_sheet = sheet_px("Projectile_734").unwrap_or([40.0, 40.0 * 8.0]);
     let sizes = FrameSizes {
         pylon: [
             (pylon_sheet[0] as u32 / 14) as f32,
@@ -658,13 +655,23 @@ pub(crate) fn draw_pylons_trophies_void(
         trophy: [trophy_sheet[0], (trophy_sheet[1] as u32 / 28) as f32],
         lens: [lens_sheet[0], (lens_sheet[1] as u32 / 8) as f32],
     };
-    let half = screen * 0.5 / zoom;
-    let min = camera - half;
-    let max = camera + half;
-    let x0 = ((min.x / TILE_PX).floor() as i32 - 1).clamp(0, world.width - 1);
-    let x1 = ((max.x / TILE_PX).ceil() as i32 + 1).clamp(0, world.width - 1);
-    let y0 = ((min.y / TILE_PX).floor() as i32 - 1).clamp(0, world.height - 1);
-    let y1 = ((max.y / TILE_PX).ceil() as i32 + 1).clamp(0, world.height - 1);
+    // R-35(a): `GetScreenDrawArea` + the Draw loop's padding
+    // (`TileDrawing.cs:504-506`/`:6549-6573`).
+    let area_rect = crate::render::tile_pass::get_screen_draw_area(
+        true,
+        [camera.x, camera.y],
+        [screen.x / zoom, screen.y / zoom],
+        192,
+        world.width as i32,
+        world.height as i32,
+        false,
+        false,
+    );
+    let (lx0, lx1, ly0, ly1) = crate::render::tile_pass::draw_loop_bounds(&area_rect);
+    let x0 = lx0.clamp(0, world.width - 1);
+    let x1 = (lx1 - 1).clamp(0, world.width - 1);
+    let y0 = ly0.clamp(0, world.height - 1);
+    let y1 = (ly1 - 1).clamp(0, world.height - 1);
 
     let mut sprites = Vec::new();
     for ty in y0..=y1 {

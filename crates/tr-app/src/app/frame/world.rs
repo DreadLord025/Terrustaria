@@ -716,13 +716,11 @@ impl App {
     }
 
     /// `DoUpdate_AnimateWaterfalls` (`Main.cs:19545-19566`): the pre-gate
-    /// Animate cluster — it ticks while paused.
-    fn waterfalls_phase(&mut self, dt: f32, screen: Vec2) {
-    // `DoUpdate_AnimateWaterfalls` (`Main.cs:19545-19566`): the
-    // `WaterfallManager.UpdateFrame`/`FindWaterfalls` pass — the
-    // pre-gate Animate cluster (`:17146`), so it ticks while paused.
+    /// Animate cluster — it ticks while paused. E6-12: only
+    /// `WaterfallManager.UpdateFrame` here; the scan moved to the draw half.
+    fn waterfalls_phase(&mut self, dt: f32) {
     self.phase("waterfalls");
-    self.update_waterfalls(dt, screen);
+    self.update_waterfalls(dt);
     }
 
     /// `Main.AnimateTiles` (`Main.cs:17150`, body `:18516-19304`): the
@@ -766,10 +764,16 @@ impl App {
                     // (`Main.cs:17218`): the style-change flash decay, ahead
                     // of the `Rain.MakeRain` slot (`:17220`).
                     self.update_bg_flash_values();
+                    self.phase("rain");
+                    // E3-12: `Main.cs:17220-17223` runs `Rain.MakeRain` BEFORE
+                    // the dayRate `UpdateWeather` loop (`:17228-17231`), whose
+                    // wind walk moves `windSpeedCurrent` (`:58830-58850`). The
+                    // rain tick therefore spawns against the PRE-tick wind; the
+                    // drop velocity is baked at spawn (`Rain.cs:91-99`), so the
+                    // shared-tick move stays a per-frame order swap only.
+                    self.update_rain(dt, screen);
                     self.phase("weather");
                     crate::world_sim::weather::update_world_tick(self, dt);
-                    self.phase("rain");
-                    self.update_rain(dt, screen);
                     // S1-B-3 Phase 2 (decision #5): `scene_state` moved out of
                     // this pause-gated block — `Main.SceneState.Update` sits in
                     // `DoUpdateInWorld_Inner`'s step-gated tail (`Main.cs:17816`),
@@ -1269,6 +1273,9 @@ impl App {
     let mut gfx = std::mem::take(&mut self.gfx_quality);
     gfx.apply(self);
     self.gfx_quality = gfx;
+    // E6-11: `Main.gfxQuality` feeds the waterfall scan/draw budgets
+    // (`WaterfallManager.cs:116-117`/`:952`).
+    self.waterfall.set_gfx_quality(self.gfx_quality.quality);
     }
 
     /// `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`): the four
@@ -1295,7 +1302,7 @@ impl App {
             self.items_phase(dt);
             self.dust_phase(dt);
         }
-        self.waterfalls_phase(dt, screen);
+        self.waterfalls_phase(dt);
         // `Main.AnimateTiles` (`Main.cs:17150`) — the pre-gate Animate
         // cluster, right after `DoUpdate_AnimateWalls` (`:17149`); the
         // waterfall pass above stands in for the walls animator's slot.
@@ -1341,12 +1348,12 @@ impl App {
     }
 
     /// The draw-half pre-snapshot spine (S1-B-8 phase 2): the drawn-flag,
-    /// the net cluster and the two `update_camera_at_draw` walks (the C#'s
-    /// named steps between the world branch and the draw region). The pure
-    /// field snapshots between them stay inline in the orchestrator — they
-    /// are the draw region's borrow scaffolding, consumed below; the spine's
-    /// statements are state-disjoint from them, so the consolidation is a
-    /// no-op (the screenshot pairs prove it).
+    /// the net cluster and the single draw-time camera walk (the C#'s named
+    /// steps between the world branch and the draw region, `Main.cs:61832`).
+    /// The pure field snapshots between them stay inline in the orchestrator —
+    /// they are the draw region's borrow scaffolding, consumed below; the
+    /// spine's statements are state-disjoint from them, so the consolidation
+    /// is a no-op (the screenshot pairs prove it).
     pub(super) fn draw_half_pre_snapshots(&mut self, dt: f32) {
     // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:62478`) sits at
     // the END of `DoDraw`, AFTER the draw passes — not at the draw-half head.
@@ -1365,20 +1372,27 @@ impl App {
     self.net_interp_tick(dt);
     // `Main.DrawBG`: advance the surface-background cross-fade once per drawn
     // frame, exactly where the original runs it (inside the draw pass).
+    // E6-12: sample the C# find flag before DrawBG decrements the counter.
+    let waterfall_forced = self.bg_instant == 10;
     self.update_bg_visibility();
             // `Main.DoDraw_UpdateCameraPosition` (`Main.cs:62590-62649`, S1-B-4):
             // the camera snaps/lerps/clamps at DRAW time, ahead of every read
             // this frame's render makes of it — the update half above kept the
             // previous frame's position (the C#'s update reads it too).
+            // E6-7: the C# calls it ONCE (`Main.cs:61832`); the old duplicate
+            // pair doubled the lerp/decay rate.
             let mut camera_state = std::mem::take(&mut self.camera_state);
             crate::world_sim::camera::update_camera_at_draw(self, &mut camera_state);
             self.camera_state = camera_state;
-            // `Main.DoDraw_UpdateCameraPosition` (`Main.cs:62590-62649`, S1-B-4):
-            // the camera snaps/lerps/clamps at DRAW time, ahead of every read
-            // this frame's render makes of it.
-            let mut camera_state = std::mem::take(&mut self.camera_state);
-            crate::world_sim::camera::update_camera_at_draw(self, &mut camera_state);
-            self.camera_state = camera_state;
+            // `Main.cs:61841`: `FindWaterfalls(instantBGTransitionCounter ==
+            // 10)` right after the draw-time camera update (E6-12 — the scan
+            // now runs once per drawn frame, not on the 60 Hz accumulator).
+            let (sw, sh) = self.screen_size();
+            crate::world_sim::liquids::find_waterfalls_at_draw(
+                self,
+                glam::Vec2::new(sw, sh),
+                waterfall_forced,
+            );
             // `ChildSafety.Disabled = GoreVisualsAllowed` (`Main.cs:4101`,
             // `:4349`): the gate follows the same live settings copy the cursor
             // tint reads — synced before the chest reads below pin `&mut self`

@@ -822,6 +822,22 @@ pub(crate) fn bunny_burst(
     ctx: &SpawnCtx,
     world: &World,
 ) {
+    bunny_burst_dust(p, rng, dust, ctx, world);
+    // `:28308` — the gore argument draw.
+    let _ = rng.next_range(61, 64);
+}
+
+/// The 10 smoke puffs + 5 ember pairs of the tick-3 burst (the `:28290-28305`
+/// bodies only). Split out so the LIVE arm can emit them at the C# point —
+/// inside the AI tick, after the gravity/rotation writes and before the gore
+/// draws — without double-consuming the `Next(61,64)`.
+pub(crate) fn bunny_burst_dust(
+    p: &TrailSlot,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
     // `:28290-28295` — the 10 smoke puffs.
     for _ in 0..10 {
         let idx = dust.new_dust(
@@ -850,8 +866,6 @@ pub(crate) fn bunny_burst(
         d.velocity *= 2.0;
         d.velocity += p.vel * 0.3;
     }
-    // `:28308` — the gore argument draw.
-    let _ = rng.next_range(61, 64);
 }
 
 // ---------------------------------------------------------------------------

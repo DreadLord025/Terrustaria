@@ -265,10 +265,13 @@ pub(crate) fn draw_wires(
     let half = screen * 0.5 / zoom;
     let min = camera - half;
     let max = camera + half;
-    let x0 = ((min.x / TILE_PX).floor() as i32 - 1).clamp(0, world.width - 1);
-    let x1 = ((max.x / TILE_PX).ceil() as i32 + 1).clamp(0, world.width - 1);
-    let y0 = ((min.y / TILE_PX).floor() as i32 - 1).clamp(0, world.height - 1);
-    let y1 = ((max.y / TILE_PX).ceil() as i32 + 1).clamp(0, world.height - 1);
+    // `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6554-6557`): the C#
+    // `(int)` truncation, `-1` on the first index and `+2` X / `+5` Y on the
+    // last — the extra rows are where the 423 sensors (82x162 rect) reach in.
+    let x0 = ((min.x / TILE_PX - 1.0) as i32).clamp(0, world.width - 1);
+    let x1 = ((max.x / TILE_PX) as i32 + 2).clamp(0, world.width - 1);
+    let y0 = ((min.y / TILE_PX - 1.0) as i32).clamp(0, world.height - 1);
+    let y1 = ((max.y / TILE_PX) as i32 + 5).clamp(0, world.height - 1);
 
     // `Main.cs:58224-58229`: `flag = !HideWires` gates the wire colours;
     // `num` halves the actuator plate while the rod is held.

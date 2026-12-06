@@ -1738,9 +1738,16 @@ fn get_liquid_change_type(liquid_type: u8, other_liquid_type: u8) -> TileChangeT
 /// branch re-types the row's liquid cells left and right of the merge
 /// point (the `x` cell is written by both walks, as in the C#).
 fn liquid_overwrite_strip(world: &mut World, x: i32, y: i32, liquid_type: i32) {
-    // `liquidType(int)`'s bit math (`Tile.cs`) keeps exactly the two low
-    // bits — the C#'s `-1` default lands on the shimmer code.
-    let code = (liquid_type & 3) as u8;
+    // `Tile.liquidType(int)` (`Tile.cs:216-233`) switches over 0..=3 with NO
+    // `default` arm: any other value — including `CreateLiquidMergeTile`'s
+    // `-1` (`Liquid.cs:1331`) — is a NO-OP, it does not wrap to the shimmer
+    // code. (The `-1` arm is unreachable: `get_liquid_merge_types` only
+    // yields 56/229/230/659, but the refusal stays faithful rather than
+    // masking the low bits — C1-3.)
+    let code = match liquid_type {
+        0..=3 => liquid_type as u8,
+        _ => return,
+    };
     let mut n = x;
     while n >= 0 && world.tile(n, y).is_some_and(|t| t.liquid > 0) {
         let idx = world.index(n, y);
@@ -6105,6 +6112,37 @@ mod cworld_p1_liquid_tests {
         assert!(sys.gen_shimmer_position.is_none(), "no gen shimmer position");
         assert!(sys.gen_dungeon.is_none(), "no gen dungeon context");
         assert_eq!(sys.gen_water_line, sys.height, "the load pins waterLine");
+    }
+
+    /// C1-3 — `LiquidOverwriteStrip` rides `Tile.liquidType(int)`, whose
+    /// switch has NO default (`Tile.cs:216-233`): an out-of-range code (the
+    /// `CreateLiquidMergeTile` -1) is a no-op and must NOT wrap to shimmer.
+    #[test]
+    fn c1_3_the_overwrite_strip_refuses_an_out_of_range_code() {
+        let mut w = World::new("strip".into(), 21, 23);
+        for x in 9..12 {
+            let i = w.index(x, 10);
+            w.tiles[i].liquid = 255;
+            w.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Water);
+        }
+        // -1: no-op (the C# switch's unported default).
+        liquid_overwrite_strip(&mut w, 10, 10, -1);
+        for x in 9..12 {
+            assert_eq!(
+                w.tiles[w.index(x, 10)].liquid_kind(),
+                crate::tile::LiquidKind::Water,
+                "the -1 code leaves the row's kind untouched"
+            );
+        }
+        // 2 = honey (the switch's case 2).
+        liquid_overwrite_strip(&mut w, 10, 10, 2);
+        for x in 9..12 {
+            assert_eq!(
+                w.tiles[w.index(x, 10)].liquid_kind(),
+                crate::tile::LiquidKind::Honey,
+                "a valid code lands on the row"
+            );
+        }
     }
 }
 

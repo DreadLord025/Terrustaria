@@ -328,10 +328,11 @@ const MOON_LORD_NET_ID: i32 = 398;
 
 /// The portrait backdrop pick (`NPCPortraitInfoElement.ProvideUIElement`,
 /// `NPCPortraitInfoElement.cs:36-84`): the first PREFERENCE-matched provider
-/// with a background image wins the image (`:43-57`); failing that the first
-/// provider with one in entry order (`:58-70`). The portrait COLOR is the
-/// LAST provider (in entry order) that carries a `GetBackgroundColor`,
-/// regardless of which image won (`:71-75`) — White when none does.
+/// with a background image wins the image (`:43-57`); failing that the LAST
+/// provider with one in entry order (`:58-70`, no null guard, so every one
+/// overwrites). The portrait COLOR is the LAST provider (in entry order)
+/// that carries a `GetBackgroundColor`, regardless of which image won
+/// (`:71-75`) — White when none does.
 /// Returns `(sheet_name, tint)`; `None` when the entry draws no backdrop
 /// (the `Slot_Back` alone, the pre-remainder state).
 ///
@@ -367,13 +368,15 @@ pub fn portrait_backdrop(net_id: i32) -> Option<(&'static str, [u8; 4])> {
         }
     }
     let matched_won = image.is_some();
-    // Pass 2: every provider in entry order — the first image when no
-    // matched one won (`:67-70`), and the LAST background color (`:71-75`).
+    // Pass 2: every provider in entry order — the LAST image when no
+    // matched one won (`:67-70`, the assignment has no `== null` guard, so
+    // every provider overwrites), and the LAST background color
+    // (`:71-75`).
     let mut color: Option<[u8; 4]> = None;
     for t in tags {
         let def = &crate::bestiary_tags::TAGS[t.tag as usize];
         if let Some(bg) = def.bg {
-            if !matched_won && image.is_none() {
+            if !matched_won {
                 image = Some(bg);
             }
             if let Some(c) = def.bg_color {
@@ -383,12 +386,30 @@ pub fn portrait_backdrop(net_id: i32) -> Option<(&'static str, [u8; 4])> {
     }
     // The Moon Lord's own provider (appended last, `:639`): MapBG1 + Black.
     if net_id == MOON_LORD_NET_ID {
-        if !matched_won && image.is_none() {
+        if !matched_won {
             image = Some("MapBG1");
         }
         color = Some([0, 0, 0, 255]); // `GetBackgroundColor` = Color.Black
     }
     image.map(|sheet| (sheet, color.unwrap_or([255, 255, 255, 255])))
+}
+
+/// `NPCPortraitInfoElement.cs:35-84`: `bool flag = info.UnlockState >
+/// NotKnownAtAll_0;` guards the WHOLE backdrop/overlay construction. At tier
+/// 0 the portrait element is built with a null background and an empty
+/// overlay list (`:85`), so only `UIBestiaryEntryIcon`'s `Icon_Locked` draws
+/// inside the bare `Slot_Back`. Returns `(backdrop, overlays)`.
+fn portrait_decorations(
+    net_id: i32,
+    state: UnlockState,
+) -> (
+    Option<(&'static str, [u8; 4])>,
+    Vec<(&'static str, Option<[u8; 4]>)>,
+) {
+    if !state.known() {
+        return (None, Vec::new());
+    }
+    (portrait_backdrop(net_id), portrait_overlays(net_id))
 }
 
 /// `UIBestiaryEntryIcon`'s hover gate (`UIBestiaryEntryIcon.cs:38`, `:52`):
@@ -1098,23 +1119,59 @@ pub fn drop_rate_text(state: UnlockState, rate: f32, stack_min: i32, stack_max: 
     }
 }
 
+/// `ModifyEntriesThatNeedIt_NameOverride` + the Moon Lord inline override
+/// (`BestiaryDatabaseNPCsPopulator.cs:638-648`, `:640-642`): the four entries
+/// whose NamePlate AND icon use a non-`NPCName.*` language key. The key is
+/// resolved with `Language.GetTextValue` (`UnlockableNPCEntryIcon.cs:209-220`,
+/// `NamePlateInfoElement.cs:19-31`), so the override is used for the card
+/// hover, the Nameplate row and the search string alike.
+const NAME_OVERRIDES: &[(i32, &str)] = &[
+    (398, "Enemies.MoonLord"),
+    (637, "Friends.TownCat"),
+    (638, "Friends.TownDog"),
+    (656, "Friends.TownBunny"),
+];
+
 /// `UIBestiaryEntryIcon.GetHoverText` → `UnlockableNPCEntryIcon.GetHoverText`
 /// (`UIBestiaryEntryIcon.cs:69-72`, `UnlockableNPCEntryIcon.cs:209-221`):
-/// `Lang.GetNPCNameValue(netID)` once the entry is known, "???" while it is
-/// not — the card hover's `MouseText` (`UIBestiaryEntryButton.cs:142-148`).
+/// `Lang.GetNPCNameValue(netID)` (or the populator's name override) once the
+/// entry is known, "???" while it is not — the card hover's `MouseText`
+/// (`UIBestiaryEntryButton.cs:142-148`).
 pub fn entry_hover_text(entry: &crate::bestiary::BestiaryEntryDef, state: UnlockState) -> String {
     if !state.known() {
         return "???".to_string();
     }
+    if let Some((_, key)) = NAME_OVERRIDES.iter().find(|(net, _)| *net == entry.net_id) {
+        return crate::lang::text(key);
+    }
     crate::lang::npc_name_or(entry.net_id, entry.name)
 }
 
+/// `Lang.GetNPCName(netID)`'s `NPCName.<Const>` tail — the `NPCID` constant
+/// spelling (`NPCID.Search.GetName`, `Lang.cs:180-191`/`:474-553`), NOT the
+/// (possibly remapped) bestiary credit. The generated `lang_tables::NPC_ID`
+/// carries the same const rows, including the negative slime aliases.
+fn npc_const_name(net_id: i32) -> Option<&'static str> {
+    crate::lang_tables::NPC_ID
+        .iter()
+        .find(|(net, _)| *net == net_id)
+        .map(|(_, name)| *name)
+}
+
+/// The flavor-text language key (`BestiaryEntry.cs:46`, also `:69`/`:92`):
+/// the NPC's **const name**, not the (possibly remapped) bestiary credit.
+fn flavor_text_key(entry: &crate::bestiary::BestiaryEntryDef) -> String {
+    let const_name = npc_const_name(entry.net_id).unwrap_or(entry.credit_id);
+    format!("Bestiary_FlavorText.npc_{const_name}")
+}
+
 /// `BestiaryEntry.CommonEnemy`'s flavor-text key
-/// (`BestiaryEntry.cs:46-50`): `"Bestiary_FlavorText.npc_" +
+/// (`BestiaryEntry.cs:46-50`, also `:69`/`:92`): `"Bestiary_FlavorText.npc_" +
 /// Lang.GetNPCName(netID).Key.Replace("NPCName.", "")`, added only when
-/// `Language.Exists` — the port's credit id IS the `NPCName.<Const>` tail
-/// (`ContentSamples.cs:862-873`). `FlavorTextBestiaryInfoElement` shows it
-/// from tier 2 (`FlavorTextBestiaryInfoElement.cs:20-23`).
+/// `Language.Exists` — the key rides the NPC **const name**, not the
+/// (possibly remapped) bestiary credit (`ContentSamples.cs:862-873`).
+/// `FlavorTextBestiaryInfoElement` shows it from tier 2
+/// (`FlavorTextBestiaryInfoElement.cs:20-23`).
 ///
 /// The biome-flavor fallback (`TryGivingEntryFlavorTextIfItIsMissing`,
 /// `BestiaryDatabaseNPCsPopulator.cs:773-800`, run at `:637`): entries whose
@@ -1128,7 +1185,7 @@ pub fn flavor_text(entry: &crate::bestiary::BestiaryEntryDef, state: UnlockState
     if state < UnlockState::CanShowStats {
         return None;
     }
-    let key = format!("Bestiary_FlavorText.npc_{}", entry.credit_id);
+    let key = flavor_text_key(entry);
     if crate::lang::exists(&key) {
         return Some(crate::lang::text(&key));
     }
@@ -1436,6 +1493,21 @@ fn draw_card(
         push_whole(r, lookups, &locked, dst, [0.15; 4]);
     }
     r.pop_clip();
+    // The display index (`UIBestiaryEntryButton.cs:61-70`): appended to the
+    // OUTER element after the inner container, i.e. BEFORE `_bordersOverlay`
+    // (`:77-84`) and `_borders` (`:85-92`) — vanilla draws the 60%-white
+    // overlay over the semi-transparent number. `TryGettingDisplayIndex` ->
+    // `NPCNetIdBestiaryInfoElement.BestiaryDisplayIndex`; `UIText.DrawSelf`
+    // lifts by `2*textScale` (`UIText.cs:126-139`, K6-16).
+    text::hud_text(
+        r,
+        lookups,
+        cell[0] + 10.0,
+        cell[1] + 10.0 - 2.0 * 0.9,
+        0.9,
+        [1.0; 4],
+        &format!("{}", crate::bestiary_filter::sorting_id(entry.net_id)),
+    );
     // The outer border layers: the 70x70 sheets centred in the 72 px cell
     // (`HAlign/VAlign 0.5` on the outer element). The layer ORDER is the
     // MouseOver/MouseOut swap (`entry_button_border_layers`).
@@ -1454,18 +1526,6 @@ fn draw_card(
             push_whole(r, lookups, &sel, centred, [1.0; 4]);
         }
     }
-    // The display index (`:58-70` — `TryGettingDisplayIndex` →
-    // `NPCNetIdBestiaryInfoElement.BestiaryDisplayIndex`). `UIText.DrawSelf`
-    // lifts by `2*textScale` (`UIText.cs:126-139`, K6-16).
-    text::hud_text(
-        r,
-        lookups,
-        cell[0] + 10.0,
-        cell[1] + 10.0 - 2.0 * 0.9,
-        0.9,
-        [1.0; 4],
-        &format!("{}", crate::bestiary_filter::sorting_id(entry.net_id)),
-    );
 }
 
 /// The entry's own bestiary NPC sheet, resolved through
@@ -3743,8 +3803,12 @@ fn stats_group_rows(
     expert: bool,
 ) -> Vec<(InfoRow, f32)> {
     let mut g = Vec::new();
-    if let Some(count) = kill_counter_text(kills) {
-        g.push((InfoRow::KillCounter(count), 30.0));
+    // `BestiaryDatabaseNPCsPopulator.cs:643-645`: 664 and 687 had their
+    // `NPCKillCounterInfoElement` removed, so no kill row even with a kill.
+    if !crate::bestiary::hides_kill_counter(entry.net_id) {
+        if let Some(count) = kill_counter_text(kills) {
+            g.push((InfoRow::KillCounter(count), 30.0));
+        }
     }
     if state.known() && crate::bestiary::entry_has_stats(entry) {
         let stats = crate::bestiary::bestiary_stats(entry, expert);
@@ -4018,10 +4082,14 @@ fn draw_info_row(
             // draws the texture into the element's FULL rect (`UIImage.cs:
             // 82-85`), so `push_whole` is the faithful form (K6-24's
             // "uniform scale" reading does not hold against the source).
-            let portrait_color = portrait_backdrop(entry.net_id)
+            // `:35-84`: tier 0 builds neither the backdrop nor the overlays
+            // (the whole block is inside `if (flag)`), so a locked entry
+            // shows only `Slot_Back` + `Icon_Locked`.
+            let (backdrop, overlays) = portrait_decorations(entry.net_id, state);
+            let portrait_color = backdrop
                 .map(|(_, tint)| tint)
                 .unwrap_or([255, 255, 255, 255]);
-            if let Some((sheet_name, tint)) = portrait_backdrop(entry.net_id) {
+            if let Some((sheet_name, tint)) = backdrop {
                 if let Some(sheet) = lookups.map_bg_sheet(sheet_name) {
                     push_whole(r, lookups, sheet, inner, super::color::tint(tint));
                 }
@@ -4031,7 +4099,7 @@ fn draw_info_row(
             // same inner box, its own color or the White/portraitColor Lerp
             // (`:53`), in the DisplayPriority order (`:82-83`). They draw
             // BETWEEN the backdrop and the icon (`:56` appends the icon last).
-            for (sheet_name, overlay_color) in portrait_overlays(entry.net_id) {
+            for (sheet_name, overlay_color) in overlays {
                 if let Some(sheet) = lookups.map_bg_sheet(sheet_name) {
                     let tint = npc_portrait_overlay_color(overlay_color, portrait_color);
                     push_whole(r, lookups, sheet, inner, super::color::tint(tint));
@@ -4088,10 +4156,11 @@ fn draw_info_row(
         InfoRow::Stats => {
             let stats = crate::bestiary::bestiary_stats(entry, expert);
             // `NPCStatsReportInfoElement.cs:124-128`: at/above tier 2 the real
-            // values, below it "???". (The Torch God 664's `HideStats` is not
-            // reachable: 664 is not in `ENTRIES` — the port ships no Torch God
-            // kind. Re-add the mask with its entry.)
-            let known = state >= UnlockState::CanShowStats;
+            // values, below it "???". The Torch God 664's `HideStats` forces
+            // "???" even at tier 4
+            // (`BestiaryDatabaseNPCsPopulator.cs:669-675`).
+            let known = state >= UnlockState::CanShowStats
+                && !crate::bestiary::hides_stats(entry.net_id);
             draw_stats_block(r, lookups, [tx, ty], content[2], &stats, known, screen, mouse);
         }
         InfoRow::KillCounter(count) => {
@@ -4921,9 +4990,9 @@ mod tests {
 
     #[test]
     fn every_bestiary_sheet_slot_opens_its_page_without_panicking() {
-        // §15: the 174-entry loop over `BESTIARY_NPC_SHEET_IDS` — one open
+        // §15: the 441-entry loop over `BESTIARY_NPC_SHEET_IDS` — one open
         // page per row of the runtime table. The Solar Selenian arm used to
-        // read `bestiary_npc_sheets[174]`, one past the 174-entry table
+        // read `bestiary_npc_sheets[174]`, one past the then-174-entry table
         // (`assets.rs`'s `[u16; 174]`), and panicked the page; every arm now
         // derives its sheet from the entry's own vanilla `net_id` through
         // `Lookups::bestiary_sheet_index` (the helper at `assets.rs:1512`).
@@ -5490,6 +5559,131 @@ mod tests {
     }
 
     #[test]
+    fn w5_name_overrides_cover_the_moon_lord_and_the_town_pets() {
+        // `ModifyEntriesThatNeedIt_NameOverride` + the Moon Lord inline
+        // override (`BestiaryDatabaseNPCsPopulator.cs:638-648`): the four
+        // entries use `Language.GetText(key)` for BOTH the Nameplate and the
+        // icon hover (`UnlockableNPCEntryIcon.cs:209-220`).
+        let _guard = crate::lang::test_lock().lock().unwrap();
+        for (net, key) in [
+            (398, "Enemies.MoonLord"),
+            (637, "Friends.TownCat"),
+            (638, "Friends.TownDog"),
+            (656, "Friends.TownBunny"),
+        ] {
+            let entry = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net)
+                .unwrap_or_else(|| panic!("net {net} has no bestiary entry"));
+            assert_eq!(
+                entry_hover_text(entry, UnlockState::CanShowPortraitOnly),
+                crate::lang::text(key),
+                "net {net} uses the override key"
+            );
+        }
+    }
+
+    #[test]
+    fn w5_flavor_key_uses_the_npc_const_name_not_the_credit() {
+        // `BestiaryEntry.cs:46` (`:69`/`:92` for town/critter):
+        // `"Bestiary_FlavorText.npc_" + Lang.GetNPCName(netID).Key...`, i.e.
+        // the NPCID const spelling, not the remapped bestiary credit.
+        let lost = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 195)
+            .expect("the Lost Girl row");
+        assert_eq!(lost.credit_id, "Nymph");
+        assert_eq!(npc_const_name(195), Some("LostGirl"));
+        assert_eq!(flavor_text_key(lost), "Bestiary_FlavorText.npc_LostGirl");
+
+        let lihzahrd = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 198)
+            .expect("the Lihzahrd row");
+        assert_eq!(lihzahrd.credit_id, "LihzahrdCrawler");
+        assert_eq!(npc_const_name(198), Some("Lihzahrd"));
+        assert_eq!(
+            flavor_text_key(lihzahrd),
+            "Bestiary_FlavorText.npc_Lihzahrd"
+        );
+    }
+
+    #[test]
+    fn w5_the_portrait_fallback_takes_the_last_image_and_tier_zero_draws_none() {
+        // F2 — `NPCPortraitInfoElement.cs:58-70`: the fallback loop has no
+        // `== null` guard, so the LAST image provider wins. 122's tags are
+        // NightTime (MapBG1) then TheHallow (MapBG8).
+        assert_eq!(portrait_backdrop(122).expect("backdrop").0, "MapBG8");
+        // 152: NightTime then Jungle (MapBG9).
+        assert_eq!(portrait_backdrop(152).expect("backdrop").0, "MapBG9");
+        // 155/161: NightTime then Snow (MapBG12).
+        assert_eq!(portrait_backdrop(155).expect("backdrop").0, "MapBG12");
+        assert_eq!(portrait_backdrop(161).expect("backdrop").0, "MapBG12");
+
+        // F3 — `NPCPortraitInfoElement.cs:35-84`: tier 0 builds neither the
+        // backdrop nor the overlays; the portrait keeps only Slot_Back +
+        // Icon_Locked.
+        let (backdrop, overlays) = portrait_decorations(122, UnlockState::NotKnownAtAll);
+        assert!(backdrop.is_none());
+        assert!(overlays.is_empty());
+        let (backdrop, _) = portrait_decorations(122, UnlockState::CanShowPortraitOnly);
+        assert_eq!(backdrop.expect("tier 1 backdrop").0, "MapBG8");
+    }
+
+    #[test]
+    fn w5_torch_god_and_mystic_frog_hide_their_kill_counter() {
+        // `BestiaryDatabaseNPCsPopulator.cs:643-645`: 664/687 removed their
+        // `NPCKillCounterInfoElement`, so no row even after a kill.
+        let torch = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 664)
+            .expect("the Torch God row");
+        let frog = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 687)
+            .expect("the Mystic Frog row");
+        for entry in [torch, frog] {
+            let rows = stats_group_rows(entry, UnlockState::CanShowDropsWithDropRates, 5, false);
+            assert!(
+                rows.iter()
+                    .all(|(row, _)| !matches!(row, InfoRow::KillCounter(_))),
+                "net {} has no kill row",
+                entry.net_id
+            );
+            assert!(crate::bestiary::hides_kill_counter(entry.net_id));
+        }
+        // The Torch God keeps the stats card but `HideStats` masks it
+        // (`:669-675` -> `NPCStatsReportInfoElement.cs:124-128`).
+        assert!(crate::bestiary::hides_stats(664));
+        assert!(!crate::bestiary::hides_stats(687));
+        assert!(!crate::bestiary::hides_kill_counter(1));
+    }
+
+    #[test]
+    fn w5_the_display_index_draws_before_the_border_layers() {
+        // F7 — `UIBestiaryEntryButton.cs:59-92`: inner container, then the
+        // UIText index, then `_bordersOverlay`, then `_borders`. A source
+        // order check keeps the (visible) overlay above the number.
+        let src = include_str!("bestiary.rs");
+        let start = src.find("fn draw_card(").expect("draw_card");
+        let end = src[start..]
+            .find("fn entry_sheet(")
+            .map(|i| start + i)
+            .expect("the end of draw_card");
+        let card = &src[start..end];
+        let index = card
+            .find("The display index (`UIBestiaryEntryButton.cs:61-70`)")
+            .expect("the display-index draw");
+        let borders = card
+            .find("The outer border layers")
+            .expect("the border stack");
+        assert!(
+            index < borders,
+            "the display index must draw under the border overlay/front"
+        );
+    }
+
+    #[test]
     fn kill_counter_needs_a_first_kill() {
         // `NPCKillCounterInfoElement.ProvideUIElement` (`:26-30`): null
         // below 1, the raw count string above (no "/needed" fraction).
@@ -5559,7 +5753,7 @@ mod tests {
         // has no keys and the element is absent, exactly like a culture
         // missing the row.
         let got = flavor_text(entry, UnlockState::CanShowStats);
-        let key = format!("Bestiary_FlavorText.npc_{}", entry.credit_id);
+        let key = flavor_text_key(entry);
         assert_eq!(got.is_some(), crate::lang::exists(&key));
     }
 
@@ -5998,7 +6192,7 @@ mod tests {
     }
 }
 
-/// A `Lookups` with the full 174-slot `bestiary_npc_sheets` table
+/// A `Lookups` with the full 441-slot `bestiary_npc_sheets` table
 /// (`Lookups::default()` leaves it empty) — the exact runtime length, so
 /// an index past the table's end panics the way the Solar Selenian arm's
 /// `[174]` did (`BUG_REPORT.md` §15). The sheet sizes are a stand-in for

@@ -28,8 +28,8 @@ use tr_render::SpriteRenderer;
 use crate::render::BgTex;
 use crate::render::entities::PlayerAssets;
 use crate::render::player_layers::{
-    flip_uv, front_arm_cell, hair_uv, headgear_composite_shift, player_cell_uv,
-    player_frame_uv,
+    flip_uv, front_arm_cell, hair_settings, hair_uv, hair_uv_height, headgear_composite_shift,
+    player_cell_uv, player_frame_uv,
 };
 
 use super::cards::{fat_button_style, fat_button_style_after_hover_out};
@@ -521,6 +521,7 @@ fn draw_character_preview(
     colors: &PreviewColors,
     flip: bool,
     female: bool,
+    hair_style: i32,
 ) -> u32 {
     let byte = |c: u8| c as f32 / 255.0;
     let skin = [
@@ -617,6 +618,20 @@ fn draw_character_preview(
     ];
     let front_pos = [torso_pos[0] - 5.0 * direction * scale, torso_pos[1]];
     let mut quads = 0;
+    // K4-4 — `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): a
+    // `backHairDraw` style draws its full 54-px strip BEHIND the body; the
+    // front fringe is then cropped to 26 px (`PlayerDrawSet.cs:1770-1788`).
+    // With no head armour the `head == -1` branch picks the primary texture.
+    let hair_set = hair_settings(head_armor, -1, -1, hair_style);
+    if head_armor < 0 {
+        if let Some(tex) = assets.hair.as_ref() {
+            if hair_set.back_hair_draw && !hair_set.hide_hair {
+                let uv = flip_uv(hair_uv(tex, body), flip);
+                r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+                quads += 1;
+            }
+        }
+    }
     let frame_uv =
         |t: Option<&BgTex>, row: u32| t.map(|t| flip_uv(player_frame_uv(t, row), flip));
     let cell_uv = |t: Option<&BgTex>, cell: (u32, u32)| {
@@ -825,8 +840,11 @@ fn draw_character_preview(
     );
     if head_armor < 0 {
         if let Some(tex) = assets.hair.as_ref() {
-            let uv = flip_uv(hair_uv(tex, body), flip);
-            r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+            // K4-4: a `backHairDraw` style's front fringe is 26 px; the rest of
+            // the strip already drew behind the body above.
+            let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
+            let uv = flip_uv(hair_uv_height(tex, body, hair_h), flip);
+            r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
             quads += 1;
         }
     } else if let Some(tex) = armor_head_tex.as_ref() {
@@ -3621,6 +3639,7 @@ pub fn draw(
         &colors,
         false,
         !is_male(state.draft.skin_variant),
+        state.draft.hair,
     );
 
     // The categories bar (`MakeCategoriesBar`, `:730-768`), in append order —
@@ -4239,6 +4258,7 @@ fn draw_cloth_styles_menu(
             &colors,
             cloth_style_flip(*style),
             !is_male(*style),
+            hair,
         );
     }
     // The separator (`:441-449`).

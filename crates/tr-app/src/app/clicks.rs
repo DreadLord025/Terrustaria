@@ -1090,16 +1090,18 @@ impl App {
     /// `draw_foreground` highlight (the source's `IsHighlighted`, `:163`) and
     /// the mine/place suppression (`:164`'s `mouseInterface`).
     ///
-    /// Deviation: `:167,174` play `SoundEngine.PlaySound(12)` on hover changes
-    /// and click releases — the port loads no UI cue (`audio.rs:22-31`), so it
-    /// stays silent, consistent with the menus.
+    /// `MinimapFrame.cs:165-175` plays `SoundEngine.PlaySound(12)` on hover
+    /// changes and click releases; the port's `Menu_Tick` cue (audio id 12) is
+    /// loaded, so both edges play it here. K10-21.
     pub(crate) fn handle_minimap_clicks(&mut self) {
         // The buttons exist only while the frame draws (`Main.cs:55546`'s
         // `DrawTo` gate): `mapEnabled && !mapFullscreen && mapStyle == 1`,
         // plus the port's screenshot `no_hud` knob that hides the draw too.
         let live = self.settings.map_enabled
             && !crate::env::no_hud()
-            && self.map.as_ref().is_some_and(|m| !m.open)
+            // `DrawMap` returns on `!mapReady` (`Main.cs:55283`), so the
+            // button hit tests must not run before the texture is ready.
+            && self.map.as_ref().is_some_and(|m| !m.open && m.map_ready)
             && self.map_style == 1;
         if !live {
             self.minimap_hover = None;
@@ -1120,6 +1122,7 @@ impl App {
         let frame_pos = ui::minimap::frame_position(pos, &ui::minimap::FRAME_STYLES[s]);
         let sizes = ui::minimap::button_sizes(&self.lookups, s);
         // `Main.mouseLeft` is the held state (`MinimapFrame.cs:169`).
+        let prev_hover = self.minimap_hover;
         let action = ui::minimap::update(
             self.hud_pointer() / map_scale,
             frame_pos,
@@ -1132,6 +1135,15 @@ impl App {
             ui::minimap::MinimapAction::None => None,
             ui::minimap::MinimapAction::Hover(b) | ui::minimap::MinimapAction::Click(b) => Some(b),
         };
+        // `MinimapFrame.cs:165-175`: `SoundEngine.PlaySound(12)` when the
+        // hovered button changes onto one, and again on the release click.
+        // K10-21.
+        if self.minimap_hover.is_some() && self.minimap_hover != prev_hover {
+            self.audio.play("Menu_Tick");
+        }
+        if matches!(action, ui::minimap::MinimapAction::Click(_)) {
+            self.audio.play("Menu_Tick");
+        }
         // `buttonUnderMouse.Click()` -> the zoom handlers (`:171`, `:107-136`);
         // `apply` is a no-op unless the action is a click.
         if let Some(m) = self.map.as_mut() {
@@ -1189,14 +1201,12 @@ impl App {
     }
 
     /// `Main.DrawMap`'s fullscreen close button (`Main.cs:56024-56033`): the
-    /// hover box at `(10, screenHeight - 40)` (32x30, inclusive edges) sets
-    /// `player.mouseInterface = true` — the port suppresses world use behind
-    /// the whole open map already (`world_sim/editing.rs`, `Player.cs:24798`),
-    /// so the flag has no extra effect — and a press plays `SoundEngine.
-    /// PlaySound(10)` and closes the map. `UIWorldGenDebug.IsActive`
-    /// (`:56014`) has no port counterpart. Runs in the pre-gate click cluster
-    /// after `handle_fullmap_ping`, like the C#'s order inside `DrawMap`
-    /// (the ping detector at `:55486` runs before the button at `:56024`).
+    /// block runs after `PlayerInput.SetZoom_UI()` (`:56013`) under
+    /// `Main.UIScaleMatrix`, so the 32x30 box at `(10, screenHeight - 40
+    /// [- 15 if showFrameRate])` and the pointer are LOGICAL (`physical /
+    /// Main.UIScale`). K10-6r / K10-28. `player.mouseInterface = true` has no
+    /// extra effect in the port (the open map already suppresses world use);
+    /// a press plays `SoundEngine.PlaySound(10)` and closes the map.
     pub(crate) fn handle_fullmap_close(&mut self) {
         if !self.ui_left_press || self.menu.is_some() || self.front.is_some() {
             return;
@@ -1207,12 +1217,19 @@ impl App {
             return;
         }
         let (sw, sh) = self.screen_size();
-        let [x, y] = ui::chrome::fullmap_close_button_pos(Vec2::new(sw, sh));
-        // `Main.cs:56024`: inclusive on all four edges.
-        if self.mouse_pos.x >= x
-            && self.mouse_pos.x <= x + ui::chrome::MAP_ICON_HIT[0]
-            && self.mouse_pos.y >= y
-            && self.mouse_pos.y <= y + ui::chrome::MAP_ICON_HIT[1]
+        // The fullscreen map's batch is physical (ui_scale forced to 1.0), but
+        // this post-map block is the UIScale one: divide both the screen and
+        // the pointer by the applied scale rather than reusing `hud_screen_size`
+        // (which is physical while the map is open).
+        let scale = self.settings.applied_ui_scale(sw, sh).max(1e-6);
+        let ui_screen = Vec2::new(sw / scale, sh / scale);
+        let ui_mouse = self.mouse_pos / scale;
+        let [x, y] = ui::chrome::fullmap_close_button_pos(ui_screen, self.show_frame_rate);
+        // `Main.cs:56024`: inclusive on all four edges (32x30 in logical space).
+        if ui_mouse.x >= x
+            && ui_mouse.x <= x + ui::chrome::MAP_ICON_HIT[0]
+            && ui_mouse.y >= y
+            && ui_mouse.y <= y + ui::chrome::MAP_ICON_HIT[1]
         {
             // `SoundEngine.PlaySound(10)` (`:56031`).
             self.audio.play("Menu_Open");
@@ -3395,6 +3412,16 @@ impl App {
         self.ui_right_press = false;
         if !left && !right {
             return;
+        }
+        // K1-6 — `ItemSlot.LeftClick` clears the flag at its head
+        // (`ItemSlot.cs:921`): the first left click on a grid slot consumes the
+        // new-item glow.
+        if left {
+            if let Some(slot) = self.slot_at_mouse() {
+                if slot < crate::item::INV {
+                    self.new_and_shiny[slot] = false;
+                }
+            }
         }
         // `DrawNPCHousesInUI`'s cell click (`Main.cs:42058-42070`): the
         // housing page's heads pick up onto the cursor — the "?" cell arms
@@ -11661,36 +11688,54 @@ mod w4_e18_fullmap_close_tests {
         app
     }
 
-    /// W4-e18 residual census (written, not run - code-only): the close
-    /// button's press (`Main.cs:56024-56033`) closes the fullscreen map.
-    /// The box is `(10, screenHeight - 40)` 32x30 inclusive; the headless
-    /// `flow_app` has no gpu, so `screen_size` falls back to 1280x720
-    /// (`world_sim/camera.rs`) — the centre is `(26, 695)`. (The e18
-    /// original pinned a 1600x900 frame — re-derived for the union's
-    /// actual headless default, like the icon-row witness below.)
+    /// W4-e18 residual census (+ K10-6r/K10-28): the close button's press
+    /// (`Main.cs:56024-56033`) closes the fullscreen map. The box is
+    /// `(10, screenHeight - 40 [-15])` 32x30 inclusive in LOGICAL space; the
+    /// headless `flow_app` falls back to 1280x720, and the pointer/box are
+    /// scaled by `Main.UIScale`.
     #[test]
     fn w4_e18_the_close_button_press_closes_the_map() {
         let mut app = close_app();
+        let s = app.settings.applied_ui_scale(1280.0, 720.0).max(1e-6);
+        let ui_screen = Vec2::new(1280.0 / s, 720.0 / s);
+        let [x, y] = ui::chrome::fullmap_close_button_pos(ui_screen, false);
         app.ui_left_press = true;
-        app.mouse_pos = Vec2::new(26.0, 695.0);
+        app.mouse_pos = Vec2::new((x + 16.0) * s, (y + 15.0) * s);
         app.handle_fullmap_close();
         assert!(!app.map.as_ref().unwrap().open, "the press closed the map");
     }
 
-    /// W4-e18 (written, not run - code-only): a press one pixel outside the
-    /// box does not close the map (`Main.cs:56024`'s inclusive edges).
+    /// W4-e18 (+ K10-6r): a press one pixel outside the box does not close
+    /// the map (`Main.cs:56024`'s inclusive edges, logical space).
     #[test]
     fn w4_e18_a_press_outside_the_box_leaves_the_map_open() {
         let mut app = close_app();
+        let s = app.settings.applied_ui_scale(1280.0, 720.0).max(1e-6);
+        let ui_screen = Vec2::new(1280.0 / s, 720.0 / s);
+        let [x, y] = ui::chrome::fullmap_close_button_pos(ui_screen, false);
         app.ui_left_press = true;
-        // x = 42.01 is past the 10 + 32 right edge.
-        app.mouse_pos = Vec2::new(42.01, 695.0);
+        // x = 10 + 32 + 1 is past the right edge.
+        app.mouse_pos = Vec2::new((x + 33.0) * s, (y + 15.0) * s);
         app.handle_fullmap_close();
         assert!(app.map.as_ref().unwrap().open, "outside the box: no close");
         // And the corner itself IS inside (inclusive).
-        app.mouse_pos = Vec2::new(42.0, 710.0);
+        app.mouse_pos = Vec2::new((x + 32.0) * s, (y + 30.0) * s);
         app.handle_fullmap_close();
         assert!(!app.map.as_ref().unwrap().open, "the corner closes the map");
+    }
+
+    /// W4-e18 (+ K10-28): with FPS shown the box shifts up 15 logical px.
+    #[test]
+    fn w4_e18_show_frame_rate_shifts_the_close_button_up() {
+        let mut app = close_app();
+        app.show_frame_rate = true;
+        let s = app.settings.applied_ui_scale(1280.0, 720.0).max(1e-6);
+        let ui_screen = Vec2::new(1280.0 / s, 720.0 / s);
+        let [x, y] = ui::chrome::fullmap_close_button_pos(ui_screen, true);
+        app.ui_left_press = true;
+        app.mouse_pos = Vec2::new((x + 16.0) * s, (y + 15.0) * s);
+        app.handle_fullmap_close();
+        assert!(!app.map.as_ref().unwrap().open, "the shifted box closes");
     }
 
     /// W4-e18 (written, not run - code-only): with the map shut the handler

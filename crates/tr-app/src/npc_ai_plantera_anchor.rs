@@ -58,10 +58,14 @@
 //! - `NPC.active` maps to the pool's `hp > 0` convention (the same
 //!   reading `npc_ai_style52.rs` uses for the boss slot, `:32080-32085`);
 //!   absent slots do not exist in the port's dense pool.
-//! - zero hooks: the C# divides by a zero count → NaN, and the boss
-//!   leash then reads NaN. The port returns `None` and the merge-union
-//!   caller falls back to Plantera's own centre — the sibling boss
-//!   module's documented stand-in until hooks spawn.
+//! - zero hooks: the C# divides by a zero count → `(NaN, NaN)`, and the
+//!   boss leash then reads NaN (every comparison false, so the velocity
+//!   is left untouched — the freeze). The port returns `None` from the
+//!   centroid walk; the live caller (`update_plantera`) maps it to NaN,
+//!   EXCEPT on the first tick (`localAI[0] == 0`), where the C# has just
+//!   spawned the three hooks at the boss centre before the loop
+//!   (`NPC.cs:31736-31742`) — the port's pre-pass runs before that spawn,
+//!   so that tick anchors at the boss centre (the equivalent average).
 //!
 //! THE MERGE UNION (four modules, no file overlap): at merge the sim's
 //! kind-262 dispatch replaces the centre fallback with
@@ -89,8 +93,8 @@ pub const PLANTERAS_HOOK: i32 = 263;
 /// SLOT ORDER, take the first three live aiStyle-52 hooks (the caller's
 /// `type_of` resolves the vanilla type; `hp > 0` is the port's `active`),
 /// sum their `Npc::center()`s as f32 in order and divide by the count.
-/// `None` when no hook lives (the C#'s zero-count NaN; the caller falls
-/// back to the boss centre — see the module doc).
+/// `None` when no hook lives (the C#'s zero-count NaN; the live caller
+/// maps it to NaN — see the module doc).
 pub fn hook_centroid(npcs: &[Npc], type_of: impl Fn(&Npc) -> i32) -> Option<(f32, f32)> {
     let mut sum_x = 0.0f32; // num743 (`:31744`)
     let mut sum_y = 0.0f32; // num744 (`:31745`)
@@ -114,14 +118,14 @@ pub fn hook_centroid(npcs: &[Npc], type_of: impl Fn(&Npc) -> i32) -> Option<(f32
 }
 
 /// The merge-union call site in one fn: the centroid when hooks live,
-/// Plantera's own centre otherwise — exactly the parameter
-/// `npc_ai_plantera::step` (`ba8159fc`) receives as `hook_anchor`. The
-/// fallback is the sibling's documented stand-in (the C# NaN case).
-/// The sim's pre-pass stores the `Option` instead (the fallback lives in
-/// `update_plantera`), so this convenience wrapper is test-only.
+/// `(NaN, NaN)` otherwise — exactly the parameter `npc_ai_plantera::step`
+/// receives as `hook_anchor` (the C#'s zero-count division). The sim's
+/// pre-pass stores the `Option` instead (the first-tick / NaN fold lives
+/// in `update_plantera`), so this convenience wrapper is test-only.
 #[allow(dead_code)]
 pub fn hook_anchor(npcs: &[Npc], type_of: impl Fn(&Npc) -> i32, boss: &Npc) -> (f32, f32) {
-    hook_centroid(npcs, type_of).unwrap_or_else(|| boss.center())
+    let _ = boss;
+    hook_centroid(npcs, type_of).unwrap_or((f32::NAN, f32::NAN))
 }
 
 // ---- witness tests (WRITTEN, NOT RUN — code-only mode, no compiler) ----
@@ -150,14 +154,15 @@ mod tests {
     }
 
     /// `NPC.cs:31749` + `:31761-31762` — an empty pool (or no hook) is
-    /// the zero-count case: `None`, and the union fn falls back to the
-    /// boss centre (the sibling's documented stand-in for the C# NaN).
+    /// the zero-count case: `None` from the walk, which the union fn maps
+    /// to the C#'s NaN pair (`÷ 0`).
     #[test]
     fn s1_d_3_minions_the_centroid_is_none_without_hooks() {
         assert_eq!(hook_centroid(&[], type_of), None);
         let b = boss(100.0, 200.0);
         assert_eq!(hook_centroid(&[b.clone()], type_of), None);
-        assert_eq!(hook_anchor(&[b.clone()], type_of, &b), b.center());
+        let (ax, ay) = hook_anchor(&[b.clone()], type_of, &b);
+        assert!(ax.is_nan() && ay.is_nan(), "the C# zero-count NaN pair");
         // A dead hook (hp = 0, the port's `active` reading) never rides.
         let mut dead = hook(10.0, 20.0);
         dead.hp = 0;

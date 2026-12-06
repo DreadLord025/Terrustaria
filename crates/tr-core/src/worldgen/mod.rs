@@ -133,6 +133,123 @@ impl Default for GenOptions {
     }
 }
 
+/// The draw seam the `WorldGen.Reset` replay uses — one `Next(min, max)`,
+/// `Next(max)` or `NextFloat()` per call. Implemented for the bare-`Main.rand`
+/// stand-in ([`crate::UnifiedRandom`], the `roll_crimson` oracle) and the
+/// pipeline's per-pass [`noise::PassRng`], so [`roll_crimson`] and
+/// `pipeline::reset_genvars` replay the identical C# sequence.
+pub(crate) trait ResetDraws {
+    fn reset_range(&mut self, lo: i32, hi: i32) -> i32;
+    fn reset_float(&mut self) -> f32;
+}
+
+impl ResetDraws for crate::UnifiedRandom {
+    fn reset_range(&mut self, lo: i32, hi: i32) -> i32 {
+        self.next_range(lo, hi)
+    }
+    fn reset_float(&mut self) -> f32 {
+        self.next_float()
+    }
+}
+
+impl ResetDraws for noise::PassRng {
+    fn reset_range(&mut self, lo: i32, hi: i32) -> i32 {
+        self.range(lo, hi)
+    }
+    fn reset_float(&mut self) -> f32 {
+        self.next_f64() as f32
+    }
+}
+
+/// `WorldGen.RandomizeWeather` (`WorldGen.cs:7770-7780`) — the Reset draw at
+/// `:11229`: `numClouds = Next(10, 200)`, then the `windSpeedCurrent` loop's
+/// `NextFloat()` + `Next(2)` pair per iteration.
+pub(crate) fn randomize_weather(rng: &mut impl ResetDraws) {
+    let _ = rng.reset_range(10, 200);
+    loop {
+        let speed = rng.reset_float() * 0.35 * ((rng.reset_range(0, 2) * 2 - 1) as f32);
+        if speed != 0.0 {
+            break;
+        }
+    }
+}
+
+/// `SecretSeed.DoRainsForAYear` (`WorldGen.cs:1872-1888`) — the conditional
+/// `:11233-11235` Replay:
+/// * `moreLightning`: `ChangeRain(instant:true, 1f)`'s `strengthOverride`
+///   short-circuits the ternary (NO draw), then `:1881` draws `Next(2)` for
+///   the wind direction.
+/// * otherwise `ChangeRain(instant:true)` (`Main.cs:64728-64740`): the nested
+///   ternary always draws `Next(3)` + exactly one `Next(range)` (the arm
+///   depends on cloudBGActive/numClouds, not the draw count).
+pub(crate) fn do_rains_for_a_year(
+    rng: &mut impl ResetDraws,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    use crate::seeds::MicroSeedFlags;
+    if !micro.contains(MicroSeedFlags::RAINS_FOR_A_YEAR) {
+        return;
+    }
+    if micro.contains(MicroSeedFlags::MORE_LIGHTNING) {
+        let _ = rng.reset_range(0, 2);
+    } else {
+        let _ = rng.reset_range(0, 3);
+        let _ = rng.reset_range(0, 2);
+    }
+}
+
+/// The hell-chest pick-and-remove (`WorldGen.cs:11252-11258`): `Next(5)`,
+/// `Next(4)`, … `Next(1)` over the five-item list.
+pub(crate) fn hell_chest_shuffle(
+    rng: &mut impl ResetDraws,
+    remix: bool,
+) -> [u16; 5] {
+    let mut list: Vec<u16> = if remix {
+        vec![274, 220, 683, 218, 3019]
+    } else {
+        vec![274, 220, 112, 218, 3019]
+    };
+    let mut out = [0u16; 5];
+    for slot in out.iter_mut() {
+        let index = rng.reset_range(0, list.len() as i32) as usize;
+        *slot = list[index];
+        list.remove(index);
+    }
+    out
+}
+
+/// `:11260` `Main.slimeRainTime = -genRand.Next(86400*2, 86400*3)` and
+/// `:11265` `Main.cloudBGActive = -genRand.Next(8640, 86400)` — two Reset
+/// draws that sit between the hell-chest shuffle and the ore tiers.
+pub(crate) fn slime_rain_and_cloud_bg(rng: &mut impl ResetDraws) {
+    let _ = rng.reset_range(172_800, 259_200);
+    let _ = rng.reset_range(8_640, 86_400);
+}
+
+/// The ore-tier coin-flips (`WorldGen.cs:11274-11296`), in C# order copper →
+/// iron → silver → gold. The iron/gold draws are gated
+/// `(!dontStarveWorldGen || drunkWorldGen)`.
+pub(crate) fn ore_tier_draws(rng: &mut impl ResetDraws, flags: crate::seeds::SeedFlags) {
+    use crate::seeds::SeedFlags;
+    // `:11274` copper tier.
+    let _ = rng.reset_range(0, 2);
+    // `:11280` iron tier.
+    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
+        let _ = rng.reset_range(0, 2);
+    }
+    // `:11286` silver tier.
+    let _ = rng.reset_range(0, 2);
+    // `:11292` gold tier — the same gate as iron.
+    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
+        let _ = rng.reset_range(0, 2);
+    }
+}
+
+/// `:11305` `WorldGen.crimson = genRand.Next(2) == 0`.
+pub(crate) fn reset_crimson_roll(rng: &mut impl ResetDraws) -> bool {
+    rng.reset_range(0, 2) == 0
+}
+
 /// The world's evil flavour roll for the `_optionEvil = Random` choice —
 /// `WorldGen.Reset`'s `WorldGen.crimson = WorldGen.genRand.Next(2) == 0`
 /// (`WorldGen.cs:11305`). `Main.rand` is `new UnifiedRandom(seed)`
@@ -159,63 +276,23 @@ pub fn roll_crimson(
     flags: crate::seeds::SeedFlags,
     micro: crate::seeds::MicroSeedFlags,
 ) -> bool {
-    use crate::seeds::{MicroSeedFlags, SeedFlags};
+    use crate::seeds::SeedFlags;
     let mut rand = crate::UnifiedRandom::new(seed as i32);
     // `:11167` `GenVars.jungleHut = (ushort)genRand.Next(5)`.
     let _ = rand.next_range(0, 5);
     // `:11216` `GenVars.crimsonLeft = genRand.Next(2) != 0`.
     let _ = rand.next_range(0, 2);
-    // `:11229` `RandomizeWeather`: `numClouds = genRand.Next(10, 200)`, then
-    // `while (windSpeedCurrent == 0f) windSpeedCurrent = genRand.NextFloat()
-    // * 0.35f * (float)(genRand.Next(2) * 2 - 1);` — the loop draws
-    // `NextFloat()` + `Next(2)` per iteration.
-    let _ = rand.next_range(10, 200);
-    loop {
-        let speed =
-            rand.next_float() * 0.35 * ((rand.next_range(0, 2) * 2 - 1) as f32);
-        if speed != 0.0 {
-            break;
-        }
-    }
-    // `:11233-11235` `if (SecretSeed.rainsForAYear.Enabled)
-    // SecretSeed.DoRainsForAYear();` — `:1872-1888`:
-    // * `moreLightning`: `ChangeRain(instant:true, 1f)`'s `strengthOverride`
-    //   short-circuits the ternary (NO draw), then `:1881` draws `Next(2)`
-    //   for the wind direction.
-    // * otherwise `ChangeRain(instant:true)` (`Main.cs:64728-64740`): the
-    //   nested ternary always draws `Next(3)` + exactly one `Next(range)`
-    //   (the arm depends on cloudBGActive/numClouds, not the draw count).
-    if micro.contains(MicroSeedFlags::RAINS_FOR_A_YEAR) {
-        if micro.contains(MicroSeedFlags::MORE_LIGHTNING) {
-            let _ = rand.next_range(0, 2);
-        } else {
-            let _ = rand.next_range(0, 3);
-            let _ = rand.next_range(0, 2);
-        }
-    }
-    // `:11252-11258` the hell-chest pick-and-remove: `Next(5)`, `Next(4)`, …
-    // `Next(1)` (the list shrinks by one each pass).
-    for n in (1..=5).rev() {
-        let _ = rand.next_range(0, n);
-    }
-    // `:11260` `Main.slimeRainTime = -genRand.Next(86400*2, 86400*3)`.
-    let _ = rand.next_range(172_800, 259_200);
-    // `:11265` `Main.cloudBGActive = -genRand.Next(8640, 86400)`.
-    let _ = rand.next_range(8_640, 86_400);
-    // `:11274` copper tier `genRand.Next(2)`.
-    let _ = rand.next_range(0, 2);
-    // `:11280` iron tier — the draw is inside `(!dontStarve || drunk) && …`.
-    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
-        let _ = rand.next_range(0, 2);
-    }
-    // `:11286` silver tier `genRand.Next(2)`.
-    let _ = rand.next_range(0, 2);
-    // `:11292` gold tier — same gate as the iron draw.
-    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
-        let _ = rand.next_range(0, 2);
-    }
+    // `:11229` `RandomizeWeather`, `:11233-11235` `DoRainsForAYear`.
+    randomize_weather(&mut rand);
+    do_rains_for_a_year(&mut rand, micro);
+    // `:11252-11258` the hell-chest pick-and-remove.
+    let _ = hell_chest_shuffle(&mut rand, flags.contains(SeedFlags::REMIX));
+    // `:11260` slime rain, `:11265` cloud background.
+    slime_rain_and_cloud_bg(&mut rand);
+    // `:11274-11296` the four ore tiers.
+    ore_tier_draws(&mut rand, flags);
     // `:11305` `WorldGen.crimson = genRand.Next(2) == 0`.
-    rand.next_range(0, 2) == 0
+    reset_crimson_roll(&mut rand)
 }
 
 /// The vanilla tile/wall ids the generator paints with.

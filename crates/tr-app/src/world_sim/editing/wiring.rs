@@ -71,14 +71,23 @@ fn can_do_wire_stuff_here(app: &App, tx: i32, ty: i32) -> bool {
     if t.wall == 350 {
         return false;
     }
-    // `!NPC.downedGolemBoss` (`Player.cs:46932-46942`): the temple wall
-    // refuses the wires until the Golem is downed. S1-D-3: the flag DOES
-    // exist (`world.downed_golem`, the body's death chain writes it) -
-    // the v1 comment claimed it did not and kept the arm closed forever.
-    // The dual-dungeons temple check of the same gate
-    // (`Main.dualDungeonsSeed`) has no ported seed.
-    if !app.world.downed_golem && t.wall == 87 {
-        return false;
+    // `!NPC.downedGolemBoss` (`Player.cs:46932-46942`): in a dual-dungeons
+    // world a temple-style wall above the surface refuses the wires, and the
+    // plain wall-87 arm covers the classic world. S1-D-3: the flag DOES exist
+    // (`world.downed_golem`, the body's death chain writes it).
+    if !app.world.downed_golem {
+        if app
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+            && (ty as f64) > app.world.world_surface
+            && tr_core::worldgen::dungeon_styles::wall_is_temple_style(t.wall)
+        {
+            return false;
+        }
+        if t.wall == 87 {
+            return false;
+        }
     }
     true
 }

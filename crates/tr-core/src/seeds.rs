@@ -380,41 +380,63 @@ impl SeedFlags {
     }
 }
 
-/// `GetFullSeedText`'s serialised-seeds suffix (`WorldFileData.cs:123-155`)
-/// — the `"secret|secret|...|seed"` paste form. Only the classic options are
-/// emitted (the 37 micro seeds arrive with M5-SEED-2, which joins them
-/// through `resolve_seed_text`).
-pub fn serialize_seeds(flags: SeedFlags, seed_text: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    if flags.contains(SeedFlags::NOT_THE_BEES) {
-        parts.push("notthebees");
-    }
-    if flags.contains(SeedFlags::DRUNK) {
-        parts.push("05162020");
-    }
-    if flags.contains(SeedFlags::FOR_THE_WORTHY) {
-        parts.push("fortheworthy");
-    }
-    if flags.contains(SeedFlags::TENTH_ANNIVERSARY) {
-        parts.push("celebrationmk10");
-    }
-    if flags.contains(SeedFlags::DONT_STARVE) {
-        parts.push("theconstant");
-    }
-    if flags.contains(SeedFlags::REMIX) {
-        parts.push("dontdigup");
-    }
-    if flags.contains(SeedFlags::NO_TRAPS) {
-        parts.push("notraps");
-    }
-    if flags.contains(SeedFlags::ZENITH) {
-        parts.push("getfixedboi");
-    }
-    if flags.contains(SeedFlags::SKYBLOCK) {
-        parts.push("skyblock");
-    }
-    parts.push(seed_text);
-    parts.join("|")
+/// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
+/// nine classic-seed bits (drunk 1, bees 2, worthy 4, anniversary 8, starve
+/// 16, remix 32, traps 64, zenith 128, skyblock 256). The `SeedFlags` bits
+/// are the same values, so the sum is the masked bit pattern. The 37 micro
+/// seeds are not part of this sum (the C# `GetSerializedSeedsSum` never reads
+/// them).
+pub fn serialized_seeds_sum(flags: SeedFlags) -> i32 {
+    const ALL: u16 = SeedFlags::DRUNK
+        | SeedFlags::NOT_THE_BEES
+        | SeedFlags::FOR_THE_WORTHY
+        | SeedFlags::TENTH_ANNIVERSARY
+        | SeedFlags::DONT_STARVE
+        | SeedFlags::REMIX
+        | SeedFlags::NO_TRAPS
+        | SeedFlags::ZENITH
+        | SeedFlags::SKYBLOCK;
+    (flags.bits() & ALL) as i32
+}
+
+/// `WorldFileData.GetFullSeedText` (`WorldFileData.cs:123-155`): the
+/// `"{size}.{gameMode+1}.{evil}.{seedsSum}.{seedText}"` share string. The
+/// size id is the exact-dimension match (1 small / 2 medium / 3 large, 0 for
+/// a custom size, `:126-137`); evil is 1 corruption / 2 crimson / 0 neither
+/// (`:138-146` — crimson overwrites corruption); `seedsSum` is
+/// [`serialized_seeds_sum`]. `seed_text` is the already-joined
+/// `[secret|secret|...|]<base>` text the C# stores in `_seedText` (`:148`);
+/// the caller owns the optional 340 px crop (`:149-152`).
+///
+/// A10-11: the old `serialize_seeds` emitted only that joined text (and
+/// rebuilt the secrets), so `TryApplyingCopiedSeed` (`:219-274`) could not
+/// parse it back. This is the real five-part form.
+pub fn full_seed_text(
+    world_size: (i32, i32),
+    game_mode: i32,
+    has_corruption: bool,
+    has_crimson: bool,
+    flags: SeedFlags,
+    seed_text: &str,
+) -> String {
+    let size = match world_size {
+        (4200, 1200) => 1, // `:126-129`
+        (6400, 1800) => 2, // `:130-133`
+        (8400, 2400) => 3, // `:134-137`
+        _ => 0,
+    };
+    let evil = if has_crimson {
+        2 // `:143-146`
+    } else if has_corruption {
+        1
+    } else {
+        0
+    };
+    format!(
+        "{size}.{}.{evil}.{}.{seed_text}",
+        game_mode + 1,
+        serialized_seeds_sum(flags)
+    )
 }
 
 /// The flag of a single option id — the `Reset()` per-option read
@@ -437,35 +459,37 @@ pub fn flags_for_option(id: SeedOptionId) -> SeedFlags {
     SeedFlags::from(bit)
 }
 
-/// `WorldGenerationOptions.TryEnablingFlagFrom` (`:92-110`) — the
-/// `seed_<server-name>=<0|1>` server-config line; the `<name>` is the
-/// `ServerConfigName`.
-pub fn flag_for_server_config(name: &str, enabled: bool) -> SeedFlags {
-    if !enabled {
-        return SeedFlags::none();
-    }
-    let key = normalise_seed_text(name);
-    if key == "null" {
-        return SeedFlags::none();
-    }
-    let flags = OPTION_TABLE
+/// The parsed `seed_<server-name>=<0|1>` server-config line
+/// (`WorldGenerationOptions.TryEnablingFlagFrom`, `:92-110`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServerConfigFlag {
+    /// The option whose `ServerConfigName` matched.
+    pub option: SeedOptionId,
+    /// The `AWorldGenerationOption.AutoGenEnabled` bit the C# writes.
+    /// Distinct from `Enabled` (`AWorldGenerationOption.cs:12-31`).
+    pub auto_gen_enabled: bool,
+}
+
+/// `WorldGenerationOptions.TryEnablingFlagFrom` (`WorldGenerationOptions.cs:92-110`):
+/// the `seed_<server-name>=<0|1>` server-config line. The C# matches ONLY
+/// the option's `ServerConfigName` (`:104`) and writes `AutoGenEnabled`
+/// (`:107`), never the `Enabled` property — so a numeric key like
+/// `seed_5162020=1` matches nothing (the numeric aliases belong to
+/// `GetOptionFromSeedText`, `:66-90`), and the line never enables a seed on
+/// its own. `None` = no `ServerConfigName` matched (`Normal`'s name is
+/// `null`, `:9`, which the C# `!= null` guard skips).
+pub fn flag_for_server_config(name: &str, enabled: bool) -> Option<ServerConfigFlag> {
+    // `:99-104` — the C# splits on '=' and uses `array[0].Trim().ToLower()`;
+    // the caller passes that name piece. Unlike the seed-text lookup it does
+    // NOT strip interior punctuation.
+    let key = name.trim().to_ascii_lowercase();
+    OPTION_TABLE
         .iter()
-        .find(|opt| opt.server_name == key)
-        .map(|opt| flags_for_option(opt.id))
-        .or_else(|| {
-            // The value-only options (drunk / anniversary) resolve through
-            // their numeric aliases: `seed_5162020=1` behaves like the seed.
-            key.parse::<i32>()
-                .ok()
-                .and_then(option_for_seed_value)
-                .map(flags_for_option)
+        .find(|opt| opt.id != SeedOptionId::Normal && opt.server_name == key)
+        .map(|opt| ServerConfigFlag {
+            option: opt.id,
+            auto_gen_enabled: enabled,
         })
-        .unwrap_or_else(SeedFlags::none);
-    let mut out = flags;
-    if out.contains(SeedFlags::ZENITH) {
-        out |= SeedFlags::EVERYTHING_DEPS;
-    }
-    out
 }
 
 /// The option a numeric alias belongs to (the value table's reverse).
@@ -558,24 +582,72 @@ mod tests {
         assert_eq!(flags, SeedFlags::from(SeedFlags::from(SeedFlags::FOR_THE_WORTHY)));
         assert_eq!(SeedFlags::from_sum(flags.sum()), flags);
         assert_eq!(SeedFlags::from_seed_text("05162020").sum(), 1);
-        // The serialised paste text carries the secrets then the seed.
-        assert_eq!(serialize_seeds(flags, "999"), "fortheworthy|999");
+        // `GetFullSeedText` (`WorldFileData.cs:123-155`): the five-part share
+        // string, `seed_text` already carrying the secret chain.
+        assert_eq!(
+            full_seed_text((4200, 1200), 0, true, false, flags, "fortheworthy|999"),
+            "1.1.1.4.fortheworthy|999"
+        );
+        assert_eq!(serialized_seeds_sum(flags), 4);
+        // A large crimson world: size 3, game mode 2 → 3, evil 2.
+        assert_eq!(
+            full_seed_text(
+                (8400, 2400),
+                2,
+                true,
+                true,
+                SeedFlags::from(SeedFlags::DRUNK | SeedFlags::SKYBLOCK),
+                "05162020|skyblock|x"
+            ),
+            "3.3.2.257.05162020|skyblock|x"
+        );
     }
 
     #[test]
-    fn the_server_config_line_resolves_by_name_and_value() {
+    fn the_server_config_line_matches_only_the_server_name() {
         assert_eq!(
             flag_for_server_config("fortheworthy", true),
-            SeedFlags::from(SeedFlags::from(SeedFlags::FOR_THE_WORTHY))
+            Some(ServerConfigFlag {
+                option: SeedOptionId::ForTheWorthy,
+                auto_gen_enabled: true,
+            })
         );
-        assert_eq!(flag_for_server_config("drunk", true), SeedFlags::from(SeedFlags::from(SeedFlags::DRUNK)));
-        assert_eq!(flag_for_server_config("5162020", true), SeedFlags::from(SeedFlags::from(SeedFlags::DRUNK)));
+        assert_eq!(
+            flag_for_server_config("drunk", true),
+            Some(ServerConfigFlag {
+                option: SeedOptionId::Drunk,
+                auto_gen_enabled: true,
+            })
+        );
+        // A10-9: no numeric fallback — `seed_5162020=1` matches nothing in the
+        // C# (`TryEnablingFlagFrom` compares `ServerConfigName` only, :104).
+        assert_eq!(flag_for_server_config("5162020", true), None);
         assert_eq!(
             flag_for_server_config("zenith", true),
-            SeedFlags::from(SeedFlags::ZENITH | SeedFlags::EVERYTHING_DEPS)
+            Some(ServerConfigFlag {
+                option: SeedOptionId::Everything,
+                auto_gen_enabled: true,
+            })
         );
-        assert_eq!(flag_for_server_config("drunk", false), SeedFlags::none());
-        assert_eq!(flag_for_server_config("null", true), SeedFlags::none());
+        // The setter writes AutoGenEnabled, not Enabled.
+        assert_eq!(
+            flag_for_server_config("drunk", false),
+            Some(ServerConfigFlag {
+                option: SeedOptionId::Drunk,
+                auto_gen_enabled: false,
+            })
+        );
+        // `Normal.ServerConfigName` is null (`:9`), skipped by `!= null`.
+        assert_eq!(flag_for_server_config("null", true), None);
+        // `Trim().ToLower()` only, no punctuation stripping.
+        assert_eq!(
+            flag_for_server_config("  Drunk  ", true),
+            Some(ServerConfigFlag {
+                option: SeedOptionId::Drunk,
+                auto_gen_enabled: true,
+            })
+        );
+        assert_eq!(flag_for_server_config("for the worthy", true), None);
     }
 }
 // ---------------------------------------------------------------------------

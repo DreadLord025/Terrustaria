@@ -258,6 +258,12 @@ impl App {
         screen: Vec2,
         m_h: f32,
     ) -> Option<(tr_render::sprite::RenderStats, TileDrawStats)> {
+            // l8-assets L8-3 — the previous frame's draw recorded any tile/wall
+            // type that was placed after the atlas build. Repack the world half
+            // now, before the renderer is borrowed (the C# loads the image
+            // inline at first draw: `TileDrawing.cs:531-533`,
+            // `WallDrawing.cs:118`).
+            self.ensure_world_sheets();
             // `Main.UpdateMenu`'s clock/background rerolls + `Main.DrawMenu`'s
             // surface-bottom camera anchor (`Main.cs:19873-19993`,
             // `:48230-48248`): the title world advances on the fast menu clock
@@ -2362,6 +2368,7 @@ impl App {
                         bg_alpha_front,
                         bg_alpha_far,
                         light,
+                        not_retro,
                         hell_black_box_bottom,
                         // `Main.shimmerAlpha` (W4-e19 aether arm): the live
                         // SceneState ramp — 1 skips the underground backdrop
@@ -2466,6 +2473,9 @@ impl App {
                             *zoom,
                             self.gfx_quality.max_dust_to_draw,
                         );
+                        // `Main.gfxQuality` feeds the sliced-block tier
+                        // thresholds (`TileDrawing.cs:479-486`).
+                        scratch.gfx_quality = self.gfx_quality.quality;
                         tile_stats = draw_tiles(
                             renderer,
                             world,
@@ -2495,12 +2505,12 @@ impl App {
                                 Some(_)
                                     if *swing > 0.0
                                         || inventory.get(*selected).is_some_and(|s| {
-                                            s.count > 0 && item::hold_style(s.kind) != 0
+                                            s.kind != 0 && item::hold_style(s.kind) != 0
                                         }) =>
                                 {
                                     inventory
                                         .get(*selected)
-                                        .filter(|slot| slot.count > 0)
+                                        .filter(|slot| slot.kind != 0)
                                         .map(|slot| {
                                             // The builders consume the remaining
                                             // use fraction (`itemAnimation /
@@ -3024,8 +3034,11 @@ impl App {
                     // (the C#'s CacheProjDraws routes it out of the main
                     // walk).
                     if let Some(pl) = player.as_ref() {
+                        let local_owner = self.local_id as u8;
                         for p in projectiles.slots().iter().filter(|p| p.active) {
-                            if p.kind == crate::projectile::WIRE_KITE {
+                            // `Main.cs:31622-31625`: the placement ghost is
+                            // drawn only by the owning player.
+                            if p.kind == crate::projectile::WIRE_KITE && p.owner == local_owner {
                                 crate::render::wire_kite::draw_wire_kite(
                                     renderer,
                                     lookups,
@@ -3214,8 +3227,13 @@ impl App {
                             screen,
                             self.atmo,
                             rain.visual_alpha(),
+                            self.mushroom_light_influence,
                             should_draw_surface_bg,
-                            true,
+                            // `HorizonHelper.cs:31-38`: `SunVisibilityEnabled`
+                            // needs `Main.ForegroundSunlightEffects` (and a
+                            // render target; the port's single pass is always
+                            // up to date) and `Lighting.NotRetro` (J6-12).
+                            settings.foreground_sunlight && not_retro,
                         );
                     }
                     // `Main.cs:62322-62324`: `ScreenDarkness.DrawFront`,
@@ -3245,6 +3263,7 @@ impl App {
                         screen,
                         player_rect,
                         scene_state.screen_obstruction,
+                        world_zoom,
                     );
                     // `Main.cs:62340-62396`: the combat-text pass closes `DoDraw`,
                     // under the interface. Then `DrawInterface_14_EntityHealthBars`
@@ -3387,6 +3406,35 @@ impl App {
                     // AFTER the F11 hide toggle in the layer list, so `hideUI`
                     // stands the minimap down too (W4-g21 batch 2).
                     let hide_ui = self.hide_ui;
+                    // `DrawInterface_15_InvasionProgressBars` (`Main.cs:44789-44793`):
+                    // invasion then the big boss bar, BEFORE the Map/Minimap layer
+                    // 16 and the HUD's layer 25/27/30. The layer-8 hide check
+                    // (`:44730-44788`) stops both when F11 hides the interface, and
+                    // the fullscreen map never reaches DrawInterface. K10-10/K10-11.
+                    if !hide_ui && !fullscreen_map {
+                        if let Some((hp, max_hp)) = boss {
+                            if ui::bars::HEALTH_BAR_DRAW_SETTINGS != 0 {
+                                ui::bars::draw_fancy_bar(
+                                    renderer,
+                                    lookups,
+                                    ui_screen,
+                                    hp,
+                                    max_hp,
+                                    settings.boss_bar_text,
+                                );
+                            }
+                        }
+                        ui::draw_invasion_progress(
+                            renderer,
+                            lookups,
+                            ui_screen,
+                            self.invasion_progress,
+                            self.invasion_progress_max,
+                            self.invasion_progress_icon,
+                            self.invasion_progress_wave,
+                            self.invasion_progress_alpha,
+                        );
+                    }
                     // The minimap branch draws **before** the HUD: the vanilla
                     // interface passes are ordered 16 (map/minimap,
                     // `Main.cs:44796`) < 25/27/30 (resources/inventory/hotbar,
@@ -4077,6 +4125,20 @@ impl App {
                                         .map_or(0, |p| p.misc_counter),
                                     disco: self.disco,
                                     global_time: anim_time % 3600.0,
+                                    ess_scale: self.ess_scale,
+                                    g_fade: 255,
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                    potion_delay: player
+                                        .as_ref()
+                                        .map_or(0, |p| p.potion_delay),
+                                    mana_potion_delay: player
+                                        .as_ref()
+                                        .map_or(0, |p| p.mana_potion_delay),
+                                    expert_mode: player
+                                        .as_ref()
+                                        .is_some_and(|p| p.buffs.expert_mode),
                                     ..ui::UiPulse::default()
                                 },
                                 ui_mouse,
@@ -4333,6 +4395,14 @@ impl App {
                                             settings.mouse_border_color,
                                         ),
                                         holding_item: !self.mouse_item.is_air(),
+                                        ess_scale: self.ess_scale,
+                                        g_fade: 255,
+                                        inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                        potion_delay: p.potion_delay,
+                                        mana_potion_delay: p.mana_potion_delay,
+                                        expert_mode: p.buffs.expert_mode,
                                     },
                                 },
                             );
@@ -4477,6 +4547,49 @@ impl App {
                                 sandstorm.happening,
                             );
                         }
+                        // `Main._framesWithRespawnSkipAvailable` (`Main.cs:
+                        // 45348-45376`): ticks inside `DrawDeathText` — up while
+                        // the skip is allowed, zeroed otherwise. K10-12.
+                        if player.as_ref().is_some_and(|p| p.hp <= 0 && !self.hide_ui) {
+                            if self.respawn_skip_available {
+                                self.respawn_skip_frames =
+                                    self.respawn_skip_frames.saturating_add(1);
+                            } else {
+                                self.respawn_skip_frames = 0;
+                            }
+                        }
+                        // Layer 35 (`Main.cs:44884-44892`), passed into the
+                        // HUD so it draws before the layer-36 cursor.
+                        let death = player
+                            .as_ref()
+                            .filter(|p| p.hp <= 0 && !self.hide_ui)
+                            .map(|p| ui::DeathScreen {
+                                death_text: self.death_text.as_str(),
+                                lost_coins: self.lost_coins,
+                                lost_coin_string: self.lost_coin_string.as_str(),
+                                respawn_timer: p.respawn_timer,
+                                skip_frames: self.respawn_skip_frames,
+                                immune_alpha: p.immune_alpha,
+                            });
+                        // `Main.Difficulty` (`Main.cs:2702-2727`): Journey 0.5,
+                        // Classic 1, Expert 2, Master 3, +1 for `getGoodWorld`
+                        // (FTW) — the legendary 4. K10-31.
+                        let difficulty = {
+                            let base = match world.game_mode {
+                                1 => 2.0,
+                                2 => 3.0,
+                                3 => 0.5,
+                                _ => 1.0,
+                            };
+                            if world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                            {
+                                base + 1.0
+                            } else {
+                                base
+                            }
+                        };
                         ui::draw_hud(
                             renderer,
                             *camera,
@@ -4496,6 +4609,7 @@ impl App {
                             // `BigProgressBarSystem.cs:231`/`:236`): the gate on the
                             // boss bar's numbers (`BigProgressBarHelper.cs:53-55`).
                             settings.boss_bar_text,
+                            difficulty,
                             self.inventory_open,
                             self.crafting_open,
                             tile_entity_anchor_in_use,
@@ -4531,6 +4645,20 @@ impl App {
                                 // (`Main.cs:20203-20211`, K8-4).
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
+                                ess_scale: self.ess_scale,
+                                g_fade: 255,
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.potion_delay),
+                                mana_potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.mana_potion_delay),
+                                expert_mode: player
+                                    .as_ref()
+                                    .is_some_and(|p| p.buffs.expert_mode),
                             },
                             m_h,
                             self.map_style,
@@ -4874,6 +5002,8 @@ impl App {
                             // K10-6: the world-anchored HUD elements divide
                             // their zoom by this (see `draw_hud`'s `ui_scale`).
                             ui_scale,
+                            self.minimap_hover.is_some(),
+                            death,
                         );
                         // S1-W4-g81 residuals — `Main.ItemIconCacheVerification`
                         // (`Main.cs:45062` inside `DrawInterface_40`): the
@@ -4917,55 +5047,11 @@ impl App {
                             self.npc_chat_portrait_frame_counter =
                                 self.npc_chat_portrait_frame_counter.wrapping_add(1);
                         }
-                        // `Main.DrawDeathText`'s overlay (`Main.cs:45324-45341`):
-                        // the death broadcast + the softcore "Dropped coins"
-                        // line while the respawn timer runs.
-                        if let Some(p) = player.as_ref() {
-                            // Layer 35 (Death Text) sits after the layer-8
-                            // hide check — F11 hides it too.
-                            if p.hp <= 0 && !self.hide_ui {
-                                // `Main._framesWithRespawnSkipAvailable`
-                                // (`Main.cs:45348-45376`): the counter the C#
-                                // ticks inside `DrawDeathText` — up while the skip
-                                // is allowed, zeroed otherwise.
-                                if self.respawn_skip_available {
-                                    self.respawn_skip_frames =
-                                        self.respawn_skip_frames.saturating_add(1);
-                                } else {
-                                    self.respawn_skip_frames = 0;
-                                }
-                                ui::draw_death_screen(
-                                    renderer,
-                                    lookups,
-                                    ui_screen,
-                                    &self.death_text,
-                                    self.lost_coins,
-                                    &self.lost_coin_string,
-                                    p.respawn_timer,
-                                    self.respawn_skip_frames,
-                                    // `GetDeathAlpha(Color.Transparent)`
-                                    // (`Main.cs:45332`): the death fade rides
-                                    // `Player.immuneAlpha` (UpdateDead's +2/tick).
-                                    p.immune_alpha,
-                                );
-                            }
-                        }
-                        // `Main.DrawInvasionProgress` (`Main.cs:47696-47840`):
-                        // the bar draws while the fade alpha holds (the
-                        // display-timer decay rides the world tick). Layer 15
-                        // sits after the layer-8 hide check.
-                        if !self.hide_ui {
-                            ui::draw_invasion_progress(
-                                renderer,
-                                lookups,
-                                ui_screen,
-                                self.invasion_progress,
-                                self.invasion_progress_max,
-                                self.invasion_progress_icon,
-                                self.invasion_progress_wave,
-                                self.invasion_progress_alpha,
-                            );
-                        }
+                        // K10-12: the death text moved into `draw_hud` (layer
+                        // 35, before the layer-36 cursor); the respawn-skip
+                        // counter ticks just before the call.
+                        // K10-11: the invasion bar draws at layer 15, before the
+                        // minimap and the HUD (moved above, next to the boss bar).
                     } else if let Some(menu) = menu.as_mut() {
                         menu.draw(renderer, lookups, ui_screen, dt);
                         // W4-g23 — the chrome-pass cue drain: `DrawMenu`'s
@@ -5066,6 +5152,20 @@ impl App {
                                 // (`Main.cs:20203-20211`, K8-4).
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
+                                ess_scale: self.ess_scale,
+                                g_fade: 255,
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                    highlight_new_items: settings.highlight_new_items,
+                                    new_and_shiny: self.new_and_shiny,
+                                potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.potion_delay),
+                                mana_potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.mana_potion_delay),
+                                expert_mode: player
+                                    .as_ref()
+                                    .is_some_and(|p| p.buffs.expert_mode),
                             },
                         );
                     }
@@ -5119,7 +5219,20 @@ impl App {
                             ui_mouse,
                             self.cursor_override,
                         ) {
-                            ui::cursor::draw(renderer, lookups, &self.cursor, ui_mouse);
+                            let rainbow_cursor = self
+                                .equip
+                                .armor
+                                .iter()
+                                .chain(self.equip.misc_equips.iter())
+                                .any(|s| s.kind == 5075 && s.count > 0);
+                            ui::cursor::draw(
+                                renderer,
+                                lookups,
+                                &self.cursor,
+                                ui_mouse,
+                                rainbow_cursor,
+                                anim_time % 3600.0,
+                            );
                         }
                     }
                     // W4-f46 salvage (research/84 §3): the section-draw
@@ -5509,20 +5622,28 @@ impl App {
                                 // `MouseText` rides the batch the icon calls
                                 // run in; the button's `:56012` batch is the
                                 // UI one) — the bottom-left `Map_0`/`Map_4`
-                                // icon, hover resolved against the same box
-                                // `handle_fullmap_close` clicks.
-                                let close_pos =
-                                    ui::chrome::fullmap_close_button_pos(screen);
-                                let close_hovered = self.mouse_pos.x >= close_pos[0]
-                                    && self.mouse_pos.x
+                                // icon. K10-6r/K10-28: the block is
+                                // `SetZoom_UI`+`UIScaleMatrix`, i.e. logical.
+                                let close_scale =
+                                    settings.applied_ui_scale(screen.x, screen.y).max(1e-6);
+                                let close_screen = screen / close_scale;
+                                let close_mouse = self.mouse_pos / close_scale;
+                                let close_pos = ui::chrome::fullmap_close_button_pos(
+                                    close_screen,
+                                    self.show_frame_rate,
+                                );
+                                let close_hovered = close_mouse.x >= close_pos[0]
+                                    && close_mouse.x
                                         <= close_pos[0] + ui::chrome::MAP_ICON_HIT[0]
-                                    && self.mouse_pos.y >= close_pos[1]
-                                    && self.mouse_pos.y
+                                    && close_mouse.y >= close_pos[1]
+                                    && close_mouse.y
                                         <= close_pos[1] + ui::chrome::MAP_ICON_HIT[1];
                                 ui::chrome::draw_fullmap_close_button(
                                     renderer,
                                     lookups,
-                                    screen,
+                                    close_screen,
+                                    close_scale,
+                                    self.show_frame_rate,
                                     close_hovered,
                                 );
                                 // `Main.cs:56037-56040`: the vanilla cursor
@@ -5679,12 +5800,12 @@ impl App {
                                 Some(_)
                                     if *swing > 0.0
                                         || inventory.get(*selected).is_some_and(|s| {
-                                            s.count > 0 && item::hold_style(s.kind) != 0
+                                            s.kind != 0 && item::hold_style(s.kind) != 0
                                         }) =>
                                 {
                                     inventory
                                         .get(*selected)
-                                        .filter(|slot| slot.count > 0)
+                                        .filter(|slot| slot.kind != 0)
                                         .map(|slot| {
                                             (
                                                 slot.kind,
@@ -5739,6 +5860,12 @@ impl App {
                                 wiring: &self.wiring,
                                 party_is_up: crate::world_events::party_is_up(&self.world_events),
                                 show_invisible_blocks: crate::env::show_invisible(),
+                                not_retro: !matches!(
+                                    *light_mode,
+                                    tr_core::lighting::LightMode::Retro
+                                        | tr_core::lighting::LightMode::Trippy
+                                ),
+                                background_enabled: settings.background,
                                 // `LiquidRenderer` frames, `Main.cloudAlpha`,
                                 // `Main.critterCage`, `Main.chest[]` and the
                                 // cage animator (`draw_tiles`' g68/f14/d58

@@ -56,6 +56,24 @@ pub(crate) fn night_boss_ctx(app: &App) -> NightBossCtx {
     }
 }
 
+/// `Main.ShouldNormalEventsBeAbleToStart` (`Main.cs:65201-65208`): the three
+/// "event already running" states fall through to `true` (the roll gates then
+/// suppress on `stopEvents == true`); otherwise the answer is
+/// `LanternNight.LanternsUp`.
+pub(crate) fn should_normal_events_be_able_to_start(app: &App) -> bool {
+    if !app.world.lunar_apocalypse_is_up
+        && !app
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::MoonLordCore)
+        && app.world.moon_lord_countdown <= 0
+    {
+        crate::world_events::lanterns_up(&app.world_events)
+    } else {
+        true
+    }
+}
+
 /// `Main.time`: a 15-minute day (`0..54000`) and a 9-minute night (`0..32400`) at 60
 /// ticks per second, times the dial fast-forward rate. Returns the `(blood moon,
 /// eclipse)` starts so the host broadcasts them (`ChatColors.World`); `rng` is
@@ -88,6 +106,7 @@ pub(crate) fn advance_time(
         can_start_invasion,
         date,
         NightBossCtx::default(),
+        false,
     );
     (blood, eclipse)
 }
@@ -104,6 +123,7 @@ pub(crate) fn advance_time_with_bosses(
     can_start_invasion: bool,
     date: (u32, u32),
     boss: NightBossCtx,
+    stop_events: bool,
 ) -> ((bool, bool), NightBossEvents) {
     let mut blood_moon_started = false;
     let mut eclipse_started = false;
@@ -129,12 +149,12 @@ pub(crate) fn advance_time_with_bosses(
         // resting exactly on 54000.0 is still the day.
         if t > 54000.0 {
             (blood_moon_started, boss_events) =
-                start_night(world, rng, any_player_life_over_120, boss);
+                start_night(world, rng, any_player_life_over_120, boss, stop_events);
             t = 0.0;
         }
     // `Main.cs:65137`: `if (Main.time > 32400.0)` — STRICT the other way too.
     } else if t > 32400.0 {
-        eclipse_started = start_day(world, rng, date, can_start_invasion);
+        eclipse_started = start_day(world, rng, date, can_start_invasion, stop_events);
         t = 0.0;
     }
     world.time = t;
@@ -152,6 +172,7 @@ fn start_night(
     rng: &mut UnifiedRandom,
     any_player_life_over_120: bool,
     boss: NightBossCtx,
+    stop_events: bool,
 ) -> (bool, NightBossEvents) {
     // `Main.cs:65210-65220`: the moondial's flag clears and its cooldown
     // ticks down before the clock reset.
@@ -181,10 +202,14 @@ fn start_night(
     // runtime altar census has no port field, so the seed identity stands
     // in (the same fold the loot conditions use).
     let skyblock_no_altars = world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK);
-    // `:65253-65284` — the Eye of Cthulhu arm. The `flag && Next(max)` reads
-    // left-to-right: the draw only happens when the 200-life/10-defence
-    // player exists.
-    if !world.downed_eoc || bosses_keep_spawning || skyblock_no_altars {
+    // `Main.cs:65251`: `if (!Main.IsFastForwardingTime() && !stopEvents)`
+    // gates the whole natural cluster (EoC / mech / blood moon). I9-17.
+    let mut blood_moon_started = false;
+    if !world.is_fast_forwarding() && !stop_events {
+        // `:65253-65284` — the Eye of Cthulhu arm. The `flag && Next(max)` reads
+        // left-to-right: the draw only happens when the 200-life/10-defence
+        // player exists.
+        if !world.downed_eoc || bosses_keep_spawning || skyblock_no_altars {
         let max_value = if world.skyblock_low_tiles { 10 } else { 3 };
         if boss.eoc_ready && rng.next_max(max_value) == 0 && boss.town_npc_count >= 4 {
             world.spawn_eye = true;
@@ -243,12 +268,13 @@ fn start_night(
     let anniversary = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    let blood_moon_started = if !world.spawn_eye && world.moon_phase != 4 {
+    blood_moon_started = if !world.spawn_eye && world.moon_phase != 4 {
         let roll = rng.next_double();
         world.roll_blood_moon(roll, anniversary, any_player_life_over_120, world.spawn_eye)
     } else {
         false
     };
+    } // `:65251`'s `!IsFastForwardingTime() && !stopEvents`
     // `Main.cs:65353-65354`: `Main.time = 0.0; Main.dayTime = false;` — the
     // overshoot past the boundary is discarded, not wrapped.
     world.time = 0.0;
@@ -265,6 +291,7 @@ fn start_day(
     rng: &mut UnifiedRandom,
     date: (u32, u32),
     can_start_invasion: bool,
+    stop_events: bool,
 ) -> bool {
     // `Main.cs:65366`: `WorldGen.ResetTreeShakes()` (the port re-rolls shakes
     // through the random pass; no world field).
@@ -306,10 +333,16 @@ fn start_day(
     // the day's quest re-roll is the FIRST call in the C#'s StartDay; the port
     // arms the request and the app pass rolls it (the clock carries no RNG).
     world.angler_swap_pending = true;
-    // `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`): the
-    // C# `if/else` - on hardmode-with-a-mech the eclipse roll is one `Next(20)`
-    // and a hit ends the block; a miss (or a classic/no-mech world) runs the
-    // invasion rolls. `roll_dawn_events` owns that exact draw order (b3/I9-14).
+    // `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`):
+    // `if (stopEvents) return;` at `:65416-65419` precedes the eclipse roll
+    // and the invasion block. I9-17.
+    if stop_events {
+        return false;
+    }
+    // The C# `if/else` - on hardmode-with-a-mech the eclipse roll is one
+    // `Next(20)` and a hit ends the block; a miss (or a classic/no-mech world)
+    // runs the invasion rolls. `roll_dawn_events` owns that exact draw order
+    // (b3/I9-14).
     world.roll_dawn_events(rng, can_start_invasion)
 }
 
@@ -342,6 +375,13 @@ pub(crate) fn advance_time_with_events(
         app.world.total_invasion_points,
     );
     let was_day = app.world.day_time;
+    // I9-20: snapshot the `force*ForToday` pair BEFORE `start_day`'s
+    // `refresh_seasons` (the C# `CheckForMoonEventsStartingTemporarySeasons`
+    // captures the old values, then broadcasts the flip).
+    let force_seasons_before = (
+        app.world.force_halloween_for_today,
+        app.world.force_xmas_for_today,
+    );
     // W4-f39: the runtime wall-clock date for the dawn season checks — read
     // ONCE per call (the C# reads `DateTime.Now` inside each check; the port
     // snapshots it at the boundary, the `FixtureClock` seam's runtime arm).
@@ -357,9 +397,16 @@ pub(crate) fn advance_time_with_events(
     // `Main.cs:65222-65226`: on a dusk cross the freeCake clear and the
     // BirthdayParty/LanternNight `CheckNight()` pair run BEFORE the natural
     // rolls (`:65251+`) — the C# order, and the lantern draw must precede the
-    // EoC/mech draws on the one UpdateTime stream (I9-17b).
+    // EoC/mech draws on the one UpdateTime stream (I9-17b). `stopEvents` is
+    // seeded at the top of `UpdateTime` (`:65063`) and overridden by
+    // `if (LanternNight.LanternsUp) stopEvents = true;` at `:65238-65241`
+    // AFTER `CheckNight` (I9-17).
+    let mut stop_events = should_normal_events_be_able_to_start(app);
     if crosses_dusk(&app.world, dt) {
         start_night_prelude(app);
+        if crate::world_events::lanterns_up(&app.world_events) {
+            stop_events = true;
+        }
     }
     let ((blood_moon_started, eclipse_started), boss_events) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
@@ -371,12 +418,13 @@ pub(crate) fn advance_time_with_events(
             can_start_invasion,
             date,
             boss,
+            stop_events,
         )
     };
     if was_day && !app.world.day_time {
         apply_start_night(app, eclipse_was_up, blood_moon_started);
     } else if !was_day && app.world.day_time {
-        apply_start_day(app, blood_moon_was_up, eclipse_started);
+        apply_start_day(app, blood_moon_was_up, eclipse_started, force_seasons_before);
         moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
     }
     // W4-g52 audit — the boundary `SendData(7)` re-pushes
@@ -471,7 +519,39 @@ fn crosses_dusk(world: &World, dt: f32) -> bool {
 
 /// The app-level `UpdateTime_StartDay` tail: the achievement fan-out, the
 /// blood-moon clear and the morning event pair (`Main.cs:65374-65387`).
-fn apply_start_day(app: &mut App, blood_moon_was_up: bool, eclipse_started: bool) {
+fn apply_start_day(
+    app: &mut App,
+    blood_moon_was_up: bool,
+    eclipse_started: bool,
+    force_seasons_before: (bool, bool),
+) {
+    // `Main.cs:10928-10935` (`CheckForMoonEventsStartingTemporarySeasons`,
+    // run at `:65389`): each `force*ForToday` flip broadcasts its keyed
+    // `Misc.*Victory*` row in `ChatColors.World`. I9-20.
+    if force_seasons_before.0 != app.world.force_halloween_for_today {
+        let key = if app.world.force_halloween_for_today {
+            "Misc.StartedVictoryHalloween"
+        } else {
+            "Misc.EndedVictoryHalloween"
+        };
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &crate::lang::text(key),
+            crate::chat::COLOR_WORLD,
+        );
+    }
+    if force_seasons_before.1 != app.world.force_xmas_for_today {
+        let key = if app.world.force_xmas_for_today {
+            "Misc.StartedVictoryXmas"
+        } else {
+            "Misc.EndedVictoryXmas"
+        };
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &crate::lang::text(key),
+            crate::chat::COLOR_WORLD,
+        );
+    }
     if blood_moon_was_up {
         let _ = app.notify_progression_net(5);
     }
@@ -571,6 +651,13 @@ pub(crate) fn broadcast_night_boss_events(app: &mut App, events: NightBossEvents
 /// clears the flags there, like `:65145-65146`).
 pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     if app.world.day_time || app.world.time <= 4860.0 {
+        return;
+    }
+    // `Main.cs:65067`: the spawn block runs only under
+    // `!Main.IsFastForwardingTime() && !stopEvents`, with
+    // `stopEvents = Main.ShouldNormalEventsBeAbleToStart()` (`:65063`).
+    // I9-17.
+    if app.world.is_fast_forwarding() || should_normal_events_be_able_to_start(app) {
         return;
     }
     let player_ok = app.player.as_ref().is_some_and(|p| {
@@ -699,6 +786,14 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
         let boss = night_boss_ctx(app);
         let eclipse_was_up = app.world.eclipse;
         let blood_moon_was_up = app.world.blood_moon;
+        let force_seasons_before = (
+            app.world.force_halloween_for_today,
+            app.world.force_xmas_for_today,
+        );
+        // `Main.cs:65184`: `bool stopEvents = ShouldNormalEventsBeAbleToStart();`
+        // per loop; StartNight then ORs `LanternsUp` after `CheckNight`
+        // (`:65238-65241`). I9-17/I9-20.
+        let mut stop_events = should_normal_events_be_able_to_start(app);
         let moon_score = (
             app.world.pumpkin_moon,
             app.world.snow_moon,
@@ -709,9 +804,12 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             // run before `start_night`'s rolls (I9-17b); the `boss` snapshot
             // above is read-only and unaffected.
             start_night_prelude(app);
+            if crate::world_events::lanterns_up(&app.world_events) {
+                stop_events = true;
+            }
             let (blood_moon_started, boss_events) = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-                start_night(&mut app.world, rng, any_over_120, boss)
+                start_night(&mut app.world, rng, any_over_120, boss, stop_events)
             };
             apply_start_night(app, eclipse_was_up, blood_moon_started);
             // `UpdateTime_StartNight`'s natural EoC/mech broadcasts, then the
@@ -729,9 +827,9 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
         } else {
             let eclipse_started = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-                start_day(&mut app.world, rng, date, can_start_invasion)
+                start_day(&mut app.world, rng, date, can_start_invasion, stop_events)
             };
-            apply_start_day(app, blood_moon_was_up, eclipse_started);
+            apply_start_day(app, blood_moon_was_up, eclipse_started, force_seasons_before);
             moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
             // `UpdateTime_StartDay`'s eclipse broadcast
             // (`Main.cs:65428-65436`, `Lang.misc[20]` / `LegacyMisc.20`).
@@ -935,6 +1033,7 @@ mod tests {
                 town_npc_count: 4,
                 any_boss_alive: false,
             },
+            false,
         );
         assert!(w.spawn_eye && events.eye_spawned);
         assert!(!blood, "no blood moon on an armed EoC");
@@ -1877,6 +1976,110 @@ mod tests {
         panic!("no seed in 0..20_000 matches the night-roll predicate");
     }
 
+    /// I9-17 — `stopEvents` (`Main.cs:65063`, `:65238-65241`) suppresses the
+    /// natural dusk cluster while the lunar apocalypse holds; the lantern
+    /// override does the same.
+    #[test]
+    fn i9_17_stop_events_suppresses_the_dusk_rolls() {
+        for set in [0u8, 1] {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            app.world = World::new("t".into(), 200, 200);
+            app.world.day_time = true;
+            app.world.time = 53999.0;
+            if set == 0 {
+                app.world.lunar_apocalypse_is_up = true;
+            } else {
+                app.world_events.genuine_lanterns = true;
+            }
+            *app.rngs.stream(crate::app::RngKey::UpdateTime) =
+                stream_with_night_roll(|r| r.next_max(3) == 0);
+            let (blood, _, events) = advance_time_with_events(&mut app, 5.0, true);
+            assert!(!app.world.day_time, "the dusk crossed");
+            assert!(!blood && !app.world.blood_moon);
+            assert!(!app.world.spawn_eye, "the EoC roll was gated");
+            assert_eq!(events, NightBossEvents::default(), "no night-roll events");
+        }
+    }
+
+    /// I9-17 — the dawn `if (stopEvents) return;` (`Main.cs:65416-65419`)
+    /// leaves the eclipse/invasion RNG untouched during the apocalypse.
+    #[test]
+    fn i9_17_stop_events_skips_the_dawn_eclipse_and_invasion_draws() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 200, 200);
+        app.world.day_time = false;
+        app.world.time = 32399.0;
+        app.world.hard_mode = true;
+        app.world.downed_mech_boss1 = true;
+        app.world.lunar_apocalypse_is_up = true;
+        let before = app
+            .rngs
+            .stream(crate::app::RngKey::UpdateTime)
+            .clone();
+        let (_, eclipse, _) = advance_time_with_events(&mut app, 5.0, false);
+        assert!(!eclipse);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            before,
+            "no eclipse/invasion draws under stopEvents"
+        );
+    }
+
+    /// I9-17 — the pending-night spawn block is gated by
+    /// `!IsFastForwardingTime() && !stopEvents` (`Main.cs:65067`).
+    #[test]
+    fn i9_17_pending_night_bosses_are_gated() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 200, 200);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 500.0;
+        p.y = 100.0;
+        app.player = Some(p);
+        app.world.day_time = false;
+        app.world.time = 5000.0;
+        app.world.world_surface = 200.0;
+        app.world.spawn_eye = true;
+        app.world.lunar_apocalypse_is_up = true;
+        spawn_pending_night_bosses(&mut app);
+        assert!(app.world.spawn_eye, "the apocalypse stops the spawn");
+        app.world.lunar_apocalypse_is_up = false;
+        app.world.fast_forward_to_dawn = true;
+        spawn_pending_night_bosses(&mut app);
+        assert!(app.world.spawn_eye, "the fast-forward stops the spawn");
+    }
+
+    /// I9-20 — a `force*ForToday` flip at dawn broadcasts its keyed
+    /// `Misc.*Victory*` row in `ChatColors.World` (`Main.cs:10901-10937`).
+    #[test]
+    fn i9_20_the_victory_season_flips_broadcast() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 40, 40);
+        app.world.day_time = false;
+        app.world.time = 32399.0;
+        app.world.pumpkin_moon = true;
+        app.world.wave_number = 15;
+        advance_time_with_events(&mut app, 5.0, false);
+        assert!(app.world.force_halloween_for_today);
+        assert!(app.chat.messages.iter().any(|m| {
+            m.text == crate::lang::text("Misc.StartedVictoryHalloween")
+                && m.color == crate::chat::COLOR_WORLD
+        }));
+        // The next dawn clears the flag and broadcasts the Ended row.
+        app.chat.messages.clear();
+        app.world.day_time = false;
+        app.world.time = 32399.0;
+        advance_time_with_events(&mut app, 5.0, false);
+        assert!(!app.world.force_halloween_for_today);
+        assert!(app.chat.messages.iter().any(|m| {
+            m.text == crate::lang::text("Misc.EndedVictoryHalloween")
+                && m.color == crate::chat::COLOR_WORLD
+        }));
+    }
+
     /// `Main.cs:65253-65284`: with the 200-life/10-def player, no EoC down
     /// and >= 4 town NPCs, `Next(3) == 0` arms `spawnEye` and broadcasts
     /// `Lang.misc[9]` in World colour.
@@ -1900,6 +2103,7 @@ mod tests {
             true,
             (6, 1),
             ctx,
+            false,
         );
         assert!(w.spawn_eye, "`WorldGen.spawnEye = true`");
         assert!(events.eye_spawned);
@@ -1921,6 +2125,7 @@ mod tests {
                 town_npc_count: 3,
                 any_boss_alive: false,
             },
+            false,
         );
         assert!(!w2.spawn_eye && !ev2.eye_spawned);
     }
@@ -1937,7 +2142,7 @@ mod tests {
         w.downed_eoc = true;
         let mut rng = stream_with_night_roll(|r| r.next_max(10) == 0);
         let (_, events) =
-            advance_time_with_bosses(&mut w, 5.0, &mut rng, true, true, (6, 1), NightBossCtx::default());
+            advance_time_with_bosses(&mut w, 5.0, &mut rng, true, true, (6, 1), NightBossCtx::default(), false);
         assert!((1..=3).contains(&w.spawn_hard_boss), "a mech was picked");
         assert_eq!(events.hard_boss, w.spawn_hard_boss);
         assert!(!events.mechdusa);
@@ -1956,7 +2161,7 @@ mod tests {
         w.seeds |= tr_core::seeds::SeedFlags::REMIX | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
         let mut rng = stream_with_night_roll(|r| r.next_max(10) == 0 && r.next_max(2) == 0);
         let (_, events) =
-            advance_time_with_bosses(&mut w, 5.0, &mut rng, true, true, (6, 1), NightBossCtx::default());
+            advance_time_with_bosses(&mut w, 5.0, &mut rng, true, true, (6, 1), NightBossCtx::default(), false);
         assert!(events.mechdusa);
         assert!((1..=3).contains(&w.spawn_hard_boss));
     }
@@ -2109,7 +2314,7 @@ mod tests {
             // that returns 0 so the party comes up.
             *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
             app.chat.messages.clear();
-            apply_start_day(&mut app, false, false);
+            apply_start_day(&mut app, false, false, (false, false));
             if !app.world_events.genuine_party {
                 continue;
             }

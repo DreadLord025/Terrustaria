@@ -382,6 +382,7 @@ fn draw_slots(
                 abs as i32,
                 true,
                 false,
+                None,
             );
         }
     }

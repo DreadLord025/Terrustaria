@@ -618,15 +618,16 @@ pub fn is_tile_a_leafy_tree_top(world: &World, x: i32, y: i32) -> bool {
 /// `Collision.SolidTiles(startX, endX, startY, endY)` (`Collision.cs:
 /// 3455-3485`): the bounds refusals (start < 0, endX >= width, endY >=
 /// height - 40 → true), then the inclusive scan for an active,
-/// non-actuated, solid, non-solid-top cell. A null tile answers false
-/// (the scan continues — the C#'s own shape).
+/// non-actuated, solid, non-solid-top cell. A null tile answers false for
+/// the WHOLE call (`Collision.cs:3477-3480` returns immediately, it does
+/// not skip to the next cell — C4-3).
 pub fn solid_tiles(world: &World, start_x: i32, end_x: i32, start_y: i32, end_y: i32) -> bool {
     if start_x < 0 || end_x >= world.width || start_y < 0 || end_y >= world.height - 40 {
         return true;
     }
     for i in start_x..=end_x {
         for j in start_y..=end_y {
-            let Some(t) = world.tile(i, j) else { continue };
+            let Some(t) = world.tile(i, j) else { return false };
             if t.active()
                 && !t.inactive()
                 && crate::tiledata::TILE_SOLID.has(t.kind)

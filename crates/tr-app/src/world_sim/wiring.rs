@@ -755,21 +755,26 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // toilet 733) drop here with the ANALYSIS note; the explosive blast
     // families (108/164/178/601) spawn through the pool.
     for shot in device_shots {
-        // `Wiring.cs:1526-1539`: the fountain's dedupe — an active
+        // `Wiring.cs:1532-1544`: the fountain's dedupe — an active
         // `aiStyle == 73` projectile with the same `ai[0]/ai[1]` anchor skips
-        // the shot. The scan reads the pool, so it lives here (decision D1:
-        // the roll already happened in the engine).
-        if (419..=422).contains(&shot.kind) && fountain_anchored(app, shot.ai0, shot.ai1) {
-            continue;
-        }
+        // the shot; E5-3: the `419 + Next(4)` kind roll runs only AFTER the
+        // dedupe passes (`if (!flag5)`), so a live fountain draws nothing.
+        let kind = if shot.deferred_roll {
+            if fountain_anchored(app, shot.ai0, shot.ai1) {
+                continue;
+            }
+            app.wiring.rand_next(4) as u16 + 419
+        } else {
+            shot.kind
+        };
         // `WorldGen.cs:50683-50685`: `BunnyCannonCanFire` refuses only the
         // spawn — the cooldowns were already assigned in the engine.
-        if shot.kind == crate::projectile::CANNON_BUNNY && !bunny_cannon_can_fire(app) {
+        if kind == crate::projectile::CANNON_BUNNY && !bunny_cannon_can_fire(app) {
             continue;
         }
         let _ = spawn_device_kind(
             app,
-            shot.kind,
+            kind,
             shot.x,
             shot.y,
             shot.vx,
@@ -1318,10 +1323,10 @@ fn spawn_device_kind(
 }
 
 /// `Player.CanDoWireStuffHere` (`Player.cs:46921-46943`), the world-resolved
-/// form the mass-wire core predicate takes — the same gate as
+/// form the mass-wire core predicate takes - the same gate as
 /// `world_sim/editing/wiring.rs::can_do_wire_stuff_here` (the wall-350
-/// refusal, the wall-87 temple gate while the Golem lives; the
-/// dual-dungeons seed arm has no ported seed).
+/// refusal, the dual-dungeons temple-style gate plus the wall-87 temple gate
+/// while the Golem lives).
 fn can_do_wire_stuff_here_world(world: &tr_core::world::World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -1329,8 +1334,18 @@ fn can_do_wire_stuff_here_world(world: &tr_core::world::World, x: i32, y: i32) -
     if t.wall == 350 {
         return false;
     }
-    if !world.downed_golem && t.wall == 87 {
-        return false;
+    if !world.downed_golem {
+        if world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+            && (y as f64) > world.world_surface
+            && tr_core::worldgen::dungeon_styles::wall_is_temple_style(t.wall)
+        {
+            return false;
+        }
+        if t.wall == 87 {
+            return false;
+        }
     }
     true
 }

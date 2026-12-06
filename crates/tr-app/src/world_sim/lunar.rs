@@ -29,9 +29,11 @@ pub const SIGIL_COUNTDOWN: i32 = 720;
 /// `ShieldStrengthTower*` (to `ShieldStrengthTowerMax`) raise.
 ///
 /// Deviations: the remix/no-surface branch (`:86644-86658`) is
-/// constants-off (the port has no remix worlds); the retry's downward scan
-/// from the surface folds into `tower_slot_clear`; the net-sync and the
+/// constants-off (the port has no remix worlds); the net-sync and the
 /// sound are unmodelled.
+/// `players` is the `PlayerLOS` roster snapshot
+/// `(active, x, y, width, height)` ([`tr_core::tree::player_los`]) the slot
+/// test reads (`WorldGen.cs:86665`'s four `PlayerLOS` probes — I9-10).
 /// `world`/`npcs` are the trigger's only App touches (the width/flags and
 /// the tower pushes) — the split lets the caller bind the `UpdateNPCs`
 /// stream beside them (`checkDead` runs under the `UpdateNPCs` swap,
@@ -39,6 +41,7 @@ pub const SIGIL_COUNTDOWN: i32 = 720;
 pub fn trigger_lunar_apocalypse(
     world: &mut World,
     npcs: &mut Vec<Npc>,
+    players: &[(bool, f32, f32, f32, f32)],
     rng: &mut UnifiedRandom,
     chat: &mut crate::chat::ChatMonitor,
 ) {
@@ -63,7 +66,7 @@ pub fn trigger_lunar_apocalypse(
             // `:86663`'s downward scan from the world surface.
             let mut y = world.world_surface as i32;
             while y > 100 {
-                if tower_slot_clear(world, x, y) {
+                if tower_slot_clear(world, x, y, players) {
                     break;
                 }
                 y -= 1;
@@ -138,15 +141,14 @@ pub fn update_lunar_apocalypse(app: &mut App) {
         // arm left slot 2 (vortex) never set — the vortex flag cleared
         // on the first update after any tower death and the all-four
         // doom check could fire while the Vortex pillar still stood.
+        // I9-11: ONLY the core (398) holds the doom flag; the head/hand/
+        // free eye do not (WorldGen.cs:86710-86712's single `case 398`).
         let slot = match n.kind {
             NpcKind::SolarTower => 1,
             NpcKind::VortexTower => 2,
             NpcKind::NebulaTower => 3,
             NpcKind::StardustTower => 4,
-            NpcKind::MoonLordCore
-            | NpcKind::MoonLordHead
-            | NpcKind::MoonLordHand
-            | NpcKind::MoonLordFreeEye => 0,
+            NpcKind::MoonLordCore => 0,
             _ => continue,
         };
         alive[slot] = true;
@@ -253,12 +255,18 @@ pub fn anyone_near_cultists(app: &App) -> bool {
     (px - ccx).abs() < 1250.0 && (py - ccy).abs() < 750.0
 }
 
-/// `WorldGen.cs:86663`'s slot test: the tower's 20-tile vertical and
+/// `WorldGen.cs:86663-86665`'s slot test: the tower's 20-tile vertical and
 /// 10-tile horizontal clearance (`!Collision.SolidTiles(x-10, x+10, y-20,
-/// y+15)`) plus the four `PlayerLOS` probes — the port's `tile()` lookup
-/// stands in for the solid scan (the LOS probes fold in: the slot is clear
-/// only when no solid tile blocks it).
-fn tower_slot_clear(world: &tr_core::World, tx: i32, ty: i32) -> bool {
+/// y+15)`) plus the four `PlayerLOS` probes at `(x-10, y)`, `(x+10, y)`,
+/// `(x-10, y-20)` and `(x+10, y-20)` (I9-10). `PlayerLOS` is a
+/// visibility-from-the-player test, not tile emptiness, so it is a separate
+/// gate here.
+fn tower_slot_clear(
+    world: &tr_core::World,
+    tx: i32,
+    ty: i32,
+    players: &[(bool, f32, f32, f32, f32)],
+) -> bool {
     for bx in (tx - 10)..=(tx + 10) {
         for by in (ty - 20)..=(ty + 15) {
             if !(0..world.width).contains(&bx) || !(0..world.height).contains(&by) {
@@ -272,7 +280,11 @@ fn tower_slot_clear(world: &tr_core::World, tx: i32, ty: i32) -> bool {
             }
         }
     }
-    true
+    // `:86665`'s four `PlayerLOS` refusals.
+    !tr_core::tree::player_los(tx - 10, ty, players)
+        && !tr_core::tree::player_los(tx + 10, ty, players)
+        && !tr_core::tree::player_los(tx - 10, ty - 20, players)
+        && !tr_core::tree::player_los(tx + 10, ty - 20, players)
 }
 
 #[cfg(test)]
@@ -354,6 +366,56 @@ mod tests {
         assert!(app.world.lunar_apocalypse_is_up, "the core holds the doom");
     }
 
+    /// I9-11 — only the core (398) sets the "Moon Lord holds the doom"
+    /// flag (`WorldGen.cs:86710-86712`); a surviving head/hand/free eye must
+    /// NOT suppress `StartImpendingDoom`.
+    #[test]
+    fn i9_11_only_the_core_holds_the_doom_not_the_limbs() {
+        for kind in [
+            NpcKind::MoonLordHead,
+            NpcKind::MoonLordHand,
+            NpcKind::MoonLordFreeEye,
+        ] {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world.lunar_apocalypse_is_up = true;
+            app.npcs.push(tower(kind));
+            update_lunar_apocalypse(&mut app);
+            assert!(
+                !app.world.lunar_apocalypse_is_up,
+                "{kind:?} must not hold the doom (only case 398 does)"
+            );
+            assert_eq!(app.world.moon_lord_countdown, NATURAL_COUNTDOWN);
+        }
+    }
+
+    /// I9-10 — `WorldGen.cs:86665`'s four `PlayerLOS` probes: a slot that is
+    /// solid-free but visible to the player is refused.
+    #[test]
+    fn i9_10_the_slot_test_refuses_the_four_player_los_probes() {
+        let w = World::new("t".into(), 200, 200);
+        // Far away: no LOS, empty tiles -> clear.
+        let far = [(true, 99999.0, 99999.0, 20.0, 42.0)];
+        assert!(tower_slot_clear(&w, 100, 100, &far));
+        // Player centred on the (x-10, y) probe: `player_los` must refuse.
+        let players = [(
+            true,
+            90.0 * 16.0 + 8.0 - 10.0,
+            100.0 * 16.0 + 8.0 - 21.0,
+            20.0,
+            42.0,
+        )];
+        assert!(!tower_slot_clear(&w, 100, 100, &players));
+        // Player centred on the (x-10, y-20) probe.
+        let players = [(
+            true,
+            90.0 * 16.0 + 8.0 - 10.0,
+            80.0 * 16.0 + 8.0 - 21.0,
+            20.0,
+            42.0,
+        )];
+        assert!(!tower_slot_clear(&w, 100, 100, &players));
+    }
+
     /// I9-8 — `TriggerLunarApocalypse` ends with `MessageLunarApocalypse()`
     /// (`WorldGen.cs:86690`): the four pillars raise, then the 43 line
     /// ("Celestial creatures are invading!") broadcasts in BossOrEvent.
@@ -363,7 +425,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &mut rng, &mut chat);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat);
         assert!(world.lunar_apocalypse_is_up);
         assert_eq!(
             chat.messages.last().map(|m| (m.text.clone(), m.color)),

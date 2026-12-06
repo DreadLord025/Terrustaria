@@ -1022,10 +1022,14 @@ fn draw_pack_card(
     };
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, card.card, color::tint(bg));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, card.card, color::tint(border));
-    // The icon block (`DrawIcon`, `:109-114`): the fallback icon + the
-    // Achievement_Borders frame.
-    if let Some(icon) = lookups.default_pack_icon {
-        crate::ui::push_whole(r, lookups, &icon, card.icon, [1.0; 4]);
+    // The icon block (`DrawIcon`, `:109-114`): the pack's own `icon.png` when
+    // decoded, else the fallback icon; then the Achievement_Borders frame. K9-13.
+    let icon = lookups
+        .pack_icons
+        .get(&pack.file_name)
+        .or(lookups.default_pack_icon.as_ref());
+    if let Some(icon) = icon {
+        crate::ui::push_whole(r, lookups, icon, card.icon, [1.0; 4]);
     }
     if let Some(borders) = lookups.ach_borders {
         crate::ui::push_whole(r, lookups, &borders, card.icon_border, [1.0; 4]);

@@ -20,28 +20,18 @@ pub(crate) fn lake_floor_depth(dx: i32, half: i32) -> i32 {
     1 + (5.0 * c * c).round() as i32
 }
 
-/// Carves the lake bowl into the finished terrain, floods it and the ocean shores,
-/// then drips lava onto cave floors. Lowers the lake columns of the surface map to
-/// the carved floor so the later surface passes dress the bowl, not the old bank.
-pub(crate) fn place_liquids(
+/// The lake-bowl half of the C# `Lakes` pass (`WorldGen.SonOfLakinater`): carve
+/// a shallow bowl into the finished terrain, lower the surface map to the
+/// carved floor and fill the air cells at/below the water line.
+fn carve_lake(
     world: &mut World,
-    rng: &mut Rng,
     map: &mut SurfaceMap,
-    layers: &Layers,
     width: i32,
+    lake_center: i32,
+    lake_half: i32,
+    lake_level: i32,
 ) {
-    // --- liquids ------------------------------------------------------------
-    let lake_center = map.lake_center;
-    let lake_half = map.lake_half;
-    let lake_level = map.lake_level;
-    let sea_level = map.sea_level;
-    let (left_beach_end, right_beach_start) = (map.left_beach_end, map.right_beach_start);
-    let avg_surface = layers.avg_surface;
-    let hell_top = layers.hell_top;
     let surface = &mut map.heights;
-    // Lake: carve a proper bowl into the finished terrain, then fill it to the water
-    // line. `WorldGen.SonOfLakinater` clears the tiles below its start row and only
-    // places liquid in rows at/below it; the floor here follows `lake_floor_depth`.
     for dx in -lake_half..=lake_half {
         let x = lake_center + dx;
         if x < 1 || x >= width - 1 {
@@ -97,6 +87,40 @@ pub(crate) fn place_liquids(
                 world.tiles[i].flags &= !(FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY);
             }
         }
+    }
+}
+
+/// Carves the lake bowl into the finished terrain, then drips lava onto cave
+/// floors. Lowers the lake columns of the surface map to the carved floor so
+/// the later surface passes dress the bowl, not the old bank.
+///
+/// C-2: `tunnel_x`/`num_tunnels` is the Tunnels anchor ledger. The C# Lakes
+/// pass refuses a candidate within 100 tiles of any anchor
+/// (`WorldGen.cs:14607-14614`); the port's deterministic near-spawn lake runs
+/// the same veto before the carve.
+pub(crate) fn place_liquids(
+    world: &mut World,
+    rng: &mut Rng,
+    map: &mut SurfaceMap,
+    layers: &Layers,
+    width: i32,
+    tunnel_x: &[i32],
+    num_tunnels: i32,
+) {
+    // --- liquids ------------------------------------------------------------
+    let lake_center = map.lake_center;
+    let lake_half = map.lake_half;
+    let lake_level = map.lake_level;
+    let avg_surface = layers.avg_surface;
+    let hell_top = layers.hell_top;
+    // `WorldGen.cs:14607-14614`: `for (l < numTunnels) if (Abs(x -
+    // tunnelX[l]) < 100) flag = true`.
+    let lake_blocked = tunnel_x
+        .iter()
+        .take(num_tunnels.max(0) as usize)
+        .any(|&tx| (lake_center - tx).abs() < 100);
+    if !lake_blocked {
+        carve_lake(world, map, width, lake_center, lake_half, lake_level);
     }
     // Ocean water at both shores — retired in M5-OCEAN phase 2: the
     // faithful `Beaches` pass (`WorldGen.cs:14888`) carves the ocean prism
@@ -529,7 +553,7 @@ mod tests {
             world.tiles[i].kind = TILE_GRASS;
         }
         let width = world.width;
-        place_liquids(&mut world, &mut Rng(0x5EED), &mut map, &layers, width);
+        place_liquids(&mut world, &mut Rng(0x5EED), &mut map, &layers, width, &[], 0);
         let mut grass_banks = 0;
         for dx in [-(half + 1), half + 1] {
             let x = center + dx;
@@ -551,12 +575,55 @@ mod tests {
         assert!(grass_banks >= 1, "no grass bank left in the old lake span");
     }
 
+    /// C-2: a Tunnels anchor within 100 tiles refuses the lake (`WorldGen.cs:
+    /// 14607-14614`), so the fixture's flat ground stays uncarved and dry.
+    #[test]
+    fn c2_a_tunnel_anchor_within_100_tiles_blocks_the_lake() {
+        let (mut world, mut map, layers) = lake_carve_fixture();
+        let (center, half, level) = (map.lake_center, map.lake_half, map.lake_level);
+        let width = world.width;
+        place_liquids(
+            &mut world,
+            &mut Rng(0x5EED),
+            &mut map,
+            &layers,
+            width,
+            &[center + 50],
+            1,
+        );
+        for dx in -half..=half {
+            let x = center + dx;
+            assert_eq!(
+                world.tile(x, level).unwrap().liquid,
+                0,
+                "the blocked lake left water at {x},{level}"
+            );
+            assert_eq!(
+                world.tile(x, level).unwrap().kind,
+                TILE_DIRT,
+                "the blocked lake carved the bank at {x},{level}"
+            );
+        }
+        // An anchor at exactly 100 tiles does not veto (`< 100`).
+        let (mut world, mut map, layers) = lake_carve_fixture();
+        place_liquids(
+            &mut world,
+            &mut Rng(0x5EED),
+            &mut map,
+            &layers,
+            width,
+            &[center + 100],
+            1,
+        );
+        assert!(world.tile(center, level).unwrap().liquid > 0);
+    }
+
     #[test]
     fn lake_bowl_floor_is_solid_below_the_surface() {
         let (mut world, mut map, layers) = lake_carve_fixture();
         let (center, half, level) = (map.lake_center, map.lake_half, map.lake_level);
         let width = world.width;
-        place_liquids(&mut world, &mut Rng(0x5EED), &mut map, &layers, width);
+        place_liquids(&mut world, &mut Rng(0x5EED), &mut map, &layers, width, &[], 0);
         let mut deepest = 0;
         for dx in -half..=half {
             let x = center + dx;

@@ -195,7 +195,8 @@ pub fn lily_pad_top_delta(world: &World, x: i32, y: i32, tile: &Tile) -> i16 {
         // `Framing.GetTileSafely(x, y + 1)` — an out-of-world cell is the
         // empty default tile (inactive), so the switch does not run.
         if let Some(below) = world.tile(x, y + 1) {
-            if below.active() {
+            // `Tile.nactive()` (`Tile.cs:240-247`) = active && !inactive.
+            if below.active() && !below.inactive() {
                 match block_type(below) {
                     1 => num19 = -16 + (8).max(below.liquid as i32 / 16),
                     2 | 3 => num19 -= 4,

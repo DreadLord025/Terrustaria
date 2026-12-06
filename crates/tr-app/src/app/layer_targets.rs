@@ -57,6 +57,10 @@ pub(crate) struct LayerFrame<'a> {
     pub wiring: &'a tr_core::wiring::Wiring,
     pub party_is_up: bool,
     pub show_invisible_blocks: bool,
+    /// `Lighting.NotRetro` — the rock/magma 9-/4-slice gate (J5-11).
+    pub not_retro: bool,
+    /// `Main.BackgroundEnabled` — the "Backgrounds" settings gate.
+    pub background_enabled: bool,
     pub tile_anim: &'a tr_core::drawdata_anim::TileAnimator,
     /// `LiquidRenderer._animationFrame` / `_waterfallAnimationFrame`
     /// (`LiquidRenderer.cs:844-845`) — the frame's liquid texture clock.
@@ -433,7 +437,8 @@ fn render_one_layer(
             let (x0, y0, x1, y1) = view_rect(frame.world, layer_cam, layer_screen);
             crate::render::tiles::draw_wall_layer(
                 renderer, frame.world, frame.lookups, frame.atlas, frame.light,
-                frame.style, frame.anim_time, x0, y0, x1, y1, stats,
+                frame.style, frame.anim_time, x0, y0, x1, y1,
+                frame.show_invisible_blocks, frame.params.disco, stats,
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,
@@ -463,6 +468,7 @@ fn render_one_layer(
                 renderer, frame.world, frame.lookups, frame.atlas, frame.light,
                 frame.style, frame.anim_time, frame.liquid_frames, &draws, pass,
                 water_style, frame.liquid_alpha,
+                frame.player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0),
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,
@@ -488,9 +494,10 @@ fn render_one_layer(
             // and the unwired shimmer ramp at 0.0 (draw.rs feeds 0.0 too).
             crate::render::bg::draw_background(
                 renderer, layer_cam, 1.0, layer_screen, frame.world,
-                frame.sky, frame.light, frame.cave_parallax, frame.anim_time,
+                frame.sky, frame.light, frame.not_retro, frame.cave_parallax, frame.anim_time,
                 &mut hell_bottom,
                 crate::env::show_invisible(), frame.metrics, frame.ug_back, 0.0,
+                frame.background_enabled,
             );
             renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, frame.anim_time, None);
             renderer.restore_back(parked_back);

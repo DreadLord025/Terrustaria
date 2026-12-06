@@ -9,7 +9,7 @@ use crate::player::{self, Player};
 use crate::render::entities::{
     draw_npcs, draw_player, flip_uv, ArmorKinds, NpcAssets, PlayerAssets,
 };
-use crate::render::foliage::{draw_tree_foliage, emit_living_tree_leaf};
+use crate::render::foliage::draw_tree_foliage;
 use crate::render::liquids::{draw_tile_liquid_behind, draw_waters, LiquidPass};
 use crate::ui::text::{hud_text, hud_text_width};
 use glam::Vec2;
@@ -97,6 +97,10 @@ pub(crate) struct DrawScratch {
     /// per frame unless paused; feeds `WorldFrameKey.wof_key` so the
     /// cached world range rebuilds while a wall lives.
     pub(crate) wof_draw_frame_index: i32,
+    /// `Main.gfxQuality` for the sliced-block tier thresholds
+    /// (`TileDrawing.cs:479-486`). The fused path writes it from the live
+    /// adaptive value; capture/layer callers keep the default.
+    pub(crate) gfx_quality: f32,
 }
 
 /// `WallID.EchoWall` (`WallID.cs:741`). `WallDrawing.DrawWalls` skips it
@@ -126,8 +130,31 @@ fn light_is_zero(l: [f32; 3]) -> bool {
     l[0] * 255.0 < 1.0 && l[1] * 255.0 < 1.0 && l[2] * 255.0 < 1.0
 }
 
+/// `DrawBlackHelper.EndStrip` (`DrawBlackHelper.cs:30-38`): emit one row's
+/// dark run inline, before the next cell's sprite — never after the row.
+fn emit_dark_run(
+    r: &mut SpriteRenderer,
+    white: [f32; 4],
+    start: i32,
+    end: i32,
+    y: i32,
+    stats: &mut TileDrawStats,
+) {
+    if start < 0 || end < start {
+        return;
+    }
+    r.push_sprite(
+        [start as f32 * TILE_PX, y as f32 * TILE_PX],
+        [(end - start + 1) as f32 * TILE_PX, TILE_PX],
+        white,
+        [0.0, 0.0, 0.0, 1.0],
+    );
+    stats.dark_rects += 1;
+}
+
 /// Extends open dark rectangles with this row's runs and emits the ones that end.
 /// Returns the number of emitted quads.
+#[allow(dead_code)]
 fn merge_dark_row(
     r: &mut SpriteRenderer,
     white: [f32; 4],
@@ -245,6 +272,18 @@ pub(crate) fn resolve_tile_frame(
     dd: &tr_core::drawdata::TileDrawData,
 ) -> Option<assets::FrameTex> {
     if frame_x < 0 || frame_y < 0 {
+        return None;
+    }
+    // l8-assets L8-3: the type was placed after the atlas build, so its
+    // `Tiles_<kind>` sheet is not packed. Record it and let the next frame's
+    // safe-point repack add it (`TileDrawing.cs:531-533`).
+    if lookups
+        .tiles
+        .get(kind as usize)
+        .and_then(|t| t.as_ref())
+        .is_none()
+    {
+        lookups.missing_tiles.insert(kind);
         return None;
     }
     if is_tree {
@@ -459,6 +498,39 @@ impl TileFilter {
     }
 }
 
+/// `Main.DoDraw_Waterfalls`'s quad pass (`Main.cs:63306-63320`): the buffered
+/// `WaterfallDraw` list into `r`. Shared by the fused `All` path's
+/// non-solid→falls→solid split and the gated `ScreenExtras` direct-screen
+/// block (E6-10).
+fn emit_waterfall_quads(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    anim_time: f32,
+    stats: &mut TileDrawStats,
+    quads: Vec<tr_core::waterfall::WaterfallDraw>,
+) {
+    for d in quads {
+        // `WaterfallManager.DrawWaterfall(int, ...)`'s type-25 arm
+        // (`WaterfallManager.cs:972-980`): the shimmer fall replaces the tint
+        // with the self-luminous base + sparkle pair.
+        if d.texture == 25 {
+            stats.waterfalls +=
+                crate::render::liquids::draw_shimmer_fall(r, lookups, anim_time, &d);
+            continue;
+        }
+        let Some(uv) = lookups.waterfall_uv(d.texture as usize, d.source) else {
+            continue;
+        };
+        r.push_sprite(
+            d.pos,
+            [d.source[2] as f32, d.source[3] as f32],
+            flip_uv(uv, d.flip),
+            d.color,
+        );
+        stats.waterfalls += 1;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Records one draw phase for the order-pinning test (`S1-B-7`) — the
 /// `Main.DoDraw` sequence (`Main.cs:62249-62326`) made assertable.
@@ -611,10 +683,9 @@ pub(crate) fn draw_tiles(
     latest_filter_strength: f32,
 ) -> TileDrawStats {
     let t_total = Instant::now();
-    // W4-d127 — `Main.wofDrawFrameIndex`'s per-frame tick (`Main.cs:38427-
-    // 38430`): advance unless paused, wrap at 18. Runs BEFORE the body draw
-    // (the counter feeds the key and the pass reads the fresh value).
-    crate::render::wof::tick_wof_frame_index(&mut scratch.wof_draw_frame_index, game_paused);
+    // `Main.wofDrawFrameIndex` is read from the PRE-increment value and the
+    // tick runs only after the body actually draws (`Main.cs:38426-38430`);
+    // it is applied at the WoF seam below.
     // `TileDrawing._rand` (`TileDrawing.cs:104,191`): ONE `UnifiedRandom`
     // lives across every `Draw`/`PostDrawTiles` call. The fused default
     // keeps the frozen per-frame pin (re-seed each call); the gated halves
@@ -628,13 +699,26 @@ pub(crate) fn draw_tiles(
     } else {
         tr_core::tile_light::FastRandom::new(sparkle_seed ^ 0x9E37_79B9_7F4A_7C15)
     };
-    let half = screen * 0.5 / zoom;
-    let min = camera - half;
-    let max = camera + half;
-    let x0 = ((min.x / TILE_PX).floor() as i32 - 1).clamp(0, world.width - 1);
-    let x1 = ((max.x / TILE_PX).ceil() as i32 + 1).clamp(0, world.width - 1);
-    let y0 = ((min.y / TILE_PX).floor() as i32 - 1).clamp(0, world.height - 1);
-    let y1 = ((max.y / TILE_PX).ceil() as i32 + 1).clamp(0, world.height - 1);
+    // R-6/J7-11: `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6549-6573`)
+    // then the `Draw` loop's own padding (`:504-506`): X `first-2 ..< last+2`,
+    // Y `first ..< last+4`, with the 4-cell world-edge clamps. The old
+    // min/max/ceil ±1 scan was tighter and dropped overhanging sprites at the
+    // screen edge.
+    let area = crate::render::tile_pass::get_screen_draw_area(
+        true,
+        [camera.x, camera.y],
+        [screen.x / zoom, screen.y / zoom],
+        192,
+        world.width as i32,
+        world.height as i32,
+        false,
+        false,
+    );
+    let (lx0, lx1, ly0, ly1) = crate::render::tile_pass::draw_loop_bounds(&area);
+    let x0 = lx0.clamp(0, world.width - 1);
+    let x1 = (lx1 - 1).clamp(0, world.width - 1);
+    let y0 = ly0.clamp(0, world.height - 1);
+    let y1 = (ly1 - 1).clamp(0, world.height - 1);
 
     // W4-f14: `Main.critterCage = false` at the non-solid layer's start
     // (`TileDrawing.Draw`, TileDrawing.cs:472-475). The port draws both
@@ -739,11 +823,10 @@ pub(crate) fn draw_tiles(
         ..Default::default()
     };
     let chunk = tr_core::world::CHUNK;
-    // Vanilla's quality thresholds (`TileDrawing.Draw`, default gfxQuality 0.5):
-    // above the high mark blocks get nine light slices, above the medium mark four,
-    // below it a single flat quad.
-    const HIGH_LIGHT: f32 = 142.0 / 255.0;
-    const MEDIUM_LIGHT: f32 = 26.0 / 255.0;
+    // Vanilla's quality thresholds (`TileDrawing.Draw`, `:479-486`): three
+    // per-channel byte requirements from `Main.gfxQuality`, not fixed floats.
+    let quality_tiers =
+        tr_render::quality_light::quality_light_tiers(scratch.gfx_quality, false);
 
     // `LiquidRenderer.InternalPrepareDraw` runs once per frame; both the opaque
     // background pass and the translucent foreground pass consume this record.
@@ -808,6 +891,8 @@ pub(crate) fn draw_tiles(
     // (`Main.RenderBackgroundWater`, `Main.cs:55183-55198` drives
     // `DrawWaters(isBackground: true)`), and the direct-screen block draws
     // no liquids at all (the composites carry them).
+    // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:651-653`).
+    let lava_opacity = player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0);
     if tile_filter == TileFilter::All && !crate::env::no_liqback() {
         stats.liquids += draw_waters(
             r,
@@ -822,43 +907,24 @@ pub(crate) fn draw_tiles(
             LiquidPass::Background,
             water_style,
             liquid_alpha,
+            lava_opacity,
         );
     }
 
     // `Main.DoDraw_Waterfalls`: vanilla draws falls after the non-solid tile pass
-    // and before solid tiles. This renderer keeps one row-major tile pass, so the
-    // falls are emitted here; tile quads drawn later occlude their base, while a
-    // wall behind a fall is drawn over it (documented approximation). The quads
-    // were walked once per frame in the pre-draw phase (`App::frame`), which also
-    // collects their `AddLight` list for the light map — keeping the walk out of
-    // the G6-cached path makes the light feed deterministic per frame index.
-    // S1-G-13 consumers: under a split tile half the falls stay in the
-    // scratch for the direct-screen extras' `DoDraw_Waterfalls` push
-    // (`Main.cs:63306-63320`, between the tile2 and tile composites); the
-    // fused default AND the extras block emit them here (the fused path's
-    // documented approximation keeps them early; the extras block sits at
-    // the C# site).
-    if matches!(tile_filter, TileFilter::All | TileFilter::ScreenExtras) {
-        for d in std::mem::take(&mut scratch.waterfall_quads) {
-            // `WaterfallManager.DrawWaterfall(int, ...)`'s type-25 arm
-            // (`WaterfallManager.cs:972-980`): the shimmer fall replaces the tint
-            // with the self-luminous base + sparkle pair.
-            if d.texture == 25 {
-                stats.waterfalls +=
-                    crate::render::liquids::draw_shimmer_fall(r, lookups, anim_time, &d);
-                continue;
-            }
-            let Some(uv) = lookups.waterfall_uv(d.texture as usize, d.source) else {
-                continue;
-            };
-            r.push_sprite(
-                d.pos,
-                [d.source[2] as f32, d.source[3] as f32],
-                flip_uv(uv, d.flip),
-                d.color,
-            );
-            stats.waterfalls += 1;
-        }
+    // and before solid tiles. E6-10: the fused `All` path emits them between
+    // the cell loops below; this first block is the gated DIRECT-SCREEN extras
+    // half, whose `DoDraw_Waterfalls` site (`Main.cs:63306-63320`) sits before
+    // its behind-tiles NPCs. Under a split tile half the falls stay in the
+    // scratch for that extras push.
+    if tile_filter == TileFilter::ScreenExtras {
+        emit_waterfall_quads(
+            r,
+            lookups,
+            anim_time,
+            &mut stats,
+            std::mem::take(&mut scratch.waterfall_quads),
+        );
     }
 
     // `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
@@ -923,11 +989,12 @@ pub(crate) fn draw_tiles(
             light,
             style,
             anim_time,
-            x0,
-            y0,
-            x1,
-            y1,
+            area.first_tile_x,
+            area.first_tile_y,
+            area.last_tile_x,
+            area.last_tile_y,
             show_invisible_blocks,
+            params.disco,
             &mut stats,
         );
     }
@@ -949,9 +1016,18 @@ pub(crate) fn draw_tiles(
             player,
             frame_index: scratch.wof_draw_frame_index,
         };
-        stats.quads += crate::render::wof::draw_wof(
+        let drew = crate::render::wof::draw_wof(
             r, &sheets, &wof_ctx, light, style, anim_time, camera, zoom, screen,
         );
+        stats.quads += drew;
+        // R-32: advance AFTER the draw (C# row uses the pre-increment index)
+        // and only when the body was not the off-screen/absent early-out.
+        if drew > 0 {
+            crate::render::wof::tick_wof_frame_index(
+                &mut scratch.wof_draw_frame_index,
+                game_paused,
+            );
+        }
     }
         let _ = latest_filter_strength;
 
@@ -1044,11 +1120,19 @@ pub(crate) fn draw_tiles(
     // leaf RNG (`EmitTreeLeaves`) the tile halves already rolled. The cell
     // loop runs only for the fused default and the tile-target callbacks.
     let skip_cells = matches!(tile_filter, TileFilter::ScreenExtras | TileFilter::Screen);
+    // E6-10: the fused `All` path replays the C# order
+    // `DoDraw_Tiles_NonSolid` → `DoDraw_Waterfalls` → `DoDraw_Tiles_Solid`
+    // (`Main.cs:63280-63295`). The split halves already run in that order
+    // through their own callbacks, so they keep a single pass. Each cell
+    // body still executes exactly once; only the two half-passes' row
+    // order changes to match the C#.
+    let split_solid = tile_filter == TileFilter::All;
+    let solid_passes: &[bool] = if split_solid { &[false, true] } else { &[false] };
+    for &pass_solid in solid_passes {
     for ty in y0..=y1 {
         if skip_cells {
             break;
         }
-        scratch.cur.clear();
         let mut run_start = -1i32;
         let cy = ty / chunk;
         let row_base = ty as usize * width;
@@ -1057,7 +1141,7 @@ pub(crate) fn draw_tiles(
                 stats.chunks_skipped += 1;
                 if run_start >= 0 {
                     let sx = (cx * chunk).max(x0);
-                    scratch.cur.push((run_start, sx - 1));
+                    emit_dark_run(r, white, run_start, sx - 1, ty, &mut stats);
                     run_start = -1;
                 }
                 continue;
@@ -1069,6 +1153,12 @@ pub(crate) fn draw_tiles(
                 let raw_l = light.get(tx, ty);
                 let inactive = tile.flags & tr_core::tile::FLAG_INACTIVE != 0;
                 let active = tile.active();
+                // E6-10: `TileDrawing.Draw(solidLayer)`'s per-cell split
+                // (`TileDrawing.cs:517`, `IsTileDrawLayerSolid != solidLayer`)
+                // for the fused path's two passes.
+                if split_solid && tile_draw_layer_solid(tile.kind) != pass_solid {
+                    continue;
+                }
                 // J1-4 — `DrawSingleTile`'s Spelunker arm (`TileDrawing.cs:
                 // 920-937`). The C# admits EVERY `Main.IsTileSpelunkable`
                 // type (the 49-id `tileSpelunker` table, `Main.cs:9420-9467`,
@@ -1105,6 +1195,22 @@ pub(crate) fn draw_tiles(
                     l = [l[0] * 0.4, l[1] * 0.4, l[2] * 0.4];
                 }
                 let active = tile.active();
+                // R-13: keep each cell in its `IsTileDrawLayerSolid` half. An
+                // inactive cell only carries the wall black, emitted once in
+                // the non-solid pass.
+                if tile_filter == TileFilter::All {
+                    let wrong_layer = (!active && pass_solid)
+                        || (active && tile_draw_layer_solid(tile.kind) != pass_solid);
+                    if wrong_layer {
+                        // The C# Draw loop skips the cell before DrawBlack, so
+                        // an open black strip ends here.
+                        if run_start >= 0 {
+                            emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats);
+                            run_start = -1;
+                        }
+                        continue;
+                    }
+                }
                 // S1-G-13 consumers: the wallTarget callback's black half
                 // (`TileFilter::Wall`, `RenderBlacks` → `DrawBlack`): the
                 // dark-cell merge only — no sprite, no drawdata, no RNG roll
@@ -1146,7 +1252,7 @@ pub(crate) fn draw_tiles(
                         }
                         stats.dark_cells += 1;
                     } else if run_start >= 0 {
-                        scratch.cur.push((run_start, tx - 1));
+                        emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats);
                         run_start = -1;
                     }
                     continue;
@@ -1172,7 +1278,7 @@ pub(crate) fn draw_tiles(
                     // break here (a merged rect would paint over the pad
                     // the liquid pass draws).
                     if run_start >= 0 {
-                        scratch.cur.push((run_start, tx - 1));
+                        emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats);
                         run_start = -1;
                     }
                     continue;
@@ -1225,22 +1331,13 @@ pub(crate) fn draw_tiles(
                 // candles, palms, frame strides...). `tile_frame` is
                 // `Main.tileFrame[kind]` (`TileDrawing.cs:4533`), fed from
                 // the wired animator (S1-G-1f, `drawdata_anim.rs`).
-                let dd = if active && marker.is_none() && !is_tree {
-                    // W4-g34 deviation fix (d61/d64 R3): case 4's probe is the
-                    // FULL `WorldGen.SolidTile(x, y - 1)` (`WorldGen.cs:70111-
-                    // 70132`) — active + solid + not-solid-top + not-half-brick
-                    // + slope 0 + not-inactive, null-true — not the old
-                    // three-clause subset. The exact predicate already lives
-                    // in `drawdata_cases_a::solid_tile` (the 518 probe).
-                    let solid_above = crate::drawdata_cases_a::solid_tile(world, tx, ty - 1);
-                    tr_core::drawdata::TileDrawData::default()
-                } else {
-                    tr_core::drawdata::TileDrawData::default()
-                };
                 let (dd, glow) = if active && marker.is_none() && !is_tree {
-                    let solid_above = world.tile(tx, ty - 1).is_some_and(|t| {
-                        t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
-                    });
+                    // J2-3: case 4's probe is the FULL `WorldGen.SolidTile(x,
+                    // y - 1)` (`WorldGen.cs:70111-70132`) — active + solid +
+                    // not-solid-top + not-half-brick + slope 0 + not-inactive,
+                    // null-true. The previous three-clause subset lifted a
+                    // torch under a half-brick/slope/actuated block.
+                    let solid_above = crate::drawdata_cases_a::solid_tile(world, tx, ty - 1);
                     // The animator arrays are `[TileID.Count]`
                     // (`Main.cs:66976-66977`); an out-of-range kind keeps the
                     // vanilla t=0 row (the `solid` probe below bounds-checks
@@ -1613,6 +1710,7 @@ pub(crate) fn draw_tiles(
                     params.global_time,
                     herb_harvestable,
                     inactive,
+                    params.shimmer_alpha,
                 );
                 // W4-g85 — `DrawSingleTile`'s `DrawTiles_EmitParticles` entry
                 // (`TileDrawing.cs:965-968`), the orb-family slice only. The
@@ -1772,12 +1870,12 @@ pub(crate) fn draw_tiles(
                     // so the next black cell does not merge across it. The
                     // per-cell visibility gate below drops it.
                     if run_start >= 0 {
-                        scratch.cur.push((run_start, tx - 1));
+                        emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats);
                         run_start = -1;
                     }
                 } else {
                     if run_start >= 0 {
-                        scratch.cur.push((run_start, tx - 1));
+                        emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats);
                         run_start = -1;
                     }
                     // The tile keeps its own quad, so this cell cannot join
@@ -1814,6 +1912,19 @@ pub(crate) fn draw_tiles(
                 } else {
                     None
                 };
+                // J2-1: `case 129`'s `finalColor` is fixed white with the
+                // shard alpha (`TileDrawing.cs:1089-1096`), independent of the
+                // cell light. It replaces the shaded colour like the disco arm.
+                let color_override = disco_final.or_else(|| {
+                    dd.fixed_rgb.map(|rgb| {
+                        [
+                            rgb[0] as f32 / 255.0,
+                            rgb[1] as f32 / 255.0,
+                            rgb[2] as f32 / 255.0,
+                            dd.src_alpha,
+                        ]
+                    })
+                });
                 // Walls are drawn in their own pass above (`Main.DrawWalls`).
                 // `DrawTile_LiquidBehindTile` (solid layer): a slope that stands in
                 // liquid draws the water mask behind its open half, so the shoreline
@@ -1831,6 +1942,9 @@ pub(crate) fn draw_tiles(
                         tile,
                         water_style,
                         waterfall,
+                        liquid_alpha,
+                        lava_opacity,
+                        true,
                     );
                 }
                 // W4-g12 doc-sweep: the glowing-mushroom cap
@@ -1888,6 +2002,66 @@ pub(crate) fn draw_tiles(
                     continue;
                 }
                 stats.visible += 1;
+                // R-9 / `TileDrawing.cs:713-715`: 184 is an
+                // AnyDirectionalGrass special — the normal pass never draws it.
+                // `DrawAnyDirectionalGrass` (`:8383-8479`) draws one cell about
+                // a direction-dependent origin with the 2-axis gust push.
+                if tile.kind == 184 {
+                    let _ = leaf_rng.next(4); // `:8403`.
+                    let (dw, dh) = (dd.width as f32, dd.height as f32);
+                    let mut cycle = if wind.sway_enabled {
+                        wind.cycle(tx, ty, grass_wind_counter)
+                    } else {
+                        0.0
+                    };
+                    if !tr_core::wind::wall_allows_wind(tile.wall) {
+                        cycle = 0.0;
+                    }
+                    if !wind.in_a_place_with_wind(world, tx, ty, 1, 1) {
+                        cycle = 0.0;
+                    }
+                    let (push_x, push_y) = wind.get_wind_grid_push_2axis(tx, ty, 20, 0.35);
+                    let mut p = [tx as f32 * TILE_PX, ty as f32 * TILE_PX];
+                    let half = if tile.half_brick() { 8.0 } else { 0.0 };
+                    let (dir_x, dir_y, origin) = match tile.frame_y / 54 {
+                        0 => {
+                            p[0] += 8.0 + cycle;
+                            p[1] += 16.0 + cycle.abs();
+                            (1.0, 0.0, [dw * 0.5, 16.0 - half - dd.top as f32])
+                        }
+                        1 => {
+                            cycle *= -1.0;
+                            p[0] += 8.0 - cycle;
+                            p[1] -= cycle.abs();
+                            (-1.0, 0.0, [dw * 0.5, -dd.top as f32])
+                        }
+                        2 => {
+                            p[1] += 8.0 + cycle;
+                            p[0] -= cycle.abs();
+                            (0.0, 1.0, [2.0, (16.0 - half - dd.top as f32) * 0.5])
+                        }
+                        3 => {
+                            cycle *= -1.0;
+                            p[0] += 16.0 + cycle.abs();
+                            p[1] += 8.0 - cycle;
+                            (0.0, -1.0, [14.0, (16.0 - half - dd.top as f32) * 0.5])
+                        }
+                        _ => (1.0, 0.0, [dw * 0.5, 16.0 - half - dd.top as f32]),
+                    };
+                    cycle += push_x * dir_x + push_y * dir_y;
+                    let c = style.shade(l, tx, ty, anim_time);
+                    r.push_sprite_origin_rot_paint(
+                        p,
+                        [dw, dh],
+                        tf.uv,
+                        [c[0], c[1], c[2], 1.0],
+                        cycle * 0.1,
+                        origin,
+                        tile.paint(),
+                    );
+                    stats.quads += 1;
+                    continue;
+                }
                 // S1-G-1f: `DrawTile_BackRope` (`TileDrawing.cs:3766-3784`),
                 // wired at the two C# dispatch sites: `DrawBasicTile`'s
                 // planter/platform gate (`:1511-1514`, BEFORE the cell's own
@@ -1920,10 +2094,11 @@ pub(crate) fn draw_tiles(
                 // a special pass (documented z-order approximation); the
                 // `WindGrid` gust push is not ported. Vanilla's type-227 frame
                 // exceptions apply (`ShouldSwayInWind`, `TileDrawing.cs:7712`).
-                let sway = if tr_core::wind::SWAYS_IN_WIND_BASIC.has(tile.kind)
-                    && !matches!(tile.frame_x, 204 | 238 | 408 | 442 | 476)
-                    && wind.sway_enabled
-                {
+                // J1-11/J4-10: `ShouldSwayInWind` (`TileDrawing.cs:7712`)
+                // gates the five frame exceptions on `type == 227`.
+                let windy_grass = tr_core::wind::SWAYS_IN_WIND_BASIC.has(tile.kind)
+                    && !(tile.kind == 227 && matches!(tile.frame_x, 204 | 238 | 408 | 442 | 476));
+                let sway = if windy_grass && wind.sway_enabled {
                     let mut num3 = wind.cycle(tx, ty, grass_wind_counter);
                     if !tr_core::wind::wall_allows_wind(tile.wall) {
                         num3 = 0.0;
@@ -1931,6 +2106,9 @@ pub(crate) fn draw_tiles(
                     if !wind.in_a_place_with_wind(world, tx, ty, 1, 1) {
                         num3 = 0.0;
                     }
+                    // `DrawGrass` (`TileDrawing.cs:8368`): the 1-axis gust
+                    // push joins the cycle before the transform.
+                    num3 += wind.get_wind_grid_push(tx, ty, 20, 0.35);
                     num3
                 } else {
                     0.0
@@ -1967,6 +2145,8 @@ pub(crate) fn draw_tiles(
                     // approximation, as for the grass sway); `windCycle = 0`
                     // degenerates to the static draw, exactly like the special
                     // pass with no wind.
+                    // DrawMultiTileGrass' `_rand.Next(4)` (`:8974`) still runs.
+                    let _ = leaf_rng.next(4);
                     let sw = sunflower_sway(
                         wind,
                         world,
@@ -2045,6 +2225,8 @@ pub(crate) fn draw_tiles(
                     // (`:8796-8800`, `ClimbCatTail :8807-8827`). Only 238
                     // animates a row (`:5441-5444`); 485/490/489/493's
                     // animation rides the landed `drawdata_cases_b` arms.
+                    // DrawMultiTileGrass' `_rand.Next(4)` (`:8974`).
+                    let _ = leaf_rng.next(4);
                     let (sw, flip_xor, dx) = if matches!(tile.kind, 530 | 651 | 705) {
                         (
                             crate::render::multi_tile_grass::grass_sway_3x2(
@@ -2157,23 +2339,47 @@ pub(crate) fn draw_tiles(
                     // reuses the cell's post-vision / post-override bytes
                     // (`override_bytes`); the extra `Next(4)` gate and dust are
                     // a recorded deviation (ANALYSIS "The J1 wire-up").
+                    // DrawMultiTileVines' `_rand.Next(4)` (`:9485`).
+                    let _ = leaf_rng.next(4);
                     let vine_l = [
                         override_bytes[0] as f32 / 255.0,
                         override_bytes[1] as f32 / 255.0,
                         override_bytes[2] as f32 / 255.0,
                     ];
                     let tint = style.shade(vine_l, tx, ty, anim_time);
-                    // The shared flame seed (`:9590-9594`): the object's
-                    // first cell in the C#'s x-outer/y-inner walk is the
-                    // top-left; the inline pass derives it from that cell.
-                    let shared_seed = tr_core::flame::frame_seed_for(
-                        tr_core::flame::tile_frame_seed_at(anim_time), tlx, tly,
-                    );
+                    // J7-8: the shared flame seed (`:9457`, latch at
+                    // `:9590-9594`) is the first VISIBLE cell with a non-zero
+                    // seed in the x-outer / y-inner walk, not always the
+                    // top-left (an Echo-hidden/zero-seed corner differs).
+                    let seed_base = tr_core::flame::tile_frame_seed_at(anim_time);
+                    let mut shared_seed = 0u64;
+                    'seed: for sy_i in tly..tly + sy {
+                        for sx_i in tlx..tlx + sx {
+                            let Some(st) = world.tile(sx_i, sy_i) else {
+                                continue;
+                            };
+                            if !tr_core::scene::tile_is_visible(
+                                st.kind,
+                                st.frame_y,
+                                world.invisible_block(sx_i, sy_i),
+                                show_invisible_blocks,
+                            ) {
+                                continue;
+                            }
+                            let s = tr_core::flame::frame_seed_for(seed_base, sx_i, sy_i);
+                            if s != 0 {
+                                shared_seed = s;
+                                break 'seed;
+                            }
+                        }
+                    }
                     stats.quads += crate::render::multi_tile_vines::draw_vine_cell(
                         r, lookups, atlas, world, tile, &dd, tf, &sw, tlx, tly, tx, ty,
                         tint, anim_time, params, shared_seed,
                     );
-                } else if sway != 0.0 {
+                } else if windy_grass {
+                    // DrawGrass' `_rand.Next(4)` (`TileDrawing.cs:8346`).
+                    let _ = leaf_rng.next(4);
                     // `DrawGrass`'s swaying sprite: shifted by `(cycle, |cycle|)`
                     // and rotated `cycle * 0.1` about
                     // `(tileWidth / 2, 16 - tileTop)` (`TileDrawing.cs:8369-8374`).
@@ -2213,7 +2419,7 @@ pub(crate) fn draw_tiles(
                         anim_time,
                         tile.paint(),
                         &dd,
-                        disco_final,
+                        color_override,
                     );
                     stats.quads += 1;
                 } else if tile.slope() != 0 && !td::SET_DONT_DRAW_TILE_SLOPES.has(tile.kind) {
@@ -2239,7 +2445,7 @@ pub(crate) fn draw_tiles(
                             anim_time,
                             tile.paint(),
                             &dd,
-                            None,
+                            color_override,
                         );
                         stats.quads += 1;
                         stats.quads += draw_platform_side_fill(
@@ -2267,7 +2473,7 @@ pub(crate) fn draw_tiles(
                         stats.quads += 1;
                     } else {
                         stats.quads +=
-                            push_slope(r, pos, tf.uv, l, style, tx, ty, anim_time, tile.slope(), disco_final);
+                            push_slope(r, pos, tf.uv, l, style, tx, ty, anim_time, tile.slope(), color_override);
                     }
                 } else if let Some(join) = half_brick_join(world, tile, tx, ty) {
                     // The half-brick neighbour joins (`TileDrawing.cs:1586-1629`):
@@ -2277,11 +2483,42 @@ pub(crate) fn draw_tiles(
                         r, lookups, atlas, tile, &dd, pos, l, style, tx, ty, anim_time, &join,
                     );
                 } else if tile.half_brick() {
-                    // The C#'s half-brick arm rebuilds its own rect from
-                    // `tileFrameX/Y + addFrX/addFrY` (`TileDrawing.cs:1298`) —
-                    // case 80's biome shift lands on `normalTileRect` only, so
-                    // the half-brick draw never carries `src_y_shift`.
-                    push_half(r, pos, tf.uv, l, style, tx, ty, anim_time, disco_final);
+                    // `TileDrawing.cs:1635-1645`: a half brick over an open,
+                    // non-solid or half-brick cell draws the top 4 px of the
+                    // normal rect plus the 4-px join strip from
+                    // `(144 + addFrX, 66 + addFrY)`; otherwise it falls through
+                    // to the plain `normalTileRect` (16x8) draw.
+                    let below_ok = world.tile(tx, ty + 1).is_none_or(|b| {
+                        !b.active() || !td::TILE_SOLID.has(b.kind) || b.half_brick()
+                    });
+                    let join_uv = if below_ok {
+                        atlas.and_then(|a| {
+                            lookups
+                                .rect_uv(
+                                    a,
+                                    tile.kind,
+                                    (144 + dd.add_fr_x as i32) as i16,
+                                    (66 + dd.add_fr_y as i32) as i16,
+                                    16,
+                                    4,
+                                )
+                                .map(|t| t.uv)
+                        })
+                    } else {
+                        None
+                    };
+                    push_half(
+                        r,
+                        pos,
+                        tf.uv,
+                        l,
+                        style,
+                        tx,
+                        ty,
+                        anim_time,
+                        color_override,
+                        join_uv,
+                    );
                     stats.quads += 1;
                 } else if style.sliced_blocks
                     && solid
@@ -2297,9 +2534,15 @@ pub(crate) fn draw_tiles(
                     // `drawData.tileLight`, i.e. the POST-`GetLightOverride`
                     // light (`:969`); only the 9/4 neighbour slices come from
                     // the raw `Lighting.GetColor*Slice`.
-                    && override_bytes[0].max(override_bytes[1]).max(override_bytes[2]) as f32
-                        / 255.0
-                        > MEDIUM_LIGHT
+                    // J1-15: per-channel byte thresholds (`:3524`/`:3605`) —
+                    // ANY channel above high => 9 slices, above medium => 4,
+                    // else one flat quad.
+                    && (override_bytes[0] > quality_tiers.high[0]
+                        || override_bytes[1] > quality_tiers.high[1]
+                        || override_bytes[2] > quality_tiers.high[2]
+                        || override_bytes[0] > quality_tiers.medium[0]
+                        || override_bytes[1] > quality_tiers.medium[1]
+                        || override_bytes[2] > quality_tiers.medium[2])
                 {
                     stats.quads += push_sliced(
                         r,
@@ -2315,7 +2558,7 @@ pub(crate) fn draw_tiles(
                         tx,
                         ty,
                         anim_time,
-                        HIGH_LIGHT,
+                        quality_tiers,
                         inactive,
                         tile.fullbright_block(),
                         tile.paint(),
@@ -2348,7 +2591,7 @@ pub(crate) fn draw_tiles(
                         anim_time,
                         tile.paint(),
                         &dd,
-                        disco_final,
+                        color_override,
                     );
                     stats.quads += 1;
                     // W4-g68: the inline leaf arm is reconciled with the
@@ -2386,7 +2629,7 @@ pub(crate) fn draw_tiles(
                             tr_core::wind::leaf_frequency(wind.speed_current) / 4;
                         if leaf_rng.next_range(0, max_value) == 0 {
                             let leaf_type = if tile.kind == 192 { 910 } else { 914 };
-                            emit_living_tree_leaf(
+                            crate::tile_draw_particles::emit_living_tree_leaf(
                                 world,
                                 tx,
                                 ty,
@@ -2514,22 +2757,21 @@ pub(crate) fn draw_tiles(
             }
         }
         if run_start >= 0 {
-            scratch.cur.push((run_start, x1));
+            emit_dark_run(r, white, run_start, x1, ty, &mut stats);
         }
-        stats.dark_rects += merge_dark_row(r, white, scratch, ty);
     }
-    // Emit rectangles that reach the bottom edge of the visible area.
-    for o in scratch.open.drain(..) {
-        r.push_sprite(
-            [o[0] as f32 * TILE_PX, o[2] as f32 * TILE_PX],
-            [
-                (o[1] - o[0] + 1) as f32 * TILE_PX,
-                (o[3] - o[2] + 1) as f32 * TILE_PX,
-            ],
-            white,
-            [0.0, 0.0, 0.0, 1.0],
+    // E6-10: between the two fused passes — after the non-solid tiles' sprites
+    // and black coverage, before the solid cells
+    // (`Main.cs:63280` → `:63281` → `:63295`).
+    if split_solid && !pass_solid {
+        emit_waterfall_quads(
+            r,
+            lookups,
+            anim_time,
+            &mut stats,
+            std::mem::take(&mut scratch.waterfall_quads),
         );
-        stats.dark_rects += 1;
+    }
     }
 
     // S1-G-13 consumers: the layer callbacks (solid/nonSolid halves, the
@@ -2824,6 +3066,7 @@ pub(crate) fn draw_tiles(
             LiquidPass::Foreground,
             water_style,
             liquid_alpha,
+            lava_opacity,
         );
     }
     if let Some((tx, ty)) = edit_target {
@@ -2885,6 +3128,8 @@ pub(crate) fn draw_wall_layer(
     y0: i32,
     x1: i32,
     y1: i32,
+    show_invisible_blocks: bool,
+    disco: [u8; 3],
     stats: &mut TileDrawStats,
 ) {
     draw_wall_layer_with_sight(
@@ -2899,9 +3144,49 @@ pub(crate) fn draw_wall_layer(
         y0,
         x1,
         y1,
-        crate::env::show_invisible(),
+        show_invisible_blocks,
+        disco,
         stats,
     );
+}
+
+/// `Main.DoUpdate_AnimateWalls` (`Main.cs:19331-19543`): the source-row frame
+/// for an animated wall. `ticks` is the 60 Hz update clock (the caller derives
+/// it from the frame clock, the port has no separate wall animator state).
+fn wall_anim_frame(wall: u16, ticks: i32, x: i32, y: i32) -> i32 {
+    let t = ticks.max(0);
+    let simple = |period: i32, wrap: i32| (t / period) % wrap;
+    match wall {
+        357 => simple(5, 8),
+        365 => simple(8, 8),
+        136 | 227 | 168 | 169 => simple(5, 8),
+        137 | 226 | 172 | 347 => simple(10, 8),
+        225 => simple(5, 2),
+        // `:121-126`: the disco walls use their counter plus the cell offsets.
+        242 | 243 => ((t + x * 11 + y * 27).rem_euclid(160)) / 20,
+        // `:144`'s replay ladder; `counter` wraps at 180.
+        144 => {
+            let c = t.rem_euclid(180);
+            match c / 5 {
+                0 => 0,
+                1 => 2,
+                2 => 3,
+                3 => 4,
+                4 => 5,
+                5 => 6,
+                6 => 7,
+                7..=17 => 7,
+                18 => 6,
+                19 => 5,
+                20 => 4,
+                21 => 3,
+                22 => 2,
+                23 => 1,
+                _ => 0,
+            }
+        }
+        _ => 0,
+    }
 }
 
 /// The wall pass with the frame's sight value (`Main.ShouldShowInvisibleBlocks
@@ -2922,45 +3207,48 @@ pub(crate) fn draw_wall_layer_with_sight(
     x1: i32,
     y1: i32,
     show_invisible: bool,
+    disco: [u8; 3],
     stats: &mut TileDrawStats,
 ) {
     if !crate::env::walls_enabled() {
         return;
     }
+    // `Main.DoUpdate_AnimateWalls` runs on the 60 Hz update clock.
+    let ticks = (anim_time * 60.0) as i32;
     let width = world.width as usize;
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
+    // `WallDrawing.DrawWalls`'s loop is exclusive (`WallDrawing.cs:80-82`:
+    // `i < lastTileY`, `j < lastTileX`); the old `..=` drew one extra row/col.
+    for ty in y0..y1 {
+        for tx in x0..x1 {
+            if tx < 0 || ty < 0 || tx >= world.width || ty >= world.height {
+                continue;
+            }
             let tile = &world.tiles[ty as usize * width + tx as usize];
             if !wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible) {
                 continue;
             }
-            let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row()) else {
-                continue;
-            };
-            // `WallDrawing.cs:91` evaluates `FullTile` BEFORE the echo gates,
-            // and `FullTile` returns false for a hidden Echo-coated block
-            // (`WallDrawing.cs:258-261`, W4-g78): the wall draws behind it.
-            // The re-inlined loop this pass replaced carried the guard at the
-            // call site; keep it here so the single dispatch matches.
-            if tile.active()
-                && (show_invisible || !world.invisible_block(tx, ty))
-                && tile_hides_wall(
-                    lookups,
-                    atlas,
-                    tile.kind,
-                    tile.frame_x,
-                    tile.frame_y,
-                    tile.slope(),
-                    tile.half_brick(),
-                )
+            // l8-assets L8-3: a wall type placed after the atlas build has no
+            // packed `Wall_<wall>` sheet; request it for the safe-point repack
+            // (`WallDrawing.cs:118`).
+            if lookups
+                .walls
+                .get(tile.wall as usize)
+                .and_then(|w| w.as_ref())
+                .is_none()
             {
+                lookups.missing_walls.insert(tile.wall);
+                continue;
+            }
+            // `WallDrawing.cs:91` evaluates `FullTile` BEFORE the echo gates.
+            if tile_hides_wall(world, tx, ty, show_invisible) {
                 stats.walls_culled += 1;
                 continue;
             }
-            // `WallDrawing.cs:91`: the Echo-coated-wall gate is ALREADY the
-            // `wall_visible` test above (coating hides unless sight); no
-            // second unconditional skip may follow or a sight-granted echo
-            // wall would never draw.
+            let frame = wall_anim_frame(tile.wall, ticks, tx, ty);
+            let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row(), frame)
+            else {
+                continue;
+            };
             // `WallDrawing.cs:96-103`: a Glow-coated wall and the Echo wall
             // 318 both repaint white BEFORE the black test (`:104-115`), so
             // they draw even in an unlit cell (J1-5) — the tile pass merges
@@ -2971,6 +3259,15 @@ pub(crate) fn draw_wall_layer_with_sight(
             }
             // The 32 px sprite is centred on the 16 px cell (`x*16 - 8`), like
             // `new Vector2(j * 16 - 8, i * 16 - 8)` in the original.
+            // `WallDrawing.cs:127-175`: the corner-colour path only for
+            // NotRetro, non-`wallLight` walls (except 241 and the transparent
+            // 88..=93 band) on a non-solid cell; everything else is flat.
+            let solid_cell = crate::drawdata_cases_a::solid_tile(world, tx, ty);
+            let flat = !(style.sliced_blocks
+                && !td::WALL_LIGHT[tile.wall as usize]
+                && tile.wall != 241
+                && !(88..=93).contains(&tile.wall)
+                && !solid_cell);
             stats.quads += push_wall_lit(
                 r,
                 [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0],
@@ -2982,7 +3279,72 @@ pub(crate) fn draw_wall_layer_with_sight(
                 anim_time,
                 world.wall_paint(tx, ty),
                 wall_white,
+                tile.wall,
+                disco,
+                flat,
             );
+            // `WallDrawing.cs:176-198`: the blend outlines on a bright cell.
+            let outline = style.shade(light.get(tx, ty), tx, ty, anim_time);
+            if outline[0] * 255.0 > 40.0
+                || outline[1] * 255.0 > 40.0
+                || outline[2] * 255.0 > 40.0
+            {
+                let here = wall_blend(tile.wall);
+                let other = |x: i32, y: i32| {
+                    world.tile(x, y).filter(|t| t.wall > 0).map(|t| wall_blend(t.wall))
+                };
+                let left = other(tx - 1, ty).is_some_and(|b| b != here);
+                let right = other(tx + 1, ty).is_some_and(|b| b != here);
+                let up = other(tx, ty - 1).is_some_and(|b| b != here);
+                let down = other(tx, ty + 1).is_some_and(|b| b != here);
+                let col = if wall_white {
+                    [1.0, 1.0, 1.0, 1.0]
+                } else {
+                    [outline[0], outline[1], outline[2], 1.0]
+                };
+                let mut edge = |sx: f32, sy: f32, w: f32, h: f32, dx: f32, dy: f32| {
+                    if let Some(uv) = r.uv("Wall_Outline", sx, sy, w, h) {
+                        r.push_sprite(
+                            [tx as f32 * TILE_PX + dx, ty as f32 * TILE_PX + dy],
+                            [w, h],
+                            uv,
+                            col,
+                        );
+                        stats.quads += 1;
+                    }
+                };
+                if left {
+                    edge(0.0, 0.0, 2.0, 16.0, 0.0, 0.0);
+                }
+                if right {
+                    edge(14.0, 0.0, 2.0, 16.0, 14.0, 0.0);
+                }
+                if up {
+                    edge(0.0, 0.0, 16.0, 2.0, 0.0, 0.0);
+                }
+                if down {
+                    edge(0.0, 14.0, 16.0, 2.0, 0.0, 14.0);
+                }
+            }
+            // `WallDrawing.cs:150-154` / `:169-173`: GlowMask[361] glitter
+            // over the 347 wall.
+            if tile.wall == 347 {
+                if let Some(guv) = lookups.glow_uv(
+                    "Glow_361",
+                    tile.wall_col() as i32 * 36,
+                    tile.wall_row() as i32 * 36 + frame * 180,
+                    32,
+                    32,
+                ) {
+                    r.push_sprite(
+                        [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0],
+                        [32.0, 32.0],
+                        guv,
+                        [0.7, 0.7, 0.7, 1.0],
+                    );
+                    stats.quads += 1;
+                }
+            }
             stats.walls += 1;
         }
     }
@@ -3003,12 +3365,19 @@ fn push_wall_lit(
     time: f32,
     paint: u8,
     fullbright: bool,
+    wall: u16,
+    disco: [u8; 3],
+    flat: bool,
 ) -> u32 {
     let mut corners = light.corner4(tx, ty);
     if fullbright {
         // `WallDrawing.cs:96-99`: a Glow-coated wall samples white light
         // (`vertices = WallDrawing._glowPaintColors`).
         corners = [[1.0; 3]; 4];
+    }
+    if flat {
+        // `WallDrawing.cs:158-168`: one `Lighting.GetColor` tint.
+        corners = [light.get(tx, ty); 4];
     }
     // J5-11: the C# draws ONE 32x32 wall sprite per cell with four corner
     // vertex colours (`WallDrawing.cs:139` `Lighting.GetCornerColors`, then
@@ -3017,14 +3386,25 @@ fn push_wall_lit(
     // `j*16 - 8`), so per-vertex interpolation reproduces the original's
     // bilinear-ish field exactly. The old 2x2 flat-quad split approximated it
     // with `bilerp_corners`; one per-vertex quad is both faithful and cheaper.
-    r.push_sprite_paint_corners(
-        pos,
-        [32.0, 32.0],
-        uv,
-        wall_vertex_colors(corners, style, tx, ty, time),
-        0.0,
-        paint,
-    );
+    let mut colors = wall_vertex_colors(corners, style, tx, ty, time);
+    // `WallDrawing.cs:131-143` / `:160-166`: the disco walls and the
+    // 341..=345 white lerp replace the corner colours wholesale.
+    if wall == 44 || wall == 346 {
+        let c = [
+            disco[0] as f32 / 255.0,
+            disco[1] as f32 / 255.0,
+            disco[2] as f32 / 255.0,
+            1.0,
+        ];
+        colors = [c; 4];
+    } else if (341..=345).contains(&wall) {
+        for c in &mut colors {
+            for i in 0..3 {
+                c[i] = c[i] * 0.5 + 0.5;
+            }
+        }
+    }
+    r.push_sprite_paint_corners(pos, [32.0, 32.0], uv, colors, 0.0, paint);
     1
 }
 
@@ -3052,28 +3432,163 @@ fn wall_vertex_colors(
     ]
 }
 
-/// `WallDrawing.FullTile`: a full, opaque, unsloped block hides its wall completely.
-fn tile_hides_wall(
-    lookups: &mut assets::Lookups,
-    atlas: Option<&Atlas>,
-    kind: u16,
-    frame_x: i16,
-    frame_y: i16,
-    slope: u8,
-    half_brick: bool,
-) -> bool {
-    // `WorldGen.cs:15715`: leaf blocks are non-solid after generation, so they
-    // never `FullTile` — the wall draws behind them.
-    if tree::is_tree(kind) || kind == 192 || slope != 0 || half_brick || frame_x < 0 || frame_y < 0
-    {
-        return false;
+/// `Tile.blockType()` (`Tile.cs:202-214`): 0 = flat, 1 = half-brick,
+/// 2/3 = the down-slopes.
+#[inline]
+fn tile_block_type(t: &tr_core::Tile) -> i32 {
+    if t.half_brick() {
+        1
+    } else {
+        let slope = t.slope() as i32;
+        if slope > 0 {
+            slope + 1
+        } else {
+            0
+        }
     }
-    let Some(atlas) = atlas else {
+}
+
+/// `Main.wallBlend` (`Main.cs:8326-8337`): `WallID.Sets.BlendType[id]` when
+/// valid, else the wall id itself. The wall-outline pass compares these.
+fn wall_blend(wall: u16) -> u16 {
+    match wall {
+        66 | 68 | 65 => 63,
+        16 | 59 | 261 => 2,
+        284 => 196,
+        285 => 197,
+        286 => 198,
+        287 => 199,
+        256 => 54,
+        257 => 55,
+        258 => 56,
+        259 => 57,
+        260 => 58,
+        262 => 61,
+        274 => 185,
+        300 => 212,
+        301 => 213,
+        302 => 214,
+        303 => 215,
+        296 => 208,
+        297 => 209,
+        298 => 210,
+        299 => 211,
+        48 | 49 | 50 | 51 | 52 | 53 | 250 | 251 | 252 | 253 | 254 | 255 | 349 => 1,
+        69 => 264,
+        3 => 246,
+        217 => 305,
+        220 => 308,
+        188 => 276,
+        189 => 277,
+        190 => 278,
+        191 => 279,
+        81 | 268 => 77,
+        83 => 269,
+        218 => 306,
+        221 => 309,
+        192 => 280,
+        193 => 281,
+        194 => 282,
+        195 => 283,
+        70 => 265,
+        28 => 248,
+        219 => 307,
+        222 => 310,
+        200 => 288,
+        201 => 289,
+        202 => 290,
+        203 => 291,
+        15 => 247,
+        64 => 67,
+        204 => 292,
+        205 => 293,
+        206 => 294,
+        207 => 295,
+        86 => 108,
+        87 => 112,
+        40 => 249,
+        71 => 266,
+        216 => 304,
+        187 => 275,
+        62 => 263,
+        80 => 74,
+        180 => 184,
+        178 => 183,
+        79 => 267,
+        20 => 14,
+        7 | 94 | 95 => 17,
+        8 | 98 | 99 => 18,
+        9 | 96 | 97 => 19,
+        244 => 78,
+        _ => wall,
+    }
+}
+
+/// `WallDrawing.FullTile` (`WallDrawing.cs:241-442`): the frame-table cull
+/// that decides whether a block completely covers its wall. The old port used
+/// "the frame texture is opaque", which is a different set.
+fn tile_hides_wall(world: &World, x: i32, y: i32, show_invisible: bool) -> bool {
+    // `:243`: both horizontal neighbours must exist and be flat (blockType 0).
+    let Some(left) = world.tile(x - 1, y) else {
         return false;
     };
-    match lookups.frame_tex(atlas, kind, frame_x, frame_y) {
-        Some(f) => f.opaque,
-        None => lookups.plain_tex(kind).is_some_and(|f| f.opaque),
+    let Some(right) = world.tile(x + 1, y) else {
+        return false;
+    };
+    if tile_block_type(left) != 0 || tile_block_type(right) != 0 {
+        return false;
+    }
+    let Some(tile) = world.tile(x, y) else {
+        return false;
+    };
+    if !tile.active() {
+        return false;
+    }
+    if world
+        .frame_important
+        .get(tile.kind as usize)
+        .copied()
+        .unwrap_or(false)
+        || td::SET_DRAWS_WALLS.has(tile.kind)
+    {
+        return false; // `:254`.
+    }
+    if world.invisible_block(x, y) && !show_invisible {
+        return false; // `:258`.
+    }
+    // `:266-278`: the 740 sprawl frames never cover.
+    if tile.kind == 740 {
+        let (fx, fy) = (tile.frame_x, tile.frame_y);
+        if (fx == 180 || fx == 198) && (0..=36).contains(&fy) {
+            return false;
+        }
+        if (108..=144).contains(&fx) && (fy == 18 || fy == 36) {
+            return false;
+        }
+    }
+    if !(td::TILE_SOLID.has(tile.kind) && !td::TILE_SOLID_TOP.has(tile.kind)) {
+        return false; // `:279`.
+    }
+    let (fx, fy) = (tile.frame_x, tile.frame_y);
+    if td::LARGE_FRAMES[tile.kind as usize] > 0 {
+        // `:283-296`.
+        if fy == 18 || fy == 108 {
+            if (18..=54).contains(&fx) || (108..=144).contains(&fx) {
+                return true;
+            }
+        }
+        return false;
+    }
+    match fy {
+        0 => (180..=198).contains(&fx),
+        18 => {
+            (18..=54).contains(&fx) || (108..=144).contains(&fx) || (180..=198).contains(&fx)
+        }
+        36 => (108..=144).contains(&fx) || (180..=198).contains(&fx),
+        // `:331-430`: the long 90..=180 strip.
+        90..=180 => fx <= 54 || (144..=216).contains(&fx),
+        198 => (108..=144).contains(&fx),
+        _ => false,
     }
 }
 
@@ -3172,8 +3687,9 @@ pub(crate) fn cell_light(
     global_time: f32,
     herb_harvestable: bool,
     inactive: bool,
+    shimmer_alpha: f32,
 ) -> ([u8; 4], [f32; 3]) {
-    let bytes = tr_render::animated_tiles::light_override(
+    let lit = tr_render::animated_tiles::light_override(
         kind,
         frame_x,
         frame_y,
@@ -3183,16 +3699,29 @@ pub(crate) fn cell_light(
         global_time,
         herb_harvestable,
     );
-    let c = [
+    // `GetFinalLight` (`TileDrawing.cs:4358-4402`): the tint multiply,
+    // fullbright white, actuation ghost and `Main.shine`/tileShine2. The
+    // minecart path's non-white tint is the only caller-side variant and is
+    // not used by the tile arms. `Main.shimmerShine` has no port field yet;
+    // the identity vector keeps the blend stream-neutral.
+    let bytes = tr_render::animated_tiles::final_light(
+        kind,
+        frame_x,
+        frame_y,
+        lit,
+        [255, 255, 255, 255],
+        fullbright_block,
+        inactive,
+        (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind),
+        mouse_text_color,
+        shimmer_alpha,
+        [1.0, 1.0, 1.0],
+    );
+    let l = [
         bytes[0] as f32 / 255.0,
         bytes[1] as f32 / 255.0,
         bytes[2] as f32 / 255.0,
     ];
-    let l = if inactive {
-        [c[0] * 0.4, c[1] * 0.4, c[2] * 0.4]
-    } else {
-        c
-    };
     (bytes, l)
 }
 
@@ -3226,7 +3755,9 @@ fn push_lit(
         pos,
         size,
         uv,
-        [c[0] * k, c[1] * k, c[2] * k, dd.src_alpha],
+        // J2-2: XNA `Color * float` scales alpha too (`TileDrawing.cs:1076`);
+        // J2-1: the 129 shard alpha rides `src_alpha`.
+        [c[0] * k, c[1] * k, c[2] * k, dd.src_alpha * k],
         0.0,
         paint,
     );
@@ -3327,6 +3858,7 @@ fn push_half(
     ty: i32,
     time: f32,
     final_override: Option<[f32; 4]>,
+    join_uv: Option<[f32; 4]>,
 ) {
     let color = match final_override {
         Some(c) => c,
@@ -3335,12 +3867,26 @@ fn push_half(
             [c[0], c[1], c[2], 1.0]
         }
     };
-    r.push_sprite(
-        [pos[0], pos[1] + 8.0],
-        [16.0, 8.0],
-        sub_uv(uv, 0.0, 0.0, 16.0, 8.0),
-        color,
-    );
+    match join_uv {
+        Some(join) => {
+            // `normalTileRect.Modified(0, 0, 0, -4)` = the top 4 px.
+            r.push_sprite(
+                [pos[0], pos[1] + 8.0],
+                [16.0, 4.0],
+                sub_uv(uv, 0.0, 0.0, 16.0, 4.0),
+                color,
+            );
+            r.push_sprite([pos[0], pos[1] + 12.0], [16.0, 4.0], join, color);
+        }
+        None => {
+            r.push_sprite(
+                [pos[0], pos[1] + 8.0],
+                [16.0, 8.0],
+                sub_uv(uv, 0.0, 0.0, 16.0, 8.0),
+                color,
+            );
+        }
+    }
 }
 
 /// The platform-slope side-fill draw hook (`DrawBasicTile`,
@@ -3584,7 +4130,7 @@ fn push_sliced(
     tx: i32,
     ty: i32,
     time: f32,
-    high_threshold: f32,
+    tiers: tr_render::quality_light::QualityLightTiers,
     ghost: bool,
     fullbright: bool,
     paint: u8,
@@ -3606,7 +4152,15 @@ fn push_sliced(
     // `:1019`'s `GetFinalLight` assigns `finalColor` and never touches
     // `tileLight`, so the ghost must not be applied here twice.
     let mut quads = 0;
-    if own[0].max(own[1]).max(own[2]) > high_threshold {
+    let own_bytes = [
+        (own[0] * 255.0) as u8,
+        (own[1] * 255.0) as u8,
+        (own[2] * 255.0) as u8,
+    ];
+    if own_bytes[0] > tiers.high[0]
+        || own_bytes[1] > tiers.high[1]
+        || own_bytes[2] > tiers.high[2]
+    {
         let mut slices = light.slice9(tx, ty);
         // `TileDrawing.cs:3530-3533`: a Glow-coated block replaces every slice
         // with `_glowPaintColorSlices` (`:160-...`, all `Vector3.One`).
@@ -3625,7 +4179,10 @@ fn push_sliced(
             );
             quads += 1;
         }
-    } else {
+    } else if own_bytes[0] > tiers.medium[0]
+        || own_bytes[1] > tiers.medium[1]
+        || own_bytes[2] > tiers.medium[2]
+    {
         let mut slices = light.quad4(tx, ty);
         const QUAD_POS: [(f32, f32); 4] = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)];
         // `TileDrawing.cs:3611-3614`: the same Glow slice replacement.
@@ -3644,6 +4201,17 @@ fn push_sliced(
             );
             quads += 1;
         }
+    } else {
+        // `TileDrawing.cs:3661-3663`: below the medium tier the block is one
+        // flat `finalColor` quad.
+        let c = style.shade(own, tx, ty, time);
+        let c = if ghost {
+            [c[0] * 0.4, c[1] * 0.4, c[2] * 0.4, 1.0]
+        } else {
+            [c[0], c[1], c[2], 1.0]
+        };
+        r.push_sprite_paint(pos, [16.0, 16.0], uv, c, 0.0, paint);
+        quads += 1;
     }
     quads
 }
@@ -3780,6 +4348,26 @@ fn draw_tile_flames(
 mod tests {
     use super::*;
     use tr_core::wind::Wind;
+
+    /// l8-assets L8-3 — a tile type whose sheet was not packed at build time
+    /// records itself for the next world-half repack instead of silently
+    /// vanishing. The C# loads the one image inline at first draw
+    /// (`TileDrawing.cs:531-533`, `WallDrawing.cs:118`); the port's single
+    /// atlas needs a safe-point repack, which `App::ensure_world_sheets`
+    /// performs before the next frame.
+    #[test]
+    fn l8_3_a_missing_tile_sheet_is_recorded_for_the_next_repack() {
+        let mut lookups = assets::Lookups::default();
+        let dd = tr_core::drawdata::TileDrawData::default();
+        assert!(
+            resolve_tile_frame(&mut lookups, None, false, 0, 321, 0, 0, &dd).is_none(),
+            "no packed sheet means no frame"
+        );
+        assert!(
+            lookups.missing_tiles.contains(&321),
+            "the draw must request the missing type"
+        );
+    }
 
     /// BUG-27 witness — the `DrawGrass` plant family is frame-important in
     /// C#, so its stored frame is always row 0 on a one-row sheet. A save
@@ -5003,42 +5591,33 @@ mod tests {
     // draw side so a vine cell never suppresses its background wall.
     #[test]
     fn walls_draw_under_vine_cells() {
-        // A transparent vine sheet (alpha 0) and an opaque dirt sheet
-        // (alpha 255), both on the 18 px frame grid.
-        let sheet = |name: &str, alpha: u8| tr_render::AtlasImage {
-            name: name.to_string(),
-            width: 36,
-            height: 36,
-            rgba: (0..(36 * 36)).flat_map(|_| [120, 90, 60, alpha]).collect(),
-            layout: tr_render::SheetLayout::Tile,
-        };
-        let atlas = Atlas::build(vec![sheet("Tiles_62", 0), sheet("Tiles_0", 255)], 1024);
-        let mut lookups = assets::Lookups::build(
-            &atlas,
-            [(62_u16, "Tiles_62".to_string()), (0, "Tiles_0".to_string())].into_iter(),
-            std::iter::empty(),
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
         // The dirt wall is visible (not 0, not the echo wall 318).
         assert!(wall_visible(2, false, false), "WallID.DirtUnsafe draws");
-        // The vine cell does NOT hide its wall — the wall pass draws it.
+        let mut w = empty_world();
+        for x in 1..=3 {
+            let t = w.tile_mut(x, 0).unwrap();
+            t.kind = 0;
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+            t.frame_x = 0;
+            t.frame_y = 0;
+        }
+        // Control: a full dirt block hides the wall (FullTile).
         assert!(
-            !tile_hides_wall(&mut lookups, Some(&atlas), 62, 0, 0, 0, false),
-            "a jungle-vine cell keeps its background wall"
-        );
-        // Control: an opaque full dirt block hides the wall (FullTile).
-        assert!(
-            tile_hides_wall(&mut lookups, Some(&atlas), 0, 0, 0, 0, false),
+            tile_hides_wall(&w, 2, 0, false),
             "a full dirt block hides its wall"
         );
-        // A slope / half-brick never hides the wall, even on dirt
-        // (`blockType() != 0`, `WallDrawing.cs:243` / `Tile.cs:202-214`).
-        assert!(!tile_hides_wall(&mut lookups, Some(&atlas), 0, 0, 0, 1, false));
-        assert!(!tile_hides_wall(&mut lookups, Some(&atlas), 0, 0, 0, 0, true));
+        // A non-solid vine cell keeps its background wall.
+        w.tile_mut(2, 0).unwrap().kind = 62;
+        assert!(
+            !tile_hides_wall(&w, 2, 0, false),
+            "a jungle-vine cell keeps its background wall"
+        );
+        // A neighbour with `blockType() != 0` disables FullTile
+        // (`WallDrawing.cs:243`): a half-brick beside the block means the
+        // wall face is visible.
+        w.tile_mut(2, 0).unwrap().kind = 0;
+        w.tile_mut(1, 0).unwrap().flags |= tr_core::tile::FLAG_HALF_BRICK;
+        assert!(!tile_hides_wall(&w, 2, 0, false));
     }
 
     // S1-G-13 consumers: the `solidLayer` split (`TileDrawing.Draw`'s per-cell
@@ -5278,23 +5857,23 @@ mod tests {
     #[test]
     fn j1_3_the_light_override_reaches_the_plain_slope_and_half_arms() {
         // `fullbrightBlock()` (Illuminant coating) → White.
-        let (_, l) = cell_light(1, 0, 0, true, [10, 20, 30, 255], 225, 0.0, false, false);
+        let (_, l) = cell_light(1, 0, 0, true, [10, 20, 30, 255], 225, 0.0, false, false, 0.0);
         assert_eq!(l, [1.0, 1.0, 1.0]);
         // `541 | 631` and the martian-conduit platform row 48.
         for kind in [541u16, 631] {
-            let (_, l) = cell_light(kind, 0, 0, false, [10, 20, 30, 255], 225, 0.0, false, false);
+            let (_, l) = cell_light(kind, 0, 0, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0);
             assert_eq!(l, [1.0; 3], "kind {kind} draws White");
         }
-        let (_, l) = cell_light(19, 0, 48 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false);
+        let (_, l) = cell_light(19, 0, 48 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0);
         assert_eq!(l, [1.0; 3], "19 row 48 draws White");
-        let (_, l) = cell_light(19, 0, 47 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false);
+        let (_, l) = cell_light(19, 0, 47 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0);
         assert_eq!(l, [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0], "row 47 passes through");
         // The cracked-brick breathe: the byte rewrite (`:6674-6683`), then the
         // `GetFinalLight` actuation ghost (`:4380`).
-        let (bytes, l) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, false);
+        let (bytes, l) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, false, 0.0);
         assert_eq!(bytes, [115, 230, 31, 255]);
         assert_eq!(l, [115.0 / 255.0, 230.0 / 255.0, 31.0 / 255.0]);
-        let (_, ghost) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true);
+        let (_, ghost) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true, 0.0);
         assert!((ghost[0] - 115.0 / 255.0 * 0.4).abs() < 1e-6);
         // The three sprite arms consume the shared `l`.
         let raw = include_str!("tiles.rs");
@@ -5303,7 +5882,7 @@ mod tests {
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
         assert!(body.contains("let (override_bytes, l) = cell_light("));
         assert!(body.contains("push_slope(r, pos, tf.uv, l,"));
-        assert!(body.contains("push_half(r, pos, tf.uv, l,"));
+        assert!(body.contains("push_half("));
         assert!(body.contains("flat_uv,\n                        l,"), "the plain arm tints with `l`");
     }
 

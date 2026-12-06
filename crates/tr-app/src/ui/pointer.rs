@@ -245,9 +245,16 @@ impl PointerState {
     }
 
     /// `MouseCaptured` (`UserInterface.cs:113-124`): a press is still held down
-    /// (either button), which the C#'s input-routing guards read.
+    /// AND the press actually latched an element (`WasDown && LastDown != null`),
+    /// checked for the left button first, else the right. K10-18.
     pub fn mouse_captured(&self) -> bool {
-        self.left.was_down || self.right.was_down
+        if self.left.was_down && self.left.last_down.is_some() {
+            return true;
+        }
+        if self.right.was_down && self.right.last_down.is_some() {
+            return true;
+        }
+        false
     }
 
     /// `PlayerInput`'s wheel accumulation into `ScrollWheelDeltaForUI` — the sum

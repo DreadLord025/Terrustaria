@@ -158,6 +158,11 @@ pub(crate) struct App {
     /// `SpriteRenderer::new`); `None` without the retail fonts.
     pub(crate) font_atlas: Option<tr_render::FontAtlas>,
     pub(crate) lookups: assets::Lookups,
+    /// l8-assets L8-3 — tile/wall types already tried by the lazy repack.
+    /// Without this a sheet whose file is absent would rebuild the world
+    /// half every frame (the draw re-records the miss). One try per id.
+    pub(crate) requested_tile_sheets: std::collections::BTreeSet<u16>,
+    pub(crate) requested_wall_sheets: std::collections::BTreeSet<u16>,
     /// The live cloud field (W4-g69): `Main.cloud[200]` + the `numClouds`
     /// statics (`crate::cloud::CloudField`), ticked by the world tick and
     /// drawn by `render/sky.rs`'s three `DrawClouds_*` passes.
@@ -1064,6 +1069,9 @@ pub(crate) struct App {
     /// (`UpdateInterface:522-544`) and the draw tint (`ItemSlot.Draw:2305-
     /// 2326`). The chest pair rides the open container (contexts 3/4/32).
     pub(crate) slot_glow: crate::ui::glow::GlowState,
+    /// `Item.newAndShiny` (`Item.cs:319`) for the player grid slots (K1-6):
+    /// set when a world pickup lands, cleared when the slot is left-clicked.
+    pub(crate) new_and_shiny: [bool; crate::item::INV],
     /// `Main.mouseRightRelease` as the vanilla recomputes it at the END of
     /// every interface draw (`Main.cs:62458-62465`: `!Main.mouseRight`) —
     /// the buff bar's cancel reads `mouseRight && mouseRightRelease`
@@ -2627,7 +2635,10 @@ impl App {
         // while the interface is live. Read the same logical height the
         // draw passes to `draw_hud`, or the equip pages/icons and their hit
         // tests disagree at UIScale != 1 (review e1 P1-b).
-        crate::ui::minimap::main_m_h(minimap_live, self.hud_screen_size().1)
+        // `RecommendedEquipmentAreaPushUp` is 610 while a Demon Heart /
+        // master-mode accessory row can show (`Main.cs:2967-2977`). K10-22.
+        let extra_row = crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0;
+        crate::ui::minimap::main_m_h(minimap_live, self.hud_screen_size().1, extra_row)
     }
 
     /// `Main.UIScale` for the in-world HUD/interface space (`PlayerInput.
@@ -3199,10 +3210,10 @@ impl App {
         world_sim::liquids::update_liquids(self, dt);
     }
 
-    /// Fixed 60 Hz `WaterfallManager.UpdateFrame` / `FindWaterfalls`, matching the
-    /// original's per-update tick and 30-tick rescan cadence.
-    pub(crate) fn update_waterfalls(&mut self, dt: f32, screen: Vec2) {
-        world_sim::liquids::update_waterfalls(self, dt, screen);
+    /// Fixed 60 Hz `WaterfallManager.UpdateFrame` (the animation counters).
+    /// E6-12: `FindWaterfalls` runs from the draw half (`find_waterfalls_at_draw`).
+    pub(crate) fn update_waterfalls(&mut self, dt: f32) {
+        world_sim::liquids::update_waterfalls(self, dt);
     }
 
     pub(crate) fn update_wiring(&mut self, dt: f32) {
@@ -4410,11 +4421,10 @@ impl App {
         // pump queues empty on every world load — no armed timer or device
         // cooldown crosses worlds (W4-f11 lifecycle census, fold-133).
         self.wiring.clear_all();
-        // W4-c24c — `Player.OnEnterWorld`'s tail (`Player.cs:325`): the
-        // research-achievement recount runs forced on the world-enter, so a
-        // loaded tracker already past half the catalog grants TRASH_COMPACTOR
-        // without waiting for a new sacrifice.
-        let _ = self.achievements.check_research(&self.research, true);
+        // F5-R — the forced research-achievement recount is the
+        // `crate::research::check_research_achievement` call below (the ONE
+        // implementation + App.last_research_version latch). The duplicate
+        // `AchievementsManager::check_research` call was removed.
         // W4-c36 — `AchievementsHelper.Initialize` (`AchievementsHelper.cs:
         // 89-92`) arms `OnPlayerEnteredWorld` on `Player.Hooks.OnEnterWorld`;
         // the port's world-entry tail is this fn (every install route calls
@@ -6914,6 +6924,7 @@ impl App {
             last_mouse_interface: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
+            new_and_shiny: [false; crate::item::INV],
             ui_right_release_latch: true,
             ui_left_release: false,
             buff_alpha: [0.4; crate::buffs::MAX_BUFFS],
@@ -7031,6 +7042,8 @@ impl App {
             popup_texts: crate::popup_text::Pool::default(),
             static_sheets: None,
             fonts_cache: None,
+            requested_tile_sheets: Default::default(),
+            requested_wall_sheets: Default::default(),
             light: LightMap::new(),
             scratch: DrawScratch::default(),
             tile_stats: TileDrawStats::default(),
@@ -7208,8 +7221,16 @@ impl App {
         app.bg_flash.update_cache(&app.world);
         // W4-g72: the boot cave-background roll — `WorldGen.RandomizeCaveBackgrounds()`
         // (`Main.cs:6603`, `Initialize_AlmostEverything`, fired once per
-        // process from the splash tail `:52572` / dedServ `:6499`). Census
-        // correction (research/64 §2): the roll fires BEFORE any world load,
+        // process from the splash tail `:52572` / dedServ `:6499`).
+        // A9-5: only this CAVE leg runs; the preceding surface leg
+        // `RandomizeBackgrounds(Main.rand)` + the two `treeBGSet1[0] == 173`
+        // retries (`Main.cs:6594-6601`) are NOT called. Bounded deviation:
+        // the port has already loaded/generated the world before `App::new`,
+        // so the C# pre-load surface statics would be overwritten by the
+        // load/generation tail anyway (`step_world_tail` writes every surface
+        // style, `pipeline.rs:5025`). The only observable gap is the pre-load
+        // menu frame (default surface styles), not a loaded/generated world.
+        // Census correction (research/64 §2): the roll fires BEFORE any world load,
         // when `Main.maxTilesX` is still its static 0 (`Main.cs:1011` — the
         // first writes are `autoCreate` `:4886-4896` / `LoadWorldHeader`
         // `WorldFile.cs:1976`, both later), so it ALWAYS takes the else arm
@@ -7950,6 +7971,86 @@ fn apply_tr_toggles(world: &mut World, ops: &[crate::env::TrToggle]) {
     }
 }
 
+impl App {
+    /// l8-assets L8-3 — the safe-point half of the C# lazy tile/wall load.
+    /// `TileDrawing.cs:531-533` (`if (!TextureAssets.Tile[type].IsLoaded)
+    /// Main.instance.LoadTiles(type);`) and `WallDrawing.cs:118` load the one
+    /// image inline at first draw. The port packs every world tile/wall into
+    /// one atlas at load, so a type placed after that build has no sheet:
+    /// the draw pass records it in [`assets::Lookups::missing_tiles`] /
+    /// `missing_walls`, and this runs before the next frame's draw. It
+    /// re-scans `assets::usage` (which now includes the placed cells),
+    /// repacks the world half, re-uploads the atlas and rebuilds `Lookups`.
+    /// One type is tried once (`requested_*`) so an absent file cannot
+    /// repack every frame; the new type appears a frame later than in C#.
+    pub(crate) fn ensure_world_sheets(&mut self) {
+        let mut needed = false;
+        for &kind in &self.lookups.missing_tiles {
+            needed |= self.requested_tile_sheets.insert(kind);
+        }
+        for &wall in &self.lookups.missing_walls {
+            needed |= self.requested_wall_sheets.insert(wall);
+        }
+        if !needed {
+            // Drop the repeated misses so the draw's set stays small.
+            self.lookups.missing_tiles.clear();
+            self.lookups.missing_walls.clear();
+            return;
+        }
+        // Headless tests / captures have no renderer texture to replace.
+        if self.gpu.is_none() {
+            return;
+        }
+        let Some(content) = assets::content_dir() else {
+            return;
+        };
+        let mut static_cache = self.static_sheets.take();
+        let mut fonts_cache = self.fonts_cache.take();
+        let built = build_atlas_reusing_static(
+            &mut self.world,
+            &content.join("Images"),
+            &mut static_cache,
+            &mut fonts_cache,
+        );
+        // The decoded halves are world-independent: carry them back even on
+        // failure, exactly like `swap_world`.
+        self.static_sheets = static_cache;
+        self.fonts_cache = fonts_cache;
+        let Ok((atlas, new_font_atlas, lookups, atlas_stats)) = built else {
+            log::warn!("l8-assets: the lazy world-sheet repack failed");
+            return;
+        };
+        let font_atlas = new_font_atlas.or_else(|| self.font_atlas.take());
+        // A repack moves every sheet's UV, so rebuild the three
+        // atlas-derived tables exactly as `App::new` does. (CloudField reads
+        // `lookups` live and carries no UVs of its own.)
+        self.sky = make_sky_assets(&atlas, &self.world);
+        self.player_assets = make_player_assets(&atlas);
+        self.npc_assets = make_npc_assets(&atlas);
+        if let Some(gpu) = self.gpu.as_ref() {
+            let mut renderer = SpriteRenderer::new(gpu, &atlas, 8, font_atlas.as_ref());
+            renderer.set_dye_params(
+                gpu,
+                &crate::dye::dye_params()
+                    .iter()
+                    .map(|p| tr_render::sprite::DyeParam {
+                        mode: p.mode,
+                        _pad: p._pad,
+                        color: p.color,
+                        secondary: p.secondary,
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            self.renderer = Some(renderer);
+        }
+        self.font_atlas = font_atlas;
+        self.atlas = Some(atlas);
+        self.lookups = lookups;
+        self.atlas_stats = atlas_stats;
+        log::info!("l8-assets: repacked the world half for a lazily drawn tile/wall");
+    }
+}
+
 /// Builds the sprite atlas and the sheet lookups from the world's used tile
 /// and wall types plus the UI fonts — the atlas+fonts half of the startup.
 /// Builds the sprite atlas and `Lookups` with the world-independent halves cached
@@ -8015,6 +8116,10 @@ fn build_atlas_inner(
     };
     let static_len = static_sheets.len();
     images.extend(static_sheets);
+    // K9-13: each directory pack's own `icon.png` (the C# `CreateIcon`'s
+    // `Texture2D.FromStream`). User data, so it is not part of the
+    // world-independent `static_sheets` cache; the atlas packs it once per boot.
+    images.extend(crate::resource_pack::icon_images());
     let cached_fonts = fonts_cache.take();
     let fonts_reused = cached_fonts.is_some();
     let (tables, font_atlas) = match cached_fonts {

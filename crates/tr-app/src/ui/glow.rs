@@ -30,6 +30,25 @@
 //! reads it solely there, `:538`).
 
 use crate::ui::color;
+use std::collections::HashMap;
+
+/// `ItemSlot.PulseEffect` (`ItemSlot.cs:247-268`): a blocked-slot red pulse.
+/// `time` counts 0..`EFFECT_DURATION`; the draw reads `time / EffectDuration`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BlockedPulse {
+    pub(crate) color: [f32; 4],
+    pub(crate) time: i32,
+}
+
+/// `PulseEffect.EffectDuration` (`ItemSlot.cs:265`).
+pub(crate) const BLOCKED_EFFECT_DURATION: i32 = 40;
+
+/// The port's `(context, local slot)` → key mapping for the pulse map. The C#
+/// keys by the global `PlayerItemSlotID` id; the port's arrays are split, so
+/// keep the context in the key.
+fn blocked_key(context: i32, slot: i32) -> i32 {
+    context * 1000 + slot
+}
 
 /// `ItemSlot.inventoryGlowTime`'s arm value (`ItemSlot.cs:505`/`:511`).
 const GLOW_TIME: i32 = 300;
@@ -53,6 +72,9 @@ pub(crate) struct GlowState {
     /// `ItemSlot.forceClearGlowsOnChest` (`ItemSlot.cs:310`) — set by
     /// `ChestChangeEvents` (`Player.cs:28771`), consumed by the decay.
     pub(crate) force_clear_chest: bool,
+    /// `ItemSlot.playerSlotPulseEffects` (`ItemSlot.cs:306`) keyed by the
+    /// VANILLA inventory slot id (K1-23): the blocked-slot red pulses.
+    pub(crate) blocked: HashMap<i32, BlockedPulse>,
 }
 
 impl Default for GlowState {
@@ -64,6 +86,7 @@ impl Default for GlowState {
             chest_time: vec![0; GRID_LEN],
             chest_hue: vec![0.0; GRID_LEN],
             force_clear_chest: false,
+            blocked: HashMap::new(),
         }
     }
 }
@@ -136,6 +159,39 @@ impl GlowState {
             }
         }
         self.force_clear_chest = false;
+        // `ItemSlot.UpdateInterface`'s pulse decay (`ItemSlot.cs:545-551`):
+        // `++time >= EffectDuration` clears the entry.
+        let mut done = Vec::new();
+        for (slot, p) in self.blocked.iter_mut() {
+            p.time += 1;
+            if p.time >= BLOCKED_EFFECT_DURATION {
+                done.push(*slot);
+            }
+        }
+        for slot in done {
+            self.blocked.remove(&slot);
+        }
+    }
+
+    /// `ItemSlot.IndicateBlockedSlot` → `AddPulseEffect(slot, (250,40,40,255))`
+    /// (`ItemSlot.cs:555-567`, K1-23). The C# refuses an AIR slot; callers pass
+    /// only occupied slots. `context`/`slot` form the port's key (the C# uses
+    /// the global `PlayerItemSlotID` id).
+    pub(crate) fn add_blocked_pulse(&mut self, context: i32, slot: i32) {
+        self.blocked.insert(
+            blocked_key(context, slot),
+            BlockedPulse {
+                color: [250.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0, 1.0],
+                time: 0,
+            },
+        );
+    }
+
+    /// The blocked pulse `(colour, t)` for `(context, slot)` (`t = time / 40`),
+    /// or `None`.
+    pub(crate) fn blocked_pulse(&self, context: i32, slot: i32) -> Option<([f32; 4], f32)> {
+        let p = self.blocked.get(&blocked_key(context, slot))?;
+        Some((p.color, p.time as f32 / BLOCKED_EFFECT_DURATION as f32))
     }
 
     /// The chest glow time at `index` (0 when out of range / not glowing).

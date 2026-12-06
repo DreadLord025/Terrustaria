@@ -67,8 +67,10 @@ fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.countTiles`/`nextCount` (`WorldGen.cs:9546-9635`) with the
 /// `jungle` flag (the third sweep reads `jungle: true` — the wall/lava
-/// bails are skipped). The explicit-stack walk is the
-/// `spider_gem_moss.rs::count_tiles` precedent (the fill carries no RNG).
+/// bails are skipped). The explicit-stack walk mirrors the recursive DFS
+/// (left→right→up→down, and only OPEN cells are recorded in the visited set),
+/// because the visit order decides which cells fall under `maxTileCount` —
+/// it is NOT a free traversal even though the fill carries no RNG (A9-4).
 #[derive(Default, Clone, Copy)]
 struct CaveCounts {
     tiles: i32,
@@ -91,7 +93,13 @@ fn count_tiles(world: &World, x: i32, y: i32, jungle: bool, lava_ok: bool, max: 
             c.tiles = max;
             return c;
         }
-        if !seen.insert((x, y)) {
+        // `nextCount` only dedups cells it RECORDS, and it records only the
+        // `!SolidTile` ones (`WorldGen.cs:9625-9627`). The check is still
+        // first (`:9571`), so an already-counted OPEN cell returns here — but
+        // a solid boundary cell is never inserted, so every open neighbour
+        // re-visits it and re-runs the counters, exactly like the recursion
+        // (A9-4).
+        if seen.contains(&(x, y)) {
             continue;
         }
         let Some(t) = world.tile(x, y) else {
@@ -131,13 +139,18 @@ fn count_tiles(world: &World, x: i32, y: i32, jungle: bool, lava_ok: bool, max: 
                 _ => {}
             }
         }
-        // `:9625-9633` — the open-cell expansion.
+        // `:9625-9633` — the open-cell expansion. The record lands only here
+        // (`CountedTiles.Add` is inside `if (!SolidTile)`); the pushes are
+        // reversed so the LIFO pop walks left → right → up → down, the C#
+        // recursion's order (`:9629-9632`), keeping the cells under
+        // `maxTileCount` / the `tiles` cap in the same order (A9-4).
         if !solid_cave_walls(world, x, y) {
+            seen.insert((x, y));
             c.tiles += 1;
-            stack.push((x - 1, y));
-            stack.push((x + 1, y));
-            stack.push((x, y - 1));
             stack.push((x, y + 1));
+            stack.push((x, y - 1));
+            stack.push((x + 1, y));
+            stack.push((x - 1, y));
         }
     }
     c

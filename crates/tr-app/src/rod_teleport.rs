@@ -143,16 +143,39 @@ fn use_time_secs(held: crate::item::ItemSlot) -> f32 {
 /// `lerpSpeedupDelay = 10`). The `TeleportEffect` bursts are unported
 /// (the module doc).
 fn rod_teleport(app: &mut App, point: Vec2) {
-    let Some(p) = app.player.as_mut() else {
-        return;
+    let (old, player_position, player_bottom, gfx_off_y) = {
+        let Some(p) = app.player.as_mut() else {
+            return;
+        };
+        let old = Vec2::new(p.x, p.y);
+        p.teleport_style(point.x, point.y, 1);
+        (
+            old,
+            Vec2::new(p.x, p.y),
+            Vec2::new(
+                p.x + crate::player::WIDTH as f32 * 0.5,
+                p.y + crate::player::HEIGHT as f32,
+            ),
+            p.gfx_off_y,
+        )
     };
-    let old = Vec2::new(p.x, p.y);
-    p.teleport_style(point.x, point.y, 1);
     // `:45463` StartCameraTransitionForPlayerTeleport(vector, 0.1f, 10).
+    // E6-8: pan folded/cleared, the BlackFadeDist gate decides lerp vs snap.
+    let bfd = crate::world_sim::camera::black_fade_dist(app);
     let mut state = std::mem::take(&mut app.camera_state);
+    let mut camera = app.camera;
     crate::world_sim::camera::start_camera_transition_for_player_teleport(
-        &mut state, old, 0.1, 10,
+        &mut state,
+        &mut camera,
+        old,
+        player_position,
+        player_bottom,
+        gfx_off_y,
+        bfd,
+        0.1,
+        10,
     );
+    app.camera = camera;
     app.camera_state = state;
 }
 

@@ -59,6 +59,10 @@ pub struct SceneMetrics {
     /// `metrics.ZoneRain` (`SceneMetrics.cs:698`, cleared by the sandstorm
     /// at `:700-703`).
     pub zone_rain: bool,
+    /// `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537` =
+    /// `npcsFoundForCheckActive[668]`): any ACTIVE Deerclops. Drives the
+    /// `SceneState._deerclopsBlizzardSmoothedEffect` fade (`SceneState.cs:174`).
+    pub deerclops_near: bool,
     /// `WorldGen.Skyblock.lowTiles` copied in by the scan driver — the
     /// `SnowTileThreshold`/`DesertTileThreshold` skyblock arm
     /// (`SceneMetrics.cs:154-176`). Not a C# `SceneMetrics` field; the port
@@ -269,6 +273,12 @@ pub struct Auras {
     pub sunflower: bool,
     pub cat_bast: bool,
     pub shadow_candle: bool,
+    /// `Player.SceneMetrics.ZoneWaterCandle` -> `AddBuff(86, 2)`
+    /// (`Player.cs:25520-25523`, F5-A4): the Water Candle indicator buff.
+    pub water_candle: bool,
+    /// `Player.SceneMetrics.ZonePeaceCandle` -> `AddBuff(157, 2)`
+    /// (`Player.cs:25524-25527`, F5-A4): the Peace Candle indicator buff.
+    pub peace_candle: bool,
     /// The Strong Wind grant gate (`Player.cs:25556-25559`):
     /// `!behindBackWall && ZoneSandstorm` → `AddBuff(194, 2)`. Derived in
     /// [`SceneMetrics::auras`] from the two scan flags (W4-c40).
@@ -505,6 +515,7 @@ impl SceneMetrics {
             honey_block_count: 0,
             surface_atmospherics: false,
             zone_rain: false,
+            deerclops_near: false,
             skyblock_low_tiles: false,
             zone_snow: false,
             zone_desert: false,
@@ -581,6 +592,8 @@ impl SceneMetrics {
             sunflower: self.has_sunflower,
             cat_bast: self.has_cat_bast,
             shadow_candle: self.shadow_candle_count > 0,
+            water_candle: self.zone_water_candle,
+            peace_candle: self.zone_peace_candle,
             // `Player.cs:25556`: `!this.behindBackWall && this.ZoneSandstorm`
             // (the player flags mirror the scan, `:16715`).
             sandstorm_wind: !self.behind_backwall && self.zone_sandstorm,
@@ -1612,6 +1625,11 @@ pub struct SceneState {
     pub shimmer_darken: f32,
     /// `SceneState._shimmerBrightenDelay` (`SceneState.cs:30`).
     shimmer_brighten_delay: f32,
+    /// `SceneState._deerclopsBlizzardSmoothedEffect` (`SceneState.cs:28`):
+    /// `MoveTowards(NPC.IsADeerclopsNearScreen(), 0.0033333334)` while the
+    /// blizzard gate holds; scales the Blizzard filter's intensity/opacity by
+    /// 0.5 at full (`SceneState.cs:174-181`).
+    pub deerclops_blizzard_smoothed: f32,
     /// `SceneState._blizzardSoundVolume` (`SceneState.cs:33`): the
     /// blizzard loops' cross-fade (`SceneState.cs:210-228`), ramped by
     /// `MoveTowards` at 0.01 per update — M6-AUDIO-1's emitter, driven from
@@ -1673,6 +1691,7 @@ impl SceneState {
             shimmer_alpha: 0.0,
             shimmer_darken: 0.0,
             shimmer_brighten_delay: 0.0,
+            deerclops_blizzard_smoothed: 0.0,
             blizzard_sound_volume: 0.0,
             strong_blizzard_sound: crate::slot::SlotId::INVALID,
             inside_blizzard_sound: crate::slot::SlotId::INVALID,
@@ -1705,6 +1724,7 @@ impl SceneState {
         self.outside_weather_effect_intensity = 1.0;
         self.outside_weather_effect_intensity_backing = 1.0;
         self.graveyard_visual_intensity = 0.0;
+        self.deerclops_blizzard_smoothed = 0.0;
         self.blizzard_sound_volume = 0.0;
         self.skip_transitions = true;
         self.blood_moon = false;
@@ -1782,6 +1802,17 @@ impl SceneState {
         self.outside_weather_effect_intensity = self
             .outside_weather_effect_intensity_backing
             .clamp(0.0, 1.0);
+        // `SceneState.cs:167-174`: the Deerclops-near blizzard fade, inside the
+        // `ZoneRain && ZoneSnow` (blizzard) gate.
+        if metrics.zone_rain && metrics.zone_snow {
+            move_towards_impl(
+                skip,
+                &mut self.deerclops_blizzard_smoothed,
+                if metrics.deerclops_near { 1.0 } else { 0.0 },
+                0.0033333334,
+                0.0033333334,
+            );
+        }
         // `SceneState.cs:75-77`: the three screen-effect state machines, in
         // exactly this order (obstruction → darkness → moon lord drama).
         self.update_screen_obstruction(metrics);
@@ -2524,16 +2555,34 @@ pub fn graveyard_progress(graveyard_visual_intensity: f32) -> f32 {
 
 /// `BloodMoonScreenShaderData.Update` (`:13-25`): the depth fade
 /// `1 - Utils.SmoothStep(worldSurface + 50, rockLayer + 100, viewCenterTileY)`,
-/// scaled by 0.75. The remix branch (`:16-19`) and the shimmer term (`:20-23`)
-/// have no M1 reader.
-pub fn blood_moon_opacity(view_center_tile_y: f32, world_surface: f64, rock_layer: f64) -> f32 {
-    let depth = 1.0
-        - smooth_step(
+/// scaled by 0.75. The remix branch (`:16-19`) is
+/// `SmoothStep((rockLayer + worldSurface) / 2, rockLayer, y)` WITHOUT the
+/// inversion, and the shimmer term (`:20-23`) multiplies `1 - shimmerAlpha`.
+pub fn blood_moon_opacity(
+    view_center_tile_y: f32,
+    world_surface: f64,
+    rock_layer: f64,
+    remix: bool,
+    shimmer_alpha: f32,
+) -> f32 {
+    let mut num = if remix {
+        // `Main.cs` remix worlds: `Utils.SmoothStep((rock+surface)/2, rock, y)`.
+        smooth_step(
+            (rock_layer as f32 + world_surface as f32) * 0.5,
+            rock_layer as f32,
+            view_center_tile_y,
+        )
+    } else {
+        1.0 - smooth_step(
             world_surface as f32 + 50.0,
             rock_layer as f32 + 100.0,
             view_center_tile_y,
-        );
-    depth * 0.75
+        )
+    };
+    if shimmer_alpha > 0.0 {
+        num *= 1.0 - shimmer_alpha;
+    }
+    num * 0.75
 }
 
 /// `SceneState.cs:117` — the Noir intensity: a nested Lerp/Remap over
@@ -3967,11 +4016,11 @@ mod tests {
         // zero below rockLayer + 100, smooth in between, × 0.75.
         let surface = 100.0f64;
         let rock = 180.0f64;
-        assert_eq!(blood_moon_opacity(100.0, surface, rock), 0.75);
-        assert_eq!(blood_moon_opacity(150.0, surface, rock), 0.75); // at +50
-        assert_eq!(blood_moon_opacity(280.0, surface, rock), 0.0); // at rock+100
+        assert_eq!(blood_moon_opacity(100.0, surface, rock, false, 0.0), 0.75);
+        assert_eq!(blood_moon_opacity(150.0, surface, rock, false, 0.0), 0.75); // at +50
+        assert_eq!(blood_moon_opacity(280.0, surface, rock, false, 0.0), 0.0); // at rock+100
         // Midpoint: SmoothStep is a plain inverse lerp (`Utils.cs:126-129`).
-        let mid = blood_moon_opacity(215.0, surface, rock); // (215-150)/(280-150) = 0.5
+        let mid = blood_moon_opacity(215.0, surface, rock, false, 0.0); // (215-150)/(280-150) = 0.5
         assert!((mid - 0.375).abs() < 1e-6);
     }
 

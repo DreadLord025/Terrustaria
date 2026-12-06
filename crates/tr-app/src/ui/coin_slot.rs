@@ -30,18 +30,75 @@ pub(crate) fn draw_item_coin(
     tint: [f32; 4],
     item_fade: f32,
 ) {
+    draw_item_coin_pulse(
+        r,
+        lookups,
+        center,
+        coin_kind,
+        frame,
+        scale,
+        size_limit,
+        tint,
+        item_fade,
+        super::UiPulse::default(),
+    );
+}
+
+/// [`draw_item_coin`] with the live HUD pulse (K1-10): `CoinSlot.DrawItemCoin`
+/// (`CoinSlot.cs:240-254`) tints by `ContentSamples.ItemsByType[coinType].
+/// GetAlpha(itemColor)`, i.e. the same `GetItemLight`/`GetAlpha` chain the item
+/// slots use (`ItemSlot.cs:2874/2881`). Coins (71-74) hit the default `GetAlpha`
+/// arm, so the result equals the old `tint * itemFade`, but the call is now
+/// faithful.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_item_coin_pulse(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    center: (f32, f32),
+    coin_kind: usize,
+    frame: i32,
+    scale: f32,
+    size_limit: f32,
+    tint: [f32; 4],
+    item_fade: f32,
+    pulse: super::UiPulse,
+) {
     let Some((uv, w, h)) = lookups.coin_anim_uv(coin_kind, frame) else {
         return;
     };
-    // `:247-250`: the clamp picks the LONGER side's ratio.
-    let num = if w > size_limit || h > size_limit {
-        if w <= h { size_limit / h } else { size_limit / w }
-    } else {
-        1.0
+    let kind = 71 + coin_kind as u16;
+    let to_bytes = |c: [f32; 4]| {
+        [
+            (c[0] * 255.0).round() as u8,
+            (c[1] * 255.0).round() as u8,
+            (c[2] * 255.0).round() as u8,
+            (c[3] * 255.0).round() as u8,
+        ]
     };
-    let s = scale * num;
+    let (item_light, s) = crate::render::te_furniture::draw_item_color_and_scale(
+        kind,
+        scale,
+        to_bytes(tint),
+        size_limit,
+        w as i32,
+        h as i32,
+        pulse.ess_scale,
+        pulse.disco,
+    );
+    let alpha = crate::render::te_furniture::item_get_alpha(
+        kind,
+        0,
+        pulse.g_fade,
+        pulse.disco,
+        item_light,
+    );
     let (dw, dh) = (w * s, h * s);
-    let c = [tint[0] * item_fade, tint[1] * item_fade, tint[2] * item_fade, tint[3] * item_fade];
+    let c = [
+        alpha[0] as f32 / 255.0 * item_fade,
+        alpha[1] as f32 / 255.0 * item_fade,
+        alpha[2] as f32 / 255.0 * item_fade,
+        alpha[3] as f32 / 255.0 * item_fade,
+    ];
     r.push_ui_sprite([center.0 - dw * 0.5, center.1 - dh * 0.5], [dw, dh], uv, c);
 }
 

@@ -94,7 +94,13 @@ pub(crate) fn plan_spans(
         .min(width - 60)
         .max(jungle_start + 40);
     // The dungeon digs at the snow side (`DungeonCrawler`'s entrance spawns
-    // at the far edge opposite the jungle).
+    // at the far edge opposite the jungle). D-6: this is a STRONGER deviation
+    // than "fixed side only" — vanilla also draws the position, `Next(0.8w,
+    // rightBeachStart - 50)` on the right (`WorldGen.cs:11447`), so the port
+    // skips that draw AND pins the value to the top of vanilla's range (the
+    // far-right edge). It stays tied to `right_beach_start` so the beach
+    // padding invariant holds; a left-dungeon/random-position A5 change must
+    // re-open this line, not just the `dungeonSide` roll.
     let dungeon_x = (right_beach_start - 50).max(width / 2);
     let _ = surface;
     BiomeSpans {

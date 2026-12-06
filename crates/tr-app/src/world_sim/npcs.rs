@@ -1,4 +1,4 @@
-﻿// balance-open removed (all real delimiters now close)
+// balance-open removed (all real delimiters now close)
 // balance-open (union shared delimiter)
 //! NPC simulation (plan stage A4): the fixed 60 Hz `Npc::update` step, the
 //! death coin drops, the boss minion requests, the player respawn and the
@@ -15,6 +15,49 @@ use crate::regen::DotDeath;
 use crate::registry;
 use crate::spawner;
 use tr_core::UnifiedRandom;
+
+/// `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`): the player must be
+/// alive, the Journey spawn-rate slider must not be at the exact-disable
+/// point, and no Moon Lord core (`NPCID.MoonLordCore`, 398) may sit within
+/// `NPC.MoonLordFightingDistance` (`NPC.cs:95154` = 4500) of the player.
+/// E3-7: the Deerclops midnight gate (`Main.cs:65128`) reads this alongside
+/// `!NPC.AnyDanger()`.
+pub(crate) fn can_spawn_enemies_near(app: &App, player: &crate::player::Player) -> bool {
+    if player.dead {
+        return false;
+    }
+    if app.active_player_difficulty() == 3 && app.creative_powers.spawn_rate_disabled() {
+        return false;
+    }
+    // `player.isNearNPC(398, range)` (`Player.cs:53867-53883`): the strict
+    // `< range` distance against the NPC's Center.
+    let (px, py) = player.center();
+    const MOON_LORD_FIGHTING_DISTANCE: f32 = 4500.0;
+    !app.npcs.iter().any(|n| {
+        if n.hp <= 0 || n.kind != NpcKind::MoonLordCore {
+            return false;
+        }
+        let (cx, cy) = n.center();
+        ((cx - px).powi(2) + (cy - py).powi(2)).sqrt() < MOON_LORD_FIGHTING_DISTANCE
+    })
+}
+
+/// `NPC.AnyDanger()` (`NPC.cs:80243-80288`, the default
+/// `quickBossNPCCheck: false` arm): the Moon Lord countdown, a live
+/// invasion, the moon/DD2 events, or an active boss/danger NPC.
+/// E3-7: the Deerclops arm's final gate (`Main.cs:65128`).
+pub(crate) fn any_danger(app: &App) -> bool {
+    let w = &app.world;
+    w.moon_lord_countdown > 0
+        || w.invasion_type > 0
+        || w.snow_moon
+        || w.pumpkin_moon
+        || w.dd2_event_ongoing
+        || app
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind))
+}
 
 /// `NPC.OnGameEventClearedForTheFirstTime` case 16/17/18
 /// (`NPC.cs:78780-78788`): when a mech boss falls and ALL THREE are downed
@@ -882,7 +925,7 @@ const MP_ALLOWED_ENEMIES: [i32; 17] = [
 /// 500×50 off-screen candidate fidelity is the M4-BOSS polish follow-up); the
 /// 245 altar scan / 370 bobber scan / 398 Moon Lord and the `SpawnBoss`
 /// mecha-mayhem + `timeLeft *= 20` tails are unported; the `Announcement.
-/// HasAwoken` broadcast rides the port's literal stand-in.
+/// HasAwoken` broadcast is the real switch (`spawner::boss_awoken_text`).
 pub(crate) fn spawn_on_player(app: &mut App, plr: u8, npc_type: i32) {
     spawn_on_player_with_announcement(app, plr, npc_type, true);
 }
@@ -940,28 +983,26 @@ fn spawn_on_player_with_announcement(
     boss.target = plr as i32;
     boss.net_update = true;
     app.npcs.push(boss);
-    // `NPC.SpawnBoss`' announcement switch (`NPC.cs:80697-80713`): 125 uses
-    // `Lang.misc[48]`, the 126/50/82/316/398/551/662 rows stay silent, every
-    // other type gets `Announcement.HasAwoken`.
+    // `NPC.SpawnBoss`' announcement switch (`NPC.cs:80697-80713`) — one
+    // shared helper with `stamp_boss_spawn`: 125 uses `Lang.misc[48]`, the
+    // 126/50/82/316/398/551/662 rows stay silent, every other type gets
+    // `Announcement.HasAwoken`.
     if announce {
-        match npc_type {
-            125 => {
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    &crate::lang::misc(48),
-                    crate::chat::COLOR_BOSS_OR_EVENT,
-                );
-            }
-            50 | 82 | 126 | 316 | 398 | 551 | 662 => {}
-            _ => {
-                let name = crate::lang::npc_name(npc_type);
-                let text = crate::lang::text_args("Announcement.HasAwoken", &[name]);
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    &text,
-                    crate::chat::COLOR_BOSS_OR_EVENT,
-                );
-            }
+        // `NPC.NewNPC`'s type-50 arm (`NPC.cs:80787-80790`) announces the
+        // King before `SpawnBoss`; the shared switch then treats 50 as
+        // silent, so `SpawnOnPlayer(50)` still produces one line.
+        if npc_type == 50 {
+            let text = crate::lang::text_args(
+                "Announcement.HasAwoken",
+                &[crate::lang::npc_name(npc_type)],
+            );
+            crate::chat::broadcast_death_text(
+                &mut app.chat,
+                &text,
+                crate::chat::COLOR_BOSS_OR_EVENT,
+            );
+        } else if let Some((text, color)) = crate::spawner::boss_awoken_text(npc_type) {
+            crate::chat::broadcast_death_text(&mut app.chat, &text, color);
         }
     }
 }
@@ -2381,6 +2422,72 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
         }
         _ => {}
     }
+}
+
+/// W5 arch-dead — the canonical `NPC.HitEffect` gore dispatcher. Waves A/B
+/// (`npc_hit_effect_a::hit_effect`, which chains wave B) and C/D are called
+/// here with the death batch's `UpdateNPCs` stream. The dust-bearing death
+/// halves owned by `npc_death_dust` are SKIPPED (the g60 keep-one contract:
+/// that lane already consumed the same C# statement draws); the kinds it does
+/// not cover keep the full HitEffect body.
+fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
+    if crate::npc_death_dust::lane_covers(npc.kind.to_u16()) {
+        return;
+    }
+    let ctx = app.spawn_ctx();
+    let hit_dir = npc.last_hit_dir;
+    let ty = npc.kind.cs_id() as i32;
+    let inputs = crate::npc_hit_effect_a::HitEffectInputs {
+        town_npc: npc.kind.is_town_npc_flag(),
+        uses_party_hat: crate::party_hat::uses_party_hat(
+            npc,
+            crate::world_events::party_is_up(&app.world_events),
+        ),
+        is_shimmer_variant: crate::npc_hit_effect_a::is_shimmer_variant(ty, npc.variation_index),
+        given_or_type_name: npc.given_name.clone(),
+        who_am_i: npc.uid as i32,
+        moon_phase: app.world.moon_phase as i32,
+        day_time: app.world.day_time,
+        // `NPC.daybreak` (`NPC.cs:6275`) — buff 189 (the Daybreak debuff).
+        daybreak: npc.buffs.find_buff_index(189).is_some(),
+    };
+    let out = crate::npc_hit_effect_a::hit_effect(
+        npc,
+        ty,
+        &inputs,
+        hit_dir,
+        0.0,
+        &mut app.gore,
+        &mut app.dust,
+        &ctx,
+        app.rngs.stream(RngKey::UpdateNpcs),
+        &app.world,
+    );
+    if out.unlock_slime_purple {
+        app.world.unlocked_slime_purple_spawn = true;
+    }
+    let _out_c = crate::npc_hit_effect_c::hit_effect_c(
+        npc,
+        ty,
+        hit_dir as f32,
+        0.0,
+        &mut app.gore,
+        &mut app.dust,
+        &ctx,
+        app.rngs.stream(RngKey::UpdateNpcs),
+        &app.world,
+    );
+    let _out_d = crate::npc_hit_effect_d::hit_effect_d(
+        npc,
+        ty,
+        hit_dir as f32,
+        0.0,
+        &mut app.gore,
+        &mut app.dust,
+        &ctx,
+        app.rngs.stream(RngKey::UpdateNpcs),
+        &app.world,
+    );
 }
 
 /// W4-d80 — one drained tracked-sound intent (`NpcSoundCue`'s DD2 arms):
@@ -4150,8 +4257,8 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
         return false;
     };
     // `NPC.SpawnBoss` (`:80660-80712`): the spawn + the ×20 timeLeft +
-    // the HasAwoken broadcast (the literal stands in for the
-    // localization key, the `spawn_wof_at` convention).
+    // the HasAwoken broadcast (`Announcement.HasAwoken` in
+    // `ChatColors.BossOrEvent`, `:80702-80704`).
     let mut boss = Npc::new(
         NpcKind::QueenBee,
         x as f32 * TILE_PX + 8.0,
@@ -4161,11 +4268,9 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
     );
     boss.hp = boss.max_hp;
     app.npcs.push(boss);
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        "Queen Bee has awoken!",
-        crate::chat::COLOR_COMMAND,
-    );
+    if let Some((text, color)) = crate::spawner::boss_awoken_text(NpcKind::QueenBee.net_id()) {
+        crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+    }
     true
 }
 
@@ -4251,59 +4356,59 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
     boss.hp = boss.max_hp;
     app.npcs.push(boss);
     // `ChatHelper.BroadcastChatMessage("Announcement.HasAwoken", ...)`
-    // (`:80378`) — the literal stands in for the localization key.
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        "The Wall of Flesh has awoken!",
-        crate::chat::COLOR_COMMAND,
-    );
+    // (`:80378`), the same switch `NPC.SpawnBoss` uses.
+    if let Some((text, color)) = crate::spawner::boss_awoken_text(NpcKind::WallOfFlesh.net_id()) {
+        crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+    }
     true
 }
 
 /// `Main.StartInvasion` (`Main.cs:64482-64511`): the army size 80 + 40 per
 /// qualified player, the march column on the world's far side (the random
 /// 0/maxTilesX roll; the marauder's `invasionX` double is f64 on the World).
-/// `Main.InvasionWarning` (`Main.cs:64400-64415`) for the goblin slice —
-/// the literal en strings stand in for the `Lang.misc[0..3]` keys.
+/// `Main.InvasionWarning` (`Main.cs:64404-64411`) — the keyed `Lang.misc`
+/// rows in `ChatColors.BossOrEvent` (I9-12): goblins `misc[0..3]`, frost
+/// `misc[4..7]`, pirates `misc[24..27]`, martians `misc[42]` defeated /
+/// `misc[41]` arrived, and the martian west/east arms are
+/// `LocalizedText.Empty` (no broadcast at all).
 fn invasion_warning(app: &mut App) {
-    // `Main.InvasionWarning`'s per-type literals (the en strings stand in
-    // for `Lang.misc[0..3]` = the goblins, `[4..7]` = the Frost Legion).
-    let (done, west, east, here) = match app.world.invasion_type {
-        2 => (
-            "The frost army has been defeated!",
-            "Frost Legion is approaching from the west!",
-            "Frost Legion is approaching from the east!",
-            "The Frost Legion has arrived!",
-        ),
-        3 => (
-            "The pirates have been defeated!",
-            "Pirates are approaching from the west!",
-            "Pirates are approaching from the east!",
-            "The pirates have arrived!",
-        ),
-        4 => (
-            "Martian Madness has been defeated!",
-            "Martian Madness is approaching from the west!",
-            "Martian Madness is approaching from the east!",
-            "Martian Madness has arrived!",
-        ),
-        _ => (
-            "The goblin army has been defeated!",
-            "Goblins are approaching from the west!",
-            "Goblins are approaching from the east!",
-            "The goblin army has arrived!",
-        ),
-    };
-    let text = if app.world.invasion_size <= 0 {
-        done
+    let invasion_type = app.world.invasion_type;
+    let text: Option<String> = if app.world.invasion_size <= 0 {
+        Some(match invasion_type {
+            2 => crate::lang::misc(4),
+            3 => crate::lang::misc(24),
+            4 => crate::lang::misc(42),
+            _ => crate::lang::misc(0),
+        })
     } else if app.world.invasion_x < app.world.spawn_x as f64 {
-        west
+        match invasion_type {
+            2 => Some(crate::lang::misc(5)),
+            3 => Some(crate::lang::misc(25)),
+            4 => None, // `LocalizedText.Empty`
+            _ => Some(crate::lang::misc(1)),
+        }
     } else if app.world.invasion_x > app.world.spawn_x as f64 {
-        east
+        match invasion_type {
+            2 => Some(crate::lang::misc(6)),
+            3 => Some(crate::lang::misc(26)),
+            4 => None, // `LocalizedText.Empty`
+            _ => Some(crate::lang::misc(2)),
+        }
     } else {
-        here
+        match invasion_type {
+            2 => Some(crate::lang::misc(7)),
+            3 => Some(crate::lang::misc(27)),
+            4 => Some(crate::lang::misc(41)),
+            _ => Some(crate::lang::misc(3)),
+        }
     };
-    crate::chat::broadcast_death_text(&mut app.chat, text, crate::chat::COLOR_COMMAND);
+    if let Some(text) = text {
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &text,
+            crate::chat::COLOR_BOSS_OR_EVENT,
+        );
+    }
 }
 
 /// The lunar-tower shield lifecycle (`NPC.cs`'s `ShieldStrengthTower*`):
@@ -4559,28 +4664,28 @@ pub(crate) fn update_invasion_state(app: &mut App) {
                 // `Main.cs:64341` — `SetEventFlagCleared(ref downedFrost, 1)`.
                 let first = !app.world.downed_frost;
                 app.world.downed_frost = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 1, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 1, first);
                 let _ = app.notify_progression_net(12);
             }
             3 => {
                 // `Main.cs:64346` — `SetEventFlagCleared(ref downedPirates, 2)`.
                 let first = !app.world.downed_pirates;
                 app.world.downed_pirates = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 2, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 2, first);
                 let _ = app.notify_progression_net(11);
             }
             4 => {
                 // `Main.cs:64351` — `SetEventFlagCleared(ref downedMartians, 3)`.
                 let first = !app.world.downed_martians;
                 app.world.downed_martians = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 3, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 3, first);
                 let _ = app.notify_progression_net(13);
             }
             _ => {
                 // `Main.cs:64336` — `SetEventFlagCleared(ref downedGoblins, 0)`.
                 let first = !app.world.downed_goblins;
                 app.world.downed_goblins = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 0, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 0, first);
                 let _ = app.notify_progression_net(10);
             }
         }
@@ -5232,6 +5337,27 @@ pub(crate) fn dd2_pool_id(kind: NpcKind) -> Option<u16> {
 pub(crate) fn update_dd2_event(app: &mut App, _dt: f32) {
     if !app.world.dd2_event_ongoing {
         app.world.dd2_crystal_alive = false;
+        return;
+    }
+    // `DD2Event.cs:203-205`: `if (Main.netMode != 1 && !NPC.AnyNPCs(548))
+    // DD2Event.StopInvasion();`. `NPC.AnyNPCs` reads `active`, so a crystal
+    // mid-loss-scene (the `checkDead` intercept refilled its life) still
+    // counts; only a real despawn/purge with no 548 left stops the event.
+    // I9-22: without this the ongoing flag survived a deleted crystal.
+    if !app
+        .npcs
+        .iter()
+        .any(|n| n.kind == NpcKind::DD2EterniaCrystal)
+    {
+        if tr_core::dd2::stop_invasion_loss(
+            &mut app.world.dd2_event_ongoing,
+            &mut app.world.dd2_wave,
+            &mut app.world.dd2_wave_kills,
+        ) {
+            app.world.dd2_spawn_hold = 0;
+            app.world.dd2_crystal_alive = false;
+            wipe_dd2_entities(app);
+        }
         return;
     }
     // `NPC.checkDead`'s crystal intercept (`NPC.cs:78087-78095`): the
@@ -8207,10 +8333,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 // (the two b3-dedup witnesses pin the field census +
                 // the one-row delta).
                 {
-                    let flags = crate::npc_ai_town::TownEnvFlags::from_world(
+                    let mut flags = crate::npc_ai_town::TownEnvFlags::from_world(
                         world,
                         session_player.buffs.expert_mode,
                     );
+                    // I8-9/I8-10 — the App-owned inputs the `&World`
+                    // builder cannot see (`Main.IsItStorming`,
+                    // `BirthdayParty.PartyIsUp`).
+                    flags.party_up = crate::world_events::party_is_up(&app.world_events);
+                    flags.storming = app.wind.storming;
                     for n in npcs.iter_mut() {
                         // The C# gate: the block lives inside the
                         // aiStyle-7 arm and is isLikeATownNPC-gated
@@ -8253,6 +8384,30 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     }
                 }
                 }
+                // I6-9 — the critter danger scan (`NPC.cs:53461-53569`).
+                // The per-NPC `&mut self` step cannot see its siblings, so
+                // the nearer-hostile side is stamped before the slot loop
+                // (the Plantera hook-anchor pre-pass convention). The scan
+                // is RNG-free and reads the pre-AI positions.
+                {
+                    let mut dirs: Vec<(usize, i8)> = Vec::new();
+                    for (ci, c) in npcs.iter().enumerate() {
+                        if c.hp > 0 && crate::npc_ai_critter::is_critter_kind(c.kind) {
+                            dirs.push((
+                                ci,
+                                crate::npc_ai_critter::danger_scan(
+                                    npcs,
+                                    ci,
+                                    world,
+                                    &*session_player,
+                                ),
+                            ));
+                        }
+                    }
+                    for (ci, dir) in dirs {
+                        npcs[ci].critter_danger = dir;
+                    }
+                }
                 for i in 0..npcs.len() {
                     // The NPC's slot index (the C#'s `NPC.whoAmI`) — the
                     // spawn requests that carry an owner reference (the
@@ -8266,6 +8421,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // town arm later re-stamps it with the same value
                         // (`prepare_town_live_inputs`).
                         n.town_talk_npc = app.talk_npc.map_or(-1, |v| v as i32);
+                        // I8-9/I8-10 — the App-owned town-env scalars
+                        // (`BirthdayParty.PartyIsUp`, `Main.IsItStorming`)
+                        // stamped at the slot turn (the `town_talk_npc`
+                        // convention); the `&World` arm cannot reach them.
+                        n.town_party_up = crate::world_events::party_is_up(&app.world_events);
+                        n.town_storming = app.wind.storming;
                         // W4-g11 union-exec (research/116 §2) —
                         // `NPC.UpdateNPC_TeleportVisuals` (`NPC.cs:90322`,
                         // body `:92194-92241`): the per-tick teleport fade
@@ -8914,7 +9075,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].update_trails();
                         // the HitEffect + deactivation pair. W4-f4: the
                         // dust-aware frame seam (the core's open burst).
-                        npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx);
+                        npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     }
                     let n = &mut npcs[i];
@@ -9857,34 +10018,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             .filter(|n| n.hp > 0 && n.kind.is_town_resident())
             .count() as i32;
         // W4-f43b: the census-tail flags (`Main.cs:65795-65799` flag8 +
-        // `:65852-65956` the pet/slime/Santa/Princess arms). The season read
-        // is `Main.checkXMas` (`Main.cs:13118-13139`) over the local date —
-        // the C# reads `DateTime.Now` at the check; the port injects the
-        // same wall-clock date ONCE PER CHECK (the Party Girl's `party_roll`
-        // boundary above predicts the check tick, so no per-tick clock read
-        // enters the sim). The gate only feeds Santa 142, who has no ported
-        // kind yet. `forceXMasForever` is the endlessChristmas micro seed
-        // (`WorldGen.cs:572-578`, the loot flags' precedent).
-        let x_mas = if app.town_arrival.check_for_spawns + 1 >= 7200 {
-            let (day, month) = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| {
-                    let (_, m, day) =
-                        crate::ui::world_select::civil_from_days((d.as_secs() / 86_400) as i64);
-                    (day, m)
-                })
-                .unwrap_or((1, 1));
-            crate::town_arrival_pets::check_xmas(
-                day,
-                month,
-                false, // forceXMasForToday — unowned
-                app.world
-                    .micro_seeds
-                    .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
-            )
-        } else {
-            false
-        };
+        // `:65852-65956` the pet/slime/Santa/Princess arms). I5-9 — the
+        // season read is `Main.xMas`, the flag `Main.checkXMas`
+        // (`Main.cs:13118-13139`) resolves at load/dawn
+        // (`Main.cs:65390`) from the LOCAL date + `forceXMasForToday` +
+        // the endlessChristmas micro seed. The port resolves that once in
+        // `World::update_seasons`/`app::enter_world` (`tr-core/world.rs:1702-
+        // 1735`, `app/mod.rs:4346-4355`) and the spawner already reads it
+        // (`spawner.rs`); re-sampling `SystemTime` here was a second,
+        // UTC-gated source (and skipped the rate divisor).
+        let x_mas = app.world.xmas;
         let tail = crate::town_arrival_pets::tail_flags_from_world(
             &app.world,
             app.world_events.genuine_party,
@@ -10001,7 +10144,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             crate::npc_ai_pillar::check_dead_pillar_intercept(n);
         }
     }
-    let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+    let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
     app.npcs.retain(|n| n.hp > 0);
     // W4-f32 DOC-SWEEP — the death path re-ordered to the C# `NPCLoot`
     // sequence (`NPC.cs:78830-78899`), per NPC in slot order (the C# runs
@@ -10009,13 +10152,20 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // The draw-free invasion/moon reports (`checkDead`'s tail, `:78230-
     // 78275`) are consolidated after the loot — they draw nothing, so the
     // `UpdateNPCs` stream is byte-identical to the per-NPC interleave.
-    for npc in &dead {
+    for npc in &mut dead {
         // `NPC.checkDead`'s carrier guard (`NPC.cs:78040-78042`): a linked
         // segment never runs the death events — the carrier's death carries
         // them (the loot, coins, bestiary credit and banners alike).
         if npc.has_carrier() {
             continue;
         }
+        // I5-8 — `NPC.cs:78137`: every normal death (the carrier/`realLife`
+        // segments returned at `:78042`) sets the global `noSpawnCycle`
+        // latch. `SpawnNPC` burns exactly one attempt on it
+        // (`:80171-80175`); the death/despawn paths are its only writers
+        // besides the shimmer statue (`npc.rs`). The C# sets it
+        // unconditionally at the body level, before the town-luck block.
+        app.spawn_no_cycle = true;
         // `NPC.checkDead`'s DD2 crystal arms (`NPC.cs:79240-79278`,
         // `DoDeathEvents`'s 552-578 rows) ride `do_death_events_switch` in
         // the NPCLoot pass, AFTER `NPCLoot_DropItems` — the C#'s
@@ -10128,6 +10278,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 &app.world,
             );
         }
+        // W5 arch-dead — the canonical `NPC.HitEffect` gore table
+        // (`npc_hit_effect_a..e`). The g60 dust lane above owns the
+        // dust-bearing halves; `death_hit_effect_dispatch` skips exactly
+        // those kinds so one C# statement keeps one draw.
+        death_hit_effect_dispatch(app, npc);
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the
         // faithful case-4 path (S1-E-21 wave C): the volume arms + the
@@ -13751,10 +13906,14 @@ pub(crate) fn advance_slime_rain(app: &mut App, npc: &Npc) {
                 center,
                 rng,
             ) {
-                // `NPC.NewNPC`'s type-50 arm (`NPC.cs:80787-80790` /
-                // `SpawnBoss` `:80702-80704`): the HasAwoken announcement
-                // (the same stamp the other boss spawns use).
-                crate::spawner::stamp_boss_spawn(&mut k, &mut app.chat, "King Slime");
+                // `NPC.SpawnBoss`'s stamp: the `NewNPC` type-50 arm
+                // (`NPC.cs:80787-80790`) emits the one localized HasAwoken
+                // line; the switch then treats 50 as silent (`:80705`).
+                crate::spawner::stamp_boss_spawn(
+                    &mut k,
+                    &mut app.chat,
+                    NpcKind::KingSlime.net_id(),
+                );
                 app.npcs.push(k);
             }
         }
@@ -13875,35 +14034,35 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
             if app.world.pumpkin_moon {
                 let first = !app.world.downed_halloween_king;
                 app.world.downed_halloween_king = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 5, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 5, first);
             }
         }
         NpcKind::MourningWood => {
             if app.world.pumpkin_moon {
                 let first = !app.world.downed_halloween_tree;
                 app.world.downed_halloween_tree = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 4, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 4, first);
             }
         }
         NpcKind::Everscream => {
             if app.world.snow_moon {
                 let first = !app.world.downed_christmas_tree;
                 app.world.downed_christmas_tree = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 21, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 21, first);
             }
         }
         NpcKind::IceQueen => {
             if app.world.snow_moon {
                 let first = !app.world.downed_christmas_ice_queen;
                 app.world.downed_christmas_ice_queen = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 20, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 20, first);
             }
         }
         NpcKind::SantaNK1 => {
             if app.world.snow_moon {
                 let first = !app.world.downed_christmas_santank;
                 app.world.downed_christmas_santank = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 22, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 22, first);
             }
         }
         // `:79321-79344` - the four pillar rows: the downed flag + the
@@ -13936,19 +14095,19 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
         NpcKind::Golem => {
             let first = !app.world.downed_golem;
             app.world.downed_golem = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 6, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 6, first);
         }
         // `:79348-79350` - case 370: `SetEventFlagCleared(downedFishron, 7)`.
         NpcKind::DukeFishron => {
             let first = !app.world.downed_fishron;
             app.world.downed_fishron = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 7, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 7, first);
         }
         // `:79351-79353` - case 636: `SetEventFlagCleared(downedEmpressOfLight, 23)`.
         NpcKind::EmpressOfLight => {
             let first = !app.world.downed_empress_of_light;
             app.world.downed_empress_of_light = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 23, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 23, first);
         }
         // `:79493-79503` - case 661: an INTERACTED Prismatic Lacewing death
         // spawns ONE Empress 200 px above its centre with the +/-50 circular
@@ -13991,29 +14150,42 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
         NpcKind::Deerclops => {
             let first = !app.world.downed_deerclops;
             app.world.downed_deerclops = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 25, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 25, first);
         }
         // `:79357-79359` - case 657: `SetEventFlagCleared(downedQueenSlime, 24)`.
         NpcKind::QueenSlimeBoss => {
             let first = !app.world.downed_queen_slime;
             app.world.downed_queen_slime = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 24, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 24, first);
         }
         // `:79386-79392` - case 222: `SetEventFlagCleared(downedQueenBee, 8)`.
         NpcKind::QueenBee => {
             let first = !app.world.downed_queen_bee;
             app.world.downed_queen_bee = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 8, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 8, first);
         }
         // `:79393-79396` - case 439: the cultist's flag + the apocalypse.
         NpcKind::AncientCultist => {
             let first = !app.world.downed_ancient_cultist;
             app.world.downed_ancient_cultist = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 9, first);
+            crate::world_events::on_game_event_cleared(
+                &mut app.world,
+                &mut app.world_events,
+                9,
+                first,
+            );
+            // The `PlayerLOS` roster for `TriggerLunarApocalypse`'s four
+            // probe refusals (`WorldGen.cs:86665`, I9-10).
+            let players: Vec<(bool, f32, f32, f32, f32)> = app
+                .player
+                .as_ref()
+                .map(|p| vec![(true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)])
+                .unwrap_or_default();
             let rng = app.rngs.stream(RngKey::UpdateNpcs);
             crate::world_sim::lunar::trigger_lunar_apocalypse(
                 &mut app.world,
                 &mut app.npcs,
+                &players,
                 rng,
                 &mut app.chat,
             );
@@ -14044,6 +14216,7 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                     let _ = app.notify_progression_net(30);
                 }
                 crate::world_events::on_game_event_cleared(
+                    &mut app.world,
                     &mut app.world_events,
                     10,
                     !was_down,
@@ -14070,8 +14243,36 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
             }
             let first = !app.world.downed_slime_king;
             app.world.downed_slime_king = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 11, first);
-            app.world.unlocked_slime_blue_spawn = true;
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 11, first);
+            // `NPC.cs:79411-79415`: on the FIRST kill only, the blue Nerdy
+            // Slime bursts out of the corpse (`ViolentlySpawnNerdySlime`,
+            // `:79516-79529`): NewNPC 670 at `(Center.X - 10, Center.Y)`,
+            // `velocity = (NextFloatDirection()*3, -10)`, netUpdate, then the
+            // real-estate/town-slime achievement check. I9-25.
+            if !app.world.unlocked_slime_blue_spawn {
+                app.world.unlocked_slime_blue_spawn = true;
+                let (cx, cy) = npc.center();
+                let (sw, sh) = NpcKind::TownSlimeBlue.size();
+                let bx = cx as i32 - 10;
+                let by = cy as i32;
+                let mut slime = Npc::new(
+                    NpcKind::TownSlimeBlue,
+                    bx as f32 - sw * 0.5,
+                    by as f32 - sh,
+                    1,
+                    0.0,
+                );
+                // `Main.rand.NextFloatDirection() * 3f` / `-10f`.
+                let dir = app
+                    .rngs
+                    .stream(RngKey::UpdateNpcs)
+                    .next_float_direction();
+                slime.vx = dir * 3.0;
+                slime.vy = -10.0;
+                slime.net_update = true;
+                app.npcs.push(slime);
+                crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
+            }
         }
         // `:79422-79429` - cases 125/126, under `if (this.boss)`: the
         // Twins' shared flag, set by the LAST eye only (the death batch
@@ -14080,20 +14281,20 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
             if npc.boss {
                 let first = !app.world.downed_mech_boss2;
                 app.world.downed_mech_boss2 = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 17, first);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 17, first);
             }
         }
         // `:79430-79439` - case 262: `SetEventFlagCleared(downedPlantBoss, 12)`.
         NpcKind::Plantera => {
             let first = !app.world.downed_plant_boss;
             app.world.downed_plant_boss = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 12, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 12, first);
         }
         // `:79440-79442` - case 4: `SetEventFlagCleared(downedBoss1, 13)`.
         NpcKind::EyeOfCthulhu => {
             let first = !app.world.downed_eoc;
             app.world.downed_eoc = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 13, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 13, first);
         }
         // `:79443-79459` - cases 13/14/15/266, all under `if (this.boss)`:
         // the pending meteorite (guaranteed while `isThereAWorldSurface`
@@ -14122,26 +14323,26 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                     app.world.shadow_orb_smashed = true;
                 }
                 app.world.downed_eow = true;
-                crate::world_events::on_game_event_cleared(&mut app.world_events, 14, !was_down);
+                crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 14, !was_down);
             }
         }
         // `:79460-79465` - case 35: `SetEventFlagCleared(downedBoss3, 15)`.
         NpcKind::SkeletronHead => {
             let first = !app.world.downed_skeletron;
             app.world.downed_skeletron = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 15, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 15, first);
         }
         // `:79466-79472` - case 127: `downedMechBoss3`.
         NpcKind::SkeletronPrime => {
             let first = !app.world.downed_mech_boss3;
             app.world.downed_mech_boss3 = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 18, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 18, first);
         }
         // `:79473-79479` - case 134: `downedMechBoss1`.
         NpcKind::TheDestroyer => {
             let first = !app.world.downed_mech_boss1;
             app.world.downed_mech_boss1 = true;
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 16, first);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 16, first);
         }
         // `:79480-79492` - case 113: `WorldGen.StartHardmode()` + ITS_HARD
         // (progression 9) on the `!hardMode` edge, then event 19's arm.
@@ -14151,7 +14352,7 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                 app.world.hard_mode = true;
                 let _ = app.notify_progression_net(9);
             }
-            crate::world_events::on_game_event_cleared(&mut app.world_events, 19, !was_down);
+            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 19, !was_down);
         }
         // `:79493-79504` - case 661: the Prismatic Lacewing's death WITH
         // player interaction spawns the Empress at
@@ -14190,11 +14391,11 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                 boss.target = app.local_id as i32;
                 boss.despawn_timer = ((750.0 * 1.25) as i32) * 20;
                 app.npcs.push(boss);
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    "Empress of Light has awoken!",
-                    crate::chat::COLOR_BOSS_OR_EVENT,
-                );
+                if let Some((text, color)) =
+                    crate::spawner::boss_awoken_text(NpcKind::EmpressOfLight.net_id())
+                {
+                    crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+                }
             }
         }
         // The Golem head's detach (`NPC.cs:84957`'s `HitEffect` arm, the
@@ -23443,7 +23644,7 @@ mod pillar_shield_loop_tests {
         let mut app = shielded_app();
         let host = live_tower(&mut app, NpcKind::SolarTower);
         dead_mob(&mut app, NpcKind::SolarCorite);
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         let bs = bolts(&app);
         assert_eq!(bs.len(), 1, "exactly one bolt per kill");
@@ -23475,7 +23676,7 @@ mod pillar_shield_loop_tests {
             let mut app = shielded_app();
             let host = live_tower(&mut app, tower);
             dead_mob(&mut app, mob);
-            let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+            let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
             spawn_tower_damage_bolts(&mut app, &dead);
             let bs = bolts(&app);
             assert_eq!(bs.len(), 1, "{:?} spawns a bolt", mob);
@@ -23490,7 +23691,7 @@ mod pillar_shield_loop_tests {
             let mut app = shielded_app();
             live_tower(&mut app, NpcKind::SolarTower);
             dead_mob(&mut app, out_of_set);
-            let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+            let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
             spawn_tower_damage_bolts(&mut app, &dead);
             assert!(bolts(&app).is_empty(), "{:?} spawns nothing", out_of_set);
         }
@@ -23504,7 +23705,7 @@ mod pillar_shield_loop_tests {
         let mut app = shielded_app();
         app.world.tower_shield_solar = 0;
         dead_mob(&mut app, NpcKind::SolarCorite);
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         assert!(bolts(&app).is_empty(), "the spent shield spawns nothing");
         // Re-raise, no host: the bolt carries -1.
@@ -23527,7 +23728,7 @@ mod pillar_shield_loop_tests {
         seg.worm_id = 7;
         seg.seg_index = 3;
         app.npcs.push(seg);
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         assert!(bolts(&app).is_empty(), "the segment's death is the carrier's");
     }
@@ -23547,7 +23748,7 @@ mod pillar_shield_loop_tests {
             .iter()
             .map(|&k| (k, app.rngs.stream(k).clone()))
             .collect();
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         assert_eq!(bolts(&app).len(), 2, "both kills spawned");
         for (k, before) in &pre {

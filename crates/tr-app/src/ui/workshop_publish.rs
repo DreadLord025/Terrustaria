@@ -404,10 +404,15 @@ pub(crate) fn draw_publish_packs(
         let (bg, border) = publish_row_colors(hover, !pack.is_compressed);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row.card, color::tint(border));
-        // The icon block (`:57-74`): the fallback pack icon scaled into
-        // the 66x66 inner box, the Achievement_Borders frame over it.
-        if let (Some(icon), Some(rect)) = (lookups.default_pack_icon, row.pack_icon) {
-            crate::ui::push_whole(r, lookups, &icon, rect, [1.0; 4]);
+        // The icon block (`:57-74`): the pack's own decoded icon when present
+        // (`CreateIcon`), else the fallback, scaled into the 66x66 inner box;
+        // the Achievement_Borders frame over it. K9-13.
+        let icon = lookups
+            .pack_icons
+            .get(&pack.file_name)
+            .or(lookups.default_pack_icon.as_ref());
+        if let (Some(icon), Some(rect)) = (icon, row.pack_icon) {
+            crate::ui::push_whole(r, lookups, icon, rect, [1.0; 4]);
         }
         if let (Some(borders), Some(rect)) = (lookups.ach_borders, row.icon_border) {
             crate::ui::push_whole(r, lookups, &borders, rect, [1.0; 4]);
@@ -574,6 +579,7 @@ pub(crate) fn draw_publish_worlds(
     state: &PublishWorldsState,
     screen: Vec2,
     mouse: Vec2,
+    anim_time: f32,
 ) {
     let l = list_layout(screen, state.worlds.len(), 82.0);
     draw_chrome(r, lookups, &l, "UI.WorkshopSelectWorldToPublishMenuTitle", mouse);
@@ -593,11 +599,19 @@ pub(crate) fn draw_publish_worlds(
         let (bg, border) = publish_row_colors(hover, true);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row.card, color::tint(border));
-        // The 60x58 world icon (`GetIconElement`, `AWorldListItem.cs:181-184`)
-        // — the fixed IconCrimson sheet (the world-select deviation: no
-        // evil/hardmode data, no cycling).
-        if let Some(sheet) = lookups.ui_world_icon {
-            crate::ui::push_whole(r, lookups, &sheet, row.icon, [1.0; 4]);
+        // The 60x58 world icon (`GetIconElement`, `AWorldListItem.cs:181-184`):
+        // the seed/evil/hardmode cycling sheet, like the world-select card.
+        // K9-14.
+        let icon_name = crate::ui::world_select::world_icon_sheet_name(
+            &crate::ui::world_select::WorldIconFlags::from_entry(entry),
+            anim_time,
+        );
+        let sheet = lookups
+            .world_icons
+            .get(&icon_name)
+            .or(lookups.ui_world_icon.as_ref());
+        if let Some(sheet) = sheet {
+            crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
         }
         // The name (`:113`): White (the rows are all valid — the Gray arm
         // is unreachable after PopulateEntries' RemoveAll), cropped at
@@ -766,6 +780,7 @@ pub(crate) fn draw_import_worlds(
     state: &ImportWorldsState,
     screen: Vec2,
     mouse: Vec2,
+    anim_time: f32,
 ) {
     let l = list_layout(screen, state.worlds.len(), 96.0);
     draw_chrome(r, lookups, &l, "UI.WorkshopImportWorld", mouse);
@@ -789,9 +804,18 @@ pub(crate) fn draw_import_worlds(
         let (bg, border) = publish_row_colors(hover, true);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row.card, color::tint(border));
-        // The 60x58 world icon at the inner top (no VAlign).
-        if let Some(sheet) = lookups.ui_world_icon {
-            crate::ui::push_whole(r, lookups, &sheet, row.icon, [1.0; 4]);
+        // The 60x58 world icon at the inner top (no VAlign); K9-14 cycles the
+        // seed/evil/hardmode sheet like the world-select card.
+        let icon_name = crate::ui::world_select::world_icon_sheet_name(
+            &crate::ui::world_select::WorldIconFlags::from_entry(entry),
+            anim_time,
+        );
+        let sheet = lookups
+            .world_icons
+            .get(&icon_name)
+            .or(lookups.ui_world_icon.as_ref());
+        if let Some(sheet) = sheet {
+            crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
         }
         // The name (`:157-167`): White, or Gray with the load-status prefix
         // when invalid (unreachable — the list holds subscribed metadata).

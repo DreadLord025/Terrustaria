@@ -101,9 +101,11 @@ impl<'a> UgOld<'a> {
 /// How a cave-backdrop cell resolves its light (J5-11). The C# dirt pass
 /// branches on `Main.drawToScreen`: with the target path (`false`, the port's
 /// only path) it uses `Lighting.GetCornerColors` — four PER-VERTEX colours on
-/// one 16x16 quad (`Main.cs:53463`). The flat sheet passes (surface transition,
-/// `Background_4` band) and the still-collapsed rock/magma 9/4-slice arms keep
-/// `Lighting.GetColor`'s single tint.
+/// one 16x16 quad (`Main.cs:53463`). The rock and magma passes instead split a
+/// cell into `Lighting.GetColor9Slice` (`Main.cs:53161`, `:52915`) or
+/// `Lighting.GetColor4Slice` (`Main.cs:53262`, `:53007`) sub-quads, each with a
+/// single flat tint; the flat sheet passes (surface transition, `Background_4`
+/// band) keep `Lighting.GetColor`'s single tint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CaveLight {
     /// One flat `Lighting.GetColor` tint (the pre-J5-11 path).
@@ -112,6 +114,75 @@ enum CaveLight {
     /// (`Lighting.GetCornerColors`), with the bottom corners ×0.9
     /// (`Main.cs:53464-53465`).
     Corners,
+    /// Nine sub-quads (4/8/4 px) from `LightMap::slice9`
+    /// (`Lighting.GetColor9Slice`, `Main.cs:53161`, `:52915`): a neighbour
+    /// slice applies only while that neighbour tile is inactive.
+    Slice9,
+    /// Four 8×8 sub-quads from `LightMap::quad4`
+    /// (`Lighting.GetColor4Slice`, `Main.cs:53262`, `:53007`).
+    Slice4,
+}
+
+/// The 9-slice sub-quad grid (`Main.cs:53166-53240`, `:52916-52995`):
+/// `(offset_x, offset_y, width, height, neighbour_dx, neighbour_dy)`, in order
+/// of `Lighting.GetColor9Slice`'s row-major slice array.
+fn nine_slice_layout(m: usize) -> (f32, f32, f32, f32, i32, i32) {
+    match m {
+        0 => (0.0, 0.0, 4.0, 4.0, -1, -1),
+        1 => (4.0, 0.0, 8.0, 4.0, 0, -1),
+        2 => (12.0, 0.0, 4.0, 4.0, 1, -1),
+        3 => (0.0, 4.0, 4.0, 8.0, -1, 0),
+        4 => (4.0, 4.0, 8.0, 8.0, 0, 0),
+        5 => (12.0, 4.0, 4.0, 8.0, 1, 0),
+        6 => (0.0, 12.0, 4.0, 4.0, -1, 1),
+        7 => (4.0, 12.0, 8.0, 4.0, 0, 1),
+        8 => (12.0, 12.0, 4.0, 4.0, 1, 1),
+        _ => unreachable!("nine-slice index"),
+    }
+}
+
+/// The 4-slice sub-quad grid (`Main.cs:53272-53280`, `:53017-53025`): four
+/// 8×8 quadrants, TL/TR/BL/BR, the layout of `Lighting.GetColor4Slice`'s
+/// row-major slice array.
+const FOUR_SLICE_OFFSETS: [[f32; 2]; 4] = [[0.0, 0.0], [8.0, 0.0], [0.0, 8.0], [8.0, 8.0]];
+
+/// Pick the rock/magma cell's light mode exactly as the C# thresholds do
+/// (`Main.cs:53157-53262`, `:52911-53007`).
+///
+/// The gate is `Lighting.NotRetro`, every `Lighting.GetColor` byte `< 230`,
+/// no `ugBackTransition` (rock only) and no `localShimmerAlpha` (rock only).
+/// The 9-slice arm additionally requires the *centre* tile to be inactive; the
+/// 4-slice arm has no activity gate. `q1`/`q2` are the `gfxQuality` thresholds
+/// (`q1 = 255`, `q2 = 200` for the port's quality 0).
+fn cave_slice_mode(
+    not_retro: bool,
+    light: [f32; 3],
+    brightness: f32,
+    transition: f32,
+    local_shimmer: f32,
+    tile_active: bool,
+    q1: i32,
+    q2: i32,
+) -> CaveLight {
+    if !not_retro || transition != 0.0 || local_shimmer != 0.0 {
+        return CaveLight::Flat;
+    }
+    // `Lighting.GetColor` folds `GlobalBrightness * 255` and truncates.
+    let byte = |v: f32| (v * brightness * 255.0).min(255.0) as i32;
+    let (r, g, b) = (byte(light[0]), byte(light[1]), byte(light[2]));
+    if r >= 230 && g >= 230 && b >= 230 {
+        return CaveLight::Flat;
+    }
+    let over = |q: i32| {
+        r > q || g as f64 > q as f64 * 1.1 || b as f64 > q as f64 * 1.2
+    };
+    if over(q1) && !tile_active {
+        CaveLight::Slice9
+    } else if over(q2) {
+        CaveLight::Slice4
+    } else {
+        CaveLight::Flat
+    }
 }
 
 /// One 16x16 cell of the underground backdrop, lit by the world tile behind it.
@@ -137,6 +208,11 @@ fn push_cave_cell(
     fade: UgFade<'_>,
     row_j: i32,
     light_mode: CaveLight,
+    world: &World,
+    // `Main.shimmerAlpha` (`Main.cs:53322-25`, `:53641-43`, `:53718-20`,
+    // `:53761-64`): every FLAT arm multiplies the whole colour (alpha too) by
+    // `1 - localShimmerAlpha`. The slice/corner arms are gated to shimmer 0.
+    shimmer: f32,
 ) {
     if pos[0] >= screen.x || pos[1] >= screen.y || pos[0] + 16.0 <= 0.0 || pos[1] + 16.0 <= 0.0 {
         return;
@@ -167,7 +243,14 @@ fn push_cave_cell(
     ];
     match light_mode {
         CaveLight::Flat => {
-            r.push_back_sprite(wpos, size, uv, [c[0] * k, c[1] * k, c[2] * k, 1.0]);
+            // `color *= 1f - localShimmerAlpha` (`Main.cs:53322-25`).
+            let a = 1.0 - shimmer;
+            r.push_back_sprite(
+                wpos,
+                size,
+                uv,
+                [c[0] * k * a, c[1] * k * a, c[2] * k * a, a],
+            );
         }
         CaveLight::Corners => {
             // `Main.cs:53463-53465`: four `GetCornerColors` vertex colours on
@@ -179,6 +262,39 @@ fn push_cave_cell(
                 uv,
                 cave_cell_vertex_colors(corners, bg_brightness),
             );
+        }
+        CaveLight::Slice9 => {
+            // `Main.cs:53161-53258` (rock) / `:52915-53004` (magma): nine
+            // sub-quads, each flat `(color + slice) / 2` and the slice only
+            // when the matching neighbour tile is INACTIVE. `LightMap::slice9`
+            // already averages the centre with each neighbour; the active
+            // arm therefore falls back to the centre colour.
+            let slices = light.slice9(wx, wy);
+            for (m, slice) in slices.iter().enumerate() {
+                let (ox, oy, w, h, dx, dy) = nine_slice_layout(m);
+                let neighbor_active = world
+                    .tile(wx + dx, wy + dy)
+                    .is_some_and(|t| t.active());
+                let tint = if neighbor_active { c } else { *slice };
+                push_cave_sub_quad(
+                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint, k,
+                );
+            }
+            // The slice arms are gated on `ugBackTransition == 0`, so there is
+            // no old-sheet overlay to draw.
+            return;
+        }
+        CaveLight::Slice4 => {
+            // `Main.cs:53262-53298` (rock) / `:53007-53034` (magma): four 8×8
+            // quadrants, `quad4` = `(center + darker axis neighbour) / 2`.
+            let slices = light.quad4(wx, wy);
+            for (n, slice) in slices.iter().enumerate() {
+                let [ox, oy] = FOUR_SLICE_OFFSETS[n];
+                push_cave_sub_quad(
+                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, *slice, k,
+                );
+            }
+            return;
         }
     }
     // `Main.cs:53075-53082`: the OLD style's sheet draws over the new one while
@@ -207,6 +323,52 @@ fn push_cave_cell(
             );
         }
     }
+}
+
+/// Push one rock/magma 9-/4-slice sub-quad (J5-11). The caller's `sx`/`sy`
+/// already carry the pass's half-tile jitter, so the sub-quad is a plain
+/// `(offset, size)` shift of the cell (`Main.cs:53248`/`:53288`, `:53002`/`:53033`).
+#[allow(clippy::too_many_arguments)]
+fn push_cave_sub_quad(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    sx: f32,
+    sy: f32,
+    pos: [f32; 2],
+    ox: f32,
+    oy: f32,
+    w: f32,
+    h: f32,
+    du: f32,
+    dv: f32,
+    tint: [f32; 3],
+    k: f32,
+) {
+    let wpos = [
+        camera.x + (pos[0] + ox - screen.x * 0.5) / zoom,
+        camera.y + (pos[1] + oy - screen.y * 0.5) / zoom,
+    ];
+    let size = [w / zoom, h / zoom];
+    let uv = [
+        tex.uv[0] + du * (sx + ox),
+        tex.uv[1] + dv * (sy + oy),
+        tex.uv[0] + du * (sx + ox + w),
+        tex.uv[1] + dv * (sy + oy + h),
+    ];
+    r.push_back_sprite(
+        wpos,
+        size,
+        uv,
+        [
+            (tint[0] * k).min(1.0),
+            (tint[1] * k).min(1.0),
+            (tint[2] * k).min(1.0),
+            1.0,
+        ],
+    );
 }
 
 /// The dirt backdrop cell's four vertex tints (J5-11, `Main.cs:53463-53465`):
@@ -524,6 +686,9 @@ pub(crate) fn draw_background(
     world: &World,
     sky: &SkyAssets,
     light: &LightMap,
+    // `Lighting.NotRetro` (`Lighting.cs:63-73`): `LightMode::Color`/`White`
+    // enable the rock/magma 9-/4-slice cave-cell smoothing (J5-11).
+    not_retro: bool,
     // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`Main.cs:50383`,
     // `:51643`), fed by the "Parallax" slider.
     cave_parallax: f32,
@@ -542,14 +707,20 @@ pub(crate) fn draw_background(
     // (`Main.cs:52823-52841`) — carried across frames like `hellBlackBoxBottom`.
     ug_back: &mut super::bg_styles::UgBackState,
     // `Main.shimmerAlpha` (`Main.cs:52800`): 1 skips the whole pass, >0 kills
-    // the cross-fade. The port's shimmer ramp is not wired yet (draw.rs feeds
-    // 0.0), so this stays 0 in normal play.
+    // the cross-fade and dims every FLAT cave arm by `1 - alpha`.
     shimmer_alpha: f32,
+    // `Main.BackgroundEnabled` (`Main.cs:52806-52810`): the settings' "Backgrounds"
+    // toggle must skip the whole cave backdrop too (the C# calls the retired
+    // `OldDrawBackground` first; the port has no old path, so it returns).
+    background_enabled: bool,
 ) {
     // `Main.cs:52800-52805`: full shimmer skips the pass and zeroes the fade.
     if shimmer_alpha == 1.0 {
         ug_back.transition = 0.0;
         return;
+    }
+    if !background_enabled {
+        return; // `Main.cs:52806-52810` (the old-draw path is retired)
     }
     // `Main.backgroundHeight[2]` / the rock-transition snap keep reading the
     // DIRT sheet's dims even for non-classic styles (the C# loads
@@ -631,10 +802,12 @@ pub(crate) fn draw_background(
         screen,
         sky,
         light,
+        world,
         &back,
         &layout,
         cave_parallax,
         bg_brightness,
+        shimmer_alpha,
         &old,
     );
     draw_background_dirt_background(
@@ -650,6 +823,7 @@ pub(crate) fn draw_background(
         rock_transition_point,
         cave_parallax,
         bg_brightness,
+        shimmer_alpha,
         &dirt,
         dirt_sheet,
         &old,
@@ -676,7 +850,8 @@ pub(crate) fn draw_background(
         world,
         sky,
         light,
-        0.0,
+        shimmer_alpha,
+        not_retro,
         magma_layer,
         q1,
         q2,
@@ -699,6 +874,7 @@ pub(crate) fn draw_background(
         world,
         sky,
         light,
+        not_retro,
         magma_layer,
         q1,
         q2,
@@ -725,10 +901,13 @@ fn draw_background_surface_transition_background(
     screen: Vec2,
     sky: &SkyAssets,
     light: &LightMap,
+    world: &World,
     back: &[usize; 7],
     layout: &UndergroundBgLayout,
     cave_parallax: f32,
     bg_brightness: f32,
+    // `Main.shimmerAlpha` — the flat transition row dims by `1 - alpha`.
+    shimmer_alpha: f32,
     old: &UgOld<'_>,
 ) {
     let Some(transition) = back_texture(sky, back[0]) else {
@@ -767,6 +946,8 @@ fn draw_background_surface_transition_background(
                 no_fade,
                 0,
                 CaveLight::Flat,
+                world,
+                shimmer_alpha,
             );
         }
     }
@@ -840,6 +1021,8 @@ fn draw_background_dirt_background(
     rock_transition_point: f32,
     cave_parallax: f32,
     bg_brightness: f32,
+    // `Main.shimmerAlpha` — the flat dirt/band arms dim by `1 - alpha`.
+    shimmer_alpha: f32,
     dirt: &BgTex,
     // W4-g72 final: the picked style's `back[1]` sheet (`None` while the
     // per-biome sheets are atlas-blocked — the cells skip, the band below
@@ -925,7 +1108,16 @@ fn draw_background_dirt_background(
                                 bg_brightness,
                                 no_fade,
                                 j,
-                                CaveLight::Corners,
+                                // `Main.cs:53459`: the corner path is gated
+                                // `localShimmerAlpha == 0`; otherwise the flat
+                                // arm dims by `1 - alpha` (`:53641-43`).
+                                if shimmer_alpha == 0.0 {
+                                    CaveLight::Corners
+                                } else {
+                                    CaveLight::Flat
+                                },
+                                world,
+                                shimmer_alpha,
                             );
                         }
                     }
@@ -1045,6 +1237,8 @@ fn draw_background_dirt_background(
                 band_fade,
                 0,
                 CaveLight::Flat,
+                world,
+                shimmer_alpha,
             );
         }
     }
@@ -1052,8 +1246,8 @@ fn draw_background_dirt_background(
 
 /// `Main.DrawBackground_DrawUnderworldBlackBox` (`Main.cs:53382`): the solid black
 /// rectangle painted under the rock/magma cells once the camera reaches the magma
-/// layer, so their light-gated skips show black instead of the sky. The `remixWorld`
-/// branch (`Main.cs:53384`) has no equivalent in the port.
+/// layer, so their light-gated skips show black instead of the sky. The `remixWorld
+/// && maxTilesX < 5000` skip (`Main.cs:53384`) is ported.
 #[allow(clippy::too_many_arguments)]
 fn draw_background_draw_underworld_black_box(
     r: &mut SpriteRenderer,
@@ -1068,6 +1262,11 @@ fn draw_background_draw_underworld_black_box(
     hell_black_box_bottom: f32,
 ) {
     let _ = draw_offset;
+    // `Main.cs:53384`: the remix arm skips the box on small worlds
+    // (`remixWorld && maxTilesX < 5000`).
+    if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.width < 5000 {
+        return;
+    }
     if !(magma_layer * 16.0 <= (screen_pos.y + screen.y) as f64) {
         return; // Main.cs:53384-53386
     }
@@ -1119,9 +1318,13 @@ fn draw_background_draw_rock_layer(
     world: &World,
     sky: &SkyAssets,
     light: &LightMap,
-    // `Main.shimmerAlpha` (`Main.cs:53101`): the port never simulates shimmer, so
-    // this stays 0 and every `localShimmerAlpha` branch collapses to its zero arm.
+    // `Main.shimmerAlpha` (`Main.cs:53101`): the live SceneState ramp. Non-zero
+    // forces the flat arm (the 9-/4-slice gate requires 0) and dims by
+    // `1 - alpha` (`Main.cs:53322-25`).
     local_shimmer_alpha: f32,
+    // `Lighting.NotRetro` (`Lighting.cs:63-73`): Color and White modes enable the
+    // 9-/4-slice cell smoothing; Retro/Trippy keep the flat tint.
+    not_retro: bool,
     magma_layer: f64,
     q1: i32,
     q2: i32,
@@ -1137,11 +1340,13 @@ fn draw_background_draw_rock_layer(
     show_invisible_walls: bool,
     old: &UgOld<'_>,
 ) {
-    let _ = (q1, q2, local_shimmer_alpha, draw_offset);
-    // The 9-slice/4-slice smoothing branches (`Main.cs:53156-53320`) are collapsed to
-    // the plain cell, like the dirt pass (see ANALYSIS.md). The rock overlay twins
+    let _ = draw_offset;
+    // The 9-slice/4-slice smoothing branches (`Main.cs:53156-53320`) now draw the
+    // real sub-quad grid (`cave_slice_mode` + `CaveLight::Slice9/4`); the flat
+    // fallback keeps the old per-cell overlay twin. The rock overlay twins
     // (`:53249-53256` / `:53289-53296` / `:53306-53313` / `:53327-53334`) cover ALL
-    // four arms incl. the plain one — the collapsed cell keeps the overlay.
+    // four arms incl. the plain one, but the slice arms are gated to
+    // `ugBackTransition == 0`, so their overlay never runs.
     let Some(tex) = back_texture(sky, back[3]) else {
         return;
     };
@@ -1206,6 +1411,20 @@ fn draw_background_draw_rock_layer(
                         continue; // Main.cs:53152-53159
                     }
                     let cell_y = state.start_y + tex.h * j as f32 + 16.0 * l as f32;
+                    // `Main.cs:53157-53262`: the 9-/4-slice thresholds. The
+                    // `ugBackTransition == 0` gate lives inside `cave_slice_mode`.
+                    let fade = old.fade(3, tex.h);
+                    let tile_active = world.tile(tx, ty).is_some_and(|t| t.active());
+                    let light_mode = cave_slice_mode(
+                        not_retro,
+                        c,
+                        bg_brightness,
+                        fade.transition,
+                        local_shimmer_alpha,
+                        tile_active,
+                        q1,
+                        q2,
+                    );
                     // `Main.cs:53305-53313`: the overlay's row pitch is
                     // `backgroundHeight[oldBackTexture[3]] * j` — the OLD
                     // sheet's height, not the new one's.
@@ -1221,9 +1440,11 @@ fn draw_background_draw_rock_layer(
                         [sample_x, sample_y],
                         light,
                         bg_brightness,
-                        old.fade(3, tex.h),
+                        fade,
                         j,
-                        CaveLight::Flat,
+                        light_mode,
+                        world,
+                        local_shimmer_alpha,
                     );
                 }
             }
@@ -1237,6 +1458,7 @@ fn draw_background_draw_rock_layer(
         screen,
         sky,
         light,
+        world,
         magma_transition,
         state,
         bg_brightness,
@@ -1261,6 +1483,7 @@ fn draw_background_draw_magma_transition(
     screen: Vec2,
     sky: &SkyAssets,
     light: &LightMap,
+    world: &World,
     magma_transition: bool,
     state: &mut BgPassState,
     bg_brightness: f32,
@@ -1308,6 +1531,8 @@ fn draw_background_draw_magma_transition(
                 band_fade,
                 0,
                 CaveLight::Flat,
+                world,
+                0.0,
             );
         }
     }
@@ -1326,6 +1551,8 @@ fn draw_background_draw_magma_layer(
     world: &World,
     sky: &SkyAssets,
     light: &LightMap,
+    // `Lighting.NotRetro` — the magma field's 9-/4-slice gate.
+    not_retro: bool,
     magma_layer: f64,
     q1: i32,
     q2: i32,
@@ -1340,9 +1567,9 @@ fn draw_background_draw_magma_layer(
     show_invisible_walls: bool,
     old: &UgOld<'_>,
 ) {
-    let _ = (q1, q2, draw_offset);
-    // The 9-slice/4-slice smoothing branches (`Main.cs:52910-53049`) are collapsed to
-    // the plain cell, like the dirt pass (see ANALYSIS.md). The magma FIELD has NO
+    let _ = draw_offset;
+    // The 9-slice/4-slice smoothing branches (`Main.cs:52910-53049`) draw the real
+    // sub-quad grid below. The magma FIELD has NO
     // overlay twin in ANY arm (`backTexture[5]` draws at `:53002/:53033/:53041/:53049`
     // never pair with `oldBackTexture[5]` — the C# never fades the animated hell
     // field itself); only the hell FLOOR row (slot 6) fades (`:53075-53082`).
@@ -1379,9 +1606,8 @@ fn draw_background_draw_magma_layer(
         state.loops_y = ((underworld_px - screen_pos.y - state.start_y) / block_h).ceil() as i32;
         flag = true;
     }
-    // Main.cs:52884-52885: the q thresholds of the collapsed slice branches.
+    // Main.cs:52884-52885: the magma pass scales the q thresholds ×1.5.
     let (q1, q2) = ((q1 as f64 * 1.5) as i32, (q2 as f64 * 1.5) as i32);
-    let _ = (q1, q2);
     for i in 0..state.loops {
         for j in 0..state.loops_y {
             for k in 0..(num as i32 / 16) {
@@ -1411,6 +1637,19 @@ fn draw_background_draw_magma_layer(
                     let cell_y = state.start_y + block_h * j as f32 + 16.0 * l as f32;
                     // The magma field never fades (the slot-5 census above).
                     let no_fade = UgFade { sheet: None, transition: 0.0, old_pitch: 0.0 };
+                    // `Main.cs:52911-53034`: the same 9-/4-slice gate, with the
+                    // scaled thresholds and no transition/shimmer term.
+                    let tile_active = world.tile(tx, ty).is_some_and(|t| t.active());
+                    let light_mode = cave_slice_mode(
+                        not_retro,
+                        c,
+                        bg_brightness,
+                        no_fade.transition,
+                        0.0,
+                        tile_active,
+                        q1,
+                        q2,
+                    );
                     push_cave_cell(
                         r,
                         camera,
@@ -1425,7 +1664,9 @@ fn draw_background_draw_magma_layer(
                         bg_brightness,
                         no_fade,
                         j,
-                        CaveLight::Flat,
+                        light_mode,
+                        world,
+                        0.0,
                     );
                 }
             }
@@ -1465,6 +1706,8 @@ fn draw_background_draw_magma_layer(
                 floor_fade,
                 0,
                 CaveLight::Flat,
+                world,
+                0.0,
             );
         }
     }

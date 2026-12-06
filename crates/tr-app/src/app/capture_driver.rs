@@ -266,6 +266,11 @@ impl App {
             .capture_light_params
             .unwrap_or_default();
         let style = tr_core::lighting::LightStyle::for_mode(self.light_mode);
+        // `DrawCapture` does not reset the surface style-change flashes
+        // (`WorldGen.BackgroundsCache.GetFlashPower`): the chunk draws read the
+        // live powers, exactly like the frame path's `draw_sky` call.
+        let flash_power: [f32; 13] =
+            std::array::from_fn(|n| self.bg_flash.get_flash_power(n));
         let cw = crate::app::capture_render::CaptureWorld {
             world: &self.world,
             lookups: &mut self.lookups,
@@ -303,7 +308,17 @@ impl App {
                 self.liquid_clock.frame_state as i32,
                 self.liquid_clock.waterfall_frame_state as i32,
             ),
+            // The live player's `lavaOpacity` (`LiquidRenderer.cs:651-653`).
+            lava_opacity: self
+                .player
+                .as_ref()
+                .map(|p| p.frame_state.lava_opacity)
+                .unwrap_or(1.0),
             rain_cloud_alpha: self.rain.visual_alpha(),
+            mushroom_influence: self.mushroom_light_influence,
+            flash_power,
+            background_enabled: self.settings.background,
+            shimmer_alpha: self.scene_state.shimmer_alpha,
             critter_cage: &mut self.critter_cage,
             chests: &self.world_chests,
             cage_anim: &mut self.cages,
@@ -340,12 +355,12 @@ impl App {
             Some(_)
                 if self.swing > 0.0
                     || self.inventory.get(self.selected).is_some_and(|s| {
-                        s.count > 0 && crate::item::hold_style(s.kind) != 0
+                        s.kind != 0 && crate::item::hold_style(s.kind) != 0
                     }) =>
             {
                 self.inventory
                     .get(self.selected)
-                    .filter(|slot| slot.count > 0)
+                    .filter(|slot| slot.kind != 0)
                     .map(|slot| {
                         (
                             slot.kind,

@@ -403,9 +403,10 @@ Ported pieces (`tr-core/src/framing.rs`):
    - `TileID.Sets.HasSlopeFrames` (84245) has no grass-family member; the slope-frame
      block is not ported. The large-frame `frameNumber == 3` row shift (84785) cannot
      trigger either вЂ” no grass-family tile sets `tileLargeFrames`.
-   - The ore side of the grassв†”ore merge (WorldGen.cs:82147-82150) still falls into the
-     known gap of the merge-relation extractor (top-level `TileMergeAttempt` calls):
-     ore tiles next to grass show edge frames where the original merges them.
+   - The ore side of the grass↔ore merge (WorldGen.cs:82147-82150) is now ported in the
+     generic merge chain (`frame_of_variant`: `SET_ORE(me)` folds `SET_GRASS`
+     neighbours), matching the grass-side arm (`grass_frame_of`,
+     `WorldGen.cs:82143-82145`). B1-5 closed.
 
 6. **SelfFrame8Way** (W4-d110) — `Framing.SelfFrame8Way` + `BlockStyle`/`FindBlockStyle`/
    `WillItBlend` (`Framing.cs:9-23, 92-98, 141-144, 180-324`) and the full 47-row
@@ -959,8 +960,11 @@ world; loaded `.wld` files expose their own liquids.
 ### Waterfall overlay
 
 `tr-core/src/waterfall/` ports `Terraria.WaterfallManager`; `world_sim/liquids.rs`
-runs it on the 60 Hz clock and `render/tiles.rs` emits the quads between the
-non-solid and solid tile passes (`Main.DoDraw_Waterfalls`).
+ticks the animation counters on the 60 Hz clock, the draw half runs
+`FindWaterfalls` after the draw-time camera update (E6-12), and
+`render/tiles.rs` emits the quads between the non-solid and solid tile passes
+(`Main.DoDraw_Waterfalls`, E6-10). The scan/draw budgets read the live
+`Main.gfxQuality` (E6-11).
 
 - `FindWaterfalls` keeps the 30-tick cadence (`findWaterfallCount < 30 && !forced`), the
   `waterfallDist = (int)(75 * gfxQuality) + 25` scan rectangle around the view, the
@@ -2426,7 +2430,14 @@ styles through `set_surface_bg_style`. The `hell_back_style` `Next(3)` (`:8247`)
 into the cave block (the former standalone tail draw is gone). The boot re-roll
 (`Main.cs:6594-6603`) is ported as `bg_rolls::boot_reroll_backgrounds` — the menu seam
 (the C# runs it once per process before any load; `LoadWorldFlags` then overwrites
-with the file values, so a loaded world keeps its saved styles).
+with the file values, so a loaded world keeps its saved styles). **A9-5 residual:**
+`boot_reroll_backgrounds` has NO production caller, and `App::new` runs only the
+CAVE leg (`RandomizeCaveBackgrounds`) into the `_boot_cave_roll` dead store; the
+surface `RandomizeBackgrounds` leg + the two `treeBGSet1[0] == 173` retries
+(`Main.cs:6594-6601`) never run. The visible effect is bounded to the PRE-LOAD menu
+frame (default surface styles): the port loads/generates before `App::new`, and
+`step_world_tail` writes every surface style (`pipeline.rs:5025`), so a
+loaded/generated world is unaffected.
 
 **W4-g71 FINAL keep-one (2026-11-21, code-only, `fc76a48b`) — SUPERSEDES the wiring
 phase's "g72c STALE" verdict.** That verdict read g72's pre-wiring tip `1f5c2b1e`;
@@ -20150,7 +20161,7 @@ Deliberate deviations, all in the module header:
 - **No `GenVars.shimmerPosition`/`shimmerSafetyDistance`** in the port (shimmer is not a worldgen liquid yet) вЂ” the moss pass's shimmer-exclusion arms (`:17585`, `:17604`, `:17614`) are skipped.
 - **The hive arm of `Webs And Honey` is inert**: it keys on wall 86 (`WallID.HiveUnsafe`), which the port's beehive pass does not paint (`structures.rs:404` uses its own walls). Left as a documented no-op until the beehive wall lands.
 - **The stalactite frame table keeps the arms the port's world can produce** (spiders, the ice family, stone/moss, hive, the sandstone pair, granite, marble) with `CopyPaintAndCoating` folded into the port's frame write; `Main.tileSolid[379] = false` (`:17360`) rides inside the pass's own `solid_tile`.
-- **`Plain` counts**: `count_tiles` is an explicit-stack rewrite of the recursive `nextCount` (the fill carries no RNG, so the traversal order is free), and `Spread.*` walks the frontier lists rather than the C#'s per-level `List`/`HashSet` pair вЂ” the visited-set semantics and the `SolidTile`/wall gate are the C#'s.
+- **`Plain` counts**: `count_tiles` is an explicit-stack rewrite of the recursive `nextCount` (the fill carries no RNG, but the ORDER still decides which cells fall under `maxTileCount`: only open cells enter the visited set, so a solid boundary cell is re-visited and re-counted once per open neighbour, and the reverse-pushed stack reproduces the C# left→right→up→down DFS — A9-4), and `Spread.*` walks the frontier lists rather than the C#'s per-level `List`/`HashSet` pair вЂ” the visited-set semantics and the `SolidTile`/wall gate are the C#'s.
 
 Hash re-pins recorded in `world_hash.rs` (`SEED42_512 = 3074238937`, `DEFAULT_WORLD = 4238218118`): every world on every seed changes by design, because the cave pockets now carry spider/gem/moss walls and decor.
 
@@ -37689,7 +37700,8 @@ pre-world cluster (weather/rain/scene_state/windy_day/ambience) keeps its
 in-world-branch placement вЂ” moving it to the C#'s pre-`DoUpdateInWorld` slots
 (`Main.cs:17146-17231`) is a behaviour change owed to research/39 seed #2's
 data-driven tick plan; the duplicated `update_camera_at_draw` pair
-(S1-B-4) survives verbatim inside `draw_half_pre_snapshots`; the inline
+(S1-B-4) is CLOSED (E6-7): `draw_half_pre_snapshots` now runs the C# single
+call (`Main.cs:61832`), so the lerp/decay rate no longer doubles; the inline
 1600Г—900 `screen` fallback stays distinct from `App::screen_size()`; the
 dust+minecart and time+event fusions stay as landed. The split is proven
 pixel-transparent: `TR_SEED=1 TR_SHOT TR_CAM=400,300 TR_DAY=0.5` pairs are
@@ -62363,7 +62375,12 @@ seams: `apply_step`, `GenerationRunner.advance`'s skip loop and
 2. **Fixed dungeon side** — the port's dungeon 0 side is Right (M5-BIOME
    Decision #10, no `Next(2)` side draw); the dual block flips dungeon 1 to
    Left (`WorldGen.cs:11454`). The beach anchors' extra-width arms already
-   assume this (the `Beaches`-stream Reset stand-in).
+   assume this (the `Beaches`-stream Reset stand-in). **D-6:** this is stronger
+   than "side only" — vanilla also draws the POSITION,
+   `Next(0.8*maxTilesX, rightBeachStart - 50)` (`WorldGen.cs:11447`), and the
+   port skips that draw and pins `dungeon_x` to the far-right edge of the range
+   (`(right_beach_start - 50).max(width/2)`, `biomes.rs:98`). Any A5
+   random-position work must re-open this line, not just the `Next(2)` side roll.
 3. **Sub-vanilla guard** — on a narrow world the location bands invert
    (`Next(leftBeachEnd+50, 0.2·width)` with `0.2·width < leftBeachEnd+50`);
    the C# throws, the port skips the pass body before any draw (the evil

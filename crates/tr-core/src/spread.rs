@@ -331,10 +331,11 @@ fn count_near_blocks_types(world: &World, i: i32, j: i32, radius: i32, cap: i32,
 /// crystal-shard arm, the chlorophyte arms (the 60-grass seeding
 /// `:69652-69660`, the 211/346 growth + the single type-9 purge pick
 /// `:69661-69701`), then the three infection loops (corruption `:69706`,
-/// crimson `:69795`, hallow `:69884`) with the `continue`-retry semantics
-/// (an out-of-world pick or a sunflower-blocked pick re-draws; a defended
-/// cell, an unconvertible target or a failed `Next(2)` re-roll ends the
-/// loop).
+/// crimson `:69795`, hallow `:69884`) with the C# `while (flag)`-exit
+/// semantics: each loop sets its flag false at the top, so an out-of-world
+/// pick or a sunflower-blocked pick hits `continue` with flag2 already false
+/// and ENDS the loop — it does not re-draw `Main.rand`. A defended cell, an
+/// unconvertible target or a failed `Next(2)` re-roll ends the loop too.
 ///
 /// Deviations: the C#'s `Main.rand` purge-pick draws (`:69693-69694`) ride
 /// the same stream as `genRand` under the SwapRandom (the port's single
@@ -474,16 +475,21 @@ pub fn hard_update_world_gated(
 
 /// The evil infection loop (`WorldGen.cs:69706-69883`, the corruption and
 /// crimson bodies are identical bar the conversion type): the ±3 pick, the
-/// `InWorld(…, 10)` retry, the chlorophyte defence (the remix purge), the
-/// sunflower retry, then the per-kind ladder — each convertible kind rolls
+/// `InWorld(…, 10)` gate, the chlorophyte defence (the remix purge), the
+/// sunflower gate, then the per-kind ladder — each convertible kind rolls
 /// `Next(2) == 0` to re-draw and converts with `walls: false`. An
-/// unconvertible target ends the loop (the C#'s `flag2` stays false).
+/// out-of-world pick, a sunflower-blocked pick, a defended cell and an
+/// unconvertible target all END the loop (the C#'s `flag2` stays false, so
+/// its `continue` hits the false condition).
 fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut UnifiedRandom) {
     loop {
         let tx = x + rng.next_range(-3, 4);
         let ty = y + rng.next_range(-3, 4);
         if !in_world(world, tx, ty, 10) {
-            continue;
+            // `:69714-69717`: `continue` lands on the `while (flag2)` test,
+            // and `flag2` was set false at the top (`:69711`) — the loop
+            // EXITS, it does not re-draw.
+            break;
         }
         if nearby_chlorophyte(world, tx, ty, rng) {
             chlorophyte_defense(world, tx, ty);
@@ -492,7 +498,8 @@ fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut
             break;
         }
         if count_near_blocks_types(world, tx, ty, 2, 1, &[27]) > 0 {
-            continue;
+            // `:69724-69727`: same `continue`-with-flag2-false exit.
+            break;
         }
         let Some(t) = world.tile(tx, ty) else {
             break;
@@ -535,7 +542,9 @@ fn spread_loop_hallow(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom
         if !in_world(world, tx, ty, 10)
             || count_near_blocks_types(world, tx, ty, 2, 1, &[27]) > 0
         {
-            continue;
+            // `:69892-69896`: `while (flag4)` with `flag4 = false` at the top
+            // — an out-of-world/sunflower pick EXITS, no re-draw.
+            break;
         }
         let Some(t) = world.tile(tx, ty) else {
             break;
@@ -676,7 +685,7 @@ pub fn convert_cleanse(
     for k in (i - size)..=(i + size) {
         for l in (j - size)..=(j + size) {
             if in_world(world, k, l, 1) && (k - i).abs() + (l - j).abs() < 6 {
-                convert_cleanse_cell(world, k, l, rng);
+                convert_cleanse_cell(world, k, l, rng, true, true);
             }
         }
     }
@@ -689,12 +698,28 @@ pub fn convert_cleanse(
 /// `SquareWallFrame` — the port's [`crate::framing::reframe_area`] superset
 /// (its documented deviation).
 ///
+/// `tiles`/`walls` are the C# `Convert`'s per-cell flags (`:55085`): the wall
+/// chain runs only under `walls`, the tile ladder only under `tiles`
+/// (`:55612`). `no_infection` (`DoNoInfection`, `:1905-1948`) calls this with
+/// its own flag pair (see `micro_surface::no_infection`).
+///
 /// Deviations (ANALYSIS "The unarmed projectile styles (S1-D-4)"): the wall
 /// 69/70/81 surface roll and the wall-80 depth rolls now draw the caller's
 /// `genRand` stream (`:55535`, `:55584`; H2-1). The tree cross-conversion
 /// (`ConvertTreeAndGround`, `:54902+`) is unported — an invalid tree above a
 /// converted cell is killed, never re-typed.
-fn convert_cleanse_cell(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+pub(crate) fn convert_cleanse_cell(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    tiles: bool,
+    walls: bool,
+) {
+    // `Convert` head (`WorldGen.cs:55087`): `!tiles && !walls` is a no-op.
+    if !tiles && !walls {
+        return;
+    }
     let Some(t) = world.tile(x, y) else {
         return;
     };
@@ -702,49 +727,55 @@ fn convert_cleanse_cell(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRand
     if !active && wall == 0 {
         return;
     }
-    // The wall half (`:55528-55611`). The 80 arm (`:55582-55592`) sits in the
-    // C#'s default chain between the NewWall ladder and the HardenedSand arm;
-    // the shared `convert_wall_by_case` has no 80 row, so it is handled here
-    // first (the two arms are wall-disjoint). The switch's no-op cases
-    // 61/185/204-207 (`:55602-55608`) break WITHOUT converting — the shared
-    // ladder's Stone/NewWall sets would otherwise catch them, so they are
-    // gated out here.
-    let new_wall = if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
-        None
-    } else if matches!(wall, 69 | 70 | 81) {
-        // `:55530-55537` — the surface roll draws `genRand.Next(10)` ONLY
-        // when `j2 < Main.worldSurface` (the C# `if` gate; below it is 64).
-        Some(if (y as f64) < world.world_surface {
-            if rng.next_range(0, 10) != 0 {
-                63u16
+    if walls {
+        // The wall half (`:55528-55611`). The 80 arm (`:55582-55592`) sits in the
+        // C#'s default chain between the NewWall ladder and the HardenedSand arm;
+        // the shared `convert_wall_by_case` has no 80 row, so it is handled here
+        // first (the two arms are wall-disjoint). The switch's no-op cases
+        // 61/185/204-207 (`:55602-55608`) break WITHOUT converting — the shared
+        // ladder's Stone/NewWall sets would otherwise catch them, so they are
+        // gated out here.
+        let new_wall = if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
+            None
+        } else if matches!(wall, 69 | 70 | 81) {
+            // `:55530-55537` — the surface roll draws `genRand.Next(10)` ONLY
+            // when `j2 < Main.worldSurface` (the C# `if` gate; below it is 64).
+            Some(if (y as f64) < world.world_surface {
+                if rng.next_range(0, 10) != 0 {
+                    63u16
+                } else {
+                    65
+                }
             } else {
-                65
+                64
+            })
+        } else if wall == 80 {
+            // `:55582-55591` — the two band edges, each drawing `Next(3)`. The
+            // C# `||` short-circuits, so the second roll happens only when the
+            // first condition is false.
+            if (y as f64) < world.world_surface + 4.0 + rng.next_range(0, 3) as f64 {
+                Some(15u16)
+            } else {
+                let mid = (world.height as f64 + world.rock_layer) / 2.0 - 3.0
+                    + rng.next_range(0, 3) as f64;
+                Some(if (y as f64) > mid { 15 } else { 64 })
             }
         } else {
-            64
-        })
-    } else if wall == 80 {
-        // `:55582-55591` — the two band edges, each drawing `Next(3)`. The
-        // C# `||` short-circuits, so the second roll happens only when the
-        // first condition is false.
-        if (y as f64) < world.world_surface + 4.0 + rng.next_range(0, 3) as f64 {
-            Some(15u16)
-        } else {
-            let mid = (world.height as f64 + world.rock_layer) / 2.0 - 3.0
-                + rng.next_range(0, 3) as f64;
-            Some(if (y as f64) > mid { 15 } else { 64 })
-        }
-    } else {
-        crate::growth::convert_wall_by_case(wall, 0, y, world.world_surface, None)
-    };
-    if let Some(new_wall) = new_wall {
-        // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
-        if wall != 0 && wall != new_wall {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.wall = new_wall;
+            crate::growth::convert_wall_by_case(wall, 0, y, world.world_surface, None)
+        };
+        if let Some(new_wall) = new_wall {
+            // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
+            if wall != 0 && wall != new_wall {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = new_wall;
+                }
+                crate::framing::reframe_area(world, x, y, 1, false);
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
         }
+    }
+    // `:55612` — `if (!tiles) break;` after the wall chain.
+    if !tiles {
+        return;
     }
     // The tile half (`:55616-55663`) — the else-if ladder in source order.
     let torch_style = if active && kind == 4 {
@@ -2983,10 +3014,10 @@ mod tests {
 
     #[test]
     fn the_sunflower_and_chlorophyte_defend() {
-        // The sunflower (27) within 2 tiles stops the spread. The C#'s
-        // `continue` re-draws a sunflower-blocked pick (`:69724-69727`), so
-        // the assertion is statistical: over many seeds the guarded cell
-        // converts far less often than the open one.
+        // The sunflower (27) within 2 tiles stops the spread. The C#
+        // `continue` at `:69724-69727` lands on a false `while (flag2)`, so a
+        // sunflower-blocked pick ENDS the iteration without converting and
+        // without a re-draw; the guarded cell stays natural across seeds.
         let mut guarded_hits = 0;
         let mut open_hits = 0;
         for seed in 1u64..60 {
@@ -3221,5 +3252,62 @@ mod tests {
         convert_sized(&mut w, 400, 200, 11, 0);
         assert!(!w.tile(400, 200).unwrap().active());
         assert_eq!(w.tile(400, 200).unwrap().wall, 0);
+    }
+
+    /// `WorldGen.cs:69714-69717` / `:69892-69896`: the C# `while (flag2)`
+    /// sets `flag2 = false` before the body, so an out-of-world pick's
+    /// `continue` EXITS the loop. The Rust must consume exactly the two pick
+    /// draws — the old `continue` re-drew (and looped forever at a border
+    /// source).
+    #[test]
+    fn the_out_of_world_pick_ends_the_infection_loop_without_redraw() {
+        // Source in the corner band: every ±3 pick (3..9) is inside the
+        // `InWorld(…, 10)` margin, so the first pick always exits.
+        let mut w = world();
+        put(&mut w, 6, 6, 25);
+        let mut rng = UnifiedRandom::new(7);
+        spread_loop(&mut w, 6, 6, 1, &mut rng);
+        let mut expected = UnifiedRandom::new(7);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "evil: exactly the pick draws, no retry");
+
+        let mut rng = UnifiedRandom::new(7);
+        spread_loop_hallow(&mut w, 6, 6, &mut rng);
+        let mut expected = UnifiedRandom::new(7);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "hallow: exactly the pick draws, no retry");
+    }
+
+    /// `WorldGen.cs:69724-69727` / `:69892-69896`: a sunflower-blocked pick
+    /// also `continue`s into the false `while (flag)` condition — it exits
+    /// rather than re-drawing a new target.
+    #[test]
+    fn the_sunflower_pick_ends_the_infection_loop_without_redraw() {
+        let mut w = world();
+        put(&mut w, 200, 200, 25);
+        // Ring the ±3 pick box with sunflowers; every pick sees one within
+        // the radius-2 count, so the first pick always exits.
+        for x in 197..=203 {
+            for y in 197..=203 {
+                if (x, y) != (200, 200) {
+                    put(&mut w, x, y, 27);
+                }
+            }
+        }
+        let mut rng = UnifiedRandom::new(11);
+        spread_loop(&mut w, 200, 200, 1, &mut rng);
+        let mut expected = UnifiedRandom::new(11);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "evil: exactly the pick draws");
+
+        let mut rng = UnifiedRandom::new(11);
+        spread_loop_hallow(&mut w, 200, 200, &mut rng);
+        let mut expected = UnifiedRandom::new(11);
+        expected.next_range(-3, 4);
+        expected.next_range(-3, 4);
+        assert_eq!(rng, expected, "hallow: exactly the pick draws");
     }
 }

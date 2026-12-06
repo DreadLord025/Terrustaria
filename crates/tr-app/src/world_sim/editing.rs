@@ -3506,6 +3506,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         && !prev_mine_down
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0;
+    // W5 arch-dead — the Rod of Discord 1326 / Rod of Harmony 5335 arm
+    // (`Player.ItemCheck_UseTeleportRod`, `Player.cs:45476-45534`, called
+    // from `ItemCheck_OwnerOnlyCode` `:43594`). `rod_item_check` owns the
+    // press-start cadence (`itemAnimation > 0 && ItemTimeIsZero`) AND the
+    // mid-swing action tick; `true` means the use was consumed.
+    if crate::rod_teleport::rod_item_check(app, use_press_edge) {
+        return;
+    }
     // `Player.ItemCheck`'s consumable arms: the food (buff 26/206/207,
     // gated by `CanUseItem`'s wellFed check `:14353`) and the drink family
     // (the healing/mana/buff potions — `potions.rs`, S1-P-i37).
@@ -8860,7 +8868,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
     );
     boss.hp = boss.max_hp;
     boss.target = 0; // `SpawnOnPlayer`'s `target = plr` (`:80528` precedent).
-    crate::spawner::stamp_boss_spawn(&mut boss, &mut app.chat, "Plantera");
+    crate::spawner::stamp_boss_spawn(&mut boss, &mut app.chat, NpcKind::Plantera.net_id());
     app.npcs.push(boss);
 
 }
@@ -9993,6 +10001,34 @@ pub(crate) fn resolve_growth_edit_kills(app: &mut App, kills: Vec<edit::TileKill
         };
         for (id, count, x, y) in drops {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+            crate::world_sim::items::spawn_item_drop_px(
+                &mut app.items,
+                rng,
+                id,
+                count,
+                Vec2::new(x, y),
+            );
+        }
+    }
+}
+
+/// Resolves the `KillTile` records a successful `TileObject.Place` produced for
+/// the cut/breakable cells under the object (B2-6). The C# `Place` runs the
+/// inline `KillTile` under the player's `ItemCheck` swap
+/// (`Main.cs:17754` → the `UpdatePlayers` stream), so the drop rolls ride that
+/// stream.
+pub(crate) fn resolve_placement_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
+    if kills.is_empty() {
+        return;
+    }
+    let ctx = drop_ctx(app);
+    for kill in &kills {
+        let (drops, _portals) = {
+            let main_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            break_drop_events(kill, &app.world, None, false, 0, main_rng, &ctx)
+        };
+        for (id, count, x, y) in drops {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             crate::world_sim::items::spawn_item_drop_px(
                 &mut app.items,
                 rng,
@@ -12058,12 +12094,10 @@ fn place_item_and_consume(
     kind: u16,
     style: i32,
     dir: i32,
-) -> bool {
-    if !edit::place_item_tile(world, tx, ty, kind, style, dir) {
-        return false;
-    }
+) -> Option<Vec<edit::TileKill>> {
+    let kills = edit::place_item_tile_kills(world, tx, ty, kind, style, dir)?;
     held.count = held.count.saturating_sub(1);
-    true
+    Some(kills)
 }
 
 /// The tile-placement route of `Player.PlaceThing_Tiles` (`Player.cs:39721`):
@@ -12503,7 +12537,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         .as_ref()
         .filter(|p| p.auto_paint || p.auto_actuator)
         .map(|_| auto_actuator::auto_accessory_cache(&app.world, tx, ty));
-    if !place_item_and_consume(
+    let Some(placement_kills) = place_item_and_consume(
         &mut app.world,
         &mut app.inventory[app.selected],
         tx,
@@ -12511,21 +12545,20 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         kind,
         style,
         dir,
-    ) {
+    ) else {
         return false;
-    }
-    // W4-d16 residual 9 — `PlaceThing_Tiles_PlaceIt`'s
+    };
+    // B2-6 — the cut/breakable cells the placement's `KillTile` loop removed
+    // drop now (the C# spawns them inline; see `resolve_placement_edit_kills`).
+    resolve_placement_edit_kills(app, placement_kills);
+    // W4-d16 residual 9 / B2-4 — `PlaceThing_Tiles_PlaceIt`'s
     // `CallPostPlacementPlayerHook` (`Player.cs:40144` →
-    // `TileObjectData.cs:5269-5283`): the 723 row's
-    // `hook_post_place_my_player` callback (`TEKiteAnchor.
-    // Hook_AfterPlacement`) creates the anchor tile entity + stores the
-    // kite item. The generated registry carries the callback NAME with
-    // `hook: None` (the documented-callback form); this is the runtime
-    // body, gated on the placed kind (the only TE hook the kite lane
-    // owns — the chest/sensor hooks keep their own seams).
-    if kind == 723 {
-        kites::kite_anchor_place_hook(app, tx, ty, held_kind_before);
-    }
+    // `TileObjectData.cs:5269-5283`). The generated registry carries each
+    // callback NAME with `hook: None` (the documented-callback form); this is
+    // the runtime-body dispatch: the chest store (`Chest.AfterPlacement_Hook`)
+    // and the TE spawns (dummy/frame/sensor/doll/rack/platter/pylon/jar). The
+    // 723 kite anchor keeps its item-carrying helper.
+    run_tile_object_after_placement(app, tx, ty, kind, held_kind_before);
     // `Player.cs:40135-40140`: on a successful placement, an acorn's sapling
     // (`tileToCreate == 20 | 590 | 595 | 615`) bumps CONSERVATIONIST's `Do`
     // counter (`AchievementsHelper.cs:401-404`).
@@ -12602,6 +12635,68 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
     }
     app.world_key = None;
     true
+}
+
+/// Runtime bodies for `TileObjectData.CallPostPlacementPlayerHook`'s
+/// `hook_post_place_my_player` callbacks (B2-4), dispatched on the placed kind
+/// (each generated def carries its callback NAME with `hook: None`). The chest
+/// store lives on `App` and the tile entities on `World`, so the bodies wire
+/// here at the app seam — the C# calls them inline from `Place`.
+fn run_tile_object_after_placement(
+    app: &mut App,
+    tx: i32,
+    ty: i32,
+    kind: u16,
+    held_kind_before: u16,
+) {
+    // `Chest.AfterPlacement_Hook` (`Chest.cs:559-588`) — resolve the top-left
+    // anchor and create the runtime chest entry; the net path
+    // (`net_apply::place_chest`) already does the same after `Place`.
+    if matches!(kind, 21 | 88 | 467) {
+        if let Some(obj) = tr_core::tileobject::object_tiles_at(&app.world, tx, ty) {
+            let (cx, cy) = (obj.origin.x, obj.origin.y);
+            if crate::chest::find_empty_chest(&app.world_chests, cx, cy).is_some() {
+                crate::chest::create_chest(&mut app.world_chests, cx, cy);
+                app.world_key = None;
+            }
+        }
+        return;
+    }
+    // `TEKiteAnchor.Hook_AfterPlacement` (`TEKiteAnchor.cs:41-44`) — the item
+    // gate + leashed-entity half lives in the kite lane.
+    if kind == 723 {
+        kites::kite_anchor_place_hook(app, tx, ty, held_kind_before);
+        return;
+    }
+    let te_kind = match kind {
+        378 => tr_core::tile_entities::TeKind::TrainingDummy,
+        395 => tr_core::tile_entities::TeKind::ItemFrame,
+        423 => tr_core::tile_entities::TeKind::LogicSensor,
+        470 => tr_core::tile_entities::TeKind::DisplayDoll,
+        471 => tr_core::tile_entities::TeKind::WeaponsRack,
+        475 => tr_core::tile_entities::TeKind::HatRack,
+        520 => tr_core::tile_entities::TeKind::FoodPlatter,
+        597 => tr_core::tile_entities::TeKind::TeleportationPylon,
+        698 => tr_core::tile_entities::TeKind::DeadCellsDisplayJar,
+        _ => return,
+    };
+    // The C# `Place(x+dx, y+dy)` offsets resolve to the object's top-left
+    // anchor (`D_<kind>` origin); `object_tiles_at` reconstructs it from the
+    // just-written frames (the same derivation the kill cascade uses).
+    let Some(obj) = tr_core::tileobject::object_tiles_at(&app.world, tx, ty) else {
+        return;
+    };
+    let mut te = std::mem::take(&mut app.world.tile_entities);
+    let placed = te.place(
+        &app.world,
+        te_kind,
+        obj.origin.x as i16,
+        obj.origin.y as i16,
+    );
+    app.world.tile_entities = te;
+    if placed.is_some() {
+        app.world_key = None;
+    }
 }
 
 /// The `PlaceIt` tail hooks (B5-19/B5-4/B5-3/B5-1/B5-2), ported from
@@ -13558,10 +13653,21 @@ fn resolve_melee_strike(
                             crate::projectile::chaseable(&app.npcs[idx]);
                         let victim_vel =
                             Vec2::new(app.npcs[idx].vx, app.npcs[idx].vy);
+                        // F4-S1 — the OnHit `flag` (`Player.cs:6919-6923`).
+                        let victim_blocked = app.npcs[idx].spawned_from_statue
+                            || app.npcs[idx].kind.net_id() == 488;
                         let petal_rng =
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         if let Some(p) = app.player.as_mut() {
                             p.on_hit_dodge_grant();
+                            // F4-S1 — Titanium Storm (`:6928-6937`).
+                            let cooldown_blocked = p.titanium_storm_cooldown > 0;
+                            if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+                                let (cx, cy) = p.center();
+                                app.projectiles.spawn_with_data_ai_owned(
+                                    908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
+                                );
+                            }
                             app.projectiles.petal_on_hit(p, ncx, ncy, petal_rng);
                             app.projectiles.crystal_leaf_on_hit(
                                 p,
@@ -13636,6 +13742,20 @@ fn resolve_melee_strike(
                 let landed = crate::npc::Npc::strike_melee(
                     &mut app.npcs, idx, dmg, pcx, kb, crit, Some(me), expert,
                 );
+                // `ApplyNPCOnHitEffects`' 3106 arm (`Player.cs:44469-44476`):
+                // a landed Psycho Knife hit refills `stealth = 1f` in every
+                // mode, and a client sends the `84` unconditionally (no 0/1
+                // edge test — [net_player_sync::stealth_hit_reset]). L6-13.
+                if landed && held.kind == 3106 {
+                    if let Some(p) = app.player.as_mut() {
+                        p.stealth = 1.0;
+                    }
+                    let net_mode = u8::from(app.is_client());
+                    crate::app::net_player_sync::stealth_hit_reset(
+                        net_mode,
+                        &mut app.net_player_outbox,
+                    );
+                }
                 // W4-d12 DOC-SWEEP items 3/4 — `ApplyNPCOnHitEffects`' sticker
                 // procs (`Player.cs:44404` calls it right after `StrikeNPC`
                 // `:44403`, BEFORE the cooldown/DPS tail): the Tentacle Spike
@@ -16113,7 +16233,7 @@ mod tests {
     fn successful_place_consumes_one_item() {
         let mut w = object_world();
         let mut held = slot(36, 10);
-        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1));
+        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1).is_some());
         assert_eq!(held.count, 9);
         // The object is in the world: the 2x1 bench fills both cells.
         for x in [10, 11] {
@@ -16134,7 +16254,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
         let mut held = slot(36, 10);
         let before = w.revision;
-        assert!(!place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1));
+        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1).is_none());
         assert_eq!(held.count, 10, "a refused placement keeps the item");
         assert_eq!(w.revision, before, "a refused placement writes nothing");
         assert!(!w.tile(10, 19).unwrap().active(), "origin cell untouched");
@@ -16148,17 +16268,18 @@ mod tests {
         // `PlaceRight` alternate (`TileObject.cs:209`).
         let mut w = object_world();
         let mut held = slot(36, 1);
-        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 1, 1));
+        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 1, 1).is_some());
         assert_eq!(w.tile(10, 19).unwrap().frame_x, 36);
         assert_eq!(w.tile(11, 19).unwrap().frame_x, 54);
 
         let mut w2 = object_world();
-        assert!(place_item_and_consume(&mut w2, &mut held, 10, 19, 15, 0, 1));
+        assert!(place_item_and_consume(&mut w2, &mut held, 10, 19, 15, 0, 1).is_some());
         assert_eq!(w2.tile(10, 18).unwrap().frame_x, 18);
         let mut w3 = object_world();
         assert!(place_item_and_consume(
             &mut w3, &mut held, 10, 19, 15, 0, -1
-        ));
+        )
+        .is_some());
         assert_eq!(w3.tile(10, 18).unwrap().frame_x, 0);
     }
 
@@ -22140,6 +22261,10 @@ mod tests {
     /// (`NPC.cs:80477`).
     #[test]
     fn w4_g84_bulb_break_summons_plantera_once() {
+        // LOC-3 — the announcement now reads the language resource, so pin the
+        // English row (the producer-test convention) before the spawn.
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut w = object_world();
         set_jungle_plant(&mut w, 238);
         let mut app = break_app(w, 0x5EED);
@@ -31860,6 +31985,28 @@ mod bucket_use_tests {
                 "{kind} handed nothing back"
             );
         }
+    }
+
+    /// C5-4 — `Player.cs:46324-46328`: a bucket in reach arms the cursor icon
+    /// and its `ItemIconCacheUpdate` linger BEFORE the `ItemTimeIsZero` gate,
+    /// so the icon shows while merely hovering (no swing).
+    #[test]
+    fn c5_4_a_bucket_in_reach_arms_the_cursor_icon_before_the_use_gate() {
+        let mut app = bucket_app(30, 120);
+        wet(&mut app.world, 30, 120, 255, LiquidKind::Water);
+        hold(&mut app, 206, 1);
+        app.mine_down = false;
+        app.cursor_item_icon_enabled = false;
+        app.item_icon_cache_kind = 0;
+        app.item_icon_cache_time = 0;
+        ticks(&mut app, 1);
+        assert!(app.cursor_item_icon_enabled, "the hover arms the icon");
+        assert_eq!(app.item_icon_cache_kind, 206, "the cache records the bucket");
+        assert_eq!(app.item_icon_cache_time, 10, "the linger is re-armed");
+        assert!(
+            app.player.as_ref().unwrap().cursor_item_icon_enabled,
+            "the player field carries the same flag"
+        );
     }
 }
 

@@ -59,12 +59,16 @@ fn nactive(t: &Tile) -> bool {
     t.active() && (t.flags & FLAG_INACTIVE) == 0
 }
 
-/// The fragile-ice pockets (`FragileIceOverIceBiomeWater`, `:16667-16690`):
+/// The fragile-ice pockets (`FragileIceOverIceBiomeWater`, `:16667-16696`):
 /// the ice band's water tiles break their ice skin — the port carves the
 /// 1-3 tile holes into the ice sheet above the water pockets, so the frozen
 /// lakes read as broken.
-pub(crate) fn pass_fragile_ice(world: &mut World, snow_start: i32, rng: &mut Rng) {
-    let y0 = world.world_surface as i32;
+///
+/// F12: the two seed hooks run in `step_fragile_ice` (the C# calls
+/// `NotTheBees()` under `notTheBees` and re-runs `SecretSeed.DoWorldIsFrozen()`
+/// under `worldIsFrozen`, zeroing the scan start, `:16671-16681`); `y0` is the
+/// C# `num` (0 when the frozen hook fired).
+pub(crate) fn pass_fragile_ice(world: &mut World, snow_start: i32, y0: i32, rng: &mut Rng) {
     let y1 = world.height - 100;
     for x in 10..world.width - 10 {
         if x < snow_start {
@@ -871,28 +875,41 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
 }
 
 /// `ExposedGemsInIceBiome` (`WorldGen.cs:20697-20735`): `maxTilesX · 0.25`
-/// attempts — the y between `(worldSurface + rockLayer) / 2` and the lava
-/// line, the x in the snow band, the anchor tile from the snow/ice family
-/// (147/161/162/224); the gem patch (the tile 178, the styles 0-5 weighted
-/// `Next(12)`: <3 → 0, <6 → 1, <8 → 2, <10 → 3, ≥11 → 5, else 4) fills the
-/// `Next(1,4)`-half-sized rectangle of the free cells.
+/// attempts — the y between `(worldSurface + rockLayer) / 2` and
+/// `GenVars.lavaLine` (the remix arm `worldSurface..height-300`, `:20704`),
+/// the x in the REAL per-row snow band `snowMinX[num]..snowMaxX[num]`
+/// (`:20705`), the anchor tile from the snow/ice family (147/161/162/224);
+/// the gem patch (tile 178, the styles 0-5 weighted `Next(12)`: <3 → 0,
+/// <6 → 1, <8 → 2, <10 → 3, ≥11 → 5, else 4) fills the `Next(1,4)`-half-sized
+/// rectangle of the free cells.
 pub(crate) fn pass_exposed_gems(
     world: &mut World,
-    snow_start: i32,
+    lava_line: i32,
     rock_layer: f64,
+    remix: bool,
+    snow_min_x: &[i32],
+    snow_max_x: &[i32],
     rng: &mut Rng,
 ) {
     let attempts = (world.width as f64 * 0.25) as i32;
-    let y_lo = ((world.world_surface + rock_layer) / 2.0) as i32;
-    let y_hi = (world.height - 170).min(world.height - 2);
-    if y_hi <= y_lo {
-        return;
-    }
     for _ in 0..attempts {
-        let y = rng.range(y_lo, y_hi);
-        // The snow band's span at this row: the port's snow band is the
-        // eastern third (the fill's `snow_start`), the gems scan inside it.
-        let x = rng.range(snow_start.max(40), world.width - 40);
+        // `:20704` — the y band; remix swaps for `worldSurface..height-300`.
+        let y = if remix {
+            let lo = world.world_surface as i32;
+            rng.range(lo, (world.height - 300).max(lo))
+        } else {
+            let y_lo = ((world.world_surface + rock_layer) as i32) / 2;
+            rng.range(y_lo, lava_line.max(y_lo))
+        };
+        // `:20705` — the per-row snow band (`GenVars.snowMinX/MaxX[num]`),
+        // not the port's old eastern-third stand-in.
+        let (snow_lo, snow_hi) =
+            if (y as usize) < snow_min_x.len() && (y as usize) < snow_max_x.len() {
+                (snow_min_x[y as usize], snow_max_x[y as usize])
+            } else {
+                (0, 0)
+            };
+        let x = rng.range(snow_lo, snow_hi.max(snow_lo));
         let Some(t) = world.tile(x, y) else {
             continue;
         };

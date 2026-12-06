@@ -99,7 +99,10 @@ pub(crate) fn draw_darkness_back(r: &mut SpriteRenderer, screen: Vec2, state: &S
 pub(crate) fn draw_darkness_front(r: &mut SpriteRenderer, screen: Vec2, state: &SceneState) {
     if state.screen_darkness != 0.0 {
         let c = state.screen_darkness_front;
-        full_screen(r, screen, [c[0], c[1], c[2], c[3] * state.screen_darkness]);
+        // `ScreenDarkness.cs:48`: `frontColor * screenObstruction` — XNA's
+        // `Color * float` scales EVERY channel, not just alpha (J6-4).
+        let op = state.screen_darkness;
+        full_screen(r, screen, [c[0] * op, c[1] * op, c[2] * op, c[3] * op]);
     }
 }
 
@@ -135,6 +138,10 @@ pub(crate) fn draw_obstruction(
     screen: Vec2,
     player_rect: [f32; 4],
     amount: f32,
+    // The world→framebuffer scale: C# builds the rect in WORLD pixels and draws
+    // it under `Main.Transform`, so the sheet width (200) and the 10 px shift
+    // are world units too (J6-5).
+    zoom: f32,
 ) {
     if amount == 0.0 {
         return;
@@ -143,8 +150,8 @@ pub(crate) fn draw_obstruction(
         return;
     };
     let color = black(amount);
-    let num = sheet.width as f32;
-    let num2 = 10.0f32;
+    let num = sheet.width as f32 * zoom;
+    let num2 = 10.0 * zoom;
     // `:55-57`: inflate to the diamond's width, then shift up by `num2`.
     let (mut w, mut h) = (player_rect[2], player_rect[3]);
     let (mut x, mut y) = (player_rect[0], player_rect[1]);
@@ -156,19 +163,23 @@ pub(crate) fn draw_obstruction(
     h += inflate_y * 2.0;
     y -= num2;
     let (left, top, right, bottom) = (x, y, x + w, y + h);
-    // `:58-61` — `Rectangle.Union` of a 1×1 screen corner with a 1×1 player-edge
-    // pixel: the axis-aligned bar spanning the two points.
+    // `:58-61` — `Rectangle.Union` of two 1×1 rects. The union's right/bottom is
+    // `max(corner + 1, edge + 1)`, so the bars are one pixel LONGER than the
+    // naive `right-1`/`top-1` span (J6-6).
+    let union_1x1 = |a: [f32; 2], b: [f32; 2]| {
+        let x1 = a[0].min(b[0]);
+        let y1 = a[1].min(b[1]);
+        let x2 = (a[0] + 1.0).max(b[0] + 1.0);
+        let y2 = (a[1] + 1.0).max(b[1] + 1.0);
+        [x1, y1, x2 - x1, y2 - y1]
+    };
     for b in [
-        [0.0, 0.0, right - 1.0, top - 1.0],
-        [screen.x - 1.0, 0.0, right, bottom - 1.0],
-        [screen.x - 1.0, screen.y - 1.0, left, bottom],
-        [0.0, screen.y - 1.0, left - 1.0, top],
+        union_1x1([0.0, 0.0], [right - 1.0, top - 1.0]),
+        union_1x1([screen.x - 1.0, 0.0], [right, bottom - 1.0]),
+        union_1x1([screen.x - 1.0, screen.y - 1.0], [left, bottom]),
+        union_1x1([0.0, screen.y - 1.0], [left - 1.0, top]),
     ] {
-        let bx = b[0].min(b[2]);
-        let by = b[1].min(b[3]);
-        let bw = (b[0].max(b[2]) - bx).max(1.0);
-        let bh = (b[1].max(b[3]) - by).max(1.0);
-        r.push_fx_rect([bx, by], [bw, bh], color);
+        r.push_fx_rect([b[0], b[1]], [b[2], b[3]], color);
     }
     // `:66` — `spriteBatch.Draw(Extra[49], rect, color)`.
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
@@ -402,7 +413,9 @@ fn draw_pretty_star_sparkle(
     };
     let (sw, sh) = (sheet.width as f32 * zoom, sheet.height as f32 * zoom);
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-    let origin = [sw * 0.5, sh * 0.5];
+    // `Main.cs:35302`: XNA's `origin = Texture.Size()/2` is SCALED with the
+    // sprite (`pivot = origin * scale`), so each quad's final-pixel origin is
+    // `size * 0.5` (J6-3).
     // `:35300-35301`: shineColor * opacity * 0.5, alpha forced 0 (additive).
     let mut color = scale_color(scale_color(shine_color, opacity), 0.5);
     color[3] = 0;
@@ -420,7 +433,8 @@ fn draw_pretty_star_sparkle(
     let half_pi = std::f32::consts::FRAC_PI_2;
     // `:35309-35312`: the four crossed quads.
     let quad = |r: &mut SpriteRenderer, c: [f32; 4], rot: f32, s: [f32; 2]| {
-        r.push_fx_sprite_origin_rot(drawpos, [sw * s[0], sh * s[1]], uv, c, rot, origin);
+        let size = [sw * s[0], sh * s[1]];
+        r.push_fx_sprite_origin_rot(drawpos, size, uv, c, rot, [size[0] * 0.5, size[1] * 0.5]);
     };
     quad(r, color, half_pi + rotation, vector);
     quad(r, color, rotation, vector2);
@@ -542,7 +556,6 @@ fn draw_paladins_shield_boundary(
     let num5 = dy.atan2(dx); // `(to - from).ToRotation()`
     let (sw, sh) = (sheet.width as f32 * zoom, sheet.height as f32 * zoom);
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-    let origin = [sw * 0.5, sh * 0.5];
     let num6 = 0.33f32;
     let num7 = if flag { 0.5 } else { 0.25 };
     // `:57251-57258`: the favourite-coloured arc, scale (0.5, 1.5).
@@ -552,13 +565,14 @@ fn draw_paladins_shield_boundary(
         let num9 = num5 + std::f32::consts::TAU * num8 * 0.5;
         let (s, c) = num9.sin_cos();
         let vector = [from[0] + c * range, from[1] + s * range];
+        let size = [sw * 0.5, sh * 1.5];
         r.push_fx_sprite_origin_rot(
             vector,
-            [sw * 0.5, sh * 1.5],
+            size,
             uv,
             arc_color,
             num9,
-            origin,
+            [size[0] * 0.5, size[1] * 0.5],
         );
         num8 += 0.005;
     }
@@ -570,13 +584,14 @@ fn draw_paladins_shield_boundary(
         let num11 = num5 + std::f32::consts::TAU * num10;
         let (s, c) = num11.sin_cos();
         let vector = [from[0] + c * range, from[1] + s * range];
+        let size = [sw * 0.25, sh * 0.75];
         r.push_fx_sprite_origin_rot(
             vector,
-            [sw * 0.25, sh * 0.75],
+            size,
             uv,
             white_color,
             num11,
-            origin,
+            [size[0] * 0.5, size[1] * 0.5],
         );
         num10 += 0.005;
     }
@@ -613,13 +628,14 @@ fn draw_paladins_shield_boundary(
         let iw = item.width as f32 * zoom;
         let ih = item.height as f32 * zoom;
         let k = if flag { 1.5 } else { 1.0 };
+        // `Main.cs:57272`: scale `k`, so the XNA pivot is `Texture.Size()/2 * k`.
         r.push_fx_sprite_origin_rot(
             [to[0] + vector2[0], to[1] + vector2[1]],
             [iw * k, ih * k],
             iuv,
             color3,
             0.0,
-            [iw * 0.5, ih * 0.5],
+            [iw * k * 0.5, ih * k * 0.5],
         );
     }
 }
@@ -693,7 +709,8 @@ fn draw_lens_element(
     };
     let (sw, sh) = (sheet.width as f32 * zoom, sheet.height as f32 * zoom);
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-    let origin = [sw * 0.5, sh * 0.5];
+    // `:48`: `origin = Texture.Size()/2` in XNA, scaled by `scale` per element
+    // (J6-3); the final-pixel pivot is therefore `size * 0.5`.
     // `:43`: `(screenCenter - sunPosition).ToRotation()`.
     let base_rot = (center[1] - sun[1]).atan2(center[0] - sun[0]);
     for i in 0..e.repeat_times {
@@ -713,13 +730,14 @@ fn draw_lens_element(
         if e.rotation == 0.0 {
             rot += screen_position_y * 0.001;
         }
+        let size = [sw * scale, sh * scale];
         r.push_fx_sprite_origin_rot(
             position,
-            [sw * scale, sh * scale],
+            size,
             uv,
             tint(c),
             rot,
-            origin,
+            [size[0] * 0.5, size[1] * 0.5],
         );
     }
 }
@@ -821,6 +839,8 @@ fn flare_visibilities(
     day_time: bool,
     atmo: f32,
     cloud_alpha: f32,
+    // `Main.SmoothedMushroomLightInfluence` (`NextHorizonRenderer.cs:203`).
+    mushroom: f32,
     eclipse: bool,
 ) -> (f32, f32, f32) {
     let celestial = if day_time {
@@ -829,7 +849,10 @@ fn flare_visibilities(
         remap(time, 0.0, 3600.0, 0.0, 1.0) * remap(time, 30600.0, 32400.0, 1.0, 0.0)
     };
     let num2 = 1.0 - cloud_alpha;
-    let num = atmo * (num2 * num2);
+    // `NextHorizonRenderer.cs:203`: `* (1 - SmoothedMushroomLightInfluence)` —
+    // the mushroom field kills the flare just like it kills the horizon sheet
+    // (`sky.rs::horizon_visibilities` already had this term).
+    let num = atmo * (num2 * num2) * (1.0 - mushroom);
     let mut sunrise = num;
     let mut sunset = num;
     if day_time {
@@ -869,6 +892,8 @@ pub(crate) fn draw_lens_flare(
     screen: Vec2,
     atmo: f32,
     cloud_alpha: f32,
+    // `Main.SmoothedMushroomLightInfluence` (J6-11).
+    mushroom: f32,
     should_draw_surface_bg: bool,
     sun_visibility_enabled: bool,
 ) {
@@ -880,6 +905,7 @@ pub(crate) fn draw_lens_flare(
         world.day_time,
         atmo,
         cloud_alpha,
+        mushroom,
         world.eclipse,
     );
     let sun_scorch = player.map_or(0, |p| p.sun_scorch_counter);
@@ -892,6 +918,8 @@ pub(crate) fn draw_lens_flare(
     // `GetCelestialBodyPosition` (`:358-361`): `LastCelestialBodyPosition *
     // ScreenSize` — the sun/moon centre the sky pass drew, in background-zoom
     // screen pixels. `sunModY`/`moonModY` are 0 outside the title screen.
+    // The sky-body anchor stays in the BACKGROUND pass' space
+    // (`focus - screen/(2*bgZoom)`).
     let view_top = camera.y - screen.y * 0.5 / bg_zoom;
     let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface);
     let (period, tex_w) = if world.day_time {
@@ -902,8 +930,11 @@ pub(crate) fn draw_lens_flare(
     let body = tr_core::sky::celestial_body(world.time, period, bg_top_y, tex_w, screen.x);
     let sun = [body.x, body.y];
     let center = [screen.x * 0.5, screen.y * 0.5];
-    // `:46`: the screen-Y drift uses `Main.screenPosition.Y` (world px).
-    let screen_position_y = view_top;
+    // `:46`: the screen-Y drift uses the RESTORED `Main.screenPosition.Y`
+    // (`Main.cs:62111`), the unscaled view top-left `focus - screen/2`
+    // (`PlayerFocusedScreenPosition`, `Main.cs:62568`) — NOT the bg-shifted
+    // `bg_zoom` variant used for `bg_top_y` (J6-10).
+    let screen_position_y = camera.y - screen.y * 0.5;
     // `LensFlareElement.cs:34-37`: the advanced-shadow offset (0 without a
     // local player — the C# reads `Main.LocalPlayer`, always present in game).
     let shadow_offset = player.map_or(0.0, |p| lens_shadow_offset(p, sun, center));
@@ -1082,10 +1113,10 @@ mod w4_d70_screen_effect_tests {
     /// are 0; an eclipse zeroes the day ones too.
     #[test]
     fn the_flare_visibilities_are_zero_at_night_and_in_eclipse() {
-        let (sunset, sunrise, _) = flare_visibilities(16000.0, false, 1.0, 0.0, false);
+        let (sunset, sunrise, _) = flare_visibilities(16000.0, false, 1.0, 0.0, 0.0, false);
         assert_eq!(sunset, 0.0);
         assert_eq!(sunrise, 0.0);
-        let (sunset, sunrise, _) = flare_visibilities(5000.0, true, 1.0, 0.0, true);
+        let (sunset, sunrise, _) = flare_visibilities(5000.0, true, 1.0, 0.0, 0.0, true);
         assert_eq!(sunset, 0.0);
         assert_eq!(sunrise, 0.0);
     }
@@ -1095,9 +1126,9 @@ mod w4_d70_screen_effect_tests {
     /// atmo and no cloud it is 0.5; past 10800 it is 0.
     #[test]
     fn the_sunrise_visibility_ramps_in_and_out() {
-        let (_, sunrise, _) = flare_visibilities(1350.0, true, 1.0, 0.0, false);
+        let (_, sunrise, _) = flare_visibilities(1350.0, true, 1.0, 0.0, 0.0, false);
         assert!((sunrise - 0.5).abs() < 1e-4, "{sunrise}");
-        let (_, sunrise, _) = flare_visibilities(12000.0, true, 1.0, 0.0, false);
+        let (_, sunrise, _) = flare_visibilities(12000.0, true, 1.0, 0.0, 0.0, false);
         assert_eq!(sunrise, 0.0);
     }
 
@@ -1106,9 +1137,9 @@ mod w4_d70_screen_effect_tests {
     /// fall) it is `1 * 0.5 * 0.5 = 0.25`.
     #[test]
     fn the_sunset_visibility_falls_squared() {
-        let (sunset, _, _) = flare_visibilities(52200.0, true, 1.0, 0.0, false);
+        let (sunset, _, _) = flare_visibilities(52200.0, true, 1.0, 0.0, 0.0, false);
         assert!((sunset - 0.25).abs() < 1e-4, "{sunset}");
-        let (sunset, _, _) = flare_visibilities(46800.0, true, 1.0, 0.0, false);
+        let (sunset, _, _) = flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false);
         // Half the rise (0.5) × full fall (1) = 0.5.
         assert!((sunset - 0.5).abs() < 1e-4, "{sunset}");
     }
@@ -1129,9 +1160,9 @@ mod w4_d70_screen_effect_tests {
     /// 0..3600 and out over 52200..54000 (day). At noon (27000) it is 1.
     #[test]
     fn the_celestial_power_is_full_at_midday() {
-        let (_, _, celestial) = flare_visibilities(27000.0, true, 1.0, 0.0, false);
+        let (_, _, celestial) = flare_visibilities(27000.0, true, 1.0, 0.0, 0.0, false);
         assert!((celestial - 1.0).abs() < 1e-6, "{celestial}");
-        let (_, _, celestial) = flare_visibilities(0.0, true, 1.0, 0.0, false);
+        let (_, _, celestial) = flare_visibilities(0.0, true, 1.0, 0.0, 0.0, false);
         assert_eq!(celestial, 0.0);
     }
 

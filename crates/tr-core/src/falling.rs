@@ -78,11 +78,12 @@ fn allows_sandfall(world: &World, x: i32, y: i32) -> bool {
     if !above.active() {
         return true;
     }
-    !matches!(
-        above.kind,
-        // `TileID.Sets.BasicChest/Fake + 323/88/80/77/26/475/470/597`
-        21 | 34 | 72 | 323 | 88 | 80 | 77 | 26 | 475 | 470 | 597
-    )
+    // `:86619`: `TileID.Sets.BasicChest` {21,467} + `BasicChestFake`
+    // {441,468} + the explicit 323/88/80/77/26/475/470/597. The old port
+    // hard-coded 21 and wrongly included 34/72 (neither is in the C# set).
+    !(matches!(above.kind, 323 | 88 | 80 | 77 | 26 | 475 | 470 | 597)
+        || crate::tiledata::SET_BASIC_CHEST.has(above.kind)
+        || crate::tiledata::SET_BASIC_CHEST_FAKE.has(above.kind))
 }
 
 /// One falling-tile spawn request: the projectile kind, the contact damage
@@ -225,6 +226,32 @@ mod tests {
         put(&mut w, 10, 20, 53);
         put(&mut w, 10, 19, 21); // a chest above blocks the fall
         assert!(check_falling(&w, 10, 20).is_none(), "`AllowsSandfall`");
+    }
+
+    /// `AllowsSandfall` (`WorldGen.cs:86619`): the blocker set is
+    /// `BasicChest` {21,467} + `BasicChestFake` {441,468} + the explicit
+    /// 323/88/80/77/26/475/470/597. 34 and 72 are NOT in the C# set — the
+    /// old hard-coded arm falsely blocked them.
+    #[test]
+    fn the_sandfall_blocker_set_is_the_csharp_chest_set_plus_the_explicit_kinds() {
+        for kind in [21u16, 467, 441, 468, 323, 88, 80, 77, 26, 475, 470, 597] {
+            let mut w = world();
+            put(&mut w, 10, 20, 53);
+            put(&mut w, 10, 19, kind);
+            assert!(
+                check_falling(&w, 10, 20).is_none(),
+                "{kind} is a C# sandfall blocker"
+            );
+        }
+        for kind in [34u16, 72] {
+            let mut w = world();
+            put(&mut w, 10, 20, 53);
+            put(&mut w, 10, 19, kind);
+            assert!(
+                check_falling(&w, 10, 20).is_some(),
+                "{kind} is not in the C# blocker set"
+            );
+        }
     }
 
     #[test]

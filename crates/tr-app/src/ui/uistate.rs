@@ -124,7 +124,9 @@ pub fn resolve(
     max_w: f32,
     padding: [f32; 4],
 ) -> [f32; 4] {
-    resolve_with_max_h(parent, left, top, width, height, h_align, v_align, min_w, min_h, max_w, f32::MAX, padding)
+    // `MaxHeight = StyleDimension.Fill` (`UIElement.cs:35`): the default height
+    // clamp is the PARENT height, not infinity (`:314-316`). K10-33.
+    resolve_with_max_h(parent, left, top, width, height, h_align, v_align, min_w, min_h, max_w, parent[3], padding)
 }
 
 /// [`resolve_with_margins`] at zero margins — the shape every P6 caller uses.

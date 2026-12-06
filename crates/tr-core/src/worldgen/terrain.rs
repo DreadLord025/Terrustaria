@@ -275,8 +275,11 @@ pub(crate) fn fill_terrain(
     // terrain or the dirt sheet ends up floating above the ground.
     let surface_max = surface.iter().max().copied().unwrap_or(0) as f64;
     let world_surface = surface_max + 25.0;
-    // `TerrainPass.ApplyPass`: `Main.rockLayer = worldSurface + (int)((num8 - worldSurface) / 6) * 6`
-    // with `num8` the deepest per-column rock start.
+    // `TerrainPass.cs:208-210`: `Main.rockLayer = num8` (the deepest per-column
+    // rock start), then `Main.rockLayer = (int)(worldSurface + (int)((num8 -
+    // worldSurface)/6.0) * 6)`. The compact model carries no per-column `num8`
+    // line, so `rock_raw = max(0.43*height, world_surface+65)` is the model's
+    // `num8` analogue; the ≥20 recentering at `:217-228` is not modelled.
     let rock_raw = (height as f64 * 0.43).max(world_surface + 65.0);
     let rock_layer = world_surface + ((rock_raw - world_surface) / 6.0).floor() * 6.0;
     let hell_top = (height - 170) as i32;

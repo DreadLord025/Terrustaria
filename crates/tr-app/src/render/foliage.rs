@@ -283,13 +283,24 @@ pub(crate) fn emit_liquid_drops_area(
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
 ) {
-    let half = screen * 0.5 / zoom;
-    let x0 = (((camera.x - half.x) / TILE_PX).floor() as i32 - 1).clamp(4, world.width - 5);
-    let x1 = (((camera.x + half.x) / TILE_PX).ceil() as i32 + 1).clamp(4, world.width - 5);
-    let y0 = (((camera.y - half.y) / TILE_PX).floor() as i32 - 1).clamp(4, world.height - 5);
-    let y1 = (((camera.y + half.y) / TILE_PX).ceil() as i32 + 1).clamp(4, world.height - 5);
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
+    // J7-11: the same `GetScreenDrawArea` rect the tile/wall passes use
+    // (`TileDrawing.cs:6549-6573`): X `-1..+2`, Y `-1..+5`, clamps 4..max-4.
+    let area = crate::render::tile_pass::get_screen_draw_area(
+        true,
+        [camera.x, camera.y],
+        [screen.x / zoom, screen.y / zoom],
+        192,
+        world.width,
+        world.height,
+        false,
+        false,
+    );
+    let x0 = area.first_tile_x;
+    let x1 = area.last_tile_x;
+    let y0 = area.first_tile_y;
+    let y1 = area.last_tile_y;
+    for ty in y0..y1 {
+        for tx in x0..x1 {
             let Some(t) = world.tile(tx, ty) else {
                 continue;
             };
@@ -415,8 +426,13 @@ pub(crate) fn draw_tree_foliage(
                 else {
                     continue;
                 };
-                let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
-                let color = [c[0], c[1], c[2], 1.0];
+                // J7-6: `TileDrawing.cs:8293-8296` fullbright palm canopy.
+                let color = if t.fullbright_block() {
+                    [1.0, 1.0, 1.0, 1.0]
+                } else {
+                    let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
+                    [c[0], c[1], c[2], 1.0]
+                };
                 // `bool flag = tile.wall > 0` (`TileDrawing.cs:8073`).
                 let cycle = if t.wall > 0 {
                     0.0
@@ -433,13 +449,15 @@ pub(crate) fn draw_tree_foliage(
                     palm.y_off as f32,
                     cycle,
                 );
-                r.push_sprite_origin_rot(
+                // J7-4: `GetTreeTopTexture(..., paint)` — the paint column.
+                r.push_sprite_origin_rot_paint(
                     pos,
                     [palm.w as f32, palm.h as f32],
                     uv,
                     color,
                     rot,
                     origin,
+                    t.paint(),
                 );
                 quads += 1;
                 continue;
@@ -453,11 +471,14 @@ pub(crate) fn draw_tree_foliage(
             let Some(f) = tree::foliage_at(world, tx, ty, part, t.frame_y, t.kind) else {
                 continue;
             };
-            if lookups.foliage.get(f.style).is_none_or(|s| s.is_none()) {
-                continue;
-            }
-            let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
-            let color = [c[0], c[1], c[2], 1.0];
+            // J7-6: `TileDrawing.cs:8145-8148` (and the branch twins):
+            // `fullbrightBlock()` repaints the canopy/palm white.
+            let color = if t.fullbright_block() {
+                [1.0, 1.0, 1.0, 1.0]
+            } else {
+                let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
+                [c[0], c[1], c[2], 1.0]
+            };
             let px = tx as f32 * TILE_PX;
             let py = ty as f32 * TILE_PX;
             // `bool flag = tile.wall > 0` (`TileDrawing.cs:8073`): a tree in
@@ -469,6 +490,16 @@ pub(crate) fn draw_tree_foliage(
             };
             match part {
                 tree::TreePart::Top => {
+                    // J7-1/J7-2/J7-10: the leaf roll and the treeStyle-14
+                    // light run BEFORE the texture fetch (`TileDrawing.cs:
+                    // 8121/8124` vs `:8135`).
+                    emit_tree_leaves(
+                        world, wind, tx, ty, tx, rng, main_rand, gore, emit_effects,
+                    );
+                    tree_marker_light(
+                        rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
+                        tree_lights,
+                    );
                     let sx = f.frame as i32 * (f.top_w as i32 + 2);
                     if let Some(uv) =
                         lookups.foliage_uv(f.style, true, sx, 0, f.top_w as u32, f.top_h as u32)
@@ -477,68 +508,127 @@ pub(crate) fn draw_tree_foliage(
                         // the sway, sinks by its magnitude, and rotates about
                         // the trunk anchor by `cycle * 0.08`.
                         let (pos, rot) = top_placement(px, py, cycle, f.top_w, f.top_h);
-                        r.push_sprite_origin_rot(
+                        let origin = [f.top_w * 0.5, f.top_h];
+                        r.push_sprite_origin_rot_paint(
                             pos,
                             [f.top_w, f.top_h],
                             uv,
                             color,
                             rot,
-                            [f.top_w * 0.5, f.top_h],
+                            origin,
+                            t.paint(),
                         );
                         quads += 1;
-                        // `EmitTreeLeaves(x, y, x, floorY3)` — the top's grass
-                        // column is its own (`TileDrawing.cs:8114-8121`).
-                        emit_tree_leaves(
-                            world, wind, tx, ty, tx, rng, main_rand, gore, emit_effects,
-                        );
-                        tree_marker_light(
-                            rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
-                            tree_lights,
-                        );
+                        // J7-3: ash trees draw `GlowMask[316]` over the top
+                        // (`TileDrawing.cs:8150-8153`).
+                        if t.kind == 634 {
+                            if let Some(g) = lookups.glow_uv(
+                                "Glow_316",
+                                sx,
+                                0,
+                                f.top_w as u32,
+                                f.top_h as u32,
+                            ) {
+                                r.push_sprite_origin_rot(
+                                    pos,
+                                    [f.top_w, f.top_h],
+                                    g,
+                                    [1.0, 1.0, 1.0, 1.0],
+                                    rot,
+                                    origin,
+                                );
+                                quads += 1;
+                            }
+                        }
                     }
                 }
                 tree::TreePart::BranchLeft => {
-                    if let Some(uv) =
-                        lookups.foliage_uv(f.style, false, 0, f.frame as i32 * 42, 40, 40)
-                    {
+                    // J7-1/2/10: roll + light before the texture fetch
+                    // (`TileDrawing.cs:8166/8169` vs `:8180`).
+                    emit_tree_leaves(
+                        world, wind, tx, ty, tx + 1, rng, main_rand, gore, emit_effects,
+                    );
+                    tree_marker_light(
+                        rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
+                        tree_lights,
+                    );
+                    let sy = f.frame as i32 * 42;
+                    if let Some(uv) = lookups.foliage_uv(f.style, false, 0, sy, 40, 40) {
                         // `TileDrawing.cs:8181-8197` (frameX == 44): the branch
                         // leans away from the trunk for positive sway and
                         // rotates about its trunk-side anchor by
                         // `cycle * 0.06`.
                         let (pos, rot) = branch_placement(part, px, py, cycle);
-                        r.push_sprite_origin_rot(pos, [40.0, 40.0], uv, color, rot, [40.0, 24.0]);
+                        let origin = [40.0, 24.0];
+                        r.push_sprite_origin_rot_paint(
+                            pos,
+                            [40.0, 40.0],
+                            uv,
+                            color,
+                            rot,
+                            origin,
+                            t.paint(),
+                        );
                         quads += 1;
-                        // `EmitTreeLeaves(x, y, x + 1, floorY2)` — the grass
-                        // column is the trunk to the right
-                        // (`TileDrawing.cs:8159-8166`).
-                        emit_tree_leaves(
-                            world, wind, tx, ty, tx + 1, rng, main_rand, gore, emit_effects,
-                        );
-                        tree_marker_light(
-                            rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
-                            tree_lights,
-                        );
+                        // J7-3: `GlowMask[317]` over the branch
+                        // (`TileDrawing.cs:8198-8201`).
+                        if t.kind == 634 {
+                            if let Some(g) = lookups.glow_uv("Glow_317", 0, sy, 40, 40) {
+                                r.push_sprite_origin_rot(
+                                    pos,
+                                    [40.0, 40.0],
+                                    g,
+                                    [1.0, 1.0, 1.0, 1.0],
+                                    rot,
+                                    origin,
+                                );
+                                quads += 1;
+                            }
+                        }
                     }
                 }
                 tree::TreePart::BranchRight => {
-                    if let Some(uv) =
-                        lookups.foliage_uv(f.style, false, 42, f.frame as i32 * 42, 40, 40)
-                    {
+                    // J7-1/2/10: roll + light before the texture fetch
+                    // (`TileDrawing.cs:8214/8217` vs `:8228`).
+                    emit_tree_leaves(
+                        world, wind, tx, ty, tx - 1, rng, main_rand, gore, emit_effects,
+                    );
+                    tree_marker_light(
+                        rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
+                        tree_lights,
+                    );
+                    let sy = f.frame as i32 * 42;
+                    if let Some(uv) = lookups.foliage_uv(f.style, false, 42, sy, 40, 40) {
                         // `TileDrawing.cs:8229-8245` (frameX == 66): mirrored —
                         // the branch leans left for negative sway, origin on
                         // its left edge.
                         let (pos, rot) = branch_placement(part, px, py, cycle);
-                        r.push_sprite_origin_rot(pos, [40.0, 40.0], uv, color, rot, [0.0, 30.0]);
+                        let origin = [0.0, 30.0];
+                        r.push_sprite_origin_rot_paint(
+                            pos,
+                            [40.0, 40.0],
+                            uv,
+                            color,
+                            rot,
+                            origin,
+                            t.paint(),
+                        );
                         quads += 1;
-                        // `EmitTreeLeaves(x, y, x - 1, floorY)` — the trunk to
-                        // the left (`TileDrawing.cs:8207-8214`).
-                        emit_tree_leaves(
-                            world, wind, tx, ty, tx - 1, rng, main_rand, gore, emit_effects,
-                        );
-                        tree_marker_light(
-                            rng, tx, ty, t.paint(), f.style, mouse_text_color, emit_effects,
-                            tree_lights,
-                        );
+                        // J7-3: `GlowMask[317]` over the branch
+                        // (`TileDrawing.cs:8246-8249`).
+                        if t.kind == 634 {
+                            if let Some(g) = lookups.glow_uv("Glow_317", 42, sy, 40, 40) {
+                                r.push_sprite_origin_rot(
+                                    pos,
+                                    [40.0, 40.0],
+                                    g,
+                                    [1.0, 1.0, 1.0, 1.0],
+                                    rot,
+                                    origin,
+                                );
+                                quads += 1;
+                            }
+                        }
                     }
                 }
             }
@@ -583,7 +673,9 @@ fn emit_tree_leaves(
     let Some(ground) = ground_tile(world, grass_x, tile_y) else {
         return;
     };
-    let (_, pass_style) = tree_leaf_pass_style(marker.kind, marker.frame_y, ground, grass_x);
+    // J7-5: `GetTreeLeaf(tilePosX, ...)` → `WorldGen.cs:29473 x % 3` uses the
+    // MARKER column, not the trunk column the leaf spawn shifts by.
+    let (_, pass_style) = tree_leaf_pass_style(marker.kind, marker.frame_y, ground, tile_x);
     // `TileDrawing.cs:7793-7814`: mushroom/boreal/ash trees and unknown styles
     // never shed ambient leaves; hallowed trees (917-925, 1113-1121) shed half
     // as often.

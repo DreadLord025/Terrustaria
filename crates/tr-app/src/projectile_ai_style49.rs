@@ -84,7 +84,9 @@
 
 use crate::projectile::Projectile;
 use glam::Vec2;
+use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{DustPool, SpawnCtx};
 
 /// `ProjectileID.ExplosiveBunny` (`ProjectileID.cs:1116`).
 pub const EXPLOSIVE_BUNNY: u16 = 281;
@@ -101,8 +103,33 @@ fn gore_kicks(rng: &mut dyn DropRng) {
     let _ = rng.next_range(-20, 21);
 }
 
-/// `AI()`'s aiStyle-49 arm (`Projectile.cs:28243-28322`), verbatim.
+/// `AI()`'s aiStyle-49 arm (`Projectile.cs:28243-28322`), verbatim. Test /
+/// dust-free entry (the tick-3 burst bodies are skipped; the gore draws stay).
 pub fn bunny_step(p: &mut Projectile, rng: &mut dyn DropRng) {
+    bunny_step_inner(p, rng, None, None, None);
+}
+
+/// The LIVE entry: same machine, but the tick-3 fuse spark emits its 10 smoke
+/// puffs + 5 ember pairs through the dust pool at the C# point (after the
+/// gravity/rotation writes, before the gore draws) — the g63 `bunny_burst`
+/// contract.
+pub fn bunny_step_with_dust(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    bunny_step_inner(p, rng, Some(dust), Some(ctx), Some(world));
+}
+
+fn bunny_step_inner(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    mut dust: Option<&mut DustPool>,
+    ctx: Option<&SpawnCtx>,
+    world: Option<&World>,
+) {
     // `:28245-28255` — the corpse states.
     if p.ai[0] == -2.0 {
         p.friendly = false; // `hostile = true` (the port's single flag)
@@ -153,6 +180,21 @@ pub fn bunny_step(p: &mut Projectile, rng: &mut dyn DropRng) {
         // adds the pool internals, no explicit dust draws exist here);
         // the ONE gore draws Next(61,64) + its kicks (g16's body seam).
         if p.ai[0] == 3.0 {
+            // `:28290-28305` — the dust bodies (the live path emits them here;
+            // the test path skips them).
+            if let (Some(dust), Some(ctx), Some(world)) =
+                (dust.as_deref_mut(), ctx, world)
+            {
+                crate::projectile_trail_dust::bunny_burst_dust(
+                    &crate::projectile_trail_dust::TrailSlot::of(p),
+                    rng,
+                    dust,
+                    ctx,
+                    world,
+                );
+            }
+            // `:28308` — the ONE gore draw + its kicks (kept here, the gore
+            // body is the gore lane's).
             let _ = rng.next_range(61, 64);
             gore_kicks(rng);
         }

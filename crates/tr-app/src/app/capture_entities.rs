@@ -187,6 +187,7 @@ pub(crate) fn draw_capture_entity_tail(
         for it in ents.items {
             it.draw(
                 r, cw.lookups, cw.light, cw.style, cw.anim_time, cw.mouse_text_color,
+                cw.ess_scale, cw.params.disco,
             );
         }
     });

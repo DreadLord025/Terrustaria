@@ -1145,6 +1145,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.anim_time,
                 );
             }
             FrontScreen::WorkshopImportWorlds(state) => {
@@ -1156,6 +1157,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.anim_time,
                 );
             }
             FrontScreen::WorkshopHub(state) => {
@@ -5734,6 +5736,8 @@ pub(crate) mod front_flow_tests {
             static_sheets: None,
             fonts_cache: None,
             font_atlas: None,
+            requested_tile_sheets: Default::default(),
+            requested_wall_sheets: Default::default(),
             world,
             lookups: assets::Lookups::default(),
             cloud_field,
@@ -5937,6 +5941,7 @@ pub(crate) mod front_flow_tests {
             last_mouse_interface: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
+            new_and_shiny: [false; crate::item::INV],
             ui_right_release_latch: true,
             ui_left_release: false,
             buff_alpha: [0.4; crate::buffs::MAX_BUFFS],

@@ -371,7 +371,25 @@ pub fn icon_name_list(flags: &WorldIconFlags) -> Vec<String> {
     list
 }
 
-/// The zenith glitch animation's state (`AWorldListItem.cs:15-19`) — the
+/// `GetIconElement` (`AWorldListItem.cs:171-185`): the atlas sheet name the
+/// cycling icon shows at `anim_time` (45 updates' worth of 60 Hz frames per
+/// step, the `UICyclingImage` clock). Zenith prepends `GetIcon`'s first icon
+/// (the animated sheet itself is not packed). K9-14.
+pub fn world_icon_sheet_name(flags: &WorldIconFlags, anim_time: f32) -> String {
+    let cycle = icon_name_list(flags);
+    let icons: Vec<String> = if flags.zenith {
+        let mut v = vec![first_icon_name(flags)];
+        v.extend(cycle.iter().cloned());
+        v
+    } else {
+        cycle
+    };
+    let frames = (anim_time.max(0.0) * 60.0) as usize;
+    let idx = if icons.is_empty() { 0 } else { (frames / 45) % icons.len() };
+    atlas_icon_name(&icons[idx]).to_string()
+}
+
+/// The zenith glitch animation's state (`AWorldListItem.cs:15-19`) - the
 /// `IconEverythingAnimated` 7x16 sheet's frame walk (`GetIconElement`,
 /// `:173-179`). The three `Main.rand` rolls are **injected** (`roll_next`):
 /// the element runs on `Main.rand` inside the UI update pass, an RNG stream
@@ -1019,22 +1037,11 @@ fn draw_card(
     );
 
     // Children, in append order (`:70/:102/:111/:144/:158/:160/:165/:174`).
-    // The 60x58 world icon (`AWorldListItem.cs:181-184`): K5-10 cycles the
-    // `GetIcons()` list (`UICyclingImage`, 45 updates/frame) — the first icon
-    // for a Zenith world (the animated sheet is not packed) then the seed
-    // variants, so the multi-seed worlds visibly alternate.
+    // The 60x58 world icon (`AWorldListItem.cs:181-184`): `GetIconElement`'s
+    // cycling icon at the frame clock. K5-10/K9-14.
+    let icon_name = world_icon_sheet_name(&flags, anim_time);
     let cycle = icon_name_list(&flags);
-    let icons: Vec<String> = if flags.zenith {
-        let mut v = vec![first_icon_name(&flags)];
-        v.extend(cycle.iter().cloned());
-        v
-    } else {
-        cycle.clone()
-    };
-    let frames = (anim_time.max(0.0) * 60.0) as usize;
-    let idx = if icons.is_empty() { 0 } else { (frames / 45) % icons.len() };
-    let icon_name = atlas_icon_name(&icons[idx]);
-    if let Some(sheet) = lookups.world_icons.get(icon_name) {
+    if let Some(sheet) = lookups.world_icons.get(&icon_name) {
         push_whole(r, lookups, sheet, c.icon, [1.0; 4]);
     } else if let Some(sheet) = lookups.ui_world_icon {
         // A missing variant (a stripped content pack) keeps the old plain icon.
@@ -1332,20 +1339,16 @@ pub fn full_seed_text(
     seeds_sum: i32,
     seed_text: &str,
 ) -> String {
-    let size = match world_size {
-        (4200, 1200) => 1, // `:126-129`
-        (6400, 1800) => 2, // `:130-133`
-        (8400, 2400) => 3, // `:134-137`
-        _ => 0,
-    };
-    let evil = if has_crimson {
-        2 // `:143-146` — crimson overwrites corruption
-    } else if has_corruption {
-        1
-    } else {
-        0
-    };
-    format!("{size}.{}.{evil}.{seeds_sum}.{seed_text}", game_mode as i32 + 1) // `:147`, `:154`
+    // A10-11: one canonical `GetFullSeedText` lives in `tr_core::seeds`; this
+    // parked wrapper feeds the pre-split sum back through the bitmask.
+    tr_core::seeds::full_seed_text(
+        world_size,
+        game_mode as i32,
+        has_corruption,
+        has_crimson,
+        tr_core::seeds::SeedFlags::from_sum(seeds_sum as u16),
+        seed_text,
+    )
 }
 
 /// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
@@ -1355,17 +1358,8 @@ pub fn full_seed_text(
 /// the masked bits.
 #[allow(dead_code)] // parked with the seed slot
 pub fn serialized_seeds_sum(flags: tr_core::seeds::SeedFlags) -> i32 {
-    use tr_core::seeds::SeedFlags as F;
-    const ALL: u16 = F::DRUNK
-        | F::NOT_THE_BEES
-        | F::FOR_THE_WORTHY
-        | F::TENTH_ANNIVERSARY
-        | F::DONT_STARVE
-        | F::REMIX
-        | F::NO_TRAPS
-        | F::ZENITH
-        | F::SKYBLOCK;
-    (flags.bits() & ALL) as i32
+    // A10-11: the canonical sum lives beside the full-seed-text builder.
+    tr_core::seeds::serialized_seeds_sum(flags)
 }
 
 #[cfg(test)]

@@ -129,6 +129,40 @@ impl DungeonColor {
     }
 }
 
+/// `WorldGen.cs:11443-11447` — the classic dungeon-column draw (the
+/// `research_A2-A3-A9` D-6 note): a left dungeon draws
+/// `Next(leftBeachEnd + dungeonBeachPadding, (int)(0.2 * maxTilesX))`, a
+/// right dungeon `Next((int)(0.8 * maxTilesX), rightBeachStart -
+/// dungeonBeachPadding)` with `dungeonBeachPadding = 50` (`GenVars.cs:452`).
+///
+/// The port's spans step still pins the deterministic rightmost column
+/// (`worldgen/biomes.rs:98`), so this is a pure, unwired helper: wiring it
+/// moves the classic dungeon column and requires re-pinning both world
+/// hashes (the A5/A6 `dungeonSide` lane). It exists so the formula is
+/// ported and tested rather than left as a prose note.
+#[allow(dead_code)]
+pub(crate) fn dungeon_location_draw(
+    side_left: bool,
+    width: i32,
+    left_beach_end: i32,
+    right_beach_start: i32,
+    r: &mut impl FnMut(i32, i32) -> i32,
+) -> i32 {
+    // `GenVars.dungeonBeachPadding` (`GenVars.cs:452`).
+    const DUNGEON_BEACH_PADDING: i32 = 50;
+    if side_left {
+        r(
+            left_beach_end + DUNGEON_BEACH_PADDING,
+            (width as f64 * 0.2) as i32,
+        )
+    } else {
+        r(
+            (width as f64 * 0.8) as i32,
+            right_beach_start - DUNGEON_BEACH_PADDING,
+        )
+    }
+}
+
 /// `MakeDungeon` :355-358's entrance-strength rolls (the entrance hall's
 /// width/height pairs), and :359-362's step count.
 pub struct DungeonSetup {
@@ -340,6 +374,12 @@ pub struct DungeonRoomRecord {
     pub inner: (i32, i32, i32, i32),
     /// `OuterBounds` hitbox `(left, top, right, bottom)`.
     pub outer: (i32, i32, i32, i32),
+    /// `settings.StyleData.Style` (`DungeonGenerationStyleData.Style`) — the
+    /// per-room style id the dual-dungeon furniture pass reads for its
+    /// `flag2 = style == 0` gate. The Legacy provider sets every room to
+    /// the style-0 wrapper (`LegacyDungeonLayoutProvider.cs:34-43`); the
+    /// dual provider's per-quad assignment is the crawler lane's.
+    pub style: u8,
 }
 
 /// One generated `LegacyDungeonHall` (`Halls/LegacyDungeonHall.cs:60-747`).
@@ -353,6 +393,9 @@ pub struct DungeonHallRecord {
     pub steps: i32,
     /// `Bounds` hitbox `(left, top, right, bottom)`.
     pub bounds: (i32, i32, i32, i32),
+    /// `settings.StyleData.Style` — the per-hall style id (see
+    /// [`DungeonRoomRecord::style`]).
+    pub style: u8,
 }
 
 /// `DungeonDoorData` (`DungeonDoorData.cs:5-24`) as built by
@@ -597,6 +640,9 @@ fn generate_room(
         strength: diameter,
         inner: inner.unwrap_or(fallback),
         outer: outer.unwrap_or(fallback),
+        // `LegacyDungeonLayoutProvider.cs:34-43` — every Legacy room is
+        // built with `StyleData = data.genVars.dungeonStyle` (style 0).
+        style: 0,
     }
 }
 
@@ -1079,6 +1125,8 @@ fn generate_hall(
             strength: width_saved,
             steps: steps_saved,
             bounds,
+            // `LegacyDungeonLayoutProvider.cs:34-43` — style-0 wrapper.
+            style: 0,
         },
         end,
     )
@@ -2137,6 +2185,13 @@ fn chandelier_style_for_colour(colour: DungeonColor) -> i32 {
 /// (un-precalculated) entrance-hall walk and the Dome/Tower entrance geometry
 /// are not ported — a Legacy entrance rides the same precalculated shaft to
 /// the surface anchor and every type uses the legacy tower carve.
+///
+/// D-6 (research `A2-A3-A9`): the dungeon column is the deterministic
+/// rightmost value from the spans step (`worldgen/biomes.rs:98`), while
+/// vanilla draws `Next(0.8w, rightBeachStart-50)` (`WorldGen.cs:11443-11447`).
+/// [`dungeon_location_draw`] ports the formula unwired; moving the draw is
+/// the A5/A6 `dungeonSide` lane and re-pins both world hashes, so this
+/// generator deliberately keeps the pinned column.
 pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut HallSeed) -> (i32, i32) {
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
@@ -2408,22 +2463,41 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             color.window_closed_glass_wall(),
             color.window_edge_wall(),
         );
-        let style_list = [style0];
+        // `DungeonCrawler.cs:111-128` — the dungeon's
+        // `dungeonGenerationStyles`: the single style-0 wrapper on a classic
+        // world; the dungeon-0 quad [Cavern, evil, Jungle, current] under
+        // `dualDungeons`. The quad is what makes the wall-keyed furniture
+        // substitution (`GetStyleForWall`) live on a dual world.
+        let style_quad: Vec<super::dungeon_room_content::RoomStyle> = if dual {
+            let evil = if world.crimson {
+                super::dungeon_room_content::CRIMSON
+            } else {
+                super::dungeon_room_content::CORRUPTION
+            };
+            vec![
+                super::dungeon_room_content::CAVERN,
+                evil,
+                super::dungeon_room_content::JUNGLE,
+                style0,
+            ]
+        } else {
+            vec![style0]
+        };
+        let style_list: &[super::dungeon_room_content::RoomStyle] = &style_quad;
         {
             let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
             bounds.set_bounds(fp.left, fp.top, fp.right, fp.bottom);
             let sets = [super::dungeon_room_content::DungeonTileSets::build(
-                &style_list,
-                false,
+                style_list, dual,
             )];
             let data = super::dungeon_room_content::BookshelfData {
                 bounds: &bounds,
                 wall_variants: styles.wall_variants,
                 shelf_styles: styles.shelf,
-                styles: &style_list,
+                styles: style_list,
                 sets: &sets,
                 current: 0,
-                dual: false,
+                dual,
                 footprint: &fp,
             };
             super::dungeon_room_content::bookshelves(world, r, &data);
@@ -2445,17 +2519,29 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         // `:497` — Traps.
         super::dungeon_features::place_traps(world, &fp_light, world.world_surface, 1.0, r);
         // `:499` — Ground furniture: the classic `GroundFurniture` pass
-        // (the `dungeon_room_content` selection + placement tail).
+        // (the `dungeon_room_content` selection + placement tail) and the
+        // `GroundFurniture_DualDungeons` arm on a dual world.
         {
             let inner = r.take_inner();
             let mut rng = super::noise::PassRng(inner);
-            super::dungeon_room_content::ground_furniture(
-                world,
-                &fp_light,
-                &style_list,
-                styles.wall_variants[0],
-                &mut rng,
-            );
+            if dual {
+                super::dungeon_room_content::ground_furniture_dual(
+                    world,
+                    &fp_light,
+                    &rooms,
+                    &halls,
+                    style_list,
+                    &mut rng,
+                );
+            } else {
+                super::dungeon_room_content::ground_furniture(
+                    world,
+                    &fp_light,
+                    style_list,
+                    styles.wall_variants[0],
+                    &mut rng,
+                );
+            }
             let inner = rng.0;
             r.restore_inner(inner);
         }
@@ -2466,7 +2552,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             super::dungeon_room_content::paintings(
                 world,
                 &fp_light,
-                &style_list,
+                style_list,
                 styles.wall_variants[0],
                 &mut rng,
             );
@@ -3209,6 +3295,28 @@ mod tests {
         assert!(!reversal_guard_accepts((0.0, 1.0), (0.0, -1.0)));
         assert!(reversal_guard_accepts((0.0, 1.0), (0.0, 1.0)));
         assert!(reversal_guard_accepts((0.2, -1.0), (0.0, 1.0)));
+    }
+
+    /// D-6: the classic dungeon-column draw formula, ported unwired
+    /// (`WorldGen.cs:11443-11447`; `dungeonBeachPadding = 50`,
+    /// `GenVars.cs:452`). The port still pins the rightmost column in the
+    /// spans step, so this only pins the formula.
+    #[test]
+    fn test_dungeon_a2_d6_location_draw_bands() {
+        let mut right_calls = Vec::new();
+        let right = dungeon_location_draw(false, 8400, 800, 7600, &mut |lo, hi| {
+            right_calls.push((lo, hi));
+            lo
+        });
+        assert_eq!(right_calls, vec![(6720, 7550)]);
+        assert_eq!(right, 6720);
+        let mut left_calls = Vec::new();
+        let left = dungeon_location_draw(true, 8400, 800, 7600, &mut |lo, hi| {
+            left_calls.push((lo, hi));
+            lo
+        });
+        assert_eq!(left_calls, vec![(850, 1680)]);
+        assert_eq!(left, 850);
     }
 
     /// D-3 witness: the LateDual style-0 arm removes a door bottom row on a

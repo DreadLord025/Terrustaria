@@ -18,10 +18,12 @@
 //! Dunes (WorldGen.cs:11517) — desert_dunes.rs, the dune carver
 //! ```
 //!
-//! Deviations (documented per the golden rule): the special-seed arms
-//! (`remixWorldGen`, `surfaceIsDesert`, `notTheBees`, `dualDungeons`,
-//! `skyblock`) have no port model and are skipped, so their branches and
-//! extra draws never run; the entrance gate's `tenthAnniversaryWorld` +
+//! Deviations (documented per the golden rule): the `remixWorldGen` and
+//! `surfaceIsDesert`/`noSurface` seed arms ARE modelled where the C# gates a
+//! draw or a tile write (`AddTileVariance`'s prop gate, A3-4; `PlaceSandColumn`'s
+//! liquid gate, A3-6); `notTheBees`, `dualDungeons` and `skyblock` have no port
+//! model and are skipped, so their branches and extra draws never run; the
+//! entrance gate's `tenthAnniversaryWorld` +
 //! `extraLiquid` halves ARE modelled (W4-g40 P2, `DesertBiome.cs:23` — the
 //! anniversary seed skips the entrance fraction draw entirely, extraLiquid
 //! draws it then skips); the C#'s per-tile `Tile.SmoothSlope` effect map (the
@@ -33,7 +35,8 @@
 //! `Main.tileSolid[484] = false` poke is a load-order detail the port's tile
 //! data does not model.
 
-use crate::framing::reframe_area;
+use crate::framing::{reframe_area, reframe_walls_area};
+use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER};
 use crate::tile_light::FastRandom;
 use crate::world::World;
@@ -47,6 +50,11 @@ use super::{TILE_HARDENED_SAND, TILE_SAND, TILE_SANDSTONE, TILE_STONE, WALL_SAND
 const TILE_DESERT_FOSSIL: u16 = 404;
 /// `TileID.AntlionLarva` (`TileID.cs:1599`) — the exposed-sandstone prop.
 const TILE_ANTLION: u16 = 485;
+/// `TileID.PalworldDigtoiseSleeping` (`TileID.cs:2131`) — the 1-in-30
+/// exposed-sandstone variant (`AddTileVariance`'s `type = 751, style = 0`,
+/// `DesertHive.cs:448-452`). No separate sheet is needed here: the pass only
+/// writes the ids/frames; the renderer draws whatever the atlas carries.
+const TILE_PALWORLD_DIGTOISE_SLEEPING: u16 = 751;
 /// `TileID.RollingCactus` (`TileID.cs:1597`).
 const TILE_ROLLING_CACTUS: u16 = 484;
 /// `TileID.Stalactite` (`TileID.cs:959`).
@@ -297,6 +305,12 @@ fn sand_mound_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
     desert2.y = desert.bottom();
     desert2.h = (desc.desert.bottom() - desert.bottom()).max(0);
     let surface = &desc.surface;
+    // `SandMound.cs:54` liquid gate: `!remixWorldGen && (!surfaceIsDesert ||
+    // !noSurface)`. The gate is constant for the pass, so hoist it out of the
+    // per-cell write (`A3-6`).
+    let clear_liquid = !world.seeds.contains(SeedFlags::REMIX)
+        && (!world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_DESERT)
+            || !world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE));
     let mut num = 0i32;
     let mut num2 = 0i32;
     for i in -5..desert.w + 5 {
@@ -325,22 +339,37 @@ fn sand_mound_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
                 j += 1;
             }
         }
-        place_sand_column(world, i + desert.x, num6, desert2.bottom() - num6);
+        place_sand_column(world, i + desert.x, num6, desert2.bottom() - num6, clear_liquid);
     }
 }
 
 /// `PlaceSandColumn` (`SandMound.cs:48-70`): sand from the column's top down to
-/// its bottom, the liquid zeroed (the non-remix arm) and the wall framed.
-fn place_sand_column(world: &mut World, start_x: i32, start_y: i32, height: i32) {
+/// its bottom, the liquid zeroed on the non-remix arm, and `WorldGen.SquareWallFrame`
+/// re-framing the wall of every cell (`:68`). `clear_liquid` carries the
+/// `!remix && (!surfaceIsDesert || !noSurface)` gate (`:54`, A3-6).
+fn place_sand_column(
+    world: &mut World,
+    start_x: i32,
+    start_y: i32,
+    height: i32,
+    clear_liquid: bool,
+) {
     let mut num = start_y + height - 1;
     while num >= start_y {
         if let Some(t) = world.tile_mut(start_x, num) {
-            t.liquid = 0;
+            if clear_liquid {
+                t.liquid = 0;
+            }
             t.kind = TILE_SAND;
             t.set_slope(0);
             t.flags &= !FLAG_HALF_BRICK;
             t.flags |= FLAG_ACTIVE;
         }
+        // `WorldGen.SquareWallFrame(startX, num2)` (`SandMound.cs:68`): the
+        // 3×3 `Framing.WallFrame` ring — `reframe_walls_area(.., radius 1,
+        // reset)` is exactly that ring (the centre re-rolls its variant, the
+        // eight neighbours reuse the stored one, `WorldGen.cs:80198-80209`).
+        reframe_walls_area(world, start_x, num, 1, true);
         num -= 1;
     }
 }
@@ -726,8 +755,17 @@ fn place_clusters_area(
 
 /// `AddTileVariance` (`DesertHive.cs:383-469`): the exposed sand hardens and
 /// the exposed sandstone grows props.
-fn add_tile_variance(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
+fn add_tile_variance(
+    world: &mut World,
+    desc: &DesertGeom,
+    rng: &mut Rng,
+    rock_layer: f64,
+) {
+    let remix = world.seeds.contains(SeedFlags::REMIX);
     // The first sweep (`:385-402`): sand with a non-solid tile below hardens.
+    // `WorldGen.SolidTile` (active + `tileSolid` − `tileSolidTop` − half-brick −
+    // slope, `WorldGen.cs:69957-69971` / `70111-70131`), not the bare
+    // `active()` (A3-5).
     for i in -20..desc.hive.w + 20 {
         for j in -20..desc.hive.h + 20 {
             let (x, y) = (i + desc.hive.x, j + desc.hive.y);
@@ -735,8 +773,8 @@ fn add_tile_variance(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
             if t.kind != TILE_SAND {
                 continue;
             }
-            let below1 = world.tile(x, y + 1).is_some_and(|t| t.active());
-            let below2 = world.tile(x, y + 2).is_some_and(|t| t.active());
+            let below1 = super::biome_detail::solid_tile(world, x, y + 1);
+            let below2 = super::biome_detail::solid_tile(world, x, y + 2);
             if !below1 || !below2 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.kind = TILE_HARDENED_SAND;
@@ -772,11 +810,24 @@ fn add_tile_variance(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
                     }
                 }
             }
+            // `if (remixWorldGen && (double)num4 > Main.rockLayer) continue;`
+            // (`:440-443`, A3-4): a remix world grows no props below the rock
+            // layer. `num4` is the world row (`l + Hive.Y`).
+            if remix && (y as f64) > rock_layer {
+                continue;
+            }
             if flag && rng.chance(20) {
-                // The Antlion Larva (or its 1-in-30 palworld variant — no port
-                // sheet, so the style roll stands alone).
-                let style = rng.range(0, 4);
-                place_tile(world, x, y - 1, TILE_ANTLION, style);
+                // `type = 485; style = Next(4); if (Next(30) == 0) { type =
+                // 751; style = 0; }` (`:444-453`, A3-4) — the `Next(30)` fires
+                // on every exposed-sandstone hit, so its seat in the stream
+                // matters even when it misses.
+                let mut kind = TILE_ANTLION;
+                let mut style = rng.range(0, 4);
+                if rng.chance(30) {
+                    kind = TILE_PALWORLD_DIGTOISE_SLEEPING;
+                    style = 0;
+                }
+                place_tile(world, x, y - 1, kind, style);
             } else if flag && rng.chance(5) {
                 place_tile(world, x, y - 1, TILE_ROLLING_CACTUS, 0);
             } else if (flag ^ flag2) && rng.chance(5) {
@@ -823,6 +874,11 @@ pub(crate) fn full_desert(
     let mut num = 0;
     let mut num2 = dungeon_side;
     let num3 = world.width / 2;
+    // `Main.rockLayer` (the `AddTileVariance` remix prop gate, `:440`). Read
+    // it off the World, not `gv.layers()` — the terrain step publishes
+    // `world.rock_layer` (`pipeline.rs:2438`) and the unit fixtures build a
+    // bare `GenVars` without the layer anchors.
+    let rock_layer = world.rock_layer;
     let mut x = num3 + (rng.range(0, num3) / 8 + num3 / 8) * -num2;
     let mut num4 = 0;
     let mut skip_check = false;
@@ -895,10 +951,15 @@ pub(crate) fn full_desert(
                     }
                 }
             }
-            if clusters.len() > 0 {
+            // `UpdateDesertHiveBounds` (`WorldGen.cs:10989-10998`) runs for
+            // EVERY `flag2` cell (`DesertHive.cs:366-369`), not only when the
+            // cluster list is non-empty (A3-10). `place_clusters_area` returns
+            // `(0,0,0,0)` only when no cell was marked (the accumulator's
+            // `i32::MAX` sentinel), so that quadruple — and nothing else — is
+            // the "no carve" case.
+            if (left, top, right, bottom) != (0, 0, 0, 0) {
                 gv.desert_hive_bounds = Some((left, top, right, bottom));
-                // `UpdateDesertHiveBounds` (`WorldGen.cs:10989-10998`): the
-                // carve's extent tightens the Reset High/Low pair (the
+                // The carve's extent tightens the Reset High/Low pair (the
                 // buried-chest desert arm's flag20 reads them, W4-d103
                 // pass 24). The port publishes the area's bounds once —
                 // the same min/max the per-cell walk accumulates.
@@ -906,7 +967,7 @@ pub(crate) fn full_desert(
                 gv.desert_hive_low = gv.desert_hive_low.max(bottom);
             }
             // `AddTileVariance` (`:44` via `DesertHive.Place`).
-            add_tile_variance(world, &desc, rng);
+            add_tile_variance(world, &desc, rng, rock_layer);
             cleanup_area(world, desc.hive);
             placed = true;
             break;
