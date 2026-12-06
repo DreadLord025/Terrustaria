@@ -788,6 +788,19 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_16",
         "Extra_17",
         "Extra_19",
+        // I7-10/I7-11/I7-12 — the King Slime's trapped ninja (`Ninja`,
+        // `Main.cs:22940-22959`), the Queen Slime's wing strip
+        // (`Extra_185`, `Main.cs:22481-22510`) and the Moon Lord arm
+        // chains/head connectors (`Extra_14/15/18/25/26/29`,
+        // `Main.cs:24706-24885`).
+        "Ninja",
+        "Extra_185",
+        "Extra_14",
+        "Extra_15",
+        "Extra_18",
+        "Extra_25",
+        "Extra_26",
+        "Extra_29",
         "Extra_7",
         "Extra_8",
         "Extra_9",
