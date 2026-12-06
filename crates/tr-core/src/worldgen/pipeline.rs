@@ -445,6 +445,14 @@ pub(crate) struct GenVars {
     /// pair carries the C# statics the skyblock arm writes (−1 sentinel).
     pub(crate) dungeon_x: i32,
     pub(crate) dungeon_y: i32,
+    /// `GenVars.CurrentDungeonGenVars.dungeonLocation` — the dungeon's column,
+    /// drawn once in `WorldGen.Reset` (`WorldGen.cs:11441-11448`:
+    /// `genRand.Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))` on the left /
+    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)` on the right). The
+    /// port fixes the dungeon to the Right, so this is the right-side draw.
+    /// D2: it replaces the old deterministic `plan_spans` formula so the
+    /// column is the vanilla Reset draw (the world hash shifts by design).
+    pub(crate) dungeon_location: i32,
     /// `GenVars.structures.AddProtectedStructure` (`WorldGen.cs:15243`):
     /// the Shimmer pass's 200×200 protected rect — the port's
     /// structure-map stand-in list (the `mini_biomes` `protected` idiom).
@@ -590,6 +598,7 @@ impl Default for GenVars {
             landmass_data: Vec::new(),
             world_spawn_has_been_randomized: false,
             dungeon_x: 0,
+            dungeon_location: 0,
             // `ResetGenerator` zeroes the pet-boulder counter
             // (`WorldGen.cs:8323`).
             island_house_slots: Vec::new(),
@@ -2451,20 +2460,22 @@ fn step_plan_biome_spans(
     // A1-1: the Reset stand-in (`reset_genvars`) draws the jungle origin on the
     // single Reset stream (`WorldGen.cs:11341-11376`, the Right-side arm, with
     // the remix/anniversary band widening); this step consumes it instead of
-    // re-drawing from word 0. `plan_spans`' `dungeon_x` keeps the port's fixed
-    // Right side.
+    // re-drawing from word 0. D2: the dungeon column is the Reset
+    // `dungeonLocation` draw (`WorldGen.cs:11441-11448`, `gv.dungeon_location`),
+    // not the old deterministic formula.
     let jungle_origin_x = gv.jungle_origin_x;
-    let (width, left_beach_end, right_beach_start) = {
+    let dungeon_location = gv.dungeon_location;
+    let (width, left_beach_end) = {
         let map = gv.map();
-        (world.width, map.left_beach_end, map.right_beach_start)
+        (world.width, map.left_beach_end)
     };
     let surface = gv.map().heights.clone();
     gv.spans = Some(biomes::plan_spans(
         width,
         &surface,
         left_beach_end,
-        right_beach_start,
         jungle_origin_x,
+        dungeon_location,
     ));
 }
 
@@ -3167,14 +3178,16 @@ fn step_dungeon(
 ) {
     // The faithful crawler (`DungeonCrawler.MakeDungeon` +
     // `LegacyDungeonLayoutProvider` + the hall/room walkers,
-    // `worldgen/dungeon.rs::generate_dungeon`). The hall seed rides the pass's
-    // own stream; the `rng → pass_rng("Dungeon")` shift is this phase's
-    // accepted world change. The layout start row is searched inside
+    // `worldgen/dungeon.rs::generate_dungeon`). D1: the crawler rides the
+    // Dungeon pass's own fresh `UnifiedRandom(worldSeed)` stream
+    // (`WorldGenerator.cs:497`) exactly as `DungeonCrawler.cs:342`
+    // `UnifiedRandom genRand = WorldGen.genRand` continues it — NOT a single
+    // `next_u32()`-seeded PRNG. The layout start row is searched inside
     // `generate_dungeon` (`WorldGen.cs:14769`: mid-crust + `Next(-200,200)`),
     // so the column surface row below is only the entrance/tower anchor.
     let dungeon_x = gv.spans().dungeon_x;
     let entrance_surface_row = gv.map().heights[dungeon_x as usize];
-    let mut hall = dungeon::HallSeed::new(streams.pass_rng().next_u32() as u64);
+    let mut hall = dungeon::HallSeed::from_pass(streams.pass_rng());
     let (entrance_x, entrance_y) =
         dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall);
     // W4-f45: the dungeon anchor the `.wld` flags block carries
@@ -5664,6 +5677,30 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     // left and the jungle-side extra 20 to the right (`:11194-11195`).
     gv.left_beach_end = reset_rng.range(300, 340) + 40;
     gv.right_beach_start = width - (reset_rng.range(300, 340) + 20);
+    // `WorldGen.cs:11441-11448` — the dungeon column draw, immediately after
+    // the beach anchors on the same Reset stream. The port keeps the dungeon
+    // on the Right (`DungeonSide.Right`), so the right arm runs:
+    // `genRand.Next((int)(maxTilesX*0.8), rightBeachStart - dungeonBeachPadding)`
+    // with `dungeonBeachPadding = 50` (`GenVars.cs:452`). D2: this replaces
+    // the old deterministic `plan_spans` formula, which never drew and so
+    // put the dungeon at a different column on every seed.
+    let right_lo = (width as f64 * 0.8) as i32;
+    let right_hi = gv.right_beach_start - 50;
+    if right_hi < right_lo {
+        // Sub-vanilla placeholder width (< 4200 — the smallest real world):
+        // the vanilla band inverts, and the port's `Next(lo, hi)` asserts on
+        // `lo > hi`. Keep the old deterministic column without drawing; a
+        // real world always takes the draw below.
+        gv.dungeon_location = right_hi.max(width / 2);
+    } else {
+        gv.dungeon_location = dither_snake::roll_dungeon_location(
+            &mut reset_rng,
+            width,
+            gv.left_beach_end,
+            gv.right_beach_start,
+            false,
+        );
+    }
     // The snow per-row arrays (`WorldGen.cs:11178-11179`: `new
     // int[Main.maxTilesY]`) — zero-filled until Generate Ice Biome (d101)
     // writes the spans.
@@ -7834,5 +7871,31 @@ mod tests {
             "the hull covers the clear anchor ({min_x}..={max_x})"
         );
         assert!(max_x < 800, "the skipped anchor builds nothing");
+    }
+
+    /// D2: the dungeon column is the vanilla Reset draw
+    /// (`WorldGen.cs:11441-11448`): on the fixed-Right port,
+    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)`. It must land in
+    /// that open band and be deterministic per seed (the old formula
+    /// `(right_beach_start - 50).max(width/2)` was not a draw at all).
+    #[test]
+    fn test_dungeon_d2_the_reset_draws_the_dungeon_location() {
+        let opts = GenOptions {
+            width: 4200,
+            height: 1200,
+            seed: 0x1234_5678,
+            ..Default::default()
+        };
+        let gv = reset_genvars(&StreamCore::new(opts.seed), &opts);
+        let lo = (opts.width as f64 * 0.8) as i32;
+        let hi = gv.right_beach_start - 50;
+        assert!(
+            gv.dungeon_location >= lo && gv.dungeon_location < hi,
+            "dungeonLocation {} in [{lo}, {hi})",
+            gv.dungeon_location
+        );
+        // Determinism: the same seed draws the same column.
+        let again = reset_genvars(&StreamCore::new(opts.seed), &opts);
+        assert_eq!(again.dungeon_location, gv.dungeon_location);
     }
 }

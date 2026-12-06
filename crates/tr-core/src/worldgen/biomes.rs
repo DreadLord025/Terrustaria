@@ -73,8 +73,8 @@ pub(crate) fn plan_spans(
     width: i32,
     surface: &[i32],
     left_beach_end: i32,
-    right_beach_start: i32,
     jungle_origin_x: i32,
+    dungeon_location: i32,
 ) -> BiomeSpans {
     // The faithful jungle band: `JunglePass` (`JunglePass.cs:24-62`) spreads
     // the mud around `jungleOriginX` — the blob walk drifts at most
@@ -94,8 +94,11 @@ pub(crate) fn plan_spans(
         .min(width - 60)
         .max(jungle_start + 40);
     // The dungeon digs at the snow side (`DungeonCrawler`'s entrance spawns
-    // at the far edge opposite the jungle).
-    let dungeon_x = (right_beach_start - 50).max(width / 2);
+    // at the far edge opposite the jungle). D2: the column is the vanilla
+    // Reset draw (`WorldGen.cs:11441-11448`, stored in
+    // `GenVars.dungeon_location`), not a deterministic formula — the caller
+    // passes it in; this span only carries it to the shape-level consumers.
+    let dungeon_x = dungeon_location;
     let _ = surface;
     BiomeSpans {
         jungle_start,
