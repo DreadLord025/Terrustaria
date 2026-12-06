@@ -3459,3 +3459,13 @@ crates/tr-app/src/app/loop.rs|fn backbuffer_height|L3-17 - the even height mask 
 crates/tr-app/src/chat.rs|pub fn delete_last_token|L3-20 - whole-tag backspace for [i:]/[g:] chat markup (Main.cs:20108-20112)
 crates/tr-app/src/app/loop.rs|self.crafting_open && self.inventory_open|L3-14 - the rebound cInv key runs ToggleInv's NewCraftingUI.Visible close (Player.cs:5025-5028)
 crates/tr-app/src/world_sim/editing.rs|stealth_hit_reset|L6-13 - the Psycho Knife 3106 landed-hit stealth reset + unconditional 84 decision (Player.cs:44469-44476)
+crates/tr-app/src/world_sim/npcs.rs|app.spawn_no_cycle = true;|I5-8 - every normal NPC death sets the noSpawnCycle latch (NPC.cs:78137) so SpawnNPC burns one attempt (:80171-80175), matching the C# death/despawn writers
+crates/tr-app/src/world_sim/npcs.rs|let x_mas = app.world.xmas;|I5-9 - the town-arrival season read is the load/dawn-resolved World.xmas (Main.checkXMas, Main.cs:13118-13139/65390), not a second UTC SystemTime sample
+crates/tr-app/src/npc_ai_town.rs|downed_empress: world.downed_empress_of_light|I6-6/I8-11 - the town stat ladder feeds World.downedEmpressOfLight (NPC.cs:53108-53113: num3*0.985, num2+0.15, defense+8)
+crates/tr-app/src/npc_ai_plantera_anchor.rs|unwrap_or((f32::NAN, f32::NAN))|I6-7 - zero live hooks reproduce the C# division by zero (NPC.cs:31761-31762): NaN anchor freezes the leash instead of the boss-centre fallback
+crates/tr-app/src/npc.rs|critter_danger|I6-9 - the sim pre-pass stamps the nearest-hostile side and critter_ai runs the flag17 flee arm (NPC.cs:53461-53569/53552-53618)
+crates/tr-app/src/world_sim/npcs.rs|flags.party_up = crate::world_events::party_is_up|I8-9 - the town env feeds BirthdayParty.PartyIsUp (NPC.cs:55289) from world_events.party_is_up
+crates/tr-app/src/npc_ai_town.rs|master_mode: world.game_mode == 2|I8-10 - the town env feeds Main.masterMode (defense +20, NPC.cs:53000-53006) from World::game_mode; storming/x_mas feed from app.wind.storming and World::xmas
+crates/tr-app/src/town_arrival.rs|priority_before_check|I8-19 - the 7200-check snapshots the pre-check prioritizedTownNPCType and the weather homeless arm gates SpawnHomelessNPC on it (Main.cs:65043-65062 before :65153)
+crates/tr-app/src/town_rehome.rs|I8-21|I8-21 - the relocation arm no longer calls TownManager.SetRoom (WorldGen.cs:5453-5463 has no SetRoom; SP SendData is a no-op)
+crates/tr-app/src/app/net_npc_sync.rs|NpcSend::TownHome|I8-22 - host arrival room sync already rides the UpdateNPC home-change tail (net_npc_sync TownHome -> netglue NpcHouse); verified, no code change

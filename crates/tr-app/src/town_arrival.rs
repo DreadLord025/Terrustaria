@@ -90,6 +90,17 @@ pub(crate) struct ArrivalState {
     pub(crate) check_for_spawns: i32,
     /// `WorldGen.prioritizedTownNPCType`, as a kind.
     pub(crate) prioritized: Option<NpcKind>,
+    /// I8-19 — the `prioritized` value the 7200-check saw BEFORE it
+    /// rewrote the slot. In the C# the homeless block runs earlier in
+    /// `Main.UpdateTime` (`Main.cs:65043-65062` vs `:65153`), so it gates
+    /// on the PRE-check value; the port's phases run the check first.
+    /// `update_time_spawn_town_npcs` snapshots it on the check tick and
+    /// the weather homeless arm swaps it in for the duration of
+    /// `SpawnHomelessNPC`.
+    pub(crate) priority_before_check: Option<NpcKind>,
+    /// True on the tick the 7200-check body ran (so the homeless arm knows
+    /// whether `priority_before_check` is this tick's snapshot).
+    pub(crate) check_ran: bool,
     /// `Main.townNPCCanSpawn`, indexed by [`LADDER`] position so the table
     /// stays checkable in the ladder's order (`NpcKind` has no stable index).
     pub(crate) can_spawn: [bool; LADDER.len()],
@@ -106,6 +117,8 @@ impl ArrivalState {
         Self {
             check_for_spawns: 0,
             prioritized: None,
+            priority_before_check: None,
+            check_ran: false,
             can_spawn: [false; LADDER.len()],
         }
     }
@@ -416,6 +429,7 @@ pub(crate) fn update_time_spawn_town_npcs(
     // rate-0 skip and the tick gate: `checkForSpawns < 7200 /
     // worldUpdateRate` (W4-d119 phase 2b — the landed core folded the rate
     // to 1; the journey time-rate slider / all-asleep x5 now divide it).
+    state.check_ran = false;
     if ctx.world_update_rate <= 0 {
         return None;
     }
@@ -424,6 +438,11 @@ pub(crate) fn update_time_spawn_town_npcs(
         return None;
     }
     state.check_for_spawns = 0;
+    // I8-19 — the C# homeless block runs before this check, so it gates
+    // on the PRE-check `prioritizedTownNPCType`. Snapshot it for the
+    // weather arm (the port's phase order runs `npcs` before `weather`).
+    state.priority_before_check = state.prioritized;
+    state.check_ran = true;
 
     let count = resident_counts(npcs);
     state.can_spawn = [false; LADDER.len()];
