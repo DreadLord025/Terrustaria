@@ -129,9 +129,9 @@ pub fn angler_quest_swap(gates: &QuestGates, rng: &mut UnifiedRandom) -> u16 {
         }
         // `:3825-3899`: the no-surface world's exclusions.
         if !gates.has_world_surface {
-            const NO_SURFACE: [u16; 21] = [
+            const NO_SURFACE: [u16; 18] = [
                 2476, 2479, 2480, 2452, 2453, 2481, 2483, 2456, 2458, 2459, 2461, 2467, 2468, 2487,
-                2488, 2470, 2473, 2474, 2494, 2498, 4394,
+                2488, 2470, 2473, 2474,
             ];
             if NO_SURFACE.contains(&item) {
                 reject = true;
@@ -490,6 +490,31 @@ mod tests {
             }
         }
         assert!(saw, "hardmode reaches 2454");
+    }
+
+    /// I10-4 — the no-surface exclusions are the C# 18 ids (`Main.cs:3825-
+    /// 3899`); 4394 is a valid pool row and must remain reachable.
+    #[test]
+    fn i10_4_the_no_surface_list_keeps_the_legendary_4394() {
+        let gates = QuestGates {
+            hard_mode: false,
+            crimson: false,
+            downed_boss1: false,
+            downed_boss2: false,
+            downed_boss3: false,
+            downed_slime_king: false,
+            downed_queen_bee: false,
+            has_world_surface: false,
+        };
+        let mut rng = UnifiedRandom::new(7);
+        let mut saw = false;
+        for _ in 0..50_000 {
+            if QUEST_POOL[angler_quest_swap(&gates, &mut rng) as usize] == 4394 {
+                saw = true;
+                break;
+            }
+        }
+        assert!(saw, "4394 is not in the no-surface list");
     }
 
     /// The roll is deterministic for a seed and the classic default has no

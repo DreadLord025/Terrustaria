@@ -3469,3 +3469,16 @@ crates/tr-app/src/npc_ai_town.rs|master_mode: world.game_mode == 2|I8-10 - the t
 crates/tr-app/src/town_arrival.rs|priority_before_check|I8-19 - the 7200-check snapshots the pre-check prioritizedTownNPCType and the weather homeless arm gates SpawnHomelessNPC on it (Main.cs:65043-65062 before :65153)
 crates/tr-app/src/town_rehome.rs|I8-21|I8-21 - the relocation arm no longer calls TownManager.SetRoom (WorldGen.cs:5453-5463 has no SetRoom; SP SendData is a no-op)
 crates/tr-app/src/app/net_npc_sync.rs|NpcSend::TownHome|I8-22 - host arrival room sync already rides the UpdateNPC home-change tail (net_npc_sync TownHome -> netglue NpcHouse); verified, no code change
+crates/tr-app/src/world_sim/lunar.rs|fn i9_10_the_slot_test_refuses_the_four_player_los_probes|I9-10 - tower_slot_clear adds the four PlayerLOS probes (WorldGen.cs:86665) and the trigger takes the roster
+crates/tr-app/src/world_sim/lunar.rs|fn i9_11_only_the_core_holds_the_doom_not_the_limbs|I9-11 - only MoonLordCore (398) sets the doom-holding flag (WorldGen.cs:86710-86712)
+crates/tr-app/src/world_sim/npcs.rs|fn invasion_warning|I9-12 - the invasion warnings read Lang.misc[0..7/24..27/41/42] in BossOrEvent; martian west/east are Empty
+crates/tr-app/src/world_sim/clock.rs|fn should_normal_events_be_able_to_start|I9-17 - stopEvents gates the dusk and dawn rolls (Main.cs:65063,65238-65241,65416-65419)
+crates/tr-app/src/world_sim/clock.rs|fn i9_20_the_victory_season_flips_broadcast|I9-20 - the four Misc.*Victory* rows broadcast on force*ForToday flips (Main.cs:10901-10937)
+crates/tr-app/src/world_sim/npcs.rs|DD2Event.cs:203-205|I9-22 - update_dd2_event stops the invasion when no 548 crystal is active
+crates/tr-app/src/npc_ai_pillar.rs|let spawn_x = npc.x + (-w * 0.33)|I9-23 - the SolarGoop spawn drops the spurious w*0.5 term (NPC.cs:39376)
+crates/tr-app/src/world_sim/npcs.rs|ViolentlySpawnNerdySlime|I9-25 - the first King Slime kill spawns the blue Nerdy Slime with velocity (NPC.cs:79411-79415,79516-79529)
+crates/tr-app/src/world_events.rs|fn clear_unbreakable_walls_with_paint_up_to|I9-28 - dualDungeons first clears repaint wall 350 by tier (NPC.cs:78794-78827, WorldGen.cs:31744-31771)
+crates/tr-app/src/world_events.rs|set_credits_roll_remaining_time|I9-29 - the first Moon Lord clear starts the 28800-tick credits roll (NPC.cs:78776-78779)
+crates/tr-app/src/angler.rs|const NO_SURFACE: [u16; 18]|I10-4 - the no-surface exclusions are the C# 18 ids; 4394 stays reachable (Main.cs:3825-3899)
+crates/tr-app/src/ui/journey.rs|fn time_rate_cache_from_rate|I10-5 - the Journey sliders derive their fill from the live saved powers (CreativePowers.cs:969-975,1162-1171)
+crates/tr-app/src/achievements.rs|fn do_classic_title_screen_achievement|I10-6 - the VEHICULAR/PURIFY/GOING_OLDSCHOOL completion seams exist (AchievementsHelper.cs:325-327,376-377,382-385)

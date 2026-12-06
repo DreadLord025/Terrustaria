@@ -1987,7 +1987,7 @@ pub fn draw(
             // `RefreshElementsOrder` (`UICreativePowersMenu.cs:432-435`):
             // the difficulty slider (option 5) appends its slider element.
             if m.category == 5 {
-                draw_difficulty_slider(r, lookups, &l, m, powers.difficulty_strength(), mouse);
+                draw_difficulty_slider(r, lookups, &l, powers.difficulty_strength(), mouse);
                 // The slider's hover text (`UpdateSliderColorAndShowMultiplier
                 // MouseOver`, `CreativePowers.cs:1142-1149`): "x" + strength F2.
                 let bar = slider_bar(difficulty_slider_panel(&l));
@@ -2160,6 +2160,26 @@ pub fn time_rate_from_cache(v: f32) -> f32 {
     (1.0 + v * 23.0).round_ties_even()
 }
 
+/// The inverse of [`time_rate_from_cache`] (`CreativePowers.cs:969-975`'s
+/// `ModifyTimeRate.Save`/`UpdateInfoFromSliderValueCache` pair): the wire
+/// cache whose `UpdateInfoFromSliderValueCache` reads back as `rate`.
+pub fn time_rate_cache_from_rate(rate: f32) -> f32 {
+    ((rate - 1.0) / 23.0).clamp(0.0, 1.0)
+}
+
+/// The inverse of `difficulty_strength_from_cache` (`CreativePowers.cs:
+/// 1162-1171`'s `DifficultySliderPower.Load`): the canonical cache whose
+/// forward two-segment remap quantises to `strength`. Mirrors the private
+/// `tr-core` helper (`wld/sections/creative_powers.rs`).
+pub fn difficulty_cache_from_strength(strength: f32) -> f32 {
+    let cache = if strength <= 1.0 {
+        0.33 * ((strength - 0.5) / 0.5).clamp(0.0, 1.0)
+    } else {
+        0.33 + 0.67 * ((strength - 1.0) / 2.0).clamp(0.0, 1.0)
+    };
+    cache.clamp(0.0, 1.0)
+}
+
 /// The x24/x12/x1 labels' rects (`ProvideSlider`, `:893-922`): HAlign 1,
 /// VAlign 0/0.5/1 in the panel's inner rect; the hit boxes are the measured
 /// text (the draw pass measures; the click path uses the same fallback).
@@ -2253,11 +2273,11 @@ fn draw_time_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
-    m: &JourneyMenu,
+    cache: f32,
     mouse: Vec2,
 ) {
     let panel = time_slider_panel(l);
-    draw_slider_chrome(r, lookups, panel, m.time_rate_cache, [255, 69, 0, 255], [100, 149, 237, 255]);
+    draw_slider_chrome(r, lookups, panel, cache, [255, 69, 0, 255], [100, 149, 237, 255]);
     // The labels.
     let labels = ["x24", "x12", "x1"];
     let sizes: [[f32; 2]; 3] = std::array::from_fn(|i| {
@@ -2436,7 +2456,6 @@ fn draw_difficulty_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
-    m: &JourneyMenu,
     strength: f32,
     mouse: Vec2,
 ) {
@@ -2446,7 +2465,7 @@ fn draw_difficulty_slider(
     } else {
         [255, 255, 255, 255]
     };
-    draw_slider_chrome(r, lookups, panel, m.difficulty_cache, [0, 0, 0, 255], filled);
+    draw_slider_chrome(r, lookups, panel, difficulty_cache_from_strength(strength), [0, 0, 0, 255], filled);
     // The indication icons (`AddIndication`, `:1073-1094`): the world-
     // creation difficulty sheets, top to bottom Master/Expert/Normal/
     // Journey — the `wc_difficulty_icons` table is Creative/Normal/Expert/
@@ -2507,12 +2526,17 @@ fn draw_time_strip(
         }
     }
     if m.time_sub == 1 {
-        draw_time_slider(r, lookups, l, m, mouse);
+        // I10-5: read the LIVE saved power value (`ModifyTimeRate.Load`'s
+        // `UpdateInfoFromSliderValueCache`, `CreativePowers.cs:969-975`)
+        // through the inverse cache instead of the UI-only drag cache, so a
+        // loaded x12/x2 world shows the right slider before the first drag.
+        let cache = time_rate_cache_from_rate(powers.slider(crate::creative::PowerId::TimeRate));
+        draw_time_slider(r, lookups, l, cache, mouse);
         // The rate bar's hover text (`UpdateSliderAndShowMultiplierMouseOver`,
         // `CreativePowers.cs:991-998`): "x" + TargetTimeRate.
         let bar = slider_bar(time_slider_panel(l));
         if in_rect(mouse, slider_hit_rect(bar)) {
-            let text = format!("x{}", time_rate_from_cache(m.time_rate_cache) as i32);
+            let text = format!("x{}", time_rate_from_cache(cache) as i32);
             super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
         }
@@ -2972,6 +2996,24 @@ mod tests {
         assert_eq!(slider_value_at(bar, f[1] + f[3]), 0.0);
         assert_eq!(slider_value_at(bar, f[1]), 1.0);
         assert!((slider_value_at(bar, f[1] + f[3] * 0.5) - 0.5).abs() < 1e-6);
+    }
+
+    /// I10-5 — the load-time inverses round-trip the C# slider payloads
+    /// (`CreativePowers.cs:969-975`, `:1162-1171`).
+    #[test]
+    fn i10_5_the_slider_cache_inverses_round_trip() {
+        for rate in [1.0, 2.0, 7.0, 12.0, 24.0] {
+            let cache = time_rate_cache_from_rate(rate);
+            assert_eq!(time_rate_from_cache(cache), rate, "rate {rate}");
+        }
+        for strength in [0.5, 0.75, 1.0, 1.5, 2.0, 3.0] {
+            let cache = difficulty_cache_from_strength(strength);
+            assert!(
+                (crate::creative::difficulty_strength_from_cache(cache) - strength).abs()
+                    < 1e-6,
+                "strength {strength}"
+            );
+        }
     }
 
     #[test]
