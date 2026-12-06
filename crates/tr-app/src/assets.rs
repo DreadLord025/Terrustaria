@@ -3730,6 +3730,11 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_314", // 628 RainbowMossBrick (disco)
     "Glow_341", // 692 RainbowMossBlock (disco)
     "Glow_326", // 633 AshGrass
+    // The ash tree's canopy/branch glow masks (`DrawTrees`, `TileDrawing.cs:
+    // 8150-8153` top, `:8198-8201`/`:8246-8249` branches), `TextureAssets.
+    // GlowMask[316]`/`[317]`.
+    "Glow_316", // 634 AshTree canopy
+    "Glow_317", // 634 AshTree branches
     "Glow_348", // 659 ShimmerBlock
     "Glow_349", // 667 ShimmerBrick
     "Glow_359", // 708 Shimmerfall

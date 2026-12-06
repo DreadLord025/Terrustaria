@@ -415,7 +415,14 @@ pub(crate) fn draw_tree_foliage(
                 else {
                     continue;
                 };
-                let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
+                // `TileDrawing.cs:8144-8148`: `Lighting.GetColor` unless the
+                // marker is a fullbright block (echo/fullbright coatings), which
+                // draws the canopy in `Color.White`.
+                let c = if t.fullbright_block() {
+                    [1.0; 3]
+                } else {
+                    style.shade(light.get(tx, ty), tx, ty, anim_time)
+                };
                 let color = [c[0], c[1], c[2], 1.0];
                 // `bool flag = tile.wall > 0` (`TileDrawing.cs:8073`).
                 let cycle = if t.wall > 0 {
@@ -456,7 +463,13 @@ pub(crate) fn draw_tree_foliage(
             if lookups.foliage.get(f.style).is_none_or(|s| s.is_none()) {
                 continue;
             }
-            let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
+            // `TileDrawing.cs:8144-8148`/`:8192-8196`/`:8240-8244`: fullbright
+            // markers draw the top/branch in `Color.White`, not map light.
+            let c = if t.fullbright_block() {
+                [1.0; 3]
+            } else {
+                style.shade(light.get(tx, ty), tx, ty, anim_time)
+            };
             let color = [c[0], c[1], c[2], 1.0];
             let px = tx as f32 * TILE_PX;
             let py = ty as f32 * TILE_PX;
@@ -486,6 +499,24 @@ pub(crate) fn draw_tree_foliage(
                             [f.top_w * 0.5, f.top_h],
                         );
                         quads += 1;
+                        // `TileDrawing.cs:8150-8153`: type 634 (ash) draws its
+                        // canopy glow mask (`TextureAssets.GlowMask[316]`) with
+                        // the same transform at `Color.White`.
+                        if t.kind == 634 {
+                            if let Some(g) =
+                                lookups.glow_uv("Glow_316", sx, 0, f.top_w as u32, f.top_h as u32)
+                            {
+                                r.push_sprite_origin_rot(
+                                    pos,
+                                    [f.top_w, f.top_h],
+                                    g,
+                                    [1.0; 4],
+                                    rot,
+                                    [f.top_w * 0.5, f.top_h],
+                                );
+                                quads += 1;
+                            }
+                        }
                         // `EmitTreeLeaves(x, y, x, floorY3)` — the top's grass
                         // column is its own (`TileDrawing.cs:8114-8121`).
                         emit_tree_leaves(
@@ -508,6 +539,23 @@ pub(crate) fn draw_tree_foliage(
                         let (pos, rot) = branch_placement(part, px, py, cycle);
                         r.push_sprite_origin_rot(pos, [40.0, 40.0], uv, color, rot, [40.0, 24.0]);
                         quads += 1;
+                        // `TileDrawing.cs:8198-8201`: the ash branch's glow mask
+                        // (`GlowMask[317]`, left half of the 80x42 sheet).
+                        if t.kind == 634 {
+                            if let Some(g) =
+                                lookups.glow_uv("Glow_317", 0, f.frame as i32 * 42, 40, 40)
+                            {
+                                r.push_sprite_origin_rot(
+                                    pos,
+                                    [40.0, 40.0],
+                                    g,
+                                    [1.0; 4],
+                                    rot,
+                                    [40.0, 24.0],
+                                );
+                                quads += 1;
+                            }
+                        }
                         // `EmitTreeLeaves(x, y, x + 1, floorY2)` — the grass
                         // column is the trunk to the right
                         // (`TileDrawing.cs:8159-8166`).
@@ -530,6 +578,23 @@ pub(crate) fn draw_tree_foliage(
                         let (pos, rot) = branch_placement(part, px, py, cycle);
                         r.push_sprite_origin_rot(pos, [40.0, 40.0], uv, color, rot, [0.0, 30.0]);
                         quads += 1;
+                        // `TileDrawing.cs:8246-8249`: the ash branch's glow mask
+                        // (`GlowMask[317]`, right half of the 80x42 sheet).
+                        if t.kind == 634 {
+                            if let Some(g) =
+                                lookups.glow_uv("Glow_317", 42, f.frame as i32 * 42, 40, 40)
+                            {
+                                r.push_sprite_origin_rot(
+                                    pos,
+                                    [40.0, 40.0],
+                                    g,
+                                    [1.0; 4],
+                                    rot,
+                                    [0.0, 30.0],
+                                );
+                                quads += 1;
+                            }
+                        }
                         // `EmitTreeLeaves(x, y, x - 1, floorY)` — the trunk to
                         // the left (`TileDrawing.cs:8207-8214`).
                         emit_tree_leaves(

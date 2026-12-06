@@ -3536,3 +3536,4 @@ crates/tr-core/src/spread.rs|while (flag2)|W5-CORE-SPREAD - the infection loops 
 crates/tr-core/src/framing.rs|fn clear_inactive_tile_frame|W5-CORE-SPREAD - TileFrame five-tile edge + inactive ClearBlockPaintAndCoating/slope in reframe_area/section_tile_frame (WorldGen.cs:81330-81343)
 crates/tr-core/src/framing.rs|.get(other as usize)|W5-CORE-SPREAD - WillItBlend gemspark lookup bound guard (Framing.cs:190)
 crates/tr-core/src/edit/place.rs|if num == 81 {|W5-CORE-SPREAD - the legacy PlaceTile coral (81), IsADripTile and liquid-refusal gates (WorldGen.cs:59431-59472)
+crates/tr-app/src/render/foliage.rs|if t.fullbright_block()|w5-render-p2 - tree tops/branches/palms draw Color.White on a fullbright marker and ash (634) pushes GlowMask[316]/[317] (TileDrawing.cs:8144-8153, 8192-8201, 8240-8249, 8293-8296)
