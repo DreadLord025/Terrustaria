@@ -3717,3 +3717,8 @@ crates/tr-core/src/edit/kill.rs|fn check_bamboo|ED-08 - the TileFrameImportant a
 crates/tr-core/src/edit/kill.rs|pub struct CellKillEvent|ED-09 - nested KillTile cells carry kind/frames so the app resolves their own KillTile_DropItems (WorldGen.cs:63860-63864)
 crates/tr-app/src/world_sim/editing.rs|fn kill_tile_drop_bait|ED-10 - KillTile_DropBait spawns the grass/pile critters on the break stream before the item drops (WorldGen.cs:66263-66425)
 crates/tr-core/src/edit/kill.rs|pub fn check_tile_breakability|ED-11 - the KillTile gate is CheckTileBreakability (0 break / 1 fail tick / 2 refusal, WorldGen.cs:62377-62461) and the fail conversions (WorldGen.cs:63709-63736)
+crates/tr-core/src/edit.rs|(num6 + rng.next_range(0, 3) * 18) as i16|ED-12 - CloseDoor draws genRand.Next(3) per hinge row for the closed-door frame variant (WorldGen.cs:31886)
+crates/tr-core/src/edit.rs|t.set_paint(paint);|ED-13 - OpenDoor writes the full BlockColorAndCoating (paint + Glow/Echo) onto both columns (WorldGen.cs:37678-37748, Tile.cs:874-903)
+crates/tr-app/src/world_sim/editing/block_swap.rs|fn play_kill_sounds|ED-14 - the ReplaceTile kill-effects play through the faithful KillTile_PlaySounds dispatcher with the active stream (WorldGen.cs:66427-66448)
+crates/tr-app/src/world_sim/editing/block_swap.rs|stream(crate::app::RngKey::UpdatePlayers)|ED-15 - attempt_fossil_shattering rolls on the active Main.rand (UpdatePlayers) stream, not frame_rng (WorldGen.cs:4445, 63484-63515)
+crates/tr-app/src/world_sim/editing/block_swap.rs|let staff_bonus = super::staff_of_regrowth|ED-16 - ReplaceTile drops read the player staffOfRegrowthBonus instead of a hard-coded false (WorldGen.cs:65686)

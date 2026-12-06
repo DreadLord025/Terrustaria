@@ -465,12 +465,22 @@ pub(crate) fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_
                 .world
                 .tile(k, l)
                 .is_some_and(|t| t.active() && t.kind == 404);
-            if (k != x || l != y) && is_fossil && app.world.frame_rng.next_max(max_value) == 0 {
-                // `KillTile(k, l, fail: false, effectOnly: false, noItem:
-                // true)` — the cascade runs, the drops suppress. The
-                // sound/dust the kill plays ride the break_tile seam
-                // minus the loot (the noItem flag).
-                super::break_tile_no_item(app, k, l);
+            // C# short-circuits the `genRand.Next(maxValue)` draw behind the
+            // fossil test, and `WorldGen.genRand` is `Main.rand` (the active
+            // `UpdatePlayers` stream of the break, `Main.cs:17754`) — NOT the
+            // variant-reset `frame_rng` (ED-15).
+            if (k != x || l != y) && is_fossil {
+                let roll = app
+                    .rngs
+                    .stream(crate::app::RngKey::UpdatePlayers)
+                    .next_max(max_value);
+                if roll == 0 {
+                    // `KillTile(k, l, fail: false, effectOnly: false,
+                    // noItem: true)` — the cascade runs, the drops suppress.
+                    // The sound/dust the kill plays ride the break_tile seam
+                    // minus the loot (the noItem flag).
+                    super::break_tile_no_item(app, k, l);
+                }
             }
         }
     }
@@ -495,6 +505,27 @@ fn solid_tile_probe(world: &World, x: i32, y: i32) -> bool {
             && !t.half_brick()
             && t.slope() == 0
     })
+}
+
+/// One `KillTile_PlaySounds` call through the faithful per-case dispatcher
+/// (W4-d79, the `break_tile` seam): the audio facade's `GetRandomPitch`
+/// `NextFloat` and the case draws ride the active `UpdatePlayers` stream
+/// instead of the pinned `kill_cue`/`play_at` pair (ED-14). Used by every
+/// `ReplaceTile` kill-effect surface (`:39880` fail tick, `:62575` success,
+/// the natural-extras `:62655` kills) — the C# all call the same table.
+fn play_kill_sounds(app: &mut App, kind: u16, frame_x: i16, fail: bool, px: f32, py: f32) {
+    let sounds = edit::kill_tile_sound(kind, frame_x, fail);
+    for cue in [sounds.primary, sounds.extra, sounds.shatter]
+        .into_iter()
+        .flatten()
+    {
+        app.audio.play_kill_cue(
+            cue,
+            px,
+            py,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
+    }
 }
 
 /// `Player.PlaceThing_TryReplacingTiles` (`Player.cs:39841-39913`).
@@ -577,17 +608,8 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     let total = app.hit_replace.add_damage(buffer, damage, true);
     if total < 100 {
         // `:39875-39879` — the fail dust is the recorded visual skip
-        // (the module header); the sound plays.
-        let sounds = edit::kill_tile_sound(tile.kind, tile.frame_x, true);
-        for cue in [sounds.primary, sounds.extra, sounds.shatter]
-            .into_iter()
-            .flatten()
-        {
-            if let Some((name, volume)) = super::kill_cue(cue) {
-                app.audio
-                    .play_at(name, tx as f32 * 16.0, ty as f32 * 16.0, volume);
-            }
-        }
+        // (the module header); the sound plays (ED-14 faithful path).
+        play_kill_sounds(app, tile.kind, tile.frame_x, true, tx as f32 * 16.0, ty as f32 * 16.0);
         // `:39886-39887` — `ApplyItemTime(bestPickaxe, pickSpeed)` +
         // `SetItemAnimation(bestPickaxe.useTime, pickSpeed)` — the SAME
         // scaled useTime for both (the C# passes `bestPickaxe.useTime` to
@@ -629,17 +651,8 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     };
     // `:62570-62574` — the success dust is the recorded visual skip (the
     // module header).
-    // `:62575` — the sounds.
-    let sounds = edit::kill_tile_sound(old.kind, old.frame_x, false);
-    for cue in [sounds.primary, sounds.extra, sounds.shatter]
-        .into_iter()
-        .flatten()
-    {
-        if let Some((name, volume)) = super::kill_cue(cue) {
-            app.audio
-                .play_at(name, ax as f32 * 16.0, ay as f32 * 16.0, volume);
-        }
-    }
+    // `:62575` — the sounds (ED-14: the faithful per-case path).
+    play_kill_sounds(app, old.kind, old.frame_x, false, ax as f32 * 16.0, ay as f32 * 16.0);
     // `:62576` — the drops (`includeLargeObjectDrops: true`): the OLD
     // cell's item at the anchor. The port's `cell_drops` + the
     // large-object arms; the RNG arms roll on the real UpdatePlayers
@@ -664,9 +677,14 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         215 => drops.push((campfire_drop_item(i32::from(old.frame_x) / 54), 1, ax, ay)),
         _ => {}
     }
+    // ED-16 — `KillTile_GetItemDrops` reads `GetPlayerForTile(x, y)
+    // .staffOfRegrowthBonus` for the herb/plant bonus stacks
+    // (`WorldGen.cs:65686-65695`, reached from `:62576`); resolve it the
+    // same way the hit-cell break does instead of hard-coding `false`.
+    let staff_bonus = super::staff_of_regrowth(app.inventory[app.selected].kind);
     {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        drops.extend(cell_drops(&hit, false, rng, &ctx));
+        drops.extend(cell_drops(&hit, staff_bonus, rng, &ctx));
     }
     for (id, count, dx, dy) in drops {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -714,16 +732,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     // core write; the seam's own `kill_tile` finds the cell dead and the
     // effects below run off the recorded `TileKill`.
     for (kx, ky, kill) in &replaced.extras_kills {
-        let sounds = edit::kill_tile_sound(kill.kind, 0, false);
-        for cue in [sounds.primary, sounds.extra, sounds.shatter]
-            .into_iter()
-            .flatten()
-        {
-            if let Some((name, volume)) = super::kill_cue(cue) {
-                app.audio
-                    .play_at(name, *kx as f32 * 16.0, *ky as f32 * 16.0, volume);
-            }
-        }
+        play_kill_sounds(app, kill.kind, 0, false, *kx as f32 * 16.0, *ky as f32 * 16.0);
         let hit = Some(HitCell {
             x: *kx,
             y: *ky,
