@@ -3790,3 +3790,5 @@ crates/tr-app/src/ui/world_select.rs|select_hit::HEADER|W5-WORLDSEL-5 - the Sele
 crates/tr-app/src/ui/world_select.rs|pub fn mixed_seed_overlay|W5-WORLDSEL-6 - the mixed-seed overlay swallows the card double-click
 crates/tr-app/src/ui/world_creation.rs|fn fat_style_for_hover_latch|W5-WORLDSEL-7 - Back/Create latch FadedMouseOut's 0.8 restore
 crates/tr-app/src/app/flow.rs|Some(ui::world_select::CardAction::Rename(i)) => {|W5-WORLDSEL-8 - the world rename click plays sound 10
+crates/tr-app/src/bestiary.rs|pub fn unlock_state_world|w6-ui-bestiary F8 - the legacy world dispatch routes Town rows to their chat provider (TownNPCUICollectionInfoProvider.cs:14-20), never the kill ladder
+crates/tr-app/src/ui/bestiary.rs|pub fn grid_slot_at|w6-ui-bestiary F8 - the bestiary grid hit-test is the draw's own grid_slot_at; the divergent dead card_at/grid_rect duplicate is removed

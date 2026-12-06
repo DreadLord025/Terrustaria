@@ -6242,40 +6242,6 @@ fn trim_percent(s: &str) -> String {
     format!("{}%", trimmed.trim_start_matches(['0', ' ']))
 }
 
-/// The entry index under the cursor (the grid's per-cell centre placement
-/// simplifies to a fixed lattice — the cards are `HAlign/VAlign = 0.5` with
-/// the fractional `Left/Top` offsets `:104-108` produce).
-pub fn card_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
-    let panel = panel_rect(screen);
-    let rect = grid_rect(&panel);
-    let (cols, rows) = grid_metrics(&rect);
-    // `GetEntriesToShow`'s raw CELL lattice (the space divided by 72 — no
-    // insets): the draw and the hit-test share it, so the overflow rows
-    // keep the hits.
-    let cx = ((mouse.x - rect[0]) / CELL) as usize;
-    let cy = ((mouse.y - rect[1]) / CELL) as usize;
-    if cx >= cols || cy >= rows {
-        return None;
-    }
-    let idx = cy * cols + cx;
-    if idx < crate::bestiary::ENTRIES.len() {
-        Some(idx)
-    } else {
-        None
-    }
-}
-
-/// The grid area — the `-12px wide, -4px tall` bestiary space above the
-/// bottom bar (`:139-146`).
-fn grid_rect(panel: &[f32; 4]) -> [f32; 4] {
-    [
-        panel[0] + 6.0,
-        panel[1] + 40.0,
-        panel[2] - 12.0,
-        panel[3] - 40.0 - 4.0,
-    ]
-}
-
 /// One `Stat_*` icon + value row (the info page's stat list style).
 fn stat_row(
     r: &mut SpriteRenderer,
