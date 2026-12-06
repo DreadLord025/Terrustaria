@@ -347,10 +347,19 @@ impl App {
         // 256` while the minimap HUD is live — `mapEnabled && !mapFullscreen
         // && mapStyle == 1` (the fullscreen map draws no HUD at all,
         // `Main.cs:62147-62181`); the `+ 600` push-up clamp sits in `main_m_h`.
-        // `App::main_m_h` reads the same logical height (the `+600` clamp
-        // divides by the applied UI scale, K10-6) and folds the K10-22
-        // extra-accessory row.
-        let m_h = self.main_m_h();
+        // The SETUP's own `screen` (the 1600x900 inline fallback when no GPU)
+        // is the height the whole frame draws into, so `mH` must clamp against
+        // THAT logical height, not `App::screen_size()`'s 720 fallback — the
+        // two differ headlessly (the do-not-unify note, S1-B-8 DW-1.3). The
+        // `+600` push-up divides by the applied UI scale (K10-6) and folds the
+        // K10-22 extra-accessory row, exactly like `App::main_m_h`.
+        let minimap_live = self.settings.map_enabled
+            && self.map.as_ref().is_some_and(|m| !m.open)
+            && self.map_style == 1;
+        let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);
+        let extra_row =
+            crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0;
+        let m_h = crate::ui::minimap::main_m_h(minimap_live, hud_h, extra_row);
 
         // `FocusHelper.cs:160-163`: while the focused window draws the game's own
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
@@ -937,9 +946,12 @@ mod tests {
         // The draw passes moved to `frame/draw.rs` with the draw region
         // (S1-B-8 phase 3); the pin scans that module's text.
         let frame = include_str!("frame/draw.rs");
-        // The world pass's entity phases: the NPCs behind the tiles
-        // (`:63293`) → the NPCs over the tiles (`:63301`) → the players
-        // (`:62256`) → the dropped items (`:62278`).
+        // The world pass's entity phases, in `DrawWorld`'s order
+        // (`Main.cs:56989-57008`): the NPCs behind non-solid tiles → the NPCs
+        // behind the solid tiles → the NPCs over the tiles → the cached NPC
+        // projectiles → the players after the projectiles → the cached NPCs
+        // over the players → the dropped items. (`Main.cs:62249-62326` keeps
+        // the same entity order inside the draw-cache layers.)
         assert_eq!(
             draw_phase_calls(tiles),
             [
@@ -947,10 +959,12 @@ mod tests {
                 "npcs_behind_non_solid",
                 "npcs_behind_tiles",
                 "npcs",
+                "npcs_projectiles",
                 "player",
+                "npcs_over_players",
                 "items"
             ],
-            "the entities must follow Main.cs:62249-62326"
+            "the entities must follow Main.cs:56989-57008 / 62249-62326"
         );
         // The frame's draw passes: the sky (`:62080`) → the world pass
         // (`:62249`) → the rain/dust (`:62279`/`:62293`) → the wires

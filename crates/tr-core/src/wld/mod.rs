@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::binio::{Reader as BinReader, Writer};
-use crate::tiledata::{SET_SAVE_SLOPES, WALL_COUNT};
+use crate::tiledata::WALL_COUNT;
 use crate::tile::*;
 use crate::world::World;
 
@@ -1019,8 +1019,10 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
                 }
                 let slope = (b1 & 0x70) >> 4;
                 // `WorldFile.cs:2629`: the slope/half-brick bits only apply to
-                // `TileID.Sets.SaveSlopes[tile.type]` (D1-6).
-                if slope != 0 && SET_SAVE_SLOPES.has(tile.kind) {
+                // `TileID.Sets.SaveSlopes[tile.type]` (D1-6) — the runtime-filled
+                // `tileSolid || NonSolidSaveSlopes` set (the generated
+                // `SET_SAVE_SLOPES` bitset is empty; see `worldgen::save_slopes`).
+                if slope != 0 && crate::worldgen::save_slopes(tile.kind as i32) {
                     if slope == 1 {
                         tile.flags |= FLAG_HALF_BRICK;
                     } else {
@@ -1528,6 +1530,18 @@ mod tests {
         importance_count: usize,
         present: usize,
     ) -> Vec<u8> {
+        synthetic_file_with_tiles(version, importance_types, importance_count, present, None)
+    }
+
+    /// [`synthetic_file`] with an optional caller-supplied tile-section body
+    /// (pointer 1). `None` uses the shared [`tile_section`].
+    fn synthetic_file_with_tiles(
+        version: i32,
+        importance_types: &[usize],
+        importance_count: usize,
+        present: usize,
+        tile_body: Option<&[u8]>,
+    ) -> Vec<u8> {
         let mut file = Vec::new();
         file.extend_from_slice(&version.to_le_bytes());
         if version >= 135 {
@@ -1543,7 +1557,10 @@ mod tests {
         pointers[0] = file.len();
         file.extend(header_section(version));
         pointers[1] = file.len();
-        file.extend(tile_section(importance_types));
+        match tile_body {
+            Some(body) => file.extend_from_slice(body),
+            None => file.extend(tile_section(importance_types)),
+        }
         pointers[2] = file.len();
         for (i, chunk) in empty_section_chunks(version, present)
             .into_iter()
@@ -1738,11 +1755,21 @@ mod tests {
         let data = fixture();
         assert!(parse(&data[..80]).is_err());
         // A negative RLE run is zero extra copies (D1-8): the C# loop is
-        // `while (num3 > 0)`, so the file loads with just the origin record.
-        let mut data = fixture();
-        let tiles_at = 70 + 2 + 20;
-        data[tiles_at..tiles_at + 3].copy_from_slice(&[0x80, 0xFF, 0xFF]);
-        assert!(parse(&data).is_ok(), "a negative run is valid (0 copies)");
+        // `while (num3 > 0)`, so a record whose 16-bit run decodes negative
+        // still loads, covering just its origin tile. Build the tile section
+        // byte-consistently (an 8x6 air grid) with a negative first record so
+        // the reader's run/clamp is what is under test, not an out-of-range
+        // in-place patch (the old offset pointed at the header section).
+        let mut tiles = Vec::new();
+        tiles.extend_from_slice(&[0x80, 0xFF, 0xFF]); // y0: 16-bit run -1 -> 0 copies
+        tiles.extend_from_slice(&[0x40, 0x04]); // y1..5: 1-byte run 4
+        for _ in 1..8 {
+            tiles.extend_from_slice(&[0x40, 0x05]); // each remaining column: run 5
+        }
+        let data = synthetic_file_with_tiles(VER, &[2, 144], 160, 11, Some(&tiles));
+        let world = parse(&data).expect("a negative run is valid (0 copies)");
+        assert_eq!((world.width, world.height), (8, 6));
+        assert_eq!(world.tiles.len(), 8 * 6, "every column still fills");
     }
 
     // --- DW-1.1: the split changed no behavior ------------------------------
@@ -4364,9 +4391,8 @@ mod tests {
         let rfooter = &rewritten[SectionTable::open(&rewritten).unwrap().pointers[10]..];
         assert_eq!(ffooter, rfooter, "the footer must re-write byte-identical");
         // The prologue's framing (version, metadata, count, tile-count+bitmap)
-        // matches; only the backfilled pointer values differ (the flags block's
-        // length differs by the unowned fields). Compare the prologue with the
-        // pointer table zeroed on both sides.
+        // matches; the pointer table is compared with its values zeroed on both
+        // sides (the framing, not the backfilled offsets, is what this pins).
         let mut fp = f[0].to_vec();
         let mut rp = r[0].to_vec();
         fp[26..70].fill(0);
@@ -4376,21 +4402,21 @@ mod tests {
 
     #[test]
     fn s1_j_3_the_header_flags_divergences_are_exactly_the_unowned_fields() {
-        // The header/flags block is NOT byte-identical: the port writes its
-        // unowned fields at the C# default. This test pins the divergence set
-        // exactly (a field-by-field walk in SaveWorldFlags order), so a future
-        // change that owns one of these fields — or breaks an owned one — is
-        // caught. The documented divergences (ANALYSIS "The C#-written golden
-        // fixture"): the tree-top variations (no store) and the world-gen
-        // manifest JSON (the port writes the empty string). The banner
-        // kill/claimable arrays are owned now (`World.banner_kill_counts` /
-        // `World.banner_claimable`). S1-J-3b closed CreationTime,
-        // spawnTileY, the seven ore tiers (`World.creation_time`, the
-        // file-faithful spawn read, `World.ore_tiers`), the saved-NPC flags
-        // (wizard/mech/angler/stylist/taxCollector/golfer), the angler quest
-        // index, the cultist/Moon Lord/Queen Slime kills, the four tower
-        // downeds/actives + the apocalypse phase, and the party-girl/princess
-        // spawn unlocks. Every OTHER field re-writes byte-identical.
+        // The header/flags block now re-writes byte-identical to the C# golden:
+        // every field the port models is owned, so the field-by-field walk in
+        // SaveWorldFlags order (below) must report ZERO divergences. The
+        // tree-top variations (D5-4) and the world-gen manifest JSON (D5-6)
+        // were the last unowned fields; W5-d-save-b persists both, so the two
+        // former divergences are gone. The banner kill/claimable arrays were
+        // already owned (`World.banner_kill_counts` / `World.banner_claimable`).
+        // S1-J-3b closed CreationTime, spawnTileY, the seven ore tiers
+        // (`World.creation_time`, the file-faithful spawn read,
+        // `World.ore_tiers`), the saved-NPC flags (wizard/mech/angler/stylist/
+        // taxCollector/golfer), the angler quest index, the cultist/Moon Lord/
+        // Queen Slime kills, the four tower downeds/actives + the apocalypse
+        // phase, and the party-girl/princess spawn unlocks. This pin is stronger
+        // than the old two-entry divergence list: a future owned-field
+        // regression fails loudly.
         let loaded = golden_loaded();
         let bag = golden_bag(&loaded);
         let rewritten = to_bytes(&loaded.world, &bag, 1).expect("re-write");
@@ -4490,14 +4516,14 @@ mod tests {
         // Both walks consume their whole section.
         assert_eq!(fr.pos(), f[1].len());
         assert_eq!(rr.pos(), r[1].len());
-        // The exact divergence set — the unowned fields, nothing else.
-        assert_eq!(
-            diffs,
-            // Both BannerSystem arrays are owned now (the kill counts from
-            // W4-f45, the claimable pool from D5-2/L1-10), so neither
-            // diverges; the tree-top table and the manifest are still unowned.
-            vec!["treeTop[0]", "manifest",],
-            "the header/flags divergences must be exactly the documented unowned fields"
+        // The exact divergence set — now EMPTY: every field re-writes
+        // byte-identical. The tree-top variations (D5-4) and the world-gen
+        // manifest JSON (D5-6) are owned since W5-d-save-b, so the two former
+        // divergences are gone. An empty set is a stronger pin than the old
+        // two-entry list: any future owned-field regression fails loudly.
+        assert!(
+            diffs.is_empty(),
+            "the header/flags block must re-write byte-identical; diverged: {diffs:?}"
         );
     }
 

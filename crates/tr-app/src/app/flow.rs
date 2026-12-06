@@ -4890,28 +4890,31 @@ pub(crate) mod front_flow_tests {
         let cl = ui::char_creation::layout(screen, 0.0);
         app.mouse_pos = centre(cl.info_name);
         front_press(&mut app);
-        // The grid layer (`TR_VK_GRID=1`'s shape).
+        // The grid layer (`TR_VK_GRID=1`'s shape). It is a debug-only layer:
+        // its keys carry no pointer element id (the hover census answers only
+        // Submit/Cancel), so drive the click table directly — the faithful
+        // `front_press` never synthesises a `Click` without a hit id.
         app.vk_grid = true;
         let l = ui::keyboard::layout(screen, true, ui::keyboard::Context::Text);
         // A letter key (0, 0).
         app.mouse_pos = centre(ui::keyboard::key_rect(l.grid_origin, 0, 0, 1));
         let before = app.audio.played_count();
-        front_press(&mut app);
+        app.handle_front_click();
         assert_eq!(app.audio.played_count(), before + 1, "one 12 on the key");
         // The shift toggle.
         app.mouse_pos = centre(ui::keyboard::key_rect(l.grid_origin, 0, 4, 1));
         let before = app.audio.played_count();
-        front_press(&mut app);
+        app.handle_front_click();
         assert_eq!(app.audio.played_count(), before + 1, "one 12 on shift");
         // Backspace.
         app.mouse_pos = centre(ui::keyboard::key_rect(l.grid_origin, 8, 4, 2));
         let before = app.audio.played_count();
-        front_press(&mut app);
+        app.handle_front_click();
         assert_eq!(app.audio.played_count(), before + 1, "one 12 on backspace");
         // Outside the layer: silent.
         app.mouse_pos = Vec2::new(10.0, 10.0);
         let before = app.audio.played_count();
-        front_press(&mut app);
+        app.handle_front_click();
         assert_eq!(app.audio.played_count(), before);
     }
 

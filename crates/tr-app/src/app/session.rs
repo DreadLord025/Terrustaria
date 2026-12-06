@@ -42,10 +42,15 @@ impl App {
         // (`kill_me_for_good`) must target that same file, not re-resolve
         // from the name.
         self.play_player = save_created_character(&draft, 0);
-        self.session_draft = Some(draft);
         self.front_backup = None;
         self.front = None;
         self.enter_front(FrontScreen::CharSelect);
+        // `enter_front(CharSelect)` resets the active-player stand-ins
+        // (`UICharacterSelect.OnActivate`, F3) for a plain re-entry; the
+        // freshly created draft must survive that reset (this tail records it,
+        // BUG-06), so set it after the hop — a plain Back re-entry still
+        // clears the stale draft.
+        self.session_draft = Some(draft);
     }
 
     /// `FinishCreatingWorld` (`UIWorldCreation.cs:977-1000`) →

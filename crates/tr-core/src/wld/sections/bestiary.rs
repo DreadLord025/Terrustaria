@@ -330,7 +330,16 @@ mod tests {
         // last real section's end (`positions[8]`, as the C# does).
         let mut bytes = Vec::new();
         bytes.extend(i32_bytes(209));
-        bytes.extend([0u8; 20]); // metadata: recorded, never validated
+        // A real v209 file carries the 20-byte Re-Logic FileMetadata: the
+        // prologue validates it (D1-10), so the test must write a valid header
+        // (magic + the world file type), not a zero placeholder.
+        let mut meta = [0u8; 20];
+        meta[0..8].copy_from_slice(
+            &(crate::wld::FILE_METADATA_MAGIC
+                | ((crate::wld::FILE_TYPE_WORLD as u64) << 56))
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(&meta);
         bytes.extend(10i16.to_le_bytes()); // ten pointers (0..9)
         bytes.extend([0u8; 40]); // placeholders, backfilled below
         bytes.extend(8u16.to_le_bytes()); // eight tile ids
