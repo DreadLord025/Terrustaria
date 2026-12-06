@@ -583,6 +583,15 @@ fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
             t.frame_x = 0;
             t.frame_y = frame_y;
         }
+        // 184 is `Main.tileFrameImportant[184] = true` (`Main.cs:7414`): its
+        // case-184 arm lives in `TileFrameImportant`. Mark the world so the
+        // post-edit `reframe_tiles_area` keeps the just-rolled frameY instead
+        // of re-running the cosmetic framing (which would overwrite it) — the
+        // same guard `grow_cactus` sets for kind 80 (`:305-308`).
+        if world.frame_important.len() <= 184 {
+            world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+        }
+        world.frame_important[184] = true;
         crate::edit::square_tile_frame_default(world, x, y, rng);
         placed = true;
     }
@@ -1823,7 +1832,10 @@ mod tests {
                 crate::tiledata::TILE_MOSS.has(k) && crate::tiledata::TILE_SOLID.has(k)
             })
             .expect("a solid moss kind exists");
-        let ni = w.index(21, 20);
+        // Support BELOW the moss cell: TileFrame case 184 maps a below-support
+        // to the `frameY = Next(3)*18` row (0/18/36, `WorldGen.cs:85176-85182`);
+        // a right-support would take the 162/180/198 row instead.
+        let ni = w.index(20, 21);
         w.tiles[ni] = Tile {
             kind: moss_kind,
             flags: FLAG_ACTIVE,
@@ -1834,7 +1846,11 @@ mod tests {
         let t = *w.tile(20, 20).unwrap();
         assert_eq!(t.kind, 184);
         assert!(t.active());
-        assert!(matches!(t.frame_y, 0 | 18 | 36), "frameY = Next(3)*18");
+        assert!(
+            matches!(t.frame_y, 0 | 18 | 36),
+            "frameY = Next(3)*18, got {}",
+            t.frame_y
+        );
     }
 
     /// C2-16 (`WorldGen.cs:75162`): `SpreadGrass`'s surface rule is closed by

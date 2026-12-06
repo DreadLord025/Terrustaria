@@ -292,6 +292,9 @@ mod tests {
         // The sprout 82 (the stage-0 frame) blooms in the daylight.
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
+        // Grass support: GrowAlch's SquareTileFrame runs CheckAlch, which
+        // kills an unsupported herb (:45983-46091) — the real herb sits on soil.
+        put(&mut w, 30, 91, 2, 0);
         let mut rng = UnifiedRandom::new(1);
         let mut bloomed = false;
         for _ in 0..4000 {
@@ -305,6 +308,7 @@ mod tests {
         // The rain cue drives the stage-72 frame.
         let mut w = world();
         put(&mut w, 30, 90, 82, 72);
+        put(&mut w, 30, 91, 53, 0); // sand support (CheckAlch style 4)
         let mut rng = UnifiedRandom::new(2);
         let mut bloomed = false;
         for _ in 0..4000 {
@@ -320,6 +324,7 @@ mod tests {
         // chain's fallbacks.
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
+        put(&mut w, 30, 91, 2, 0); // grass support (CheckAlch style 0)
         let mut rng = UnifiedRandom::new(3);
         let mut bloomed = false;
         for _ in 0..400 {
@@ -358,12 +363,14 @@ mod tests {
         // draw — seed 35's first Next(50) == 0 suffices.
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
+        put(&mut w, 30, 91, 2, 0); // grass support (CheckAlch style 0)
         let mut rng = UnifiedRandom::new(35);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 83, "frame 0 blooms outright");
         // Frame 108 + Next(2) == 0 (seed 35): the fireblossom blooms too.
         let mut w = world();
         put(&mut w, 30, 90, 82, 108);
+        put(&mut w, 30, 91, 147, 0); // snow support (CheckAlch style 6)
         let mut rng = UnifiedRandom::new(35);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 83, "108 blooms on Next(2)==0");
@@ -372,6 +379,7 @@ mod tests {
         // tick ends with the kind unchanged.
         let mut w = world();
         put(&mut w, 30, 90, 82, 108);
+        put(&mut w, 30, 91, 147, 0); // snow support (CheckAlch style 6)
         let mut rng = UnifiedRandom::new(102);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 82, "108 holds on Next(2)==1");
@@ -396,12 +404,14 @@ mod tests {
     fn w4_d105_the_fireblossom_tail_matures_at_one_in_thirty() {
         let mut w = world();
         put(&mut w, 30, 90, 83, 108);
+        put(&mut w, 30, 91, 147, 0); // snow support (CheckAlch style 6)
         let mut rng = UnifiedRandom::new(35);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 84, "the 1/30 tail fires");
         // The miss: seed 1's Next(30) != 0 — the bloom stays.
         let mut w = world();
         put(&mut w, 30, 90, 83, 108);
+        put(&mut w, 30, 91, 147, 0); // snow support (CheckAlch style 6)
         let mut rng = UnifiedRandom::new(1);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 83, "the 1/30 tail skips");
@@ -409,6 +419,7 @@ mod tests {
         // the 82 arm returns first (its generic gate misses on seed 1).
         let mut w = world();
         put(&mut w, 30, 90, 82, 108);
+        put(&mut w, 30, 91, 147, 0); // snow support (CheckAlch style 6)
         let mut rng = UnifiedRandom::new(1);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 82, "the tail is 83-only");
@@ -418,6 +429,7 @@ mod tests {
         // ends with the kind unchanged (the 108 tail must not have run).
         let mut w = world();
         put(&mut w, 30, 90, 83, 36);
+        put(&mut w, 30, 91, 59, 0); // mud support (CheckAlch style 2)
         let mut rng = UnifiedRandom::new(35);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 83, "the flash arm owns frame 36");
