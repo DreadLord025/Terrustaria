@@ -4233,7 +4233,9 @@ mod tests {
         let src = raw.replace("\r\n", "\n");
         // The fused pass.
         let fused = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
-        let fused = &fused[..fused.find("#[cfg(test)]").unwrap()];
+        let fused = &fused[..fused
+            .find("pub(crate) fn draw_wall_layer(")
+            .unwrap_or_else(|| fused.find("#[cfg(test)]").unwrap())];
         assert!(
             fused.contains(
                 "let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;"
@@ -4270,7 +4272,9 @@ mod tests {
         let raw = include_str!("tiles.rs");
         let src = raw.replace("\r\n", "\n");
         let fused = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
-        let fused = &fused[..fused.find("#[cfg(test)]").unwrap()];
+        let fused = &fused[..fused
+            .find("pub(crate) fn draw_wall_layer(")
+            .unwrap_or_else(|| fused.find("#[cfg(test)]").unwrap())];
 
         // R-1: exactly one wall dispatch, and it is the sighted entry.
         assert_eq!(

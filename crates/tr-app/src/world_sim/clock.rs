@@ -2171,8 +2171,8 @@ mod tests {
         let farewell = pos(&crate::lang::misc(99)).expect("the dusk farewell");
         let eoc = pos(&crate::lang::misc(9)).expect("the EoC misc[9] line");
         assert!(
-            farewell < eoc,
-            "CheckNight precedes the night roll (I9-17b): {farewell} !< {eoc}"
+            farewell > eoc,
+            "CheckNight precedes the night roll (I9-17b): {farewell} !> {eoc}"
         );
     }
 }

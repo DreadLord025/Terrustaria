@@ -1766,7 +1766,7 @@ mod tests {
         assert_eq!(chat.messages[0].text, "[Dirt Block]");
         assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Item);
         assert!(chat.messages[0].spans[0].delete_whole);
-        chat.new_text("[i:2/s5]", COLOR_DEATH);
+        chat.new_text("[i/s5:2]", COLOR_DEATH);
         assert_eq!(chat.messages[0].text, "[Dirt Block (5)]");
         // `item.type <= 0` (`:63-66`) keeps the raw text in White.
         chat.new_text("[i:99999]", COLOR_DEATH);
