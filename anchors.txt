@@ -3838,3 +3838,9 @@ crates/tr-app/src/projectile_ai_moonlord.rs|as i64) as u8|w6-proj-rest - D4 #10 
 crates/tr-app/src/projectile_ai_style86.rs|rng.next_double()|w6-proj-rest - D4 #11 464 RandomVector2 NextDouble
 crates/tr-app/src/yoyo_string.rs|let rgb: [f32; 3] = match string_color_id|w6-proj-rest - D4 #6 string colour floor before the switch
 crates/tr-app/src/yoyo_string.rs|pub fn string_segments(|w6-proj-rest - D4 #13 yoyo string C# walk geometry
+crates/tr-app/src/net.rs|tr_core::tileobject::frame_important(rec.kind)|w6-net-audio - 10/20 frame_important decoded from the global table, not a flag bit (NetMessage.cs:2078/2305)
+crates/tr-app/src/net.rs|self.active && self.paint != 0|w6-net-audio - 10/20 paint and wall-paint gated like NetMessage.cs:2089-2106
+crates/tr-app/src/net.rs|DecompressTileBlock_Inner|w6-net-audio - the 10 chest/sign/tile-entity trailer is on the wire
+crates/tr-app/src/chat.rs|pub fn outgoing_command|w6-net-audio - the client sends the ChatCommand id (Say/Party/Roll/...)
+crates/tr-app/src/app/netmodules.rs|"Say" | "" =>|w6-net-audio - the host dispatches chat by command id, bare text + author
+crates/tr-app/src/app/netmodules.rs|<{name}>|w6-net-audio - the client prepends the author name tag (ChatHelper.cs:88)
