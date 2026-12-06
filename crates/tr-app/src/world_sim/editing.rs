@@ -31861,6 +31861,28 @@ mod bucket_use_tests {
             );
         }
     }
+
+    /// C5-4 — `Player.cs:46324-46328`: a bucket in reach arms the cursor icon
+    /// and its `ItemIconCacheUpdate` linger BEFORE the `ItemTimeIsZero` gate,
+    /// so the icon shows while merely hovering (no swing).
+    #[test]
+    fn c5_4_a_bucket_in_reach_arms_the_cursor_icon_before_the_use_gate() {
+        let mut app = bucket_app(30, 120);
+        wet(&mut app.world, 30, 120, 255, LiquidKind::Water);
+        hold(&mut app, 206, 1);
+        app.mine_down = false;
+        app.cursor_item_icon_enabled = false;
+        app.item_icon_cache_kind = 0;
+        app.item_icon_cache_time = 0;
+        ticks(&mut app, 1);
+        assert!(app.cursor_item_icon_enabled, "the hover arms the icon");
+        assert_eq!(app.item_icon_cache_kind, 206, "the cache records the bucket");
+        assert_eq!(app.item_icon_cache_time, 10, "the linger is re-armed");
+        assert!(
+            app.player.as_ref().unwrap().cursor_item_icon_enabled,
+            "the player field carries the same flag"
+        );
+    }
 }
 
 

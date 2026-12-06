@@ -3418,3 +3418,8 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-core/src/liquid.rs|let code = match liquid_type {|C1-3 - LiquidOverwriteStrip's liquidType(int) no-ops an out-of-range code (Tile.cs:216-233), so the -1 default never wraps to shimmer
+crates/tr-core/src/tree.rs|let Some(t) = world.tile(i, j) else { return false };|C4-3 - SolidTiles returns false for the WHOLE call on a null cell (Collision.cs:3477-3480), not a skip
+crates/tr-app/src/world_sim/editing/buckets.rs|app.item_icon_cache_update(held.kind);|C5-4 - a bucket in reach arms cursorItemIconEnabled + ItemIconCacheUpdate before the ItemTimeIsZero gate (Player.cs:46324-46328)
+crates/tr-core/src/rain_line.rs|pub fn is_safe_from_rain|X-C2-3 - the shared IsSafeFromRain width-4 line cast (WorldGen.cs:72960-72968), used by storm lightning and the DST watering tail
+crates/tr-core/src/growth.rs|fn dont_starve_try_watering_tile|X-C2-3 - the Don't-Starve watering tail of UpdateWorld_OvergroundTile (WorldGen.cs:72804-72807, :72927-72938)

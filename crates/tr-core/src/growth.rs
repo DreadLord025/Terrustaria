@@ -1355,6 +1355,81 @@ pub fn update_world_overground_tile_ts(
     if world.tile(x, y).is_some_and(|t| t.active() && !t.inactive()) {
         crate::vine_growth::grow_overground_vines(world, x, y, rng);
     }
+    // `:72804-72807` — the Don't-Starve watering tail (X-C2-3). The C#
+    // short-circuits, so `Next(200)` is consumed for every pick on a
+    // non-remix Don't-Starve world, BEFORE the `maxRaining >= 0.2` test.
+    if !world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE)
+    {
+        let roll = rng.next_max(200) as f32;
+        if roll < 100.0 * max_raining && max_raining >= 0.2 {
+            dont_starve_try_watering_tile(world, x, y, wind_speed, rng, kills.as_deref_mut());
+        }
+    }
+}
+
+/// `WorldGen.DontStarveTryWateringTile` (`WorldGen.cs:72927-72938`): a
+/// water-dying object that the rain reaches (not sheltered), is not wired and
+/// is not a toggleable light is killed (default drop).
+fn dont_starve_try_watering_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    wind_speed: f32,
+    rng: &mut UnifiedRandom,
+    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+) {
+    let Some(t) = world.tile(x, y).copied() else {
+        return;
+    };
+    // `:72930` — `tile.active() && TileObjectData.CheckWaterDeath(tile)`.
+    if !t.active() || !crate::tileobject::check_water_death(&t) {
+        return;
+    }
+    // `:72930` — `!WorldGen.IsSafeFromRain(x, y)`.
+    if crate::rain_line::is_safe_from_rain(world, x, y, wind_speed) {
+        return;
+    }
+    // `:72930` — `!WorldGen.HasAnyWireNearby(x, y, 0)`.
+    if has_any_wire_nearby(world, x, y, 0) {
+        return;
+    }
+    // `:72930` — `!WorldGen.TryToggleLight(x, y, false, skipWires: false)`:
+    // a torch/campfire is switched off instead of killed. The toggle's own
+    // campfire-validate drops ride the growth-path drop convention (dropped).
+    let mut drops = Vec::new();
+    if crate::wiring::try_toggle_light(world, x, y, Some(false), false, &mut drops) {
+        return;
+    }
+    // `:72932` — `WorldGen.KillTile(x, y)` (default `noItem = false`): the
+    // record rides the caller's growth-kill queue (C1-2's loot seam).
+    if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+        if let Some(q) = kills.as_deref_mut() {
+            q.push(kill);
+        }
+    }
+}
+
+/// `WorldGen.HasAnyWireNearby` (`WorldGen.cs:72940-72958`): any of the four
+/// wire channels in the clamped `boxSpread` square.
+fn has_any_wire_nearby(world: &World, source_x: i32, source_y: i32, box_spread: i32) -> bool {
+    use crate::wiring::WireColor;
+    let min_x = (source_x - box_spread).clamp(0, world.width - 1);
+    let max_x = (source_x + box_spread).clamp(0, world.width - 1);
+    let min_y = (source_y - box_spread).clamp(0, world.height - 1);
+    let max_y = (source_y + box_spread).clamp(0, world.height - 1);
+    for i in min_x..=max_x {
+        for j in min_y..=max_y {
+            if world.wires.get(i, j, WireColor::Red)
+                || world.wires.get(i, j, WireColor::Blue)
+                || world.wires.get(i, j, WireColor::Green)
+                || world.wires.get(i, j, WireColor::Yellow)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The crystal-shard PLACEMENT body of `hardUpdateWorld`
@@ -3358,6 +3433,59 @@ pub(super) mod tests {
         }
         assert_eq!(delay, 0, "the actuated pick incremented the counter to fire");
         assert_eq!(requests, vec![(100, 200)], "the town-NPC intent queued");
+    }
+
+    /// X-C2-3 — `DontStarveTryWateringTile` (`WorldGen.cs:72927-72938`): an
+    /// exposed water-death object with no wire and no toggleable light is
+    /// killed; a roof or a wire spares it.
+    #[test]
+    fn x_c2_3_the_watering_tail_kills_only_exposed_unwired_objects() {
+        fn build(w: &mut World) {
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.compute_chunks();
+        }
+        // Exposed kind 51 (the global CheckWaterDeath table) -> killed.
+        let mut w = World::new("dst".into(), 200, 200);
+        build(&mut w);
+        let i = w.index(100, 100);
+        w.tiles[i] = crate::tile::Tile {
+            kind: 51,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        dont_starve_try_watering_tile(&mut w, 100, 100, 0.0, &mut UnifiedRandom::new(1), None);
+        assert!(!w.tile(100, 100).unwrap().active(), "the exposed object is killed");
+
+        // A solid roof above the cast shelters it.
+        let mut w = World::new("dst".into(), 200, 200);
+        build(&mut w);
+        let r = w.index(100, 50);
+        w.tiles[r] = crate::tile::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[r].flags |= FLAG_ACTIVE;
+        let i = w.index(100, 100);
+        w.tiles[i] = crate::tile::Tile {
+            kind: 51,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        dont_starve_try_watering_tile(&mut w, 100, 100, 0.0, &mut UnifiedRandom::new(1), None);
+        assert!(w.tile(100, 100).unwrap().active(), "the roof shelters it");
+
+        // A wire at the cell spares it.
+        let mut w = World::new("dst".into(), 200, 200);
+        build(&mut w);
+        let i = w.index(100, 100);
+        w.tiles[i] = crate::tile::Tile {
+            kind: 51,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.wires.set(100, 100, crate::wiring::WireColor::Red, true);
+        dont_starve_try_watering_tile(&mut w, 100, 100, 0.0, &mut UnifiedRandom::new(1), None);
+        assert!(w.tile(100, 100).unwrap().active(), "the wire spares it");
     }
 }
 

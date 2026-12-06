@@ -64,6 +64,7 @@ pub mod spread;
 pub mod stray;
 pub mod growth;
 pub mod pylons;
+pub mod rain_line;
 pub mod rng;
 pub mod tile_entities;
 pub mod torch;
