@@ -16,9 +16,16 @@ pub const TILE_ALCH: [u16; 3] = [82, 83, 84];
 /// tile update still run). `num7 = Lerp(151, 151·2.8, clamp(maxTilesX/4200 −
 /// 1, 0, 1))`. Returns whether the gate fired.
 pub fn alch_seed_skips(world: &World, rng: &mut UnifiedRandom) -> bool {
-    let t = ((world.width as f64 / 4200.0 - 1.0).clamp(0.0, 1.0));
-    let num7 = 151.0 + (151.0 * 2.8 - 151.0) * t;
-    rng.next_max((num7 * 100.0) as i32) == 0
+    rng.next_max(alch_gate_modulus(world)) == 0
+}
+
+/// `num7 * 100` (`WorldGen.cs:71567`/`:71570`): `int num7 = (int)Utils.Lerp(...)`
+/// truncates the lerp BEFORE the ×100. `(lerp * 100.0) as i32` would fold the
+/// fractional part into the modulus (42280 instead of 42200 at t=1).
+fn alch_gate_modulus(world: &World) -> i32 {
+    let t = (world.width as f64 / 4200.0 - 1.0).clamp(0.0, 1.0);
+    let num7 = (151.0 + (151.0 * 2.8 - 151.0) * t) as i32;
+    num7 * 100
 }
 
 /// `WorldGen.PlantAlch` (`WorldGen.cs:45901-45938`): the in-game herb-seed
@@ -251,6 +258,17 @@ mod tests {
     use super::*;
     use crate::growth::test_fixtures::{put, world};
     use crate::tile::FLAG_ACTIVE;
+
+    /// `WorldGen.cs:71567-71570`: the int cast truncates the lerp BEFORE the
+    /// `×100`. At the 8400-wide saturation the C# modulus is `(int)422.8 * 100
+    /// = 42200`, not `42280`.
+    #[test]
+    fn the_alch_gate_truncates_before_the_hundred_multiply() {
+        let small = World::new("alch-small".into(), 4200, 400);
+        let wide = World::new("alch-wide".into(), 8400, 400);
+        assert_eq!(super::alch_gate_modulus(&small), 15100);
+        assert_eq!(super::alch_gate_modulus(&wide), 42200);
+    }
 
     #[test]
     fn the_alch_gate_uses_the_world_size_lerp() {

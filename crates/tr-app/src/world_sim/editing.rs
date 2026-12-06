@@ -7501,7 +7501,16 @@ fn item_use_arms(
     // The forced release the frame-head auto-reuse block installed stands in
     // for `releaseUseItem` on the USE button; the placement route keeps its
     // own right-button edge (the port maps `controlUseTile` to placement).
-    let reuse_ready = app.mine_released || (prev_place_released && !prev_place_down);
+    //
+    // C5-2: `ItemCheck_AutoReuseLogic` (`Player.cs:52883-52885`) sets
+    // `releaseUseItem = true` every tick for an `autoReuse` item while the use
+    // button is held, so the start gate (`:42733`) re-arms on the tick the
+    // animation ends. Without the autoReuse term a held brush/roller/scraper
+    // painted at most two cells (press + one mid-swing), because `mine_released`
+    // is false while LMB is down.
+    let reuse_ready = app.mine_released
+        || (held_def.is_some_and(|d| d.auto_reuse) && app.mine_down)
+        || (prev_place_released && !prev_place_down);
     let starting = swing_over && reuse_ready && app.reuse_delay <= 0.0;
     // The reuse hold (`ApplyReuseDelay`'s conversion, `:52835-52840`) runs
     // with `itemAnimationMax == 0` — the mid-swing action gate stays shut
@@ -9886,6 +9895,33 @@ pub(crate) fn resolve_liquid_edit_kills(app: &mut App, kills: Vec<edit::TileKill
             count,
             Vec2::new(x, y),
         );
+        }
+    }
+}
+
+/// Resolves the world-growth pass's `KillTile` records
+/// (`WorldGen.UpdateWorld`'s inline drops — the SlowlyDies-in-water and
+/// oasis-530 arms, `WorldGen.cs:72188`/`:72293`). The C# kill runs under the
+/// `UpdateWorldGen` swap, so the drop rolls ride that stream.
+pub(crate) fn resolve_growth_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
+    if kills.is_empty() {
+        return;
+    }
+    let ctx = drop_ctx(app);
+    for kill in &kills {
+        let (drops, _portals) = {
+            let main_rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+            break_drop_events(kill, &app.world, None, false, 0, main_rng, &ctx)
+        };
+        for (id, count, x, y) in drops {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+            crate::world_sim::items::spawn_item_drop_px(
+                &mut app.items,
+                rng,
+                id,
+                count,
+                Vec2::new(x, y),
+            );
         }
     }
 }
