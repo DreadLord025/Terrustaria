@@ -131,6 +131,15 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
     if !in_reach {
         return true;
     }
+    // `Player.cs:46324-46328`: a bucket in reach arms the cursor icon (and
+    // its `Main.ItemIconCacheUpdate` linger) BEFORE the ItemTimeIsZero gate,
+    // so the icon shows on hover, not only on the swing. The
+    // `Main.GamepadDisableCursorItemIcon` gate has no port state.
+    if let Some(p) = app.player.as_mut() {
+        p.cursor_item_icon_enabled = true;
+    }
+    app.cursor_item_icon_enabled = true;
+    app.item_icon_cache_update(held.kind);
     // `:46329` — `!ItemTimeIsZero || itemAnimation <= 0 || !controlUseItem`.
     // The integer tick read is the port's volley convention (no raw float
     // compare against a sub-tick residue).

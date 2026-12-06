@@ -3507,3 +3507,8 @@ crates/tr-core/src/framing.rs|fn b1_order_half_brick_sees_the_directed_merge|B1-
 crates/tr-core/src/tileobject.rs|fn place_with_def_collect|B2-6 - Place's kill loop routes through edit::kill_tile and surfaces the records
 crates/tr-core/src/tileobject.rs|fn place_xmas_tree_direct|B2-4 - PlaceXmasTree_Direct 4x8 overwrite for 171 (WorldGen.cs:39523-39555)
 crates/tr-app/src/world_sim/editing.rs|fn run_tile_object_after_placement|B2-4 - chest store + TE after-placement hook bodies (Chest.AfterPlacement_Hook / TE*.Hook_AfterPlacement)
+crates/tr-core/src/liquid.rs|let code = match liquid_type {|C1-3 - LiquidOverwriteStrip's liquidType(int) no-ops an out-of-range code (Tile.cs:216-233), so the -1 default never wraps to shimmer
+crates/tr-core/src/tree.rs|let Some(t) = world.tile(i, j) else { return false };|C4-3 - SolidTiles returns false for the WHOLE call on a null cell (Collision.cs:3477-3480), not a skip
+crates/tr-app/src/world_sim/editing/buckets.rs|app.item_icon_cache_update(held.kind);|C5-4 - a bucket in reach arms cursorItemIconEnabled + ItemIconCacheUpdate before the ItemTimeIsZero gate (Player.cs:46324-46328)
+crates/tr-core/src/rain_line.rs|pub fn is_safe_from_rain|X-C2-3 - the shared IsSafeFromRain width-4 line cast (WorldGen.cs:72960-72968), used by storm lightning and the DST watering tail
+crates/tr-core/src/growth.rs|fn dont_starve_try_watering_tile|X-C2-3 - the Don't-Starve watering tail of UpdateWorld_OvergroundTile (WorldGen.cs:72804-72807, :72927-72938)
