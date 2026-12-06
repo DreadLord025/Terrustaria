@@ -10333,28 +10333,49 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 }
             }
         }
+        // I7-8 — `checkDead`'s Destroyer arm (`NPC.cs:78199-78219`): for
+        // type 134 the C# temporarily moves `position` to the nearest
+        // active 134/135/136 segment (minimum Manhattan distance to
+        // `Main.player[target].Center`), runs `NPCLoot()` (drops + money +
+        // heals), then restores it. A buried/far head therefore still drops
+        // its bag at a reachable segment.
+        let mut loot_clone: Option<Npc> = None;
+        if npc.kind == NpcKind::TheDestroyer {
+            let player_center = app
+                .player
+                .as_ref()
+                .map(|p| p.center())
+                .unwrap_or_else(|| npc.center());
+            let (lx, ly) = destroyer_loot_anchor(npc, &app.npcs, &dead, player_center);
+            let mut c = npc.clone();
+            c.x = lx;
+            c.y = ly;
+            loot_clone = Some(c);
+        }
+        let loot_npc = loot_clone.as_ref().unwrap_or(npc);
         // `NPCLoot_DropItems` (`NPC.cs:78855` -> `:78925-78937`): the rule
         // engine over the dead NPC's registered drops. The entry gate and
         // the statue gate return from the WHOLE NPCLoot - a refused kill
         // drops no coins and no heals either (`:78832`/`:78849-78852`).
-        let Some(value_zeroed) = spawn_loot(app, &npc) else {
+        let Some(value_zeroed) = spawn_loot(app, loot_npc) else {
             continue;
         };
         // `DoDeathEvents` (`NPC.cs:78856` -> `:79197-79514`), in the C#'s
         // call order. `AdvanceSlimeRain` already ran in the batch pre-pass
         // above (the recorded loop-split deviation); SummonDungeonSpirit ->
         // the type switch -> the boss tail follow here.
-        summon_dungeon_spirit(app, &npc);
-        do_death_events_switch(app, &npc);
+        summon_dungeon_spirit(app, loot_npc);
+        do_death_events_switch(app, loot_npc);
         // `DoDeathEvents`' boss tail (`NPC.cs:79505-79513`, gated
         // `this.boss`: `DoDeathEvents_DropBossPotionsAndHearts` +
         // `DoDeathEvents_CelebrateBossDeath`) runs HERE, before the money
         // (`:78897`) and heals (`:78898`) — the C# NPCLoot order.
-        spawn_boss_potions_tail(app, &npc);
+        spawn_boss_potions_tail(app, loot_npc);
         // `NPCLoot_DropMoney` (`NPC.cs:78897`) then `NPCLoot_DropHeals`
-        // (`:78898`) - the LAST two calls in NPCLoot.
-        spawn_coins(app, &npc, value_zeroed);
-        spawn_heals(app, &npc);
+        // (`:78898`) - the LAST two calls in NPCLoot, still inside the
+        // Destroyer's relocated-position window (`:78218-78219`).
+        spawn_coins(app, loot_npc, value_zeroed);
+        spawn_heals(app, loot_npc);
         // `NPC.checkDead`'s tail (`NPC.cs:78230-78275`), AFTER NPCLoot:
         // `DD2Event.CheckProgress` (the wave report - its medal drops draw
         // the ItemDrop triplet on `UpdateNPCs`) and the invasion group's
@@ -12738,6 +12759,45 @@ pub(crate) fn on_town_npc_killed(app: &mut App, npc: &Npc) {
     }
     // `:78169` — `ChatColors.Death`.
     crate::chat::broadcast_death_text(&mut app.chat, &msg, crate::chat::COLOR_DEATH);
+}
+
+/// I7-8 — the `checkDead` type-134 relocation (`NPC.cs:78203-78217`): the
+/// nearest ACTIVE Destroyer-family NPC (134/135/136) to the target player's
+/// centre by Manhattan distance; ties keep the first scanned (the dying head
+/// itself is active in the C#, so it is a candidate). Returns that NPC's
+/// top-left `position` (the C# assigns `vector2 = Main.npc[n].position`).
+fn destroyer_loot_anchor(
+    npc: &Npc,
+    npcs: &[Npc],
+    dead: &[Npc],
+    player_center: (f32, f32),
+) -> (f32, f32) {
+    if npc.kind != NpcKind::TheDestroyer {
+        return (npc.x, npc.y);
+    }
+    let (pcx, pcy) = player_center;
+    let (hx, hy) = npc.center();
+    let mut best = (hx - pcx).abs() + (hy - pcy).abs();
+    let mut best_pos = (npc.x, npc.y);
+    // The C# scans every ACTIVE 134/135/136 (`:78205-78216`), which includes
+    // the segments that died in this same tick (still active until their own
+    // checkDead) — the port read them out of `app.npcs` already, so the dead
+    // batch is the second candidate list.
+    for c in npcs.iter().chain(dead.iter()) {
+        if !matches!(
+            c.kind,
+            NpcKind::TheDestroyer | NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail
+        ) {
+            continue;
+        }
+        let (cx, cy) = c.center();
+        let d = (cx - pcx).abs() + (cy - pcy).abs();
+        if d < best {
+            best = d;
+            best_pos = (c.x, c.y);
+        }
+    }
+    best_pos
 }
 
 pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
@@ -34606,5 +34666,42 @@ mod i_tail_tests {
         }
         assert_eq!(internal.despawn_timer, -1, "the -1 sentinel never ticks");
         assert!(!internal.despawn_expired());
+    }
+
+    /// I7-8 — `checkDead`'s Destroyer relocation (`NPC.cs:78199-78219`).
+    /// The head at (0, 0) with the player at (5000, 0): the nearest live
+    /// body (at 4000, 0) wins over the tail (at 100, 0); with no live
+    /// segment the head's own position is used; a non-Destroyer kind is
+    /// untouched. WRITTEN, NOT RUN.
+    #[test]
+    fn i7_8_the_destroyer_loot_moves_to_the_nearest_segment() {
+        let head = Npc::new(NpcKind::TheDestroyer, 0.0, 0.0, 1, 0.0);
+        let body = Npc::new(NpcKind::TheDestroyerBody, 4000.0, 0.0, 1, 0.0);
+        let tail = Npc::new(NpcKind::TheDestroyerTail, 100.0, 0.0, 1, 0.0);
+        let probe = Npc::new(NpcKind::Probe, 4900.0, 0.0, 1, 0.0);
+        let npcs = [head.clone(), body.clone(), tail.clone(), probe];
+        assert_eq!(
+            super::destroyer_loot_anchor(&head, &npcs, &[], (5000.0, 0.0)),
+            (4000.0, 0.0),
+            "the body is 1000 px from the player, the tail 4900"
+        );
+        // A segment that died in the same tick is still a candidate (the C#
+        // scans active slots; the port reads it from the dead batch).
+        let dead_body = Npc::new(NpcKind::TheDestroyerBody, 4500.0, 0.0, 1, 0.0);
+        assert_eq!(
+            super::destroyer_loot_anchor(&head, &[head.clone()], &[dead_body], (5000.0, 0.0)),
+            (4500.0, 0.0)
+        );
+        // Only the head itself: it is a candidate (active in the C#).
+        assert_eq!(
+            super::destroyer_loot_anchor(&head, &[head.clone()], &[], (5000.0, 0.0)),
+            (0.0, 0.0)
+        );
+        // A non-134 kind keeps its own position.
+        let slime = Npc::new(NpcKind::Slime, 9.0, 9.0, 1, 0.0);
+        assert_eq!(
+            super::destroyer_loot_anchor(&slime, &npcs, &[], (5000.0, 0.0)),
+            (9.0, 9.0)
+        );
     }
 }

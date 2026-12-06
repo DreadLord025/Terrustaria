@@ -3332,3 +3332,10 @@ crates/tr-core/src/worldgen/dungeon.rs|fn roll_entrance_type|W2-DUNGEON-D4 - the
 crates/tr-core/src/worldgen/dungeon.rs|fn search_entrance_position|W2-DUNGEON-D4 - the precalc entrance-position search (DungeonCrawler.cs:288-337): the 3000-iteration Next(200) descent, the cloud veto, and the success Next(50) relocation
 crates/tr-core/src/worldgen/dungeon.rs|fn dungeon_start_row|W2-DUNGEON-D5 - the mid-crust start row (WorldGen.cs:14769-14802): Next(-200,200) + the 10-row solid scan + the up-60 back-off, drunk pinning worldSurface+70
 crates/tr-core/src/worldgen/dungeon_features.rs|use_skewed|W2-DUNGEON-D4 - useSkewedDungeonEntranceHalls (DungeonCrawler.cs:287) drawn and stored for the Legacy entrance-hall slant clamp
+crates/tr-app/src/spawner.rs|fn spawn_on_player_attempts|I7-7 - the SpawnOnPlayer 200x30 Wraith(82)/Ghost(316) scan arm
+crates/tr-app/src/world_sim/npcs.rs|fn destroyer_loot_anchor|I7-8 - Destroyer loot/coins/heals relocate to the nearest 134/135/136 segment
+crates/tr-app/src/render/entities.rs|fn deerclops_lean|I7-9 - the Deerclops Bottom-anchor lean (origin 106/114, +4 facing right)
+crates/tr-app/src/render/entities.rs|fn king_slime_ninja_quad|I7-10 - the King Slime trapped Ninja sheet at the boss centre
+crates/tr-app/src/render/entities.rs|fn queen_slime_wing_quads|I7-11 - the Queen Slime Bottom+2 anchor and the <=50%-life Extra[185] wings
+crates/tr-app/src/render/entities.rs|fn ml_extra_quads|I7-12 - the Moon Lord arm chains (Extra[14]/[15]), carried eyes and head connectors (Extra[18]/[25]/[26]/[29])
+crates/tr-app/src/spawner.rs|fn spawn_on_player_tile|I7-13 - the spawn_on_player stale candidate carried across attempts (NPC.cs:80565-80628)

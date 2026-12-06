@@ -1612,28 +1612,52 @@ pub fn town_npc_at_spawn(micro_seeds: tr_core::seeds::MicroSeedFlags) -> u16 {
     }
 }
 
+/// The `SpawnOnPlayer` scan budget (`NPC.cs:80568-80574`): 500×50 for the
+/// generic arm, narrowed to 200×30 when `npcType == 316` (Ghost) or
+/// `npcType == 82` (Wraith). I7-7: the port hardcoded 500×50 for every
+/// kind, over-spending the `Main.rand` stream at the altar-smash wraith
+/// site (`world_sim/editing.rs`, `SpawnOnPlayer(plr, 82)`).
+pub fn spawn_on_player_attempts(npc_type: i32) -> (i32, i32) {
+    if matches!(npc_type, 82 | 316) {
+        (200, 30) // `:80570-80574`.
+    } else {
+        (500, 50) // `:80568-80569`.
+    }
+}
+
 /// `NPC.SpawnOnPlayer`'s generic ground scan (`NPC.cs:80565-80632`) — the
 /// default arm the Plantera bulb's `SpawnOnPlayer(plr, 262)` rides (the
 /// per-type arms 245/370/398/… are their own ports: the Golem altar's
-/// `doors.rs::spawn_golem_on_altar`, the Duke's bobber scan). 500 attempts ×
-/// 50 candidates: a random tile in the spawn area, refused when
-/// `nactive && tileSolid` or `wallHouse && m < 499` (the house-wall arm is
-/// unmodelled — the port has no `wallHouse` table, the `try_spawn_an_npc`
-/// precedent); descend to the first `nactive && tileSolid` cell; the LAST
-/// attempt (`flag2`) bypasses the safe-area + spawn-space gates, every other
-/// attempt needs `!safeArea.Contains` + `HasTileSpawnSpace` +
-/// `CheckNotSpawningOnScreen`. Returns the chosen ground tile — the caller
-/// runs `SpawnBoss(num10 * 16 + 8, num11 * 16, …)` (`:80631`).
+/// `doors.rs::spawn_golem_on_altar`, the Duke's bobber scan). The budget is
+/// [`spawn_on_player_attempts`] (500×50, or 200×30 for 82/316): a random
+/// tile in the spawn area, refused when `nactive && tileSolid` or
+/// `wallHouse && m < 499` (the house-wall arm is unmodelled — the port has
+/// no `wallHouse` table, the `try_spawn_an_npc` precedent); descend to the
+/// first `nactive && tileSolid` cell; the LAST attempt (`flag2`) bypasses
+/// the safe-area + spawn-space gates, every other attempt needs
+/// `!safeArea.Contains` + `HasTileSpawnSpace` + `CheckNotSpawningOnScreen`.
+/// Returns the chosen ground tile — the caller runs
+/// `SpawnBoss(num10 * 16 + 8, num11 * 16, …)` (`:80631`).
+///
+/// I7-13: the C# declares `flag`/`num10`/`num11` OUTSIDE the `m` loop
+/// (`:80565-80567`), so a candidate that fails the on-screen test survives
+/// into the next `m`; the inner loop's `if (flag) break` (`:80619-80622`)
+/// makes the held candidate short-circuit later attempts, and the final
+/// `flag2` attempt accepts it even when its own scan finds nothing. The
+/// port used to reset `found` per `m` and re-roll all 50 pairs.
 ///
 /// Deviations (the `try_spawn_an_npc` precedent): the skyblock midair arm
 /// (`WorldGen.Skyblock.lowTiles`, `:80581-80584`) and the type-50 EoW
 /// clearance special (`:80604-80614`) are constants-off / type-gated out;
 /// the `nactive` actuated-bit refinement follows the port's spawner
 /// convention (`active()` — the actuated-spawn edge is unmodelled).
-pub fn spawn_on_player_tile(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<(i32, i32)> {
+pub fn spawn_on_player_tile(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    npc_type: i32,
+) -> Option<(i32, i32)> {
     let (spawn_area, safe_area) = get_spawn_area(ctx);
-    let num12 = 500; // `:80568` (the 316/82 arm's 200/30 is type-gated out).
-    let num13 = 50; // `:80569`.
+    let (num12, num13) = spawn_on_player_attempts(npc_type);
     // `num14 = num12 / 2` (`:80575`) feeds only the skyblock midair arm
     // (`:80581-80584`) and the type-50 clearance special — both out of scope.
     let solid = |x: i32, y: i32| {
@@ -1658,30 +1682,36 @@ pub fn spawn_on_player_tile(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Opti
             if solid(num15, num16) || (house_wall && !flag2) {
                 continue;
             }
-            // `:80593-80603` — descend to the first solid cell.
-            let mut ground: Option<i32> = None;
+            // `:80593-80603` — descend to the first solid cell. When the
+            // descend finds nothing, the C# leaves `flag`/`num10`/`num11`
+            // untouched: a candidate held from an earlier `m` stays
+            // (`:80595` updates only inside the `if`).
             for num17 in num16..spawn_area.bottom {
                 if solid(num15, num17) && (flag2 || !safe_area.contains(num15, num16)) {
-                    ground = Some(num17);
+                    found = Some((num15, num17));
                     break;
                 }
             }
-            let Some(num11) = ground else { continue };
-            // `:80615-80618` — the non-final attempts need the spawn space.
-            if !flag2 && !has_tile_spawn_space(ctx.world, num15, num11) {
-                continue;
+            // `:80615-80618` — the non-final attempts need the spawn space
+            // for the held candidate (stale or fresh).
+            if let Some((x, y)) = found {
+                if !flag2 && !has_tile_spawn_space(ctx.world, x, y) {
+                    found = None;
+                }
             }
-            found = Some((num15, num11));
-            break;
+            // `:80619-80622` — `if (flag) break` exits on a held candidate.
+            if found.is_some() {
+                break;
+            }
         }
         // `:80624-80628` — `(!flag || flag2 || CheckNotSpawningOnScreen) &&
         // flag`: the final attempt spawns anywhere, the others must lie
-        // off-screen.
+        // off-screen. A rejected on-screen candidate is NOT cleared: the C#
+        // carries it into the next `m` (I7-13).
         if let Some((x, y)) = found {
             if flag2 || check_not_spawning_on_screen(ctx, &safe_area, x, y) {
                 return Some((x, y));
             }
-            found = None;
         }
     }
     None
@@ -5646,7 +5676,7 @@ mod tests {
         let (spawn_area, _) = get_spawn_area(&c);
         for seed in 1..40u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            let (x, y) = spawn_on_player_tile(&c, &mut rng)
+            let (x, y) = spawn_on_player_tile(&c, &mut rng, 262)
                 .unwrap_or_else(|| panic!("seed {seed} found no ground"));
             assert!(
                 x >= spawn_area.left && x < spawn_area.right,
@@ -5663,7 +5693,73 @@ mod tests {
             );
             // Determinism: the same seed replays the same tile.
             let mut rng2 = UnifiedRandom::new(seed as i32);
-            assert_eq!(spawn_on_player_tile(&c, &mut rng2), Some((x, y)));
+            assert_eq!(spawn_on_player_tile(&c, &mut rng2, 262), Some((x, y)));
+        }
+    }
+
+    /// I7-7 — `SpawnOnPlayer`'s budget arm (`NPC.cs:80568-80574`): the
+    /// wraith (82) and Ghost (316) scans narrow to 200×30; every other kind
+    /// keeps 500×50. WRITTEN, NOT RUN.
+    #[test]
+    fn i7_7_spawn_on_player_scan_budget_matches_the_csharp_arm() {
+        assert_eq!(spawn_on_player_attempts(82), (200, 30));
+        assert_eq!(spawn_on_player_attempts(316), (200, 30));
+        assert_eq!(spawn_on_player_attempts(262), (500, 50));
+        assert_eq!(spawn_on_player_attempts(50), (500, 50));
+
+        // The budget is observable in the stream: on a world with no valid
+        // ground both scans fail, but 200×30 spends fewer draws, so the
+        // next draw differs from the 500×50 arm's.
+        let mut w = World::new("t".into(), 400, 700);
+        w.world_surface = 300.0;
+        w.rock_layer = 310.0;
+        w.compute_column_surface();
+        w.compute_chunks();
+        let c = ctx_at(&w, true);
+        let mut rng82 = UnifiedRandom::new(99);
+        let mut rng262 = UnifiedRandom::new(99);
+        assert_eq!(spawn_on_player_tile(&c, &mut rng82, 82), None);
+        assert_eq!(spawn_on_player_tile(&c, &mut rng262, 262), None);
+        assert_ne!(
+            rng82.next(),
+            rng262.next(),
+            "the 200x30 wraith arm must consume a different number of pairs"
+        );
+    }
+
+    /// I7-13 — the C# holds `flag`/`num10`/`num11` ACROSS the `m` loop
+    /// (`NPC.cs:80565-80567`, `:80619-80628`): an on-screen candidate found
+    /// in an early attempt is not discarded, and the final `flag2` attempt
+    /// accepts it even when that attempt's own scan finds nothing. The
+    /// world below has ground ONLY in the 3-column ring that is outside the
+    /// safe area but still on screen (x 136/137/263 at y 300), so every
+    /// non-final find is rejected on-screen yet must survive. WRITTEN, NOT
+    /// RUN.
+    #[test]
+    fn i7_13_the_stale_candidate_survives_into_the_final_attempt() {
+        let mut w = World::new("t".into(), 400, 700);
+        for x in [136, 137, 263] {
+            let i = w.index(x, 300);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.world_surface = 310.0;
+        w.rock_layer = 320.0;
+        w.spawn_x = 200;
+        w.spawn_y = 296;
+        w.compute_column_surface();
+        w.compute_chunks();
+        let c = ctx_at(&w, true);
+        for seed in 1..40u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let got = spawn_on_player_tile(&c, &mut rng, 262);
+            let (x, y) = got.unwrap_or_else(|| {
+                panic!("seed {seed}: the final attempt must accept the held on-screen candidate")
+            });
+            assert!(matches!(x, 136 | 137 | 263) && y == 300, "seed {seed}: {x},{y}");
         }
     }
 

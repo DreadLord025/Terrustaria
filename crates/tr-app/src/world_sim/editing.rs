@@ -1716,7 +1716,7 @@ fn hammer_tile_hit(
                         downed_boss1: app.world.downed_eoc,
                         sandstorm_happening: app.sandstorm.happening,
                     };
-                    crate::spawner::spawn_on_player_tile(&ctx, rng)
+                    crate::spawner::spawn_on_player_tile(&ctx, rng, 82)
                 };
                 if let Some((sx, sy)) = spot {
                     // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the
@@ -8833,6 +8833,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
     let Some((sx, sy)) = crate::spawner::spawn_on_player_tile(
         &ctx,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        262, // `SpawnOnPlayer(plr, 262)` — the generic 500x50 arm.
     ) else {
         return;
     };

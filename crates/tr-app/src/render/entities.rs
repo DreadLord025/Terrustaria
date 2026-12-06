@@ -579,6 +579,20 @@ pub(crate) struct NpcAssets {
     /// `TextureAssets.Extra[19]` — the Moon Lord's eye sprite the hand and the
     /// free eye both draw (`Main.cs:24823`, `:24960`).
     pub(crate) ml_eye: Option<BgTex>,
+    /// `TextureAssets.Extra[14]` — the core's arm chain to each hand
+    /// (`Main.cs:24706`, drawn rotated from `vector32`). I7-12.
+    pub(crate) ml_core_arm: Option<BgTex>,
+    /// `TextureAssets.Extra[15]` — the hand's arm chain toward the core
+    /// (`Main.cs:24771`, drawn rotated from the hand's centre). I7-12.
+    pub(crate) ml_hand_arm: Option<BgTex>,
+    /// `TextureAssets.Extra[18]` — the head's face overlay (`Main.cs:24850`,
+    /// live-state arm). I7-12.
+    pub(crate) ml_head_face: Option<BgTex>,
+    /// `TextureAssets.Extra[25]`/`[26]`/`[29]` — the head's rotating
+    /// connectors and its death-state ring (`Main.cs:24855-24885`).
+    pub(crate) ml_connector25: Option<BgTex>,
+    pub(crate) ml_connector26: Option<BgTex>,
+    pub(crate) ml_connector29: Option<BgTex>,
     pub(crate) glow_stardust: Option<BgTex>,
     pub(crate) glow_nebula: Option<BgTex>,
     pub(crate) glow_vortex: Option<BgTex>,
@@ -621,6 +635,13 @@ pub(crate) struct NpcAssets {
     pub(crate) eow_body: Option<BgTex>,
     pub(crate) eow_tail: Option<BgTex>,
     pub(crate) king_slime: Option<BgTex>,
+    /// `Ninja.xnb` — the King Slime's trapped ninja (`Main.cs:22940-22959`,
+    /// drawn at the boss's Centre with the velocity sway). I7-10.
+    pub(crate) ninja: Option<BgTex>,
+    /// `Extra_185.xnb` — the Queen Slime's four-row wing strip
+    /// (`DrawNPCDirect_QueenSlimeWings`, `Main.cs:22481-22510`; drawn at
+    /// ≤50 % life). I7-11.
+    pub(crate) queen_slime_wings: Option<BgTex>,
     /// `NPC_4.xnb` — the Eye of Cthulhu sheet (6 frames of 100×110).
     pub(crate) eye_of_cthulhu: Option<BgTex>,
     /// `NPC_5.xnb` — the Servant of Cthulhu sheet (2 frames of 20×20).
@@ -1184,6 +1205,12 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         ml_core_plate: npc_tex(atlas, ML_CORE_PLATE_SHEET),
         ml_hand_base: npc_tex(atlas, ML_HAND_BASE_SHEET),
         ml_eye: npc_tex(atlas, ML_EYE_SHEET),
+        ml_core_arm: npc_tex(atlas, ML_CORE_ARM_SHEET),
+        ml_hand_arm: npc_tex(atlas, ML_HAND_ARM_SHEET),
+        ml_head_face: npc_tex(atlas, ML_HEAD_FACE_SHEET),
+        ml_connector25: npc_tex(atlas, ML_CONNECTOR25_SHEET),
+        ml_connector26: npc_tex(atlas, ML_CONNECTOR26_SHEET),
+        ml_connector29: npc_tex(atlas, ML_CONNECTOR29_SHEET),
         glow_stardust: npc_tex(atlas, "Glow_132"),
         glow_nebula: npc_tex(atlas, "Glow_143"),
         glow_vortex: npc_tex(atlas, "Glow_149"),
@@ -1217,6 +1244,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         eow_body: npc_tex(atlas, "NPC_14"),
         eow_tail: npc_tex(atlas, "NPC_15"),
         king_slime: npc_tex(atlas, "NPC_50"),
+        ninja: npc_tex(atlas, NINJA_SHEET),
+        queen_slime_wings: npc_tex(atlas, QUEEN_SLIME_WINGS_SHEET),
         eye_of_cthulhu: npc_tex(atlas, "NPC_4"),
         servant_of_cthulhu: npc_tex(atlas, "NPC_5"),
         hungry: npc_tex(atlas, "NPC_115"),
@@ -1267,6 +1296,25 @@ fn balloon_frame_uv(tex: &BgTex, col: u32) -> [f32; 4] {
     ]
 }
 
+/// I7-9 — the Deerclops' Bottom-anchor X lean (`Main.cs:26341-26349`):
+/// `origin.X = 106` when `spriteDirection == 1`, else
+/// `rectangle.Width - 106` (= 114). The draw's left edge is
+/// `Bottom.X - origin.X`, i.e. `cx - 106` for the +1 side and `cx - 114`
+/// for the -1 side. The anchor is `cx + lean - cw/2` with `cw/2 = 110`, so
+/// the lean is `+4`/`-4`. The port had the signs inverted (an 8-px error
+/// plus a mirrored lean). NOTE: the I7-9 verdict maps this side flag to
+/// `facing`; `AI_123` only writes `spriteDirection` in the goHome branch
+/// (`NPC.cs:44661-44664`) while the port pins `sprite_dir = -1`
+/// (`npc.rs:update_deerclops`) — the `facing`↔`sprite_dir` caveat is
+/// recorded in the task report.
+fn deerclops_lean(facing: i32) -> f32 {
+    if facing > 0 {
+        4.0
+    } else {
+        -4.0
+    }
+}
+
 /// The Deerclops' 5x5 grid cell (`DrawNPCDirect_Deerclops`'s
 /// `value.Frame(5, 5, frame.Y / 5, frame.Y % 5, 2, 2)`, `Main.cs:26338`):
 /// NPC_668's 1090x1200 sheet is 5x5 cells of 218x240 drawn 220x242 (the
@@ -1294,11 +1342,14 @@ fn queen_slime_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     let (du, dv) = (span.0 / 2.0, span.1 / 16.0);
     let (col, row) = (cell / 16, cell % 16);
     let (c, r) = (col as f32, row as f32);
+    // I7-11 — `rectangle4.Inflate(0, -2)` (`Main.cs:23634`) trims 2 px off
+    // the cell's top and bottom: the source rect is 180x118, not 180x122.
+    let dv_px = span.1 / tex.h;
     [
         tex.uv[0] + du * c,
-        tex.uv[1] + dv * r,
+        tex.uv[1] + dv * r + 2.0 * dv_px,
         tex.uv[0] + du * (c + 1.0),
-        tex.uv[1] + dv * (r + 1.0),
+        tex.uv[1] + dv * (r + 1.0) - 2.0 * dv_px,
     ]
 }
 
@@ -1336,22 +1387,24 @@ fn foxparks_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     ]
 }
 
-/// W4-d43 — the Queen Slime's grid draw: the 180x122 cell at the generic
-/// centre anchor (the `Main.cs:23626` Bottom anchor + the wing/shader overlays
-/// are the documented draw-pass remainder; the cell quad is the body).
+/// W4-d43/I7-11 — the Queen Slime's grid draw (`Main.cs:23626-23640`):
+/// `position = Bottom; position.Y += 2`, the cell rect is inflated by
+/// `(0, -2)` (122 → 118 px) and the origin is `rect.Size() * (0.5, 1)`.
+/// The body is therefore Bottom-anchored, not box-centre anchored. The
+/// wings (`Extra[185]`) are a separate ≤50 %-life pass.
 fn queen_slime_draw<'a>(
     tex: Option<&'a BgTex>,
     n: &Npc,
     w: f32,
     h: f32,
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    let fh = tex.map_or(122.0, |t| t.h / 16.0);
+    let fh = tex.map_or(118.0, |t| t.h / 16.0 - 4.0);
     let fw = tex.map_or(180.0, |t| t.w / 2.0);
     (
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+        [n.x + w * 0.5 - fw * 0.5, n.y + h + 2.0 - fh],
     )
 }
 
@@ -1696,6 +1749,9 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
             return [ox, 180.0];
         }
         NpcKind::MoonLordFreeEye => return [40.0, 40.0],
+        // I7-11 — the Queen Slime's origin is `rect.Size() * (0.5, 1)`
+        // (`Main.cs:23635`, the inflated 180x118 cell), i.e. bottom-centre.
+        NpcKind::QueenSlimeBoss => return [size[0] * 0.5, size[1]],
         _ => {}
     }
     let half_y = match boss_half_size(n.kind, frame_h) {
@@ -2521,6 +2577,14 @@ pub(crate) const ML_TORSO_SHEET: &str = "Extra_13";
 pub(crate) const ML_CORE_PLATE_SHEET: &str = "Extra_16";
 pub(crate) const ML_HAND_BASE_SHEET: &str = "Extra_17";
 pub(crate) const ML_EYE_SHEET: &str = "Extra_19";
+pub(crate) const ML_CORE_ARM_SHEET: &str = "Extra_14";
+pub(crate) const ML_HAND_ARM_SHEET: &str = "Extra_15";
+pub(crate) const ML_HEAD_FACE_SHEET: &str = "Extra_18";
+pub(crate) const ML_CONNECTOR25_SHEET: &str = "Extra_25";
+pub(crate) const ML_CONNECTOR26_SHEET: &str = "Extra_26";
+pub(crate) const ML_CONNECTOR29_SHEET: &str = "Extra_29";
+pub(crate) const NINJA_SHEET: &str = "Ninja";
+pub(crate) const QUEEN_SLIME_WINGS_SHEET: &str = "Extra_185";
 
 const PILLAR_SHEETS: &[u32] = &[
     396, 397, 398, 400, 401, // the Moon Lord's parts
@@ -3332,11 +3396,8 @@ fn ml_origin_draw<'a>(
 /// each at the NPC's Centre from a fixed origin; the second torso half is
 /// mirrored (`SpriteEffects.FlipHorizontally`).
 ///
-/// Parked (ANALYSIS M4-NPC-3v): the arm CHAINS the core/hand draw between
-/// themselves (`Extra[14]`/`Extra[15]`, rotated toward the other part's centre
-/// and requiring the `ai[3]` owner lookup), the eye sprite each hand carries
-/// (its position rides the unported `localAI` ellipse) and the whole
-/// `GetMoonLordColoring` tint.
+/// The arm chains (`Extra[14]`/`Extra[15]`), the carried eyes and the head
+/// extras ride [`ml_extra_quads`]/[`ml_head_connector_quads`] (I7-12).
 fn ml_extra_parts(
     n: &Npc,
     torso: Option<BgTex>,
@@ -3365,6 +3426,332 @@ fn ml_extra_parts(
             }
         }
         _ => {}
+    }
+    out
+}
+
+/// One XNA `SpriteBatch.Draw` with an arbitrary pivot/origin (I7-10/11/12):
+/// `pos` is the draw position, `origin` the source-pixel pivot, `size` the
+/// source size and `rot` the rotation about the pivot. `flip` mirrors the
+/// source horizontally (XNA `SpriteEffects.FlipHorizontally`).
+#[derive(Debug, Clone, Copy)]
+struct ExtraQuad {
+    pos: [f32; 2],
+    origin: [f32; 2],
+    size: [f32; 2],
+    uv: [f32; 4],
+    rot: f32,
+    flip: bool,
+}
+
+/// Rotate a point about `pivot` (XNA `Vector2.RotatedBy(angle, origin)`).
+fn rotate_about(point: [f32; 2], pivot: [f32; 2], rot: f32) -> [f32; 2] {
+    let (s, c) = rot.sin_cos();
+    let (dx, dy) = (point[0] - pivot[0], point[1] - pivot[1]);
+    [
+        pivot[0] + dx * c - dy * s,
+        pivot[1] + dx * s + dy * c,
+    ]
+}
+
+/// `Utils.Vector2FromElipse` (`Utils.cs:965-979`): normalise the angle
+/// vector, divide it by the normalised ellipse radii, re-normalise and
+/// scale by `elipseSizes / 2`.
+fn vector2_from_elipse(angle: [f32; 2], sizes: [f32; 2]) -> [f32; 2] {
+    if (sizes[0] == 0.0 && sizes[1] == 0.0) || (angle[0] == 0.0 && angle[1] == 0.0) {
+        return [0.0, 0.0];
+    }
+    let al = (angle[0] * angle[0] + angle[1] * angle[1]).sqrt();
+    if al == 0.0 {
+        return [0.0, 0.0];
+    }
+    let (mut ax, mut ay) = (angle[0] / al, angle[1] / al);
+    let sl = (sizes[0] * sizes[0] + sizes[1] * sizes[1]).sqrt();
+    if sl != 0.0 {
+        let (nx, ny) = (sizes[0] / sl, sizes[1] / sl);
+        if nx != 0.0 {
+            ax /= nx;
+        }
+        if ny != 0.0 {
+            ay /= ny;
+        }
+    }
+    let l = (ax * ax + ay * ay).sqrt();
+    if l == 0.0 {
+        return [0.0, 0.0];
+    }
+    [ax / l * sizes[0] / 2.0, ay / l * sizes[1] / 2.0]
+}
+
+/// One row of a vertical strip (the `Extra[25]/[26]/[29]` connector sheets).
+fn strip_row_uv(tex: &BgTex, rows: u32, row: u32) -> [f32; 4] {
+    let row = row.min(rows.saturating_sub(1)) as f32;
+    let dv = (tex.uv[3] - tex.uv[1]) / rows as f32;
+    [
+        tex.uv[0],
+        tex.uv[1] + dv * row,
+        tex.uv[2],
+        tex.uv[1] + dv * (row + 1.0),
+    ]
+}
+
+/// I7-12 — the Moon Lord arms, the hand's carried eye and the head's face /
+/// eye (`Main.cs:24706-24823`, `:24850-24881`). These are the extras drawn
+/// AHEAD of the body quad; the head's rotating connectors are the separate
+/// [`ml_head_connector_quads`] pass (drawn after the body, `:24883-24885`).
+///
+/// Note on the research verdict: `Extra[14]` is the CORE's arm chain
+/// (`type == 398`, `:24706`), `Extra[15]` the HAND's (`:24771`) and
+/// `Extra[25]/[26]/[29]` are the HEAD's (`:24855-24885`), not one block.
+fn ml_extra_quads(
+    n: &Npc,
+    npcs: &[Npc],
+    core_arm: Option<&BgTex>,
+    hand_arm: Option<&BgTex>,
+    head_face: Option<&BgTex>,
+    eye: Option<&BgTex>,
+    connector26: Option<&BgTex>,
+) -> Vec<ExtraQuad> {
+    let mut out = Vec::new();
+    match n.kind {
+        NpcKind::MoonLordCore => {
+            // `:24717-24759` — two arms from `center + (220, -60)·side` to
+            // the matching hand's `Center + (0, 76)`.
+            let Some(arm) = core_arm else { return out };
+            let (ccx, ccy) = n.center();
+            for side in 0..2i32 {
+                let dir = if side == 0 { -1.0 } else { 1.0 };
+                let Some(hand) = npcs.iter().find(|c| {
+                    c.kind == NpcKind::MoonLordHand
+                        && c.ai[2] == side as f32
+                        && c.carrier_uid == n.uid
+                }) else {
+                    continue;
+                };
+                let start = [ccx + 220.0 * dir, ccy - 60.0];
+                let (hcx, hcy) = hand.center();
+                let v = [(hcx - start[0]) * 0.5, (hcy + 76.0 - start[1]) * 0.5];
+                let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                let num139 = (len / 340.0).clamp(-1.0, 1.0).acos() * -dir;
+                let origin = if side == 1 {
+                    [arm.w - 76.0, 66.0]
+                } else {
+                    [76.0, 66.0]
+                };
+                out.push(ExtraQuad {
+                    pos: start,
+                    origin,
+                    size: [arm.w, arm.h],
+                    uv: arm.uv,
+                    rot: v[1].atan2(v[0]) - num139 - std::f32::consts::FRAC_PI_2,
+                    flip: side == 1,
+                });
+            }
+        }
+        NpcKind::MoonLordHand => {
+            // `:24774-24805` — the hand's arm from its `Center + (0, 76)`
+            // toward the core.
+            if let Some(arm) = hand_arm {
+                if let Some(core) = npcs
+                    .iter()
+                    .find(|c| c.kind == NpcKind::MoonLordCore && c.uid == n.carrier_uid)
+                {
+                    let flag0 = n.ai[2] == 0.0;
+                    let dir = if flag0 { -1.0 } else { 1.0 };
+                    let (core_x, core_y) = core.center();
+                    let start = [core_x + 220.0 * dir, core_y - 60.0];
+                    let (hx, hy) = n.center();
+                    let pos = [hx, hy + 76.0];
+                    let v = [(start[0] - pos[0]) * 0.5, (start[1] - pos[1]) * 0.5];
+                    let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                    let num142 = (len / 340.0).clamp(-1.0, 1.0).acos() * -dir;
+                    let origin = if flag0 {
+                        [60.0, 30.0]
+                    } else {
+                        [arm.w - 60.0, 30.0]
+                    };
+                    out.push(ExtraQuad {
+                        pos,
+                        origin,
+                        size: [arm.w, arm.h],
+                        uv: arm.uv,
+                        rot: v[1].atan2(v[0]) + num142 - std::f32::consts::FRAC_PI_2,
+                        flip: n.sprite_dir > 0,
+                    });
+                }
+            }
+            // `:24812-24817` — the live hand's carried eye (the `ai[0] ==
+            // -2` death state draws `Extra[26]` instead).
+            if n.ai[0] != -2.0 {
+                if let Some(t) = eye {
+                    let a = n.local_ai[0];
+                    let el = vector2_from_elipse(
+                        [a.cos(), a.sin()],
+                        [30.0 * n.local_ai[1], 66.0 * n.local_ai[1]],
+                    );
+                    let dir = if n.ai[2] == 0.0 { -1.0 } else { 1.0 };
+                    let (hx, hy) = n.center();
+                    out.push(ExtraQuad {
+                        pos: [hx + el[0] - dir, hy + el[1] + 3.0],
+                        origin: [t.w * 0.5, t.h * 0.5],
+                        size: [t.w, t.h],
+                        uv: t.uv,
+                        rot: 0.0,
+                        flip: false,
+                    });
+                }
+            }
+        }
+        NpcKind::MoonLordHead => {
+            if n.ai[0] < 0.0 {
+                // `:24873-24876` — the death-state ring (`Extra[26]`, the
+                // 4-row strip at `ai[2] / 8`).
+                if let Some(t) = connector26 {
+                    let row = (n.ai[2] / 8.0).max(0.0) as u32;
+                    let h = t.h / 4.0;
+                    let (cx, cy) = n.center();
+                    out.push(ExtraQuad {
+                        pos: [cx, cy],
+                        origin: [19.0 + 4.0, 34.0 + 4.0],
+                        size: [t.w, h],
+                        uv: strip_row_uv(t, 4, row),
+                        rot: n.rotation,
+                        flip: n.sprite_dir > 0,
+                    });
+                }
+            } else {
+                // `:24879-24881` — the face overlay and the eye ellipse.
+                if let Some(t) = head_face {
+                    let (cx, cy) = n.center();
+                    out.push(ExtraQuad {
+                        pos: [cx, cy],
+                        origin: [19.0, 34.0],
+                        size: [t.w, t.h],
+                        uv: t.uv,
+                        rot: n.rotation,
+                        flip: n.sprite_dir > 0,
+                    });
+                }
+                if let Some(t) = eye {
+                    let a = n.local_ai[0];
+                    let el = vector2_from_elipse(
+                        [a.cos(), a.sin()],
+                        [27.0 * n.local_ai[1], 59.0 * n.local_ai[1]],
+                    );
+                    let (cx, cy) = n.center();
+                    out.push(ExtraQuad {
+                        pos: [cx + el[0], cy + el[1]],
+                        origin: [t.w * 0.5, t.h * 0.5],
+                        size: [t.w, t.h],
+                        uv: t.uv,
+                        rot: n.rotation,
+                        flip: false,
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// I7-12 — the Moon Lord head's rotating connectors (`Main.cs:24883-24885`):
+/// `Extra[29]` (4 rows at `localAI[3] / 5`) at `Center + (0, 4)` rotated by
+/// the head's rotation, then `Extra[25]` (3 rows at `localAI[2] / 7`) at
+/// `Center + (0, 214)`. Both positions are floored before the draw.
+fn ml_head_connector_quads(
+    n: &Npc,
+    connector25: Option<&BgTex>,
+    connector29: Option<&BgTex>,
+) -> Vec<ExtraQuad> {
+    let mut out = Vec::new();
+    if n.kind != NpcKind::MoonLordHead {
+        return out;
+    }
+    let (cx, cy) = n.center();
+    if let Some(t) = connector29 {
+        let row = (n.local_ai[3] / 5.0).max(0.0) as u32;
+        let h = t.h / 4.0;
+        let off = rotate_about([cx, cy + 4.0], [cx, cy], n.rotation);
+        out.push(ExtraQuad {
+            pos: [off[0].floor(), off[1].floor()],
+            origin: [t.w * 0.5, h * 0.5],
+            size: [t.w, h],
+            uv: strip_row_uv(t, 4, row),
+            rot: n.rotation,
+            flip: n.sprite_dir > 0,
+        });
+    }
+    if let Some(t) = connector25 {
+        let row = (n.local_ai[2] / 7.0).max(0.0) as u32;
+        let h = t.h / 3.0;
+        let off = rotate_about([cx, cy + 214.0], [cx, cy], n.rotation);
+        out.push(ExtraQuad {
+            pos: [off[0].floor(), off[1].floor()],
+            origin: [t.w * 0.5, h * 0.5],
+            size: [t.w, h],
+            uv: strip_row_uv(t, 3, row),
+            rot: n.rotation,
+            flip: n.sprite_dir > 0,
+        });
+    }
+    out
+}
+
+/// I7-10 — the King Slime's trapped ninja (`Main.cs:22940-22959`): the
+/// `Ninja` sheet at the boss's Centre with the velocity sway
+/// (`zero.Y -= vy`, `zero.X -= vx·2`, the per-frame Y nudges) and
+/// `rotation = vx·0.05`.
+fn king_slime_ninja_quad(n: &Npc, tex: &BgTex) -> ExtraQuad {
+    let (w, h) = n.size();
+    let mut zero = [0.0 - n.vx * 2.0, 0.0 - n.vy];
+    match n.frame() {
+        1 => zero[1] += 2.0,
+        3 => zero[1] -= 2.0,
+        4 => zero[1] -= 6.0,
+        _ => {}
+    }
+    ExtraQuad {
+        pos: [n.x + w * 0.5 + zero[0], n.y + h * 0.5 + zero[1]],
+        origin: [tex.w * 0.5, tex.h * 0.5],
+        size: [tex.w, tex.h],
+        uv: tex.uv,
+        rot: n.vx * 0.05,
+        flip: false,
+    }
+}
+
+/// I7-11 — the ≤50 %-life wing pass (`DrawNPCDirect_QueenSlimeWings`,
+/// `Main.cs:22481-22510`): two `Extra[185]` rows of the `localAI[3] / 6`
+/// frame at `0.8` scale, mirrored, with the velocity pitch and the 2-px
+/// right-hand X nudge.
+fn queen_slime_wing_quads(n: &Npc, tex: &BgTex) -> Vec<ExtraQuad> {
+    let row = (n.local_ai[3] / 6.0).max(0.0) as u32;
+    let h = tex.h / 4.0;
+    let (cx, cy) = n.center();
+    let bottom = [n.x + n.size().0 * 0.5, n.y + n.size().1];
+    let pitch = n.vy.clamp(-6.0, 6.0) * -0.1;
+    let mut out = Vec::new();
+    for i in 0..2 {
+        let (ox, nudge, flip, extra) = if i == 0 {
+            (1.0, 0.0, false, -pitch)
+        } else {
+            (0.0, 2.0, true, pitch)
+        };
+        let mut pos = [cx + nudge, cy];
+        if n.rotation != 0.0 {
+            pos = rotate_about(pos, bottom, n.rotation);
+        }
+        out.push(ExtraQuad {
+            pos,
+            // `push_centered` takes the ALREADY-SCALED pivot; XNA multiplies
+            // the source-pixel origin by the 0.8 draw scale itself.
+            origin: [tex.w * ox * 0.8, h * 0.5 * 0.8],
+            size: [tex.w * 0.8, h * 0.8],
+            uv: strip_row_uv(tex, 4, row),
+            rot: n.rotation + extra,
+            flip,
+        });
     }
     out
 }
@@ -3497,6 +3884,7 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::MartianSaucerCannon
             | NpcKind::MartianSaucerCore
             | NpcKind::Deerclops
+            | NpcKind::QueenSlimeBoss
             | NpcKind::EmpressOfLight
             | NpcKind::MoonLordHead
             | NpcKind::MoonLordHand
@@ -5207,11 +5595,12 @@ pub(crate) fn draw_npcs(
             NpcKind::VortexRifleman => generic_anchor(assets.npc_sheet(425), 13, n, w, h),
             NpcKind::VortexSoldier => generic_anchor(assets.npc_sheet(429), 10, n, w, h),
             // The Moon Lord family: the head 396 has a 3x3 GRID sheet drawn
-            // by its own block (`Main.cs:24846-24927`) — park that block handed
-            // in `moon_lord_head_draw`; the hand 397 (4 rows), the core 398
+            // by its own block (`Main.cs:24846-24927`) in
+            // `moon_lord_head_draw`; the hand 397 (4 rows), the core 398
             // (5), the free eye 400 (4) and the leech 401 (1) ride the
-            // generic arm at their `Main.npcFrameCount` rows (their custom
-            // blocks' extra parts are parked, ANALYSIS M4-NPC-3t).
+            // generic arm at their `Main.npcFrameCount` rows. The custom
+            // blocks' extra parts (arms/eyes/connectors) ride the
+            // `ml_extra_quads` / `ml_head_connector_quads` passes (I7-12).
             NpcKind::MoonLordHead => moon_lord_head_draw(assets.npc_sheet(396), n, w, h),
             // The hand's own block (`Main.cs:24765-24845`): the frame is drawn
             // at the NPC's Centre from the origin `(120, 180)` — mirrored to
@@ -5398,7 +5787,7 @@ pub(crate) fn draw_npcs(
                 let t = assets.deerclops.as_ref();
                 let cw = t.map_or(220.0, |t| t.w / 5.0 + 2.0);
                 let ch = t.map_or(242.0, |t| t.h / 5.0 + 2.0);
-                let lean = if n.facing < 0 { 4.0 } else { -4.0 };
+                let lean = deerclops_lean(n.facing);
                 (
                     t,
                     ch,
@@ -7677,6 +8066,72 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
+        // I7-10 — the King Slime's trapped ninja (`Main.cs:22940-22959`),
+        // drawn AHEAD of the body so the slime covers it.
+        if n.kind == NpcKind::KingSlime {
+            if let Some(t) = assets.ninja.as_ref() {
+                let q = king_slime_ninja_quad(n, t);
+                push_centered(
+                    r,
+                    q.pos,
+                    q.size,
+                    q.origin,
+                    flip_uv(q.uv, q.flip),
+                    tint,
+                    q.rot,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // I7-11 — the Queen Slime's wings at ≤50 % life
+        // (`Main.cs:23637-23640`), also ahead of the body.
+        if n.kind == NpcKind::QueenSlimeBoss && n.hp <= n.max_hp / 2 {
+            if let Some(t) = assets.queen_slime_wings.as_ref() {
+                for q in queen_slime_wing_quads(n, t) {
+                    push_centered(
+                        r,
+                        q.pos,
+                        q.size,
+                        q.origin,
+                        flip_uv(q.uv, q.flip),
+                        tint,
+                        q.rot,
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+        // I7-12 — the Moon Lord arm chains, carried eyes and head face
+        // (`Main.cs:24706-24823`, `:24850-24881`), ahead of the body.
+        for q in ml_extra_quads(
+            n,
+            npcs,
+            assets.ml_core_arm.as_ref(),
+            assets.ml_hand_arm.as_ref(),
+            assets.ml_head_face.as_ref(),
+            assets.ml_eye.as_ref(),
+            assets.ml_connector26.as_ref(),
+        ) {
+            push_centered(
+                r,
+                q.pos,
+                q.size,
+                q.origin,
+                flip_uv(q.uv, q.flip),
+                tint,
+                q.rot,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+        }
         // fix12-boss-draw (#40) — the Plantera hook (263, `Chain26`) and
         // tentacle (264, `Chain27`) links from the minion's centre to the
         // body (`Main.cs:22383-22443`), also ahead of the body quad.
@@ -7832,6 +8287,27 @@ pub(crate) fn draw_npcs(
             r.push_sprite_rot(top_left, size, uv, tint, n.rotation);
         } else {
             r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, uv, tint);
+        }
+        // I7-12 — the Moon Lord head's rotating connectors
+        // (`Main.cs:24883-24885`), drawn AFTER the body quad.
+        for q in ml_head_connector_quads(
+            n,
+            assets.ml_connector25.as_ref(),
+            assets.ml_connector29.as_ref(),
+        ) {
+            push_centered(
+                r,
+                q.pos,
+                q.size,
+                q.origin,
+                flip_uv(q.uv, q.flip),
+                tint,
+                q.rot,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
         }
         // W4-c39 — the birthday-party hat (`Main.DrawNPCExtras`'s
         // `!beforeDraw && n.UsesPartyHat()` block, `Main.cs:26914-27188`):
@@ -8949,8 +9425,16 @@ mod anchor_tests {
             ML_CORE_PLATE_SHEET,
             ML_HAND_BASE_SHEET,
             ML_EYE_SHEET,
+            ML_CORE_ARM_SHEET,
+            ML_HAND_ARM_SHEET,
+            ML_HEAD_FACE_SHEET,
+            ML_CONNECTOR25_SHEET,
+            ML_CONNECTOR26_SHEET,
+            ML_CONNECTOR29_SHEET,
+            NINJA_SHEET,
+            QUEEN_SLIME_WINGS_SHEET,
         ] {
-            assert!(packed(name), "{name} is asked for by the Moon Lord's parts");
+            assert!(packed(name), "{name} is asked for by the boss draw arms");
         }
         // W4-c6 style-59 wiring: the blade's draw arm asks `npc_sheet(328)`
         // — the packing list must carry it (the M4-NPC-3v audit, blade
@@ -9630,6 +10114,142 @@ mod anchor_tests {
         let (w, h) = eoc.size();
         assert_eq!(generic_anchor_shift_y(&eoc, h, 166.0), (h - 166.0) * 0.5 + 4.0);
         let _ = w;
+    }
+
+    /// I7-9 — `DrawNPCDirect_Deerclops`'s origin (`Main.cs:26341-26349`):
+    /// `spriteDirection == 1` → origin.X 106 (`lean +4` over the 110 half
+    /// cell); else `Width - 106` = 114 (`lean -4`). The port had both signs
+    /// inverted. WRITTEN, NOT RUN.
+    #[test]
+    fn i7_9_the_deerclops_lean_follows_the_facing() {
+        assert_eq!(deerclops_lean(1), 4.0);
+        assert_eq!(deerclops_lean(-1), -4.0);
+        let cw = 220.0; // 1090 / 5 + 2
+        let n = bare(NpcKind::Deerclops);
+        let (cx, _) = n.center();
+        assert_eq!(cx + deerclops_lean(1) - cw * 0.5, cx - 106.0);
+        assert_eq!(cx + deerclops_lean(-1) - cw * 0.5, cx - 114.0);
+    }
+
+    /// I7-10 — the King Slime's ninja (`Main.cs:22940-22959`): the sheet is
+    /// centred on the boss with `zero = (-vx·2, -vy)`, the per-frame Y
+    /// nudges and `rotation = vx·0.05`. WRITTEN, NOT RUN.
+    #[test]
+    fn i7_10_the_king_slime_ninja_uses_the_velocity_sway() {
+        let tex = sheet(300.0, 300.0);
+        let mut n = bare(NpcKind::KingSlime);
+        n.vx = 2.0;
+        n.vy = 3.0;
+        n.frame = 1;
+        let q = king_slime_ninja_quad(&n, &tex);
+        let (cx, cy) = n.center();
+        assert_eq!(q.pos, [cx - 4.0, cy - 3.0 + 2.0], "zero + frame-1 nudge");
+        assert_eq!(q.origin, [150.0, 150.0], "the sheet centre");
+        assert_eq!(q.size, [300.0, 300.0]);
+        assert!((q.rot - 0.1).abs() < 1e-6, "vx * 0.05");
+        n.frame = 3;
+        let q3 = king_slime_ninja_quad(&n, &tex);
+        assert_eq!(q3.pos[1], cy - 3.0 - 2.0);
+        n.frame = 4;
+        let q4 = king_slime_ninja_quad(&n, &tex);
+        assert_eq!(q4.pos[1], cy - 3.0 - 6.0);
+    }
+
+    /// I7-11 — the Queen Slime's body is Bottom-anchored (`position.Y += 2`,
+    /// `rect.Inflate(0,-2)` → 118 px, origin `(0.5, 1)`) and the wing strip
+    /// is the `localAI[3] / 6` row at 0.8 scale. WRITTEN, NOT RUN.
+    #[test]
+    fn i7_11_the_queen_slime_anchors_at_the_bottom_and_has_wings() {
+        let tex = sheet(360.0, 1952.0);
+        let n = bare(NpcKind::QueenSlimeBoss);
+        let (_, fh, size, pos) = queen_slime_draw(Some(&tex), &n, 114.0, 100.0);
+        assert_eq!(fh, 118.0, "122 - 4 (Inflate(0,-2))");
+        assert_eq!(size, [180.0, 118.0]);
+        let (cx, _) = n.center();
+        assert_eq!(pos, [cx - 90.0, n.y + 100.0 + 2.0 - 118.0]);
+
+        // The inflated source rect: the cell's top +2 px and bottom -2 px.
+        let uv = queen_slime_frame_uv(&tex, 0);
+        let dv_px = 1.0 / 1952.0;
+        assert!((uv[1] - 2.0 * dv_px).abs() < 1e-6);
+        assert!((uv[3] - (1.0 / 16.0 - 2.0 * dv_px)).abs() < 1e-6);
+
+        // Wings: two quads, the second mirrored with the 2-px X nudge.
+        let wq = queen_slime_wing_quads(&n, &tex);
+        assert_eq!(wq.len(), 2);
+        assert!(!wq[0].flip && wq[1].flip);
+        assert!((wq[0].origin[0] - 288.0).abs() < 1e-3);
+        assert!((wq[0].origin[1] - 195.2).abs() < 1e-3);
+        assert_eq!(wq[1].origin[0], 0.0);
+        assert!((wq[1].origin[1] - 195.2).abs() < 1e-3);
+        assert_eq!(wq[1].pos[0], n.center().0 + 2.0);
+        assert!((wq[0].size[0] - 288.0).abs() < 1e-3, "w·0.8");
+        assert!((wq[0].size[1] - 390.4).abs() < 1e-3, "(h/4)·0.8");
+    }
+
+    /// I7-12 — the Moon Lord arm chains: `Extra[14]` starts at
+    /// `core.Center + (220·side, -60)` with the origin `(76, 66)` mirrored
+    /// on the right; `Extra[15]` starts at the hand's `Center + (0, 76)`
+    /// with `(60, 30)`; the head connectors are the 4-/3-row strips.
+    /// WRITTEN, NOT RUN.
+    #[test]
+    fn i7_12_the_moon_lord_arms_and_connectors_are_drawn() {
+        let arm = sheet(300.0, 150.0);
+        let mut core = bare(NpcKind::MoonLordCore);
+        core.uid = 7;
+        let mut hand = bare(NpcKind::MoonLordHand);
+        hand.carrier_uid = 7;
+        hand.ai[2] = 0.0;
+        let npcs = [core.clone(), hand.clone()];
+        let qs = ml_extra_quads(
+            &core,
+            &npcs,
+            Some(&arm),
+            None,
+            None,
+            None,
+            None,
+        );
+        // The hand with ai[2] == 0 is the left one (side 0).
+        assert_eq!(qs.len(), 1);
+        let (ccx, ccy) = core.center();
+        assert_eq!(qs[0].pos, [ccx - 220.0, ccy - 60.0]);
+        assert_eq!(qs[0].origin, [76.0, 66.0]);
+        assert!(!qs[0].flip);
+
+        let hq = ml_extra_quads(
+            &hand,
+            &npcs,
+            None,
+            Some(&arm),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(hq.len(), 1);
+        let (hx, hy) = hand.center();
+        assert_eq!(hq[0].pos, [hx, hy + 76.0]);
+        assert_eq!(hq[0].origin, [60.0, 30.0]);
+
+        // The connector strips: Extra[29] is 4 rows, Extra[25] 3 rows.
+        let c29 = sheet(64.0, 400.0);
+        let c25 = sheet(128.0, 300.0);
+        let mut head = bare(NpcKind::MoonLordHead);
+        head.local_ai[3] = 7.0;
+        head.local_ai[2] = 8.0;
+        let cq = ml_head_connector_quads(&head, Some(&c25), Some(&c29));
+        assert_eq!(cq.len(), 2);
+        assert_eq!(cq[0].size, [64.0, 100.0], "Extra[29] / 4 rows");
+        assert_eq!(cq[1].size, [128.0, 100.0], "Extra[25] / 3 rows");
+        let (cx, cy) = head.center();
+        assert_eq!(cq[0].pos, [cx, cy + 4.0]);
+        assert_eq!(cq[1].pos, [cx, cy + 214.0]);
+
+        // `Vector2FromElipse`: a unit circle stays on the axis; `(1, 0)`
+        // with radii `(30, 66)` lands at `(15, 0)`.
+        assert_eq!(vector2_from_elipse([1.0, 0.0], [30.0, 66.0]), [15.0, 0.0]);
+        assert_eq!(vector2_from_elipse([0.0, 1.0], [30.0, 66.0]), [0.0, 33.0]);
+        assert_eq!(vector2_from_elipse([0.0, 0.0], [30.0, 66.0]), [0.0, 0.0]);
     }
 }
 
