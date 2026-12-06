@@ -46,6 +46,9 @@ pub struct SlimeStats {
     pub gel: (u32, u32),
     /// `NPC.value` in copper (`NPCLoot_DropMoney`'s base).
     pub value: f32,
+    /// `NPC.alpha` (`SetDefaults` row): 175 for every slime type, the Baby
+    /// variant's 120 (`NPC.cs:7706`; Blue `:8582`).
+    pub alpha: u8,
 }
 
 impl SlimeVariant {
@@ -61,6 +64,7 @@ impl SlimeVariant {
                 color: [0, 80, 255, 100],
                 gel: (1, 2),
                 value: 25.0,
+                alpha: 175,
             },
             SlimeVariant::Green => SlimeStats {
                 life: 14,
@@ -70,6 +74,7 @@ impl SlimeVariant {
                 color: [0, 220, 40, 100],
                 gel: (0, 0),
                 value: 3.0,
+                alpha: 175,
             },
             SlimeVariant::Pinky => SlimeStats {
                 life: 150,
@@ -79,6 +84,7 @@ impl SlimeVariant {
                 color: [250, 30, 90, 90],
                 gel: (0, 0),
                 value: 10000.0,
+                alpha: 175,
             },
             SlimeVariant::Baby => SlimeStats {
                 life: 30,
@@ -88,6 +94,7 @@ impl SlimeVariant {
                 color: [0, 0, 0, 50],
                 gel: (0, 0),
                 value: 10.0,
+                alpha: 120,
             },
             SlimeVariant::Black => SlimeStats {
                 life: 45,
@@ -97,6 +104,7 @@ impl SlimeVariant {
                 color: [0, 0, 0, 50],
                 gel: (2, 5),
                 value: 20.0,
+                alpha: 175,
             },
             SlimeVariant::Purple => SlimeStats {
                 life: 40,
@@ -106,6 +114,7 @@ impl SlimeVariant {
                 color: [200, 0, 255, 150],
                 gel: (2, 5),
                 value: 10.0,
+                alpha: 175,
             },
             SlimeVariant::Red => SlimeStats {
                 life: 35,
@@ -115,6 +124,7 @@ impl SlimeVariant {
                 color: [255, 30, 0, 100],
                 gel: (2, 5),
                 value: 8.0,
+                alpha: 175,
             },
             SlimeVariant::Yellow => SlimeStats {
                 life: 45,
@@ -124,6 +134,7 @@ impl SlimeVariant {
                 color: [255, 255, 0, 100],
                 gel: (2, 5),
                 value: 10.0,
+                alpha: 175,
             },
             // `NPC.cs:7747-7754` case -10.
             SlimeVariant::Jungle => SlimeStats {
@@ -134,6 +145,7 @@ impl SlimeVariant {
                 color: [143, 215, 93, 100],
                 gel: (0, 0),
                 value: 500.0,
+                alpha: 175,
             },
             // `NPC.cs:7660-7668` case -1 — no `color` write, so the class
             // default white stands.
@@ -145,6 +157,7 @@ impl SlimeVariant {
                 color: [255, 255, 255, 255],
                 gel: (0, 0),
                 value: 100.0,
+                alpha: 175,
             },
         }
     }
@@ -2705,6 +2718,10 @@ impl NpcKind {
                 // W4-d41: the Tavernkeep IS a town NPC (`NPC.cs:16263`'s
                 // `townNPC = true`, g58b's census — no separate event twin).
                 | NpcKind::DD2Bartender
+                // I4-16 — the Old Man carries `townNPC = true; friendly =
+                // true` (`NPC.cs:9197-9200`); he is NOT a housing resident
+                // ([`Self::is_town_resident`] stays without him).
+                | NpcKind::OldMan
         )
         // W4-g10 lane 3 — the town pets are housed town NPCs too
         // (`townNPC = true`, `housingCategory 1`): the housing scans,
@@ -7149,18 +7166,45 @@ impl NpcKind {
         })
     }
 
-    /// `NPC.GetNPCInvasionGroup(type)` (`NPC.cs`): the goblin army's members
-    /// (26/27/28/29/111/471) — every ported invasion NPC. The other groups
-    /// (pirate 2, snow 3, ...) have no NPCs in the ported set.
+    /// `NPC.GetNPCInvasionGroup(type)` (`NPC.cs:78297-78360`) > 0: every
+    /// invasion NPC the port carries, in the vanilla group table —
+    /// goblins (26/27/28/29/111/471/472), snowmen (143-145), pirates
+    /// (212-216/252/491/492/662) and martians (381/382/383/385-391/
+    /// 394/395/520). The kind's vanilla `NPC.type` is `cs_id()`.
     pub fn is_invasion_npc(self) -> bool {
         matches!(
-            self,
-            NpcKind::GoblinThief
-                | NpcKind::GoblinWarrior
-                | NpcKind::GoblinArcher
-                | NpcKind::GoblinSorcerer
-                | NpcKind::GoblinPeon
-                | NpcKind::GoblinSummoner
+            self.cs_id(),
+            26 | 27
+                | 28
+                | 29
+                | 111
+                | 471
+                | 472
+                | 143
+                | 144
+                | 145
+                | 212
+                | 213
+                | 214
+                | 215
+                | 216
+                | 252
+                | 491
+                | 492
+                | 662
+                | 381
+                | 382
+                | 383
+                | 385
+                | 386
+                | 387
+                | 388
+                | 389
+                | 390
+                | 391
+                | 394
+                | 395
+                | 520
         )
     }
 
@@ -9021,20 +9065,20 @@ impl NpcKind {
     /// `SetDefaults` reads it at `NPC.cs:8456` and resizes
     /// `oldPos`/`oldRot` (`:8458-8462`), then zeroes the whole array
     /// (`:8463-8468`). The port keeps max-size `[Vec2; 60]` storage
-    /// and this logical length (`Npc.trail_len`). W4-g62 follow-up:
-    /// the 677 Shimmerfly (c9's kind) and the 620 GoblinShark (d42's
-    /// kind) are ROWED here — 677→60 (the MAX) and 620→20 — and their
-    /// `update_trails` mode-7 gates widen the same day. Kinds not yet
-    /// rowed (519 SolarGoop / 522 AncientLight / 685 BoundTownSlimeOld)
-    /// fall through to 10 — their wiring lanes add the row here when
-    /// the KIND lands (522 is NOT rowed by d42 either — its 561-630
-    /// band excludes the pillar mob; the cultist lane's).
+    /// and this logical length (`Npc.trail_len`). I4-12 — every deviating
+    /// row is present (402→36, 519/522/620→20, 677→60; 685's explicit 10
+    /// is the default). The `update_trails` mode table keys on the same
+    /// vanilla ids.
     pub fn trail_cache_length(self) -> usize {
         match self {
             // 402 — the Stardust Worm Head, 36 slots (`:10450`).
             NpcKind::StardustWormHead => 36,
             // 677 — the Shimmerfly, 60 slots: the census MAX (`:10450`).
-            // 620 — the GoblinShark, 20 slots (`:10450`).
+            // I4-12 — the four missing rows (`NPCID.cs:10450`): the three
+            // 20-slot kinds (519 SolarGoop / 522 AncientLight / 620
+            // GoblinShark) and 677's 60.
+            NpcKind::SolarGoop | NpcKind::AncientLight | NpcKind::GoblinShark => 20,
+            NpcKind::Shimmerfly => 60,
             _ => 10,
         }
     }
@@ -9181,6 +9225,33 @@ impl NpcKind {
             // W4-f42 — the mummies' 16-frame humanoid strips
             // (`Main.npcFrameCount[78/79/80/630]` = 16, `Main.cs:67082`).
             NpcKind::Mummy | NpcKind::DarkMummy | NpcKind::BloodMummy | NpcKind::LightMummy => 16,
+            // I4-11 — the 20 humanoid-group strips that returned 1. The
+            // values are `Main.npcFrameCount` (`Main.cs:67082`):
+            // 453→26, 550→25, 73→16, 77→15, 104→16, 120→15, 140→15,
+            // 212/213→16, Splinterling 326→14, Butcher 460→16, Fritz
+            // 462→9, Nailhead 463→16, BloodZombie 489→9,
+            // DemonTaxCollector 534→8. The Scarecrow1-5 (305-309) are a
+            // separate FindFrame case (`NPC.cs:72582`) and only carry 6
+            // rows; Scarecrow6-10 (310-314) ride THIS humanoid group with
+            // 15 (`NPC.cs:68594`).
+            NpcKind::SkeletonMerchant => 26,
+            NpcKind::DD2Bartender => 25,
+            NpcKind::GoblinScout => 16,
+            NpcKind::ArmoredSkeleton => 15,
+            NpcKind::Werewolf => 16,
+            NpcKind::ChaosElemental => 15,
+            NpcKind::PossessedArmor => 15,
+            NpcKind::PirateDeckhand | NpcKind::PirateCaptainsMate => 16,
+            NpcKind::Scarecrow1 | NpcKind::Scarecrow2 | NpcKind::Scarecrow3
+            | NpcKind::Scarecrow4 | NpcKind::Scarecrow5 => 6,
+            NpcKind::Scarecrow6 | NpcKind::Scarecrow7 | NpcKind::Scarecrow8
+            | NpcKind::Scarecrow9 | NpcKind::Scarecrow10 => 15,
+            NpcKind::Splinterling => 14,
+            NpcKind::Butcher => 16,
+            NpcKind::Fritz => 9,
+            NpcKind::Nailhead => 16,
+            NpcKind::BloodZombie => 9,
+            NpcKind::DemonTaxCollector => 8,
             _ => 1,
         }
     }
@@ -9216,6 +9287,10 @@ impl NpcKind {
             | NpcKind::Princess
             // W4-d120 — the Truffle's 7 attack rows (`NPCID.cs:10464`).
             | NpcKind::Truffle => 7,
+            // I4-10 — the Stylist (353) is a 9-row kind (`NPCID.cs:10464`),
+            // not part of the Dryad's 7-group; the Skeleton Merchant (453)
+            // and the Tavernkeep (550) are 9 too.
+            NpcKind::Stylist | NpcKind::SkeletonMerchant | NpcKind::DD2Bartender => 9,
             NpcKind::Angler | NpcKind::Mechanic => 9,
             // W4-d34: the Old Man's `ExtraFramesCount[37] = 5` (`NPCID.cs:10464`).
             NpcKind::OldMan => 5,
@@ -9242,10 +9317,6 @@ impl NpcKind {
             | NpcKind::TownSlimeRed
             | NpcKind::TownSlimeYellow
             | NpcKind::TownSlimeCopper => 6,
-            // W4-d120 - Santa/Steampunker 9, the Cyborg 10
-            // (`NPCID.cs:10464`'s ExtraFramesCount rows).
-            NpcKind::SantaClaus | NpcKind::Steampunker => 9,
-            NpcKind::Cyborg => 10,
             _ => 0,
         }
     }
@@ -10499,10 +10570,12 @@ impl NpcKind {
             NpcKind::Spore => 70,
             NpcKind::BrainOfCthulhu => 30,
             NpcKind::Creeper => 20,
-            // The `friendly` pair (`:10246`/`:10272`) — the contact gate
-            // excludes them; 0 stands for the vanilla's unused dmg 10.
-            NpcKind::BoundGoblin => 0,
-            NpcKind::GoblinTinkerer => 0,
+            // I4-13 — the three friendly NPCs report the vanilla contact
+            // damage 10 (`NPC.cs:9056` Guide / `:10249` BoundGoblin /
+            // `:10278` GoblinTinkerer), not 0; the player-target gate
+            // already excludes friendly contact.
+            NpcKind::BoundGoblin => 10,
+            NpcKind::GoblinTinkerer => 10,
             // `SetDefaults` case 21: damage 20; case 44: 22; case 49: 13.
             NpcKind::Skeleton => 20,
             NpcKind::UndeadMiner => 22,
@@ -10694,7 +10767,8 @@ impl NpcKind {
             | NpcKind::WyvernBody2
             | NpcKind::WyvernBody3
             | NpcKind::WyvernTail => 40,
-            // `NPC.cs:9056`: the Guide's contact damage is 10.
+            // I4-13 — the Guide's vanilla contact damage 10 (`NPC.cs:9056`);
+            // the friendly gate keeps him harmless to players.
             NpcKind::Guide => 10,
             NpcKind::KingSlime => 40,
             // `NPC.cs:8707` (the eye damage 15) / `:8720` (the servant 12).

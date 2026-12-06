@@ -44,7 +44,7 @@
 //! `Lighting.AddLight(Center, 0.4, 0.36, 0.2)` (`:62420` — the
 //! render-side feed, `app/frame/draw.rs`).
 
-use crate::npc::{GallopDustAi, HostileShotAi, Npc, NpcKind, GRAVITY, MAX_FALL};
+use crate::npc::{GallopDustAi, HostileShotAi, Npc, NpcKind, GRAVITY};
 use crate::npc_target::{target_closest, TargetCandidate};
 use crate::player::Player;
 use tr_core::tiledata as td;
@@ -635,7 +635,13 @@ pub(crate) fn unicorn_step(
     // update_frost_legion) integrates here with the port's GRAVITY/
     // MAX_FALL pair — the C#'s depth-scaled 0.3/10 gravity ride the
     // port-wide gravity seam (ANALYSIS).
-    npc.vy = (npc.vy + GRAVITY).min(MAX_FALL);
+    // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:90926-
+    // 90955`) replaces the flat surface pair.
+    npc.apply_depth_gravity(world);
+    // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
     let nx = npc.x + npc.vx;
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;

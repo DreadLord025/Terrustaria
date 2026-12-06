@@ -136,7 +136,20 @@ pub(crate) fn walker_integrate(
     max_fall: f32,
 ) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    npc.vy = (npc.vy + gravity).min(max_fall);
+    // I2-5 — the flat default pair (`GRAVITY`/`MAX_FALL`) is a surface-only
+    // shortcut: the C# `UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`)
+    // scales gravity by the depth factor (0.25..1) and carries the wet
+    // merges. Route the default pair through the shared depth-scaled
+    // producer; any caller passing a custom pair keeps its explicit values.
+    if gravity == crate::npc::GRAVITY && max_fall == crate::npc::MAX_FALL {
+        npc.apply_depth_gravity(world);
+    } else {
+        npc.vy = (npc.vy + gravity).min(max_fall);
+    }
+    // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
     // R22 G4 (fix/verifier-w1): the generic `NPC.UpdateNPC` tail's ±0.005
     // X deadband (`NPC.cs:90473-90476`) — the compares are DOUBLE in the
     // C# (`(double)velocity.X < 0.005 && > -0.005`), zeroing the tiny

@@ -433,6 +433,11 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                 );
                 npc.local_ai[1] = spot.0;
                 npc.local_ai[2] = spot.1;
+                // `:45255-45258` — `FindTeleportSpot` returned false →
+                // the teleport charge resets (F6).
+                if !spot.2 {
+                    npc.ai[3] = 0.0;
+                }
             }
         }
     }

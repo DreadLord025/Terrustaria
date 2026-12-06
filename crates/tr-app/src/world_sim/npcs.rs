@@ -123,7 +123,7 @@ fn style83_movement_tail(npc: &mut Npc, world: &World) {
         npc.old_x = npc.x;
         npc.old_y = npc.y;
         npc.old_direction = npc.facing;
-        npc.integrate_no_tile_collide();
+        npc.integrate_no_tile_collide(world);
         return;
     }
     // The devotee: gravity + the fall cap (`:90465-90472`).
@@ -3258,7 +3258,7 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
                     continue;
                 }
                 // `spawn_thorns` is constants-off (getGoodWorld false).
-                npcs[i].integrate_no_tile_collide();
+                npcs[i].integrate_no_tile_collide(world);
             }
             NpcKind::PlanterasTentacle => {
                 // The anchor slot (`:32260-32264`): the boss, or the
@@ -3309,7 +3309,7 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
                 // hp = 0 inside the arm; the reflects_projectiles write
                 // is None (getGoodWorld off).
                 if npcs[i].hp > 0 {
-                    npcs[i].integrate_no_tile_collide();
+                    npcs[i].integrate_no_tile_collide(world);
                 }
             }
             _ => {}
@@ -5799,7 +5799,7 @@ pub(crate) fn spawn_shimmer_release(app: &mut App, npc_type: u16, x: f32, y: f32
         return false;
     };
     let mut npc = Npc::new(kind, x, y, 1, 0.0);
-    npc.slime = slime;
+    npc.set_slime_variant(slime);
     npc.shimmer_transparency = 1.0;
     // `WorldItem.GetShimmered` releases through `NPC.ReleaseNPC`
     // (`WorldItem.cs:1776`), whose every arm writes `releaseOwner = who`
@@ -5821,7 +5821,7 @@ pub(crate) fn spawn_shimmer_new_npc(app: &mut App, npc_type: u16, x: i32, y: i32
     // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`, `Entity.cs:128-131`).
     let (w, h) = kind.size();
     let mut npc = Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 1, 0.0);
-    npc.slime = slime;
+    npc.set_slime_variant(slime);
     npc.shimmer_transparency = 1.0;
     // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:80772`,
     // `activeTime = 750` `NPC.cs:95186`).
@@ -5935,7 +5935,7 @@ pub(crate) fn drain_shimmer_transforms(app: &mut App) {
                     app.player.as_ref(),
                 ) {
                     app.npcs[i].transform_to_kind(&app.world, player, kind);
-                    app.npcs[i].slime = slime;
+                    app.npcs[i].set_slime_variant(slime);
                 }
                 let (cx, cy) = app.npcs[i].center();
                 crate::shimmer::shimmer_effect(
@@ -8977,6 +8977,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             })
                             .collect();
                         npcs[i].update_preamble(step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
                         let out = crate::npc_ai_lacewing::lacewing_step(
                             &mut npcs[i], world, &mut *session_player, &threats, npcs_rng,
                         );
@@ -8987,6 +8993,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                         } else {
                             integrate_flyer_collision_pub(&mut npcs[i], world);
+                            npcs[i].post_ai_common(npcs_rng);
                             npcs[i].just_hit = false;
                             npcs[i].find_frame();
                             npcs[i].contact(&mut *session_player, npcs_rng);
@@ -9034,6 +9041,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // from the stable uids at tick start. The arm runs
                         // here, in slot order, on the `UpdateNPCs` stream.
                         npcs[i].update_preamble(step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
                         let npc_type = npcs[i].kind.cs_id() as i32;
                         let just_hit = npcs[i].just_hit;
                         let mut out = crate::npc_ai_style83::style83_step(
@@ -9069,7 +9082,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // `NPC.cs:90465-90498`): the tablet's raw
                         // integration / the devotee's gravity + collision.
                         style83_movement_tail(&mut npcs[i], world);
+                        npcs[i].post_ai_common(npcs_rng);
                         npcs[i].find_frame();
+                        npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     // W4-c7: the aiStyle-64 fireflies are a POOL step too
                     // (the 677 threat scan reads `Main.npc[0..maxNPCs]` in
@@ -9079,6 +9094,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // The shared `NPC.Update` preamble + the gfxOffY
                         // decay (the style75 pooled wrapper's shape).
                         npcs[i].update_preamble(step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
                         npcs[i].gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(
                             npcs[i].gfx_off_y,
                             npcs[i].vx,
@@ -9125,11 +9146,137 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // noTileCollide/UpdateCollision split
                         // (`NPC.cs:90473-90503`).
                         npcs[i].ai_064_integrate(world);
+                        npcs[i].post_ai_common(npcs_rng);
                         // `NPC.UpdateNPC`'s tail (`:90511`/`:90516`): the
                         // frame cycle, then the contact pass + justHit
                         // clear (the `update_rng_dust` tail's order).
                         npcs[i].just_hit = false;
                         npcs[i].find_frame();
+                        npcs[i].update_trails();
+                        npcs[i].contact(&mut *session_player, npcs_rng);
+                    } else if style == 122 {
+                        // aiStyle-122 (Pirate Ghost): the sibling separation
+                        // scan needs the live pool (`NPC.cs:44868-44881`),
+                        // so it runs as a pooled step (F7).
+                        npcs[i].update_preamble(step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
+                        let cand = crate::npc_target::session_candidate(&*session_player);
+                        let neighbors: Vec<crate::npc_ai_style122::GhostNeighbor> = npcs
+                            .iter()
+                            .enumerate()
+                            .map(|(j, m)| crate::npc_ai_style122::GhostNeighbor {
+                                is_self: j == i,
+                                active: m.hp > 0,
+                                ty: m.kind.cs_id() as i32,
+                                x: m.x,
+                                y: m.y,
+                                width: m.size().0 as i32,
+                                height: m.size().1 as i32,
+                            })
+                            .collect();
+                        let mut env = crate::npc_ai_style122::Style122Env {
+                            world,
+                            players: &[cand],
+                            neighbors: &neighbors,
+                            ticker: 0,
+                        };
+                        let out =
+                            crate::npc_ai_style122::style122_step(&mut npcs[i], &mut env);
+                        if out.died {
+                            npcs[i].hp = 0;
+                        }
+                        for (_t, _s, x, y) in out.sounds {
+                            npcs[i].wants_sound.push(crate::npc::NpcSoundRequest {
+                                cue: crate::npc::NpcSoundCue::NpcHit6,
+                                x,
+                                y,
+                            });
+                        }
+                        // 662 is noGravity + noTileCollide (`:44870`).
+                        npcs[i].integrate_no_tile_collide(world);
+                        npcs[i].post_ai_common(npcs_rng);
+                        npcs[i].just_hit = false;
+                        npcs[i].find_frame();
+                        npcs[i].update_trails();
+                        npcs[i].contact(&mut *session_player, npcs_rng);
+                    } else if style == 127 {
+                        // aiStyle-127 (Palworld Pals): the captor back-ref
+                        // (`ai[1+i]`) and the wait gate need the live pool,
+                        // so this rides the pooled path (F2).
+                        npcs[i].update_preamble(step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
+                        let cand = crate::npc_target::session_candidate(&*session_player);
+                        let captors: Vec<Option<bool>> = npcs
+                            .iter()
+                            .map(|m| Some(m.hp > 0))
+                            .collect();
+                        let mut env = crate::npc_ai_style127::Style127Env {
+                            world,
+                            rng: &mut *npcs_rng,
+                            players: &[cand],
+                            net_mode: 0,
+                            captors: &captors,
+                            ticker: 0,
+                        };
+                        let ty = npcs[i].kind.cs_id() as i32;
+                        let out = crate::npc_ai_style127::style127_step(
+                            &mut npcs[i],
+                            ty,
+                            &mut env,
+                        );
+                        let producer_uid = npcs[i].uid;
+                        for (slot, sp) in out.spawns.iter().enumerate() {
+                            npcs[i].wants_npc_spawn.push(crate::npc::NpcSpawnRequest {
+                                kind: NpcKind::GoblinArcher,
+                                x: sp.x as f32,
+                                y: sp.y as f32,
+                                vx: 0.0,
+                                vy: 0.0,
+                                ai0: 0.0,
+                                ai1: 0.0,
+                                ai3: sp.ai3,
+                                producer_uid,
+                                backref_slot: Some(slot),
+                            });
+                        }
+                        if out.died {
+                            npcs[i].hp = 0;
+                        }
+                        if let Some((x, y, rgb)) = out.light {
+                            entity_lights.add(x as i32, y as i32, rgb);
+                        }
+                        for (name, x, y) in out.sounds {
+                            npcs[i].wants_sound.push(crate::npc::NpcSoundRequest {
+                                cue: crate::npc::NpcSoundCue::Trackable(name),
+                                x,
+                                y,
+                            });
+                        }
+                        if let Some((item, x, y)) = out.reward {
+                            crate::world_sim::items::spawn_item_drop_px(
+                                &mut app.items,
+                                npcs_rng,
+                                item as u16,
+                                1,
+                                Vec2::new(x, y),
+                            );
+                        }
+                        // 695/696 are normal ground NPCs.
+                        npcs[i].integrate_town_collision(world, true);
+                        npcs[i].post_ai_common(npcs_rng);
+                        npcs[i].just_hit = false;
+                        npcs[i].find_frame();
+                        npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     } else if style != 75 {
                         // The non-75 solo axis. The 661 lacewing machine
@@ -9148,6 +9295,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             // slice - no second step (the RNG census).
                         } else if shimmer25 {
                             npcs[i].update_preamble(step);
+                            npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                            npcs[i].blood_moon_transform(world, &*session_player);
+                            if npcs[i].hp <= 0 {
+                                npcs[i].encourage_despawn(0);
+                                continue;
+                            }
                             // `Main.timeForVisualEffects` (`Main.cs:17162-
                             // 17164`, the ++counter mod 216000): anim_time is
                             // seconds - x60 recovers the tick count (the
@@ -9166,7 +9319,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             if progression43 {
                                 shimmer_progression43 = true;
                             }
+                            npcs[i].post_ai_common(npcs_rng);
                             npcs[i].find_frame();
+                            npcs[i].update_trails();
                             npcs[i].contact(&mut *session_player, npcs_rng);
                         } else {
                             // I8-2 / I6-5 — the town-family arm reads the
@@ -9209,6 +9364,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         }
                     } else {
                         npcs[i].update_preamble(step);
+                        npcs[i].soul_drain_tick(&mut *session_player, npcs_rng);
+                        npcs[i].blood_moon_transform(world, &*session_player);
+                        if npcs[i].hp <= 0 {
+                            npcs[i].encourage_despawn(0);
+                            continue;
+                        }
                         let ctx = crate::npc_ai_style75::Style75Ctx {
                             difficulty: style75_difficulty,
                             expert: style75_expert,
@@ -9256,6 +9417,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // worm's slope probe resolves against the live
                         // world (`NPC.cs:72807-72815`); every other kind
                         // rides the world-free hook unchanged.
+                        npcs[i].post_ai_common(npcs_rng);
                         npcs[i].find_frame_world(world);
                         npcs[i].find_frame();
                         // `NPC.cs:90512` — the trail shift rides after
@@ -9295,6 +9457,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         world.wof_present = false;
                         world.wof_npc_index = -1;
                         world.wof_life = 0;
+                    }
+                    // F13 — the bound 686's death unlock (`NPC.cs:81774`).
+                    if n.unlock_purple_slime {
+                        world.unlocked_slime_purple_spawn = true;
+                        n.unlock_purple_slime = false;
                     }
                     // `NPC.UpdateNPC`'s tail (`NPC.cs:90516`): `justHit`
                     // clears at the update's end — the strike tick only
@@ -10825,6 +10992,39 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     app.npcs.append(&mut spheres);
+    // The full-`NewNPC` requests (F1/F2): the Queen Slime minions'
+    // velocity + `ai[0]`, and the Pal captors' `ai[1+i]` back-reference.
+    // `NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:80770`), so `x`/`y`
+    // are bottom-centre.
+    let mut full_spheres: Vec<Npc> = Vec::new();
+    let mut backrefs: Vec<(u32, usize, usize)> = Vec::new();
+    let base = app.npcs.len();
+    for n in app.npcs.iter_mut() {
+        for req in n.wants_npc_spawn.drain(..) {
+            let (w, h) = req.kind.size();
+            let mut ball = Npc::new(req.kind, req.x - w * 0.5, req.y - h, 1, 0.0);
+            ball.hp = ball.max_hp;
+            ball.vx = req.vx;
+            ball.vy = req.vy;
+            ball.ai[0] = req.ai0;
+            ball.ai[1] = req.ai1;
+            ball.ai[3] = req.ai3;
+            ball.net_update = true;
+            if let Some(slot) = req.backref_slot {
+                backrefs.push((req.producer_uid, base + full_spheres.len(), slot));
+            }
+            full_spheres.push(ball);
+        }
+    }
+    app.npcs.append(&mut full_spheres);
+    for (uid, spawned, slot) in backrefs {
+        // `:42950` — `this.ai[1 + i] = num2 + 1` (the spawned slot + 1).
+        if let Some(p) = app.npcs.iter_mut().find(|n| n.uid == uid) {
+            if slot < 2 {
+                p.ai[1 + slot] = (spawned + 1) as f32;
+            }
+        }
+    }
     // S1-D-3 W-9 fishron wiring — Duke Fishron's spawn requests
     // (`AI_069_DukeFishron`): the phase-1 bubble volley
     // (`NPC.NewNPC(..., (int)p.X, (int)p.Y + 45, 371)`, `NPC.cs:49246`)

@@ -48,7 +48,7 @@
 //! the claimed set below is the plain-walker family only (no `ai[1]`/
 //! `ai[2]`-owning machine, no unported draw-bearing head arm).
 
-use crate::npc::{Npc, NpcKind, GRAVITY, MAX_FALL};
+use crate::npc::{Npc, NpcKind, GRAVITY};
 use tr_core::{World, TILE_PX};
 
 /// The plain-walker set the shared core claims on the aiStyle-3 axis:
@@ -88,10 +88,64 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
             // 530). They were missing from both the claim and the kind match,
             // so they froze in `_ => {}`; `AI_003_Fighters` is the walker.
             | NpcKind::WallCreeper
-            | NpcKind::JungleCreeper
             | NpcKind::BlackRecluse
-            | NpcKind::BloodCrawler
             | NpcKind::DesertScorpionWalk
+            // I2-10 — the remaining ported aiStyle-3 roster that had NO
+            // claim and NO kind arm (frozen statues). The shared fighter
+            // core at least runs the chase ladder, scan and integration;
+            // the per-type draw-bearing head machines remain the module's
+            // documented follow-ups.
+            | NpcKind::SkeletonArcher
+            | NpcKind::ChaosElemental
+            | NpcKind::PossessedArmor
+            | NpcKind::AngryBones
+            | NpcKind::Paladin
+            | NpcKind::TacticalSkeleton
+            | NpcKind::BoneLee
+            | NpcKind::SkeletonSniper
+            | NpcKind::Werewolf
+            | NpcKind::Clown
+            | NpcKind::GoblinScout
+            | NpcKind::ArmoredSkeleton
+            | NpcKind::IceGolem
+            | NpcKind::Eyezor
+            | NpcKind::Butcher
+            | NpcKind::CrimsonBunny
+            | NpcKind::ZombieMerman
+            | NpcKind::Gnome
+            | NpcKind::Medusa
+            | NpcKind::GreekSkeleton
+            | NpcKind::GraniteGolem
+            | NpcKind::SeaSnail
+            | NpcKind::CochinealBeetle
+            | NpcKind::MushiLadybug
+            | NpcKind::BlueArmoredBones
+            | NpcKind::BlueArmoredBonesMace
+            | NpcKind::BlueArmoredBonesNoPants
+            | NpcKind::BlueArmoredBonesSword
+            | NpcKind::HellArmoredBones
+            | NpcKind::HellArmoredBonesMace
+            | NpcKind::HellArmoredBonesSpikeShield
+            | NpcKind::HellArmoredBonesSword
+            | NpcKind::RustyArmoredBonesAxe
+            | NpcKind::RustyArmoredBonesFlail
+            | NpcKind::RustyArmoredBonesSword
+            | NpcKind::RustyArmoredBonesSwordNoArmor
+            | NpcKind::ZombieMushroom
+            | NpcKind::ZombieMushroomHat
+            | NpcKind::BoneThrowingSkeleton
+            | NpcKind::BoneThrowingSkeleton2
+            | NpcKind::BoneThrowingSkeleton3
+            | NpcKind::BoneThrowingSkeleton4
+            | NpcKind::DrManFly
+            | NpcKind::ThePossessed
+            | NpcKind::CrimsonPenguin
+            | NpcKind::Psycho
+            | NpcKind::Fritz
+            | NpcKind::Nailhead
+            | NpcKind::CreatureFromTheDeep
+            | NpcKind::JungleCreeper
+            | NpcKind::BloodCrawler
     )
 }
 
@@ -286,7 +340,13 @@ fn run_ladder(
 /// pass. The blocked-path fallback jumps the C#'s -6f (`NPC.cs:60125`)
 /// only while falling or level, so the scan's own jump survives its tick.
 fn integrate(npc: &mut Npc, world: &World, w: f32, h: f32) {
-    npc.vy = (npc.vy + GRAVITY).min(MAX_FALL);
+    // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:90926-
+    // 90955`) instead of the flat surface pair.
+    npc.apply_depth_gravity(world);
+    // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
     // `:90473-90476` — the dead-band X snap (double compare).
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;

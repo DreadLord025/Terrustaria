@@ -123,9 +123,12 @@ pub struct Style126Env<'a> {
     pub players: &'a [TargetCandidate],
     /// `Main.netMode`.
     pub net_mode: i32,
-    /// The current `noTileCollide` (the `Npc` slot has no field — the
+    /// The current `noTileCollide` (the `Npc` slot has no field - the
     /// env carries it in, the outcome carries the last write out).
     pub no_tile_collide: bool,
+    /// The pre-AI depth-scaled `NPC.gravity` (`UpdateNPC_UpdateGravity`,
+    /// `NPC.cs:90878-90936`) the state-1 fall adds at `:43654`.
+    pub gravity: f32,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
 }
@@ -437,7 +440,9 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
             npc.vy = 16.0;
         } else {
             if npc.vy > 0.0 {
-                npc.vy += crate::npc::GRAVITY;
+                // F15 — the C#'s `NPC.gravity` is the depth-scaled value
+                // computed before AI, not the flat 0.3.
+                npc.vy += env.gravity;
             }
             if !p.dead {
                 if npc.facing > 0 && center.x > pc.x {
@@ -534,6 +539,7 @@ mod tests {
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
+            gravity: 0.3,
             ticker: 7,
         };
         let _ = style126_step(&mut n, &mut env);
@@ -567,6 +573,7 @@ mod tests {
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
+            gravity: 0.3,
             ticker: 7,
         };
         let _ = style126_step(&mut n, &mut env);
@@ -593,6 +600,7 @@ mod tests {
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
+            gravity: 0.3,
             ticker: 7,
         };
         let out = style126_step(&mut n, &mut env);
@@ -622,6 +630,7 @@ mod tests {
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
+            gravity: 0.3,
             ticker: 7,
         };
         let out = style126_step(&mut n, &mut env);
@@ -688,6 +697,7 @@ mod tests {
                 players: &players,
                 net_mode: 0,
                 no_tile_collide: false,
+                gravity: 0.3,
                 ticker: 7,
             };
             let _ = style126_step(&mut a, &mut env_a);
@@ -698,6 +708,7 @@ mod tests {
                 players: &players,
                 net_mode: 0,
                 no_tile_collide: false,
+                gravity: 0.3,
                 ticker: 7,
             };
             let _ = style126_step(&mut b, &mut env_b);

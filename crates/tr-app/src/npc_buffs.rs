@@ -66,10 +66,13 @@ pub struct NpcBuffFlags {
     accelerate_poisons: bool,
     /// buff 137 `drippingSlime` (`NPC.cs:92049-92052`).
     dripping_slime: bool,
-    /// buff 353 `Shimmering` (`NPC.cs:92133-92143`) — the immune-353 branch
+    /// buff 353 `Shimmering` (`NPC.cs:92133-92143`) - the immune-353 branch
     /// DELETES the buff mid-scan instead of setting this flag (verbatim
     /// `DelBuff(i)`, the shift-left skips the shifted-in slot this tick).
     pub shimmering: bool,
+    /// buff 151 `SoulDrain` (`NPC.cs:91965+`) - the Spirit Flame's NPC flag
+    /// (`UpdateNPC_SoulDrainDebuff`, `:90957-90984`).
+    pub soul_drain: bool,
 }
 
 /// `DOTTally` (`NPC.cs:59-141`): one tick's sum of per-debuff `regenLoss`.
@@ -1008,9 +1011,24 @@ impl NpcBuffs {
     /// caller stores `shimmering` (buff 353) for the transparency ramp
     /// (`NPC.cs:91514`, W4-f47).
     pub fn update_buffs_tick(&mut self, hp: &mut i32, max_hp: i32) -> NpcBuffFlags {
+        self.update_buffs_tick_gated(hp, max_hp, false)
+    }
+
+    /// [`Self::update_buffs_tick`] with the C# `dontTakeDamage` gate
+    /// (`NPC.cs:91596`): the whole `DOTTally` block is skipped for a
+    /// shielded NPC, while the flag/timer passes still run. The old entry
+    /// above stays for the tests and for callers that never hold the flag.
+    pub fn update_buffs_tick_gated(
+        &mut self,
+        hp: &mut i32,
+        max_hp: i32,
+        dont_take_damage: bool,
+    ) -> NpcBuffFlags {
         let flags = self.set_flags_tick();
         self.clear_expired_buffs();
-        self.apply_dots(&flags, hp, max_hp);
+        if !dont_take_damage {
+            self.apply_dots(&flags, hp, max_hp);
+        }
         flags
     }
 
@@ -1082,6 +1100,9 @@ impl NpcBuffs {
                         flags.shimmering = true;
                     }
                 }
+                // buff 151 `SoulDrain` (`NPC.cs:91965+` — the flag the Spirit
+                // Flame's NPC half reads, `UpdateNPC_SoulDrainDebuff`).
+                151 => flags.soul_drain = true,
                 _ => {}
             }
         }
@@ -1106,8 +1127,9 @@ impl NpcBuffs {
     /// `UpdateNPC_BuffApplyDOTs` (`NPC.cs:91594-91756`): build the tick's
     /// `DOTTally` from the flags in the C# branch order, fold it into
     /// `lifeRegen`/`lifeRegenCount` and drain `hp` in chunks. The
-    /// `dontTakeDamage` gate (`NPC.cs:91596`) has no port flag — deviation
-    /// recorded for ANALYSIS. The out-of-table flags (javelined, celled,
+    /// `dontTakeDamage` gate (`NPC.cs:91596`) is applied by
+    /// [`Self::update_buffs_tick_gated`] (the caller threads the NPC flag).
+    /// The out-of-table flags (javelined, celled,
     /// daybreak, dryadBane, soulDrain, …) and `SuperNaturalLifeRegen`
     /// (`:91682-91700`, `:91712`) have no sources; the spore-particle tail
     /// (`:91758-91773`) is visual-only.
