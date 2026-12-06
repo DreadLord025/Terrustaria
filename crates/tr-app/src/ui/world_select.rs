@@ -631,10 +631,14 @@ pub fn overlay_rects(icon: [f32; 4], has_been_played: bool) -> [[f32; 4]; 3] {
         [completion[0], completion[1], 64.0, 70.0],
         [mixed[0], mixed[1], 22.0, 18.0],
         // `Left = num2 - 2` where the played icon's `num2 -= 24` only runs when
-        // that icon exists (`:173-186` vs `:187-199`); `DrawSelf` then shrinks
-        // the 24x28 around its centre (`+24*0.125`, `+28*0.125`).
+        // that icon exists (`:173-186` vs `:187-199`). The element `Width` is
+        // the texture width 24 (`AllowResizingDimensions` -> `UIImage.cs:52-56`;
+        // `ImageScale` only shrinks the draw, not the layout), so the HAlign-1
+        // element box is `right - 24 + Left` (`UIElement.cs:319`); `DrawSelf`
+        // then shrinks the 24x28 around its centre (`+24*0.125`, `+28*0.125`).
         [
-            icon[0] + icon[2] - 2.0 - if has_been_played { 24.0 } else { 0.0 }
+            icon[0] + icon[2] - 24.0 - 2.0
+                - if has_been_played { 24.0 } else { 0.0 }
                 + 24.0 * 0.125,
             icon[1] - 6.0 + 28.0 * 0.125,
             24.0 * 0.75,
@@ -1654,9 +1658,10 @@ mod tests {
         // from the shrunk-around-centre origin (24*0.125 / 28*0.125 in).
         assert_eq!(o[2], [510.0, 235.5, 18.0, 21.0]);
         // Without the played icon (`_hasBeenPlayedByActivePlayer == false`) the
-        // `num2 -= 24` never runs, so the badge sits 24 px further right.
+        // `num2 -= 24` never runs, so the badge sits 24 px further right
+        // (510 -> 534: `557 - 24 - 2 + 3`).
         let o = overlay_rects([497.0, 238.0, 60.0, 58.0], false);
-        assert_eq!(o[2], [558.0, 235.5, 18.0, 21.0]);
+        assert_eq!(o[2], [534.0, 235.5, 18.0, 21.0]);
     }
 
     #[test]

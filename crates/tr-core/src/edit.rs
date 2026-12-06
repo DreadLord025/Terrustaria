@@ -2143,19 +2143,39 @@ mod tests {
     fn unbreakable_wall_blocks_wall_and_tile_edits() {
         let mut w = ground_world();
         // Wall 350 (`WallID.UnbreakableBlockWall`) cannot be hammered away
-        // (`Player.CanPlayerSmashWall`).
+        // (`Player.CanPlayerSmashWall`; the port folds the 350 refusal into
+        // `kill_wall`, `WorldGen.cs:60380` region).
         let i = w.index(10, 15);
         w.tiles[i].wall = WALL_UNBREAKABLE;
         w.compute_chunks();
         assert_eq!(break_wall(&mut w, 10, 15), None);
         assert_eq!(w.tile(10, 15).unwrap().wall, WALL_UNBREAKABLE);
-        // A tile in front of it cannot be mined (`WorldGen.CanKillTile`,
-        // `IsTileReplaceable`), and nothing may be placed into that cell.
+        // A tile in front of the wall: `WorldGen.KillTile` itself has NO
+        // wall-350 test — head is only the bounds guard + `!tile.active()`
+        // (`WorldGen.cs:63517-63532`) then `CheckTileBreakability`
+        // (`:63537`, whose body `:62377-62461` has no wall check either), so a
+        // direct kill succeeds and the wall survives the `:63885` rebuild. The
+        // wall-350 refusal lives in `CanKillTile` (`:62236-62239`, the pick
+        // gate) and `IsTileReplaceable` (`:62328-62341`), not in `KillTile`
+        // (B3-20/21). The port mirrors that: `remove_tile`/`kill_tile` ungated,
+        // `can_kill_tile` gated.
         let i = w.index(10, 20);
         w.tiles[i].wall = WALL_UNBREAKABLE;
         w.compute_chunks();
-        assert!(kill_tile(&mut w, 10, 20, true, &mut rng()).is_none());
-        assert!(w.tile(10, 20).unwrap().active());
+        assert!(
+            !can_kill_tile(&w, 10, 20, |_, _| false),
+            "CanKillTile refuses wall 350"
+        );
+        assert!(
+            kill_tile(&mut w, 10, 20, true, &mut rng()).is_some(),
+            "KillTile itself is ungated and removes the tile"
+        );
+        assert!(!w.tile(10, 20).unwrap().active(), "the tile is gone");
+        assert_eq!(
+            w.tile(10, 20).unwrap().wall,
+            WALL_UNBREAKABLE,
+            "the unbreakable wall survives the tile kill"
+        );
         assert_eq!(break_wall(&mut w, 10, 20), None);
         assert_eq!(w.tile(10, 20).unwrap().wall, WALL_UNBREAKABLE);
     }
