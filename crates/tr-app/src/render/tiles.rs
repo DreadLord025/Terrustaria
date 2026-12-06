@@ -882,80 +882,6 @@ pub(crate) fn draw_tiles(
         );
     }
 
-    // `Main.DrawWalls`: the whole wall layer is drawn before the tile layer. Each
-    // frame is a 32x32 sprite placed 8 px up/left of the cell, so neighbouring walls
-    // join without seams; drawing it interleaved with tiles would let the overhang
-    // cut into tiles drawn earlier in the row.
-    if crate::env::walls_enabled() {
-        for ty in y0..=y1 {
-            for tx in x0..=x1 {
-                let tile = &world.tiles[ty as usize * width + tx as usize];
-                if tile.wall == 0 {
-                    continue;
-                }
-                // `WallDrawing.cs:91` evaluates `FullTile` BEFORE the echo
-                // gates. `FullTile` (`WallDrawing.cs:258-261`, W4-g78): a
-                // hidden Echo-coated block does NOT hide its wall — the wall
-                // draws behind it (the `invisibleBlock() &&
-                // !_shouldShowInvisibleWalls → return false` arm; the raw
-                // coating bit, NOT the IsVisible overrides).
-                if tile.active()
-                    && (!world.invisible_block(tx, ty) || show_invisible_blocks)
-                    && tile_hides_wall(
-                        lookups,
-                        atlas,
-                        tile.kind,
-                        tile.frame_x,
-                        tile.frame_y,
-                        tile.slope(),
-                        tile.half_brick(),
-                    )
-                {
-                    stats.walls_culled += 1;
-                    continue;
-                }
-                // `WallDrawing.cs:91` (W4-g78): the echo wall 318 AND the
-                // Echo-coating bit both ride `ShouldShowInvisibleBlocksAndWalls`
-                // — the monolith/goggles sight lifts them together.
-                if !wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible_blocks) {
-                    continue;
-                }
-                let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row()) else {
-                    continue;
-                };
-                // `WallDrawing.cs:96-103`: BOTH the Glow coating
-                // (`tile.fullbrightWall()` → `color = Color.White`) and the
-                // Echo wall 318 repaint the colour white BEFORE the black
-                // test at `:104-115`, so such a wall draws even in an unlit
-                // cell (J1-5). The tile pass merges the fully covered black
-                // cells into rectangles; only truly dark walls are skipped.
-                let wall_white =
-                    world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
-                if light_is_zero(light.get(tx, ty)) && !wall_white {
-                    continue;
-                }
-                // The 32 px sprite is centred on the 16 px cell (`x*16 - 8`), like
-                // `new Vector2(j * 16 - 8, i * 16 - 8)` in the original.
-                stats.quads += push_wall_lit(
-                    r,
-                    [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0],
-                    wf.uv,
-                    light,
-                    style,
-                    tx,
-                    ty,
-                    anim_time,
-                    world.wall_paint(tx, ty),
-                    // `WallDrawing.cs:96-103`: a Glow-coated wall AND the
-                    // echo wall 318 both sample white (W4-g78 — the shown
-                    // echo wall draws its sprite white, never black).
-                    wall_white,
-                );
-                stats.walls += 1;
-            }
-        }
-    }
-
     // NPCs never ride this pass, so the party-hat context is None here.
     // The `npcs_behind_tiles` phase is emitted ONCE, at the C#
     // `DoDraw_DrawNPCsBehindTiles` site below (`Main.cs:63293/63298`,
@@ -970,13 +896,35 @@ pub(crate) fn draw_tiles(
         world_surface: world.world_surface,
         expert: player.map_or(false, |p| p.buffs.expert_mode),
     });
-    // cut into tiles drawn earlier in the row. S1-G-13 consumers: the loop body
-    // moved verbatim into `draw_wall_layer` so the wallTarget callback
-    // (`Main.RenderWalls`, `Main.cs:58081-58091`) drives the SAME pass; under a
-    // split tile half the wallTarget callback owns it, so it is skipped here.
+    // `Main.DrawWalls`: the whole wall layer is drawn before the tile layer.
+    // Each frame is a 32x32 sprite placed 8 px up/left of the cell, so
+    // neighbouring walls join without seams; drawing it interleaved with
+    // tiles would let the overhang cut into tiles drawn earlier in the row.
+    //
+    // R-1 (fix/r1-walls): the loop body lives ONLY in `draw_wall_layer`. An
+    // earlier merge re-inlined a second copy of the pass here, so the fused
+    // path drew every wall twice (the inline copy AND this call); the panel
+    // was also emitted in every split half. The `c5ec87f19` extraction had
+    // exactly one dispatch — restore that shape.
+    //
+    // S1-G-13 consumers: the wallTarget callback (`Main.RenderWalls`,
+    // `Main.cs:58081-58091`) drives the SAME pass; under a split tile half
+    // it owns the pass, so the fused dispatch is gated to `All`.
     if tile_filter == TileFilter::All {
-        draw_wall_layer(
-            r, world, lookups, atlas, light, style, anim_time, x0, y0, x1, y1, &mut stats,
+        draw_wall_layer_with_sight(
+            r,
+            world,
+            lookups,
+            atlas,
+            light,
+            style,
+            anim_time,
+            x0,
+            y0,
+            x1,
+            y1,
+            show_invisible_blocks,
+            &mut stats,
         );
     }
 
@@ -1171,19 +1119,24 @@ pub(crate) fn draw_tiles(
                 // black set is a port-side approximation either way; the
                 // fused `All` arm carries the faithful gate (below).
                 if tile_filter == TileFilter::Wall {
+                    // R-2 (fix/r1-walls): the wall black arm is independent of
+                    // the tile's flame/glow draw (`WallDrawing.cs:104-115`);
+                    // only the tile arm keeps the flame exclusion
+                    // (`TileDrawing.cs:988` — `!flag`). White-painted walls
+                    // (Glow coating / echo 318) never black (`:96-103`).
+                    let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
                     let flame_tile = active
                         && (tr_core::flame::tile_flame(tile.kind)
                             || tr_core::flame::has_glow_branch(tile.kind));
-                    if light_is_zero(l)
-                        && !flame_tile
-                        && (active
-                            || (crate::env::walls_enabled()
-                                && wall_visible(
-                                    tile.wall,
-                                    world.invisible_wall(tx, ty),
-                                    show_invisible_blocks,
-                                )))
-                    {
+                    let tile_black = active && !flame_tile && !wall_white;
+                    let wall_black = crate::env::walls_enabled()
+                        && !wall_white
+                        && wall_visible(
+                            tile.wall,
+                            world.invisible_wall(tx, ty),
+                            show_invisible_blocks,
+                        );
+                    if light_is_zero(l) && (tile_black || wall_black) {
                         if run_start < 0 {
                             run_start = tx;
                         }
@@ -1778,33 +1731,63 @@ pub(crate) fn draw_tiles(
                     show_invisible_blocks,
                     true,
                 );
-                // The wall half of the C# coverage (`WallDrawing.cs:104-115`):
-                // a visible wall on a dark cell paints black. The tile half is
-                // `gate.draw_black` (the `DrawSingleTile` arm), and a hidden
-                // Echo-coated block paints neither (the `IsVisible` veto).
+                // R-2 (fix/r1-walls) — the two black-coverage gates are
+                // INDEPENDENT in the C#:
+                //  * `TileDrawing.DrawSingleTile` (`:988-991`) paints the
+                //    tile's `!flag` black (`gate.draw_black`);
+                //  * `WallDrawing.DrawWalls` (`:104-115`) paints the wall's
+                //    black for EVERY visible wall on a truly dark cell,
+                //    after the `:96-103` white repaint and inside the
+                //    `FullTile` cull — the tile's `flag` is irrelevant.
+                // The old `!gate.draw && (...)` wrapper let a flame/glow
+                // cell (`gate.draw = true`) suppress the wall black whole, so
+                // its wall vanished instead of painting black. Split them.
+                let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
                 let wall_black = crate::env::walls_enabled()
-                    && wall_visible(
-                        tile.wall,
-                        world.invisible_wall(tx, ty),
-                        show_invisible_blocks,
-                    );
-                if !gate.draw && ((gate.draw_black && active) || wall_black) {
-                    // S1-G-13 consumers: under a split half the black coverage
-                    // belongs to the wallTarget callback (`RenderBlacks`,
-                    // `Main.cs:58069-58075` — `DrawBlack(intoRenderTargets:
-                    // true)`); the tile half only skips the cell (the C#
-                    // `!flag` return, `TileDrawing.cs:1014-1017`).
-                    if tile_filter == TileFilter::All {
-                        if run_start < 0 {
-                            run_start = tx;
+                    && light_is_zero(light.get(tx, ty))
+                    && !wall_white
+                    && wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible_blocks);
+                let tile_black = gate.draw_black && active;
+                if !gate.draw {
+                    if tile_black || wall_black {
+                        // S1-G-13 consumers: under a split half the black
+                        // coverage belongs to the wallTarget callback
+                        // (`RenderBlacks`, `Main.cs:58069-58075` —
+                        // `DrawBlack(intoRenderTargets: true)`); the tile half
+                        // only skips the cell (the C# `!flag` return,
+                        // `TileDrawing.cs:1014-1017`).
+                        if tile_filter == TileFilter::All {
+                            if run_start < 0 {
+                                run_start = tx;
+                            }
+                            stats.dark_cells += 1;
                         }
-                        stats.dark_cells += 1;
+                        continue;
                     }
-                    continue;
-                }
-                if run_start >= 0 {
-                    scratch.cur.push((run_start, tx - 1));
-                    run_start = -1;
+                    // The cell's sprite is vetoed (`IsVisible`); break the run
+                    // so the next black cell does not merge across it. The
+                    // per-cell visibility gate below drops it.
+                    if run_start >= 0 {
+                        scratch.cur.push((run_start, tx - 1));
+                        run_start = -1;
+                    }
+                } else {
+                    if run_start >= 0 {
+                        scratch.cur.push((run_start, tx - 1));
+                        run_start = -1;
+                    }
+                    // The tile keeps its own quad, so this cell cannot join
+                    // the merged rectangle; its wall still needs the 16x16
+                    // black the C# wall pass emits (`DrawBlackHelper.cs:33-36`).
+                    if wall_black {
+                        r.push_sprite(
+                            [tx as f32 * TILE_PX, ty as f32 * TILE_PX],
+                            [TILE_PX, TILE_PX],
+                            white,
+                            [0.0, 0.0, 0.0, 1.0],
+                        );
+                        stats.dark_rects += 1;
+                    }
                 }
 
                 // `DrawSingleTile`'s `vector` (`TileDrawing.cs:1010-1014`) plus
@@ -2864,8 +2847,18 @@ pub(crate) fn draw_tiles(
 /// drawn before the tile layer. Each frame is a 32x32 sprite placed 8 px
 /// up/left of the cell so neighbouring walls join without seams. S1-G-13
 /// consumers: extracted verbatim from the fused `draw_tiles` loop so the
-/// wallTarget callback drives the SAME pass; the fused default calls it at
-/// the identical site (the draw order is unchanged).
+/// wallTarget callback drives the SAME pass; the fused default calls the
+/// sighted twin at the identical site (the draw order is unchanged).
+///
+/// R-1 (fix/r1-walls): this is the ONE wall dispatch. The fused path used to
+/// carry a re-inlined copy of the loop beside this call, drawing every wall
+/// twice, and that copy also ran in every split half; the duplicate is gone.
+///
+/// The layer callbacks (`app/layer_targets.rs`, `app/capture_render.rs`) keep
+/// this entry: `LayerFrame::show_invisible_blocks` is not threaded through
+/// their signatures, so the A/B env pin is the only sight source there. The
+/// fused pass calls [`draw_wall_layer_with_sight`] with the live `draw_tiles`
+/// value instead (the W4-g78 Echo Monolith grant).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_wall_layer(
     r: &mut SpriteRenderer,
@@ -2881,6 +2874,43 @@ pub(crate) fn draw_wall_layer(
     y1: i32,
     stats: &mut TileDrawStats,
 ) {
+    draw_wall_layer_with_sight(
+        r,
+        world,
+        lookups,
+        atlas,
+        light,
+        style,
+        anim_time,
+        x0,
+        y0,
+        x1,
+        y1,
+        crate::env::show_invisible(),
+        stats,
+    );
+}
+
+/// The wall pass with the frame's sight value (`Main.ShouldShowInvisibleBlocks
+/// AndWalls`, `Main.cs:58023-58030`). Split out only so the fused path can
+/// pass `draw_tiles`' live `show_invisible_blocks` without touching the
+/// layer-callback signatures (R-1).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_wall_layer_with_sight(
+    r: &mut SpriteRenderer,
+    world: &World,
+    lookups: &mut assets::Lookups,
+    atlas: Option<&Atlas>,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    show_invisible: bool,
+    stats: &mut TileDrawStats,
+) {
     if !crate::env::walls_enabled() {
         return;
     }
@@ -2888,17 +2918,19 @@ pub(crate) fn draw_wall_layer(
     for ty in y0..=y1 {
         for tx in x0..=x1 {
             let tile = &world.tiles[ty as usize * width + tx as usize];
-            if !wall_visible(
-                tile.wall,
-                world.invisible_wall(tx, ty),
-                crate::env::show_invisible(),
-            ) {
+            if !wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible) {
                 continue;
             }
             let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row()) else {
                 continue;
             };
+            // `WallDrawing.cs:91` evaluates `FullTile` BEFORE the echo gates,
+            // and `FullTile` returns false for a hidden Echo-coated block
+            // (`WallDrawing.cs:258-261`, W4-g78): the wall draws behind it.
+            // The re-inlined loop this pass replaced carried the guard at the
+            // call site; keep it here so the single dispatch matches.
             if tile.active()
+                && (show_invisible || !world.invisible_block(tx, ty))
                 && tile_hides_wall(
                     lookups,
                     atlas,
@@ -4192,9 +4224,9 @@ mod tests {
     /// J1-5 — `WallDrawing.cs:96-103`: the Glow coating
     /// (`tile.fullbrightWall()`) and wall 318 repaint the colour white
     /// BEFORE the black test (`:104-115`), so a Glow-painted wall draws in an
-    /// unlit cell. Both wall loops (the fused tile pass and
-    /// `draw_wall_layer`) must therefore skip only when the cell is dark AND
-    /// the wall is not white-lit.
+    /// unlit cell. R-1: the wall loop lives ONLY in `draw_wall_layer*` now;
+    /// the fused pass contributes the white flag to the black-coverage split,
+    /// and the wall pass skips only a dark cell with a non-white wall.
     #[test]
     fn j1_5_glow_walls_survive_the_black_test() {
         let raw = include_str!("tiles.rs");
@@ -4204,13 +4236,13 @@ mod tests {
         let fused = &fused[..fused.find("#[cfg(test)]").unwrap()];
         assert!(
             fused.contains(
-                "let wall_white =\n                    world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;"
+                "let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;"
             ),
-            "the fused wall loop lifts the white flag before the black test (J1-5)"
+            "the fused black split lifts the white flag before the black test (J1-5)"
         );
         assert!(
-            fused.contains("if light_is_zero(light.get(tx, ty)) && !wall_white {"),
-            "the black test exempts fullbright/echo walls (J1-5)"
+            fused.contains("&& !wall_white"),
+            "the wall black test exempts fullbright/echo walls (J1-5)"
         );
         // The standalone wall layer.
         let layer = &src[src.find("pub(crate) fn draw_wall_layer(").unwrap()..];
@@ -4224,6 +4256,85 @@ mod tests {
             "draw_wall_layer's black test exempts them too (J1-5)"
         );
     }
+
+    /// R-1/R-2 witness (fix/r1-walls, WRITTEN NOT RUN — code-only mode):
+    ///  * R-1: the fused pass dispatches the wall layer exactly ONCE; the
+    ///    re-inlined loop that emitted every wall a second time is gone, and
+    ///    the remaining call keeps the C# order (MoonMoon NPCs → walls → WoF,
+    ///    `Main.cs:63271-63274`).
+    ///  * R-2: the tile black (`TileDrawing.cs:988-991`) and the wall black
+    ///    (`WallDrawing.cs:104-115`) are independent gates, so a flame/glow
+    ///    tile (`gate.draw`) still paints its wall's black coverage.
+    #[test]
+    fn r1_single_wall_dispatch_and_r2_independent_black_gates() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let fused = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let fused = &fused[..fused.find("#[cfg(test)]").unwrap()];
+
+        // R-1: exactly one wall dispatch, and it is the sighted entry.
+        assert_eq!(
+            fused.matches("draw_wall_layer_with_sight(").count(),
+            1,
+            "R-1: the fused pass must dispatch the wall layer once"
+        );
+        assert!(
+            !fused.contains("stats.walls += 1;"),
+            "R-1: no second wall emitter remains inside the fused cell loop"
+        );
+        let moon = fused.find("draw_phase(\"npcs_moon_moon\")").unwrap();
+        let walls = fused.find("draw_wall_layer_with_sight(").unwrap();
+        let wof = fused.find("crate::render::wof::draw_wof(").unwrap();
+        assert!(
+            moon < walls && walls < wof,
+            "R-1: walls draw after the MoonMoon cache (:63271) and before WoF (:63274)"
+        );
+
+        // The single emitter lives inside the wall pass.
+        let layer = &src[src.find("pub(crate) fn draw_wall_layer_with_sight(").unwrap()..];
+        let layer = &layer[..layer.find("#[cfg(test)]").unwrap_or(layer.len())];
+        assert_eq!(
+            layer.matches("stats.walls += 1;").count(),
+            1,
+            "R-1: one wall-sprite emit site (WallDrawing.DrawWalls)"
+        );
+
+        // R-2: the two black gates are separate.
+        assert!(
+            fused.contains("let tile_black = gate.draw_black && active;"),
+            "R-2: the tile's own black stays its `!flag` gate"
+        );
+        assert!(
+            fused.contains("if tile_black || wall_black {"),
+            "R-2: either half may request the merged black coverage"
+        );
+        assert!(
+            !fused.contains("if !gate.draw && ((gate.draw_black && active) || wall_black)"),
+            "R-2: the old combined gate (which hid a flame cell's wall) is gone"
+        );
+        assert!(
+            fused.contains("if wall_black {"),
+            "R-2: a drawing tile still emits its wall's standalone black"
+        );
+
+        // The wallTarget half splits the same way.
+        let wall_half = fused
+            .find("if tile_filter == TileFilter::Wall {")
+            .expect("the RenderBlacks arm");
+        let wall_half_end = fused
+            .find("TileDrawing.Draw`'s per-cell layer test")
+            .unwrap_or(fused.len());
+        let wall_half = &fused[wall_half..wall_half_end];
+        assert!(
+            wall_half.contains("let tile_black = active && !flame_tile && !wall_white;"),
+            "R-2: the flame exclusion applies to the tile arm only"
+        );
+        assert!(
+            wall_half.contains("(tile_black || wall_black)"),
+            "R-2: the wall arm is not conditioned on the tile's flame flag"
+        );
+    }
+
     /// W4-g34 union draw-feed witness (WRITTEN NOT RUN — code-only mode):
     /// the cage rewrite covers ALL 92 ids (`is_cage_kind`, research/197
     /// §2.2 — the g33 42 + g34 50 union) and reads the wired cage animator
