@@ -4399,7 +4399,7 @@ impl Projectile {
                 // `:31400-31404`: `Center + (direction * 6, -4) - Size/2`
                 // (`gfxOffY` is 0 in the port).
                 self.pos = Vec2::new(
-                    hcx + host.direction as f32 * 6.0 - self.w * 0.5,
+                    hcx + host.facing as f32 * 6.0 - self.w * 0.5,
                     hcy - 4.0 - self.h * 0.5,
                 );
             }
@@ -52621,7 +52621,7 @@ mod flail_tests {
         // A blocked X axis at |lastVelocity.X| > 4 → loud.
         pool.slots_mut()[slot].vel = Vec2::new(-2.0, 0.0);
         pool.slots_mut()[slot].ai[0] = 2.0; // not the state-1 stagger
-        pool.slots_mut()[slot].ai_flail_bounce(Vec2::new(10.0, 0.0), Vec2::new(100.7, 200.9));
+        pool.slots_mut()[slot].ai_flail_bounce(Vec2::new(10.0, 0.0));
         let req = pool.slots()[slot].wants_sound.expect("the loud bounce cue");
         assert_eq!((req.0, req.1), (0, 0), "the int-id Dig play");
         assert_eq!((req.2, req.3), (100.0, 200.0), "the truncated position");
@@ -52629,7 +52629,7 @@ mod flail_tests {
         let (mut pool2, s2) = spawn(BALL_O_HURT, 100.0, 200.0);
         pool2.slots_mut()[s2].vel = Vec2::new(-1.0, -1.0);
         pool2.slots_mut()[s2].ai[0] = 2.0;
-        pool2.slots_mut()[s2].ai_flail_bounce(Vec2::new(3.0, 3.0), Vec2::new(100.0, 200.0));
+        pool2.slots_mut()[s2].ai_flail_bounce(Vec2::new(3.0, 3.0));
         assert_eq!(pool2.slots()[s2].wants_sound, None, "the soft bounce is silent");
     }
 

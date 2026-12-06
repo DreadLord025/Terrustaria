@@ -6287,9 +6287,12 @@ mod tests {
             let want = atlas
                 .sheet(&format!("NPC_{id}"))
                 .unwrap_or_else(|| panic!("NPC_{id} missing from the trial atlas"));
+            let got = lookups.bestiary_npc_sheets[slot]
+                .as_ref()
+                .map(|s| (s.x, s.y, s.width, s.height));
             assert_eq!(
-                lookups.bestiary_npc_sheets[slot].as_ref(),
-                Some(want),
+                got,
+                Some((want.x, want.y, want.width, want.height)),
                 "slot {slot} must be the table's NPC_{id}"
             );
             assert_eq!(

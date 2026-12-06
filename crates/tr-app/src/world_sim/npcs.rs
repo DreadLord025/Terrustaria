@@ -1,4 +1,4 @@
-﻿// balance-open removed (all real delimiters now close)
+// balance-open removed (all real delimiters now close)
 // balance-open (union shared delimiter)
 //! NPC simulation (plan stage A4): the fixed 60 Hz `Npc::update` step, the
 //! death coin drops, the boss minion requests, the player respawn and the
@@ -10117,7 +10117,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             crate::npc_ai_pillar::check_dead_pillar_intercept(n);
         }
     }
-    let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+    let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
     app.npcs.retain(|n| n.hp > 0);
     // W4-f32 DOC-SWEEP — the death path re-ordered to the C# `NPCLoot`
     // sequence (`NPC.cs:78830-78899`), per NPC in slot order (the C# runs
@@ -23617,7 +23617,7 @@ mod pillar_shield_loop_tests {
         let mut app = shielded_app();
         let host = live_tower(&mut app, NpcKind::SolarTower);
         dead_mob(&mut app, NpcKind::SolarCorite);
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         let bs = bolts(&app);
         assert_eq!(bs.len(), 1, "exactly one bolt per kill");
@@ -23649,7 +23649,7 @@ mod pillar_shield_loop_tests {
             let mut app = shielded_app();
             let host = live_tower(&mut app, tower);
             dead_mob(&mut app, mob);
-            let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+            let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
             spawn_tower_damage_bolts(&mut app, &dead);
             let bs = bolts(&app);
             assert_eq!(bs.len(), 1, "{:?} spawns a bolt", mob);
@@ -23664,7 +23664,7 @@ mod pillar_shield_loop_tests {
             let mut app = shielded_app();
             live_tower(&mut app, NpcKind::SolarTower);
             dead_mob(&mut app, out_of_set);
-            let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+            let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
             spawn_tower_damage_bolts(&mut app, &dead);
             assert!(bolts(&app).is_empty(), "{:?} spawns nothing", out_of_set);
         }
@@ -23678,7 +23678,7 @@ mod pillar_shield_loop_tests {
         let mut app = shielded_app();
         app.world.tower_shield_solar = 0;
         dead_mob(&mut app, NpcKind::SolarCorite);
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         assert!(bolts(&app).is_empty(), "the spent shield spawns nothing");
         // Re-raise, no host: the bolt carries -1.
@@ -23701,7 +23701,7 @@ mod pillar_shield_loop_tests {
         seg.worm_id = 7;
         seg.seg_index = 3;
         app.npcs.push(seg);
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         assert!(bolts(&app).is_empty(), "the segment's death is the carrier's");
     }
@@ -23721,7 +23721,7 @@ mod pillar_shield_loop_tests {
             .iter()
             .map(|&k| (k, app.rngs.stream(k).clone()))
             .collect();
-        let dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+        let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
         spawn_tower_damage_bolts(&mut app, &dead);
         assert_eq!(bolts(&app).len(), 2, "both kills spawned");
         for (k, before) in &pre {
