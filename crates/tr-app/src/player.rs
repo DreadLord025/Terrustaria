@@ -3749,10 +3749,13 @@ pub struct Player {
     /// W4-f50 — the hit-dust loop request (`Player.cs:38527-38553`):
     /// `(hit_direction, num2)` — the `statLife > 0` dust burst, `num2 /
     /// statLifeMax2 * 100` particles keyed to the armor set (stoned 1 /
-    /// frost 135 / bone 26 / default 5). The dust pool lives on the App, so
-    /// the tick queues it and the world-sim drain spawns them (the
-    /// `pending_sticky_dust` convention). `None` when the hit killed.
-    pending_hurt_dust: Option<(i32, i32)>,
+    /// frost 135 / bone 26 / default 5). F2-5: the damage stays the C#
+    /// `double num2` (not the truncated int) and the denominator is the
+    /// EFFECTIVE `stat_life_max2`, not the base `max_hp`. The dust pool
+    /// lives on the App, so the tick queues it and the world-sim drain
+    /// spawns them (the `pending_sticky_dust` convention). `None` when the
+    /// hit killed.
+    pending_hurt_dust: Option<(i32, f64)>,
     /// W4-f50 — the football hurt request (`Player.cs:38255-38269`): the
     /// `hasFootball` flag — the drain scans the inventory for the Football
     /// (4743) and spawns the 861 return at the player's center with
@@ -3791,6 +3794,17 @@ pub struct Player {
     /// convention). The net-apply path (`apply_net_dodge`, W4-c27) never
     /// queues — the C# reader does not re-send (`MessageBuffer.cs:2887-2902`).
     pending_dodge_sends: Vec<u8>,
+    /// F2-6 / W4-g17 — the dodge visual burst request
+    /// (`Player.cs:38057-38165`): `(kind, state)` where kind 5 = Mystic
+    /// Sash (`DoMysticSashDodge`) and kind 1 = Ninja (`NinjaDodge`), the
+    /// same encodings the `62 SyncDodge` send uses. The C# runs the 50×
+    /// type-267 dust + 5 gore (sash) / 100× type-31 dust + 5 gore (ninja)
+    /// `Main.rand` draws inline inside `Hurt`; the dodge handler has no
+    /// dust/gore pool, so the world-sim tick replays
+    /// `player_gore_c::{mystic_sash,ninja}_dodge_gores` on the
+    /// `UpdatePlayers` stream (the S1-E-21c batch convention). `None`
+    /// unless a dodge proc landed.
+    pending_dodge_gores: Option<(u8, crate::player_gore_c::DodgeGoreState)>,
     /// S1-P-i41 — the Chillet mount's `SoundID.PalChillet` play
     /// (`Mount.SetMount` `Mount.cs:6283-6286`, `SoundEngine.PlaySound(
     /// SoundID.PalChillet, mountedPlayer.Center)`): `(position.X,
@@ -5820,6 +5834,7 @@ impl Player {
             sitting_on_toilet: false,
             pending_dismount: false,
             pending_dodge_sends: Vec::new(),
+            pending_dodge_gores: None,
             pending_chillet_sound: None,
             pending_petting_joy_sound: None,
             pending_pet_achievement: false,
@@ -6264,6 +6279,18 @@ impl Player {
         }
     }
 
+    /// `Player.StopVanityActions` (`Player.cs:33458-33463`), verbatim:
+    /// `StopPettingAnimal`, then `sitting.SitUp`, then
+    /// `sleeping.StopSleeping`. F2-4 — `Hurt` always calls it on a landed
+    /// hit (`Player.cs:38518`), so sitting/sleeping/petting stop even
+    /// though the hit itself never touches those state machines. The
+    /// single-player `multiplayerBroadcast` flag is the collapsed default.
+    pub fn stop_vanity_actions(&mut self) {
+        self.stop_petting_animal();
+        self.sit_up();
+        self.stop_sleeping();
+    }
+
     /// `Player.ChangeDir` (`Player.cs:42091-42116`, W4-d21 fold 2) — the
     /// facing flip with the pulley-2 reposition (`:42097-42110`: the
     /// tile-centred X snap, refused when the snap box is solid; the
@@ -6458,6 +6485,15 @@ impl Player {
     /// re-sent (the C# reader, `MessageBuffer.cs:2887-2902`, does not send).
     pub(crate) fn take_dodge_sends(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.pending_dodge_sends)
+    }
+
+    /// Takes the queued dodge visual burst (F2-6, `Player.cs:38057-38165`):
+    /// `(kind, state)` — kind 5 Mystic Sash, kind 1 Ninja. The caller owns
+    /// the dust/gore pools and the hit lane's RNG stream.
+    pub(crate) fn take_dodge_gores(
+        &mut self,
+    ) -> Option<(u8, crate::player_gore_c::DodgeGoreState)> {
+        self.pending_dodge_gores.take()
     }
 
     /// Takes the queued death cue (`Player.PlayDeathSound`,
@@ -6836,7 +6872,7 @@ impl Player {
 
     /// W4-f50 — takes the hit-dust loop request (`Player.cs:38527-38553`):
     /// `(hit_direction, num2)`. The caller owns the dust pool.
-    pub(crate) fn take_hurt_dust(&mut self) -> Option<(i32, i32)> {
+    pub(crate) fn take_hurt_dust(&mut self) -> Option<(i32, f64)> {
         self.pending_hurt_dust.take()
     }
 
@@ -7435,6 +7471,7 @@ impl Player {
         self.pending_wing_rocket_sound = None;
         self.pending_dismount = false;
         self.pending_dodge_sends.clear();
+        self.pending_dodge_gores = None;
         // `Player.spawn`/`Spawn` never resets `stickyBreak` (`Player.cs:1966` —
         // the only writers are `StickyMovement`'s own four sites), so the port
         // keeps the counter across a revive too.
@@ -8744,21 +8781,41 @@ impl Player {
     }
 
     /// `Player.DoMysticSashDodge` (`Player.cs:38057-38117`): the 120/80
-    /// immunity; the 50x dust + gore burst is deferred to S1-E-1 (the W4-g17
-    /// wave-C port). The `SendData(62, .., 5f)` tail (`:38113-38116`) queues
+    /// immunity; F2-6 queues the 50× type-267 dust + 5 gore burst (the
+    /// `player_gore_c::mystic_sash_dodge_gores` replay — the handler owns
+    /// no pools). The `SendData(62, .., 5f)` tail (`:38113-38116`) queues
     /// at the `Hurt` caller (`hurt_inner`'s sash arm) — the 62 reader shares
     /// this handler and never re-sends (W4-c27/W4-d115).
     fn do_mystic_sash_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
+        self.pending_dodge_gores = Some((
+            5,
+            crate::player_gore_c::DodgeGoreState {
+                x: self.x,
+                y: self.y,
+                width: self.width as i32,
+                height: self.height as i32,
+            },
+        ));
     }
 
-    /// `Player.NinjaDodge` (`Player.cs:38119-38165`): the 120/80 immunity; the
-    /// 100x dust + gore burst is deferred to S1-E-1 (the W4-g17 wave-C port).
-    /// The `SendData(62, .., 1f)` tail (`:38161-38164`) queues at the `Hurt`
-    /// caller (`hurt_inner`'s belt arm) — the 62 reader shares this handler
-    /// and never re-sends (W4-c27/W4-d115).
+    /// `Player.NinjaDodge` (`Player.cs:38119-38165`): the 120/80 immunity;
+    /// F2-6 queues the 100× type-31 dust + 5 gore burst (the
+    /// `player_gore_c::ninja_dodge_gores` replay). The `SendData(62, .., 1f)`
+    /// tail (`:38161-38164`) queues at the `Hurt` caller (`hurt_inner`'s
+    /// belt arm) — the 62 reader shares this handler and never re-sends
+    /// (W4-c27/W4-d115).
     fn ninja_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
+        self.pending_dodge_gores = Some((
+            1,
+            crate::player_gore_c::DodgeGoreState {
+                x: self.x,
+                y: self.y,
+                width: self.width as i32,
+                height: self.height as i32,
+            },
+        ));
     }
 
     /// The `62 SyncDodge` reader's switch on ourselves
@@ -8836,7 +8893,8 @@ impl Player {
     /// `Player.Update`'s contact reflection (`Player.cs:31373-31415`): the
     /// damage an NPC takes for touching the player — `turtleThorns` pins the
     /// multiplier at 2, else `thorns` scales the NPC's own damage, capped at
-    /// 1000; the Cactus set adds a flat 15 more.
+    /// 1000; the Cactus set adds 15 classic / 30 expert (F2-8;
+    /// `Main.cs` / `Player.cs:31408-31416`).
     /// `Player.GetArmorPenetration` (`Player.cs:4365-4373`): the flat sum,
     /// plus the melee-only row when the hit is melee (`sItem.melee`).
     pub fn get_armor_penetration(&self, melee: bool) -> i32 {
@@ -8855,7 +8913,10 @@ impl Player {
             total += ((incoming as f32 * multiplier) as i32).min(1000);
         }
         if self.cactus_thorns {
-            total += 15;
+            // `Player.cs:31408-31416`: the Cactus contact reflect is 15
+            // classic, 30 expert (`Main.expertMode`), 45 master (unported —
+            // the audit's R-03-6 cross-ref; there is no master-mode writer).
+            total += if self.buffs.expert_mode { 30 } else { 15 };
         }
         total
     }
@@ -9418,7 +9479,8 @@ impl Player {
         // num, this.statDefense)` — the port keeps the C# double through the
         // endurance step (F2-2); the old early int floor shortened the hit
         // before the endurance multiply.
-        let mut num2 = tr_core::armor_sets::reduce_damage(amount, self.stat_defense);
+        let mut num2 =
+            tr_core::armor_sets::reduce_damage(amount, self.stat_defense, self.buffs.expert_mode);
         let raw = if crit { raw * 2 } else { raw };
         // W4-f50 — the football hurt arm (`Player.cs:38255-38269`): with
         // `hasFootball` armed, the drain scans the inventory for the Football
@@ -9628,6 +9690,12 @@ impl Player {
                 vy: self.vy,
             });
         }
+        // F2-4 — `Player.cs:38518`: a landed hit ALWAYS stops the vanity
+        // actions (`StopVanityActions`: petting, then SitUp, then
+        // StopSleeping) before the knockback (`:38519`) and the hurt cue.
+        // A dodged/swallowed hit returns before this point, so the dodge
+        // lanes leave the pose intact (the C# is the same).
+        self.stop_vanity_actions();
         // `Player.Hurt`'s tail (`Player.cs:38525`): the hurt cue. The C#'s
         // voice system picks the family (`voiceVariant` 1 = the legacy
         // "Player Hit" id 1, 2 = the female id 20, 3 = the default trackable)
@@ -9674,7 +9742,10 @@ impl Player {
             } else {
                 0
             };
-            self.pending_hurt_dust = Some((hit_dir, amount));
+            // F2-5 — the queue carries the C# `double num2` (`:38529`), not
+            // the `(int)num2` that pays the hp; the drain divides by the
+            // EFFECTIVE `statLifeMax2`.
+            self.pending_hurt_dust = Some((hit_dir, num2));
         }
         true
     }
@@ -24306,6 +24377,87 @@ mod tests {
         assert!(p.cactus_thorns);
         assert!(!p.turtle_thorns, "the turtle row is gone");
         assert_eq!(p.thorns_damage(20), 35, "20 from the potion + the flat 15");
+        // F2-8 — `Player.cs:31408-31416`: the Cactus reflect is 30 in
+        // expert (45 in master, unported). The thorns multiplier itself is
+        // unchanged by the difficulty.
+        p.buffs.expert_mode = true;
+        assert_eq!(p.thorns_damage(20), 50, "20 from the potion + expert 30");
+        p.buffs.expert_mode = false;
+        assert_eq!(p.thorns_damage(20), 35, "classic stays 15");
+    }
+
+    /// F2-7 — `Player.cs:38247` reads `Main.CalculateDamagePlayersTake`,
+    /// whose `Main.expertMode` arm is `Damage - Defense * 0.75`
+    /// (`Main.cs:66174-66176`). The port passes `buffs.expert_mode`.
+    #[test]
+    fn f2_7_the_hurt_reduction_switches_on_the_expert_defense_arm() {
+        let w = ground_world();
+        let mut classic = Player::spawn(&w);
+        classic.stat_defense = 20;
+        classic.hp = 100;
+        classic.hurt_cd = 0.0;
+        classic.immune = false;
+        assert!(classic.hurt(
+            20,
+            classic.x + 100.0,
+            &mut DodgeRng::with_rolls(&[]),
+            true
+        ));
+        assert_eq!(classic.hp, 90, "classic: 20 - 20*0.5 = 10");
+        let mut expert = Player::spawn(&w);
+        expert.stat_defense = 20;
+        expert.buffs.expert_mode = true;
+        expert.hp = 100;
+        expert.hurt_cd = 0.0;
+        expert.immune = false;
+        assert!(expert.hurt(
+            20,
+            expert.x + 100.0,
+            &mut DodgeRng::with_rolls(&[]),
+            true
+        ));
+        assert_eq!(expert.hp, 95, "expert: 20 - 20*0.75 = 5");
+    }
+
+    /// F2-4 — `Player.Hurt` always calls `StopVanityActions`
+    /// (`Player.cs:38518`): petting, then `sitting.SitUp`, then
+    /// `sleeping.StopSleeping`. A dodged hit returns before it.
+    #[test]
+    fn f2_4_a_landed_hit_stops_the_vanity_actions() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.sitting = true;
+        p.sitting_on_toilet = true;
+        p.sleeping = true;
+        p.full_rotation = 1.5;
+        p.petting.is_petting = true;
+        p.hurt_cd = 0.0;
+        p.immune = false;
+        assert!(p.hurt(
+            10,
+            p.x + 100.0,
+            &mut DodgeRng::with_rolls(&[]),
+            true
+        ));
+        assert!(!p.sitting, "sitting.SitUp");
+        assert!(!p.sitting_on_toilet, "the toilet detail dies with the seat");
+        assert!(!p.sleeping, "sleeping.StopSleeping");
+        assert_eq!(p.full_rotation, 0.0, "the sleep pose clears");
+        assert!(!p.petting.is_petting, "StopPettingAnimal");
+        // The dodge early-return keeps the pose (the C# returns before
+        // `:38518`).
+        let mut q = Player::spawn(&w);
+        q.sitting = true;
+        q.shadow_dodge = true;
+        q.hurt_cd = 0.0;
+        q.immune = false;
+        assert!(!q.hurt(
+            10,
+            q.x + 100.0,
+            &mut DodgeRng::with_rolls(&[]),
+            true
+        ));
+        assert!(q.sitting, "a dodged hit leaves the player seated");
     }
 
     /// W4-g89 — `UpdatePermanentBoosters`' Aegis Fruit row
@@ -35327,6 +35479,40 @@ mod tests {
         p.apply_net_dodge(5);
         assert!(p.immune);
         assert!(p.take_dodge_sends().is_empty(), "the net-apply never re-sends");
+    }
+
+    /// F2-6 — the sash/ninja dodge handlers queue their visual burst
+    /// (`Player.cs:38060-38160`) with the hit-moment state; the RNG-free
+    /// shadow dodge queues nothing (its `:38023-38044` body has no dust).
+    #[test]
+    fn f2_6_the_sash_and_ninja_dodges_queue_their_visual_bursts() {
+        let mut p = dodge_player_with(&[6189]);
+        let mut rng = DodgeRng::with_rolls(&[0]);
+        assert!(!p.hurt(20, p.x + 100.0, &mut rng, true), "the sash dodges");
+        let (kind, state) = p.take_dodge_gores().expect("the sash burst");
+        assert_eq!(kind, 5, "kind 5 = MysticSash");
+        assert_eq!((state.x, state.y), (p.x, p.y), "position at the hit");
+        assert_eq!(
+            (state.width, state.height),
+            (p.width as i32, p.height as i32),
+            "the C# int hitbox"
+        );
+        assert!(p.take_dodge_gores().is_none(), "the queue is one-shot");
+
+        let mut q = dodge_player_with(&[963]);
+        let mut rng = DodgeRng::with_rolls(&[0]);
+        assert!(!q.hurt(20, q.x + 100.0, &mut rng, true), "the belt dodges");
+        let (kind, _) = q.take_dodge_gores().expect("the ninja burst");
+        assert_eq!(kind, 1, "kind 1 = Ninja");
+
+        let w = ground_world();
+        let mut s = Player::spawn(&w);
+        s.shadow_dodge = true;
+        s.hurt_cd = 0.0;
+        s.immune = false;
+        let mut rng = DodgeRng::with_rolls(&[]);
+        assert!(!s.hurt(20, s.x + 100.0, &mut rng, true), "the shadow dodges");
+        assert!(s.take_dodge_gores().is_none(), "the shadow dodge has no dust");
     }
 
     #[test]

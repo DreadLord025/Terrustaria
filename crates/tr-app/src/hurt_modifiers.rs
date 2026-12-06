@@ -292,7 +292,12 @@ pub fn drain_hurt_dust(
         return;
     };
     // `:38529`: `num20 = num2 / statLifeMax2 * 100.0` — the loop bound.
-    let count = num2 as f64 / p.max_hp as f64 * 100.0;
+    // F2-5: the numerator is the C# `double num2` and the denominator is
+    // the EFFECTIVE max (`statLifeMax2`), not the base `max_hp`. The
+    // `max(1)` is a defensive floor the C# cannot reach: `ResetEffects`
+    // pins `statLifeMax2 >= 100` before any `Hurt` (`Player.cs:18321`);
+    // it only keeps an uninitialised test player from dividing by zero.
+    let count = num2 / p.stat_life_max2.max(1) as f64 * 100.0;
     // The armor-set key (`:38534-38551`): stoned 1, frost 135, bone 26,
     // default 5. W4-f50 deviation 4: the `frost_armor`/`bone_armor` flags
     // now derive from the `ApplyArmorSoundAndDustChanges` texture-id scan
@@ -867,6 +872,9 @@ mod tests {
         // 10 damage / 100 max * 100 = 10 particles, default dust 5.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
+        // F2-5: `spawn` leaves `stat_life_max2` 0 until the first
+        // `ResetEffects`; the hit reads it, so seed the effective max.
+        p.stat_life_max2 = p.max_hp;
         p.hurt_cd = 0.0;
         p.immune = false;
         assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
@@ -886,6 +894,34 @@ mod tests {
         assert!(p.take_hurt_dust().is_none(), "the request is a one-shot");
     }
 
+    /// F2-5 — `Player.cs:38529`: `num2 / statLifeMax2 * 100`. The burst
+    /// denominator is the EFFECTIVE max (`statLifeMax2`), not the base
+    /// `statLifeMax` (`max_hp` in the port). With Lifeforce the effective
+    /// max is 200 while the base stays 100, so 10 damage bursts 5, not 10.
+    #[test]
+    fn f2_5_the_hit_dust_divides_by_the_effective_stat_life_max2() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.max_hp = 100;
+        p.stat_life_max2 = 200; // the Lifeforce-boosted effective max
+        p.hurt_cd = 0.0;
+        p.immune = false;
+        assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: glam::Vec2::new(p.x - 400.0, p.y - 400.0),
+            screen_size: glam::Vec2::new(1920.0, 1080.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        drain_hurt_dust(&mut p, &mut dust, &ctx, &w, &mut rng);
+        let active = dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(active, 5, "10 / 200 * 100 = 5 (not 10 / max_hp)");
+    }
+
     #[test]
     fn w4_f50_the_hit_dust_keys_on_the_frost_and_bone_armor_sets() {
         // `Player.cs:38534-38551`: stoned 1, frost 135, bone 26, default 5.
@@ -901,6 +937,7 @@ mod tests {
         };
         let key = |frost: bool, bone: bool, stoned: bool| -> i32 {
             let mut p = Player::spawn(&w);
+            p.stat_life_max2 = p.max_hp; // F2-5: seed the effective max
             p.frost_armor = frost;
             p.bone_armor = bone;
             if stoned {
