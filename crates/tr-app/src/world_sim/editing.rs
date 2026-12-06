@@ -1,4 +1,4 @@
-﻿//! Tile and wall editing (plan stage A4): the per-frame mining/placing loop,
+//! Tile and wall editing (plan stage A4): the per-frame mining/placing loop,
 //! the break/place helpers behind it and the replicated-edit applier the net
 //! layer feeds.
 
@@ -2817,7 +2817,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         let placed = edit::place_tile(&mut app.world, x, y, kind);
         if placed {
             app.queue_map_ring(x, y);
-            app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), x, y, 3);
+            app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), x, y, 1);
             app.world_key = None;
         }
     }
@@ -9641,7 +9641,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         }
     }
     app.request_edit(tx, ty, 0, 0);
-    app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), tx, ty, 3);
+    app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), tx, ty, 1);
     // `PressurePlateHelper.DestroyPlate` (`WorldGen.cs:65327`, case 428 of
     // `KillTile_GetItemDrops`): a pressed weighted plate that is broken fires
     // its switch once so the device releases — the poke itself moved ABOVE
@@ -9881,7 +9881,7 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             tx,
             ty,
-            3,
+            1,
         );
     // The falling check (`WorldGen.TileFrame`, `WorldGen.cs:81380`).
     if let Some(fall) = tr_core::falling::check_falling(&app.world, tx, ty - 1) {
@@ -11670,7 +11670,7 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
                     }
                 }
                 app.request_edit(i, j, 0, 0);
-                app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), i, j, 3);
+                app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), i, j, 1);
                 app.world_key = None;
             }
         }
@@ -12566,7 +12566,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         tx,
         ty,
-        3,
+        1,
     );
     // The placement cue: `tr_core::edit::place_tile_sound` is the
     // `WorldGen.PlaceTile` tail switch (`WorldGen.cs:60263-60282` — 127 →

@@ -835,15 +835,20 @@ pub fn convert_tree_and_ground(
     if new_tree_type == 323 {
         for i in 0..=num2 {
             if world.tile(x, y - i).is_some_and(|t| t.active()) {
+                // C4-1 — `WorldGen.KillTile` at `:54949`/`:54953` draws on the
+                // LIVE `genRand`, not a seed-fresh stream (`kill_tile_legacy`
+                // seeds `UnifiedRandom::new(world.seed)`, which desynchronised
+                // the trunk's own lottery frames). The caller's `rng` IS that
+                // live stream.
                 if is_tile_a_tree_branch(world, x - 1, y - i) == Some(1)
                     || is_tile_a_tree_root(world, x - 1, y - i) == Some(1)
                 {
-                    let _ = crate::edit::kill_tile_legacy(world, x - 1, y - i, false);
+                    let _ = crate::edit::kill_tile(world, x - 1, y - i, false, rng);
                 }
                 if is_tile_a_tree_branch(world, x + 1, y - i) == Some(-1)
                     || is_tile_a_tree_root(world, x + 1, y - i) == Some(-1)
                 {
-                    let _ = crate::edit::kill_tile_legacy(world, x + 1, y - i, false);
+                    let _ = crate::edit::kill_tile(world, x + 1, y - i, false, rng);
                 }
             }
         }

@@ -27,9 +27,10 @@
 //!   `Next(18)` (the big shard `18 + Next(6)` at 1/50)
 //!
 //! Deviations (ANALYSIS "Growth ticks (M7-GROWTH-1)"): the vines/moss and
-//! the biome spread = M5-SPREAD-2's follow-up; the notTheBees/remix loop
-//! variants are skipped (the port generates no such seeds); the NetMessage
-//! sides are MP scope.
+//! the biome spread = M5-SPREAD-2's follow-up; the NetMessage sides are MP
+//! scope. C2-16: the `isThereAWorldSurface` gate and the not-the-bees/remix
+//! loop shapes (`:71552-71623`) are ported, with `grow_grass_underground`
+//! riding the `World` field like `AllowedToSpreadInfections`.
 //!
 //! M5-SPREAD-1 adds the tree + cactus arms: the sapling dispatch (`:72430-
 //! 72449` — the kind-20 sapling at `Next(20)`, the default arm → `GrowTree`),
@@ -203,6 +204,9 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     let Some(tile) = world.tile(i, j) else {
         return;
     };
+    // C2-9 — every cactus write copies paint/coating from this source cell
+    // (`CopyPaintAndCoating(tile)` at `:56726/:56753/:56764/:56775/:56787`).
+    let src_idx = world.index(i, j);
     // `:56585` — `!tile.nactive() || halfBrick() || (!isGeneratingOrLoadingWorld
     // && slope() != 0) || (type != 80 && !Conversion.Sand[type]) ||
     // tile2.liquid > 0`. The runtime growth pass is never generating, so the
@@ -387,6 +391,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
                 flags: FLAG_ACTIVE,
                 ..Default::default()
             };
+            copy_paint_and_coating(world, idx, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56789-56791`).
             crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
         }
@@ -402,6 +407,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
                 flags: FLAG_ACTIVE,
                 ..Default::default()
             };
+            copy_paint_and_coating(world, idx, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56710-56712`).
             crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
         }
@@ -441,6 +447,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num - 1, num2)` (`:56752-56754`).
         crate::edit::square_tile_frame_gen_legacy(world, num - 1, num2);
     } else if num12 == 1 && flag2 {
@@ -452,6 +459,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num + 1, num2)` (`:56762-56764`).
         crate::edit::square_tile_frame_gen_legacy(world, num + 1, num2);
     } else if num6 < rng.next_range(2, 8)
@@ -471,6 +479,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56772-56774`).
         crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
     }
@@ -526,6 +535,16 @@ fn count_growing_plant_tiles(world: &World, x: i32, y: i32, range: i32, kind: u1
     num
 }
 
+/// `Tile.CopyPaintAndCoating(other)` (`Tile.cs:867-873`): copies the paint
+/// colour and the coating/extra bits, NOT the source's slope — the port's
+/// packed `meta` keeps slope in its low three bits, so `set_paint` preserves
+/// the freshly written tile's own slope. `dst`/`src` are world indices.
+fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) {
+    let (paint, extras) = (world.tiles[src].paint(), world.extras_at(src));
+    world.tiles[dst].set_paint(paint);
+    world.set_extras_at(dst, extras);
+}
+
 /// `WorldGen.PlaceBamboo` (`:58391-58445`): one bamboo stalk on the jungle
 /// grass / bamboo under `(x, y)` — the wall/surface guard, the water-depth
 /// window (2..5), the density gates and the write. Returns whether a stalk
@@ -570,11 +589,21 @@ fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> b
         if num4 + i * 2 > rng.next_range(40, 61) {
             return false;
         }
+        // `:58433-58442` — `cache = tile2.BlockColorAndCoating()` (tile2 =
+        // the cell BELOW), then `frameX = 0; frameY = 0; slope(0);
+        // halfBrick(false); UseBlockColors(cache); SquareTileFrame(x, y)`
+        // (C2-10). The old port kept the stale frames/half-brick and copied
+        // no paint.
+        let color = grass::block_color_at(world, x, y + 1);
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = 571;
-            t.set_slope(0);
             t.flags = FLAG_ACTIVE;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_slope(0);
         }
+        grass::use_block_colors(world, x, y, color);
+        crate::edit::square_tile_frame_default(world, x, y, rng);
         return true;
     }
     false
@@ -1307,18 +1336,13 @@ pub fn update_world_overground_tile_ts(
         }
     } else {
         // `:72491-72498`: the inactive/actuated `else` — the web arm (wall 62,
-        // dry) then `TrySpawningTownNPC`.
-        if !active_now {
-            if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
-                grow_web(world, x, y, rng);
-            }
-            if let Some(ts) = ts.as_deref_mut() {
-                try_spawning_town_npc(world, x, y, ts, rng);
-            }
-        } else if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
-            // Actuated: the web arm (the town-NPC arm on actuated picks is a
-            // separate C2-17 finding, out of this task's scope).
+        // dry) then `TrySpawningTownNPC`. The C# calls the walker for BOTH
+        // arms (an actuated pick too), not just the inactive one (C2-17).
+        if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, x, y, rng);
+        }
+        if let Some(ts) = ts.as_deref_mut() {
+            try_spawning_town_npc(world, x, y, ts, rng);
         }
     }
     // `:72499-72503`: the infection wall arms run for EVERY pick (C2-6).
@@ -1446,54 +1470,108 @@ pub fn update_world_ts(
     world.allowed_to_spread_infections = allowed_to_spread;
     let wall_dist = 3;
     let mut picks = 0u32;
-    let mut overground_count =
-        (world.width as f64 * world.height as f64) * 3e-5 * rate as f64;
-    if raining {
-        overground_count *= 1.5;
-    }
-    for _ in 0..overground_count as i32 {
-        // `:71570-71573`: the alch-seed gate calls `PlantAlch()` and then
-        // CONTINUES the iteration — it never skips the pick or the tile
-        // update (the old `continue` dropped the herb sprinkle, both picks
-        // and the tile walk, desynchronising the stream on every hit).
-        if alch_seed_skips(world, rng) {
-            plant_alch(world, rng);
+    let area = world.width as f64 * world.height as f64;
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    // `:71552` — `Main.isThereAWorldSurface` = `worldSurface > 50` (Main.cs:2788).
+    // Without a real surface layer the C# skips the whole overground loop.
+    if world.world_surface > 50.0 {
+        // `:71554-71561` — the not-the-bees shape doubles the pick count and
+        // walks down to the rock layer, raising `growGrassUnderground` so
+        // `SpreadGrass` may convert dirt below the surface line.
+        let mut over_mult = 3e-5;
+        let mut max_y = world.world_surface as i32 - 1;
+        if !remix && not_the_bees {
+            over_mult = 6e-5;
+            max_y = world.rock_layer as i32 - 1;
+            world.grow_grass_underground = true;
         }
-        let x = rng.next_range(10, world.width - 10);
-        let y = rng.next_range(10, world.world_surface as i32 - 1);
-        update_world_overground_tile_ts(
-            world,
-            x,
-            y,
-            day_time,
-            raining,
-            max_raining,
-            wind_speed,
-            rng,
-            ts.as_deref_mut(),
-            kills.as_deref_mut(),
-        );
-        picks += 1;
+        let mut overground_count = area * over_mult * rate as f64;
+        if raining {
+            overground_count *= 1.5;
+        }
+        for _ in 0..overground_count as i32 {
+            // `:71570-71573`: the alch-seed gate calls `PlantAlch()` and then
+            // CONTINUES the iteration — it never skips the pick or the tile
+            // update (the old `continue` dropped the herb sprinkle, both picks
+            // and the tile walk, desynchronising the stream on every hit).
+            if alch_seed_skips(world, rng) {
+                plant_alch(world, rng);
+            }
+            let x = rng.next_range(10, world.width - 10);
+            let y = rng.next_range(10, max_y);
+            update_world_overground_tile_ts(
+                world,
+                x,
+                y,
+                day_time,
+                raining,
+                max_raining,
+                wind_speed,
+                rng,
+                ts.as_deref_mut(),
+                kills.as_deref_mut(),
+            );
+            picks += 1;
+        }
     }
-    let underground_count = (world.width as f64 * world.height as f64) * 1.5e-5 * rate as f64;
-    for _ in 0..underground_count as i32 {
-        let x = rng.next_range(10, world.width - 10);
-        let y = rng.next_range(world.world_surface as i32 - 1, world.height - 20);
-        // The underground dispatcher (`UpdateWorld_UndergroundTile`
-        // `:73214-73614`) replaces the overground parity call; the dyed/
-        // moss/oyster arms inside it park (ANALYSIS).
-        update_world_underground_tile_ts(
-            world,
-            x,
-            y,
-            wall_dist,
-            allowed_to_spread,
-            day_time,
-            raining,
-            rng,
-            ts.as_deref_mut(),
-        );
-        picks += 1;
+    // `:71604` — cleared after the overground pass.
+    world.grow_grass_underground = false;
+    let underground_count = area * 1.5e-5 * rate as f64;
+    if remix {
+        // `:71605-71616` — the remix shape runs BOTH dispatchers per pick with
+        // `growGrassUnderground` raised (2.5e-5 · rate picks).
+        let remix_count = area * 2.5e-5 * rate as f64;
+        for _ in 0..remix_count as i32 {
+            let x = rng.next_range(10, world.width - 10);
+            let y = rng.next_range(world.world_surface as i32 - 1, world.height - 20);
+            world.grow_grass_underground = true;
+            update_world_underground_tile_ts(
+                world,
+                x,
+                y,
+                wall_dist,
+                allowed_to_spread,
+                day_time,
+                raining,
+                rng,
+                ts.as_deref_mut(),
+            );
+            update_world_overground_tile_ts(
+                world,
+                x,
+                y,
+                day_time,
+                raining,
+                max_raining,
+                wind_speed,
+                rng,
+                ts.as_deref_mut(),
+                kills.as_deref_mut(),
+            );
+            world.grow_grass_underground = false;
+            picks += 1;
+        }
+    } else {
+        for _ in 0..underground_count as i32 {
+            let x = rng.next_range(10, world.width - 10);
+            let y = rng.next_range(world.world_surface as i32 - 1, world.height - 20);
+            // The underground dispatcher (`UpdateWorld_UndergroundTile`
+            // `:73214-73614`) replaces the overground parity call; the dyed/
+            // moss/oyster arms inside it park (ANALYSIS).
+            update_world_underground_tile_ts(
+                world,
+                x,
+                y,
+                wall_dist,
+                allowed_to_spread,
+                day_time,
+                raining,
+                rng,
+                ts.as_deref_mut(),
+            );
+            picks += 1;
+        }
     }
     picks
 }
@@ -1790,8 +1868,14 @@ pub fn grow_shell_pile(
     if !sand_ok {
         return false;
     }
-    // The pile above the sand (`:72091-72096`): an existing pile stands down.
-    if world.tile(i, k - 1).is_some_and(|t| t.active() && t.kind == 324) {
+    // `:72091-72092` — snapshot the sand cell, then step ONTO the cell above:
+    // every later read (the 324 check, the density box, the liquid depth) and
+    // the write use the cell ABOVE the sand, not the sand row itself (C2-8).
+    let sand = k;
+    k -= 1;
+    let sand_idx = world.index(i, sand);
+    // The pile above the sand (`:72093-72096`): an existing pile stands down.
+    if world.tile(i, k).is_some_and(|t| t.active() && t.kind == 324) {
         return false;
     }
     // The density cap and the box count (`:72097-72110`).
@@ -1811,13 +1895,16 @@ pub fn grow_shell_pile(
     // The coral on the deep water, the seashell otherwise (`:72111-72130`).
     let coral = rng.next_max(2) == 0 && world.tile(i, k).is_some_and(|t| t.liquid >= 230);
     let style = if coral { 0 } else { roll_sea_shell_style(rng) };
-    let idx = world.index(i, k - 1);
+    let idx = world.index(i, k);
     let t = &mut world.tiles[idx];
     t.flags |= crate::tile::FLAG_ACTIVE;
     t.kind = if coral { 81 } else { 324 };
     if !coral {
         t.frame_x = (22 * style) as i16;
     }
+    // `:72119`/`:72134` — `CopyPaintAndCoating(other)` with `other` = the sand
+    // cell the scan stopped on (both branches).
+    copy_paint_and_coating(world, idx, sand_idx);
     true
 }
 
@@ -2728,14 +2815,16 @@ pub(super) mod tests {
 
     // ==== c-world-p1: C2-1 / C2-2 / C2-3 / C2-5 / C2-6 ======================
 
-    /// A 1-wide shelf world for the overground arms: `width`-wide, surface at
-    /// row 20, one active dirt shelf row at 21 (air above).
+    /// A shelf world for the overground arms: `width`-wide, a REAL surface
+    /// (`worldSurface > 50`, so C2-16's `isThereAWorldSurface` gate opens the
+    /// overground loop), one active dirt shelf row at 61 (air above). The
+    /// floor sits below the surface band so `PlantAlch` always reaches it.
     fn shelf_world(width: i32) -> World {
-        let mut w = World::new("c2".into(), width, 41);
-        w.world_surface = 20.0;
-        w.rock_layer = 30.0;
+        let mut w = World::new("c2".into(), width, 81);
+        w.world_surface = 60.0;
+        w.rock_layer = 40.0;
         for x in 0..width {
-            let i = w.index(x, 21);
+            let i = w.index(x, 61);
             w.tiles[i] = Tile {
                 kind: 0,
                 ..Default::default()
@@ -2763,9 +2852,11 @@ pub(super) mod tests {
             let mut w2 = w.clone();
             let mut rng = UnifiedRandom::new(seed);
             let picks = update_world(&mut w2, 24, false, false, true, true, 0.0, 0.0, &mut rng);
-            assert_eq!(picks, 1, "the gate must not skip the pick (seed {seed})");
+            let area = w2.width as f64 * w2.height as f64;
+            let expected = (area * 3e-5 * 24.0) as u32 + (area * 1.5e-5 * 24.0) as u32;
+            assert_eq!(picks, expected, "the gate must not skip the pick (seed {seed})");
             assert!(
-                w2.tile(20, 20).is_some_and(|t| t.active() && t.kind == 82),
+                w2.tiles.iter().any(|t| t.active() && t.kind == 82),
                 "PlantAlch planted a herb on the shelf (seed {seed})"
             );
             found = true;
@@ -3130,6 +3221,140 @@ pub(super) mod tests {
         );
         assert!(!kills.is_empty(), "the 530 kill queued its record");
     }
+
+    /// C2-9 (`WorldGen.cs:56726/:56753/:56764/:56775/:56787`): every cactus
+    /// write copies the source cell's paint/coating. The tip arm (`num6 == 0`)
+    /// writes one cell above the single source cactus.
+    #[test]
+    fn c2_9_the_cactus_writes_inherit_paint() {
+        let mut w = world();
+        w.world_surface = 100.0;
+        put(&mut w, 100, 200, 80, 0);
+        let i = w.index(100, 200);
+        w.tiles[i].set_paint(7);
+        let mut rng = UnifiedRandom::new(3);
+        grow_cactus(&mut w, 100, 200, &mut rng);
+        let tip = w.tile(100, 199).copied().expect("the cactus tip cell");
+        assert!(tip.active() && tip.kind == 80, "the tip landed");
+        assert_eq!(tip.paint(), 7, "CopyPaintAndCoating from the source cactus");
+        assert_eq!(tip.slope(), 0, "the paint copy does not clone the source slope");
+    }
+
+    /// C2-10 (`WorldGen.cs:58433-58442`): `PlaceBamboo` copies the BELOW
+    /// cell's `BlockColorAndCoating`, resets `frameX/frameY`, clears the
+    /// half-brick and re-frames.
+    #[test]
+    fn c2_10_place_bamboo_resets_frames_and_copies_the_below_colour() {
+        let mut w = world();
+        w.world_surface = 100.0;
+        // The jungle-grass ground below with a paint colour and a stale target.
+        put(&mut w, 100, 201, 60, 0);
+        let bi = w.index(100, 201);
+        w.tiles[bi].set_paint(7);
+        let i = w.index(100, 200);
+        w.tiles[i] = crate::tile::Tile {
+            kind: 3,
+            frame_x: 111,
+            frame_y: 222,
+            flags: FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK,
+            ..Default::default()
+        };
+        // GetWaterDepth walks DOWN from the target to the grass ground (y=201)
+        // and then counts the water column ABOVE that ground: two wet rows on
+        // and just above the target satisfy the 2..=5 window.
+        for y in [199, 200] {
+            let wi = w.index(100, y);
+            w.tiles[wi].liquid = 255;
+        }
+        let mut rng = UnifiedRandom::new(3);
+        assert!(place_bamboo(&mut w, 100, 200, &mut rng), "the stalk placed");
+        let t = w.tile(100, 200).copied().expect("the bamboo cell");
+        assert_eq!(t.kind, 571);
+        assert!(!t.half_brick(), "halfBrick(false)");
+        assert_eq!(t.slope(), 0, "slope(0)");
+        assert_eq!(t.paint(), 7, "BlockColorAndCoating from the cell below");
+    }
+
+    /// C2-8 (`WorldGen.cs:72091-72134`): after the sand scan the C# steps
+    /// `k--` onto the cell ABOVE the sand before the 324 check, the density
+    /// box, the liquid depth and the write, and copies the sand's paint.
+    #[test]
+    fn c2_8_the_shell_pile_writes_above_the_sand_with_the_sand_paint() {
+        let mut base = world();
+        base.world_surface = 100.0;
+        // The sand row the scan stops on, with a paint colour.
+        put(&mut base, 100, 90, 53, 0);
+        let si = base.index(100, 90);
+        base.tiles[si].set_paint(5);
+        // Deep water at the row ABOVE the sand — the coral depth probe.
+        let wi = base.index(100, 89);
+        base.tiles[wi].liquid = 255;
+        base.mark_chunk(100, 89);
+        let mut placed = None;
+        for seed in 0..80_000u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_shell_pile(&mut w, 100, 80, 0.0, 0.0, false, &mut rng);
+            if w
+                .tile(100, 89)
+                .is_some_and(|t| t.active() && t.kind == 81)
+            {
+                placed = Some(w);
+                break;
+            }
+        }
+        let w = placed.expect("a seed with the 1/3000 odds hit and the 1/2 coral roll");
+        let coral = w.tile(100, 89).copied().unwrap();
+        assert_eq!(coral.kind, 81, "the coral is on the cell ABOVE the sand");
+        assert_eq!(coral.paint(), 5, "CopyPaintAndCoating(other = sand)");
+        assert_eq!(
+            w.tile(100, 90).map(|t| t.kind),
+            Some(53),
+            "the sand row itself is untouched"
+        );
+    }
+
+    /// C2-16 (`WorldGen.cs:71552`): the overground loop is gated on
+    /// `Main.isThereAWorldSurface` (`worldSurface > 50`). With no surface the
+    /// tick only runs the underground loop.
+    #[test]
+    fn c2_16_a_missing_surface_skips_the_overground_loop() {
+        let mut w = world();
+        w.world_surface = 40.0; // `isThereAWorldSurface` false
+        let mut rng = UnifiedRandom::new(1);
+        let picks = update_world(&mut w, 24, false, false, true, true, 0.0, 0.0, &mut rng);
+        let expected = (w.width as f64 * w.height as f64 * 1.5e-5 * 24.0) as u32;
+        assert_eq!(picks, expected, "only the underground loop ran");
+        assert!(!w.grow_grass_underground, "the flag is cleared after the loop");
+    }
+
+    /// C2-17 (`WorldGen.cs:72491-72498`): the `else` arm runs the town-NPC
+    /// walker for an ACTUATED pick too (the old port ran it only for the
+    /// inactive arm).
+    #[test]
+    fn c2_17_an_actuated_pick_runs_the_town_npc_walker() {
+        let mut w = world();
+        w.world_surface = 100.0;
+        let i = w.index(100, 200);
+        w.tiles[i].flags = FLAG_ACTIVE | crate::tile::FLAG_INACTIVE;
+        let mut delay = 19;
+        let mut requests: Vec<(i32, i32)> = Vec::new();
+        let mut rng = UnifiedRandom::new(3);
+        {
+            let mut ts = TownSpawnWalker {
+                invasion_type: 0,
+                eclipse: false,
+                npc_spawn_delay: &mut delay,
+                npc_spawn_period: 20,
+                requests: &mut requests,
+            };
+            update_world_overground_tile_ts(
+                &mut w, 100, 200, true, false, 0.0, 0.0, &mut rng, Some(&mut ts), None,
+            );
+        }
+        assert_eq!(delay, 0, "the actuated pick incremented the counter to fire");
+        assert_eq!(requests, vec![(100, 200)], "the town-NPC intent queued");
+    }
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile` (`WorldGen.cs:73214-73614`): the
@@ -3200,10 +3425,13 @@ pub fn update_world_underground_tile_ts(
         }
     } else if actuated {
         // `:73252`'s `nactive()` gate: an ACTUATED tile skips the growth
-        // chain — the else arm (`:73801-73808`) runs the web. Actuated grass
-        // grows no grass, but its evil WALL still spreads (C2-6).
+        // chain — the else arm (`:73801-73808`) runs the web AND the town-NPC
+        // walker (C2-17: the C# calls it for every non-nactive pick).
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
+        }
+        if let Some(ts) = ts.as_deref_mut() {
+            try_spawning_town_npc(world, i, j, ts, rng);
         }
     } else {
         underground_nactive_arms(
