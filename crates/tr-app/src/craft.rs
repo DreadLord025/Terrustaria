@@ -1325,7 +1325,6 @@ pub(crate) static RECIPES: &[Recipe] = include!("recipes_gen.rs");
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::slot_for_pickup;
 
     /// W4-f23 doc-sweep: `TryRefocusingRecipe` (`Recipe.cs:477-495`) — the
     /// focus follows the RECIPE across the rebuild, and the two clamps pin
@@ -1386,9 +1385,26 @@ mod tests {
         for (id, count) in entries {
             let mut left = *count;
             while left > 0 {
-                let i = slot_for_pickup(&mut inv, *id, 0).expect("fixture overflow");
-                let add = left.min(999 - inv[i].count);
-                inv[i].count += add;
+                // Fixture-local GRID placement (`GetItem`'s main-grid half):
+                // the craft tests' `inv` has no coin/ammo rows, so ammo kinds
+                // (gel 23) must still land in the grid.
+                let max = crate::registry::max_stack(*id);
+                let i = inv
+                    .iter()
+                    .position(|s| s.count > 0 && s.count < max && s.kind == *id)
+                    .or_else(|| inv.iter().position(|s| s.count == 0))
+                    .expect("fixture overflow");
+                let add = left.min(max.saturating_sub(inv[i].count));
+                if inv[i].count == 0 {
+                    inv[i] = ItemSlot {
+                        kind: *id,
+                        name: crate::registry::name(*id),
+                        count: add,
+                        prefix: 0,
+                    };
+                } else {
+                    inv[i].count += add;
+                }
                 left -= add;
             }
         }
@@ -2287,8 +2303,7 @@ mod tests {
         let mut inv = inv_with(&[(23, 1)]);
         let torch = recipe_by_create(8);
         assert!(!can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
-        slot_for_pickup(&mut inv, 9, 0);
-        inv.iter_mut().find(|s| s.kind == 9).unwrap().count = 1;
+        inv[1] = ItemSlot { kind: 9, name: "Wood", count: 1, prefix: 0 };
         assert!(can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
     }
 

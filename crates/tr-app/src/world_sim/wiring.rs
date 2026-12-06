@@ -351,6 +351,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         being_grabbed: false,
                         on_conveyor: false,
                         age_ticks: 0,
+                        item_frame_counter: 0,
                         instanced: false,
                     });
                 }
@@ -2089,6 +2090,7 @@ mod tests {
                 being_grabbed: false,
                 on_conveyor: false,
                 age_ticks: 0,
+                item_frame_counter: 0,
                 instanced: false,
             });
         }

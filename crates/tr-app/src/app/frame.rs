@@ -347,18 +347,10 @@ impl App {
         // 256` while the minimap HUD is live — `mapEnabled && !mapFullscreen
         // && mapStyle == 1` (the fullscreen map draws no HUD at all,
         // `Main.cs:62147-62181`); the `+ 600` push-up clamp sits in `main_m_h`.
-        let minimap_live = self.settings.map_enabled
-            && self.map.as_ref().is_some_and(|m| !m.open)
-            && self.map_style == 1;
-        // `Main.screenHeight` is the LOGICAL height after
-        // `PlayerInput.SetZoom_UI` (`original / Main.UIScale`), so the `+600`
-        // push-up clamp must divide by the applied UI scale (K10-6).
-        let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);
-        let m_h = ui::minimap::main_m_h(
-            minimap_live,
-            hud_h,
-            ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0,
-        );
+        // `App::main_m_h` reads the same logical height (the `+600` clamp
+        // divides by the applied UI scale, K10-6) and folds the K10-22
+        // extra-accessory row.
+        let m_h = self.main_m_h();
 
         // `FocusHelper.cs:160-163`: while the focused window draws the game's own
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).

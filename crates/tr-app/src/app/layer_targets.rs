@@ -40,6 +40,9 @@ pub(crate) struct LayerFrame<'a> {
     pub light: &'a mut LightMap,
     pub scratch: &'a mut DrawScratch,
     pub params: &'a LightParams,
+    /// `Main.essScale` (the world-drop `ItemSlot.GetItemLight` pulse arms,
+    /// G1-5).
+    pub ess_scale: f32,
     pub style: &'a LightStyle,
     pub entity_lights: &'a crate::entity_lights::EntityLights,
     pub anim_time: f32,
@@ -524,6 +527,7 @@ fn draw_tile_pass(
         zoom,
         screen,
         frame.params,
+        frame.ess_scale,
         frame.light,
         frame.scratch,
         frame.style,

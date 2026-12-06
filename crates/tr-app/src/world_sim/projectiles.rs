@@ -1691,20 +1691,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         if owner != app.local_id as u8 || stack <= 0 {
             continue;
         }
-        let max_stack = crate::registry::max_stack(item);
-        let mut pending = stack as u32;
-        while pending > 0 {
-            let Some(slot) = crate::item::slot_for_pickup(&mut app.inventory, item, 0) else {
-                break;
-            };
-            let room = max_stack.saturating_sub(app.inventory[slot].count);
-            if room == 0 {
-                break;
-            }
-            let take = pending.min(room);
-            app.inventory[slot].count += take;
-            pending -= take;
-        }
+        let pending = app.fill_pickup(item, 0, stack as u32);
         if pending > 0 {
             if let Some(p) = app.player.as_ref() {
                 let (cx, cy) = p.center();

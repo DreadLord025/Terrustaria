@@ -72,19 +72,19 @@ impl App {
         if slot.count == 0 {
             return;
         }
-        if let Some(i) = crate::item::slot_for_pickup(&mut self.inventory, slot.kind, slot.prefix) {
-            self.inventory[i].count = (self.inventory[i].count + slot.count)
-                .min(crate::registry::max_stack(slot.kind));
-        } else {
-            let (cx, cy) = self.player.as_ref().map(|p| p.center()).unwrap_or((0.0, 0.0));
-            let rng = self.rngs.global();
-            let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
-            let vy = -1.5 - rng.next_float();
-            let phase = rng.next_float() * std::f32::consts::TAU;
-            self.items.push(crate::item::ItemDrop::new(
-                slot.kind, slot.count, slot.prefix, cx, cy, vx, vy, phase,
-            ));
+        let pending = self.fill_pickup(slot.kind, slot.prefix, slot.count);
+        if pending == 0 {
+            self.journey.sacrifice = EMPTY_SLOT;
+            return;
         }
+        let (cx, cy) = self.player.as_ref().map(|p| p.center()).unwrap_or((0.0, 0.0));
+        let rng = self.rngs.global();
+        let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
+        let vy = -1.5 - rng.next_float();
+        let phase = rng.next_float() * std::f32::consts::TAU;
+        self.items.push(crate::item::ItemDrop::new(
+            slot.kind, pending, slot.prefix, cx, cy, vx, vy, phase,
+        ));
         self.journey.sacrifice = EMPTY_SLOT;
     }
 

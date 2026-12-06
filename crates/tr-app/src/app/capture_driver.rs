@@ -279,6 +279,7 @@ impl App {
             light: &mut self.light,
             scratch: &mut self.scratch,
             params: &params,
+            ess_scale: self.ess_scale,
             style: &style,
             entity_lights: &self.entity_lights,
             anim_time: self.anim_time,

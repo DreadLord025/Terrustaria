@@ -1992,6 +1992,11 @@ pub fn draw_hud(
                     mouse_item_is_air,
                     mouse_item_is_dye,
                     hotbar_count,
+                    player.map_or_else(slot::PotionDelays::default, |p| slot::PotionDelays {
+                        delay: p.potion_delay,
+                        time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
+                        mana: p.mana_potion_delay,
+                    }),
                 );
                 x += advance;
             }

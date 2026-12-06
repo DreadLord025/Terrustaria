@@ -220,58 +220,186 @@ impl ItemSlot {
     }
 }
 
-/// `Player.GetItem`'s grid passes (`Player.cs:39353-39394`, S1-P-i47): the
-/// occupied-stack merge scans FORWARD 0..49 (`GetItem_FillIntoOccupiedSlot`
-/// `:39487` — `type > 0 && stack < maxStack && CanStack`, so a FULL same-kind
-/// stack never answers), then the empty-slot passes: the hotbar forward
-/// 0..9 first for usable kinds (`!isACoin && useStyle != 0`, `:39365-39374`),
-/// then the whole grid REVERSE 49..0 for the non-favorited item
-/// (`:39387-39394`; a world drop / craft result is never favorited, so the
-/// forward favorited arm `:39375-39384` is unreachable here). The stacking
-/// rule is `Item.CanStack` (`Item.cs:49865-49871`): same kind AND same prefix
-/// — a prefixed drop never merges into an unprefixed stack. The ammo
-/// pre-pass and the favorite guard live in [`deposit_pickup`]; this helper
-/// is the grid-only shape the UI transfer callers share.
-pub(crate) fn slot_for_pickup(
-    inventory: &mut [ItemSlot; INV],
-    kind: u16,
-    prefix: u16,
-) -> Option<usize> {
-    // The occupied merge pass, forward (`Player.cs:39353-39364`).
-    for i in 0..INV {
-        let s = &inventory[i];
-        if s.count > 0
-            && s.count < registry::max_stack(kind)
-            && s.kind == kind
-            && s.prefix == prefix
-        {
-            return Some(i);
+/// The `Player.GetItem` target across the port's split carry storage
+/// (`Player.cs:39330-39400`, S1-P-i47/G1-7): the main grid, the four coin
+/// rows 50..53 and the four ammo rows 54..57.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PickupSlot {
+    Inventory(usize),
+    Coin(usize),
+    Ammo(usize),
+}
+
+impl PickupSlot {
+    /// The slot this target names (read half).
+    #[allow(dead_code)] // the shared fill helper only needs the mutable half
+    pub(crate) fn get<'a>(
+        self,
+        inventory: &'a [ItemSlot; INV],
+        coins: &'a [ItemSlot; crate::inv::COINS],
+        ammo: &'a [ItemSlot; crate::inv::AMMO],
+    ) -> &'a ItemSlot {
+        match self {
+            PickupSlot::Inventory(i) => &inventory[i],
+            PickupSlot::Coin(i) => &coins[i],
+            PickupSlot::Ammo(i) => &ammo[i],
         }
     }
-    let init = |inventory: &mut [ItemSlot; INV], i: usize| {
-        inventory[i] = ItemSlot {
-            kind,
-            name: registry::name(kind),
-            count: 0,
-            prefix,
-        };
-        Some(i)
+
+    /// The slot this target names (write half).
+    pub(crate) fn get_mut<'a>(
+        self,
+        inventory: &'a mut [ItemSlot; INV],
+        coins: &'a mut [ItemSlot; crate::inv::COINS],
+        ammo: &'a mut [ItemSlot; crate::inv::AMMO],
+    ) -> &'a mut ItemSlot {
+        match self {
+            PickupSlot::Inventory(i) => &mut inventory[i],
+            PickupSlot::Coin(i) => &mut coins[i],
+            PickupSlot::Ammo(i) => &mut ammo[i],
+        }
+    }
+}
+
+/// `Player.GetItem`'s grid/coin/ammo passes (`Player.cs:39330-39394`,
+/// S1-P-i47/G1-7), consulted one slot at a time by [`fill_pickup`]:
+///
+/// * `FillAmmo` (`:39264-39328`) runs first for `FitsAmmoSlot` kinds: the
+///   forward merge into the ammo rows 54..57, then an EMPTY ammo row when
+///   `CanFillEmptyAmmoSlot` says yes.
+/// * Occupied-stack merge (`:39353-39364` — `type > 0 && stack < maxStack &&
+///   CanStack`): a coin seeds the scan at `num2 = -4` (`:39340-39343`), which
+///   remaps to the coin rows 50..53 (`54 + i`) BEFORE the grid 0..49.
+/// * Empty hotbar forward 0..9 only for `!isACoin && useStyle != 0`
+///   (`:39365-39374`).
+/// * Empty reverse: ordinary items scan 49..0 (`num = 50`), coins scan
+///   53..0 (`num = 54`, the coin rows first, `:39387-39394`).
+///
+/// The stacking rule is `Item.CanStack` (`Item.cs:49865-49871`): same kind
+/// AND same prefix. A world drop / craft result is never favorited, so the
+/// forward favorited arm `:39375-39384` is unreachable here. The unique-stack
+/// and void-vault tails are the callers' (unported) arms.
+pub(crate) fn slot_for_pickup(
+    inventory: &mut [ItemSlot; INV],
+    coins: &mut [ItemSlot; crate::inv::COINS],
+    ammo: &mut [ItemSlot; crate::inv::AMMO],
+    kind: u16,
+    prefix: u16,
+) -> Option<PickupSlot> {
+    let max = registry::max_stack(kind);
+    let is_a_coin = registry::is_coin(kind);
+    let stacks = |s: &ItemSlot| {
+        s.count > 0 && s.count < max && s.kind == kind && s.prefix == prefix
     };
-    // The usable-kind hotbar arm (`:39365-39374`).
-    if use_style(kind) != 0 {
-        for i in 0..HOTBAR {
-            if inventory[i].count == 0 {
-                return init(inventory, i);
+    // `FillAmmo` (`Player.cs:39266-39326`).
+    if fits_ammo_slot(kind) {
+        for j in 0..ammo.len() {
+            if stacks(&ammo[j]) {
+                return Some(PickupSlot::Ammo(j));
+            }
+        }
+        if can_fill_empty_ammo_slot(kind) {
+            if let Some(j) = ammo.iter().position(|s| s.count == 0) {
+                return Some(PickupSlot::Ammo(j));
             }
         }
     }
-    // The non-favorited reverse scan (`:39387-39394`).
+    // The occupied merge pass. Coin seed: rows 50..53 first (`:39340-39364`).
+    if is_a_coin {
+        for j in 0..coins.len() {
+            if stacks(&coins[j]) {
+                return Some(PickupSlot::Coin(j));
+            }
+        }
+    }
+    for i in 0..INV {
+        if stacks(&inventory[i]) {
+            return Some(PickupSlot::Inventory(i));
+        }
+    }
+    // The usable-kind hotbar arm (`:39365-39374`), coin-gated.
+    if !is_a_coin && use_style(kind) != 0 {
+        for i in 0..HOTBAR {
+            if inventory[i].count == 0 {
+                return Some(PickupSlot::Inventory(i));
+            }
+        }
+    }
+    // The non-favorited empty reverse scan (`:39387-39394`): the coin rows
+    // (`num = 54`) precede the grid (`num = 50`).
+    if is_a_coin {
+        for j in (0..coins.len()).rev() {
+            if coins[j].count == 0 {
+                return Some(PickupSlot::Coin(j));
+            }
+        }
+    }
     for i in (0..INV).rev() {
         if inventory[i].count == 0 {
-            return init(inventory, i);
+            return Some(PickupSlot::Inventory(i));
         }
     }
     None
+}
+
+/// `Player.GetItem`'s fill loop over the port's split carry storage: moves as
+/// much of `count` as fits, running `DoCoins` on a coin-row fill
+/// (`Player.cs:39286`/`:39301`/`:39319`). Returns the leftover the caller
+/// drops (the C# `GetItem` return item).
+pub(crate) fn fill_pickup(
+    inventory: &mut [ItemSlot; INV],
+    coins: &mut [ItemSlot; crate::inv::COINS],
+    ammo: &mut [ItemSlot; crate::inv::AMMO],
+    kind: u16,
+    prefix: u16,
+    count: u32,
+) -> u32 {
+    let mut left = count;
+    if left == 0 || kind == 0 {
+        return 0;
+    }
+    let max = registry::max_stack(kind);
+    while left > 0 {
+        let Some(target) =
+            slot_for_pickup(inventory, coins, ammo, kind, prefix)
+        else {
+            break;
+        };
+        {
+            let slot = target.get_mut(inventory, coins, ammo);
+            let room = max.saturating_sub(slot.count);
+            if room == 0 {
+                break;
+            }
+            let take = left.min(room);
+            if slot.count == 0 {
+                *slot = ItemSlot {
+                    kind,
+                    name: registry::name(kind),
+                    count: take,
+                    prefix,
+                };
+            } else {
+                slot.count += take;
+            }
+            left -= take;
+        }
+        // `DoCoins` runs after every fill arm (`Player.cs:39286`/`:39301`/
+        // `:39319`, and the empty-slot helpers too) — it is a no-op for
+        // non-coin types, so only the coin kind pays for the scan.
+        if registry::is_coin(kind) {
+            let idx = match target {
+                PickupSlot::Inventory(i) => i,
+                PickupSlot::Coin(j) => INV + j,
+                PickupSlot::Ammo(_) => usize::MAX,
+            };
+            if idx != usize::MAX {
+                let mut slots = carry_slots_mut(inventory, coins, None);
+                do_coins(&mut slots, idx);
+            }
+        }
+    }
+    left
 }
 
 // --- The pickup predicates (S1-P-i47) ----------------------------------------
@@ -1186,6 +1314,13 @@ pub struct ItemDrop {
     /// expiry's `> 300` (`:657`). The seconds stand-in [`Self::age`] stays
     /// for its own consumers.
     pub age_ticks: i32,
+    /// `Main.itemFrameCounter[slot]` (`Main.cs:66999`, the 401-entry draw
+    /// counter): advanced once per active-drop tick by
+    /// [`advance_item_frame_counter`], mirroring the C# `DrawItem_AnimateSlot`
+    /// call (`Main.cs:38594-38600`) — every active drop is drawn every frame,
+    /// so the per-tick advance is the same stream. The `itemTemplate` frame
+    /// index itself is derived by [`item_anim_frame`].
+    pub item_frame_counter: i32,
     /// `WorldItem.instanced` (`WorldItem.cs:36`): a per-player loot split drop.
     /// The `SendData(21)` pre-switch refuses to sync it (`NetMessage.cs:92-95`)
     /// — it exists only for its reserved owner. No host spawn path sets it yet
@@ -1197,6 +1332,101 @@ pub struct ItemDrop {
 // 347 §2.1 — the g15 `SplashKind` enum RETIRED with the splash third form;
 // e19's `ItemSplash` carries the resolved kind as its lava/shimmer/honey
 // flags (the same `:886-954`/`:965-1033` precedence).
+
+// --- `Main.itemAnimations` / `Main.itemFrameCounter` (G1-6) ------------------
+
+/// `Main.DrawItem_AnimateSlot`'s per-kind wrap (`Main.cs:38594-38600` plus
+/// the call sites at `:38542`, `:38560`, `:38566`, `:38573`):
+/// `++counter >= ticks * frames` → 0. Kinds with no `DrawItem_AnimateSlot`
+/// call never advance (`Main.itemFrameCounter` stays at its initial 0), so
+/// they are absent here. 5644 is reset to -1 each draw (`:38577`).
+fn item_frame_wrap(kind: u16) -> Option<i32> {
+    Some(match kind {
+        71..=74 => 6 * 8,                 // `:38558-38561` coin strip
+        3858 => 5 * 3,                    // `:38564-38566`
+        75 => 5 * (8 * 2 - 1),            // `:38571-38573` ping-pong (15 rows)
+        575 | 547 | 520 | 548 | 521 | 549 | 3453 | 3454 | 3455 | 3580 => 6 * 4,
+        3581 => 4 * 4,
+        _ => return None,
+    })
+}
+
+/// Advance the per-slot `Main.itemFrameCounter` for one active-drop tick.
+pub(crate) fn advance_item_frame_counter(kind: u16, counter: &mut i32) {
+    if let Some(wrap) = item_frame_wrap(kind) {
+        *counter += 1;
+        if *counter >= wrap {
+            *counter = 0;
+        }
+    }
+}
+
+/// `DrawAnimationVertical.GetFrame(texture, frameCounterOverride)`
+/// (`DataStructures/DrawAnimationVertical.cs:44-67`): the override frame is
+/// `counter / TicksPerFrame` (integer), wrapped over `frames` (or the
+/// ping-pong `frames * 2 - 1`); the returned rect trims 2 px off the height.
+fn vertical_frame(counter: i32, ticks: i32, frames: i32, ping_pong: bool) -> (i32, i32, i32) {
+    let num = counter / ticks;
+    let span = if ping_pong { frames * 2 - 1 } else { frames };
+    let mut frame = num % span;
+    if ping_pong && frame >= frames {
+        frame = frames * 2 - 2 - frame;
+    }
+    (frame, frames, 2)
+}
+
+/// The `Main.itemAnimations[type]` frame (`Main.cs:38584-38591`) — the
+/// `(frame_y, rows, trim)` the icon UV needs. `None` = no `DrawAnimation`,
+/// i.e. the whole sheet (`texture.Frame()`).
+///
+/// Registered set (`Main.cs:3641-3676`):
+/// * `DrawAnimationVertical(4, 4)` 3581, `(6, 4)` 3580/575/547/520/548/521/
+///   549/3453/3454/3455, `(6, 4)` NotActuallyAnimating 4068-4070 (the shared
+///   animation never advances, so the per-slot override stays frame 0 here);
+/// * `(5, 8, PingPong)` 75;
+/// * every `ItemID.Sets.IsFood` kind as `(int.MaxValue, 3)` — the counter
+///   never moves it, frame 0 of three rows;
+/// * `DrawAnimationScryingOrb` 5644 `(7, 9)` — its state machine is unported,
+///   so it draws frame 0 (`TicksPerFrame = 7`, `Frame(..., 0, -2)`).
+/// 3858 is the full `texture.Frame()` (its `glowmaskFrame` is the animated
+/// half, `Main.cs:38567-38569`).
+pub(crate) fn item_anim_frame(kind: u16, counter: i32) -> Option<(i32, i32, i32)> {
+    match kind {
+        71..=74 | 3858 => None,
+        75 => Some(vertical_frame(counter, 5, 8, true)),
+        575 | 547 | 520 | 548 | 521 | 549 | 3453 | 3454 | 3455 | 3580 => {
+            Some(vertical_frame(counter, 6, 4, false))
+        }
+        3581 => Some(vertical_frame(counter, 4, 4, false)),
+        4068 | 4069 | 4070 => Some(vertical_frame(0, 6, 4, false)),
+        5644 => Some((0, 9, 2)),
+        _ if crate::sortdata::IS_FOOD.get(kind) => Some((0, 3, 2)),
+        _ => None,
+    }
+}
+
+/// Whether the drop's `itemAnimations` frame actually changes per tick — the
+/// G6 key must carry the counter for these (coins, the fallen star and the
+/// soul/nebula strips). 3858's sprite frame is static (only its glowmask
+/// animates, unported); food/4068-4070/5644 do not advance.
+pub(crate) fn item_frame_visible_animates(kind: u16) -> bool {
+    matches!(
+        kind,
+        71..=74
+            | 75
+            | 575
+            | 547
+            | 520
+            | 548
+            | 521
+            | 549
+            | 3453
+            | 3454
+            | 3455
+            | 3580
+            | 3581
+    )
+}
 
 impl ItemDrop {
     pub fn new(
@@ -1235,6 +1465,7 @@ impl ItemDrop {
             being_grabbed: false,
             on_conveyor: false,
             age_ticks: 0,
+            item_frame_counter: 0,
             instanced: false,
         }
     }
@@ -1876,6 +2107,7 @@ impl ItemDrop {
         if self.age_ticks < 2147483547 {
             self.age_ticks += 1;
         }
+        advance_item_frame_counter(self.kind, &mut self.item_frame_counter);
     }
 
     /// The armed splash's dust + sound arms (`WorldItem.cs:886-954` entry /
@@ -1991,6 +2223,11 @@ impl ItemDrop {
     ///   the premultiplied pipeline as additive (the pylon-ring convention).
     /// `mouse_text_color` is `Main.mouseTextColor`; `anim_time % 3600` is
     /// `Main.GlobalTimeWrappedHourly` (the caller folds it).
+    /// `ess_scale` is `Main.essScale` (the ItemIconPulse/58/184/4143 scale
+    /// arm, `ItemSlot.cs:3782-3799`), `disco` is `Main.DiscoR/G/B`;
+    /// `mouse_text_color` is `Main.mouseTextColor`; `anim_time % 3600` is
+    /// `Main.GlobalTimeWrappedHourly` (the caller folds it).
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         r: &mut tr_render::SpriteRenderer,
@@ -1999,11 +2236,37 @@ impl ItemDrop {
         style: &LightStyle,
         anim_time: f32,
         mouse_text_color: u8,
+        ess_scale: f32,
+        disco: [u8; 3],
     ) -> u32 {
-        let uv = if let Some((uv, _, _)) = lookups.item_icon(self.kind) {
+        // `Main.cs:38537-38591` — the frame. Coins use the `Coin_<n>` strip
+        // (`TextureAssets.Coin`, `:38558-38561`); every `itemAnimations`
+        // kind uses its vertical frame (`:38584-38591`); everything else the
+        // whole sheet (`texture.Frame()`).
+        let mut frame_dims: Option<(f32, f32)> = None;
+        let uv = if let Some(coin) = registry::coin_index(self.kind) {
+            // `DrawItem_AnimateSlot(slot, 6, 8)` + `_coinOnWorldAnimation`
+            // (`Main.cs:38560-38561`): frame = counter / 6 mod 8.
+            let frame = self.item_frame_counter / 6 % 8;
+            match lookups.coin_anim_world_uv(coin, frame) {
+                Some((uv, w, h)) => {
+                    frame_dims = Some((w, h));
+                    Some(uv)
+                }
+                None => lookups.coin_uv(coin),
+            }
+        } else if let Some((frame_y, rows, trim)) =
+            item_anim_frame(self.kind, self.item_frame_counter)
+        {
+            match lookups.item_icon_frame(self.kind, frame_y, rows, trim) {
+                Some((uv, w, h)) => {
+                    frame_dims = Some((w, h));
+                    Some(uv)
+                }
+                None => lookups.item_icon(self.kind).map(|(uv, _, _)| uv),
+            }
+        } else if let Some((uv, _, _)) = lookups.item_icon(self.kind) {
             Some(uv)
-        } else if let Some(coin) = registry::coin_index(self.kind) {
-            lookups.coin_uv(coin)
         } else if registry::projectile(self.kind).is_some() {
             lookups.shuriken_uv()
         } else if let Some(wall) = registry::place_wall(self.kind) {
@@ -2016,8 +2279,10 @@ impl ItemDrop {
         let Some(uv) = uv else {
             return 0;
         };
-        let tx = (self.pos.x / TILE_PX) as i32;
-        let ty = (self.pos.y / TILE_PX) as i32;
+        // `Main.cs:38619` — `Lighting.GetColor(item.Center.ToTileCoordinates())`:
+        // the CENTRE cell, not the top-left one.
+        let tx = ((self.pos.x + SIZE * 0.5) / TILE_PX) as i32;
+        let ty = ((self.pos.y + SIZE * 0.5) / TILE_PX) as i32;
         let l = light.get(tx, ty);
         let c = style.shade(l, tx, ty, anim_time);
         // `Main.cs:38613-38617` — the spin, gated by conveyor/shimmered.
@@ -2026,41 +2291,92 @@ impl ItemDrop {
         } else {
             self.vel.x * 0.2
         };
-        // The visual quad is the 14 px stand-in centred in the 16 px hitbox
-        // (`pos + 1`, `SIZE - 2`) — the box-size fix (keep-one 144, the e19
-        // round-3 fold) is physics-only, the pixels stay where the pre-fix
-        // draw put them (the C# anchors by the frame size,
-        // `Main.cs:38610-38612`, an unported per-frame stand-in).
+        // `Main.cs:38610-38612` — the frame anchor: `vector = frame.Size()/2`,
+        // `vector2 = (16/2 - vector.X, 16 - frame.Height)`, so the sprite is
+        // bottom-centre anchored in the 16 px box; the whole-sheet stand-in
+        // keeps the 14 px visual.
         const VIS: f32 = SIZE - 2.0;
-        // `Main.cs:38621-38634` — the shimmer colour fade (the byte
-        // truncations ride `shimmer_fade_color`).
-        let mut col = shimmer_fade_color(c, self.shimmered, self.shimmer_time);
-        // `Main.cs:38722-38726` — the mana crystals (1522-1527) and the
-        // Celestial Starboard 3643 pulse. The scale rides the quad size +
-        // the rotation origin (the C#'s `Draw(..., scale)` about the frame
-        // centre).
+        let (vis_w, vis_h) = frame_dims.unwrap_or((VIS, VIS));
+        let center = if frame_dims.is_some() {
+            [self.pos.x + SIZE * 0.5, self.pos.y + SIZE - vis_h * 0.5]
+        } else {
+            [self.pos.x + SIZE * 0.5, self.pos.y + SIZE * 0.5]
+        };
+        // `Main.cs:38620` — `currentColor = item.inner.GetAlpha(color)`, then
+        // the `:38621-38634` shimmer fade over the resulting RGBA.
+        // `Main.gFade` (the ghost items 1446/1506/1507/1543-1545) is derived
+        // from the app clock at the steady-state 100..150 triangle of
+        // `Main.cs:19571-19586`; the port has no ticking `gFader` static.
+        let g_fade = main_g_fade(anim_time);
+        let def_alpha = registry::get(self.kind).map_or(0, |d| d.alpha);
+        let lit_bytes = [
+            (c[0] * 255.0) as u8,
+            (c[1] * 255.0) as u8,
+            (c[2] * 255.0) as u8,
+            255,
+        ];
+        let alpha4 = crate::render::te_furniture::item_get_alpha(
+            self.kind,
+            def_alpha,
+            g_fade,
+            disco,
+            lit_bytes,
+        );
+        let mut col = shimmer_fade_color(
+            [
+                alpha4[0] as f32 / 255.0,
+                alpha4[1] as f32 / 255.0,
+                alpha4[2] as f32 / 255.0,
+                alpha4[3] as f32 / 255.0,
+            ],
+            self.shimmered,
+            self.shimmer_time,
+        );
+        // `Main.cs:38635` — `ItemSlot.GetItemLight(ref currentColor, ref
+        // scale, item.inner)` (`ItemSlot.cs:3760-3801`). `scale` starts 1 and
+        // only the pulse arms write it.
         let mut scale = 1.0f32;
+        {
+            let cb = [
+                (col[0] * 255.0) as u8,
+                (col[1] * 255.0) as u8,
+                (col[2] * 255.0) as u8,
+                (col[3] * 255.0) as u8,
+            ];
+            let (light_c, light_scale) =
+                crate::render::te_furniture::get_item_light(cb, self.kind, ess_scale, disco);
+            col = [
+                light_c[0] as f32 / 255.0,
+                light_c[1] as f32 / 255.0,
+                light_c[2] as f32 / 255.0,
+                light_c[3] as f32 / 255.0,
+            ];
+            scale *= light_scale;
+        }
+        // `Main.cs:38722-38726` — the mana crystals (1522-1527) and the
+        // Celestial Starboard 3643 pulse override the colour and SET the
+        // scale (after GetItemLight).
         if matches!(self.kind, 1522..=1527 | 3643) {
             let (c2, s2) = mana_crystal_pulse(mouse_text_color, self.shimmer_time);
             col = c2;
             scale = s2;
         }
         let mut quads = 0u32;
+        let half = [vis_w * 0.5 * scale, vis_h * 0.5 * scale];
         // `Main.cs:38667-38721` — the aura echo copies, drawn BEFORE the
         // main sprite (the offsets/tints ride `aura_echo_offsets`).
-        let anchor = [self.pos.x + 1.0 + (SIZE - 2.0) * 0.5, self.pos.y + 1.0 + (SIZE - 2.0) * 0.5];
         for (off, col4) in aura_echo_offsets(self.kind, self.age_ticks, anim_time % 3600.0) {
             let pos = [
-                anchor[0] + off[0] - (SIZE - 2.0) * 0.5 * scale,
-                anchor[1] + off[1] - (SIZE - 2.0) * 0.5 * scale,
+                center[0] + off[0] - half[0],
+                center[1] + off[1] - half[1],
             ];
             r.push_sprite_origin_rot(
                 pos,
-                [(SIZE - 2.0) * scale, (SIZE - 2.0) * scale],
+                [vis_w * scale, vis_h * scale],
                 uv,
                 col4,
                 rot,
-                [(SIZE - 2.0) * 0.5 * scale, (SIZE - 2.0) * 0.5 * scale],
+                half,
             );
             quads += 1;
         }
@@ -2068,39 +2384,32 @@ impl ItemDrop {
             // `:38720` — the white 128-alpha copy at the anchor, BEFORE the
             // lit main draw.
             r.push_sprite_origin_rot(
-                [anchor[0] - (SIZE - 2.0) * 0.5, anchor[1] - (SIZE - 2.0) * 0.5],
-                [SIZE - 2.0, SIZE - 2.0],
+                [center[0] - half[0], center[1] - half[1]],
+                [vis_w * scale, vis_h * scale],
                 uv,
                 [1.0, 1.0, 1.0, 128.0 / 255.0],
                 rot,
-                [(SIZE - 2.0) * 0.5, (SIZE - 2.0) * 0.5],
+                half,
             );
             quads += 1;
         }
-        // The visual quad is the 14 px stand-in centred in the 16 px hitbox
-        // (`pos + 1`, `SIZE - 2`) — the box-size fix (W4-e19 round 3) is
-        // (`pos + 1`, `SIZE - 2`) — the box-size fix (W4-e19 round 3) is
-        // physics-only, the pixels stay where the pre-fix draw put them
-        // (the C# anchors by the frame size, `Main.cs:38610-38612`, an
-        // unported per-frame stand-in). The g15 draw family (fade/echo/
-        // pulse/additive) rides ON the VIS quad — the 347 §2.2 compose:
-        // e19's 16-box geometry + g15's DrawItem arms, the scale multiplies
-        // the visual size.
+        // The main lit sprite (the g15 draw family rides ON this quad; the
+        // scale multiplies the visual size, the C# anchors by the frame).
         if rot == 0.0 && scale == 1.0 {
             r.push_sprite(
-                [self.pos.x + 1.0, self.pos.y + 1.0],
-                [VIS, VIS],
+                [center[0] - vis_w * 0.5, center[1] - vis_h * 0.5],
+                [vis_w, vis_h],
                 uv,
                 col,
             );
         } else {
             r.push_sprite_origin_rot(
-                [self.pos.x + 1.0, self.pos.y + 1.0],
-                [VIS * scale, VIS * scale],
+                [center[0] - half[0], center[1] - half[1]],
+                [vis_w * scale, vis_h * scale],
                 uv,
                 col,
                 rot,
-                [VIS * 0.5 * scale, VIS * 0.5 * scale],
+                half,
             );
         }
         quads += 1;
@@ -2110,15 +2419,20 @@ impl ItemDrop {
         if self.shimmered {
             let add = [col[0], col[1], col[2], 0.0];
             if rot == 0.0 && scale == 1.0 {
-                r.push_sprite([self.pos.x + 1.0, self.pos.y + 1.0], [VIS, VIS], uv, add);
+                r.push_sprite(
+                    [center[0] - vis_w * 0.5, center[1] - vis_h * 0.5],
+                    [vis_w, vis_h],
+                    uv,
+                    add,
+                );
             } else {
                 r.push_sprite_origin_rot(
-                    [self.pos.x + 1.0, self.pos.y + 1.0],
-                    [VIS * scale, VIS * scale],
+                    [center[0] - half[0], center[1] - half[1]],
+                    [vis_w * scale, vis_h * scale],
                     uv,
                     add,
                     rot,
-                    [VIS * 0.5 * scale, VIS * 0.5 * scale],
+                    half,
                 );
             }
             quads += 1;
@@ -2127,29 +2441,40 @@ impl ItemDrop {
     }
 }
 
+/// `Main.gFade`'s steady-state 100..150 triangle (`Main.cs:19571-19586`,
+/// ±0.1/tick with the byte cast). The port derives it from the app clock
+/// (the C# starts at 0 and ramps; that start-up tail is not reproduced).
+fn main_g_fade(anim_time: f32) -> u8 {
+    let ticks = (anim_time.max(0.0) * 60.0) as i64;
+    let phase = ticks.rem_euclid(1020);
+    let f = if phase < 510 {
+        100.0 + phase as f32 * (50.0 / 510.0)
+    } else {
+        150.0 - (phase - 510) as f32 * (50.0 / 510.0)
+    };
+    f as u8
+}
+
 /// `Main.DrawItem`'s shimmer colour fade (`Main.cs:38621-38634`), W4-g15
-/// lane 5. The C# writes BYTES: a `shimmered` drop replaces every channel
-/// with `(byte)(255f * (1 - shimmerTime))`; a ramping one scales the lit
-/// colour per channel with the same truncation. The port's tint is the
-/// 0..1 float the pipeline multiplies — the byte round-trip keeps the
-/// truncation (`(byte)(c*255)` then `*(1-t)` then `/255`). `lit` is the
-/// shaded RGB; the alpha stays 1 (the C# `GetAlpha` colour's A is 255 for
-/// a plain drop — the `item.alpha` rows are the unported GetAlpha family).
-pub(crate) fn shimmer_fade_color(lit: [f32; 3], shimmered: bool, shimmer_time: f32) -> [f32; 4] {
+/// lane 5 / G1-4. The C# writes BYTES on ALL FOUR channels: a `shimmered`
+/// drop replaces each with `(byte)(255f * (1 - shimmerTime))`; a ramping one
+/// scales the `GetAlpha` colour per channel with the same truncation. The
+/// port's tint is the 0..1 float the pipeline multiplies — the byte
+/// round-trip keeps the truncation (`(byte)(c*255)` then `*(1-t)` then
+/// `/255`). `lit` is the `Item.GetAlpha` RGBA (the caller applies it first).
+pub(crate) fn shimmer_fade_color(lit: [f32; 4], shimmered: bool, shimmer_time: f32) -> [f32; 4] {
     if shimmered {
         let v = (255.0 * (1.0 - shimmer_time)) as u8 as f32 / 255.0;
         [v, v, v, v]
     } else if shimmer_time > 0.0 {
-        // The port's tint keeps A = 1: the `item.alpha`/GetAlpha family is
-        // unported (see the doc above), so only the lit RGB channels ramp.
-        let mut col = [lit[0], lit[1], lit[2], 1.0];
-        for ch in col[..3].iter_mut() {
+        let mut col = lit;
+        for ch in col.iter_mut() {
             let b = (*ch * 255.0) as u8;
             *ch = (b as f32 * (1.0 - shimmer_time)) as u8 as f32 / 255.0;
         }
         col
     } else {
-        [lit[0], lit[1], lit[2], 1.0]
+        lit
     }
 }
 
@@ -2214,7 +2539,9 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
     let phase = age_ticks as f32 / 240.0 + gtw * 0.04;
     let mut out = Vec::with_capacity(7);
     for &(radius, step, period, tint) in rings {
-        let mut pulse = gtw % period / 2.0;
+        // `Main.cs:38670` `% 4f / 2f`, `:38688`/`:38706` `% 5f / 2.5f` — the
+        // divisor is `period / 2`, NOT a fixed 2.0 (G1-2).
+        let mut pulse = gtw % period / (period * 0.5);
         if pulse >= 1.0 {
             pulse = 2.0 - pulse;
         }
@@ -2270,6 +2597,11 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
         if it.shimmered || it.shimmer_time > 0.0 {
             h = h.wrapping_mul(31).wrapping_add(it.shimmer_time.to_bits());
         }
+        // G1-6: an `itemAnimations` drop's frame advances every tick — the
+        // range must rebuild while one is visible (coins/75/soul strips).
+        if item_frame_visible_animates(it.kind) {
+            h = h.wrapping_mul(31).wrapping_add(it.item_frame_counter as u32);
+        }
         if it.kind == 75 || it.kind == 4143 || crate::entity_lights::BOSS_BAG.contains(&it.kind) {
             aura = true;
             h = h.wrapping_mul(31).wrapping_add(it.age_ticks as u32);
@@ -2311,18 +2643,18 @@ mod tests {
     /// then `(byte)63.5 = 63`.
     #[test]
     fn w4_g15_the_shimmer_fade_truncates_per_channel() {
-        let c = shimmer_fade_color([1.0, 0.5, 0.0], true, 0.5);
+        let c = shimmer_fade_color([1.0, 0.5, 0.0, 1.0], true, 0.5);
         assert_eq!(c, [127.0 / 255.0; 4], "the shimmered flat fade");
-        let c = shimmer_fade_color([1.0, 0.5, 0.0], false, 0.5);
+        let c = shimmer_fade_color([1.0, 0.5, 0.0, 1.0], false, 0.5);
         assert_eq!(c[0], 127.0 / 255.0);
         assert_eq!(c[1], 63.0 / 255.0);
         assert_eq!(c[2], 0.0);
-        assert_eq!(c[3], 1.0, "the ramp keeps A=1");
+        assert_eq!(c[3], 127.0 / 255.0, "the ramp scales GetAlpha's A too");
         // t=0: the lit colour passes through untouched.
-        let c = shimmer_fade_color([0.2, 0.4, 0.6], false, 0.0);
+        let c = shimmer_fade_color([0.2, 0.4, 0.6, 1.0], false, 0.0);
         assert_eq!(c, [0.2, 0.4, 0.6, 1.0]);
         // t=1: the shimmered drop is fully transparent black.
-        assert_eq!(shimmer_fade_color([1.0; 3], true, 1.0), [0.0; 4]);
+        assert_eq!(shimmer_fade_color([1.0; 4], true, 1.0), [0.0; 4]);
     }
 
     /// W4-g15 lane 5 — the mana-crystal pulse (`Main.cs:38722-38726`):
@@ -2381,6 +2713,13 @@ mod tests {
         assert!(
             (e[0].0[0].hypot(e[0].0[1]) - 8.0).abs() < 1e-4,
             "the pulse peak"
+        );
+        // G1-2: the %5 families divide by period/2 = 2.5, so gtw=2.5 is the
+        // peak (radius 8); the old fixed /2.0 gave 7.0 here.
+        let e = aura_echo_offsets(75, 0, 2.5);
+        assert!(
+            (e[0].0[0].hypot(e[0].0[1]) - 8.0).abs() < 1e-4,
+            "the fallen star's 5-second pulse peak"
         );
         // The age phase: age_ticks=240 → phase 1.0 → the k=0 copy wraps
         // the full turn back to (0, 4) at gtw=0.
@@ -2758,37 +3097,73 @@ mod tests {
         // grid scan (`Player.cs:39353-39394`).
         let mut inv: [ItemSlot; INV] =
             std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
         inv[0] = ItemSlot {
             kind: 3,
             name: "Stone Block",
             count: 4,
             prefix: 0,
         };
-        assert_eq!(slot_for_pickup(&mut inv, 3, 0), Some(0));
+        assert_eq!(
+            slot_for_pickup(&mut inv, &mut coins, &mut ammo, 3, 0),
+            Some(PickupSlot::Inventory(0))
+        );
         // The Copper Ore 12 places a tile (useStyle 1) — the empty hotbar
         // arm takes slot 1 (`:39365-39374`).
-        assert_eq!(slot_for_pickup(&mut inv, 12, 0), Some(1));
+        assert_eq!(fill_pickup(&mut inv, &mut coins, &mut ammo, 12, 0, 1), 0);
         assert_eq!(inv[1].kind, 12);
         assert_eq!(inv[1].name, "Copper Ore");
-        assert_eq!(inv[1].count, 0);
+        assert_eq!(inv[1].count, 1);
         for slot in &mut inv {
             slot.count = 1;
         }
         assert_eq!(
-            slot_for_pickup(&mut inv, 53, 0),
+            slot_for_pickup(&mut inv, &mut coins, &mut ammo, 53, 0),
             None,
             "full hotbar must refuse"
         );
         // A useStyle-0 kind (the Lens 38) skips the hotbar arm and lands on
         // the LAST empty grid slot (`:39387-39394`'s reverse scan).
         let mut inv: [ItemSlot; INV] = [EMPTY_SLOT; INV];
-        assert_eq!(slot_for_pickup(&mut inv, 38, 0), Some(INV - 1));
+        assert_eq!(
+            slot_for_pickup(&mut inv, &mut coins, &mut ammo, 38, 0),
+            Some(PickupSlot::Inventory(INV - 1))
+        );
         // A FULL same-kind stack never answers the merge pass (`:39487`'s
         // `stack < maxStack`); the drop opens a new slot instead.
         let mut inv: [ItemSlot; INV] = [EMPTY_SLOT; INV];
         inv[0] = ItemSlot { kind: 3, name: "Stone Block", count: registry::max_stack(3), prefix: 0 };
-        let i = slot_for_pickup(&mut inv, 3, 0).unwrap();
-        assert_ne!(i, 0, "the full stack refuses the merge");
+        let i = slot_for_pickup(&mut inv, &mut coins, &mut ammo, 3, 0).unwrap();
+        assert_ne!(i, PickupSlot::Inventory(0), "the full stack refuses the merge");
+    }
+
+    /// G1-7: `GetItem`'s coin seed / ammo prepass / `!isACoin` hotbar gate
+    /// (`Player.cs:39340-39394`).
+    #[test]
+    fn pickup_seeds_coins_and_ammo_before_the_grid() {
+        let mut inv: [ItemSlot; INV] = [EMPTY_SLOT; INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        // A copper coin fills the high coin row first (reverse 53..0).
+        assert_eq!(
+            slot_for_pickup(&mut inv, &mut coins, &mut ammo, 71, 0),
+            Some(PickupSlot::Coin(crate::inv::COINS - 1))
+        );
+        // Ammo (a Wooden Arrow 40) takes the first empty ammo row before the
+        // grid (`FillAmmo`, `:39345-39352`).
+        assert_eq!(
+            slot_for_pickup(&mut inv, &mut coins, &mut ammo, 40, 0),
+            Some(PickupSlot::Ammo(0))
+        );
+        // A coin is barred from the hotbar arm even when the grid is empty:
+        // it still prefers the coin rows (`!isACoin`, `:39365`).
+        let mut coins2 = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo2 = [EMPTY_SLOT; crate::inv::AMMO];
+        assert_eq!(
+            slot_for_pickup(&mut inv, &mut coins2, &mut ammo2, 72, 0),
+            Some(PickupSlot::Coin(crate::inv::COINS - 1))
+        );
     }
 
     pub(super) fn ground() -> World {

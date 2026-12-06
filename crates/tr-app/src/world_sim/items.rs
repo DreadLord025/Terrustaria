@@ -7,7 +7,7 @@ use tr_core::UnifiedRandom;
 
 use crate::achievements;
 use crate::app::{App, NetRole};
-use crate::item::{slot_for_pickup, ItemDrop};
+use crate::item::ItemDrop;
 use crate::registry;
 
 /// Item physics and pickup on a fixed 60 Hz step (`Item.Update`).
@@ -1620,20 +1620,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // merged-fill convention), on the `UpdatePlayers` stream.
     if app.mouse_item.kind > 0 && !app.inventory_open {
         let it = app.mouse_item;
-        let max_stack = crate::registry::max_stack(it.kind);
-        let mut pending = it.count;
-        while pending > 0 {
-            let Some(slot) = slot_for_pickup(&mut app.inventory, it.kind, it.prefix) else {
-                break;
-            };
-            let room = max_stack.saturating_sub(app.inventory[slot].count);
-            if room == 0 {
-                break;
-            }
-            let take = pending.min(room);
-            app.inventory[slot].count += take;
-            pending -= take;
-        }
+        let pending = app.fill_pickup(it.kind, it.prefix, it.count);
         if it.count > pending {
             app.audio.play_pickup_sound(
                 crate::registry::is_coin(it.kind),

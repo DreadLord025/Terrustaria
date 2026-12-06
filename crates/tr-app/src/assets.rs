@@ -1640,6 +1640,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Inventory_Back7",
         "Inventory_Back12",
         "Trash",
+        // `TextureAssets.Cd` (`Images/CoolDown`, `AssetInitializer.cs:...`):
+        // the potion/mana sickness ring overlay (`ItemSlot.cs:2717-2727`,
+        // G4-9).
+        "CoolDown",
         "Extra_54",
         "Extra_58",
         // `Inventory_Tick_On`/`Inventory_Tick_Off` — the accessory
@@ -4402,6 +4406,9 @@ pub struct Lookups {
     pub ui_back12: Option<tr_render::SheetRect>,
     /// `Trash`: the trash-can glyph (`TextureAssets.Trash`).
     pub ui_trash: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Cd` (`Images/CoolDown`): the cooldown ring overlay
+    /// (`ItemSlot.cs:2717-2727`, G4-9).
+    pub ui_cd: Option<tr_render::SheetRect>,
     /// `Extra_54`: the empty-equipment slot glyphs (`TextureAssets.Extra[54]`,
     /// `ItemSlot.cs:2490-2498`).
     pub ui_equip_glyph: Option<tr_render::SheetRect>,
@@ -4448,9 +4455,6 @@ pub struct Lookups {
     pub ui_back21: Option<tr_render::SheetRect>,
     /// `Inventory_Back22`: the carried-item highlight frame (K1-5, `:2397`).
     pub ui_back22: Option<tr_render::SheetRect>,
-    /// `TextureAssets.Cd` (`Images/CoolDown`): the potion/mana cooldown ring
-    /// and the expert-only marker (K1-13, `:2717-2732`).
-    pub ui_cd: Option<tr_render::SheetRect>,
     /// `UI/PanelBackground`: the panel background 9-slice (`UIPanel.cs:30`).
     pub ui_panel_bg: Option<tr_render::SheetRect>,
     /// `UI/PanelBorder`: the panel border 9-slice (`UIPanel.cs:26`).
@@ -5069,6 +5073,7 @@ impl Lookups {
             ui_back7: atlas.sheet("Inventory_Back7").copied(),
             ui_back12: atlas.sheet("Inventory_Back12").copied(),
             ui_trash: atlas.sheet("Trash").copied(),
+            ui_cd: atlas.sheet("CoolDown").copied(),
             ui_equip_glyph: atlas.sheet("Extra_54").copied(),
             ui_defense_shield: atlas.sheet("Extra_58").copied(),
             ui_tick_on: atlas.sheet("Inventory_Tick_On").copied(),
@@ -5087,7 +5092,6 @@ impl Lookups {
             ui_back24: atlas.sheet("Inventory_Back24").copied(),
             ui_back21: atlas.sheet("Inventory_Back21").copied(),
             ui_back22: atlas.sheet("Inventory_Back22").copied(),
-            ui_cd: atlas.sheet("CoolDown").copied(),
             ui_panel_bg: atlas.sheet("UI/PanelBackground").copied(),
             ui_panel_border: atlas.sheet("UI/PanelBorder").copied(),
             ui_settings_inputs: atlas.sheet("UI/Settings_Inputs").copied(),
@@ -5566,6 +5570,35 @@ impl Lookups {
         let uv = uv_rect(rect, self.atlas_size, 0, frame * fh as i32, fw, fh);
         Some((uv, fw as f32, fh as f32))
     }
+    /// One WORLD frame of the coin strip: `_coinOnWorldAnimation` is a
+    /// `DrawAnimationVertical(6, 8)` (`Main.cs:66999`), so its `GetFrame`
+    /// trims 2 px off the frame height (`DrawAnimationVertical.cs:60-66`) —
+    /// unlike the UI `CoinSlot.DrawItemCoin` frame (`coin_anim_uv`).
+    pub fn coin_anim_world_uv(
+        &self,
+        kind: usize,
+        frame: i32,
+    ) -> Option<([f32; 4], f32, f32)> {
+        let rect = self.coin_anim.get(kind)?.as_ref()?;
+        let fh = rect.height / 8;
+        let h = fh.saturating_sub(2);
+        if fh == 0 || frame < 0 || frame >= 8 {
+            return None;
+        }
+        Some((
+            uv_rect(
+                rect,
+                self.atlas_size,
+                0,
+                frame * fh as i32,
+                rect.width,
+                h,
+            ),
+            rect.width as f32,
+            h as f32,
+        ))
+    }
+
     /// W4-d122: one spin frame of a coin strip — `CoinSlot.DrawItemCoin`'s
     /// `TextureAssets.Coin[coinType - 71].Value.Frame(1, 8, 0, coinFrame)`
     /// (`CoinSlot.cs:242-243`). Returns the UV + the frame's pixel size;
@@ -5802,6 +5835,32 @@ impl Lookups {
             uv_rect(rect, self.atlas_size, 0, 0, rect.width, rect.height),
             rect.width as f32,
             rect.height as f32,
+        ))
+    }
+
+    /// One vertical `DrawAnimationVertical` frame of `Item_<id>`
+    /// (`Utils.Frame(1, rows, 0, frame_y)` — integer division — with the
+    /// `height -= 2` trim, `DrawAnimationVertical.cs:60-66`). Returns
+    /// `(uv, frame_w, frame_h)`. G1-6's world-drop animation.
+    pub fn item_icon_frame(
+        &self,
+        id: u16,
+        frame_y: i32,
+        rows: i32,
+        trim: i32,
+    ) -> Option<([f32; 4], f32, f32)> {
+        let rect = self.item_icons.get(&id)?;
+        if rows <= 0 || frame_y < 0 {
+            return None;
+        }
+        let fw = rect.width;
+        let fh = rect.height / rows as u32;
+        let h = fh.saturating_sub(trim.max(0) as u32);
+        let sy = (frame_y as u32).saturating_mul(fh);
+        Some((
+            uv_rect(rect, self.atlas_size, 0, sy as i32, fw, h),
+            fw as f32,
+            h as f32,
         ))
     }
 

@@ -1165,6 +1165,7 @@ fn draw_card(
     // The 60x58 world icon (`AWorldListItem.cs:181-184`): `GetIconElement`'s
     // cycling icon at the frame clock. K5-10/K9-14.
     let icon_name = world_icon_sheet_name(&flags, anim_time);
+    let cycle = icon_name_list(&flags);
     if let Some(sheet) = lookups.world_icons.get(&icon_name) {
         push_whole(r, lookups, sheet, c.icon, [1.0; 4]);
     } else if let Some(sheet) = lookups.ui_world_icon {

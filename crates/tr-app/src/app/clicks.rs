@@ -1877,12 +1877,9 @@ impl App {
             // so two crafted items with different prefixes take two slots
             // (`Item.CanStack`, `Item.cs:49865-49872`).
             for made in &crafted {
-                if let Some(i) =
-                    crate::item::slot_for_pickup(&mut self.inventory, made.kind, made.prefix)
-                {
-                    self.inventory[i].count =
-                        (self.inventory[i].count + made.count).min(crate::registry::max_stack(made.kind));
-                }
+                // G1-7: the grid/coin/ammo fill; the overflow keeps the old
+                // grant's behavior (the cursor path's drop is unported here).
+                let _ = self.fill_pickup(made.kind, made.prefix, made.count);
             }
             // `SoundEngine.PlaySound(7)` already played above (the OnCraft
             // cue); `SpawnEffects_AfterGrantingItem` is empty

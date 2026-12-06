@@ -782,7 +782,7 @@ pub(crate) fn draw_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, None,
+        false, None, None,
     );
 }
 
@@ -812,7 +812,7 @@ pub(crate) fn draw_slot_new_shiny(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
-        Some(mouse_text_color), false, None,
+        Some(mouse_text_color), false, None, None,
     );
 }
 
@@ -838,7 +838,7 @@ pub(crate) fn draw_slot_shared_ghost(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, None, None,
-        false, None,
+        false, None, None,
     );
 }
 
@@ -871,7 +871,7 @@ pub(crate) fn draw_slot_dimmed(
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
         Some(dim_fade),
         None,
-        highlight_mouse, None,
+        highlight_mouse, None, None,
     );
 }
 
@@ -895,11 +895,14 @@ pub(crate) fn draw_closed_hotbar_slot(
     mouse_air: bool,
     mouse_is_dye: bool,
     hotbar_count: i64,
+    // G4-9: `Player.potionDelay`/`potionDelayTime`/`manaPotionDelay` for the
+    // sickness Cd rings.
+    potion: PotionDelays,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count, None,
-        None, false, None,
+        None, false, None, Some(potion),
     );
 }
 
@@ -1109,7 +1112,7 @@ pub(crate) fn draw_slot_favorited(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse,
+        false, slot_pulse, None,
     );
 }
 
@@ -1145,7 +1148,7 @@ pub(crate) fn draw_slot_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse,
+        false, slot_pulse, None,
     );
 }
 
@@ -1178,7 +1181,7 @@ pub(crate) fn draw_slot_grid_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse,
+        false, slot_pulse, None,
     );
 }
 
@@ -1255,14 +1258,15 @@ fn dim_slot_item_fade(context: i32, mouse_air: bool, mouse_is_dye: bool) -> f32 
 }
 
 /// K1-4 — the full `GetDimSlotForMouseItem` (`ItemSlot.cs:1361-1421`) for the
-/// armour/vanity/dye rows and the misc equips, over the port's equip machinery
-/// (`app::equip_swap::can_equip_in_armor_slot`, `Player::is_item_slot_unlocked_and_usable`).
-/// Contexts 8/9/10/11 need the worn `armor`; 12 needs the unlock + a dye;
-/// 33 only a dye; 16-20 the mount/hook/pet tables (`sortdata::MOUNT_CART`/
-/// `PROJ_HOOK`, `buffs::is_vanity_pet`/`is_light_pet`, `ItemDef.mount_type`/
-/// `buff_type`/`projectile`). The TEDisplayDoll contexts 24/38 stay out: the
-/// port has no doll validator (`CanEquipAccessoryInSlot`/`AcceptedInWeaponSlot`
-/// are unported), a recorded deviation. `0.5` when the held item cannot go there.
+/// armour/vanity/dye rows and the misc-equip pet/mount rows, over the port's
+/// equip machinery (`app::equip_swap::can_equip_in_armor_slot`,
+/// `Player::is_item_slot_unlocked_and_usable`). Contexts 8/9/10/11 need the
+/// worn `armor`; 12 needs the unlock + a dye; 23/25/26/27/33 the dye/armour
+/// slot; 16-20 the mount/hook/pet tables (`sortdata::MOUNT_CART`/
+/// `PROJ_HOOK`, `buffs::is_vanity_pet`/`is_light_pet`); 38 the display-doll
+/// weapon gate. Context 24 (doll accessory slot) has no ported doll slot
+/// table: the port only enforces the `accessory` gate (recorded arm).
+/// `0.5` when the held item cannot go there.
 pub(crate) fn get_dim_item_fade(
     context: i32,
     index: i32,
@@ -1273,7 +1277,11 @@ pub(crate) fn get_dim_item_fade(
     if mouse.count == 0 {
         return 1.0;
     }
-    let def = &crate::itemdata::ITEMS[mouse.kind as usize];
+    let d = &crate::itemdata::ITEMS[mouse.kind as usize];
+    let projectile = mouse.kind != 0 && d.projectile.map_or(false, |p| {
+        crate::sortdata::PROJ_HOOK.get(p)
+    });
+    let cart = d.mount_type >= 0 && crate::sortdata::MOUNT_CART.get(d.mount_type as u16);
     let flag = match context {
         8 | 9 | 10 | 11 => {
             let slot = index as usize;
@@ -1282,24 +1290,32 @@ pub(crate) fn get_dim_item_fade(
         }
         12 => {
             !player.is_item_slot_unlocked_and_usable(index as usize)
-                || def.dye <= 0
+                || d.dye <= 0
         }
-        33 => def.dye <= 0,
-        // `:1389-1406` — the misc-equip arms (K1-4 remainder).
-        16 => {
-            def.mount_type != -1
-                || !crate::sortdata::PROJ_HOOK.get(def.projectile.unwrap_or(0))
+        // `:1375-1377` — head/body/leg preview columns.
+        23 => {
+            (d.head_slot <= 0 || index != 0)
+                && (d.body_slot <= 0 || index != 1)
+                && (d.leg_slot <= 0 || index != 2)
         }
-        17 => def.mount_type == -1 || crate::sortdata::MOUNT_CART.get(def.mount_type as u16),
-        18 => def.mount_type == -1 || !crate::sortdata::MOUNT_CART.get(def.mount_type as u16),
+        26 => d.head_slot <= -1,
+        25 | 27 | 33 => d.dye <= 0,
+        // `:1389-1391` — mount slot: a mount OR a hook projectile.
+        16 => d.mount_type != -1 || !projectile,
+        // `:1392-1406` — cart / pet / light-pet rows.
+        17 | 39 => d.mount_type == -1 || cart,
+        18 => d.mount_type == -1 || !cart,
         19 => {
-            let b = def.buff_type;
-            b <= 0 || !crate::buffs::is_vanity_pet(b) || crate::buffs::is_light_pet(b)
+            d.buff_type <= 0
+                || !crate::buffs::is_vanity_pet(d.buff_type)
+                || crate::buffs::is_light_pet(d.buff_type)
         }
-        20 => {
-            let b = def.buff_type;
-            b <= 0 || !crate::buffs::is_light_pet(b)
-        }
+        20 => d.buff_type <= 0 || !crate::buffs::is_light_pet(d.buff_type),
+        // `:1407-1412` — the doll's accessory / weapon slots. The accessory
+        // table (`tEDisplayDoll.AccSlots`) has no ported consumer; the
+        // weapon gate is `TEDisplayDoll.AcceptedInWeaponSlot`.
+        24 => !d.accessory,
+        38 => !doll_accepted_in_weapon_slot(mouse.kind),
         _ => false,
     };
     if flag {
@@ -1307,6 +1323,67 @@ pub(crate) fn get_dim_item_fade(
     } else {
         1.0
     }
+}
+
+/// `TEDisplayDoll.AcceptedInWeaponSlot` (`TEDisplayDoll.cs`): a weaponless/
+/// mount item needs a `holdStyle`, everything else is accepted.
+fn doll_accepted_in_weapon_slot(kind: u16) -> bool {
+    let d = &crate::itemdata::ITEMS[kind as usize];
+    if d.use_style == 0 || d.mount_type != -1 {
+        d.hold_style != 0
+    } else {
+        true
+    }
+}
+
+/// The closed hotbar's potion/mana-sickness ring inputs (`ItemSlot.cs:2717-2723`,
+/// G4-9): `delay` is `Player.potionDelay`, `time` its `potionDelayTime`
+/// (rebuilt each tick, `Player.cs:25478-25486`) and `mana` the
+/// `manaPotionDelay`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PotionDelays {
+    pub delay: i32,
+    pub time: i32,
+    pub mana: i32,
+}
+
+impl Default for PotionDelays {
+    fn default() -> Self {
+        // `Player.cs:2886` — `potionDelayTime = Item.potionDelay` (3600).
+        Self { delay: 0, time: 3600, mana: 0 }
+    }
+}
+
+/// `Color * float` (the XNA per-channel multiply with truncation) for the
+/// Cd ring tints.
+fn mul_tint(c: [f32; 4], f: f32) -> [f32; 4] {
+    [
+        (c[0] * 255.0 * f) as u8 as f32 / 255.0,
+        (c[1] * 255.0 * f) as u8 as f32 / 255.0,
+        (c[2] * 255.0 * f) as u8 as f32 / 255.0,
+        (c[3] * 255.0 * f) as u8 as f32 / 255.0,
+    ]
+}
+
+/// `spriteBatch.Draw(TextureAssets.Cd, position + value.Size()*scale/2 -
+/// Cd.Size()*scale/2, ..., color, ..., scale)` (`ItemSlot.cs:2719-2731`):
+/// the cooldown ring centred on the slot, native size times `scale`.
+fn draw_cd_ring(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    center: (f32, f32),
+    scale: f32,
+    color: [f32; 4],
+) -> bool {
+    let Some(cd) = lookups.ui_cd.as_ref() else {
+        return false;
+    };
+    let Some(uv) = lookups.hud_uv(Some(cd)) else {
+        return false;
+    };
+    let (w, h) = (cd.width as f32 * scale, cd.height as f32 * scale);
+    r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, color);
+    true
 }
 
 /// K1-5 — `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1302-1359`): the
@@ -1393,6 +1470,9 @@ fn draw_slot_flagged(
     highlight_mouse: bool,
     // K1-23: the blocked-slot pulse `(colour, t)` (`ItemSlot.cs:2355-2369`).
     slot_pulse: Option<([f32; 4], f32)>,
+    // G4-9: the closed-hotbar potion/mana Cd ring inputs; `None` for every
+    // other context (context 34's white half-ring needs none).
+    potion: Option<PotionDelays>,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -1698,6 +1778,53 @@ fn draw_slot_flagged(
         let (dx, dy) = closed_hotbar_digit_offset(x, y, scale);
         let text = hotbar_digit(index);
         hud_item_text_shadowed(r, lookups, dx, dy, scale, light_color, scale, &text);
+    }
+
+    // `ItemSlot.cs:2717-2727` (G4-9): the cooldown rings over the icon.
+    if has_item {
+        if context == 13 {
+            if let Some(p) = potion {
+                let d = &crate::itemdata::ITEMS[item.kind as usize];
+                let cb = [
+                    (light_color[0] * 255.0) as u8,
+                    (light_color[1] * 255.0) as u8,
+                    (light_color[2] * 255.0) as u8,
+                    (light_color[3] * 255.0) as u8,
+                ];
+                // `item.GetAlpha(color)`; `Main.gFade` unported (the other
+                // slot-icon paths also pass 0).
+                let ga = crate::render::te_furniture::item_get_alpha(
+                    item.kind,
+                    d.alpha,
+                    0,
+                    [0; 3],
+                    cb,
+                );
+                let base = [
+                    ga[0] as f32 / 255.0,
+                    ga[1] as f32 / 255.0,
+                    ga[2] as f32 / 255.0,
+                    ga[3] as f32 / 255.0,
+                ];
+                if d.potion {
+                    // `(float)potionDelay / (float)potionDelayTime`.
+                    let f = if p.time > 0 {
+                        (p.delay as f32 / p.time as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    draw_cd_ring(r, lookups, center, scale, mul_tint(base, f));
+                }
+                if d.heal_mana > 0 {
+                    // `Utils.Remap(manaPotionDelay, 300, 0, 1, 0)` = x/300.
+                    let f = (p.mana as f32 / 300.0).clamp(0.0, 1.0);
+                    draw_cd_ring(r, lookups, center, scale, mul_tint(base, f));
+                }
+            }
+        } else if context == 34 {
+            // `:2725-2727`: `Color.White * 0.5` (times the slot itemFade).
+            draw_cd_ring(r, lookups, center, scale, [1.0, 1.0, 1.0, item_fade * 0.5]);
+        }
     }
 
     // `ItemSlot.cs:2753-2771`: the open-inventory hotbar digits (context 0,
