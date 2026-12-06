@@ -446,84 +446,6 @@ fn update_golf_state(
     golf_state.update(held as i32, held_shoot, local_id, live_ball.as_ref());
 }
 
-/// `Player.UpdatePet` + `Player.UpdatePetLight` (`Player.cs:17298-17340`,
-/// called `:25573-25574` right after `UpdateBuffs` `:25566`, inside the
-/// `whoAmI == Main.myPlayer` gate): the vanity/light-pet buff PERSISTENCE
-/// mechanism. Every tick, if the misc-equip pet/light slot holds an item
-/// whose `buffType` is a vanity or light pet, the slot is not hidden and
-/// the buff is absent (`FindBuffIndex == -1`), re-grant `AddBuff(num, 3600)`
-/// and play the item's UseSound. This is what keeps a pet buff alive after
-/// the use-path's `buffTime = 0` grant expires — without it every pet item
-/// (the Jumino 5276 included) loses its buff the same tick it is used.
-///
-/// The light half's fairy trio (`:17322-17336`): buff 27 (Fairy) also
-/// matches its 102/101 legacy aliases; when none is present the re-grant
-/// picks one of {27, 102, 101} via `Utils.SelectRandom(Main.rand, …)`
-/// (`Utils.cs:2459-2462` — one `Next(3)` draw on the `UpdatePlayers`
-/// stream, the `Player.Update` swap `Main.cs:17754`).
-///
-/// The Carrot (603) gate (`:17303`/`:17318`): `type != 603 ||
-/// Main.runningCollectorsEdition` — the port has no collector's-edition
-/// flag (it folds false, the retail-registry/DLC check `Main.cs:4231-4238`
-/// is unported), so the Carrot never re-grants; recorded as a fold.
-///
-/// The sound plays at `base.position` (the TOP-LEFT, `:17306`/`:17338` —
-/// NOT the use-start's `base.Center`), through the same `play_use_sound`
-/// façade (the case-2 draws ride `UpdatePlayers`, the `GetRandomPitch`
-/// NextFloat rides the audio-only static).
-fn update_pet_persistence(
-    p: &mut Player,
-    misc: &[ItemSlot; MISC],
-    audio: &mut crate::audio::Audio,
-    rng: &mut tr_core::UnifiedRandom,
-) {
-    for slot_idx in 0..2 {
-        let slot = &misc[slot_idx];
-        if slot.count < 1 {
-            continue; // `stack >= 1`
-        }
-        let Some(def) = crate::registry::get(slot.kind) else {
-            continue;
-        };
-        let num = def.buff_type;
-        if num < 1 {
-            continue; // `buffType >= 1`
-        }
-        if !(crate::buffs::is_vanity_pet(num) || crate::buffs::is_light_pet(num)) {
-            continue; // `Main.vanityPet[num] || Main.lightPet[num]`
-        }
-        if p.hide_misc[slot_idx] {
-            continue; // `!hideMisc[i]`
-        }
-        if slot.kind == 603 {
-            continue; // the Carrot: runningCollectorsEdition folds false
-        }
-        // `FindBuffIndex(num)` — the light half's fairy aliases first.
-        let mut found = p.buffs.find_buff_index(num).is_some();
-        let mut grant = num;
-        if slot_idx == 1 && num == 27 {
-            if !found {
-                found = p.buffs.find_buff_index(102).is_some();
-            }
-            if !found {
-                found = p.buffs.find_buff_index(101).is_some();
-            }
-            if !found {
-                // `Utils.SelectRandom<int>(Main.rand, 27, 102, 101)` —
-                // one Next(3) draw, the choice order verbatim.
-                grant = [27, 102, 101][rng.next_range(0, 3) as usize];
-            }
-        }
-        if found {
-            continue;
-        }
-        p.buffs.add_buff(grant, 3600);
-        // `SoundEngine.PlaySound(miscEquips[i].UseSound, base.position)`.
-        if let Some(style) = def.use_sound {
-            audio.play_use_sound(style, p.x, p.y, def.use_sound_pitch, rng);
-        }
-    }
-}
 /// W4-d80 — `Player.UpdateSunScorchValues`' play/follow half
 /// (`Player.cs:28590-28603`): the vampire sizzle loop's ensure + volume +
 /// position-follow against the tracked pool. Runs on BOTH the live and
@@ -1685,6 +1607,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // F5-4 — the live pool: the `UpdateBuffs` accessory arms and
                 // `UpdateProjectileCaches` run inside this tick now.
                 Some(&mut app.projectiles),
+                // F5-A3/F5-7 — the summon keep-alive inventory (buff 216)
+                // and the pet/light-pet misc slots (`UpdatePet`/`UpdatePetLight`).
+                Some(&app.inventory),
+                Some(&app.equip.misc_equips),
             );
             // W4-f37 — the refresh itself (`Player.cs:25636-25639`): only
             // the shop-CLOSED ticks copy `discountEquipped` into the App's
@@ -1818,13 +1744,33 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if run_eligible && p.vy == 0.0 {
                 run_pixels += (p.x - run_x0).abs();
             }
-            // F5-4 — `update_projectile_caches` (`:25565`) and the f12 frame
-            // wiring / accessory arms now run INSIDE `update_with_grapple_pooled`
-            // at the `:25566` UpdateBuffs position (before UpdateEquips and
-            // movement). The summon keep-alive pass stays here (it draws no
-            // RNG); only its deferred drains and the Inferno aura roster scan
-            // remain at this post-pass seam.
-            p.update_summon_buff_arms(&mut app.projectiles, &app.inventory);
+            // F4-15 — apply the Flower/Fairy Boots' queued flower tiles
+            // (`DoBootsEffect_PlaceFlowersOnTile`, `Player.cs:14101-14195`).
+            // The decision + RNG ran in the player tick; the C# writes the
+            // free cell, frameY 0, slope 0, non-halfBrick, paint+coating.
+            for f in p.pending_flower_placements.drain(..) {
+                if let Some(t) = app.world.tile_mut(f.x, f.y) {
+                    t.kind = f.kind;
+                    t.frame_x = f.frame_x;
+                    t.frame_y = 0;
+                    t.set_slope(0);
+                    t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
+                    t.flags |= tr_core::tile::FLAG_ACTIVE;
+                    t.set_paint(f.paint);
+                    if f.fullbright {
+                        t.flags |= tr_core::tile::FLAG_FULLBRIGHT;
+                    } else {
+                        t.flags &= !tr_core::tile::FLAG_FULLBRIGHT;
+                    }
+                }
+            }
+            // F5-4/F5-A3 — `update_projectile_caches` (`:25565`), the f12
+            // frame wiring / accessory arms AND the summon keep-alive pass all
+            // run INSIDE `update_with_grapple_pooled` at the `:25566`
+            // UpdateBuffs position (before UpdateEquips and movement). The
+            // C# `numMinions = slotsMinions = 0` (`:28279-28280`) keeps its
+            // later ItemCheck slot, here.
+            p.reset_minion_counts();
             {
                 // Drain the frame's emote / Hungry-sound requests onto the
                 // live seams (`EmoteBubble.MakeLocalPlayerEmote`,
@@ -1875,25 +1821,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // F5-4 - the regen tick (`update_survival`, `Player.cs:25977`/
             // `:25995`) and the accessory/imbue buff arms (`:25566`) now
             // run INSIDE `update_with_grapple_pooled`, before movement.
-            // W4-e10 gap census — `Player.Update`'s myPlayer block right
-            // after `UpdateBuffs` (`Player.cs:25567-25574`): `UpdatePet`
-            // then `UpdatePetLight` re-grant the equipped pet's absent
-            // buff (3600) and play the item's `UseSound` at
-            // `base.position` (`:17306`/`:17338`). The style façade's
-            // case-2 pitch rides `UpdatePlayers` after the attenuation
-            // gate (the S1-E-21f precedent); the fairy-27 pick's one
-            // `Next(3)` (`:17335`) rides the same stream BEFORE the
-            // sound's draws — the C# call order.
-            let pet_sound = p.update_pet_grant(&app.equip.misc_equips[0]);
-            let light_sound = p.update_light_pet_grant(
-                &app.equip.misc_equips[1],
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
-            for idx in [pet_sound, light_sound].into_iter().flatten() {
+            // F5-7 — `UpdatePet`/`UpdatePetLight` also run INSIDE the tick
+            // (`:25573-25574`); their `UseSound` was queued with the
+            // PRE-movement `base.position` the C# samples. Play it now.
+            for (style, x, y) in p.pending_pet_sounds.drain(..) {
                 app.audio.play_use_sound(
-                    idx,
-                    p.x,
-                    p.y,
+                    style,
+                    x,
+                    y,
                     0.0,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
@@ -1914,19 +1849,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if !burning_or_poisoned && p.hp > 0 {
                 p.trap_debuff_source = false;
             }
-            // W4-d20 T4b — `Player.UpdatePet`/`UpdatePetLight`
-            // (`Player.cs:25573-25574`): right after `UpdateBuffs`
-            // (`:25566`, the buff arms above) and before `UpdateEquips`
-            // (`:25633`, the grants below) — the vanity/light-pet buff
-            // re-grant (3600) + UseSound, the persistence mechanism for
-            // every pet item. The fairy trio's SelectRandom draw rides
-            // the same `UpdatePlayers` stream.
-            update_pet_persistence(
-                p,
-                &app.equip.misc_equips,
-                &mut app.audio,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
+            // F5-7 — the old post-move `update_pet_persistence` duplicate is
+            // GONE: `update_with_grapple_pooled` runs the ONE
+            // `update_pet_grant`/`update_light_pet_grant` pair at the C#
+            // `:25573-25574` slot (and unifies the Carrot-603 gate to the
+            // retail-CE fold TRUE).
             // DW-3.3/DW-3.4 — the ammo-mastery half of `Player.Update`
             // (`Player.UpdateBuffs` → `UpdateEquips` → … → `Update_AmmoCycler` →
             // `ItemCheck`, `:25566`/`:25633`/`:24566`/`:31827`), which the port
@@ -3473,14 +3400,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         });
         player_step.drop_backlog();
         app.player_step = player_step;
-        // W4-c24c — `Player.Update`'s local-player armor tail
-        // (`Player.cs:25703`): `AchievementsHelper.CheckResearchAchievement()`
-        // every tick. The port drains it after the player borrow like the
-        // HandleRunning float below (the C# fires both inside `Player.Update`);
-        // the version gate inside skips the recount while the tracker is
-        // unchanged; at half the catalog it fires progression 45
-        // (TRASH_COMPACTOR).
-        let _ = app.achievements.check_research(&app.research, false);
+        // F5-R — `Player.cs:25703`'s single `CheckResearchAchievement()` per
+        // tick is the `crate::research::check_research_achievement` call in
+        // the armor-set tail below (App.last_research_version latch). The
+        // duplicate `AchievementsManager::check_research` call was removed.
         // W4-c36 — `Player.UpdateBiomes`' reach/biome tail (`Player.cs:
         // 16732-16776`) + `BordersMovement`'s reads (`:24099`/`:24125`):
         // the per-tick wall/zone/depth checks fire the named reach rows.
@@ -3545,52 +3468,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // advances MARATHON_MEDALIST's `Move` float accumulator.
             let _ = app.achievements.notify_custom_float("Move", run_pixels);
         }
-        // `Player.UpdateArmorSets`' local-player achievement tail
-        // (`Player.cs:25686-25704`, the `i == Main.myPlayer` block): the
-        // effective armor slots (vanity 10/11/12 over the functional 0/1/2,
-        // `GetEffectiveArmor` — the port has no loadouts, so `equipped[slot]`
-        // IS the effective kind) drive two per-tick progression checks.
-        // TRAINING_DAY (40, `:25695-25698`) reads `NPC.combatBookWasUsed &&
-        // combatBookVolumeTwoWasUsed`; the port carries only the first book
-        // flag (`world.combat_book_was_used`) and the volume-two use is
-        // unported, so that check stays cited-unwired (the second flag never
-        // sets). CheckResearchAchievement (45, `:25703`) rides the research
-        // family — see `research::check_research_achievement` (the live
-        // sacrifice UI is unported, so the tracker never edits in play).
-        {
-            let slot_id = |slot: usize, pick: fn(&crate::registry::ItemDef) -> i16| -> i32 {
-                crate::registry::get(p.equipped[slot]).map_or(-1, |d| pick(d) as i32)
-            };
-            // `:25688-25690` — head/body/legs: the vanity slot's id when it
-            // carries one (`>= 0`), else the functional slot's.
-            let head_v = slot_id(10, |d| d.head_slot);
-            let num21 = if head_v >= 0 { head_v } else { slot_id(0, |d| d.head_slot) };
-            let body_v = slot_id(11, |d| d.body_slot);
-            let num22 = if body_v >= 0 { body_v } else { slot_id(1, |d| d.body_slot) };
-            let legs_v = slot_id(12, |d| d.leg_slot);
-            let num23 = if legs_v >= 0 { legs_v } else { slot_id(2, |d| d.leg_slot) };
-            // ON_FLEEK (38, `:25691-25694`): Sunglasses (head slot 12) worn in
-            // daylight, no rain, not a remix world, above the surface, inside
-            // the day window `time in [3600, 50400]`.
-            let remix = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-            if num21 == 12
-                && !remix
-                && !app.rain.is_raining()
-                && app.world.day_time
-                && app.world.time >= 3600.0
-                && app.world.time <= 50400.0
-                && (p.y as f64) < app.world.world_surface * 16.0
-            {
-                // `notify_progression_net(38)` — deferred to the post-borrow
-                // queue drain below (the `p` borrow is live here).
-                progression_events.push(38);
-            }
-            // MINI_ME (41, `:25699-25702`): the full Moon Lord vanity set —
-            // the mask (head 187), the body (249) and the legs (217).
-            if num21 == 187 && num22 == 249 && num23 == 217 {
-                progression_events.push(41);
-            }
-        }
+        // F5-A2 — `Player.UpdateArmorSets`' local-player achievement tail
+        // (`Player.cs:25686-25704`, the `i == Main.myPlayer` block) is now
+        // evaluated INSIDE `update_with_grapple_pooled`, right after the set
+        // bonuses and BEFORE movement (the C# slot); its ON_FLEEK (38) /
+        // MINI_ME (41) events queue on `Player.pending_progression_events`.
+        // TRAINING_DAY (40, `:25695-25698`) still reads the (unported)
+        // volume-two book flag and stays cited-unwired.
+        progression_events.extend(p.pending_progression_events.drain(..));
         // W4-f30 — `Player.UpdateArmorSets`' research tail (`Player.cs:25703`):
         // `AchievementsHelper.CheckResearchAchievement()` per tick. The tracker
         // (App.research) never edits in play yet (the live sacrifice UI is
@@ -4160,6 +4045,8 @@ mod tests {
             None,
             true,
             Some(&mut pool),
+            None,
+            None,
         );
         assert!(p.rabid, "the accessory arm ran in-tick");
         assert!(
@@ -4201,6 +4088,8 @@ mod tests {
             None,
             true,
             Some(&mut pool),
+            None,
+            None,
         );
         assert!(
             p.regen.mana_regen > 0 || p.regen.mana_regen_count > 0,
@@ -7124,7 +7013,7 @@ mod tests {
         misc[0] = slot(5276);
         let (mut p, mut audio, mut rng) = pet_rig();
         assert_eq!(p.buffs.find_buff_index(345), None, "no buff yet");
-        update_pet_persistence(&mut p, &misc, &mut audio, &mut rng);
+        let _ = p.update_pet_grant(&misc[0]);
         let idx = p.buffs.find_buff_index(345).expect("the pet buff re-granted");
         assert_eq!(p.buffs.buff_time[idx], 3600, "AddBuff(num, 3600)");
     }
@@ -7137,7 +7026,7 @@ mod tests {
         misc[0] = slot(5276);
         let (mut p, mut audio, mut rng) = pet_rig();
         p.buffs.add_buff(345, 100);
-        update_pet_persistence(&mut p, &misc, &mut audio, &mut rng);
+        let _ = p.update_pet_grant(&misc[0]);
         let idx = p.buffs.find_buff_index(345).unwrap();
         assert_eq!(p.buffs.buff_time[idx], 100, "the live buff is untouched");
     }
@@ -7150,24 +7039,24 @@ mod tests {
         misc[0] = slot(5276);
         let (mut p, mut audio, mut rng) = pet_rig();
         p.hide_misc[0] = true;
-        update_pet_persistence(&mut p, &misc, &mut audio, &mut rng);
+        let _ = p.update_pet_grant(&misc[0]);
         assert_eq!(p.buffs.find_buff_index(345), None, "the hidden pet refuses");
     }
 
     /// The Carrot (603) gate (`type != 603 || runningCollectorsEdition`,
-    /// `:17303`): the collector's-edition flag folds false in the port, so
-    /// the Carrot never re-grants even though buff 40 is a vanity pet.
+    /// `:17303`): the retail copy ships the CE content, so
+    /// `Main.runningCollectorsEdition` folds TRUE (F5-7 unified the old
+    /// FALSE fold) and the Carrot DOES re-grant its vanity-pet buff.
     #[test]
-    fn w4_d20_t4b_the_carrot_never_regrants() {
+    fn w4_d20_t4b_the_carrot_regrants_on_the_retail_ce_fold() {
         let mut misc = [EMPTY_SLOT; MISC];
         misc[0] = slot(603);
         let (mut p, mut audio, mut rng) = pet_rig();
         let carrot_buff = crate::registry::get(603).unwrap().buff_type;
-        update_pet_persistence(&mut p, &misc, &mut audio, &mut rng);
-        assert_eq!(
-            p.buffs.find_buff_index(carrot_buff),
-            None,
-            "the Carrot is collector's-edition-only"
+        let _ = p.update_pet_grant(&misc[0]);
+        assert!(
+            p.buffs.find_buff_index(carrot_buff).is_some(),
+            "the retail CE fold lets the Carrot re-grant"
         );
     }
 
@@ -7181,7 +7070,7 @@ mod tests {
         misc[1] = slot(425);
         let (mut p, mut audio, mut rng) = pet_rig();
         let before = rng.clone();
-        update_pet_persistence(&mut p, &misc, &mut audio, &mut rng);
+        let _ = p.update_light_pet_grant(&misc[1], &mut rng);
         let granted = [27, 102, 101]
             .iter()
             .find(|&&b| p.buffs.find_buff_index(b).is_some())
@@ -7194,7 +7083,7 @@ mod tests {
         let (mut p2, mut audio2, mut rng2) = pet_rig();
         p2.buffs.add_buff(102, 100);
         let before2 = rng2.clone();
-        update_pet_persistence(&mut p2, &misc, &mut audio2, &mut rng2);
+        let _ = p2.update_light_pet_grant(&misc[1], &mut rng2);
         assert!(p2.buffs.find_buff_index(102).is_some(), "the alias stands");
         assert_eq!(p2.buffs.find_buff_index(27), None, "no 27 re-grant");
         assert_eq!(p2.buffs.find_buff_index(101), None, "no 101 re-grant");

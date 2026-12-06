@@ -3543,7 +3543,6 @@ crates/tr-app/src/render/tiles.rs|fn push_half|W5-TILES - half-brick rows 0..4 +
 crates/tr-app/src/render/foliage.rs|"Glow_316"|W5-TILES - ash-tree GlowMask 316/317 canopy/branch pass, tree paint through the sprite pipeline, fullbright canopy/palm, leaf roll before the UV fetch, tile_x tree style, GetScreenDrawArea drip scan
 crates/tr-app/src/render/entities.rs|NpcKind::TownSlimeRainbow =>|W5-TILES - NPC scale applied once for every generic anchor, reverse slot z-order, raw GlobalBrightness health alpha, segment skip list + DuneSplicer 1.5, BlazingWheel White, moon-lord extras before body, GetAlpha 402/454-459/484/521/583-585, rescue/DD2/Dutchman real frames
 crates/tr-app/src/render/tiles.rs|Wall_Outline|W5-TILES - wall blend outlines (Main.wallBlend/WallID.Sets.BlendType)
-=======
 crates/tr-app/src/player.rs|fn slope_down_movement|F1-2 — the walk-down ramp assist (SlopeDownMovement -> Collision.WalkDownSlope) runs in the outer pre-step slot and per DryCollision sub-step
 crates/tr-app/src/player.rs|fn try_floating_in_fluid|F1-20 — the Water Strider / float-tube surface snap plus the water-entry vy/2 cap-3 damping
 crates/tr-app/src/player.rs|fn try_bouncing_blocks_at|F1-18 — the bouncy-block flip (tileBouncy 371/448/446/447), planted in the sub-step and outer collision slots
@@ -3554,4 +3553,17 @@ crates/tr-app/src/collision.rs|fn in_world_fluff|F1-25 — WorldGen.InWorld(...,
 crates/tr-app/src/player.rs|fn apply_item_use_frame_typed|F3-2 — the useStyle 5 Blowpipe (281) / Blowgun (986) always-row-2 arm
 crates/tr-app/src/player.rs|pub fn tile_range_x|F3-7 — tileRangeX/Y include the equippedAnyTileRangeAcc +3/+2 and the held Toolbox +1/+1
 crates/tr-app/src/world_sim/player.rs|!app.pending_item_reuse|F3-6 — CanChangeSelectedItemImmediately waits for pendingItemReuse
->>>>>>> task/w5-f-move
+=======
+crates/tr-app/src/player.rs|fn grant_armor_benefits|F4-7 - GrantArmorBenefits (per-piece statDefense/damage/moveSpeed) runs inside UpdateEquips, after UpdateBuffs (Sunflower base-only)
+crates/tr-app/src/player.rs|self.remove_expired_buffs();|F4-6 - expired-buff purge at the C# :25608 slot, after the effect chain and before UpdateEquips
+crates/tr-app/src/player.rs|fn try_place_flowers_on_tile|F4-15 - Flower/Fairy Boots DoBootsEffect_PlaceFlowersOnTile
+crates/tr-app/src/player.rs|fn spawn_hallucination|F4-15 - Bone Helm (5100) SpawnHallucination spawns the 964 shadow
+crates/tr-app/src/player.rs|if self.moon_lord_legs {|F4-14 - Moon Lord Legs (5001) UpdateJumpHeight row
+crates/tr-app/src/player.rs|fn titanium_storm_on_hit|F4-S1 - Titanium set on-hit (306 + 908)
+crates/tr-app/src/armor_sets.rs|OnHitTitaniumStorm|F4-S1 - Palladium/Titanium set rows (onHitRegen/onHitTitaniumStorm)
+crates/tr-app/src/armor_sets.rs|tr_core::armor_sets::set_stats|F4-7 - set_stats/set_bonus_defense applied in UpdateArmorSets, after UpdateEquips
+crates/tr-app/src/player.rs|if self.auras.water_candle {|F5-A1/F5-A4 - scene grants before UpdateProjectileCaches/UpdateBuffs, incl. Water/Peace Candle 86/157
+crates/tr-app/src/world_sim/player.rs|reset_minion_counts|F5-A2/F5-A3/F5-7 - summon arms + pet grants in-tick, achievement tail pre-movement, one pet path
+crates/tr-app/src/player.rs|self.buffs.add_buff(187, 3600);|F4-S2 - Stardust set grants buff 187 and spawns the 623 guardian (ApplySetBonus_Stardust)
+crates/tr-app/src/player.rs|self.pending_progression_events.push(38)|F5-A2 - ON_FLEEK/MINI_ME evaluated in-tick before movement and queued for the world-sim drain
+>>>>>>> task/w5-f-buffs
