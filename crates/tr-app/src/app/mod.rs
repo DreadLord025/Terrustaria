@@ -5785,10 +5785,15 @@ impl App {
                 // The port folds `NPC.direction` into `facing`
                 // (`npc.rs:1803-1806`).
                 npc.facing = rec.direction;
-                // Every starter spawn is homeless (`homeless = true`), but the
-                // C# still writes homeTileX/Y — keep it as the fallback the
-                // look-for-home tick reads (A7-19).
-                npc.home = Some((rec.home_x, rec.home_y));
+                // W5-NPC-ACTIVE (review deep_ws_npcs #5) — `WorldGen.
+                // SpawnStarterNPCs` sets `homeless = true` on every starter
+                // record (`WorldGen.cs:19712/19736/.../19895`) while also
+                // writing homeTileX/Y. The port models homeless as
+                // `home == None`, so the starter spawns materialise
+                // homeless; the look-for-home tick re-homes them
+                // (`npcs.rs`'s 2 s scan). The ledger's home_x/y stays the
+                // C# fallback but is not a housed anchor.
+                npc.home = None;
                 npc.given_name = if !rec.given_name_key.is_empty() {
                     crate::lang::text(rec.given_name_key)
                 } else {

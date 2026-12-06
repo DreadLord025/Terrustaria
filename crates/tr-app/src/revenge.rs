@@ -40,6 +40,13 @@ pub(crate) struct RevengeMarker {
     pub unique_id: u64,
     /// `_forceExpire` (`SetToExpire` on the discouragement path).
     pub force_expire: bool,
+    /// `_spawnedFromStatue` (`:54`): stamped onto the respawned carrier
+    /// (`:191` — `nPC.SpawnedFromStatue = this._spawnedFromStatue`).
+    pub spawned_from_statue: bool,
+    /// `RespawnAttemptLocked` (`:62`/`:437-441`): the one-attempt latch the
+    /// player-inside-the-outer-box path sets, cleared when the player leaves
+    /// (`:433`). A locked marker is skipped by `CheckRespawns` (`:437`).
+    pub respawn_locked: bool,
 }
 
 impl RevengeMarker {
@@ -171,6 +178,8 @@ mod tests {
             expiration_tick: 0,
             unique_id: 1,
             force_expire: false,
+            spawned_from_statue: false,
+            respawn_locked: false,
         };
         assert_eq!(
             m.hitbox(),

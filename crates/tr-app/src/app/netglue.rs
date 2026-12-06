@@ -7014,6 +7014,8 @@ impl App {
                             + crate::revenge::expiration_addon(coins),
                         unique_id: m.unique_id as u64,
                         force_expire: false,
+                        spawned_from_statue: false,
+                        respawn_locked: false,
                     });
                 }
             }
@@ -19886,6 +19888,8 @@ mod w4_g52_relay_tests {
             expiration_tick: u64::MAX,
             unique_id: 42,
             force_expire: false,
+            spawned_from_statue: false,
+            respawn_locked: false,
         });
         let addr = match &host_app.net {
             NetRole::Host(s) => s.addr().to_string(),

@@ -3418,3 +3418,11 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/npc.rs|let active_range_x = (crate::spawner::S_WIDTH as f64 * 2.1) as f32|W5-NPC-ACTIVE - CheckActive flag2 keep-alive: ±activeRange (sWidth/sHeight*2.1), boss and the 7/10/13/35/36/39/87/127-131/392-394/491/492 + 399/583-585 switch arms (NPC.cs:77894-78006)
+crates/tr-app/src/world_sim/npcs.rs|fn nearby_active_npcs|W5-NPC-ACTIVE - nearbyActiveNPCs census: ±activeRange, npcSlots, slime-rain 0.65, 25/30/33 + releaseOwner/lifeMax exclusions (NPC.cs:77902-77924)
+crates/tr-app/src/spawner.rs|fn npc_slots|W5-NPC-ACTIVE - the NPC.npcSlots SetDefaults table (NPC.cs:6177/8426-17858) feeding the CheckActive crowd census
+crates/tr-app/src/world_sim/npcs.rs|ambient_spawn_pass(app)|W5-NPC-ACTIVE - ambient NPC spawn runs BEFORE the per-NPC loop (Main.cs:17759-17770: UpdateWorld_SpawnNPCs then UpdateWorld_NPCs)
+crates/tr-app/src/world_sim/npcs.rs|fn would_npc_be_discouraged|W5-NPC-ACTIVE - CheckRespawns gates: !dead, RespawnAttemptLocked, WouldNPCBeDiscouraged, timeLeft+3600, value/SpawnedFromStatue, SpecialSpawningRules (CoinLossRevengeSystem.cs:172-210/212-250/391-457)
+crates/tr-app/src/app/mod.rs|npc.home = None|W5-NPC-ACTIVE - starter NPCs materialise homeless (home == None) while the ledger keeps homeTileX/Y (WorldGen.cs:19712-19895)
+crates/tr-app/src/world_sim/npcs.rs|old_man.home = Some(|W5-NPC-ACTIVE - the Old Man (37) Dungeon arm: !downedBoss3, no live 37, dungeonX/Y >= 0, homeless=false/home=dungeon (Main.cs:65770-65784)
+crates/tr-app/src/world_sim/weather.rs|roofline_span(world, best_x, best_y)|W5-NPC-ACTIVE - SpawnTravelNPC roofline walk reuses town_spawn::roofline_span and the surface scan adds Collision.SolidTiles (WorldGen.cs:5310-5318/5365)

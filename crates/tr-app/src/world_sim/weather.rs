@@ -989,29 +989,18 @@ pub(crate) fn spawn_travel_npc(
     let (_, (home_x, home_y)) = homes[pick];
     let mut best_x = home_x;
     let best_y = home_y;
-    // `:5310-5314`: walk left from the home while the column is solid.
+    // `:5310-5318` (W5-NPC-ACTIVE — review deep_ws_npcs #8): the
+    // `SpawnHomelessNPC` roofline walk is the SAME shape as `SpawnTravelNPC`:
+    // continue while the FLOOR cell is `SolidTile || tileSolidTop` and the
+    // three cells above are each `!active || !tileSolid || tileSolidTop`.
+    // The branch's inline `solid(x, y-1..3)` OR-chain was inverted; reuse the
+    // already-correct `town_spawn::roofline_span` (zero draws).
     let solid = |x: i32, y: i32| {
         world
             .tile(x, y)
             .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
-    let mut min_x = best_x;
-    let mut x = best_x;
-    while x > best_x - 10
-        && (solid(x, best_y) || solid(x, best_y - 1) || solid(x, best_y - 2) || solid(x, best_y - 3))
-    {
-        min_x = x;
-        x -= 1;
-    }
-    // `:5315-5318`: the same walk right.
-    let mut max_x = best_x;
-    let mut x = best_x;
-    while x < best_x + 10
-        && (solid(x, best_y) || solid(x, best_y - 1) || solid(x, best_y - 2) || solid(x, best_y - 3))
-    {
-        max_x = x;
-        x += 1;
-    }
+    let (min_x, max_x) = crate::town_spawn::roofline_span(world, best_x, best_y);
     // `:5319-5335`: the 30-attempt pick inside that span — the first 20
     // attempts reject the ±1 band around the home tile, the last 10 accept
     // anything but the exact home tile.
@@ -1058,7 +1047,18 @@ pub(crate) fn spawn_travel_npc(
                             .tile(cand_x, y - 1 - k)
                             .is_some_and(|t| t.liquid > 0)
                     });
-                    if liquid {
+                    // `:5365` — the C# also breaks on
+                    // `Collision.SolidTiles(num7-1, num7+1, num8-3, num8-1)`
+                    // (the branch-only liquid test missed it).
+                    if liquid
+                        || tr_core::tree::solid_tiles(
+                            world,
+                            cand_x - 1,
+                            cand_x + 1,
+                            y - 3,
+                            y - 1,
+                        )
+                    {
                         break;
                     }
                     found = true;
