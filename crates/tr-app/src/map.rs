@@ -6,7 +6,7 @@
 use glam::Vec2;
 use tr_core::lighting::LightMap;
 use tr_core::map::{
-    MapTile, clear_edges, get_map_tile_color, queue_update, reveal_rect, section_rect,
+    MapTile, clear_edges, get_map_tile_color, queue_update, reveal_rect_with_scene, section_rect,
     unlock_map_section, unlock_map_tile_pretty, update_map_lighting, update_type,
 };
 use tr_core::{TILE_PX, World};
@@ -898,6 +898,21 @@ impl WorldMap {
         map_enabled: bool,
         dt: f32,
     ) {
+        self.update_with_scene(world, player, light, map_enabled, dt, None)
+    }
+
+    /// [`Self::update`] with `Main.SceneMetrics` — the live driver's
+    /// `MapHelper.CaptureSceneState` (`MapHelper.cs:1817-1821`) feeds the
+    /// scene-area/snowiness and zone-option arms.
+    pub fn update_with_scene(
+        &mut self,
+        world: &World,
+        player: Option<&Player>,
+        light: &LightMap,
+        map_enabled: bool,
+        dt: f32,
+        scene: Option<&tr_core::scene::SceneMetrics>,
+    ) {
         let _ = dt;
         // `LightingEngine.cs:82-89`: the `MinimapUpdate` state's first-frames
         // skip — while `mapDelay > 0` the engine decrements it INSTEAD of
@@ -998,7 +1013,7 @@ impl WorldMap {
             self.update_map = Some([0, 0, 0, 0]);
             return;
         }
-        let changed = reveal_rect(world, &mut self.tiles, light, x0, y0, x1, y1);
+        let changed = reveal_rect_with_scene(world, &mut self.tiles, light, x0, y0, x1, y1, scene);
         self.dirty.extend(changed);
         // `LightingEngine.cs:269`: `Main.updateMap = area` — the revealed
         // rect rides the `Main.cs:61886-61894` consume arm (the port's

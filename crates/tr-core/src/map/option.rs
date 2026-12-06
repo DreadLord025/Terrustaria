@@ -6,12 +6,24 @@
 //! (`:1925-1985`), `GetTileBaseOption` (`:2083-3005`), `GetWallType`
 //! (`:1987-2025`) and `GetBackgroundType` (`:2027-2076`).
 
+use crate::drawdata::cactus_type;
 use crate::mapdata::WALL_COUNT;
+use crate::scene::{SceneMetrics, ZONE_SCAN_SIZE};
 use crate::tile::{FLAG_FULLBRIGHT, Tile};
+use crate::tiledata::{SET_CORRUPT, SET_CRIMSON, SET_HALLOW};
+use crate::tree::{tree_type_and_bottom, TreeType};
 use crate::world::World;
 
 use super::colors::{calc_sky_gradient, color_table};
 use super::{liquid_index, MapTile};
+
+/// `WorldGen.beachDistance` (`WorldGen.cs:86914`): set once in the static
+/// constructor, 380 on every world size.
+const BEACH_DISTANCE: i32 = 380;
+
+/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:932`): `CaptureSceneState`
+/// divides the scene snow count by this to get `sceneSnowiness`.
+const SNOW_TILE_MAX: i32 = 6000;
 
 /// `Main.Map[x, y].Type` read from our row-major map slice (`World::index`).
 fn map_type_at(world: &World, map: &[MapTile], x: i32, y: i32) -> u16 {
@@ -36,6 +48,7 @@ pub(super) fn get_tile_type(
     base_type: &mut i32,
     base_option: &mut i32,
     world: &World,
+    scene: Option<&SceneMetrics>,
 ) {
     if !tile.active() {
         return;
@@ -60,8 +73,13 @@ pub(super) fn get_tile_type(
     }
     match num {
         5 => {
-            // WorldGen.IsThisAMushroomTree is not ported (ruling 5); only this
-            // tile's option (1) is affected, so it stays 0.
+            // `MapHelper.cs:1945-1951`: mushroom-tree trunks use option 1.
+            // `WorldGen.IsThisAMushroomTree` = `GetTreeType(i,j) ==
+            // TreeTypes.Mushroom` (`WorldGen.cs:63121-63124`), i.e. the
+            // trunk column's ground tile is 70.
+            if tree_type_and_bottom(world, i, j).0 == TreeType::Mushroom {
+                *base_option = 1;
+            }
             *new_color = tile.paint() as i32; // tile.color() — ruling 6.
             return;
         }
@@ -89,7 +107,7 @@ pub(super) fn get_tile_type(
     }
     if *base_type != 0 {
         // `MapHelper.GetTileBaseOption` (MapHelper.cs:1975).
-        *base_option = get_tile_base_option(i, j, num as u16, tile, world) as i32;
+        *base_option = get_tile_base_option_scene(i, j, num as u16, tile, world, scene) as i32;
         if num == 160 {
             *new_color = 0;
         } else {
@@ -102,22 +120,36 @@ pub(super) fn get_tile_type(
 /// within a tile's option list, added to `baseType` to index the packed
 /// `colorLookup`.
 ///
-/// The switch is transcribed case-for-case in source order. Four cases need data
-/// we do not have yet and are substituted with `0` (flagged in place, and listed
-/// in `docs/ANALYSIS.md` by Task 9):
+/// The switch is transcribed case-for-case in source order. The four
+/// scene-dependent cases read data from the live `SceneMetrics` /
+/// `WorldGen` helpers:
 /// - `461`  — `Main.SceneMetrics.ZoneCorrupt/ZoneCrimson/ZoneHallow`
-/// - `80`   — `WorldGen.GetCactusType`
-/// - `529`  — `WorldGen.GetBiomeInfluence`
-/// - `530`  — `WorldGen.GetBiomeInfluence`
-///
-/// `world` is only read by those substituted cases, hence `_world`.
+///   (`MapHelper.cs:2109-2122`)
+/// - `80`   — `WorldGen.GetCactusType` (`MapHelper.cs:2123-2143`)
+/// - `529`  — `WorldGen.GetBiomeInfluence` + the beach arm
+///   (`MapHelper.cs:2144-2162`)
+/// - `530`  — `WorldGen.GetBiomeInfluence` (`MapHelper.cs:2163-2178`)
 #[allow(unused_assignments)] // `case 4` mirrors the source's assign-then-overwrite.
 pub fn get_tile_base_option(
     x: i32,
     y: i32,
     tile_type: u16,
     tile: &Tile,
-    _world: &World,
+    world: &World,
+) -> u8 {
+    get_tile_base_option_scene(x, y, tile_type, tile, world, None)
+}
+
+/// [`get_tile_base_option`] with the scene-metrics snapshot the zone/cactus
+/// cases read (`Main.SceneMetrics`, captured per frame by the scan).
+#[allow(unused_assignments)] // `case 4` mirrors the source's assign-then-overwrite.
+pub fn get_tile_base_option_scene(
+    x: i32,
+    y: i32,
+    tile_type: u16,
+    tile: &Tile,
+    world: &World,
+    scene: Option<&SceneMetrics>,
 ) -> u8 {
     let frame_x = tile.frame_x as i32;
     let frame_y = tile.frame_y as i32;
@@ -134,20 +166,69 @@ pub fn get_tile_base_option(
             base_option = (x + y) % 9;
         }
         461 => {
-            // `Main.SceneMetrics.ZoneCorrupt/ZoneCrimson/ZoneHallow` — not ported.
-            base_option = 0;
+            // MapHelper.cs:2109-2122: the scene zone flags pick the tint.
+            if let Some(s) = scene {
+                if s.zone_corrupt {
+                    base_option = 1;
+                } else if s.zone_crimson {
+                    base_option = 2;
+                } else if s.zone_hallow {
+                    base_option = 3;
+                }
+            }
         }
         80 => {
-            // `WorldGen.GetCactusType(x, y, frameX, frameY, ...)` — not ported.
-            base_option = 0;
+            // MapHelper.cs:2123-2143: `WorldGen.GetCactusType(x, y, frameX,
+            // frameY, out evil, out good, out crimson)` then 1/2/3/0.
+            let (evil, good, crimson) =
+                cactus_type(world, x, y, tile.frame_x, tile.frame_y);
+            if evil {
+                base_option = 1;
+            } else if good {
+                base_option = 2;
+            } else if crimson {
+                base_option = 3;
+            } else {
+                base_option = 0;
+            }
         }
         529 => {
-            // `WorldGen.GetBiomeInfluence(x, x, y+1, y+1, ...)` — not ported.
-            base_option = 0;
+            // MapHelper.cs:2144-2162: one-tile influence at (x, y+1).
+            let num = y + 1;
+            let (corrupt, crimson, hallowed) = biome_influence(world, x, x, num, num);
+            let max = corrupt.max(crimson).max(hallowed);
+            base_option = if corrupt == 0 && crimson == 0 && hallowed == 0 {
+                if x < BEACH_DISTANCE || x > world.width - BEACH_DISTANCE {
+                    1
+                } else {
+                    0
+                }
+            } else if hallowed == max {
+                2
+            } else if crimson != max {
+                4
+            } else {
+                3
+            };
         }
         530 => {
-            // `WorldGen.GetBiomeInfluence(...)` — not ported.
-            base_option = 0;
+            // MapHelper.cs:2163-2178: the plant's 4-wide ground rect.
+            let num2 = y - tile.frame_y as i32 % 36 / 18 + 2;
+            let num3 = x - tile.frame_x as i32 % 54 / 18;
+            let (corrupt, crimson, hallowed) =
+                biome_influence(world, num3, num3 + 3, num2, num2);
+            let max = corrupt.max(crimson).max(hallowed);
+            base_option = if corrupt != 0 || crimson != 0 || hallowed != 0 {
+                if hallowed == max {
+                    1
+                } else if crimson != max {
+                    3
+                } else {
+                    2
+                }
+            } else {
+                0
+            };
         }
         19 => {
             // MapHelper.cs:2179-2188.
@@ -647,6 +728,38 @@ pub fn get_tile_base_option(
     base_option as u8
 }
 
+/// `WorldGen.GetBiomeInfluence` (`WorldGen.cs:47750-47775`): count the tiles
+/// whose `TileID.Sets` membership is corrupt/crimson/hallow in the inclusive
+/// rect.
+fn biome_influence(
+    world: &World,
+    start_x: i32,
+    end_x: i32,
+    start_y: i32,
+    end_y: i32,
+) -> (i32, i32, i32) {
+    let mut corrupt = 0;
+    let mut crimson = 0;
+    let mut hallowed = 0;
+    for i in start_x..=end_x {
+        for j in start_y..=end_y {
+            let Some(tile) = world.tile(i, j) else {
+                continue;
+            };
+            if SET_CORRUPT.has(tile.kind) {
+                corrupt += 1;
+            }
+            if SET_CRIMSON.has(tile.kind) {
+                crimson += 1;
+            }
+            if SET_HALLOW.has(tile.kind) {
+                hallowed += 1;
+            }
+        }
+    }
+    (corrupt, crimson, hallowed)
+}
+
 /// `MapHelper.GetWallType` (`MapHelper.cs:1987-2025`).
 ///
 /// `invisibleWall()` (`bTileHeader3 & 0x40`) and `fullbrightWall()`
@@ -674,7 +787,9 @@ pub(super) fn get_wall_type(
     } else if !invisible && tile.wall > 0 && (tile.wall as usize) < WALL_COUNT {
         let wall = tile.wall as usize;
         *base_type = color_table().wall_lookup[wall] as i32;
-        *new_color = tile.paint() as i32; // tile.wallColor() — ruling 6.
+        // `tile.wallColor()` — `MapHelper.cs:2002`; the wall paint lives in
+        // `World.extras` (`World::wall_paint`), not in the packed `Tile`.
+        *new_color = world.wall_paint(i, j) as i32;
         match tile.wall {
             21 | 88 | 89 | 90 | 91 | 92 | 93 | 168 | 241 => *new_color = 0,
             27 => *base_option = i % 2,
@@ -684,7 +799,14 @@ pub(super) fn get_wall_type(
 }
 
 /// `MapHelper.GetBackgroundType` (`MapHelper.cs:2027-2076`).
-pub(super) fn get_background_type(world: &World, map: &[MapTile], i: i32, j: i32, new_light: &mut i32) -> u16 {
+pub(super) fn get_background_type(
+    world: &World,
+    map: &[MapTile],
+    i: i32,
+    j: i32,
+    new_light: &mut i32,
+    scene: Option<&SceneMetrics>,
+) -> u16 {
     if (j as f64) < world.world_surface {
         // Main.remixWorld == false (ruling 4).
         *new_light = 255;
@@ -694,15 +816,24 @@ pub(super) fn get_background_type(world: &World, map: &[MapTile], i: i32, j: i32
     let underworld_layer = world.height - 200;
     if j < underworld_layer {
         let mut b = 0u8;
-        // `sceneArea`/`sceneSnowiness` are not ported (ruling 8): the neighbour
-        // scan always runs, bounds-checked against the world by `map_type_at`.
-        'scan: for k in (i - 36..=i + 30).step_by(10) {
-            for l in (j - 36..=j + 30).step_by(10) {
-                let ty = map_type_at(world, map, k, l);
-                for snow in color_table().snow_types {
-                    if snow == ty {
-                        b = 255;
-                        break 'scan;
+        // `MapHelper.cs:2042-2067`: `WorldGen.generatingWorld` is moot (the
+        // port creates no map tiles during worldgen). Inside
+        // `MapHelper.sceneArea` the source uses the proportional
+        // `sceneSnowiness`; outside it scans the ±(36..30) map window.
+        if let Some(s) = scene.filter(|s| scene_area_contains(*s, i, j)) {
+            // `:2066`: `(byte)(Utils.Clamp(sceneSnowiness, 0f, 1f) * 255f)`.
+            let snowiness =
+                (s.snow_tile_count as f32 / SNOW_TILE_MAX as f32).clamp(0.0, 1.0);
+            b = (snowiness * 255.0) as u8;
+        } else {
+            'scan: for k in (i - 36..=i + 30).step_by(10) {
+                for l in (j - 36..=j + 30).step_by(10) {
+                    let ty = map_type_at(world, map, k, l);
+                    for snow in color_table().snow_types {
+                        if snow == ty {
+                            b = 255;
+                            break 'scan;
+                        }
                     }
                 }
             }
@@ -713,6 +844,16 @@ pub(super) fn get_background_type(world: &World, map: &[MapTile], i: i32, j: i32
         return color_table().rock_position + b as u16;
     }
     color_table().hell_position
+}
+
+/// `MapHelper.sceneArea.Contains(i, j)`: the half-open
+/// `Utils.CenteredRectangle(metrics.TileCenter, SceneMetrics.ZoneScanSize)`
+/// rect (`Utils.cs:952-955`; XNA `Rectangle.Contains` is `Left <= x < Right`).
+fn scene_area_contains(scene: &SceneMetrics, i: i32, j: i32) -> bool {
+    let (w, h) = ZONE_SCAN_SIZE;
+    let left = scene.tile_center.0 - w / 2;
+    let top = scene.tile_center.1 - h / 2;
+    i >= left && i < left + w && j >= top && j < top + h
 }
 
 #[cfg(test)]
@@ -806,12 +947,15 @@ mod tests {
     }
 
     #[test]
-    fn zone_dependent_cases_default_to_zero() {
-        // Substituted in the port: 461 (SceneMetrics zones), 80
-        // (WorldGen.GetCactusType), 529/530 (WorldGen.GetBiomeInfluence).
-        for kind in [461u16, 529, 530, 80] {
+    fn zone_cases_without_scene_data_keep_the_source_defaults() {
+        // Without a scene snapshot (the wrapper's `None`): 461 has no zone
+        // flags, 530 has no influence and 80 finds no sand, so all stay 0.
+        for kind in [461u16, 530, 80] {
             assert_eq!(base_option_of(kind, 1234, 567), 0, "type {kind}");
         }
+        // 529's empty-influence arm still takes the source's beach check; a
+        // world this small makes x outside the 380-tile beach band.
+        assert_eq!(base_option_of(529, 1234, 567), 1);
     }
 
     #[test]
@@ -898,5 +1042,201 @@ mod tests {
             echo_glow.light, 100,
             "the echo coating must veto the wall fullbright force"
         );
+    }
+
+    // ---- E4-4..E4-8 ----
+
+    use crate::scene::SceneMetrics;
+
+    fn scene_zones(corrupt: bool, crimson: bool, hallow: bool) -> SceneMetrics {
+        let mut s = SceneMetrics::new();
+        s.zone_corrupt = corrupt;
+        s.zone_crimson = crimson;
+        s.zone_hallow = hallow;
+        s
+    }
+
+    fn world_with(kind: u16, x: i32, y: i32) -> World {
+        let mut world = World::new("test".into(), 20, 20);
+        let t = world.tile_mut(x, y).unwrap();
+        t.kind = kind;
+        t.flags |= FLAG_ACTIVE;
+        world
+    }
+
+    #[test]
+    fn e4_4_mushroom_tree_trunk_uses_option_one() {
+        // `MapHelper.cs:1945-1951`: `WorldGen.IsThisAMushroomTree(i,j)` ->
+        // `baseOption = 1`, i.e. the trunk column's ground tile is 70
+        // (`WorldGen.cs:63121-63124`).
+        let mut world = world_with(5, 5, 5);
+        world_with_ground(&mut world, 70);
+        let map = blank_map(&world);
+        let mt = create_map_tile(&world, &map, 5, 5, 255, 0);
+        assert_eq!(mt.ty, color_table().tile_lookup[5] + 1);
+
+        // A forest ground (2) leaves the trunk on option 0.
+        let mut world = world_with(5, 5, 5);
+        world_with_ground(&mut world, 2);
+        let map = blank_map(&world);
+        let mt = create_map_tile(&world, &map, 5, 5, 255, 0);
+        assert_eq!(mt.ty, color_table().tile_lookup[5]);
+    }
+
+    fn world_with_ground(world: &mut World, ground: u16) {
+        let t = world.tile_mut(5, 6).unwrap();
+        t.kind = ground;
+        t.flags |= FLAG_ACTIVE;
+    }
+
+    #[test]
+    fn e4_5_sand_drip_reads_the_scene_zone_flags() {
+        // `MapHelper.cs:2109-2122`: corrupt -> 1, crimson -> 2, hallow -> 3.
+        let world = option_world();
+        let tile = framed(461, 0, 0);
+        let option = |s: &SceneMetrics| {
+            get_tile_base_option_scene(5, 5, 461, &tile, &world, Some(s))
+        };
+        assert_eq!(option(&scene_zones(false, false, false)), 0);
+        assert_eq!(option(&scene_zones(true, false, false)), 1);
+        assert_eq!(option(&scene_zones(false, true, false)), 2);
+        assert_eq!(option(&scene_zones(false, false, true)), 3);
+        // The C# `else if` chain keeps corrupt first.
+        assert_eq!(option(&scene_zones(true, true, true)), 1);
+    }
+
+    #[test]
+    fn e4_6_cactus_reads_the_ground_sand() {
+        // `MapHelper.cs:2123-2143`: `GetCactusType` -> evil 1 / pearl 2 /
+        // crimson 3 (`WorldGen.cs:47687-47735`).
+        let tile = framed(80, 0, 0);
+        let option = |ground: u16| {
+            let mut world = world_with(80, 5, 5);
+            world_with_ground(&mut world, ground);
+            get_tile_base_option_scene(5, 5, 80, &tile, &world, None)
+        };
+        assert_eq!(option(53), 0, "plain sand");
+        assert_eq!(option(112), 1, "ebonsand");
+        assert_eq!(option(116), 2, "pearlsand");
+        assert_eq!(option(234), 3, "crimsand");
+    }
+
+    #[test]
+    fn e4_7_sea_oats_and_oasis_plants_read_biome_influence() {
+        // `MapHelper.cs:2144-2162` (529) and `:2163-2178` (530).
+        let tile529 = framed(529, 0, 0);
+        let option529 = |ground: Option<u16>, x: i32| {
+            let mut world = World::new("test".into(), 1000, 100);
+            if let Some(g) = ground {
+                let t = world.tile_mut(x, 6).unwrap();
+                t.kind = g;
+                t.flags |= FLAG_ACTIVE;
+            }
+            get_tile_base_option_scene(x, 5, 529, &tile529, &world, None)
+        };
+        assert_eq!(option529(Some(23), 500), 4, "corrupt");
+        assert_eq!(option529(Some(199), 500), 3, "crimson");
+        assert_eq!(option529(Some(116), 500), 2, "hallow");
+        assert_eq!(option529(None, 500), 0, "no influence inland");
+        assert_eq!(option529(None, 5), 1, "beach arm");
+
+        let tile530 = framed(530, 0, 0);
+        let option530 = |ground: Option<u16>| {
+            let mut world = World::new("test".into(), 20, 20);
+            if let Some(g) = ground {
+                let t = world.tile_mut(5, 7).unwrap();
+                t.kind = g;
+                t.flags |= FLAG_ACTIVE;
+            }
+            get_tile_base_option_scene(5, 5, 530, &tile530, &world, None)
+        };
+        assert_eq!(option530(None), 0);
+        assert_eq!(option530(Some(23)), 3, "corrupt");
+        assert_eq!(option530(Some(199)), 2, "crimson");
+        assert_eq!(option530(Some(116)), 1, "hallow");
+    }
+
+    #[test]
+    fn e4_3_scene_area_uses_proportional_snowiness() {
+        // `MapHelper.cs:2064-2066`: inside `sceneArea` the background gradient
+        // index is `(byte)(Clamp(sceneSnowiness,0,1) * 255f)`.
+        let world = World::new("test".into(), 64, 2000); // surface 500, rock 900
+        let map = blank_map(&world);
+        let mut scene = SceneMetrics::new();
+        scene.tile_center = (5, 600);
+        scene.snow_tile_count = 3000; // half of SnowTileMax (6000)
+        let mut light = 0;
+        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        assert_eq!(ty, color_table().dirt_position + 127);
+
+        // Clamp: above the max still saturates; zero stays zero.
+        scene.snow_tile_count = 9000;
+        let mut light = 0;
+        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        assert_eq!(ty, color_table().dirt_position + 255);
+        scene.snow_tile_count = 0;
+        let mut light = 0;
+        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        assert_eq!(ty, color_table().dirt_position);
+    }
+
+    #[test]
+    fn e4_3_outside_the_scene_area_the_neighbour_scan_still_runs() {
+        // `MapHelper.cs:2044-2063`: outside `sceneArea` the C# scans the map
+        // window even when scene metrics exist.
+        let world = World::new("test".into(), 64, 2000);
+        let mut map = blank_map(&world);
+        let mut scene = SceneMetrics::new();
+        scene.tile_center = (500, 600); // left = 416; i = 5 is outside
+        scene.snow_tile_count = 6000;
+        let mut light = 0;
+        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        assert_eq!(ty, color_table().dirt_position);
+
+        // A snow tile at one of the scan's sample points (i-36 + 40, j-36)
+        // yields the hard 255 edge.
+        map[world.index(9, 594)] = MapTile::create(147, 255, 0);
+        let mut light = 0;
+        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        assert_eq!(ty, color_table().dirt_position + 255);
+    }
+
+    #[test]
+    fn e4_8_liquid_and_zero_colour_walls_keep_new_colour_zero() {
+        // `MapHelper.cs:1994-1998` (liquid branch) and `:2004-2015` (the
+        // zero-colour wall list): neither writes `wallColor`, so the caller's
+        // `newColor = 0` survives even when the wall is painted.
+        let mut world = World::new("test".into(), 20, 20);
+        {
+            let t = world.tile_mut(5, 5).unwrap();
+            t.liquid = 200;
+            t.wall = 1;
+        }
+        world.set_wall_paint(5, 5, 13);
+        let map = blank_map(&world);
+        let liquid = create_map_tile(&world, &map, 5, 5, 255, 0);
+        assert_eq!(liquid.ty, color_table().liquid_position);
+        assert_eq!(liquid.color(), 0, "the liquid branch leaves newColor 0");
+
+        // WallID 21 is in the C# zero-colour list.
+        world.tile_mut(5, 5).unwrap().liquid = 0;
+        world.tile_mut(5, 5).unwrap().wall = 21;
+        let glass = create_map_tile(&world, &map, 5, 5, 255, 0);
+        assert_eq!(glass.ty, color_table().wall_lookup[21] as u16);
+        assert_eq!(glass.color(), 0, "zero-colour walls ignore wall paint");
+    }
+
+    #[test]
+    fn e4_8_painted_wall_reads_the_world_wall_paint() {
+        // `tile.wallColor()` is `World.extras`'s wall paint, independent of
+        // the tile's block paint (`MapHelper.cs:2002`).
+        let mut world = World::new("test".into(), 20, 20);
+        world.tile_mut(5, 5).unwrap().wall = 1;
+        world.tile_mut(5, 5).unwrap().set_paint(13); // block paint, not wall
+        world.set_wall_paint(5, 5, 5);
+        let map = blank_map(&world);
+        let mt = create_map_tile(&world, &map, 5, 5, 255, 0);
+        assert_eq!(mt.ty, color_table().wall_lookup[1] as u16);
+        assert_eq!(mt.color(), 5, "wall paint, not the block paint");
     }
 }

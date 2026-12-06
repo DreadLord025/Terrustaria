@@ -23,6 +23,7 @@ pub use option::get_tile_base_option;
 use option::{get_background_type, get_tile_type, get_wall_type};
 
 use crate::lighting::LightMap;
+use crate::scene::SceneMetrics;
 use crate::tile::LiquidKind;
 use crate::world::World;
 
@@ -223,6 +224,21 @@ pub fn create_map_tile(
     light: u8,
     background_override: u16,
 ) -> MapTile {
+    create_map_tile_with_scene(world, map, i, j, light, background_override, None)
+}
+
+/// [`create_map_tile`] with the per-frame `Main.SceneMetrics` snapshot the
+/// scene-dependent option/background cases read (`GetTileBaseOption` 461/80/
+/// 529/530 and `GetBackgroundType`'s `sceneArea`/`sceneSnowiness`).
+pub fn create_map_tile_with_scene(
+    world: &World,
+    map: &[MapTile],
+    i: i32,
+    j: i32,
+    light: u8,
+    background_override: u16,
+    scene: Option<&SceneMetrics>,
+) -> MapTile {
     let Some(tile) = world.tile(i, j) else {
         return MapTile::default();
     };
@@ -239,6 +255,7 @@ pub fn create_map_tile(
         &mut base_type,
         &mut base_option,
         world,
+        scene,
     );
     if base_type == 0 {
         get_wall_type(
@@ -251,19 +268,12 @@ pub fn create_map_tile(
             &mut base_type,
             &mut base_option,
         );
-        // `tile.wallColor()` (`MapHelper.cs:1990`): the wall paint lives in the
-        // sparse `World.extras` byte (`World::wall_paint`), not in the packed
-        // `Tile` — `option.rs`'s `tile.paint()` stand-in only saw the tile
-        // paint. Ruling 6 stays: the id flows into `MapColor`'s paint path.
-        if new_color == tile.paint() as i32 {
-            new_color = world.wall_paint(i, j) as i32;
-        }
     }
     if base_type == 0 {
         new_color = 0;
         new_light = light as i32;
         base_type = if background_override == 0 {
-            get_background_type(world, map, i, j, &mut new_light) as i32
+            get_background_type(world, map, i, j, &mut new_light, scene) as i32
         } else {
             background_override as i32
         };
@@ -286,6 +296,19 @@ pub fn update_map_lighting(
     y: i32,
     light: u8,
 ) -> bool {
+    update_map_lighting_with_scene(world, map, x, y, light, None)
+}
+
+/// [`update_map_lighting`] with the scene snapshot forwarded to
+/// [`create_map_tile_with_scene`].
+pub fn update_map_lighting_with_scene(
+    world: &World,
+    map: &mut [MapTile],
+    x: i32,
+    y: i32,
+    light: u8,
+    scene: Option<&SceneMetrics>,
+) -> bool {
     if !world.in_bounds(x, y) {
         return false;
     }
@@ -294,7 +317,7 @@ pub fn update_map_lighting(
     if light == 0 && other.light == 0 {
         return false; // WorldMap.cs:52-55
     }
-    let new = create_map_tile(world, map, x, y, other.light.max(light), 0); // :56
+    let new = create_map_tile_with_scene(world, map, x, y, other.light.max(light), 0, scene); // :56
     if new.equals_all(&other) {
         return false; // :57-60
     }
@@ -474,13 +497,29 @@ pub fn reveal_rect(
     x1: i32,
     y1: i32,
 ) -> Vec<(i32, i32)> {
+    reveal_rect_with_scene(world, map, light, x0, y0, x1, y1, None)
+}
+
+/// [`reveal_rect`] with `Main.SceneMetrics` — the live driver captures it
+/// into `MapHelper.sceneArea`/`sceneSnowiness` before `ExportToMiniMap`
+/// (`MapHelper.cs:1817-1821`, `LightingEngine.cs:252-256`).
+pub fn reveal_rect_with_scene(
+    world: &World,
+    map: &mut [MapTile],
+    light: &LightMap,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    scene: Option<&SceneMetrics>,
+) -> Vec<(i32, i32)> {
     let mut changed = Vec::new();
     for x in x0..x1 {
         for y in y0..y1 {
             let [r, g, b] = light.get(x, y);
             // LightingEngine.cs:264: `(byte)Math.Min(255, (int)(max * 255f))`.
             let l = ((r.max(g).max(b) * 255.0) as i32).clamp(0, 255) as u8;
-            if update_map_lighting(world, map, x, y, l) {
+            if update_map_lighting_with_scene(world, map, x, y, l, scene) {
                 changed.push((x, y));
             }
         }
