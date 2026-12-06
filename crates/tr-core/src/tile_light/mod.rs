@@ -511,4 +511,50 @@ mod tests {
             assert!(tile_no_sun_light(k), "explicit true {k}");
         }
     }
+
+    /// E1-N1 witness: the `Main.liquidAlpha[13]` deep-water blue boost
+    /// (`TileLightScanner.cs:3160-3166`) is LIVE, not the dead code the W4-e19
+    /// census claimed. `DrawWaters` ramps slot 13 for the ocean style
+    /// (`Main.cs:57476-57489`; `IsLiquidStyleWater(13)` is true — only 1/11/14
+    /// are excluded; `CalculateWaterStyle` case 4 returns 13 at `:57424`), and
+    /// the caller now feeds that live value as `LightParams::shimmer_alpha`
+    /// (`frame/draw.rs`). A deep (>=200) sun-lit cell therefore takes a blue
+    /// seed where the old hardcoded 0 feed left it black.
+    #[test]
+    fn e1_n1_deep_water_blue_boost_reads_shimmer_alpha() {
+        let mut w = World::new("t".into(), 8, 64);
+        w.world_surface = 0.0;
+        // Inactive (sun-transmitting) cell below 200-free liquid; wall 73 is an
+        // explicit `wall_is_light` so the transmit gate passes; 255 puts us in
+        // the `else if liquidAlpha[13] > 0` arm.
+        let mut t = Tile::default();
+        t.wall = 73;
+        t.liquid = 255;
+        let run = |shimmer_alpha: f32| -> [f32; 3] {
+            let mut p = LightParams::default();
+            p.sky = [1.0; 3];
+            p.shimmer_alpha = shimmer_alpha;
+            let mut c = [0.0f32; 3];
+            let mut rng = FastRandom::new(0).with_modifier(4, 20);
+            apply_surface_light(&w, &t, 4, 20, &mut rng, &p, InvisibleBits::default(), &mut c);
+            c
+        };
+        // The old 0 feed is the dead arm: no blue seed at all.
+        assert_eq!(run(0.0), [0.0; 3], "alpha 0 leaves the deep cell unlit");
+        // alpha 1: blue = sky[2] * 0.175 * (1 + rng * 0.13) * 1, in
+        // [0.175, 0.19775); red/green stay 0 (`l[2]` is the only write).
+        let c = run(1.0);
+        assert_eq!(c[0], 0.0);
+        assert_eq!(c[1], 0.0);
+        assert!(
+            (0.175..=0.175 * 1.13).contains(&c[2]),
+            "deep-water blue outside the C# range: {c:?}"
+        );
+        // Linear in the live alpha — the ramp's 0.2 step scales the seed.
+        let c2 = run(0.5);
+        assert!(
+            (c2[2] - c[2] * 0.5).abs() < 1e-6,
+            "boost must scale with shimmer_alpha: {c2:?} vs {c:?}"
+        );
+    }
 }

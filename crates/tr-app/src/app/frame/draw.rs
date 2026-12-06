@@ -901,12 +901,19 @@ impl App {
                         // `Main.shimmerDarken` (SceneState.UpdateShimmer ramps).
                         shimmer_darken: scene_state.shimmer_darken,
                         // `Main.liquidAlpha[13]` (TileLightScanner.cs:3160-3166):
-                        // the shimmer blue boost. NOTE: in the decompile NO writer
-                        // ever raises liquidAlpha[13] (the DrawWaters ramp skips
-                        // style 14, the capture loop only writes 0..=10) — the
-                        // C# arm is dead code; the port keeps the 0 feed (the
-                        // census deviation, ANALYSIS W4-e19 aether).
-                        shimmer_alpha: 0.0,
+                        // the deep-water shimmer blue boost. The earlier "NO
+                        // writer" census (W4-e19) was WRONG: `DrawWaters`' ramp
+                        // (`Main.cs:57476-57489`) runs `for (i = 0; i < 15; i++)`
+                        // and `IsLiquidStyleWater(13)` is true — only styles 1
+                        // (lava), 11 (honey) and 14 (shimmer) sit outside it — so
+                        // ocean style 13 raises `liquidAlpha[13]` by 0.2/frame to
+                        // 1.0 (`CalculateWaterStyle`'s ocean arm returns 13 at
+                        // `Main.cs:57424`, `case 4`). Feed the LIVE array (E1-N1).
+                        // The ramp lands lower in this same region, so the value
+                        // here is the PRE-ramp one — `Lighting.LightTiles`
+                        // (`Main.cs:62145`) also reads before `DrawWaters()`
+                        // (`:62300`), so the scan order matches the C#.
+                        shimmer_alpha: liquid_alpha[13],
                         // `Main.sundialCooldown`/`Main.moondialCooldown`
                         // (`Main.cs:2161`/`:2165`): the scanner and the glow pass
                         // mute the dial light while one ticks (0..=8, u8 on World).
