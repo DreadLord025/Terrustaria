@@ -336,6 +336,16 @@ The port (S1-A-3) follows the same mechanism вЂ” no position hash anywhere:
   re-frames with the stored values. Per-site `reset` flags follow each call site's C#
   counterpart (`SquareTileFrame` default true at place/kill tails, plain `TileFrame`
   default false at the door loops and `RangeFrame`).
+- **The non-solid `TileFrame` arm is cosmetic-only in the edit reframes** (`reframe_area`,
+  `section_tile_frame`, `frame_world`): before `TileFrameCosmetic` the C# `TileFrame` runs
+  `CheckOnTable1x1` (case 49), `CheckCactus` (80) and `CheckVines` (`TileID.Sets.IsVine`)
+  on the non-solid actives (`WorldGen.cs:81361-81378`); the port's square/section helpers
+  only re-frame via `frame_of_variant`. Those killing checks ride the full
+  `edit/kill.rs::square_tile_frame` on the break/growth cascade instead, so a placement
+  that strands a support-less cactus/vine/table resolves at the next neighbouring edit,
+  not at the placement tail - the same class of gap as the placement-cascade note below
+  ("Placement does not run the KillTile cascade", `:7058`). LOW: the affected cells are
+  rare and the actor is re-checked on any adjacent frame.
 - **The large-frame lookups** replace the variant per position exactly as the C#:
   tiles `tileLargeFrames` 1/2 (`WorldGen.cs:81719-81729`, override without re-storing
   вЂ” the roll stays in the field), walls `wallLargeFrames` 1 (phlebas) / 2 (lazure)
