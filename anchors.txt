@@ -3304,3 +3304,6 @@ crates/tr-app/src/ui/workshop_publish.rs|r.push_clip(l.list)|K9-3 - the workshop
 crates/tr-app/src/ui/resource_pack_info.rs|uistate::inner(l.list, [0.0, 0.0, 20.0, 0.0])|K9-3 - the pack-info description UIList clips to its padding-20 inner rect (UIList OverflowHidden)
 crates/tr-app/src/ui/resource_packs.rs|pub(crate) fn clamp_scrolls|K9-1r - the available/enabled pack-list scroll offsets clamp to content - view after PopulatePackList (UIScrollbar.ViewPosition setter)
 crates/tr-app/src/world_sim/editing.rs|pub(crate) fn hive_break_roll|C3-O2 - the Hive tile 225 break arm: 1/3 leaves full honey (liquid=255, no drop) else the Hive item 1124 + the 210/211 bee spawns (WorldGen.cs:65469-65492), on the break RNG stream; registry::tile_drop(225) refuses so the by_tile Hive Wand 1129 never leaks
+crates/tr-app/src/npc.rs|fn ai_070_bubble|I3-2 - the Detonating Bubble integrates its position every tick (noGravity+noTileCollide raw tail, NPC.cs:90494-90503)
+crates/tr-app/src/npc.rs|fn ai_055_creeper_family|I3-4 - the Creeper integrates its position every tick (noGravity+noTileCollide raw tail, NPC.cs:90494-90503)
+crates/tr-app/src/npc.rs|fn update_rng_style83_solo|aiStyle-83 solo arm restored after the dd56e879f merge-loss (83 => + update_rng_style83_solo + drain_style83_out)
