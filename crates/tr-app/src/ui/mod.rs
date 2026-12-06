@@ -125,6 +125,18 @@ pub(crate) fn in_rect(mouse: Vec2, rect: [f32; 4]) -> bool {
         && mouse.y < rect[1] + rect[3]
 }
 
+/// The XNA `Rectangle.Contains` variant with the source's int truncation:
+/// `UIElement.ContainsPoint` builds `_dimensions.ToRectangle()` and compares a
+/// `Point((int)MouseScreen.X, (int)MouseScreen.Y)` (`UIElement.cs:354-357`,
+/// `CalculatedStyle.cs:17`, `Main.cs:2745`). The plain [`in_rect`] float
+/// comparison drifts up to a pixel on fractional layout coordinates.
+pub(crate) fn in_rect_i32(mouse: Vec2, rect: [f32; 4]) -> bool {
+    let (mx, my) = (mouse.x.trunc() as i32, mouse.y.trunc() as i32);
+    let (x, y) = (rect[0].trunc() as i32, rect[1].trunc() as i32);
+    let (w, h) = (rect[2].trunc() as i32, rect[3].trunc() as i32);
+    mx >= x && mx < x + w && my >= y && my < y + h
+}
+
 /// The strict four-side variant of [`in_rect`] — open on every edge — the HSL
 /// colour rows' hit test (`Main.cs:51142` and the row twins: `mouseX > num53 -
 /// 4 && mouseX < num53 + Hue.Width() + 4 && ...`).
@@ -1246,8 +1258,10 @@ pub fn draw_hud(
     // `IngameOptions.Draw` is layer 11 and returns `false` (`Main.cs:46160-46173`),
     // so with the window open the later Settings-button layer (29) never draws
     // and `IngameOptions.Open` has already cleared `Main.playerInventory`.
+    // The C#'s gate includes the death screen (`:45527`: `... || dead`).
     if let Some((_settings, options)) = ingame_options {
-        if inventory_open && !options.open {
+        let dead = player.is_some_and(|p| p.dead);
+        if (inventory_open || dead) && !options.open {
             ingame_options::draw_settings_button(
                 r,
                 lookups,

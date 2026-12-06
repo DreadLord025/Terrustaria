@@ -186,6 +186,17 @@ impl App {
         // must not sit inside the in-game branch below — see
         // [`App::tick_pointer_clock`].
         self.tick_pointer_clock(dt);
+        // `UserInterface.Update`'s hover pass (`:190-212`): the element under
+        // the pointer is re-tested every frame, and the false→true edge plays
+        // `FadedMouseOver`'s sound 12. The `CursorMoved` arm keeps the cheap
+        // early path; this per-frame pass catches a layout change under a
+        // stationary pointer (wheel scroll, screen switch), which the C# sees.
+        if self.front.is_some() {
+            let hit = self.front_hit();
+            self.front_hover_tick(hit);
+        } else {
+            self.front_hover_hit = None;
+        }
         // `Main.cs:17048-17051`: the PVP/team-change lockout counts down once per
         // update, beside the UI-state tick (`UpdateAudio`/`ItemSlot.UpdateInterface`
         // neighbours) — not on the fixed world step.
@@ -226,8 +237,12 @@ impl App {
         // Settings button's position, its `exitScale` hover animation and the
         // `_settingsButtonIsPushedToSide` latch. Runs every frame the button is
         // visible (`playerInventory || ingameOptionsWindow || dead`) because the
-        // inventory's accessory column reads the latch.
-        if self.inventory_open || self.ingame_options.open {
+        // inventory's accessory column reads the latch. The C# draws it on the
+        // death screen too (`Main.cs:45527`'s `|| Main.LocalPlayer.dead`).
+        if self.inventory_open
+            || self.ingame_options.open
+            || self.player.as_ref().is_some_and(|p| p.dead)
+        {
             // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
             // (`Main.cs:62403` -> `DrawInterface`): the button layout and
             // hover read the logical interface screen/pointer, not the raw

@@ -729,6 +729,11 @@ pub fn card_hit(
     if id == select_hit::NEW {
         return (None, Some(CardAction::New)); // `NewCharacterClick` (`:108-114`)
     }
+    if id == select_hit::SCROLLBAR {
+        // The attached bar is its own target (`UIScrollbar.LeftMouseDown`,
+        // `UIScrollbar.cs:126-143`) — never a card action.
+        return (None, None);
+    }
     if id == select_hit::BACK {
         return (None, Some(CardAction::Back)); // `GoBackClick` (`:116-120`)
     }
@@ -808,7 +813,35 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
 
 /// The element under the pointer — `UIElement.GetElementAt` (`:324-352`).
 pub fn hit_element(l: &Layout, favorites: &[bool], mouse: Vec2) -> Option<u32> {
+    // The attached `UIScrollbar` is appended after the list (`Recalculate`,
+    // `UICharacterSelect.cs:92-106`), so its handle owns the hover identity
+    // and the `UIScrollbar.DrawSelf` sound-12 edge (`UIScrollbar.cs:113-120`).
+    if let Some(handle) = scrollbar_hit(l, favorites.len(), mouse) {
+        return Some(handle);
+    }
     super::framework::get_element_at(&elements(l, favorites), mouse)
+}
+
+/// The attached scrollbar handle's hit id (`select_hit::SCROLLBAR`) when the
+/// pointer is inside it — the C# `GetHandleRectangle().Contains((int)mouse)`
+/// (`UIScrollbar.cs:113-120`).
+pub fn scrollbar_hit(l: &Layout, cards: usize, mouse: Vec2) -> Option<u32> {
+    let content_h = list_content_height(cards);
+    if !scrollbar_attaches(l.list[3], content_h) {
+        return None;
+    }
+    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.scroll);
+    in_rect(mouse, handle).then_some(select_hit::SCROLLBAR)
+}
+
+/// The rect of the element `id` in the live hit table — the press-time
+/// `LastDown` rect the release's `ContainsPoint` compares
+/// (`UserInterface.cs:246`).
+pub fn element_rect(l: &Layout, favorites: &[bool], id: u32) -> Option<[f32; 4]> {
+    elements(l, favorites)
+        .into_iter()
+        .find(|e| e.id == id)
+        .map(|e| e.rect)
 }
 
 /// The flat form of [`card_hit`]: just the action, if any.

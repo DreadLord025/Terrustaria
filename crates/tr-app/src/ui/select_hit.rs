@@ -13,6 +13,9 @@
 pub const NEW: u32 = 1;
 /// The `Back` fat button (`:66-74`), appended just before New.
 pub const BACK: u32 = 2;
+/// The attached list scrollbar's handle (`UIScrollbar.cs:113-120`). It owns a
+/// hover identity but no card action.
+pub const SCROLLBAR: u32 = 0;
 /// The first card id; card `i`'s body and its four buttons occupy
 /// `CARD_BASE + i*PARTS .. CARD_BASE + i*PARTS + PARTS`.
 pub const CARD_BASE: u32 = 3;

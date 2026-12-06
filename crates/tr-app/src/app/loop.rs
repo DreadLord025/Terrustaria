@@ -1102,10 +1102,12 @@ impl ApplicationHandler for App {
                             }
                             // `UserInterface.HandleClick` (`:230-255`)'s front
                             // path: the machine owns the press/release →
-                            // click/`DoubleClick` edges. The existing single-click
-                            // dispatch keeps firing on the press, exactly as
-                            // before; Phase 2 feeds it the framework's hit id so
-                            // the double-click a card produces is real.
+                            // click/`DoubleClick` edges. The single-click
+                            // activation waits for the **release** `ClickEvent`
+                            // (the C# `ClickEvent` at `:243-250`, produced only
+                            // when `lastDown.ContainsPoint(MousePosition)`);
+                            // the double-click still fires on the press, where
+                            // the C# raises `DoubleClickEvent` (`:236-240`).
                             let now = self.anim_time as f64 * 1000.0;
                             // The element under the pointer — the framework's
                             // `GetElementAt` (`UIElement.cs:324-352`), the id
@@ -1132,17 +1134,45 @@ impl ApplicationHandler for App {
                                     }
                                 }
                                 if !self.pointer.clicks_disabled() {
-                                    self.pointer_event = self.pointer.press(
+                                    let rect = self.front_press_rect(hit);
+                                    self.pointer_event = self.pointer.press_at(
                                         now,
                                         crate::ui::pointer::PointerButton::Left,
                                         hit,
+                                        rect,
                                     );
                                 }
-                                self.handle_front_click();
+                                // The C# raises `MouseDown` **and**
+                                // `DoubleClick` on the second press
+                                // (`:234-240`): only the latter is a card
+                                // action, so dispatch it now.
+                                if self.pointer_event
+                                    == Some(crate::ui::pointer::PointerEvent::DoubleClick)
+                                {
+                                    self.handle_front_click();
+                                }
                             } else {
-                                self.pointer_event = self
-                                    .pointer
-                                    .release(now, crate::ui::pointer::PointerButton::Left, hit);
+                                // `lastDown.ContainsPoint(this.MousePosition)`
+                                // (`:246`) against the pressed element's
+                                // stored rect; `hit` is the legacy fallback.
+                                // A double press already dispatched on the
+                                // press, so its trailing `ClickEvent` (the C#
+                                // raises it on the same old element) must not
+                                // run the NEW screen's table.
+                                let double_press = self.pointer.last_press_also_down();
+                                let mouse = self.front_pointer();
+                                self.pointer_event = self.pointer.release_at(
+                                    now,
+                                    crate::ui::pointer::PointerButton::Left,
+                                    mouse,
+                                    hit,
+                                );
+                                if self.pointer_event
+                                    == Some(crate::ui::pointer::PointerEvent::Click)
+                                    && !double_press
+                                {
+                                    self.handle_front_click();
+                                }
                             }
                             return;
                         }
@@ -1943,6 +1973,12 @@ impl App {
     /// Returns `true` when the event was consumed (text/clipboard/backspace);
     /// Enter/Escape stay with the screen behaviour.
     fn front_keyboard_input(&mut self, event: &winit::event::KeyEvent) -> bool {
+        // `Main.cs:20016-20019` — `if (!FocusHelper.AllowInputProcessing)
+        // return oldString;` gates the whole edit pass (including the held
+        // Backspace machine); an unfocused window must not edit.
+        if !self.window_focused {
+            return false;
+        }
         if !matches!(&self.front, Some(crate::app::flow::FrontScreen::Keyboard(_))) {
             return false;
         }
@@ -2026,6 +2062,9 @@ impl App {
     /// held Backspace touches the string; every other key arrives through
     /// [`Self::front_keyboard_input`].
     fn front_keyboard_tick(&mut self) {
+        if !self.window_focused {
+            return;
+        }
         let held = self.physical_keys.contains(&KeyCode::Backspace);
         let old = match &self.front {
             Some(crate::app::flow::FrontScreen::Keyboard(session)) => {
@@ -2169,7 +2208,7 @@ impl App {
     /// sounding element (`FadedMouseOver`/`UIImageButton.MouseOver`); the card
     /// bodies are colour-only (`front_hit_sounds`) and stay silent. The old
     /// loop played a raw voice plus the single-voice pool on every hit.
-    fn front_hover_tick(&mut self, hit: Option<u32>) {
+    pub(crate) fn front_hover_tick(&mut self, hit: Option<u32>) {
         if hit != self.front_hover_hit {
             if hit.is_some_and(|h| self.front_hit_sounds(h)) {
                 self.audio.play_menu("Menu_Tick");
@@ -2426,25 +2465,6 @@ impl App {
                 // keys but the style row still runs after it; the port's
                 // press-edge `world_key` stands in for `releaseMapStyle`.
                 if !self.map.as_ref().is_some_and(|m| m.open) {
-                    self.audio.play("Menu_Tick");
-                    self.map_style += 1;
-                    if self.map_style > 2 {
-                        self.map_style = 0;
-                    }
-                }
-            }
-            _ if self.is_map_bound(crate::input_map::MapAction::Style, code) => {
-                // `Player.cs:24949-24965`: `Main.cMapStyle` (`Main.cs:67195`,
-                // default `Tab`) cycles `Main.mapStyle` 0 → 1 → 2 → 0 on the
-                // press edge (`releaseMapStyle`), with `PlaySound(12)` — but
-                // only in the NOT-fullscreen arm of the map-key block (the
-                // `else` of `if (Main.mapFullscreen)`, `:24898`/`:24909`).
-                // The C# release latch re-arms while held; winit's auto-repeat
-                // presses are filtered in `window_event` (`event.repeat`,
-                // K8/L3-3), so one physical Tab press cycles once — the
-                // `Full` row's toggle semantics.
-                if self.map.as_ref().is_none_or(|m| !m.open) {
-                    // `SoundEngine.PlaySound(12)` (`:24953`) — the port's cue.
                     self.audio.play("Menu_Tick");
                     self.map_style += 1;
                     if self.map_style > 2 {

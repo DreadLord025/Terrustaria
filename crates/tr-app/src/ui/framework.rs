@@ -27,7 +27,7 @@
 //! composite buttons, icon overlays — 50 sites under `GameContent/UI/`) are the
 //! ported screens' shapes, so the flag is a first-class field here.
 
-use super::in_rect;
+use super::in_rect_i32;
 
 /// One clickable rect with the identity the pointer machine compares
 /// (`UserInterface.InputPointerCache` holds element references; the port's ids are
@@ -112,10 +112,11 @@ impl Element {
         }
     }
 
-    /// `UIElement.ContainsPoint` (`:354-357`) — `Rectangle.Contains`, the
-    /// inclusive left/top and exclusive right/bottom edges `ui::in_rect` ports.
+    /// `UIElement.ContainsPoint` (`:354-357`) — the int-truncated
+    /// `Rectangle.Contains` (`_dimensions.ToRectangle()` + `(int)mouse`),
+    /// inclusive left/top and exclusive right/bottom edges.
     pub fn contains_point(&self, point: glam::Vec2) -> bool {
-        in_rect(point, self.rect)
+        in_rect_i32(point, self.rect)
     }
 
     /// Whether `GetElementAt` can reach this element at `point`: the element's
@@ -125,7 +126,7 @@ impl Element {
         self.contains_point(point)
             && self
                 .viewport
-                .is_none_or(|view| in_rect(point, view))
+                .is_none_or(|view| in_rect_i32(point, view))
     }
 }
 
@@ -266,6 +267,19 @@ mod tests {
         assert!(e.contains_point(Vec2::new(49.9, 79.9)));
         assert!(!e.contains_point(Vec2::new(50.0, 40.0)));
         assert!(!e.contains_point(Vec2::new(30.0, 80.0)));
+    }
+
+    /// `UIElement.ContainsPoint` is `_dimensions.ToRectangle().Contains(
+    /// Point((int)mouse))` (`UIElement.cs:354-357`, `CalculatedStyle.cs:17`):
+    /// every component truncates to int before the compare.
+    #[test]
+    fn w5_contains_point_truncates_the_rect_and_the_pointer() {
+        let e = Element::hit([10.2, 20.7, 40.4, 60.9], NEW);
+        // Rect becomes (10, 20, 40, 60) → 10..50 × 20..80; 49.9/79.9 → 49/79.
+        assert!(e.contains_point(Vec2::new(49.9, 79.9)));
+        assert!(!e.contains_point(Vec2::new(50.0, 30.0)));
+        // 9.9 truncates to 9, left of the truncated x=10.
+        assert!(!e.contains_point(Vec2::new(9.9, 30.0)));
     }
 
     #[test]

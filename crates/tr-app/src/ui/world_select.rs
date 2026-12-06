@@ -827,6 +827,9 @@ pub fn card_hit(
     if id == select_hit::BACK {
         return (None, Some(CardAction::Back)); // `GoBackClick` (`:118-122`)
     }
+    if id == select_hit::SCROLLBAR {
+        return (None, None);
+    }
     // The child→parent bubble (`UIElement.cs:444-447`): a click on one of the
     // card's buttons is raised on the button and then on its `UIWorldListItem`
     // panel, so the chain's last id is the card that owns the part.
@@ -903,7 +906,18 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
 
 /// The element under the pointer - `UIElement.GetElementAt` (`:324-352`).
 pub fn hit_element(l: &Layout, favorites: &[bool], mouse: Vec2) -> Option<u32> {
+    if let Some(handle) = super::char_select::scrollbar_hit(l, favorites.len(), mouse) {
+        return Some(handle);
+    }
     super::framework::get_element_at(&elements(l, favorites), mouse)
+}
+
+/// The rect of the element `id` in the live hit table (`UserInterface.cs:246`).
+pub fn element_rect(l: &Layout, favorites: &[bool], id: u32) -> Option<[f32; 4]> {
+    elements(l, favorites)
+        .into_iter()
+        .find(|e| e.id == id)
+        .map(|e| e.rect)
 }
 
 /// The flat form of [`card_hit`]: just the action, if any.

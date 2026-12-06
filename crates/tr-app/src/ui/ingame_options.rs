@@ -1243,12 +1243,14 @@ pub fn left_row_rect(screen: Vec2, lookups: &Lookups, i: usize, scale: f32) -> [
     let w = text::death_font_width(lookups, &label).unwrap_or(7.0 * label.chars().count() as f32)
         * scale;
     let h = text::death_line_height(lookups) * scale;
-    [
-        (a[0] - w * 0.5) as i32 as f32,
-        (a[1] + left_pitch() * (1 + i) as f32 - h * 0.5) as i32 as f32,
-        w as i32 as f32,
-        h as i32 as f32,
-    ]
+    // `IngameOptions.cs:1470`: every component is truncated separately —
+    // `(int)anchor.X - (int)vector.X / 2`, `(int)(offset.Y * (1 + i))`,
+    // `(int)vector.Y / 2`. Truncating the whole expression (the old port)
+    // shifted the hit box by a pixel on fractional anchors (low finding 6).
+    let (x, y) = (a[0] as i32, a[1] as i32);
+    let offset_y = (left_pitch() * (1 + i) as f32) as i32;
+    let (wi, hi) = (w as i32, h as i32);
+    [x as f32 - (wi / 2) as f32, (y + offset_y) as f32 - (hi / 2) as f32, wi as f32, hi as f32]
 }
 
 /// `vector6` (`:359-360`): the right column's label anchor.
@@ -1386,6 +1388,7 @@ pub fn right_row_rect(
     // own pitch. `DrawRightSide` measures the box at that same anchor
     // (`IngameOptions.cs:1492`).
     let a = right_row_anchor(screen, category, i);
+    let base_y = right_anchor(screen, category)[1];
     let row = &page(category)[i];
     let label = row_label(row, settings, display, lookups);
     let draw_scale = scale * row_draw_scale(category, i);
@@ -1394,12 +1397,13 @@ pub fn right_row_rect(
     // wrapped label's box is max-line-width x row-count.
     let (w, h) = crate::ui::text_wrap::measure_string(lookups.ui_font.as_ref(), &label);
     let (w, h) = (w * draw_scale, h * draw_scale);
-    [
-        (a[0] - w * 0.5) as i32 as f32,
-        (a[1] - h * 0.5) as i32 as f32,
-        w as i32 as f32,
-        h as i32 as f32,
-    ]
+    // `IngameOptions.cs:1492`: `(int)anchor.X - (int)vector.X / 2`,
+    // `(int)anchor.Y + (int)(offset.Y * (1 + i)) - (int)vector.Y / 2` — the
+    // base anchor and the per-row offset truncate separately.
+    let x = a[0] as i32;
+    let y = base_y as i32 + (right_pitch(category) * (1 + i) as f32) as i32;
+    let (wi, hi) = (w as i32, h as i32);
+    [x as f32 - (wi / 2) as f32, y as f32 - (hi / 2) as f32, wi as f32, hi as f32]
 }
 
 /// The per-row scale multiplier the C# passes to `DrawRightSide`: the zoom
@@ -2231,9 +2235,17 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     // (`IngameFancyUI.cs:56-60`): it owns every click, and its Back
     // (`GoBackClick`, `:937-941`) runs `IngameFancyUI.Close()`.
     if app.ingame_options.controls_open {
-        if crate::ui::manage_controls::click_screen(&mut app.ingame_options.controls, screen, mouse)
-            == Some(crate::ui::manage_controls::ControlsAction::Back)
-        {
+        let back = crate::ui::manage_controls::click_screen(
+            &mut app.ingame_options.controls,
+            screen,
+            mouse,
+        ) == Some(crate::ui::manage_controls::ControlsAction::Back);
+        // `SnapButtonClick`/`RadialButtonClick`'s sound 12
+        // (`UIManageControls.cs:744`/`:780`).
+        if app.ingame_options.controls.take_click_cue() {
+            app.audio.play_menu("Menu_Tick");
+        }
+        if back {
             app.ingame_options.close();
             // `IngameFancyUI`'s close cue (the legacy menu's Back `:50552`).
             app.audio.play_menu("Menu_Close");
@@ -2291,6 +2303,9 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     // gameMenu = true + `WorldGen.SaveAndQuit()` — the save
                     // and the return to the main menu (`WorldGen.cs:6664-6719`).
                     LeftAction::SaveAndExit => {
+                        // `IngameOptions.Close()` (`:89-100`) plays sound 11
+                        // before `WorldGen.SaveAndQuit()` (`:296-305`).
+                        app.audio.play_menu("Menu_Close");
                         app.ingame_options.close();
                         app.save_and_quit();
                     }
@@ -2313,9 +2328,38 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 } else {
                     color_bar_right_x(screen)
                 };
+                let cy = bar_center_y(screen, category, i);
+                // `IngameOptions.cs:1483-1502` (label) and `:427-434` (the
+                // wide band from the 2/3 mark to the track, ±10 px): both set
+                // `rightHover`, so a press plays 12 and latches `rightLock`.
+                // `notBar` (`:409-413` / `:430-433`) keeps the label/band from
+                // dragging the value.
+                let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
+                let label_hit = contains(
+                    mouse,
+                    right_row_rect(
+                        screen,
+                        &app.lookups,
+                        &app.settings,
+                        display,
+                        category,
+                        i,
+                        scale,
+                    ),
+                );
+                let band_hit = mouse.x > band_left
+                    && mouse.x < right_x - (sliders::BAR_W * BAR_SCALE) as i32 as f32 + 3.75
+                    && mouse.y > cy - 10.0
+                    && mouse.y <= cy + 10.0;
+                if label_hit || band_hit {
+                    app.audio.play_menu("Menu_Tick");
+                    app.ingame_options.right_lock = i as i32;
+                    app.ingame_options.not_bar = true;
+                    return true;
+                }
                 let (_rect, hit) = sliders::value_bar_rects_at(
                     right_x,
-                    bar_center_y(screen, category, i),
+                    cy,
                     BAR_SCALE,
                 );
                 if contains(mouse, hit) {

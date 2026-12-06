@@ -741,6 +741,21 @@ pub struct Layout {
 /// edits in the `NPCChatPanel` dialog instead (`IngameFancyUI.Draw`'s
 /// `GUIChatDraw`, `:212-215`), so the keyboard shows only its key layer.
 pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layout {
+    layout_with_widths(screen, show_gamepad_hints, context, 0.0, 0.0)
+}
+
+/// [`layout`] with the live `UITextPanel` string widths: `SetText`
+/// (`UITextPanel.cs:132-134`) sets `MinWidth = MeasureString * scale +
+/// PaddingL + PaddingR` from the starting textbox text and the label, so a
+/// long starting text grows the box above the fixed 516 px (`finding P3`).
+/// `textbox_text_w`/`label_text_w` are the unscaled `MeasureString` widths.
+pub fn layout_with_widths(
+    screen: Vec2,
+    show_gamepad_hints: bool,
+    context: Context,
+    textbox_text_w: f32,
+    label_text_w: f32,
+) -> Layout {
     // The visible outer layer (`:680-727`): the in-game sign/chest contexts
     // keep `outerLayer1` even without gamepad hints (the swap is menu-only).
     let grid = grid_visible(show_gamepad_hints, context);
@@ -807,7 +822,8 @@ pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layou
         Style::px(37.0),  // `:217`
         0.5,              // `this._textBox.HAlign = 0.5f` (`:213`)
         0.0,
-        24.0,                        // MinWidth of the empty text + padding (`UITextPanel.cs:133`)
+        // `UITextPanel.cs:133`: `MinWidth = MeasureString*scale + 12 + 12`.
+        (textbox_text_w * TEXTBOX_SCALE + 24.0).max(24.0),
         32.0 * TEXTBOX_SCALE + 24.0, // MinHeight (`UITextPanel.cs:134`)
         root[2],
         [0.0; 4],
@@ -822,7 +838,8 @@ pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layou
         Style::px(37.0),  // `:422`
         0.5,              // `HAlign = 0.5f` (`:410`)
         0.0,
-        0.0,                // MinWidth growth documented off (module header)
+        // `UIText`'s MinWidth: `MeasureString*0.75` (bare element, padding 0).
+        label_text_w * LABEL_SCALE,
         32.0 * LABEL_SCALE, // MinHeight, padding 0 (`UIText` is a bare `UIElement`)
         root[2],
         [0.0; 4],
@@ -2459,5 +2476,18 @@ mod tests {
         let released = InputKeys::default();
         state.get_input_text(&released, "", false);
         assert_eq!(state.text, "abcd");
+    }
+
+    /// `UITextPanel.SetText` (`UITextPanel.cs:132-134`): the textbox/label
+    /// `MinWidth` grows from the measured string + padding; a long starting
+    /// text must widen the box past the fixed 516 px.
+    #[test]
+    fn w5_text_panel_min_width_follows_the_starting_text() {
+        let plain = layout(SCREEN, false, Context::Text);
+        assert_eq!(plain.textbox[2], 516.0);
+        assert_eq!(plain.label[2], 516.0);
+        let grown = layout_with_widths(SCREEN, false, Context::Text, 2000.0, 2000.0);
+        assert!(grown.textbox[2] > 516.0, "the textbox grows to its text");
+        assert!(grown.label[2] > 516.0, "the label grows to its text");
     }
 }

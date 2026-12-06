@@ -3418,3 +3418,12 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/app/frame.rs|if self.inventory_open|W5-UI-FLOW2 - the Settings button refresh runs on the death screen too (Main.cs:45527 playerInventory || ingameOptionsWindow || dead)
+crates/tr-app/src/app/loop.rs|release_at(|W5-UI-FLOW2 - front single-click dispatches the released ClickEvent and tests lastDown's stored rect (UserInterface.cs:243-250)
+crates/tr-app/src/app/flow.rs|FrontScreen::CharSelect => FlowClick::CharBack,|W5-UI-FLOW2 - FancyExit Escape/Back on every IHaveBackButtonCommand front screen (UILinksInitializer.cs:2217-2252)
+crates/tr-app/src/app/flow.rs|let host_world_back = matches!(click, FlowClick::WorldBack) && self.menu_server|W5-UI-FLOW2 - WorldSelect Back lands on menuMode 12 after Host and Play (UIWorldSelect.cs:118-122)
+crates/tr-app/src/ui/panel.rs|let iy = rect[1] + 5.0|W5-UI-FLOW2 - UIScrollbar inner dimensions stay float until the final int truncation (UIScrollbar.cs:85-93)
+crates/tr-app/src/ui/ingame_options.rs|let offset_y = (left_pitch() * (1 + i) as f32) as i32|W5-UI-FLOW2 - IngameOptions row hit boxes truncate each C# component separately (IngameOptions.cs:1470,1492)
+crates/tr-app/src/ui/manage_controls.rs|fn draw_simple_button|W5-UI-FLOW2 - glyph/profile rows draw as UIKeybindingSimpleListItem (DrawSettings2Panel + ItemStack, UIKeybindingSimpleListItem.cs:21-39)
+crates/tr-app/src/menu/mod.rs|measured * 0.5 * (s + s * s)|W5-UI-FLOW2 - legacy centered menu rows keep the C# right-edge s-squared quirk and strict edges (Main.cs:51785)
+crates/tr-app/src/ui/framework.rs|in_rect_i32(point, self.rect)|W5-UI-FLOW2 - UIElement.ContainsPoint uses the truncated Rectangle.Contains of the C# (UIElement.cs:354-357)
