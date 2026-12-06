@@ -1735,7 +1735,7 @@ fn oasis_plant_water_check(world: &World, x: i32, y: i32, boost: bool) -> bool {
 /// `WorldGen.SeaOatWaterCheck(x, y)` (`WorldGen.cs:58253-58296`): the water
 /// sum with the beach band's widened 65/25 box and INVERTED verdict — inland
 /// needs ≥20 water units, the beach band needs <20 (the `flag` return).
-fn sea_oat_water_check(world: &World, x: i32, y: i32) -> bool {
+pub(crate) fn sea_oat_water_check(world: &World, x: i32, y: i32) -> bool {
     let (mut num, mut num2) = (45i32, 20i32);
     let num3 = 20u32;
     let beach = x <= BEACH_DISTANCE || x >= world.width - BEACH_DISTANCE;

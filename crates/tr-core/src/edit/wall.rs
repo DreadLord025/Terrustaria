@@ -3,6 +3,7 @@
 //! `edit.rs`; behaviour frozen (same revision bump, same `reframe_area` call).
 
 use super::{touch, SoundCue, WALL_UNBREAKABLE};
+use super::kill::{CellKillEvent, TileKill};
 use crate::framing;
 use crate::world::World;
 
@@ -488,6 +489,22 @@ pub enum WallBreak {
 /// arms (`Player.PickWall` `Player.cs:45949`/`:45957` calls this on every
 /// hammer tick, success or sub-100).
 pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBreak> {
+    let mut rng = super::kill::legacy_gen_rng(world);
+    kill_wall_with_drops(world, x, y, fail, &mut rng).map(|(outcome, _)| outcome)
+}
+
+/// [`kill_wall`] with the post-break drop record (ED-06/ED-07): the torches
+/// `CheckTorch` removes while re-framing (`WorldGen.cs:86178`) and, when the
+/// cell's tile is in `TileID.Sets.FramesOnKillWall`, the `TileFrame` re-check
+/// `WorldGen.cs:60404-60407` runs (signs/item frames die and drop). The app
+/// feeds the record through `break_drop_events`.
+pub fn kill_wall_with_drops(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    fail: bool,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Option<(WallBreak, TileKill)> {
     let t = *world.tile(x, y)?;
     if t.wall == 0 || t.wall == WALL_UNBREAKABLE {
         return None;
@@ -498,15 +515,34 @@ pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBr
         // `SquareWallFrame(i, j)` before returning; the wall keeps its id
         // but its 3x3 neighbourhood re-frames.
         framing::reframe_walls_area(world, x, y, 2, true);
-        return Some(WallBreak::Failed(t.wall));
+        return Some((WallBreak::Failed(t.wall), TileKill::default()));
     }
     let wall = t.wall;
     let i = world.index(x, y);
     world.tiles[i].wall = 0;
     world.tiles[i].set_wall_frame(0, 0);
     clear_wall_paint_and_coating(world, x, y);
-    after_wall_edit(world, x, y);
-    Some(WallBreak::Broken(wall))
+    let mut record = TileKill::default();
+    // `WorldGen.SquareWallFrame(i, j)` then `TileFrame(i, j)` for the cell.
+    // `after_wall_edit`'s `reframe_area` also runs `CheckTorch`; a torch whose
+    // support was the wall is removed there — record it so its item spawns.
+    for tk in after_wall_edit(world, x, y) {
+        record.cell_kills.push(CellKillEvent {
+            x: tk.x,
+            y: tk.y,
+            kind: tk.kind,
+            frame_x: tk.frame_x,
+            frame_y: tk.frame_y,
+        });
+    }
+    // `:60404-60407` — `if (TileID.Sets.FramesOnKillWall[tile.type]) TileFrame(i, j);`
+    if let Some(cur) = world.tile(x, y).copied() {
+        if cur.active() && crate::tiledata::SET_FRAMES_ON_KILL_WALL.has(cur.kind) {
+            let r = super::kill::square_tile_frame_record(world, x, y, rng);
+            super::kill::merge_cascade_record(&mut record, r);
+        }
+    }
+    Some((WallBreak::Broken(wall), record))
 }
 
 /// Removes the background wall at `(x, y)`. Returns the wall id.
@@ -576,9 +612,9 @@ pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u1
     Some(old)
 }
 
-fn after_wall_edit(world: &mut World, x: i32, y: i32) {
+fn after_wall_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
     touch(world, x, y);
-    framing::reframe_area(world, x, y, 2, true);
+    framing::reframe_area(world, x, y, 2, true)
 }
 
 #[cfg(test)]

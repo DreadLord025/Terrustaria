@@ -315,10 +315,70 @@ pub fn max_stack(id: u16) -> u32 {
 /// (`KillTile_GetItemDrops`, `WorldGen.cs:65211-65213`); record/interaction
 /// call sites pass 0 (tile 380 never dies through a `Check*` record — the
 /// inline merge block `WorldGen.cs:85296-85367` never kills it).
+/// `KillTile_GetItemDrops`'s `case 4` style table (`WorldGen.cs:65056-65114`):
+/// `num = frameY / 22`, the item that placed that torch style; the default
+/// `426 + num` covers the legacy styles. Used by [`tile_drop`] and the app's
+/// per-cell torch arm.
+pub fn torch_style_item(style: i32) -> u16 {
+    match style {
+        0 => 8,
+        8 => 523,
+        9 => 974,
+        10 => 1245,
+        11 => 1333,
+        12 => 2274,
+        13 => 3004,
+        14 => 3045,
+        15 => 3114,
+        16 => 4383,
+        17 => 4384,
+        18 => 4385,
+        19 => 4386,
+        20 => 4387,
+        21 => 4388,
+        22 => 5293,
+        23 => 5353,
+        _ => (426 + style).clamp(0, i32::from(u16::MAX)) as u16,
+    }
+}
+
 pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
     match tile {
         2 => Some(2),
         11 => Some(25),
+        // `WorldGen.cs:65056-65114` (`case 4`): the torch drops by its STYLE
+        // column (`num = frameY / 22`): style 0 → plain Torch 8, 8 → Cursed
+        // 523, 9 → Ichor 974, 10 → 1245, 11 → 1333, 12 → 2274, 13 → Coral
+        // 3004, 14 → 3045, 15 → 3114, 16-21 → Bone 4383 … Hallowed 4388,
+        // 22 → 5293, 23 → 5353, otherwise `426 + num`. Without this arm the
+        // `by_tile(4)` fallback dropped a plain Torch for EVERY biome/coloured
+        // torch (ED-01). The pot-loot `torch_drop` (`editing.rs:11297`) is a
+        // DIFFERENT table — do not reuse it.
+        4 => Some(torch_style_item(i32::from(frame_y) / 22)),
+        // ED-02: the grass tuft 3 and the jungle grass 73 do NOT drop their
+        // placing item (the Flower Packet Blue 4041 / 2134); their only drop
+        // is the `frameX == 144` Mushroom 5 (case 3) or the
+        // `KillTile_ShouldDropSeeds` 1/2 roll for the Grass Seeds 283
+        // (`WorldGen.cs:64991-65000` / `:65031-65036`), which needs RNG and
+        // the player's 281/986 inventory — resolved by the app's
+        // `cell_drops`. Refuse here so record/cascade paths passing frame 0
+        // never leak the packet.
+        3 | 73 => None,
+        // ED-03: the Living Wood 191 drops Wood 9 (`WorldGen.cs:64534-64536`)
+        // and the Living Mahogany 383 drops Rich Mahogany 620
+        // (`:64138-64140`) — the items that PLACE them are the Living Wood
+        // Wand 832 / Living Mahogany Wand 3360, which the `by_tile` fallback
+        // leaked (a free wand / infinite material exploit).
+        191 => Some(9),
+        383 => Some(620),
+        // ED-04: the grass-block family drops Dirt 2 — 23 Corrupt Grass
+        // (`:64618-64620`), 109 Hallowed Grass, 199 Crimson Grass, and the
+        // two Golf grasses 477/492 (`:64027-64031`); the Ash Grass 633 drops
+        // Ash Block 172 (`:64033-64035`). The `by_tile` fallback would leak
+        // the seeds (59/369/2171/…) or, for the unregistered golf kinds,
+        // drop nothing.
+        23 | 109 | 199 | 477 | 492 => Some(2),
+        633 => Some(172),
         // The world cactus 80 drops the Cactus item even though the item
         // places the CactusBlock 188, not 80 (`KillTile_GetItemDrops`,
         // `WorldGen.cs:64717-64720`: `case 80`/`case 188` both → 276) — the
@@ -1059,5 +1119,28 @@ mod tests {
         // The fixed kinds still resolve through the by-tile fallback.
         assert_eq!(object_drop(94, 0), Some(352));
         assert_eq!(object_drop(173, 0), Some(714));
+    }
+
+    /// ED-01/02/03/04 — the hand-written `tile_drop` override table.
+    #[test]
+    fn ed_drop_tables_override_the_by_tile_fallback() {
+        // ED-01 — the torch style column (`frameY / 22`).
+        assert_eq!(tile_drop(4, 0), Some(8), "style 0 = plain Torch");
+        assert_eq!(tile_drop(4, 22 * 13), Some(3004), "style 13 = Coral Torch");
+        assert_eq!(tile_drop(4, 22 * 8), Some(523), "style 8 = Cursed Torch");
+        assert_eq!(tile_drop(4, 22 * 20), Some(4387), "style 20 = Hallowed Torch");
+        assert_eq!(tile_drop(4, 22 * 22), Some(5293), "style 22 = 5293");
+        assert_eq!(tile_drop(4, 22 * 30), Some(426 + 30), "default 426 + num");
+        // ED-02 — grass tufts never leak the Flower Packet 4041 here.
+        assert_eq!(tile_drop(3, 0), None);
+        assert_eq!(tile_drop(73, 0), None);
+        // ED-03 — the Living Wood/Mahogany wands are not the drop.
+        assert_eq!(tile_drop(191, 0), Some(9));
+        assert_eq!(tile_drop(383, 0), Some(620));
+        // ED-04 — grass blocks drop Dirt, Ash Grass drops Ash Block.
+        for k in [23u16, 109, 199, 477, 492] {
+            assert_eq!(tile_drop(k, 0), Some(2), "kind {k} drops Dirt");
+        }
+        assert_eq!(tile_drop(633, 0), Some(172));
     }
 }

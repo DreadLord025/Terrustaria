@@ -67,7 +67,7 @@ mod seed_tails;
 mod settle_liquids;
 mod shimmer;
 mod skyblock;
-mod spider_gem_moss;
+pub(crate) mod spider_gem_moss;
 pub(crate) use spider_gem_moss::place_tight;
 pub mod starter_npcs;
 mod statues;

@@ -445,14 +445,14 @@ fn campfire_drop_item(style: i32) -> u16 {
 /// `WorldGen.AttemptFossilShattering` (`WorldGen.cs:63484-63515`): the
 /// desert fossil 404's 3×3 shatter — each neighbour fossil dies on a
 /// `genRand.Next(maxValue) == 0` roll (15, or 4 when unsupported / the
-/// above-centre cell on a real break). The kills are `noItem: true`; the
-/// `fossilBreak` re-entrancy flag is a pass-local here (the C# static
-/// guards the nested KillTile's own shatter — the port's `kill_tile`
-/// never re-enters this fn, so the flag is vacuous).
-fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_core::tile::Tile) {
-    if old.kind != 404 {
+/// above-centre cell on a real break). The kills are `noItem: true`.
+/// ED-05 wires it into `break_tile_inner`; the C# `fossilBreak` static guard
+/// becomes a thread-local so the nested `KillTile` cannot re-enter.
+pub(crate) fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_core::tile::Tile) {
+    if old.kind != 404 || FOSSIL_BREAK.with(|f| f.get()) {
         return;
     }
+    FOSSIL_BREAK.with(|f| f.set(true));
     for k in x - 1..=x + 1 {
         for l in y - 1..=y + 1 {
             let mut max_value = 15;
@@ -474,6 +474,13 @@ fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_core::tile:
             }
         }
     }
+    FOSSIL_BREAK.with(|f| f.set(false));
+}
+
+thread_local! {
+    /// `WorldGen.fossilBreak` (`WorldGen.cs:63486-63514`): the re-entrancy
+    /// guard around the nested fossil `KillTile` calls (ED-05).
+    static FOSSIL_BREAK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// `WorldGen.SolidTile(k, l + 1)` (`WorldGen.cs:70111-70131`) — the

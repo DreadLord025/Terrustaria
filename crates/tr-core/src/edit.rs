@@ -21,7 +21,8 @@ mod wall;
 // Player.cs:45924 gate actually reads, not the housing room-check subset).
 pub use wall::{
     break_wall, can_player_smash_wall, kill_wall, kill_wall_drop, kill_wall_sound,
-    near_friendly_wall, place_wall, replace_wall, wall_house, WallBreak, WALL_COUNT,
+    kill_wall_with_drops, near_friendly_wall, place_wall, replace_wall, wall_house, WallBreak,
+    WALL_COUNT,
 };
 mod hammer;
 pub use hammer::{
@@ -47,11 +48,11 @@ pub use replace::{
 mod kill;
 pub use kill::{
     actuation_square_frame, actuation_square_frame_legacy, can_kill_tile, check_alch,
-    check_lily_pad, item_drop_chests, kill_tile, kill_tile_legacy, kill_tile_sound,
-    kill_tile_with_chests, pot_break_sound, solid_tile,
+    check_lily_pad, check_tile_breakability, item_drop_chests, kill_tile, kill_tile_legacy,
+    kill_tile_sound, kill_tile_with_chests, pot_break_sound, solid_tile,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
-    BulbSummonEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent, SoundCue,
-    TileKill, TreeDropEvent,
+    BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent,
+    SoundCue, TileKill, TreeDropEvent,
 };
 mod shift;
 // W4-c42 batch 2 — the wired trapdoor/tall-gate shifts (`WorldGen.cs:51447-
@@ -1951,8 +1952,8 @@ pub fn solid_tile_no_attach(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-fn after_edit(world: &mut World, x: i32, y: i32) {
-    after_edit_with(world, x, y, true);
+fn after_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
+    after_edit_with(world, x, y, true)
 }
 
 /// [`after_edit`] with the C# `SquareTileFrame(i, j, resetFrame)` flag
@@ -1961,7 +1962,7 @@ fn after_edit(world: &mut World, x: i32, y: i32) {
 /// `SquareTileFrame(..., resetFrame: false)` (`Wiring.cs:3217`/`:3228`,
 /// `WorldGen.cs:59262`/`:59286`) - the centre tile/wall variant must be
 /// reused, not re-rolled. B3-13.
-fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) {
+fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
     world.recompute_column_surface(x);
     // `SquareTileFrame` (`WorldGen.cs:80185-80196`) is the TILE walk only;
     // `Framing.WallFrame` belongs to the separate `SquareWallFrame`
@@ -1969,7 +1970,7 @@ fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) {
     // behind the cell (the vine/seaweed/support arms keep the mini-cave
     // wall frame; `edit/wall.rs` calls `reframe_area` for its own wall
     // writes).
-    framing::reframe_tiles_area(world, x, y, 2, reset);
+    framing::reframe_tiles_area(world, x, y, 2, reset)
 }
 
 // Gate merge (i31 ⨉ i42): the i42 torch-flatten copies of

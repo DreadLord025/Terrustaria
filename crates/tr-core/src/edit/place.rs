@@ -170,7 +170,7 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     // attachment, and an unsupported torch is removed again (the caller then keeps the
     // item instead of consuming it). (The torch family routes above; this stays
     // for any other `SET_TORCHES` kind the table carries.)
-    let kept = !td::SET_TORCHES.has(num) || crate::torch::check_torch(world, x, y);
+    let kept = !td::SET_TORCHES.has(num) || crate::torch::check_torch(world, x, y).is_none();
     after_edit(world, x, y);
     kept
 }
@@ -548,7 +548,7 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     // unsupported torch (the gate above can pass on a wall the `CheckTorch`
     // 3x3 scan then judges differently — e.g. the edge-of-world early return)
     // is removed again and the caller keeps the item.
-    let kept = crate::torch::check_torch(world, x, y);
+    let kept = crate::torch::check_torch(world, x, y).is_none();
     after_edit(world, x, y);
     kept
 }

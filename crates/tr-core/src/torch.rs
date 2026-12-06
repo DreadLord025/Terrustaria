@@ -114,17 +114,33 @@ pub fn bottom_edge_can_be_attached_to(world: &World, x: i32, y: i32) -> bool {
         && !no_attach(t.kind)
 }
 
+/// A torch removed by [`check_torch`] because nothing supports it — the C#
+/// `WorldGen.KillTile(x, y)` at `WorldGen.cs:86178` runs the full kill
+/// (`KillTile_DropItems` `case 4`, `:65056-65114`). The callers fold this into
+/// the break's cascade record so the torch item still spawns (ED-06). The
+/// frames are the pre-kill cell's: `frame_y / 22` is the style the drop
+/// table reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TorchKill {
+    pub x: i32,
+    pub y: i32,
+    pub kind: u16,
+    pub frame_x: i16,
+    pub frame_y: i16,
+}
+
 /// `WorldGen.CheckTorch`: sets `frameX` from the attachment and kills the torch when
-/// nothing holds it. Returns `false` when the torch was removed.
-pub fn check_torch(world: &mut World, x: i32, y: i32) -> bool {
+/// nothing holds it. Returns `Some(kill)` when the torch was removed (the
+/// caller can spawn its item), `None` while the torch survives.
+pub fn check_torch(world: &mut World, x: i32, y: i32) -> Option<TorchKill> {
     let Some(tile) = world.tile(x, y).copied() else {
-        return false;
+        return None;
     };
     // The original returns early when any 3x3 neighbour is outside the world.
     for j in y - 1..=y + 1 {
         for i in x - 1..=x + 1 {
             if world.tile(i, j).is_none() {
-                return true;
+                return None;
             }
         }
     }
@@ -196,8 +212,16 @@ pub fn check_torch(world: &mut World, x: i32, y: i32) -> bool {
         num
     } else {
         // `WorldGen.KillTile(x, y)`: the torch drops and the cell keeps its wall.
+        // Report the kill so the caller feeds `KillTile_DropItems`'s `case 4`
+        // arm (ED-06); `remove_tile` alone lost the item.
         crate::edit::remove_tile(world, x, y);
-        return false;
+        return Some(TorchKill {
+            x,
+            y,
+            kind: tile.kind,
+            frame_x: tile.frame_x,
+            frame_y: tile.frame_y,
+        });
     };
 
     let idx = world.index(x, y);
@@ -208,7 +232,7 @@ pub fn check_torch(world: &mut World, x: i32, y: i32) -> bool {
     // torch arm `:59839`) and survives every re-frame. The pre-fix port
     // zeroed it here, erasing every coloured/biome torch's style on the
     // first re-frame.
-    true
+    None
 }
 
 #[cfg(test)]
@@ -244,7 +268,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 10, 11, 1); // dirt below
         torch(&mut w, 10, 10);
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 0);
     }
 
@@ -253,7 +277,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 9, 10, 1);
         torch(&mut w, 10, 10);
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 22);
     }
 
@@ -262,7 +286,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 11, 10, 1);
         torch(&mut w, 10, 10);
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 44);
     }
 
@@ -272,7 +296,7 @@ mod tests {
         torch(&mut w, 10, 10);
         let i = w.index(10, 10);
         w.tiles[i].wall = 2;
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 0);
     }
 
@@ -280,7 +304,7 @@ mod tests {
     fn unsupported_torch_is_removed() {
         let mut w = world();
         torch(&mut w, 10, 10);
-        assert!(!check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_some());
         assert!(!w.tile(10, 10).unwrap().active());
     }
 
@@ -291,7 +315,7 @@ mod tests {
         // 387 is solid and `tileNoAttach`, so it must not hold a side torch.
         put(&mut w, 9, 10, 387);
         torch(&mut w, 10, 10);
-        assert!(!check_torch(&mut w, 10, 10), "no-attach tiles never hold");
+        assert!(check_torch(&mut w, 10, 10).is_some(), "no-attach tiles never hold");
     }
 
     #[test]
@@ -299,7 +323,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 10, 11, 19); // platform
         torch(&mut w, 10, 10);
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 0);
     }
 
@@ -311,7 +335,7 @@ mod tests {
         let i = w.index(10, 11);
         w.tiles[i] = brick;
         torch(&mut w, 10, 10);
-        assert!(!check_torch(&mut w, 10, 10), "half bricks have no top edge");
+        assert!(check_torch(&mut w, 10, 10).is_some(), "half bricks have no top edge");
     }
 
     #[test]
@@ -321,7 +345,7 @@ mod tests {
         torch(&mut w, 10, 10);
         let i = w.index(10, 10);
         w.tiles[i].frame_x = 66;
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 66);
     }
 
@@ -336,7 +360,7 @@ mod tests {
         torch(&mut w, 10, 10);
         let i = w.index(10, 10);
         w.tiles[i].frame_y = 22 * 5; // a style-5 torch (e.g. the purple torch)
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(w.tile(10, 10).unwrap().frame_y, 22 * 5, "the style column survives");
         assert_eq!(frame_x(&w, 10, 10), 0, "the attachment frame still lands");
         // A side attachment changes frameX but keeps frameY too. The below
@@ -345,8 +369,24 @@ mod tests {
         let below = w.index(10, 11);
         w.tiles[below] = crate::tile::Tile::default();
         put(&mut w, 9, 10, 1);
-        assert!(check_torch(&mut w, 10, 10));
+        assert!(check_torch(&mut w, 10, 10).is_none());
         assert_eq!(frame_x(&w, 10, 10), 22);
         assert_eq!(w.tile(10, 10).unwrap().frame_y, 22 * 5);
+    }
+
+    #[test]
+    fn unsupported_torch_reports_the_kill_and_its_style() {
+        // ED-06: the removed torch's `WorldGen.KillTile(x, y)` drop reads the
+        // pre-kill `frameY / 22` style (`:65056-65114`); the reporter must
+        // carry it so the app can spawn the right item.
+        let mut w = world();
+        torch(&mut w, 10, 10);
+        let i = w.index(10, 10);
+        w.tiles[i].frame_y = 22 * 8; // Cursed Torch style → item 523
+        let kill = check_torch(&mut w, 10, 10).expect("the torch is removed");
+        assert_eq!((kill.x, kill.y), (10, 10));
+        assert_eq!(kill.kind, 4);
+        assert_eq!(kill.frame_y, 22 * 8);
+        assert!(!w.tile(10, 10).unwrap().active());
     }
 }

@@ -8431,7 +8431,13 @@ pub(crate) fn break_wall(app: &mut App, tx: i32, ty: i32) {
     // W4-c15 — the full `KillWall` entry: the sound table plays on the
     // progression-fail arm too (`WorldGen.cs:60385` precedes the fail return
     // `:60395`); only the success arm drops and replicates.
-    let Some(outcome) = edit::kill_wall(&mut app.world, tx, ty, false) else {
+    // ED-06/ED-07 — the returned record carries the torches `CheckTorch`
+    // removed while re-framing and the `FramesOnKillWall` tile re-check
+    // (`:60404-60407`: signs/item frames die and drop).
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let Some((outcome, reframe)) =
+        edit::kill_wall_with_drops(&mut app.world, tx, ty, false, rng)
+    else {
         return;
     };
     let wall = match outcome {
@@ -8481,6 +8487,17 @@ pub(crate) fn break_wall(app: &mut App, tx: i32, ty: i32) {
         // stream.
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         spawn_item_drop(&mut app.items, rng, id, 1, tx, ty);
+    }
+    // ED-06/ED-07 — the frame-important re-check's drops (the removed torch
+    // item, the killed sign/item-frame object drops and any cascade cells).
+    let ctx = drop_ctx(app);
+    let (reframe_drops, _portals) = {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        break_drop_events(&reframe, &app.world, None, false, 0, rng, &ctx)
+    };
+    for (id, count, px, py) in reframe_drops {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        super::items::spawn_item_drop_px(&mut app.items, rng, id, count, Vec2::new(px, py));
     }
     app.request_edit(tx, ty, 2, 0);
     app.world_key = None;
@@ -9217,14 +9234,207 @@ pub(crate) fn break_tile_no_item(app: &mut App, tx: i32, ty: i32) {
     break_tile_inner(app, tx, ty, true);
 }
 
+/// `WorldGen.KillTile_DropBait` (`WorldGen.cs:66263-66425`, ED-10): the critter
+/// spawns of the broken grass/pile kinds, on the SAME `Main.rand` stream and
+/// BEFORE `KillTile_DropItems` (`:63862` precedes `:63863`). Sub-arms not
+/// modelled in the port (documented): the flower-boots ×10000 multiplier (no
+/// accessory state), the graveyard 606 swap, and 637's 653/654 pair (no
+/// `NpcKind` rows). The NPC caps are the C# `CountNPCS` checks.
+fn kill_tile_drop_bait(app: &mut App, hit: &HitCell) {
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let kind = hit.kind;
+    let frame_x = i32::from(hit.frame_x);
+    let frame_y = i32::from(hit.frame_y);
+    let mut num = 0i32; // 357 Worm
+    let mut num2 = 0i32; // 377 Grasshopper
+    let mut num3 = 0i32; // item 5574
+    let mut num4 = 0i32; // 485/486/487 grubs
+    match kind {
+        3 => {
+            num = 400;
+            num2 = 100;
+        }
+        73 => {
+            if frame_x < 108 {
+                num3 = 1000;
+            }
+            num = 200;
+            num2 = 50;
+        }
+        61 => num4 = 80,
+        74 => num4 = 40,
+        62 => num4 = 250,
+        233 => num4 = 10,
+        185 => {
+            if (frame_y == 0 && frame_x < 214)
+                || (frame_y == 18 && (frame_x < 214 || frame_x >= 1368))
+            {
+                num = 6;
+            }
+        }
+        186 => {
+            if (378..=700).contains(&frame_x) {
+                num = 6;
+            }
+        }
+        187 => {
+            if (756..=916).contains(&frame_x) || frame_x <= 322 {
+                num = 6;
+            }
+        }
+        // 637's 653/654 pair is not modelled (no `NpcKind` rows).
+        _ => {}
+    }
+    let luck = app.player.as_ref().map_or(0.0, |p| p.luck());
+    // `:66361-66374` — the Worm (or GoldWorm on the roll).
+    if num > 0
+        && app.npcs.iter().filter(|n| n.kind == NpcKind::Worm).count() < 5
+        && rng.next_range(0, num) == 0
+    {
+        let mut kind = NpcKind::Worm;
+        if tr_core::loot::roll_luck(&mut *rng, luck, 400) == 0 {
+            kind = NpcKind::GoldWorm;
+        }
+        spawn_critter(&mut app.npcs, &app.player, kind, hit, &mut *rng);
+    }
+    // `:66379-66391` — the Grasshopper.
+    if num2 > 0
+        && app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Grasshopper)
+            .count()
+            < 5
+        && rng.next_range(0, num2) == 0
+    {
+        let mut kind = NpcKind::Grasshopper;
+        if tr_core::loot::roll_luck(&mut *rng, luck, 400) == 0 {
+            kind = NpcKind::GoldGrasshopper;
+        }
+        spawn_critter(&mut app.npcs, &app.player, kind, hit, &mut *rng);
+    }
+    // `:66375-66378` — the 5574 item on the `num3` roll.
+    if num3 > 0 && rng.next_range(0, num3) == 0 {
+        let (px, py) = (hit.x as f32 * TILE_PX, hit.y as f32 * TILE_PX);
+        super::items::spawn_item_drop_px(&mut app.items, &mut *rng, 5574, 1, Vec2::new(px, py));
+    }
+    // `:66393-66409` — the Grubby/Sluggy/Buggy.
+    let grubs = app
+        .npcs
+        .iter()
+        .filter(|n| matches!(n.kind, NpcKind::Grubby | NpcKind::Sluggy | NpcKind::Buggy))
+        .count();
+    if num4 > 0 && grubs < 8 && rng.next_range(0, (num4 as f32 * 1.25) as i32) == 0 {
+        let mut kind = NpcKind::Grubby;
+        if rng.next_range(0, 4) == 0 {
+            kind = NpcKind::Sluggy;
+        }
+        if rng.next_range(0, 12) == 0 {
+            kind = NpcKind::Buggy;
+        }
+        spawn_critter(&mut app.npcs, &app.player, kind, hit, &mut *rng);
+    }
+}
+
+/// The shared `NPC.NewNPC(…, i*16+10, j*16, type)` + `TargetClosest` + the two
+/// velocity draws (`WorldGen.cs:66368-66372`), approximated on the port's
+/// single player.
+fn spawn_critter(
+    npcs: &mut Vec<Npc>,
+    player: &Option<Player>,
+    kind: NpcKind,
+    hit: &HitCell,
+    rng: &mut UnifiedRandom,
+) {
+    let sx = hit.x as f32 * TILE_PX + 10.0;
+    let sy = hit.y as f32 * TILE_PX;
+    let mut npc = Npc::new(kind, sx, sy, 1, 0.0);
+    if let Some(p) = player.as_ref() {
+        npc.facing = if p.center().0 >= sx { 1 } else { -1 };
+    }
+    npc.vy = rng.next_range(-50, -21) as f32 * 0.1;
+    npc.vx = rng.next_range(0, 26) as f32 * 0.1 * -(npc.facing as f32);
+    npc.facing *= -1;
+    npc.net_update = true;
+    npcs.push(npc);
+}
+
+/// `KillTile`'s `fail` tick (`WorldGen.cs:63709-63736`): the breakability
+/// gate answered `1`, so the tile is NOT removed — the pick's sound/dust run,
+/// the grass/brick family converts to its base block (`:63715-63734`), then
+/// `SquareTileFrame` re-frames (`:63735`). This is the vanilla feedback the
+/// port silently dropped (ED-11).
+fn break_tile_fail(
+    app: &mut App,
+    tx: i32,
+    ty: i32,
+    hit: Option<HitCell>,
+    dust_tile: Option<tr_core::tile::Tile>,
+) {
+    // `KillTile_PlaySounds(i, j, fail: true, tileCache)` (`:63558`).
+    if let Some(hit) = &hit {
+        let sounds = edit::kill_tile_sound(hit.kind, hit.frame_x, true);
+        let (px, py) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
+        for cue in [sounds.primary, sounds.extra, sounds.shatter]
+            .into_iter()
+            .flatten()
+        {
+            app.audio.play_kill_cue(
+                cue,
+                px,
+                py,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+    }
+    // `KillTile_GetTileDustAmount(fail: true, tile)` — the 3-dust fail burst
+    // (`:63699-63703`, amount read from the fail flag).
+    if let Some(t) = &dust_tile {
+        let ctx = app.spawn_ctx();
+        let mut gen_rng = app.world.frame_rng.clone();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        crate::world_dust_tile::tile_break_burst(
+            rng,
+            &mut gen_rng,
+            app.disco,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+            tx,
+            ty,
+            t,
+            true,
+        );
+        app.world.frame_rng = gen_rng;
+    }
+    // `:63715-63734` — the fail-tick type conversions.
+    if let Some(cell) = app.world.tile_mut(tx, ty) {
+        let k = cell.kind;
+        if matches!(k, 2 | 23 | 109 | 199 | 477 | 492) {
+            cell.kind = 0;
+        } else if k == 633 {
+            cell.kind = 57;
+        } else if matches!(k, 60 | 661 | 662 | 70) {
+            cell.kind = 59;
+        } else if td::TILE_MOSS.has(k) {
+            cell.kind = 1;
+        } else if td::SET_TILE_MOSS_BRICK.has(k) {
+            cell.kind = 38;
+        }
+    }
+    // `:63735` — `WorldGen.SquareTileFrame(i, j)`.
+    let _ = tr_core::framing::reframe_area(&mut app.world, tx, ty, 1, true);
+    app.world_key = None;
+}
+
 fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
-    // The three `CanKillTile` refusals (`WorldGen.cs:62219-62326`) gate
-    // every break source — the C# `KillTile` entry duplicates them through
-    // `CheckTileBreakability` (the 1/2 flavours, `:63537-63545`) and
-    // `Chest.DestroyChest` (:63695). Vanilla answers the pick with the fail
-    // tick's sound/dust instead of the break; the port has no per-tick
-    // path, so the refusal is silent.
-    if !edit::can_kill_tile(&app.world, tx, ty, chest_holds_items(app)) {
+    // ED-11 — the real `KillTile` gate is `CheckTileBreakability`
+    // (`WorldGen.cs:62377-62461`, called at `:63537-63545`), NOT
+    // `CanKillTile` (that stays the pick's damage decision, `:62219-62326`).
+    // `2` = silent refusal; `1` = the fail tick (sound/dust, no break, and
+    // the grass/brick type conversions `:63715-63734`).
+    let breakability = edit::check_tile_breakability(&app.world, tx, ty);
+    if breakability == 2 {
         return;
     }
     // The destroyed tile's kind feeds `AchievementsHelper.NotifyTileDestroyed`
@@ -9257,6 +9467,10 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // scans below it). The clear happens in the drop half.
     let dust_tile = app.world.tile(tx, ty).filter(|t| t.active()).copied();
     app.queue_map_ring(tx, ty);
+    if breakability == 1 {
+        break_tile_fail(app, tx, ty, hit, dust_tile);
+        return;
+    }
     // W4-c42 final (§8.4 re-audit find): the C# `DestroyPlate` runs inside
     // `KillTile_GetItemDrops` (`WorldGen.cs:65327`) at `:63863` — BEFORE
     // the tile clear at `:63885` — so the release poke sees the LIVE
@@ -9292,9 +9506,16 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             holds,
         )
     };
-    let Some(kill) = kill else {
+    let Some(mut kill) = kill else {
         return;
     };
+    // The C# `noItem` gate (`WorldGen.cs:63860`) suppresses only THIS cell's
+    // `KillTile_DropItems`; nested/object drops still spawn. Map it onto the
+    // hit-cell drop flag so `break_drop_events` skips the per-cell arm while
+    // keeping the cascade/object records.
+    if no_item {
+        kill.suppress_cell_drop = true;
+    }
     // `AchievementsHelper.NotifyTileDestroyed` + the CustomInt "Pick" counter
     // (BULLDOZER) — after the clear in C# (`:63881-63884`), so a survived TE
     // break (the cell still stands) fires neither.
@@ -9411,6 +9632,16 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             app.world.frame_rng = gen_rng;
         }
     }
+    // ED-05 — `WorldGen.AttemptFossilShattering(i, j, tile, fail: false)`
+    // runs on EVERY real break after the dust loop and before the fail
+    // branch / drop pass (`WorldGen.cs:63708`). The pre-kill `dust_tile`
+    // carries the fossil 404 kind. The helper is re-entrancy-guarded (the
+    // C# `fossilBreak` static).
+    if !kill.survived {
+        if let Some(t) = &dust_tile {
+            block_swap::attempt_fossil_shattering(app, tx, ty, t);
+        }
+    }
     // W4-c14 - the `Check*` routines' own tail sounds (`CheckOrb`
     // `WorldGen.cs:54335-54342`: the crimson Heart's killed 4 / the Shatter
     // 13; `Check2x1`'s piggy arm `:47235`: Shatter 13), at the checked cell
@@ -9458,6 +9689,15 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         .map(|d| i32::from(d.axe))
         .unwrap_or(0);
     let ctx = drop_ctx(app);
+    // ED-10 — `KillTile_DropBait` runs BEFORE `KillTile_DropItems`
+    // (`WorldGen.cs:63862` precedes `:63863`), consuming the same
+    // `UpdatePlayers` stream. The `noItem` gate above suppresses the whole
+    // drop pass, so the bait is gated the same way.
+    if !kill.survived && !kill.suppress_cell_drop && !no_item {
+        if let Some(hit) = &hit {
+            kill_tile_drop_bait(app, hit);
+        }
+    }
     // C3-O2 — `case 225` (`WorldGen.cs:65469-65492`): the Hive's conditional
     // arm (1/3 full-honey, else the Hive 1124 + the 210/211 bee spawns). The
     // rolls ride the same `UpdatePlayers` stream the break's `Main.rand`
@@ -9510,10 +9750,10 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // `noItem` gates only the hit cell's `KillTile_DropItems` (`:63860`); the
     // TE arms' `DropItem` (`:63655-63690`) is NOT gated, so a survived break's
     // contained item always spawns even on a `no_item` call.
-    for (id, count, x, y) in drops
-        .into_iter()
-        .filter(|_| !no_item || kill.survived)
-    {
+    // The noItem suppression is applied per lane above (`kill.suppress_cell_drop`
+    // gates only the hit cell; the core's nested `KillTile` calls emit their
+    // own drops), so every event returned here spawns.
+    for (id, count, x, y) in drops {
         // The tile-break drops draw the same `UpdatePlayers` stream the
         // break rolls used (`Main.rand` = the active swap, `Main.cs:17754`).
         // No per-drop cue: the C# plays the break sound once, from
@@ -9804,6 +10044,11 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
     // (`spawn_drops == false`) resolves nothing — the loot arrives as `21`.
     if spawn_drops {
         let ctx = drop_ctx(app);
+        // ED-10 — the replicated break runs the same bait pass
+        // (`WorldGen.cs:63862`) on the bare global stream.
+        if !no_item {
+            kill_tile_drop_bait(app, &hit);
+        }
         // C3-O2 — `case 225` (`WorldGen.cs:65469-65492`): the replicated break
         // runs the same conditional Hive arm. The message reader is outside
         // every `SwapRandom`, so the rolls ride the bare global stream, the
@@ -9945,6 +10190,11 @@ pub(crate) struct DropCtx {
     /// No player (headless shots) reads full life + 0 torches.
     pub player_hurt: bool,
     pub torches: i32,
+    /// `Player.HasItem(281)` / `HasItem(986)` — the gate inside
+    /// `KillTile_ShouldDropSeeds` (`WorldGen.cs:66176-66187`, ED-02). Both are
+    /// folded: when the player lacks 281 the C# answers `HasItem(986)`, which
+    /// is exactly `281 || 986`.
+    pub seeds_owned: bool,
     /// `Player.GetClosestRollLuck(i, j, range)`'s luck input
     /// (`Player.cs:18236-18239` → the closest player's `luck`) — the Coin
     /// Portal roll (`WorldGen.cs:57176`, W4-f32). No player reads 0.
@@ -10087,6 +10337,10 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
             .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM),
         player_hurt,
         torches,
+        seeds_owned: app
+            .inventory
+            .iter()
+            .any(|slot| slot.count > 0 && matches!(slot.kind, 281 | 986)),
         // `Player.GetClosestRollLuck`'s luck (`Player.cs:18236-18239`) —
         // the Coin Portal roll's input (W4-f32).
         luck: app.player.as_ref().map_or(0.0, |p| p.luck()),
@@ -10265,6 +10519,25 @@ pub(crate) fn break_drop_events(
                 let (px, py) = cell_px(x, y);
                 events.push((id, count, px, py));
             }
+        }
+    }
+    // ED-09 — every nested `KillTile` cell's own `KillTile_DropItems`
+    // (`WorldGen.cs:63860-63864`): the core records the pre-kill kind/frames
+    // (`CellKillEvent`), the app resolves the exact per-cell table. Also
+    // carries the torches `CheckTorch` removed while re-framing (ED-06), so
+    // their `case 4` item still spawns. These drops are NOT `noItem`-gated —
+    // the C# nested `KillTile` calls use the default `noItem: false`.
+    for cell in &kill.cell_kills {
+        let h = HitCell {
+            x: cell.x,
+            y: cell.y,
+            kind: cell.kind,
+            frame_x: cell.frame_x,
+            frame_y: cell.frame_y,
+        };
+        for (id, count, x, y) in cell_drops(&h, staff_of_regrowth, main_rng, ctx) {
+            let (px, py) = cell_px(x, y);
+            events.push((id, count, px, py));
         }
     }
     // The cascade's `Check*` records: the check's own `Item.NewItem` (the
@@ -10748,6 +11021,87 @@ fn cell_drops(
         // RNG stream, and the `by_tile` fallback is refused in
         // `registry::tile_drop(225)` (it would leak the Hive Wand 1129).
         225 => Vec::new(),
+        // ED-02 — `case 3` (`WorldGen.cs:64991-65000`) and `case 73`
+        // (`:65031-65036`): the grass tufts. `frameX == 144` is the Mushroom 5
+        // variant; otherwise `KillTile_ShouldDropSeeds` rolls `Main.rand.Next(2)`
+        // and, on 0, drops the Grass Seeds 283 only when the player holds 281
+        // or 986. `registry::tile_drop` refuses these kinds so the
+        // record/cascade paths never leak the Flower Packet 4041.
+        3 => {
+            if i32::from(hit.frame_x) == 144 {
+                vec![(5, 1)]
+            } else if should_drop_seeds(main_rng, ctx.seeds_owned) {
+                vec![(283, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        73 => {
+            if should_drop_seeds(main_rng, ctx.seeds_owned) {
+                vec![(283, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        // ED-09 — the remaining `KillTile_GetItemDrops` plant arms that the
+        // cascade can now reach (nested `KillTile`): 24/110/201's frame
+        // variants, 637's 1/100 Ash Grass Seeds, 703's frame column, 71's
+        // mushroom roll and the shared 61/74 forest-plant chain.
+        24 => {
+            if i32::from(hit.frame_x) == 144 {
+                vec![(60, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        110 => {
+            if i32::from(hit.frame_x) == 144 {
+                vec![(5, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        201 => {
+            if i32::from(hit.frame_x) == 270 {
+                vec![(2887, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        637 => {
+            if main_rng.next_range(0, 100) == 0 {
+                vec![(5214, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        703 => match i32::from(hit.frame_x) / 18 {
+            6 | 7 => vec![(208, 1)],
+            8 => vec![(331, 1)],
+            9 => vec![(223, 1)],
+            _ => vec![(195, 1)],
+        },
+        71 => mushroom_tree_drops(main_rng)
+            .into_iter()
+            .map(|(id, count)| (id, count as i32))
+            .collect(),
+        61 | 74 => {
+            let fx = i32::from(hit.frame_x);
+            if hit.kind == 61 && fx == 144 {
+                vec![(331, main_rng.next_range(2, 4))]
+            } else if hit.kind == 61 && fx == 162 {
+                vec![(223, 1)]
+            } else if hit.kind == 61
+                && (108..=126).contains(&fx)
+                && main_rng.next_range(0, 20) == 0
+            {
+                vec![(208, 1)]
+            } else if main_rng.next_range(0, 100) == 0 {
+                vec![(195, 1)]
+            } else {
+                Vec::new()
+            }
+        }
         83 | 84 => herb_drops(
             hit.kind,
             i32::from(hit.frame_x) / 18,
@@ -10924,6 +11278,14 @@ fn is_harvestable_herb_with_seed(kind: u16, style: i32, y: i32, ctx: &DropCtx) -
 /// (6 → 2357) drop `1..6` with the staff, else `1..4` when
 /// `IsHarvestableHerbWithSeed`, else never. All rolls are `Main.rand`
 /// (`Main.cs` drops carry no `genRand` rolls) — the `UpdatePlayers` stream.
+/// `WorldGen.KillTile_ShouldDropSeeds` (`WorldGen.cs:66176-66187`, ED-02):
+/// `Main.rand.Next(2) == 0` and the player holds 281 or 986 (`seeds_owned`
+/// folds the C# `!HasItem(281) ? HasItem(986) : true`). The draw is consumed
+/// even when it misses.
+fn should_drop_seeds(rng: &mut UnifiedRandom, seeds_owned: bool) -> bool {
+    rng.next_range(0, 2) == 0 && seeds_owned
+}
+
 fn herb_drops(
     kind: u16,
     style: i32,
@@ -16146,6 +16508,41 @@ mod tests {
             prefix: 0,
         }
     }
+    // ED-09 — a cascade-killed cell resolves its own `KillTile_DropItems`
+    // through the recorded pre-kill kind/frames.
+    #[test]
+    fn ed_09_cascaded_cell_drops_resolve_through_cell_kills() {
+        let kill = edit::TileKill {
+            cell_kills: vec![edit::CellKillEvent {
+                x: 3,
+                y: 4,
+                kind: 23, // corrupt grass → Dirt 2 (ED-04)
+                frame_x: 0,
+                frame_y: 0,
+            }],
+            ..Default::default()
+        };
+        let (drops, _) = drop_events(&kill, None);
+        assert_eq!(drops, vec![(2, 1, 48.0, 64.0)]);
+    }
+
+    // ED-01/ED-06 — a torch removed by the re-frame resolves its style item.
+    #[test]
+    fn ed_06_torch_cell_kill_reads_the_style_column() {
+        let kill = edit::TileKill {
+            cell_kills: vec![edit::CellKillEvent {
+                x: 1,
+                y: 2,
+                kind: 4,
+                frame_x: 0,
+                frame_y: 22 * 8, // Cursed Torch → 523
+            }],
+            ..Default::default()
+        };
+        let (drops, _) = drop_events(&kill, None);
+        assert_eq!(drops, vec![(523, 1, 16.0, 32.0)]);
+    }
+
     /// The App-free [`break_drop_events`] harness for the record tests: a
     /// `Default` ctx (the record paths never read it) and a fixed stream.
     fn drop_events(

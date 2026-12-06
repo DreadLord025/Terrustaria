@@ -1728,8 +1728,8 @@ pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
 /// with the stored variants (the `TileFrame`/`WallFrame` calls at `:80180-80208`
 /// default to `resetFrame: false`). The square stays a radius-clamped superset
 /// of the C# 3×3 ring (the documented deviation in `docs/ANALYSIS.md`).
-pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
-    reframe_area_inner(world, cx, cy, radius, reset, true, true);
+pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
+    reframe_area_inner(world, cx, cy, radius, reset, true, true)
 }
 
 /// The `WorldGen.SquareTileFrame`-only half (`:80185-80196`): it walks
@@ -1739,16 +1739,16 @@ pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: boo
 /// where the C# path is a bare `SquareTileFrame` (tile edits, growth arms);
 /// [`reframe_area`] stays the combined tile+wall helper the wall-edit
 /// callers (`edit/wall.rs`) use for `SquareWallFrame`.
-pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
-    reframe_area_inner(world, cx, cy, radius, reset, true, false);
+pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
+    reframe_area_inner(world, cx, cy, radius, reset, true, false)
 }
 
 /// The `WorldGen.SquareWallFrame`-only half (`:80198-80209`): it walks
 /// `Framing.WallFrame` nine times and NEVER frames the tiles — the wall
 /// edit/refusal tails of `WorldGen.KillWall` use it (`:60396` success,
 /// `:60397` fail). B3-14: the failed hammer tick still reframes the wall.
-pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
-    reframe_area_inner(world, cx, cy, radius, reset, false, true);
+pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
+    reframe_area_inner(world, cx, cy, radius, reset, false, true)
 }
 
 /// `WorldGen.TileFrame`'s five-tile edge guard (`WorldGen.cs:81330`): no
@@ -1778,7 +1778,7 @@ fn reframe_area_inner(
     reset: bool,
     with_tiles: bool,
     with_walls: bool,
-) {
+) -> Vec<crate::torch::TorchKill> {
     let r = radius.clamp(1, 4);
     let important = world.frame_important.clone();
     let mut tiles = Vec::new();
@@ -1861,9 +1861,13 @@ fn reframe_area_inner(
     }
     // `WorldGen.TileFrame` re-runs `CheckTorch` for the torches it touches: the frame
     // follows the attachment and a torch whose support is gone is removed.
+    let mut torch_kills = Vec::new();
     for (x, y) in torches {
-        crate::torch::check_torch(world, x, y);
+        if let Some(kill) = crate::torch::check_torch(world, x, y) {
+            torch_kills.push(kill);
+        }
     }
+    torch_kills
 }
 
 /// `WorldGen.SectionTileFrame(startX, startY, endXInclusive, endYInclusive)`
@@ -1883,7 +1887,7 @@ pub fn section_tile_frame(
     section_start_y: i32,
     section_end_x: i32,
     section_end_y: i32,
-) {
+) -> Vec<crate::torch::TorchKill> {
     // `GetSectionBounds` (`:80370-80397`), verbatim clamps.
     let mut x0 = section_start_x * 200;
     let mut x1 = (section_end_x + 1) * 200;
@@ -1943,9 +1947,13 @@ pub fn section_tile_frame(
         t.set_wall_frame(col, t.wall_row());
         t.set_wall_frame(t.wall_col(), row);
     }
+    let mut torch_kills = Vec::new();
     for (x, y) in torches {
-        crate::torch::check_torch(world, x, y);
+        if let Some(kill) = crate::torch::check_torch(world, x, y) {
+            torch_kills.push(kill);
+        }
     }
+    torch_kills
 }
 
 /// `WorldGen.GetTileMossColor(tileType)` (`WorldGen.cs:81215-81255`, W4-f25

@@ -128,6 +128,22 @@ impl ObjectDrop {
     }
 }
 
+/// One cell a nested `KillTile` removed during the cascade (ED-09): the C#
+/// every nested `KillTile` runs its own `KillTile_DropItems`
+/// (`WorldGen.cs:63860-63864`), so a plant killed when its ground breaks (or a
+/// door/validate cleanup kill) still drops its per-cell item. The core cannot
+/// roll the drop (it needs the app's `Main.rand` stream and the `DropCtx`
+/// flags), so it records the pre-kill cell; the app resolves it through the
+/// same `cell_drops` table it uses for the hit cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CellKillEvent {
+    pub x: i32,
+    pub y: i32,
+    pub kind: u16,
+    pub frame_x: i16,
+    pub frame_y: i16,
+}
+
 /// One broken loot pot — `CheckPot`'s tail (`WorldGen.cs:57011-57014`): after
 /// the 2x2 dies, vanilla runs `SpawnThingsFromPot(i, j, num, num2, num4)` at
 /// the check's trigger cell with the pot's style row (`frameY / 36`). The app
@@ -334,6 +350,10 @@ pub struct TileKill {
     /// core records the lamp's cell; the app drains it through its wiring
     /// pool (`Wiring::poke_logic_gate`).
     pub poke_gates: Vec<(i32, i32)>,
+    /// ED-09 — every nested `KillTile` cell's per-cell drop source (the
+    /// cascade's `KillTile_DropItems`, `WorldGen.cs:63860-63864`). Also carries
+    /// the torches `CheckTorch` removed while re-framing (`:86178`) — ED-06.
+    pub cell_kills: Vec<CellKillEvent>,
 }
 
 // The ring walk's re-entrancy cap (`square_tile_frame` → the check → the
@@ -752,13 +772,23 @@ fn kill_tile_cascading(
     // The reframing half of the C# `TileFrame` calls: neighbours re-derive
     // their frames; `frame_important` kinds keep theirs and unsupported
     // torches fall (`reframe_area` = the non-object arm of `TileFrame`).
-    after_edit(world, x, y);
+    // ED-06: the removed torches are recorded so the app spawns their
+    // `KillTile_DropItems` item instead of silently losing it.
+    for tk in after_edit(world, x, y) {
+        kill.cell_kills.push(CellKillEvent {
+            x: tk.x,
+            y: tk.y,
+            kind: tk.kind,
+            frame_x: tk.frame_x,
+            frame_y: tk.frame_y,
+        });
+    }
     Some(kill)
 }
 
 /// Fold a nested `kill_tile_cascading` record into the outer one (the 57/481
 /// chain's recursive `KillTile` calls).
-fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
+pub(crate) fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.object_drops.extend(inner.object_drops);
     kill.events.extend(inner.events);
     kill.herb_events.extend(inner.herb_events);
@@ -773,6 +803,7 @@ fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.check_sounds.extend(inner.check_sounds);
     kill.check_cues.extend(inner.check_cues);
     kill.poke_gates.extend(inner.poke_gates);
+    kill.cell_kills.extend(inner.cell_kills);
 }
 
 /// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:63655-63690`):
@@ -1340,6 +1371,44 @@ fn square_tile_frame(
             check_plant(world, cx, cy, no_item, destroy_object, kill, rng);
             continue;
         }
+        // ED-08 — `TileFrameImportant`'s previously-unported arms
+        // (`WorldGen.cs:84962-85255`): without a `Check*` the object floats
+        // when its support dies (the 549/184/518 class).
+        match cell.kind {
+            // `:84969-84970` — `CheckCatTail` (the routine kills the whole
+            // stalk on an invalid water/ground run, `:58744-58930`).
+            519 => {
+                crate::growth::check_cat_tail(world, cx, cy, rng);
+                continue;
+            }
+            // `:84975-84976` — `CheckBamboo`.
+            571 => {
+                check_bamboo(world, cx, cy, no_item, destroy_object, kill, rng);
+                continue;
+            }
+            // `:85214-85227` — `CheckSeaOat` (the water/floor gate).
+            529 => {
+                check_sea_oat(world, cx, cy, no_item, destroy_object, kill, rng);
+                continue;
+            }
+            // `:84986-84987` — `CheckProjectilePressurePad`.
+            442 => {
+                check_projectile_pressure_pad(world, cx, cy, no_item, destroy_object, kill, rng);
+                continue;
+            }
+            // `:84989-85058` — the tattered-wood-sign attachment check.
+            136 => {
+                check_tattered_sign(world, cx, cy, no_item, destroy_object, kill, rng);
+                continue;
+            }
+            // `:85254-85255` — `CheckStalactite` (the worldgen helper is the
+            // faithful port; it removes the cells whose kind still matches).
+            165 => {
+                crate::worldgen::spider_gem_moss::check_stalactite(world, rng, cx, cy);
+                continue;
+            }
+            _ => {}
+        }
         // `TileFrame`'s non-solid arm (`WorldGen.cs:81361-81374`): the cactus
         // 80 is NOT frame-important, but its `CheckCactus` runs before the
         // cosmetic framing — a cactus that lost its sand dies (and the kill
@@ -1545,9 +1614,25 @@ fn kill_plan_cells(
         // default `noItem: false` (the `Check*` destroy loops pass no
         // suppression), so a `noItem` break still drops the object cells'
         // own loot.
+        //
+        // ED-09 — the pre-kill cell (kind + frames) is recorded so the app can
+        // resolve this nested `KillTile`'s `KillTile_DropItems` arm; plants
+        // killed by a support break previously dropped nothing.
+        let pre = world.tile(mx, my).filter(|t| t.active()).copied();
         if let Some(inner) =
             kill_tile_cascading(world, mx, my, false, destroy_object, rng, chest_holds_items)
         {
+            if !inner.survived {
+                if let Some(pre) = pre {
+                    kill.cell_kills.push(CellKillEvent {
+                        x: mx,
+                        y: my,
+                        kind: pre.kind,
+                        frame_x: pre.frame_x,
+                        frame_y: pre.frame_y,
+                    });
+                }
+            }
             kill.object_drops.extend(inner.object_drops);
             kill.events.extend(inner.events);
             kill.herb_events.extend(inner.herb_events);
@@ -1560,6 +1645,7 @@ fn kill_plan_cells(
             kill.check_sounds.extend(inner.check_sounds);
             kill.check_cues.extend(inner.check_cues);
             kill.poke_gates.extend(inner.poke_gates);
+            kill.cell_kills.extend(inner.cell_kills);
         }
     }
 }
@@ -2126,8 +2212,23 @@ fn kill_tree_cell(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
+    // ED-09 — record the pre-kill cell so the app resolves this nested
+    // `KillTile`'s own `KillTile_DropItems` (the plant family 3/24/73/110/
+    // 201/637/703; the tree kinds' per-cell table is empty/suppressed).
+    let pre = world.tile(x, y).filter(|t| t.active()).copied();
     if let Some(inner) = kill_tile_cascading(world, x, y, no_item, destroy_object, rng, &|_, _| false)
     {
+        if !inner.survived {
+            if let Some(pre) = pre {
+                kill.cell_kills.push(CellKillEvent {
+                    x,
+                    y,
+                    kind: pre.kind,
+                    frame_x: pre.frame_x,
+                    frame_y: pre.frame_y,
+                });
+            }
+        }
         kill.object_drops.extend(inner.object_drops);
         kill.events.extend(inner.events);
         kill.herb_events.extend(inner.herb_events);
@@ -2138,6 +2239,7 @@ fn kill_tree_cell(
         kill.bulb_summons.extend(inner.bulb_summons);
         kill.check_sounds.extend(inner.check_sounds);
         kill.poke_gates.extend(inner.poke_gates);
+        kill.cell_kills.extend(inner.cell_kills);
     }
 }
 
@@ -2407,6 +2509,275 @@ fn check_plant(
         *destroy_object = true;
         kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
         *destroy_object = false;
+    }
+}
+
+/// `WorldGen.CheckBamboo` (`WorldGen.cs:58448-58520`, ED-08): the stalk
+/// re-picks its `frameX` band from the above/below 571 continuity, and dies
+/// (full `KillTile`) when the cell below is neither jungle grass 60 nor
+/// another stalk.
+fn check_bamboo(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    let Some(below) = world.tile(x, y + 1).copied() else {
+        return;
+    };
+    if !below.active() || (below.kind != 60 && below.kind != 571) {
+        kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+        return;
+    }
+    let Some(above) = world.tile(x, y - 1).copied() else {
+        return;
+    };
+    let Some(cur) = world.tile(x, y).copied() else {
+        return;
+    };
+    let above_stalk = above.active() && above.kind == 571;
+    let below_stalk = below.active() && below.kind == 571;
+    let num2 = i32::from(cur.frame_x) / 18;
+    // `tile3.frameY = 0;` runs on every surviving arm.
+    let mut new_frame_x: Option<i16> = None;
+    if above_stalk {
+        if below_stalk {
+            if num2 < 5 || num2 > 14 {
+                new_frame_x = Some((rng.next_range(5, 15) * 18) as i16);
+            }
+        } else if num2 < 1 || num2 > 4 {
+            new_frame_x = Some((rng.next_range(1, 5) * 18) as i16);
+        }
+    } else if below_stalk {
+        if num2 < 15 || num2 > 19 {
+            new_frame_x = Some((rng.next_range(15, 20) * 18) as i16);
+        }
+    } else if num2 != 0 {
+        new_frame_x = Some(0);
+    }
+    if let Some(t) = world.tile_mut(x, y) {
+        t.frame_y = 0;
+        if let Some(fx) = new_frame_x {
+            t.frame_x = fx;
+        }
+    }
+}
+
+/// `WorldGen.CheckSeaOat` (`WorldGen.cs:58328-58340`, ED-08): the water gate
+/// kills the oat; see `growth::sea_oat_water_check`.
+fn check_sea_oat(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    if !crate::growth::sea_oat_water_check(world, x, y) {
+        kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+    }
+}
+
+/// `WorldGen.CheckProjectilePressurePad` (`WorldGen.cs:86182-86290`, ED-08):
+/// the pad re-frames to a valid attachment direction or dies. The direction
+/// probes are `CheckProjectilePressurePad_GetPossiblePlacementDirections`
+/// (`:86220-86292`).
+fn check_projectile_pressure_pad(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    let Some(cur) = world.tile(x, y).copied() else {
+        return;
+    };
+    let (can_up, can_left, can_right, can_down) = pressure_pad_directions(world, x, y);
+    let num = i32::from(cur.frame_x) / 22;
+    let mismatch = match num {
+        0 => !can_down,
+        1 => !can_up,
+        2 => !can_left,
+        3 => !can_right,
+        _ => true,
+    };
+    if !mismatch {
+        return;
+    }
+    let new_frame_x = if can_down {
+        Some(0)
+    } else if can_up {
+        Some(22)
+    } else if can_left {
+        Some(44)
+    } else if can_right {
+        Some(66)
+    } else {
+        None
+    };
+    match new_frame_x {
+        Some(fx) => {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.frame_x = fx;
+            }
+        }
+        None => kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng),
+    }
+}
+
+/// `CheckProjectilePressurePad_GetPossiblePlacementDirections`
+/// (`WorldGen.cs:86220-86292`): `(can_up, can_left, can_right, can_down)`.
+fn pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, bool, bool, bool) {
+    let above = world.tile(x, y - 1).copied().unwrap_or_default();
+    let below = world.tile(x, y + 1).copied().unwrap_or_default();
+    let left = world.tile(x - 1, y).copied().unwrap_or_default();
+    let right = world.tile(x + 1, y).copied().unwrap_or_default();
+    let below_left = world.tile(x - 1, y + 1).copied().unwrap_or_default();
+    let below_right = world.tile(x + 1, y + 1).copied().unwrap_or_default();
+    let above_left = world.tile(x - 1, y - 1).copied().unwrap_or_default();
+    let above_right = world.tile(x + 1, y - 1).copied().unwrap_or_default();
+    fn nactive(t: &Tile) -> bool {
+        t.active() && !t.inactive()
+    }
+    // `num2` (above), `num` (below), `num3` (left), `num4` (right).
+    let above_t = if nactive(&above) && !above.bottom_slope() {
+        Some(above.kind)
+    } else {
+        None
+    };
+    let below_t = if nactive(&below) && !below.half_brick() && !below.top_slope() {
+        Some(below.kind)
+    } else {
+        None
+    };
+    let left_t = if nactive(&left) && (left.slope() == 0 || left.slope() % 2 != 1) {
+        Some(left.kind)
+    } else {
+        None
+    };
+    let right_t = if nactive(&right) && (right.slope() == 0 || right.slope() % 2 != 0) {
+        Some(right.kind)
+    } else {
+        None
+    };
+    let tree = below_left.kind;
+    let tree2 = below_right.kind;
+    let tree3 = above_left.kind;
+    let tree4 = above_right.kind;
+    let can_down = below_t.is_some_and(|k| {
+        td::TILE_SOLID.has(k)
+            && (!crate::torch::no_attach_pub(k) || td::SET_PLATFORMS.has(k))
+            && (below.bottom_slope() || below.slope() == 0)
+            && !below.half_brick()
+    });
+    let can_up = above_t.is_some_and(|k| {
+        td::TILE_SOLID.has(k)
+            && (!crate::torch::no_attach_pub(k)
+                || (td::SET_PLATFORMS.has(k) && above.half_brick()))
+            && (above.top_slope() || above.slope() == 0 || above.half_brick())
+    });
+    let can_left = left_t.is_some_and(|k| {
+        (td::TILE_SOLID.has(k)
+            && !crate::torch::no_attach_pub(k)
+            && (left.left_slope() || left.slope() == 0)
+            && !left.half_brick())
+            || td::SET_IS_BEAM.has(k)
+            || (crate::torch::is_tree_type_pub(k as i32)
+                && crate::torch::is_tree_type_pub(tree3 as i32)
+                && crate::torch::is_tree_type_pub(tree as i32))
+    });
+    let can_right = right_t.is_some_and(|k| {
+        (td::TILE_SOLID.has(k)
+            && !crate::torch::no_attach_pub(k)
+            && (right.right_slope() || right.slope() == 0)
+            && !right.half_brick())
+            || td::SET_IS_BEAM.has(k)
+            || (crate::torch::is_tree_type_pub(k as i32)
+                && crate::torch::is_tree_type_pub(tree4 as i32)
+                && crate::torch::is_tree_type_pub(tree2 as i32))
+    });
+    (can_up, can_left, can_right, can_down)
+}
+
+/// `TileFrameImportant`'s `case 136` (`WorldGen.cs:84989-85058`, ED-08): the
+/// tattered-wood-sign attachment frame (`frameX` 0 below / 18 left / 36 right
+/// / 54 wall) or `KillTile` when nothing holds it.
+fn check_tattered_sign(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    let Some(cur) = world.tile(x, y).copied() else {
+        return;
+    };
+    let below = world.tile(x, y + 1).copied().unwrap_or_default();
+    let left = world.tile(x - 1, y).copied().unwrap_or_default();
+    let right = world.tile(x + 1, y).copied().unwrap_or_default();
+    let below_left = world.tile(x - 1, y + 1).copied().unwrap_or_default();
+    let below_right = world.tile(x + 1, y + 1).copied().unwrap_or_default();
+    let above_left = world.tile(x - 1, y - 1).copied().unwrap_or_default();
+    let above_right = world.tile(x + 1, y - 1).copied().unwrap_or_default();
+    fn nactive(t: &Tile) -> bool {
+        t.active() && !t.inactive()
+    }
+    let below_t = if nactive(&below) && !below.half_brick() && !below.top_slope() {
+        Some(below.kind)
+    } else {
+        None
+    };
+    let left_t = if nactive(&left) { Some(left.kind) } else { None };
+    let right_t = if nactive(&right) { Some(right.kind) } else { None };
+    let frame_x = if below_t.is_some_and(|k| {
+        td::TILE_SOLID.has(k)
+            && !crate::torch::no_attach_pub(k)
+            && !below.half_brick()
+            && (below.slope() == 0 || below.bottom_slope())
+    }) {
+        Some(0)
+    } else if left_t.is_some_and(|k| {
+        (td::TILE_SOLID.has(k)
+            && !crate::torch::no_attach_pub(k)
+            && (left.left_slope() || left.slope() == 0)
+            && !left.half_brick())
+            || td::SET_IS_BEAM.has(k)
+            || (crate::torch::is_tree_type_pub(k as i32)
+                && crate::torch::is_tree_type_pub(above_left.kind as i32)
+                && crate::torch::is_tree_type_pub(below_left.kind as i32))
+    }) {
+        Some(18)
+    } else if right_t.is_some_and(|k| {
+        (td::TILE_SOLID.has(k)
+            && !crate::torch::no_attach_pub(k)
+            && (right.right_slope() || right.slope() == 0)
+            && !right.half_brick())
+            || td::SET_IS_BEAM.has(k)
+            || (crate::torch::is_tree_type_pub(k as i32)
+                && crate::torch::is_tree_type_pub(above_right.kind as i32)
+                && crate::torch::is_tree_type_pub(below_right.kind as i32))
+    }) {
+        Some(36)
+    } else if cur.wall > 0 {
+        Some(54)
+    } else {
+        None
+    };
+    match frame_x {
+        Some(fx) => {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.frame_x = fx;
+            }
+        }
+        None => kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng),
     }
 }
 
@@ -6280,6 +6651,150 @@ pub fn can_kill_tile(
     // destruction source that cannot hold a `&mut App`.
     !(chest_holds_items(anchor_x, anchor_y)
         || world.stocked_chests.contains(&(anchor_x, anchor_y)))
+}
+
+/// `WorldGen.CheckTileBreakability` (`WorldGen.cs:62377-62461`) — the
+/// `KillTile` gate (ED-11): `0` break, `1` fail tick (sound/dust, no break,
+/// plus the grass/brick type conversions), `2` silent refusal. `CanKillTile`
+/// stays the pick's damage decision; this is the real `KillTile` gate.
+pub fn check_tile_breakability(world: &World, x: i32, y: i32) -> u8 {
+    let Some(tile) = world.tile(x, y).copied() else {
+        return 0;
+    };
+    if y >= 1 && y <= world.height - 1 {
+        let above = world.tile(x, y - 1).copied().unwrap_or_default();
+        let below = world.tile(x, y + 1).copied().unwrap_or_default();
+        // `:62396-62399` — a locked door directly below refuses.
+        if below.active() && is_locked_door(&below) {
+            return 2;
+        }
+        // `:62400-62403` — non-solid targets are always breakable (herbs,
+        // plants, torches); the container rules below never apply.
+        if !td::TILE_SOLID.has(tile.kind) && !td::TILE_SOLID_TOP.has(tile.kind) {
+            return 0;
+        }
+        if above.active() {
+            if has_reason_to_return_early(
+                tile.kind,
+                &above,
+                !is_a_container(tile.kind),
+                world.hard_mode,
+            ) {
+                // `:62408-62415` — a tree trunk above only refuses at its
+                // mid-column frames; its root/link frames let the break pass.
+                if td::SET_IS_A_TREE_TRUNK.has(above.kind) {
+                    let (fx, fy) = (i32::from(above.frame_x), i32::from(above.frame_y));
+                    if (fx == 66 && (0..=44).contains(&fy))
+                        || (fx == 88 && (66..=110).contains(&fy))
+                        || fy >= 198
+                    {
+                        return 0;
+                    }
+                    return 2;
+                }
+                // `:62416-62423` — the palm.
+                if above.kind == 323 {
+                    let fx = i32::from(above.frame_x);
+                    if fx == 66 || fx == 220 {
+                        return 2;
+                    }
+                    return 0;
+                }
+                return 2;
+            }
+            // `:62426-62433` — the cactus 80 above.
+            if above.kind == 80 && above.kind != tile.kind {
+                let num = i32::from(above.frame_x) / 18;
+                if num <= 1 || (4..=5).contains(&num) {
+                    return 2;
+                }
+            }
+            // `:62434-62437` — a locked door refuses with the fail tick.
+            if tile.kind == 10 && is_locked_door(&tile) {
+                return 1;
+            }
+            // `:62438-62445` — the boulder: fail when a chest sits above it,
+            // otherwise breakable.
+            if td::SET_BOULDERS.has(tile.kind) {
+                if check_boulder_chest(world, x, y) {
+                    return 1;
+                }
+                return 0;
+            }
+        }
+        // `:62447-62457` — the 3x1 teleporter's three columns above.
+        if tile.kind == 235 {
+            let num2 = x - i32::from(tile.frame_x) % 54 / 18;
+            for i in 0..3 {
+                if let Some(t4) = world.tile(num2 + i, y - 1) {
+                    if t4.active()
+                        && has_reason_to_return_early(tile.kind, t4, true, world.hard_mode)
+                    {
+                        return 2;
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+/// `WorldGen.IsAContainer` (`WorldGen.cs:48822-48829`).
+fn is_a_container(kind: u16) -> bool {
+    td::SET_BASIC_DRESSER.has(kind)
+        || kind == 470
+        || kind == 475
+        || td::SET_BASIC_CHEST.has(kind)
+        || td::SET_BASIC_CHEST_FAKE.has(kind)
+}
+
+/// `CheckTileBreakability_HasReasonToReturnEarly` (`WorldGen.cs:62463-62485`).
+fn has_reason_to_return_early(
+    ignore_type: u16,
+    target: &Tile,
+    scan_for_container: bool,
+    hard_mode: bool,
+) -> bool {
+    if ignore_type != target.kind {
+        if target.kind == 77 && !hard_mode {
+            return true;
+        }
+        if td::SET_PREVENTS_TILE_REMOVAL_IF_ON_TOP_OF_IT.has(target.kind) {
+            return true;
+        }
+    }
+    if is_locked_door(target) {
+        return true;
+    }
+    if scan_for_container && is_a_container(target.kind) {
+        return true;
+    }
+    false
+}
+
+/// `WorldGen.CheckBoulderChest` (`WorldGen.cs:48801-48820`): the buried-chest
+/// scan over the boulder's two origins.
+fn check_boulder_chest(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y).copied() else {
+        return false;
+    };
+    let mut num = -(i32::from(t.frame_x) / 18);
+    if num < -1 {
+        num += 2;
+    }
+    num += x;
+    let mut num2 = i32::from(t.frame_y);
+    while num2 >= 36 {
+        num2 -= 36;
+    }
+    num2 = y - num2 / 18;
+    let kind = t.kind;
+    world
+        .tile(num, num2 - 1)
+        .is_some_and(|l| has_reason_to_return_early(kind, l, true, world.hard_mode))
+        || world
+            .tile(num + 1, num2 - 1)
+            .is_some_and(|r| has_reason_to_return_early(kind, r, true, world.hard_mode))
 }
 
 #[cfg(test)]
@@ -10716,5 +11231,27 @@ mod tests {
             .and_then(|p| p.drop)
             .expect("649 record");
         assert_eq!(d.item, None, "no item 0 record");
+    }
+
+    /// ED-11 — the `KillTile` gate is `CheckTileBreakability`
+    /// (`WorldGen.cs:62377-62461`): a plain solid cell is breakable (0), a
+    /// non-solid cell takes the early zero, and a locked door below refuses
+    /// (2).
+    #[test]
+    fn ed_11_check_tile_breakability_flavours() {
+        let mut w = World::new("gate".into(), 32, 32);
+        set_active(&mut w, 10, 20, 1);
+        assert_eq!(check_tile_breakability(&w, 10, 20), 0, "plain stone breaks");
+        assert_eq!(check_tile_breakability(&w, 5, 5), 0, "air is non-solid → 0");
+        set_active(&mut w, 10, 21, 10);
+        if let Some(t) = w.tile_mut(10, 21) {
+            t.frame_y = 600; // the golden-door band (594..=646)
+            t.frame_x = 0;
+        }
+        assert_eq!(
+            check_tile_breakability(&w, 10, 20),
+            2,
+            "a locked door below refuses"
+        );
     }
 }

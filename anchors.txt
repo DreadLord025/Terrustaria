@@ -3706,3 +3706,14 @@ crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide 
 crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
 crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
 crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
+crates/tr-app/src/registry.rs|pub fn torch_style_item|ED-01 - the torch break drop reads the frameY/22 style table (WorldGen.cs:65056-65114) instead of always dropping a plain Torch
+crates/tr-app/src/world_sim/editing.rs|fn should_drop_seeds|ED-02 - the grass tuft 3 / jungle grass 73 kill tile drops the 1/2 seed roll or the frameX 144 Mushroom, never the Flower Packet 4041 (WorldGen.cs:64991-65036, 66176-66187)
+crates/tr-app/src/registry.rs|383 => Some(620)|ED-03 - Living Mahogany 383 drops Rich Mahogany 620 and Living Wood 191 drops Wood 9, not the wands 3360/832 (WorldGen.cs:64138-64140, 64534-64536)
+crates/tr-app/src/registry.rs|633 => Some(172)|ED-04 - the grass-block family 23/109/199/477/492 drops Dirt 2 and Ash Grass 633 drops Ash Block 172 (WorldGen.cs:64027-64035, 64618-64620)
+crates/tr-app/src/world_sim/editing/block_swap.rs|pub(crate) fn attempt_fossil_shattering|ED-05 - AttemptFossilShattering runs from every break after the dust loop (WorldGen.cs:63708) with the fossilBreak re-entrancy guard
+crates/tr-core/src/torch.rs|pub struct TorchKill|ED-06 - CheckTorch reports the removed torch (kind/frames) so the re-frame path spawns its item instead of losing it (WorldGen.cs:86176-86179)
+crates/tr-core/src/edit/wall.rs|pub fn kill_wall_with_drops|ED-07 - KillWall runs the FramesOnKillWall tile re-check (WorldGen.cs:60404-60407) and surfaces its drops/flags
+crates/tr-core/src/edit/kill.rs|fn check_bamboo|ED-08 - the TileFrameImportant arms 519 CheckCatTail / 571 CheckBamboo / 529 CheckSeaOat / 442 CheckProjectilePressurePad / 136 tattered sign / 165 CheckStalactite are wired
+crates/tr-core/src/edit/kill.rs|pub struct CellKillEvent|ED-09 - nested KillTile cells carry kind/frames so the app resolves their own KillTile_DropItems (WorldGen.cs:63860-63864)
+crates/tr-app/src/world_sim/editing.rs|fn kill_tile_drop_bait|ED-10 - KillTile_DropBait spawns the grass/pile critters on the break stream before the item drops (WorldGen.cs:66263-66425)
+crates/tr-core/src/edit/kill.rs|pub fn check_tile_breakability|ED-11 - the KillTile gate is CheckTileBreakability (0 break / 1 fail tick / 2 refusal, WorldGen.cs:62377-62461) and the fail conversions (WorldGen.cs:63709-63736)
