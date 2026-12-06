@@ -836,11 +836,12 @@ pub fn pillar_ai_step(
                 && player.y - npc.y < 700.0
             {
                 // :39376 — vector198 = Top + (-w*0.33, -20) +
-                // (w*0.66, 20) * RandomVector2(0, 1). The X draw precedes
-                // the Y draw (Utils.cs:2431-2434).
+                // (w*0.66, 20) * RandomVector2(0, 1). `Top.X == position.X`
+                // (no `w*0.5` centre term). The X draw precedes the Y draw
+                // (Utils.cs:2431-2434). I9-23.
                 let rx = rng.next_float();
                 let ry = rng.next_float();
-                let spawn_x = npc.x + w * 0.5 + (-w * 0.33) + w * 0.66 * rx;
+                let spawn_x = npc.x + (-w * 0.33) + w * 0.66 * rx;
                 let spawn_y = npc.y - 20.0 + 20.0 * ry;
                 // :39377 — -UnitY.RotatedByRandom(0.7853981852531433) *
                 // (7 + NextFloat*5). RotatedByRandom draws NextDouble()*max
@@ -1697,7 +1698,8 @@ mod tests {
         assert_eq!(n.ai[1], 60.0, "the rearm");
         // The spawn point sits in the tower-top box (± the 1.5-px hover
         // sink of the air world): x ∈ Top.X + [-42.9, +42.9], y ∈ Top.Y-20..Top.Y.
-        let top_x = 1535.0 + 65.0;
+        // I9-23: `Top.X == position.X` — no `w*0.5` centre term.
+        let top_x = 1535.0;
         assert!((goop.bottom_x as f32 - top_x).abs() <= 44.0);
         // The tower sank 1.5 px (the air world's Down(20)-miss hover), so
         // Top.Y = 1331.5 and the spawn y ∈ [1311.5, 1331.5].

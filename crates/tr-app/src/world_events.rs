@@ -217,18 +217,74 @@ pub(crate) fn check_morning_lanterns(ev: &mut WorldEvents) {
 /// the case-16/17/18 Plantera-bulb generation are separate systems (the
 /// bulb pass is unported; recorded). The port's `game_event_id` is the C#
 /// `gameEventId` the death arms already cite.
-pub(crate) fn on_game_event_cleared(ev: &mut WorldEvents, game_event_id: i32, first: bool) {
+pub(crate) fn on_game_event_cleared(
+    world: &mut tr_core::World,
+    ev: &mut WorldEvents,
+    game_event_id: i32,
+    first: bool,
+) {
     if !first {
         return;
     }
-    // `NPC.cs:78789-78792`: the three skip ids never arm it — 4 Mourning
-    // Wood / 21 Everscream / 22 SantaNK1 (NOT Pumpking, which is id 5, the
-    // default arm; c39 research/114 §0.1).
-    if matches!(game_event_id, 4 | 21 | 22) {
-        return;
+    // `NPC.cs:78789-78792`: the three skip ids never arm the night — 4
+    // Mourning Wood / 21 Everscream / 22 SantaNK1 (NOT Pumpking, which is
+    // id 5, the default arm; c39 research/114 §0.1). The dual-dungeons
+    // block below still runs for them (`:78794-78827` is outside the
+    // switch).
+    if !matches!(game_event_id, 4 | 21 | 22) {
+        // The default arm + cases 10/16/17/18 all set the flag.
+        ev.next_night_is_lantern_night = true;
     }
-    // The default arm + cases 10/16/17/18 all set the flag (`:78773-78788`).
-    ev.next_night_is_lantern_night = true;
+    // `NPC.cs:78776-78779`: case 10 (first Moon Lord) also starts the
+    // credits roll (`CreditsRollEvent.TryStartingCreditsRoll`, 28800 —
+    // the CreditsRollSky override is not ported). I9-29.
+    if game_event_id == 10 {
+        world.set_credits_roll_remaining_time(tr_core::World::CREDITS_ROLL_MAX_TIME);
+    }
+    // `NPC.cs:78794-78827`: under `Main.dualDungeonsSeed`, the first clear
+    // of an event repaints the corresponding tier's unbreakable dungeon
+    // walls. I9-28.
+    if world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+    {
+        // `DualDungeonUnbreakableWallTiers`: EarlyGame 0, EvilBoss 1,
+        // JungleBoss 2, Dungeon 3, Hallow 4.
+        let tier = match game_event_id {
+            11 | 13 => Some(0u8),
+            14 => Some(1),
+            8 => Some(2),
+            15 | 19 => Some(3),
+            16 | 17 | 18 | 24 => Some(4),
+            9 | 10 | 12 | 20 | 21 | 22 | 23 => None,
+            _ => None,
+        };
+        if let Some(tier) = tier {
+            clear_unbreakable_walls_with_paint_up_to(world, tier);
+        }
+    }
+}
+
+/// `WorldGen.ClearUnbreakableWallsWithPaintUpTo` (`WorldGen.cs:31744-31771`):
+/// every wall 350 whose paint (low nibble) is at or below `tier` becomes its
+/// tile's `TileID.Sets.MatchingUnsafeWall` row, with the wall paint cleared
+/// (`tile.wallColor(0)`). The C# background-thread transform and the
+/// net-mode reset are unmodelled (single-player, synchronous).
+fn clear_unbreakable_walls_with_paint_up_to(world: &mut tr_core::World, tier: u8) {
+    for i in 0..world.tiles.len() {
+        if world.tiles[i].wall != 350 {
+            continue;
+        }
+        if (world.extras_at(i) & 0xF) > tier {
+            continue;
+        }
+        let replacement =
+            tr_core::tiledata::SET_MATCHING_UNSAFE_WALL[world.tiles[i].kind as usize] as u16;
+        world.tiles[i].wall = replacement;
+        // `tile.wallColor(0)` — keep the coating bits above 0x1f.
+        let extras = world.extras_at(i);
+        world.set_extras_at(i, extras & !0x1f);
+    }
 }
 
 /// `BirthdayParty.CheckNight` (`BirthdayParty.cs:40-58`): the genuine party
@@ -607,6 +663,12 @@ pub(crate) fn world_clear(ev: &mut WorldEvents) {
 mod tests {
     use super::*;
 
+    /// `World`-less wrapper for the lantern/dual/credits dispatcher.
+    fn clear_event(ev: &mut WorldEvents, id: i32, first: bool) {
+        let mut w = tr_core::World::new("t".into(), 8, 8);
+        on_game_event_cleared(&mut w, ev, id, first);
+    }
+
     /// S1-F-14 - the machine walks: the lantern night's gated roll order,
     /// the party's NaturalAttempt sequence and the cultist delay's decay.
     #[test]
@@ -665,27 +727,81 @@ mod tests {
         // Id 5 (Pumpking) and id 20 (Ice Queen) are default-arm — they arm.
         for id in [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25] {
             let mut ev = WorldEvents::default();
-            on_game_event_cleared(&mut ev, id, true);
+            clear_event(&mut ev, id, true);
             assert!(ev.next_night_is_lantern_night, "event {id} arms the night");
         }
         // The skip ids (Mourning Wood 4 / Everscream 21 / SantaNK1 22)
         // never arm it (`NPC.cs:78789-78792`).
         for id in [4, 21, 22] {
             let mut ev = WorldEvents::default();
-            on_game_event_cleared(&mut ev, id, true);
+            clear_event(&mut ev, id, true);
             assert!(!ev.next_night_is_lantern_night, "event {id} skips the night");
         }
         // The repeat clear (the flag already true) is a no-op — the C#
         // `SetEventFlagCleared` only calls on the false→true edge.
         let mut ev = WorldEvents::default();
-        on_game_event_cleared(&mut ev, 13, false);
+        clear_event(&mut ev, 13, false);
         assert!(!ev.next_night_is_lantern_night, "no re-arm on a repeat clear");
         // The armed flag survives a later moon-event boss death (the C#
         // never clears it here — only `CheckNight`'s override consumes it).
         let mut ev = WorldEvents::default();
-        on_game_event_cleared(&mut ev, 13, true);
-        on_game_event_cleared(&mut ev, 4, true);
+        clear_event(&mut ev, 13, true);
+        clear_event(&mut ev, 4, true);
         assert!(ev.next_night_is_lantern_night, "the armed flag persists");
+    }
+
+    /// I9-29 — the first Moon Lord clear (case 10) starts the credits roll
+    /// (`NPC.cs:78776-78779` → `CreditsRollEvent.cs:14-16`).
+    #[test]
+    fn i9_29_the_first_moon_lord_clear_starts_the_credits_roll() {
+        let mut w = tr_core::World::new("t".into(), 8, 8);
+        let mut ev = WorldEvents::default();
+        on_game_event_cleared(&mut w, &mut ev, 10, true);
+        assert_eq!(
+            w.credits_roll_remaining_time,
+            tr_core::World::CREDITS_ROLL_MAX_TIME,
+            "TryStartingCreditsRoll writes 28800"
+        );
+        // A repeat clear is inert (the C# `SetEventFlagCleared` edge).
+        let mut w2 = tr_core::World::new("t".into(), 8, 8);
+        on_game_event_cleared(&mut w2, &mut ev, 10, false);
+        assert_eq!(w2.credits_roll_remaining_time, 0);
+    }
+
+    /// I9-28 — under `dualDungeonsSeed`, the first clear repaints the
+    /// unbreakable wall 350 to the tile's matching unsafe wall, tier-gated
+    /// by the wall paint's low nibble (`NPC.cs:78794-78827`,
+    /// `WorldGen.cs:31744-31771`).
+    #[test]
+    fn i9_28_the_dual_dungeons_clear_converts_the_wall_tier() {
+        let mut w = tr_core::World::new("t".into(), 8, 8);
+        w.micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        // Kind 25 maps to wall 3 (`TileID.Sets.MatchingUnsafeWall`).
+        let at = w.index(1, 1);
+        w.tiles[at].kind = 25;
+        w.tiles[at].wall = 350;
+        w.set_wall_paint(1, 1, 1);
+        let keep = w.index(2, 1);
+        w.tiles[keep].kind = 25;
+        w.tiles[keep].wall = 350;
+        w.set_wall_paint(2, 1, 3);
+        // Id 14 = EvilBoss (tier 1).
+        let mut ev = WorldEvents::default();
+        on_game_event_cleared(&mut w, &mut ev, 14, true);
+        assert_eq!(w.tiles[at].wall, 3, "paint 1 <= tier 1 converts");
+        assert_eq!(w.wall_paint(1, 1), 0, "wallColor(0)");
+        assert_eq!(w.tiles[keep].wall, 350, "paint 3 > tier 1 stays");
+        assert_eq!(w.wall_paint(2, 1), 3);
+        // Without the seed the wall is untouched.
+        let mut plain = tr_core::World::new("t".into(), 8, 8);
+        let i = plain.index(1, 1);
+        plain.tiles[i].kind = 25;
+        plain.tiles[i].wall = 350;
+        plain.set_wall_paint(1, 1, 0);
+        let mut ev2 = WorldEvents::default();
+        on_game_event_cleared(&mut plain, &mut ev2, 14, true);
+        assert_eq!(plain.tiles[i].wall, 350, "no dual seed: no clear");
     }
 
     #[test]
@@ -986,19 +1102,19 @@ mod tests {
     fn w4_c39_the_event_clear_id_table_skips_only_the_three_moon_bosses() {
         for id in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24, 25] {
             let mut ev = WorldEvents::default();
-            on_game_event_cleared(&mut ev, id, true);
+            clear_event(&mut ev, id, true);
             assert!(
                 ev.next_night_is_lantern_night,
                 "id {id} arms the lantern night (default + 10/16/17/18)"
             );
             // The edge gate: a repeat clear never re-arms.
             let mut ev2 = WorldEvents::default();
-            on_game_event_cleared(&mut ev2, id, false);
+            clear_event(&mut ev2, id, false);
             assert!(!ev2.next_night_is_lantern_night, "id {id}: no edge, no arm");
         }
         for id in [4, 21, 22] {
             let mut ev = WorldEvents::default();
-            on_game_event_cleared(&mut ev, id, true);
+            clear_event(&mut ev, id, true);
             assert!(
                 !ev.next_night_is_lantern_night,
                 "id {id} is a skip row (`NPC.cs:78789-78792`)"

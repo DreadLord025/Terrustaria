@@ -625,18 +625,33 @@ impl AchievementManager {
 
     /// `AchievementsHelper.HandleSpecialEvent(player, eventID)`
     /// (`AchievementsHelper.cs:282-380`) — the `whoAmI != Main.myPlayer`
-    /// head folds (the port's single player). The ported arms: 24 (the
-    /// 5043 favor use, `:367-369` — GAIN_TORCH_GODS_FAVOR's "Use", W4-f33).
-    /// The other event ids' systems are unported (their rows stay open —
-    /// the f30 tail census's CITED sites); an unknown id is a no-op like
-    /// the C# switch's missing default. The `Main.netMode` fan-outs
-    /// (`:1-2`'s TOPPED_OFF double-check reads statLifeMax/statManaMax)
-    /// arrive with their own systems.
+    /// head folds (the port's single player). The ported arms: 9
+    /// (VEHICULAR_MANSLAUGHTER "Hit", the minecart-on-NPC kill — its
+    /// damage site is not ported yet, see the I10-6 note), 24 (the 5043
+    /// favor use, `:367-369` — GAIN_TORCH_GODS_FAVOR's "Use", W4-f33) and
+    /// 27 (PURIFY_ENTIRE_WORLD "Do", the Dryad purity report — `Main.cs:
+    /// 40274-40277`; the report itself is unported). An unknown id is a
+    /// no-op like the C# switch's missing default. The `Main.netMode`
+    /// fan-outs (`:1-2`'s TOPPED_OFF double-check reads statLifeMax/
+    /// statManaMax) arrive with their own systems.
     pub fn handle_special_event(&mut self, event_id: i32) -> Option<&'static str> {
         match event_id {
+            // `AchievementsHelper.cs:325-327` (case 9).
+            9 => self.complete_condition("VEHICULAR_MANSLAUGHTER", "Hit"),
+            // `AchievementsHelper.cs:376-377` (case 27).
+            27 => self.complete_condition("PURIFY_ENTIRE_WORLD", "Do"),
             24 => self.complete_condition("GAIN_TORCH_GODS_FAVOR", "Use"),
             _ => None,
         }
+    }
+
+    /// `AchievementsHelper.DoClassicTitleScreenAchievement`
+    /// (`AchievementsHelper.cs:382-385`): the classic title screen's
+    /// sun/moon grab completes GOING_OLDSCHOOL "Do". The drag surface itself
+    /// is a front-end system the port has not built yet (I10-6c note), so
+    /// this seam is ready for the call site.
+    pub fn do_classic_title_screen_achievement(&mut self) -> Option<&'static str> {
+        self.complete_condition("GOING_OLDSCHOOL", "Do")
     }
 
     /// g58's `complete_row_condition` twin — batch-L keep-one: an alias
@@ -1264,6 +1279,26 @@ mod tests {
         assert!(m.take_completed_events().is_empty());
         // An unported event id is a no-op (the C# switch's missing default).
         assert_eq!(m.handle_special_event(99), None);
+    }
+
+    /// I10-6 — the three previously unreachable rows now have the C#
+    /// completion seams (`AchievementsHelper.cs:325-327`, `:376-377`,
+    /// `:382-385`); their runtime call sites still depend on the unported
+    /// minecart-on-NPC damage / Dryad purity report / title-screen drag.
+    #[test]
+    fn i10_6_the_unreachable_rows_have_completion_seams() {
+        let mut m = AchievementManager::registry();
+        assert_eq!(
+            m.handle_special_event(9),
+            Some("VEHICULAR_MANSLAUGHTER")
+        );
+        let mut m = AchievementManager::registry();
+        assert_eq!(m.handle_special_event(27), Some("PURIFY_ENTIRE_WORLD"));
+        let mut m = AchievementManager::registry();
+        assert_eq!(
+            m.do_classic_title_screen_achievement(),
+            Some("GOING_OLDSCHOOL")
+        );
     }
 
     /// S1-E-18: `NPCKilledCondition.CreateMany` (`NPCKilledCondition.cs:70-79`)
