@@ -10092,7 +10092,10 @@ impl App {
         );
         let color = Self::team_color(new_team);
         let sm = crate::app::netmodules::ServerMessage {
-            author: id as u8,
+            // `MessageBuffer.cs:2352` uses `ChatHelper.SendChatMessageToClient`
+            // = `...As(byte.MaxValue, ...)`: the line already embeds the name,
+            // so the receiver must NOT prepend another `[n:name]` tag (F3).
+            author: 255,
             text,
             color,
         };
@@ -12418,7 +12421,8 @@ mod handshake_tests {
         }
         // A run of 300 identical tiles crosses the 1-byte repeat boundary;
         // mixed walls exercise the 1/2-byte wall width switch; the last record
-        // is frame-important so the 4-byte frame pair rides.
+        // is a table-frame-important kind (chest 21) so the 4-byte frame pair
+        // rides — the pair keys on `Main.tileFrameImportant`, not a bit (F1).
         let mut records = Vec::new();
         for _ in 0..300 {
             records.push(rec(0, 0));
@@ -12429,7 +12433,7 @@ mod handshake_tests {
             frame_important: true,
             frame_x: 17,
             frame_y: -3,
-            ..rec(6, 0)
+            ..rec(21, 0)
         });
         let block = TileBlock {
             x: 12,
@@ -12603,8 +12607,10 @@ mod handshake_tests {
             client.send(&C2s::NetModule {
                 module: crate::app::netmodules::module_id::TEXT,
                 body: crate::app::netmodules::ChatMessage {
-                    command: String::new(),
-                    text: "/roll".into(),
+                    // F2: the client parses the prefix and ships the real
+                    // `ChatCommandAttribute` name (not "" + the raw "/roll").
+                    command: "Roll".into(),
+                    text: String::new(),
                 }
                 .encode(),
             });

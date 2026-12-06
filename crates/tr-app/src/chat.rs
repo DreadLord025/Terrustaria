@@ -39,6 +39,66 @@ pub fn chat_color(difficulty: u8) -> [u8; 3] {
     }
 }
 
+/// `Main.teamColor[t]` (`Main.cs:6657-6662`): white (no team) then red,
+/// green, blue, yellow, pink. The Party chat fan-out reads it
+/// (`PartyChatCommand.cs:14`).
+pub fn team_color(team: u8) -> [u8; 3] {
+    const COLORS: [[u8; 3]; 6] = [
+        [255, 255, 255],
+        [218, 59, 59],
+        [59, 218, 85],
+        [59, 149, 218],
+        [242, 221, 100],
+        [224, 100, 242],
+    ];
+    COLORS[(team as usize).min(5)]
+}
+
+/// `NameTagHandler.GenerateTag` (`NameTagHandler.cs:13-16`): `[n:name]` with
+/// `[`/`]` escaped so `NameTagHandler.Parse` (`:7-11`) round-trips them.
+pub fn name_tag(name: &str) -> String {
+    format!("[n:{}]", name.replace('[', "\\[").replace(']', "\\]"))
+}
+
+/// `ChatCommandProcessor.CreateOutgoingMessage` (`ChatCommandProcessor.cs:82-97`):
+/// map the typed line to the C# command name (its `ChatCommand("…")`
+/// attribute) and the command's remainder. No prefix matches => the default
+/// `Say` carries the whole line verbatim (`ChatMessage(string)` sets
+/// `CommandId = Say`, `ChatMessage.cs:16-21`). The client sends this pair so
+/// the host dispatches by id instead of re-parsing raw text (F2).
+pub fn outgoing_command(raw: &str) -> (String, String) {
+    let Some(command) = raw.strip_prefix('/') else {
+        return ("Say".to_string(), raw.to_string());
+    };
+    // `Utils.ParseCommandPrefix` (`Utils.cs:2820-2837`): the prefix must be
+    // followed by end-of-string or exactly one space; the remainder is
+    // everything after that single space (extra spaces stay). Matching is
+    // case-insensitive (`LocalizedText.ParseCommandPrefix`, `:186-193`).
+    let (name, rest) = match command.split_once(' ') {
+        Some((n, r)) => (n, r),
+        None => (command, ""),
+    };
+    // The en-US prefixes (`Content.en-US.Game.json:205-220`) keyed to the
+    // `ChatCommand` attribute names (`Say` has no prefix — it is the default,
+    // so `/say`, `/party`, `/emote` do **not** match, K8-9).
+    let command_name = match name.to_ascii_lowercase().as_str() {
+        "p" => "Party",
+        "roll" => "Roll",
+        "rps" => "RPS",
+        "me" => "Emote",
+        "e" | "emoji" => "Emoji",
+        "help" => "Help",
+        "playing" | "players" => "Playing",
+        "death" => "Death",
+        "pvpdeath" => "PVPDeath",
+        "alldeath" => "AllDeath",
+        "allpvpdeath" => "AllPVPDeath",
+        "bossdamage" => "BossDamage",
+        _ => return ("Say".to_string(), raw.to_string()),
+    };
+    (command_name.to_string(), rest.to_string())
+}
+
 /// `RemadeChatMonitor.cs:13` — the log keeps 500 lines.
 const MESSAGE_CAP: usize = 500;
 
@@ -623,18 +683,34 @@ impl ChatMonitor {
     /// timer — the new line belongs to the always-visible corner set
     /// immediately.
     pub fn new_text(&mut self, text: impl Into<String>, color: [u8; 3]) {
+        let raw = text.into();
+        self.new_text_wire(raw.clone(), raw, color);
+    }
+
+    /// [`ChatMonitor::new_text`] with a distinct wire form: `text` is parsed
+    /// and drawn (the Say line carries the `<name>` prefix), while `original`
+    /// is what the host relays (`app/loop.rs`). The C# puts the **bare** text
+    /// on the wire and each receiver prepends `[n:name]`
+    /// (`ChatHelper.cs:81-98`, F3), so the Say path passes the bare text here.
+    pub fn new_text_wire(
+        &mut self,
+        text: impl Into<String>,
+        original: impl Into<String>,
+        color: [u8; 3],
+    ) {
         // `ChatMessageContainer.SetContents` stores the original text + base
         // colour; the `ChatManager.ParseMessage` walk happens in `Refresh`
         // (`:62-77`). The port parses at append (the colour pair is fixed),
-        // keeps the raw line for the host relay and the flat visible text for
+        // keeps the wire line for the host relay and the flat visible text for
         // the headless tests/draw fallback.
         let raw = text.into();
+        let original = original.into();
         let spans = parse_message(&raw, color);
         let text: String = spans.iter().map(|s| s.text.as_str()).collect();
         self.messages.insert(
             0,
             ChatLine {
-                original: raw,
+                original,
                 text,
                 color,
                 time_left: MESSAGE_SHOW_TIME,
@@ -905,50 +981,48 @@ impl ChatMonitor {
         if raw.is_empty() {
             return;
         }
+        // `ChatCommandProcessor.CreateOutgoingMessage` (`:82-97`): the prefix
+        // is parsed on the SENDING side and the real command name travels on
+        // the wire (F2). The local path then runs the same dispatch.
+        let (command, text) = outgoing_command(raw);
+        self.execute_command(&command, &text, player_name, rng, emotes, player);
+    }
+
+    /// `ChatCommandProcessor.ProcessIncomingMessage` (`:99-111`): dispatch by
+    /// the command name; an unknown/empty name falls back to the default
+    /// `Say` over the received text (`_defaultCommand`).
+    pub fn execute_command(
+        &mut self,
+        command: &str,
+        text: &str,
+        player_name: &str,
+        rng: &mut tr_core::UnifiedRandom,
+        emotes: &mut crate::emotes::EmoteSystem,
+        player: Option<&crate::player::Player>,
+    ) {
         // `Player.ChatColor()` (`Player.cs:34745-34752`) — the Say line and
-        // the overhead both ride the local player's difficulty colour
-        // (K8-7). Without a player (`send`, the headless path) classic
-        // White stands in.
+        // the overhead both ride the player's difficulty colour (K8-7).
         let say_color = chat_color(player.map_or(0, |p| p.difficulty));
-        let Some(command) = raw.strip_prefix('/') else {
-            self.say(raw, player_name, say_color);
-            return;
-        };
-        // `Utils.ParseCommandPrefix` (`Utils.cs:2820-2837`): the prefix must
-        // be followed by end-of-string or exactly one space; the remainder is
-        // everything after that single space (extra spaces stay). Matching is
-        // case-insensitive (`LocalizedText.ParseCommandPrefix`, `:186-193`).
-        let (name, rest) = match command.split_once(' ') {
-            Some((n, r)) => (n, r),
-            None => (command, ""),
-        };
-        // `ChatCommandProcessor.AddCommand` registers every
-        // `ChatCommand.<Name>` localization key (and its `_`-suffixed
-        // aliases, `:20-41`) as the prefix. en-US values
-        // (`Content.en-US.Game.json:205-220`): Party `/p`, Emote `/me`,
-        // Playing_0 `/playing`, Playing_1 `/players`, Roll `/roll`,
-        // Emoji_0 `/emoji`, Emoji_1 `/e`, plus the exact-command keys.
-        // There is no `Say` prefix — Say is the *default* command, so
-        // `/say`, `/party` and `/emote` do **not** match (K8-9).
-        match name.to_ascii_lowercase().as_str() {
-            "p" => {
+        match command {
+            "Party" => {
                 // `PartyChatCommand` (`:11-20`): no team -> the no-team
                 // error; the port is single-player (team 0), so the error
                 // arm always applies.
                 self.new_text(crate::lang::text("LegacyMultiplayer.10"), COLOR_SERVER_MESSAGE);
             }
-            "roll" => {
-                // `RollCommand.ProcessIncomingMessage` (`RollCommand.cs:14`):
-                // `*{0} {1} {2}` with `Lang.mp[9]` ("rolls a", `Legacy.json:839`)
-                // in the ServerMessage color. `Main.rand.Next(1, 101)` — the
-                // bare `Main.rand` stream the caller feeds (`global`).
+            "Roll" => {
+                // `RollCommand.ProcessIncomingMessage` (`:14-18`):
+                // `*{name} rolls a {1..100}` in the ServerMessage color —
+                // `Lang.mp[9]` = "rolls a" (`Legacy.json:839`).
+                // `Main.rand.Next(1, 101)` (`RollCommand.cs:14`) — the bare
+                // `Main.rand` stream the caller feeds (`global`).
                 let num = rng.next_range(1, 101);
                 self.new_text(
                     format!("*{player_name} {} {num}", crate::lang::mp(9)),
                     COLOR_SERVER_MESSAGE,
                 );
             }
-            "rps" => {
+            "RPS" => {
                 // `RockPaperScissorsCommand.ProcessOutgoingMessage` (`:10-30`):
                 // dead players are silenced (`:12-16`), the pick is
                 // `NextFromList(RPSRock, RPSPaper, RPSScissors)` (`:23`)
@@ -960,27 +1034,27 @@ impl ChatMonitor {
                 let pick = rng.next_from_slice(&[37i32, 38, 36]);
                 emotes.new_bubble(pick);
             }
-            "me" => {
+            "Emote" => {
                 // `EmoteCommand.ProcessIncomingMessage` (`EmoteCommand.cs:12-19`):
                 // only a non-empty remainder broadcasts; the empty `/me`
                 // appends nothing (K8-10). The third-person line uses the
                 // hardcoded (200,100,0).
-                if !rest.is_empty() {
-                    self.new_text(format!("*{player_name} {rest}"), [200, 100, 0]);
+                if !text.is_empty() {
+                    self.new_text(format!("*{player_name} {text}"), [200, 100, 0]);
                 }
             }
-            "e" | "emoji" => {
+            "Emoji" => {
                 // `EmojiCommand.ProcessOutgoingMessage` (`:44-72`): the int
                 // parse first, then the name table; a dead player is
                 // silenced (`:46-49`), a bad argument just consumes.
                 if player.is_some_and(|p| p.dead) {
                     return;
                 }
-                if let Some(id) = crate::emotes::resolve(rest.trim()) {
+                if let Some(id) = crate::emotes::resolve(text.trim()) {
                     emotes.new_bubble(id);
                 }
             }
-            "help" => {
+            "Help" => {
                 // `HelpCommand.ComposeMessage` (`:39-64`): one `NetworkText`
                 // with every `ChatCommandDescription.*` row joined by '\n',
                 // in `Language.FindAll` insertion order — the
@@ -1008,12 +1082,12 @@ impl ChatMonitor {
                     .join("\n");
                 self.new_text(text, COLOR_SERVER_MESSAGE);
             }
-            "playing" | "players" => {
+            "Playing" => {
                 // `ListPlayersCommand` (`:8-14`): the online roster joined
                 // with ", " — the port is always the one local player.
                 self.new_text(player_name, COLOR_SERVER_MESSAGE);
             }
-            "death" => {
+            "Death" => {
                 // `DeathCommand` (`:11-18`): the singular/plural keys by the
                 // counter, in the Death color.
                 let count = player.map_or(0, |p| p.deaths_pve);
@@ -1027,7 +1101,7 @@ impl ChatMonitor {
                     COLOR_DEATH,
                 );
             }
-            "pvpdeath" => {
+            "PVPDeath" => {
                 // `PVPDeathCommand` (`:11-18`): the PVP counter, same keys.
                 let count = player.map_or(0, |p| p.deaths_pvp);
                 let key = if count == 1 {
@@ -1040,11 +1114,11 @@ impl ChatMonitor {
                     COLOR_DEATH,
                 );
             }
-            "alldeath" | "allpvpdeath" => {
+            "AllDeath" | "AllPVPDeath" => {
                 // `AllDeathCommand`/`AllPVPDeathCommand` (`:11-20`): the
                 // active players ordered by the counter descending — the
                 // port has the one local player.
-                let pvp = name.eq_ignore_ascii_case("allpvpdeath");
+                let pvp = command == "AllPVPDeath";
                 let count = player.map_or(0, |p| if pvp {
                     p.deaths_pvp
                 } else {
@@ -1066,7 +1140,7 @@ impl ChatMonitor {
                     COLOR_DEATH,
                 );
             }
-            "bossdamage" => {
+            "BossDamage" => {
                 // `BossDamageCommand.ProcessIncomingMessage` (`:11-25`)
                 // iterates `NPCDamageTracker.RecentAttempts()`; with no
                 // tracked attempt it prints **nothing** (never the help
@@ -1074,10 +1148,12 @@ impl ChatMonitor {
                 // this is the empty-attempt arm (K8-11).
             }
             _ => {
-                // The unknown-command fallback: Say consumes the raw text
-                // (`ChatCommandProcessor.cs:100-110`) — including the
-                // leading slash/prefix, so `/say hi` shows `<n> /say hi`.
-                self.say(raw, player_name, say_color);
+                // The unknown-command fallback: Say consumes the text
+                // (`ChatCommandProcessor.cs:100-110`). For a local prefix miss
+                // `text` is the whole raw line, so `/say hi` shows
+                // `<n> /say hi`; a host dispatch of an unknown id gets the
+                // received remainder.
+                self.say(text, player_name, say_color);
             }
         }
     }
@@ -1088,7 +1164,10 @@ impl ChatMonitor {
     /// `NameTagHandler.GenerateTag(name)` (`[n:Belsin]`), which
     /// `NameTagHandler.Parse` renders as `<Belsin>` (`NameTagHandler.cs:9-12`).
     fn say(&mut self, text: &str, player_name: &str, color: [u8; 3]) {
-        self.new_text(format!("<{player_name}> {text}"), color);
+        // The displayed line carries the name prefix; the wire/original form
+        // stays bare so the receiver prepends it exactly once (F3,
+        // `ChatHelper.cs:88`).
+        self.new_text_wire(format!("<{player_name}> {text}"), text.to_string(), color);
         // `SayChatCommand.ProcessIncomingMessage` broadcasts AS the client
         // (`ChatHelper.cs:86-87`): the author's overhead arms with the
         // BARE text in the same `Player.ChatColor()`.
@@ -1122,12 +1201,44 @@ mod tests {
         chat.send("hello world", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
         assert_eq!(chat.messages[0].text, "<Belsin> hello world");
         assert_eq!(chat.messages[0].color, [255, 255, 255]);
+        // F3: the wire/original form is BARE (the receiver prepends the tag).
+        assert_eq!(chat.messages[0].original, "hello world");
         // The author arm (`ChatHelper.cs:86-87`): the overhead intent
         // carries the BARE text, not the name-tag line.
         assert_eq!(
             chat.pending_overhead,
             Some(("hello world".to_string(), [255, 255, 255]))
         );
+    }
+
+    /// F2: the client sends the real `ChatCommandAttribute` name, not `""`
+    /// (`ChatMessage.cs:16-21`, `SayChatCommand.cs:6`,
+    /// `PartyChatCommand.cs:6`).
+    #[test]
+    fn outgoing_command_sends_the_real_csharp_name() {
+        assert_eq!(outgoing_command("hello"), ("Say".into(), "hello".into()));
+        assert_eq!(
+            outgoing_command("/p hi there"),
+            ("Party".into(), "hi there".into())
+        );
+        assert_eq!(outgoing_command("/p"), ("Party".into(), "".into()));
+        assert_eq!(outgoing_command("/me waves"), ("Emote".into(), "waves".into()));
+        assert_eq!(outgoing_command("/roll"), ("Roll".into(), "".into()));
+        // `Say` has no prefix, so `/say hi` falls through to the default with
+        // the whole line (`ChatCommandProcessor.cs:92-96`).
+        assert_eq!(outgoing_command("/say hi"), ("Say".into(), "/say hi".into()));
+        // An unknown slash command also keeps the whole line.
+        assert_eq!(outgoing_command("/nope x"), ("Say".into(), "/nope x".into()));
+    }
+
+    /// F3: `NameTagHandler.GenerateTag` escapes the brackets the receiver's
+    /// tag parser unescapes (`NameTagHandler.cs:7-16`).
+    #[test]
+    fn name_tag_escapes_brackets() {
+        assert_eq!(name_tag("Belsin"), "[n:Belsin]");
+        assert_eq!(name_tag("a[b]c"), "[n:a\\[b\\]c]");
+        assert_eq!(team_color(0), [255, 255, 255]);
+        assert_eq!(team_color(1), [218, 59, 59]);
     }
 
     /// A non-Say command never arms the overhead (`BroadcastChatMessage`

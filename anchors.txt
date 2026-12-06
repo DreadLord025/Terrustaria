@@ -3743,3 +3743,7 @@ crates/tr-app/src/main_dust_b.rs|fn spawn_bone_arm_dust|PP4 - Skeletron hand / P
 crates/tr-app/src/sand.rs|dust_uv(680, d.frame_y, 8, 8)|PP5 - the type-268 sand draw uses the C# 8x8 cell, the +4 light sample and the shared DrawDust cull/else-kill
 crates/tr-app/src/map.rs|let mut x0 = ax;|W5-LIGHT-WINDOW - ExportToMiniMap exports the caller's visible rect (LightingEngine.cs:252 collapses to it because _activeProcessedArea is already +28), not a second 28-tile inset
 crates/tr-core/src/lighting/mod.rs|water_decay: [f32; 3]|W5-LIGHT-WINDOW - LightDecayThroughWater persists across frames; UpdateLightDecay's no-default switch keeps the previous vector for unlisted water styles (LightingEngine.cs:147-182)
+crates/tr-app/src/net.rs|tr_core::tileobject::frame_important(self.kind)|F1-net - the 10/20 frameX/frameY pair keys on the tileobject table, never a wire bit (NetMessage.cs:2078/:2305, MessageBuffer.cs:1397)
+crates/tr-app/src/net.rs|if self.active && self.paint != 0|F4-net - the 10 block colour is written only inside active and the wall colour only inside wall != 0 (NetMessage.cs:2089-2106)
+crates/tr-app/src/chat.rs|pub fn outgoing_command|F2-chat - the client parses the prefix and ships the real ChatCommandAttribute name (Say/Party), not ""
+crates/tr-app/src/app/netmodules.rs|let ChatMessage { command, text }|F2/F3-net - the host dispatches by command name and relays the bare text; the client prepends [n:name] for author < 255

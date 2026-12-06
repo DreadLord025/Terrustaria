@@ -163,7 +163,8 @@ pub fn sky_entity_type_from_byte(v: u8) -> Option<SkyEntityType> {
 // ---------------------------------------------------------------------------
 
 /// `NetTextModule`'s client→server body (`ChatMessage.cs:29-37`): the
-/// command id ("" for plain chat) and the text.
+/// command id (the `ChatCommandAttribute` name, e.g. `"Say"`/`"Party"`) and
+/// the command's remainder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatMessage {
     pub command: String,
@@ -631,36 +632,136 @@ impl App {
                 let Some(msg) = ChatMessage::read_from(&mut r) else {
                     return;
                 };
-                // The C# routes client commands through the server's command
-                // processor (`ChatHelper.cs:72-79`); the port runs its own
-                // `ChatMonitor::send` with the sender's name and relays the
-                // lines it produced.
-                let before = self.chat.messages.len();
+                let ChatMessage { command, text } = msg;
                 let name = server.slot_name(from);
-                // The relayed commands draw the bare-`Main.rand` stand-in
-                // (outside every swap — `app/rng.rs`'s `global`).
-                self.chat
-                    .send(&msg.text, &name, self.rngs.global(), &mut self.emotes);
-                let new_lines: Vec<(String, [u8; 3])> = self
-                    .chat
-                    .messages
-                    .iter()
-                    .take(self.chat.messages.len().saturating_sub(before).max(0))
-                    .map(|l| (l.text.clone(), l.color))
-                    .collect();
-                // `ChatHelper.BroadcastChatMessageAs` broadcasts to everyone
-                // (no ignoreClient): the sender sees its own line through the
-                // relay like every other peer.
-                for (text, color) in new_lines {
-                    let sm = ServerMessage {
-                        author: from as u8,
-                        text,
-                        color: net::Rgb(color[0], color[1], color[2]),
-                    };
-                    server.broadcast(&S2c::NetModule {
-                        module: module_id::TEXT,
-                        body: sm.encode(),
-                    });
+                match command.as_str() {
+                    // `ChatCommandProcessor.cs:100-110` — an unknown/blank id
+                    // falls back to the default `Say`. `SayChatCommand`
+                    // (`SayChatCommand.cs:9-18`) broadcasts the BARE text with
+                    // the author byte; each receiver prepends the name tag
+                    // (`ChatHelper.cs:86-88`, F2/F3).
+                    "" | "Say" => {
+                        // `PlayerNet` carries no difficulty, so the sender's
+                        // `Player.ChatColor()` is unknowable here; classic
+                        // White is the stand-in (the port used to fold this
+                        // through the host's own colour). Colour is not what
+                        // F2/F3 fix.
+                        let color = crate::chat::chat_color(0);
+                        // The host shows the prefixed line locally, exactly
+                        // like `ChatHelper.DisplayMessage`'s main-player arm.
+                        self.chat.new_text_wire(
+                            format!("<{name}> {text}"),
+                            text.clone(),
+                            color,
+                        );
+                        server.broadcast(&S2c::NetModule {
+                            module: module_id::TEXT,
+                            body: ServerMessage {
+                                author: from as u8,
+                                text,
+                                color: net::Rgb(color[0], color[1], color[2]),
+                            }
+                            .encode(),
+                        });
+                    }
+                    // `PartyChatCommand.ProcessIncomingMessage`
+                    // (`PartyChatCommand.cs:11-33`): team 0 -> the no-team
+                    // error to the sender only; otherwise fan out to every
+                    // member of the team (sender included) in
+                    // `Main.teamColor[team]`.
+                    "Party" => {
+                        let team = self
+                            .remote_players
+                            .get(&from)
+                            .map(|p| p.team as u8)
+                            .unwrap_or(0);
+                        if team == 0 {
+                            let sm = ServerMessage {
+                                author: 255,
+                                text: crate::lang::text("LegacyMultiplayer.10"),
+                                color: net::Rgb(
+                                    crate::chat::COLOR_SERVER_MESSAGE[0],
+                                    crate::chat::COLOR_SERVER_MESSAGE[1],
+                                    crate::chat::COLOR_SERVER_MESSAGE[2],
+                                ),
+                            };
+                            server.send(
+                                from,
+                                &S2c::NetModule {
+                                    module: module_id::TEXT,
+                                    body: sm.encode(),
+                                },
+                            );
+                        } else if !text.is_empty() {
+                            let color = crate::chat::team_color(team);
+                            let sm = ServerMessage {
+                                author: from as u8,
+                                text,
+                                color: net::Rgb(color[0], color[1], color[2]),
+                            };
+                            let frame = S2c::NetModule {
+                                module: module_id::TEXT,
+                                body: sm.encode(),
+                            };
+                            // Slot 0 is the host's own player, not a client.
+                            let host_team =
+                                self.player.as_ref().map(|p| p.team as u8).unwrap_or(0);
+                            if host_team == team {
+                                self.chat.new_text_wire(
+                                    format!("<{name}> {}", sm.text),
+                                    sm.text.clone(),
+                                    color,
+                                );
+                            }
+                            for peer in 1..255u32 {
+                                let peer_team = self
+                                    .remote_players
+                                    .get(&peer)
+                                    .map(|p| p.team as u8)
+                                    .unwrap_or(0);
+                                if peer_team == team {
+                                    server.send(peer, &frame);
+                                }
+                            }
+                        }
+                    }
+                    // Every other command: `ProcessIncomingMessage` runs it
+                    // on the host with the sender's name
+                    // (`ChatCommandProcessor.cs:99-111`); the lines it
+                    // produces broadcast as the server (author 255), like the
+                    // C#'s own Broadcast calls.
+                    other => {
+                        let before = self.chat.messages.len();
+                        // The relayed commands draw the bare-`Main.rand`
+                        // stand-in (outside every swap — `app/rng.rs`'s
+                        // `global`).
+                        self.chat.execute_command(
+                            other,
+                            &text,
+                            &name,
+                            self.rngs.global(),
+                            &mut self.emotes,
+                            None,
+                        );
+                        let new_lines: Vec<(String, [u8; 3])> = self
+                            .chat
+                            .messages
+                            .iter()
+                            .take(self.chat.messages.len().saturating_sub(before).max(0))
+                            .map(|l| (l.original.clone(), l.color))
+                            .collect();
+                        for (text, color) in new_lines {
+                            let sm = ServerMessage {
+                                author: 255,
+                                text,
+                                color: net::Rgb(color[0], color[1], color[2]),
+                            };
+                            server.broadcast(&S2c::NetModule {
+                                module: module_id::TEXT,
+                                body: sm.encode(),
+                            });
+                        }
+                    }
                 }
             }
             module_id::PING => {
@@ -779,8 +880,23 @@ impl App {
                 let Some(sm) = ServerMessage::read_from(&mut r) else {
                     return;
                 };
-                self.chat
-                    .new_text(sm.text, [sm.color.0, sm.color.1, sm.color.2]);
+                let color = [sm.color.0, sm.color.1, sm.color.2];
+                // `ChatHelper.DisplayMessage` (`ChatHelper.cs:81-98`): the
+                // packet's text is BARE. An author byte < 255 arms that
+                // player's overhead and prepends `[n:name]`; 255 is the
+                // server (no prefix). F3.
+                let text = if sm.author < 255 {
+                    if sm.author as u32 == self.local_id {
+                        if let Some(p) = self.player.as_mut() {
+                            crate::ui::chat_overhead::arm_overhead(p, &sm.text, color);
+                        }
+                    }
+                    let name = self.author_name(sm.author);
+                    format!("{} {}", crate::chat::name_tag(&name), sm.text)
+                } else {
+                    sm.text
+                };
+                self.chat.new_text(text, color);
             }
             module_id::PING => {
                 // `NetPingModule.Deserialize` on a peer
@@ -1148,6 +1264,21 @@ impl App {
             out.push((sky_kind_to_type(e.kind), e.net_seed));
         }
         out
+    }
+
+    /// `ChatHelper.DisplayMessage`'s `Main.player[author].name` (`:88`) on a
+    /// client: the local player's own name, else the peer snapshot's, else a
+    /// slot fallback (the client has no server-side slot table).
+    fn author_name(&self, author: u8) -> String {
+        if author as u32 == self.local_id {
+            self.player_name.clone()
+        } else {
+            self.remote_players
+                .get(&(author as u32))
+                .map(|p| p.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("Player {author}"))
+        }
     }
 
     /// The client's chat submit (`ChatHelper.SendChatMessageFromClient`):

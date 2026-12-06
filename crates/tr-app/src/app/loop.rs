@@ -1651,7 +1651,11 @@ impl App {
                     let debug_handled = self.try_debug_command(&text);
                     if !debug_handled {
                         if is_client {
-                            self.send_chat_message("", &text);
+                            // `CreateOutgoingMessage` parses the prefix on the
+                            // client and ships the real command name (F2).
+                            let (command, command_text) =
+                                crate::chat::outgoing_command(&text);
+                            self.send_chat_message(&command, &command_text);
                         } else {
                             let name = self.player_name.clone();
                             // The chat commands draw the bare `Main.rand`
@@ -1680,6 +1684,15 @@ impl App {
                     // server handle borrows `self.net`, so the lines are
                     // collected first.
                     if !is_client && !debug_handled {
+                        // `SayChatCommand` broadcasts with the author byte = the
+                        // host's own slot; command output (`Roll`, `Emote`, …)
+                        // uses `BroadcastChatMessage`'s author 255
+                        // (`ChatHelper.cs:46-49/:86-88`, F3).
+                        let host_author = if crate::chat::outgoing_command(&text).0 == "Say" {
+                            0u8
+                        } else {
+                            255u8
+                        };
                         let produced = self
                             .chat
                             .messages
@@ -1694,7 +1707,7 @@ impl App {
                                 };
                                 for (text, color) in produced {
                                     let sm = ServerMessage {
-                                        author: 0,
+                                        author: host_author,
                                         text,
                                         color: crate::net::Rgb(color[0], color[1], color[2]),
                                     };
