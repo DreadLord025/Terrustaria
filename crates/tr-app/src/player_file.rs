@@ -522,6 +522,12 @@ impl std::fmt::Display for PlayerFileError {
 /// (`Player.cs:55073-55076`): `Padding = PaddingMode.None`, whole blocks
 /// only; any trailing PKCS7 padding stays in the output and is simply never
 /// read (`Deserialize` stops at the logical field end).
+///
+/// This is the raw block primitive. A real on-disk load must NOT feed it a
+/// non-block-aligned ciphertext: the .NET `CryptoStream` throws on the final
+/// partial block (`Player.cs:55074-55078`), while this helper would silently
+/// drop the remainder (D3-9). The disk readers use
+/// [`decrypt_player_ciphertext`], which rejects the ragged tail.
 pub fn cbc_decrypt(data: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new((&ENCRYPTION_KEY).into());
     let mut out = vec![0u8; data.len() - data.len() % 16];
@@ -536,6 +542,18 @@ pub fn cbc_decrypt(data: &[u8]) -> Vec<u8> {
         prev.copy_from_slice(chunk);
     }
     out
+}
+
+/// The read-side disk decrypt with the `CryptoStream` length rule
+/// (`Player.cs:55073-55078`): a `.NET` decryptor refuses a final partial
+/// block, so a ragged ciphertext is a failed load (D3-9) — never a successful
+/// parse of a silently truncated prefix. `Ok` output still carries the PKCS7
+/// padding, exactly like [`cbc_decrypt`].
+fn decrypt_player_ciphertext(raw: &[u8]) -> Result<Vec<u8>, PlayerFileError> {
+    if raw.len() % 16 != 0 {
+        return Err(PlayerFileError::Truncated("ciphertext"));
+    }
+    Ok(cbc_decrypt(raw))
 }
 
 /// The AES-128-CBC encrypt with **PKCS7** padding тАФ the write-side envelope
@@ -601,7 +619,9 @@ pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
 /// [`read_player_file`] (no `.bak` restore тАФ that wrapper owns it).
 fn read_player_file_at(path: &Path) -> Result<PlayerFile, PlayerFileError> {
     let raw = std::fs::read(path)?;
-    let plain = cbc_decrypt(&raw);
+    // D3-9: `CryptoStream` rejects a non-block-aligned ciphertext; a silent
+    // whole-block truncation could otherwise parse a prefix and re-save it.
+    let plain = decrypt_player_ciphertext(&raw)?;
     let mut file = read_player_bytes(&plain)?;
     // `LoadPlayer:55096-55099`: a zero lastTimePlayerWasSaved falls back to
     // the file's last-write time (`File.GetLastWriteTimeUtc(path).ToBinary()`,
@@ -2544,7 +2564,8 @@ pub fn kill_player_files(path: &Path) {
 /// (`Player.cs:55862-55881`), so the read gate runs first.
 pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileError> {
     let raw = std::fs::read(path)?;
-    let plain = cbc_decrypt(&raw);
+    // D3-9: a ragged ciphertext is a failed load, not a prefix parse.
+    let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
     read_player_bytes(&plain)?;
     let spliced = rename_plaintext_name(&plain, new_name)
@@ -4887,7 +4908,35 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D3-2 — a genuine vanilla release-326 file whose CIPHERTEXT was chopped
+    /// D3-9 - a ciphertext whose length is not a multiple of the 16-byte AES
+    /// block must be a failed load (the C# `CryptoStream` throws on the final
+    /// partial block), not a silent whole-block truncation that can parse and
+    /// then re-save a damaged prefix (`Player.cs:55074-55078`).
+    #[test]
+    fn d3_9_a_ragged_ciphertext_is_rejected() {
+        let dir = crate::test_world_helpers::test_scratch("plr-ragged");
+        let path = dir.join("Ragged.plr");
+        let whole = write_player_bytes(&sample());
+        assert_eq!(whole.len() % 16, 0, "the writer emits whole AES blocks");
+        let mut bytes = whole.clone();
+        bytes.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE]);
+        std::fs::write(&path, &bytes).unwrap();
+        let err = match read_player_file_at(&path) {
+            Ok(_) => panic!("the ragged tail must fail the load"),
+            Err(e) => e,
+        };
+        assert!(
+            matches!(err, PlayerFileError::Truncated("ciphertext")),
+            "the ragged ciphertext is a Truncated load, got {err:?}"
+        );
+        // The aligned prefix alone still decrypts and parses; the D3-9 gate is
+        // what keeps that prefix from silently becoming the character.
+        let prefix = read_player_bytes(&cbc_decrypt(&whole)).expect("the aligned prefix parses");
+        assert_eq!(prefix.name, sample().name);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D3-2 - a genuine vanilla release-326 file whose CIPHERTEXT was chopped
     /// after `hideInfo` must not be accepted by the inc1/inc2 shim. The old
     /// shim keyed on the version alone, so the last ~1.05 KB of the character
     /// (loadouts/voice/refunds/dialogues/timestamp) silently defaulted; now the

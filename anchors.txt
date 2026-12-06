@@ -3285,3 +3285,10 @@ crates/tr-core/src/worldgen/ocean.rs|fn platform_proper_top_frame|a-trees-tail A
 crates/tr-app/src/chest_gen.rs|let mut family_row|a-trees-tail A7-20 - the desert/ice/hell/style-15 family main and its prefix are drawn BEFORE the band rows, inserted at slot 0 after
 crates/tr-app/src/player_dust.rs|pub(crate) fn drain_wing_glide|F8-2/3/4 - the single wing-glide queue consumer (the dead g66 player_wing_dust copy + the dead player_trail_dust module removed): the wings-34 gate is ShouldDrawWingsThatAreAlwaysAnimated (`:27054`), the wings-5 puff spawns at position.Y (the hitbox top, `:27144`), one take per per-tick queue; the Rudolph trail moved to player_wing_dust
 crates/tr-app/src/item.rs|pub(crate) fn no_melee|F8-5 - the Item.noMelee/Item.noUseGraphic censuses feeding the melee enchant/frostBurn/magmaStone dust gate (`sItem.melee && !noMelee && !noUseGraphic`, Player.cs:44918/44925/45017) instead of the raw melee flag
+crates/tr-app/src/player_file.rs|fn decrypt_player_ciphertext|D3-9 - the .plr disk decrypt rejects a non-block-aligned ciphertext (CryptoStream parity) instead of silently dropping whole blocks
+crates/tr-core/src/map/file.rs|pub fn vanilla_map_paths|D4-A2 - the vanilla per-player .map path: .plr stem folder + MapFileName (WorldId, or UniqueId at 777389080577) with the WorldId fallback
+crates/tr-app/src/app/saveglue.rs|let Some(player) = self.play_player.as_deref()|D4-A2 - load_map attempts the vanilla per-player sidecar for any world, not only .trwld
+crates/tr-app/src/app/mod.rs|self.load_map();|D4-A2 - swap_world restores the explored map on menu entry (WorldGen.cs:6813-6816)
+crates/tr-core/src/wld/sections/flags.rs|clamp(0, TREE_TOP_VARIATIONS)|D5-5 - TreeTops.Load reads min(count, 13), never over-skips into the next flags field
+crates/tr-core/src/wld/sections/flags.rs|forest_bg_styles[1..].fill|D5-10 - a pre-196 .wld derives treeBG2..4 from treeBG1 (WorldFile.cs:2307-2312)
+crates/tr-core/src/wld/sections/bestiary.rs|i32()?.max(0)|D5-11 - a negative bestiary sub-list count reads as zero records, like the C# for loop

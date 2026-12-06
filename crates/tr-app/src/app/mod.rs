@@ -5250,6 +5250,10 @@ impl App {
         // tail the net client install does (`client_install_world`). Without it
         // the select-world Play loaded the world and then drew the lobby over
         // it instead of entering the world (BUG-21).
+        // D4-A2: `playWorldCallBack` loads the explored map right after the
+        // world (`WorldGen.cs:6813-6816`), so a world entered through the menu
+        // restores its `.map` too (the boot path calls this in `main.rs`).
+        self.load_map();
         self.enter_loaded_world();
         // W4-g24 — `playWorldCallBack`'s tail (`WorldGen.cs:6843`):
         // `SoundEngine.PlaySound(11)` after the spawn (`:6840`) — the
