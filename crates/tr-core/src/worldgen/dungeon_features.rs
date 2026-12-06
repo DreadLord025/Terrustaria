@@ -16,7 +16,7 @@
 //! `DungeonData.CanGenerateFeatureAt` — the port has no entrance object, so
 //! only the world-bounds and `wall != 350` terms are kept (`DungeonData.cs:124-136`).
 
-use crate::tile::{Tile, FLAG_ACTIVE};
+use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::world::World;
 
 use super::dungeon::HallSeed;
@@ -47,8 +47,14 @@ pub struct DungeonFootprint {
 }
 
 impl DungeonFootprint {
-    /// Recover the box from the cells the crawl painted: every dungeon-wall
+    /// Recover a box from the cells the crawl painted: every dungeon-wall
     /// cell inside `region` (the crawler's own search window).
+    ///
+    /// **Not** `data.dungeonBounds` — D3: the C# bounds is the union of the
+    /// hall/room *outer* boxes (`LegacyDungeonHall.cs:598-605`,
+    /// `LegacyDungeonRoom.cs:160-168`), which `dungeon::generate_dungeon` now
+    /// carries out directly (`accumulated_dungeon_bounds`). This wall-cell
+    /// bounding box is retained only as a scan-region helper.
     pub fn scan(
         world: &World,
         region: (i32, i32, i32, i32),
@@ -108,7 +114,10 @@ impl DungeonFootprint {
         if frame_important_kind(t.kind) || crate::tileobject::tile_cut(t.kind) {
             return false;
         }
-        t.kind != self.cracked
+        // `DungeonUtils.IsConsideredCrackedDungeonTile` (`DungeonGlobalSpikes.cs:240`)
+        // tests `genVars.isCrackedBrick[type]` = all of `TileID.Sets.CrackedBricks`
+        // (481/482/483), not just the current colour's cracked tile (F1).
+        !CRACKED_BRICKS.contains(&t.kind)
     }
 }
 
@@ -149,7 +158,10 @@ fn make_spike(world: &mut World, x: i32, y: i32, kind: u16) {
     let i = world.index(x, y);
     world.tiles[i].kind = kind;
     world.tiles[i].flags |= FLAG_ACTIVE;
+    // `Clear(TileDataType.Slope)` clears the half-brick flag too
+    // (`Tile.cs:130-134`, `DungeonGlobalSpikes.cs:83-85`) — D7/F8.
     world.tiles[i].set_slope(0);
+    world.tiles[i].flags &= !FLAG_HALF_BRICK;
     mark_important(world, kind);
 }
 
@@ -2055,4 +2067,21 @@ mod tests {
         }
     }
 
+    /// D7/F8: `make_spike` is `Clear(TileDataType.Slope); type; active(true)`
+    /// (`DungeonGlobalSpikes.cs:83-85`), and `ClearSlope` also clears the
+    /// half-brick flag (`Tile.cs:130-134`). The spike must not inherit a stale
+    /// half-brick (the `solid_tile` gates test it).
+    #[test]
+    fn test_dungeon_d7_make_spike_clears_half_brick() {
+        let mut w = World::new("sp".into(), 10, 10);
+        let i = w.index(5, 5);
+        w.tiles[i].flags |= FLAG_ACTIVE | FLAG_HALF_BRICK;
+        w.tiles[i].set_slope(2);
+        make_spike(&mut w, 5, 5, SPIKE);
+        let t = w.tiles[i];
+        assert_eq!(t.kind, SPIKE);
+        assert!(t.active());
+        assert_eq!(t.slope(), 0, "ClearSlope zeroes the slope");
+        assert!(!t.half_brick(), "ClearSlope clears halfBrick");
+    }
 }

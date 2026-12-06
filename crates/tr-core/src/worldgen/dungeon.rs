@@ -26,7 +26,7 @@
 //! contract the earlier pass established and adds the crawler walk with
 //! the vanilla bounds.
 
-use crate::tile::{Tile, FLAG_ACTIVE};
+use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::world::World;
 
 /// The dungeon colour triple (`SetupDungeonGenVarVariables` :71-110):
@@ -308,6 +308,18 @@ impl HallSeed {
         }
     }
 
+    /// Wrap the pass's own stream directly — `DungeonCrawler.cs:342`
+    /// `UnifiedRandom genRand = WorldGen.genRand`. The dungeon is a vanilla
+    /// `GenPass`, so `WorldGen.genRand` is the pass's fresh
+    /// `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:497`) continued through
+    /// every setup / layout / entrance / feature draw. Do **not** bootstrap it
+    /// from a single `Next()` word (`pipeline.rs`'s old
+    /// `HallSeed::new(pass_rng().next_u32())`): that burned one u32 and then
+    /// ran an unrelated stream (D1).
+    pub fn from_pass(pass: super::noise::PassRng) -> Self {
+        Self { state: pass.0 }
+    }
+
     /// `UnifiedRandom.Next(max)`.
     pub fn next(&mut self, max: u32) -> u32 {
         self.state.next_max(max as i32) as u32
@@ -477,7 +489,11 @@ fn change_tile_type(t: &mut Tile, kind: u16, reset: bool) {
     }
     t.kind = kind;
     t.flags |= FLAG_ACTIVE;
+    // `tile.Clear(TileDataType.Slope)` is `ClearSlope()`: `slope(0)` **and**
+    // `halfBrick(false)` (`Tile.cs:130-134`, `DungeonUtils.cs:1584`). A
+    // reset=false overwrite of a half-brick must drop the flag (D7).
     t.set_slope(0);
+    t.flags &= !FLAG_HALF_BRICK;
 }
 
 /// `DungeonUtils.ChangeWallType` (`DungeonUtils.cs:1592-1603`).
@@ -1057,11 +1073,21 @@ fn generate_hall(
                 }
             }
         }
-        // `:656-669` — the interior bump: the C# 3-way else-if.
+        // `:656-669` — the interior bump: the C# single 3-term else-if chain.
+        // When `dy == 0` and `dx == 0` (a degenerate (0,0) slant, should not
+        // happen after the override arms) the C# still evaluates the
+        // `dx == 0` arm and draws `Next(width-1)` before the `Next(width*3)`;
+        // the old nested `if/else if` skipped that one draw (D8).
         let mut num21 = 0i32;
         if dy == 0.0 {
             if r.next((width + 1) as u32) == 0 {
                 num21 = r.range(1, 3) as i32;
+            } else if dx == 0.0 {
+                if r.next((width - 1).max(0) as u32) == 0 {
+                    num21 = r.range(1, 3) as i32;
+                } else if r.next((width * 3) as u32) == 0 {
+                    num21 = r.range(1, 3) as i32;
+                }
             } else if r.next((width * 3) as u32) == 0 {
                 num21 = r.range(1, 3) as i32;
             }
@@ -2165,12 +2191,61 @@ fn chandelier_style_for_colour(colour: DungeonColor) -> i32 {
     }
 }
 
+/// The accumulated `data.dungeonBounds` — the union of every generated room's
+/// `OuterBounds` and every hall's `Bounds`, i.e. the outer brick boxes
+/// (`LegacyDungeonHall.cs:598-605`, `LegacyDungeonRoom.cs:160-168`). The C#
+/// `DungeonBounds` starts empty and every hall/room step calls
+/// `UpdateBounds(num15, num17, num16, num18)`; the room arm subtracts one from
+/// its max corners (`num8 - 1`, `num10 - 1`), which the walk records already
+/// carry. Returns `None` only when the walk produced no records (degenerate).
+///
+/// D3: this is the rectangle the feature passes sample and MUST NOT be
+/// re-derived from the painted cells — the old `DungeonFootprint::scan`
+/// (wall-cell bounding box) shifted every feature coordinate.
+fn accumulated_dungeon_bounds(
+    rooms: &[DungeonRoomRecord],
+    halls: &[DungeonHallRecord],
+    wall: u16,
+    cracked: u16,
+    world: &World,
+) -> Option<super::dungeon_features::DungeonFootprint> {
+    let mut left = i32::MAX;
+    let mut top = i32::MAX;
+    let mut right = i32::MIN;
+    let mut bottom = i32::MIN;
+    for room in rooms {
+        left = left.min(room.outer.0);
+        top = top.min(room.outer.1);
+        right = right.max(room.outer.2);
+        bottom = bottom.max(room.outer.3);
+    }
+    for hall in halls {
+        left = left.min(hall.bounds.0);
+        top = top.min(hall.bounds.1);
+        right = right.max(hall.bounds.2);
+        bottom = bottom.max(hall.bounds.3);
+    }
+    if left > right || top > bottom {
+        return None;
+    }
+    Some(super::dungeon_features::DungeonFootprint {
+        left: left.max(0),
+        top: top.max(0),
+        right: right.min(world.width - 1),
+        bottom: bottom.min(world.height - 1),
+        wall,
+        cracked,
+    })
+}
+
 /// The full `MakeDungeon` + the pregen setup pass over the port's world: the
 /// `SetupDungeonGenVarVariables`/`SetupDungeonDataVariables` rolls
 /// (`DungeonCrawler.cs:54-338`), the `WorldGen.cs:14768-14812` start-row search,
 /// `MakeDungeon` (`:340-475`) and the feature tail (`:477-505`).
 ///
-/// Draw order on the port's collapsed `Dungeon` pass stream: colour (with the
+/// Draw order on the port's `Dungeon` pass stream (D1: the crawler rides
+/// `WorldGen.genRand` — the pass's fresh `UnifiedRandom(worldSeed)` continued
+/// through every draw, `DungeonCrawler.cs:342`): colour (with the
 /// remix pin) → drunk wall → the entrance-type loop (`:184-210`) + pregen
 /// `RandomSeed` (`:825`) → the light styles (`:256-287`) → the precalc position
 /// search (`:288-337`, Dome/Tower only) → the mid-crust start row
@@ -2375,34 +2450,16 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     // nothing, but the pass still runs before the feature tail).
     let (doors, platforms) = calculate_platforms_and_doors(world, &rooms, &halls);
     // `MakeDungeon`'s feature tail (`:477-505`).
-    // `data.dungeonBounds` is the union of the generated halls/rooms; recover
-    // it from the walk records instead of the old start-row heuristic.
-    let mut scan_left = i32::MAX;
-    let mut scan_top = i32::MAX;
-    let mut scan_right = i32::MIN;
-    let mut scan_bottom = i32::MIN;
-    for r in &rooms {
-        scan_left = scan_left.min(r.outer.0);
-        scan_top = scan_top.min(r.outer.1);
-        scan_right = scan_right.max(r.outer.2);
-        scan_bottom = scan_bottom.max(r.outer.3);
-    }
-    for h in &halls {
-        scan_left = scan_left.min(h.bounds.0);
-        scan_top = scan_top.min(h.bounds.1);
-        scan_right = scan_right.max(h.bounds.2);
-        scan_bottom = scan_bottom.max(h.bounds.3);
-    }
-    let scan_left = scan_left.min(anchor_x - 3).max(0);
-    let scan_top = scan_top.min(anchor_y - 8).max(0);
-    let scan_right = scan_right.max(anchor_x + 4).min(world.width - 1);
-    let scan_bottom = scan_bottom.max(anchor_y + 30).min(world.height - 1);
-    let fp = super::dungeon_features::DungeonFootprint::scan(
-        world,
-        (scan_left, scan_top, scan_right + 1, scan_bottom + 1),
-        wall,
-        cracked,
-    );
+    // `data.dungeonBounds` is the union of the generated rooms' `OuterBounds`
+    // and halls' `Bounds` — the *outer brick boxes*, updated per walk step
+    // (`LegacyDungeonHall.cs:598-605`, `LegacyDungeonRoom.cs:160-168`) — and
+    // `DungeonCrawler.cs:493` inflates it by 25 before the Lights/Traps/
+    // Furniture/Paintings/Banners pass. It is NOT a scan of the painted
+    // walls: `DungeonFootprint::scan` used to re-derive a tighter rectangle
+    // from `wall == wall` cells, which shifted *every* feature coordinate
+    // even on an identical stream (D3). Carry the accumulated outer-box union
+    // out directly; the feature passes sample `Next(Left, Right)` on it.
+    let fp = accumulated_dungeon_bounds(&rooms, &halls, wall, cracked, world);
     let entrance = Some((
         anchor_x - 3,
         anchor_y - 8,
@@ -3541,5 +3598,80 @@ mod tests {
             oracle.next_i32(),
             "the geometry must not consume the pass stream"
         );
+    }
+
+    /// D7: `ChangeTileType` (`DungeonUtils.cs:1577-1590`) is
+    /// `Clear(TileDataType.Slope)` — `slope(0)` **and** `halfBrick(false)`
+    /// (`Tile.cs:130-134`). A `reset = false` overwrite of a half-brick must
+    /// drop the flag, or the brick keeps the stale solidity/framing.
+    #[test]
+    fn test_dungeon_d7_change_tile_type_clears_half_brick() {
+        let mut t = Tile::default();
+        t.flags |= FLAG_ACTIVE | FLAG_HALF_BRICK;
+        t.set_slope(3);
+        change_tile_type(&mut t, 41, false);
+        assert_eq!(t.kind, 41);
+        assert!(t.active());
+        assert_eq!(t.slope(), 0, "ClearSlope zeroes the slope");
+        assert!(
+            !t.half_brick(),
+            "ClearSlope clears halfBrick (Tile.cs:130-134)"
+        );
+        // The reset arm rebuilds the tile, so it was already clean.
+        let mut fresh = Tile::default();
+        change_tile_type(&mut fresh, 43, true);
+        assert!(!fresh.half_brick());
+        assert_eq!(fresh.slope(), 0);
+    }
+
+    /// D1: `from_pass` wraps the pass's own stream — `DungeonCrawler.cs:342`
+    /// `genRand = WorldGen.genRand` — instead of bootstrapping a new PRNG from
+    /// one `next_u32()`. The `HallSeed` sequence must equal the pass stream's
+    /// from its first draw (no burned word).
+    #[test]
+    fn test_dungeon_d1_from_pass_continues_the_pass_stream() {
+        use crate::worldgen::noise::PassRng;
+        let mut pass = PassRng::from_seed(0x0D0D);
+        let expected: Vec<u32> = (0..8).map(|_| pass.next_max(1000) as u32).collect();
+        let mut again = PassRng::from_seed(0x0D0D);
+        let mut cont = HallSeed::from_pass(again.clone());
+        let got: Vec<u32> = (0..8).map(|_| cont.next(1000)).collect();
+        assert_eq!(got, expected, "from_pass starts at the pass stream's first draw");
+        // And the wrapped stream keeps advancing identically afterwards.
+        assert_eq!(cont.next_i32(), again.next());
+    }
+
+    /// D3: `dungeonBounds` is the union of the room `OuterBounds` and hall
+    /// `Bounds` (`LegacyDungeonHall.cs:598-605`,
+    /// `LegacyDungeonRoom.cs:160-168`), not a scan of the painted wall cells.
+    /// The fixture paints no walls at all, so a wall-scan would return `None`;
+    /// the outer union must still be recovered.
+    #[test]
+    fn test_dungeon_d3_accumulated_bounds_are_the_outer_union() {
+        let w = flat_world(200, 300, 50);
+        let rooms = [DungeonRoomRecord {
+            start: (0, 0),
+            end: (0, 0),
+            strength: 10,
+            inner: (20, 30, 40, 50),
+            outer: (10, 20, 90, 80),
+            style: 0,
+        }];
+        let halls = [DungeonHallRecord {
+            start: (0.0, 0.0),
+            end: (0.0, 0.0),
+            start_dir: (0.0, 0.0),
+            end_dir: (0.0, 0.0),
+            strength: 5,
+            steps: 10,
+            bounds: (50, 60, 150, 120),
+            style: 0,
+        }];
+        let fp = accumulated_dungeon_bounds(&rooms, &halls, 7, 481, &w)
+            .expect("the union is never empty with a room + hall");
+        assert_eq!((fp.left, fp.top, fp.right, fp.bottom), (10, 20, 150, 120));
+        assert_eq!((fp.wall, fp.cracked), (7, 481));
+        // An empty walk still yields None (no records to union).
+        assert!(accumulated_dungeon_bounds(&[], &[], 7, 481, &w).is_none());
     }
 }
