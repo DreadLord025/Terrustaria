@@ -58,6 +58,21 @@ pub fn fx_origin_top_left(pos: [f32; 2], origin: [f32; 2], rot: f32) -> [f32; 2]
     ]
 }
 
+/// The vertex-colour corner the WGSL `vs_main` selects for the quad corner
+/// `c` (`c[0]` = x, `c[1]` = y, both 0 at the top-left and 1 at the
+/// bottom-right). `corners` is the [`SpriteInstance::corners`] array in
+/// `VertexColors` order (TL, TR, BL, BR). Pure so the corner→vertex mapping is
+/// test-pinned without a GPU; `sprite.wgsl`'s corner branch mirrors it exactly.
+#[inline]
+pub fn select_corner(corners: [[f32; 4]; 4], c: [f32; 2]) -> [f32; 4] {
+    match (c[0] >= 0.5, c[1] >= 0.5) {
+        (false, false) => corners[0], // TL
+        (true, false) => corners[1],  // TR
+        (false, true) => corners[2],  // BL
+        (true, true) => corners[3],   // BR
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct SpriteInstance {
@@ -97,13 +112,27 @@ pub struct SpriteInstance {
     /// batches (`Main.cs:27457-27494`); the port keeps one buffer and splits
     /// each range into contiguous blend runs in `draw_ranges` (S1-G-3).
     pub blend: u32,
+    /// Per-corner vertex colours in `[r, g, b, a]` order — TL, TR, BL, BR
+    /// (`Lighting.VertexColors`, `Lighting.cs:287-365`). The vertex shader picks
+    /// one colour per quad corner (the same corner the position/uv uses) and
+    /// the rasteriser interpolates it across the two triangles — exactly XNA's
+    /// `SpriteBatch.Draw(..., VertexColors, ...)` path (`Main.tileBatch`).
+    /// J5-11: `WallDrawing.cs:139` (`Lighting.GetCornerColors`) and the
+    /// underground dirt backdrop (`Main.cs:53463`) feed four distinct corners.
+    ///
+    /// Flat sprites set all four to [`Self::color`], so the pre-J5-11
+    /// single-tint pipeline is byte-identical. This field sits after `blend`
+    /// and BEFORE `sort` so `vertex_attr_array!`'s sequential offset walk
+    /// (locations 11-14) lands exactly on it; `sort` stays the CPU-only tail.
+    pub corners: [[f32; 4]; 4],
     /// The `TileBatch` layered-batch sort key (S1-G-11, research/41 D-3/D-11)
     /// as `[lo, hi]` words of [`crate::batch::sort_key`]'s u64 — CPU-only:
     /// `draw_ranges` stably reorders each blend run by it before upload and
-    /// the GPU layout never reads it (the vertex attributes stop at `blend`,
-    /// the trailing 8 bytes ride the stride). `[0, 0]` = unlayered: keeps
-    /// push order, the frozen pre-S1-G-11 default. Two u32 words instead of
-    /// a u64 keep the struct 4-aligned with no implicit padding (Pod).
+    /// the GPU layout never reads it (the vertex attributes stop at the `BR`
+    /// corner, location 14; `sort` is the trailing CPU-only 8 bytes on the
+    /// stride). `[0, 0]` = unlayered: keeps push order, the frozen pre-S1-G-11
+    /// default. Two u32 words instead of a u64 keep the struct 4-aligned with
+    /// no implicit padding (Pod).
     pub sort: [u32; 2],
 }
 
@@ -632,6 +661,12 @@ impl SpriteRenderer {
                             8 => Uint32,
                             9 => Float32x4,
                             10 => Uint32,
+                            // J5-11: the four per-corner vertex colours
+                            // (TL, TR, BL, BR) — `sprite.wgsl` locations 11-14.
+                            11 => Float32x4,
+                            12 => Float32x4,
+                            13 => Float32x4,
+                            14 => Float32x4,
                         ],
                     })],
                     compilation_options: Default::default(),
@@ -1106,6 +1141,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort,
         });
     }
@@ -1132,7 +1168,76 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
+        });
+    }
+
+    /// Background-range sprite with four per-corner vertex colours (J5-11):
+    /// the underground dirt backdrop's `!Main.drawToScreen` arm
+    /// (`Main.cs:53463` `Lighting.GetCornerColors`), where two triangles lit
+    /// by the four corner colours replace the old flat `Lighting.GetColor`
+    /// tint. `corners` are TL, TR, BL, BR (`VertexColors` order). The flat
+    /// [`Self::push_back_sprite`] path is unchanged — it sets all four corners
+    /// to the single tint.
+    pub fn push_back_sprite_corners(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        corners: [[f32; 4]; 4],
+    ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
+        self.back.push(SpriteInstance {
+            pos,
+            size,
+            uv0,
+            uv1,
+            // `color` is the unused-by-the-shader fallback/tint; keep the TL
+            // corner so any debug read of the field is meaningful.
+            color: corners[0],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer,
+            clip: self.clip.current(),
+            blend: 0,
+            corners,
+            sort: [0, 0],
+        });
+    }
+
+    /// World-range sprite with four per-corner vertex colours and a paint id
+    /// (J5-11): `WallDrawing.DrawWalls`'s `Lighting.GetCornerColors(j, i, out
+    /// vertices)` arm (`WallDrawing.cs:139`). The C# draws a 32x32 wall sprite
+    /// centred on the 16 px cell, so the quad's four vertices land exactly on
+    /// the cell's corners; one per-vertex quad replaces the old 2x2 flat-quad
+    /// split (`push_wall_lit`). `corners` are TL, TR, BL, BR.
+    pub fn push_sprite_paint_corners(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        corners: [[f32; 4]; 4],
+        rot: f32,
+        paint: u8,
+    ) {
+        let sort = self.world_sort(uv);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
+        self.world.push(SpriteInstance {
+            pos,
+            size,
+            uv0,
+            uv1,
+            color: corners[0],
+            rot,
+            paint: paint as f32,
+            dye: 0,
+            layer,
+            clip: self.clip.current(),
+            blend: 0,
+            corners,
+            sort,
         });
     }
 
@@ -1159,6 +1264,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1200,6 +1306,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: blend as u32,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1229,6 +1336,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort,
         });
     }
@@ -1261,6 +1369,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort,
         });
     }
@@ -1306,6 +1415,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: blend as u32,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1345,6 +1455,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort,
         });
     }
@@ -1417,6 +1528,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1444,6 +1556,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1491,6 +1604,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1510,6 +1624,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1529,6 +1644,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1559,6 +1675,7 @@ impl SpriteRenderer {
             layer: FONT_LAYER | layer.saturating_sub(1),
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1585,6 +1702,7 @@ impl SpriteRenderer {
             layer,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1609,6 +1727,7 @@ impl SpriteRenderer {
             layer: 0,
             clip: self.clip.current(),
             blend: 0,
+            corners: [color; 4],
             sort: [0, 0],
         });
     }
@@ -1640,6 +1759,7 @@ impl SpriteRenderer {
                     layer,
                     clip: self.clip.current(),
                     blend: 0,
+                    corners: [color; 4],
                     sort: [0, 0],
                 });
             }
@@ -2511,9 +2631,10 @@ mod tests {
         // `draw_ranges` copies each range straight into the instance ring at
         // `range_index * size_of::<SpriteInstance>()` (no per-range staging
         // buffer), so the stride must be 4-byte aligned for `write_buffer` —
-        // wgpu's `COPY_BUFFER_ALIGNMENT`. 92 today: 2+2+2+2 floats (32), color
+        // wgpu's `COPY_BUFFER_ALIGNMENT`. 156 today: 2+2+2+2 floats (32), color
         // (16), rot/paint (8), dye/layer (8), clip (16), blend (4, S1-G-3),
-        // sort (8, S1-G-11 — CPU-only trailing words, no implicit padding).
+        // corners 4x vec4 (64, J5-11), sort (8, S1-G-11 — CPU-only trailing
+        // words, no implicit padding).
         let stride = std::mem::size_of::<SpriteInstance>();
         assert_eq!(
             stride % wgpu::COPY_BUFFER_ALIGNMENT as usize,
@@ -2523,7 +2644,14 @@ mod tests {
         // And the vertex layout's `array_stride` is that same stride, so the
         // shader's `Instance` struct and the CPU struct cannot drift apart
         // without this failing first.
-        assert_eq!(stride, 92, "the fields documented above add up to 92 bytes");
+        assert_eq!(stride, 156, "the fields documented above add up to 156 bytes");
+        // J5-11: the corner array must start immediately after `blend` (offset
+        // 84) so the sequential `vertex_attr_array!` offsets line up, and
+        // `sort` must stay the trailing 8 bytes (offset 148).
+        let corners_off = std::mem::offset_of!(SpriteInstance, corners);
+        let sort_off = std::mem::offset_of!(SpriteInstance, sort);
+        assert_eq!(corners_off, 84, "corners begin after blend");
+        assert_eq!(sort_off, 148, "sort is the trailing word pair");
     }
 
     /// The multi-page uv decode: a single-page grid is the exact identity
@@ -2592,11 +2720,16 @@ mod tests {
             8 => Uint32,
             9 => Float32x4,
             10 => Uint32,
+            // J5-11: the four per-corner colours.
+            11 => Float32x4,
+            12 => Float32x4,
+            13 => Float32x4,
+            14 => Float32x4,
         ];
         let total: u64 = attrs.iter().map(|a| a.format.size()).sum();
-        // The attributes stop at `blend` (location 10); the trailing S1-G-11
-        // `sort` words are CPU-only — the vertex `array_stride` still spans
-        // them, so the GPU skips 8 unread bytes per instance.
+        // The attributes now stop at the BR corner (location 14); the trailing
+        // S1-G-11 `sort` words are CPU-only — the vertex `array_stride` still
+        // spans them, so the GPU skips 8 unread bytes per instance.
         assert_eq!(
             total + 8,
             std::mem::size_of::<SpriteInstance>() as u64,
@@ -2606,6 +2739,45 @@ mod tests {
         assert_eq!(attrs[9].format, wgpu::VertexFormat::Float32x4);
         assert_eq!(attrs[10].shader_location, 10);
         assert_eq!(attrs[10].format, wgpu::VertexFormat::Uint32);
+        // J5-11: the four corner slots (TL, TR, BL, BR) are contiguous.
+        for (i, loc) in (11u32..=14).enumerate() {
+            assert_eq!(attrs[11 + i].shader_location, loc);
+            assert_eq!(attrs[11 + i].format, wgpu::VertexFormat::Float32x4);
+        }
+    }
+
+    /// J5-11 colour geometry: the vertex shader selects the corner matching the
+    /// quad vertex (TL/TR/BL/BR), and the flat path (all four equal) returns
+    /// that same tint at every corner — the pre-J5-11 single-colour pipeline.
+    #[test]
+    fn corner_colours_map_to_the_quad_vertices() {
+        let tl = [0.1, 0.2, 0.3, 1.0];
+        let tr = [0.4, 0.5, 0.6, 1.0];
+        let bl = [0.7, 0.8, 0.9, 1.0];
+        let br = [1.0, 0.5, 0.0, 1.0];
+        let corners = [tl, tr, bl, br];
+        assert_eq!(select_corner(corners, [0.0, 0.0]), tl);
+        assert_eq!(select_corner(corners, [1.0, 0.0]), tr);
+        assert_eq!(select_corner(corners, [0.0, 1.0]), bl);
+        assert_eq!(select_corner(corners, [1.0, 1.0]), br);
+        // The six vertices `vs_main` indexes: 0 -> TL, 1/4 -> TR, 2/3 -> BL,
+        // 5 -> BR.
+        let verts = [
+            ([0.0, 0.0], tl),
+            ([1.0, 0.0], tr),
+            ([0.0, 1.0], bl),
+            ([0.0, 1.0], bl),
+            ([1.0, 0.0], tr),
+            ([1.0, 1.0], br),
+        ];
+        for (c, expected) in verts {
+            assert_eq!(select_corner(corners, c), expected, "corner {c:?}");
+        }
+        // Flat: every corner carries the same tint, so all six vertices agree.
+        let flat = [0.25, 0.5, 0.75, 1.0];
+        for c in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
+            assert_eq!(select_corner([flat; 4], c), flat);
+        }
     }
 
     // ---- S1-G-3: the blend batches (research/41 D-2, Main.cs:27457-27494) ----
@@ -2655,6 +2827,7 @@ mod tests {
             uv0: [0.0; 2],
             uv1: [0.0; 2],
             color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
             rot: 0.0,
             paint: 0.0,
             dye: 0,
@@ -2688,6 +2861,7 @@ mod tests {
             uv0: [0.0; 2],
             uv1: [0.0; 2],
             color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
             rot: 0.0,
             paint: 0.0,
             dye: 0,
@@ -2720,6 +2894,7 @@ mod tests {
             uv0: [0.0; 2],
             uv1: [0.0; 2],
             color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
             rot: 0.0,
             paint: 0.0,
             dye: 0,

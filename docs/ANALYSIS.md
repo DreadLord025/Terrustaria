@@ -920,9 +920,11 @@ visible cell the cache computes:
   and edge/corner frames use the 3x18 px sheet columns. The old hand-written "always row
   32 + frame*80" pass, the per-column sine offset, the UV ripple flag and the depth tint
   are gone: they produced the repeating white squiggles and dark bands;
-- `Lighting.GetCornerColors` is ported as `LightMap::corner4`; the instance format carries
-  one tint, so the visible rect is split 3x3 and each cell samples the bilinear corner
-  field. This is the original's smooth top-lit water surface.
+- `Lighting.GetCornerColors` is ported as `LightMap::corner4`. The instance format now
+  carries four per-corner vertex colours (J5-11), but the liquid path still splits the
+  visible rect 3x3 and samples the bilinear corner field per cell (a flat push), which is
+  equivalent at the sub-quad scale and keeps the water batch unchanged. This is the
+  original's smooth top-lit water surface.
 
 Solid tiles that stand in liquid also get `DrawTile_LiquidBehindTile`: `LiquidSlope_*`
 diagonal masks are drawn behind slopes (and 4 px `Liquid_*` strips behind block edges), so
@@ -2598,7 +2600,16 @@ background tint runs the full `sky_color::set_back_color` chain with the
 capture biome's tile-colour influences plus the live graveyard/eclipse/rain
 inputs and the forced `SceneMetrics.HolyTileCount` (`Main.cs:56682-56683`,
 `:56709-56722`) instead of the retired `color_of_the_skies` duplicate. J5-11 (per-vertex 9-slice/4-slice cave-cell
-lighting) remains the documented flat-colour deviation below.
+lighting) LANDED PARTIALLY (j-vertex-p2): `SpriteInstance` carries four
+per-corner vertex colours (TL/TR/BL/BR, WGSL locations 11-14) and the vertex
+shader interpolates them across the sprite's two triangles; a flat push still
+stores its single tint in all four corners and the shader then reads
+`inst.color` directly, so the old flat path is bit-identical. Wired to
+`Lighting.GetCornerColors`: `WallDrawing.cs:139` walls (`push_wall_lit` now one
+32x32 per-vertex quad) and the underground dirt backdrop
+(`Main.cs:53463-53465`, bottom corners ×0.9). The rock/magma backdrop
+9-slice/4-slice arms and the liquid 3x3 split remain collapsed to per-cell/quad
+flat tints (see below).
 
 **The sky chain (W4-g70 lane 8).** The doc-sweep's background/sky lane ported the
 celestial half of `DrawSurfaceBG` in three phases (`6b3049e19`/`752655914`/`9d8478278`,
@@ -2667,10 +2678,14 @@ scrolled with `Main.caveParallax` (0.9) and covering the whole screen. Every 16x
 takes the light of the world tile it covers, sampled at the un-jittered cell centre on the
 *unscaled* grid (`(cellCentre + screenPosition) / 16`, exactly C#'s `num3`/`num4`), so lit
 ground stays lit and caves go black at any zoom вЂ” this is the original's screen-wide dirt
-backdrop, not a per-column fill. Two deviations from the source: a cell is tinted with one
-flat colour from `Lighting.GetColor` rather than the original's four `Lighting.GetCornerColors`
-(the tile-batch path, which only smooths the light across a single cell and never moves the
-sheet); and the `Background_4` band that closes the clamped dirt sheet at the rock
+backdrop, not a per-column fill. J5-11 (j-vertex-p2) now draws the dirt cell through the
+original's four `Lighting.GetCornerColors` as per-vertex colours on the cell quad (bottom
+corners ×`backgroundColor` 0.9, `Main.cs:53463-53465`), so the per-cell light gradient is
+exact rather than a flat `Lighting.GetColor` tint; the surface-transition row and the
+`Background_4` band keep the C# flat `GetColor` (they have no corner arm), and the
+rock/magma backdrop still collapses `GetColor9Slice`/`GetColor4Slice` to one flat per-cell
+colour (kept deviation — the sub-quad arms are not wired). The `Background_4` band that
+closes the clamped dirt sheet at the rock
 transition was added with M1.4-BG-10. Anchoring the old gradient per column made every
 player-placed row of blocks paint a dark "wall" underneath itself; that artifact is gone.
 

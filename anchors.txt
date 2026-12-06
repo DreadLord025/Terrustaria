@@ -3278,3 +3278,4 @@ crates/tr-app/src/projectile.rs|fn raven_move|h-proj-tail2 H3-6 - the 317 Raven 
 crates/tr-app/src/projectile.rs|held_shoot.is_some_and(is_a_phaseblade)|h-proj-tail2 H2-6 - phaseblade retract on the held use key
 crates/tr-app/src/projectile.rs|let cap = if over_ground { 5 } else { 2 };|h-proj-tail2 H2-5 - rain-cloud frames wrap ground 3 / air 6
 crates/tr-app/src/projectile.rs|sits on the turret|h-proj-tail2 H3-5 - aiStyle 84 turret beam stays on proj.Center, no UpdatePosition integrate
+crates/tr-render/src/sprite.rs|pub fn select_corner|j-vertex-p2 J5-11 - per-corner vertex colours (SpriteInstance::corners, WGSL locations 11-14): walls (render/tiles.rs::push_wall_lit) and the dirt cave backdrop (render/bg.rs::cave_cell_vertex_colors) feed Lighting.GetCornerColors as four interpolated corners; flat pushes stay bit-identical
