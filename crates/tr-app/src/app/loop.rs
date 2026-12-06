@@ -98,6 +98,14 @@ const MIN_SCREEN_H: i32 = 600;
 const MAX_SCREEN_W: i32 = 4096;
 const MAX_SCREEN_H: i32 = 4096;
 
+/// `Main.SetDisplayMode`'s width derivation (`Main.cs:66311-66322`,
+/// `:66370-66373`): clamp to `minScreenW`/`maxScreenW`, then mask even
+/// (`width &= ~1`). The C# forces an even backbuffer so the 2× UI grid and
+/// the tile pass never land on a half pixel.
+fn backbuffer_width(width: i32) -> u32 {
+    (width.clamp(MIN_SCREEN_W, MAX_SCREEN_W) as u32) & !1
+}
+
 /// The swapchain extent for the live window: fullscreen renders the chosen
 /// internal resolution and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
@@ -462,6 +470,12 @@ impl ApplicationHandler for App {
                             // `PlayerInput.cs:1645`/`:1663`:
                             // `SoundEngine.PlaySound(12)` on every accepted key.
                             self.audio.play_menu("Menu_Tick");
+                            // `Main.cs:1655`/`:1673` — `Main.blockKey = newKey`
+                            // holds the key blocked until release. The port's
+                            // `keys` set is what the world routes poll, so drop
+                            // the just-pressed key here (its release removes it
+                            // again harmlessly). L3-10.
+                            self.keys.remove(&code);
                             return;
                         }
                         self.keys.insert(code);
@@ -481,6 +495,14 @@ impl ApplicationHandler for App {
                         if self.alt_enter_key(code, true) {
                             return;
                         }
+                        // L3-11 — the F-key diagnostic pass runs BEFORE the
+                        // `gameMenu`/fancy returns in the C# (`Main.cs:17152-
+                        // 17156` before `:17166`); F11 also ignores the chat
+                        // (`:18402-18424`), while F7/F8/F10 are gated on
+                        // chat/sign/chest inside `diag_key`. The old call sat
+                        // after the menu/front/chat returns, so all F-keys
+                        // were dead on those surfaces.
+                        self.diag_key(code, true);
                         // `DoUpdate_HandleChat` (`Main.cs:18318-18372`): the
                         // open chat eats the keyboard before the world routes —
                         // Enter sends + closes, Escape closes, Backspace trims,
@@ -621,7 +643,6 @@ impl ApplicationHandler for App {
                             self.chat_key(code, event.text.as_deref());
                             return;
                         }
-                        self.diag_key(code, true);
                         self.world_key(code);
                     } else {
                         self.keys.remove(&code);
@@ -684,11 +705,10 @@ impl ApplicationHandler for App {
                 // `Main.DoUpdate_HandleChat` (`Main.cs:18319-18331`) only
                 // moves `_startChatLine` from the polled Up/Down keys — there
                 // is no mouse-wheel path to `IChatMonitor.Offset` (K8-13).
-                // The open chat still swallows the notch so the hotbar does
-                // not scroll while the input has focus.
-                if self.chat.open {
-                    return;
-                }
+                // L3-9: the C# does NOT swallow the notch while typing —
+                // `Player.HandleHotbarControls` (`Player.cs:31788-31790`) is
+                // not gated on `drawingPlayerChat`, so the wheel still cycles
+                // the hotbar. Fall through to the world wheel arms.
                 // The manage-controls `UIList` (`UIManageControls.cs:231-247`):
                 // the wheel scrolls the bind list while the panel is up
                 // (`UIList.ScrollWheel`, `UIList.cs:107-114`).
@@ -824,6 +844,11 @@ impl ApplicationHandler for App {
                 // panel latch).
                 if self.menu.is_none()
                     && self.front.is_none()
+                    // `NewCraftingUI.Visible` implies the inventory is up
+                    // (`NewCraftingUI.Open` requires `playerInventory`,
+                    // `NewCraftingUI.cs:877-884`); the boot's preferred-panel
+                    // latch alone must not eat the hotbar wheel.
+                    && self.inventory_open
                     && self.crafting_open
                     && !self.map.as_ref().is_some_and(|m| m.open)
                 {
@@ -1236,15 +1261,7 @@ impl ApplicationHandler for App {
                 // are colour-only (`front_hit_sounds`' census).
                 if self.front.is_some() {
                     let hit = self.front_hit();
-                    if hit != self.front_hover_hit {
-                        if hit.is_some_and(|h| self.front_hit_sounds(h)) {
-                            self.audio.play("Menu_Tick");
-                        }
-                        if hit.is_some() {
-                            self.audio.play_menu("Menu_Tick");
-                        }
-                        self.front_hover_hit = hit;
-                    }
+                    self.front_hover_tick(hit);
                 } else {
                     self.front_hover_hit = None;
                 }
@@ -1293,13 +1310,11 @@ impl ApplicationHandler for App {
                         self.emote_scroll_drag = None;
                     }
                 }
-                // The middle-button world-camera drag is suppressed while the map is
-                // fullscreen, like the other world controls (`Player.cs:24798`).
-                if self.mouse_down && !self.map.as_ref().is_some_and(|m| m.open) {
-                    let delta = p - self.last_mouse;
-                    self.camera -= delta / self.zoom;
-                }
-                self.last_mouse = p;
+                // L3-8 — `Mouse3` is only pushed into `PlayerInput.MouseKeys`
+                // (`PlayerInput.cs:1424-1427`); the decompiled source has no
+                // consumer (`grep Mouse3` → that line only), so vanilla has no
+                // middle-button camera pan. The camera stays player-locked;
+                // the old drag was a port invention.
             }
             _ => {}
         }
@@ -1458,8 +1473,10 @@ impl App {
         // (`Main.SetResolution`, `Main.cs:66388-66392`), which survives the
         // `App::new` reset a world swap performs — unlike the menu-local
         // `DisplayState` snapshot.
+        // `Main.SetDisplayMode` (`Main.cs:66370-66373`): the width is masked
+        // even (`width &= ~1`) after the max clamp and the min floor. L3-17.
         let internal = (
-            self.settings.display_width.clamp(MIN_SCREEN_W, MAX_SCREEN_W) as u32,
+            backbuffer_width(self.settings.display_width),
             self.settings.display_height.clamp(MIN_SCREEN_H, MAX_SCREEN_H) as u32,
         );
         let target = surface_size_for(exclusive_fullscreen, internal, size);
@@ -1543,6 +1560,18 @@ impl App {
     /// does at `:18355`/`ChatHelper.cs:86-87`.
     pub(crate) fn chat_key(&mut self, code: KeyCode, text: Option<&str>) -> bool {
         if self.chat.open {
+            // L3-20 — `Main.GetInputText`'s Ctrl/Shift edit accelerators
+            // (`Main.cs:20029-20062`) over `Main.chatText`. The chat passes
+            // `allowMultiLine: false` (the line is single-line; newlines are
+            // rejected by the submit). The change tick is the same
+            // `:18347-18350` diff the typed arms use.
+            let shortcut_before = self.chat.text.clone();
+            if self.chat_edit_shortcut(code) {
+                if self.chat.text != shortcut_before {
+                    self.audio.play("Menu_Tick");
+                }
+                return true;
+            }
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter => {
                     // `DoUpdate_HandleChat` (`Main.cs:18355`): an empty
@@ -1679,6 +1708,64 @@ impl App {
             self.chat.open = true;
             self.chat.text.clear(); // `:18272`
             return true;
+        }
+        false
+    }
+
+    /// The live chat editor's clipboard/edit accelerators (`Main.GetInputText`,
+    /// `Main.cs:20029-20062`): Ctrl+Z clear, Ctrl+X copy+clear, Ctrl+C/Insert
+    /// copy, Ctrl+V / Shift+Insert paste, Shift+Delete copy+clear. Returns
+    /// `true` when the key was consumed. L3-20.
+    fn chat_edit_shortcut(&mut self, code: KeyCode) -> bool {
+        let held = |c: KeyCode, keys: &std::collections::HashSet<KeyCode>| keys.contains(&c);
+        let ctrl = held(KeyCode::ControlLeft, &self.physical_keys)
+            || held(KeyCode::ControlRight, &self.physical_keys);
+        let alt = held(KeyCode::AltLeft, &self.physical_keys)
+            || held(KeyCode::AltRight, &self.physical_keys);
+        let shift = held(KeyCode::ShiftLeft, &self.physical_keys)
+            || held(KeyCode::ShiftRight, &self.physical_keys);
+        if ctrl && !alt {
+            match code {
+                KeyCode::KeyZ => {
+                    self.chat.text.clear();
+                    return true;
+                }
+                KeyCode::KeyX => {
+                    crate::ui::clipboard::set_text(&self.chat.text);
+                    self.chat.text.clear();
+                    return true;
+                }
+                KeyCode::KeyC | KeyCode::Insert => {
+                    crate::ui::clipboard::set_text(&self.chat.text);
+                    return true;
+                }
+                KeyCode::KeyV => {
+                    if let Some(text) = crate::ui::clipboard::get_text() {
+                        // `PasteTextIn(allowMultiLine: false)`.
+                        let text = crate::ui::keyboard::sanitize_clipboard_text(&text, false);
+                        self.chat.text.push_str(&text);
+                    }
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        if shift {
+            match code {
+                KeyCode::Delete => {
+                    crate::ui::clipboard::set_text(&self.chat.text);
+                    self.chat.text.clear();
+                    return true;
+                }
+                KeyCode::Insert => {
+                    if let Some(text) = crate::ui::clipboard::get_text() {
+                        let text = crate::ui::keyboard::sanitize_clipboard_text(&text, false);
+                        self.chat.text.push_str(&text);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
         }
         false
     }
@@ -1837,6 +1924,19 @@ impl App {
     /// W4-g21 batch 2: sites 19/20/21/23 (`:18416/:18432/:18460/:18498`) —
     /// every toggle plays `SoundEngine.PlaySound(12)` (the int façade draws
     /// NO gameplay RNG, `SoundEngine.cs:102-108`).
+    /// L3-12 — the front-end hover-enter edge: exactly ONE `Menu_Tick` on a
+    /// sounding element (`FadedMouseOver`/`UIImageButton.MouseOver`); the card
+    /// bodies are colour-only (`front_hit_sounds`) and stay silent. The old
+    /// loop played a raw voice plus the single-voice pool on every hit.
+    fn front_hover_tick(&mut self, hit: Option<u32>) {
+        if hit != self.front_hover_hit {
+            if hit.is_some_and(|h| self.front_hit_sounds(h)) {
+                self.audio.play_menu("Menu_Tick");
+            }
+            self.front_hover_hit = hit;
+        }
+    }
+
     pub(crate) fn diag_key(&mut self, code: KeyCode, pressed: bool) {
         // `!drawingPlayerChat && !editSign && !editChest` (`:18428/:18456/:18494`):
         // the sign editor has no port state (host 52 stays deferred), the
@@ -1909,12 +2009,9 @@ impl App {
             }
             _ => {}
         }
-        // `Select`'s afk resets (`Player.cs:515-516`, W4-d15 final +
-        // W4-d16 residual 8) — every local selection, cue or not.
-        if let Some(p) = self.player.as_mut() {
-            p.afk_counter = 0;
-            p.afk_counter_for_kiting = 0;
-        }
+        // L3-13 — the AFK resets belong to `Player.SetSelectedItem`'s local
+        // branch (`Player.cs:515-516`), not to the diagnostic toggles; the
+        // old tail reset them on every F7/F8/F10/F11 press.
     }
 
     /// `Player.TryOpeningFullscreenMap` (`Player.cs:29103-29119`): the open
@@ -2005,6 +2102,18 @@ impl App {
                     // text empties (`:33534`) and ONE `PlaySound(11)`
                     // (`:33537`); no inventory toggle (W4-f22).
                     crate::signs::close_sign(self, false);
+                } else if self.crafting_open && self.inventory_open {
+                    // `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
+                    // (`Player.cs:5025-5028`): `NewCraftingUI.Close()` drops
+                    // `Main.playerInventory` AND hides the modern panel,
+                    // playing 11 (`NewCraftingUI.cs:860-875`). Re-opening the
+                    // inventory then shows the classic list until the panel is
+                    // opened again. L3-14. (`App::new` seeds `crafting_open`
+                    // as the preferred panel while the inventory is closed, so
+                    // the boot state must fall through to the open arm below.)
+                    self.crafting_open = false;
+                    self.inventory_open = false;
+                    self.audio.play("Menu_Close");
                 } else {
                     self.inventory_open = !self.inventory_open;
                     // W4-e10 — `ToggleInv`'s close arm plays 11
@@ -2588,6 +2697,114 @@ mod tests {
         // An empty-line Backspace changes nothing.
         assert!(app.chat_key(KeyCode::Backspace, None));
         assert_eq!(app.audio.played_count(), before + 2, "no change, no cue");
+    }
+
+    /// L3-20 — the live chat editor honours `Main.GetInputText`'s Ctrl+Z
+    /// clear (`Main.cs:20029-20033`). The change tick is the same 12.
+    #[test]
+    fn l3_20_the_chat_ctrl_z_clears_the_line() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.chat.open = true;
+        app.chat.text = "hello".into();
+        app.physical_keys.insert(KeyCode::ControlLeft);
+        let before = app.audio.played_count();
+        assert!(app.chat_key(KeyCode::KeyZ, None));
+        assert!(app.chat.text.is_empty(), "Ctrl+Z clears chatText");
+        assert_eq!(app.audio.played_count(), before + 1, "the change tick");
+    }
+
+    /// L3-9 — the open chat does NOT swallow the wheel: `Player.
+    /// HandleHotbarControls` (`Player.cs:31788-31790`) is not gated on
+    /// `drawingPlayerChat`, so the hotbar gate stays open while typing.
+    #[test]
+    fn l3_9_the_chat_leaves_the_hotbar_wheel_live() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.chat.open = true;
+        assert!(app.hotbar_wheel_allowed());
+    }
+
+    /// L3-13 — the AFK resets belong to `SetSelectedItem` (`Player.cs:515-
+    /// 516`), not the F7/F8/F10/F11 debug pass.
+    #[test]
+    fn l3_13_the_debug_keys_do_not_reset_the_afk_counters() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        if let Some(p) = app.player.as_mut() {
+            p.afk_counter = 7;
+            p.afk_counter_for_kiting = 9;
+        }
+        app.diag_key(KeyCode::F10, true);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.afk_counter, 7);
+        assert_eq!(p.afk_counter_for_kiting, 9);
+    }
+
+    /// L3-14 — `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
+    /// (`Player.cs:5025-5028`): Escape closes the modern panel AND the
+    /// inventory (`NewCraftingUI.cs:860-875`), playing 11.
+    #[test]
+    fn l3_14_escape_closes_the_modern_crafting_panel_with_the_inventory() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.crafting_open = true;
+        let before = app.audio.played_count();
+        app.world_key(KeyCode::Escape);
+        assert!(!app.inventory_open);
+        assert!(!app.crafting_open, "the panel latch clears");
+        assert_eq!(app.audio.played_count(), before + 1, "one sound 11");
+        // With the inventory closed the boot's preferred-panel latch must not
+        // steal the open arm.
+        app.crafting_open = true;
+        app.inventory_open = false;
+        app.world_key(KeyCode::Escape);
+        assert!(app.inventory_open, "the closed inventory still opens");
+    }
+
+    /// L3-12 — one menu tick per sounding hover-enter edge; the card body
+    /// stays silent.
+    #[test]
+    fn l3_12_a_front_hover_plays_one_tick_and_bodies_stay_silent() {
+        let mut app = flow_app(Some(crate::app::flow::FrontScreen::CharSelect), vec![], vec![]);
+        let before = app.audio.played_count();
+        app.front_hover_tick(Some(crate::ui::select_hit::BACK));
+        assert_eq!(app.audio.played_count(), before + 1);
+        app.front_hover_tick(Some(crate::ui::select_hit::BACK));
+        assert_eq!(app.audio.played_count(), before + 1, "same element, no re-tick");
+        // A card BODY (`CARD_BASE + PART_BODY`) swaps colours only.
+        app.front_hover_tick(Some(
+            crate::ui::select_hit::CARD_BASE + crate::ui::select_hit::PART_BODY,
+        ));
+        assert_eq!(app.audio.played_count(), before + 1, "card bodies are silent");
+    }
+
+    /// L3-17 — `Main.SetDisplayMode` forces an even backbuffer width and the
+    /// 800 px floor (`Main.cs:66370-66373`, `:66715-66718`).
+    #[test]
+    fn l3_17_the_backbuffer_width_is_even_and_clamped() {
+        assert_eq!(backbuffer_width(1601), 1600);
+        assert_eq!(backbuffer_width(799), 800);
+        assert_eq!(backbuffer_width(5000), 4096);
+    }
+
+    /// L3-8/L3-11 source witnesses: the middle-button pan is gone and the F-key
+    /// diagnostic pass runs before the menu/front/chat returns.
+    #[test]
+    fn l3_8_l3_11_the_debug_pass_is_unconditional_and_the_pan_is_gone() {
+        let src = include_str!("loop.rs");
+        assert!(
+            !src.contains("self.camera -= delta / self.zoom"),
+            "Mouse3 has no C# consumer — no middle-button camera pan"
+        );
+        let diag = src.find("self.diag_key(code, true);").expect("the pre-route pass");
+        let window_event = &src[diag..];
+        assert!(
+            window_event.find("if self.chat.open {").is_some(),
+            "the chat return comes after the diagnostic pass"
+        );
+        assert!(
+            window_event.find("if self.menu.is_some() {").is_some(),
+            "the menu return comes after the diagnostic pass"
+        );
     }
 
     /// `DoUpdate_HandleChat` (`Main.cs:18355`): an empty `chatText` skips the
