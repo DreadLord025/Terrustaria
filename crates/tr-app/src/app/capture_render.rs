@@ -211,7 +211,15 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         let screen_position = Vec2::new((area.x * 16) as f32, (area.y * 16) as f32);
         let camera = screen_position + screen * 0.5;
         // `Main.liquidAlpha[i] = (i == biome.WaterStyle) ? 1 : 0` (`:56701-
-        // 56707`, index 1 skipped — the lava slot keeps its value).
+        // 56707`): the C# loop runs `i <= 10` and skips index 1 (the lava slot
+        // keeps its value). The capture draws ONE style via
+        // `DrawLiquid(..., biome.WaterStyle)`; the port reuses `draw_waters`,
+        // whose first loop draws every OTHER style with `liquidAlpha[j] > 0`,
+        // so every non-biome slot (0..=14) must read 0 to keep that pre-pass
+        // inert — index 1 included (a fresh 0 matches the C# untouched lava
+        // slot). E1-N1: this is DRAW-only; the chunk's tile LIGHT reads
+        // `cw.params.shimmer_alpha` (the live `liquid_alpha[13]` the frame
+        // feeds), never this local array.
         let mut liquid_alpha = [0.0f32; 15];
         let ws = settings.biome.water_style.clamp(0, 14) as usize;
         for (i, a) in liquid_alpha.iter_mut().enumerate() {

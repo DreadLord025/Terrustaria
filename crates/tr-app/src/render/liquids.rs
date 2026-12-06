@@ -1420,4 +1420,48 @@ mod tests {
         assert!(liquid_behind_spout_refused(&t, &bubble, &side, &mgr, 10, 10));
         assert!(liquid_behind_spout_refused(&t, &side, &bubble, &mgr, 10, 10));
     }
+
+    /// E1-N1 witness: the `Main.liquidAlpha` cross-fade DOES cover slot 13.
+    /// `DrawWaters` (`Main.cs:57476-57489`) runs `for (i = 0; i < 15; i++)`
+    /// under `IsLiquidStyleWater(Main.waterStyle)`; `CalculateWaterStyle`'s
+    /// ocean arm returns 13 (`:57424`, `case 4`), so index 13 ramps up — the
+    /// old "no writer / dead code" census mistook the excluded shimmer style 14
+    /// for the ocean style 13.
+    #[test]
+    fn e1_n1_the_ramp_raises_the_ocean_shimmer_slot() {
+        // Only the lava (1), honey (11) and shimmer (14) styles sit outside the
+        // cross-fade; plain water 13 is inside it.
+        assert!(is_liquid_style_water(13), "ocean style 13 must ramp");
+        assert!(!is_liquid_style_water(14), "shimmer 14 is excluded");
+        assert!(!is_liquid_style_water(1) && !is_liquid_style_water(11));
+        // The frame ramp body (`frame/draw.rs`, `Main.cs:57482/:57486`): one
+        // 0.2 step at `waterStyle == 13`.
+        let mut liquid_alpha = [0.0f32; 15];
+        let step = |alpha: &mut [f32; 15]| {
+            for (i, a) in alpha.iter_mut().enumerate() {
+                if is_liquid_style_water(13) {
+                    *a = if i == 13 {
+                        (*a + 0.2).min(1.0)
+                    } else {
+                        (*a - 0.2).max(0.0)
+                    };
+                }
+            }
+        };
+        step(&mut liquid_alpha);
+        assert!(
+            (liquid_alpha[13] - 0.2).abs() < 1e-6,
+            "slot 13 must ramp: {liquid_alpha:?}"
+        );
+        // Five more steps (six total) saturate at 1.0.
+        for _ in 0..5 {
+            step(&mut liquid_alpha);
+        }
+        assert_eq!(liquid_alpha[13], 1.0);
+        for (i, a) in liquid_alpha.iter().enumerate() {
+            if i != 13 {
+                assert_eq!(*a, 0.0, "slot {i} stays clear");
+            }
+        }
+    }
 }
