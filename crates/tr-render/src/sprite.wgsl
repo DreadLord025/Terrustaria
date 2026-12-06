@@ -65,6 +65,16 @@ struct Instance {
     /// — the shader itself is blend-agnostic, exactly like XNA's SpriteBatch
     /// shader under different `Begin` blend states (`Main.cs:27457-27494`).
     @location(10) blend: u32,
+    /// J5-11: per-corner vertex colours (TL, TR, BL, BR), `[r, g, b, a]`.
+    /// The vertex stage picks the corner matching the quad vertex and the
+    /// rasteriser interpolates it across the two triangles — exactly XNA's
+    /// `SpriteBatch.Draw(..., VertexColors, ...)` (`Lighting.GetCornerColors`,
+    /// `Lighting.cs:287-365`). Flat sprites carry the same colour in all four,
+    /// so the pre-J5-11 single-tint output is unchanged.
+    @location(11) corner_tl: vec4<f32>,
+    @location(12) corner_tr: vec4<f32>,
+    @location(13) corner_bl: vec4<f32>,
+    @location(14) corner_br: vec4<f32>,
 };
 
 struct VsOut {
@@ -127,7 +137,33 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     } else {
         out.uv = mix(inst.uv0, inst.uv1, c);
     }
-    out.color = inst.color;
+    // J5-11: the per-corner vertex colour for this quad corner. `c` is the
+    // unit quad coordinate (0 = left/top, 1 = right/bottom), mirroring
+    // `sprite.rs::select_corner`. When all four corners are equal (every
+    // pre-J5-11 flat push stores `color` in all four), read `inst.color`
+    // directly so the flat path is bit-for-bit the old single-tint output;
+    // otherwise feed the corner matching this vertex and let the rasteriser
+    // interpolate it across the two triangles.
+    let flat = all(inst.corner_tl == inst.corner_tr)
+        && all(inst.corner_tl == inst.corner_bl)
+        && all(inst.corner_tl == inst.corner_br);
+    var corner_color: vec4<f32>;
+    if (flat) {
+        corner_color = inst.color;
+    } else if (c.y < 0.5) {
+        if (c.x < 0.5) {
+            corner_color = inst.corner_tl;
+        } else {
+            corner_color = inst.corner_tr;
+        }
+    } else {
+        if (c.x < 0.5) {
+            corner_color = inst.corner_bl;
+        } else {
+            corner_color = inst.corner_br;
+        }
+    }
+    out.color = corner_color;
     out.paint = inst.paint;
     out.dye = inst.dye;
     out.layer = inst.layer;

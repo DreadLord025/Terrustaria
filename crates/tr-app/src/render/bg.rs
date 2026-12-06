@@ -98,6 +98,22 @@ impl<'a> UgOld<'a> {
     }
 }
 
+/// How a cave-backdrop cell resolves its light (J5-11). The C# dirt pass
+/// branches on `Main.drawToScreen`: with the target path (`false`, the port's
+/// only path) it uses `Lighting.GetCornerColors` — four PER-VERTEX colours on
+/// one 16x16 quad (`Main.cs:53463`). The flat sheet passes (surface transition,
+/// `Background_4` band) and the still-collapsed rock/magma 9/4-slice arms keep
+/// `Lighting.GetColor`'s single tint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaveLight {
+    /// One flat `Lighting.GetColor` tint (the pre-J5-11 path).
+    Flat,
+    /// Four per-corner colours from `LightMap::corner4`
+    /// (`Lighting.GetCornerColors`), with the bottom corners ×0.9
+    /// (`Main.cs:53464-53465`).
+    Corners,
+}
+
 /// One 16x16 cell of the underground backdrop, lit by the world tile behind it.
 ///
 /// `pos` is the screen-space top-left of the cell (C#'s
@@ -120,15 +136,17 @@ fn push_cave_cell(
     bg_brightness: f32,
     fade: UgFade<'_>,
     row_j: i32,
+    light_mode: CaveLight,
 ) {
     if pos[0] >= screen.x || pos[1] >= screen.y || pos[0] + 16.0 <= 0.0 || pos[1] + 16.0 <= 0.0 {
         return;
     }
     // `Lighting.GetColor((int)((num3 + screenPosition.X) / 16f), ...)`: the light is read on
     // the *unscaled* grid (`Main.screenPosition = camera - screenSize / 2`), not at the tile
-    // actually behind the pixel. `Lighting.GetColor` folds in the (ramped) `GlobalBrightness`,
-    // which the light map stores unscaled, and both backdrop layers then multiply the result
-    // by `backgroundColor` (0.9).
+    // actually behind the pixel. The light map stores unscaled colours; the callback folds in
+    // the (ramped) `GlobalBrightness` and `backgroundColor` (0.9). The flat path multiplies
+    // every channel by 0.9, while the J5-11 corner path multiplies only the bottom corners
+    // (`Main.cs:53464-53465`); `cave_cell_vertex_colors` owns that split.
     let sp = camera - screen * 0.5;
     let wx = ((sample[0] + sp.x) / TILE_PX).floor() as i32;
     let wy = ((sample[1] + sp.y) / TILE_PX).floor() as i32;
@@ -141,17 +159,28 @@ fn push_cave_cell(
         camera.y + (pos[1] - screen.y * 0.5) / zoom,
     ];
     let size = [16.0 / zoom, 16.0 / zoom];
-    r.push_back_sprite(
-        wpos,
-        size,
-        [
-            tex.uv[0] + du * sx,
-            tex.uv[1] + dv * sy,
-            tex.uv[0] + du * (sx + 16.0),
-            tex.uv[1] + dv * (sy + 16.0),
-        ],
-        [c[0] * k, c[1] * k, c[2] * k, 1.0],
-    );
+    let uv = [
+        tex.uv[0] + du * sx,
+        tex.uv[1] + dv * sy,
+        tex.uv[0] + du * (sx + 16.0),
+        tex.uv[1] + dv * (sy + 16.0),
+    ];
+    match light_mode {
+        CaveLight::Flat => {
+            r.push_back_sprite(wpos, size, uv, [c[0] * k, c[1] * k, c[2] * k, 1.0]);
+        }
+        CaveLight::Corners => {
+            // `Main.cs:53463-53465`: four `GetCornerColors` vertex colours on
+            // the cell quad, bottom corners ×`backgroundColor` 0.9.
+            let corners = light.corner4(wx, wy);
+            r.push_back_sprite_corners(
+                wpos,
+                size,
+                uv,
+                cave_cell_vertex_colors(corners, bg_brightness),
+            );
+        }
+    }
     // `Main.cs:53075-53082`: the OLD style's sheet draws over the new one while
     // `ugBackTransition > 0`, every channel (incl. alpha) byte-truncated by the
     // transition. The tint is the same lit colour the base cell just drew
@@ -178,6 +207,28 @@ fn push_cave_cell(
             );
         }
     }
+}
+
+/// The dirt backdrop cell's four vertex tints (J5-11, `Main.cs:53463-53465`):
+/// `Lighting.GetCornerColors` already/also applies `GlobalBrightness`
+/// (`bg_brightness`, `Lighting.cs:299`), then the C# multiplies ONLY the
+/// bottom corners by `backgroundColor` (0.9). Order TL, TR, BL, BR. Pure so
+/// the corner geometry is test-pinned without a GPU.
+fn cave_cell_vertex_colors(corners: [[f32; 3]; 4], bg_brightness: f32) -> [[f32; 4]; 4] {
+    let corner = |c: [f32; 3], bottom: f32| {
+        [
+            (c[0] * bg_brightness).min(1.0) * bottom,
+            (c[1] * bg_brightness).min(1.0) * bottom,
+            (c[2] * bg_brightness).min(1.0) * bottom,
+            1.0,
+        ]
+    };
+    [
+        corner(corners[0], 1.0),
+        corner(corners[1], 1.0),
+        corner(corners[2], 0.9),
+        corner(corners[3], 0.9),
+    ]
 }
 
 /// `Main.GetRockTransitionPoint`: first rock-backdrop row, in **world** pixels.
@@ -715,6 +766,7 @@ fn draw_background_surface_transition_background(
                 bg_brightness,
                 no_fade,
                 0,
+                CaveLight::Flat,
             );
         }
     }
@@ -873,6 +925,7 @@ fn draw_background_dirt_background(
                                 bg_brightness,
                                 no_fade,
                                 j,
+                                CaveLight::Corners,
                             );
                         }
                     }
@@ -883,12 +936,11 @@ fn draw_background_dirt_background(
     // `Main.cs:53651-53694`: the dirt overlay — a SECOND whole loop over the
     // OLD sheet's own width, corner-lit (`GetCornerColors(.., ugBackTransition)`
     // scales the corner sum by the transition, `Lighting.cs:299`), every
-    // corner's alpha `(byte)(255 * transition)` (`:53682-53686`). The port's
-    // quad pipeline has no per-vertex colours, so each cell takes the bilinear
-    // corner sample at its centre (the same approximation `push_wall_lit`
-    // documents) — the transition rides the sample AND the alpha. The light
-    // gate is `InWorld` + any-channel-nonzero (`:53672-53679`), NOT the base
-    // pass's wall-light gate; the row count is the base pass's `bgLoopsY`.
+    // corner's alpha `(byte)(255 * transition)` (`:53682-53686`). J5-11 feeds
+    // the four corners as PER-VERTEX colours (`push_screen_corners`) — the
+    // transition rides each corner's rgb AND the alpha. The light gate is
+    // `InWorld` + any-channel-nonzero (`:53672-53679`), NOT the base pass's
+    // wall-light gate; the row count is the base pass's `bgLoopsY`.
     if old.transition > 0.0 && loops_y > 0 {
         if let Some(old_tex) = old.sheets[1] {
             let onum = old_tex.w - 32.0;
@@ -916,13 +968,23 @@ fn draw_background_dirt_background(
                                     continue; // Main.cs:53679
                                 }
                                 let corners = light.corner4(tx, ty);
-                                let cc = super::tiles::bilerp_corners(corners, 0.5, 0.5);
                                 let k2 = bg_brightness * old.transition;
+                                // `GetCornerColors(.., transition)` includes
+                                // `GlobalBrightness` and the transition scale;
+                                // every corner's alpha is `(byte)(255*t)`.
+                                let vc = |c: [f32; 3]| {
+                                    [
+                                        (c[0] * k2).min(1.0),
+                                        (c[1] * k2).min(1.0),
+                                        (c[2] * k2).min(1.0),
+                                        a,
+                                    ]
+                                };
                                 let cell_y = start_y + old_tex.h * j as f32 + 16.0 * l as f32;
                                 let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
                                 let dv = (old_tex.uv[3] - old_tex.uv[1]) / old_tex.h;
                                 let sx = cave_cell_sx(old_tex, 16.0 * k as f32 + on2 + 16.0);
-                                push_screen(
+                                push_screen_corners(
                                     r,
                                     camera,
                                     zoom,
@@ -935,12 +997,7 @@ fn draw_background_dirt_background(
                                         old_tex.uv[0] + du * (sx + 16.0),
                                         old_tex.uv[1] + dv * (16.0 * l as f32 + 16.0),
                                     ],
-                                    [
-                                        (cc[0] * k2).min(1.0),
-                                        (cc[1] * k2).min(1.0),
-                                        (cc[2] * k2).min(1.0),
-                                        a,
-                                    ],
+                                    [vc(corners[0]), vc(corners[1]), vc(corners[2]), vc(corners[3])],
                                 );
                             }
                         }
@@ -987,6 +1044,7 @@ fn draw_background_dirt_background(
                 bg_brightness,
                 band_fade,
                 0,
+                CaveLight::Flat,
             );
         }
     }
@@ -1165,6 +1223,7 @@ fn draw_background_draw_rock_layer(
                         bg_brightness,
                         old.fade(3, tex.h),
                         j,
+                        CaveLight::Flat,
                     );
                 }
             }
@@ -1248,6 +1307,7 @@ fn draw_background_draw_magma_transition(
                 bg_brightness,
                 band_fade,
                 0,
+                CaveLight::Flat,
             );
         }
     }
@@ -1365,6 +1425,7 @@ fn draw_background_draw_magma_layer(
                         bg_brightness,
                         no_fade,
                         j,
+                        CaveLight::Flat,
                     );
                 }
             }
@@ -1403,6 +1464,7 @@ fn draw_background_draw_magma_layer(
                 bg_brightness,
                 floor_fade,
                 0,
+                CaveLight::Flat,
             );
         }
     }
@@ -1423,6 +1485,24 @@ pub(crate) fn push_screen(
     let wx = camera.x + (pos[0] - screen.x * 0.5) / zoom;
     let wy = camera.y + (pos[1] - screen.y * 0.5) / zoom;
     r.push_back_sprite([wx, wy], [size[0] / zoom, size[1] / zoom], uv, color);
+}
+
+/// Like [`push_screen`] but with four per-corner vertex colours (J5-11): the
+/// screen-space cave-cell overlays feed `Lighting.GetCornerColors` as
+/// per-vertex colours instead of a bilinear centre sample.
+pub(crate) fn push_screen_corners(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    pos: [f32; 2],
+    size: [f32; 2],
+    uv: [f32; 4],
+    corners: [[f32; 4]; 4],
+) {
+    let wx = camera.x + (pos[0] - screen.x * 0.5) / zoom;
+    let wy = camera.y + (pos[1] - screen.y * 0.5) / zoom;
+    r.push_back_sprite_corners([wx, wy], [size[0] / zoom, size[1] / zoom], uv, corners);
 }
 
 /// Like [`push_screen`] but rotates the sprite about its centre (the original's
@@ -2292,6 +2372,37 @@ mod underground_bg_tests {
         assert!((cave_parallax(37) - 0.926).abs() < 1e-6);
         assert_eq!(cave_parallax(0), 1.0);
         assert!((cave_parallax(100) - 0.8).abs() < 1e-6);
+    }
+
+    /// J5-11 colour geometry: the dirt backdrop's four vertex tints keep the
+    /// TL/TR/BL/BR `GetCornerColors` order, scale by `GlobalBrightness`, and
+    /// multiply ONLY the bottom corners by `backgroundColor` 0.9
+    /// (`Main.cs:53464-53465`); alpha is 1. The `GetCornerColors` clamp happens
+    /// before the 0.9 (the C# writes the clamped Color, then `Color * 0.9`).
+    #[test]
+    fn dirt_backdrop_corners_apply_brightness_and_the_bottom_scale() {
+        let b = 0.8f32;
+        let corners = [
+            [0.1, 0.2, 0.3],
+            [0.4, 0.5, 0.6],
+            [0.7, 0.8, 0.9],
+            [0.2, 0.4, 0.6],
+        ];
+        let v = cave_cell_vertex_colors(corners, b);
+        for i in 0..3 {
+            assert!((v[0][i] - (corners[0][i] * b).min(1.0)).abs() < 1e-6);
+            assert!((v[1][i] - (corners[1][i] * b).min(1.0)).abs() < 1e-6);
+            assert!((v[2][i] - (corners[2][i] * b).min(1.0) * 0.9).abs() < 1e-6);
+            assert!((v[3][i] - (corners[3][i] * b).min(1.0) * 0.9).abs() < 1e-6);
+        }
+        for c in v {
+            assert_eq!(c[3], 1.0, "the cell quad is opaque");
+        }
+        assert!(v[2][0] < corners[2][0] * b, "bottom corner takes the 0.9");
+        // A saturated corner clamps to 1.0 before the bottom 0.9.
+        let white = cave_cell_vertex_colors([[2.0; 3]; 4], 1.0);
+        assert_eq!(white[0], [1.0, 1.0, 1.0, 1.0]);
+        assert!((white[2][0] - 0.9).abs() < 1e-6);
     }
 
     #[test]

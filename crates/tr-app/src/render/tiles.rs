@@ -2943,8 +2943,9 @@ pub(crate) fn draw_wall_layer(
     }
 }
 
-/// `WallDrawing.DrawWalls`: a 32x32 wall sprite lit by the cell's four corner colours
-/// (`Lighting.GetCornerColors`). Flat-lit cells stay a single quad.
+/// `WallDrawing.DrawWalls`: a 32x32 wall sprite lit by the cell's four corner
+/// colours (`Lighting.GetCornerColors`). J5-11 feeds them as PER-VERTEX colours
+/// on one quad (`push_sprite_paint_corners`) instead of the old 2x2 flat split.
 #[allow(clippy::too_many_arguments)]
 fn push_wall_lit(
     r: &mut SpriteRenderer,
@@ -2964,39 +2965,46 @@ fn push_wall_lit(
         // (`vertices = WallDrawing._glowPaintColors`).
         corners = [[1.0; 3]; 4];
     }
-    let mut lo = f32::MAX;
-    let mut hi = f32::MIN;
-    for c in &corners {
-        for ch in c {
-            lo = lo.min(*ch);
-            hi = hi.max(*ch);
-        }
-    }
+    // J5-11: the C# draws ONE 32x32 wall sprite per cell with four corner
+    // vertex colours (`WallDrawing.cs:139` `Lighting.GetCornerColors`, then
+    // `Main.tileBatch.Draw(..., vertices, ...)`). The quad's four vertices
+    // land exactly on the 16 px cell's corners (the sprite is centred:
+    // `j*16 - 8`), so per-vertex interpolation reproduces the original's
+    // bilinear-ish field exactly. The old 2x2 flat-quad split approximated it
+    // with `bilerp_corners`; one per-vertex quad is both faithful and cheaper.
+    r.push_sprite_paint_corners(
+        pos,
+        [32.0, 32.0],
+        uv,
+        wall_vertex_colors(corners, style, tx, ty, time),
+        0.0,
+        paint,
+    );
+    1
+}
+
+/// The four wall vertex tints (`WallDrawing.cs:139`): each `corner4` sample
+/// runs through the light style (`GlobalBrightness`) and clamps, with alpha 1
+/// (the wall sprite is opaque). Returned in `VertexColors` order (TL, TR, BL,
+/// BR) for [`SpriteRenderer::push_sprite_paint_corners`]. Pure so the colour
+/// geometry is test-pinned without a GPU.
+fn wall_vertex_colors(
+    corners: [[f32; 3]; 4],
+    style: &LightStyle,
+    tx: i32,
+    ty: i32,
+    time: f32,
+) -> [[f32; 4]; 4] {
     let tint = |c: [f32; 3]| {
         let c = style.shade(c, tx, ty, time);
         [c[0].min(1.0), c[1].min(1.0), c[2].min(1.0), 1.0]
     };
-    if hi - lo < 1.5 / 255.0 {
-        r.push_sprite_paint(pos, [32.0, 32.0], uv, tint(corners[0]), 0.0, paint);
-        return 1;
-    }
-    let mut quads = 0;
-    for (i, u) in [0.25f32, 0.75].iter().enumerate() {
-        for (j, v) in [0.25f32, 0.75].iter().enumerate() {
-            let x = 16.0 * i as f32;
-            let y = 16.0 * j as f32;
-            r.push_sprite_paint(
-                [pos[0] + x, pos[1] + y],
-                [16.0, 16.0],
-                sub_uv_frac(uv, x, y, 16.0, 16.0, 32.0, 32.0),
-                tint(bilerp_corners(corners, *u, *v)),
-                0.0,
-                paint,
-            );
-            quads += 1;
-        }
-    }
-    quads
+    [
+        tint(corners[0]),
+        tint(corners[1]),
+        tint(corners[2]),
+        tint(corners[3]),
+    ]
 }
 
 /// `WallDrawing.FullTile`: a full, opaque, unsloped block hides its wall completely.
@@ -4499,6 +4507,35 @@ mod tests {
         assert_eq!(sliced_light([0.0; 3], [0.0; 3], false), [0.0; 3]);
     }
 
+    /// J5-11: the wall quad's four vertex tints keep `GetCornerColors`'
+    /// TL/TR/BL/BR order, pass through the light style, and stay alpha 1. The
+    /// four corners must not collapse to one tint (the point of per-vertex).
+    #[test]
+    fn wall_vertex_colours_follow_the_corner_order() {
+        let style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let corners = [
+            [0.1, 0.2, 0.3],
+            [0.4, 0.5, 0.6],
+            [0.7, 0.8, 0.9],
+            [1.0, 0.0, 0.5],
+        ];
+        let v = wall_vertex_colors(corners, &style, 3, 4, 0.0);
+        assert_eq!(v.len(), 4);
+        for (i, c) in corners.iter().enumerate() {
+            assert_eq!(v[i][3], 1.0, "alpha corner {i}");
+            let shaded = style.shade(*c, 3, 4, 0.0);
+            for k in 0..3 {
+                assert!(
+                    (v[i][k] - shaded[k].min(1.0)).abs() < 1e-6,
+                    "corner {i} channel {k}: {:?} vs {:?}",
+                    v[i],
+                    shaded
+                );
+            }
+        }
+        assert_ne!(v[0], v[1], "TL and TR must stay distinct");
+        assert_ne!(v[2], v[3], "BL and BR must stay distinct");
+    }
 
     /// 40x40 world, no tiles — the `sunflower_sway` probe needs `World::tile`
     /// inside the 2x5 `InAPlaceWithWind` window to answer "no liquid, no
