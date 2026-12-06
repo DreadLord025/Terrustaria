@@ -54945,6 +54945,14 @@ and the d56 conventions branch (5d80b38a):
   walked target shadows ty for every downstream gate - the C#
   tileTargetY static write). The item rows already existed (itemdata
   985/3005/3079/3080).
+* **F7-1 RESTORE (2026-12-06)**: the `draw_coil_chain` call in
+  `draw_with_hand` above was silently dropped by the `dd56e879f`
+  "lossless union" merge (the file was rebuilt from a pre-`2e9019c5b`
+  base), leaving the placement preview undrawn while this section still
+  claimed WIRED. The call is reinstated verbatim from `2e9019c5b` (the
+  `light`/`camera` args match the current signature) and the
+  `f7_1_draw_with_hand_calls_the_coil_chain` source witness pins it so a
+  future merge cannot drop it silently again.
 * **The cut-tile TileKill records are DISCARDED at the dispatch** (the
   `let _ = kill_tile` precedent, projectile.rs :7598/:12766): the
   KillTile cascade runs (support checks, object drops recorded), but
@@ -80999,7 +81007,7 @@ Deviations (recorded):
   mid-AI, before `UpdatePosition`); the refund centre therefore carries the
   dead tick's move (the beach ball's +0.1 dry-gravity Y, witness-pinned) —
   the pool-wide hook timing deviation, same seam as every other Kill arm.
-**The chain placement preview — geometry landed, EMIT deferred (g82b).**
+**The chain placement preview — geometry landed, EMIT WIRED (g82b; restored by F7-1).**
 `is_coil`/`coil_chain_sheets`/`coil_chain_segments`/`draw_coil_chain`
 (`Main.cs:28499-28669`, the three per-kind bodies term-identical bar the
 sheet pick): the 17-tick count ramp `(int)(30*min(ai[0]/17,1))`, the 30-tick
@@ -81011,14 +81019,22 @@ rotation, REVERSE draw order (far end first), the sheet alternation counting
 the DRAW index (Chain16 / Chain38+39 / Chains_4+5 / Chains_6+7). The coil
 items have NO `createTile` (`Item.cs:12697-12711`/`:27730-27743`/
 `:28530-28558`), so this chain IS the placement preview.
-**The g82b wiring contract** (the emit half is `#[allow(dead_code)]` until
-then): `projectile.rs::draw_with_hand` must call `draw_coil_chain` gated on
-`is_coil(kind)` INSTEAD of the generic sprite light tint — each link carries
-its own `Lighting.GetColor((int)x/16, (int)(y/16f))` at the LINK's position,
-scale 0.8, origin half-sheet, `snap_to_screen_pub` for the pixel snap; the
+**The g82b wiring (WIRED; restored by F7-1):**
+`projectile.rs::draw_with_hand` calls `draw_coil_chain` gated on
+`is_coil(kind)` AHEAD of the generic sprite emit. The C# coil arms are one
+branch of a NON-RETURNING if/else chain (`Main.cs:28381-28669`), so the
+coil's own sprite still takes the generic path below — the call does NOT
+replace the generic sprite light tint (the earlier "INSTEAD of" wording
+here was a misread). Each link carries its own
+`Lighting.GetColor((int)x/16, (int)(y/16f))` at the LINK's position, scale
+0.8, origin half-sheet, `snap_to_screen_pub` for the pixel snap; the
 `Chain16`/`Chain38`/`Chain39`/`Chains_4..7` sheets join the `assets.rs`
 static list (the `FishingLine` precedent, `assets.rs:709`) and `sheet_uv`
-resolves them by name. The dust walks sharing the geometry
+resolves them by name. The call landed in `2e9019c5b`, was dropped by the
+`dd56e879f` lossless-union merge (this section kept claiming WIRED — the
+false text F7-1 fixes) and is restored 2026-12-06 from `2e9019c5b`, pinned
+by the `f7_1_draw_with_hand_calls_the_coil_chain` source witness. The dust
+walks sharing the geometry
 (`Projectile.cs:74615-74731`) skip with the dust layer; the `ai[1]==0` sound
 cue (`:74617-74620`/`:74681-74684`, the legacy id 0 = Dig) is WIRED at the
 death hook (the retire fix `954824d0`, above) — NOT Item1, NOT deferred to
