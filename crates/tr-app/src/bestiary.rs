@@ -219,6 +219,17 @@ fn gold_critter_unlock_state(
 /// [`GOLD_PEER_TABLE`]) — a merged lane's gold row needs no dispatch
 /// edit.
 pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) -> UnlockState {
+    // A Town row reads its chat provider, never the kill ladder
+    // (`TownNPCUICollectionInfoProvider.cs:14-20`). The UI and completion use
+    // [`unlock_state_gate`]; this legacy dispatcher used to fall through to
+    // `unlock_state` for every non-gold/non-critter row, so a Town entry read
+    // through it could look unlocked from kills. Keep the two in step.
+    if matches!(
+        crate::bestiary_data::gate(entry.net_id),
+        crate::bestiary_data::Gate::Town { .. }
+    ) {
+        return unlock_state_gate(entry, bestiary);
+    }
     if let Some((_, peers)) = GOLD_PEER_TABLE
         .iter()
         .find(|(net, _)| *net as i32 == entry.net_id)
@@ -1268,6 +1279,35 @@ mod tests {
             unlock_state_world(worm, &b3),
             UnlockState::CanShowDropsWithDropRates,
             "357 is the plain critter provider — no gold gate"
+        );
+    }
+
+    /// F8 — the legacy world dispatcher must route a Town row to its chat
+    /// provider (`TownNPCUICollectionInfoProvider.cs:14-20`), never the kill
+    /// ladder. Before this arm it fell through to [`unlock_state`], so a Town
+    /// entry read through [`unlock_state_world`] looked unlocked from kills.
+    /// The UI and completion already use [`unlock_state_gate`]; this keeps the
+    /// test-only helper faithful too.
+    #[test]
+    fn f8_unlock_state_world_routes_town_rows_to_the_chat_provider() {
+        let merchant = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 17)
+            .expect("the Merchant 17 town entry");
+        let mut bestiary = WorldBestiary::new();
+        for _ in 0..50 {
+            bestiary.kills.register_kill(merchant.credit_id);
+        }
+        assert_eq!(
+            unlock_state_world(merchant, &bestiary),
+            UnlockState::NotKnownAtAll,
+            "kills never unlock a Town entry"
+        );
+        bestiary.set_was_chat_with_directly("Merchant");
+        assert_eq!(
+            unlock_state_world(merchant, &bestiary),
+            UnlockState::CanShowDropsWithDropRates,
+            "the chat provider is the Town credit"
         );
     }
 

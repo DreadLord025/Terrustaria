@@ -3706,3 +3706,5 @@ crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide 
 crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
 crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
 crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
+crates/tr-app/src/bestiary.rs|pub fn unlock_state_world|w6-ui-bestiary F8 - the legacy world dispatch routes Town rows to their chat provider (TownNPCUICollectionInfoProvider.cs:14-20), never the kill ladder
+crates/tr-app/src/ui/bestiary.rs|pub fn grid_slot_at|w6-ui-bestiary F8 - the bestiary grid hit-test is the draw's own grid_slot_at; the divergent dead card_at/grid_rect duplicate is removed
