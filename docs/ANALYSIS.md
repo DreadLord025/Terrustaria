@@ -16233,12 +16233,12 @@ switch (`WorldGen.cs:48920-49090`):
 - **The tiers** (`:48947-49040`): the altar count % 3 в†’ the cobalt 107 /
   the palladium 221 (the count Г—1.05), the mythril 108 / the orichalcum
   222, the adamantite 111 / the titanium 223 (the alternates bump the
-  blob strength +9 via `num4` and the count Г—0.9); the 50/50 rolls save
+  chat index +9 (not `num4`) and the count Г—0.9); the 50/50 rolls save
   into `SavedOreTiers` (в€’1 = not rolled).
 - **The blob count** (`:48935-48937`): `(maxTilesX/4200 В· 310 в€’ 85В·tier)
-  В· 0.85 / (tier + 1)` вЂ” the tier-3 blobs need the full-scale world (the
+  В· 0.85 / (altarCount/3 + 1)` (run `ceil` times) вЂ” the tier-3 blobs need the full-scale world (the
   small worlds genuinely get 0 blobs for the adamantite вЂ” the C#'s
-  minimum 4200-wide world yields ~39).
+  minimum 4200-wide world yields ~119 on the first smash).
 - **The bands** (`:49045-49058`): the cobalt/palladium from
   `worldSurface`, the mythril/orichalcum from `rockLayer`, the
   adamantite/titanium from `(2В·rockLayer + maxTilesY) / 3`, all down to
@@ -16261,7 +16261,7 @@ swapping is out; the ore walls (`wallType`) are out.
 
 The micro-biome decorators over the finished world:
 
-- **The cave houses** (`CaveHouseBiome`, `:34-92`): 8-12 wood-framed
+- **The cave houses** (`CaveHouseBiome`, `:34-63`): the shape-level wood-framed
   cabins in the underground dirt/stone band вЂ” the 25-tile chest/wire
   exclusion scan (`:38-52`), the wood-frame box (`WoodHouseBuilder.cs:12` вЂ”
   the tile 30, `WoodBlock`), the carved interior with the planked walls
@@ -16275,6 +16275,16 @@ The micro-biome decorators over the finished world:
   no inventories yet. Still compact against `HouseBuilder.Place`: no
   `AgeRoom` wall-aging pass (the C#'s underground planked walls are dithered
   clear), the platform row is the room width, no per-style furniture.
+- **The pass head** (`UndergroundHousesAndBuriedChests`,
+  `WorldGen.cs:16971-17129`): the faithful four-count config head
+  (`CaveHouseCount` 35-40 ×WorldArea, `UnderworldChestCount` 10-15
+  ×WorldWidth, `CaveChestCount` 35-40 ×WorldArea,
+  `AdditionalDesertHouseCount` 2 ×WorldArea; `Configuration.json:126-148`),
+  the cave-chest / underworld-chest / cave-house / desert-house loops with
+  the `num5 = 10000` retry budgets, the `worldSurfaceHigh + 20` band
+  (`worldSurface`/`maxTilesY − 400` under remix) and the remix double y
+  draw. The `dualDungeons` bounds veto and the 25-tile wire half are not
+  ported (no dual-dungeon bounds model; wires live app-side).
 - **The desert campsites** (`CampsiteBiome`, `:9-69`, A4-14): the
   `Circle(10)` total-vs-solid gate, `Next(6,10)` radius + `Next(1,5)` blotch
   scale, `CanPlace`, the 3+radius dungeon/container/226/237 veto, the
@@ -16620,9 +16630,10 @@ The ore step now runs the vanilla `OresAndShinies` pass (`WorldGen.cs:
   `(kind, density, y0, y1, strength, steps)` loops with the per-tile-area
   blob counts and the `GenVars` quartet bounds (truncated like the C#
   casts), closed by the evil demonite/crimtane band from
-  `Main.rockLayer`. The remix branch (`:13189-13396`) differs only in the
-  silver/gold/evil bands and is out until remix worlds exist; the drunk
-  per-blob re-rolls are dead without drunk worlds.
+  `Main.rockLayer`. The remix branch (`:13189-13396`) is ported — the
+  silver/gold/evil y-window deltas plus the float band-0 count
+  (`:13191`) — and the drunk per-blob tier re-rolls (`:13370-13380`,
+  `:13401-13573`) run under the flag.
 - **The `GenVars` quartet**: `Layers` gained
   `surface_low/high` + `rock_low/high` (`TerrainPass.cs:230-234`) вЂ”
   min/max of the per-column surface and of the model's per-column rock

@@ -3727,3 +3727,8 @@ crates/tr-core/src/worldgen/dungeon.rs|a degenerate (0,0) slant|W5-DUNGEON D8 - 
 crates/tr-core/src/worldgen/dungeon_features.rs|world.tiles[i].flags &= !FLAG_HALF_BRICK|W5-DUNGEON D7/F8 - make_spike's Clear(TileDataType.Slope) clears halfBrick (Tile.cs:130-134, DungeonGlobalSpikes.cs:83-85)
 crates/tr-core/src/worldgen/dungeon_features.rs|!CRACKED_BRICKS.contains(&t.kind)|W5-DUNGEON F1 - spike supports reject all TileID.Sets.CrackedBricks (481/482/483), not just the current colour (DungeonGlobalSpikes.cs:240)
 crates/tr-core/src/worldgen/pipeline.rs|gv.dungeon_location = dither_snake::roll_dungeon_location|W5-DUNGEON D2 - the dungeon column is the vanilla Reset genRand draw (WorldGen.cs:11441-11448), not the deterministic plan_spans formula
+crates/tr-core/src/ores.rs|fn blob_count|WG-ORES-1 - the altar-smash blob count divides by the smash generation altarCount/3+1 (WorldGen.cs:48934/48937) and runs ceil(num3) blobs (:49043)
+crates/tr-core/src/ores.rs|fn smash_y|WG-ORES-1 - the remix altar smash draws the classic y unconditionally then redraws the inverted band (WorldGen.cs:49055/49067)
+crates/tr-core/src/worldgen/mini_biomes.rs|UndergroundHousesAndBuriedChests|WG-HOUSES-1 - the four config counts, the cave-chest/underworld-chest/cave-house/desert-house loops and the 10000 retry budgets (WorldGen.cs:16971-17129)
+crates/tr-core/src/worldgen/caves.rs|fn band_blob_count|WG-CAVES-1 - the remix band-0 blob count is the f32 product (WorldGen.cs:13191)
+crates/tr-core/src/worldgen/caves.rs|(j as f64) < scan_to|WG-CAVES-1 - first_active compares the double worldSurfaceHigh (WorldGen.cs:12184)

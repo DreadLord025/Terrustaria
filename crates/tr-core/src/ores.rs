@@ -6,11 +6,12 @@
 //! - the smash tiers (`:48947-49040`): the altar count % 3 → the cobalt
 //!   107 / the palladium 221, the mythril 108 / the orichalcum 222, the
 //!   adamantite 111 / the titanium 223 (the 50/50 roll per tier, the
-//!   alternates bump the blob strength +9 and the count ×0.9, the cobalt
-//!   count ×1.05)
-//! - the blob count (`:48935-48937`): `maxTilesX/4200 · 310 − 85·tier)
-//!   · 0.85 / (tier + 1)` — wait: `num3 = (num3·310 − 85·num) · 0.85 /
-//!   num2` where num2 = the tier + 1 (the deeper tiers run fewer blobs)
+//!   alternates bump the CHAT index +9 — not `num4` — and the count ×0.9,
+//!   the cobalt count ×1.05; `num4` stays 1)
+//! - the blob count (`:48934-48937`, `:49043`): `(maxTilesX/4200 · 310 −
+//!   85·(altarCount%3)) · 0.85 / (altarCount/3 + 1)` — the denominator is
+//!   the smash GENERATION (`altarCount/3 + 1`), not the tier index, and the
+//!   `for (k = 0; (double)k < num3; k++)` loop runs `ceil(num3)` blobs
 //! - the placement bands (`:49045-49058`): the cobalt/palladium from
 //!   `worldSurface`, the mythril/orichalcum from `rockLayer`, the
 //!   adamantite/titanium from `(2·rockLayer + maxTilesY) / 3`, all down to
@@ -221,19 +222,73 @@ impl Default for SavedOreTiers {
     }
 }
 
+/// The blob count (`WorldGen.cs:48934`/`:48937`/`:49043`):
+/// `(maxTilesX/4200 · 310 − 85·tier) · 0.85 / (altarCount/3 + 1) · count_scale`,
+/// run `ceil` times — the C# `for (int k = 0; (double)k < num3; k++)` compares
+/// the double count. The denominator is the smash GENERATION
+/// `num2 = altarCount / 3 + 1`, not the tier index.
+fn blob_count(scale: f64, tier: i32, generation: i32, count_scale: f64) -> i32 {
+    let blobs = (scale * 310.0 - 85.0 * tier as f64) * 0.85 / generation as f64;
+    (blobs * count_scale).ceil() as i32
+}
+
+/// The y draw for one blob (`WorldGen.cs:49045-49067`): the CLASSIC band
+/// `[(int)num8, maxTilesY − 150)` is drawn unconditionally (`:49055`), then a
+/// remix world draws a SECOND y over the inverted band `[worldSurface + 15,
+/// (int)num9)` (`:49067`). The degenerate-world guard stands in for the C#
+/// `Next(min, max)` throw on a reversed band.
+fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32 {
+    // The band floor per the PLACED ore (`:49046-49054`) — the drunk flips
+    // move the ore between bands, so the floor reads `ore`, not the tier.
+    let mut num8 = world.world_surface;
+    if ore == 108 || ore == 222 {
+        num8 = world.rock_layer;
+    }
+    if ore == 111 || ore == 223 {
+        num8 = (world.rock_layer + world.rock_layer + world.height as f64) / 3.0;
+    }
+    let j_lo = num8 as i32;
+    let j_hi = world.height - 150;
+    let mut j2 = if j_lo < j_hi {
+        rng.next_range(j_lo, j_hi)
+    } else {
+        j_lo
+    };
+    // The remix inverted band (`:49056-49067`).
+    if remix {
+        let mut num9 = world.width as f64 - 350.0;
+        if ore == 108 || ore == 222 {
+            num9 = (world.rock_layer + world.rock_layer + world.height as f64 - 350.0) / 3.0;
+        }
+        if ore == 111 || ore == 223 {
+            num9 = world.rock_layer - 25.0;
+        }
+        let inv_lo = world.world_surface as i32 + 15;
+        let inv_hi = num9 as i32;
+        j2 = if inv_lo < inv_hi {
+            rng.next_range(inv_lo, inv_hi)
+        } else {
+            inv_lo
+        };
+    }
+    j2
+}
+
 /// The altar smash (`WorldGen.cs:48927-49109`): the tier by
 /// `altarCount % 3`, the 50/50 alternate roll, the blob count
-/// `(scale·310 − 85·tier) · 0.85 / (tier + 1)` with the alternate ×0.9 and
-/// the cobalt ×1.05, the placement band per the tier, the `OreRunner`
-/// batches (`Next(5, 9 + 9)` for the alternates, `Next(5, 9)` otherwise —
-/// the C#'s `num4` bonus rides the alternate rolls).
+/// `(scale·310 − 85·tier) · 0.85 / (altarCount/3 + 1)` (the smash
+/// generation denominator, `:48934`/`:48937`) run `ceil` times (`:49043`),
+/// with the alternate ×0.9 and the cobalt ×1.05, the placement band per the
+/// tier, the `OreRunner` batches (`Next(5, 9 + num4)` — `num4` stays 1, so
+/// `Next(5, 10)`; the anniversary arm is `Next(5, 11 + num4)` = `Next(5, 12)`).
 /// Returns the ore tile kind placed.
 ///
 /// The seed arms (W4-d103 tail P6): the drunk world flips the tier pair
 /// BEFORE the tier's own arm (`:48939-48948` the adamantite pre-flip,
 /// `:48976-48985` the mythril in-arm flip, `:49008-49017` the cobalt
 /// in-default-arm flip — the C#'s asymmetry kept verbatim); the remix world
-/// draws the y from the inverted band (`:49056-49067`); the anniversary
+/// redraws the y over the inverted band after the classic draw
+/// (`:49055`/`:49056-49067`); the anniversary
 /// world widens the strength roll to `Next(5, 11 + num4)` (`:49069-49071`).
 /// The ore-blessing chat (`:48969`/`:49002`/`:49034`, `Lang.misc[12..14]`
 /// classic / `[21..23]` alternates, ChatColors.World) rides the app seam —
@@ -262,7 +317,10 @@ pub fn smash_altar(
             tiers.adamantite = 111;
         }
     }
-    let mut num4 = 0;
+    // `:48936`: `int num4 = 1;` — never reassigned. The `+9` on an
+    // alternate smash is the CHAT index (`num7/num6/num5 += 9`,
+    // `:48966`/`:48999`/`:49031`), not `num4`.
+    let num4 = 1;
     let mut count_scale = 1.0f64;
     let ore: i32 = match tier {
         0 => {
@@ -273,7 +331,6 @@ pub fn smash_altar(
                 }
             }
             if tiers.cobalt == 221 {
-                num4 = 9;
                 count_scale *= 0.899_999_976_158_142_1;
             }
             count_scale *= 1.049_999_952_316_284_2;
@@ -295,7 +352,6 @@ pub fn smash_altar(
                 }
             }
             if tiers.mythril == 222 {
-                num4 = 9;
                 count_scale *= 0.899_999_976_158_142_1;
             }
             tiers.mythril
@@ -316,49 +372,16 @@ pub fn smash_altar(
                 }
             }
             if tiers.adamantite == 223 {
-                num4 = 9;
                 count_scale *= 0.899_999_976_158_142_1;
             }
             tiers.adamantite
         }
     };
-    // `:48935-48937`: the blob count.
-    let mut blobs = (scale * 310.0 - 85.0 * tier as f64) * 0.85 / (tier + 1) as f64;
-    blobs *= count_scale;
-    for _ in 0..blobs as i32 {
+    let generation = altar_count / 3 + 1;
+    let blobs = blob_count(scale, tier, generation, count_scale);
+    for _ in 0..blobs {
         let i2 = rng.next_range(100, world.width - 100);
-        // The band floor per the PLACED ore (`:49046-49054`) — the drunk
-        // flips move the ore between bands, so the floor reads `ore`, not
-        // the tier index.
-        let mut num8 = world.world_surface;
-        if ore == 108 || ore == 222 {
-            num8 = world.rock_layer;
-        }
-        if ore == 111 || ore == 223 {
-            num8 = (world.rock_layer + world.rock_layer + world.height as f64) / 3.0;
-        }
-        let mut j_lo = num8 as i32;
-        let mut j_hi = world.height - 150;
-        // The remix inverted band (`:49056-49067`).
-        if remix {
-            let mut num9 = world.width as f64 - 350.0;
-            if ore == 108 || ore == 222 {
-                num9 = (world.rock_layer + world.rock_layer + world.height as f64 - 350.0) / 3.0;
-            }
-            if ore == 111 || ore == 223 {
-                num9 = world.rock_layer - 25.0;
-            }
-            j_lo = world.world_surface as i32 + 15;
-            j_hi = num9 as i32;
-        }
-        // The C# `Next(min, max)` throws on a reversed band; the port's
-        // degenerate-world guard keeps the fixture worlds alive (the
-        // `growth.rs` band-guard precedent).
-        let j2 = if j_lo < j_hi {
-            rng.next_range(j_lo, j_hi)
-        } else {
-            j_lo
-        };
+        let j2 = smash_y(world, ore, remix, rng);
         // The anniversary strength widening (`:49069-49075`).
         let hi = if anniversary { 11 + num4 } else { 9 + num4 };
         let strength = rng.next_range(5, hi);
@@ -488,6 +511,38 @@ mod tests {
         assert!(can_smash_altar(&w, true), "hardmode allows");
     }
 
+    /// `:48934`/`:48937`/`:49043`: the denominator is the smash generation
+    /// `altarCount/3 + 1` (not the tier) and the loop runs `ceil`.
+    #[test]
+    fn the_blob_count_uses_the_generation_denominator_and_ceil() {
+        // The first smash: (310 − 0)·0.85/1 = 263.5 → 264.
+        assert_eq!(blob_count(1.0, 0, 1, 1.0), 264);
+        // The fourth smash (altarCount 3 → generation 2): 131.75 → 132.
+        assert_eq!(blob_count(1.0, 0, 2, 1.0), 132);
+        // The seventh smash (generation 3): 87.83 → 88. The old `tier + 1`
+        // denominator stayed at 1 for every tier-0 smash and over-placed ore.
+        assert_eq!(blob_count(1.0, 0, 3, 1.0), 88);
+        // A fractional count rounds UP (`:49043`'s double comparison), e.g.
+        // the 1200-wide world on the 101st generation: 0.745 → 1 blob.
+        assert_eq!(blob_count(1200.0 / 4200.0, 0, 101, 1.0), 1);
+    }
+
+    /// `:49055`/`:49067`: the classic y draw runs unconditionally, then the
+    /// remix arm draws a SECOND y over the inverted band.
+    #[test]
+    fn the_remix_band_consumes_both_y_draws() {
+        let w = world();
+        let mut classic = UnifiedRandom::new(42);
+        let mut remix = UnifiedRandom::new(42);
+        let mut mirror = UnifiedRandom::new(42);
+        let _ = smash_y(&w, 107, false, &mut classic);
+        let _ = smash_y(&w, 107, true, &mut remix);
+        let _ = mirror.next_range(w.world_surface as i32, w.height - 150);
+        let _ = mirror.next_range(w.world_surface as i32 + 15, (w.width - 350) as i32);
+        assert_eq!(remix, mirror, "the classic y then the inverted y");
+        assert_ne!(classic, remix, "the remix arm spends one extra draw");
+    }
+
     /// W4-d103 tail (P6): the drunk adamantite pre-flip
     /// (`WorldGen.cs:48939-48948`) runs on EVERY smash — a tier-0 smash
     /// flips the already-set adamantite 111 → 223 before the cobalt arm.
@@ -540,10 +595,10 @@ mod tests {
         assert_eq!(tiers.cobalt, 221, "the default arm flipped the cobalt");
     }
 
-    /// W4-d103 tail (P6): the remix band (`:49056-49067`) — the cobalt
-    /// blobs draw y from `worldSurface + 15 .. maxTilesX − 350` (the
-    /// inverted band), not the classic `worldSurface .. height − 150`.
-    /// The mirror replays the draw chain and proves the band floor.
+    /// W4-d103 tail (P6): the remix band (`:49055-49067`) — the cobalt
+    /// blobs draw the CLASSIC y `worldSurface .. height − 150` first, then
+    /// redraw over `worldSurface + 15 .. maxTilesX − 350` (the inverted
+    /// band). The mirror replays both draws.
     #[test]
     fn w4_d103_p6_the_remix_band_inverts_the_y_draw() {
         let mut w = world();
@@ -554,20 +609,25 @@ mod tests {
         let ore = smash_altar(&mut w, &mut tiers, 0, &mut rng);
         // The tier roll (the first smash draws the 50/50).
         let _ = mirror.next_max(2);
-        // The blob count: (310 − 0)·0.85/1 ·1.05 (+×0.9 if the alternate).
+        // The blob count: (310 − 0)·0.85/(0/3 + 1) ·1.05 (+×0.9 if the
+        // alternate), run `ceil` times.
         let mut blobs = 310.0 * 0.85 * 1.049_999_952_316_284_2;
         if ore == 221 {
             blobs *= 0.899_999_976_158_142_1;
         }
-        // The first blob's draws: x, then the REMIX y band.
+        // The first blob's draws: x, then the CLASSIC y band (`:49055`),
+        // then the REMIX inverted y redraw (`:49067`).
         let _x = mirror.next_range(100, w.width - 100);
-        let j_lo = w.world_surface as i32 + 15;
-        let j_hi = (w.width - 350) as i32;
-        let _y = mirror.next_range(j_lo, j_hi);
-        // The strength pair (the classic hi = 9 + num4).
-        let hi = if ore == 221 { 18 } else { 9 };
-        let _s = mirror.next_range(5, hi);
-        let _t = mirror.next_range(5, hi);
+        let classic_lo = w.world_surface as i32;
+        let classic_hi = w.height - 150;
+        let _y1 = mirror.next_range(classic_lo, classic_hi);
+        let inv_lo = w.world_surface as i32 + 15;
+        let inv_hi = (w.width - 350) as i32;
+        let _y2 = mirror.next_range(inv_lo, inv_hi);
+        // The strength pair: `num4` stays 1, so `Next(5, 10)` for BOTH
+        // tiers (the `+9` is the chat index, not `num4`).
+        let _s = mirror.next_range(5, 10);
+        let _t = mirror.next_range(5, 10);
         // The OreRunner's own draws follow; the full-stream equality is
         // the a == b half — replay the whole smash on a twin.
         let mut w2 = world();
