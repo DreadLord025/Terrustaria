@@ -3418,3 +3418,11 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-core/src/worldgen/mod.rs|pub(crate) fn randomize_weather|A10-12/A1-6 - reset_genvars replays the full WorldGen.Reset stream (RandomizeWeather/DoRainsForAYear/ore tiers/crimson/WorldId/4x Randomize*/dungeonSide) so the hell-chest, jungle/snow origins and beach anchors sit at the vanilla positions
+crates/tr-core/src/seeds.rs|pub fn full_seed_text|A10-11 - WorldFileData.GetFullSeedText five-part "{size}.{gameMode+1}.{evil}.{sum}.{seedText}" plus GetSerializedSeedsSum
+crates/tr-core/src/seeds.rs|pub struct ServerConfigFlag|A10-9 - TryEnablingFlagFrom matches only ServerConfigName (no numeric alias) and writes AutoGenEnabled, not Enabled
+crates/tr-app/src/lang.rs|pub fn dialog_prefix_keys|A10-5/LOC-1 - dialog-prefix keys keep the JSON insertion order (no sort), so RandomWorldName_* picks match LanguageManager.FindAll
+crates/tr-core/src/worldgen/ocean.rs|pub(crate) fn tune_ocean_depth|A1-7 - TuneOceanDepth draws Next(10,20) inside each taken branch; count>=255 draws nothing
+crates/tr-core/src/worldgen/caves.rs|pub(crate) fn underworld|C-1 - the real Underworld shell/lava column walk + QuickWater precede the hellstone loop so its RNG seat is vanilla
+crates/tr-core/src/worldgen/liquids.rs|pub(crate) fn place_liquids|C-2 - the Lakes carve reads GenVars.tunnelX and refuses a centre within 100 tiles of a Tunnels anchor
+crates/tr-app/src/ui/world_creation.rs|fn random_base_seed_text|A10-1/A10-7a - the blank/special random base stays the documented crc32(name) stand-in (WorldFileData.cs:399-402)

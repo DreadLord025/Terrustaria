@@ -1081,18 +1081,18 @@ pub fn random_from_category(category: &str, index: usize) -> String {
 /// The grouped-key table only carries the top-level categories, so the
 /// sub-category prefixes (`DyeTraderSpecialText.HasPlant`,
 /// `AnglerSpecialText.BloodMoonFishing`) resolve through the flat text table
-/// instead. Returns the matching keys SORTED — the C#'s `FindAll` walks the
-/// dictionary in insertion order; the sorted stand-in keeps the index→line
-/// mapping deterministic (the `category_grouped_keys` convention, S1-L-12c).
+/// instead. The C# `FindAll` walks `_localizedTexts` in insertion (= JSON
+/// file) order (`LanguageManager.cs:392-411`); `LanguageManager::find_all`
+/// already preserves that order via `text_order`, so no sort here.
+///
+/// A10-5/LOC-1: the old `keys.sort()` reordered the pool and made every
+/// `RandomWorldName_*` pick index a different row than vanilla.
 pub fn dialog_prefix_keys(prefix: &str) -> Vec<String> {
     let m = manager().lock().unwrap();
-    let mut keys: Vec<String> = m
-        .find_all(|k, _| k.starts_with(prefix))
+    m.find_all(|k, _| k.starts_with(prefix))
         .into_iter()
         .map(|t| t.key().to_string())
-        .collect();
-    keys.sort();
-    keys
+        .collect()
 }
 
 /// The matching-row count of `Lang.CreateDialogFilter(prefix)`

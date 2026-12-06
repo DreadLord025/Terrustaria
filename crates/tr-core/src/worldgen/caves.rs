@@ -7,8 +7,9 @@ use super::{
     TILE_COPPER, TILE_CRIMTANE, TILE_DEMONITE, TILE_GOLD, TILE_HELLSTONE, TILE_IRON, TILE_LEAD,
     TILE_PLATINUM, TILE_SILVER, TILE_TIN, TILE_TUNGSTEN,
 };
+use crate::liquid::LiquidSystem;
 use crate::ores::SavedOreTiers;
-use crate::tile::FLAG_ACTIVE;
+use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_LAVA};
 use crate::world::World;
 
 /// `GenVars.maxTunnels` (`GenVars.cs:234`, static ctor `:459`): the 50-slot
@@ -22,7 +23,8 @@ pub(crate) const MAX_TUNNELS: usize = 50;
 /// cave field: vanilla draws here, so the RNG ledger is part of the port.
 ///
 /// The `GenVars.numTunnels`/`tunnelX` ledger is returned (the C# statics;
-/// `tunnelX` is later read by the Lakes pass at `:14607`, not yet modelled).
+/// `tunnelX` is read by the Lakes pass's 100-tile veto at `:14607-14614` —
+/// C-2, `pipeline::step_liquids` → `liquids::place_liquids`).
 pub(crate) fn tunnels(
     world: &mut World,
     rng: &mut Rng,
@@ -488,6 +490,353 @@ pub(crate) fn hellstone(world: &mut World, rng: &mut Rng, world_surface: f64) {
             &opts,
         );
     }
+}
+
+/// The `Underworld` pass's shell walk through the hellstone loop
+/// (`WorldGen.cs:13651-13806`) — C-1. The old port ran only a compact ash
+/// wash (`blob_pass(400, 8)`) before the hellstone loop, so its draws started
+/// at the wrong stream seat and the hell band was an approximation. This is
+/// the vanilla column walk: the two shell passes (ash edge + air), the lava
+/// fill, the three `TileRunner` families, the `QuickWater(-2)` settle and the
+/// two per-column lava rows, then the faithful [`hellstone`] loop.
+///
+/// The settle runs through the union `LiquidSystem`; its 3-cell `genRand.Next(30)`
+/// stays on `surface_rng` (the documented C1-4 per-consumer-stream deviation),
+/// so it advances the same tile state without interleaving the pass stream.
+/// The post-hellstone remix mound / ash-brick / hell-house tail (`:13807-13864`)
+/// is not part of this seat: hell forts and the other landers own those tiles,
+/// and the draws are after the hellstone loop (nothing else reads this pass's
+/// stream).
+pub(crate) fn underworld(
+    world: &mut World,
+    rng: &mut Rng,
+    water_line: i32,
+    lava_line: i32,
+) {
+    let (width, height) = (world.width, world.height);
+    let flags = world.seeds;
+    let micro = world.micro_seeds;
+    let bees = flags.not_the_bees_and_for_the_worthy_no_celebration();
+    let no_spider = micro.contains(crate::seeds::MicroSeedFlags::NO_SPIDER_CAVES)
+        && crate::seeds::active_secret_seed_count(micro) < 4;
+    let bees_arm = bees && !no_spider;
+    let remix = flags.contains(crate::seeds::SeedFlags::REMIX);
+    let drunk = flags.contains(crate::seeds::SeedFlags::DRUNK);
+    let world_surface = world.world_surface;
+    let mut runner_opts = TileRunnerOpts::for_world(world);
+    runner_opts.water_line = water_line as f64;
+    runner_opts.lava_line = lava_line as f64;
+    runner_opts.rock_layer = world.rock_layer;
+
+    // `:13651-13701` — the first column walk: the undulating ash edge `num`
+    // (clamped to `[maxY-190, maxY-160]`), the `num3 - 20 - Next(3)` shell
+    // start, then per row: the FTW spider-wall arm, the air clear above the
+    // ash line, or the ash body.
+    let mut num = height - rng.range(150, 190);
+    let mut num2 = height - rng.range(40, 70);
+    for i in 0..width {
+        num += rng.range(-3, 4);
+        num = num.clamp(height - 190, height - 160);
+        let mut num3 = num;
+        if bees {
+            num3 -= 30;
+        }
+        let start = (num3 - 20 - rng.range(0, 3)).max(0);
+        for j in start..height {
+            let idx = world.index(i, j);
+            let t = &mut world.tiles[idx];
+            if bees_arm && j <= num3 {
+                t.wall = 62; // WallID.SpiderUnsafe
+            } else if j >= num {
+                t.flags &= !FLAG_ACTIVE;
+                t.flags &= !FLAG_LIQUID_LAVA;
+                t.liquid = 0;
+                if bees_arm {
+                    t.wall = 62;
+                    if j < num2 && rng.range(0, 10) == 0 {
+                        t.flags |= FLAG_ACTIVE;
+                        t.kind = 51; // cobweb
+                        t.set_slope(0);
+                    }
+                }
+            } else {
+                t.kind = super::TILE_ASH;
+                if bees_arm {
+                    t.wall = 62;
+                }
+            }
+        }
+    }
+
+    // `:13702-13722` — the lava fill: the second undulating line `num2`, then
+    // lava in every open row below it.
+    for k in 10..width - 10 {
+        num2 += rng.range(-10, 11);
+        if num2 > height - 60 {
+            num2 = height - 60;
+        }
+        if num2 < height - 100 {
+            num2 = height - 120;
+        }
+        for l in num2..height - 10 {
+            let idx = world.index(k, l);
+            if !world.tiles[idx].active() {
+                world.tiles[idx].liquid = 255;
+                world.tiles[idx].flags |= FLAG_LIQUID_LAVA;
+            }
+        }
+    }
+
+    // `:13723-13735` — one ash shell runner per 50th column.
+    for m in 0..width {
+        if rng.range(0, 50) == 0 {
+            let mut num4 = height - 65;
+            while !world.tile(m, num4).is_some_and(|t| t.active())
+                && num4 > height - 135
+            {
+                num4 -= 1;
+            }
+            let x = rng.range(0, width);
+            let y = num4 + rng.range(20, 50);
+            let strength = rng.range(15, 20);
+            let speed_y = rng.range(1, 3);
+            tile_runner(
+                world,
+                rng,
+                x,
+                y,
+                strength as f64,
+                1000,
+                super::TILE_ASH as i32,
+                world_surface,
+                &TileRunnerOpts {
+                    add_tile: true,
+                    speed_y: speed_y as f64,
+                    no_y_change: true,
+                    ..runner_opts
+                },
+            );
+        }
+    }
+
+    // `:13736` `Liquid.QuickWater(-2)` — settle the just-filled lava before
+    // the second blob family. The union core mirrors the C# body; its
+    // `Next(30)` rides `surface_rng` (C1-4), so a local gen RNG is enough.
+    {
+        let mut sys = LiquidSystem::new(world);
+        sys.set_gen_settle_context(water_line, lava_line, remix);
+        sys.set_gen_shimmer_position(None);
+        sys.set_gen_dungeon_context(None);
+        sys.world_gen_tiles_ignore_water(true);
+        let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+        sys.quick_water(world, &mut gen_rng, -1, -1);
+        sys.world_gen_tiles_ignore_water(false);
+        super::settle_liquids::liquid_interactions_cleanup(world);
+    }
+
+    // `:13737-13778` — the third family: one 1-in-13 column gets the ash
+    // runners, the air digs and the occasional extra blob.
+    for n in 0..width {
+        if rng.range(0, 13) != 0 {
+            continue;
+        }
+        let mut num5 = height - 65;
+        while world
+            .tile(n, num5)
+            .is_some_and(|t| t.liquid > 0 || t.active())
+            && num5 > height - 140
+        {
+            num5 -= 1;
+        }
+        // The drunk/remix centre gate: the C# short-circuits the `Next(3)`
+        // when the world is neither drunk nor remix.
+        let first_gate = if !drunk && !remix {
+            true
+        } else if rng.range(0, 3) == 0 {
+            true
+        } else {
+            !((n as f64) > width as f64 * 0.4) || !((n as f64) < width as f64 * 0.6)
+        };
+        if first_gate {
+            let y = num5 - rng.range(2, 5);
+            let strength = rng.range(5, 30);
+            let speed_y = rng.range(1, 3);
+            tile_runner(
+                world,
+                rng,
+                n,
+                y,
+                strength as f64,
+                1000,
+                super::TILE_ASH as i32,
+                world_surface,
+                &TileRunnerOpts {
+                    add_tile: true,
+                    speed_y: speed_y as f64,
+                    no_y_change: true,
+                    ..runner_opts
+                },
+            );
+        }
+        let mut num6 = rng.range(1, 3) as f64;
+        if rng.range(0, 3) == 0 {
+            num6 *= 0.5;
+        }
+        let second_gate = if !drunk && !remix {
+            true
+        } else if rng.range(0, 3) == 0 {
+            true
+        } else {
+            !((n as f64) > width as f64 * 0.4) || !((n as f64) < width as f64 * 0.6)
+        };
+        if second_gate {
+            if rng.range(0, 2) == 0 {
+                let y = num5 - rng.range(2, 5);
+                let strength = (rng.range(5, 15) as f64 * num6) as i32;
+                let steps = (rng.range(10, 15) as f64 * num6) as i32;
+                tile_runner(
+                    world,
+                    rng,
+                    n,
+                    y,
+                    strength as f64,
+                    steps,
+                    super::TILE_ASH as i32,
+                    world_surface,
+                    &TileRunnerOpts {
+                        add_tile: true,
+                        speed_x: 1.0,
+                        speed_y: 0.3,
+                        ..runner_opts
+                    },
+                );
+            }
+            if rng.range(0, 2) == 0 {
+                num6 = rng.range(1, 3) as f64;
+                let y = num5 - rng.range(2, 5);
+                let strength = (rng.range(5, 15) as f64 * num6) as i32;
+                let steps = (rng.range(10, 15) as f64 * num6) as i32;
+                tile_runner(
+                    world,
+                    rng,
+                    n,
+                    y,
+                    strength as f64,
+                    steps,
+                    super::TILE_ASH as i32,
+                    world_surface,
+                    &TileRunnerOpts {
+                        add_tile: true,
+                        speed_x: -1.0,
+                        speed_y: 0.3,
+                        ..runner_opts
+                    },
+                );
+            }
+        }
+        // The unconditional air dig, then the 1-in-3 and 1-in-5 wider digs.
+        let digs = [
+            (rng.range(-10, 10), rng.range(-10, 10), rng.range(5, 15), rng.range(5, 10)),
+        ];
+        for (dx, dy, strength, steps) in digs {
+            let sx = rng.range(-1, 3);
+            let sy = rng.range(-1, 3);
+            tile_runner(
+                world,
+                rng,
+                n + dx,
+                num5 + dy,
+                strength as f64,
+                steps,
+                -2,
+                world_surface,
+                &TileRunnerOpts {
+                    speed_x: sx as f64,
+                    speed_y: sy as f64,
+                    ..runner_opts
+                },
+            );
+        }
+        if rng.range(0, 3) == 0 {
+            let dx = rng.range(-10, 10);
+            let dy = rng.range(-10, 10);
+            let strength = rng.range(10, 30);
+            let steps = rng.range(10, 20);
+            let sx = rng.range(-1, 3);
+            let sy = rng.range(-1, 3);
+            tile_runner(
+                world,
+                rng,
+                n + dx,
+                num5 + dy,
+                strength as f64,
+                steps,
+                -2,
+                world_surface,
+                &TileRunnerOpts {
+                    speed_x: sx as f64,
+                    speed_y: sy as f64,
+                    ..runner_opts
+                },
+            );
+        }
+        if rng.range(0, 5) == 0 {
+            let dx = rng.range(-15, 15);
+            let dy = rng.range(-15, 10);
+            let strength = rng.range(15, 30);
+            let steps = rng.range(5, 20);
+            let sx = rng.range(-1, 3);
+            let sy = rng.range(-1, 3);
+            tile_runner(
+                world,
+                rng,
+                n + dx,
+                num5 + dy,
+                strength as f64,
+                steps,
+                -2,
+                world_surface,
+                &TileRunnerOpts {
+                    speed_x: sx as f64,
+                    speed_y: sy as f64,
+                    ..runner_opts
+                },
+            );
+        }
+    }
+
+    // `:13779-13789` — the whole-width air digs, and the drunk/remix doubled
+    // centre family.
+    for _ in 0..width {
+        let x = rng.range(20, width - 20);
+        let y = rng.range(height - 180, height - 10);
+        let strength = rng.range(2, 7);
+        let steps = rng.range(2, 7);
+        tile_runner(world, rng, x, y, strength as f64, steps, -2, world_surface, &TileRunnerOpts { ..runner_opts });
+    }
+    if drunk || remix {
+        for _ in 0..width * 2 {
+            let x = rng.range((width as f64 * 0.35) as i32, (width as f64 * 0.65) as i32);
+            let y = rng.range(height - 180, height - 10);
+            let strength = rng.range(5, 20);
+            let steps = rng.range(5, 10);
+            tile_runner(world, rng, x, y, strength as f64, steps, -2, world_surface, &TileRunnerOpts { ..runner_opts });
+        }
+    }
+
+    // `:13790-13802` — the two brimming lava rows.
+    for x in 0..width {
+        for y in [height - 145, height - 144] {
+            let idx = world.index(x, y);
+            if !world.tiles[idx].active() {
+                world.tiles[idx].liquid = 255;
+                world.tiles[idx].flags |= FLAG_LIQUID_LAVA;
+            }
+        }
+    }
+
+    // `:13803-13806` — the faithful hellstone loop, now at its true seat.
+    hellstone(world, rng, world_surface);
 }
 
 /// The `SurfaceCaves` pass (`WorldGen.cs:12162-12270`) — groups 1-4, the
