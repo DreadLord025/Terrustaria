@@ -3706,3 +3706,11 @@ crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide 
 crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
 crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
 crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
+crates/tr-app/src/world_sim/camera.rs|fn truncate_top_left|w6-app-frame F-08 - the (int) truncation applies to Main.screenPosition (the view top-left, Main.cs:62646-62647), not the centre: truncate centre-UnscaledSize*0.5 and add the half back (odd-view witness)
+crates/tr-app/src/world_sim/camera.rs|let zoom = App::forced_minimum_zoom|w6-app-frame F-07 - ClampScreenPositionToWorld uses ForcedMinimumZoom*GameZoomTarget (:61999) for the half-view and banker-rounds both play-area bounds (:63946-63948)
+crates/tr-app/src/app/capture_render.rs|pub(crate) fn capture_area_center_y|w6-app-frame F-04 - the non-CameraSpaceEffects capture atmosphere is settings.Area.Center.Y*16 (Main.cs:56721), one value for every chunk (no sky-band seams)
+crates/tr-app/src/app/flow.rs|let back = matches!|w6-app-frame F1 - UILinksInitializer.FancyExit (:2217-2252) driven by the Inventory/Escape binding: Back wired for CharSelect/WorldSelect/WorldCreation/CharCreation/ResourcePackSelection/WorkshopHub/lists/form
+crates/tr-app/src/app/flow.rs|page = Some(menu::Page::Multiplayer);|w6-app-frame F2 - WorldBack returns to menuMode 12 after Host & Play (UIWorldSelect.cs:118-122)
+crates/tr-app/src/app/flow.rs|fn commit_resource_pack_selection|w6-app-frame F1 - resource-pack Back: ApplyListChanges + Main.SaveSettings shared by the click and the Escape arm (:476-488)
+crates/tr-app/src/app/mod.rs|self.session_draft = None;|w6-app-frame F3 - entering the character select resets ActivePlayerFileData stand-ins (UICharacterSelect.cs:135-139)
+crates/tr-app/src/app/flow.rs|fn key(&self, app: &mut App, event: &KeyEvent)|w6-app-frame F4 - the printable-text append lives only in front_keyboard_input; the unreachable duplicate in front.key is deleted

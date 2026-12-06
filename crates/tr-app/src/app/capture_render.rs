@@ -28,6 +28,14 @@ use crate::render::tiles::{draw_tiles, DrawScratch, TileDrawStats, TileFilter};
 /// `CaptureCamera.FRAMEBUFFER_PIXEL_SIZE` (`CaptureCamera.cs:36`).
 const FB: u32 = 2048;
 
+/// `settings.Area.Center.Y * 16` (`Main.cs:56721`): `Rectangle.Center.Y` is
+/// `Y + Height/2`, and the non-`CameraSpaceEffects` capture arm feeds the
+/// FULL area centre — one value for every chunk, so a multi-chunk sky band
+/// has no seams. The `CameraSpaceEffects` arm uses `cw.live_atmo` instead.
+pub(crate) fn capture_area_center_y(area: &CaptureRect) -> f32 {
+    ((area.y + area.height / 2) * 16) as f32
+}
+
 /// The world-state inputs the capture passes read (the App fields the draw
 /// region destructures), borrowed for the chunk render.
 pub(crate) struct CaptureWorld<'a> {
@@ -480,13 +488,16 @@ fn render_capture_layer(
                     0
                 };
                 // `Main.cs:56721`: atmo from the live screen centre when
-                // `CameraSpaceEffects` is set, else the capture area centre.
-                // With zoom 1 the chunk camera IS the area centre.
+                // `CameraSpaceEffects` is set, else `settings.Area.Center.Y *
+                // 16` — the FULL capture area's centre, the SAME value for
+                // every chunk. Using the per-chunk camera here made each chunk
+                // of a multi-chunk capture read a different sky colour (seams
+                // in the sky band). `Rectangle.Center.Y` is `Y + Height/2`.
                 let atmo = if settings.camera_space_effects {
                     cw.live_atmo
                 } else {
                     tr_core::sky::atmosphere_transparency(
-                        layer_cam.y,
+                        capture_area_center_y(&settings.area),
                         cw.world.world_surface,
                         cw.world.width,
                     )
@@ -865,4 +876,20 @@ pub(crate) fn save_capture_chunk_png(
     }
     let path = captures.join(format!("{}-{}.png", chunk.area.x, chunk.area.y));
     image::save_buffer(&path, &cropped, w as u32, h as u32, image::ColorType::Rgba8).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F-04 — the non-`CameraSpaceEffects` capture atmosphere reads the FULL
+    /// area centre (`Main.cs:56721`), not the per-chunk camera. A 128-tile
+    /// capture at y 40 is 40 + 64 = 104 tiles = 1664 px for every chunk.
+    #[test]
+    fn f04_the_capture_atmo_uses_the_full_area_centre() {
+        let area = CaptureRect::new(10, 40, 128, 128);
+        // `Rectangle.Center.Y = Y + Height/2` = 40 + 64 = 104 tiles.
+        assert_eq!(capture_area_center_y(&area), (104 * 16) as f32);
+        assert_eq!(capture_area_center_y(&area), 1664.0);
+    }
 }
