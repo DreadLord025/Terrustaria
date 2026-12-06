@@ -3506,6 +3506,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         && !prev_mine_down
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0;
+    // W5 arch-dead — the Rod of Discord 1326 / Rod of Harmony 5335 arm
+    // (`Player.ItemCheck_UseTeleportRod`, `Player.cs:45476-45534`, called
+    // from `ItemCheck_OwnerOnlyCode` `:43594`). `rod_item_check` owns the
+    // press-start cadence (`itemAnimation > 0 && ItemTimeIsZero`) AND the
+    // mid-swing action tick; `true` means the use was consumed.
+    if crate::rod_teleport::rod_item_check(app, use_press_edge) {
+        return;
+    }
     // `Player.ItemCheck`'s consumable arms: the food (buff 26/206/207,
     // gated by `CanUseItem`'s wellFed check `:14353`) and the drink family
     // (the healing/mana/buff potions — `potions.rs`, S1-P-i37).

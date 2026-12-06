@@ -158,6 +158,25 @@ impl EmitRand for UnifiedRandom {
     }
 }
 
+/// W5 arch-dead: the live tile-draw leaf gate is `TileDrawing._rand`'s
+/// `FastRandom` (the per-tile quarter roll) in the port's render pass; the
+/// pure emit body is generic over the random source, so the tile-draw caller
+/// can share this one owner instead of `render/foliage.rs`'s duplicate.
+impl EmitRand for tr_core::tile_light::FastRandom {
+    fn next_max(&mut self, max: i32) -> i32 {
+        tr_core::tile_light::FastRandom::next(self, max)
+    }
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        tr_core::tile_light::FastRandom::next_range(self, min, max)
+    }
+    fn next_float(&mut self) -> f32 {
+        tr_core::tile_light::FastRandom::next_float(self)
+    }
+    fn next_float_direction(&mut self) -> f32 {
+        tr_core::tile_light::FastRandom::next_float(self) * 2.0 - 1.0
+    }
+}
+
 /// The `Main` statics the body reads beyond the world/tile inputs.
 /// (`WeatherCtx` has no `Debug` derive, so this struct carries none.)
 #[derive(Clone, Copy)]

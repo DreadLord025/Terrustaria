@@ -9,7 +9,7 @@ use crate::player::{self, Player};
 use crate::render::entities::{
     draw_npcs, draw_player, flip_uv, ArmorKinds, NpcAssets, PlayerAssets,
 };
-use crate::render::foliage::{draw_tree_foliage, emit_living_tree_leaf};
+use crate::render::foliage::draw_tree_foliage;
 use crate::render::liquids::{draw_tile_liquid_behind, draw_waters, LiquidPass};
 use crate::ui::text::{hud_text, hud_text_width};
 use glam::Vec2;
@@ -2382,7 +2382,7 @@ pub(crate) fn draw_tiles(
                             tr_core::wind::leaf_frequency(wind.speed_current) / 4;
                         if leaf_rng.next_range(0, max_value) == 0 {
                             let leaf_type = if tile.kind == 192 { 910 } else { 914 };
-                            emit_living_tree_leaf(
+                            crate::tile_draw_particles::emit_living_tree_leaf(
                                 world,
                                 tx,
                                 ty,

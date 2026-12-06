@@ -90,6 +90,12 @@ impl FastRandom {
     pub fn next_range(&mut self, min: i32, max: i32) -> i32 {
         let range = max - min;
         if range == 0 {
+            // `FastRandom.Next(0)` still evaluates its fast path's argument
+            // `(long)max * NextBits(31)` (`FastRandom.cs:63-76`), so the
+            // empty range consumes ONE 31-bit draw before returning `min`.
+            // W5 arch-dead — the old early return made the stream diverge
+            // from the C# on every `Next(x, x)` call.
+            let _ = self.next_bits(31);
             return min;
         }
         // `if ((max & -max) == max)` — a power of two takes the fast path.

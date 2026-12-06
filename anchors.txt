@@ -3418,3 +3418,12 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/npc.rs|fn find_frame_unwired_waves|W5-ARCH-DEAD - the zero-reference FindFrame waves (npc_findframe_extra1/13/7b/7d/7e/7f/7g/7h/7i/7k/mid1/pet) ride find_frame's fallthrough arm
+crates/tr-app/src/world_sim/npcs.rs|fn death_hit_effect_dispatch|W5-ARCH-DEAD - NPC.HitEffect waves A-E dispatch on the death batch (npc_hit_effect_a..e), gated against the g60 dust lane
+crates/tr-app/src/projectile.rs|1077 => {|W5-ARCH-DEAD - the bomb-family Kill gores wire projectile_gore_m/n/o (frost/fluid/bundle/rocket/cluster/dynamite/sticky/scarab/big/confetti)
+crates/tr-app/src/world_sim/growth.rs|fn spawn_storm_lightning_tick|W5-ARCH-DEAD - WorldGen.SpawnStormLightning at UpdateWorld:71535 (1091 bolt, 500 damage, UpdateWorldGen stream)
+crates/tr-app/src/world_sim/editing.rs|crate::rod_teleport::rod_item_check|W5-ARCH-DEAD - the Rod of Discord 1326 / Rod of Harmony 5335 ItemCheck_UseTeleportRod arm
+crates/tr-app/src/render/tiles.rs|crate::tile_draw_particles::emit_living_tree_leaf|W5-ARCH-DEAD - tile_draw_particles becomes the one leaf-emission owner (foliage duplicate retired from the draw path)
+crates/tr-core/src/tile_light/palette.rs|let _ = self.next_bits(31);|W5-ARCH-DEAD - FastRandom.Next(x,x) consumes one 31-bit draw like FastRandom.cs:63-76
+crates/tr-app/src/app/rng.rs|RESERVED_UNPORTED_STAGES|W5-ARCH-DEAD - the seven unported SwapRandom keys are the documented reserved set
+crates/tr-app/src/npc.rs|crate::npc_hit_effect_e::moon_lord_core_open_gores|W5-ARCH-DEAD - the Moon Lord core open gores (npc_hit_effect_e) precede the 50-dust burst

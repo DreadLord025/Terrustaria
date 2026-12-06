@@ -15,6 +15,89 @@ use glam::Vec2;
 use tr_core::UnifiedRandom;
 use tr_core::World;
 
+/// `WorldGen.SpawnStormLightning()` (`WorldGen.cs:71864-72018`), called
+/// from `WorldGen.UpdateWorld` at `:71535` BEFORE `GetWorldUpdateRate`'s
+/// early return. The damaging bolt (1091, 500 damage) was fully ported in
+/// `storm_lightning.rs` but had no production caller; this binds it to the
+/// growth tick on the `UpdateWorldGen` stream (the C# `Main.rand` swap,
+/// `Main.cs:17802`).
+fn spawn_storm_lightning_tick(app: &mut App) {
+    let inputs = crate::storm_lightning::StormInputs {
+        no_lightning: app
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING),
+        more_lightning: app
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING),
+        storming: app.wind.storming,
+        raining: app.rain.is_it_raining(),
+        cloud_alpha: app.rain.cloud_alpha(),
+        any_danger: app.world.moon_lord_countdown > 0
+            || app.world.invasion_type > 0
+            || app.world.snow_moon
+            || app.world.pumpkin_moon
+            || app.world.dd2_event_ongoing
+            || app
+                .npcs
+                .iter()
+                .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind)),
+        wind_speed_current: app.wind.speed_current,
+    };
+    let players: Vec<crate::storm_lightning::StrikePlayer> = app
+        .player
+        .as_ref()
+        .map(|p| {
+            vec![crate::storm_lightning::StrikePlayer {
+                active: true,
+                dead: p.dead,
+                center: Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5),
+                vx: p.vx,
+                zone_rain: app.scene_metrics.zone_rain,
+                zone_snow: app.scene_metrics.zone_snow,
+                afk_counter: p.afk_counter,
+                sleeping: p.sleeping,
+                holding_fishing_pole: crate::registry::get(p.held_item_kind)
+                    .is_some_and(|d| d.fishing_pole > 0),
+            }]
+        })
+        .unwrap_or_default();
+    let bolts: Vec<Vec2> = app
+        .projectiles
+        .slots()
+        .iter()
+        .filter(|p| p.active && p.kind == crate::storm_lightning::STORM_LIGHTNING)
+        .map(|p| Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5))
+        .collect();
+    let spawned = crate::storm_lightning::spawn_storm_lightning(
+        &app.world,
+        inputs,
+        &players,
+        &bolts,
+        app.rngs.stream(RngKey::UpdateWorldGen),
+    );
+    for s in spawned {
+        // `NewProjectile` centres the 16×16 box (`Projectile.cs:10876`), so
+        // the pool seam takes the top-left; `ai0 = -1` (no lock), `ai1 = 0`,
+        // and `ai2` is the `Next(MaxFloatInt+1)` shape seed.
+        if let Some(slot) = app.projectiles.spawn_with_data_ai_owned(
+            crate::storm_lightning::STORM_LIGHTNING,
+            0,
+            s.center.x - 8.0,
+            s.center.y - 8.0,
+            0.0,
+            0.0,
+            500,
+            0.0,
+            -1.0,
+            0.0,
+        ) {
+            app.projectiles.slots_mut()[slot].ai[2] = s.seed as f32;
+        }
+    }
+}
+
 /// `WorldGen.StartHardmode`'s runner half (`WorldGen.cs:31570-31699`): the
 /// hardmode switch runs `initializeHardMode` — here on the phase's
 /// `UpdateWorldGen` stream (the C#'s `genRand` draws ride whatever
@@ -81,6 +164,9 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         super::step::FixedStepper::new(1.0 / 60.0, 8),
     );
     growth_step.tick(dt.min(0.25), |_| {
+        // `WorldGen.UpdateWorld`'s `SpawnStormLightning()` (`:71535`) —
+        // before the update-rate early return, on the UpdateWorldGen stream.
+        spawn_storm_lightning_tick(app);
         // The RNG stream is re-borrowed from inside the closure: the old
         // outer `let rng = app.rngs.stream(..)` made the closure capture
         // `app` while `app.rngs` was already borrowed.

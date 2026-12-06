@@ -100,6 +100,33 @@ impl RngKey {
     ];
 }
 
+/// W5 arch-dead — the seven `Main.SwapRandom` keys whose owning stage is not
+/// ported yet (the audit's "7 dead RNG keys"). They stay in [`RngKey::ALL`]
+/// because the C# dictionary really has them; no production caller asks for
+/// them until their stage lands:
+/// * `DoUpdateInWorld` — the outer whole-tick wrapper (the port has no swap);
+/// * `SpawnNpcs` — the batched spawner pass (runs on the growth/sim streams
+///   today);
+/// * `UpdateDust` — the dust tick currently rides `spark_rng`/`global`
+///   (`app/frame/world.rs`), a recorded deviation;
+/// * `UpdateFloatingText`, `UpdateLeashedEntities`,
+///   `UpdateParticleSystemsWorld` — the systems are not ported;
+/// * `UpdateServerOrClient` — the net-mode wrapper around the NPC/projectile
+///   passes (the port runs those directly).
+///
+/// Wiring any of these changes a live stream's draw order, which the
+/// determinism invariant forbids without a byte-equality proof — so this
+/// constant is the documented resolution: reserved, not deleted.
+pub(crate) const RESERVED_UNPORTED_STAGES: [RngKey; 7] = [
+    RngKey::DoUpdateInWorld,
+    RngKey::SpawnNpcs,
+    RngKey::UpdateDust,
+    RngKey::UpdateFloatingText,
+    RngKey::UpdateLeashedEntities,
+    RngKey::UpdateParticleSystemsWorld,
+    RngKey::UpdateServerOrClient,
+];
+
 /// `Main._rngs` (`Main.cs:1294-1295`): one `UnifiedRandom` per `SwapRandom`
 /// key, created on first use and seeded from the world's seed.
 ///
@@ -175,7 +202,7 @@ impl NamedRngs {
 
 #[cfg(test)]
 mod tests {
-    use super::{NamedRngs, RngKey};
+    use super::{NamedRngs, RngKey, RESERVED_UNPORTED_STAGES};
     use tr_core::UnifiedRandom;
 
     /// The literals `Main.SwapRandom` is called with, transcribed from
@@ -218,6 +245,24 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate SwapRandom key");
+    }
+
+    /// W5 arch-dead — the audit's seven dead keys are the documented reserved
+    /// set (unported stages), all real names, no duplicates.
+    #[test]
+    fn the_unported_stage_keys_are_reserved_and_documented() {
+        assert_eq!(RESERVED_UNPORTED_STAGES.len(), 7);
+        let mut names: Vec<&str> = RESERVED_UNPORTED_STAGES.iter().map(|k| k.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 7, "reserved key duplicate");
+        for key in RESERVED_UNPORTED_STAGES {
+            assert!(
+                RngKey::ALL.contains(&key),
+                "{} must stay in the C# source's key set",
+                key.name()
+            );
+        }
     }
 
     #[test]

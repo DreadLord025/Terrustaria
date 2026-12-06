@@ -33157,10 +33157,95 @@ impl ProjectilePool {
                 resize(&mut self.slots[slot], 96.0);
                 self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
             }
+            // W5 arch-dead — the bomb-family kill sites split out in
+            // `projectile_gore_m/n/o`: the frost bomb (1077), the five fluid
+            // bombs (784/903, 787/904, 790/905, 799/906, 910/911), the bomb
+            // bundle (793/809), the rocket corners (779/783/862/863), the
+            // cluster (776/804), the 133/930 dynamite, the 139/341 sticky
+            // bomb, the 773 scarab (dig direction unresolved in this seam —
+            // the module's documented caller seam), the big-bomb row without
+            // the 29 already wired above (108/470/637/1002/1086/1087) and
+            // the 588 confetti bomb. None of these kinds had a landed arm.
+            1077 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_m::frost_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            784 | 903 | 787 | 904 | 790 | 905 | 799 | 906 | 910 | 911 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_m::fluid_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            793 | 809 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_m::bomb_bundle_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            779 | 783 | 862 | 863 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_n::rocket_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            776 | 804 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_n::cluster_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            133 | 930 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_n::dynamite_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            139 | 341 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_n::sticky_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            773 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    // `GetScarabBombDigDirectionSnap8` needs the dig tile
+                    // read; the pool seam has no world probe, so the module's
+                    // caller-resolved direction rides ZERO (documented seam).
+                    crate::projectile_gore_o::scarab_bomb_gores(
+                        &self.slots[slot],
+                        Vec2::ZERO,
+                        g,
+                        rng,
+                        world,
+                    );
+                }
+            }
+            108 | 470 | 637 | 1002 | 1086 | 1087 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_o::big_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
+            588 => {
+                if let Some(g) = self.gore_pool.as_mut() {
+                    crate::projectile_gore_o::confetti_bomb_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
+                }
+            }
             _ => {}
         }
     }
-
     /// `AI_GetMyGroupIndexAndFillBlackList` (`Projectile.cs:51895-51911`):
     /// the same-owner same-kind sibling count — the 759 gate counts only
     /// perched birds (`frame == projFrames − 1`), the 1119 gate only the
