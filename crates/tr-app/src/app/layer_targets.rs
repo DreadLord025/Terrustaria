@@ -430,7 +430,8 @@ fn render_one_layer(
             let (x0, y0, x1, y1) = view_rect(frame.world, layer_cam, layer_screen);
             crate::render::tiles::draw_wall_layer(
                 renderer, frame.world, frame.lookups, frame.atlas, frame.light,
-                frame.style, frame.anim_time, x0, y0, x1, y1, stats,
+                frame.style, frame.anim_time, x0, y0, x1, y1,
+                frame.show_invisible_blocks, frame.params.disco, stats,
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,

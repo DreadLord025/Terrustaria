@@ -291,7 +291,9 @@ pub(crate) fn vine_sway(
     // (0, vector4.Y)` (`:9502`). The unrotated top-left is `vector5 - origin
     // = vector3 + (0, vector4.Y)`.
     let dy = wind_cycle.abs() * num5 * num7;
-    let origin = [vector[0] + off_x - vector3[0], vector[1] - vector3[1]];
+    // J7-7: C# `origin = vector - vector3` (`:9496`); `vector3` already
+    // carries `offSet.X -= 10` (`:9443`/`:9493`), `vector` does not.
+    let origin = [vector[0] - vector3[0], vector[1] - vector3[1]];
     VineSway {
         pos: [vector3[0], vector3[1] + dy],
         rot: wind_cycle * num2 * num7, // `num8` (`:9504`).
@@ -491,7 +493,10 @@ fn draw_dead_cells_jar(
         _ => (22.0, -1),
     }; // `:9524-9538`.
     let (rare, expert) = match item {
-        Some(it) => (crate::registry::rare(it.kind), false),
+        // J7-9: `Item.expert -> rare -12` (`TileDrawing.cs:9548-9555`).
+        // `TeItem` has no master flag; the -13 arm keeps `Main.masterColor`'s
+        // default 1.0.
+        Some(it) => (crate::registry::rare(it.kind), crate::registry::expert(it.kind)),
         None => (1, false),
     };
     let color3 = jar_rarity_color(rare, expert, params.disco, 1.0);

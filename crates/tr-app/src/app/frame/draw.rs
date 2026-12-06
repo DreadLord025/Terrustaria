@@ -2472,6 +2472,9 @@ impl App {
                             *zoom,
                             self.gfx_quality.max_dust_to_draw,
                         );
+                        // `Main.gfxQuality` feeds the sliced-block tier
+                        // thresholds (`TileDrawing.cs:479-486`).
+                        scratch.gfx_quality = self.gfx_quality.quality;
                         tile_stats = draw_tiles(
                             renderer,
                             world,

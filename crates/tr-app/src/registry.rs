@@ -536,6 +536,11 @@ pub fn rare(id: u16) -> i32 {
     get(id).map_or(0, |d| d.rare)
 }
 
+/// `Item.expert` (`Item.cs`): the -12 (expert) jar rarity override.
+pub fn expert(id: u16) -> bool {
+    get(id).is_some_and(|d| d.expert)
+}
+
 pub fn projectile(id: u16) -> Option<u16> {
     get(id)?.projectile
 }

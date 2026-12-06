@@ -427,7 +427,8 @@ fn render_capture_layer(
             let mut stats = TileDrawStats::default();
             crate::render::tiles::draw_wall_layer(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light,
-                cw.style, cw.anim_time, x0, y0, x1, y1, &mut stats,
+                cw.style, cw.anim_time, x0, y0, x1, y1,
+                crate::env::show_invisible(), cw.params.disco, &mut stats,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }

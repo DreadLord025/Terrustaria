@@ -62,6 +62,9 @@ pub struct TileDrawData {
     /// `case 129`'s `new Color(255, 255, 255, 100)` / `Color.Transparent`
     /// (`:1089-1092`): the source alpha of the flat draw (1.0 = opaque).
     pub src_alpha: f32,
+    /// `case 129` (`TileDrawing.cs:1091`): the final RGB is fixed white,
+    /// independent of the cell light. `None` = shade the light normally.
+    pub fixed_rgb: Option<[u8; 3]>,
     /// `case 160/692`'s `finalColor = new Color(Main.DiscoR, Main.DiscoG,
     /// Main.DiscoB, 255)` (`TileDrawing.cs:1078-1088`, W4-g80): the final
     /// colour is the disco cycle, NOT the light — an actuated cell ghosts
@@ -103,6 +106,7 @@ impl Default for TileDrawData {
             skip_draw: false,
             light_scale: 1.0,
             src_alpha: 1.0,
+            fixed_rgb: None,
             disco_override: false,
             no_width_adjust: false,
             sheet_kind_override: None,
@@ -1520,6 +1524,10 @@ impl TileDrawData {
             // nudge away from the shard's cell.
             129 => {
                 self.src_alpha = if frame_x >= 324 { 0.0 } else { 100.0 / 255.0 };
+                // `finalColor = new Color(255, 255, 255, 100)`; the
+                // `frameX >= 324` arm swaps only the alpha (`Color.Transparent`
+                // = white with A=0), never the RGB.
+                self.fixed_rgb = Some([255, 255, 255]);
                 let num6 = 2;
                 if frame_y < 36 {
                     self.draw_dy += if frame_y == 0 { num6 } else { -num6 };
@@ -1584,6 +1592,7 @@ mod tests {
         skip_draw: false,
         light_scale: 1.0,
         src_alpha: 1.0,
+        fixed_rgb: None,
         disco_override: false,
         no_width_adjust: false,
         sheet_kind_override: None,
