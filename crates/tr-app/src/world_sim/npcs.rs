@@ -7341,6 +7341,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // — the owner's "brain burrows while its Creepers freeze". It must run
     // before the `npcs_rng` borrow (it opens the same stream itself).
     brain_swarm_prepass(app);
+    // I6-2 — `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:89861-89871`): the C#
+    // static scans the live `Main.npc` for an active type-1 slime already
+    // carrying `ai[1] == 29`. The slime item-content init lives inside
+    // `Npc::update_slime_family`'s `&World` borrow and cannot see its
+    // siblings, so the sim stamps the per-tick snapshot here BEFORE the
+    // loop (the Plantera-centroid / wind pre-stamp convention). The C#
+    // reads it live; the one-tick phase difference only matters if two
+    // slimes init in the same tick in slot order.
+    app.world.any_life_crystal_slimes = app
+        .npcs
+        .iter()
+        .any(|n| n.kind == NpcKind::Slime && n.hp > 0 && n.ai[1] == 29.0);
     // The AI group's stream: `Main.SwapRandom("UpdateNPCs")` wraps
     // `NPC.UpdateNPC` (`Main.cs:17767-17769`) — the AI draws ride it in
     // slot order, one shared stream across the tick closure (the
@@ -16657,6 +16669,66 @@ mod tests {
                 it.count
             );
         }
+    }
+
+    /// I6-2 — the live init → death drop chain: the faithful
+    /// `NPC.cs:60356-60576` init seeds `ai[1]`, and `spawn_loot`'s
+    /// `SlimeBodyItemDropRule` (`tr-core/loot.rs:2226-2289`) drops exactly
+    /// that item.
+    #[test]
+    fn i6_2_the_slime_init_seeds_the_death_drop() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut a = flow_app(None, vec![], vec![]);
+        // The same floor row the sibling drop test uses.
+        for x in 0..a.world.width {
+            let i = a.world.index(x, 5);
+            a.world.tiles[i] = tr_core::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            a.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        a.world.compute_column_surface();
+        a.player = Some(crate::player::Player::spawn(&a.world));
+        let mut npc = Npc::spawn_slime_variant(
+            &a.world,
+            (a.player.as_ref().unwrap().x / 16.0) as i32,
+            SlimeVariant::Blue,
+        )
+        .expect("the surface spawns a blue slime");
+        // The init's world context (no skyblock / party / vampire).
+        let ctx = crate::npc_ai_slime::SlimeCtx {
+            players: &[],
+            expert_mode: false,
+            net_mode: 0,
+            ticker: 0,
+            wet: false,
+            honey_wet: false,
+            shimmer_wet: false,
+            no_hellstone: false,
+            no_fossils: false,
+            no_life_crystals: false,
+            any_life_crystal_slimes: false,
+        };
+        // A seed whose init lands a registered item id.
+        let seed = (0..100_000)
+            .find(|&s| {
+                let mut probe = npc.clone();
+                let mut r = tr_core::UnifiedRandom::new(s);
+                crate::npc_ai_slime::init_slime_item(&mut probe, &a.world, &ctx, &mut r);
+                probe.ai[1] > 0.0 && crate::registry::get(probe.ai[1] as u16).is_some()
+            })
+            .expect("a registered-item seed");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        crate::npc_ai_slime::init_slime_item(&mut npc, &a.world, &ctx, &mut rng);
+        let item = npc.ai[1] as u16;
+        assert!(item > 0, "the init seeded an item");
+        assert!(npc.ai[1] > 0.0 && npc.net_update);
+        let _ = spawn_loot(&mut a, &npc);
+        assert!(
+            a.items.iter().any(|it| it.kind == item),
+            "the slime's carried item {item} drops"
+        );
     }
 
     // ---- W4-f32: the death path's luck consumers ----

@@ -94933,3 +94933,26 @@ in the frame driver and the audit itself calls it arguably intentional.
   the world's FTW seed) instead of `CLASSIC_SOLO`, matching the
   Retinazer style-30 arm and the C# `Main.expertMode`/`getGoodWorld`/
   twin-scan branches (`NPC.cs:27080-27088` etc.).
+
+## I6-2 slime item content (task `i6-slime-items`)
+
+- **Ported:** `NPC.AI_001_Slimes`' item-content init (`NPC.cs:60356-60576`)
+  + `AI_001_Slimes_GenerateItemInsideBody` (`:61734-61848`). The five
+  `SlimeCanContainItems` types {1, 59, 147, 184, 537} roll `ai[1]` once at
+  spawn on the `UpdateNPCs`/`Main.rand` stream: the `-1` "checked, empty"
+  latch, the `remix` / `noHellstone+downedBoss3` / `lowTiles` /
+  `BirthdayParty.GenuineParty` / `-10` / `vampireSeed` arms,
+  `Item.GetRandomVoiceItem` (a `Next(14)` on the same stream —
+  `WorldGen.genRand == Main.rand`, `WorldGen.cs:4445`) and the full
+  `GenerateItemInsideBody` table. The death loot already read `ai[1]`
+  (`SlimeBodyItemDropRule`), so the seeded id now drops.
+- **World ledger:** `Skyblock.noHellstone`/`noFossils`/`noLifeCrystals`
+  (`:3151-3194`) now land on `World` (the runtime twin of
+  `Skyblock.Calculate` in `scan_skyblock_low_tiles`), and
+  `World.any_life_crystal_slimes` carries the `NPC.AnyLifeCrystalSlimes()`
+  (`:89861-89871`) per-tick snapshot (the C# static reads `Main.npc`; the
+  port's per-NPC `&World` step cannot).
+- **Remaining:** the `ai[1] > 0` content stat rows (`:60694-61040`, incl.
+  the 75-lantern glow's `Next(12)` body) stay the content slice — they are
+  behaviour/stat arms, not the init/drop gate.
+
