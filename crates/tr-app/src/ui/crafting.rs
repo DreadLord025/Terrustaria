@@ -333,8 +333,10 @@ pub(crate) fn inventory_nearby_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool
 /// `UIElement.GetElementAt` descends only when the parent `ContainsPoint`
 /// (`UIElement.cs:315-352`), so the 6 px that overflow the strip's bottom are
 /// NOT hit-testable (and do not draw the hover frame, `UpdateVisuals` reads
-/// `button.IsMouseHovering`).
-fn filter_button_hovered(strip: [f32; 4], i: usize, mouse: Vec2) -> bool {
+/// `button.IsMouseHovering`). W6-UI-CRAFT: shared with the Journey duplication
+/// strip, which is the same `UICreativeItemsInfiniteFilteringOptions` widget in
+/// the Blue theme.
+pub(crate) fn filter_button_hovered(strip: [f32; 4], i: usize, mouse: Vec2) -> bool {
     in_rect(mouse, strip) && in_rect(mouse, filter_button_rect(strip, i))
 }
 
@@ -1843,7 +1845,8 @@ fn push_sheet_rect(
 /// (`UITextPanel.cs:92-134`), so the usable width is `box.width - 12`. The
 /// stored/filtering contents stay UNtrimmed — `SetContents` passes the original
 /// `contents` to `OnContentsChanged` (`:86`), which is what `BySearch` reads.
-fn trim_search_display(
+/// W6-UI-CRAFT: shared with the Journey duplication search bar.
+pub(crate) fn trim_search_display(
     text: &str,
     max_width: f32,
     r: &SpriteRenderer,

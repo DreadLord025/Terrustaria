@@ -4982,10 +4982,10 @@ z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
 * The recipe **filter strip** is live (S1-H-7): `craft_filter.rs` ports the eleven
   `ItemFilters` predicates (`ItemFilters.cs:71-464`), the exclusive tab toggle
   (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`) and
-  `EntryFilterer.FitsFilter` (`EntryFilterer.cs:30-55`). Three deviations:
-  `Item.tileWand` is not a field on the port's `ItemDef`, so a tile wand is
-  classified by its `createTile`/`createWall` alone вЂ” a wand whose tile is
-  frame-important falls to `MiscFallback` instead of `BuildingBlock`/`Tools`;
+  `EntryFilterer.FitsFilter` (`EntryFilterer.cs:30-55`). The `tileWand` arm is
+  carried now (W6-UI-CRAFT): `tile_wand` is generated (`Item.cs:48966`,
+  `ItemDef.tile_wand`), so `BuildingBlock`/`Tools`/`Consumables` match
+  `ItemFilters.cs:79-82,164-167,359` 1:1. The remaining deviations:
   `MiscFallback`'s per-type `bool?[]` cache (`:410-425`) is omitted because the
   predicate is already a pure function of the item type (so is the grid's
   `_filteredRecipes`, which `FilterBoard::shown` recomputes each call вЂ” the C#

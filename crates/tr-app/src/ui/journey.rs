@@ -147,6 +147,15 @@ pub struct JourneyMenu {
     /// The hovered slider label (0/1/2) for the `Button_OnMouseOver` sound edge
     /// (`CreativePowers.cs:953-957`); -1 none. Only one slider is open at a time.
     pub hovered_slider_label: i32,
+    /// The Research page's confirm panel hover (`FadedMouseOver`,
+    /// `UICreativeInfiniteItemsDisplay.cs:282,297-301`): sound 12 on the ENTER
+    /// edge only (the out edge is silent). W6-UI-CRAFT.
+    pub confirm_hovered: bool,
+    /// The hovered difficulty-indication icon (0..3, -1 none)
+    /// (`DifficultySliderPower.AddIndication`'s `Button_OnMouseOver` /
+    /// `Button_OnMouseOut`, `CreativePowers.cs:1083-1104`): sound 12 on BOTH
+    /// edges. W6-UI-CRAFT.
+    pub hovered_difficulty_icon: i32,
     /// `UIScrollbar._isHoveringOverHandle` (`UIScrollbar.cs:25,113-120`) for the
     /// duplication scrollbar's handle tint + hover sound.
     pub scroll_hover: bool,
@@ -181,6 +190,8 @@ impl Default for JourneyMenu {
             search_button_hovered: false,
             search_cancel_hovered: false,
             hovered_slider_label: -1,
+            confirm_hovered: false,
+            hovered_difficulty_icon: -1,
             scroll_hover: false,
         }
     }
@@ -1690,7 +1701,6 @@ fn draw_duplication_page(
         }
     }
     let search_box = search_box_rect(l);
-    let box_w = search_box[2];
     let field = color::tint([35, 40, 83, 255]);
     let border_tint = if m.search_writing {
         color::tint(FAVORITE)
@@ -1699,7 +1709,19 @@ fn draw_duplication_page(
     };
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, search_box, field);
     panel::draw_panel(r, lookups, lookups.ui_panel_border, search_box, border_tint);
-    if m.search.is_empty() {
+    // `UISearchBar.SetContents` (`UISearchBar.cs:67-89`) always runs
+    // `TrimDisplayIfOverElementDimensions(0)` (`:83`): the DISPLAYED string is
+    // clipped to the field, while the stored `m.search` (the filtering string)
+    // stays untrimmed — `:86` passes the original `contents` to
+    // `OnContentsChanged`, which is what `BySearch` reads.
+    let shown = super::crafting::trim_search_display(
+        &m.search,
+        (search_box[2] - 12.0).max(0.0),
+        r,
+        lookups,
+        0.8,
+    );
+    if shown.is_empty() {
         // The empty placeholder (`UI.PlayerNameSlot`, Gray at 0.8 scale).
         ui_text(
             r,
@@ -1719,14 +1741,14 @@ fn draw_duplication_page(
             search_box[1] + 5.6,
             0.8,
             [1.0; 4],
-            &m.search,
+            &shown,
         );
     }
     if m.search_writing {
         // `UITextBox.DrawSelf` (`UITextBox.cs:88-107`): the blinking caret at
         // `_frameCount % 40 <= 20`, offset by the measured prefix + 6 - 4*scale.
         if m.caret_frames % 40 <= 20 {
-            let w = hud_text_width(r, lookups, &m.search, 0.8);
+            let w = hud_text_width(r, lookups, &shown, 0.8);
             let x = search_box[0] + 12.0 + w + 6.0 - 4.0 * 0.8;
             ui_text(r, lookups, x, search_box[1] + 5.6, 0.8, [1.0; 4], "|");
         }
@@ -1829,7 +1851,12 @@ fn draw_duplication_page(
     for i in 0..11 {
         let button = super::crafting::filter_button_rect(l.filter_strip, i);
         let flag = m.filters.is_active(i);
-        let (col, row) = super::crafting::filter_frame_col_row(flag, in_rect(mouse, button));
+        // `UpdateVisuals` reads `button.IsMouseHovering` (`:105`), which
+        // `UIElement.GetElementAt` only reaches while the 40 px strip's
+        // `ContainsPoint` passes (`UIElement.cs:330`) — the 6 px frame overflow
+        // is neither hoverable nor clickable. W6-UI-CRAFT-1.
+        let hovered = super::crafting::filter_button_hovered(l.filter_strip, i, mouse);
+        let (col, row) = super::crafting::filter_frame_col_row(flag, hovered);
         push_sheet_rect(
             r,
             lookups,
@@ -1998,12 +2025,10 @@ pub fn draw(
                 }
                 // The indication icons' hover texts (`MouseOver_Master/Expert/
                 // Normal/Journey`, `:1106-1140`): the difficulty names.
-                let icon_size = lookups
-                    .wc_difficulty_icons
-                    .iter()
-                    .find_map(|s| s.map(|s| [s.width as f32, s.height as f32]))
-                    .unwrap_or([32.0, 32.0]);
-                let rects = difficulty_icon_rects(difficulty_slider_panel(&l), icon_size);
+                let rects = difficulty_icon_rects(
+                    difficulty_slider_panel(&l),
+                    difficulty_icon_size(lookups),
+                );
                 for (i, key) in ["UI.Master", "UI.Expert", "UI.Normal", "UI.Creative"].iter().enumerate() {
                     if in_rect(mouse, rects[i]) {
                         super::tooltip::draw_mouse_text(
@@ -2051,9 +2076,11 @@ fn main_button_tooltip(i: usize, m: &JourneyMenu, powers: &CreativePowers) -> Op
     Some(crate::lang::text(&format!("{key}{suffix}")))
 }
 
-/// The duplication filter strip's tab hit — the shared crafting geometry.
+/// The duplication filter strip's tab hit — the shared crafting geometry,
+/// including its 40 px `ContainsPoint` clip (`UIElement.cs:330`).
+/// W6-UI-CRAFT-1.
 pub fn filter_hit(l: &Layout, mouse: Vec2) -> Option<usize> {
-    (0..11).find(|&i| in_rect(mouse, super::crafting::filter_button_rect(l.filter_strip, i)))
+    (0..11).find(|&i| super::crafting::filter_button_hovered(l.filter_strip, i, mouse))
 }
 
 /// The search bar's outer rect (`UIWrappedSearchBar`, `UIWrappedSearchBar.cs:
@@ -2247,6 +2274,17 @@ pub fn slider_label_rects(panel: [f32; 4], sizes: [[f32; 2]; 3]) -> [[f32; 4]; 3
     })
 }
 
+/// The difficulty-indication icon size: the `IconDifficulty*` sheets' own
+/// dimensions (`AddIndication`, `CreativePowers.cs:1075-1082`), 32x32 fallback.
+/// W6-UI-CRAFT.
+pub fn difficulty_icon_size(lookups: &assets::Lookups) -> [f32; 2] {
+    lookups
+        .wc_difficulty_icons
+        .iter()
+        .find_map(|s| s.map(|s| [s.width as f32, s.height as f32]))
+        .unwrap_or([32.0, 32.0])
+}
+
 /// The difficulty slider's four indication icons (`AddIndication`,
 /// `CreativePowers.cs:1042-1045,1073-1094`): the 32x32 difficulty icons at
 /// HAlign 1, VAlign 0/1⁄3/2⁄3/1, Left +4, Top +2 — the y anchors are the
@@ -2334,9 +2372,13 @@ fn draw_slider_chrome(
     let fy = fill[1] + fill[3] - fh;
     r.push_ui_rect([fill[0], fy], [fill[2], fh], color::tint(filled));
     // The knob (`:100-104`): a (w+16)x4 white bar centred on the fill top
-    // (+1 x), with a 2 px black inflate behind it.
+    // (+1 x), with a 2 px black inflate behind it. `destinationRectangle.
+    // Center.X` is the INTEGER `X + Width/2` (XNA `Rectangle`), so the
+    // half-width is truncated before the centring — sub-pixel parity.
+    // W6-UI-CRAFT.
     let kw = fill[2] + 16.0;
-    let kx = fill[0] + fill[2] * 0.5 + 1.0 - kw * 0.5;
+    let cx = fill[0] + (fill[2] * 0.5).trunc();
+    let kx = cx + 1.0 - kw * 0.5;
     r.push_ui_rect([kx - 2.0, fy - 4.0], [kw + 4.0, 8.0], [0.0, 0.0, 0.0, 1.0]);
     r.push_ui_rect([kx, fy - 2.0], [kw, 4.0], [1.0; 4]);
 }
@@ -2620,7 +2662,16 @@ fn draw_weather_strip(
             let bar = slider_bar(weather_slider_panel(l));
             if in_rect(mouse, slider_hit_rect(bar)) {
                 let pct = (max_raining * 100.0).round_ties_even() as i32;
-                let text = format!("{pct} %");
+                // `NumberFormatInfo.PercentPositivePattern` of the ACTIVE
+                // culture (Terraria sets `Thread.CurrentCulture`,
+                // `LanguageManager.cs:95`): 0 = "n %", 1 = "n%". On the
+                // game's .NET 4.0 (NLS) data only de-DE/fr-FR/es-ES use the
+                // space. W6-UI-CRAFT.
+                let text = if crate::lang::active_culture().percent_positive_pattern() == 0 {
+                    format!("{pct} %")
+                } else {
+                    format!("{pct}%")
+                };
                 super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
                 hover.text_drawn = true;
             }
@@ -2727,6 +2778,28 @@ mod tests {
         assert_eq!(l.list, [92.0, 392.0, 431.0, 432.0]);
         assert_eq!(l.scrollbar, [528.0, 396.0, 20.0, 424.0]);
         assert_eq!(l.filter_strip, [100.0, 318.0, 440.0, 40.0]);
+    }
+
+    /// W6-UI-CRAFT-1: the duplication tabs are 40x46 frames hung off a 40 px
+    /// strip, and `UIElement.GetElementAt` only descends while the strip's own
+    /// `ContainsPoint` passes (`UIElement.cs:330`), so the 6 px overflow is
+    /// neither hoverable nor clickable — same rule as the crafting strip.
+    #[test]
+    fn the_duplication_filter_strip_clips_to_forty_px() {
+        let l = lay();
+        let b = crate::ui::crafting::filter_button_rect(l.filter_strip, 3);
+        assert_eq!(b, [220.0, 318.0, 40.0, 46.0]);
+        // Inside both the strip and the frame.
+        assert_eq!(filter_hit(&l, Vec2::new(b[0] + 20.0, b[1] + 20.0)), Some(3));
+        // Inside the drawn 46 px frame, below the 358 strip bottom.
+        let overflow = Vec2::new(b[0] + 20.0, l.filter_strip[1] + l.filter_strip[3] + 3.0);
+        assert!(in_rect(overflow, b), "the frame is still drawn there");
+        assert_eq!(filter_hit(&l, overflow), None);
+        assert!(!crate::ui::crafting::filter_button_hovered(
+            l.filter_strip,
+            3,
+            overflow
+        ));
     }
 
     #[test]

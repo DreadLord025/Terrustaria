@@ -124,6 +124,23 @@ impl App {
         if !self.inventory_open || self.open_container() >= 0 {
             self.journey_close_menu();
         }
+        let (sw, sh) = self.hud_screen_size();
+        let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
+        let l = j::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
+        // The toggle button's stateful tick (`DoStatefulTickSound`,
+        // `CreativeUI.cs:171`): sound 12 on the hover-enter edge. `DrawToggleButton`
+        // runs whenever `!Blocked` (`:102-112`), INCLUDING while the menu is
+        // closed (`!Enabled`), so the tick must sit before the closed-menu
+        // early-return. W6-UI-CRAFT.
+        if self.journey_available() {
+            let hovered = crate::ui::in_rect(self.hud_pointer(), l.toggle);
+            if hovered && !self.journey.toggle_hovered {
+                self.audio.play("Menu_Tick");
+            }
+            self.journey.toggle_hovered = hovered;
+        } else {
+            self.journey.toggle_hovered = false;
+        }
         if !self.journey.enabled || !self.inventory_open {
             // The search input stops when the menu closes
             // (`UISearchBar.OnDeactivate`, `UISearchBar.cs:190-196`).
@@ -153,16 +170,6 @@ impl App {
         if self.journey.search_writing {
             self.journey.caret_frames = self.journey.caret_frames.wrapping_add(1);
         }
-        // The toggle button's stateful tick (`DoStatefulTickSound`,
-        // `CreativeUI.cs:171`): sound 12 on the hover-enter edge.
-        let (sw, sh) = self.hud_screen_size();
-        let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
-        let l = j::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
-        let hovered = crate::ui::in_rect(self.hud_pointer(), l.toggle);
-        if hovered && !self.journey.toggle_hovered {
-            self.audio.play("Menu_Tick");
-        }
-        self.journey.toggle_hovered = hovered;
         // `GroupOptionButton.DrawSelf`'s hover cue (`:212-223`): one latch —
         // the hovered button id changes → sound 12.
         let button = self.journey_button_at(&l, self.hud_pointer());
@@ -183,6 +190,41 @@ impl App {
                 self.audio.play("Menu_Tick");
             }
             self.journey.hovered_slider_label = label;
+        }
+        // `FadedMouseOver` (`UICreativeInfiniteItemsDisplay.cs:282,297-301`):
+        // the research confirm panel ticks sound 12 on the ENTER edge only
+        // (`FadedMouseOut` is silent). W6-UI-CRAFT.
+        if self.journey.category == j::CATEGORY_RESEARCH {
+            let hovered = crate::ui::in_rect(self.mouse_pos, l.confirm);
+            if hovered && !self.journey.confirm_hovered {
+                self.audio.play("Menu_Tick");
+            }
+            self.journey.confirm_hovered = hovered;
+        } else {
+            self.journey.confirm_hovered = false;
+        }
+        // `DifficultySliderPower.AddIndication` hooks `Button_OnMouseOver` AND
+        // `Button_OnMouseOut` (`CreativePowers.cs:1083-1104`): sound 12 on both
+        // edges, so a direct move between icons ticks twice. W6-UI-CRAFT.
+        if self.journey.category == 5 {
+            let rects = j::difficulty_icon_rects(
+                j::difficulty_slider_panel(&l),
+                j::difficulty_icon_size(&self.lookups),
+            );
+            let icon = rects
+                .iter()
+                .position(|r| crate::ui::in_rect(self.mouse_pos, *r))
+                .map_or(-1, |i| i as i32);
+            if icon != self.journey.hovered_difficulty_icon {
+                let ticks = i32::from(self.journey.hovered_difficulty_icon >= 0)
+                    + i32::from(icon >= 0);
+                for _ in 0..ticks {
+                    self.audio.play("Menu_Tick");
+                }
+                self.journey.hovered_difficulty_icon = icon;
+            }
+        } else {
+            self.journey.hovered_difficulty_icon = -1;
         }
         if self.journey.category != j::CATEGORY_DUPLICATION {
             // Leaving the page destroys the search/filter/scroll elements, so
@@ -1670,5 +1712,75 @@ mod tests {
         app.mouse_pos = Vec2::new(0.0, 0.0);
         app.journey_tick();
         assert_eq!(app.audio.played_count() - before, 1, "label leave ticks once");
+    }
+
+    /// W6-UI-CRAFT: `DrawToggleButton` — and its `DoStatefulTickSound`
+    /// (`CreativeUI.cs:102-112,171`) — still runs while the menu is CLOSED
+    /// (`!Enabled`), so the hover-enter tick must not sit after the
+    /// closed-menu early-return.
+    #[test]
+    fn the_closed_menu_still_ticks_the_toggle_hover() {
+        let mut app = journey_app();
+        app.journey.enabled = false;
+        let l = lay(&app);
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(l.toggle);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "toggle enter ticks");
+        assert!(app.journey.toggle_hovered);
+        // Re-hovering on the next frame is silent.
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0);
+    }
+
+    /// W6-UI-CRAFT: the research confirm panel hooks `FadedMouseOver`
+    /// (`UICreativeInfiniteItemsDisplay.cs:282,297-301`) — sound 12 on the
+    /// ENTER edge only; `FadedMouseOut` is silent.
+    #[test]
+    fn the_research_confirm_ticks_on_enter_only() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        let l = lay(&app);
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(l.confirm);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "confirm enter ticks");
+        let before = app.audio.played_count();
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "confirm leave is silent");
+    }
+
+    /// W6-UI-CRAFT: the four difficulty-indication icons hook `Button_OnMouseOver`
+    /// AND `Button_OnMouseOut` (`CreativePowers.cs:1083-1104`) — sound 12 on
+    /// both edges, so a direct move between icons ticks twice.
+    #[test]
+    fn the_difficulty_icons_tick_on_both_edges() {
+        let mut app = journey_app();
+        app.journey.category = 5;
+        let l = lay(&app);
+        let rects = j::difficulty_icon_rects(
+            j::difficulty_slider_panel(&l),
+            j::difficulty_icon_size(&app.lookups),
+        );
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(rects[0]);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "icon enter ticks");
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(rects[1]);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 2, "leave + enter tick");
+        let before = app.audio.played_count();
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "icon leave ticks");
     }
 }

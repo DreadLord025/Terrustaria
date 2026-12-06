@@ -126,6 +126,20 @@ impl GameCulture {
         let prefix = format!("Terraria.Localization.Content.{}", culture.name());
         name.starts_with(&prefix) && name.ends_with(".json")
     }
+
+    /// `NumberFormatInfo.PercentPositivePattern` for this culture's
+    /// `CultureInfo` (Terraria applies it as
+    /// `Thread.CurrentThread.CurrentCulture`, `LanguageManager.cs:95`):
+    /// 0 = `"n %"`, 1 = `"n%"`. The shipped .NET 4.0 (NLS) data uses the
+    /// space only for de-DE/fr-FR/es-ES.
+    /// W6-UI-CRAFT: `Main.maxRaining.ToString("P0")`
+    /// (`CreativePowers.cs:1434`) reads it.
+    pub fn percent_positive_pattern(self) -> u8 {
+        match self {
+            GameCulture::German | GameCulture::French | GameCulture::Spanish => 0,
+            _ => 1,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +164,41 @@ mod tests {
             "Terraria.Localization.Content.en-US.Items.json",
             GameCulture::German
         ));
+    }
+
+    /// W6-UI-CRAFT: `PercentPositivePattern` from the .NET Framework 4.x
+    /// (NLS) `CultureInfo` data — the runtime `Terraria.csproj` targets
+    /// (`net40`). Only de-DE/fr-FR/es-ES put a space before `%`.
+    #[test]
+    fn percent_positive_pattern_matches_the_net_framework_data() {
+        for culture in [GameCulture::German, GameCulture::French, GameCulture::Spanish] {
+            assert_eq!(
+                culture.percent_positive_pattern(),
+                0,
+                "{culture:?} spaces the percent sign"
+            );
+        }
+        for culture in [
+            GameCulture::English,
+            GameCulture::Italian,
+            GameCulture::Russian,
+            GameCulture::Chinese,
+            GameCulture::Portuguese,
+            GameCulture::Polish,
+            GameCulture::Japanese,
+            GameCulture::Korean,
+            GameCulture::ChineseTraditional,
+        ] {
+            assert_eq!(culture.percent_positive_pattern(), 1, "{culture:?}");
+        }
+        let render = |c: GameCulture, pct: i32| {
+            if c.percent_positive_pattern() == 0 {
+                format!("{pct} %")
+            } else {
+                format!("{pct}%")
+            }
+        };
+        assert_eq!(render(GameCulture::English, 50), "50%");
+        assert_eq!(render(GameCulture::German, 50), "50 %");
     }
 }
