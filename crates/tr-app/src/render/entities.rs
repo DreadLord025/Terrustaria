@@ -1490,16 +1490,15 @@ fn tower_draw<'a>(
     )
 }
 
-/// `Main.NPCAddHeight` (`Main.cs:22002-22184`) verbatim: the per-kind
-/// pixel shift the C# adds to `num47` — the OTHER half of the NPC anchor
-/// that the port never carried (BUG-07's anchor sweep). The C# reads the
-/// NET id, not the enum, so the three ids the port reuses under a second
-/// kind (`108` = the Wizard AND the DD2 Wither Beast — the C# has 568
-/// there; `124` = the Mechanic AND the Moon Lord Core — the C# has 124;
-/// `64` = the Goblin Tinkerer AND the Golem Head) are resolved by rank:
-/// a town NPC never takes the monster row. Some kinds' rows are absent
-/// because the port has no kind for them (the snowman gangsta's 48, the
-/// celestial pillars' 141-145, the AoW's 621-623).
+/// `Main.NPCAddHeight` (`Main.cs:22002-22188`) ported 1:1. The C# keys
+/// the chain on the vanilla `NPC.type` (`NpcKind::cs_id()`), NEVER on the
+/// port-local `to_u16` protocol id — keying by the protocol id was the
+/// R-22 defect that sent rows to the wrong species (the goblin townsfolk
+/// took the jellyfish's 4, the DD2 bombers the Seeker's 13, GrayGrunt the
+/// Antlion's 4, until the re-key). A kind with no `NPCAddHeight` arm keeps
+/// the default 0 (`Main.cs:22004`). The `townNPC && ai[0] == 5` sitting
+/// row (`:22171-22182`) and the parrots' `+10` (`:22183-22186`) ride
+/// after the chain.
 fn npc_add_height(n: &Npc) -> f32 {
     use NpcKind::*;
     // `n.townNPC` in the C# — the port's `is_town_npc` list is narrower
@@ -1534,83 +1533,60 @@ fn npc_add_height(n: &Npc) -> f32 {
                 | Cyborg
         );
     let v = match n.kind {
-        // `:22011` — 125/126 (the Twins) 30, `:22034` 126 again.
+        // `:22005-22008` 125 (the Retinazer) and `:22025-22028` 126 (the
+        // Spazmatism) — both 30.
         Retinazer | Spazmatism => 30.0,
         // `:22015` 54 (the Clothier).
         Clothier => 2.0,
-        // `:22019` 182 (the Angry Nimbus — no port kind).
-        // `:22023` 178 (the Vortex Pillar's slot in the C# is 422; 178 is
-        // the Crawltipede — no port kind).
-        // `:22031` 6/173 (the Eater of Souls / the Meteor Head).
-        EaterOfSouls | MeteorHead => 26.0,
-        // W4-d36 hover batch: `:22029-22031` the 6||173 arm — the Crimera
-        // rides the Eater's 26 (the pre-existing comment misnamed 173 as
-        // the Meteor Head; 23 has NO row here). `:22013-22015` 205 → 8.
-        // The Moss Hornet (176) has no NPCAddHeight row (the default 0).
+        // `:22029-22032` 6 (the Eater of Souls) 26; 173 (the Crimera) takes
+        // the same row below. 23 (the Meteor Head) has NO arm (`:22004`).
+        EaterOfSouls => 26.0,
+        // `:22029-22032` 173 (the Crimera) 26.
         Crimera => 26.0,
+        // `:22013-22016` 205 (the Moth) 8. The Moss Hornet (176) has no row.
         Moth => 8.0,
-        // `:22035` 94 (the Goblin Archer).
-        GoblinArcher => 14.0,
-        // `:22037-22039` 7/8/9 (the Devourer's segments — `NPCID.cs:10691-10695`;
-        // Zombie is 3, `NPCID.cs:10683`, and has NO arm — the default 0,
-        // `Main.cs:22004`).
+        // `:22037-22040` 7/8/9 (the Devourer's segments) 13. Zombie (3) has
+        // NO arm — the default 0 (`Main.cs:22004`).
         DevourerHead | DevourerBody | DevourerTail => 13.0,
-        // `:22043` 98/99/100 (the DD2 bombers).
-        DD2GoblinBomberT1 | DD2GoblinBomberT2 | DD2GoblinBomberT3 => 13.0,
-        // `:22049` 10/11/12 (the Giant Worm's segments).
+        // `:22049-22052` 10/11/12 (the Giant Worm's segments) 8.
         GiantWormHead | GiantWormBody | GiantWormTail => 8.0,
-        // `:22055` 13/14/15 (the Eater of Worlds' segments).
+        // `:22053-22056` 13/14/15 (the Eater of Worlds' segments) 26.
         EaterOfWorldsHead | EaterOfWorldsBody | EaterOfWorldsTail => 26.0,
-        // `:22059` 175 (the Sea Snail — no port kind).
-        // `:22063` 520 (the Martian Walker).
+        // `:22061-22064` 520 (the Martian Walker) 2.
         MartianWalker => 2.0,
-        // `:22067` 412-414 (the DD2 Dark Mage / T3 / the Betsy — the port's
-        // ids 564/565 are the mage, 551 the Betsy; the C# range is the
-        // mage trio's ORIGINAL ids 562-564, see `NPCID`).
-        DD2DarkMage | DD2DarkMageT3 => 18.0,
-        // `:22069-22072` 48 (the Harpy — W4-d23).
+        // `:22069-22072` 48 (the Harpy) 32.
         Harpy => 32.0,
-        // `:22075` 49/51 (the cave/jungle bats — not the hellbat's 60).
+        // `:22073-22076` 49/51 (the cave/jungle bats) 4.
         CaveBat | JungleBat => 4.0,
-        // `:22079` 60 (the Hellbat).
+        // `:22077-22080` 60 (the Hellbat) 10.
         Hellbat => 10.0,
-        // `:22083` 62/66/156 (the Demon Eye's 62 is a charm id; 66 the
-        // Voodoo Demon, 156 the Wandering Eye — no port kind for 156).
-        VoodooDemon => 14.0,
-        // W4-d34: `Main.cs:22069` 48 → 32; `:22125` 39/40/41 → 26.
-        Harpy => 32.0,
-        BoneSerpentHead | BoneSerpentBody | BoneSerpentTail => 26.0,
-        // W4-d34 (phase 3): `Main.cs:22081` 62 → 14 (the 62/66/156 group);
-        // `:22085` 63/64 → 4. The Snatcher (56), CorruptGoldfish (57) and
-        // Vulture (61) have NO arm — the default 0 (`Main.cs:22004`).
-        Demon => 14.0,
-        BlueJellyfish => 4.0,
-        // W4-d34 (phase 4, merge-side): the Crab (67) and Dungeon Guardian
-        // (68) have NO arm — the default 0 (`Main.cs:22004`). The Antlion
-        // (69→4) / SpikeBall (70→-4) arms dropped with the g8-owned dups
-        // (367 §1).
-
         // `:22081-22084` 62/66/156 (the Demon, the Voodoo Demon, the Red
-        // Devil — W4-d23 landed the 62/156 kinds; the old comment's
-        // charm/Wandering-Eye ids were stale).
+        // Devil) 14. The Snatcher (56), CorruptGoldfish (57) and Vulture
+        // (61) have NO arm — the default 0 (`Main.cs:22004`).
         Demon | VoodooDemon | RedDevil => 14.0,
-        // `:22109-22112` 150/151/158 (the Ice/Lava/Vampire bats — W4-d23;
-        // the old comment's fish ids were stale).
+        // `:22085-22088` 63/64/103 (the Blue/Pink/Green jellyfish) 4 — the
+        // ONLY owners of this row. BoundGoblin (105) / GoblinTinkerer (107)
+        // / DD2JavelinT3 (563) were keyed here by their port-local protocol
+        // ids; none of the three has an NPCAddHeight arm.
+        BlueJellyfish | PinkJellyfish | GreenJellyfish => 4.0,
+        // `:22125-22128` 39/40/41 (the Bone Serpent) 26.
+        BoneSerpentHead | BoneSerpentBody | BoneSerpentTail => 26.0,
+        // `:22109-22112` 150/151/158 (the Ice/Lava/Vampire bats) 10.
         IceBat | Lavabat | VampireBat => 10.0,
-        // `:22113-22116` 152 (the Giant Flying Fox — W4-d23).
+        // `:22113-22116` 152 (the Giant Flying Fox) 6.
         GiantFlyingFox => 6.0,
-        // `:22087` 63/64/103 (the goblin townsfolk + the javelin T3) — the
-        // Golem Head's 64 is resolved out by the town test above.
-        BoundGoblin | GoblinTinkerer | DD2JavelinT3 => 4.0,
-        // `:22091` 65 (the Shark).
+        // `:22089-22092` 65 (the Shark) 5.
         Shark => 5.0,
-        // `:22095` 69 (the Gray Grunt).
-        GrayGrunt => 4.0,
-        // `:22099` 70 (the Skeletron) and `:22103` 72 (the Wall of Flesh).
-        SkeletronHead => -4.0,
-        WallOfFlesh => -2.0,
-        // `:22107` 83/84 (the Skeletron's hands + the other hand id).
-        SkeletronHand => 20.0,
+        // `:22093-22096` 69 (the Antlion) 4.
+        Antlion => 4.0,
+        // `:22097-22100` 70 (the Spike Ball) -4.
+        SpikeBall => -4.0,
+        // `:22101-22104` 72 (the Blazing Wheel) -2.
+        BlazingWheel => -2.0,
+        // `:22105-22108` 83/84 (the Cursed Hammer / the Enchanted Sword) 20.
+        // SkeletronHead (35) / SkeletronHand (36) / WallOfFlesh (113) /
+        // GrayGrunt (385) have NO row.
+        CursedHammer | EnchantedSword => 20.0,
         // `Main.cs:22129-22132` - the C#'s wyvern band 87-92 is `num = 56f`.
         // The Goldfish (55) and Piranha (58) have NO NPCAddHeight arm
         // (`Main.cs:22004` default 0; neither id appears in the chain).
@@ -1619,30 +1595,16 @@ fn npc_add_height(n: &Npc) -> f32 {
         }
         // `:22133-22136` 134-136 (the Destroyer's segments).
         TheDestroyer | TheDestroyerBody | TheDestroyerTail => 30.0,
-        // `:22133` 169 (the DD2 Kobold Flyer — the port's 572-575).
-        DD2KoboldFlyerT2 | DD2KoboldFlyerT3 => 8.0,
-        // `:22137` 174 (the DD2 Drakin).
-        DD2DrakinT2 | DD2DrakinT3 => 6.0,
-        // `:22141` 369 (the Angler) and `:22145` 376 (the Sleeping Angler).
-        Angler | SleepingAngler => 2.0,
-        // `:22149` 579 (the Bouncy Slime — no port kind), `:22153` 612/613
-        // (the T3 goblins' rig) 2.
-        // The port's DD2 Skeleton T3 wears the same 612/613 rig row; the
-        // T2/T3 javelin pair rides 581/582 (see `npc_anchor_nudge`).
-        DD2GoblinT3 | DD2SkeletonT3 => 2.0,
-        // `:22169` 269/270/271/274/277 — the Painted/vanity town ids' -2.
-        // `:22174` the `townNPC && ai[0] == 5` sitting row: -4 as a flat
-        // shift, -6 for the Mechanic's 124 and -14 for the town slimes.
-        // `Main.cs:22153` - the 579 row.
+        // `:22145-22148` 369 (the Angler) 2.
+        Angler => 2.0,
+        // `:22149-22152` 376 (the Sleeping Angler) 6.
+        SleepingAngler => 6.0,
+        // `:22153-22156` 579 (the bound Tavernkeep) -2.
         BartenderUnconscious => -2.0,
-        // `Main.cs:22157` - the 612 row.
-        WaterStrider => 2.0,
-        // `Main.cs:22157` - the 613 row.
-        GoldWaterStrider => 2.0,
-        // W4-d120 — `:22021-22024` the Steampunker's (178) `num = 2f`,
-        // `:22152-22155` the bound Tavernkeep's (579) `num = -2f`.
+        // `:22157-22160` 612/613 (the water striders) 2.
+        WaterStrider | GoldWaterStrider => 2.0,
+        // `:22021-22024` 178 (the Steampunker) 2.
         Steampunker => 2.0,
-        BartenderUnconscious => -2.0,
         _ => 0.0,
     };
     // `:22174`: the `townNPC && ai[0] == 5` sitting row — a `num -= 4`
@@ -1675,6 +1637,14 @@ fn npc_add_height(n: &Npc) -> f32 {
         ) {
             shift -= 10.0;
         }
+    }
+    // `:22183-22186` — the five parrot kinds (671-675) get `num += 10f`
+    // after the town row, regardless of `townNPC`/`ai[0]`.
+    if matches!(
+        n.kind,
+        ScarletMacaw | BlueMacaw | Toucan | YellowCockatiel | GrayCockatiel
+    ) {
+        shift += 10.0;
     }
     shift * n.scale
 }
@@ -1838,10 +1808,12 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // `:23097-23099` - type 288 (DungeonSpirit) `num47 += 6`.
         DungeonSpirit => num47 += 6.0,
         // `:23214-23243` — the DD2 support group's `num47` OVERWRITES: the
-        // javelineers' -8, the bombers' -5, the kobold walkers' -4 and the
-        // Wither Beasts' -3. (The drakins' -2 and the goblin attackers' own
-        // rows are absent from the port's `NPCAddHeight` list.)
-        DD2JavelinT1 | DD2JavelinT2 => num47 = -8.0,
+        // javelineers' -8 (`:23224`, types 561/562/563 — the T3 included;
+        // R-22: DD2JavelinT3's old `NPCAddHeight` 4 was the jellyfish row
+        // mis-keyed onto the javelineer and is now 0, so the overwrite
+        // carries the real -8), the bombers' -5, the kobold walkers' -4 and
+        // the Wither Beasts' -3. (The drakins' -2 is not ported here yet.)
+        DD2JavelinT1 | DD2JavelinT2 | DD2JavelinT3 => num47 = -8.0,
         DD2GoblinBomberT1 | DD2GoblinBomberT2 | DD2GoblinBomberT3 => num47 = -5.0,
         DD2KoboldWalkerT2 => num47 = -4.0,
         DD2WitherBeast => num47 = -3.0,
@@ -9383,22 +9355,22 @@ mod anchor_tests {
         let mut b = bare(NpcKind::BrainOfCthulhu);
         b.scale = 0.5;
         assert_eq!(npc_anchor_nudge(&b), 25.0, "the Brain's 50 * scale");
-        // The support group's `num47` is an OVERWRITE (`:23226-23243`), so
-        // its own `NPCAddHeight` row (4/-5/-4/-2/-3 for the goblin rows)
-        // never reaches the draw: the switch replaces it.
+        // The support group's `num47` is an OVERWRITE (`:23214-23243`), so
+        // the base `NPCAddHeight` row never reaches the draw for these
+        // kinds: the switch replaces it. (R-22 zeroed the javelineers' /
+        // bombers' / kobold walkers' mis-keyed base rows; the overwrite now
+        // carries the real -8/-5/-4/-3.)
         // (the T2's `num46 = -6` from `:23014` is a separate `else if`
         // chain, so it does not see this overwrite.)
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2JavelinT1)), -8.0);
-        // (the T3's own `NPCAddHeight` row is 4 (`:22087`), which the
-        // switch's -8 overwrite replaces.)
-        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2JavelinT3)), 4.0);
-        // (`NPCAddHeight`'s T2 row is -6 (`:23014`), replaced by the -8.
-        // The vanilla's 581 — the port calls it T2 — takes only the
-        // overwrite: history.)
-        // (the vanilla's 581, the port's T2, takes `NPCAddHeight`'s 2
-        // (`:22153`, the 612/613 rig row) and the `:23038` `num46 -= 2`
-        // from the same chain — it is NOT in the support group's overwrite
-        // list, so both apply.)
+        // R-22: DD2JavelinT3 (563) has NO `NPCAddHeight` arm; the old 4 was
+        // the jellyfish row keyed onto it. The support ring's `:23224`
+        // overwrite carries the real -8 for all three javelineers.
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2JavelinT3)), -8.0);
+        // (`NPCAddHeight`'s T2 row is -6 (`:23014`) — the historical
+        // vanilla-581 mis-map the port keeps. The vanilla's 581, the port's
+        // T2, takes that row and the `:23038` `num46 -= 2` from the same
+        // chain — it is NOT in the support group's overwrite list.)
         assert_eq!(
             npc_anchor_nudge(&bare(NpcKind::DD2JavelinT2)),
             -6.0,
@@ -9412,11 +9384,14 @@ mod anchor_tests {
             assert_eq!(npc_anchor_nudge(&bare(kind)), -5.0, "{kind:?}");
         }
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2WitherBeast)), -3.0);
-        // `Main.NPCAddHeight`'s own rows (`Main.cs:22002-22184`): the Twins'
-        // 30 (`:22011`), the Eater of Souls' 26 (`:22031`), the Devourer's
-        // 13 (`:22037-22039` — type 3, the Zombie, has NO arm and takes the
-        // default 0, `Main.cs:22004`), the hellbat's 10 (`:22079`), the
-        // Skeletron's -4 (`:22099`) and the Wall of Flesh's -2 (`:22103`).
+        // `Main.NPCAddHeight`'s own rows (`Main.cs:22002-22188`): the Twins'
+        // 30 (`:22005-22008`/`:22025-22028`), the Eater of Souls' 26
+        // (`:22031`), the Devourer's 13 (`:22037-22040` — type 3, the
+        // Zombie, has NO arm and takes the
+        // default 0, `Main.cs:22004`), the hellbat's 10 (`:22079`). R-22:
+        // the Skeletron head/hand (35/36), the Wall of Flesh (113) and
+        // GrayGrunt (385) have NO arm — their old -4/20/-2/4 values were
+        // other species' rows.
         for (kind, want) in [
             (NpcKind::Retinazer, 30.0),
             (NpcKind::Spazmatism, 30.0),
@@ -9424,16 +9399,18 @@ mod anchor_tests {
             (NpcKind::Zombie, 0.0),
             (NpcKind::DevourerHead, 13.0),
             (NpcKind::GiantWormHead, 8.0),
-            // `Main.NPCAddHeight` returns `num * scale` (`:22184`), and
-            // these kinds now carry their SetDefaults scale (I4-4):
-            // Hellbat 10*1.1, Wall of Flesh -2*1.2, Destroyer 30*1.25.
+            // `Main.NPCAddHeight` returns `num * scale` (`:22188`), and
+            // these kinds carry their SetDefaults scale (I4-4):
+            // Hellbat 10*1.1, Destroyer 30*1.25.
             (NpcKind::Hellbat, 10.0 * 1.1),
             (NpcKind::CaveBat, 4.0),
             (NpcKind::Shark, 5.0),
-            (NpcKind::GrayGrunt, 4.0),
-            (NpcKind::SkeletronHead, -4.0),
-            (NpcKind::WallOfFlesh, -2.0 * 1.2),
-            (NpcKind::SkeletronHand, 20.0),
+            // R-22: no C# row for 385/35/113/36 — the old 4/-4/-2/20 were
+            // the Antlion's/SpikeBall's/Blazing Wheel's/83-84's values.
+            (NpcKind::GrayGrunt, 0.0),
+            (NpcKind::SkeletronHead, 0.0),
+            (NpcKind::WallOfFlesh, 0.0),
+            (NpcKind::SkeletronHand, 0.0),
             // J3-1: `Main.cs:22129-22132` maps 87-92 (Wyvern) to 56;
             // Goldfish (55) / Piranha (58) have no arm (default 0,
             // `Main.cs:22004`).
@@ -9442,8 +9419,9 @@ mod anchor_tests {
             (NpcKind::Goldfish, 0.0),
             (NpcKind::Piranha, 0.0),
             (NpcKind::TheDestroyer, 30.0 * 1.25),
-            // Goblin Archer 111's 0.95 scale (I4-4 P1-1).
-            (NpcKind::GoblinArcher, 14.0 * 0.95),
+            // Goblin Archer 111 has NO `NPCAddHeight` arm (the old 14 was
+            // the Corruptor's 94 row, keyed by the protocol id).
+            (NpcKind::GoblinArcher, 0.0),
             // The town rows: the Clothier's 2 (`:22015` — it is a 2-px
             // row, untouched by the sitting shift) and the vanilla's 124
             // (the port's Mechanic) at 2 (`:23000`), which the sitting
@@ -9484,6 +9462,103 @@ mod anchor_tests {
             NpcKind::Dolphin,
         ] {
             assert_eq!(npc_anchor_nudge(&bare(kind)), 0.0, "{kind:?} no anchor row");
+        }
+    }
+
+    /// R-22 — `npc_add_height` must key on the vanilla `NPC.type`
+    /// (`NpcKind::cs_id()`), NOT the port-local `to_u16` protocol id. Every
+    /// value below is `Main.NPCAddHeight` (`Main.cs:22002-22188`) for that
+    /// kind's `cs_id`; the table is homogeneous whatever `scale` is, so the
+    /// test pins `scale = 1` and reads the raw row. WRITTEN, NOT RUN
+    /// (code-only mode).
+    #[test]
+    fn npc_add_height_is_keyed_by_the_vanilla_type() {
+        // (kind, expected) — the rows the old protocol-id table mis-keyed.
+        let re_keyed = [
+            // The rightful owners of the rows the old table sent elsewhere.
+            (NpcKind::Antlion, 4.0),          // 69
+            (NpcKind::SpikeBall, -4.0),       // 70
+            (NpcKind::BlazingWheel, -2.0),    // 72
+            (NpcKind::CursedHammer, 20.0),    // 83
+            (NpcKind::EnchantedSword, 20.0),  // 84
+            (NpcKind::BlueJellyfish, 4.0),    // 63
+            (NpcKind::PinkJellyfish, 4.0),    // 64
+            (NpcKind::GreenJellyfish, 4.0),   // 103
+            (NpcKind::Angler, 2.0),           // 369 (own row)
+            (NpcKind::SleepingAngler, 6.0),   // 376 (own row, was 2)
+            // The same root cause: the kind's real C# type has NO arm, so
+            // the old protocol-id row is gone and the default 0 applies.
+            (NpcKind::MeteorHead, 0.0),        // 23 (was the 6/173 26)
+            (NpcKind::GoblinArcher, 0.0),      // 111 (was the 94 14)
+            (NpcKind::DD2GoblinBomberT1, 0.0), // 555 (was the 98-100 13)
+            (NpcKind::DD2GoblinBomberT2, 0.0), // 556
+            (NpcKind::DD2GoblinBomberT3, 0.0), // 557
+            (NpcKind::DD2DarkMage, 0.0),       // 564 (was the 412-414 18)
+            (NpcKind::DD2DarkMageT3, 0.0),     // 565
+            (NpcKind::DD2KoboldFlyerT2, 0.0),  // 574 (was the 169 8)
+            (NpcKind::DD2KoboldFlyerT3, 0.0),  // 575
+            (NpcKind::DD2DrakinT2, 0.0),       // 570 (was the 174 6)
+            (NpcKind::DD2DrakinT3, 0.0),       // 571
+            (NpcKind::DD2GoblinT3, 0.0),       // 554 (was the 612/613 2)
+            (NpcKind::DD2SkeletonT3, 0.0),     // 567
+            (NpcKind::BoundGoblin, 0.0),       // 105 (was the 63/64 4)
+            (NpcKind::GoblinTinkerer, 0.0),    // 107 (was the 63/64 4)
+            (NpcKind::DD2JavelinT3, 0.0),      // 563 (was the 103 4)
+            (NpcKind::GrayGrunt, 0.0),         // 385 (was the 69 4)
+            (NpcKind::SkeletronHead, 0.0),     // 35 (was the 70 -4)
+            (NpcKind::WallOfFlesh, 0.0),       // 113 (was the 72 -2)
+            (NpcKind::SkeletronHand, 0.0),     // 36 (was the 83/84 20)
+            // The parrots' post-chain `num += 10` (`:22183-22186`).
+            (NpcKind::ScarletMacaw, 10.0),     // 671
+            (NpcKind::BlueMacaw, 10.0),        // 672
+            (NpcKind::Toucan, 10.0),           // 673
+            (NpcKind::YellowCockatiel, 10.0),  // 674
+            (NpcKind::GrayCockatiel, 10.0),    // 675
+        ];
+        for (kind, want) in re_keyed {
+            let mut n = bare(kind);
+            n.scale = 1.0;
+            let got = npc_add_height(&n);
+            assert!(
+                (got - want).abs() < 1e-4,
+                "{kind:?}: NPCAddHeight {got} != the C# row {want}"
+            );
+        }
+        // The retained rows that were already keyed right must not drift.
+        let retained = [
+            (NpcKind::Retinazer, 30.0),      // 125
+            (NpcKind::Spazmatism, 30.0),     // 126
+            (NpcKind::Clothier, 2.0),        // 54
+            (NpcKind::EaterOfSouls, 26.0),   // 6
+            (NpcKind::Crimera, 26.0),        // 173
+            (NpcKind::Moth, 8.0),            // 205
+            (NpcKind::DevourerHead, 13.0),   // 7
+            (NpcKind::GiantWormHead, 8.0),   // 10
+            (NpcKind::EaterOfWorldsHead, 26.0), // 13
+            (NpcKind::Harpy, 32.0),          // 48
+            (NpcKind::CaveBat, 4.0),         // 49
+            (NpcKind::Hellbat, 10.0),        // 60
+            (NpcKind::Demon, 14.0),          // 62
+            (NpcKind::VoodooDemon, 14.0),    // 66
+            (NpcKind::IceBat, 10.0),         // 150
+            (NpcKind::GiantFlyingFox, 6.0),  // 152
+            (NpcKind::Shark, 5.0),           // 65
+            (NpcKind::BoneSerpentHead, 26.0), // 39
+            (NpcKind::WyvernHead, 56.0),     // 87
+            (NpcKind::TheDestroyer, 30.0),   // 134
+            (NpcKind::MartianWalker, 2.0),   // 520
+            (NpcKind::BartenderUnconscious, -2.0), // 579
+            (NpcKind::WaterStrider, 2.0),    // 612
+            (NpcKind::Steampunker, 2.0),     // 178
+        ];
+        for (kind, want) in retained {
+            let mut n = bare(kind);
+            n.scale = 1.0;
+            let got = npc_add_height(&n);
+            assert!(
+                (got - want).abs() < 1e-4,
+                "{kind:?}: the retained row {got} != {want}"
+            );
         }
     }
 
