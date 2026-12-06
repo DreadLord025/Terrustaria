@@ -2590,6 +2590,11 @@ pub struct ProjData {
     /// per-type ladder (`:17583-17586`); the aiStyle-67 summon rows set it
     /// (`:4767`/`:7825`/`:8092`/`:8106`/`:8120`/`:8980`).
     pub decides_manual_fall_through: bool,
+    /// `Projectile.manualDirectionChange` (`:456`, reset false `:706`) — the
+    /// rows whose own AI arm writes `direction`; `AutomaticallyChangesDirection`
+    /// (`:17283`) skips them, so the post-`HandleMovement` `direction =
+    /// sign(velocity.X)` write must not clobber their facing.
+    pub manual_direction_change: bool,
     /// `Projectile.melee` (`:434`, reset false `:751`) — the damage-class
     /// flag `Damage_PVE_Inner`'s per-hit crit block reads (`:12890`). The
     /// yoyo/flail/spear/drill/shortsword families set it via their
@@ -8370,6 +8375,33 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // W4-d17 FOLLOW-UP — `Projectile.cs:9778`: the Cob Whip
                 // spark's `decidesManualFallThrough = true`.
 
+        ),
+        // `Projectile.manualDirectionChange = true` rows (`Projectile.cs`
+        // `SetDefaults`, 2026-12-06 grep of the 20 literal writes): 623;
+        // 650; 663/665/667; 677-679; 701-703; 761/762; 764; 857; 880; 882;
+        // 888; 895/896; 898; 929; 933; 946; 957; 1040; 1050; 1100. The
+        // `AutomaticallyChangesDirection` (`:17283`) gate excludes them.
+        manual_direction_change: matches!(
+            kind,
+            623 | 650
+                | 663 | 665 | 667
+                | 677 | 678 | 679
+                | 701 | 702 | 703
+                | 761 | 762
+                | 764
+                | 857
+                | 880
+                | 882
+                | 888
+                | 895 | 896
+                | 898
+                | 929
+                | 933
+                | 946
+                | 957
+                | 1040
+                | 1050
+                | 1100
         ),
         // The damage-class flags (`Projectile.cs:751-753` reset false) the
         // per-hit crit block reads (`:12890-12898`). The census is the

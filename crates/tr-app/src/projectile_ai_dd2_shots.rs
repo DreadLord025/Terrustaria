@@ -100,9 +100,10 @@ fn phoenix(p: &mut Projectile, world: &World) {
     }
     // `:55861-55862` — the light cast (skipped).
     // `:57597-57608` — the rotation tail: `spriteDirection = direction`,
-    // the velocity angle (the direction < 0 flip). The velocity-sign
-    // stand-in for `base.direction` (the slice-B convention).
-    let dir = if p.vel.x < 0.0 { -1 } else { 1 };
+    // the velocity angle (the `direction < 0` flip). Reads `base.direction`
+    // (owned by the pool's post-movement `AutomaticallyChangesDirection`),
+    // not the velocity sign (D4-#9).
+    let dir = p.direction;
     p.sprite_direction = dir;
     p.rot = if dir < 0 {
         (0.0 - p.vel.y).atan2(0.0 - p.vel.x)
@@ -121,8 +122,9 @@ fn sky_dragons_fury(p: &mut Projectile) {
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:54703` — `spriteDirection = direction` (the velocity-sign stand-in).
-    p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
+    // `:54703` — `spriteDirection = direction` (D4-#9: the pool keeps
+    // `direction` live via `AutomaticallyChangesDirection`).
+    p.sprite_direction = p.direction;
     // `:54704-54713` — the 3-tick frame machine: `frameCounter++`, at >= 3
     // `frame++` + reset, wrap `frame >= 3` to 0 (the 3-row sheet,
     // `Main.cs:8554`).
@@ -148,9 +150,10 @@ fn sky_dragons_fury(p: &mut Projectile) {
         return;
     }
     // `:57642-57649` — the rotation tail: the velocity angle, + π when
-    // direction == -1 (the velocity-sign stand-in).
+    // `direction == -1` (D4-#9: the pool's live `direction`, not the
+    // velocity sign).
     p.rot = p.vel.y.atan2(p.vel.x);
-    if p.vel.x < 0.0 {
+    if p.direction == -1 {
         p.rot += std::f32::consts::PI;
     }
 }

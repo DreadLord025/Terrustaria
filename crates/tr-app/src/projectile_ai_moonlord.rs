@@ -146,14 +146,16 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
     // ---- 1. The hook group above the counter ------------------------------
     // `:55864-55899` — the Moonlord Bullet (638): the speed-scaled alpha
     // fade `alpha -= (byte)((double)velocity.Length() * 0.3)` (the double
-    // product truncated toward zero by the byte cast — < 256 for every
-    // reachable speed, so the i32 cast is exact), then the velocity-offset
-    // hitbox NPC scan and its `Next(15, 31)` dust-229 burst
-    // (`:55875-55898`, SKIPPED — dust-only, the draw goes with the layer).
+    // product truncated toward zero, then the unchecked byte cast wraps mod
+    // 256), then the velocity-offset hitbox NPC scan and its `Next(15, 31)`
+    // dust-229 burst (`:55875-55898`, SKIPPED — dust-only, the draw goes
+    // with the layer).
     if p.kind == MOONLORD_BULLET {
         let speed = p.vel.length();
         if p.alpha > 0 {
-            p.alpha -= (speed as f64 * 0.3) as i32;
+            // D4-#10: the C# `(byte)` cast, not a plain i32 truncation —
+            // `as i64` truncates toward zero, `as u8` takes the low byte.
+            p.alpha -= (((speed as f64 * 0.3) as i64) as u8) as i32;
         }
         if p.alpha < 0 {
             p.alpha = 0;
