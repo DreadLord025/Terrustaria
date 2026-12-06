@@ -71,7 +71,7 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
         world_is_infected(world, rng, micro, opts);
     }
     if micro.contains(MicroSeedFlags::START_IN_HARDMODE) {
-        start_in_hardmode(world, opts);
+        start_in_hardmode(world, rng);
     }
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
         poo_everywhere(world, rng, micro, active);
@@ -453,21 +453,23 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
 /// `DoStartInHardmode` (`WorldGen.cs:1899-1903`): the world starts hardmode
 /// — `Main.hardMode = true` + `WorldGen.initializeHardMode()`.
 ///
-/// The feed is a `UnifiedRandom` seeded with the world seed: during
-/// generation `Main.rand = new UnifiedRandom(seed)` (`WorldGen.cs:6611`,
-/// `:11144`) and `genRand` == `Main.rand` (`:4445`), so the C#'s
-/// `initializeHardMode` draws exactly this stream (the pre-S1-A-11 local
-/// `FastRandom` was a wrong-algorithm stand-in; the pinned hash worlds never
-/// set the `startInHardmode` secret seed, so their hashes are untouched).
-fn start_in_hardmode(world: &mut World, opts: &GenOptions) {
+/// A10-6: `FinalizeSecretSeeds` runs inside the ONE FinalCleanup pass
+/// (`WorldGen.cs:22141-22490`), so `initializeHardMode` continues the
+/// FinalCleanup stream — the `rng` the earlier arms in [`run`] drew from —
+/// instead of reseeding a fresh `UnifiedRandom(seed)` (the pre-A10-6
+/// behaviour). The cut of the FinalCleanup stream is exactly where the C#
+/// `genRand` sits when the arm fires.
+fn start_in_hardmode(world: &mut World, rng: &mut Rng) {
     world.hard_mode = true;
-    let mut rng = crate::UnifiedRandom::new(opts.seed as i32);
     // W4-g69 retire sweep: `initialize_hard_mode` reads `world.crimson`
     // (the C# `GERunner` reads the `WorldGen.crimson` static, `:76304`);
     // the generation entries stamp it from `opts.crimson` before the
     // pipeline runs, so the flavour is the same value the old explicit
     // `opts.crimson` argument carried.
-    spread::initialize_hard_mode(world, &mut rng);
+    //
+    // `Rng` is `noise::PassRng`, the C# Knuth `UnifiedRandom`; the inner
+    // field is the exact stream `spread::initialize_hard_mode` advances.
+    spread::initialize_hard_mode(world, &mut rng.0);
 }
 
 /// `DoPooEverywhere` (`WorldGen.cs:2966-2993`): the count-scaled
@@ -683,6 +685,28 @@ mod tests {
             MicroSeedFlags::START_IN_HARDMODE,
         )));
         assert!(hard.hard_mode, "the world starts in hardmode");
+    }
+
+    /// A10-6: the `startInHardmode` world is byte-identical across two runs —
+    /// `initializeHardMode` now continues the FinalCleanup stream ([`run`]'s
+    /// `rng`) instead of reseeding a fresh `UnifiedRandom(seed)`, and that
+    /// stream is deterministic.
+    #[test]
+    fn a10_6_the_hardmode_world_is_deterministic() {
+        let a = crate::worldgen::generate(&opts(MicroSeedFlags::from(
+            MicroSeedFlags::START_IN_HARDMODE,
+        )));
+        let b = crate::worldgen::generate(&opts(MicroSeedFlags::from(
+            MicroSeedFlags::START_IN_HARDMODE,
+        )));
+        assert_eq!(a.tiles.len(), b.tiles.len());
+        for (x, y) in a.tiles.iter().zip(&b.tiles) {
+            assert_eq!(
+                (x.kind, x.wall, x.frame_x, x.frame_y, x.liquid, x.flags, x.meta),
+                (y.kind, y.wall, y.frame_x, y.frame_y, y.liquid, y.flags, y.meta),
+                "the hardmode seed world replays"
+            );
+        }
     }
 
     /// W4-g42: the surfaceIsMushrooms seed world is deterministic (a == b)

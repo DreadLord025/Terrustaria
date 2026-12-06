@@ -3318,3 +3318,10 @@ crates/tr-app/src/world_sim/editing.rs|start_impending_doom(app, crate::world_si
 crates/tr-app/src/ui/char_select.rs|variant_player_assets|K4-3 - the character card previews the entry's own skin variant and hairstyle (per-variant sheets, not the shared Player_0_* male set)
 crates/tr-app/src/player.rs|self.auto_jump && (self.on_ground || self.sliding)|F1-9 - the constant-jump mounts (3/43/50) and the auto-jump gear re-trigger the ground jump on every held, grounded tick (Player.cs:20670 releaseJump||autoJump arm) instead of only on the press edge
 crates/tr-app/src/player.rs|(aim.sin() * dir).atan2(aim.cos() * dir)|F3-1 - itemRotation mirrors the aim vector with atan2's (-PI, PI] normalization (Player.cs:47371), so the style-5 body rows read the correct half-sector for a left-facing down-left/left aim (Player.cs:36415-36441)
+crates/tr-core/src/worldgen/pipeline.rs|step_silt|A6-8 - the vanilla Silt -> Shinies -> Webs -> Underworld order (WorldGen.cs:13143/13182/13607/13645): ash blobs moved after webs
+crates/tr-core/src/worldgen/pipeline.rs|step_wood_tree_walls|A6-7 - Wood Tree Walls runs immediately after Living Trees (WorldGen.cs:15476/15717), before Cave Walls (:17711)
+crates/tr-core/src/worldgen/pipeline.rs|MicroSeedFlags::NO_SURFACE|A6-5 - Wet Jungle honors the !noSurface gate (WorldGen.cs:15812) in step_wet_jungle
+crates/tr-core/src/worldgen/micro_surface.rs|fn start_in_hardmode|A10-6 - start_in_hardmode continues the FinalCleanup stream instead of reseeding UnifiedRandom(seed)
+crates/tr-core/src/worldgen/pipeline.rs|lava_line = ((layers.world_surface * 4.0|A1-5 - the remix lavaLine override (TerrainPass.cs:213-216) in step_terrain_fill
+crates/tr-core/src/worldgen/surface.rs|world.tile(x, y).is_some_and|A1-4 - the sunflower PlaceTile liquid gate checks one anchor cell, not both columns
+crates/tr-app/src/ui/world_creation.rs|fn halloween_random_base|A10-7b - the Halloween pumpkinseason prefix on the random base (WorldFileData.cs:404-412)
