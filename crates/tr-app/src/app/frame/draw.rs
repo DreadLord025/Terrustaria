@@ -5218,7 +5218,23 @@ impl App {
                             ui_mouse,
                             self.cursor_override,
                         ) {
-                            ui::cursor::draw(renderer, lookups, &self.cursor, ui_mouse);
+                            // K10-29: `Main.LocalPlayer.hasRainbowCursor` (item
+                            // 5075 equipped) recolours the cursor with
+                            // `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)`.
+                            let rainbow_cursor = self
+                                .equip
+                                .armor
+                                .iter()
+                                .chain(self.equip.misc_equips.iter())
+                                .any(|s| s.kind == 5075 && s.count > 0);
+                            ui::cursor::draw(
+                                renderer,
+                                lookups,
+                                &self.cursor,
+                                ui_mouse,
+                                rainbow_cursor,
+                                anim_time % 3600.0,
+                            );
                         }
                     }
                     // W4-f46 salvage (research/84 §3): the section-draw
@@ -5846,7 +5862,7 @@ impl App {
                                 party_is_up: crate::world_events::party_is_up(&self.world_events),
                                 show_invisible_blocks: crate::env::show_invisible(),
                                 not_retro: !matches!(
-                                    self.light_mode,
+                                    *light_mode,
                                     tr_core::lighting::LightMode::Retro
                                         | tr_core::lighting::LightMode::Trippy
                                 ),
@@ -6686,7 +6702,7 @@ mod fix15_order_tests {
             .rfind("Main.DrawPendingMouseText")
             .expect("the pending mouse text");
         let tail_cursor = ui_src
-            .rfind("cursor::draw(r, lookups, cursor_state, mouse_pos);")
+            .rfind("cursor::draw(")
             .expect("the pending tail cursor");
         let tooltip = ui_src
             .rfind("tooltip::draw_mouse_text(")
@@ -6795,7 +6811,7 @@ mod fix15_order_tests {
         let ach = ["ui::achievements::", "draw_screen("].concat();
         let dbg = ["ui::debug_commands::", "draw_screen("].concat();
         let pops = ["ui::notifications::", "draw("].concat();
-        let cursor_needle = ["ui::cursor::draw(renderer, lookups, &self.", "cursor, ui_mouse);"].concat();
+        let cursor_needle = ["ui::cursor::", "draw("].concat();
         let achievements = draw_src.find(ach.as_str()).expect("the achievements overlay");
         let debug = draw_src.find(dbg.as_str()).expect("the debug overlay");
         let popups = draw_src.find(pops.as_str()).expect("the popups");

@@ -339,7 +339,11 @@ impl App {
         // `PlayerInput.SetZoom_UI` (`original / Main.UIScale`), so the `+600`
         // push-up clamp must divide by the applied UI scale (K10-6).
         let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);
-        let m_h = ui::minimap::main_m_h(minimap_live, hud_h);
+        let m_h = ui::minimap::main_m_h(
+            minimap_live,
+            hud_h,
+            ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0,
+        );
 
         // `FocusHelper.cs:160-163`: while the focused window draws the game's own
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
@@ -838,7 +842,7 @@ mod tests {
     ///   (`:17971`, `:17976`, `:18004`, `:18047`, `:18083`)
     /// - `WorldGen.UpdateWorld` (`WorldGen.cs:71495-71630`): wiring → tile
     ///   entities → liquid → growth (`:18105`)
-    /// - then the port's environment cluster (weather / rain / scene state /
+    /// - then the port's environment cluster (rain / weather / scene state /
     ///   windy day / ambience / event skies), the tile-edit pass, the net pass
     ///   and the map.
     ///
@@ -860,8 +864,10 @@ mod tests {
         // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`, W4-g70): the
         // forest-set hill animators, pre-gate, before the gfx budgets.
         "animate_backgrounds",
-        "weather",
+        // `Rain.MakeRain` (`Main.cs:17220-17223`) precedes
+        // `UpdateWeather` (`:17228-17231`).
         "rain",
+        "weather",
         // E3-1: the clock (`Main.cs:64961-64962`) and `WorldGen.UpdateWorld`
         // follow the pre-clock weather/rain cluster (`:17220-17231`).
         "time",
@@ -1761,8 +1767,8 @@ mod tests {
                 "waterfalls",
                 "animate_tiles",
                 "animate_backgrounds",
-                "weather",
                 "rain",
+                "weather",
                 "windy_day",
                 "ambience",
                 "event_skies",

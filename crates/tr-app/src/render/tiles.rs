@@ -918,7 +918,7 @@ pub(crate) fn draw_tiles(
             r,
             lookups,
             anim_time,
-            stats,
+            &mut stats,
             std::mem::take(&mut scratch.waterfall_quads),
         );
     }
@@ -2764,7 +2764,7 @@ pub(crate) fn draw_tiles(
             r,
             lookups,
             anim_time,
-            stats,
+            &mut stats,
             std::mem::take(&mut scratch.waterfall_quads),
         );
     }

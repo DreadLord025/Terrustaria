@@ -9,7 +9,7 @@
 
 use tr_render::{SheetRect, SpriteRenderer};
 
-use super::coin_slot::{draw_item_coin, CoinDrawState, CoinSlotState};
+use super::coin_slot::{draw_item_coin, draw_item_coin_pulse, CoinDrawState, CoinSlotState};
 use super::text::hud_item_text;
 use crate::assets;
 use crate::item::ItemSlot;

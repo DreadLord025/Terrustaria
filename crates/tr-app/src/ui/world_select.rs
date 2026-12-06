@@ -1055,7 +1055,7 @@ fn draw_card(
             push_whole(r, lookups, &sheet, overlays[0], [1.0; 4]);
         }
     }
-    if cycle.len() >= 2 && !flags.zenith {
+    if icon_name_list(&flags).len() >= 2 && !flags.zenith {
         if let Some(sheet) = lookups.ui_icon_mixed_seed {
             push_whole(r, lookups, &sheet, overlays[1], [1.0; 4]);
         }
