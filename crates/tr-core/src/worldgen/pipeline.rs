@@ -2452,7 +2452,10 @@ fn step_plan_biome_spans(
     // single Reset stream (`WorldGen.cs:11341-11376`, the Right-side arm, with
     // the remix/anniversary band widening); this step consumes it instead of
     // re-drawing from word 0. `plan_spans`' `dungeon_x` keeps the port's fixed
-    // Right side.
+    // Right side. D-6: it ALSO skips the position draw — vanilla draws
+    // `Next(0.8w, rightBeachStart - 50)` (`:11447`) on the right, the port pins
+    // the far-right edge of that range (`biomes.rs:98`); a random-position A5
+    // change must re-open `plan_spans`, not just the side roll.
     let jungle_origin_x = gv.jungle_origin_x;
     let (width, left_beach_end, right_beach_start) = {
         let map = gv.map();
