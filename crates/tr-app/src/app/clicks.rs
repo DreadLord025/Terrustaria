@@ -2825,6 +2825,20 @@ impl App {
                 }
                 true
             }
+            // `HideWater` (`ToolkitDebugCommands.cs:627-633`): flips
+            // `DebugOptions.hideWater`, which early-returns `DrawWaters`
+            // (`Main.cs:57467-57470`) and refuses the behind mask
+            // (`TileDrawing.cs:3858`).
+            "hidewater" => {
+                let hidden = crate::debug_options::toggle_hide_water();
+                let reply = if hidden {
+                    "Water is hidden"
+                } else {
+                    "Water is shown"
+                };
+                self.chat.new_text(reply, crate::chat::COLOR_COMMAND);
+                true
+            }
             _ => false,
         }
     }
