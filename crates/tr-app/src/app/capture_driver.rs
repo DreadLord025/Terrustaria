@@ -339,12 +339,12 @@ impl App {
             Some(_)
                 if self.swing > 0.0
                     || self.inventory.get(self.selected).is_some_and(|s| {
-                        s.count > 0 && crate::item::hold_style(s.kind) != 0
+                        s.kind != 0 && crate::item::hold_style(s.kind) != 0
                     }) =>
             {
                 self.inventory
                     .get(self.selected)
-                    .filter(|slot| slot.count > 0)
+                    .filter(|slot| slot.kind != 0)
                     .map(|slot| {
                         (
                             slot.kind,
