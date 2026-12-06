@@ -738,7 +738,7 @@ pub fn wyvern_family_step(
         npcs[i].old_x = npcs[i].x;
         npcs[i].old_y = npcs[i].y;
         npcs[i].old_direction = npcs[i].facing;
-        npcs[i].integrate_no_tile_collide();
+        npcs[i].integrate_no_tile_collide(world);
     }
 }
 
