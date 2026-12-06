@@ -403,14 +403,16 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
 
 /// `WorldFileData.Rename` -> `WorldGen.RenameWorld` -> `RenameWorldCallBack`
 /// (`IO/WorldFileData.cs:444-453`, `WorldGen.cs:6721-6753`): `SetAsActive` +
-/// `WorldFile.LoadWorld`, `Main.worldName = newName`, `WorldFile.SaveWorld`
-/// — the world file's header name is rewritten, every other payload byte
-/// rides through unchanged. The port's listing reads `.trwld`
-/// (`list_worlds`), so the native container is the rename target: the name
-/// is the one header field (`save.rs:230-232` — u32 byte length + UTF-8, at
-/// offset 20 after magic 8 + version 4 + seed 8), spliced in place like the
-/// `.plr` rename (`player_file::rename_player_file`). The file keeps its
-/// stem: the vanilla `GetWorldPathFromName` move is the cloud-save path's
+/// `WorldFile.LoadWorld`, `Main.worldName = newName`, `WorldFile.SaveWorld(
+/// resetTime: false, useTemps: true)`. The port's listing reads `.trwld`
+/// (`list_worlds`), so the native container is the rename target: splice the
+/// name header field in place (`save.rs:230-232` — u32 byte length + UTF-8,
+/// at offset 20 after magic 8 + version 4 + seed 8, the same shape as the
+/// `.plr` rename), then load the spliced container through the shared
+/// `tr_core::save` parser and re-save it through the writer — the C#'s
+/// `LoadWorld` + `SaveWorld` round-trip, so every world byte rides the save
+/// path rather than only the header. The file keeps its stem: the vanilla
+/// `GetWorldPathFromName` move is the cloud-save path's
 /// (`WorldFileData.cs:433`), and `RenameWorldCallBack` itself only rewrites
 /// the loaded file. `false` when the header cannot be read (the C#'s
 /// `WorldGen.loadFailed` arm re-lists without writing, `:6735-6743`).
@@ -418,10 +420,19 @@ pub fn rename_world(path: &Path, new_name: &str) -> bool {
     let Ok(raw) = std::fs::read(path) else {
         return false;
     };
+    // The header-name splice: validate the listing header and rewrite only the
+    // name field.
     let Some(spliced) = splice_trwld_name(&raw, new_name) else {
         return false;
     };
-    std::fs::write(path, spliced).is_ok()
+    // `WorldFile.LoadWorld` over the renamed header, then
+    // `WorldFile.SaveWorld(resetTime: false, useTemps: true)`: parse the full
+    // container (the name is already the new one) and write it back through
+    // the shared saver.
+    let Ok((world, side)) = tr_core::save::parse(&spliced) else {
+        return false;
+    };
+    tr_core::save::save(path, &world, &side).is_ok()
 }
 
 /// The `.trwld` header-name splice [`rename_world`] runs — the same

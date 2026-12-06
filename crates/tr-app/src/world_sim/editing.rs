@@ -13636,6 +13636,20 @@ fn resolve_melee_strike(
                 let landed = crate::npc::Npc::strike_melee(
                     &mut app.npcs, idx, dmg, pcx, kb, crit, Some(me), expert,
                 );
+                // `ApplyNPCOnHitEffects`' 3106 arm (`Player.cs:44469-44476`):
+                // a landed Psycho Knife hit refills `stealth = 1f` in every
+                // mode, and a client sends the `84` unconditionally (no 0/1
+                // edge test — [net_player_sync::stealth_hit_reset]). L6-13.
+                if landed && held.kind == 3106 {
+                    if let Some(p) = app.player.as_mut() {
+                        p.stealth = 1.0;
+                    }
+                    let net_mode = u8::from(app.is_client());
+                    crate::app::net_player_sync::stealth_hit_reset(
+                        net_mode,
+                        &mut app.net_player_outbox,
+                    );
+                }
                 // W4-d12 DOC-SWEEP items 3/4 — `ApplyNPCOnHitEffects`' sticker
                 // procs (`Player.cs:44404` calls it right after `StrikeNPC`
                 // `:44403`, BEFORE the cooldown/DPS tail): the Tentacle Spike

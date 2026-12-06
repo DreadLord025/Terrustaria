@@ -3453,3 +3453,9 @@ crates/tr-core/src/worldgen/ocean.rs|pub(crate) fn tune_ocean_depth|A1-7 - TuneO
 crates/tr-core/src/worldgen/caves.rs|pub(crate) fn underworld|C-1 - the real Underworld shell/lava column walk + QuickWater precede the hellstone loop so its RNG seat is vanilla
 crates/tr-core/src/worldgen/liquids.rs|pub(crate) fn place_liquids|C-2 - the Lakes carve reads GenVars.tunnelX and refuses a centre within 100 tiles of a Tunnels anchor
 crates/tr-app/src/ui/world_creation.rs|fn random_base_seed_text|A10-1/A10-7a - the blank/special random base stays the documented crc32(name) stand-in (WorldFileData.cs:399-402)
+crates/tr-app/src/ui/save_list.rs|tr_core::save::parse(&spliced)|X2 - world rename splices the header then load->SaveWorld round-trips the full .trwld (WorldGen.cs:6727-6753) and stamps UIWorldSelect.NewlyGeneratedWorld (:6751)
+crates/tr-app/src/app/loop.rs|controls.bind_key("Mouse2")|L3-10 - the Mouse2 rebind plays the accepted-bind tick 12 (PlayerInput.cs:1500,1645)
+crates/tr-app/src/app/loop.rs|fn backbuffer_height|L3-17 - the even height mask alongside the width mask (Main.cs:66370-66373)
+crates/tr-app/src/chat.rs|pub fn delete_last_token|L3-20 - whole-tag backspace for [i:]/[g:] chat markup (Main.cs:20108-20112)
+crates/tr-app/src/app/loop.rs|self.crafting_open && self.inventory_open|L3-14 - the rebound cInv key runs ToggleInv's NewCraftingUI.Visible close (Player.cs:5025-5028)
+crates/tr-app/src/world_sim/editing.rs|stealth_hit_reset|L6-13 - the Psycho Knife 3106 landed-hit stealth reset + unconditional 84 decision (Player.cs:44469-44476)
