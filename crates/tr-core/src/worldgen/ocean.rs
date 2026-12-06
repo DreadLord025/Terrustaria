@@ -163,75 +163,84 @@ pub(crate) fn ocean_sand(
 /// seafloor depth increment — one `genRand.Next(10, 20)` draw, scaled by the
 /// column-count factor table. The garden-variety curve falls 0.2 → 0.001
 /// then rises to 0.1; the `floridaStyle` curve is the mirror (0.001 → 0.6).
+///
+/// A1-7: the C# draws `Next(10, 20)` **inside** every taken branch
+/// (`:26966`…`:27091`); `count >= 255` matches no branch and draws nothing.
+/// The old port drew once before the table, burning an extra word on a future
+/// large-ocean caller.
 pub(crate) fn tune_ocean_depth(count: i32, mut depth: f64, florida_style: bool, rng: &mut Rng) -> f64 {
-    let n = rng.range(10, 20) as f64;
-    if !florida_style {
+    let factor = if !florida_style {
         if count < 3 {
-            depth += n * 0.2;
+            0.2
         } else if count < 6 {
-            depth += n * 0.15;
+            0.15
         } else if count < 9 {
-            depth += n * 0.1;
+            0.1
         } else if count < 15 {
-            depth += n * 0.07;
+            0.07
         } else if count < 50 {
-            depth += n * 0.05;
+            0.05
         } else if count < 75 {
-            depth += n * 0.04;
+            0.04
         } else if count < 100 {
-            depth += n * 0.03;
+            0.03
         } else if count < 125 {
-            depth += n * 0.02;
+            0.02
         } else if count < 150 {
-            depth += n * 0.01;
+            0.01
         } else if count < 175 {
-            depth += n * 0.005;
+            0.005
         } else if count < 200 {
-            depth += n * 0.001;
+            0.001
         } else if count < 230 {
-            depth += n * 0.01;
+            0.01
         } else if count < 235 {
-            depth += n * 0.05;
+            0.05
         } else if count < 240 {
-            depth += n * 0.1;
+            0.1
         } else if count < 245 {
-            depth += n * 0.05;
+            0.05
         } else if count < 255 {
-            depth += n * 0.01;
+            0.01
+        } else {
+            return depth;
         }
     } else if count < 3 {
-        depth += n * 0.001;
+        0.001
     } else if count < 6 {
-        depth += n * 0.002;
+        0.002
     } else if count < 9 {
-        depth += n * 0.004;
+        0.004
     } else if count < 15 {
-        depth += n * 0.007;
+        0.007
     } else if count < 50 {
-        depth += n * 0.01;
+        0.01
     } else if count < 75 {
-        depth += n * 0.014;
+        0.014
     } else if count < 100 {
-        depth += n * 0.019;
+        0.019
     } else if count < 125 {
-        depth += n * 0.027;
+        0.027
     } else if count < 150 {
-        depth += n * 0.038;
+        0.038
     } else if count < 175 {
-        depth += n * 0.052;
+        0.052
     } else if count < 200 {
-        depth += n * 0.08;
+        0.08
     } else if count < 230 {
-        depth += n * 0.12;
+        0.12
     } else if count < 235 {
-        depth += n * 0.16;
+        0.16
     } else if count < 240 {
-        depth += n * 0.27;
+        0.27
     } else if count < 245 {
-        depth += n * 0.43;
+        0.43
     } else if count < 255 {
-        depth += n * 0.6;
-    }
+        0.6
+    } else {
+        return depth;
+    };
+    depth += rng.range(10, 20) as f64 * factor;
     depth
 }
 
@@ -3024,6 +3033,29 @@ mod tests {
             (normal - florida).abs() > 1.0,
             "the two curves are different shapes"
         );
+    }
+
+    /// A1-7: `count >= 255` matches no C# branch, so `TuneOceanDepth` must not
+    /// draw. The old port burned one `Next(10, 20)` unconditionally.
+    #[test]
+    fn a1_7_count_at_or_above_255_draws_nothing() {
+        for count in [255, 256, 400] {
+            let mut rng = Rng(42);
+            let before = rng.0.clone();
+            let depth = tune_ocean_depth(count, 7.5, false, &mut rng);
+            assert_eq!(depth, 7.5);
+            assert_eq!(rng.0, before, "count {count} must not advance the stream");
+            let mut florida_rng = Rng(42);
+            let before = florida_rng.0.clone();
+            let depth = tune_ocean_depth(count, 7.5, true, &mut florida_rng);
+            assert_eq!(depth, 7.5);
+            assert_eq!(florida_rng.0, before, "florida count {count}");
+        }
+        // A taken branch still draws exactly one word.
+        let mut rng = Rng(42);
+        let before = rng.0.clone();
+        let _ = tune_ocean_depth(1, 0.0, false, &mut rng);
+        assert_ne!(rng.0, before);
     }
 
     /// DW-2.4: `GravitatingSandCleanup` refills the gap under a falling tile

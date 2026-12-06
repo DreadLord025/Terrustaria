@@ -1332,20 +1332,16 @@ pub fn full_seed_text(
     seeds_sum: i32,
     seed_text: &str,
 ) -> String {
-    let size = match world_size {
-        (4200, 1200) => 1, // `:126-129`
-        (6400, 1800) => 2, // `:130-133`
-        (8400, 2400) => 3, // `:134-137`
-        _ => 0,
-    };
-    let evil = if has_crimson {
-        2 // `:143-146` — crimson overwrites corruption
-    } else if has_corruption {
-        1
-    } else {
-        0
-    };
-    format!("{size}.{}.{evil}.{seeds_sum}.{seed_text}", game_mode as i32 + 1) // `:147`, `:154`
+    // A10-11: one canonical `GetFullSeedText` lives in `tr_core::seeds`; this
+    // parked wrapper feeds the pre-split sum back through the bitmask.
+    tr_core::seeds::full_seed_text(
+        world_size,
+        game_mode as i32,
+        has_corruption,
+        has_crimson,
+        tr_core::seeds::SeedFlags::from_sum(seeds_sum as u16),
+        seed_text,
+    )
 }
 
 /// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
@@ -1355,17 +1351,8 @@ pub fn full_seed_text(
 /// the masked bits.
 #[allow(dead_code)] // parked with the seed slot
 pub fn serialized_seeds_sum(flags: tr_core::seeds::SeedFlags) -> i32 {
-    use tr_core::seeds::SeedFlags as F;
-    const ALL: u16 = F::DRUNK
-        | F::NOT_THE_BEES
-        | F::FOR_THE_WORTHY
-        | F::TENTH_ANNIVERSARY
-        | F::DONT_STARVE
-        | F::REMIX
-        | F::NO_TRAPS
-        | F::ZENITH
-        | F::SKYBLOCK;
-    (flags.bits() & ALL) as i32
+    // A10-11: the canonical sum lives beside the full-seed-text builder.
+    tr_core::seeds::serialized_seeds_sum(flags)
 }
 
 #[cfg(test)]

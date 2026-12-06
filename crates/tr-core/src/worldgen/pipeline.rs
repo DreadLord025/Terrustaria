@@ -74,7 +74,7 @@ use super::wall_variety;
 use super::water_chests;
 use super::traps;
 use super::wavy;
-use super::{GenOptions, TILE_ASH, TILE_DIRT, TILE_STONE};
+use super::{GenOptions, TILE_DIRT, TILE_STONE};
 use crate::tiledata as td;
 use crate::tree;
 use crate::world::World;
@@ -504,11 +504,9 @@ pub(crate) struct GenVars {
     pub(crate) m_cave_y: [i32; 30],
     /// `GenVars.numTunnels`/`tunnelX` (`GenVars.cs:234-238`, the 50-slot
     /// array `:459`): the Tunnels pass's anchor ledger (`WorldGen.cs:11773`).
-    /// `tunnelX` is read by the Lakes pass at `:14607` (not yet modelled);
-    /// the Vec here is returned by `caves::tunnels` for the test ledger.
-    #[allow(dead_code)] // published for the Lakes consumer
+    /// Read by the Lakes pass's 100-tile veto (`:14607-14614`) — C-2,
+    /// `step_liquids` → [`liquids::place_liquids`].
     pub(crate) tunnel_x: Vec<i32>,
-    #[allow(dead_code)] // published for the Lakes consumer
     pub(crate) num_tunnels: i32,
     /// `GenVars.worldSurface` (`TerrainPass.cs:232`): the FINAL running
     /// surface value (`num3` at the end of the column walk), distinct from
@@ -2994,23 +2992,11 @@ fn step_ash_blobs(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    let (width, height) = (world.width, world.height);
-    let world_surface = gv.layers().world_surface;
-    // The compact ash wash and the faithful hellstone loop share the step's
-    // one `Underworld` pass stream, like the C# per-pass `Main.rand`.
-    let mut rng = streams.pass_rng();
-    caves::blob_pass(
-        world,
-        &mut rng,
-        width,
-        height,
-        TILE_ASH,
-        TILE_STONE,
-        400,
-        8,
-    );
-    // `WorldGen.cs:13803-13806` — the hellstone blobs.
-    caves::hellstone(world, &mut rng, world_surface);
+    // C-1: the real Underworld body (`WorldGen.cs:13651-13806`) — the shell
+    // walk, lava fill, blob families and the hellstone loop, all on the step's
+    // one `Underworld` pass stream (the C# per-pass `Main.rand`).
+    let (water_line, lava_line) = (gv.water_line, gv.lava_line);
+    caves::underworld(world, &mut streams.pass_rng(), water_line, lava_line);
 }
 
 fn step_ores(
@@ -3072,7 +3058,19 @@ fn step_liquids(
             rock_high: l.rock_high,
         }
     };
-    liquids::place_liquids(world, &mut streams.pass_rng(), gv.map_mut(), &layers, width);
+    // C-2: the Tunnels anchor ledger feeds the Lakes veto
+    // (`WorldGen.cs:14607-14614`). Copy it out so `map_mut` can borrow `gv`.
+    let tunnel_x = gv.tunnel_x.clone();
+    let num_tunnels = gv.num_tunnels;
+    liquids::place_liquids(
+        world,
+        &mut streams.pass_rng(),
+        gv.map_mut(),
+        &layers,
+        width,
+        &tunnel_x,
+        num_tunnels,
+    );
 }
 
 /// The vanilla `DitherSnakePass` slot (`WorldGen.cs:14753-14755`,
@@ -5576,14 +5574,14 @@ pub enum GenOutcome {
 fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     let mut gv = GenVars::default();
     // ONE Reset stream (`WorldGen.cs:11144`: `Main.rand = new UnifiedRandom(seed)`),
-    // drawn in C# order: `:11167` jungleHut `Next(5)`, `:11216` crimsonLeft
-    // `Next(2)`, `:11246-11258` the hell-chest shuffle, `:11341-11376` the
-    // jungle origin, `:11378-11414` the snow origins, `:11415-11440` the beach
-    // anchors. The port omits the unmodelled interleaved Reset draws (the ore
-    // tiers `:11274-11296`, the WorldId `:11337`, `WorldGen.crimson` `:11305`
-    // and `Randomize*` `:11338-11341` — the last ride the world tail's own
-    // slots), so these are the port's subset of the same sequence; the later
-    // steps consume the published values instead of re-drawing from word 0.
+    // replayed in C# order (`:11167` jungleHut `Next(5)` → `:11440` the beach
+    // anchors). A10-12/A1-6: the port now consumes the WHOLE sequence,
+    // including the draws it publishes elsewhere — `RandomizeWeather` `:11229`,
+    // `DoRainsForAYear` `:11233-11235`, the slime/cloud `:11260`/`:11265`, the
+    // ore tiers `:11274-11296`, `WorldGen.crimson` `:11305`, the WorldId
+    // `:11337`, the four `Randomize*` `:11338-11341` and `dungeonSide` `:11344`
+    // — so the hell-chest, jungle origin, snow origins and beach anchors land
+    // at their vanilla stream positions.
     let mut reset_rng = core.pass_rng();
     // `GenVars.jungleHut` (`WorldGen.cs:11167` `Next(5)` → `:11317-11336` map).
     gv.jungle_hut = match reset_rng.range(0, 5) {
@@ -5595,6 +5593,10 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     };
     // `GenVars.crimsonLeft` (`WorldGen.cs:11216` `Next(2)`).
     gv.crimson_left = reset_rng.range(0, 2) == 1;
+    // `:11229` `RandomizeWeather` + `:11233-11235` `DoRainsForAYear` — the
+    // two draws between crimsonLeft and the hell-chest shuffle.
+    super::randomize_weather(&mut reset_rng);
+    super::do_rains_for_a_year(&mut reset_rng, opts.micro_flags);
     gv.flip_infections = opts.flags.flip_infections();
     // `GenVars.skyLakes = 1; if (maxTilesX > 8000) skyLakes++;
     // if (maxTilesX > 6000) skyLakes++;` (`WorldGen.cs:11182-11190`) —
@@ -5606,23 +5608,38 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     if opts.width > 6000 {
         gv.sky_lakes += 1;
     }
-    // The hell-chest shuffle (`WorldGen.cs:11246-11258`): the uniform
+    // The hell-chest shuffle (`WorldGen.cs:11252-11258`): the uniform
     // pick-and-remove over the five items, once per world.
-    let mut list: Vec<u16> = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
-        vec![274, 220, 683, 218, 3019]
-    } else {
-        vec![274, 220, 112, 218, 3019]
-    };
-    for slot in gv.hell_chest_item.iter_mut() {
-        let index = reset_rng.range(0, list.len() as i32) as usize;
-        *slot = list[index];
-        list.remove(index);
-    }
-    // `GenVars.jungleOriginX` (`WorldGen.cs:11341-11376`): the port's dungeon
+    gv.hell_chest_item = super::hell_chest_shuffle(
+        &mut reset_rng,
+        opts.flags.contains(crate::seeds::SeedFlags::REMIX),
+    );
+    // `:11260` slime rain, `:11265` cloud background, `:11274-11296` the four
+    // ore tiers, `:11305` the random-evil coin.
+    super::slime_rain_and_cloud_bg(&mut reset_rng);
+    super::ore_tier_draws(&mut reset_rng, opts.flags);
+    let _ = super::reset_crimson_roll(&mut reset_rng);
+    // `:11337` `Main.ActiveWorldFileData.WorldId = genRand.Next(int.MaxValue)`
+    // — the port publishes the WorldId from its own identity roll
+    // (`worldgen_job`), so only the stream position matters here.
+    let _ = reset_rng.next_max(i32::MAX);
+    // `:11338-11341` `RandomizeTreeStyle` / `RandomizeCaveBackgrounds` /
+    // `RandomizeBackgrounds` / `RandomizeMoonState`. The world tail publishes
+    // these values on its own per-pass slots; replaying the canonical rolls
+    // here advances the Reset stream exactly as the C# does (the loops are
+    // value-dependent, so a fixed draw count is not enough).
+    let width = opts.width.max(512);
+    let _ = super::bg_rolls::randomize_tree_style(&mut reset_rng, width);
+    let _ = super::cave_bg::randomize_cave_backgrounds(&mut reset_rng, width, [0; 4]);
+    let _ = super::bg_rolls::randomize_backgrounds(&mut reset_rng);
+    let _ = reset_rng.next_max(9); // `RandomizeMoonState` (`:7787`)
+    // `:11344` `dungeonSide = genRand.Next(2) == 0 ? Left : Right`. The port
+    // pins its dungeon Right (`biomes.rs`), so the value is consumed only.
+    let _ = reset_rng.range(0, 2);
+    // `GenVars.jungleOriginX` (`WorldGen.cs:11369-11376`): the port's dungeon
     // sits on the Right, so the `DungeonSide.Right` arm runs
     // (`width * Next(15,30) * 0.01`); the remix band widens to `Next(20,35)`
     // and the anniversary world to `Next(25,35)` (`:11360-11370`).
-    let width = opts.width.max(512);
     {
         let (lo, hi) = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
             (20, 35)
