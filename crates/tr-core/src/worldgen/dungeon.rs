@@ -2055,18 +2055,18 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         // `:487` — Biome chests.
         place_biome_chests(world, &fp, entrance, r);
         // `:489` — Bookshelves (the `dungeon_room_content` port).
+        let style0 = super::dungeon_room_content::current_dungeon_style(
+            brick,
+            cracked,
+            wall,
+            color.window_glass_wall(),
+            color.window_closed_glass_wall(),
+            color.window_edge_wall(),
+        );
+        let style_list = [style0];
         {
             let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
             bounds.set_bounds(fp.left, fp.top, fp.right, fp.bottom);
-            let style0 = super::dungeon_room_content::current_dungeon_style(
-                brick,
-                cracked,
-                wall,
-                color.window_glass_wall(),
-                color.window_closed_glass_wall(),
-                color.window_edge_wall(),
-            );
-            let style_list = [style0];
             let sets = [super::dungeon_room_content::DungeonTileSets::build(
                 &style_list,
                 false,
@@ -2099,9 +2099,35 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         super::dungeon_features::place_lights(world, &fp_light, entrance, &styles, 1.0, r);
         // `:497` — Traps.
         super::dungeon_features::place_traps(world, &fp_light, world.world_surface, 1.0, r);
-        // `:499` — Ground furniture / `:501` paintings: the room/hall
-        // placement tails are not ported yet (their selection tables live in
-        // `dungeon_room_content`); the passes still occupy their C# slots.
+        // `:499` — Ground furniture: the classic `GroundFurniture` pass
+        // (the `dungeon_room_content` selection + placement tail).
+        {
+            let inner = r.take_inner();
+            let mut rng = super::noise::PassRng(inner);
+            super::dungeon_room_content::ground_furniture(
+                world,
+                &fp_light,
+                &style_list,
+                styles.wall_variants[0],
+                &mut rng,
+            );
+            let inner = rng.0;
+            r.restore_inner(inner);
+        }
+        // `:501` — Paintings.
+        {
+            let inner = r.take_inner();
+            let mut rng = super::noise::PassRng(inner);
+            super::dungeon_room_content::paintings(
+                world,
+                &fp_light,
+                &style_list,
+                styles.wall_variants[0],
+                &mut rng,
+            );
+            let inner = rng.0;
+            r.restore_inner(inner);
+        }
         // `:503` — Banners.
         const BANNER_STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
         super::dungeon_features::place_banners(
@@ -2112,12 +2138,60 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             1.0,
             r,
         );
-        // `:505` — LateDual: dual-only, a no-op on a classic world.
+        // `:505` — LateDual: the style-0 arm is NOT a no-op on a classic
+        // world (`DungeonGlobalLateDualDungeonFeatures.cs:49-69`): it
+        // repairs doors whose bottom row sits on a 94..=105 repainted wall.
+        late_dual_style0_repair(world, &fp_light, r);
     }
     let _ = setup.entrance_strength_y;
     let _ = setup.entrance_strength_x2;
     let _ = setup.entrance_strength_y2;
     let _ = bottom;
+}
+
+/// `DungeonGlobalLateDualDungeonFeatures.LateDualDungeonFeatures`'s style-0
+/// arm (`DungeonGlobalLateDualDungeonFeatures.cs:49-69`): a door bottom row
+/// (`active && type == 10`, the cell below not a door) whose wall is in
+/// `94..=105` is killed and re-placed through `WorldGen.PlaceTile(l, m, 10,
+/// style: 53)`.
+///
+/// The pass runs on classic worlds too — `dungeonGenerationStyles` is the
+/// single style 0 there, so the `style == 0` body is live (the old "dual-only,
+/// a no-op on a classic world" comment was wrong). `fp` stands in for
+/// `outerProgressionBounds[0]` (`LegacyDungeonLayoutProvider.cs:94` aliases
+/// `data.dungeonBounds`), i.e. the `:493`-inflated box.
+///
+/// RNG: the C# door arm only reaches `PlaceDoor` (and its three
+/// `genRand.Next(3)` frame picks, `WorldGen.cs:31786-31794`) when the
+/// doorway gate passes. For a door bottom row the next cell down is the
+/// solid floor, so the second branch fails and the stream does not advance;
+/// the pass only removes the bottom door tile. `place_door` keeps that gate
+/// verbatim (a synthetic air-below layout would draw, matching the C#).
+fn late_dual_style0_repair(
+    world: &mut World,
+    fp: &super::dungeon_features::DungeonFootprint,
+    r: &mut HallSeed,
+) {
+    for l in fp.left..=fp.right {
+        for m in fp.top..=fp.bottom {
+            let Some(t2) = world.tile(l, m).copied() else {
+                continue;
+            };
+            if !(t2.active() && t2.kind == 10) {
+                continue;
+            }
+            let below_is_door = world
+                .tile(l, m + 1)
+                .is_some_and(|t| t.active() && t.kind == 10);
+            if below_is_door {
+                continue;
+            }
+            if (94..=105).contains(&t2.wall) {
+                super::dungeon_room_content::kill_tile_gen(world, l, m);
+                place_door(world, l, m, 53, r);
+            }
+        }
+    }
 }
 
 /// `DungeonUtils.ChangeTileType` + the `resetTile` interior rule
@@ -2801,6 +2875,60 @@ mod tests {
         assert!(!reversal_guard_accepts((0.0, 1.0), (0.0, -1.0)));
         assert!(reversal_guard_accepts((0.0, 1.0), (0.0, 1.0)));
         assert!(reversal_guard_accepts((0.2, -1.0), (0.0, 1.0)));
+    }
+
+    /// D-3 witness: the LateDual style-0 arm removes a door bottom row on a
+    /// 94..=105 repainted wall, leaves other walls / non-bottom rows / other
+    /// tiles alone, and spends no RNG when the dungeon floor blocks the
+    /// `PlaceTile(10)`. (`DungeonGlobalLateDualDungeonFeatures.cs:49-69`.)
+    #[test]
+    fn test_dungeon_a2_late_dual_style0_repair() {
+        let mut w = flat_world(200, 200, 100);
+        let set = |w: &mut World, x: i32, y: i32, kind: u16, wall: u16| {
+            if let Some(t) = w.tile_mut(x, y) {
+                t.kind = kind;
+                t.wall = wall;
+                t.flags |= FLAG_ACTIVE;
+                t.frame_x = 0;
+                t.frame_y = 0;
+            }
+        };
+        // Wall-94 door bottom; wall-93 control; a mid-door cell (door below);
+        // a non-door tile on a 94 wall.
+        set(&mut w, 50, 120, 10, 94);
+        set(&mut w, 60, 120, 10, 93);
+        set(&mut w, 70, 120, 10, 94);
+        set(&mut w, 70, 121, 10, 94);
+        set(&mut w, 80, 120, 5, 94);
+        let fp = crate::worldgen::dungeon_features::DungeonFootprint {
+            left: 0,
+            right: 199,
+            top: 0,
+            bottom: 199,
+            wall: 7,
+            cracked: 481,
+        };
+        let mut a = HallSeed::new(7);
+        let mut b = HallSeed::new(7);
+        late_dual_style0_repair(&mut w, &fp, &mut a);
+        assert!(
+            !w.tile(50, 120).unwrap().active(),
+            "the wall-94 door bottom is killed"
+        );
+        assert!(
+            w.tile(60, 120).unwrap().active(),
+            "the wall-93 door is untouched"
+        );
+        assert!(
+            w.tile(70, 120).unwrap().active(),
+            "a door with a door below is untouched"
+        );
+        assert!(
+            w.tile(80, 120).unwrap().active(),
+            "a non-door tile is untouched"
+        );
+        // The solid floor below blocks the re-place, so no frame draws.
+        assert_eq!(a.next(1_000_000), b.next(1_000_000));
     }
 
 }

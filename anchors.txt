@@ -3131,6 +3131,9 @@ crates/tr-core/src/worldgen/dungeon.rs|fn place_biome_chests|a-dungeon-p1 A2-17/
 crates/tr-core/src/worldgen/dungeon.rs|fn crawl_layout|a-dungeon-p1 A2-8/15/16 - the bitwise Next(3) every layout iteration, per-hall/room seed draws and the closing room
 crates/tr-core/src/worldgen/dungeon_features.rs|pub shelf: [i32; 3]|a-dungeon-p1 A2-18 - shelfStyles, lanternStyles, useSkewed drawn in SetupDungeonDataVariables order before the layout
 crates/tr-core/src/worldgen/dungeon_room_content.rs|pub(crate) fn bookshelves|a-dungeon-p1 A2-19 - the Bookshelves pass wired onto the dungeon stream
+crates/tr-core/src/worldgen/dungeon_room_content.rs|pub(crate) fn ground_furniture|a2-dungeon-p1 D-1 - the classic DungeonGlobalGroundFurniture pass (Next(13)/Next(2)/Next(5)/Next(3)/Next(len) ledger + placement tail)
+crates/tr-core/src/worldgen/dungeon_room_content.rs|pub(crate) fn paintings|a2-dungeon-p1 D-2 - the DungeonGlobalPaintings pass (catalogue/direction/size draws + PlaceTile)
+crates/tr-core/src/worldgen/dungeon.rs|fn late_dual_style0_repair|a2-dungeon-p1 D-3 - the LateDual style-0 door repair on the 94-105 repainted walls
 crates/tr-app/src/render/entities.rs|// The Goldfish (55) and Piranha (58) have NO NPCAddHeight arm|J3-1 - NPCAddHeight 87-92 -> 56, Goldfish/Piranha -> 0
 crates/tr-app/src/render/entities.rs|fn npc_rotation_origin|J3-3 - the halfSize rotation pivot (107/77/21/+4/+8 + the MoonLord dedicated origins)
 crates/tr-app/src/npc/data.rs|pub fn hide_default|J3-4 - NPC.hide SetDefaults rows (396/397/398/401/548; 492 documented omission)
