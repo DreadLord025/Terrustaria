@@ -34,10 +34,14 @@
 //! Out of scope here (documented in the ROADMAP row): the seed-flavour rows
 //! (vampire/errorWorld/rainbow/tenthAnniversary, `SecretSeed`/`Main`
 //! statics the port does not generate), the remix/tenth-anniversary/FTW
-//! variants of the ported arms. A7-20: the family mains
-//! (desert/ice/hell/style-15) are now picked and prefixed BEFORE the band
-//! rows, exactly as the C# assigns `num10` before the band dispatch; the
-//! visible slot-0 insertion still happens after the band rows.
+//! variants of the ported arms. A7-20 + W5-chest-order: the family mains
+//! (desert/ice/hell/style-15) are picked and prefixed BEFORE the band rows,
+//! exactly as the C# assigns `num10` before the band dispatch; the caller's
+//! preset main takes the same `Prefix(-1)` before the band, and the family
+//! extras (surface/mid flag6, deep flag2/3/4, deepest flag8) are drawn
+//! before the band's common rows — the C#'s `:36232`/`:36245`/`:36810-36844`
+//! order. The visible slot-0 insertion (and the extras' append) still
+//! happens after the band rows, so the visible row order is unchanged.
 
 use crate::chest::WorldChest;
 use crate::item::{EMPTY_SLOT, ItemSlot};
@@ -267,6 +271,25 @@ fn next_hell_chest(table: &[u16; 5], counter: &mut usize) -> u16 {
     item
 }
 
+/// The living-tree family's three flag6 rows (`:36245-36266` surface,
+/// `:36532-36554` mid, inside the `num10 > 0` block): the 1/3 5629, the
+/// 1/6 4429/4427 pair (ONE `Next(6)`, then `Next(2)`), and the 2/3 5528.
+fn draw_living_tree_extras(
+    rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
+    out: &mut Vec<Row>,
+) {
+    if next(rng, 3) == 0 {
+        out.push(Row::plain(5629));
+    }
+    // `:36249-36262`: ONE `Next(6)`, then `Next(2)` → 4429/4427.
+    if next(rng, 6) == 0 {
+        out.push(Row::plain(if next(rng, 2) == 0 { 4429 } else { 4427 }));
+    }
+    if next(rng, 3) != 0 {
+        out.push(Row::plain(5528));
+    }
+}
+
 /// `ItemSlot::Prefix(-1)` on a row: the natural roll through the ported
 /// engine (the `roll_prefix_splitmix(kind, -1, rng)` — the 1/4 no-prefix gate, the
 /// ReducedNaturalChance arm, the rejection retry). The prefix lands on the
@@ -364,7 +387,11 @@ fn stock_band(
     preset_main: bool,
     y: i32,
     lava_line: i32,
-    ev_hell: bool,
+    // `flag8` (`:36115-36125`): the hell family — `chestStyle == 4` or a
+    // no-main chest below `maxTilesY - 205`. Gates the deepest arm's hell
+    // extras (`:37169-37189`); a preset-main chest in the deepest band is
+    // NOT flag8 and draws none of them.
+    flag8: bool,
     silver_is_tungsten: bool,
     tiers: &tr_core::ores::SavedOreTiers,
     genned_shadow_key: &mut bool,
@@ -806,7 +833,7 @@ fn stock_band(
             // (W4-c33 census: the old ctx.idol gate had no C# counterpart
             // here — flag8 is the hell-chest family, `:36115-36125`). The
             // TreasureMagnet 5010 rolls its natural prefix (`:37172`).
-            if ev_hell {
+            if flag8 {
                 if next(rng, 5) == 0 {
                     let mut magnet = Row::plain(5010);
                     roll_prefix_on(rng, &mut magnet);
@@ -896,11 +923,11 @@ fn stock_band(
             }
             // `:37357-37376`: the 1/2 torch/glowstick row — Next(2) pick
             // (0 → Torch 8 — the deepest band has NO ice-torch arm, else
-            // Glowstick 282), stack Next(15)+15 (the old copy's 16-30 was
-            // off by one).
+            // Glowstick 282), stack `Next(15) + 15` = 15..29 (`ranged(15,30)`;
+            // the old copy's `ranged(15,31)` was off by one).
             if next(rng, 2) == 0 {
                 let kind = if next(rng, 2) == 0 { 8 } else { 282 };
-                out.push(Row::stacked(kind, ranged(rng, 15, 31) as u32));
+                out.push(Row::stacked(kind, ranged(rng, 15, 30) as u32));
             }
             // `:37377-37382`: the 1/2 LifeCrystal 73 row, stack Next(2,5).
             if next(rng, 2) == 0 {
@@ -1050,13 +1077,16 @@ fn gold_bar(tiers: &tr_core::ores::SavedOreTiers) -> u16 {
     if tiers.gold == 169 { 706 } else { BAR_GOLD }
 }
 
-/// One anchored chest's stock decided by its surroundings: the depth band
-/// rows first, then the fixed special slot (`GetDungeonLootAndChestStyle`'s
-/// dungeon cycle, the `GetNextJungleChestItem` cycle, `Pyramid`'s Pharaoh
-/// roll, the `IslandHouse` main table, the 939 override). A7-20: the family
-/// main (desert/ice/hell/style-15) is drawn and prefixed before the band
-/// rows, then inserted at slot 0 after them. Then the family extras. Every
-/// slot-0 main prefixes.
+/// One anchored chest's stock decided by its surroundings. The C# order:
+/// the family main (`num10` for desert/ice/hell/style-15, picked at the
+/// flag arms `:36023-36125`) and the caller's preset main are resolved
+/// first, then EVERY main's `Prefix(-1)` at the top of the band arm
+/// (`:36232`/`:36513`/`:36808`/`:37167`), then the family extras (the
+/// surface/mid flag6 `:36245`/`:36532`, the deep flag2/flag3/flag4
+/// `:36810-36844`, the deepest flag8 `:37169-37189`), then the band's
+/// common rows. The port draws in that order (prefix + extras here, the
+/// common rows in `stock_band`) and only does the slot-0 insert / extras
+/// append after, so the visible row order is unchanged.
 fn stock_chest(
     ev: &tr_core::worldgen::chest_stock::ChestSiteEvent,
     dungeon: &mut DungeonCycle,
@@ -1071,6 +1101,16 @@ fn stock_chest(
     let chest_style = ev.chest_style;
     let chest_kind = ev.chest_tile_type;
     let y = ev.y;
+    // A style-4 chest is always the hell family; its preset main (if any) is
+    // discarded by `:36118` (`num10 = GenVars.hellChestItem[...]`).
+    let main_item = if chest_style == 4 { 0 } else { ev.main_item };
+    // `:36115-36125` (flag8): `chestTileType == 21 && (chestStyle == 4 ||
+    // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. It
+    // OVERWRITES `num10` with the shuffled `hellChestItem` and sets
+    // `num9 = 4`, even over a caller-preset main. The old gate read
+    // `ev.hell` alone, which fired the hell extras on preset-main chests
+    // in the deepest band that the C# leaves out.
+    let flag8 = chest_style == 4 || (ev.hell && main_item == 0);
     // `flag11` (`:36172-36175`): a MAIN-based flag — `chestTileType == 21
     // && num9 != 0 && (num10 == 848 || num10 == 857 || num10 == 934)`. The
     // pyramid's chamber walls are SandstoneBrick 34 (`Pyramid :27726`), so
@@ -1079,7 +1119,7 @@ fn stock_chest(
     // walls. `num9 != 0` holds: the Pyramid caller passes style 1.
     let flag11 = chest_kind == 21
         && chest_style != 0
-        && matches!(ev.main_item, 848 | 857 | 934);
+        && matches!(main_item, 848 | 857 | 934);
     // `flag12` (`:36176-36178`, W4-c33d chest-gen-final): `kind == 21 &&
     // (num9 == 13 || num10 ∈ {159, 65, 158, 2219})` — the skyware family
     // is STYLE/MAIN based. The classic island-house chest sits on the
@@ -1096,7 +1136,7 @@ fn stock_chest(
     // sky main survives — and 159/65/158/2219 are exclusively the
     // IslandHouse cycle's mains, so the disjunct is exact either way.
     let flag12 = (chest_kind == 21 && chest_style == 13)
-        || matches!(ev.main_item, 159 | 65 | 158 | 2219);
+        || matches!(main_item, 159 | 65 | 158 | 2219);
     // `:36222-36227`: `(flag23 && (flag | flag6)) | flag11` — the flag11
     // disjunct FORCES the surface arm at any depth (the pyramid chamber
     // sits deep in the sand; its band rows are the surface consumables).
@@ -1118,33 +1158,115 @@ fn stock_chest(
     // and skips the band weapon rolls (W4-c33 census: the old whitelist
     // let a preset-main chest inside a dungeon/ice/desert probe roll the
     // weapon ladder AND overwrite its main with a family roll).
-    let preset_main = ev.main_item != 0;
-    // The family arms SET `num10` before the band in the C#. A7-20: pick
-    // that main (and its prefix) before `stock_band`, and pass `has_main`
-    // so the band takes the `num10 > 0` arm: no phantom weapon row, and the
-    // living-tree/flag5/flag12 extras fire (A7-5).
-    let family_main = ev.main_item == 0
+    let preset_main = main_item != 0;
+    // The family arms SET `num10` before the band in the C#. A7-20 + this
+    // task: pick that main (and its prefix) before `stock_band`, and pass
+    // `has_main` so the band takes the `num10 > 0` arm: no phantom weapon
+    // row, and the living-tree/flag5/flag12 extras fire (A7-5).
+    let family_main = main_item == 0
         && !(ctx.dungeon && chest_style != 0)
-        && (ctx.desert || ctx.ice || ev.hell || chest_style == 15);
+        && (ctx.desert || ctx.ice || flag8 || chest_style == 15);
     let has_main = preset_main || family_main;
-    // A7-20: the C# resolves the family main (`num10` for desert/ice/hell/
-    // style-15) BEFORE the band loot rows (`:36023-36125` vs `:36218`);
-    // pick it and roll its prefix here so both the main choice and the
-    // prefix consume the stream in the C# order. The row is inserted after
-    // the band so the visible slot-0 order is unchanged.
-    let mut family_row: Option<Row> = None;
-    if !preset_main && family_main {
+    // Resolve the main ROW and roll its `Prefix(-1)` HERE, before the band
+    // rows — the C# writes `prefix` at the top of the band arm. This covers
+    // ALL mains (the family pick, the preset sites, the dungeon cycle and
+    // the jungle/Pyramid cycles), not only the family main.
+    let mut main_row: Option<Row> = None;
+    if ctx.dungeon && chest_style != 0 {
+        // `flag9` (`:36163-36166`): kind 21 && num9 != 0 && IsDungeon —
+        // the dungeon-family chests cycle the fixed loot item
+        // (`DungeonUtils.cs:342-355`); the style-0 natural chests keep the
+        // plain `num10 == 0` weapon branch.
+        if let Some(item) = dungeon.take(ev.hell) {
+            let mut row = Row::plain(item.0);
+            roll_prefix_on(rng, &mut row);
+            main_row = Some(row);
+        }
+    } else if ctx.jungle && main_item != 0 {
+        // The jungle family's main item — the `GetNextJungleChestItem`
+        // cycle's pick, drawn at the shrine site (`structures.rs`, S1-A-4)
+        // and riding `main_item` exactly as the C#'s caller pre-sets
+        // `mainItemInChest` (`:17219-17220`).
+        let mut row = Row::plain(main_item);
+        roll_prefix_on(rng, &mut row);
+        main_row = Some(row);
+    } else if flag11 {
+        // The `Pyramid` structure's own chest (`:27853-27873`): its main is
+        // pre-set by the CALLER (the Pharaoh double-roll, drawn at the site
+        // since S1-A-4). `:36229-36232`: `SetDefaults(num10)` + `Prefix(-1)`.
+        let mut row = Row::plain(main_item);
+        roll_prefix_on(rng, &mut row);
+        main_row = Some(row);
+    } else if main_item != 0 {
+        // The remaining preset mains — the Water Chests (style 17,
+        // `:17252`/`:17287-17316`), the sky-house cycle (`IslandHouse`
+        // `:79344-79363`), the spider-cave web chest's 939 (`:17412`).
+        let mut row = Row::plain(main_item);
+        roll_prefix_on(rng, &mut row);
+        main_row = Some(row);
+    } else if family_main {
+        // The desert/ice/hell family main (`:36043`/`:36075`/`:36118`), or
+        // the style-15 web-chest 939 override (`:36197` — it only fires on
+        // `num10 == 0`, i.e. after the desert/ice/hell arms all failed).
         let mut row = if ctx.desert {
             Row::plain(desert_chest_main(rng, deep_desert_chest(ev.height, y)))
         } else if ctx.ice {
             Row::plain(ice_chest_main(rng))
-        } else if ev.hell {
+        } else if flag8 {
             Row::plain(next_hell_chest(hell_chest, hell_counter))
         } else {
             Row::plain(UNDERWATER_ITEM)
         };
         roll_prefix_on(rng, &mut row);
-        family_row = Some(row);
+        main_row = Some(row);
+    }
+    // The `num10 > 0` family extras, in the C# order BEFORE the band's
+    // common rows: the surface arm's flag6 (`:36245-36266`), the mid arm's
+    // flag6 (`:36532-36554`), the deep arm's flag2/flag3/flag4
+    // (`:36810-36844`). The deep arm only — the mid band has NO flag2/3/4
+    // rows (the old `band != Surface && band != Deepest` wrongly admitted
+    // Mid and drew them there).
+    let mut extra_rows: Vec<Row> = Vec::new();
+    if band == Band::Surface {
+        if has_main && ctx.living_tree {
+            draw_living_tree_extras(rng, &mut extra_rows);
+        }
+    } else if band == Band::Mid {
+        // `:36532-36554`: the same three flag6 rows, inside the mid arm's
+        // `num10 > 0` block (A7-7).
+        if has_main && ctx.living_tree {
+            draw_living_tree_extras(rng, &mut extra_rows);
+        }
+    } else if band == Band::Deep {
+        // `:36810-36844`: flag2/flag3/flag4. The family probes stand in for
+        // the `num10 > 0` gate (A7-20).
+        if ctx.ice && next(rng, 5) == 0 {
+            extra_rows.push(Row::plain(3199));
+        }
+        if ctx.mahogany || ctx.desert {
+            if next(rng, 7) == 0 {
+                extra_rows.push(Row::plain(4346));
+            }
+            if next(rng, 15) == 0 {
+                extra_rows.push(Row::plain(4066));
+            }
+        }
+        if ctx.jungle {
+            // The once-per-world living-wood wands (`GenVars.gennedLivingMahoganyWands`
+            // — the sweep's state, the vanilla fairness flag) then the two
+            // 1/10 rows.
+            if !*genned_wands || next(rng, 5) == 0 {
+                *genned_wands = true;
+                extra_rows.push(Row::plain(3360));
+                extra_rows.push(Row::plain(3361));
+            }
+            if next(rng, 10) == 0 {
+                extra_rows.push(Row::plain(4426));
+            }
+            if next(rng, 10) == 0 {
+                extra_rows.push(Row::plain(5525));
+            }
+        }
     }
     let mut rows = stock_band(
         band,
@@ -1155,157 +1277,38 @@ fn stock_chest(
         has_main,
         y,
         ev.lava_line,
-        ev.hell,
+        flag8,
         ev.silver_is_tungsten,
         &ev.ore_tiers,
         genned_shadow_key,
         genned_ram_rune,
         rng,
     );
-    if ctx.dungeon && chest_style != 0 {
-        // `flag9` (`:36163-36166`): kind 21 && num9 != 0 && IsDungeon —
-        // the dungeon-family chests cycle the fixed loot item
-        // (`DungeonUtils.cs:342-355`); the style-0 natural chests keep the
-        // plain `num10 == 0` weapon branch. The slot-0 write prefixes
-        // (`:36232`/`:36513`/`:36808`/`:37167`).
-        if let Some(item) = dungeon.take(ev.hell) {
-            let mut row = Row::plain(item.0);
-            roll_prefix_on(rng, &mut row);
+    // The slot-0 insert (visible order, after the band rows) — the main plus
+    // its C# companions. The prefix was already rolled above.
+    if let Some(row) = main_row {
+        if ctx.dungeon && chest_style != 0 {
+            rows.insert(0, row);
+        } else if ctx.jungle && main_item != 0 {
+            rows.insert(0, row);
+            // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
+            // carries the LeafWand 933 companion (surface slot 1 / mid slot 0).
+            if main_item == 832 {
+                let slot = if band == Band::Surface { 1 } else { 0 };
+                rows.insert(slot, Row::plain(933));
+            }
+        } else if flag11 {
+            rows.insert(0, row);
+            if main_item == 848 {
+                // `flag11`'s companion (`:36236-36239`) — slot 1, right after
+                // the mask's slot 0; the C# writes it with no `Prefix(-1)`.
+                rows.insert(1, Row::plain(PHARAOHS_ROBE));
+            }
+        } else {
             rows.insert(0, row);
         }
-    } else if ctx.jungle && ev.main_item != 0 {
-        // The jungle family's main item — the `GetNextJungleChestItem`
-        // cycle's pick, drawn at the shrine site (`structures.rs`, S1-A-4)
-        // and riding `main_item` exactly as the C#'s caller pre-sets
-        // `mainItemInChest` (`:17219-17220`). The vanilla water override
-        // only fires on `num10 == 0` (`:36197-36200`), so the cycle wins
-        // over it wherever both families read true.
-        let mut row = Row::plain(ev.main_item);
-        roll_prefix_on(rng, &mut row);
-        rows.insert(0, row);
-        // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
-        // carries the LeafWand 933 companion (surface slot 1 / mid slot 0).
-        if ev.main_item == 832 {
-            let slot = if band == Band::Surface { 1 } else { 0 };
-            rows.insert(slot, Row::plain(933));
-        }
-    } else if flag11 {
-        // The `Pyramid` structure's own chest (`:27853-27873`): its main is
-        // pre-set by the CALLER (the Pharaoh double-roll, drawn at the site
-        // since S1-A-4), so the vanilla's `flag3` arm never fires on it (its
-        // `num10 != 0` disjuncts all fail). The `flag11` gate is main-based
-        // (`:36172`), not the wall probe — the chamber's wall is 34.
-        // `:36229-36232`: `SetDefaults(num10)` + `Prefix(-1)` — the mask is
-        // an accessory (rollable), the bottle/carpet roll through the same
-        // engine call (their `CanHavePrefixes` decides the draws).
-        let mut row = Row::plain(ev.main_item);
-        roll_prefix_on(rng, &mut row);
-        rows.insert(0, row);
-        if ev.main_item == 848 {
-            // `flag11`'s companion (`:36236-36239`) — slot 1, right after the
-            // mask's slot 0; the C# writes it with no `Prefix(-1)`.
-            rows.insert(1, Row::plain(PHARAOHS_ROBE));
-        }
-    } else if ev.main_item != 0 {
-        // The remaining preset mains — the Water Chests (style 17,
-        // `:17252`/`:17287-17316`), the sky-house cycle (`IslandHouse`
-        // `:79344-79363`), the spider-cave web chest's 939 (`:17412`):
-        // the `num10 > 0` arms insert it verbatim WITH the natural prefix
-        // (W4-c33 census: the old sky arm wrote it plain).
-        let mut row = Row::plain(ev.main_item);
-        roll_prefix_on(rng, &mut row);
-        rows.insert(0, row);
-    } else if let Some(row) = family_row.take() {
-        // A7-20: the desert/ice/hell/style-15 family main, already rolled
-        // and prefixed before the band rows (above). Its slot-0 write lands
-        // here so the visible row order is unchanged.
-        rows.insert(0, row);
     }
-    // The fixed rows' family extras (`AddBuriedChest`'s two `num10 > 0`
-    // arms, the vanilla order: the surface arm's flag6 first `:36245-36266`,
-    // then the deep arm's flag2/flag3/flag4 `:36810-36844`); the tenth
-    // anniversary's flag11 rows park with M5-SEED-1. W4-c33d: BOTH arms
-    // sit inside the C#'s `num10 > 0` blocks — a natural style-0 chest
-    // (the flag/flag6 surface arm, the scatter's deep chests) rolls NO
-    // family extras; the `has_main` gate makes that exact (the pre-rolled
-    // desert/ice/hell family counts too, A7-20).
-    if band == Band::Surface {
-        if has_main && ctx.living_tree {
-            // `flag6` `:36245-36266`.
-            if next(rng, 3) == 0 {
-                rows.push(Row::plain(5629));
-            }
-            // `:36249-36262`: ONE `Next(6)`, then `Next(2)` → 4429/4427.
-            if next(rng, 6) == 0 {
-                rows.push(Row::plain(if next(rng, 2) == 0 { 4429 } else { 4427 }));
-            }
-            if next(rng, 3) != 0 {
-                rows.push(Row::plain(5528));
-            }
-        }
-    } else if band == Band::Mid {
-        // `:36532-36554`: the mid band's own flag6 extras, inside the same
-        // `num10 > 0` block (A7-7).
-        if has_main && ctx.living_tree {
-            if next(rng, 3) == 0 {
-                rows.push(Row::plain(5629));
-            }
-            if next(rng, 6) == 0 {
-                rows.push(Row::plain(if next(rng, 2) == 0 { 4429 } else { 4427 }));
-            }
-            if next(rng, 3) != 0 {
-                rows.push(Row::plain(5528));
-            }
-        }
-    }
-    if band != Band::Surface && band != Band::Deepest {
-        // The deep arm (the vanilla `num7 < maxTilesY - 250` branch).
-        // W4-c33d: the C# block is `num10 > 0` — the family dispatch
-        // (`:36023-36125`) SETS num10 for the desert/ice/hell families
-        // before the band runs, so their extras fire even with no caller
-        // main. A7-20: the family main is now drawn before the band, so the
-        // family probes below stand in for the num10 gate exactly. A
-        // family-less natural chest enters no inner arm (the probes are the
-        // gate); a preset-main chest (water/sky/pyramid) enters exactly the
-        // arms whose probes read true, as the C# admits it through
-        // `num10 > 0`.
-        if ctx.ice {
-            // `flag2` `:36809-36813`.
-            if next(rng, 5) == 0 {
-                rows.push(Row::plain(3199));
-            }
-        }
-        if ctx.mahogany || ctx.desert {
-            // `flag3` `:36814-36823`. The vanilla's flag3 family is the
-            // underground-desert cave chests and the 467-style-10 mahogany
-            // pair; the port's `desert` (hardened-sand shell) and `mahogany`
-            // (wood walls) probes carry the two halves. The `Pyramid`
-            // structure's chest is NOT a flag3 chest (the caller pre-sets its
-            // main), so the pyramid probe stays out of this arm.
-            if next(rng, 7) == 0 {
-                rows.push(Row::plain(4346));
-            }
-            if next(rng, 15) == 0 {
-                rows.push(Row::plain(4066));
-            }
-        }
-        if ctx.jungle {
-            // `flag4` `:36824-36844`: the once-per-world living-wood wands
-            // (`GenVars.gennedLivingMahoganyWands` — the sweep's state, the
-            // vanilla fairness flag) then the two 1/10 rows.
-            if !*genned_wands || next(rng, 5) == 0 {
-                *genned_wands = true;
-                rows.push(Row::plain(3360));
-                rows.push(Row::plain(3361));
-            }
-            if next(rng, 10) == 0 {
-                rows.push(Row::plain(4426));
-            }
-            if next(rng, 10) == 0 {
-                rows.push(Row::plain(5525));
-            }
-        }
-    }
+    rows.extend(extra_rows);
     // The `:37384-37470` / `:37471-37532` tails (the style rows and the
     // flag13 tablet pair) live in `stock_band` — it is the single port of
     // both kinds' blocks and already gates the 21-only arms on `chest_kind`
@@ -2459,22 +2462,34 @@ mod tests {
         assert_eq!(plain_hits, 0, "a cloud-wall neighbour alone is not flag12");
     }
 
-    /// The probe split: the pyramid's own sandstone walls (187) read the
-    /// `Pyramid` family, the underground desert's hardened-sand shell (216)
-    /// reads the `flag3` desert family — the vanilla's two separate arms
-    /// (`:27853` the caller main / `:36023` the `IsUndergroundDesert` arm).
+    /// The probe split: the C#'s `IsUndergroundDesert` (`:35774`) accepts wall
+    /// **187 or 216**, so the sandstone shell reads as desert; the `Pyramid`
+    /// arm's own chamber is the sandstone-brick wall 34, and the shape-level
+    /// 187 probe rides the same wall. Wall 187 therefore fires BOTH probes
+    /// (purely positional — the loot is main-based, so a pyramid chest's
+    /// preset Pharaoh main keeps it out of the desert family), wall 216 is
+    /// desert only, wall 34 is pyramid only.
     #[test]
     fn the_pyramid_and_desert_probes_read_their_own_walls() {
-        let mut w = rig();
-        for dx in -2i32..=0 {
-            for dy in -2i32..=0 {
-                let i = w.index(120 + dx, 197 + dy);
-                w.tiles[i].wall = 187; // the pyramid's sandstone
+        let ctx_of = |wall: u16| {
+            let mut w = rig();
+            for dx in -2i32..=0 {
+                for dy in -2i32..=0 {
+                    let i = w.index(120 + dx, 197 + dy);
+                    w.tiles[i].wall = wall;
+                }
             }
-        }
-        let ctx = tr_core::worldgen::chest_stock::context_at(&w, 120, 198);
-        assert!(ctx.pyramid, "the sandstone reads the pyramid family");
-        assert!(!ctx.desert, "and not the desert one");
+            tr_core::worldgen::chest_stock::context_at(&w, 120, 198)
+        };
+        let sand = ctx_of(187); // the pyramid's sandstone AND the desert shell
+        assert!(sand.pyramid, "wall 187 reads the pyramid family");
+        assert!(sand.desert, "wall 187 also reads the desert family (`:35774`)");
+        let hardened = ctx_of(216); // the underground desert's hardened sand
+        assert!(hardened.desert, "wall 216 reads the desert family");
+        assert!(!hardened.pyramid, "wall 216 is not the pyramid family");
+        let chamber = ctx_of(34); // the Pyramid chamber's SandstoneBrick
+        assert!(chamber.pyramid, "wall 34 reads the pyramid family");
+        assert!(!chamber.desert, "wall 34 is not the desert family");
     }
 
     /// `Pyramid`'s chest main (`:27853-27873`): the double-roll, so the
@@ -3408,5 +3423,214 @@ mod tests {
             })
             .count();
         assert!(main_hits > 0, "the 832-main tree chest rolls the flag6 extras");
+    }
+
+    // --- W5-chest-order: the RNG-order / flag-placement witnesses ----------
+
+    /// W5-chest-order: the C# draws the deep arm's flag2 `Next(5)` (`:36810`)
+    /// BEFORE the band's common rows (`:36995+`); the old port drew the
+    /// flag2/3/4 extras AFTER `stock_band`. A deep preset main of 997
+    /// (non-prefixable → no main draws) over an ice floor must therefore open
+    /// with `Next(5)`, then the common `Next(3)` — the recorded first two
+    /// upper bounds pin the order.
+    #[test]
+    fn w5_chest_order_the_deep_family_extras_precede_the_band_rows() {
+        struct Rec {
+            log: Vec<i32>,
+            s: u64,
+        }
+        impl tr_core::worldgen::chest_stock::WorldGenRand for Rec {
+            fn next(&mut self, max: i32) -> i32 {
+                self.log.push(max);
+                self.s = self
+                    .s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                if max <= 0 {
+                    0
+                } else {
+                    ((self.s >> 33) as i32) % max
+                }
+            }
+            fn range(&mut self, lo: i32, hi: i32) -> i32 {
+                self.next(hi - lo) + lo
+            }
+        }
+        let mut w = deep_rig();
+        // The ice floor cell the `:36064` probe reads (the chest would be at
+        // `(99, 338)` in the real site; the shim only reads `(100, 340)`).
+        let i = w.index(100, 340);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 147,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let mut stock = ChestStock::new(42, false);
+        let mut rng = Rec { log: Vec::new(), s: 0x1234 };
+        let ctx = tr_core::worldgen::chest_stock::context_at(&w, 100, 340);
+        let ev = tr_core::worldgen::chest_stock::ChestSiteEvent {
+            x: 100,
+            y: 340,
+            chest_style: 0,
+            chest_tile_type: 21,
+            main_item: 997,
+            not_near_other_chests: false,
+            hell: false,
+            ctx,
+            band: tr_core::worldgen::chest_stock::band_for(
+                340,
+                w.world_surface,
+                w.rock_layer,
+                w.height,
+            ),
+            world_surface: w.world_surface,
+            rock_layer: w.rock_layer,
+            height: w.height,
+            lava_line: w.lava_line,
+            silver_is_tungsten: false,
+            ore_tiers: w.ore_tiers,
+        };
+        let rows = stock.stock(&ev, &mut rng);
+        assert_eq!(rows[0].kind, 997, "the preset main leads slot 0");
+        assert_eq!(
+            rng.log.first().copied(),
+            Some(5),
+            "the flag2 Next(5) is the FIRST draw (before the band): {:?}",
+            &rng.log[..rng.log.len().min(6)]
+        );
+        assert_eq!(
+            rng.log.get(1).copied(),
+            Some(3),
+            "then the band's common Next(3): {:?}",
+            &rng.log[..rng.log.len().min(6)]
+        );
+    }
+
+    /// W5-chest-order: the flag2/flag3/flag4 extras live in the DEEP arm only
+    /// (`:36803-36844`). The old `band != Surface && band != Deepest` gate
+    /// wrongly admitted Mid and drew them there. A Mid-band ice chest stocks
+    /// its ice main but never produces the flag2 3199.
+    #[test]
+    fn w5_chest_order_the_mid_band_draws_no_deep_family_extras() {
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 200.0;
+        w.rock_layer = 400.0; // y=300 is the Mid band
+        w.seed = 42;
+        for x in 0..200 {
+            for y in 300..303 {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::tile::Tile {
+                    kind: 1,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        let i = w.index(100, 300);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 147, // the ice floor probe
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let any_3199 = (1u64..300).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            stock_chest_at(&mut stock, &w, 100, 300, false, 0, 21, 0, &mut rng)
+                .iter()
+                .any(|r| r.kind == 3199)
+        });
+        assert!(
+            !any_3199,
+            "the mid band takes no flag2 3199 (the deep extras are Deep-only)"
+        );
+        let ice_main = (1u64..40).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            let rows = stock_chest_at(&mut stock, &w, 100, 300, false, 0, 21, 0, &mut rng);
+            matches!(
+                rows[0].kind,
+                670 | 724 | 950 | 1319 | 987 | 1579 | 6153 | 997
+            )
+        });
+        assert!(ice_main, "the ice family main still stocks in the mid band");
+    }
+
+    /// W5-chest-order: `flag8` (`:36115-36125`) is `chestStyle == 4` OR a
+    /// no-main chest below `maxTilesY - 205` — NOT the depth alone. A
+    /// preset-main chest in the deepest band is not flag8 and draws none of
+    /// the hell extras (`:37169-37189`); a mainless hell chest does.
+    #[test]
+    fn w5_chest_order_flag8_gates_the_hell_extras_on_the_family_not_depth() {
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 100.0;
+        w.rock_layer = 200.0;
+        w.seed = 42;
+        w.lava_line = 300;
+        for x in 0..200 {
+            for y in 500..503 {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::tile::Tile {
+                    kind: 1,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        let hull: &[u16] = &[5010, 4443, 4737, 4551];
+        // A preset water main in the deepest band (y=500 > height-250=350):
+        // flag8 false → no hell extras on ANY stream.
+        let preset_any = (1u64..200).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            stock_chest_at(&mut stock, &w, 100, 500, true, 17, 21, 863, &mut rng)
+                .iter()
+                .any(|r| hull.contains(&r.kind))
+        });
+        assert!(!preset_any, "a preset-main deepest chest is not flag8");
+        // A mainless hell chest IS flag8: the extras fire on some stream.
+        let mainless = (1u64..400).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            stock_chest_at(&mut stock, &w, 100, 500, true, 0, 21, 0, &mut rng)
+                .iter()
+                .any(|r| hull.contains(&r.kind))
+        });
+        assert!(mainless, "the mainless hell chest rolls the flag8 extras");
+    }
+
+    /// W5-chest-order: the deepest band's torch/glowstick stack is
+    /// `Next(15) + 15` = 15..29 (`:37360`), not the deep band's
+    /// `Next(15, 31)` = 15..30. The old `ranged(15, 31)` could emit 30.
+    #[test]
+    fn w5_chest_order_the_deepest_torch_stack_is_15_to_29() {
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 100.0;
+        w.rock_layer = 200.0;
+        w.seed = 42;
+        for x in 0..200 {
+            for y in 500..503 {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::tile::Tile {
+                    kind: 1,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        let mut samples = 0u32;
+        for seed in 1u64..600 {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            let rows = stock_chest_at(&mut stock, &w, 100, 500, true, 0, 21, 0, &mut rng);
+            for r in rows.iter().filter(|r| r.kind == 8 || r.kind == 282) {
+                assert!(
+                    (15..=29).contains(&r.stack),
+                    "seed {seed}: the deepest torch stack {} escaped 15..29",
+                    r.stack
+                );
+                samples += 1;
+            }
+        }
+        assert!(samples > 0, "the deepest torch row fired on some stream");
     }
 }

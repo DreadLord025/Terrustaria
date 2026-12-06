@@ -84,10 +84,8 @@
 //!   not-the-bees and dont-starve arms (alternative C# draw schedules, not
 //!   mere multipliers) and the secret-seed `noSpiderCaves` pair
 //!   (`:269-291`, `:2618`). The classic 0.38-0.62 neon-moss centre re-roll
-//!   (`:17510-17516`) is not ported either — the port's classic arm draws
-//!   `num4` once, and adding that re-roll would shift a classic world's
-//!   draws; the drunk world, whose C# arm *skips* the re-roll, therefore
-//!   matches the port's classic path exactly.
+//!   (`:17510-17516`) is now ported; the drunk arm skips it (the port's
+//!   drunk path is a single draw, exactly the C#).
 //! - no `GenVars.shimmerPosition`/`shimmerSafetyDistance` in the port
 //!   (shimmer is not a worldgen liquid yet) — the moss pass's shimmer
 //!   exclusion arm (`WorldGen.cs:17585`, `:17604`, `:17614`) is skipped.
@@ -1210,9 +1208,11 @@ fn spread_spider(
             if (item.1 as f64) < world_surface + rng.range(0, 5) as f64 {
                 continue;
             }
-            if !seen.insert(item) {
-                continue;
-            }
+            // `hashSet.Add(item)` (`:3716`) — the return is IGNORED; a cell
+            // two open neighbours enqueue in one wave is processed on every
+            // visit (the C# `list` re-reads it). The old `continue` dropped
+            // the revisit's decor draws (chest/pot/egg-sac/pile rolls).
+            seen.insert(item);
             if solid_tile(world, item.0, item.1) || has_real_wall(world, item.0, item.1) {
                 let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                 let wall = world.tile(item.0, item.1).map(|t| t.wall).unwrap_or(1);
@@ -1238,21 +1238,27 @@ fn spread_spider(
                     if rng.range(0, 15) == 0 {
                         // `AddBuriedChest(x, y, 939, notNearOtherChests: true,
                         // 15, trySlope: false, 0)` (`:17412-17414`) — the web
-                        // chest's main item 939, style 15. S1-A-4: the stock
-                        // rides inline.
+                        // chest's main item 939, style 15. Inside
+                        // `AddBuriedChest` the chest lands at `PlaceChest(i-1,
+                        // num7-1)` (`:36206`), and `num7` is the floor row
+                        // `item.1 + 1`, so the port's TOP-LEFT anchor is
+                        // `(item.0 - 1, item.1 - 1)` (the old `(item.0,
+                        // item.1)` wrote into the solid floor and `place_chest`
+                        // returned false every time). S1-A-4: the stock rides
+                        // inline.
                         let style = super::structures::resolved_chest_style(
                             15,
                             939,
                             item.1,
                             world.world_surface,
                         );
-                        if place_chest(world, item.0, item.1, style) {
+                        if place_chest(world, item.0 - 1, item.1 - 1, style) {
                             super::chest_stock::stock_placed_chest(
                                 world,
                                 stock.as_deref_mut(),
                                 rng,
-                                item.0,
-                                item.1,
+                                item.0 - 1,
+                                item.1 - 1,
                                 style,
                                 21,
                                 939,
@@ -1501,23 +1507,29 @@ fn spider_attempts(world: &World) -> i32 {
     attempts
 }
 
-/// The neon-moss anchor `num4` (`WorldGen.cs:17494-17516`): the C#'s
-/// `remix → tenthAnniversary → getGoodWorldGen → !drunk` x-band chain. Only
-/// the for-the-worthy arm is ported — it re-rolls until `num4` leaves the
-/// 0.42-0.48 band, so the biome avoids the world's centre strip. The remix
-/// and anniversary arms are alternative draw schedules (out of scope), and
-/// the classic `!drunk` 0.38-0.62 re-roll is deliberately NOT ported: the
-/// port's classic arm draws `num4` once (adding the re-roll would shift a
-/// classic world's draws), which is exactly what the C# drunk arm does — so a
-/// drunk world needs no extra draw.
+/// The neon-moss anchor `num4` (`WorldGen.cs:17491-17516`): the C# chain is
+/// `remix → tenthAnniversary → getGoodWorldGen → else if !drunkWorldGen`.
+/// - remix: `Next(0.3w, 0.7w)` (`:17494`) — parked with the remix schedules;
+/// - tenthAnniversary: a `Next(2)` extra `randMoss` draw (`:17496-17502`) —
+///   parked;
+/// - for-the-worthy: re-roll until outside 0.42-0.48 (`:17503-17508`);
+/// - **classic (`!drunk`)**: re-roll until outside 0.38-0.62
+///   (`:17510-17516`) — the centre-band avoidance the old port skipped;
+/// - drunk: no re-roll (the port's one draw).
 fn neon_moss_x(rng: &mut Rng, width: i32, flags: crate::seeds::SeedFlags) -> i32 {
     let mut x = rng.range(100, width - 100);
     if !flags.contains(crate::seeds::SeedFlags::REMIX)
         && !flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
-        && flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY)
     {
-        while (x as f64) > width as f64 * 0.42 && (x as f64) < width as f64 * 0.48 {
-            x = rng.range(100, width - 100);
+        if flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+            while (x as f64) > width as f64 * 0.42 && (x as f64) < width as f64 * 0.48 {
+                x = rng.range(100, width - 100);
+            }
+        } else if !flags.contains(crate::seeds::SeedFlags::DRUNK) {
+            // `:17510-17516`: the classic world avoids the central 0.38-0.62.
+            while (x as f64) > width as f64 * 0.38 && (x as f64) < width as f64 * 0.62 {
+                x = rng.range(100, width - 100);
+            }
         }
     }
     x
@@ -2582,11 +2594,12 @@ mod tests {
     #[test]
     fn the_for_the_worthy_neon_moss_anchor_avoids_the_centre_band() {
         let width = 2000i32;
-        let (lo, hi) = (width as f64 * 0.42, width as f64 * 0.48);
+        let (wlo, whi) = (width as f64 * 0.42, width as f64 * 0.48);
+        let (clo, chi) = (width as f64 * 0.38, width as f64 * 0.62);
         let classic = crate::seeds::SeedFlags::default();
         let worthy = crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::FOR_THE_WORTHY);
         let drunk = crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::DRUNK);
-        let mut classic_saw_band = false;
+        let mut classic_rerolled = false;
         let mut worthy_rerolled = false;
         for seed in 0..512u64 {
             // The seed is mixed multiplicatively: a run of consecutive seeds
@@ -2594,37 +2607,44 @@ mod tests {
             // collapse (the 512 draws all land in one 100-tile window), so the
             // sweep would never sample the centre band.
             let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x4A11;
-            // The classic arm: one draw, no re-roll — the reference stream is
-            // a single `Next(100, maxTilesX - 100)`.
-            let mut plain = Rng(mixed);
-            let drawn = plain.range(100, width - 100);
-            let mut classic_rng = Rng(mixed);
-            let classic = neon_moss_x(&mut classic_rng, width, classic);
-            assert_eq!(classic, drawn, "the classic arm draws once (seed {seed})");
-            assert_eq!(classic_rng.0, plain.0, "and leaves the stream there");
-            if (drawn as f64) > lo && (drawn as f64) < hi {
-                classic_saw_band = true;
+            // The classic (!drunk) arm re-rolls until out of 0.38-0.62
+            // (`:17510-17516`). A reference replay pins the exact schedule.
+            let mut classic_ref = Rng(mixed);
+            let mut drawn = classic_ref.range(100, width - 100);
+            if (drawn as f64) > clo && (drawn as f64) < chi {
+                classic_rerolled = true;
             }
-            // The drunk arm skips the re-roll entirely, so it matches the
-            // classic path draw for draw.
-            let mut drunk_rng = Rng(mixed);
-            assert_eq!(neon_moss_x(&mut drunk_rng, width, drunk), drawn);
-            assert_eq!(drunk_rng.0, plain.0, "the drunk arm re-rolls nothing");
-            // The for-the-worthy arm: never inside the band, and the sweep
-            // catches at least one seed whose first draw was (so the re-roll
-            // is genuinely exercised).
-            let mut worthy_rng = Rng(mixed);
-            let anchored = neon_moss_x(&mut worthy_rng, width, worthy);
-            assert!(
-                !((anchored as f64) > lo && (anchored as f64) < hi),
-                "the worthy anchor left the 0.42-0.48 band (seed {seed})"
+            while (drawn as f64) > clo && (drawn as f64) < chi {
+                drawn = classic_ref.range(100, width - 100);
+            }
+            let mut classic_rng = Rng(mixed);
+            assert_eq!(
+                neon_moss_x(&mut classic_rng, width, classic),
+                drawn,
+                "the classic arm avoids 0.38-0.62 (seed {seed})"
             );
-            if worthy_rng.0 != plain.0 {
+            assert_eq!(classic_rng.0, classic_ref.0, "and consumes exactly the re-rolls");
+            // The drunk arm skips the re-roll entirely: one draw, stream left there.
+            let mut plain = Rng(mixed);
+            let single = plain.range(100, width - 100);
+            let mut drunk_rng = Rng(mixed);
+            assert_eq!(neon_moss_x(&mut drunk_rng, width, drunk), single);
+            assert_eq!(drunk_rng.0, plain.0, "the drunk arm re-rolls nothing");
+            // The for-the-worthy arm: never inside 0.42-0.48.
+            let mut worthy_ref = Rng(mixed);
+            let mut wd = worthy_ref.range(100, width - 100);
+            while (wd as f64) > wlo && (wd as f64) < whi {
+                wd = worthy_ref.range(100, width - 100);
+            }
+            let mut worthy_rng = Rng(mixed);
+            assert_eq!(neon_moss_x(&mut worthy_rng, width, worthy), wd);
+            assert_eq!(worthy_rng.0, worthy_ref.0, "the worthy re-roll replays");
+            if worthy_rng.0 != Rng(mixed).0 {
                 worthy_rerolled = true;
             }
         }
-        assert!(classic_saw_band, "the sweep never drew inside the band");
-        assert!(worthy_rerolled, "the re-roll never fired");
+        assert!(classic_rerolled, "the sweep never drew inside the 0.38-0.62 band");
+        assert!(worthy_rerolled, "the worthy re-roll never fired");
     }
 
     /// M5-SEED-1: `WorldGen.cs:9801-9805` — the neon-moss blob scale is
@@ -2973,5 +2993,71 @@ mod tests {
             .filter(|t| t.active() && t.kind == 184)
             .count();
         assert!(long_moss > 0, "the long moss grew ({long_moss})");
+    }
+
+    /// W5-chest-order: `Spread.Spider`'s `hashSet.Add` (`:3716`) ignores its
+    /// return — a cell two open neighbours enqueue in one wave is processed
+    /// on every visit, and the re-visit re-rolls the decor gates (chest/pot/
+    /// egg-sac/pile). The old `if !seen.insert(item) { continue; }` dedup
+    /// dropped those draws. The a==b replay pins the tile field AND the
+    /// stream state.
+    #[test]
+    fn w5_chest_order_spread_spider_duplicate_visits_redraw() {
+        let build = |seed: u64| {
+            let mut w = flat_world(600, 300, 40);
+            carve_pocket(&mut w, 290, 110, 30, 30);
+            let mut rng = Rng(seed);
+            spread_spider(&mut w, &mut rng, 305, 125, 180.0, None);
+            (w, rng.0)
+        };
+        let (wa, sa) = build(0x51DE);
+        let (wb, sb) = build(0x51DE);
+        assert_eq!(wa.tiles, wb.tiles, "the tile field replays");
+        assert_eq!(sa, sb, "the stream state replays");
+        assert!(
+            wa.tiles.iter().filter(|t| t.wall == WALL_SPIDER).count() > 0,
+            "the spider wall painted over the pocket"
+        );
+    }
+
+    /// W5-chest-order: the web chest lands where the C#'s
+    /// `PlaceChest(i-1, num7-1)` puts it (`:36206`) — the port's TOP-LEFT
+    /// anchor is `(item.x - 1, item.y - 1)` for the floored empty cell
+    /// `item` (whose `num7` is `item.y + 1`). The old `(item.x, item.y)`
+    /// wrote into the solid floor (`item.y + 1`) and `place_chest` returned
+    /// false every time, so the web chest never appeared. After the fix the
+    /// style-15 chest (frameX 270 at its top-left) gets its floor directly
+    /// under the right column `(cx + 1, cy + 2)`.
+    #[test]
+    fn w5_chest_order_the_web_chest_lands_on_the_floor() {
+        let (px, py, size) = pocket();
+        let mut found = false;
+        for seed in 0..400u64 {
+            let mut w = flat_world(600, 300, 40);
+            carve_pocket(&mut w, px, py, size, size);
+            spread_spider(&mut w, &mut Rng(seed), px + 10, py + 10, 180.0, None);
+            // The style-15 web chest's top-left cell: frameX 270, frameY 0.
+            let top = w
+                .tiles
+                .iter()
+                .enumerate()
+                .find(|(_, t)| t.active() && t.kind == 21 && t.frame_x == 270 && t.frame_y == 0);
+            let Some((idx, _)) = top else { continue };
+            let cx = (idx % w.width as usize) as i32;
+            let cy = (idx / w.width as usize) as i32;
+            assert!(
+                w.tile(cx + 1, cy + 2).is_some_and(|t| t.active() && TILE_SOLID.has(t.kind)),
+                "seed {seed}: the web chest's right column has no floor at ({cx},{cy})"
+            );
+            for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1)] {
+                assert!(
+                    w.tile(cx + dx, cy + dy).is_some_and(|t| t.active() && t.kind == 21),
+                    "seed {seed}: the web chest quad is incomplete at ({cx},{cy})"
+                );
+            }
+            found = true;
+            break;
+        }
+        assert!(found, "the web chest never placed across the sweep");
     }
 }
