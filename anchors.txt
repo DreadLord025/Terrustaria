@@ -3418,3 +3418,7 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/net.rs|tr_core::tileobject::frame_important(self.kind)|F1-net - the 10/20 frameX/frameY pair keys on the tileobject table, never a wire bit (NetMessage.cs:2078/:2305, MessageBuffer.cs:1397)
+crates/tr-app/src/net.rs|if self.active && self.paint != 0|F4-net - the 10 block colour is written only inside active and the wall colour only inside wall != 0 (NetMessage.cs:2089-2106)
+crates/tr-app/src/chat.rs|pub fn outgoing_command|F2-chat - the client parses the prefix and ships the real ChatCommandAttribute name (Say/Party), not ""
+crates/tr-app/src/app/netmodules.rs|let ChatMessage { command, text }|F2/F3-net - the host dispatches by command name and relays the bare text; the client prepends [n:name] for author < 255

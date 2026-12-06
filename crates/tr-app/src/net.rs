@@ -546,7 +546,6 @@ pub mod id {
     pub const NPC_STRIKE_ACK: u8 = 162;
     // ---- W4-c27: the entity-state ids (apply/relay arms land with them) ----
     pub const SET_TIME: u8 = 18; // MessageID.cs:45 / NetMessage.cs:531-536 / MessageBuffer.cs:1290-1298
-    pub const SYNC_PLAYER_ZONE: u8 = 36; // MessageID.cs:83 / NetMessage.cs:933-944 / MessageBuffer.cs:2178-2202
     pub const ITEM_ANIM: u8 = 41; // MessageID.cs:93 ItemRotationAndAnimation / NetMessage.cs:956-960 / MessageBuffer.cs:2271-2289
     pub const MANA_EFFECT: u8 = 43; // MessageID.cs:97 / NetMessage.cs:966-969 / MessageBuffer.cs:2307-2324
     pub const ADD_PLAYER_BUFF_PVP: u8 = 55; // MessageID.cs:123 / NetMessage.cs:1041-1045 / MessageBuffer.cs:2594-2611
@@ -7627,7 +7626,10 @@ impl TileRecord {
         b
     }
 
-    /// `b3` — actuator, colors, wire4, the wall high byte and shimmer.
+    /// `b3` — actuator, colours, wire4, the wall high byte and shimmer. The
+    /// colour bits are only set where the C# emits them: the block colour
+    /// inside the `active` arm and the wall colour inside the `wall != 0`
+    /// arm (`NetMessage.cs:2089-2106`, F4).
     fn flags_b3(&self) -> u8 {
         let mut b = 0u8;
         if self.actuator {
@@ -7636,10 +7638,10 @@ impl TileRecord {
         if self.inactive {
             b |= 0x04;
         }
-        if self.paint != 0 {
+        if self.active && self.paint != 0 {
             b |= 0x08;
         }
-        if self.wall_paint != 0 {
+        if self.wall != 0 && self.wall_paint != 0 {
             b |= 0x10;
         }
         if self.wires & 8 != 0 {
@@ -7654,15 +7656,12 @@ impl TileRecord {
         b
     }
 
-    /// `b4` — the invisible/fullbright quad. Bit 0 is unused by the C# and
-    /// carries the port's `frame_important` flag (the C# reads its global
-    /// `Main.tileFrameImportant[]` table; the port's table is per-world and
-    /// the reader thread has no world — deviation in `docs/ANALYSIS.md`).
+    /// `b4` — the invisible/fullbright quad (`NetMessage.cs:2153-2168`). The
+    /// C# leaves bit 0 unused; the `frameX/frameY` pair is gated by the
+    /// global `Main.tileFrameImportant[]` table (`NetMessage.cs:2078` /
+    /// `MessageBuffer.cs:1397`), so nothing rides here for it (F1).
     fn flags_b4(&self) -> u8 {
         let mut b = 0u8;
-        if self.frame_important {
-            b |= 0x01;
-        }
         if self.invisible_block {
             b |= 0x02;
         }
@@ -7714,17 +7713,21 @@ impl TileRecord {
         if b3 & 0x01 != 0 {
             out.push(b4);
         }
+        // `Main.tileFrameImportant[type]` is the static boot table
+        // (`NetMessage.cs:2078`): the pair's presence is never a wire flag.
+        let frame_important = tr_core::tileobject::frame_important(self.kind);
         if self.active {
             out.push((self.kind & 0xFF) as u8);
             if self.kind > 255 {
                 out.push((self.kind >> 8) as u8);
             }
-            if self.frame_important {
+            if frame_important {
                 out.extend_from_slice(&self.frame_x.to_le_bytes());
                 out.extend_from_slice(&self.frame_y.to_le_bytes());
             }
         }
-        if self.paint != 0 {
+        // `NetMessage.cs:2089-2094`: the colour rides inside `active`.
+        if self.active && self.paint != 0 {
             out.push(self.paint);
         }
         if self.wall != 0 {
@@ -7732,7 +7735,8 @@ impl TileRecord {
             // colour; the C# has no wall-frame byte on the wire (L7-4).
             out.push((self.wall & 0xFF) as u8);
         }
-        if self.wall_paint != 0 {
+        // `NetMessage.cs:2101-2106`: the wall colour rides inside `wall != 0`.
+        if self.wall != 0 && self.wall_paint != 0 {
             out.push(self.wall_paint);
         }
         if self.liquid != 0 {
@@ -7940,12 +7944,10 @@ fn read_record(b: &mut NetReader) -> Option<(TileRecord, u8)> {
     let b2 = if b0 & 0x01 != 0 { b.u8()? } else { 0 };
     let b3 = if b2 & 0x01 != 0 { b.u8()? } else { 0 };
     let b4 = if b3 & 0x01 != 0 { b.u8()? } else { 0 };
-    // The frame pair's presence must be known before the payload is read.
-    let frame_important = b4 & 0x01 != 0;
     let mut rec = TileRecord {
         active: b0 & 0x02 != 0,
         kind: 0,
-        frame_important,
+        frame_important: false,
         frame_x: 0,
         frame_y: 0,
         wall: 0,
@@ -7969,12 +7971,15 @@ fn read_record(b: &mut NetReader) -> Option<(TileRecord, u8)> {
         if b0 & 0x20 != 0 {
             rec.kind |= (b.u8()? as u16) << 8;
         }
+        // `MessageBuffer.cs:1397` / `NetMessage.cs:2305`: the frame pair is
+        // gated by the global table, never by a flag bit (F1).
+        rec.frame_important = tr_core::tileobject::frame_important(rec.kind);
         if rec.frame_important {
             rec.frame_x = b.i16()?;
             rec.frame_y = b.i16()?;
         }
     }
-    if b3 & 0x08 != 0 {
+    if rec.active && b3 & 0x08 != 0 {
         rec.paint = b.u8()?;
     }
     if b0 & 0x04 != 0 {
@@ -7982,7 +7987,7 @@ fn read_record(b: &mut NetReader) -> Option<(TileRecord, u8)> {
         // there is no wall-frame byte (L7-4).
         rec.wall = b.u8()? as u16;
     }
-    if b3 & 0x10 != 0 {
+    if rec.wall != 0 && b3 & 0x10 != 0 {
         rec.wall_paint = b.u8()?;
     }
     if b0 & 0x18 != 0 {
@@ -8126,10 +8131,10 @@ impl SectionRange {
             if r.wires & 4 != 0 {
                 f2 |= 0x02;
             }
-            if r.paint != 0 {
+            if r.active && r.paint != 0 {
                 f2 |= 0x04;
             }
-            if r.wall_paint != 0 {
+            if r.wall != 0 && r.wall_paint != 0 {
                 f2 |= 0x08;
             }
             f2 |= (r.slope & 0x07) << 4;
@@ -8137,10 +8142,6 @@ impl SectionRange {
                 f2 |= 0x80;
             }
             let mut f3 = 0u8;
-            if r.frame_important {
-                // Port extension: the C# reads its global frame table here.
-                f3 |= 0x10;
-            }
             if r.fullbright_block {
                 f3 |= 0x01;
             }
@@ -8165,7 +8166,9 @@ impl SectionRange {
             }
             if r.active {
                 w = w.u16(r.kind);
-                if r.frame_important {
+                // `NetMessage.cs:627`: the frame pair keys on the global
+                // `Main.tileFrameImportant[]` table, never a wire bit (F1).
+                if tr_core::tileobject::frame_important(r.kind) {
                     w = w.i16(r.frame_x).i16(r.frame_y);
                 }
             }
@@ -8195,7 +8198,7 @@ impl SectionRange {
             let mut rec = TileRecord {
                 active: f1 & 0x01 != 0,
                 kind: 0,
-                frame_important: f3 & 0x10 != 0,
+                frame_important: false,
                 frame_x: 0,
                 frame_y: 0,
                 wall: 0,
@@ -8222,6 +8225,8 @@ impl SectionRange {
             }
             if rec.active {
                 rec.kind = r.u16()?;
+                // `MessageBuffer.cs:1397`: the pair keys on the global table.
+                rec.frame_important = tr_core::tileobject::frame_important(rec.kind);
                 if rec.frame_important {
                     rec.frame_x = r.i16()?;
                     rec.frame_y = r.i16()?;
@@ -9658,6 +9663,107 @@ mod tests {
         assert_eq!(back.liquid, 100);
         assert_eq!(back.liquid_kind, 1);
         assert_eq!(back.wall_frame, 0, "the C# never sends wall_frame");
+    }
+
+    /// F1: the `frameX/frameY` pair keys on the global `Main.tileFrameImportant[]`
+    /// table (`NetMessage.cs:2078`/`:2305`, `MessageBuffer.cs:1397`), never on a
+    /// flag bit. A record whose port-side `frame_important` bool is false (like
+    /// the C# writer, which never sets a bit for it) still carries the pair when
+    /// the kind is table-important, and the reader recovers it by kind.
+    #[test]
+    fn tile_record_frame_pair_keys_on_the_global_table() {
+        let kind = (0..tr_core::tiledata::TILE_COUNT)
+            .find(|&k| k < 256 && tr_core::tileobject::frame_important(k as u16))
+            .expect("the generated table has frame-important kinds below 256") as u16;
+        let rec = TileRecord {
+            active: true,
+            kind,
+            // The C# writer never encodes this as a bit; leave it false.
+            frame_important: false,
+            frame_x: 54,
+            frame_y: 36,
+            ..blank_tile_record()
+        };
+        let mut out = Vec::new();
+        rec.write_into(&mut out, 0);
+        // b + kind + frameX + frameY — no extra fourth flag byte (the F1 bit
+        // is gone), even though the kind is frame-important.
+        assert_eq!(out.len(), 6, "no frame-important bit, no extra flag byte");
+        let back = read_record(&mut NetReader::new(&out))
+            .expect("tile record")
+            .0;
+        assert!(back.frame_important, "the reader derives it from the table");
+        assert_eq!(back.frame_x, 54);
+        assert_eq!(back.frame_y, 36);
+    }
+
+    /// F4: the paint byte is only written inside the `active` arm and the
+    /// wall-paint byte only inside `wall != 0` (`NetMessage.cs:2089-2106`) —
+    /// otherwise the peer never reads the stray byte and the rest of the
+    /// section shifts.
+    #[test]
+    fn tile_record_drops_paint_outside_the_csharp_gates() {
+        // Block colour on an inactive tile: the C# cannot send it.
+        let mut out = Vec::new();
+        let stray = TileRecord {
+            paint: 13,
+            wall_paint: 7,
+            ..blank_tile_record()
+        };
+        stray.write_into(&mut out, 0);
+        assert_eq!(out.len(), 1, "only the empty flag byte");
+        let (back, _) = read_record(&mut NetReader::new(&out)).expect("tile record");
+        assert_eq!(back.paint, 0);
+        assert_eq!(back.wall_paint, 0);
+
+        // Wall colour without a wall: not emitted either.
+        let plain_kind = (0..tr_core::tiledata::TILE_COUNT)
+            .find(|&k| k < 256 && !tr_core::tileobject::frame_important(k as u16))
+            .expect("a non-important kind") as u16;
+        let mut out2 = Vec::new();
+        let stray2 = TileRecord {
+            active: true,
+            kind: plain_kind,
+            wall: 0,
+            wall_paint: 7,
+            ..blank_tile_record()
+        };
+        stray2.write_into(&mut out2, 0);
+        assert_eq!(out2.len(), 2, "b + kind only — no wall-colour byte");
+        let (back2, _) = read_record(&mut NetReader::new(&out2)).expect("tile record");
+        assert_eq!(back2.wall, 0);
+        assert_eq!(back2.wall_paint, 0);
+    }
+
+    /// F1 (`20`): the square's frame pair keys on the same global table and
+    /// the writer no longer spends third-flag-byte bit 4 on it.
+    #[test]
+    fn section_range_frame_pair_keys_on_the_global_table() {
+        let kind = (0..tr_core::tiledata::TILE_COUNT)
+            .find(|&k| k < 256 && tr_core::tileobject::frame_important(k as u16))
+            .expect("a frame-important kind") as u16;
+        let rec = TileRecord {
+            active: true,
+            kind,
+            frame_important: false,
+            frame_x: 54,
+            frame_y: 36,
+            ..blank_tile_record()
+        };
+        let range = SectionRange {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+            change_type: 0,
+            records: vec![rec],
+        };
+        let frame = range.frame();
+        let mut r = NetReader::new(&frame[3..]);
+        let back = SectionRange::decode_from(&mut r).expect("section");
+        assert!(back.records[0].frame_important);
+        assert_eq!(back.records[0].frame_x, 54);
+        assert_eq!(back.records[0].frame_y, 36);
     }
 
     /// L7-7: a non-literal `NetworkText`'s substitution list is consumed
