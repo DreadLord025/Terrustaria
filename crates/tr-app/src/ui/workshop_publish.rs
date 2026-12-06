@@ -388,6 +388,10 @@ pub(crate) fn draw_publish_packs(
     draw_chrome(r, lookups, &l, "UI.WorkshopSelectResourcePackToPublishMenuTitle", mouse);
     let btn = kit::publish_button_size(r, lookups);
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
+    // `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
+    // `UIElement.cs:222-237`): a straddling row clips at the list edge and
+    // never paints over the chrome title. K9-3.
+    r.push_clip(l.list);
     for (i, &store) in rows.iter().enumerate() {
         let row = publish_row(row_rect, i, 72.0, 72.0, btn, 0.0);
         // The viewport filter (`UIList.cs:59`'s OverflowHidden).
@@ -421,6 +425,7 @@ pub(crate) fn draw_publish_packs(
         // The Publish button (`:78-84`), its own hover state.
         kit::draw_publish_button(r, lookups, row.publish, hover && crate::ui::in_rect(mouse, row.publish));
     }
+    r.pop_clip();
     draw_list_scrollbar(r, lookups, &l, rows.len(), 82.0, state.scroll);
 }
 
@@ -575,6 +580,8 @@ pub(crate) fn draw_publish_worlds(
     let btn = kit::publish_button_size(r, lookups);
     let extra = size_plate_extra();
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
+    // The `UIList` scissor (`UIList.cs:54-60`, `UIElement.cs:222-237`). K9-3.
+    r.push_clip(l.list);
     for (i, entry) in state.worlds.iter().enumerate() {
         let row = publish_row(row_rect, i, 60.0, 58.0, btn, extra);
         if row.card[1] + row.card[3] <= l.list[1] || row.card[1] >= l.list[1] + l.list[3] {
@@ -610,6 +617,7 @@ pub(crate) fn draw_publish_worlds(
         draw_plate_text(r, lookups, row.plate2, &size_text, [1.0; 4]);
         kit::draw_publish_button(r, lookups, row.publish, hover && crate::ui::in_rect(mouse, row.publish));
     }
+    r.pop_clip();
     draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 82.0, state.scroll);
 }
 
@@ -766,6 +774,8 @@ pub(crate) fn draw_import_worlds(
     let plate_h = lookups.ui_inner_panel.map_or(27.0, |s| s.height as f32);
     let extra = size_plate_extra();
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
+    // The `UIList` scissor (`UIList.cs:54-60`, `UIElement.cs:222-237`). K9-3.
+    r.push_clip(l.list);
     for (i, entry) in state.worlds.iter().enumerate() {
         let row = import_row(row_rect, i, btn, badge, divider_h, plate_h, extra);
         if row.card[1] + row.card[3] <= l.list[1] || row.card[1] >= l.list[1] + l.list[3] {
@@ -825,6 +835,7 @@ pub(crate) fn draw_import_worlds(
         let created_text = crate::lang::text_args("UI.WorldCreatedFormat", &[created]);
         draw_import_plate_text(r, lookups, row.plate3, &created_text, [1.0; 4]);
     }
+    r.pop_clip();
     draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 96.0, state.scroll);
 }
 
