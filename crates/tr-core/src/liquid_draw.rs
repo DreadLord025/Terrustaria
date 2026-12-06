@@ -669,7 +669,10 @@ mod tests {
                 set_water(&mut w, x, y);
             }
         }
-        let out = build(&w, 2, 2, 8, 6);
+        // The area must be tall enough for pass 3 (`Height - 10`,
+        // `LiquidRenderer.cs:253`) to reach the surface row as a source:
+        // `y < y1 - 7`. A 5-row area leaves `h - 10 < 0` and no opacity.
+        let out = build(&w, 2, 2, 8, 13);
         let surface: Vec<_> = out.iter().filter(|d| d.y == 3 && d.visible).collect();
         assert!(!surface.is_empty());
         // The open-water middle tiles use the still surface frame ...
@@ -695,7 +698,10 @@ mod tests {
                 set_water(&mut w, x, y);
             }
         }
-        let out = build(&w, 2, 2, 8, 8);
+        // Area tall enough for pass 3 to reach row 6 as a source
+        // (`LiquidRenderer.cs:253`: processed rows are `rectangle.Height - 10`
+        // = `draw_h - 6`, so a source needs `y < y1 - 7`).
+        let out = build(&w, 2, 2, 8, 16);
         let mid = out
             .iter()
             .find(|d| d.x == 5 && d.y == 6 && d.visible)
@@ -861,15 +867,18 @@ mod tests {
                 w.tiles[i].flags |= crate::tile::FLAG_LIQUID_LAVA;
             }
         }
-        let plain = build(&w, 0, 2, 8, 5);
-        let (recs, bubbles) = build_with_bubbles(&w, 0, 2, 8, 5);
+        // Tall enough for pass 3 (`LiquidRenderer.cs:253`) to reach the lava
+        // rows as sources: a source needs `y < y1 - 7`.
+        let plain = build(&w, 0, 2, 8, 16);
+        let (recs, bubbles) = build_with_bubbles(&w, 0, 2, 8, 16);
         assert_eq!(recs.len(), plain.len(), "the records are unchanged");
         for (a, b) in recs.iter().zip(plain.iter()) {
             assert_eq!((a.x, a.y, a.src_x, a.src_y, a.visible), (b.x, b.y, b.src_x, b.src_y, b.visible));
         }
         assert!(!bubbles.is_empty(), "the lava pool yields bubble cells");
         // Every cell is a visible-lava tile; the padded rect extends 2 beyond
-        // the draw area (x -2..10, y 0..7), so cells outside 0..8/2..5 appear.
+        // the draw area (x -2..10, y 0..18), so cells outside 0..8/2..16
+        // would appear if any held lava.
         assert!(bubbles.iter().all(|&(x, y)| {
             let t = w.tile(x, y);
             t.is_some_and(|t| t.liquid > 0 && t.liquid_kind() == LiquidKind::Lava)
@@ -882,7 +891,7 @@ mod tests {
                 set_water(&mut ww, x, y);
             }
         }
-        let (_, wb) = build_with_bubbles(&ww, 0, 2, 8, 5);
+        let (_, wb) = build_with_bubbles(&ww, 0, 2, 8, 16);
         assert!(wb.is_empty(), "water is VisibleType 0, not lava");
     }
 
