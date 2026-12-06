@@ -3864,3 +3864,5 @@ crates/tr-app/src/world_sim/npcs.rs|pub(crate) fn resolve_pending_invasion|W5-WO
 crates/tr-core/src/wiring.rs|pub fn pressure_plate_wakeup|W5-WORLD-ORDER - F-14 PressurePlateHelper.Update load wake-up (PressurePlateHelper.cs:19-31)
 crates/tr-app/src/world_sim/wiring.rs|pub(crate) fn update_pressure_plate_wakeup|W5-WORLD-ORDER - F-14 the load wake-up phase at Main.cs:17763-17765
 crates/tr-app/src/world_sim/wiring.rs|RngKey::UpdateWorldGen|W5-WORLD-ORDER - F-12 every wiring roll rides the UpdateWorldGen stream (Main.cs:17802)
+crates/tr-app/src/npc/data.rs|NpcKind::SantaNK1);|W7-NPC - F5 frost-boss effective noGravity/noTileCollide folded beside the SetDefaults table
+crates/tr-app/src/npc.rs|crate::npc_ai_style50::fungi_spore_light(|W7-NPC - style-50 CastLights Next(28,42) gated to the type-261 FungiSpore

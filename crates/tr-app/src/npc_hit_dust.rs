@@ -2485,7 +2485,7 @@ mod tests {
         for _ in 0..20 {
             twin.new_dust(
                 &mut twin_rng, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 4,
-                1.0, -1.0, 0, Color::new(0, 80, 255, 100), 1.0,
+                1.0, -1.0, 175, Color::new(0, 80, 255, 100), 1.0,
             );
         }
         assert_eq!(rng, twin_rng, "the stream matches call-for-call");
