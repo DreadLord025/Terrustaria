@@ -2937,6 +2937,25 @@ pub(crate) fn draw_tiles(
         Some((party_is_up, world.moon_phase, world.day_time, lookups)),
         latest_filter_strength,
     );
+    // `Main.cs:63391` — `DrawCachedNPCs(this.DrawCacheNPCProjectiles,
+    // behindTiles: false)` runs immediately after the normal NPC pass: the
+    // solar pillar's flare (516) and goop (519).
+    draw_phase("npcs_projectiles");
+    stats.quads += draw_npcs(
+        r,
+        npc_assets,
+        npcs,
+        light,
+        style,
+        anim_time,
+        camera,
+        zoom,
+        screen,
+        crate::render::entities::NpcDrawPass::NPCProjectiles,
+        empress_ctx,
+        None,
+        latest_filter_strength,
+    );
     draw_phase("player");
     if let Some(p) = player {
         // W4-d115 wiring round — `LegacyPlayerRenderer.cs:433-467`: the
@@ -3031,6 +3050,25 @@ pub(crate) fn draw_tiles(
             &rp.name,
         );
     }
+    // `Main.cs:62263` — `DrawCachedNPCs(this.DrawCacheNPCsOverPlayers,
+    // behindTiles: false)` draws the attached nebula brain suckler after
+    // the players (`DrawPlayers_AfterProjectiles`), before the items.
+    draw_phase("npcs_over_players");
+    stats.quads += draw_npcs(
+        r,
+        npc_assets,
+        npcs,
+        light,
+        style,
+        anim_time,
+        camera,
+        zoom,
+        screen,
+        crate::render::entities::NpcDrawPass::OverPlayers,
+        empress_ctx,
+        None,
+        latest_filter_strength,
+    );
     // `Main.DrawItems` (`Main.cs:62278`) — the dropped items are drawn
     // AFTER the players and the NPCs (the C#'s entity section: the
     // projectiles → the players → the NPCs over the players → the items).

@@ -555,9 +555,13 @@ pub(crate) struct NpcAssets {
     /// 14 rows). Each kind now loads its own sheet through the
     /// `dd2_goblin_sheet` lookup below.
     pub(crate) dd2_goblins: Option<BgTex>,
-    /// `NPC_555/556/557` — the DD2 goblin bombers (17-frame strips of
-    /// 46x58: `Main.npcFrameCount[555..557] = 17`, `Main.cs:67082`).
+    /// `NPC_555` — the DD2 goblin bombers' tier-1 sheet (17-frame strip of
+    /// 46x58: `Main.npcFrameCount[555..557] = 17`, `Main.cs:67082`). Each
+    /// tier ships its own art (555/556/557 differ by MD5), so 556/557 load
+    /// through `dd2_bombers_t2`/`_t3`.
     pub(crate) dd2_bombers: Option<BgTex>,
+    pub(crate) dd2_bombers_t2: Option<BgTex>,
+    pub(crate) dd2_bombers_t3: Option<BgTex>,
     /// `NPC_561/562/563` — the DD2 javelin throwers (14-frame strips of
     /// 84x76).
     pub(crate) dd2_javelins: Option<BgTex>,
@@ -573,16 +577,21 @@ pub(crate) struct NpcAssets {
     pub(crate) betsy: Option<BgTex>,
     /// `NPC_568` — the Wither Beast (14-frame humanoid strip of 18x40).
     pub(crate) wither_beast: Option<BgTex>,
-    /// `NPC_558/559/560` — the etherian wyverns (5-frame strips of 38x38).
+    /// `NPC_558/559/560` — the etherian wyverns (5-frame strips of 84x96).
+    /// The three tiers ship separate art (558/559/560 differ by MD5).
     pub(crate) dd2_wyverns: Option<BgTex>,
+    pub(crate) dd2_wyverns_t2: Option<BgTex>,
+    pub(crate) dd2_wyverns_t3: Option<BgTex>,
     /// `NPC_574/575` — the kobold gliders (10-frame strips of 38x38).
     pub(crate) dd2_gliders: Option<BgTex>,
     /// `NPC_565` — the Dark Mage T3 (the T1's 20-frame 34x62 strip).
     pub(crate) dark_mage_t3: Option<BgTex>,
     /// `NPC_569` — the Wither Beast T3 (17-frame humanoid strip of 18x40).
     pub(crate) wither_beast_t3: Option<BgTex>,
-    /// `NPC_570/571` — the drakins (16-frame strips of 42x58).
+    /// `NPC_570/571` — the drakins (16-frame strips of 108x70). Tier 2
+    /// (570) and tier 3 (571) ship separate art; each loads its own sheet.
     pub(crate) dd2_drakins: Option<BgTex>,
+    pub(crate) dd2_drakins_t3: Option<BgTex>,
     /// `NPC_572/573` — the kobold walkers (18-frame strips of 18x40).
     pub(crate) dd2_kobolds: Option<BgTex>,
     /// `NPC_576/577` — the ogres (10-frame strips of 96x124).
@@ -1222,6 +1231,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         dutchman_cannon: npc_tex(atlas, "NPC_492"),
         dd2_goblins: npc_tex(atlas, "NPC_553"),
         dd2_bombers: npc_tex(atlas, "NPC_555"),
+        dd2_bombers_t2: npc_tex(atlas, "NPC_556"),
+        dd2_bombers_t3: npc_tex(atlas, "NPC_557"),
         dd2_javelins: npc_tex(atlas, "NPC_561"),
         dd2_goblin_t1: npc_tex(atlas, "NPC_552"),
         dd2_goblin_t3: npc_tex(atlas, "NPC_554"),
@@ -1230,10 +1241,13 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         betsy: npc_tex(atlas, "NPC_551"),
         wither_beast: npc_tex(atlas, "NPC_568"),
         dd2_wyverns: npc_tex(atlas, "NPC_558"),
+        dd2_wyverns_t2: npc_tex(atlas, "NPC_559"),
+        dd2_wyverns_t3: npc_tex(atlas, "NPC_560"),
         dd2_gliders: npc_tex(atlas, "NPC_574"),
         dark_mage_t3: npc_tex(atlas, "NPC_565"),
         wither_beast_t3: npc_tex(atlas, "NPC_569"),
         dd2_drakins: npc_tex(atlas, "NPC_570"),
+        dd2_drakins_t3: npc_tex(atlas, "NPC_571"),
         dd2_kobolds: npc_tex(atlas, "NPC_572"),
         dd2_ogres: npc_tex(atlas, "NPC_576"),
         tavern: npc_tex(atlas, "NPC_550"),
@@ -1902,7 +1916,10 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         DD2JavelinT1 | DD2JavelinT2 | DD2JavelinT3 => num47 = -8.0,
         DD2GoblinBomberT1 | DD2GoblinBomberT2 | DD2GoblinBomberT3 => num47 = -5.0,
         DD2KoboldWalkerT2 | DD2KoboldWalkerT3 => num47 = -4.0,
-        DD2WitherBeast => num47 = -3.0,
+        DD2WitherBeast | DD2WitherBeastT3 => num47 = -3.0,
+        // `:23210` — the skeletons' materialise strip (566/567) overwrites
+        // the base row with -2 (the `case 566/567/578` arm).
+        DD2SkeletonT1 | DD2SkeletonT3 => num47 = -2.0,
         // `:23232` — the drakins' -2 (570/571).
         DD2DrakinT2 | DD2DrakinT3 => num47 = -2.0,
         // W4-d40: the `Main.cs:23003-23046` num46/num47 else-if overrides
@@ -2498,25 +2515,6 @@ pub(crate) fn texture_net_id(kind: NpcKind) -> u16 {
         // precedent. `net_id()` would read the folded 327, so the explicit
         // row keeps the blade on its own art.
         NpcKind::PumpkingBlade => 328,
-        // W4-d33 — the dragonflies' bestiary credits fold onto the Red
-        // 599 card (`entry_for_npc`), but their DRAW sheets are their own
-        // `TextureAssets.Npc[type]` (595-598) — the fishron-hazard /
-        // wyvern-segment precedent.
-        NpcKind::BlackDragonfly => 595,
-        NpcKind::BlueDragonfly => 596,
-        NpcKind::GreenDragonfly => 597,
-        NpcKind::OrangeDragonfly => 598,
-        NpcKind::YellowDragonfly => 600,
-        // W4-d33 wiring — the fairy critters + the windy balloon draw
-        // their own `TextureAssets.Npc[type]` sheets (583/584/585/594);
-        // the net ids already ride the vanilla types, but the explicit
-        // rows keep the draw-sheet census complete (the dragonfly
-        // precedent). d42 batch-2/3's rows, constants-copy (keep-one
-        // d37c-E3).
-        NpcKind::FairyCritterPink => 583,
-        NpcKind::FairyCritterGreen => 584,
-        NpcKind::FairyCritterBlue => 585,
-        NpcKind::WindyBalloon => 594,
         // W4-d41 — the cavern crawdads/shellies: the 2-variants' bestiary
         // credits fold onto the 1-variants (`ContentSamples.cs:1019-1020`),
         // but their DRAW sheets are their own NPC_495/NPC_497 — the
@@ -2572,14 +2570,12 @@ pub(crate) fn texture_net_id(kind: NpcKind) -> u16 {
         // Duck 362 (`entry_for_npc`), but its DRAW sheet is its own
         // NPC_363 (the swimming form's art) — the fishron-hazard precedent.
         NpcKind::Duck2 => 363,
-        // W4-f18 batch 3 — the folded DuckWhite2 365 / TruffleWormDigger
-        // 375 keep their OWN draw sheets (the bestiary fold is the
-        // credit's, not the texture's — the fishron-hazard precedent).
+        // W4-f18 batch 3 — the folded DuckWhite2 365 keeps its OWN draw
+        // sheet (the bestiary fold is the credit's, not the texture's — the
+        // fishron-hazard precedent). The TruffleWormDigger 375 row is the
+        // one at `NpcKind::TruffleWormDigger => 375` above; the
+        // CultistArcherWhite 380 row is the one at its first arm.
         NpcKind::DuckWhite2 => 365,
-        NpcKind::TruffleWormDigger => 375,
-        // W4-f18 batch 4 — the folded CultistArcherWhite 380 keeps its OWN
-        // draw sheet (the bestiary fold is the credit's, not the texture's).
-        NpcKind::CultistArcherWhite => 380,
         // W4-d125 - the Empress + Lacewing draw their OWN sheets
         // (`TextureAssets.Npc[636]` / `[661]`, `Main.cs:67147`/`:67150`).
         // `net_id()` folds to the bestiary row (the Lacewing's own credit is
@@ -3945,6 +3941,41 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
     )
 }
 
+/// The Old One's Army support families whose C# draw is the shared
+/// `Main.cs:23166-23530` "afterglow" block: it centres the frame on the
+/// NPC (`Center - frame * scale / 2` plus the `halfSize * scale` term, which
+/// cancels because `halfSize` is the frame centre) and adds only
+/// `num46 + num47 + gfxOffY`. It does NOT take the generic bottom anchor's
+/// `+4` / `(h - frame_h)/2` shift. The port's DD2 arms already return the
+/// frame-centred top-left, so this only gates the nudge terms.
+fn uses_dd2_centre(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::DD2GoblinT1
+            | NpcKind::DD2GoblinT2
+            | NpcKind::DD2GoblinT3
+            | NpcKind::DD2JavelinT1
+            | NpcKind::DD2JavelinT2
+            | NpcKind::DD2JavelinT3
+            | NpcKind::DD2GoblinBomberT1
+            | NpcKind::DD2GoblinBomberT2
+            | NpcKind::DD2GoblinBomberT3
+            | NpcKind::DD2SkeletonT1
+            | NpcKind::DD2SkeletonT3
+            | NpcKind::DD2WyvernT1
+            | NpcKind::DD2WyvernT2
+            | NpcKind::DD2WyvernT3
+            | NpcKind::DD2KoboldFlyerT2
+            | NpcKind::DD2KoboldFlyerT3
+            | NpcKind::DD2KoboldWalkerT2
+            | NpcKind::DD2KoboldWalkerT3
+            | NpcKind::DD2WitherBeast
+            | NpcKind::DD2WitherBeastT3
+            | NpcKind::DD2DrakinT2
+            | NpcKind::DD2DrakinT3
+    )
+}
+
 /// Snap a sprite's top-left to an integer screen pixel so nearest sampling keeps
 /// the same source texels while the camera moves (no crawling pixel grid).
 #[inline]
@@ -5258,6 +5289,13 @@ pub(crate) enum NpcDrawPass {
     /// `DrawNPCs(behindTiles: false)` (`Main.cs:63305`): the normal
     /// front pass.
     Front,
+    /// `DrawCacheNPCProjectiles` (`Main.cs:63391`, `:57005`): the solar
+    /// pillar's flare (516) and goop (519), drawn immediately after the
+    /// normal NPC pass (`behindTiles: false`).
+    NPCProjectiles,
+    /// `DrawCacheNPCsOverPlayers` (`Main.cs:62263`): the attached nebula
+    /// brain suckler (`421` with `ai[0] == 5`), drawn after the players.
+    OverPlayers,
     /// The chunk-capture path's behind bucket (`capture_entities.rs`):
     /// keeps the pre-J3-4 "all behind-tiles kinds" behaviour.
     CaptureBehind,
@@ -5269,7 +5307,13 @@ impl NpcDrawPass {
     /// The C#'s `behindTiles` argument to `DrawNPC` (the black-out scan
     /// runs for every behind bucket).
     fn is_behind(self) -> bool {
-        !matches!(self, NpcDrawPass::Front | NpcDrawPass::CaptureFront)
+        !matches!(
+            self,
+            NpcDrawPass::Front
+                | NpcDrawPass::CaptureFront
+                | NpcDrawPass::NPCProjectiles
+                | NpcDrawPass::OverPlayers
+        )
     }
 }
 
@@ -5313,6 +5357,15 @@ fn npc_in_pass(npc: &Npc, moon_moon: &[bool], idx: usize, pass: NpcDrawPass) -> 
         NpcDrawPass::BehindTiles => !npc.hide && npc.behind_tiles,
         NpcDrawPass::MoonMoon => moon_moon.get(idx).copied().unwrap_or(false),
         NpcDrawPass::BehindNonSolid => npc.kind == NpcKind::DD2EterniaCrystal,
+        // `Main.cs:38135-38141`: `421 && ai[0] == 5` -> OverPlayers; the AI
+        // sets `hide = ai[0] == 5` (`NPC.cs:37195`), so it is not in Front.
+        NpcDrawPass::OverPlayers => {
+            npc.kind == NpcKind::BrainSuckler && npc.ai[0] == 5.0
+        }
+        // `Main.cs:38138-38141`: `516 || 519` -> NPCProjectiles.
+        NpcDrawPass::NPCProjectiles => {
+            matches!(npc.kind, NpcKind::SolarFlare | NpcKind::SolarGoop)
+        }
         NpcDrawPass::CaptureBehind => npc.behind_tiles,
         NpcDrawPass::CaptureFront => !npc.behind_tiles,
     }
@@ -5679,10 +5732,15 @@ pub(crate) fn draw_npcs(
                 generic_anchor(t, 14, n, w, h)
             }
             // The bombers: NPC_555/556/557 are 46x986 with 17 rows each
-            // (`Main.npcFrameCount[555..557] = 17`) — the v1 read NPC_556 for
-            // all three and divided by 14.
+            // (`Main.npcFrameCount[555..557] = 17`) — each tier has its own
+            // art (`DrawNPCDirect` reads `TextureAssets.Npc[type]`).
             NpcKind::DD2GoblinBomberT1 | NpcKind::DD2GoblinBomberT2 | NpcKind::DD2GoblinBomberT3 => {
-                generic_anchor(assets.dd2_bombers.as_ref(), 17, n, w, h)
+                let t = match n.kind {
+                    NpcKind::DD2GoblinBomberT1 => assets.dd2_bombers.as_ref(),
+                    NpcKind::DD2GoblinBomberT3 => assets.dd2_bombers_t3.as_ref(),
+                    _ => assets.dd2_bombers_t2.as_ref(),
+                };
+                generic_anchor(t, 17, n, w, h)
             }
             // The skeletons' materialise strips: NPC_566/567 are 48x468 with
             // 9 rows (`Main.npcFrameCount[566] = [567] = 9`) — the v1 read
@@ -5726,12 +5784,16 @@ pub(crate) fn draw_npcs(
             // 10, the Dark Mage T3's 20 (the T1's strip), the Wither Beast
             // T3's 17, the drakins' 16, the kobold walkers' 18, the ogres'
             // 10.
-            NpcKind::DD2WyvernT1 | NpcKind::DD2WyvernT2 | NpcKind::DD2WyvernT3 => (
-                assets.dd2_wyverns.as_ref(),
-                assets.dd2_wyverns.as_ref().map_or(96.0, |t| t.h / 5.0),
-                [84.0, 96.0],
-                [n.x + w * 0.5 - 42.0, n.y + h * 0.5 - 48.0],
-            ),
+            NpcKind::DD2WyvernT1 | NpcKind::DD2WyvernT2 | NpcKind::DD2WyvernT3 => {
+                let t = match n.kind {
+                    NpcKind::DD2WyvernT1 => assets.dd2_wyverns.as_ref(),
+                    NpcKind::DD2WyvernT3 => assets.dd2_wyverns_t3.as_ref(),
+                    _ => assets.dd2_wyverns_t2.as_ref(),
+                };
+                let fh = t.map_or(96.0, |t| t.h / 5.0);
+                let fw = t.map_or(84.0, |t| t.w);
+                (t, fh, [fw, fh], [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5])
+            }
             NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => (
                 assets.dd2_gliders.as_ref(),
                 assets.dd2_gliders.as_ref().map_or(114.0, |t| t.h / 10.0),
@@ -5755,12 +5817,15 @@ pub(crate) fn draw_npcs(
                 [68.0, 54.0],
                 [n.x + w * 0.5 - 34.0, n.y + h * 0.5 - 27.0],
             ),
-            NpcKind::DD2DrakinT2 | NpcKind::DD2DrakinT3 => (
-                assets.dd2_drakins.as_ref(),
-                assets.dd2_drakins.as_ref().map_or(70.0, |t| t.h / 16.0),
-                [108.0, 70.0],
-                [n.x + w * 0.5 - 54.0, n.y + h * 0.5 - 35.0],
-            ),
+            NpcKind::DD2DrakinT2 | NpcKind::DD2DrakinT3 => {
+                let t = match n.kind {
+                    NpcKind::DD2DrakinT3 => assets.dd2_drakins_t3.as_ref(),
+                    _ => assets.dd2_drakins.as_ref(),
+                };
+                let fh = t.map_or(70.0, |t| t.h / 16.0);
+                let fw = t.map_or(108.0, |t| t.w);
+                (t, fh, [fw, fh], [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5])
+            }
             NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => (
                 assets.dd2_kobolds.as_ref(),
                 assets.dd2_kobolds.as_ref().map_or(56.0, |t| t.h / 18.0),
@@ -7404,18 +7469,9 @@ pub(crate) fn draw_npcs(
                 scaled_anchor(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
             // E8 merge: the c10 12-critter draw tail dropped - d40's group arm
-            // above owns them (the identical texture_net_id shape).
-            NpcKind::Worm
-            | NpcKind::GoldBird
-            | NpcKind::GoldBunny
-            | NpcKind::GoldFrog
-            | NpcKind::GoldGrasshopper
-            | NpcKind::GoldMouse
-            | NpcKind::GoldWorm
-            | NpcKind::EnchantedNightcrawler
-            | NpcKind::Grubby
-            | NpcKind::Sluggy
-            | NpcKind::Buggy => {
+            // above owns the gold critters and the EnchantedNightcrawler /
+            // Grubby / Sluggy / Buggy (the identical texture_net_id shape).
+            NpcKind::Worm => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -7657,71 +7713,8 @@ pub(crate) fn draw_npcs(
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
-            // W4-d33 — the dragonflies draw their own sheets
-            // (`DRAGONFLY_SHEETS`) at `SetFrameSize`'s integer-division
-            // row height over `Main.npcFrameCount[type]` = 4
-            // (`Main.cs:67141-67142`). Scale stays 1 (the row writes no
-            // scale) and none rotates (the aiStyle-114 arm writes no
-            // rotation) — the generic centred anchor.
-            NpcKind::BlackDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(595), npc_rows(595), n, w, h)
-            }
-            NpcKind::BlueDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(596), npc_rows(596), n, w, h)
-            }
-            NpcKind::GreenDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(597), npc_rows(597), n, w, h)
-            }
-            NpcKind::OrangeDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(598), npc_rows(598), n, w, h)
-            }
-            NpcKind::RedDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(599), npc_rows(599), n, w, h)
-            }
-            NpcKind::YellowDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(600), npc_rows(600), n, w, h)
-            }
-            NpcKind::GoldDragonfly => {
-                pumpkin_moon_draw(assets.npc_sheet(601), npc_rows(601), n, w, h)
-            }
-            // W4-d33 wiring — the fairy critters draw their own 4-row
-            // sheets (`FAIRY_BALLOON_SHEETS`) at `SetFrameSize`'s
-            // integer-division row height over
-            // `Main.npcFrameCount[583..585]` = 4 (`Main.cs:67142`); the
-            // aiStyle-112 FindFrame arm writes rotation = vx * 0.1
-            // (`NPC.cs:69838`) — the rotation whitelist below carries
-            // them. Scale stays 1 (the row writes none).
-            NpcKind::FairyCritterPink => {
-                pumpkin_moon_draw(assets.npc_sheet(583), npc_rows(583), n, w, h)
-            }
-            NpcKind::FairyCritterGreen => {
-                pumpkin_moon_draw(assets.npc_sheet(584), npc_rows(584), n, w, h)
-            }
-            NpcKind::FairyCritterBlue => {
-                pumpkin_moon_draw(assets.npc_sheet(585), npc_rows(585), n, w, h)
-            }
-            // W4-d33 wiring — the windy balloon's DEDICATED draw arm
-            // (`Main.cs:23857-23878`): the NPC_594 sheet is an 8-COLUMN
-            // colour strip (`Frame(8, 1, frame.Y)` — the raw ai[2]
-            // colour 1..7 picks the column; `Frame(8)` the balloon-only
-            // first column). The anchor is `Top` with origin
-            // `(frame_w/2, 0)`, rotation = the balloon's vx*0.05, scale
-            // = the SLAVE's scale (1 while slave-less — the C#'s
-            // `scale4` default). The slave-tinted balloon double-draw
-            // (`nPC.GetAlpha/GetColor`, `:23874-23875`) + the
-            // DrawNPC_SlimeItem cargo overlay (`:23872`) are the
-            // documented visual seams — the plain balloon column draws
-            // (the port's tint rides the generic light path).
-            NpcKind::WindyBalloon => {
-                let tex = assets.npc_sheet(594);
-                // `Utils.Frame` (`Utils.cs`): INTEGER division — the
-                // 8-column strip's cell width loses the remainder.
-                let fw = tex.map_or(32.0, |t| (t.w as i32 / 8) as f32);
-                let fh = tex.map_or(46.0, |t| t.h);
-                // `position5 = Top - screenPos`, origin (fw/2, 0): the
-                // quad's top-left sits at (Top.X - fw/2, Top.Y).
-                (tex, fh, [fw, fh], [n.x + w * 0.5 - fw * 0.5, n.y])
-            }
+            // The dragonfly / fairy-critter / windy-balloon arms above own
+            // these rows; this merge copy was unreachable (W4-f18 dedupe).
             // W4-e21 — the bunny pair draws its own sheet (the
             // `SMALL_KIND_SHEETS` rows 46/540) at `SetFrameSize`'s row height
             // over `Main.npcFrameCount[46/540]` = 7 with the generic centred
@@ -7977,21 +7970,10 @@ pub(crate) fn draw_npcs(
             NpcKind::TruffleWormDigger => {
                 pumpkin_moon_draw(assets.npc_sheet(375), npc_rows(375), n, w, h)
             }
-            // W4-f18 batch 4 — the Grasshopper, the ChatteringTeethBomb,
-            // the cultist archers and the ArmedZombie ride the generic
-            // anchor (scale 1 — none carries a scale-rolled draw).
-            NpcKind::Grasshopper => {
-                pumpkin_moon_draw(assets.npc_sheet(377), npc_rows(377), n, w, h)
-            }
-            NpcKind::ChatteringTeethBomb => {
-                pumpkin_moon_draw(assets.npc_sheet(378), npc_rows(378), n, w, h)
-            }
-            NpcKind::CultistArcherBlue => {
-                pumpkin_moon_draw(assets.npc_sheet(379), npc_rows(379), n, w, h)
-            }
-            NpcKind::CultistArcherWhite => {
-                pumpkin_moon_draw(assets.npc_sheet(380), npc_rows(380), n, w, h)
-            }
+            // W4-f18 batch 4 — the ArmedZombie rides the generic anchor
+            // (scale 1 — it carries no scale-rolled draw). The Grasshopper,
+            // ChatteringTeethBomb and cultist archers are already drawn by
+            // the W4-d39/c4 arms above; their later copies were unreachable.
             NpcKind::ArmedZombie => {
                 pumpkin_moon_draw(assets.npc_sheet(430), npc_rows(430), n, w, h)
             }
@@ -8090,21 +8072,6 @@ pub(crate) fn draw_npcs(
             NpcKind::Wraith => {
                 pumpkin_moon_draw(assets.npc_sheet(82), npc_rows(82), n, w, h)
             }
-            NpcKind::Grasshopper => {
-                pumpkin_moon_draw(assets.npc_sheet(377), npc_rows(377), n, w, h)
-            }
-            NpcKind::ChatteringTeethBomb => {
-                pumpkin_moon_draw(assets.npc_sheet(378), npc_rows(378), n, w, h)
-            }
-            NpcKind::CultistArcherBlue => {
-                pumpkin_moon_draw(assets.npc_sheet(379), npc_rows(379), n, w, h)
-            }
-            NpcKind::CultistArcherWhite => {
-                pumpkin_moon_draw(assets.npc_sheet(380), npc_rows(380), n, w, h)
-            }
-            NpcKind::ArmedZombie => {
-                pumpkin_moon_draw(assets.npc_sheet(430), npc_rows(430), n, w, h)
-            }
             // W4-f42 — the sandstorm debris + desert family draw their own
             // sheets (`DESERT_SHEETS`) at `Main.npcFrameCount[type]` rows
             // with the generic centred anchor (the wave-A shape). The
@@ -8140,7 +8107,12 @@ pub(crate) fn draw_npcs(
         // centre). Relative to the frame-centred `pos` the arm produced
         // (`bottom + 4 - frame_h/2`), the missing terms are `halfSize.Y -
         // frame_h/2` (the `:23048` overrides) plus `num45/num46/num47`.
-        let anchor_shift = if uses_generic_anchor(n.kind) {
+        let anchor_shift = if uses_dd2_centre(n.kind) {
+            // The shared DD2 block anchors on `Center`: only the flat
+            // `num46/num47` nudge and the step-up accumulator apply — no
+            // `+4` and no `(h - frame_h)/2` bottom-anchor term.
+            npc_anchor_nudge(n) + n.gfx_off_y
+        } else if uses_generic_anchor(n.kind) {
             generic_anchor_shift_y(n, h, frame_h)
         } else {
             0.0
@@ -8211,16 +8183,18 @@ pub(crate) fn draw_npcs(
             // the GetAlpha fade still multiplies it.
             NpcKind::BlazingWheel => [fade, fade, fade, fade],
             // NPC.GetAlpha per-type overrides (deep_render_npc §6).
-            // `NPC.cs:93445-93448` 402 StardustWormHead: White.
-            NpcKind::StardustWormHead => [fade, fade, fade, fade],
-            // `NPC.cs:93449-93452` 484: (250,250,250,200) * fade.
+            // `NPC.cs:93445-93448` 402 StardustWormHead: literal White,
+            // the fade is not applied.
+            NpcKind::StardustWormHead => [1.0, 1.0, 1.0, 1.0],
+            // `NPC.cs:93449-93452` 484: literal (250,250,250,200).
             NpcKind::EnchantedNightcrawler => [
-                250.0 / 255.0 * fade,
-                250.0 / 255.0 * fade,
-                250.0 / 255.0 * fade,
-                200.0 / 255.0 * fade,
+                250.0 / 255.0,
+                250.0 / 255.0,
+                250.0 / 255.0,
+                200.0 / 255.0,
             ],
-            // `NPC.cs:93494-93500` 454-459 / 521: Lerp(c, White, 0.4), A=150.
+            // `NPC.cs:93494-93500` 454-459 / 521: Lerp(c, White, 0.4),
+            // A=150, then the whole colour `* (255 - alpha)/255`.
             NpcKind::CultistDragonHead
             | NpcKind::CultistDragonBody1
             | NpcKind::CultistDragonBody2
@@ -8228,19 +8202,20 @@ pub(crate) fn draw_npcs(
             | NpcKind::CultistDragonBody4
             | NpcKind::CultistDragonTail
             | NpcKind::AncientCultistSquidhead => [
-                c[0] + (1.0 - c[0]) * 0.4,
-                c[1] + (1.0 - c[1]) * 0.4,
-                c[2] + (1.0 - c[2]) * 0.4,
+                (c[0] + (1.0 - c[0]) * 0.4) * fade,
+                (c[1] + (1.0 - c[1]) * 0.4) * fade,
+                (c[2] + (1.0 - c[2]) * 0.4) * fade,
                 150.0 / 255.0 * fade,
             ],
-            // `NPC.cs:93516-93520` 583-585: Lerp(c, White, 0.5).
+            // `NPC.cs:93516-93520` 583-585: Lerp(c, White, 0.5) with the
+            // draw colour's alpha left alone (no fade term in the C#).
             NpcKind::FairyCritterPink
             | NpcKind::FairyCritterGreen
             | NpcKind::FairyCritterBlue => [
                 c[0] + (1.0 - c[0]) * 0.5,
                 c[1] + (1.0 - c[1]) * 0.5,
                 c[2] + (1.0 - c[2]) * 0.5,
-                fade,
+                1.0,
             ],
             // R-31: `RainbowTownSlime` (`Main.cs:25397-25432`) cycles the hue
             // instead of the plain light tint.
@@ -10192,14 +10167,13 @@ mod anchor_tests {
         // the jellyfish row keyed onto it. The support ring's `:23224`
         // overwrite carries the real -8 for all three javelineers.
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2JavelinT3)), -8.0);
-        // (`NPCAddHeight`'s T2 row is -6 (`:23014`) — the historical
-        // vanilla-581 mis-map the port keeps. The vanilla's 581, the port's
-        // T2, takes that row and the `:23038` `num46 -= 2` from the same
-        // chain — it is NOT in the support group's overwrite list.)
+        // R-22: all three javelineer tiers share the support ring's `:23224`
+        // overwrite, which carries the real -8. (The old `NPCAddHeight` T2
+        // -6 was the historical 581 mis-map and no longer applies.)
         assert_eq!(
             npc_anchor_nudge(&bare(NpcKind::DD2JavelinT2)),
-            -6.0,
-            "the T2's -6 num46"
+            -8.0,
+            "the T2's -8 overwrite"
         );
         for kind in [
             NpcKind::DD2GoblinBomberT1,
@@ -10400,9 +10374,10 @@ mod anchor_tests {
         assert_eq!(npc_anchor_nudge(&puff), 10.0, "the Pufferfish dry +10");
         puff.wet = true;
         assert_eq!(npc_anchor_nudge(&puff), 10.0, "the Pufferfish wet +10");
-        // The mis-keyed base arm must NOT fire on the DD2 goblin anymore.
-        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2GoblinT1)), -2.0,
-            "the DD2GoblinT1 keeps only its own -2 row");
+        // The mis-keyed base arm must NOT fire on the DD2 goblin: 552-554
+        // have no `num46`/`num47` row in the C# support block.
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2GoblinT1)), 0.0,
+            "the DD2GoblinT1 has no anchor row");
         // The Orca: 10 dry / 6 wet (the C# `!wet ? 10 : 6`).
         let mut orca = bare(NpcKind::Orca);
         assert_eq!(npc_anchor_nudge(&orca), 10.0, "the Orca dry 10");
@@ -11028,8 +11003,67 @@ mod hide_layer_tests {
         // The chunk-capture buckets keep the pre-J3-4 all-behind split.
         assert!(npc_in_pass(&wof, &[], 0, NpcDrawPass::CaptureBehind));
         assert!(npc_in_pass(&zombie, &[], 0, NpcDrawPass::CaptureFront));
+        // `Main.cs:38135-38141`: the two extra cache passes.
+        let mut suckler = mk(BrainSuckler, 5);
+        suckler.ai[0] = 5.0;
+        // The AI (`NPC.cs:37195`) hides the attached suckler; mirror it.
+        suckler.hide = true;
+        assert!(npc_in_pass(&suckler, &[], 0, NpcDrawPass::OverPlayers));
+        assert!(!npc_in_pass(&suckler, &[], 0, NpcDrawPass::Front));
+        let unattached = mk(BrainSuckler, 6);
+        assert!(!npc_in_pass(&unattached, &[], 0, NpcDrawPass::OverPlayers));
+        let flare = mk(SolarFlare, 7);
+        let goop = mk(SolarGoop, 8);
+        assert!(npc_in_pass(&flare, &[], 0, NpcDrawPass::NPCProjectiles));
+        assert!(npc_in_pass(&goop, &[], 0, NpcDrawPass::NPCProjectiles));
+        assert!(!npc_in_pass(&zombie, &[], 0, NpcDrawPass::NPCProjectiles));
+        assert!(!npc_in_pass(&flare, &[], 0, NpcDrawPass::OverPlayers));
         assert!(NpcDrawPass::MoonMoon.is_behind());
         assert!(!NpcDrawPass::Front.is_behind());
         assert!(!NpcDrawPass::CaptureFront.is_behind());
+        assert!(!NpcDrawPass::NPCProjectiles.is_behind());
+        assert!(!NpcDrawPass::OverPlayers.is_behind());
+    }
+
+    /// deep_render_npc §2/§5: the Old One's Army families use the shared
+    /// Centre-anchor block (`Main.cs:23166-23530`), so they must take only
+    /// the flat `num46/num47` nudge, never the generic bottom `+4`.
+    #[test]
+    fn dd2_support_kinds_ride_the_centre_anchor() {
+        use NpcKind::*;
+        for kind in [
+            DD2GoblinT1,
+            DD2GoblinT2,
+            DD2GoblinT3,
+            DD2JavelinT1,
+            DD2JavelinT2,
+            DD2JavelinT3,
+            DD2GoblinBomberT1,
+            DD2GoblinBomberT2,
+            DD2GoblinBomberT3,
+            DD2SkeletonT1,
+            DD2SkeletonT3,
+            DD2WyvernT1,
+            DD2WyvernT2,
+            DD2WyvernT3,
+            DD2KoboldFlyerT2,
+            DD2KoboldFlyerT3,
+            DD2KoboldWalkerT2,
+            DD2KoboldWalkerT3,
+            DD2WitherBeast,
+            DD2WitherBeastT3,
+            DD2DrakinT2,
+            DD2DrakinT3,
+        ] {
+            assert!(uses_dd2_centre(kind), "{kind:?}");
+        }
+        // The dedicated arms (Betsy/Ogre/Dark Mage) compute their own anchor.
+        for kind in [DD2Betsy, DD2OgreT2, DD2OgreT3, DD2DarkMage, DD2DarkMageT3] {
+            assert!(!uses_dd2_centre(kind), "{kind:?}");
+        }
+        // The support block's `num47` rows still apply.
+        assert_eq!(npc_anchor_nudge(&mk(DD2SkeletonT1, 0)), -2.0);
+        assert_eq!(npc_anchor_nudge(&mk(DD2WitherBeastT3, 1)), -3.0);
+        assert_eq!(npc_anchor_nudge(&mk(DD2GoblinT2, 2)), 0.0);
     }
 }

@@ -28389,6 +28389,10 @@ impl Npc {
     /// 59)` obstruct, `hide = true` and the 0.05 separation).
     fn update_brain_suckler(&mut self, world: &World, player: &Player, _rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
+        // `NPC.cs:37195`: the attached suckler hides itself
+        // (`this.hide = ai[0] == 5f`) and is drawn by `DrawCacheNPCsOverPlayers`
+        // (`Main.cs:38135`) instead of the normal NPC pass.
+        self.hide = self.ai[0] == 5.0;
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
         // `:36996`'s 421 reach vector reads the player's TOP.

@@ -3706,3 +3706,8 @@ crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide 
 crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
 crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
 crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
+crates/tr-app/src/render/entities.rs|fn uses_dd2_centre|w6-render-npc - DD2 support families use the shared Centre anchor (Main.cs:23166-23530)
+crates/tr-app/src/render/entities.rs|dd2_wyverns_t2|w6-render-npc - per-tier DD2 wyvern (558-560), bomber (555-557) and drakin (570-571) sheets
+crates/tr-app/src/render/entities.rs|NpcDrawPass::NPCProjectiles|w6-render-npc - solar flare/goop NPCProjectiles cache pass (Main.cs:38138-38141,63391)
+crates/tr-app/src/render/entities.rs|NpcDrawPass::OverPlayers|w6-render-npc - attached brain suckler OverPlayers cache pass (Main.cs:38135-38137,62263)
+crates/tr-app/src/npc.rs|self.hide = self.ai[0] == 5.0;|w6-render-npc - BrainSuckler hides when attached (NPC.cs:37195)
