@@ -35921,12 +35921,17 @@ impl ProjectilePool {
                         // 1037/1049/1133) now ride `ai_falling_star_family`.
                         5 => {
                             if self.slots[i].kind == FALLING_STAR {
+                                // PP1: the `:24058-24061` gore half rides the
+                                // live pool; without one the step keeps the
+                                // gate/type draws on the stream.
+                                let gore = self.gore_pool.as_mut();
                                 crate::special_arrows::falling_star_step(
                                     &mut self.slots[i],
                                     world,
                                     rng,
                                     dust,
                                     dust_ctx,
+                                    gore,
                                 );
                             } else if matches!(self.slots[i].kind, STARFURY | STAR_CANNON_STAR) {
                                 let on_screen = self.trail_on_screen(&self.slots[i]);

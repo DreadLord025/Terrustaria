@@ -707,13 +707,19 @@ pub(crate) fn bee_arrow_kill(
 /// roll rides the arm's rng seam, the Item9 cue queues draw-free.
 /// W4-g63: the 1/10 dust + 1/20 gore gates (`:24054-24061`) are RE-ARMED
 /// on the live pool (the `type == 92` arm runs them EVERY tick — the
-/// `||` right operand is always true for the 92).
+/// `||` right operand is always true for the 92). PP1: the gore half is
+/// now the live `projectile_gore_a::ai_style2_gore` call (one gate, the
+/// dust half never duplicates it).
 pub(crate) fn falling_star_step(
     p: &mut Projectile,
     world: &World,
     rng: &mut dyn DropRng,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    // PP1: the `:24058-24061` gore half. `None` keeps the two gate/type
+    // draws on the stream (the scratch-pool convention), so a missing
+    // live pool never desyncs the RNG.
+    gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:23858-23864` — the 92 arm: below the spawn floor the star
     // collides with tiles (above it, it falls through — the Holy Arrow
@@ -753,6 +759,16 @@ pub(crate) fn falling_star_step(
         &crate::projectile_trail_dust::TrailSlot::of(p),
         rng, dust, dust_ctx, world,
     );
+    // `:24058-24061` — the gore half, AFTER the dust gate (the exact C#
+    // order). `ai_style2_gore` owns the `Next(20)` gate + `Next(16,18)`
+    // type + the NewGore body, so the gate is drawn once, never twice.
+    if let Some(g) = gore {
+        crate::projectile_gore_a::ai_style2_gore(p, g, rng, world);
+    } else if rng.next_range(0, 20) == 0 {
+        // No live pool: keep the gate + type draws on the stream (the
+        // call-site census convention used by the other gore lanes).
+        let _ = rng.next_range(16, 18);
+    }
     // Movement: the star keeps the generic `HandleMovement` default —
     // free fall until tileCollide arms, then kill-on-contact
     // (`:19843-19855`). S1-P-i57 swap point 3 (the star half): the last
@@ -1148,6 +1164,40 @@ mod tests {
         assert!(r.ranges.is_empty(), "the gate draws nothing");
     }
 
+    /// PP1 — the falling star's `:24058-24061` gore half is connected to
+    /// the live pool AFTER the dust gate, exactly once: the scripted
+    /// stream is then `(0,40)` hum, `(0,10)` dust, `(0,20)` gore,
+    /// `(16,18)` type, then the two `NewGore` kicks. The old dust-lane
+    /// copy drew the gate/type but never spawned, so the body was lost.
+    #[test]
+    fn pp1_the_falling_star_gore_half_spawns_once_after_the_dust_gate() {
+        let w = air();
+        let mut dust = tr_core::particles::DustPool::new();
+        let dctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(3200.0, 3200.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = ScriptRng::new(vec![0, 1, 0, 17, 20, 0]);
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut p = shot(FALLING_STAR);
+        p.ai[1] = 100000.0;
+        p.vel = Vec2::new(0.0, 22.0);
+        falling_star_step(&mut p, &w, &mut rng, &mut dust, &dctx, Some(&mut gore));
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 40), (0, 10), (0, 20), (16, 18), (10, 31), (-20, 21)],
+            "the gate is drawn once, the type and the two NewGore kicks follow"
+        );
+        let g = gore.slot(0);
+        assert!(g.active, "the taken gate spawns one gore");
+        assert_eq!(g.gore_type, 17);
+        assert_eq!(g.light, 1.0, "type 17 arms the gore light");
+    }
+
     /// The Bee Arrow's swarm (`:76407-76429`): the odd-slot gates, the
     /// trail positions, the velocity jitters + oldVelocity/6, the
     /// beeType/beeDamage/beeKB draw order, the /3 base.
@@ -1278,7 +1328,7 @@ mod tests {
         p.ai[1] = 900.0; // the floor below the star
         p.vel = Vec2::new(0.0, 22.0);
         assert!(!p.tile_collide);
-        falling_star_step(&mut p, &w, &mut rng, &mut dust, &dctx);
+        falling_star_step(&mut p, &w, &mut rng, &mut dust, &dctx, None);
         assert!(!p.tile_collide, "above the floor: falls through");
         assert_eq!(p.alpha, 75, "50 + 25");
         assert_eq!(p.light, 0.9);
@@ -1293,7 +1343,7 @@ mod tests {
         assert_eq!(rng.ranges, vec![(0, 40), (0, 10), (0, 20)]);
         p.wants_sound = None;
         p.pos.y = 950.0;
-        falling_star_step(&mut p, &w, &mut rng, &mut dust, &dctx);
+        falling_star_step(&mut p, &w, &mut rng, &mut dust, &dctx, None);
         assert!(p.tile_collide, "below the floor: collides");
         assert_eq!(p.wants_sound, None, "the cooldown holds");
         assert_eq!(rng.ranges.len(), 5, "no second re-arm roll; dust+gore only");
@@ -1303,11 +1353,11 @@ mod tests {
         let mut q = shot(FALLING_STAR);
         q.ai[1] = 100000.0;
         for _ in 0..7 {
-            falling_star_step(&mut q, &w, &mut rng, &mut dust, &dctx);
+            falling_star_step(&mut q, &w, &mut rng, &mut dust, &dctx, None);
         }
         assert_eq!(q.alpha, 200);
         assert_eq!(q.local_ai[0], -1.0, "the cap flips the pulse");
-        falling_star_step(&mut q, &w, &mut rng, &mut dust, &dctx);
+        falling_star_step(&mut q, &w, &mut rng, &mut dust, &dctx, None);
         assert_eq!(q.alpha, 175, "200 − 25");
     }
 

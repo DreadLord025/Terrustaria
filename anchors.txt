@@ -3418,3 +3418,7 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/projectile_trail_dust.rs|fn falling_star_sparkle|PP1 - the falling star 92 gore half (:24058-24061) is wired once through projectile_gore_a::ai_style2_gore; the dust lane no longer duplicates the gate/type draws
+crates/tr-app/src/dust_draw.rs|fn light_bytes|PP2 - the generic DrawDust light applies Lighting.GetColor GLOBAL_BRIGHTNESS (Lighting.cs:224) like main_dust::light_color_bytes
+crates/tr-app/src/main_dust_b.rs|fn spawn_bone_arm_dust|PP4 - Skeletron hand / Prime limb bone-arm tip puffs wired from the render/tiles NPC pass (Main.cs:22740-22745 / :22816-22821); the dead TeleportEffect 10/11/13 duplicates removed
+crates/tr-app/src/sand.rs|dust_uv(680, d.frame_y, 8, 8)|PP5 - the type-268 sand draw uses the C# 8x8 cell, the +4 light sample and the shared DrawDust cull/else-kill

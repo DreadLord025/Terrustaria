@@ -14,12 +14,14 @@
 //! and lands in the shared [`EntityLights`] pair, one frame late like every
 //! other family (the engine reads `previous`, `LightingEngine.cs:208-235`).
 //!
-//! The C# `Gore.Update` emits the light on the slot's fade-kill tick too
-//! (`alpha >= 255` flips `active` *before* the light block, with no return).
-//! This post-pass feed reads the pool after the tick, so that single final
-//! frame of glow is not replayed — the same post-state convention as the dust
-//! feeds (`dust_lights.rs`), and no type sets a non-zero `light` other than
-//! 16/17 (the fade-kill arm sets `alpha = 255` while `light = 1`).
+//! PP6: the C# `Gore.Update` emits the light on the slot's fade-kill tick
+//! too (`alpha >= 255` flips `active` *before* the light block, with no
+//! return — `Gore.cs:1055-1082`). This post-pass feed replays that single
+//! final frame: a slot that is now inactive but still carries the fade-tail
+//! `alpha >= 255` gets its light once, then the feed zeroes its `light` so
+//! the dead slot is not re-emitted on later frames (and `NewGore` resets
+//! `light` when the slot is reused). No type sets a non-zero `light` other
+//! than 16/17.
 
 use crate::entity_lights::EntityLights;
 use tr_core::gore::GorePool;
@@ -28,11 +30,19 @@ use tr_core::gore::GorePool;
 /// (`Gore.cs:1076`/`:1080`).
 const TILE_PX: f32 = 16.0;
 
-/// `Gore.Update`'s light tail, one `AddLight` per glowing active slot
-/// (`Gore.cs:1059-1082`). Pure over the pool.
-pub(crate) fn feed_gore_lights(pool: &GorePool, lights: &mut EntityLights) {
-    for gore in pool.slots().iter().take(600) {
-        if !gore.active || gore.light <= 0.0 {
+/// `Gore.Update`'s light tail, one `AddLight` per glowing slot
+/// (`Gore.cs:1059-1082`), including the fade-kill tick. The `&mut` lets the
+/// fade-tail emission consume the dead slot's `light` (the one-shot).
+pub(crate) fn feed_gore_lights(pool: &mut GorePool, lights: &mut EntityLights) {
+    for i in 0..600 {
+        let gore = *pool.slot(i);
+        if gore.light <= 0.0 {
+            continue;
+        }
+        // `Gore.cs:1055-1058` deactivates BEFORE the light block; a slot
+        // that left through the alpha-255 fade still emits this one frame.
+        let fade_tick = !gore.active && gore.alpha >= 255;
+        if !gore.active && !fade_tick {
             continue;
         }
         // `Gore.cs:1061-1063`.
@@ -57,6 +67,10 @@ pub(crate) fn feed_gore_lights(pool: &GorePool, lights: &mut EntityLights) {
         let x = ((gore.position.x + w / 2.0) / TILE_PX) as i32;
         let y = ((gore.position.y + h / 2.0) / TILE_PX) as i32;
         lights.add(x, y, [num38, num39, num40]);
+        if fade_tick {
+            // One-shot: the C# only visits an active slot in UpdateWorld_Gores.
+            pool.slot_mut(i).light = 0.0;
+        }
     }
 }
 
@@ -84,7 +98,7 @@ mod tests {
             g.texture_size = Some((20, 20));
         }
         let mut lights = EntityLights::default();
-        feed_gore_lights(&pool, &mut lights);
+        feed_gore_lights(&mut pool, &mut lights);
         lights.end_frame();
         let got = lights.visible();
         assert_eq!(got.len(), 1);
@@ -108,7 +122,7 @@ mod tests {
             g.texture_size = Some((16, 16));
         }
         let mut lights = EntityLights::default();
-        feed_gore_lights(&pool, &mut lights);
+        feed_gore_lights(&mut pool, &mut lights);
         lights.end_frame();
         let got = lights.visible();
         assert_eq!(got.len(), 1);
@@ -132,7 +146,7 @@ mod tests {
             g.texture_size = None;
         }
         let mut lights = EntityLights::default();
-        feed_gore_lights(&pool, &mut lights);
+        feed_gore_lights(&mut pool, &mut lights);
         lights.end_frame();
         let got = lights.visible();
         assert_eq!(got.len(), 1);
@@ -142,6 +156,32 @@ mod tests {
         assert!((got[0].rgb[0] - 1.0).abs() < 1e-6, "0.5 * 2");
         assert!((got[0].rgb[1] - 0.8).abs() < 1e-6, "0.5 * 2 * 0.8");
         assert!((got[0].rgb[2] - 0.3).abs() < 1e-6, "0.5 * 2 * 0.3");
+    }
+
+    /// PP6 — the fade-kill tick emits once (`Gore.cs:1055-1082`: `active`
+    /// flips false, then the light block runs). The feed consumes the dead
+    /// slot's `light`, so the next frame emits nothing.
+    #[test]
+    fn pp6_the_fade_kill_tick_emits_the_light_once() {
+        let mut pool = GorePool::new();
+        {
+            let g = slot(&mut pool, 0);
+            g.active = false;
+            g.alpha = 255;
+            g.gore_type = 16;
+            g.light = 1.0;
+            g.scale = 1.0;
+            g.texture_size = Some((16, 16));
+        }
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights);
+        lights.end_frame();
+        assert_eq!(lights.visible().len(), 1, "the fade tick's final glow");
+        assert_eq!(pool.slot(0).light, 0.0, "consumed: one-shot");
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights);
+        lights.end_frame();
+        assert!(lights.visible().is_empty(), "no repeat on later frames");
     }
 
     /// Inactive slots and slots with no light emit nothing (`Gore.cs:310`,
@@ -168,7 +208,7 @@ mod tests {
             g.active = true;
         }
         let mut lights = EntityLights::default();
-        feed_gore_lights(&pool, &mut lights);
+        feed_gore_lights(&mut pool, &mut lights);
         lights.end_frame();
         assert!(lights.visible().is_empty());
     }

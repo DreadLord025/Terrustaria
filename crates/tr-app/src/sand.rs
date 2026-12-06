@@ -280,6 +280,7 @@ pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     light: &LightMap,
+    brightness: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
@@ -290,25 +291,40 @@ pub fn draw(
             (p.y - camera.y) * zoom + screen.y * 0.5,
         ]
     };
+    // `Main.cs:38832`/`:38847`: every DrawDust type shares the wide cull
+    // rect and the else-kill (`:39020-39022`). The sand pass had skipped
+    // both (PP5).
+    let cull = crate::rain::splash_cull_rect(camera - screen * 0.5 / zoom, screen);
     for i in 0..DUST_SENTINEL {
         if !pool.slot(i).active || pool.slot(i).dust_type != 268 {
             continue;
         }
-        // `Main.cs:39015-39017`: `newColor == Color.Black` deactivates.
         let pos = pool.slot(i).position;
-        let c = light_at(light, pos);
+        if !crate::rain::dust_in_cull_rect(pos, cull) {
+            pool.slot_mut(i).active = false;
+            continue;
+        }
+        // `:38968`: the light at `(int)((pos + 4) / 16)` per axis. The
+        // `Lighting.GetColor` `GlobalBrightness` multiply (`Lighting.cs:224`)
+        // rides this pass (PP2).
+        let raw = light_at(light, pos + Vec2::splat(4.0));
+        let c = [
+            (raw[0] * brightness).min(1.0),
+            (raw[1] * brightness).min(1.0),
+            (raw[2] * brightness).min(1.0),
+        ];
+        // `Main.cs:39015-39017`: `newColor == Color.Black` deactivates.
         if !c.iter().any(|&v| v > 0.0) {
             pool.slot_mut(i).active = false;
             continue;
         }
         let d = pool.slot(i);
-        // The 268 sheet cell (`Dust.cs:177-182`): the pool's per-100 shift
-        // gives x = 680, y = 60 + 10*row; the stand-in's 10 px cell and
-        // scale-scaled size hold until the E-3 draw reshape.
-        let Some(uv) = lookups.dust_uv(680, d.frame_y, 10, 10) else {
+        // The 268 sheet cell (`Dust.cs:174-188`): the pool's per-100 shift
+        // gives x = 680, y = 60 + 10*row; the source cell is 8×8 (`:187-188`).
+        let Some(uv) = lookups.dust_uv(680, d.frame_y, 8, 8) else {
             continue;
         };
-        let size = 10.0 * d.scale * zoom;
+        let size = 8.0 * d.scale * zoom;
         // The base pass: `GetAlpha(light)` with `alpha == 0` is the light
         // itself (`Dust.cs:2724-2737`).
         r.push_fx_sprite_rot(

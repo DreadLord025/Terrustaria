@@ -2935,6 +2935,7 @@ impl App {
                         renderer,
                         lookups,
                         light,
+                        style.brightness,
                         draw_cam,
                         world_zoom,
                         screen,
@@ -2950,7 +2951,16 @@ impl App {
                     // `Main.DrawDust`'s 268 entries: the flying sand, the same
                     // world-effect range as the rain (`Main.DrawRain`'s draw call
                     // site — world content, under the map batches and the UI).
-                    crate::sand::draw(dust, renderer, lookups, light, draw_cam, world_zoom, screen);
+                    crate::sand::draw(
+                        dust,
+                        renderer,
+                        lookups,
+                        light,
+                        style.brightness,
+                        draw_cam,
+                        world_zoom,
+                        screen,
+                    );
                     // The type-213 wheel sparks — `Main.DrawDust`'s generic
                     // 213-draw (self-lit gray, `Dust.cs:2498-2501`), the same
                     // world-content range as the rain/sand dust.
@@ -2959,7 +2969,8 @@ impl App {
                     // family slots (`Rain.cs:122`'s spawns), same
                     // world-effect range.
                     crate::rain::draw_splashes(
-                        dust, renderer, lookups, light, draw_cam, world_zoom, screen,
+                        dust, renderer, lookups, light, style.brightness, draw_cam, world_zoom,
+                        screen,
                     );
                     // The cart wheel sparks (213/260/211/107) — `Main.DrawDust`'s
                     // self-lit 213|260 gray + the light-tinted 211/107 generic
@@ -2968,7 +2979,9 @@ impl App {
                     // The type-76 snowflakes — `Main.DrawDust`'s generic path
                     // (`Main.cs:38968-39018`), the same world-content range
                     // (W4-d130).
-                    crate::snow::draw(dust, renderer, lookups, light, draw_cam, world_zoom, screen);
+                    crate::snow::draw(
+                        dust, renderer, lookups, light, style.brightness, draw_cam, world_zoom, screen,
+                    );
                     // J8-3: `Main.DrawDust`'s generic pass (`Main.cs:38828-
                     // 39027`) over every dust type the four specialised
                     // passes above do not own (they exclude their own types
@@ -2983,6 +2996,7 @@ impl App {
                         renderer,
                         lookups,
                         light,
+                        style.brightness,
                         draw_cam,
                         world_zoom,
                         screen,
