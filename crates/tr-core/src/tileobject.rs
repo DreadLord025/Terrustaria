@@ -481,10 +481,12 @@ const TILE_CUT: &[u16] = &[
     236, 254, 352, 382, 444, 454, 484, 485, 518, 519, 528, 529, 549, 636, 637, 638, 654, 655, 711,
 ];
 
-/// `Main.tileTable` (`Main.cs` `tileTable` assignments, 77 ids).
+/// `Main.tileTable` (`Main.cs` `tileTable` assignments, 81 ids): the 76 literal
+/// writes plus the `:9986-9995` team-platform loop (435..=439, `:9992`).
 const TILE_TABLE: &[u16] = &[
     14, 18, 19, 87, 88, 101, 114, 275, 276, 277, 278, 279, 280, 281, 285, 286, 296, 297, 298, 299,
     309, 310, 339, 358, 359, 361, 362, 363, 364, 376, 380, 391, 392, 393, 394, 405, 413, 414, 427,
+    435, 436, 437, 438, 439,
     469, 532, 533, 538, 542, 544, 550, 551, 553, 554, 555, 556, 558, 559, 582, 599, 600, 601, 602,
     603, 604, 605, 606, 607, 608, 609, 610, 611, 612, 619, 629, 632, 640, 643, 644, 645, 710,
 ];
@@ -2505,18 +2507,26 @@ pub fn place_with_def(
 /// the top-left cell of its bounding box.
 #[derive(Clone, Copy, Debug)]
 pub struct ObjectTiles {
+    /// The registered base def (the tile-type identity, `def.kind`).
     pub def: &'static TileObjectDef,
     /// Top-left of the object in world tiles.
     pub origin: Point16,
+    /// The `GetTileData(Tile)`-resolved width (a style sub-tile may differ
+    /// from the base def: pile 185 style 0 is 2 wide, table 14 style 25 is
+    /// 1 tall).
+    pub width: i32,
+    /// The resolved height (see [`ObjectTiles::width`]).
+    pub height: i32,
 }
 
 impl ObjectTiles {
     /// Every cell of the object, row-major origin-relative. May yield
     /// out-of-world coordinates for an object anchored at the border —
-    /// callers bounds-check.
+    /// callers bounds-check. Uses the resolved sub-tile size, not the base
+    /// def's (`B2-7`).
     pub fn cells(&self) -> impl Iterator<Item = (i32, i32)> {
         let (ox, oy) = (self.origin.x, self.origin.y);
-        let (w, h) = (self.def.width, self.def.height);
+        let (w, h) = (self.width, self.height);
         (0..h).flat_map(move |j| (0..w).map(move |i| (ox + i, oy + j)))
     }
 }
@@ -2524,30 +2534,38 @@ impl ObjectTiles {
 /// Anchor lookup for the kill cascade: resolves the object instance a cell
 /// belongs to. The origin is reconstructed from the anchor cell's frames —
 /// the same derivation the `WorldGen.Check*` routines perform
-/// (`WorldGen.cs:57929-57937` chest, `:86439` closed door, `:86350-86368`
-/// open door, `:43343-43349` chair, `:46981-46988` bench, `:49199-49209`
-/// table) — generalized through the registry: for every def
+/// (`WorldGen.cs:57929-57937` chest, `:86439-86442` closed door,
+/// `:86346-86371` open door, `:43343-43361` chair, `:46981-46988` bench,
+/// `:49200-49211` table) — generalized through the registry: for every def
 /// `coordinate_full_width()/18 % width == 0` and
 /// `coordinate_full_height()/18 % height == 0`, so
 /// `dx = frameX/18 % width`, `dy = frameY/18 % height` reproduce each C# loop
-/// for the wooden slice.
+/// for the wooden slice. The size comes from `GetTileData(Tile)` so style
+/// sub-tiles answer their own `Width`/`Height` (`B2-7`: pile 185 style 0 is
+/// 2x1, table 14 style 25 is 3x1, while the base defs are 1x1 / 3x2).
 pub fn object_tiles_at(world: &World, x: i32, y: i32) -> Option<ObjectTiles> {
     let t = world.tile(x, y)?;
     if !t.active() {
         return None;
     }
     let def = def_for_tile(t.kind)?;
+    // `TileObjectData.GetTileData(Tile)` (`:5196-5261`): the frame-decoded
+    // style/sub-tile def carries the bounds the C# per-type loops use.
+    let resolved = get_tile_data_for_tile(t)?;
     // The C# per-type loops read `frameX / 18` and `frameY / 18` with plain
     // truncating integer division (positive frames in practice); a corrupt
-    // frame degrades exactly like the C# arithmetic does. Each def satisfies
-    // `full_width/18 % width == 0` and `full_height/18 % height == 0`
-    // (18/18=1, 20/18=1, 36/18=2, 38/18=2, 40/18=2, 54/18=3), so one formula
-    // reproduces all six C# loops for the wooden slice.
-    let dx = (t.frame_x as i32 / 18) % def.width;
-    let dy = (t.frame_y as i32 / 18) % def.height;
+    // frame degrades exactly like the C# arithmetic does. The modulo uses the
+    // RESOLVED def's size: a style-specific sub-tile may be wider/taller than
+    // the base (`D_185_S0` 2x1, `D_14_S25` 3x1). For the open door the C#
+    // box start is `num4` (`:86388-86392`), i.e. the mirrored hinge column
+    // this modulo already yields (frameX%72 0/18/36/54 -> 0/1/0/1 dx).
+    let dx = (t.frame_x as i32 / 18) % resolved.width;
+    let dy = (t.frame_y as i32 / 18) % resolved.height;
     Some(ObjectTiles {
         def,
         origin: Point16::new(x - dx, y - dy),
+        width: resolved.width,
+        height: resolved.height,
     })
 }
 
@@ -4598,6 +4616,121 @@ mod tests {
         // (`frameX/18 % width`, `frameY/18 % height`).
         let at = object_tiles_at(&w, 11, 18).expect("a sub-tile decodes");
         assert_eq!((at.origin.x, at.origin.y), (9, 17));
+        assert_eq!((at.width, at.height), (3, 3));
+    }
+
+    /// Writes a bare frame-important object cell (the DW-3.3 synthetic state
+    /// for frames no item route produces in this module's 40x40 world).
+    fn set_object_cell(w: &mut World, x: i32, y: i32, kind: u16, frame_x: i16, frame_y: i16) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind,
+            frame_x,
+            frame_y,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
+    /// B2-2 — `Main.tileTable` carries the `:9986-9995` team-platform loop
+    /// (435..=439, `:9992`), not just the 76 literal writes. The bottle/book
+    /// "on a table" checks (`edit/kill.rs`) read this set.
+    #[test]
+    fn b2_2_tile_table_carries_the_team_platform_loop() {
+        assert_eq!(TILE_TABLE.len(), 81, "the C# set is 76 + 435..=439");
+        for id in 435..=439 {
+            assert!(is_tile_table(id), "team platform {id} tileTable (:9992)");
+        }
+        // `Main.tileNoAttach` (the shared `torch::NO_ATTACH`) carries the same
+        // loop (`:9991`); the C# set is 67.
+        assert_eq!(crate::torch::NO_ATTACH.len(), 67);
+        for id in 435..=439 {
+            assert!(
+                crate::torch::NO_ATTACH.contains(&id),
+                "team platform {id} tileNoAttach (:9991)"
+            );
+        }
+        // The `:9982` wooden table stays, the non-table neighbour 440 does not.
+        assert!(is_tile_table(14));
+        assert!(!is_tile_table(440));
+    }
+
+    /// B2-3 — the global `Main.tileLavaDeath` set (the `finish_remix` lava
+    /// kill consumers) also carries the `:9986-9995` team-platform loop. The
+    /// pre-B2-1 literal-only tables held 262 ids; the C# set is 267.
+    #[test]
+    fn b2_3_lava_death_table_carries_the_team_platform_loop() {
+        let mut count = 0usize;
+        for id in 0..crate::tiledata::TILE_COUNT as u16 {
+            if crate::tiledata::TILE_LAVA_DEATH.has(id) {
+                count += 1;
+            }
+        }
+        assert_eq!(count, 267, "the C# `Main.tileLavaDeath` set size");
+        for id in 435..=439 {
+            assert!(
+                crate::tiledata::TILE_LAVA_DEATH.has(id),
+                "team platform {id} tileLavaDeath (:9993)"
+            );
+            // `TILE_OBSIDIAN_KILL` is the `:8263-8269` snapshot taken BEFORE
+            // the team-platform loop, so it stays without 435..=439.
+            assert!(
+                !crate::tiledata::TILE_OBSIDIAN_KILL.has(id),
+                "the obsidian copy predates the loop"
+            );
+        }
+    }
+
+    /// B2-7 — `object_tiles_at` must use the `GetTileData(Tile)`-resolved
+    /// sub-tile bounds, not the base def's: pile 185 style 0 is the 2x1
+    /// `D_185_S0` (base 1x1) and table 14 style 25 is the 3x1 `D_14_S25`
+    /// (base 3x2). The origin modulo uses the resolved width/height too.
+    #[test]
+    fn b2_7_object_tiles_at_uses_the_resolved_subtile_size() {
+        let mut w = world();
+        // Pile 185 style 0: `GetStyle_SmallPiles` picks `D_185_S0` when
+        // frameY >= 18 (`TileObjectData.cs:5303-5310`).
+        set_object_cell(&mut w, 10, 10, 185, 0, 18);
+        set_object_cell(&mut w, 11, 10, 185, 18, 18);
+        let at = object_tiles_at(&w, 11, 10).expect("pile subtile decodes");
+        assert_eq!((at.origin.x, at.origin.y), (10, 10));
+        assert_eq!((at.width, at.height), (2, 1));
+        assert_eq!(
+            at.cells().collect::<Vec<_>>(),
+            vec![(10, 10), (11, 10)],
+            "the 2-wide pile, not the base 1x1"
+        );
+        // Table 14 style 25: the 3x1 variant (`D_14_S25`) at style column 25;
+        // the middle cell (col 1) resolves origin x-1, frameY 0 -> origin y.
+        set_object_cell(&mut w, 10, 12, 14, 25 * 54 + 18, 0);
+        set_object_cell(&mut w, 9, 12, 14, 25 * 54, 0);
+        set_object_cell(&mut w, 11, 12, 14, 25 * 54 + 36, 0);
+        let at = object_tiles_at(&w, 10, 12).expect("table subtile decodes");
+        assert_eq!((at.origin.x, at.origin.y), (9, 12));
+        assert_eq!((at.width, at.height), (3, 1));
+        assert_eq!(
+            at.cells().collect::<Vec<_>>(),
+            vec![(9, 12), (10, 12), (11, 12)],
+            "the 1-tall style 25, not the base 3x2"
+        );
+    }
+
+    /// B2-7 (open door) — the audit compared the C# `num2` anchor column
+    /// (:86359-86369); the kill loop's box start is `num4` (:86388-86392),
+    /// which is what [`ObjectTiles::origin`] must be. frameX 36: num2 = i+1,
+    /// num = -1 -> num4 = i; frameX 54: num2 = i, num4 = i-1. The generic
+    /// `frameX/18 % width` modulo yields exactly those columns.
+    #[test]
+    fn b2_7_open_door_origin_is_the_csharp_box_start() {
+        let mut w = world();
+        set_object_cell(&mut w, 9, 17, 11, 36, 0);
+        let at = object_tiles_at(&w, 9, 17).expect("left hinge decodes");
+        assert_eq!(at.origin.x, 9, "frameX 36 -> C# num4 = i (:86388-86392)");
+        assert_eq!((at.width, at.height), (2, 3));
+        set_object_cell(&mut w, 10, 17, 11, 54, 0);
+        let at = object_tiles_at(&w, 10, 17).expect("right leaf decodes");
+        assert_eq!(at.origin.x, 9, "frameX 54 -> C# num4 = i-1");
+        assert_eq!((at.width, at.height), (2, 3));
     }
 
     #[test]
