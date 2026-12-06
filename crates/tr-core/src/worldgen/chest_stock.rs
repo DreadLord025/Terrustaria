@@ -37,10 +37,14 @@ pub struct ChestCtx {
     /// The pyramid probe (walls 187/34 — the shape-level port's sandstone
     /// 187 and the faithful `Pyramid` chamber's sandstone-brick wall 34,
     /// W4-c33; the C#'s own `flag11` is the 848/857/934 main-item test
-    /// `:36172-36175`, which the pre-set main carries).
+    /// `:36172-36175`, which the pre-set main carries). Note wall 187 also
+    /// reads as `desert` — the C#'s `IsUndergroundDesert` (`:35774`) accepts
+    /// 187 or 216, so both probes fire on the sandstone shell exactly as the
+    /// two C# arms can.
     pub pyramid: bool,
-    /// `flag3`'s hardened-sand half (wall 216 — the C#'s
-    /// `IsUndergroundDesert` probe's second wall).
+    /// `flag3`'s underground-desert half — the C#'s `IsUndergroundDesert`
+    /// probe (`WorldGen.cs:35774`) reads wall **187 or 216** (the hardened
+    /// sand and the sandstone shells), not 216 alone.
     pub desert: bool,
     /// The mahogany probe (wall 63 — the C#'s 467-style-10 wall family).
     pub mahogany: bool,
@@ -141,7 +145,8 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
             .tile(x - 1, y - 1)
             .is_some_and(|t| t.wall == 244),
         pyramid: wall_near(187) || wall_near(34),
-        desert: wall_near(216),
+        // `:35774` (`IsUndergroundDesert`): wall 187 OR 216, not 216 alone.
+        desert: wall_near(187) || wall_near(216),
         mahogany: wall_near(63),
         // `:36064` (flag2): the exact anchor floor tile.
         ice: world

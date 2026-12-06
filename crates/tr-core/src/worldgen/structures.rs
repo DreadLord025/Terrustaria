@@ -1319,13 +1319,18 @@ pub(crate) fn pass_hell_forts(
                 }
             }
         }
-        // The chest in the upper room — the hell house's own chest
-        // (`WorldGen.cs:29290-29341`, the non-remix arm): the main item is
-        // `832`, a `Next(3) == 0` swaps in `4281` (`:29292-29297`), the
-        // style is the caller's `chestStyle: 12` (`:29341`). S1-A-4: the
-        // stock rides inline.
-        let main = if rng.range(0, 3) == 0 { 4281 } else { 832 };
-        let style = resolved_chest_style(12, main, cy - hh / 2 - 1, world.world_surface);
+        // The chest in the upper room — the hell house's own chest. The
+        // caller's living-tree-style main roll (`:29292-29297`) is kept (it
+        // is the site's `Next(3)` draw), but the C#'s style-12 arm discards it
+        // on the hell-brick wall: `:36134-36150` only keeps num9 12 / the
+        // main when `Main.tile[i-1, num7-1].wall == 244`, and a hell house is
+        // not living wood. It falls through to the flag8 arm
+        // (`:36115-36125`), which sets `num9 = 4` and `num10 =
+        // GenVars.hellChestItem[GenVars.hellChest]`. S1-A-4: the stock rides
+        // inline (the main-0 event lets `stock_chest`'s flag8 family arm pick
+        // the shuffled hell item).
+        let _living_style_main = if rng.range(0, 3) == 0 { 4281 } else { 832 };
+        let style = 4;
         if place_chest(world, cx - 3, cy - hh / 2 - 1, style) {
             super::chest_stock::stock_placed_chest(
                 world,
@@ -1335,7 +1340,7 @@ pub(crate) fn pass_hell_forts(
                 cy - hh / 2 - 1,
                 style,
                 TILE_CHEST,
-                main,
+                0,
                 false,
             );
             placed += 1;
@@ -5137,5 +5142,51 @@ pub(crate) fn pass_piles_surface_bands(
         let after = w.tiles.iter().filter(|t| t.active() && t.kind == TILE_LARVA).count();
         assert!(after > 0, "the larva pass placed the objects");
         assert!(after <= larva.len() * 9);
+    }
+}
+
+#[cfg(test)]
+mod hell_fort_tests {
+    use super::*;
+    use crate::tiledata::TILE_COUNT;
+
+    /// W5-chest-order: the hell-house chest is a flag8 hell chest. The
+    /// caller's living-tree-style 832/4281 roll is discarded on the
+    /// hell-brick wall (`:36134-36150` only keeps a style-12 main when
+    /// `Main.tile[i-1, num7-1].wall == 244`), and the flag8 arm
+    /// (`:36115-36125`) supplies style 4 + `hellChestItem`. The pass must
+    /// hand the stock seam a mainless, style-4 event.
+    #[test]
+    fn w5_chest_order_the_hell_house_chest_resolves_to_the_hell_family() {
+        let mut w = World::new("hell".into(), 400, 600);
+        w.world_surface = 100.0;
+        w.rock_layer = 200.0;
+        w.frame_important = vec![false; TILE_COUNT];
+        for x in 0..400 {
+            for y in 300..600 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        let mut events: Vec<(u16, i32)> = Vec::new();
+        {
+            let mut hook = |ev: &super::chest_stock::ChestSiteEvent,
+                            _rng: &mut dyn super::chest_stock::WorldGenRand|
+             -> Vec<crate::save::ChestItem> {
+                events.push((ev.main_item, ev.chest_style));
+                Vec::new()
+            };
+            let mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>> = Some(&mut hook);
+            pass_hell_forts(&mut w, 300, &mut super::Rng(0x1234), stock);
+        }
+        assert!(!events.is_empty(), "the hell fort stocked a chest");
+        for (main, style) in events {
+            assert_eq!(main, 0, "the living-style 832/4281 main is discarded");
+            assert_eq!(style, 4, "flag8 sets the hell style 4");
+        }
     }
 }
