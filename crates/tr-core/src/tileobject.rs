@@ -2300,11 +2300,77 @@ fn slope_tile_flatten(world: &mut World, x: i32, y: i32) {
     }
 }
 
+/// `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39523-39555`): kill every
+/// active cell of the 4x8 box through the full `KillTile`, then write the tree
+/// frames (`(0,0)` = (10,0); other cells = their local `(x,y)`). B2-4.
+fn place_xmas_tree_direct(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    kills: &mut Vec<crate::edit::TileKill>,
+) {
+    // Mirror `Main.tileFrameImportant[171]` so `framing` keeps the tree frames
+    // (the generic branch does this too; the override path must not skip it).
+    if world.frame_important.len() <= kind as usize {
+        world
+            .frame_important
+            .resize(crate::tiledata::TILE_COUNT, false);
+    }
+    world.frame_important[kind as usize] = true;
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    for i in 0..4 {
+        for j in 0..8 {
+            let (cx, cy) = (x + i, y + j);
+            if world.tile(cx, cy).is_some_and(|t| t.active()) {
+                if let Some(kill) = crate::edit::kill_tile(world, cx, cy, false, &mut rng) {
+                    kills.push(kill);
+                }
+            }
+        }
+    }
+    for i in 0..4 {
+        for j in 0..8 {
+            let (cx, cy) = (x + i, y + j);
+            let touched = if let Some(t) = world.tile_mut(cx, cy) {
+                t.flags |= crate::tile::FLAG_ACTIVE;
+                t.kind = kind;
+                if i == 0 && j == 0 {
+                    t.frame_x = 10;
+                    t.frame_y = 0;
+                } else {
+                    t.frame_x = i as i16;
+                    t.frame_y = j as i16;
+                }
+                true
+            } else {
+                false
+            };
+            if touched {
+                world.mark_chunk(cx, cy);
+            }
+        }
+    }
+    world.revision = world.revision.wrapping_add(1);
+}
+
 /// `TileObject.Place` (`TileObject.cs:29-172`). Writes the whole object (tiles,
 /// frames, `world.frame_important`), kills cut/breakable tiles under it and
 /// flattens anchored slopes for `FlattenAnchors` defs. `false` = the def does
 /// not resolve (no world change).
 pub fn place(world: &mut World, to_be_placed: &TileObjectInstance) -> bool {
+    place_collect(world, to_be_placed, &mut Vec::new())
+}
+
+/// [`place`] with the `KillTile` records from the cut/breakable cells under the
+/// object handed back (B2-6). The C# `TileObject.Place` (:79-93) runs the full
+/// `WorldGen.KillTile`, whose drops spawn inline; the port defers drop
+/// resolution to the app, so the app placement seam passes a collector.
+pub fn place_collect(
+    world: &mut World,
+    to_be_placed: &TileObjectInstance,
+    kills: &mut Vec<crate::edit::TileKill>,
+) -> bool {
     // :31-35 — `GetTileData(type, style, alternate)` resolution.
     let Some(def) = def_for_tile(to_be_placed.kind) else {
         return false;
@@ -2312,7 +2378,7 @@ pub fn place(world: &mut World, to_be_placed: &TileObjectInstance) -> bool {
     let Some(tile_data) = get_tile_data(def, to_be_placed.style, to_be_placed.alternate) else {
         return false;
     };
-    place_with_def(world, tile_data, to_be_placed)
+    place_with_def_collect(world, tile_data, to_be_placed, kills)
 }
 
 /// The body of `TileObject.Place` after the `GetTileData` resolution (:35).
@@ -2323,6 +2389,26 @@ pub fn place_with_def(
     tile_data: &TileObjectDef,
     to_be_placed: &TileObjectInstance,
 ) -> bool {
+    place_with_def_collect(world, tile_data, to_be_placed, &mut Vec::new())
+}
+
+/// [`place_with_def`] collecting the `KillTile` records the placement's
+/// cut/breakable-cell loop produces.
+pub fn place_with_def_collect(
+    world: &mut World,
+    tile_data: &TileObjectDef,
+    to_be_placed: &TileObjectInstance,
+    kills: &mut Vec<crate::edit::TileKill>,
+) -> bool {
+    // B2-4 — `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39523-39555`): the
+    // 171 def's `placeOverride` is a `&mut World` body (it kills the 4x8 box
+    // and rewrites it), which the `PlacementHookFn` (`&World`) signature cannot
+    // carry. Run it here instead of the generic frame math. `processed_coordinates
+    // = true`, so the override coordinates are the object's top-left.
+    if tile_data.kind == 171 {
+        place_xmas_tree_direct(world, to_be_placed.x_coord, to_be_placed.y_coord, to_be_placed.kind, kills);
+        return true;
+    }
     if tile_data.hook_place_override.hook.is_some() {
         // :36-54 — the override hook does the placement itself (none installed
         // in the wooden slice; the branch is ported for the full registry).
@@ -2381,10 +2467,12 @@ pub fn place_with_def(
             tile_data.height as usize,
             "CoordinateHeights must cover every row (:2255/:3174/...)"
         );
-        // :79-93 — cut/breakable tiles under the object are killed first. The
-        // world-state effect of `WorldGen.KillTile` on such tiles is the bare
-        // removal plus a neighbour re-frame (`edit::remove_tile` +
-        // `reframe_area`); the full KillTile port lands in Phase 3.
+        // :79-93 — cut/breakable tiles under the object are killed first with
+        // the FULL `WorldGen.KillTile` (:86): the per-cell `KillTile_DropItems`
+        // drops, the `CheckTileBreakability` gates, the TE hooks and the
+        // `frameX/Y = -1` clear (B2-6; the earlier bare `remove_tile` skipped
+        // all of them). The records are collected for the app's drop seam.
+        let mut kill_rng = crate::UnifiedRandom::new(world.seed as i32);
         for i in 0..tile_data.width {
             for j in 0..tile_data.height {
                 let Some(tile) = world.tile(num6 + i, num7 + j) else {
@@ -2394,8 +2482,11 @@ pub fn place_with_def(
                     && tile.kind != 484
                     && (tile_cut(tile.kind) || breakable_when_placing(tile.kind))
                 {
-                    crate::edit::remove_tile(world, num6 + i, num7 + j);
-                    crate::framing::reframe_area(world, num6 + i, num7 + j, 2, true);
+                    if let Some(kill) =
+                        crate::edit::kill_tile(world, num6 + i, num7 + j, false, &mut kill_rng)
+                    {
+                        kills.push(kill);
+                    }
                 }
             }
         }

@@ -220,6 +220,36 @@ pub fn place_tile_forced(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
 /// direction (`Player.direction`: -1 left, 1 right). `false` = refused, the
 /// world is unchanged.
 pub fn place_item_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, dir: i32) -> bool {
+    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new())
+}
+
+/// [`place_item_tile`] returning the `KillTile` records the object route's
+/// cut/breakable-cell loop produced (B2-6). `None` = the placement was refused.
+pub fn place_item_tile_kills(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+) -> Option<Vec<super::TileKill>> {
+    let mut kills = Vec::new();
+    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills) {
+        Some(kills)
+    } else {
+        None
+    }
+}
+
+fn place_item_tile_impl(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     // Registry route (`Player.cs:39771-39772`): `TileObjectData.CustomPlace
     // (tileToCreate, placeStyle) && tileToCreate != 82 && tileToCreate != 227
     // && tileToCreate != 4` sends the kind through `TileObject.CanPlace`/
@@ -250,7 +280,7 @@ pub fn place_item_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32,
             let Some(instance) = instance else {
                 return false;
             };
-            if !crate::tileobject::place(world, &instance) {
+            if !crate::tileobject::place_collect(world, &instance, kills) {
                 return false;
             }
             // `WorldGen.SquareTileFrame(tileTargetX, tileTargetY)`

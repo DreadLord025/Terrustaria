@@ -3500,3 +3500,10 @@ crates/tr-app/src/render/tiles.rs|crate::tile_draw_particles::emit_living_tree_l
 crates/tr-core/src/tile_light/palette.rs|let _ = self.next_bits(31);|W5-ARCH-DEAD - FastRandom.Next(x,x) consumes one 31-bit draw like FastRandom.cs:63-76
 crates/tr-app/src/app/rng.rs|RESERVED_UNPORTED_STAGES|W5-ARCH-DEAD - the seven unported SwapRandom keys are the documented reserved set
 crates/tr-app/src/npc.rs|crate::npc_hit_effect_e::moon_lord_core_open_gores|W5-ARCH-DEAD - the Moon Lord core open gores (npc_hit_effect_e) precede the 50-dust burst
+crates/tr-core/src/framing.rs|fn b1_3_reverse_blend_all_merges_marble_into_stone|B1-3 - the reverse blend-all merge (BlockMergesWithMergeAllBlock -> tileBlendAll) (WorldGen.cs:81731-81734)
+crates/tr-core/src/framing.rs|fn b1_4_stone_and_brick_fold_their_moss_variants|B1-4 - stone 1 folds moss and brick 38 folds moss-brick (WorldGen.cs:82135-82142)
+crates/tr-core/src/framing.rs|fn b1_5_ore_folds_grass|B1-5 - the ore side of the grass<->ore merge (WorldGen.cs:82147-82150)
+crates/tr-core/src/framing.rs|fn b1_order_half_brick_sees_the_directed_merge|B1-ORDER - the directed merge phase runs before the half-brick own-side test (WorldGen.cs:81516-81561 / :81685-81694)
+crates/tr-core/src/tileobject.rs|fn place_with_def_collect|B2-6 - Place's kill loop routes through edit::kill_tile and surfaces the records
+crates/tr-core/src/tileobject.rs|fn place_xmas_tree_direct|B2-4 - PlaceXmasTree_Direct 4x8 overwrite for 171 (WorldGen.cs:39523-39555)
+crates/tr-app/src/world_sim/editing.rs|fn run_tile_object_after_placement|B2-4 - chest store + TE after-placement hook bodies (Chest.AfterPlacement_Hook / TE*.Hook_AfterPlacement)

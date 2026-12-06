@@ -10012,6 +10012,34 @@ pub(crate) fn resolve_growth_edit_kills(app: &mut App, kills: Vec<edit::TileKill
     }
 }
 
+/// Resolves the `KillTile` records a successful `TileObject.Place` produced for
+/// the cut/breakable cells under the object (B2-6). The C# `Place` runs the
+/// inline `KillTile` under the player's `ItemCheck` swap
+/// (`Main.cs:17754` → the `UpdatePlayers` stream), so the drop rolls ride that
+/// stream.
+pub(crate) fn resolve_placement_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
+    if kills.is_empty() {
+        return;
+    }
+    let ctx = drop_ctx(app);
+    for kill in &kills {
+        let (drops, _portals) = {
+            let main_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            break_drop_events(kill, &app.world, None, false, 0, main_rng, &ctx)
+        };
+        for (id, count, x, y) in drops {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_sim::items::spawn_item_drop_px(
+                &mut app.items,
+                rng,
+                id,
+                count,
+                Vec2::new(x, y),
+            );
+        }
+    }
+}
+
 /// Builds [`DropCtx`] from the app state at the break moment.
 pub(crate) fn drop_ctx(app: &App) -> DropCtx {
     let (player_hurt, torches) = match &app.player {
@@ -12066,12 +12094,10 @@ fn place_item_and_consume(
     kind: u16,
     style: i32,
     dir: i32,
-) -> bool {
-    if !edit::place_item_tile(world, tx, ty, kind, style, dir) {
-        return false;
-    }
+) -> Option<Vec<edit::TileKill>> {
+    let kills = edit::place_item_tile_kills(world, tx, ty, kind, style, dir)?;
     held.count = held.count.saturating_sub(1);
-    true
+    Some(kills)
 }
 
 /// The tile-placement route of `Player.PlaceThing_Tiles` (`Player.cs:39721`):
@@ -12511,7 +12537,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         .as_ref()
         .filter(|p| p.auto_paint || p.auto_actuator)
         .map(|_| auto_actuator::auto_accessory_cache(&app.world, tx, ty));
-    if !place_item_and_consume(
+    let Some(placement_kills) = place_item_and_consume(
         &mut app.world,
         &mut app.inventory[app.selected],
         tx,
@@ -12519,21 +12545,20 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         kind,
         style,
         dir,
-    ) {
+    ) else {
         return false;
-    }
-    // W4-d16 residual 9 — `PlaceThing_Tiles_PlaceIt`'s
+    };
+    // B2-6 — the cut/breakable cells the placement's `KillTile` loop removed
+    // drop now (the C# spawns them inline; see `resolve_placement_edit_kills`).
+    resolve_placement_edit_kills(app, placement_kills);
+    // W4-d16 residual 9 / B2-4 — `PlaceThing_Tiles_PlaceIt`'s
     // `CallPostPlacementPlayerHook` (`Player.cs:40144` →
-    // `TileObjectData.cs:5269-5283`): the 723 row's
-    // `hook_post_place_my_player` callback (`TEKiteAnchor.
-    // Hook_AfterPlacement`) creates the anchor tile entity + stores the
-    // kite item. The generated registry carries the callback NAME with
-    // `hook: None` (the documented-callback form); this is the runtime
-    // body, gated on the placed kind (the only TE hook the kite lane
-    // owns — the chest/sensor hooks keep their own seams).
-    if kind == 723 {
-        kites::kite_anchor_place_hook(app, tx, ty, held_kind_before);
-    }
+    // `TileObjectData.cs:5269-5283`). The generated registry carries each
+    // callback NAME with `hook: None` (the documented-callback form); this is
+    // the runtime-body dispatch: the chest store (`Chest.AfterPlacement_Hook`)
+    // and the TE spawns (dummy/frame/sensor/doll/rack/platter/pylon/jar). The
+    // 723 kite anchor keeps its item-carrying helper.
+    run_tile_object_after_placement(app, tx, ty, kind, held_kind_before);
     // `Player.cs:40135-40140`: on a successful placement, an acorn's sapling
     // (`tileToCreate == 20 | 590 | 595 | 615`) bumps CONSERVATIONIST's `Do`
     // counter (`AchievementsHelper.cs:401-404`).
@@ -12610,6 +12635,68 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
     }
     app.world_key = None;
     true
+}
+
+/// Runtime bodies for `TileObjectData.CallPostPlacementPlayerHook`'s
+/// `hook_post_place_my_player` callbacks (B2-4), dispatched on the placed kind
+/// (each generated def carries its callback NAME with `hook: None`). The chest
+/// store lives on `App` and the tile entities on `World`, so the bodies wire
+/// here at the app seam — the C# calls them inline from `Place`.
+fn run_tile_object_after_placement(
+    app: &mut App,
+    tx: i32,
+    ty: i32,
+    kind: u16,
+    held_kind_before: u16,
+) {
+    // `Chest.AfterPlacement_Hook` (`Chest.cs:559-588`) — resolve the top-left
+    // anchor and create the runtime chest entry; the net path
+    // (`net_apply::place_chest`) already does the same after `Place`.
+    if matches!(kind, 21 | 88 | 467) {
+        if let Some(obj) = tr_core::tileobject::object_tiles_at(&app.world, tx, ty) {
+            let (cx, cy) = (obj.origin.x, obj.origin.y);
+            if crate::chest::find_empty_chest(&app.world_chests, cx, cy).is_some() {
+                crate::chest::create_chest(&mut app.world_chests, cx, cy);
+                app.world_key = None;
+            }
+        }
+        return;
+    }
+    // `TEKiteAnchor.Hook_AfterPlacement` (`TEKiteAnchor.cs:41-44`) — the item
+    // gate + leashed-entity half lives in the kite lane.
+    if kind == 723 {
+        kites::kite_anchor_place_hook(app, tx, ty, held_kind_before);
+        return;
+    }
+    let te_kind = match kind {
+        378 => tr_core::tile_entities::TeKind::TrainingDummy,
+        395 => tr_core::tile_entities::TeKind::ItemFrame,
+        423 => tr_core::tile_entities::TeKind::LogicSensor,
+        470 => tr_core::tile_entities::TeKind::DisplayDoll,
+        471 => tr_core::tile_entities::TeKind::WeaponsRack,
+        475 => tr_core::tile_entities::TeKind::HatRack,
+        520 => tr_core::tile_entities::TeKind::FoodPlatter,
+        597 => tr_core::tile_entities::TeKind::TeleportationPylon,
+        698 => tr_core::tile_entities::TeKind::DeadCellsDisplayJar,
+        _ => return,
+    };
+    // The C# `Place(x+dx, y+dy)` offsets resolve to the object's top-left
+    // anchor (`D_<kind>` origin); `object_tiles_at` reconstructs it from the
+    // just-written frames (the same derivation the kill cascade uses).
+    let Some(obj) = tr_core::tileobject::object_tiles_at(&app.world, tx, ty) else {
+        return;
+    };
+    let mut te = std::mem::take(&mut app.world.tile_entities);
+    let placed = te.place(
+        &app.world,
+        te_kind,
+        obj.origin.x as i16,
+        obj.origin.y as i16,
+    );
+    app.world.tile_entities = te;
+    if placed.is_some() {
+        app.world_key = None;
+    }
 }
 
 /// The `PlaceIt` tail hooks (B5-19/B5-4/B5-3/B5-1/B5-2), ported from
@@ -16135,7 +16222,7 @@ mod tests {
     fn successful_place_consumes_one_item() {
         let mut w = object_world();
         let mut held = slot(36, 10);
-        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1));
+        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1).is_some());
         assert_eq!(held.count, 9);
         // The object is in the world: the 2x1 bench fills both cells.
         for x in [10, 11] {
@@ -16156,7 +16243,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
         let mut held = slot(36, 10);
         let before = w.revision;
-        assert!(!place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1));
+        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 0, 1).is_none());
         assert_eq!(held.count, 10, "a refused placement keeps the item");
         assert_eq!(w.revision, before, "a refused placement writes nothing");
         assert!(!w.tile(10, 19).unwrap().active(), "origin cell untouched");
@@ -16170,17 +16257,18 @@ mod tests {
         // `PlaceRight` alternate (`TileObject.cs:209`).
         let mut w = object_world();
         let mut held = slot(36, 1);
-        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 1, 1));
+        assert!(place_item_and_consume(&mut w, &mut held, 10, 19, 18, 1, 1).is_some());
         assert_eq!(w.tile(10, 19).unwrap().frame_x, 36);
         assert_eq!(w.tile(11, 19).unwrap().frame_x, 54);
 
         let mut w2 = object_world();
-        assert!(place_item_and_consume(&mut w2, &mut held, 10, 19, 15, 0, 1));
+        assert!(place_item_and_consume(&mut w2, &mut held, 10, 19, 15, 0, 1).is_some());
         assert_eq!(w2.tile(10, 18).unwrap().frame_x, 18);
         let mut w3 = object_world();
         assert!(place_item_and_consume(
             &mut w3, &mut held, 10, 19, 15, 0, -1
-        ));
+        )
+        .is_some());
         assert_eq!(w3.tile(10, 18).unwrap().frame_x, 0);
     }
 
