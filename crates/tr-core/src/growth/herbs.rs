@@ -155,6 +155,9 @@ pub fn grow_alch(world: &mut World, x: i32, y: i32, day_time: bool, raining: boo
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 83;
             }
+            // `:45819`/`:45829`/`:45838`/`:45847`/`:45856`/`:45865` — every
+            // 82→83 branch ends with `SquareTileFrame` (C2-11).
+            let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
         }
         return;
     }
@@ -183,10 +186,11 @@ pub fn grow_alch(world: &mut World, x: i32, y: i32, day_time: bool, raining: boo
         // `:45890-45898`: the fireblossom tail — a blooming fireblossom
         // (83, frameX 108) matures to 84 at 1/30. (W4-d105 doc-sweep: the
         // arm was missing; the `Next(30)` draws only on a kind-83
-        // frame-108 cell.)
+        // frame-108 cell.) `:45897` — this arm DOES reframe (C2-11).
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = 84;
         }
+        let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
     }
 }
 

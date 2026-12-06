@@ -703,38 +703,40 @@ impl LiquidSystem {
         // one arm here is the same state).
         self.ignore_solids = true;
         self.bubble_solid = true;
-        // `Liquid.cs:1005-1054` — the runtime panic gate (the port's sim
-        // never runs under generation, so `!isGeneratingOrLoadingWorld`
-        // holds): an overflow buffer at ≥ 90% of maxLiquidBuffer for
-        // 3600 consecutive updates starts the force-settle; while
-        // panicMode is up the pass walks five QuickWater rows bottom-up
-        // and returns (the cellular update is skipped).
-        if !self.panic_mode {
-            if self.buffer.len() as f64 >= MAX_BUFFER as f64 * 0.9 {
-                self.panic_counter += 1;
-                if self.panic_counter > 3600 {
-                    self.start_panic();
-                }
-            } else {
-                self.panic_counter = 0;
-            }
-        }
-        if self.panic_mode {
-            let mut rows = 0;
-            while self.panic_y >= 3 && rows < 5 {
-                rows += 1;
-                self.quick_water(world, rng, self.panic_y, self.panic_y);
-                self.panic_y -= 1;
-                if self.panic_y < 3 {
-                    // `:1034-1037` — the settle finished: drop the mode
-                    // and re-scan the grid (WaterCheck).
+        // `Liquid.cs:1005-1054` — the runtime panic gate. The WHOLE block
+        // (counter + `StartPanic` + the `QuickWater` panic rows) sits under
+        // `if (!WorldGen.isGeneratingOrLoadingWorld)` (`:1005`). The port's
+        // `generating` field IS that flag — `settle_loaded_world` arms it for
+        // the load drain too (`:412`), so without this gate the load settle
+        // could enter the panic mid-drain (C3-3).
+        if !self.generating {
+            if !self.panic_mode {
+                if self.buffer.len() as f64 >= MAX_BUFFER as f64 * 0.9 {
+                    self.panic_counter += 1;
+                    if self.panic_counter > 3600 {
+                        self.start_panic();
+                    }
+                } else {
                     self.panic_counter = 0;
-                    self.panic_mode = false;
-                    self.water_check(world, rng);
                 }
             }
-            self.ignore_solids = false;
-            return;
+            if self.panic_mode {
+                let mut rows = 0;
+                while self.panic_y >= 3 && rows < 5 {
+                    rows += 1;
+                    self.quick_water(world, rng, self.panic_y, self.panic_y);
+                    self.panic_y -= 1;
+                    if self.panic_y < 3 {
+                        // `:1034-1037` — the settle finished: drop the mode
+                        // and re-scan the grid (WaterCheck).
+                        self.panic_counter = 0;
+                        self.panic_mode = false;
+                        self.water_check(world, rng);
+                    }
+                }
+                self.ignore_solids = false;
+                return;
+            }
         }
         // `Liquid.cs:1056-1068` — the pass head derives `quickFall` from
         // `quickSettle` every call; `Setting_UseReducedMaxLiquids` ORs in
@@ -1129,6 +1131,13 @@ impl LiquidSystem {
             }
         }
 
+        // C3-6 — re-read the centre's type LIVE after the reaction block. The
+        // C# `Liquid.Update` reads `tile5.liquidType()` at `:567`/`:584`/`:608`/
+        // `:620`/`:628`/`:640`, i.e. AFTER `LavaCheck`/`HoneyCheck`/
+        // `ShimmerCheck` may have replaced or emptied the cell (lava merging
+        // into obsidian, a shimmer merge). The entry-time `kind` is stale there.
+        let kind = kind_code(world.tiles[i].liquid_kind());
+
         // --- fall through the cell below ---------------------------------------
         // W4-g45 doc-sweep carry (8d581953, adopted onto the g47 base): the
         // C# reads the LIVE `tile5.liquid` here (`Liquid.cs:570-575`), not
@@ -1264,12 +1273,28 @@ impl LiquidSystem {
                     set_level(world, rng, self, x - 1, y, avg, kind);
                     set_level(world, rng, self, x + 1, y, avg, kind);
                     set_level(world, rng, self, x - 2, y, avg, kind);
+                    // C1-1 (`Liquid.cs:847-863`): the C# wake test is
+                    // `neighbour != num || tile5 != num` — `set_level` covers
+                    // the neighbour half, this loop the centre half (the
+                    // centre still holds `own`; the C# writes `tile5` after).
+                    if own as i32 != avg {
+                        for nx in [x - 1, x + 1, x - 2] {
+                            self.add_water(world, rng, nx, y);
+                        }
+                    }
                     new_own = avg;
                 } else if f5 {
                     let avg = round_level(l + r + r2 + own as f32 + bias, 4);
                     set_level(world, rng, self, x - 1, y, avg, kind);
                     set_level(world, rng, self, x + 1, y, avg, kind);
                     set_level(world, rng, self, x + 2, y, avg, kind);
+                    // C1-1 (`Liquid.cs:870-886`): the centre-diff half of the
+                    // `neighbour != num || tile5 != num` wake test.
+                    if own as i32 != avg {
+                        for nx in [x - 1, x + 1, x + 2] {
+                            self.add_water(world, rng, nx, y);
+                        }
+                    }
                     new_own = avg;
                 } else {
                     // The three-cell arm (`Liquid.cs:889-909`): the only
@@ -1295,12 +1320,23 @@ impl LiquidSystem {
             } else if f2 {
                 let l = left.map_or(0, |t| t.liquid) as f32;
                 let avg = round_level(l + own as f32 + bias, 2);
-                set_level(world, rng, self, x - 1, y, avg, kind);
+                // C1-1 (`Liquid.cs:913-923`): the 2-cell arm writes the
+                // neighbour's level BEFORE its wake test, so that test reduces
+                // to the CENTRE diff — a neighbour-diff wake here would be
+                // both spurious (neighbour-only) and missing (centre-only).
+                set_level_no_wake(world, self, x - 1, y, avg, kind);
+                if own as i32 != avg {
+                    self.add_water(world, rng, x - 1, y);
+                }
                 new_own = avg;
             } else if f3 {
                 let r = right.map_or(0, |t| t.liquid) as f32;
                 let avg = round_level(r + own as f32 + bias, 2);
-                set_level(world, rng, self, x + 1, y, avg, kind);
+                // C1-1 (`Liquid.cs:927-937`): the mirror 2-cell arm.
+                set_level_no_wake(world, self, x + 1, y, avg, kind);
+                if own as i32 != avg {
+                    self.add_water(world, rng, x + 1, y);
+                }
                 new_own = avg;
             }
 
@@ -1719,7 +1755,14 @@ fn liquid_overwrite_strip(world: &mut World, x: i32, y: i32, liquid_type: i32) {
     }
 }
 
-/// Writes one averaged level into a cell. Returns 1 when it already held that level.
+/// Writes one averaged level into a cell and copies the centre's liquid type
+/// onto it. Returns 1 when it already held that level.
+///
+/// C3-5 (`Liquid.cs:688-693`, `:698-707`, `:708-745`, `:846-887`, `:896-907`):
+/// every level-out arm runs `neighbour.liquidType(tile5.liquidType())`
+/// UNCONDITIONALLY, before the level compare — a neighbour that already holds
+/// the average still takes the centre's type. Only the level write (and its
+/// `AddWater`) is gated on the level changing.
 fn set_level(
     world: &mut World,
     rng: &mut crate::UnifiedRandom,
@@ -1732,15 +1775,53 @@ fn set_level(
     let Some(t) = world.tile(x, y).copied() else {
         return 0;
     };
+    let i = world.index(x, y);
+    let kind_before = t.flags & LIQUID_KIND_MASK;
+    set_kind(&mut world.tiles[i], kind);
+    let kind_changed = (world.tiles[i].flags & LIQUID_KIND_MASK) != kind_before;
     if t.liquid as i32 != level {
-        let i = world.index(x, y);
         world.tiles[i].liquid = level as u8;
-        set_kind(&mut world.tiles[i], kind);
         world.mark_chunk(x, y);
         sys.dirty = true;
         sys.add_water(world, rng, x, y);
         0
     } else {
+        if kind_changed {
+            world.mark_chunk(x, y);
+            sys.dirty = true;
+        }
+        1
+    }
+}
+
+/// [`set_level`] without the neighbour-diff wake: the 2-cell arms
+/// (`Liquid.cs:913-923`/`:927-937`) write the neighbour's level before their
+/// wake test, so that test sees only the centre diff (the caller applies it).
+fn set_level_no_wake(
+    world: &mut World,
+    sys: &mut LiquidSystem,
+    x: i32,
+    y: i32,
+    level: i32,
+    kind: u8,
+) -> u32 {
+    let Some(t) = world.tile(x, y).copied() else {
+        return 0;
+    };
+    let i = world.index(x, y);
+    let kind_before = t.flags & LIQUID_KIND_MASK;
+    set_kind(&mut world.tiles[i], kind);
+    let kind_changed = (world.tiles[i].flags & LIQUID_KIND_MASK) != kind_before;
+    if t.liquid as i32 != level {
+        world.tiles[i].liquid = level as u8;
+        world.mark_chunk(x, y);
+        sys.dirty = true;
+        0
+    } else {
+        if kind_changed {
+            world.mark_chunk(x, y);
+            sys.dirty = true;
+        }
         1
     }
 }
@@ -1760,8 +1841,10 @@ fn kind_code(k: LiquidKind) -> u8 {
     }
 }
 
+const LIQUID_KIND_MASK: u8 = FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER;
+
 fn set_kind(t: &mut Tile, code: u8) {
-    t.flags &= !(FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
+    t.flags &= !LIQUID_KIND_MASK;
     match code {
         1 => t.flags |= FLAG_LIQUID_LAVA,
         2 => t.flags |= FLAG_LIQUID_HONEY,
@@ -5228,6 +5311,89 @@ mod liquid_nudge_wakes {
         sys.update(&mut w, &mut rng());
         assert_eq!(w.tiles[w.index(17, 13)].liquid, 33, "set_level saw no change");
         assert!(sys.is_checking(17, 13), "the extra wake re-queued the neighbour");
+    }
+
+    /// C3-5 (`Liquid.cs:688-693` etc): `set_level` copies the centre's liquid
+    /// type onto the neighbour UNCONDITIONALLY, even when the neighbour already
+    /// holds the averaged level.
+    #[test]
+    fn c3_5_set_level_copies_the_type_at_the_same_level() {
+        let mut w = floor_world(15, 120, 8);
+        put_as(&mut w, 12, 13, 100, 1); // lava-typed neighbour, same level
+        put_as(&mut w, 13, 13, 100, 0); // the water centre
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        let mut r = rng();
+        let unchanged = set_level(&mut w, &mut r, &mut sys, 12, 13, 100, 0);
+        assert_eq!(unchanged, 1, "the level did not change");
+        assert_eq!(
+            w.tile(12, 13).unwrap().liquid_kind(),
+            LiquidKind::Water,
+            "the type was still copied (C# runs liquidType unconditionally)"
+        );
+    }
+
+    /// C1-1 (`Liquid.cs:913-923`): the 2-cell arm's wake test reads the CENTRE
+    /// diff after writing the neighbour, so a neighbour that already equals the
+    /// average is still re-queued when the centre differs.
+    #[test]
+    fn c1_1_the_two_cell_arm_wakes_on_a_centre_change() {
+        let mut w = floor_world(17, 120, 8);
+        // own = 51, left = 50 -> Round(101/2) = 50 (banker's), so the neighbour
+        // already holds the average while the centre differs.
+        put_as(&mut w, 12, 13, 50, 0);
+        put_as(&mut w, 13, 13, 51, 0);
+        // The right neighbour is a solid, so the arm is the f2 (2-cell) one.
+        let ri = w.index(14, 13);
+        w.tiles[ri] = Tile { kind: 1, ..Default::default() };
+        w.tiles[ri].flags |= FLAG_ACTIVE;
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.add_water(&mut w, &mut rng(), 13, 13);
+        assert!(!sys.is_checking(12, 13), "the neighbour starts unqueued");
+        sys.update(&mut w, &mut rng());
+        assert_eq!(w.tiles[w.index(12, 13)].liquid, 50, "the neighbour kept 50");
+        assert!(
+            sys.is_checking(12, 13),
+            "the centre diff (51 -> 50) re-queued the neighbour"
+        );
+    }
+
+    /// C1-1 (`Liquid.cs:847-863`): the 4-cell arm's wake test is
+    /// `neighbour != num || tile5 != num`; the centre-diff half re-queues a
+    /// neighbour whose own level already equals the average.
+    #[test]
+    fn c1_1_the_four_cell_arm_wakes_on_a_centre_change() {
+        let mut w = floor_world(17, 120, 8);
+        // own = 51, l = r = l2 = 50 -> Round(201/4) = 50; right2 empty -> f5
+        // false, so the f4 (4-cell) arm runs.
+        put_as(&mut w, 12, 13, 50, 0);
+        put_as(&mut w, 13, 13, 51, 0);
+        put_as(&mut w, 14, 13, 50, 0);
+        put_as(&mut w, 11, 13, 50, 0);
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.add_water(&mut w, &mut rng(), 13, 13);
+        assert!(!sys.is_checking(12, 13), "the neighbour starts unqueued");
+        sys.update(&mut w, &mut rng());
+        assert_eq!(w.tiles[w.index(12, 13)].liquid, 50, "the neighbour kept 50");
+        assert!(
+            sys.is_checking(12, 13),
+            "the centre diff re-queued the neighbour"
+        );
+    }
+
+    /// C3-3 (`Liquid.cs:1005`): the whole panic block is gated on
+    /// `!isGeneratingOrLoadingWorld` (= `!self.generating`, which the load
+    /// settle also arms). A full buffer under generation must not start it.
+    #[test]
+    fn c3_3_generation_suppresses_the_panic_gate() {
+        let mut w = floor_world(15, 120, 8);
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.generating = true;
+        sys.panic_counter = 3600;
+        let threshold = (MAX_BUFFER as f64 * 0.9) as usize;
+        sys.buffer = vec![(10, 10); threshold];
+        sys.update(&mut w, &mut rng());
+        assert!(!sys.panic_mode, "generation keeps the panic off");
+        assert_eq!(sys.panic_counter, 3600, "the counter did not advance");
     }
 }
 

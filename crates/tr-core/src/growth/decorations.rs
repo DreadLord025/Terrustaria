@@ -310,14 +310,13 @@ pub fn grow_check_seaweed(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRa
         }
         return;
     }
-    // `:58936-58940`: the growth gates — the `Next(1)` of `maxValue` 1 still
-    // draws (vanilla consumes the roll), and both `y - 2`/`y - 3` must be full
-    // water.
+    // `:58937`: `if (y-1.active || y-2.active || genRand.Next(1) != 0 ||
+    // y-2.liquid != 255 || y-3.liquid != 255) return;` — the `||` short-circuit
+    // means `Next(1)` is NOT drawn when a cell above is occupied (C2-12).
     let blocked = cell(world, x, y - 1).is_some_and(|t| t.active())
         || cell(world, x, y - 2).is_some_and(|t| t.active());
-    let roll = rng.next_max(1) != 0;
     if blocked
-        || roll
+        || rng.next_max(1) != 0
         || !cell(world, x, y - 2).is_some_and(|t| t.liquid == 255)
         || !cell(world, x, y - 3).is_some_and(|t| t.liquid == 255)
     {
@@ -1286,5 +1285,20 @@ mod tests {
                 .count()
                 <= 1
         );
+    }
+
+    /// C2-12 (`WorldGen.cs:58937`): the growth gate's `||` short-circuit
+    /// means `Next(1)` is not drawn when a cell above is occupied.
+    #[test]
+    fn c2_12_a_blocked_seaweed_skips_the_roll() {
+        let mut w = world();
+        put(&mut w, 100, 99, 1, 0);
+        let ai = w.index(100, 99);
+        // Wet above, so the dry-out kill arm is skipped and the growth gate runs.
+        w.tiles[ai].liquid = 255;
+        let mut rng = UnifiedRandom::new(5);
+        let pristine = rng.clone();
+        grow_check_seaweed(&mut w, 100, 100, &mut rng);
+        assert_eq!(rng, pristine, "the blocked short-circuit does not draw Next(1)");
     }
 }

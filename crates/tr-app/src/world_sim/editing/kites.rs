@@ -330,9 +330,13 @@ pub(super) fn kite_launch(app: &mut App, held: ItemSlot, world_pos: Vec2) -> boo
         };
         let (mcx, mcy) = p.mounted_center();
         let spawn = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
-        let dir = (world_pos - spawn).normalize_or_zero();
+        let mut dir = (world_pos - spawn).normalize_or_zero();
         if dir == Vec2::ZERO {
-            return false; // the C# zero-aim arm fires nothing for kites
+            // `:47291-47296` — a zero/NaN aim sets `num4 = direction;
+            // num5 = 0; num6 = speed`, i.e. the shot still fires straight
+            // along the facing. The old early-return fired nothing, which
+            // contradicted the source (C5-5).
+            dir = Vec2::new(p.facing as f32, 0.0);
         }
         let fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
         let (dmg, spd, kb) = fx.map_or(
@@ -344,8 +348,14 @@ pub(super) fn kite_launch(app: &mut App, held: ItemSlot, world_pos: Vec2) -> boo
         (spawn, raw, kb, dir * spd)
     };
     let windy = app.wind.happy_windy_day;
+    // `Projectile.NewProjectile` (`Projectile.cs:10876-10877`): `position =
+    // (X - width*0.5, Y - height*0.5)`. The pool's spawn seam takes the
+    // top-left, so recentre the kite's mounted-centre hitbox here (C5-6; the
+    // sentry/minion arms already do this at their own spawn sites).
+    let (half_w, half_h) = crate::projectile::proj_data(proj)
+        .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
     let slot = app.projectiles.spawn_with_data_ai_owned(
-        proj, app.local_id as u8, spawn.x, spawn.y, shot.x, shot.y,
+        proj, app.local_id as u8, spawn.x - half_w, spawn.y - half_h, shot.x, shot.y,
         raw as i32, kb, 0.0, 0.0,
     );
     if slot.is_some() && windy {
@@ -762,5 +772,62 @@ mod w4_d16_kite_use_tests {
         );
         assert!(!p.active, "the fully-reeled kill");
         assert_eq!((pl.afk_counter, pl.afk_counter_for_kiting), (0, 0), "the afk resets");
+    }
+
+    /// C5-5 (`Player.cs:47291-47296`): a zero/NaN aim falls back to
+    /// `num4 = direction; num5 = 0; num6 = speed` and STILL fires; the old
+    /// port returned early and spawned nothing.
+    #[test]
+    fn c5_5_a_zero_aim_fires_along_the_facing() {
+        let mut app = kite_app(4367);
+        let (mcx, mcy) = app.player.as_ref().unwrap().mounted_center();
+        let spawn = app
+            .player
+            .as_ref()
+            .unwrap()
+            .rotated_relative_point(Vec2::new(mcx, mcy), 0);
+        let facing = app.player.as_ref().unwrap().facing;
+        let held = app.inventory[app.selected];
+        assert!(kite_launch(&mut app, held, spawn), "the zero aim still fires");
+        let live: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == 766)
+            .collect();
+        assert_eq!(live.len(), 1);
+        assert!(
+            (live[0].vel - Vec2::new(facing as f32 * 8.0, 0.0)).length() < 1e-3,
+            "the shot runs along the facing at shootSpeed 8"
+        );
+    }
+
+    /// C5-6 (`Projectile.cs:10876-10877`): `NewProjectile` recentres by half
+    /// the hitbox; the pool's spawn seam takes the top-left, so the kite must
+    /// be offset by `-w/2, -h/2`.
+    #[test]
+    fn c5_6_the_kite_spawn_is_recentred_by_half_its_hitbox() {
+        let mut app = kite_app(4367);
+        let (mcx, mcy) = app.player.as_ref().unwrap().mounted_center();
+        let spawn = app
+            .player
+            .as_ref()
+            .unwrap()
+            .rotated_relative_point(Vec2::new(mcx, mcy), 0);
+        let world_pos = spawn + Vec2::new(80.0, -20.0);
+        let held = app.inventory[app.selected];
+        assert!(kite_launch(&mut app, held, world_pos));
+        let live = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == 766)
+            .expect("the launched kite");
+        let d = crate::projectile::proj_data(766).expect("the kite projectile row");
+        let want = spawn - Vec2::new(d.w * 0.5, d.h * 0.5);
+        assert!(
+            (live.pos - want).length() < 1e-3,
+            "the spawn is the centre minus half the hitbox"
+        );
     }
 }

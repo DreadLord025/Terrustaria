@@ -87,6 +87,11 @@ pub struct World {
     /// `StopBiomeSpreadPower` and read by the growth dispatchers' infection
     /// rows and wall arms. Runtime-only (not persisted).
     pub allowed_to_spread_infections: bool,
+    /// `WorldGen.growGrassUnderground` (`WorldGen.cs:4421`): set by the
+    /// `UpdateWorld` loops for the not-the-bees / remix world shapes so
+    /// `SpreadGrass` may convert dirt below `worldSurface`; cleared after the
+    /// loops (`:71604`/`:71614`). Runtime-only (not persisted).
+    pub grow_grass_underground: bool,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -1132,6 +1137,7 @@ impl World {
             place_rng: crate::unified_random::UnifiedRandom::new(0),
             tile_object_random_cache: None,
             allowed_to_spread_infections: true,
+            grow_grass_underground: false,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1

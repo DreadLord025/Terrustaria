@@ -196,7 +196,7 @@ pub(crate) fn block_color_at(world: &World, x: i32, y: i32) -> BlockColor {
 
 /// `Main.tile[i, j].UseBlockColors(color)` (`WorldGen.cs:75228`): the block
 /// paint + Glow + Echo bits (the wall fields are untouched).
-fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockColor) {
+pub(crate) fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockColor) {
     if let Some(t) = world.tile_mut(x, y) {
         t.set_paint(color.paint);
         if color.glow {
@@ -255,7 +255,14 @@ fn spread_grass_impl(
     // `worldSurface`, while the infection grasses convert dirt at any depth.
     // (The earlier slice applied the rule to every grass, freezing the
     // corrupt/crimson dirt spread below the surface line.)
-    if !matches!(grass, 23 | 199 | 661 | 662) && dirt == 0 && j as f64 >= world.world_surface {
+    // `:75162` closes the else-if with `&& !WorldGen.growGrassUnderground`:
+    // the not-the-bees / remix loops raise that flag so plain grass may
+    // convert dirt below the surface line (C2-16).
+    if !world.grow_grass_underground
+        && !matches!(grass, 23 | 199 | 661 | 662)
+        && dirt == 0
+        && j as f64 >= world.world_surface
+    {
         return;
     }
     // The +-1 enclosure scan with the lava exception (:75186-75201): the C#'s
@@ -492,12 +499,11 @@ pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i
 /// `SpreadGrass` + the per-cell re-frame, then the `Next(6)` / `Next(4)` loose
 /// moss 184 spray into a free 4-neighbour.
 ///
-/// Deviation (shared with the overground arm, ANALYSIS): the C# spray routes
-/// through `PlaceTile(…, 184)` (`:59703-59721` — the solid-moss/moss-brick
-/// 4-neighbour support gate, `frameX = style*18`, `frameY = Next(3)*18`,
-/// `SquareTileFrame`); the port writes the 184 bare (no support gate, no
-/// `frameY` draw, no re-frame), the same approximation the overground slice
-/// landed. The paint/coating copy and the netcode park.
+/// The spray routes through `PlaceTile(…, 184)` (`:59703-59721` — the
+/// solid-moss/moss-brick 4-neighbour support gate, `frameX = style*18`,
+/// `frameY = Next(3)*18`, `SquareTileFrame`), then copies the source cell's
+/// paint/coating (`:72421`/`:73748`). The C2-13 fix carries the support gate,
+/// the frame roll, the re-frame and the colour copy; only the netcode parks.
 fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
     let Some(tile) = world.tile(i, j) else {
         return;
@@ -530,7 +536,8 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
     }
     if rng.next_max(6) == 0 {
         // The ±1 spray (`:72404-72421` / `:73728-73748`): a free neighbour
-        // takes the loose moss 184.
+        // takes the loose moss 184 through `PlaceTile` (the support gate +
+        // frame roll), then `CopyPaintAndCoating` from the sprayed-from cell.
         let (mut tx, mut ty) = (i, j);
         match rng.next_max(4) {
             0 => tx -= 1,
@@ -538,13 +545,48 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             2 => ty -= 1,
             _ => ty += 1,
         }
-        if !world.tile(tx, ty).is_some_and(|t| t.active()) {
-            if let Some(t) = world.tile_mut(tx, ty) {
-                t.kind = 184;
-                t.flags |= FLAG_ACTIVE;
-            }
+        if !world.tile(tx, ty).is_some_and(|t| t.active())
+            && place_moss_184(world, tx, ty, rng)
+        {
+            let (dst, src) = (world.index(tx, ty), world.index(i, j));
+            super::copy_paint_and_coating(world, dst, src);
         }
     }
+}
+
+/// `WorldGen.PlaceTile(…, 184)`'s case (`:59703-59720`): the support gate — a
+/// SOLID neighbour carrying moss (`TILE_MOSS`) or moss brick
+/// (`SET_TILE_MOSS_BRICK`) — then `frameX = 0`, `frameY = Next(3)*18`,
+/// `SquareTileFrame`. The two support sets are checked independently, so a
+/// cell supported by both runs the write (and its `Next(3)`) twice — the C#
+/// shape. Returns whether any branch placed.
+fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
+    let mut placed = false;
+    for brick in [false, true] {
+        let supported = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
+            let (nx, ny) = (x + dx, y + dy);
+            world.tile(nx, ny).is_some_and(|t| {
+                if brick {
+                    crate::tiledata::SET_TILE_MOSS_BRICK.has(t.kind)
+                } else {
+                    crate::tiledata::TILE_MOSS.has(t.kind)
+                }
+            }) && crate::edit::solid_tile(world, nx, ny)
+        });
+        if !supported {
+            continue;
+        }
+        let frame_y = (rng.next_max(3) * 18) as i16;
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags |= FLAG_ACTIVE;
+            t.kind = 184;
+            t.frame_x = 0;
+            t.frame_y = frame_y;
+        }
+        crate::edit::square_tile_frame_default(world, x, y, rng);
+        placed = true;
+    }
+    placed
 }
 
 // --- M5-SPREAD-1: the underground dispatcher + its wall arms -----------------
@@ -1762,5 +1804,62 @@ mod tests {
             t.frame_x != 234 || t.frame_y != 234,
             "SquareTileFrame re-derived the stale frame"
         );
+    }
+
+    /// C2-13 (`WorldGen.cs:59703-59720`): `PlaceTile(184)` gates on a solid
+    /// moss/moss-brick neighbour and rolls `frameY = Next(3)*18`.
+    #[test]
+    fn c2_13_place_moss_184_needs_support_and_rolls_the_row() {
+        let mut w = World::new("c2_13".into(), 64, 64);
+        let mut rng = UnifiedRandom::new(1);
+        assert!(
+            !place_moss_184(&mut w, 20, 20, &mut rng),
+            "no support refuses the placement"
+        );
+        assert!(!w.tile(20, 20).unwrap().active(), "the cell stays empty");
+
+        let moss_kind = (0u16..crate::tiledata::TILE_COUNT as u16)
+            .find(|&k| {
+                crate::tiledata::TILE_MOSS.has(k) && crate::tiledata::TILE_SOLID.has(k)
+            })
+            .expect("a solid moss kind exists");
+        let ni = w.index(21, 20);
+        w.tiles[ni] = Tile {
+            kind: moss_kind,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let mut rng = UnifiedRandom::new(1);
+        assert!(place_moss_184(&mut w, 20, 20, &mut rng), "the supported cell placed");
+        let t = *w.tile(20, 20).unwrap();
+        assert_eq!(t.kind, 184);
+        assert!(t.active());
+        assert!(matches!(t.frame_y, 0 | 18 | 36), "frameY = Next(3)*18");
+    }
+
+    /// C2-16 (`WorldGen.cs:75162`): `SpreadGrass`'s surface rule is closed by
+    /// `&& !WorldGen.growGrassUnderground`, so the not-the-bees/remix loops can
+    /// convert dirt below `worldSurface`.
+    #[test]
+    fn c2_16_grow_grass_underground_opens_the_surface_rule() {
+        let mut w = World::new("c2_16".into(), 64, 64);
+        w.world_surface = 30.0;
+        let below = w.index(20, 41);
+        w.tiles[below] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let i = w.index(20, 40); // below the surface
+        w.tiles[i] = Tile {
+            kind: 0,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        spread_grass(&mut w, 20, 40, 0, 2);
+        assert_eq!(w.tile(20, 40).unwrap().kind, 0, "refused below the surface");
+        w.grow_grass_underground = true;
+        spread_grass(&mut w, 20, 40, 0, 2);
+        assert_eq!(w.tile(20, 40).unwrap().kind, 2, "the raised flag opens the rule");
     }
 }

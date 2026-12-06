@@ -178,9 +178,9 @@ fn plant_vine(
 /// `WorldGen.UpdateWorld_OvergroundTile`'s vine chain
 /// (`WorldGen.cs:72506-72802`): the seven overground grow arms, in source
 /// order. The first arm (2/52/382/192) is a standalone `if`; the lily-61
-/// conversion (`:72563`) is its `else if` (NOT ported here — it is the
-/// jungle-plant lane); the remaining six arms are a SECOND `if`/`else if`
-/// chain (`:72575-72802`). `rng` is the C# `WorldGen.genRand`.
+/// conversion (`:72563`) is its `else if` (C4-2); the remaining six arms are
+/// a SECOND `if`/`else if` chain (`:72575-72802`). `rng` is the C#
+/// `WorldGen.genRand`.
 ///
 /// The C# reads the cell type fresh per arm (a prior arm may have changed
 /// it); the port re-reads `world.tile(i, j)` at each chain head.
@@ -229,8 +229,27 @@ pub fn grow_overground_vines(world: &mut World, i: i32, j: i32, rng: &mut Unifie
             }
         }
     }
-    // NOTE: the lily-61 `else if` (`:72563-72574`) is the jungle-plant lane
-    // (ported in `growth.rs`); it is not a vine arm and stays out.
+    // `:72563-72574` — the overground 61 → 74 jungle-plant lane (C4-2). The
+    // old NOTE claimed this was ported in `growth.rs`; that copy is the
+    // UNDERGROUND arm (`:73818`), so a surface 61 above jungle grass stayed 61
+    // forever. The `Next(3)` is genRand; the 1/4 frame re-roll and the
+    // `Next(8)` style are the C#'s `Main.rand` — the same `Main.rand` stream
+    // `WorldGen.genRand` aliases (`WorldGen.cs:4445`), so one `rng` is exact.
+    else if kind == 61
+        && rng.next_max(3) == 0
+        && world.tile(i, j + 1).is_none_or(|t| t.kind != 226)
+        && world.tile(i, j).is_some_and(|t| t.frame_x < 144)
+    {
+        if rng.next_max(4) == 0 {
+            let fx = 162 + rng.next_max(8) * 18;
+            if let Some(t) = world.tile_mut(i, j) {
+                t.frame_x = fx as i16;
+            }
+        }
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = 74;
+        }
+    }
 
     // ---- Second chain: the six family arms (`:72575-72802`) ----
     // Re-read the type (the first chain does not change the source cell).
@@ -710,5 +729,42 @@ mod tests {
         w.tiles[__bi].set_slope(1); // top slope hides the down slot
         let f = thorn_down_merge_frame(&w, 100, 100, 0).unwrap();
         assert_eq!(f, (162, 54), "sloped grass below: down hidden, no merge");
+    }
+
+    /// C4-2 (`WorldGen.cs:72563-72574`): the OVERGROUND 61 → 74 jungle-plant
+    /// lane (the underground twin lives in `growth.rs`). `Next(3)` gates, a
+    /// 1/4 frame re-roll (`162 + Next(8)*18`) can fire, then the type becomes
+    /// 74 unless the cell below is 226 or `frameX >= 144`.
+    #[test]
+    fn c4_2_the_overground_61_converts_to_74() {
+        let mut base = world();
+        put(&mut base, 100, 100, 61);
+        put(&mut base, 100, 101, 60); // jungle grass below (not 226)
+        let mut converted = false;
+        for seed in 0..4_000u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_overground_vines(&mut w, 100, 100, &mut rng);
+            if w.tile(100, 100).is_some_and(|t| t.kind == 74) {
+                converted = true;
+                break;
+            }
+        }
+        assert!(converted, "the surface 61 converted to 74");
+
+        // The below-226 veto: no seed converts.
+        let mut w = world();
+        put(&mut w, 100, 100, 61);
+        put(&mut w, 100, 101, 226);
+        for seed in 0..256u64 {
+            let mut w = w.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_overground_vines(&mut w, 100, 100, &mut rng);
+            assert_eq!(
+                w.tile(100, 100).map(|t| t.kind),
+                Some(61),
+                "the 226 below blocks the conversion"
+            );
+        }
     }
 }

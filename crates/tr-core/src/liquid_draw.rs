@@ -11,8 +11,8 @@ use crate::world::World;
 
 /// `LiquidRenderer.CACHE_PADDING`.
 pub const CACHE_PADDING: i32 = 2;
-/// Extra rows below the requested area so the waterfall fade keeps the same
-/// loop bound as the original (`rectangle.Height - 10`).
+/// `LiquidRenderer.cs:253` — pass 3 iterates `rectangle.Height - 10` rows; the
+/// last 10 rows of the padded rectangle are fade targets only (C1-8).
 const BOTTOM_MARGIN: i32 = 10;
 
 const WATERFALL_LENGTH: [i32; 4] = [10, 3, 2, 10];
@@ -85,9 +85,13 @@ fn liquid_type(kind: LiquidKind) -> u8 {
 }
 
 /// `WorldGen.SolidOrSlopedTile` with its default `includePlatforms = false`.
+/// `WorldGen.cs:70009` closes with `return !tile.inActive();` — an actuated
+/// solid is NOT solid for the liquid pass (C1-6; compare `liquid.rs`'s
+/// `tile_is_solid`, which already carries the same `!inactive` term).
 #[inline]
 fn solid_or_sloped(t: &Tile) -> bool {
     t.active()
+        && !t.inactive()
         && (t.kind as usize) < td::TILE_COUNT
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
@@ -121,7 +125,11 @@ pub fn build_with_bubbles(
     let rx = x0 - CACHE_PADDING;
     let ry = y0 - CACHE_PADDING;
     let w = draw_w + CACHE_PADDING * 2;
-    let h = draw_h + CACHE_PADDING * 2 + BOTTOM_MARGIN;
+    // `LiquidRenderer.cs:163` — `rectangle.Height = drawArea.Height + 4`, i.e.
+    // the 2-row cache padding on both sides and NO extra bottom rows. Pass 3's
+    // `rectangle.Height - 10` iteration stays in bounds because it stops at
+    // `draw_h - 6` and a fade writes at most 10 rows down (C1-8).
+    let h = draw_h + CACHE_PADDING * 2;
     let len = (w * h) as usize;
     let mut cache = vec![Cache::default(); len];
     let hs = h as usize;
@@ -138,6 +146,19 @@ pub fn build_with_bubbles(
             } else {
                 world.tile(x, y - 1).is_some_and(|a| a.liquid != 0)
             };
+            // `LiquidRenderer.cs:203-206` reads `ptr2[-1].Type` (the cell above)
+            // for the half-brick inheritance; at the cache's top row the C#
+            // reads the previous column, but the port keeps its own boundary
+            // arm (the world cell above), the same convention `above_has_liquid`
+            // already uses.
+            let above_type = if gy > 0 {
+                cache[index(gx, gy - 1)].liquid_type
+            } else {
+                world
+                    .tile(x, y - 1)
+                    .filter(|a| a.liquid != 0)
+                    .map_or(0, |a| liquid_type(a.liquid_kind()))
+            };
             let c = &mut cache[index(gx, gy)];
             c.liquid_level = t.liquid as f32 / 255.0;
             c.is_half_brick = t.half_brick() && above_has_liquid && !td::SET_PLATFORMS.has(t.kind);
@@ -149,6 +170,12 @@ pub fn build_with_bubbles(
             } else {
                 0
             };
+            // `LiquidRenderer.cs:203-206` — a half-brick with no liquid of its
+            // own inherits the type of the cell above, so the water under
+            // lava/honey/shimmer draws with that liquid's texture/alpha (C1-7).
+            if c.is_half_brick && !c.has_liquid {
+                c.liquid_type = above_type;
+            }
         }
     }
 
@@ -411,7 +438,7 @@ pub fn build_with_bubbles(
     // Final pass: the draw records.
     let mut out = Vec::with_capacity((draw_w * draw_h) as usize);
     for gx in CACHE_PADDING..w - CACHE_PADDING {
-        for gy in CACHE_PADDING..h - CACHE_PADDING - BOTTOM_MARGIN {
+        for gy in CACHE_PADDING..h - CACHE_PADDING {
             let i = index(gx, gy);
             let c = cache[i];
             let left = c.visible_left_wall.min(0.75);
@@ -857,5 +884,72 @@ mod tests {
         }
         let (_, wb) = build_with_bubbles(&ww, 0, 2, 8, 5);
         assert!(wb.is_empty(), "water is VisibleType 0, not lava");
+    }
+
+    /// C1-6 (`WorldGen.cs:70009`): `SolidOrSlopedTile` closes with
+    /// `return !tile.inActive()` — an actuated solid is not solid for the
+    /// liquid pass.
+    #[test]
+    fn c1_6_an_actuated_solid_is_not_solid_for_liquids() {
+        let mut w = block(10, 10);
+        let i = w.index(5, 5);
+        w.tiles[i] = Tile {
+            kind: 1,
+            liquid: 255,
+            flags: FLAG_ACTIVE | crate::tile::FLAG_INACTIVE,
+            ..Default::default()
+        };
+        let out = build(&w, 4, 4, 6, 6);
+        let d = out
+            .iter()
+            .find(|d| d.x == 5 && d.y == 5)
+            .expect("the actuated-solid record");
+        assert!(!d.is_solid, "FLAG_INACTIVE voids the solidity");
+    }
+
+    /// C1-7 (`LiquidRenderer.cs:203-206`): a half-brick with no liquid of its
+    /// own inherits the `Type` of the cell above.
+    #[test]
+    fn c1_7_a_half_brick_without_liquid_inherits_the_above_type() {
+        let mut w = block(10, 10);
+        let ai = w.index(5, 0);
+        w.tiles[ai] = Tile {
+            kind: 0,
+            liquid: 200,
+            flags: FLAG_ACTIVE | crate::tile::FLAG_LIQUID_LAVA,
+            ..Default::default()
+        };
+        let bi = w.index(5, 1);
+        w.tiles[bi] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK,
+            ..Default::default()
+        };
+        // A tall-enough draw area that pass 3 reaches the half-brick row
+        // (`draw_h >= 7`, target row in the top `draw_h - 6` rows).
+        let out = build(&w, 0, 0, 5, 9);
+        let d = out
+            .iter()
+            .find(|d| d.x == 5 && d.y == 1)
+            .expect("the half-brick record");
+        assert_eq!(d.liquid_type, 1, "the half-brick took the lava Type");
+    }
+
+    /// C1-8 (`LiquidRenderer.cs:163`/`:253`): `rectangle.Height =
+    /// drawArea.Height + 4`, pass 3 runs `rectangle.Height - 10` = `draw_h - 6`
+    /// rows, so the last six draw-area rows are fade targets only. The old
+    /// port allocated +10 rows and gave them `Opacity = 1`.
+    #[test]
+    fn c1_8_the_bottom_six_rows_are_fade_only() {
+        let mut w = block(10, 10);
+        // Only the bottom row of the 7-row draw area holds liquid.
+        set_water(&mut w, 2, 6);
+        let out = build(&w, 0, 0, 5, 6);
+        let d = out
+            .iter()
+            .find(|d| d.x == 2 && d.y == 6)
+            .expect("the bottom water record");
+        assert_eq!(d.opacity, 0.0, "no base Opacity = 1 on the bottom rows");
+        assert_eq!(out.len(), 6 * 7, "exactly the draw area's records");
     }
 }
