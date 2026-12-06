@@ -5446,7 +5446,7 @@ impl Lookups {
             if let Some(slot) = me.walls.get_mut(wall as usize) {
                 *slot = Some(WallTex {
                     sheet: name,
-                    rect,
+                    rect: *rect,
                     frames,
                 });
             }

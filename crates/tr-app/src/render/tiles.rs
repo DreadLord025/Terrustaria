@@ -3192,7 +3192,6 @@ pub(crate) fn draw_wall_layer_with_sight(
                 lookups.missing_walls.insert(tile.wall);
                 continue;
             }
-            let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row()) else {
             // `WallDrawing.cs:91` evaluates `FullTile` BEFORE the echo gates.
             if tile_hides_wall(world, tx, ty, show_invisible) {
                 stats.walls_culled += 1;

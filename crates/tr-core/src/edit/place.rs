@@ -1689,7 +1689,8 @@ mod tests {
         assert!(!place_tile(&mut w, 10, 19, 81));
         // An inactive/non-solid floor refuses.
         let mut w = ground_world();
-        w.tiles[w.index(10, 20)] = Tile::default();
+        let idx = w.index(10, 20);
+        w.tiles[idx] = Tile::default();
         assert!(!place_tile(&mut w, 10, 19, 81));
     }
 

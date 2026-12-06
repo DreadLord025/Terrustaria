@@ -3445,10 +3445,6 @@ pub struct Player {
     /// +2.4 speed / +15 safe-fall row (F1-12). No `Player.cs` setter exists in
     /// this decompilation; kept as the read-side arm.
     frog_leg_jump_boost: bool,
-    /// `Player.moonLordLegs` (`Player.cs:2102`, armed by the leg piece 5001
-    /// at `:13117-13121`): `UpdateJumpHeight`'s +1.8 speed / +10 fall / +1
-    /// height rows (F1-12).
-    pub moon_lord_legs: bool,
     /// `Player.jumpHeight` / `Player.jumpSpeed` (`Player.cs:24366-24367`):
     /// the per-tick statics the jump branches read.
     jump_height: i32,
@@ -6140,7 +6136,6 @@ impl Player {
             mana_regen_buff: false,
             slow_fall: false,
             flower_boots: false,
-            moon_lord_legs: false,
             find_treasure: false,
             biome_sight: false,
             invis: false,

@@ -3475,7 +3475,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // MINI_ME (41) events queue on `Player.pending_progression_events`.
         // TRAINING_DAY (40, `:25695-25698`) still reads the (unported)
         // volume-two book flag and stays cited-unwired.
-        progression_events.extend(p.pending_progression_events.drain(..));
+        progression_events.extend(p.pending_progression_events.drain(..).map(|e| e as u32));
         // W4-f30 — `Player.UpdateArmorSets`' research tail (`Player.cs:25703`):
         // `AchievementsHelper.CheckResearchAchievement()` per tick. The tracker
         // (App.research) never edits in play yet (the live sacrifice UI is
