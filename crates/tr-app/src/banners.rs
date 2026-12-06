@@ -37,7 +37,7 @@ pub const MAX_BANNER_TYPES: i32 = 293;
 /// The `BannerSystem` state — the kill counts, the claimable counts and the
 /// new-banner flags, all keyed sparsely by banner id (the C#'s dense
 /// `killCount[293]` / `claimableBanners[293]` / `newBanner[293]` arrays,
-/// `BannerSystem.cs:126-132`).
+/// [`MAX_BANNER_TYPES`]).
 #[derive(Default)]
 pub struct BannerSystem {
     kills: BTreeMap<i32, i32>,
@@ -106,9 +106,10 @@ impl BannerSystem {
     }
 
     /// `AddKill` (`BannerSystem.cs:271-278`): `killCount[banner]++`. The
-    /// `netMode == 2` `WriteKillCountUpdate` broadcast is the banner net
-    /// module's half (unported — the port's net glue carries the bestiary
-    /// kill count, not the banner tally; ANALYSIS).
+    /// `netMode == 2` `WriteKillCountUpdate` broadcast is not wired at this
+    /// call site (the death pass has no server handle); the join `FullState`
+    /// and the client `KillCount` arm do carry the tally across a net session
+    /// (R-L7-5).
     fn add_kill(&mut self, banner: i32) {
         *self.kills.entry(banner).or_insert(0) += 1;
     }
@@ -222,6 +223,49 @@ impl BannerSystem {
     pub fn load_claimable_pairs(&mut self, pairs: impl IntoIterator<Item = (i32, u16)>) {
         for (banner, count) in pairs {
             self.claimable.insert(banner, count);
+        }
+    }
+
+    /// `BannerSystem.Load` (`BannerSystem.cs:188-212`) + the `FullState`
+    /// handler's `Array.Clear(newBanner)` (`:79`). The wire arrays are the C#
+    /// dense `killCount`/`claimableBanners` (293 entries); the port keeps only
+    /// the non-zero rows (a zero is the map's absence). R-L7-5.
+    pub fn load_full_state(&mut self, kills: &[i32], claimable: &[u16]) {
+        self.kills.clear();
+        self.claimable.clear();
+        // `Array.Clear(BannerSystem.newBanner, ...)` (`BannerSystem.cs:79`).
+        // The C# leaves `AnyNewClaimableBanners` untouched here; the port
+        // mirrors that (the next claim/refresh recomputes it).
+        self.new_banner.clear();
+        for (i, &count) in kills.iter().enumerate() {
+            if count != 0 {
+                self.kills.insert(i as i32, count);
+            }
+        }
+        for (i, &count) in claimable.iter().enumerate() {
+            if count != 0 {
+                self.claimable.insert(i as i32, count);
+            }
+        }
+    }
+
+    /// `KillCountUpdate` (`BannerSystem.cs:86`):
+    /// `killCount[banner] = reader.ReadInt32()`.
+    pub fn set_kill_count(&mut self, banner: i32, count: i32) {
+        self.kills.insert(banner, count);
+    }
+
+    /// `ClaimCountUpdate` (`BannerSystem.cs:88-107`): store the count, then the
+    /// two new-banner edges — clearing the shine when it hits zero and arming
+    /// it on the 0→1 transition.
+    pub fn set_claim_count(&mut self, banner: i32, count: u16) {
+        let old = self.claimable(banner);
+        self.claimable.insert(banner, count);
+        if self.is_new_banner(banner) && count == 0 {
+            self.clear_new_banner(banner);
+        }
+        if old == 0 && count == 1 {
+            self.set_new_banner(banner);
         }
     }
 }
@@ -482,6 +526,25 @@ pub fn claim_banner(app: &mut crate::app::App, banner: i32, amount: u16) -> u16 
         app.fake_cursor.remove(item, refused as i32);
     }
     granted
+}
+
+/// `HandleBannerClaimResponse` (`BannerSystem.cs:326-339`) — the client half of
+/// a REMOTE claim (the server already consumed the count and sent the
+/// response): remove the granted/refused units from the fake-cursor overlay,
+/// then deliver the granted ones exactly like the single-player loopback. Used
+/// by the module-11 client arm (R-L7-5).
+pub fn handle_banner_claim_response(
+    app: &mut crate::app::App,
+    banner: i32,
+    amount: u16,
+    granted: bool,
+) {
+    let item = bestiary::banner_to_item(banner);
+    // `FakeCursorItem.Remove(num, amount)` (`:329`).
+    app.fake_cursor.remove(item, amount as i32);
+    if granted {
+        deliver_claimed_banner(app, item as u16, amount);
+    }
 }
 
 /// `HandleBannerClaimResponse`'s granted delivery (`BannerSystem.cs:330-338`):

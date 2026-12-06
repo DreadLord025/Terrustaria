@@ -3374,3 +3374,9 @@ crates/tr-app/src/world_sim/editing/kites.rs|fn c5_6_the_kite_spawn_is_recentred
 crates/tr-app/src/render/player_layers.rs|fn visible_accessory_slots|F6-23 - the visible accessory families (back/backpack/tail/front/waist/shoe/balloon/hand-on/hand-off/face) and their dye shaders are resolved from the equipped+vanity slots (Player.cs:36753-37001) and drawn in the LegacyPlayerRenderer order
 crates/tr-app/src/render/player_layers.rs|fn get_item_light|F6-14 - the held item's per-item draw offset/colour switch, the 425/507 vertical flips and ItemSlot.GetItemLight (disco/pulse glow) are ported
 crates/tr-app/src/render/entities.rs|fn armor_effect_ghosts|F6-22 - the armorEffectDraw outline/shadow/basilisk/EOC afterimage family draws before the main copy, and shadow ghosts suppress the held item and Beetle orbs
+crates/tr-app/src/app/netglue.rs|fn apply_world_flags|R-L7-1 - every bit of the 11 WorldInfo flag groups (NetMessage.cs:285-389) maps producer->field and reader->field, seeds + NPC.freeCake included
+crates/tr-app/src/app/netglue.rs|tree_tops:|R-L7-2 - the 13-byte TreeTops.SyncSend body derives from tree_style + the biome BG styles and lands in World.tree_tops on install/repush
+crates/tr-core/src/tile_entities.rs|fn write_cs_save|R-L7-3 - the 10-trailer TileEntity writes/reads the C# save shape (no item presence byte, short dummy, byte check+bool On logic)
+crates/tr-app/src/audio.rs|fn play_net_legacy_sound|R-L7-4 - 132 PlayLegacySound resolves SoundID.SoundByIndex and plays the cue with the style/volume/pitch overrides
+crates/tr-app/src/app/netmodules.rs|fn banner_full_state|R-L7-5 - modules 11-14 semantics wired: banner FullState/Kill/Claim, crafting verify+consume, leashed + unbreakable stores
+crates/tr-app/src/net.rs|fn stream_sections_x|R-L7-9 - the streaming grid is the C# floor Main.maxSections (not the ceil covered grid), clamped to one section

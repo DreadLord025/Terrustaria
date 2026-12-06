@@ -10,7 +10,9 @@
 //!
 //! The ported set for M6-NET-4: Text (chat), Ping (the RTT diagnostic),
 //! Ambience (sky-entity spawn relay) and Particles (the spawn relay, no
-//! particle system in the port yet). The remaining ids ride reserved with
+//! particle system in the port yet). Modules 11-14 (banners, crafting
+//! requests, leashed entities, unbreakable-wall scan) carry their bodies and
+//! apply to the port stores (R-L7-5). The remaining ids ride reserved with
 //! citations — their bodies land with the systems' multiplayer passes.
 
 use std::time::Instant;
@@ -55,6 +57,28 @@ pub mod module_id {
     /// `UnbreakableWallScan.NetModule` (`UnbreakableWallScan.cs:9`, registered
     /// `:25`). L7-10.
     pub const UNBREAKABLE_WALL: u16 = 14;
+}
+
+/// One leashed entity mirrored from `LeashedEntity.NetModule` (module 13):
+/// the slot, the registry kind, the anchor and the raw `NetSend` payload.
+/// The port has no kite/leash simulation, so the decoded state lives here
+/// (R-L7-5).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LeashedEntity {
+    pub kind: u32,
+    pub anchor_x: i16,
+    pub anchor_y: i16,
+    pub payload: Vec<u8>,
+}
+
+/// The port-side stores for the semantic halves of modules 11-14 (R-L7-5).
+#[derive(Clone, Debug, Default)]
+pub struct NetStores {
+    /// `LeashedEntity`'s slot registry (module 13).
+    pub leashed: std::collections::HashMap<u32, LeashedEntity>,
+    /// `UnbreakableWallScan.NetModule` (14): the per-player `inside`
+    /// unbreakable-wall latch the scan publishes.
+    pub unbreakable_walls: std::collections::HashMap<u8, bool>,
 }
 
 /// `SkyEntityType`'s wire byte — the port's declaration order until the C#'s
@@ -324,9 +348,9 @@ impl BestiaryKill {
 // Banners (module 11) — `BannerSystem.NetBannersModule` (`BannerSystem.cs:13-122`)
 // ---------------------------------------------------------------------------
 
-/// The five `MessageType` arms (`BannerSystem.cs:15-22`). The port does not
-/// carry the banner kill/claim store yet; the wire bodies are decoded so a
-/// peer's module is consumed instead of dropping the module stream (L7-10).
+/// The five `MessageType` arms (`BannerSystem.cs:15-22`). The bodies are
+/// decoded here and applied by `App::client_module`/`host_module` to the
+/// `App.banners` store (R-L7-5).
 #[derive(Clone, Debug, PartialEq)]
 pub enum BannerMessage {
     /// `WriteFullState` (`:24-30`): `BannerSystem.Save` — a short count +
@@ -670,19 +694,74 @@ impl App {
                 // (`NetAmbienceModule.cs:36-39`): the host is the only
                 // spawner and broadcasts its own.
             }
-            // The C# server handles only the banner ClaimRequest
+            // The C# server handles the banner ClaimRequest
             // (`BannerSystem.cs:109-111`) and the crafting request
-            // (`CraftingRequests.cs:76-79`); leashed/scan arms return false
-            // (`LeashedEntity.cs:25-28`, `UnbreakableWallScan.cs:13-16`).
-            // The port's gameplay stores for these systems are not landed;
-            // the bodies are parsed (so the stream is validated) and dropped.
+            // (`CraftingRequests.cs:76-79`); the leashed/scan arms return false
+            // on a server (`LeashedEntity.cs:25-28`, `UnbreakableWallScan.cs:
+            // 13-16`). R-L7-5.
             module_id::BANNERS => {
-                let _ = BannerMessage::read_from(&mut r);
+                let Some(msg) = BannerMessage::read_from(&mut r) else {
+                    return;
+                };
+                if let BannerMessage::ClaimRequest { banner, amount } = msg {
+                    let (granted, refused) =
+                        self.banners.handle_banner_claim_request(banner, amount);
+                    if granted > 0 {
+                        // `:306-309` — the claimable broadcast, then the
+                        // granted response to the requester.
+                        server.broadcast(&S2c::NetModule {
+                            module: module_id::BANNERS,
+                            body: BannerMessage::ClaimCount {
+                                banner,
+                                count: self.banners.claimable(banner),
+                            }
+                            .encode(),
+                        });
+                        server.send(
+                            from,
+                            &S2c::NetModule {
+                                module: module_id::BANNERS,
+                                body: BannerMessage::ClaimResponse {
+                                    banner,
+                                    amount: granted,
+                                    granted: true,
+                                }
+                                .encode(),
+                            },
+                        );
+                    }
+                    // `:320-323` — the refused remainder.
+                    if refused > 0 {
+                        server.send(
+                            from,
+                            &S2c::NetModule {
+                                module: module_id::BANNERS,
+                                body: BannerMessage::ClaimResponse {
+                                    banner,
+                                    amount: refused,
+                                    granted: false,
+                                }
+                                .encode(),
+                            },
+                        );
+                    }
+                }
             }
             module_id::CRAFTING_REQUESTS => {
-                let _ = CraftingRequest::read_from(&mut r);
+                let Some(req) = CraftingRequest::read_from(&mut r) else {
+                    return;
+                };
+                let approved = self.host_crafting_request(server, &req);
+                server.send(
+                    from,
+                    &S2c::NetModule {
+                        module: module_id::CRAFTING_REQUESTS,
+                        body: CraftingResponse(approved).encode(),
+                    },
+                );
             }
             module_id::LEASHED_ENTITY => {
+                // `LeashedEntity.cs:25-28` — a server returns false.
                 let _ = LeashedMessage::read_from(&mut r);
             }
             module_id::UNBREAKABLE_WALL => {
@@ -754,23 +833,234 @@ impl App {
                 // `TryGrantingBestiary100PercentAchievement` (`:81-84`).
                 let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
             }
-            // The client-side banner/crafting/leashed/scan arms semantically
-            // apply to stores the port does not carry yet; the bodies are
-            // decoded (validated) and dropped so the module stream stays in
-            // sync (L7-10).
+            // R-L7-5 — the client-side banner/crafting/leashed/scan arms now
+            // apply to the port stores (`App.banners`, `App.net_stores`).
             module_id::BANNERS => {
-                let _ = BannerMessage::read_from(&mut r);
+                let Some(msg) = BannerMessage::read_from(&mut r) else {
+                    return;
+                };
+                match msg {
+                    // `BannerSystem.cs:73-80` — `Load` + `Array.Clear(newBanner)`.
+                    BannerMessage::FullState {
+                        kill_counts,
+                        claimable,
+                    } => self.banners.load_full_state(&kill_counts, &claimable),
+                    // `:86`.
+                    BannerMessage::KillCount { banner, count } => {
+                        self.banners.set_kill_count(banner, count)
+                    }
+                    // `:94-107` — the new-banner edge pair.
+                    BannerMessage::ClaimCount { banner, count } => {
+                        self.banners.set_claim_count(banner, count)
+                    }
+                    // `:117` — the granted/refused delivery.
+                    BannerMessage::ClaimResponse {
+                        banner,
+                        amount,
+                        granted,
+                    } => {
+                        crate::banners::handle_banner_claim_response(
+                            self, banner, amount, granted,
+                        );
+                    }
+                    // A client never receives a ClaimRequest (`:109-111` has
+                    // no `netMode` gate but the server is the only sender).
+                    BannerMessage::ClaimRequest { .. } => {}
+                }
             }
             module_id::CRAFTING_REQUESTS => {
-                let _ = CraftingResponse::read_from(&mut r);
+                // `CraftingRequests.cs:69-72` — `HandleResponse`. The port's
+                // click path crafts locally and never enqueues a remote
+                // request, so there is no pending craft to grant/refund; the
+                // response is validated and dropped (documented in ANALYSIS).
+                let Some(resp) = CraftingResponse::read_from(&mut r) else {
+                    return;
+                };
+                log::debug!("net: crafting request response approved={}", resp.0);
             }
             module_id::LEASHED_ENTITY => {
-                let _ = LeashedMessage::read_from(&mut r);
+                let Some(msg) = LeashedMessage::read_from(&mut r) else {
+                    return;
+                };
+                match msg {
+                    LeashedMessage::Remove { slot } => {
+                        self.net_stores.leashed.remove(&slot);
+                    }
+                    LeashedMessage::FullSync {
+                        slot,
+                        kind,
+                        anchor_x,
+                        anchor_y,
+                        payload,
+                    } => {
+                        self.net_stores.leashed.insert(
+                            slot,
+                            LeashedEntity {
+                                kind,
+                                anchor_x,
+                                anchor_y,
+                                payload,
+                            },
+                        );
+                    }
+                    LeashedMessage::PartialSync {
+                        slot,
+                        kind,
+                        payload,
+                    } => {
+                        let e = self
+                            .net_stores
+                            .leashed
+                            .entry(slot)
+                            .or_insert_with(LeashedEntity::default);
+                        e.kind = kind;
+                        e.payload = payload;
+                    }
+                }
             }
             module_id::UNBREAKABLE_WALL => {
-                let _ = UnbreakableWall::read_from(&mut r);
+                let Some(msg) = UnbreakableWall::read_from(&mut r) else {
+                    return;
+                };
+                self.net_stores
+                    .unbreakable_walls
+                    .insert(msg.player, msg.inside);
             }
             _ => {}
+        }
+    }
+
+    /// `CraftingRequests.HandleRequest` (`CraftingRequests.cs:307-320`) — the
+    /// server half of module 12: verify every requested ingredient against the
+    /// named chests, then consume it and broadcast each touched `32` slot
+    /// (`:282-285`). The request body's `itemIdOrRecipeGroup` uses the C#
+    /// `RecipeGroup.FakeItemIdOffset = 1000000` (`RecipeGroup.cs:108`), so the
+    /// check reuses the crafting [`crate::craft::Requirement::matches`].
+    /// R-L7-5.
+    fn host_crafting_request(
+        &mut self,
+        server: &net::Server,
+        req: &CraftingRequest,
+    ) -> bool {
+        let Some(updates) = self.consume_crafting_request(req) else {
+            return false;
+        };
+        for item in updates {
+            // `NetMessage.SendData(32, -1, -1, null, chestIndex, i)`.
+            server.broadcast(&S2c::ChestItem(item));
+        }
+        true
+    }
+
+    /// The pure verify+consume half of [`App::host_crafting_request`]: returns
+    /// the changed `32` slot records, or `None` when an ingredient is missing.
+    pub(crate) fn consume_crafting_request(
+        &mut self,
+        req: &CraftingRequest,
+    ) -> Option<Vec<net::ChestItem>> {
+        const FAKE_ITEM_ID_OFFSET: i32 = 1_000_000;
+        // `CanCraftFromChest` (`:293-305`): the port has no chest lock / usage
+        // table, so every named chest that still exists qualifies.
+        let chest_ids: Vec<usize> = req
+            .chests
+            .iter()
+            .filter_map(|c| usize::try_from(*c).ok())
+            .filter(|i| *i < self.world_chests.len())
+            .filter(|i| self.world_chests[*i].tile != crate::chest::removed_tile())
+            .collect();
+        let requirements: Vec<crate::craft::Requirement> = req
+            .items
+            .iter()
+            .map(|(id, stack)| {
+                if *id >= FAKE_ITEM_ID_OFFSET {
+                    let group = (*id - FAKE_ITEM_ID_OFFSET) as u16;
+                    crate::craft::Requirement {
+                        item: 0,
+                        stack: *stack,
+                        group,
+                    }
+                } else {
+                    crate::craft::Requirement {
+                        item: u16::try_from(*id).unwrap_or(0),
+                        stack: *stack,
+                        group: crate::craft::NO_GROUP,
+                    }
+                }
+            })
+            .collect();
+        // `:310` — every requirement must be satisfiable before consuming.
+        for r in &requirements {
+            let have: u32 = chest_ids
+                .iter()
+                .flat_map(|i| self.world_chests[*i].slots.iter())
+                .filter(|s| s.count > 0 && r.matches(s.kind))
+                .map(|s| s.count)
+                .sum();
+            if have < r.stack {
+                return None;
+            }
+        }
+        // `:315-318` — consume from the named chests in order.
+        let mut updates = Vec::new();
+        for r in &requirements {
+            let mut left = r.stack;
+            for &ci in &chest_ids {
+                let max_items = self.world_chests[ci].max_items;
+                for si in 0..max_items {
+                    if left == 0 {
+                        break;
+                    }
+                    let slots = &mut self.world_chests[ci].slots;
+                    if si >= slots.len() {
+                        continue;
+                    }
+                    if slots[si].count == 0 || !r.matches(slots[si].kind) {
+                        continue;
+                    }
+                    let take = left.min(slots[si].count);
+                    slots[si].count -= take;
+                    left -= take;
+                    if slots[si].count == 0 {
+                        slots[si] = crate::item::EMPTY_SLOT;
+                    }
+                    let item = self.world_chests[ci].slots[si];
+                    updates.push(net::ChestItem {
+                        chest: ci as i16,
+                        slot: si as u8,
+                        stack: item.count.min(i16::MAX as u32) as i16,
+                        prefix: item.prefix.min(255) as u8,
+                        kind: item.kind as i16,
+                    });
+                }
+            }
+        }
+        Some(updates)
+    }
+
+    /// `BannerSystem.NetBannersModule.WriteFullState` (`BannerSystem.cs:24-30`
+    /// + `Save` `:172-186`) — the dense 293-entry kill/claimable arrays the
+    /// join bundle sends (`MessageBuffer.cs:866`). R-L7-5.
+    pub(crate) fn banner_full_state(&self) -> BannerMessage {
+        let max = crate::banners::MAX_BANNER_TYPES as usize;
+        let mut kill_counts = vec![0i32; max];
+        for (banner, kills) in self.banners.pairs() {
+            if let Ok(i) = usize::try_from(banner) {
+                if i < kill_counts.len() {
+                    kill_counts[i] = kills;
+                }
+            }
+        }
+        let mut claimable = vec![0u16; max];
+        for (banner, count) in self.banners.claimable_pairs() {
+            if let Ok(i) = usize::try_from(banner) {
+                if i < claimable.len() {
+                    claimable[i] = count;
+                }
+            }
+        }
+        BannerMessage::FullState {
+            kill_counts,
+            claimable,
         }
     }
 
