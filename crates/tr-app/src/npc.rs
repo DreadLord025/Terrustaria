@@ -31841,15 +31841,22 @@ pub fn from_wld(section: &tr_core::wld::sections::WldNpcs) -> Vec<Npc> {
 }
 
 /// `SaveNPCs:1714-1748` over the live NPCs: the town records in `Main.npc`
-/// order (the `active && townNPC && type != 368` filter, of which the
-/// `TravellingMerchant` arm has no ported kind), then the `SavesAndLoads`
-/// towers. `SectionData::npcs` is the plan's save shape; callers run any
-/// pre-pass first (the section has none at NPC level).
+/// order (the `active && townNPC && type != 368` filter), then the
+/// `SavesAndLoads` towers. `SectionData::npcs` is the plan's save shape;
+/// callers run any pre-pass first (the section has none at NPC level).
+///
+/// D2-X1: the town arm reads the C# `NPC.townNPC` boolean
+/// (`is_town_npc_flag`, `is_town_npc_like` minus the Skeleton Merchant 453)
+/// instead of the narrower HOUSING set — the C# `:1717` filter keeps every
+/// `townNPC` kind, so the Angler/Stylist/Tax-Collector/Golfer/Zoologist/
+/// Princess/Dye-Trader/Wizard/Mechanic/Truffle/Santa/Steampunker/Cyborg/
+/// Pirate records must survive the export. The `type != 368` guard drops the
+/// Travelling Merchant, whose record has no `LoadNPCs` arm.
 pub fn to_wld(npcs: &[Npc]) -> tr_core::wld::sections::WldNpcs {
     let mut out = tr_core::wld::sections::WldNpcs::default();
     for npc in npcs {
         let net_id = npc.kind.net_id();
-        if npc.kind.is_town_npc() {
+        if npc.kind.is_town_npc_flag() && net_id != 368 {
             // `SaveNPCs:1727`'s bit 0 is `townNPC`, which is what the filter
             // above has already established — always set on the write side.
             let (home_x, home_y) = npc.home.unwrap_or((0, 0));
@@ -43377,6 +43384,57 @@ mod tests {
             assert_eq!(written.town[1].net_id, 22);
             assert_eq!(written.town[0].home_x, 65);
             assert_eq!(written.town[0].given_name, "Test");
+        }
+
+        #[test]
+        fn d2_x1_the_csharp_townnpc_set_round_trips_and_368_is_dropped() {
+            // D2-X1: `SaveNPCs:1717`'s filter is `townNPC && type != 368`, the
+            // full C# flag — not the narrower housing set the port used to
+            // write, which dropped the sellers with no ported housing entry.
+            let town_kinds = [
+                NpcKind::Angler,
+                NpcKind::Stylist,
+                NpcKind::TaxCollector,
+                NpcKind::Golfer,
+                NpcKind::Zoologist,
+                NpcKind::Princess,
+                NpcKind::DyeTrader,
+                NpcKind::Wizard,
+                NpcKind::Mechanic,
+                NpcKind::Truffle,
+                NpcKind::SantaClaus,
+                NpcKind::Steampunker,
+                NpcKind::Cyborg,
+                NpcKind::Pirate,
+            ];
+            let npcs: Vec<Npc> = town_kinds
+                .iter()
+                .map(|&kind| Npc::new(kind, 0.0, 0.0, 1, 0.0))
+                .collect();
+            let written = to_wld(&npcs);
+            assert_eq!(
+                written.town.len(),
+                town_kinds.len(),
+                "every C# townNPC kind writes a record"
+            );
+            for (record, &kind) in written.town.iter().zip(town_kinds.iter()) {
+                assert_eq!(record.net_id, kind.net_id(), "file order = live order");
+                assert!(record.town_npc, "`SaveNPCs:1728` bit 0 is townNPC");
+            }
+            // `:1717`'s `type != 368` guard: the Travelling Merchant is a
+            // `townNPC` but has no `LoadNPCs` arm, so its record is dropped.
+            let traveller = Npc::new(NpcKind::TravellingMerchant, 0.0, 0.0, 1, 0.0);
+            assert!(
+                to_wld(&[traveller]).town.is_empty(),
+                "the Travelling Merchant 368 is excluded"
+            );
+            // The Skeleton Merchant (453) is `isLikeATownNPC` (`NPC.cs:6860`),
+            // NOT the `townNPC` boolean — never a block-B record.
+            let skeleton = Npc::new(NpcKind::SkeletonMerchant, 0.0, 0.0, 1, 0.0);
+            assert!(
+                to_wld(&[skeleton]).town.is_empty(),
+                "the Skeleton Merchant 453 is not townNPC"
+            );
         }
 
         #[test]

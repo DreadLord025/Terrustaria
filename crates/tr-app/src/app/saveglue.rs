@@ -75,7 +75,8 @@ fn backup_path(path: &std::path::Path, i: usize) -> std::path::PathBuf {
 /// 8-byte dungeon anchor, the packed `variants` block, the banner-claimable
 /// section (u32 count + 6 bytes per entry), the v20 creative-powers section
 /// (u32 count + per record: u16 id, kind byte, 1-byte bool or 4-byte f32) and
-/// the v21 Angler section (u32 name count + u32-length strings + 2 bools).
+/// the v21 Angler section (u32 name count + u32-length strings + 2 bools) and
+/// the v22 saved/unlocked-seller tail (13 booleans, T21-2).
 #[cfg(test)]
 fn last_played_offset(
     len: usize,
@@ -84,7 +85,18 @@ fn last_played_offset(
     creative_bytes: usize,
     angler_bytes: usize,
 ) -> usize {
-    len - 8 - variants - 4 - claimable * 6 - creative_bytes - angler_bytes - 115 + 107
+    // The v22 tail (`save.rs::V22_FLAGS_LEN`): five `saved*` + eight
+    // `unlocked*Spawn` bytes, written LAST (T21-2).
+    const V22_TAIL_BYTES: usize = 5 + 8;
+    len - 8
+        - variants
+        - 4
+        - claimable * 6
+        - creative_bytes
+        - angler_bytes
+        - V22_TAIL_BYTES
+        - 115
+        + 107
 }
 
 /// The exact v21 Angler section length the `.trwld` writer emits for a world's
@@ -883,12 +895,43 @@ impl App {
 
     /// `MapHelper.SaveMap` (`MapHelper.cs:3007`): write `<world>.map` next to the
     /// world. Gated on `Main.mapEnabled` (`MapHelper.cs:3009`).
+    ///
+    /// D4-A1: the vanilla path is per-player — `InternalSaveMap`
+    /// (`MapHelper.cs:3033-3038`) takes `playerPath[..-4]` (the `.plr` stem),
+    /// `TryCreatingDirectory`s it, and writes
+    /// `<that folder>/ActiveWorldFileData.MapFileName.map`. The port used to
+    /// always write `<world>.map` beside the `.trwld`, so a retail-named world
+    /// never produced the per-player file the C# load side reads first. The
+    /// world-adjacent sidecar stays the fallback when no `.plr` is parked
+    /// (`play_player == None`).
     pub(crate) fn save_map(&self) {
         if !self.settings.map_enabled {
             return;
         }
         let Some(map) = self.map.as_ref() else { return };
-        let path = persist::map_path(&self.world_path);
+        let path = match self.play_player.as_deref() {
+            Some(player) => {
+                // `playerPath.Substring(0, Length - 4)` — the `.plr` stem
+                // (`vanilla_map_paths` derives the same folder).
+                let folder = player.with_extension("");
+                // `CurrentWorldData.MapFileName` (`WorldFileData.cs:97-106`):
+                // the GUID for generator-version >= `GUID_MAP_NAME_MIN_VERSION`,
+                // else the numeric `WorldId`.
+                let name = tr_core::map::map_file_name(
+                    self.world.world_id,
+                    self.world.generator_version,
+                    &self.world.unique_id,
+                );
+                if let Err(e) = std::fs::create_dir_all(&folder) {
+                    // `Utils.TryCreatingDirectory` (`MapHelper.cs:3036`) is
+                    // best-effort; a failed create surfaces on the write below.
+                    log::warn!("map folder create failed: {e}");
+                }
+                folder.join(format!("{name}.map"))
+            }
+            // No parked character: keep the port's own sidecar convention.
+            None => persist::map_path(&self.world_path),
+        };
         if let Err(e) = map::save_map_file(&self.world, &map.tiles, &path) {
             log::warn!("map save failed: {e}");
         }
@@ -1611,6 +1654,57 @@ mod tests {
         assert!(
             loaded.clear_map && loaded.load_map,
             "the per-player `.map` loaded and staged its upload, not the empty sidecar"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D4-A1 - `MapHelper.InternalSaveMap` (`MapHelper.cs:3033-3038`): the
+    /// save side writes the vanilla per-player `.map`
+    /// (`playerPath[..-4]/MapFileName.map`), not only the world-adjacent
+    /// `<world>.map` sidecar.
+    #[test]
+    fn d4_a1_save_map_writes_the_per_player_vanilla_path() {
+        let dir = scratch("d4-a1-save");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.map_enabled = true;
+        app.world_path = dir.join("World.wld");
+        app.world.world_id = 4242;
+        app.world.generator_version = 0;
+        let player = dir.join("Players").join("Alice.plr");
+        app.play_player = Some(player.clone());
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.save_map();
+        let expected =
+            tr_core::map::vanilla_map_paths(&player, 4242, 0, &app.world.unique_id)
+                .into_iter()
+                .next()
+                .expect("a vanilla path candidate");
+        assert!(
+            expected.exists(),
+            "InternalSaveMap writes <player folder>/<MapFileName>.map"
+        );
+        assert_eq!(expected.file_name().unwrap().to_string_lossy(), "4242.map");
+        assert!(
+            !crate::persist::map_path(&app.world_path).exists(),
+            "the per-player write does not also drop the world-adjacent sidecar"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D4-A1 fallback: with no parked `.plr` (`play_player == None`) the port
+    /// keeps its own `<world>.map` next to the world file.
+    #[test]
+    fn d4_a1_save_map_falls_back_to_the_world_sidecar_without_a_player() {
+        let dir = scratch("d4-a1-save-fallback");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.map_enabled = true;
+        app.world_path = dir.join("World.trwld");
+        app.play_player = None;
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.save_map();
+        assert!(
+            crate::persist::map_path(&app.world_path).exists(),
+            "the no-player fallback keeps the world-adjacent sidecar"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
