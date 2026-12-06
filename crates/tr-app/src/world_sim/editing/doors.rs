@@ -36,10 +36,14 @@ use super::super::items::{spawn_item_drop, spawn_item_drop_px};
 /// `NPC.SpawnOnPlayer(plr, 245)`. The click is consumed whether or not
 /// the gates pass (the C#'s `flag2 = true`).
 fn use_golem_altar(app: &mut App) -> bool {
+    // B5-17 - `NPC.AnyNPCs(245)` (`NPC.cs:89873-89883`) tests the ACTIVE
+    // flag only, not hp. The port keeps no separate `active` field (dead
+    // NPCs are `retain`-removed at the end of the death tick), so "present
+    // in the roster" is the port's active proxy; the hp gate is dropped.
     let gated = app
         .npcs
         .iter()
-        .any(|n| n.hp > 0 && n.kind == NpcKind::Golem)
+        .any(|n| n.kind == NpcKind::Golem)
         || !app.world.hard_mode
         || !app.world.downed_plant_boss;
     if !gated {
@@ -54,8 +58,11 @@ fn use_golem_altar(app: &mut App) -> bool {
             .chain(app.equip.coins.iter_mut())
             .chain(app.equip.ammo.iter_mut())
         {
-            if slot.kind == 1293 && slot.count > 0 {
-                slot.count -= 1;
+            // B5-17 - the C# scan (`Player.cs:32766-32778`) has no stack
+            // test before `stack--`; the port's `count > 0` precondition is
+            // dropped.
+            if slot.kind == 1293 {
+                slot.count = slot.count.saturating_sub(1);
                 if slot.count == 0 {
                     *slot = crate::item::EMPTY_SLOT;
                 }
@@ -80,57 +87,12 @@ fn use_golem_altar(app: &mut App) -> bool {
     true
 }
 
-/// The golden-door key walk (`Player.cs:32798-32837`): the 58-slot
-/// inventory scan for the Golden Key 1141 (`:32800-32817`) — the first
-/// stack decrements, an emptied slot turns to air, `WorldGen.UnlockDoor`
-/// shifts the frames and the Unlock cue plays at the door's middle row
-/// (`WorldGen.cs:37614`, `PlaySound(22, i * 16, num * 16 + 16)` — case 22
-/// draws NOTHING, `LegacySoundPlayer.cs:937-946`), then the progression
-/// event 22 (`:37627`). The scan breaks on the first key (`:32815`). With
-/// no inventory key and the Void Bag open, the bank4 walk mirrors it
-/// (`:32818-32836`). The 4-per-row dust 11 (`:37622-37625`) is the visual
-/// seam (no dust engine on this path).
-fn unlock_golden_door(app: &mut App, tx: i32, ty: i32) {
-    const GOLDEN_KEY: u16 = 1141; // `Player.cs:32798`
-    let mut unlocked = false;
-    // `:32800` — `for (num48 = 0; num48 < 58; num48++)`: the inventory grid
-    // (0-49) + coins (50-53) + ammo (54-57); the trash slot 58 is outside.
-    for slot in app
-        .inventory
-        .iter_mut()
-        .chain(app.equip.coins.iter_mut())
-        .chain(app.equip.ammo.iter_mut())
-    {
-        if slot.kind != GOLDEN_KEY || slot.count == 0 {
-            continue;
-        }
-        slot.count -= 1;
-        if slot.count == 0 {
-            *slot = crate::item::EMPTY_SLOT;
-        }
-        fire_unlock_door(app, tx, ty);
-        unlocked = true;
-        break; // `:32815`
-    }
-    // `:32818-32836` — the void-bag fallback (`useVoidBag()`).
-    if !unlocked && crate::chest::use_void_bag(app) {
-        if let Some(p) = app.player.as_mut() {
-            for slot in p.banks[3].iter_mut() {
-                if slot.kind != GOLDEN_KEY || slot.count == 0 {
-                    continue;
-                }
-                slot.count -= 1;
-                if slot.count == 0 {
-                    *slot = crate::item::EMPTY_SLOT;
-                }
-                fire_unlock_door(app, tx, ty);
-                break;
-            }
-        }
-    }
-}
+// B5-12 - the duplicate app-side `UnlockDoor` walk lived here. The live
+// `unlock_temple_door` now calls `fire_unlock_door` (the core
+// `edit::unlock_door` + the cue/dust/progression tail), so there is one
+// implementation.
 
-/// One `WorldGen.UnlockDoor` call + its cue/progression tail
+/// One `WorldGen.UnlockDoor` call + its cue/dust/progression tail
 /// (`WorldGen.cs:37614`/:37627). The Unlock play is draw-free (case 22)
 /// and 2D-attenuated at the door's middle row — the plain `play_at` path
 /// (the `Chest.Unlock` precedent, `chest.rs:1061`).
@@ -144,6 +106,31 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
         (top + 1) as f32 * TILE_PX,
         1.0,
     );
+    // B5-16 - `WorldGen.cs:37621-37625`: 4x `Dust.NewDust` type 11 per door
+    // cell (12 calls), each drawing `Main.rand` velocity. The dust stream
+    // then matches the C#.
+    {
+        let ctx = app.spawn_ctx();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        for k in top..=top + 2 {
+            for _ in 0..4 {
+                app.dust.new_dust(
+                    rng,
+                    &ctx,
+                    &app.world,
+                    Vec2::new(tx as f32 * TILE_PX, k as f32 * TILE_PX),
+                    16,
+                    16,
+                    11,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+            }
+        }
+    }
     let _ = app.notify_progression_net(22); // `:37627`
     app.world_key = None;
 }
@@ -282,7 +269,7 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
         }
     }
     if paid {
-        unlock_door(app, tx, ty);
+        fire_unlock_door(app, tx, ty);
         return;
     }
     // `:32816-32834` — the void-bag bank4 fallback.
@@ -301,40 +288,13 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
             }
         }
         if vault_paid {
-            unlock_door(app, tx, ty);
+            fire_unlock_door(app, tx, ty);
         }
     }
 }
 
-/// `WorldGen.UnlockDoor` (`WorldGen.cs:37599-37627`): the frameY-594 top
-/// walk (a cell above 594 or the world edge aborts), the sound-22 cue, the
-/// +54 frameY shift on the door's three cells and progression 22.
-fn unlock_door(app: &mut App, i: i32, j: i32) {
-    let mut num = j;
-    loop {
-        let Some(t) = app.world.tile(i, num) else { return };
-        if t.frame_y == 594 {
-            break;
-        }
-        num -= 1;
-        let Some(t) = app.world.tile(i, num) else { return };
-        if t.frame_y < 594 || num <= 0 {
-            return;
-        }
-    }
-    // `:37613` — `PlaySound(22, i * 16, num * 16 + 16)`.
-    app.audio
-        .play_at("Unlock", i as f32 * 16.0, num as f32 * 16.0 + 16.0, 1.0);
-    for k in num..=num + 2 {
-        if let Some(t) = app.world.tile_mut(i, k) {
-            t.frame_y += 54;
-        }
-        app.world.mark_chunk(i, k);
-    }
-    app.world.revision = app.world.revision.wrapping_add(1);
-    // `:37627` — TEMPLE_RAIDER.
-    let _ = app.notify_progression_net(22);
-}
+// B5-12 - the app-side `UnlockDoor` copy lived here; `fire_unlock_door`
+// (the core `edit::unlock_door` + tail) is the single implementation.
 
 pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
@@ -533,23 +493,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         return true;
     }
-    // The `Main.tileSign` arm (`TileInteractionsUse`, `Player.cs:32693-
-    // 32724`, W4-f22): the re-click closes the open sign, single player
-    // opens the record (sound 10 + the dialog), the MP client asks with
-    // `46`. Every sign tile consumes the click. The arm sits between the
-    // bed (`:32654-32692`) and the clock (`:32725`) in the C# chain — the
-    // sign kinds have no registry def, so it reads the kind literals like
-    // the altar does.
-    if app
-        .world
-        .tile(tx, ty)
-        .is_some_and(|t| t.active() && matches!(t.kind, 55 | 85 | 425 | 573))
-    {
-        return crate::signs::try_open_sign_at_cursor(
-            app,
-            glam::Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0),
-        );
-    }
+    // B5-11 - the duplicated sign arm that lived here (`:543-552` in the
+    // pre-fix tree) was unreachable: the live arm above returns `true` on the
+    // exact same predicate. Deleted.
     // W4-c36 DOC-SWEEP — the locked Lihzahrd door arm (`TileInteractionsUse`'s
     // `type == 10` branch, `Player.cs:32792-32836`): `WorldGen.IsLockedDoor`
     // (`:69191-69197`, tile 10, frameY 594-646, frameX < 54) + a Temple Key
@@ -637,23 +583,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         return true;
     }
+    // B5-12 - the duplicate locked-door arm that ran here was unreachable:
+    // the earlier `unlock_temple_door` arm uses the exact same predicate
+    // (`edit::is_locked_door`) and returns `true`. Deleted with its
+    // `unlock_golden_door` twin; the live `unlock_temple_door` + core
+    // `edit::unlock_door` are the single implementation.
     let direction = app.player.as_ref().map(|p| p.facing).unwrap_or(1);
-    // W4-g24 — the golden-door unlock arm (`TileInteractionsUse`'s locked
-    // type-10 branch, `Player.cs:32793-32835`): a locked door with a Golden
-    // Key 1141 in the 58-slot inventory scan consumes one key and runs
-    // `WorldGen.UnlockDoor` (`:32810`); the void-bag fallback (`:32818-32835`)
-    // scans bank4 when no inventory key fired. The arm consumes the click
-    // (`flag2 = true` at `:32795`) whether or not a key was found. The
-    // `SendData(52)` client mirror (`:32813`) has no port wire flavour —
-    // the local frame shift is the truth (the wire-tools precedent).
-    if app
-        .world
-        .tile(tx, ty)
-        .is_some_and(|t| t.active() && edit::is_locked_door(t))
-    {
-        unlock_golden_door(app, tx, ty);
-        return true;
-    }
     // W4-g24 — the trapdoor/tall-gate arms (`TileInteractionsUse`'s
     // 386/387 branch `Player.cs:32290-32303` and the 388/389 branch
     // `:32304-32312`): both consume the click (`flag2 = true`) before the
@@ -747,9 +682,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         app.world_key = None;
         return true;
     }
+    // B5-10 - capture the pre-attempt kind: the C# sends `19` on the
+    // `Main.tile[myX,myY].type != 10` condition after `OpenDoor`, not on the
+    // open's success (`Player.cs:32841-32853`).
+    let door_pre_kind = app.world.tile(tx, ty).map(|t| t.kind);
     // The entity half of `Collision.EmptyTile` (`Collision.cs:1359`): the
     // closing column must be free of the player and NPCs. Disjoint field
-    // borrows — the world write happens inside `interact_at`.
+    // borrows - the world write happens inside `interact_at`.
     let (player, npcs) = (&app.player, &app.npcs);
     let cell_blocked = |x: i32, y: i32| cell_blocked_by_entity(player.as_ref(), npcs, x, y);
     // W4-g83: the door ops' cleanup kills' framing dispatch rides the
@@ -860,6 +799,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             });
             if let Some(p) = app.player.as_mut() {
                 if within_snapping_range(p, tx, ty, 40.0) {
+                    // B5-18 - `Player.cs:32318`/`:32327`: `GamepadEnableGrapple-
+                    // Cooldown()` runs before `SitDown`.
+                    p.gamepad_enable_grapple_cooldown();
                     p.sit_down(&app.world, *seat_x, *seat_y, *direction, *seat_offset);
                     // `sit_down` toggles off at the same seat — the flag
                     // follows the live sitting state.
@@ -1154,17 +1096,16 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     let Some((cue, drops)) = interaction_events(result) else {
         return false;
     };
-    // W4-c28: the door `19 ToggleDoorState` send decision
-    // (`Player.cs:32844`/`:32851` open, `:32861` close). The fired open/close
-    // arms queue the send (the blocked arm sends nothing — the C# gates the
-    // send behind the `type != 10` / `CloseDoor` success). The `19` id parks
-    // until d90's `DOOR_TOGGLE` codec merges; the decision is recorded here.
-    // `direction` is the player's facing (the open-retry `-direction` nuance
-    // rides the d90 wire's decode); the trapdoor/tall-gate arms are unported.
-    match cue {
-        Some("Door_Opened") => app.send_door_toggle(0, tx, ty, direction),
-        Some("Door_Closed") => app.send_door_toggle(1, tx, ty, direction),
-        _ => {}
+    // B5-10 - the C# sends `19` on the tile KIND condition after the open
+    // attempt (`Player.cs:32841-32853`: `type != 10` after `OpenDoor`, even
+    // when the open failed/cleanup-killed), and on `CloseDoor`'s success
+    // (`:32861`). The `19` id parks until d90's `DOOR_TOGGLE` codec merges;
+    // the decision is recorded here.
+    let door_post_kind = app.world.tile(tx, ty).map(|t| t.kind);
+    if door_pre_kind == Some(10) && door_post_kind != Some(10) {
+        app.send_door_toggle(0, tx, ty, direction);
+    } else if door_pre_kind == Some(11) && door_post_kind == Some(10) {
+        app.send_door_toggle(1, tx, ty, direction);
     }
     if let Some(cue) = cue {
         // S1-E-21i — the door open/close plays upgrade to the faithful
@@ -1360,7 +1301,7 @@ pub(crate) fn bed_spawn_valid(
                 // the frame toggle `Main.cs:9468`/`:17753`/`:17799`): the
                 // candelabra is solid for the whole check — the generated
                 // `TILE_SOLID` already carries that base state.
-                if (t.active() || t.has_any_liquid())
+                if tr_core::tileobject::nactive(&t)
                     && td::TILE_SOLID.has(t.kind)
                     && !td::TILE_SOLID_TOP.has(t.kind)
                 {

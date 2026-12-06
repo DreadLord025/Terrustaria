@@ -506,8 +506,8 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     // place_tile route's `biome_torch_place_style` precedent; the campfire
     // twin is `BiomeCampfirePlaceStyle`, `:40348-40401`).
     if let Some(p) = app.player.as_ref() {
-        if p.unlocked_biome_torches {
-            if target == 4 {
+        if p.using_biome_torches() {
+            if target == 4 && style == 0 {
                 style = super::biome_torch_place_style(p, &app.world);
             } else if target == 215 && style == 0 {
                 style = biome_campfire_place_style(p, &app.world);
@@ -688,8 +688,15 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
             .iter()
             .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.count > 0))
     };
-    let Some(replaced) = edit::replace_tile_write(&mut app.world, tx, ty, target, style, holds)
-    else {
+    let Some(replaced) = edit::replace_tile_write(
+        &mut app.world,
+        tx,
+        ty,
+        target,
+        style,
+        holds,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    ) else {
         return SwapOutcome::Proceed;
     };
     // The natural-extras kills (`ReplaceTile_EliminateNaturalExtras`'

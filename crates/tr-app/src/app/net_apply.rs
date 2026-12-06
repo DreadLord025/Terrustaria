@@ -1302,6 +1302,7 @@ fn replace_tile_apply(
         holds,
         rainbow_sand,
         tenth_plain,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
     );
     // The EliminateNaturalExtras kills' records — always empty (the C#
     // `_Single` discards them); the resolution shape stays uniform.

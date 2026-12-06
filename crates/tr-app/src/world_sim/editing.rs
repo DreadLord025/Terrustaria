@@ -8666,10 +8666,20 @@ fn fill_empty_wall_space(app: &mut App, tx: i32, ty: i32, create_wall: u16) {
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
             app.request_edit(num, num2, 3, create_wall);
-            app.world_key = None;
-            if app.inventory[app.selected].count == 0 {
-                return;
+            // B5-8 — `Player.cs:39709-39712`: each successful fill also
+            // auto-paints (`TryPainting(..., paintingAWall: true)`), gated on
+            // autoPaint + builderAccStatus[3] == 0.
+            if app
+                .player
+                .as_ref()
+                .is_some_and(|p| p.auto_paint && p.builder_acc_status[3] == 0)
+            {
+                auto_paint::try_painting(app, num, num2, true);
             }
+            app.world_key = None;
+            // B5-9 — the C# loop CONTINUES after the stack hits 0 (the stack
+            // goes negative and `SetDefaults(0)` re-runs); the old early
+            // return filled fewer holes.
         }
     }
 }
@@ -9420,6 +9430,13 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             app.audio
                 .play_at(name, cx as f32 * TILE_PX, cy as f32 * TILE_PX, volume);
         }
+    }
+    // B3-419 — `WorldGen.cs:63909-63912`: a broken logic lamp (419) pokes
+    // the gate at `(i, j + 1)`. The core records the lamp cell; the app owns
+    // the wiring pool.
+    for &(gx, gy) in &kill.poke_gates {
+        app.wiring.poke_logic_gate(&mut app.world, gx, gy);
+        app.world_key = None;
     }
     // The breaking player's staff bonus (`GetPlayerForTile(x, y)
     // .staffOfRegrowthBonus`, `WorldGen.cs:65689` — the flag the placement
@@ -11978,6 +11995,56 @@ fn style_and_facing(held_kind: u16, facing: Option<i32>) -> (i32, i32) {
     (registry::place_style(held_kind), facing.unwrap_or(1))
 }
 
+/// `Player.PlaceThing_Tiles_PlaceIt_GetLegacyTileStyle`
+/// (`Player.cs:40489-40526`): the LEGACY-route style rewrites applied before
+/// `WorldGen.PlaceTile` (B5-5). The draw order is the C#'s: 36, 212, 141,
+/// 128/269/334, 241, 35, 314, 129. `Main.rand` is the `UpdatePlayers` stream
+/// (placement runs in `Player.ItemCheck`).
+fn legacy_tile_style(app: &mut App, kind: u16, style: i32, dir: i32) -> i32 {
+    let place_style = registry::place_style(app.inventory[app.selected].kind);
+    let mut style = style;
+    if kind == 36 {
+        style = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 7) as i32;
+    }
+    if kind == 212 && dir > 0 {
+        style = 1;
+    }
+    if kind == 141 {
+        style = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 2) as i32;
+    }
+    if matches!(kind, 128 | 269 | 334) {
+        style = if dir >= 0 { 1 } else { -1 };
+    }
+    if kind == 241 && place_style == 0 {
+        style = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 9) as i32;
+    }
+    if kind == 35 && place_style == 0 {
+        style = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 9) as i32;
+    }
+    if kind == 314 && style == 2 && dir == 1 {
+        style += 1;
+    }
+    if kind == 129 {
+        style = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 18) as i32;
+    }
+    style
+}
+
 /// The world-write half of `place_tile`: the dispatcher write
 /// (`edit::place_item_tile`) followed by the item consumption vanilla ties to
 /// a successful `Place` (`Player.cs:40118-40126`) — a refused placement
@@ -12021,17 +12088,9 @@ fn use_tile_item(app: &mut App, tx: i32, ty: i32) -> bool {
     // per research/169; `can_use` is the port's true (the C#'s only false
     // return rides the unported `IsTileLoaded` arm).
     let (_, ty) = check_rope_usability(&app.world, kind, true, tx, ty);
-    // W4-g82 — `PlaceThing_Tiles_CheckRopeUsability` (`Player.cs:41506-
-    // 41545`, the `:39726` gate chain): a rope item clicked onto a rope
-    // column walks DOWN through ropes/track/platforms/planters (the
-    // 5-consecutive-platform cap, the 214 chain lava exemption, the
-    // header-bit lava test) and retargets `Player.tileTargetY` onto the
-    // first free/cuttable cell — every gate below reads the NEW target,
-    // exactly like the C#'s static write. The chain's wand/gamepad-torch
-    // halves have no port state (canUse rides in true; the rope gate
-    // returns it unchanged either way).
-    let (_, ty) =
-        crate::projectile_rope_coil::check_rope_usability(&app.world, kind, true, tx, ty);
+    // B5-13 — the duplicated `projectile_rope_coil::check_rope_usability`
+    // call (the second implementation) was redundant: the local one above
+    // already carries the g82 retarget.
     // `Item.placeStyle` — the `CustomPlace(type, placeStyle)` gate reads it
     // (`Player.cs:39771`); the style-resolved sub-tile flag decides the route.
     let style = registry::place_style(held.kind);
@@ -12375,6 +12434,12 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         app.inventory[app.selected].kind,
         app.player.as_ref().map(|p| p.facing),
     );
+    // B5-5 — `PlaceThing_Tiles_PlaceIt` (`Player.cs:40111-40113`) applies
+    // `GetLegacyTileStyle` only on the legacy (`!newObjectType`) route.
+    let legacy_route = !tr_core::tileobject::routes_through_tile_object(kind, style);
+    if legacy_route {
+        style = legacy_tile_style(app, kind, style, dir);
+    }
     // S1-P-i42 — `PlaceThing_Tiles_PlaceIt`'s biome-torch conversion
     // (`Player.cs:40129-40132`): with the Torch God's favour unlocked AND the
     // biome-swap toggle ON (`UsingBiomeTorches` = `unlockedBiomeTorches &&
@@ -12475,14 +12540,34 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         // against the new piece (research-71 §6 census).
         crate::minecart::refit_tracks_around(&mut app.world, tx, ty);
     }
+    // B5-19/B5-4/B5-3/B5-1/B5-2 - the `PlaceIt` tail hooks
+    // (`Player.cs:40153-40163`), in the C# order. The spin arms run on the
+    // LEGACY route only (`!newObjectType`); AdjustPlants/TriggerLogicLamp/
+    // Unslope/KillGrass run on every successful placement.
+    if legacy_route {
+        spin_chairs(app, tx, ty, kind, dir);
+        // SpinBedsAndBaths is net-only (`Main.netMode == 1` SendTileSquare);
+        // the port's edit record already carries the write.
+    }
+    adjust_flower_packet(app, tx, ty, kind);
+    spin_traps(app, tx, ty, kind, dir);
+    if kind == 419 {
+        // `:40827-40840` — a placed logic lamp pokes its own gate locally
+        // (the client sends `17` action 18 instead; the port's local write
+        // is the truth). B5-3.
+        app.wiring.poke_logic_gate(&mut app.world, tx, ty);
+        app.world_key = None;
+    }
+    spin_smart_platform(app, tx, ty, kind);
+    unslope_for_solids(app, tx, ty, kind);
+    kill_grass_for_solids(app, tx, ty, kind);
     app.liquids.wake_around(
-            &mut app.world,
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            tx,
-            ty,
-            3,
-        );
-    app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), tx, ty, 3);
+        &mut app.world,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        tx,
+        ty,
+        3,
+    );
     // The placement cue: `tr_core::edit::place_tile_sound` is the
     // `WorldGen.PlaceTile` tail switch (`WorldGen.cs:60263-60282` — 127 →
     // Item30, 314 → Item52, 330-333 → Coins, default Dig); the
@@ -12517,6 +12602,321 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
     }
     app.world_key = None;
     true
+}
+
+/// The `PlaceIt` tail hooks (B5-19/B5-4/B5-3/B5-1/B5-2), ported from
+/// `Player.cs:40153-40163` and the helper bodies `:40489-40902`.
+///
+/// `PlaceThing_Tiles_PlaceIt_SpinChairs` (`Player.cs:40850-40863`): a chair
+/// (15) facing right gets `frameX += 18` on the seat and the cell above.
+fn spin_chairs(app: &mut App, tx: i32, ty: i32, kind: u16, dir: i32) {
+    if kind != 15 || dir != 1 {
+        return;
+    }
+    for (x, y) in [(tx, ty), (tx, ty - 1)] {
+        if let Some(t) = app.world.tile_mut(x, y) {
+            t.frame_x = t.frame_x.wrapping_add(18);
+        }
+        app.world.mark_chunk(x, y);
+    }
+    app.world.revision = app.world.revision.wrapping_add(1);
+    app.request_edit(tx, ty, 1, kind);
+    app.world_key = None;
+}
+
+/// `PlaceIt_SpinTraps` (`Player.cs:40866-40879`): a player-placed dart trap
+/// (137) facing right gets `frameX += 18`.
+fn spin_traps(app: &mut App, tx: i32, ty: i32, kind: u16, dir: i32) {
+    if kind != 137 || dir != 1 {
+        return;
+    }
+    if let Some(t) = app.world.tile_mut(tx, ty) {
+        t.frame_x = t.frame_x.wrapping_add(18);
+    }
+    app.world.mark_chunk(tx, ty);
+    app.world.revision = app.world.revision.wrapping_add(1);
+    app.request_edit(tx, ty, 1, kind);
+    app.world_key = None;
+}
+
+/// `ItemID.Sets.flowerPacketInfo` (`ItemID.cs:433-487`): the packet items'
+/// `stylesOnPurity` lists.
+fn flower_packet_styles(item: u16) -> Option<&'static [i32]> {
+    match item {
+        4041 => Some(&[9, 16, 20]),
+        4042 => Some(&[6, 30, 31, 32]),
+        4043 => Some(&[7, 17, 33, 34, 35]),
+        4044 => Some(&[19, 21, 22, 23, 39, 40, 41]),
+        4045 => Some(&[10, 11, 13, 18, 24, 25, 26]),
+        4046 => Some(&[12, 42, 43, 44]),
+        4047 => Some(&[14, 15, 27, 28, 29, 36, 37, 38]),
+        4241 => Some(&[
+            6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+            29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
+        ]),
+        4048 => Some(&[0, 1, 2, 3, 4, 5]),
+        _ => None,
+    }
+}
+
+/// `PlaceIt_AdjustPlants` (`Player.cs:40881-40902`): a flower packet placed
+/// as tile 3 overwrites `frameX = stylesOnPurity[Main.rand.Next(count)] * 18`.
+fn adjust_flower_packet(app: &mut App, tx: i32, ty: i32, kind: u16) {
+    if kind != 3 {
+        return;
+    }
+    let Some(styles) = flower_packet_styles(app.inventory[app.selected].kind) else {
+        return;
+    };
+    if styles.is_empty() {
+        return;
+    }
+    let pick = app
+        .rngs
+        .stream(crate::app::RngKey::UpdatePlayers)
+        .next_range(0, styles.len() as i32) as usize;
+    if let Some(t) = app.world.tile_mut(tx, ty) {
+        t.frame_x = (styles[pick] * 18) as i16;
+    }
+    app.world.mark_chunk(tx, ty);
+    app.world.revision = app.world.revision.wrapping_add(1);
+    app.request_edit(tx, ty, 1, kind);
+    app.world_key = None;
+}
+
+/// `PlaceIt_UnslopeForSolids` (`Player.cs:40528-40554`): a solid non-platform
+/// placement flattens the support below (`topSlope || halfBrick`) and above
+/// (`bottomSlope`).
+fn unslope_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
+    if !td::TILE_SOLID.has(kind) || td::SET_PLATFORMS.has(kind) {
+        return;
+    }
+    for (x, y, want_below) in [(tx, ty + 1, true), (tx, ty - 1, false)] {
+        let Some(t) = app.world.tile(x, y).copied() else {
+            continue;
+        };
+        let hit = if want_below {
+            t.top_slope() || t.half_brick()
+        } else {
+            t.bottom_slope()
+        };
+        if hit && !td::SET_PLATFORMS.has(t.kind) {
+            slope_quiet(app, x, y, 0);
+        }
+    }
+}
+
+/// One `WorldGen.SlopeTile` call from the placement tail (sound + frame wake,
+/// no dust for the `noEffects` arm - the port has no placement-tail dust).
+fn slope_quiet(app: &mut App, x: i32, y: i32, slope: u8) -> bool {
+    let chests = &app.world_chests;
+    let holds = |cx: i32, cy: i32| {
+        chests
+            .iter()
+            .any(|c| c.tile == (cx, cy) && c.slots.iter().any(|s| s.count > 0))
+    };
+    let ok = tr_core::edit::slope_tile(
+        &mut app.world,
+        x,
+        y,
+        slope,
+        false,
+        holds,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    );
+    if ok {
+        app.audio.play_place_sound(
+            (0, 1),
+            x as f32 * TILE_PX,
+            y as f32 * TILE_PX,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
+        let k = app.world.tile(x, y).map_or(0, |t| t.kind);
+        app.request_edit(x, y, 1, k);
+        app.world_key = None;
+    }
+    ok
+}
+
+/// `Player.GetSmartPlatformSlope` (`Player.cs:40775-40825`).
+fn get_smart_platform_slope(world: &tr_core::World, x: i32, y: i32) -> i32 {
+    let platform = |wx: i32, wy: i32| {
+        world
+            .tile(wx, wy)
+            .filter(|t| t.active() && td::SET_PLATFORMS.has(t.kind))
+    };
+    let mut num = 0;
+    let mut num2 = 0;
+    let flag = platform(x, y - 1).is_some();
+    if let Some(t) = platform(x - 1, y - 1) {
+        if t.slope() != 2 {
+            num += if t.slope() == 1 { 2 } else if !flag { 1 } else { 0 };
+        }
+    }
+    if let Some(t) = platform(x + 1, y - 1) {
+        if t.slope() != 1 {
+            num2 += if t.slope() == 2 { 2 } else if !flag { 1 } else { 0 };
+        }
+    }
+    let flag2 = platform(x, y + 1).is_some();
+    if let Some(t) = platform(x - 1, y + 1) {
+        if t.slope() != 1 {
+            num2 += if t.slope() == 2 { 2 } else if !flag2 { 1 } else { 0 };
+        }
+    }
+    if let Some(t) = platform(x + 1, y + 1) {
+        if t.slope() != 2 {
+            num += if t.slope() == 1 { 2 } else if !flag2 { 1 } else { 0 };
+        }
+    }
+    if tr_core::edit::solid_tile(world, x - 1, y) {
+        num += 1;
+    }
+    if tr_core::edit::solid_tile(world, x + 1, y) {
+        num2 += 1;
+    }
+    let mut result = 0;
+    if num > num2 {
+        result = 1;
+    }
+    if num2 > num {
+        result = 2;
+    }
+    if platform(x - 1, y).is_some() {
+        result = 0;
+    }
+    if platform(x + 1, y).is_some() {
+        result = 0;
+    }
+    result
+}
+
+/// `PlaceIt_SpinSmartPlatform` (`Player.cs:40671-40770`).
+fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
+    if !td::SET_PLATFORMS.has(kind) || !tr_core::smart_cursor::SMART_CURSOR_IS_USED {
+        return;
+    }
+    let platform = |w: &tr_core::World, x: i32, y: i32| {
+        w.tile(x, y)
+            .is_some_and(|t| t.active() && td::SET_PLATFORMS.has(t.kind))
+    };
+    let mut any = false;
+    for i in -1..=1 {
+        for j in -1..=1 {
+            if (i != 0 || j != 0) && platform(&app.world, tx + i, ty + j) {
+                any = true;
+            }
+        }
+    }
+    if !any {
+        return;
+    }
+    let slope = get_smart_platform_slope(&app.world, tx, ty);
+    if slope != 0 {
+        slope_quiet(app, tx, ty, slope as u8);
+        let (nx, ny) = if slope == 1 { (-1, -1) } else { (1, -1) };
+        if platform(&app.world, tx + nx, ty + ny)
+            && app.world.tile(tx + nx, ty + ny).is_some_and(|t| t.slope() == 0)
+        {
+            let next2 = app.world.tile(tx + 2 * nx, ty + ny);
+            let next2_ok = next2.is_none_or(|t| {
+                !(t.active() && td::SET_PLATFORMS.has(t.kind) && t.half_brick())
+            });
+            if next2_ok {
+                slope_quiet(app, tx + nx, ty + ny, slope as u8);
+                if app
+                    .world
+                    .tile(tx + 2 * nx, ty + ny)
+                    .is_some_and(|t| t.active() && td::SET_PLATFORMS.has(t.kind) && t.slope() == 0)
+                {
+                    slope_quiet(app, tx + 2 * nx, ty + ny, slope as u8);
+                }
+            }
+        }
+        let (sx, sy) = if slope == 1 { (1, 1) } else { (-1, 1) };
+        if platform(&app.world, tx + sx, ty + sy)
+            && app.world.tile(tx + sx, ty + sy).is_some_and(|t| t.slope() == 0)
+        {
+            let left = platform(&app.world, tx + sx + 1, ty + sy);
+            let right = platform(&app.world, tx + sx - 1, ty + sy);
+            if !left && !right {
+                slope_quiet(app, tx + sx, ty + sy, slope as u8);
+            }
+        }
+        return;
+    }
+    // `slope == 0`: level the raised neighbours.
+    for sx in [-1i32, 1] {
+        if platform(&app.world, tx + sx, ty) {
+            if let Some(t) = app.world.tile(tx + sx, ty).copied() {
+                if t.slope() != 0 {
+                    let adj = tx + sx + if t.slope() == 1 { 1 } else { -1 };
+                    let want = if t.slope() != 1 { 1 } else { 2 };
+                    let below = app.world.tile(adj, ty + 1);
+                    let ok = below.is_none_or(|b| {
+                        !b.active()
+                            || !td::SET_PLATFORMS.has(b.kind)
+                            || b.slope() as i32 == want
+                    });
+                    if ok {
+                        slope_quiet(app, tx + sx, ty, 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `PlaceIt_KillGrassForSolids` (`Player.cs:40556-40592`): a solid placement
+/// strips any fully-enclosed grass cell in the 3x3 to its soil with the
+/// `KillTile(fail: true)` conversion (the fail-tick dust included).
+fn kill_grass_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
+    if !td::TILE_SOLID.has(kind) {
+        return;
+    }
+    for i in tx - 1..=tx + 1 {
+        for j in ty - 1..=ty + 1 {
+            let Some(t) = app.world.tile(i, j).copied() else {
+                continue;
+            };
+            if !t.active()
+                || t.kind == kind
+                || !matches!(t.kind, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492 | 633)
+            {
+                continue;
+            }
+            let mut enclosed = true;
+            'scan: for k in i - 1..=i + 1 {
+                for l in j - 1..=j + 1 {
+                    if !tr_core::edit::solid_tile(&app.world, k, l) {
+                        enclosed = false;
+                        break 'scan;
+                    }
+                }
+            }
+            if !enclosed {
+                continue;
+            }
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng,
+                &mut gen_rng,
+                app.disco,
+                &mut app.dust,
+                &ctx,
+                &app.world,
+                i,
+                j,
+                &t,
+                true,
+            );
+            app.world.frame_rng = gen_rng;
+            convert_grass_tile(app, i, j, t.kind);
+            app.request_edit(i, j, 0, 0);
+        }
+    }
 }
 
 /// `Player.BiomeTorchPlaceStyle` (`Player.cs:40236-40289`): the biome torch
@@ -28326,9 +28726,54 @@ mod item_mechanics {
     /// the torch item (8) resolves `createTile = 4` (`Item.cs:33745-33754`'s
     /// `placeStyle`/`createTile` pair) and `place_item_and_consume` spends one
     /// from the held stack.
+    /// B5-19 — `PlaceIt_SpinChairs`/`SpinTraps` (`Player.cs:40850-40879`):
+    /// a chair (15) and a dart trap (137) facing right get `frameX += 18`
+    /// (a right-facing chair ends at 18+18 = 36); facing left is untouched.
+    /// WRITTEN NOT RUN (code-only).
     #[test]
-    fn placing_torch_consumes_item_and_spawns_tile() {
-        // Pins: `ItemID.Torch` = 8, `TileID.Torch` = 4.
+    fn b5_19_chairs_and_traps_spin_only_facing_right() {
+        let mut app = flat_app();
+        for (x, y) in [(15, 18), (15, 19)] {
+            let i = app.world.index(x, y);
+            app.world.tiles[i] = Tile {
+                kind: 15,
+                frame_x: 18,
+                ..Default::default()
+            };
+            app.world.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        spin_chairs(&mut app, 15, 19, 15, 1);
+        assert_eq!(app.world.tile(15, 19).unwrap().frame_x, 36, "seat spun");
+        assert_eq!(app.world.tile(15, 18).unwrap().frame_x, 36, "back spun");
+        let mut app = flat_app();
+        let i = app.world.index(15, 19);
+        app.world.tiles[i] = Tile {
+            kind: 15,
+            frame_x: 18,
+            ..Default::default()
+        };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        spin_chairs(&mut app, 15, 19, 15, -1);
+        assert_eq!(app.world.tile(15, 19).unwrap().frame_x, 18, "left keeps");
+
+        let mut app = flat_app();
+        let i = app.world.index(15, 19);
+        app.world.tiles[i] = Tile {
+            kind: 137,
+            frame_x: 18,
+            ..Default::default()
+        };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        spin_traps(&mut app, 15, 19, 137, 1);
+        assert_eq!(app.world.tile(15, 19).unwrap().frame_x, 36, "trap spun");
+    }
+
+    /// t3 — `Player.PlaceThing` (`Player.cs:39580`) through the item route:
+    /// the torch item (8) resolves `createTile = 4` (`Item.cs:33745-33754`'s
+    /// `placeStyle`/`createTile` pair) and `place_item_and_consume` spends one
+    /// from the held stack.
+    #[test]
+    fn placing_torch_consumes_item_and_spawns_tile() {        // Pins: `ItemID.Torch` = 8, `TileID.Torch` = 4.
         assert_eq!(registry::place_tile(8), Some(4), "the torch places tile 4");
         let mut app = flat_app();
         app.inventory[app.selected] = slot(8, 5);

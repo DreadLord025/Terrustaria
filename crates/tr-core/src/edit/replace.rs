@@ -12,7 +12,8 @@ use crate::tile::Tile;
 use crate::tiledata as td;
 use crate::world::World;
 
-use super::{can_pound_tile, ensure_frame_important, kill_tile, kill_tile_legacy, touch, ObjectDrop, TileKill, WALL_UNBREAKABLE};
+use super::{can_pound_tile, ensure_frame_important, kill_tile, square_tile_frame_default, touch, ObjectDrop, TileKill, WALL_UNBREAKABLE};
+use crate::unified_random::UnifiedRandom;
 
 /// `WorldGen.ReplaceTile(x, y, targetType, targetStyle)`
 /// (`WorldGen.cs:62558-62580`): the two gates, the anchor move, then the
@@ -203,7 +204,13 @@ fn clear_block_paint_and_coating(world: &mut World, x: i32, y: i32) {
 /// (`WorldGen.cs:62649-62662`): the ReplaceTileBreakUp/Down sets (plus the
 /// cobweb 165's frame rows) above/below the anchor die with a full
 /// `KillTile` тАФ the cascade records collect into `drops`.
-fn eliminate_natural_extras(world: &mut World, x: i32, y: i32, drops: &mut Vec<ObjectDrop>) {
+fn eliminate_natural_extras(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    drops: &mut Vec<ObjectDrop>,
+) {
     if !(x >= 2 && x < world.width - 2 && y >= 2 && y < world.height - 2) {
         return; // InWorld(x, y, 2)
     }
@@ -213,7 +220,7 @@ fn eliminate_natural_extras(world: &mut World, x: i32, y: i32, drops: &mut Vec<O
             && (td::SET_REPLACE_TILE_BREAK_UP.has(t.kind)
                 || (t.kind == 165 && matches!(t.frame_y, 36 | 54 | 90)))
     }) {
-        if let Some(kill) = kill_tile_legacy(world, x, y - 1, false) {
+        if let Some(kill) = kill_tile(world, x, y - 1, false, rng) {
             drops.extend(kill.object_drops);
         }
     }
@@ -223,7 +230,7 @@ fn eliminate_natural_extras(world: &mut World, x: i32, y: i32, drops: &mut Vec<O
             && (td::SET_REPLACE_TILE_BREAK_DOWN.has(t.kind)
                 || (t.kind == 165 && matches!(t.frame_y, 0 | 18 | 72)))
     }) {
-        if let Some(kill) = kill_tile_legacy(world, x, y + 1, false) {
+        if let Some(kill) = kill_tile(world, x, y + 1, false, rng) {
             drops.extend(kill.object_drops);
         }
     }
@@ -397,6 +404,7 @@ pub fn replace_tile_commit(
     chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
     rainbow_sand: bool,
     tenth_anniversary_plain: bool,
+    rng: &mut UnifiedRandom,
 ) {
     let (ax, ay) = (plan.x, plan.y);
     if td::SET_BASIC_CHEST.has(target) {
@@ -412,7 +420,7 @@ pub fn replace_tile_commit(
         // the call site, `:62655`/`:62659`); the port mirrors that (the
         // records drop on the floor тАФ the plan's `drops` stays empty).
         let mut discarded = Vec::new();
-        eliminate_natural_extras(world, ax, ay, &mut discarded);
+        eliminate_natural_extras(world, ax, ay, rng, &mut discarded);
         do_actual_replacement_single(
             world,
             target,
@@ -437,6 +445,7 @@ pub fn replace_tile(
     chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
     rainbow_sand: bool,
     tenth_anniversary_plain: bool,
+    rng: &mut UnifiedRandom,
 ) -> Option<ReplaceOutcome> {
     let mut plan = replace_tile_prepare(world, x, y, target)?;
     replace_tile_commit(
@@ -447,6 +456,7 @@ pub fn replace_tile(
         chest_holds_items,
         rainbow_sand,
         tenth_anniversary_plain,
+        rng,
     );
     Some(plan)
 }
@@ -500,6 +510,7 @@ pub fn replace_tile_write(
     target: u16,
     style: i32,
     chest_holds: impl Fn(i32, i32) -> bool + Copy,
+    rng: &mut UnifiedRandom,
 ) -> Option<Replaced> {
     let old = world.tile(x, y).copied()?;
     if !would_tile_replacement_work(world, target, x, y) {
@@ -513,19 +524,19 @@ pub fn replace_tile_write(
         // `:62586-62590` тАФ the rigged-chest trip is app-side (the wiring
         // pool lives there); the caller checks `is_rigged` BEFORE this
         // write (the C# trips on the OLD tile).
-        replace_area(world, target, style, ax, ay, 2, 2, 0, 0);
+        replace_area(world, target, style, ax, ay, 2, 2, 0, 0, rng);
     } else if td::SET_BASIC_DRESSER.has(target) {
-        replace_area(world, target, style, ax, ay, 3, 2, 0, 0);
+        replace_area(world, target, style, ax, ay, 3, 2, 0, 0, rng);
     } else if td::SET_CAMPFIRES.has(target) {
         let off_y = if old.frame_y >= 36 { 36 } else { 0 };
-        replace_area(world, target, style, ax, ay, 3, 2, 0, off_y);
+        replace_area(world, target, style, ax, ay, 3, 2, 0, off_y, rng);
     } else {
         // `ReplaceTile_EliminateNaturalExtras` runs at the HEAD of the
         // single arm (`WorldGen.cs:62609`), BEFORE the kind write тАФ the
         // kills' cascades see the OLD cell still standing. The chest/
         // dresser/campfire area writes never call it.
-        let extras_kills = eliminate_natural_extras_kills(world, ax, ay);
-        replace_single(world, target, style, ax, ay, &old, chest_holds);
+        let extras_kills = eliminate_natural_extras_kills(world, ax, ay, rng);
+        replace_single(world, target, style, ax, ay, &old, chest_holds, rng);
         return Some(Replaced {
             anchor_x: ax,
             anchor_y: ay,
@@ -547,7 +558,12 @@ pub fn replace_tile_write(
 /// the stalactite/stalagmite 165 frame rows). The kills are plain
 /// `KillTile(x, y┬▒1)` тАФ the full cascade + sounds + drops, app-resolved
 /// through `Replaced::extras_kills`.
-fn eliminate_natural_extras_kills(world: &mut World, x: i32, y: i32) -> Vec<(i32, i32, TileKill)> {
+fn eliminate_natural_extras_kills(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> Vec<(i32, i32, TileKill)> {
     let mut kills = Vec::new();
     if x < 2 || x >= world.width - 2 || y < 2 || y >= world.height - 2 {
         return kills;
@@ -557,7 +573,7 @@ fn eliminate_natural_extras_kills(world: &mut World, x: i32, y: i32) -> Vec<(i32
             && (td::SET_REPLACE_TILE_BREAK_UP.has(up.kind)
                 || (up.kind == 165 && matches!(up.frame_y, 36 | 54 | 90)))
         {
-            if let Some(k) = kill_tile_legacy(world, x, y - 1, false) {
+            if let Some(k) = kill_tile(world, x, y - 1, false, rng) {
                 kills.push((x, y - 1, k));
             }
         }
@@ -567,7 +583,7 @@ fn eliminate_natural_extras_kills(world: &mut World, x: i32, y: i32) -> Vec<(i32
             && (td::SET_REPLACE_TILE_BREAK_DOWN.has(down.kind)
                 || (down.kind == 165 && matches!(down.frame_y, 0 | 18 | 72)))
         {
-            if let Some(k) = kill_tile_legacy(world, x, y + 1, false) {
+            if let Some(k) = kill_tile(world, x, y + 1, false, rng) {
                 kills.push((x, y + 1, k));
             }
         }
@@ -591,6 +607,7 @@ fn replace_area(
     h: i32,
     off_x: i32,
     off_y: i32,
+    rng: &mut UnifiedRandom,
 ) {
     for i in 0..w {
         for j in 0..h {
@@ -604,7 +621,7 @@ fn replace_area(
     }
     for i in 0..w {
         for j in 0..h {
-            let _ = super::square_tile_frame_default_legacy(world, ax + i, ay + j);
+            let _ = square_tile_frame_default(world, ax + i, ay + j, rng);
         }
     }
 }
@@ -619,6 +636,7 @@ fn replace_single(
     ay: i32,
     old: &Tile,
     chest_holds: impl Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
 ) {
     let old_kind = old.kind;
     let Some(t) = world.tile_mut(ax, ay) else {
@@ -667,7 +685,7 @@ fn replace_single(
         crate::framing::reframe_area(world, ax, ay, 1, false);
     }
     // `:62646` тАФ `SquareTileFrame(topLeftX, topLeftY)`.
-    let _ = super::square_tile_frame_default_legacy(world, ax, ay);
+    let _ = square_tile_frame_default(world, ax, ay, rng);
 }
 
 #[cfg(test)]
@@ -701,7 +719,8 @@ mod tests {
         };
         w.tiles[i].flags |= FLAG_ACTIVE;
         w.tiles[i].set_paint(5);
-        let r = replace_tile_write(&mut w, 10, 19, 0, 0, |_, _| false).unwrap();
+        let mut rng = UnifiedRandom::new(0);
+        let r = replace_tile_write(&mut w, 10, 19, 0, 0, |_, _| false, &mut rng).unwrap();
         assert_eq!((r.anchor_x, r.anchor_y), (10, 19));
         assert_eq!(r.old.kind, 1);
         let t = w.tile(10, 19).unwrap();
@@ -803,7 +822,8 @@ mod tests {
         };
         w.tiles[i].flags |= FLAG_ACTIVE;
         w.tiles[i].set_slope(1);
-        let _ = replace_tile_write(&mut w, 10, 19, 19, 1, |_, _| false).unwrap();
+        let mut rng = UnifiedRandom::new(0);
+        let _ = replace_tile_write(&mut w, 10, 19, 19, 1, |_, _| false, &mut rng).unwrap();
         let t = w.tile(10, 19).unwrap();
         assert_eq!(t.slope(), 1, "the platform pair keeps the slope");
         assert_eq!(t.frame_y, 18, "the style frame wrote");

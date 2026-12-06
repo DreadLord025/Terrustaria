@@ -3339,3 +3339,17 @@ crates/tr-app/src/render/entities.rs|fn king_slime_ninja_quad|I7-10 - the King S
 crates/tr-app/src/render/entities.rs|fn queen_slime_wing_quads|I7-11 - the Queen Slime Bottom+2 anchor and the <=50%-life Extra[185] wings
 crates/tr-app/src/render/entities.rs|fn ml_extra_quads|I7-12 - the Moon Lord arm chains (Extra[14]/[15]), carried eyes and head connectors (Extra[18]/[25]/[26]/[29])
 crates/tr-app/src/spawner.rs|fn spawn_on_player_tile|I7-13 - the spawn_on_player stale candidate carried across attempts (NPC.cs:80565-80628)
+
+crates/tr-core/src/edit.rs|fn after_edit_with|B3-13 - resetFrame:false for the actuation/lily reframe
+crates/tr-core/src/framing.rs|fn reframe_walls_area|B3-14 - SquareWallFrame-only fail reframe
+crates/tr-core/src/edit/kill.rs|pub poke_gates: Vec<(i32, i32)>|B3-419 - the 419 logic-lamp gate poke record
+crates/tr-core/src/edit/kill.rs|fn check_1x2(|B3-SAP - sapling 20 ground-family switch and Next(3) reroll
+crates/tr-core/src/edit/replace.rs|fn eliminate_natural_extras_kills|B3-25 - ReplaceTile live genRand threading
+crates/tr-app/src/world_sim/editing.rs|fn legacy_tile_style|B5-5 - GetLegacyTileStyle
+crates/tr-app/src/world_sim/editing.rs|fn unslope_for_solids|B5-1 - PlaceIt_UnslopeForSolids
+crates/tr-app/src/world_sim/editing.rs|fn kill_grass_for_solids|B5-2 - PlaceIt_KillGrassForSolids
+crates/tr-app/src/world_sim/editing.rs|fn adjust_flower_packet|B5-4 - PlaceIt_AdjustPlants flower packets
+crates/tr-app/src/world_sim/editing.rs|fn spin_smart_platform|B5-19 - SpinSmartPlatform/SpinChairs/SpinTraps
+crates/tr-app/src/world_sim/editing/doors.rs|fn fire_unlock_door|B5-16 - unlock dust + single core UnlockDoor
+crates/tr-app/src/world_sim/editing/doors.rs|fn use_golem_altar|B5-17 - AnyNPCs active-only Golem gate
+crates/tr-app/src/world_sim/editing/block_swap.rs|p.using_biome_torches()|B5-7 - block-swap UsingBiomeTorches + style 0

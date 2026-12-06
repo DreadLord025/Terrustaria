@@ -1952,6 +1952,16 @@ pub fn solid_tile_no_attach(world: &World, x: i32, y: i32) -> bool {
 }
 
 fn after_edit(world: &mut World, x: i32, y: i32) {
+    after_edit_with(world, x, y, true);
+}
+
+/// [`after_edit`] with the C# `SquareTileFrame(i, j, resetFrame)` flag
+/// threaded (`WorldGen.cs:80185-80196`): most edits run the default
+/// `resetFrame: true`, but the actuation/lily-pad move tails call
+/// `SquareTileFrame(..., resetFrame: false)` (`Wiring.cs:3217`/`:3228`,
+/// `WorldGen.cs:59262`/`:59286`) - the centre tile/wall variant must be
+/// reused, not re-rolled. B3-13.
+fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) {
     world.recompute_column_surface(x);
     // `SquareTileFrame` (`WorldGen.cs:80185-80196`) is the TILE walk only;
     // `Framing.WallFrame` belongs to the separate `SquareWallFrame`
@@ -1959,7 +1969,7 @@ fn after_edit(world: &mut World, x: i32, y: i32) {
     // behind the cell (the vine/seaweed/support arms keep the mini-cave
     // wall frame; `edit/wall.rs` calls `reframe_area` for its own wall
     // writes).
-    framing::reframe_tiles_area(world, x, y, 2, true);
+    framing::reframe_tiles_area(world, x, y, 2, reset);
 }
 
 // Gate merge (i31 ⨉ i42): the i42 torch-flatten copies of

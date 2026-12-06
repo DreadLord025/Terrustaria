@@ -28,9 +28,10 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     let Some(t) = world.tile(x, y).copied() else {
         return false;
     };
-    if t.wall == WALL_UNBREAKABLE {
-        return false;
-    }
+    // B3-21 - `WorldGen.PlaceTile` (`WorldGen.cs:59342-60295`) has NO wall
+    // gate: blocks/torches/platforms/planters place in front of the
+    // unbreakable dungeon/echo wall 350 too. (`CanKillTile`'s 350 test is a
+    // BREAK-side gate, not a placement one.)
     // `WorldGen.cs:59358-59366` - the pre-gate type rewrites (grass seeds
     // onto jungle/mushroom grass become the hallowed variants).
     let mut num = kind;
@@ -376,10 +377,9 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
-    // `:59373` — the write needs an empty cell (`Collision.EmptyTile`); the
-    // unbreakable-wall refusal is the port's shared placement gate
-    // (`place_tile`'s head).
-    if prev.active() || prev.wall == WALL_UNBREAKABLE {
+    // `:59373` - the write needs an empty cell (`Collision.EmptyTile`);
+    // B3-21 - no wall refusal (`WorldGen.PlaceTile` has none).
+    if prev.active() {
         return false;
     }
     // `:59454-59467` — the liquid gate (module doc). `TileID.Sets.Torches[4]`
@@ -567,12 +567,21 @@ fn place_planter_box(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
-    if prev.active() || prev.wall == WALL_UNBREAKABLE {
+    // B3-21 - no wall refusal (the C# `PlaceTile` head has none).
+    if prev.active() {
         return false;
     }
     let i = world.index(x, y);
     let cell = &mut world.tiles[i];
+    // B3-16 - `WorldGen.cs:59473-59476`'s `Clear(Tile | TilePaint | Slope)`
+    // on the empty cell: stale frames/paint/coating/half-brick/slope are
+    // wiped before the write (wall + liquid survive).
     cell.flags |= crate::tile::FLAG_ACTIVE;
+    cell.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+    cell.set_slope(0);
+    cell.set_paint(0);
+    cell.frame_x = 0;
+    cell.frame_y = 0;
     cell.kind = 380;
     cell.frame_y = (18 * style) as i16;
     touch(world, x, y);
@@ -598,12 +607,19 @@ fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
-    if prev.active() || prev.wall == WALL_UNBREAKABLE {
+    // B3-21 - no wall refusal.
+    if prev.active() {
         return false;
     }
     let i = world.index(x, y);
     let cell = &mut world.tiles[i];
+    // B3-16 - the `Clear(Tile | TilePaint | Slope)` before the write.
     cell.flags |= crate::tile::FLAG_ACTIVE;
+    cell.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+    cell.set_slope(0);
+    cell.set_paint(0);
+    cell.frame_x = 0;
+    cell.frame_y = 0;
     cell.kind = 314;
     cell.frame_y = -1;
     match style {
@@ -632,12 +648,19 @@ fn place_platform(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
-    if prev.active() || prev.wall == WALL_UNBREAKABLE {
+    // B3-21 - no wall refusal.
+    if prev.active() {
         return false;
     }
     let i = world.index(x, y);
     let cell = &mut world.tiles[i];
+    // B3-16 - the `Clear(Tile | TilePaint | Slope)` before the write.
     cell.flags |= crate::tile::FLAG_ACTIVE;
+    cell.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+    cell.set_slope(0);
+    cell.set_paint(0);
+    cell.frame_x = 0;
+    cell.frame_y = 0;
     cell.kind = 19;
     cell.frame_y = (18 * style) as i16;
     touch(world, x, y);
@@ -1465,20 +1488,19 @@ mod tests {
 
     // ---- W4-d1 retire: the forced-placement route (WorldGen.cs:59342) ----
 
-    /// `WorldGen.PlaceTile(forced: true)` (`:59373` — the forced flag is
-    /// the FIRST disjunct): the unbreakable-wall refusal the plain
-    /// `place_tile` carries is BYPASSED — the C# `PlaceTile` has no such
-    /// gate at all. The wall survives the write (`:59473-59476`'s Clear
-    /// excludes walls), the frames re-frame through the tail's
-    /// `SquareTileFrame`. WRITTEN NOT RUN (code-only retire round).
+    /// B3-21 - `WorldGen.PlaceTile` (`WorldGen.cs:59342-60295`) has NO wall
+    /// gate: both the plain `place_tile` and the forced route place in front
+    /// of the unbreakable wall 350. The wall survives the write
+    /// (`:59473-59476`'s Clear excludes walls), the frames re-frame through
+    /// the tail's `SquareTileFrame`. WRITTEN NOT RUN (code-only).
     #[test]
-    fn w4_d1_the_forced_place_bypasses_the_unbreakable_wall_refusal() {
+    fn b3_21_the_wall_350_cell_places_on_both_routes() {
         let mut w = object_world();
         let i = w.index(10, 19);
         w.tiles[i].wall = WALL_UNBREAKABLE;
-        // The plain route refuses (the port's CanKillTile-derived gate).
-        assert!(!place_tile(&mut w, 10, 19, 53));
-        assert!(!w.tile(10, 19).unwrap().active());
+        // B3-21 - the plain route places too (no wall gate).
+        assert!(place_tile(&mut w, 10, 19, 53));
+        assert!(w.tile(10, 19).unwrap().active());
         // The forced route places — the wall-350 cell takes the sand.
         assert!(place_tile_forced(&mut w, 10, 19, 53));
         let t = *w.tile(10, 19).unwrap();

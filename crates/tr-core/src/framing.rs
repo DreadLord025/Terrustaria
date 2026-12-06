@@ -1672,7 +1672,7 @@ pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
 /// default to `resetFrame: false`). The square stays a radius-clamped superset
 /// of the C# 3×3 ring (the documented deviation in `docs/ANALYSIS.md`).
 pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
-    reframe_area_inner(world, cx, cy, radius, reset, true);
+    reframe_area_inner(world, cx, cy, radius, reset, true, true);
 }
 
 /// The `WorldGen.SquareTileFrame`-only half (`:80185-80196`): it walks
@@ -1683,7 +1683,15 @@ pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: boo
 /// [`reframe_area`] stays the combined tile+wall helper the wall-edit
 /// callers (`edit/wall.rs`) use for `SquareWallFrame`.
 pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
-    reframe_area_inner(world, cx, cy, radius, reset, false);
+    reframe_area_inner(world, cx, cy, radius, reset, true, false);
+}
+
+/// The `WorldGen.SquareWallFrame`-only half (`:80198-80209`): it walks
+/// `Framing.WallFrame` nine times and NEVER frames the tiles — the wall
+/// edit/refusal tails of `WorldGen.KillWall` use it (`:60396` success,
+/// `:60397` fail). B3-14: the failed hammer tick still reframes the wall.
+pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
+    reframe_area_inner(world, cx, cy, radius, reset, false, true);
 }
 
 fn reframe_area_inner(
@@ -1692,6 +1700,7 @@ fn reframe_area_inner(
     cy: i32,
     radius: i32,
     reset: bool,
+    with_tiles: bool,
     with_walls: bool,
 ) {
     let r = radius.clamp(1, 4);
@@ -1710,7 +1719,7 @@ fn reframe_area_inner(
             // C# passes `resetFrame` — the centre tile/wall — and is consumed
             // from `world.frame_rng` (the port's `genRand` stand-in).
             let centre = x == cx && y == cy;
-            if active && !important.get(kind as usize).copied().unwrap_or(false) {
+            if with_tiles && active && !important.get(kind as usize).copied().unwrap_or(false) {
                 let variant = if centre && reset {
                     let rolled = world.frame_rng.next_range(0, 3) as usize;
                     world.set_frame_number(idx, rolled as u8);
@@ -1722,7 +1731,7 @@ fn reframe_area_inner(
                     tiles.push((x, y, f));
                 }
             }
-            if active && td::SET_TORCHES.has(kind) {
+            if with_tiles && active && td::SET_TORCHES.has(kind) {
                 torches.push((x, y));
             }
             if with_walls {

@@ -492,8 +492,12 @@ pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBr
     if t.wall == 0 || t.wall == WALL_UNBREAKABLE {
         return None;
     }
-    // `:60384` — the incoming fail flag ORs with the progression refusal.
+    // `:60384` - the incoming fail flag ORs with the progression refusal.
     if fail || kill_wall_check_failure(world, t.wall) {
+        // B3-14 - `WorldGen.cs:60395-60399`: the failed tick still runs
+        // `SquareWallFrame(i, j)` before returning; the wall keeps its id
+        // but its 3x3 neighbourhood re-frames.
+        framing::reframe_walls_area(world, x, y, 2, true);
         return Some(WallBreak::Failed(t.wall));
     }
     let wall = t.wall;

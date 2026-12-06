@@ -7,7 +7,8 @@
 //! only seams are the `pub(super)` test helpers and the re-exports at `edit::`.
 
 use super::{
-    after_edit, is_locked_door, liquid_flags, touch, ALCH_SOILS, WALL_UNBREAKABLE,
+    after_edit, after_edit_with, is_locked_door, liquid_flags, touch, ALCH_SOILS,
+    WALL_UNBREAKABLE,
 };
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::tile_entities::{TeData, TeKind};
@@ -328,6 +329,11 @@ pub struct TileKill {
     /// follows the gate's close at `:54334`) and are not `noItem`-gated —
     /// the app plays them regardless of the drop flags.
     pub check_cues: Vec<(u16, u16, i32, i32)>,
+    /// B3-419 - the `tile.type == 419` logic-lamp tail (`WorldGen.cs:63909-63912`):
+    /// `Wiring.PokeLogicGate(i, j + 1)` runs BEFORE the type is cleared. The
+    /// core records the lamp's cell; the app drains it through its wiring
+    /// pool (`Wiring::poke_logic_gate`).
+    pub poke_gates: Vec<(i32, i32)>,
 }
 
 // The ring walk's re-entrancy cap (`square_tile_frame` → the check → the
@@ -425,7 +431,10 @@ pub fn actuation_square_frame(
         ..Default::default()
     };
     square_tile_frame(world, x, y, false, &mut destroy_object, &mut kill, rng, &|_, _| false);
-    after_edit(world, x, y);
+    // B3-13 - `Wiring.cs:3217`/`:3228` and the lily-pad move tails
+    // (`WorldGen.cs:59262`/`:59286`) pass `resetFrame: false`: the centre
+    // tile/wall variant is reused, never re-rolled.
+    after_edit_with(world, x, y, false);
     kill.object_drops
 }
 
@@ -732,6 +741,12 @@ fn kill_tile_cascading(
             t.set_liquid_kind(LiquidKind::Water);
         }
     }
+    // B3-419 - `WorldGen.cs:63909-63912`: a broken logic lamp (419) pokes
+    // its gate at `(i, j + 1)` BEFORE the type is cleared. The poke itself
+    // is app-side (the wiring pool lives there); the record carries it.
+    if kind == 419 {
+        kill.poke_gates.push((x, y + 1));
+    }
     square_tile_frame(world, x, y, no_item, destroy_object, &mut kill, rng, chest_holds_items);
 
     // The reframing half of the C# `TileFrame` calls: neighbours re-derive
@@ -757,6 +772,7 @@ fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.mannequin_drops.extend(inner.mannequin_drops);
     kill.check_sounds.extend(inner.check_sounds);
     kill.check_cues.extend(inner.check_cues);
+    kill.poke_gates.extend(inner.poke_gates);
 }
 
 /// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:63655-63690`):
@@ -1201,6 +1217,22 @@ fn square_tile_frame(
         let Some(cell) = world.tile(cx, cy).copied() else {
             continue;
         };
+        // B3-23 — `WorldGen.cs:81338-81351`: an INACTIVE cell still runs the
+        // cleanup (`halfBrick(false)`, `ClearBlockPaintAndCoating`, `slope(0)`)
+        // BEFORE the `return`; the port used to `continue` first, leaving
+        // stale half-brick/slope/paint on every empty cell a break square
+        // touched. (The `Liquid.AddWater` arm is the port's standing visual
+        // skip - no liquid engine here; the caller wakes liquids.)
+        if !cell.active() {
+            if let Some(t) = world.tile_mut(cx, cy) {
+                t.flags &= !crate::tile::FLAG_HALF_BRICK;
+                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+                t.set_paint(0);
+                t.set_slope(0);
+            }
+            world.set_invisible_block(cx, cy, false);
+            continue;
+        }
         // The vanilla's `TileFrameImportant` runs off `Main.tileFrameImportant`
         // alone (`WorldGen.cs:81353-81359`) — the frame-important kinds
         // (the orbs 12/31/639, the altars 26) need no `TileObject` def.
@@ -1285,6 +1317,7 @@ fn square_tile_frame(
                 kill.tree_events.extend(inner.tree_events);
                 kill.palm_frame_rolls.extend(inner.palm_frame_rolls);
                 kill.mushroom_frame_rolls.extend(inner.mushroom_frame_rolls);
+                kill.poke_gates.extend(inner.poke_gates);
             }
             continue;
         }
@@ -1345,17 +1378,21 @@ fn square_tile_frame(
         if *destroy_object && guarded {
             continue;
         }
-        let Some(plan) = check_object(world, cx, cy, chest_holds_items) else {
+        let Some(plan) = check_object(world, cx, cy, rng, chest_holds_items) else {
             continue;
         };
+        // B3-19 — the `Check*`-level `Item.NewItem` drop is NOT `noItem`
+        // gated: the C# `noItem` only gates `KillTile_DropItems` for the hit
+        // cell (`WorldGen.cs:63552`/`:63860`). The piggy/bowl/lantern drops
+        // therefore still spawn under a `noItem` cascade break.
+        if let Some(drop) = plan.drop {
+            kill.object_drops.push(drop);
+        }
         if !no_item {
-            if let Some(drop) = plan.drop {
-                kill.object_drops.push(drop);
-            }
             // The herb event stands for the killed cell's `KillTile_DropItems`
-            // roll (`WorldGen.cs:63860-63864`), so it carries the same
-            // `noItem` gate; the pile loot blocks are `Check2x1`/`Check3x2`
-            // -level `Item.NewItem` calls and are not gated (:47130-47245,
+            // roll (`WorldGen.cs:63860-63864`), so it carries the `noItem`
+            // gate; the pile loot blocks are `Check2x1`/`Check3x2`-level
+            // `Item.NewItem` calls and are not gated (:47130-47245,
             // :49828-49839).
             if let Some(herb) = plan.herb_event {
                 kill.herb_events.push(herb);
@@ -1398,7 +1435,6 @@ fn square_tile_frame(
             kill_plan_cells(
                 world,
                 &plan.cells,
-                no_item,
                 destroy_object,
                 kill,
                 rng,
@@ -1409,7 +1445,6 @@ fn square_tile_frame(
             kill_plan_cells(
                 world,
                 &plan.cells,
-                no_item,
                 destroy_object,
                 kill,
                 rng,
@@ -1500,15 +1535,18 @@ fn destroy_object_guarded(cell: &Tile) -> bool {
 fn kill_plan_cells(
     world: &mut World,
     cells: &[(i32, i32)],
-    no_item: bool,
     destroy_object: &mut bool,
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) {
     for &(mx, my) in cells {
+        // B3-19 — the kill loop's nested `KillTile` calls run with the C#
+        // default `noItem: false` (the `Check*` destroy loops pass no
+        // suppression), so a `noItem` break still drops the object cells'
+        // own loot.
         if let Some(inner) =
-            kill_tile_cascading(world, mx, my, no_item, destroy_object, rng, chest_holds_items)
+            kill_tile_cascading(world, mx, my, false, destroy_object, rng, chest_holds_items)
         {
             kill.object_drops.extend(inner.object_drops);
             kill.events.extend(inner.events);
@@ -1521,6 +1559,7 @@ fn kill_plan_cells(
             kill.bulb_summons.extend(inner.bulb_summons);
             kill.check_sounds.extend(inner.check_sounds);
             kill.check_cues.extend(inner.check_cues);
+            kill.poke_gates.extend(inner.poke_gates);
         }
     }
 }
@@ -1667,6 +1706,7 @@ fn check_object(
     world: &mut World,
     x: i32,
     y: i32,
+    rng: &mut UnifiedRandom,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
@@ -1685,7 +1725,7 @@ fn check_object(
         // Heart / Life Crystal object), 31 (Shadow Orb — the crimson
         // heart is its frameX >= 36 half), 639 (Mana Crystal), 696 (the
         // placeable replica, W4-g85).
-        12 | 31 | 639 | 696 => check_orb(world, x, y),
+        12 | 31 | 639 | 696 => check_orb(world, x, y, rng),
         14 | 87 | 88 | 186 | 187 => check_3x2(world, x, y, kind),
         // `Check3x2`'s small-cage group (`WorldGen.cs:49234`'s support group,
         // dispatch :85976-85989 + the 391-394 range guard :85543): the 3x2
@@ -1719,7 +1759,9 @@ fn check_object(
         16 | 134 | 462 | 649 => check_2x1_generic(world, x, y, kind),
         // `Check1x2` (`WorldGen.cs:43335`, dispatch :85717-85733): the
         // saplings 20 + the other 2-tall kinds.
-        20 | 216 | 338 | 390 | 493 | 497 | 590 | 595 | 615 => check_1x2(world, x, y, kind),
+        20 | 216 | 338 | 390 | 493 | 497 | 590 | 595 | 615 => {
+            check_1x2(world, x, y, kind, rng)
+        }
         // W4-g24: the bowls (103) join the `Check2x1` dispatch group
         // (`WorldGen.cs:85595-85602` — 16/18/29/103/134/462/649). Only the
         // 103 arm is ported (its Shatter tail `:47255` + the style drop);
@@ -2095,6 +2137,7 @@ fn kill_tree_cell(
         kill.mushroom_frame_rolls.extend(inner.mushroom_frame_rolls);
         kill.bulb_summons.extend(inner.bulb_summons);
         kill.check_sounds.extend(inner.check_sounds);
+        kill.poke_gates.extend(inner.poke_gates);
     }
 }
 
@@ -2317,7 +2360,16 @@ fn check_plant(
         kind
     } else {
         match world.tile(x, y + 1) {
-            Some(t) if t.active() && !t.half_brick() && t.slope() == 0 => i32::from(t.kind),
+            // B3-17 — `:80565` probes `nactive()`, not `active()`: an
+            // actuated (still-active-bit) support is NOT ground, so the
+            // plant above it dies.
+            Some(t)
+                if crate::tileobject::nactive(&t)
+                    && !t.half_brick()
+                    && t.slope() == 0 =>
+            {
+                i32::from(t.kind)
+            }
             _ => -1,
         }
     };
@@ -2858,7 +2910,7 @@ fn cactus_frame(world: &mut World, i: i32, j: i32) {
 /// rides the sim pass (the app's `update_npcs` reads the count delta).
 /// The case-0 gun + Musket Ball 100-stack pair resolves app-side
 /// (`break_drop_events`, W4-g85).
-fn check_orb(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+fn check_orb(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
     let kind = t.kind;
     let frame_x = t.frame_x as i32;
@@ -2911,15 +2963,14 @@ fn check_orb(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     // and raises `shadowOrbSmashed`/`shadowOrbCount` (`:54292-54293` sits
     // inside case 31). The 31 roll: `Main.rand.Next(5)` is drawn EVEN on
     // the forced first smash (`:54240`/`:54267` draw, then the
-    // `!shadowOrbSmashed` override to 0). The port rolls the deterministic
-    // position seed (the vanilla's `Main.rand` — the documented M4-EVENT-3c
-    // stand-in); the case-0 Musket Ball stack (`genRand.Next(100, 101)` ≡
-    // 100, one draw) pairs app-side in `break_drop_events` (the ObjectDrop
-    // carries the single item — the two-item extension folds into the
-    // gun-id pairing, W4-g85).
-    let mut seed = crate::flame::frame_seed_for(0x5EAF_00D5, ox, oy);
+    // `!shadowOrbSmashed` override to 0). B3-22 — the caller's live
+    // `genRand` stream supplies the draw (the M4-EVENT-3c position-seed
+    // stand-in is retired). The case-0 Musket Ball stack
+    // (`genRand.Next(100, 101)` ≡ 100, one draw) pairs app-side in
+    // `break_drop_events` (the ObjectDrop carries the single item — the
+    // two-item extension folds into the gun-id pairing, W4-g85).
     let forced = !world.shadow_orb_smashed;
-    let roll = crate::flame::random_int(&mut seed, 0, 5);
+    let roll = rng.next_range(0, 5);
     let pick = if forced { 0 } else { roll };
     let item = match kind {
         // `:54228-54230` — the replica: `(!flag) ? 5469 : 5470`.
@@ -2988,7 +3039,10 @@ fn check_orb(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         // `:54335-54342` - the tail sound at the CHECKED cell: the crimson
         // Heart (`flag` = frameX >= 36, `:54177-54180`) plays the killed
         // sound 4 style 1, everything else Shatter 13.
-        sound: Some(if crimson { (4, 1) } else { (13, 1) }),
+        // B3-15 - one sink only: the `cues` tail below is the single
+        // `PlaySound` (`:54335-54342`); `check_sounds` is retired here so
+        // the app does not play the same cue twice.
+        sound: None,
         // `:54335-54342` — the tail OUTSIDE the netMode/generatingWorld
         // gate: the crimson heart (`flag`, frameX >= 36) plays the killed
         // cue 4 (style 1), the shadow orb / mana crystal the Shatter 13 —
@@ -3046,8 +3100,9 @@ fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         // floats until a later break (`WorldGen.cs`'s Check2x1 tail).
         // `:47232-47236` - the type-29 arm drops the bank (item 87, the
         // `ObjectDrop` above carries no item - the loot seam) and plays
-        // Shatter 13 at the checked cell.
-        sound: Some((13, 1)),
+        // Shatter 13 at the checked cell. B3-15: only the `cues` sink below
+        // records it (the C# has one `PlaySound`).
+        sound: None,
         // `:47235` — `PlaySound(13, i * 16, y * 16)`: the Shatter at the
         // TRIGGER cell `i` (the clicked cell), not the snapped origin.
         cues: vec![(13, 1, x, y)],
@@ -3113,7 +3168,8 @@ fn check_bowl(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         bulb_summon: None,
         // `:47255` — `SoundEngine.PlaySound(13, i*16, y*16)`: the Shatter at
         // the trigger cell (the same tail shape as the piggy's `:47235`).
-        sound: Some((13, 1)),
+        // B3-15: one sink only (`cues`); `check_sounds` retired.
+        sound: None,
         cues: vec![(13, 1, x, y)],
     })
 }
@@ -3489,7 +3545,11 @@ fn check_bed_bathtub(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: Some(region_ring(&region)),
+        // B3-18 — `WorldGen.cs:47497-47503`: the C# frames
+        // `num-1..num+3` × `num2-1..num2+3` (a 5×5 square). The generic
+        // `region_ring` would add one column on BOTH axes (6×4) and lose
+        // the bottom row; build the explicit bounds here.
+        ring: Some(((ox - 1, oy - 1), (ox + 3, oy + 3))),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
@@ -4836,11 +4896,18 @@ fn pile_649_drop(style: i32, style_row: i32) -> i32 {
 /// `WorldGen.Check1x2` (`WorldGen.cs:43335-43501`): the 2-tall column whose
 /// style row is `frameY / 40`, support below the column is
 /// `SolidTileAllowBottomSlope` or a platform. Covers the saplings (20) and the
-/// other 1x2 kinds (216/338/390/493/497/590/595/615). The 20 style re-roll
-/// (`:43432-43450`, `genRand.Next(3)` on a ground/grass mismatch) needs the
-/// caller RNG and is left to the next frame pass — the support-pop and drop
-/// behaviour are the listed gap.
-fn check_1x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+/// other 1x2 kinds (216/338/390/493/497/590/595/615). B3-SAP - the sapling 20
+/// arm (`:43388-43436`): the ground below the column must match the band the
+/// current `frameX / 54` encodes; an unexpected ground kind destroys the
+/// sapling, and a wrong band re-rolls `frameX = 54*band + genRand.Next(3)*18`
+/// on both cells (the `Next(3)` draw rides the caller's live `genRand`).
+fn check_1x2(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    rng: &mut UnifiedRandom,
+) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
     let frame_y = t.frame_y as i32;
     let style_row = frame_y / 40;
@@ -4858,7 +4925,41 @@ fn check_1x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
         || world
             .tile(x, oy + 2)
             .is_some_and(|c| td::SET_PLATFORMS.has(c.kind));
-    if intact && supported {
+    let mut broken = !(intact && supported);
+    // B3-SAP - `:43388-43436`'s `if (Main.tile[x, num].type == 20)` block.
+    if top.is_some_and(|c| c.kind == 20) {
+        let frame_x = top.map_or(0, |c| c.frame_x as i32);
+        let band = frame_x / 54;
+        let ground = world.tile(x, oy + 2).map_or(0, |c| c.kind);
+        let expected = match ground {
+            2 | 477 => Some(0),
+            147 => Some(1),
+            60 => Some(2),
+            23 | 661 => Some(3),
+            199 | 662 => Some(4),
+            109 | 492 => Some(5),
+            53 => Some(6),
+            116 => Some(7),
+            234 => Some(8),
+            112 => Some(9),
+            633 => Some(10),
+            _ => None,
+        };
+        match expected {
+            None => broken = true,
+            Some(band_expected) if !broken && band != band_expected => {
+                let nx = (54 * band_expected + rng.next_range(0, 3) * 18) as i16;
+                if let Some(t) = world.tile_mut(x, oy) {
+                    t.frame_x = nx;
+                }
+                if let Some(t) = world.tile_mut(x, oy + 1) {
+                    t.frame_x = nx;
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    if !broken {
         return None;
     }
     let item = match kind {
@@ -5959,7 +6060,6 @@ pub fn check_alch(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
     kill_plan_cells(
         world,
         &plan.cells,
-        false,
         &mut destroy_object,
         &mut kill,
         rng,
@@ -6071,7 +6171,11 @@ fn move_lily_pad(world: &mut World, x: i32, y: i32, dx: i32, dy: i32, rng: &mut 
 /// responsible for re-framing; `kill_tile` is the version that does it.
 pub(crate) fn remove_tile(world: &mut World, x: i32, y: i32) -> Option<u16> {
     let t = *world.tile(x, y)?;
-    if !t.active() || t.wall == WALL_UNBREAKABLE {
+    // B3-20 - `WorldGen.KillTile` (`:63517-63920`) has NO wall test; only
+    // `CanKillTile` checks wall 350. A cascade kill in front of the
+    // unbreakable wall must still remove the tile (the wall survives via
+    // the `Tile` rebuild's `wall` field).
+    if !t.active() {
         return None;
     }
     let kind = t.kind;
@@ -7064,15 +7168,17 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_3_1_no_item_suppresses_drop_records_but_not_the_cascade() {
-        // `noItem` (`WorldGen.cs:63546-63549`) gates the drop reporting;
-        // the destruction itself always runs.
+    fn test_DW_3_1_no_item_keeps_the_check_level_drop() {
+        // B3-19 - `noItem` (`WorldGen.cs:63546-63549`) gates the hit cell's
+        // `KillTile_DropItems` only; the `Check*`-level `Item.NewItem` drop
+        // still fires (this bench's `Check2x1` record).
         let mut w = object_world();
         assert!(place_item_tile(&mut w, 10, 19, 18, 0, 1));
         let kill = kill_tile_rng(&mut w, 10, 19, true).unwrap();
         assert_eq!(kill.kind, 18);
         assert_all_gone(&w, &[(10, 19), (11, 19)]);
-        assert!(kill.object_drops.is_empty());
+        assert_eq!(kill.object_drops.len(), 1, "the check-level bench drop");
+        assert_eq!(kill.object_drops[0].tile_kind, 18);
     }
 
     #[test]
@@ -8698,11 +8804,11 @@ mod tests {
         // 2x2 anchor.
         let mut w = orb_world(false);
         let kill = super::kill_tile(&mut w, 99, 99, true, &mut rng()).expect("the break");
-        assert_eq!(kill.check_sounds, vec![(13, 1, 99, 100)]);
+        assert_eq!(kill.check_cues, vec![(13, 1, 99, 100)]);
         // The Crimson Heart: the killed sound 4 style 1.
         let mut w = orb_world(true);
         let kill = super::kill_tile(&mut w, 99, 99, true, &mut rng()).expect("the break");
-        assert_eq!(kill.check_sounds, vec![(4, 1, 99, 100)]);
+        assert_eq!(kill.check_cues, vec![(4, 1, 99, 100)]);
         // The piggy bank: the hit on the right cell (11,20) frames the
         // left (10,20) first - the check's tail plays Shatter 13 there
         // (`:47235` - the C# `i`, not the pair anchor `num`).
@@ -8714,7 +8820,7 @@ mod tests {
         set_object_cell(&mut w, 11, 20, 29, 18, 0);
         let kill = kill_tile(&mut w, 11, 20, false, &mut rng()).unwrap();
         assert!(
-            kill.check_sounds.contains(&(13, 1, 10, 20)),
+            kill.check_cues.contains(&(13, 1, 10, 20)),
             "the piggy's own Shatter tail: {:?}",
             kill.check_sounds
         );
@@ -8739,13 +8845,21 @@ mod tests {
         assert_eq!(drop.and_then(|d| d.item), Some(87), "the piggy item");
         // The mirror hit: a FRESH pair, the LEFT cell struck. The RIGHT cell
         // (11, 20) survives to be framed, so its Check2x1 plays the Shatter
-        // there. `noItem` suppresses the drop but not the cue tail.
+        // there. `noItem` gates only the hit cell's `KillTile_DropItems`
+        // (B3-19) - the check-level piggy drop still records.
         let mut w = soil_world(2);
         set_object_cell(&mut w, 10, 20, 29, 0, 0);
         set_object_cell(&mut w, 11, 20, 29, 18, 0);
         let kill = kill_tile(&mut w, 10, 20, true, &mut rng()).unwrap();
         assert_eq!(kill.check_cues, vec![(13, 1, 11, 20)]);
-        assert!(kill.object_drops.is_empty(), "noItem holds the drop");
+        assert_eq!(
+            kill.object_drops
+                .iter()
+                .find(|d| d.tile_kind == 29)
+                .and_then(|d| d.item),
+            Some(87),
+            "the check-level piggy drop is not noItem-gated"
+        );
     }
 
     /// W4-g24 doc-sweep (the c14 keep-one, research/106 §5) — the tail
@@ -8864,12 +8978,12 @@ mod tests {
         let mut w = orb_world();
         add_shadow_orb(&mut w, 100, 100, false);
         let kill = super::kill_tile(&mut w, 99, 99, true, &mut rng()).expect("the break");
-        assert_eq!(kill.check_sounds, vec![(13, 1, 99, 100)]);
+        assert_eq!(kill.check_cues, vec![(13, 1, 99, 100)]);
         // The Crimson Heart: the killed sound 4 style 1.
         let mut w = orb_world();
         add_shadow_orb(&mut w, 100, 100, true);
         let kill = super::kill_tile(&mut w, 99, 99, true, &mut rng()).expect("the break");
-        assert_eq!(kill.check_sounds, vec![(4, 1, 99, 100)]);
+        assert_eq!(kill.check_cues, vec![(4, 1, 99, 100)]);
         // The piggy bank: the hit on the right cell (11,20) frames the
         // left (10,20) first - the check's tail plays Shatter 13 there
         // (`:47235` - the C# `i`, not the pair anchor `num`).
@@ -8881,7 +8995,7 @@ mod tests {
         set_object_cell(&mut w, 11, 20, 29, 18, 0);
         let kill = kill_tile(&mut w, 11, 20, false, &mut rng()).unwrap();
         assert!(
-            kill.check_sounds.contains(&(13, 1, 10, 20)),
+            kill.check_cues.contains(&(13, 1, 10, 20)),
             "the piggy's own Shatter tail: {:?}",
             kill.check_sounds
         );
@@ -9000,16 +9114,18 @@ mod tests {
     }
 
     #[test]
-    fn w4_g34_cage_6x3_intact_survives_and_no_item_suppresses() {
+    fn w4_g34_cage_6x3_intact_survives_and_no_item_keeps_the_check_drop() {
         // An intact cage on solid ground yields no drop when a far cell
-        // dies; `noItem` keeps the cascade but suppresses the drop record
-        // (the shared `no_item` gate).
+        // dies. B3-19: a direct `noItem` hit still records the
+        // `Check6x3`-level cage drop (only the hit cell's per-cell drop is
+        // gated).
         let mut w = cage_6x3_world(275);
         let kill = kill_tile(&mut w, 20, 20, false, &mut rng()).unwrap();
         assert!(kill.object_drops.is_empty(), "the intact cage drops nothing");
         assert!(w.tile(10, 18).is_some_and(|t| t.active() && t.kind == 275));
         let kill = kill_tile(&mut w, 10, 18, true, &mut rng()).unwrap();
-        assert!(kill.object_drops.is_empty(), "noItem suppresses the record");
+        assert_eq!(kill.object_drops.len(), 1, "the check-level cage drop");
+        assert_eq!(kill.object_drops[0].tile_kind, 275);
         assert!(!w.tile(9, 17).is_some_and(|t| t.active()), "the sweep ran");
     }
 
@@ -9437,17 +9553,17 @@ mod tests {
     }
 
     #[test]
-    fn w4_g34_egg_2x2_no_item_support_break_sweeps_without_the_drop() {
-        // `no_item` suppresses the drop record but still sweeps the object:
-        // mining the floor under the left column cascades into `Check2x2`
-        // (the support test :48452-48463 fails), the four cells die, and the
-        // `CheckPlan` gate (`square_tile_frame`'s `!no_item` arm) holds the
-        // egg record back — the same shape as the chest support-break
-        // witness above, with the drops suppressed.
+    fn w4_g34_egg_2x2_no_item_keeps_the_check_level_drop() {
+        // B3-19 - `no_item` still sweeps the object and keeps the
+        // `Check2x2`-level egg drop (only the hit cell's per-cell drop is
+        // gated). Mining the floor under the left column cascades into
+        // `Check2x2` (the support test :48452-48463 fails), the four cells
+        // die, and the check-level record fires.
         let mut w = cage_2x2_world(752);
         let kill = kill_tile(&mut w, 10, 20, true, &mut rng()).unwrap();
         assert_all_gone(&w, &[(10, 18), (10, 19), (11, 18), (11, 19)]);
-        assert!(kill.object_drops.is_empty(), "no_item suppresses the egg");
+        assert_eq!(kill.object_drops.len(), 1, "the check-level egg drop");
+        assert_eq!(kill.object_drops[0].tile_kind, 752);
     }
 
     #[test]
@@ -9647,29 +9763,69 @@ mod tests {
         for kind in [12u16, 639] {
             let mut w = object_world();
             place_2x2(&mut w, kind);
-            assert!(check_orb(&mut w, 9, 18).is_none(), "kind {kind} grounded");
+            assert!(check_orb(&mut w, 9, 18, &mut rng()).is_none(), "kind {kind} grounded");
         }
         // Ground removed under one column → the whole 2x2 breaks and drops.
         for (kind, item) in [(12u16, 29i32), (639, 109)] {
             let mut w = object_world();
             place_2x2(&mut w, kind);
             *w.tile_mut(9, 20).unwrap() = Tile::default();
-            let plan = check_orb(&mut w, 9, 18).expect("floating crystal breaks");
+            let plan = check_orb(&mut w, 9, 18, &mut rng()).expect("floating crystal breaks");
             assert_eq!(plan.drop.unwrap().item, Some(item), "kind {kind} drop");
         }
         // An actuated support cell is NOT support (`!tile.inActive()`).
         let mut w = object_world();
         place_2x2(&mut w, 12);
         w.tile_mut(9, 20).unwrap().flags |= crate::tile::FLAG_INACTIVE;
-        assert!(check_orb(&mut w, 9, 18).is_some(), "actuated ground breaks");
+        assert!(check_orb(&mut w, 9, 18, &mut rng()).is_some(), "actuated ground breaks");
         // An actuated OBJECT cell is broken too (`!tile.nactive()`).
         let mut w = object_world();
         place_2x2(&mut w, 639);
         w.tile_mut(10, 19).unwrap().flags |= crate::tile::FLAG_INACTIVE;
-        assert!(check_orb(&mut w, 9, 18).is_some(), "actuated crystal cell breaks");
+        assert!(check_orb(&mut w, 9, 18, &mut rng()).is_some(), "actuated crystal cell breaks");
     }
 
-    /// B3-11 — `WorldGen.Check3x3`'s bottom-support arm (`:53114-53127`):
+    /// B3-SAP - `WorldGen.Check1x2`'s sapling-20 arm (`WorldGen.cs:43388-43436`):
+    /// the ground below the column selects the frameX band; a mismatch
+    /// re-rolls `54*band + genRand.Next(3)*18` on both cells, an unexpected
+    /// (but supported) ground destroys the sapling, and the matching ground
+    /// keeps it intact.
+    #[test]
+    fn b3_sap_sapling20_ground_band_switch_and_reroll() {
+        fn sapling(w: &mut World, ground: u16) {
+            set_object_cell(w, 9, 17, 20, 0, 0);
+            set_object_cell(w, 9, 18, 20, 0, 18);
+            set_active(w, 9, 19, ground);
+        }
+        // Matching band (dirt 2 -> band 0): intact, no reroll.
+        let mut w = object_world();
+        sapling(&mut w, 2);
+        assert!(
+            check_1x2(&mut w, 9, 18, 20, &mut rng()).is_none(),
+            "matching ground keeps the sapling"
+        );
+        assert_eq!(w.tile(9, 17).unwrap().frame_x, 0);
+        // Wrong band (jungle grass 60 -> band 2): intact, both frameX re-roll.
+        let mut w = object_world();
+        sapling(&mut w, 60);
+        assert!(
+            check_1x2(&mut w, 9, 18, 20, &mut rng()).is_none(),
+            "wrong band re-rolls, does not break"
+        );
+        let fx = w.tile(9, 17).unwrap().frame_x;
+        assert!(
+            [108, 126, 144].contains(&(fx as i32)),
+            "54*2 + Next(3)*18, got {fx}"
+        );
+        assert_eq!(w.tile(9, 18).unwrap().frame_x, fx, "both cells re-roll");
+        // Unexpected but solid ground (stone 1): destroyed.
+        let mut w = object_world();
+        sapling(&mut w, 1);
+        let plan = check_1x2(&mut w, 9, 18, 20, &mut rng()).expect("wrong ground breaks");
+        assert_eq!(plan.drop.unwrap().tile_kind, 20);
+    }
+
+    /// B3-11 - `WorldGen.Check3x3`'s bottom-support arm (`:53114-53127`):
     /// every member of the literal group must pop when its floor dies, and
     /// the support judge is `SolidTileAllowBottomSlope` — solid-top and a
     /// proper platform top count, actuation does not.
@@ -9690,7 +9846,7 @@ mod tests {
             // Dispatch: before B3-11 these kinds returned `None` here even
             // with the floor gone.
             assert!(
-                check_object(&mut w, 9, 17, &|_, _| false).is_none(),
+                check_object(&mut w, 9, 17, &mut rng(), &|_, _| false).is_none(),
                 "kind {kind} supported"
             );
             // Solid-top platform counts as support (`tileSolidTop` ground).
@@ -9700,7 +9856,7 @@ mod tests {
                 Tile { kind: 19, frame_x: 0, ..Default::default() };
             w2.tile_mut(10, 20).unwrap().flags |= crate::tile::FLAG_ACTIVE;
             assert!(
-                check_object(&mut w2, 9, 17, &|_, _| false).is_none(),
+                check_object(&mut w2, 9, 17, &mut rng(), &|_, _| false).is_none(),
                 "kind {kind} on a solid-top platform"
             );
             // A platform's proper top frame survives its top slope
@@ -9721,7 +9877,7 @@ mod tests {
             let mut w3 = object_world();
             place_3x3(&mut w3, kind);
             *w3.tile_mut(10, 20).unwrap() = Tile::default();
-            let plan = check_object(&mut w3, 9, 17, &|_, _| false)
+            let plan = check_object(&mut w3, 9, 17, &mut rng(), &|_, _| false)
                 .unwrap_or_else(|| panic!("kind {kind} must break with no floor"));
             assert_eq!(plan.drop.unwrap().item, item, "kind {kind} drop");
         }
