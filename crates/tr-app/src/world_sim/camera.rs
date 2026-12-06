@@ -250,6 +250,15 @@ fn player_focused_center(app: &App, state: &CameraState) -> Vec2 {
         + state.current_pan
 }
 
+/// `Main.cs:62646-62647`'s `(int)` truncation on `Main.screenPosition` — the
+/// view's TOP-LEFT (`PlayerFocusedScreenPosition` = focused −
+/// `UnscaledSize*0.5`, `:62567`). The pure half so the odd-view case is
+/// testable: truncate the top-left and add the half back.
+fn truncate_top_left(center: Vec2, screen: Vec2) -> Vec2 {
+    let half = screen * 0.5;
+    (center - half).trunc() + half
+}
+
 /// `Main.DoDraw_UpdateCameraPosition` (`Main.cs:62590-62649`) — the camera
 /// update moved to DRAW time (S1-B-4): the vestigial `cameraX`/`cameraY`
 /// decay arms, the snap to the player-focused centre, the teleport
@@ -309,29 +318,42 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
             screen = value.lerp(focused, state.camera_lerp);
         }
     }
-    // `:62647-62648` — the `(int)` truncation (the centre form truncates the
-    // same integer offset the top-left form does).
-    screen.x = screen.x.trunc();
-    screen.y = screen.y.trunc();
-    // `ClampScreenPositionToWorld` (`:63941-63950`): the play area's
-    // 640 px margins, in the centre form (the C# clamps the top-left within
-    // `[TL - translation, BR - ScaledSize - translation]`; the centre form
-    // clamps within `[TL + size/2, BR - size/2]` — the port's zoom reads the
-    // same centre, the C#'s `GameViewMatrix.Translation` is its zoom frame's
-    // own offset).
+    // `:62647-62648` — the `(int)` truncation applies to `Main.screenPosition`,
+    // the view's TOP-LEFT (`PlayerFocusedScreenPosition` = focused −
+    // `UnscaledSize*0.5`, `:62567`), not the centre. Truncate the top-left and
+    // add the half back, so an odd width / zoom > 1 does not drift a pixel.
     let (sw, sh) = screen_size(app);
+    let half_unscaled = Vec2::new(sw, sh) * 0.5;
+    screen = truncate_top_left(screen, Vec2::new(sw, sh));
+    // `ClampScreenPositionToWorld` (`:63941-63950`): the play area's
+    // 640 px margins. `GameViewMatrix.Zoom = ForcedMinimumZoom * Clamp(
+    // GameZoomTarget, 1, 2)` (`:61999`), so the half-view and the translation
+    // use the full render-zoom product — the old bare `app.zoom` let the camera
+    // be pushed `(ForcedMinimumZoom−1)·screen/2` px outside the play area.
+    let zoom = App::forced_minimum_zoom((sw, sh)) * app.zoom;
+    let half = Vec2::new(sw, sh) * 0.5 / zoom;
     let right_world = app.world.width as f32 * TILE_PX;
     let bottom_world = app.world.height as f32 * TILE_PX;
-    // `Camera.ScaledSize = UnscaledSize - GameViewMatrix.Translation*2`
-    // (`Graphics/Camera.cs:14`); `translation = round(V/2 - (V/2)/zoom)`
-    // (`SpriteViewMatrix.cs:149-154`), so the centre bound is `TL + V/(2*zoom)`
-    // (`Main.cs:63941-63948`, `ClampScreenPositionToWorld`). The old `sw*0.5`
-    // ignored zoom and pushed the camera off the play area at zoom > 1.
-    let half = Vec2::new(sw, sh) * 0.5 / app.zoom;
-    let tl = Vec2::new(640.0, 640.0) + half;
-    let br = Vec2::new(right_world - 640.0, bottom_world - 640.0) - half;
-    screen.x = screen.x.clamp(tl.x.min(br.x), tl.x.max(br.x));
-    screen.y = screen.y.clamp(tl.y.min(br.y), tl.y.max(br.y));
+    // `SpriteViewMatrix.Rebuild` (`:149-154`): `translation = round(V/2 −
+    // V/(2z))` (banker's); `Camera.ScaledSize = V − translation*2`
+    // (`Graphics/Camera.cs:14`). The C# clamps the top-left between
+    // `round(playArea.TL − translation)` and
+    // `round(playArea.BR − ScaledSize − translation)`, then the centre is
+    // `top-left + V/2`.
+    let translation = Vec2::new(sw, sh) * 0.5 - half;
+    let translation = Vec2::new(
+        translation.x.round_ties_even(),
+        translation.y.round_ties_even(),
+    );
+    let scaled = Vec2::new(sw, sh) - translation * 2.0;
+    let min_tl = Vec2::new(640.0, 640.0) - translation;
+    let max_tl = Vec2::new(right_world - 640.0, bottom_world - 640.0) - scaled - translation;
+    let min_center = Vec2::new(min_tl.x.round_ties_even(), min_tl.y.round_ties_even())
+        + half_unscaled;
+    let max_center = Vec2::new(max_tl.x.round_ties_even(), max_tl.y.round_ties_even())
+        + half_unscaled;
+    screen.x = screen.x.clamp(min_center.x.min(max_center.x), min_center.x.max(max_center.x));
+    screen.y = screen.y.clamp(min_center.y.min(max_center.y), min_center.y.max(max_center.y));
     app.camera = screen;
 }
 
@@ -443,6 +465,38 @@ mod tests {
             "zoom 2 clamps at the scaled play area ({:?} vs {:?})",
             app.camera,
             tl
+        );
+    }
+
+    /// F-08 — the `(int)` truncation is applied to `Main.screenPosition` (the
+    /// view's top-left, `:62646-62647`), not the centre. With an odd-width
+    /// view the half is fractional, so the two forms differ by one pixel.
+    #[test]
+    fn f08_the_camera_truncation_is_on_the_top_left() {
+        let got = truncate_top_left(Vec2::new(1610.7, 1000.7), Vec2::new(1281.0, 721.0));
+        assert_eq!(got, Vec2::new(1610.5, 1000.5));
+        // The old centre form would have produced (1610, 1000).
+        assert_ne!(got, Vec2::new(1610.0, 1000.0));
+        // An even view is a no-op relative to the old form.
+        let even = truncate_top_left(Vec2::new(1610.7, 1000.7), Vec2::new(1280.0, 720.0));
+        assert_eq!(even, Vec2::new(1610.0, 1000.0));
+    }
+
+    /// F-07 — the clamp half-view and the rounded bounds use the full render
+    /// zoom (`ForcedMinimumZoom * GameZoomTarget`, `:61999`), and both bounds
+    /// are banker's-rounded (`Utils.Round`, `:63946-63948`).
+    #[test]
+    fn f07_the_camera_clamp_uses_the_render_zoom_and_rounds_the_bounds() {
+        let src = include_str!("camera.rs");
+        let body = &src[src.find("let zoom = App::forced_minimum_zoom").expect("the clamp zoom")..];
+        assert!(
+            body.contains("* app.zoom"),
+            "the clamp must use ForcedMinimumZoom * GameZoomTarget"
+        );
+        assert!(
+            body.contains("min_tl.x.round_ties_even()")
+                && body.contains("max_tl.y.round_ties_even()"),
+            "both play-area bounds round with Utils.Round (banker's)"
         );
     }
 

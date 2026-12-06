@@ -4550,6 +4550,14 @@ impl App {
         }
         match front {
             FrontScreen::CharSelect => {
+                // `UICharacterSelect.OnActivate` (`UICharacterSelect.cs:135-
+                // 139`) does `Main.LoadPlayers()` AND
+                // `Main.ActivePlayerFileData = new PlayerFileData()` (the
+                // play timer's reset rides `SetAsActive`). Reset the port's
+                // active-player stand-ins so a re-entry never keeps the
+                // previous card's difficulty (F3).
+                self.play_player = None;
+                self.session_draft = None;
                 let fakes = crate::env::fake_count("TR_FAKE_CHARS");
                 // The listing root is `Main.PlayerPath` (`Main.cs:67065-67075`)
                 // — the port's `Terrustaria/Players` (`save.rs`'s mirror).

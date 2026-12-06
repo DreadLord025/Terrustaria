@@ -2184,13 +2184,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         // active one, `AssetSourceController.cs:38-63` — the
                         // port stores it in the config), Main.SaveSettings.
                         app.audio.play("Menu_Close");
-                        let enabled_only = crate::resource_pack::ResourcePackList {
-                            packs: state.enabled().iter().map(|&i| state.packs.packs[i].clone()).collect(),
-                        };
-                        app.settings.resource_packs = enabled_only.to_json();
-                        if let Err(e) = app.settings.save() {
-                            log::warn!("resource pack config save failed: {e}");
-                        }
+                        commit_resource_pack_selection(app);
                         Some(FlowClick::PackSelectionBack)
                     }
                     ui::resource_packs::Click::OpenFolder => {
@@ -2495,6 +2489,14 @@ impl FrontScreenBehaviours for FrontScreen {
     }
 
     fn key(&self, app: &mut App, event: &KeyEvent) {
+        // `UILinksInitializer.FancyExit` (`UILinksInitializer.cs:2217-2252`)
+        // is driven by `PlayerInput.Triggers.JustPressed.Inventory` (default
+        // Escape, `input_profiles.rs`). Every front screen routes its Back
+        // through this one predicate (F1).
+        let back = matches!(
+            event.physical_key,
+            PhysicalKey::Code(code) if app.is_bound(crate::input_map::Action::Inventory, code)
+        );
         match self {
             // The keyboard is the one front screen with text input:
             // `Main.GetInputText` edits its text every frame
@@ -2515,13 +2517,10 @@ impl FrontScreenBehaviours for FrontScreen {
                         return;
                     }
                 }
-                if let Some(text) = event.text.as_ref() {
-                    for ch in text.chars() {
-                        if !ch.is_control() {
-                            app.keyboard_character(ch);
-                        }
-                    }
-                }
+                // The printable-text append lives ONLY in
+                // `front_keyboard_input` (`Main.GetInputText`'s
+                // `!(Ctrl && !Alt)` gate, `loop.rs`); the old copy here was
+                // unreachable for printable input and lacked that gate (F4).
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Backspace) => app.keyboard_backspace(),
                     PhysicalKey::Code(KeyCode::Escape) => app.keyboard_cancel(),
@@ -2573,7 +2572,7 @@ impl FrontScreenBehaviours for FrontScreen {
             // 16`), so it deliberately has no Escape arm (L2-7): its Back
             // panel is the only close route.
             FrontScreen::WorldCreationAdvanced(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
+                if back {
                     app.audio.play("Menu_Close");
                     if let Some(front) = app.front.clone() {
                         app.apply_front_flow(front, FlowClick::WorldAdvancedBack);
@@ -2581,107 +2580,148 @@ impl FrontScreenBehaviours for FrontScreen {
                 }
             }
             FrontScreen::SecretSeedsList(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
+                if back {
                     app.audio.play("Menu_Close");
                     if let Some(front) = app.front.clone() {
                         app.apply_front_flow(front, FlowClick::SecretSeedsBack);
                     }
                 }
             }
-            // `UILinksInitializer.FancyExit` (`:2217-2252`) drives every
-            // `IHaveBackButtonCommand` screen from the Inventory trigger,
-            // whose default binding is Escape (`input_profiles.rs`). The two
-            // select screens' Escape is the same `GoBackClick` hop
-            // (`UICharacterSelect.cs:116-120`, `UIWorldSelect.cs:118-122`),
-            // the world creator's is `GoBack` (`UIWorldCreation.cs:1373-1376`).
-            FrontScreen::CharSelect | FrontScreen::WorldSelect | FrontScreen::WorldCreation(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    let click = match self {
-                        FrontScreen::CharSelect => FlowClick::CharBack,
-                        FrontScreen::WorldSelect => FlowClick::WorldBack,
-                        _ => FlowClick::WorldCreateBack,
-                    };
-                    app.audio.play("Menu_Close"); // sound 11
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, click);
-                    }
-                }
-            }
-            // `UICharacterCreation.HandleBackButtonUsage` (`:2366-2380`): the
-            // first Escape leaves the selected category and returns to
-            // CharInfo (sound 12); the second runs `GoBack` (the CharSelect
-            // hop). The port's `category == 0` is `CategoryId.CharInfo`.
-            FrontScreen::CharCreation(state) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    if state.category != 0 {
-                        app.audio.play_menu("Menu_Tick"); // `:2370`
-                        if let Some(FrontScreen::CharCreation(s)) = app.front.as_mut() {
-                            s.category = 0; // `UnselectAllCategories` + CharInfo
-                        }
-                    } else {
-                        app.audio.play("Menu_Close");
-                        if let Some(front) = app.front.clone() {
-                            app.apply_front_flow(front, FlowClick::CharBack);
-                        }
-                    }
-                }
-            }
-            // `UIResourcePackSelectionMenu.HandleBackButtonUsage`
-            // (`:476-488`): sound 11, ApplyListChanges + SaveSettings, then the
-            // parked hub (or `menuMode = 0`). The side effects are shared with
-            // the Back click through [`App::apply_pack_selection_back`].
-            FrontScreen::ResourcePackSelection(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    app.apply_pack_selection_back();
+            // `UILinksInitializer.FancyExit` (`:2217-2252`): every front
+            // screen's Back route (F1). The screens without an
+            // `IHaveBackButtonCommand` use their own click handler's cue.
+            FrontScreen::CharSelect => {
+                if back {
+                    // `UICharacterSelect.GoBackClick` (`:116-120`): 11 + mode 0.
                     app.audio.play("Menu_Close");
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, FlowClick::PackSelectionBack);
+                    app.apply_front_flow(self.clone(), FlowClick::CharBack);
+                }
+            }
+            FrontScreen::WorldSelect => {
+                if back {
+                    // `UIWorldSelect.GoBackClick` (`:118-122`): 11 + mode
+                    // 1/12 (the multiplayer split rides `apply_front_flow`).
+                    app.audio.play("Menu_Close");
+                    app.apply_front_flow(self.clone(), FlowClick::WorldBack);
+                }
+            }
+            FrontScreen::WorldCreation(_) => {
+                if back {
+                    // `GoBack` (`UIWorldCreation.cs:670-674`): 11 + the world
+                    // select (no discard confirm on this screen).
+                    app.audio.play("Menu_Close");
+                    app.apply_front_flow(self.clone(), FlowClick::WorldCreateBack);
+                }
+            }
+            FrontScreen::CharCreation(_) => {
+                if back {
+                    // `HandleBackButtonUsage` (`UICharacterCreation.cs:2366-
+                    // 2382`): a non-CharInfo category plays 12 and re-selects
+                    // CharInfo; on CharInfo it falls through to `GoBack`
+                    // (`:1210-1222` — dirty parks the mode-40 confirm, clean
+                    // reopens the char select).
+                    let mut reset = false;
+                    let mut go_back = false;
+                    if let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() {
+                        if state.category != 0 {
+                            state.category = 0;
+                            reset = true;
+                        } else {
+                            go_back = true;
+                        }
                     }
+                    if reset {
+                        app.audio.play("Menu_Tick"); // `:2370` sound 12
+                    } else if go_back {
+                        app.audio.play("Menu_Close"); // `GoBack`, `:1212`
+                        let state = match app.front.as_ref() {
+                            Some(FrontScreen::CharCreation(s)) => Some(s.clone()),
+                            _ => None,
+                        };
+                        if let Some(state) = state {
+                            if state.draft.dirty {
+                                let name = (!state.draft.name.is_empty())
+                                    .then(|| state.draft.name.clone());
+                                app.front = None;
+                                app.front_backup = Some(FrontScreen::CharCreation(state));
+                                app.park_menu();
+                                app.menu = Some(menu::Menu::open_confirm_discard(
+                                    app.settings.clone(),
+                                    name,
+                                ));
+                            } else {
+                                app.front = None;
+                                app.enter_front(FrontScreen::CharSelect);
+                            }
+                        }
+                    }
+                }
+            }
+            FrontScreen::ResourcePackSelection(_) => {
+                if back {
+                    // `HandleBackButtonUsage` (`:476-488`): 11,
+                    // ApplyListChanges (the enabled-only list becomes the
+                    // active one) and Main.SaveSettings, then the hub /
+                    // `menuMode 0` target.
+                    app.audio.play("Menu_Close");
+                    commit_resource_pack_selection(app);
+                    app.apply_front_flow(self.clone(), FlowClick::PackSelectionBack);
                 }
             }
             // `UIResourcePackInfoMenu.GoBackClick` (`:170-173`) is silent.
             FrontScreen::ResourcePackInfo(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, FlowClick::PackInfoBack);
-                    }
+                if back {
+                    app.apply_front_flow(self.clone(), FlowClick::PackInfoBack);
                 }
             }
-            // The three workshop list screens' `HandleBackButtonUsage`
-            // (`UIWorkshopSelectResourcePackToPublish.cs:109-113` and twins):
-            // sound 11 + the parked hub.
+            FrontScreen::WorkshopHub(_) => {
+                if back {
+                    // `UIWorkshopHub.HandleBackButtonUsage` (`:329-339`).
+                    app.audio.play("Menu_Close");
+                    app.apply_front_flow(self.clone(), FlowClick::WorkshopHubBack);
+                }
+            }
             FrontScreen::WorkshopPublishPacks(_)
             | FrontScreen::WorkshopPublishWorlds(_)
             | FrontScreen::WorkshopImportWorlds(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
+                if back {
+                    // The three lists' `HandleBackButtonUsage` (`:109-113`
+                    // and twins): 11 + the parked hub.
                     app.audio.play("Menu_Close");
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, FlowClick::WorkshopListBack);
-                    }
+                    app.apply_front_flow(self.clone(), FlowClick::WorkshopListBack);
                 }
             }
-            // `UIWorkshopHub.HandleBackButtonUsage` (`:329-339`): the parked
-            // target, or `menuMode = 0` when null. Sound 11 (`:338`/the click
-            // arm at `:292`).
-            FrontScreen::WorkshopHub(_) => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    app.audio.play("Menu_Close");
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, FlowClick::WorkshopHubBack);
-                    }
-                }
-            }
-            // `AWorkshopPublishInfoState.HandleBackButtonUsage` (`:592-601`)
-            // is silent (no `PlaySound`), restoring the parked select screen.
             FrontScreen::WorkshopPublishInfo { .. } => {
-                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
-                    if let Some(front) = app.front.clone() {
-                        app.apply_front_flow(front, FlowClick::WorkshopPublishInfoBack);
-                    }
+                if back {
+                    // `AWorkshopPublishInfoState.HandleBackButtonUsage`
+                    // (`:592-601`) plays NO sound: the previous state returns
+                    // (or `menuMode 0`).
+                    app.apply_front_flow(self.clone(), FlowClick::WorkshopPublishInfoBack);
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// `UIResourcePackSelectionMenu.HandleBackButtonUsage` (`:476-488`):
+/// ApplyListChanges writes the enabled-only list into the config and
+/// `Main.SaveSettings` persists it. Shared by the click Back and the Escape
+/// (Back) arm so the save cannot be skipped (F1).
+fn commit_resource_pack_selection(app: &mut App) {
+    let Some(FrontScreen::ResourcePackSelection(state)) = app.front.as_ref() else {
+        return;
+    };
+    let enabled_only = crate::resource_pack::ResourcePackList {
+        packs: state
+            .enabled()
+            .iter()
+            .map(|&i| state.packs.packs[i].clone())
+            .collect(),
+    };
+    app.settings.resource_packs = enabled_only.to_json();
+    if let Err(e) = app.settings.save() {
+        log::warn!("resource pack config save failed: {e}");
     }
 }
 
@@ -8785,5 +8825,107 @@ pub(crate) mod front_flow_tests {
         assert_eq!(app.front_scroll_drag, None, "a track press does not drag");
         assert!((app.front_scroll - 406.27).abs() < 0.1, "{}", app.front_scroll);
         assert!(app.front.is_some(), "no card click fired");
+    }
+
+    /// F2 — the world-select Back returns to the multiplayer page (12) in a
+    /// Host-&-Play session (`UIWorldSelect.cs:118-122`), and to the character
+    /// select (1) in single-player.
+    #[test]
+    fn f2_world_back_goes_to_the_multiplayer_page_after_host_and_play() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu_server = true;
+        app.front = Some(FrontScreen::WorldSelect);
+        app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldBack);
+        assert!(app.front.is_none(), "the 888 world select closes");
+        assert_eq!(
+            app.menu.as_ref().map(|m| m.page),
+            Some(menu::Page::Multiplayer),
+            "menuMode = 12 after Host & Play"
+        );
+
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu_server = false;
+        app.front = Some(FrontScreen::WorldSelect);
+        app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldBack);
+        assert!(
+            matches!(app.front, Some(FrontScreen::CharSelect)),
+            "menuMode = 1 in single-player"
+        );
+    }
+
+    /// F3 — `UICharacterSelect.OnActivate` resets the active player
+    /// (`UICharacterSelect.cs:135-139`): re-entering the char select drops the
+    /// previous card's difficulty stand-ins.
+    #[test]
+    fn f3_entering_the_character_select_clears_the_active_player() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.play_player = Some(std::path::PathBuf::from("Players/Someone.plr"));
+        app.session_draft = Some(ui::char_creation::NewPlayerDraft {
+            difficulty: 3,
+            ..Default::default()
+        });
+        app.enter_front(FrontScreen::CharSelect);
+        assert!(app.play_player.is_none(), "ActivePlayerFileData = new");
+        assert!(app.session_draft.is_none(), "the difficulty stand-in resets");
+        assert_eq!(app.active_player_difficulty(), 0, "the fresh default");
+    }
+
+    /// F1 — every front screen's Escape/Back arm routes through its existing
+    /// Back click (`UILinksInitializer.FancyExit`, `:2217-2252`). Reports is
+    /// a plain `UIState` with no `IHaveBackButtonCommand`, so it stays silent.
+    #[test]
+    fn f1_escape_back_is_wired_for_every_front_screen() {
+        let src = include_str!("flow.rs");
+        let key = src
+            .split("fn key(&self, app: &mut App, event: &KeyEvent)")
+            .nth(1)
+            .expect("the screen key arm");
+        let key = key
+            .split("fn commit_resource_pack_selection")
+            .next()
+            .expect("the key arm's tail");
+        for (screen, click) in [
+            ("FrontScreen::CharSelect =>", "FlowClick::CharBack"),
+            ("FrontScreen::WorldSelect =>", "FlowClick::WorldBack"),
+            ("FrontScreen::WorldCreation(_) =>", "FlowClick::WorldCreateBack"),
+            ("FrontScreen::CharCreation(_) =>", "FlowClick::CharBack"),
+            (
+                "FrontScreen::ResourcePackSelection(_) =>",
+                "FlowClick::PackSelectionBack",
+            ),
+            ("FrontScreen::WorkshopHub(_) =>", "FlowClick::WorkshopHubBack"),
+            (
+                "FrontScreen::WorkshopPublishPacks(_)",
+                "FlowClick::WorkshopListBack",
+            ),
+            (
+                "FrontScreen::WorkshopPublishInfo { .. } =>",
+                "FlowClick::WorkshopPublishInfoBack",
+            ),
+        ] {
+            assert!(key.contains(screen), "missing the Back arm for {screen}");
+            assert!(key.contains(click), "missing {click} in the {screen} arm");
+        }
+        assert!(!key.contains("FrontScreen::Reports"), "Reports has no Back");
+    }
+
+    /// F4 — the printable-text append lives ONLY in `front_keyboard_input`
+    /// (`Main.GetInputText`'s `!(Ctrl && !Alt)` gate, `loop.rs`); the old
+    /// duplicate in `FrontScreenBehaviours::key` is deleted.
+    #[test]
+    fn f4_the_keyboard_text_append_lives_only_in_front_keyboard_input() {
+        let src = include_str!("flow.rs");
+        let key = src
+            .split("fn key(&self, app: &mut App, event: &KeyEvent)")
+            .nth(1)
+            .expect("the screen key arm");
+        let key = key
+            .split("fn commit_resource_pack_selection")
+            .next()
+            .expect("the key arm's tail");
+        assert!(
+            !key.contains("event.text"),
+            "the dead text append must not ride front.key"
+        );
     }
 }

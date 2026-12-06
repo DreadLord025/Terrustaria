@@ -3749,7 +3749,7 @@ crates/tr-app/src/chat.rs|pub fn outgoing_command|F2-chat - the client parses th
 crates/tr-app/src/app/netmodules.rs|let ChatMessage { command, text }|F2/F3-net - the host dispatches by command name and relays the bare text; the client prepends [n:name] for author < 255
 crates/tr-app/src/app/frame.rs|if self.inventory_open|W5-UI-FLOW2 - the Settings button refresh runs on the death screen too (Main.cs:45527 playerInventory || ingameOptionsWindow || dead)
 crates/tr-app/src/app/loop.rs|release_at(|W5-UI-FLOW2 - front single-click dispatches the released ClickEvent and tests lastDown's stored rect (UserInterface.cs:243-250)
-crates/tr-app/src/app/flow.rs|FrontScreen::CharSelect => FlowClick::CharBack,|W5-UI-FLOW2 - FancyExit Escape/Back on every IHaveBackButtonCommand front screen (UILinksInitializer.cs:2217-2252)
+crates/tr-app/src/app/flow.rs|FlowClick::CharBack|W5-UI-FLOW2 - FancyExit Escape/Back on every IHaveBackButtonCommand front screen (UILinksInitializer.cs:2217-2252)
 crates/tr-app/src/app/flow.rs|let host_world_back = matches!(click, FlowClick::WorldBack) && self.menu_server|W5-UI-FLOW2 - WorldSelect Back lands on menuMode 12 after Host and Play (UIWorldSelect.cs:118-122)
 crates/tr-app/src/ui/panel.rs|let iy = rect[1] + 5.0|W5-UI-FLOW2 - UIScrollbar inner dimensions stay float until the final int truncation (UIScrollbar.cs:85-93)
 crates/tr-app/src/ui/ingame_options.rs|let offset_y = (left_pitch() * (1 + i) as f32) as i32|W5-UI-FLOW2 - IngameOptions row hit boxes truncate each C# component separately (IngameOptions.cs:1470,1492)
@@ -3803,3 +3803,11 @@ crates/tr-app/src/render/entities.rs|dd2_wyverns_t2|w6-render-npc - per-tier DD2
 crates/tr-app/src/render/entities.rs|NpcDrawPass::NPCProjectiles|w6-render-npc - solar flare/goop NPCProjectiles cache pass (Main.cs:38138-38141,63391)
 crates/tr-app/src/render/entities.rs|NpcDrawPass::OverPlayers|w6-render-npc - attached brain suckler OverPlayers cache pass (Main.cs:38135-38137,62263)
 crates/tr-app/src/npc.rs|self.hide = self.ai[0] == 5.0;|w6-render-npc - BrainSuckler hides when attached (NPC.cs:37195)
+crates/tr-app/src/world_sim/camera.rs|fn truncate_top_left|w6-app-frame F-08 - the (int) truncation applies to Main.screenPosition (the view top-left, Main.cs:62646-62647), not the centre: truncate centre-UnscaledSize*0.5 and add the half back (odd-view witness)
+crates/tr-app/src/world_sim/camera.rs|let zoom = App::forced_minimum_zoom|w6-app-frame F-07 - ClampScreenPositionToWorld uses ForcedMinimumZoom*GameZoomTarget (:61999) for the half-view and banker-rounds both play-area bounds (:63946-63948)
+crates/tr-app/src/app/capture_render.rs|pub(crate) fn capture_area_center_y|w6-app-frame F-04 - the non-CameraSpaceEffects capture atmosphere is settings.Area.Center.Y*16 (Main.cs:56721), one value for every chunk (no sky-band seams)
+crates/tr-app/src/app/flow.rs|let back = matches!|w6-app-frame F1 - UILinksInitializer.FancyExit (:2217-2252) driven by the Inventory/Escape binding: Back wired for CharSelect/WorldSelect/WorldCreation/CharCreation/ResourcePackSelection/WorkshopHub/lists/form
+crates/tr-app/src/app/flow.rs|Some(menu::Page::Multiplayer)|w6-app-frame F2 - WorldBack returns to menuMode 12 after Host & Play (UIWorldSelect.cs:118-122)
+crates/tr-app/src/app/flow.rs|fn commit_resource_pack_selection|w6-app-frame F1 - resource-pack Back: ApplyListChanges + Main.SaveSettings shared by the click and the Escape arm (:476-488)
+crates/tr-app/src/app/mod.rs|self.session_draft = None;|w6-app-frame F3 - entering the character select resets ActivePlayerFileData stand-ins (UICharacterSelect.cs:135-139)
+crates/tr-app/src/app/flow.rs|fn key(&self, app: &mut App, event: &KeyEvent)|w6-app-frame F4 - the printable-text append lives only in front_keyboard_input; the unreachable duplicate in front.key is deleted
