@@ -3241,6 +3241,7 @@ mod tests {
             bottom: 199,
             wall: 7,
             cracked: 481,
+        };
         let mut a = HallSeed::new(7);
         let mut b = HallSeed::new(7);
         late_dual_style0_repair(&mut w, &fp, &mut a);
@@ -3248,40 +3249,61 @@ mod tests {
             !w.tile(50, 120).unwrap().active(),
             "the wall-94 door bottom is killed"
         );
+        assert!(
             w.tile(60, 120).unwrap().active(),
             "the wall-93 door is untouched"
+        );
+        assert!(
             w.tile(70, 120).unwrap().active(),
             "a door with a door below is untouched"
+        );
+        assert!(
             w.tile(80, 120).unwrap().active(),
             "a non-door tile is untouched"
+        );
         // The solid floor below blocks the re-place, so no frame draws.
         assert_eq!(a.next(1_000_000), b.next(1_000_000));
     }
 
-    /// D-4b: `DungeonCrawler.cs:56-60` — the `Next(3)` always happens, then a
+    /// D-4b: `DungeonCrawler.cs:56-60` тАФ the `Next(3)` always happens, then a
     /// remix world pins `crimson ? 2 : 0` over it.
+    #[test]
     fn test_dungeon_d4b_the_remix_pin_overrides_the_colour_roll() {
-        // Corruption remix → Blue (0) regardless of the roll.
+        // Corruption remix тЖТ Blue (0) regardless of the roll.
         let mut r = HallSeed::new(0x42);
         let mut oracle = HallSeed::new(0x42);
         assert_eq!(
             DungeonColor::roll(&mut |n| r.next(n), true, false),
             DungeonColor::Blue
+        );
         let _ = oracle.next(3);
         assert_eq!(r.next_i32(), oracle.next_i32(), "the draw is still consumed");
-        // Crimson remix → Pink (2).
+
+        // Crimson remix тЖТ Pink (2).
+        let mut r = HallSeed::new(0x42);
+        assert_eq!(
             DungeonColor::roll(&mut |n| r.next(n), true, true),
             DungeonColor::Pink
+        );
+
         // Classic keeps the roll.
+        let mut r = HallSeed::new(0x42);
+        let mut oracle = HallSeed::new(0x42);
         let expected = match oracle.next(3) {
             1 => DungeonColor::Green,
             2 => DungeonColor::Pink,
             _ => DungeonColor::Blue,
+        };
+        assert_eq!(
             DungeonColor::roll(&mut |n| r.next(n), false, false),
             expected
-    /// D-4: `DungeonCrawler.cs:184-210` — every entrance-type iteration draws
+        );
+    }
+
+    /// D-4: `DungeonCrawler.cs:184-210` тАФ every entrance-type iteration draws
     /// exactly two `Next(3)` (Dome on the first `== 0`, Tower on the second
     /// `== 0`, Tower wins when both), then `:825` draws the pregen seed.
+    #[test]
     fn test_dungeon_d4_the_entrance_type_roll_draws_two_threes() {
         let mut r = HallSeed::new(0x1234);
         let mut oracle = HallSeed::new(0x1234);
@@ -3294,11 +3316,15 @@ mod tests {
             DungeonEntranceType::Dome
         } else {
             DungeonEntranceType::Legacy
+        };
         assert_eq!(ty, expected);
         assert_eq!(seed, oracle.next_i32(), "the pregen RandomSeed is draw 3");
         assert_eq!(r.next_i32(), oracle.next_i32());
-    /// D-4: `:205-208` — a surface-in-space world retries a Tower roll; the
-    /// loop caps at 49 retries (`num3` 50 → the pre-decrement guard).
+    }
+
+    /// D-4: `:205-208` тАФ a surface-in-space world retries a Tower roll; the
+    /// loop caps at 49 retries (`num3` 50 тЖТ the pre-decrement guard).
+    #[test]
     fn test_dungeon_d4_a_space_world_never_rolls_a_tower() {
         let mut r = HallSeed::new(0x77);
         let mut oracle = HallSeed::new(0x77);
@@ -3310,30 +3336,43 @@ mod tests {
             let mut t = DungeonEntranceType::Legacy;
             if a == 0 {
                 t = DungeonEntranceType::Dome;
+            }
             if b == 0 {
                 t = DungeonEntranceType::Tower;
+            }
             if t != DungeonEntranceType::Tower {
                 expected = t;
                 break;
+            }
         }
+        assert_eq!(ty, expected);
         assert_eq!(seed, oracle.next_i32());
-    /// D-4: `MakeDungeon_GetEntranceSettings(type, style, null)` `:789-826` —
+        assert_eq!(r.next_i32(), oracle.next_i32());
+    }
+
+    /// D-4: `MakeDungeon_GetEntranceSettings(type, style, null)` `:789-826` тАФ
     /// the type-dependent precalc flag and offsets.
+    #[test]
     fn test_dungeon_d4_the_pregen_settings_follow_the_type() {
         let legacy = pregen_entrance_settings(DungeonEntranceType::Legacy, false, 7);
         assert!(!legacy.precalculate_position);
         assert_eq!((legacy.buried_entrance_y_offset, legacy.rough_height), (0, 40));
+
         let tower = pregen_entrance_settings(DungeonEntranceType::Tower, false, 7);
         assert!(tower.precalculate_position);
         assert_eq!(tower.buried_entrance_y_offset, 20);
         assert_eq!(tower.rough_height, 120);
+
         let dome = pregen_entrance_settings(DungeonEntranceType::Dome, true, 7);
         assert!(dome.precalculate_position);
         assert_eq!(dome.buried_entrance_y_offset, 50, "the dual +30 arm");
         assert_eq!(dome.rough_height, 55);
-    /// D-4: `SetupDungeonDataVariables` `:288-337` — a valid first candidate
+    }
+
+    /// D-4: `SetupDungeonDataVariables` `:288-337` тАФ a valid first candidate
     /// draws `Next(200)` once and the success `Next(50)`; the returned pair is
     /// the surface entrance and the relocated location.
+    #[test]
     fn test_dungeon_d4_the_precalc_search_finds_the_first_spot() {
         let mut w = flat_world(2000, 600, 300);
         w.world_surface = 300.0;
@@ -3344,18 +3383,28 @@ mod tests {
         let num = 1000 - 100 + oracle.range_i(0, 200);
         let location = num + 25 - oracle.range_i(0, 50);
         assert_eq!(found, ((num, 300), location));
+        assert_eq!(r.next_i32(), oracle.next_i32());
+    }
+
     /// D-4: an exhausted 3000-iteration budget draws `Next(200)` 2999 times
     /// (the pre-decrement guard) and no success draw.
+    #[test]
     fn test_dungeon_d4_the_precalc_search_exhausts_on_a_narrow_world() {
         let mut w = flat_world(600, 600, 300);
+        w.world_surface = 300.0;
         let mut r = HallSeed::new(0xDEAD);
         let mut oracle = HallSeed::new(0xDEAD);
         assert!(search_entrance_position(&w, 300, 40, 0, &mut r).is_none());
         for _ in 0..2999 {
             let _ = oracle.range_i(0, 200);
-    /// D-5: `DungeonCrawler.cs:522/:532` — the segment length and the fresh
+        }
+        assert_eq!(r.next_i32(), oracle.next_i32());
+    }
+
+    /// D-5: `DungeonCrawler.cs:522/:532` тАФ the segment length and the fresh
     /// hall seed are the only pass-stream draws; the geometry runs on
     /// `UnifiedRandom(RandomSeed)` and never advances the pass stream.
+    #[test]
     fn test_dungeon_d5_the_entrance_hall_segment_draws_two_pass_values() {
         let mut w = flat_world(400, 500, 100);
         let mut pass = HallSeed::new(0x5151);
@@ -3373,12 +3422,16 @@ mod tests {
             7,
             500,
             &mut pass,
+        );
         assert_eq!(amount, 0);
         assert!(surface);
         // `:522` the clamped segment length + `:532` the hall seed.
         let _length = oracle.range(10, 30);
         let _seed = oracle.next_i32();
+        assert_eq!(
             pass.next_i32(),
             oracle.next_i32(),
             "the geometry must not consume the pass stream"
+        );
+    }
 }
