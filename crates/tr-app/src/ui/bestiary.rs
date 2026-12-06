@@ -5403,7 +5403,10 @@ mod tests {
         // `UnlockState > NotKnownAtAll_0` — one kill of the first entry
         // already moves the bar (the old tier-4-only count did not).
         let mut tracker = WorldBestiary::new();
-        let first = &crate::bestiary::ENTRIES[0];
+        let first = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 1)
+            .expect("the Blue Slime row");
         assert_eq!(crate::bestiary::completion_percent_world(&tracker), 0.0);
         tracker.kills.register_kill(first.credit_id);
         let pct = crate::bestiary::completion_percent_world(&tracker);
@@ -5416,7 +5419,10 @@ mod tests {
         // `UnlockableNPCEntryIcon.GetHoverText`
         // (`UnlockableNPCEntryIcon.cs:209-221`): "???" below tier 1, the
         // NPC name from tier 1 up.
-        let entry = &crate::bestiary::ENTRIES[0];
+        let entry = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 1)
+            .expect("the Blue Slime row");
         assert_eq!(entry_hover_text(entry, UnlockState::NotKnownAtAll), "???");
         let name = entry_hover_text(entry, UnlockState::CanShowPortraitOnly);
         assert_ne!(name, "???");
@@ -5482,7 +5488,10 @@ mod tests {
     fn flavor_text_gates_at_tier_2_and_the_language_key() {
         // `FlavorTextBestiaryInfoElement.cs:20-23`: null below CanShowStats.
         let _guard = crate::lang::test_lock().lock().unwrap();
-        let entry = &crate::bestiary::ENTRIES[0];
+        let entry = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 1)
+            .expect("the Blue Slime row");
         assert!(flavor_text(entry, UnlockState::NotKnownAtAll).is_none());
         assert!(flavor_text(entry, UnlockState::CanShowPortraitOnly).is_none());
         // From tier 2: Some iff Language.Exists("Bestiary_FlavorText.npc_<id>")
@@ -5825,14 +5834,14 @@ mod tests {
     #[test]
     fn the_biome_flavor_fallback_fills_the_missing_rows() {
         use crate::bestiary_tags::flavor_fallback_key;
-        assert_eq!(flavor_fallback_key(25), Some("Bestiary_BiomeText.biome_TheUnderworld"));
+        assert_eq!(flavor_fallback_key(24), Some("Bestiary_BiomeText.biome_TheUnderworld"));
         assert_eq!(flavor_fallback_key(30), Some("Bestiary_BiomeText.biome_Goblins"));
         assert_eq!(flavor_fallback_key(22), None);
         assert_eq!(flavor_fallback_key(23), None);
         // The fallback shows from tier 2 like the per-NPC row
-        // (`FlavorTextBestiaryInfoElement.cs:20-23`) — and the Burning
-        // Sphere's entry resolves it through flavor_text.
-        let entry = crate::bestiary::ENTRIES.iter().find(|e| e.net_id == 25).unwrap();
+        // (`FlavorTextBestiaryInfoElement.cs:20-23`) — and the Fire Imp's
+        // entry resolves it through flavor_text.
+        let entry = crate::bestiary::ENTRIES.iter().find(|e| e.net_id == 24).unwrap();
         assert!(flavor_text(entry, UnlockState::CanShowPortraitOnly).is_none());
         let got = flavor_text(entry, UnlockState::CanShowStats).expect("the biome fallback");
         assert_eq!(got, crate::lang::text("Bestiary_BiomeText.biome_TheUnderworld"));

@@ -7239,7 +7239,15 @@ pub(crate) fn draw_npcs(
             NpcKind::DesertBeast
             | NpcKind::DemonTaxCollector
             | NpcKind::TheBride
-            | NpcKind::SandSlime => {
+            | NpcKind::SandSlime
+            // bestiary-roster — 541-545 draw their own NPC_541..545 sheets
+            // (`Main.npcFrameCount`: 541 thirteen rows, 542-545 four) at
+            // the generic centred anchor (the W4-d41 desert shape).
+            | NpcKind::SandElemental
+            | NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }

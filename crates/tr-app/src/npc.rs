@@ -3696,6 +3696,24 @@ pub enum NpcKind {
     /// `:11625-11639`): 40x40, aiStyle 5, dmg 70, def 28, 1000 HP, kb 0.4,
     /// value 600, noGravity, rarity 2. WIRED: `HoverParams::MOTH`.
     Moth,
+    // ---- bestiary-roster: the five Desert enemies the 546-entry database
+    // carries but the kind roster still lacked (the aiStyle-102/103 modules
+    // already landed unwired: `npc_ai_style102.rs` / `npc_ai_style103.rs`).
+    /// `NPCID.SandElemental` (541, `NPC.cs:15898-15911`): 30x76, aiStyle
+    /// 102, dmg 40, def 30, 5000 HP, kb 0.05, value 15000, rarity 2.
+    SandElemental,
+    /// `NPCID.SandShark` (542, `NPC.cs:15912-15927`): 100x24, aiStyle 103,
+    /// dmg 50, def 20, 360 HP, kb 0.9, value 400.
+    SandShark,
+    /// `NPCID.SandsharkCorrupt` (543, `NPC.cs:15928-15943`): dmg 60,
+    /// def 24, 380 HP, kb 0.8.
+    SandsharkCorrupt,
+    /// `NPCID.SandsharkCrimson` (544, `NPC.cs:15944-15959`): dmg 64,
+    /// def 22, 400 HP, kb 0.8.
+    SandsharkCrimson,
+    /// `NPCID.SandsharkHallow` (545, `NPC.cs:15960-15975`): dmg 54,
+    /// def 26, 450 HP, kb 0.7.
+    SandsharkHallow,
 }
 
 impl NpcKind {
@@ -9303,6 +9321,9 @@ impl Npc {
                 SlimeVariant::Pinky => 1.4,
                 SlimeVariant::Baby => 0.95,
                 SlimeVariant::Purple => 0.9,
+                // case -10 multiplies nothing (0.8); case -1 ×1.2 (0.96).
+                SlimeVariant::Jungle => 1.0,
+                SlimeVariant::Slimeling => 1.2,
             };
             return 0.8 * mult;
         }
@@ -9978,6 +9999,12 @@ impl Npc {
             | NpcKind::Grasshopper
             | NpcKind::Scorpion
             | NpcKind::ScorpionBlack => 1.0,
+            // bestiary-roster — `NPC.cs:15898-15975`.
+            NpcKind::SandElemental => 0.05,
+            NpcKind::SandShark => 0.9,
+            NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson => 0.8,
+            NpcKind::SandsharkHallow => 0.7,
             _ => 0.4,
         }
     }
@@ -10657,6 +10684,16 @@ impl Npc {
             // (`NPC.cs:11533-11545`) and the Icy Merman 30 (`:11640-11653`).
             NpcKind::Lihzahrd => 20,
             NpcKind::IcyMerman => 30,
+            // bestiary-roster — `NPC.cs:17308-17336`: Queen Slime 26, the
+            // two minion slimes 35.
+            NpcKind::QueenSlimeBoss => 26,
+            NpcKind::QueenSlimeMinionBlue | NpcKind::QueenSlimeMinionPink => 35,
+            // bestiary-roster — `NPC.cs:15898-15975`.
+            NpcKind::SandElemental => 30,
+            NpcKind::SandShark => 20,
+            NpcKind::SandsharkCorrupt => 24,
+            NpcKind::SandsharkCrimson => 22,
+            NpcKind::SandsharkHallow => 26,
             // E8 merge: the c10 12-critter defense tail dropped (d40/c8's rows).
             NpcKind::Slime => unreachable!(),
             _ => 0,
@@ -11332,6 +11369,15 @@ impl Npc {
             // W4-d36 E4 batch 5 — the Icy Merman's 500 copper
             // (`NPC.cs:11640-11653`).
             NpcKind::IcyMerman => 500.0,
+            // `NPC.cs:17321`: the Queen Slime's 6 gold bounty.
+            NpcKind::QueenSlimeBoss => 60_000.0,
+            // bestiary-roster — `Item.buyPrice(0,1,50)` = 15000 copper for
+            // the Sand Elemental; the four Sand Sharks are value 400.
+            NpcKind::SandElemental => 15_000.0,
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => 400.0,
             // E8 merge: the c10 12-critter value tail dropped (d40/c8's rows).
             NpcKind::Slime => unreachable!(),
             _ => 0.0,
@@ -34883,12 +34929,18 @@ mod tests {
             (NpcKind::Tim, 45),
             (NpcKind::DarkCaster, 32),
             (NpcKind::FireImp, 24),
-            (NpcKind::ChaosBall, 30),
-            (NpcKind::BurningSphere, 25),
-            (NpcKind::WaterSphere, 33),
         ] {
             let e = crate::bestiary::entry_for_npc(kind, SlimeVariant::Blue);
             assert_eq!(e.net_id, net);
+        }
+        // bestiary-roster: the caster minions 25/30/33 are Hide=true
+        // (`NPCID.cs`'s draw modifiers) — no `database.Entries` row.
+        for kind in [
+            NpcKind::ChaosBall,
+            NpcKind::BurningSphere,
+            NpcKind::WaterSphere,
+        ] {
+            assert!(crate::bestiary::try_entry_for_npc(kind, SlimeVariant::Blue).is_none());
         }
     }
 
@@ -37809,7 +37861,7 @@ mod tests {
         );
     }
 
-    /// The full `NpcKind` roster in declaration order (688 kinds; the 8 slime
+    /// The full `NpcKind` roster in declaration order (693 kinds; the slime
     /// colours are `SlimeVariant`, not kinds). The driver for
     /// `the_protocol_id_space_round_trips_every_kind`; a new variant breaks
     /// `to_u16`/`from_u16`'s exhaustive matches first (the compiler forces
@@ -38711,12 +38763,12 @@ mod tests {
             ALL_KINDS.len(),
             "two kinds encode to the same protocol id"
         );
-        // The protocol space covers the WHOLE enum roster (688 kinds - the
-        // train's authoritative `enum 688 / ALL_KINDS 512` split), not just
+        // The protocol space covers the WHOLE enum roster (693 kinds - the
+        // train's authoritative `enum 693 / ALL_KINDS 512` split), not just
         // the 512-kind curated spine `ALL_KINDS` walks above. Check the
         // inverse half over the full space: every decodable id must be the
         // id its kind encodes to (no phantom arm, no mis-keyed decode), and
-        // the count must match the enum's 688 kinds.
+        // the count must match the enum's 693 kinds.
         for v in 0..=u16::MAX {
             if let Some(kind) = NpcKind::from_u16(v) {
                 assert_eq!(
@@ -38730,10 +38782,11 @@ mod tests {
         let decodable = (0..=u16::MAX)
             .filter(|v| NpcKind::from_u16(*v).is_some())
             .count();
-        // 688 = the `NpcKind` enum's variant count (`S1-F-1` bijection over
-        // the roster; ALL_KINDS stays the 512-kind spine by design).
+        // 693 = the `NpcKind` enum's variant count (`S1-F-1` bijection over
+        // the roster; ALL_KINDS stays the 512-kind spine by design; the
+        // bestiary-roster wave added the five Desert kinds).
         assert_eq!(
-            decodable, 688,
+            decodable, 693,
             "from_u16 decodes an id no kind encodes to"
         );
     }
@@ -44005,8 +44058,8 @@ mod s1_f_3_tests {
         );
         assert_eq!(
             covered + sentinel,
-            688,
-            "every decodable kind resolves (the post-E8 roster: `to_u16`/`from_u16` cover all 688 kinds — 512's stale band was the merge-lost tail; the W4-c10 waterfowl ride 731-734, the d40/d42/c8 tails landed)"
+            693,
+            "every decodable kind resolves (the post-E8 roster: `to_u16`/`from_u16` cover all 693 kinds — 512's stale band was the merge-lost tail; the W4-c10 waterfowl ride 731-734, the d40/d42/c8 tails landed)"
         );
         assert!(
             covered > 43,
@@ -47513,34 +47566,38 @@ mod s1_f_13c2_tests {
         }
     }
 
-    /// The bestiary rows: eight entries with the persistent credit names,
-    /// the vanilla net ids, no quick-unlock (the event bosses ride the
-    /// normal kill ladder, `BestiaryDatabaseNPCsPopulator.cs:683-701`), and
-    /// the Nutcracker twins' DISTINCT credits under the shared display name
-    /// (`NPCs.json`'s 349 row).
+    /// The bestiary rows: the visible Frost Moon kinds with the persistent
+    /// credit names, the vanilla net ids, no quick-unlock (the event bosses
+    /// ride the normal kill ladder, `BestiaryDatabaseNPCsPopulator.cs:683-701`).
+    /// The Nutcracker 348 is `Hide = true` (`NPCID.cs`), so the roster keeps
+    /// only the Spinning twin 349 (bestiary-roster).
     #[test]
     fn s1_f_13c_the_bestiary_entries_carry_distinct_credits() {
         for r in rows().iter() {
-            let e = crate::bestiary::entry_for_npc(r.kind, SlimeVariant::Blue);
-            assert_eq!(e.net_id, r.ty as i32, "{:?} net id", r.kind);
-            assert_eq!(e.kind, r.kind);
-            assert!(!e.quick_unlock, "{:?} rides the kill ladder", r.kind);
+            match crate::bestiary::try_entry_for_npc(r.kind, SlimeVariant::Blue) {
+                Some(e) => {
+                    assert_eq!(e.net_id, r.ty as i32, "{:?} net id", r.kind);
+                    assert_eq!(e.kind, r.kind);
+                    assert!(!e.quick_unlock, "{:?} rides the kill ladder", r.kind);
+                }
+                None => assert_eq!(r.kind, NpcKind::Nutcracker, "only the Hide=true twin"),
+            }
         }
-        let nut = crate::bestiary::entry_for_npc(NpcKind::Nutcracker, SlimeVariant::Blue);
+        assert!(crate::bestiary::try_entry_for_npc(NpcKind::Nutcracker, SlimeVariant::Blue).is_none());
         let spin = crate::bestiary::entry_for_npc(NpcKind::NutcrackerSpinning, SlimeVariant::Blue);
-        assert_eq!(nut.credit_id, "Nutcracker");
         assert_eq!(spin.credit_id, "NutcrackerSpinning");
-        assert_ne!(nut.credit_id, spin.credit_id, "the twins keep distinct credits");
-        assert_eq!(nut.name, spin.name, "the twins share the display name");
-        // Every credit in the family is unique (the credit-uniqueness
-        // invariant the kill tracker keys on).
+        assert_eq!(spin.name, "Nutcracker", "the shared display name");
+        // Every visible row's credit is unique (the kill tracker key).
         let mut credits: Vec<&str> = rows()
             .iter()
-            .map(|r| crate::bestiary::entry_for_npc(r.kind, SlimeVariant::Blue).credit_id)
+            .filter_map(|r| {
+                crate::bestiary::try_entry_for_npc(r.kind, SlimeVariant::Blue)
+                    .map(|e| e.credit_id)
+            })
             .collect();
         credits.sort_unstable();
         credits.dedup();
-        assert_eq!(credits.len(), 8);
+        assert_eq!(credits.len(), 7);
     }
 }
 
@@ -51287,9 +51344,10 @@ mod w4_d40_armedzombietwiggy_armedzombiecenx_tests {
         // The bestiary credits (own entry or the credit-fold).
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::ArmedZombieTwiggy, SlimeVariant::Blue).kind, NpcKind::TwiggyZombie);
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::ArmedZombieCenx, SlimeVariant::Blue).kind, NpcKind::FemaleZombie);
-        assert_eq!(crate::bestiary::entry_for_npc(NpcKind::CultistTablet, SlimeVariant::Blue).net_id, 437);
+        // bestiary-roster: the Hide=true tablet/clone have no roster row.
+        assert!(crate::bestiary::try_entry_for_npc(NpcKind::CultistTablet, SlimeVariant::Blue).is_none());
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::CultistDevote, SlimeVariant::Blue).net_id, 438);
-        assert_eq!(crate::bestiary::entry_for_npc(NpcKind::CultistBossClone, SlimeVariant::Blue).net_id, 440);
+        assert!(crate::bestiary::try_entry_for_npc(NpcKind::CultistBossClone, SlimeVariant::Blue).is_none());
         assert!(Npc::new(NpcKind::CultistTablet, 0.0, 0.0, 1, 0.0).dont_take_damage);
         assert!(!Npc::new(NpcKind::CultistTablet, 0.0, 0.0, 1, 0.0).chaseable);
         assert!(!Npc::new(NpcKind::CultistDevote, 0.0, 0.0, 1, 0.0).chaseable);
@@ -51734,7 +51792,8 @@ mod w4_d40_bigmimiccorruption_bigmimiccrimson_tests {
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::BigMimicCorruption, SlimeVariant::Blue).net_id, 473);
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::BigMimicCrimson, SlimeVariant::Blue).net_id, 474);
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::BigMimicHallow, SlimeVariant::Blue).net_id, 475);
-        assert_eq!(crate::bestiary::entry_for_npc(NpcKind::BigMimicJungle, SlimeVariant::Blue).net_id, 476);
+        // bestiary-roster: 476 (Jungle Mimic) is Hide=true → no roster row.
+        assert!(crate::bestiary::try_entry_for_npc(NpcKind::BigMimicJungle, SlimeVariant::Blue).is_none());
         assert_eq!(crate::bestiary::entry_for_npc(NpcKind::Mothron, SlimeVariant::Blue).net_id, 477);
     }
 }
