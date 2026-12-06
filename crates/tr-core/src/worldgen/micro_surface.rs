@@ -60,7 +60,6 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
         world_is_frozen(world, rng, micro, active);
-        world_is_frozen_finish(world, rng);
     }
     if micro.contains(MicroSeedFlags::NO_INFECTION) {
         no_infection(world, micro);
@@ -76,6 +75,13 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     }
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
         poo_everywhere(world, rng, micro, active);
+    }
+    // `WorldGen.cs:667-670`: `DoWorldIsFrozenFinish` runs at the TAIL of the
+    // dispatch (after noSurface/coat/paint/randomSpawn/rainbow/portalGun),
+    // not immediately after `DoWorldIsFrozen` (A4-18). The port has no
+    // bodies for the between arms, so the tail is the faithful slot.
+    if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
+        world_is_frozen_finish(world, rng);
     }
 }
 

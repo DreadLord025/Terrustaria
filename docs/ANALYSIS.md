@@ -2019,12 +2019,28 @@ the shell, the patch tunnels).
   surface scans (the leaves never cut the sun), while
   `TILE_BLOCK_LIGHT[192]` stays true (the canopies self-shadow, matching the
   vanilla dark interiors).
-- Not ported: the hollow room's furniture (door style 7, chair style 5, the
-  Living Loom, the buried Living Wood Chest вЂ” `TileObjectData`, M1.4-TO), the
-  leaf-pile decorations (tiles 187/185 with `PlaceTile` frame tables), the
-  passage floor platforms (tile 19 style 23) and the tunnel doors' frame
-  data (the door TILE KIND is written so the neighbour veto/count matches).
-  The secret-seed/remix tree-shape arms remain the flag-gated subset.
+- Leaf piles (A4, a-trees-tail): each canopy blob's per-column chain now runs
+  exactly: `Next(30)` for the 187 top pile (`Next(50, 52)` style, only after
+  the walk lands on a leaf floor), then `Next(15)` on the flattened blobs for
+  the bottom 187 (`Next(2)` gate, `Next(47, 50)`) / 185 (`Next(2)` size,
+  `Next(59, 62)` on size 1) piles.
+- The hollow room (`GrowLivingTreePassageRoom`, `:29135-29343`, a-trees-tail)
+  spends the full C# ledger (`Next(2)`, `Next(15,30)`, `Next(5,9)`,
+  `Next(4,6)`, the two chair gates, `Next(3)` for the chest main) and places
+  the style-7 doors, style-5 chairs, the Living Loom and the style-12 chest;
+  the chest's main/loot ride `stock_placed_chest`. The multi-tile frames are
+  the style's first column (no `TileObjectData` chain).
+- Not ported by a-trees-tail: the passage floor platforms (tile 19 style 23)
+  and the tunnel doors' frame data (the door TILE KIND is written so the
+  neighbour veto/count matches). The secret-seed/remix tree-shape arms remain
+  the flag-gated subset.
+- A4-17 (cave-house room dimensions) and A4-19 (the dead `traps.rs` duplicate,
+  kept because the anchor canary pins its `fn pass_traps`) remain open: A4-17
+  needs the full `HouseUtils.CreateRooms`/builder chain (the pass-level origin
+  loop is the A6 candidate model) and A4-19's removal needs an anchor-row
+  re-point. A7-4 (`tileSolid[56]/[225]` worldgen-time toggles) stays a
+  documented deviation: the port's `TILE_SOLID` is a static table and the
+  toggles need a worldgen-scoped solid override.
 - Determinism: the pass draws from the per-pass Knuth `UnifiedRandom` in the
   vanilla draw order; the unit tests replay the width/branch/canopy ledgers.
 

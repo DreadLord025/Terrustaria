@@ -100,9 +100,10 @@ pub fn band_for(y: i32, world_surface: f64, rock_layer: f64, height: i32) -> Ban
     }
 }
 
-/// The family flags at `(x, y)` — the port of `AddBuriedChest`'s
-/// world-state probes (the ±2-tile neighbourhood the C#'s wall/tile reads
-/// cover; moved verbatim from the load-time sweep's `context_at`).
+/// The family flags at the anchor's FLOOR cell `(x, y)` (the C#'s
+/// `(i, num7)` probes) — the port of `AddBuriedChest`'s world-state checks.
+/// `y` is the floor row (`num7`), not the chest's top-left (which is
+/// `num7 - 2`); the ice family reads the exact floor tile (A7-14).
 pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
     let near = |wx: u16| {
         (-2..=2).any(|dx| {
@@ -134,11 +135,18 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
     let dungeon_wall = |wx: u16| crate::scene::is_dungeon_wall(wx);
     ChestCtx {
         jungle: near(60),
-        living_tree: wall_near(244),
+        // `:36134-36150` (flag6): the exact anchor wall `Main.tile[i-1,
+        // num7-1].wall == 244`.
+        living_tree: world
+            .tile(x - 1, y - 1)
+            .is_some_and(|t| t.wall == 244),
         pyramid: wall_near(187) || wall_near(34),
         desert: wall_near(216),
         mahogany: wall_near(63),
-        ice: near(147) || near(161) || near(162) || near(197),
+        // `:36064` (flag2): the exact anchor floor tile.
+        ice: world
+            .tile(x, y)
+            .is_some_and(|t| t.active() && matches!(t.kind, 147 | 161 | 162 | 197)),
         granite: wall_near(164) || wall_near(401),
         idol: wall_near(464) || wall_near(241),
         dungeon: wall_near_where(&dungeon_wall),
@@ -159,6 +167,8 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
 pub struct ChestSiteEvent {
     /// The chest's anchor (left) cell — the placement site's `(i, j)`.
     pub x: i32,
+    /// The FLOOR row `num7` the C# thresholds compare (A7-9); the chest's
+    /// top-left is two rows above.
     pub y: i32,
     /// `chestStyle` — the C#'s per-site argument (the jungle shrines' 10,
     /// the pyramid's 1, the hell houses' 12, the sky houses' 13/2, the
@@ -270,12 +280,16 @@ pub(crate) fn stock_placed_chest(
     let Some(hook) = hook else {
         return;
     };
-    let ctx = context_at(world, x, y);
-    let hell = y > world.height - 205;
-    let band = band_for(y, world.world_surface, world.rock_layer, world.height);
+    // A7-9: every C# threshold (`:36222`/`:36803`/`:37162`, the hell gate,
+    // the lava-line gate, the desert hive-depth test) compares the FLOOR row
+    // `num7`; `y` here is the chest's top-left, two rows above it.
+    let floor_y = y + 2;
+    let ctx = context_at(world, x + 1, floor_y);
+    let hell = floor_y > world.height - 205;
+    let band = band_for(floor_y, world.world_surface, world.rock_layer, world.height);
     let ev = ChestSiteEvent {
         x,
-        y,
+        y: floor_y,
         chest_style,
         chest_tile_type,
         main_item,

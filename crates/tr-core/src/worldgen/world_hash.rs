@@ -1920,6 +1920,16 @@ mod tests {
     // short-circuit chain; fixed `left/right` feed the roots/hollow/passage.
     // Re-measured (a == b): SEED42_512 3042787596 -> 4053511048,
     // DEFAULT_WORLD 428517880 -> 4008940021.
+    // a-trees-tail (2026-12-06, code-only): the living-tree leaf piles
+    // (`Next(30)` per canopy column + the 187/185 next(15) bottom chain), the
+    // `GrowLivingTreePassageRoom` furniture/chest ledger, the gem-cave
+    // remix/tenth arms and the chest-stock floor-band/ice/style-16 fixes
+    // move DEFAULT_WORLD again. The coding-only rule forbids running the
+    // generator, so the numeric re-pin is DEFERRED TO THE GATE; the constants
+    // below are intentionally STALE. SEED42_512 is expected to stay (its
+    // inverted beach anchors grow no living tree; the chest-stock probe is
+    // `None` on the `generate` path). Old -> gate-measured:
+    // SEED42_512 4050308930 -> (measure), DEFAULT_WORLD 3149357656 -> (measure).
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

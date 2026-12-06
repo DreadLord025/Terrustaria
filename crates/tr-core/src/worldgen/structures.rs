@@ -2356,7 +2356,8 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) -> b
             let Some(t) = world.tile(l, m) else {
                 continue;
             };
-            if world.wires.get(l, m, crate::wiring::WireColor::Red) {
+            // `WorldGen.cs:35496`: `Main.tile[l, m].wire()` — any colour.
+            if world.wires.any(l, m) {
                 return false;
             }
             if td::SET_BASIC_CHEST.has(t.kind) {
@@ -4282,7 +4283,7 @@ fn pile_floor(world: &World, x: i32, y: i32) -> bool {
 /// `WorldGen.PlaceSmallPile` (`WorldGen.cs:46815-46873`) under the Piles
 /// window — the seat reads [`pile_floor`], the 185 boulder veto
 /// (`InvalidTileForPilesOrSpeleothems`) is inert during worldgen (D20).
-fn place_small_pile_window(
+pub(crate) fn place_small_pile_window(
     world: &mut World,
     x: i32,
     y: i32,
