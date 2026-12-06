@@ -130,6 +130,25 @@ pub(crate) struct PlayerAssets {
     pub(crate) acc_shoe: [Option<BgTex>; 31],
     pub(crate) acc_balloon: [Option<BgTex>; 20],
     pub(crate) acc_front: [Option<BgTex>; 18],
+    /// W5-player-visual — the `UseNormalLayers` extra sheets
+    /// (`PlayerDrawLayers.cs:222-2601`, `:2912-4091`).
+    pub(crate) eyelid: Option<BgTex>,
+    pub(crate) long_coat: [Option<BgTex>; 9],
+    pub(crate) flying_carpet: Option<BgTex>,
+    pub(crate) portable_stool: Option<BgTex>,
+    pub(crate) electrified: Option<BgTex>,
+    pub(crate) forbidden_ring: Option<BgTex>,
+    pub(crate) forbidden_glow: Option<BgTex>,
+    pub(crate) safeman_sun: Option<BgTex>,
+    pub(crate) webbed_back: Option<BgTex>,
+    pub(crate) webbed_front: Option<BgTex>,
+    pub(crate) magilum: Option<BgTex>,
+    pub(crate) pulley: Option<BgTex>,
+    pub(crate) solar_shields: [Option<BgTex>; 3],
+    pub(crate) frozen: Option<BgTex>,
+    pub(crate) ice_barrier: Option<BgTex>,
+    pub(crate) eyebrella_cloud: Option<BgTex>,
+    pub(crate) gems: [Option<BgTex>; 7],
 }
 
 impl Default for PlayerAssets {
@@ -175,6 +194,23 @@ impl Default for PlayerAssets {
             acc_shoe: [None; 31],
             acc_balloon: [None; 20],
             acc_front: [None; 18],
+            eyelid: None,
+            long_coat: [None; 9],
+            flying_carpet: None,
+            portable_stool: None,
+            electrified: None,
+            forbidden_ring: None,
+            forbidden_glow: None,
+            safeman_sun: None,
+            webbed_back: None,
+            webbed_front: None,
+            magilum: None,
+            pulley: None,
+            solar_shields: [None; 3],
+            frozen: None,
+            ice_barrier: None,
+            eyebrella_cloud: None,
+            gems: [None; 7],
         }
     }
 }
@@ -332,6 +368,26 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         acc_shoe: acc_sheets::<31>(atlas, "Acc_Shoes"),
         acc_balloon: acc_sheets::<20>(atlas, "Acc_Balloon"),
         acc_front: acc_sheets::<18>(atlas, "Acc_Front"),
+        // W5-player-visual — the `UseNormalLayers` extra sheets. Each resolves
+        // by the C# `TextureAssets.*` file (`AssetInitializer.cs:255-311`,
+        // `:403`, `:455-458`); a missing file stays `None` and skips its layer.
+        eyelid: sky_tex(atlas, "Player_0_15", None),
+        long_coat: std::array::from_fn(|v| sky_tex(atlas, &format!("Player_{v}_14"), None)),
+        flying_carpet: sky_tex(atlas, "FlyingCarpet", None),
+        portable_stool: sky_tex(atlas, "Extra_102", None),
+        electrified: sky_tex(atlas, "Glow_25", None),
+        forbidden_ring: sky_tex(atlas, "Extra_74", None),
+        forbidden_glow: sky_tex(atlas, "Glow_217", None),
+        safeman_sun: sky_tex(atlas, "Extra_152", None),
+        webbed_back: sky_tex(atlas, "Extra_32", None),
+        webbed_front: sky_tex(atlas, "Extra_31", None),
+        magilum: sky_tex(atlas, "Glow_310", None),
+        pulley: sky_tex(atlas, "PlayerPulley", None),
+        solar_shields: std::array::from_fn(|i| sky_tex(atlas, &format!("Extra_{}", 61 + i), None)),
+        frozen: sky_tex(atlas, "Frozen", None),
+        ice_barrier: sky_tex(atlas, "IceBarrier", None),
+        eyebrella_cloud: sky_tex(atlas, "Projectile_238", None),
+        gems: std::array::from_fn(|i| sky_tex(atlas, &format!("Gem_{i}"), None)),
     }
 }
 
@@ -4126,8 +4182,6 @@ pub(crate) fn player_draw_layers(
     style: &LightStyle,
     anim_time: f32,
 ) -> Vec<LayerSprite> {
-    let (cx, _cy) = player.center();
-    let tx = (cx / TILE_PX) as i32;
     // F6-24: body/armour tint = `Lighting.GetColorClamped` (no ×1.2); hair and
     // the held item use `GetColor` (with `GlobalBrightness`, `Lighting.cs:109-
     // 115`). F6-8: the three vertical samples are taken below.
@@ -4186,18 +4240,19 @@ pub(crate) fn player_draw_layers(
     } else {
         (0.0, 0.0, 0.0)
     };
-    // F6-8 — `PlayerDrawSet.cs:441-453`: the head/body/feet lighting samples
-    // at `Position.Y + height*(0.25/0.5/0.75)`. `Position` is the body
-    // top-left (the state origin below).
-    let base_y = player.y - 10.0
-        + player.gfx_off_y
-        + seat_pos_offset[1]
-        + sleep_pos_offset[1]
-        + mount_boost
+    // F-2 — `PlayerDrawSet.cs:441-453`: the light samples are taken at
+    // `Position.Y + Size.Y * (0.25/0.5/0.75)`. `Position` is the hitbox
+    // top-left after the mount/sit/sleep/gfx offsets and the
+    // `Position.Y -= HeightOffsetVisual`; it is NOT the sprite-box top
+    // (`Position.Y - 10`) and `Size.Y` is `42 + heightBoost` (so the sample
+    // moves by `boost/2`, not the whole boost).
+    let position_x = player.x + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x;
+    let position_y = player.y + player.gfx_off_y + seat_pos_offset[1] + sleep_pos_offset[1]
         - mount_player_offset;
-    let ty_body = ((base_y + 42.0 * 0.5) / TILE_PX as f32) as i32;
-    let ty_head = ((base_y + 42.0 * 0.25) / TILE_PX as f32) as i32;
-    let ty_legs = ((base_y + 42.0 * 0.75) / TILE_PX as f32) as i32;
+    let player_height = 42.0 + mount_boost;
+    let tx = ((position_x + player.width * 0.5) / TILE_PX as f32) as i32;
+    let (ty_head, ty_body, ty_legs) =
+        super::player_layers::player_light_tiles(position_y, player_height, TILE_PX as f32);
     let light_c = style.shade_plain(light.get(tx, ty_body), tx, ty_body, anim_time);
     let light_bright = style.shade(light.get(tx, ty_body), tx, ty_body, anim_time);
     let light_head = style.shade_plain(light.get(tx, ty_head), tx, ty_head, anim_time);
@@ -4402,6 +4457,39 @@ pub(crate) fn player_draw_layers(
         // (the draw pass's `anim_time % 3600` convention).
         global_time: anim_time % 3600.0,
         cart_mounted: player.cart_mounted,
+        // F-1 — `Player.ShouldNotDraw` (`Player.cs:4006-4015`): an invisible
+        // player with `itemAnimation == 0` draws nothing (shadow 1 = alpha 0).
+        shadow: super::player_layers::draw_shadow_for(player.invis, swing),
+        misc_counter: player.misc_counter,
+        velocity_y: player.vy,
+        carpet_frame: player.carpet_frame,
+        portable_stool: player.portable_stool_in_use,
+        set_forbidden: player.set_forbidden,
+        forbidden_cooldown_locked: false,
+        electrified: player.electrified,
+        webbed: player.webbed,
+        shimmering: player.shimmering,
+        ice_barrier: player.ice_barrier,
+        ice_barrier_frame: player.ice_barrier_frame,
+        eyebrella_cloud: player.eyebrella_cloud,
+        pulley: player.pulley,
+        pulley_dir: player.pulley_dir,
+        pulley_frame: player.pulley_frame,
+        solar_shields: player.solar_shields,
+        solar_shield_pos: player.solar_shield_pos,
+        face_mask: acc.face_mask,
+        c_face_mask: acc.c_face_mask,
+        coat: acc.coat,
+        c_coat: acc.c_coat,
+        c_shield: acc.c_shield,
+        skin_variant: player.skin_variant as i32,
+        owned_large_gems: player.owned_large_gems,
+        first_fractal_after_image: player.first_fractal_after_image,
+        first_fractal_after_image_opacity: player.first_fractal_after_image_opacity,
+        eye_frame: player.eye_frame,
+        body_rotation: 0.0,
+        position: [position_x, position_y],
+        player_size: [player.width, player_height],
     };
     let mut layers = assemble_layers(&state, assets);
     // `DrawPlayer_TransformDrawData` (`PlayerDrawLayers.cs:4092-4119`): the

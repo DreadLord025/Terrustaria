@@ -2022,6 +2022,132 @@ pub fn front_dont_draw_if_scarf_or_cape(slot: i16) -> bool {
     slot == 13
 }
 
+/// `ArmorIDs.Front.Sets.DrawsInNeckLayerRegardlessOfPlayerFrame`
+/// (`ArmorIDs.cs:1918`): front slot 13 (`DrawPlayerSet.cs:1797-1800`).
+pub fn front_draws_in_neck_layer_always(slot: i16) -> bool {
+    slot == 13
+}
+
+/// `ArmorIDs.Front.Sets.DrawsInNeckLayer` (`ArmorIDs.cs:1917`) at body row 5
+/// (`PlayerDrawSet.cs:1801-1803`): front slot 6.
+pub fn front_draws_in_neck_layer_row5(slot: i16) -> bool {
+    slot == 6
+}
+
+/// `ArmorIDs.Head.Sets.FrontToBackID` (`ArmorIDs.cs:35`):
+/// `CreateIntSet(-1, 242,246, 243,247, 244,248, 245,249, 133,252, 224,253)`.
+/// Returns the back-head armour slot for the six two-layer helmets, or −1.
+pub fn head_front_to_back(slot: i16) -> i16 {
+    match slot {
+        242 => 246,
+        243 => 247,
+        244 => 248,
+        245 => 249,
+        133 => 252,
+        224 => 253,
+        _ => -1,
+    }
+}
+
+/// `PlayerDrawLayers.GetMatchingBodyExtension` (`PlayerDrawLayers.cs:1799-1875`):
+/// the `ArmorLegs` slot whose long-coat extension matches the body armour
+/// (`DrawPlayer_16_ArmorLongCoat`). `male` selects the gendered pairs.
+pub fn matching_body_extension(body: i16, male: bool) -> i16 {
+    match body {
+        200 => 149,
+        202 => 151,
+        201 => 150,
+        209 => 160,
+        207 => 161,
+        198 => 162,
+        182 => 163,
+        168 => 164,
+        73 => 170,
+        52 => {
+            if male {
+                171
+            } else {
+                172
+            }
+        }
+        187 => 173,
+        205 => 174,
+        53 => {
+            if male {
+                175
+            } else {
+                176
+            }
+        }
+        210 => {
+            if male {
+                178
+            } else {
+                177
+            }
+        }
+        211 => {
+            if male {
+                182
+            } else {
+                181
+            }
+        }
+        218 => 195,
+        222 => {
+            if male {
+                201
+            } else {
+                200
+            }
+        }
+        225 => 206,
+        236 => 221,
+        237 => 223,
+        89 => 186,
+        81 => 169,
+        251 => 238,
+        _ => -1,
+    }
+}
+
+/// `PlayerDrawLayers.GetMatchingBodyExtensionBack` (`:1789-1797`): the
+/// carried coat 251 draws the `ArmorLegs[239]` back coat.
+pub fn matching_body_extension_back(coat: i16) -> i16 {
+    if coat == 251 {
+        239
+    } else {
+        -1
+    }
+}
+
+/// `ArmorIDs.Legs.Sets.DoesNotSupportSittingDraw` (`ArmorIDs.cs:1154`): slot 195.
+pub fn does_not_support_sitting_draw(legs: i16) -> bool {
+    legs == 195
+}
+
+/// `ArmorIDs.Head.Sets.DrawFaceMaskUnderHeadLayer` (`ArmorIDs.cs:38`).
+const DRAW_FACE_MASK_UNDER_HEAD: [i16; 22] = [
+    26, 51, 289, 81, 92, 106, 291, 10, 12, 178, 198, 267, 279, 160, 52, 53, 71, 55, 166, 167, 278, 203,
+];
+
+/// `ArmorIDs.Head.Sets.DrawFaceMaskUnderHeadLayer[head]`.
+pub fn draw_face_mask_under_head(head: i16) -> bool {
+    DRAW_FACE_MASK_UNDER_HEAD.contains(&head)
+}
+
+/// `ArmorIDs.Head.Sets.PreventFaceMaskDraw` (`ArmorIDs.cs:40`).
+const PREVENT_FACE_MASK_DRAW: [i16; 48] = [
+    27, 20, 107, 108, 127, 162, 168, 118, 123, 164, 155, 150, 137, 186, 125, 136, 153, 154, 169, 148,
+    165, 151, 173, 146, 147, 175, 193, 271, 268, 260, 221, 236, 208, 209, 207, 187, 192, 188, 276,
+    270, 58, 77, 142, 152, 241, 210, 22, 196,
+];
+
+/// `ArmorIDs.Head.Sets.PreventFaceMaskDraw[head]`.
+pub fn prevent_face_mask_draw(head: i16) -> bool {
+    PREVENT_FACE_MASK_DRAW.contains(&head)
+}
+
 /// `ItemID.Sets.ItemIconPulse` (`ItemID.cs:1319`): the held-item glow's
 /// `Main.essScale` pulse in `ItemSlot.GetItemLight` (`ItemSlot.cs:3782-3790`).
 pub const ITEM_ICON_PULSE: [u16; 12] = [

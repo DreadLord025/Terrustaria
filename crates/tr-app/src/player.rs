@@ -2625,6 +2625,16 @@ pub struct Player {
     /// face-head layer (`ArmorIDs.cs:2359`), −1 = none. `:16909-16912` hides
     /// the hair under any head armor while it is set.
     pub face_head: i16,
+    /// `Player.faceMask` (`Player.cs:1692`): the face slot that draws in the
+    /// face-mask layer (`ArmorIDs.cs:2357`), −1 = none. The head layer draws it
+    /// under `DrawFaceMaskUnderHeadLayer` heads, the face-acc layer for the
+    /// `PreventFaceMaskDraw` heads (`PlayerDrawLayers.cs:2069-2084`,
+    /// `:2731-2750`).
+    pub face_mask: i16,
+    /// `Player.coat` (`Player.cs:1670`): the carried-coat armour slot, −1
+    /// unless item 5587 is visible (`UpdateVisibleAccessory` `:36997-37000`).
+    /// `DrawPlayer_13_ArmorBackCoat`/`16_ArmorLongCoat` read it.
+    pub coat: i16,
     /// `Player.cNeck` (`Player.cs:2938`): the neck layer's dye shader —
     /// `UpdateItemDye`'s `neckSlot` arm (`:9683-9686`) stamps the slot's
     /// dye; the port derives it beside `neck` (the hidden functional
@@ -2815,6 +2825,12 @@ pub struct Player {
     /// (`:18505`) and the set flag (`:25620` region).
     pub solar_counter: i32,
     pub solar_shields: i32,
+    /// `Player.solarShieldPos`/`solarShieldVel` (`Player.cs:914-915`): the
+    /// eased orbit the Solar Flare shields ride (`ApplySetBonus_Solar`
+    /// `:16403-16428`). The draw layer reads `solarShieldPos[0]`
+    /// (`DrawPlayer_26_SolarShield`, `PlayerDrawLayers.cs:3030-3037`).
+    pub solar_shield_pos: [[f32; 2]; 3],
+    pub solar_shield_vel: [[f32; 2]; 3],
     /// `Player.pStone` (`Player.cs:2404`): the Philosopher's Stone family —
     /// 535 (`:15574-15577`), Charm of Myths 860 (`:15150-15153`), Catalyst
     /// Band 6185 (`:14615-14620`). `ResetEffects` clears (`:18720`), the
@@ -4244,6 +4260,25 @@ pub struct Player {
     /// tick (the barrier keeps its phase across ticks).
     pub ice_barrier_frame_counter: i32,
     pub ice_barrier_frame: i32,
+    /// `Player.portableStoolInfo.IsInUse`/`VisualYOffset` (`Player.cs:3245-3248`,
+    /// the Portable Stool's visual offset). The stool movement is unported;
+    /// the fields default off so `DrawPlayer_03_PortableStool`
+    /// (`PlayerDrawLayers.cs:238-249`) stays gated exactly like the C#.
+    pub portable_stool_in_use: bool,
+    /// `Player.ownedLargeGems` (`Player.cs:906`): the 7-bit CTG gem mask.
+    /// `DrawPlayer_36_CTG` (`PlayerDrawLayers.cs:3928-4005`) draws the orbit;
+    /// no port producer yet, so the layer gates on 0.
+    pub owned_large_gems: u8,
+    /// `Player.isFirstFractalAfterImage`/`firstFractalAfterImageOpacity`
+    /// (`Player.cs`): the First Fractal's whole-set alpha post-pass
+    /// (`DrawPlayer_MakeIntoFirstFractalAfterImage`, `:4151-4170`). No port
+    /// producer yet, so the post-pass is a no-op until the sim sets it.
+    pub first_fractal_after_image: bool,
+    pub first_fractal_after_image_opacity: f32,
+    /// `Player.eyeHelper.EyeFrameToShow` (`PlayerDrawLayers.cs:2583`): the
+    /// 0..2 eyelid frame. The port has no blink timer yet; 0 (open) keeps the
+    /// `Players[skinVar, 15]` eyelid strip on its resting frame.
+    pub eye_frame: i32,
     /// The `UpdateBuffs` frame's persistent fields (`oldLuckPotion`
     /// `Player.cs:1136`, `lavaOpacity` `:1534` `= 1f`) — neither is cleared by
     /// `ResetEffects`; `buff_effects_frame.rs` owns the ladder.
@@ -5562,6 +5597,8 @@ impl Player {
             neck: -1,
             face: -1,
             face_head: -1,
+            face_mask: -1,
+            coat: -1,
             c_neck: 0,
             frame_inputs: FrameInputs::default(),
             melee_npc_hit_cooldown: std::collections::HashMap::new(),
@@ -5688,6 +5725,8 @@ impl Player {
             last_portal_color_index: 0,
             solar_counter: 0,
             solar_shields: 0,
+            solar_shield_pos: [[0.0; 2]; 3],
+            solar_shield_vel: [[0.0; 2]; 3],
             p_stone: false,
             p_stone_prev: false,
             mana_max_base: 20,
@@ -5995,6 +6034,11 @@ impl Player {
             ice_barrier: false,
             ice_barrier_frame_counter: 0,
             ice_barrier_frame: 0,
+            portable_stool_in_use: false,
+            owned_large_gems: 0,
+            first_fractal_after_image: false,
+            first_fractal_after_image_opacity: 1.0,
+            eye_frame: 0,
             frame_state: crate::buff_effects_frame::FrameState::default(),
             soul_drain: 0,
             inferno_counter: 0,
@@ -12331,15 +12375,21 @@ impl Player {
     fn update_visible_face_accessory(&mut self) {
         let mut face = -1i16;
         let mut face_head = -1i16;
-        let mut pick = |kind: u16, face: &mut i16, face_head: &mut i16| {
+        let mut face_mask = -1i16;
+        let mut coat = -1i16;
+        let mut pick = |kind: u16, face: &mut i16, face_head: &mut i16, face_mask: &mut i16, coat: &mut i16| {
+            // `UpdateVisibleAccessory` `:36997-37000`: item 5587 arms the coat.
+            if kind == 5587 {
+                *coat = 251;
+            }
             let slot = crate::id_tables::item_face_slot(kind);
             if slot > 0 {
                 match crate::id_tables::face_slot_layer(slot) {
                     crate::id_tables::FaceSlotLayer::FaceHead => *face_head = slot as i16,
+                    crate::id_tables::FaceSlotLayer::FaceMask => *face_mask = slot as i16,
                     crate::id_tables::FaceSlotLayer::Face => *face = slot as i16,
-                    // `faceMask`/`faceFlower` have no ported draw consumer and
-                    // are not part of `GetHairSettings`.
-                    _ => {}
+                    // `faceFlower` is not modelled.
+                    crate::id_tables::FaceSlotLayer::FaceFlower => {}
                 }
             }
         };
@@ -12350,16 +12400,30 @@ impl Player {
             if self.hide_visible_accessory[i] {
                 continue;
             }
-            pick(self.equipped[i], &mut face, &mut face_head);
+            pick(
+                self.equipped[i],
+                &mut face,
+                &mut face_head,
+                &mut face_mask,
+                &mut coat,
+            );
         }
         for j in 13..20 {
             if !self.is_item_slot_unlocked_and_usable(j) {
                 continue;
             }
-            pick(self.equipped[j], &mut face, &mut face_head);
+            pick(
+                self.equipped[j],
+                &mut face,
+                &mut face_head,
+                &mut face_mask,
+                &mut coat,
+            );
         }
         self.face = face;
         self.face_head = face_head;
+        self.face_mask = face_mask;
+        self.coat = coat;
     }
 
     /// One fixed 60 Hz step.
@@ -13479,6 +13543,8 @@ impl Player {
         self.neck = -1;
         self.face = -1;
         self.face_head = -1;
+        self.face_mask = -1;
+        self.coat = -1;
         self.c_neck = 0;
         // W4-d115 — `ResetEffects`' `onHitDodge = false` (`Player.cs:18443`):
         // the Hallowed set rows re-arm it in `apply_armor_set_bonuses`.
@@ -19694,8 +19760,8 @@ impl Player {
     /// 16389): the Solar Flare shield-charge machine. `setSolar` grants from
     /// the armor-set row; the 180-tick counter charges a shield (buff
     /// 170+shields, 5 ticks) and queues the 16-dust gain burst. The shield
-    /// POSITION orbit (`:16403-16428`) is a draw seam (no rand); the dashType
-    /// grant (`:16434-16438`) rides the live shields.
+    /// position orbit (`:16403-16428`) is integrated here; the dashType grant
+    /// (`:16434-16438`) rides the live shields.
     pub(crate) fn apply_set_bonus_solar(&mut self) {
         self.endurance += 0.12;
         self.set_solar = true;
@@ -19722,6 +19788,39 @@ impl Player {
                 self.solar_counter = 0;
             } else {
                 self.solar_counter = num;
+            }
+        }
+        // `:16403-16428` — the eased shield orbit. The port keeps it on the
+        // live `Player` (the draw seam `DrawPlayer_26_SolarShield` reads
+        // `solarShieldPos[0]`); `miscCounter` drives the target ring.
+        for k in (self.solar_shields.max(0) as usize)..3 {
+            self.solar_shield_pos[k] = [0.0, 0.0];
+        }
+        if self.solar_shields > 0 {
+            let tau = std::f32::consts::TAU;
+            let t = self.misc_counter as f32 / 100.0 * tau;
+            let count = self.solar_shields as f32;
+            let mount_type = if self.mount.is_active() {
+                self.mount.data().map_or(-1, |d| d.id)
+            } else {
+                -1
+            };
+            for l in 0..self.solar_shields as usize {
+                self.solar_shield_pos[l][0] += self.solar_shield_vel[l][0];
+                self.solar_shield_pos[l][1] += self.solar_shield_vel[l][1];
+                let ang = t + l as f32 * tau / count;
+                let mut vector = [ang.cos() * 6.0, ang.sin() * 6.0];
+                vector[0] = self.facing as f32 * 20.0;
+                match mount_type {
+                    52 => vector[0] = self.facing as f32 * 50.0,
+                    54 => vector[0] = self.facing as f32 * 54.0,
+                    56 | 61 => vector[0] = self.facing as f32 * 40.0,
+                    _ => {}
+                }
+                self.solar_shield_vel[l][0] =
+                    (vector[0] - self.solar_shield_pos[l][0]) * 0.2;
+                self.solar_shield_vel[l][1] =
+                    (vector[1] - self.solar_shield_pos[l][1]) * 0.2;
             }
         }
         // `:16434-16438` — the dash grant (solarDashing/dashDelay are the

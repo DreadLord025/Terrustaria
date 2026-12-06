@@ -3852,3 +3852,4 @@ crates/tr-app/src/net.rs|DecompressTileBlock_Inner|w6-net-audio - the 10 chest/s
 crates/tr-app/src/chat.rs|pub fn outgoing_command|w6-net-audio - the client sends the ChatCommand id (Say/Party/Roll/...)
 crates/tr-app/src/app/netmodules.rs|"Say" | "" =>|w6-net-audio - the host dispatches chat by command id, bare text + author
 crates/tr-app/src/app/netmodules.rs|<{name}>|w6-net-audio - the client prepends the author name tag (ChatHelper.cs:88)
+crates/tr-app/src/render/player_layers.rs|fn draw_shadow_for|W5-player-visual - F-1 invis draw gate (ShouldNotDraw => shadow 1), F-2 light samples at Position + Size*(.25/.5/.75), and the ~25 UseNormalLayers additions (carpet/stool, debuff/aura, back-head, coats, magilum, pulley, solar shield, frozen/webbed/ice/CTG, Eyebrella, eyelid, front-acc halves)
