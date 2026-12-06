@@ -391,20 +391,17 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
         // writes no maxStack, `Item.cs:33214-33226` → `:49017`) and carries
         // no prefix (the Item-variant QuickSpawnItem - no `Prefix(-1)`
         // roll); the overflow drop's `RequestNewItem` keeps prefix 0.
-        let slot = crate::item::slot_for_pickup(&mut app.inventory, 3750, 0);
-        match slot {
-            Some(s) => app.inventory[s].count += 1,
-            None => {
-                if let Some(p) = app.player.as_ref() {
-                    let (cx, cy) = p.center();
-                    crate::world_sim::items::spawn_item_drop_px(
-                        &mut app.items,
-                        app.rngs.global(),
-                        3750,
-                        1,
-                        Vec2::new(cx, cy),
-                    );
-                }
+        let pending = app.fill_pickup(3750, 0, 1);
+        if pending > 0 {
+            if let Some(p) = app.player.as_ref() {
+                let (cx, cy) = p.center();
+                crate::world_sim::items::spawn_item_drop_px(
+                    &mut app.items,
+                    app.rngs.global(),
+                    3750,
+                    pending,
+                    Vec2::new(cx, cy),
+                );
             }
         }
         let n = app.rngs.global().next_range(1, 4);
@@ -584,20 +581,7 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
     if app.npcs[i].next_dialogue {
         app.world_events.free_cake = false;
         app.npcs[i].next_dialogue = false;
-        let max_stack = crate::registry::max_stack(3750);
-        let mut pending = 1u32;
-        while pending > 0 {
-            let Some(slot) = crate::item::slot_for_pickup(&mut app.inventory, 3750, 0) else {
-                break;
-            };
-            let room = max_stack.saturating_sub(app.inventory[slot].count);
-            if room == 0 {
-                break;
-            }
-            let take = pending.min(room);
-            app.inventory[slot].count += take;
-            pending -= take;
-        }
+        let pending = app.fill_pickup(3750, 0, 1);
         if pending > 0 {
             if let Some(p) = app.player.as_ref() {
                 let (cx, cy) = p.center();

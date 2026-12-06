@@ -3884,6 +3884,19 @@ impl App {
         crate::hair_window::cancel(self, false);
     }
 
+    /// `Player.GetItem`'s grid/coin/ammo portion over the port's split carry
+    /// storage (G1-7): fills what fits and returns the leftover to drop.
+    pub(crate) fn fill_pickup(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
+        crate::item::fill_pickup(
+            &mut self.inventory,
+            &mut self.equip.coins,
+            &mut self.equip.ammo,
+            kind,
+            prefix,
+            count,
+        )
+    }
+
     /// `Player.dropItemCheck`'s reforge arm (`Player.cs:5123-5127`): with the
     /// menu closed, `GetOrDropItem(Main.reforgeItem, ReturnItemFromSlot)`
     /// returns the slot item to the inventory (the pickup stack first) and
@@ -3894,15 +3907,12 @@ impl App {
     /// the inventory-close chain (`Main.cs:45676-45683`).
     pub(crate) fn return_reforge_slot(&mut self) {
         if self.reforge_slot.count > 0 {
-            if let Some(i) = crate::item::slot_for_pickup(
-                &mut self.inventory,
-                self.reforge_slot.kind,
-                self.reforge_slot.prefix,
-            ) {
-                self.inventory[i].count = (self.inventory[i].count + self.reforge_slot.count)
-                    .min(crate::registry::max_stack(self.reforge_slot.kind));
-                self.reforge_slot = EMPTY_SLOT;
-            } else {
+            let it = self.reforge_slot;
+            // G1-7: `GetItem` over the grid/coin/ammo rows; only the
+            // leftover goes to the world (the C# `GetOrDropItem` shape).
+            let pending = self.fill_pickup(it.kind, it.prefix, it.count);
+            self.reforge_slot = EMPTY_SLOT;
+            if pending > 0 {
                 // The velocity/phase triplet rides the port's pinned ItemDrop
                 // model on the bare-`Main.rand` stand-in (the close runs from
                 // the click/talk handlers outside every swap, S1-A-11 §4 —
@@ -3916,17 +3926,7 @@ impl App {
                 let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
                 let vy = -1.5 - rng.next_float();
                 let phase = rng.next_float() * std::f32::consts::TAU;
-                self.items.push(ItemDrop::new(
-                    self.reforge_slot.kind,
-                    self.reforge_slot.count,
-                    self.reforge_slot.prefix,
-                    cx,
-                    cy,
-                    vx,
-                    vy,
-                    phase,
-                ));
-                self.reforge_slot = EMPTY_SLOT;
+                self.items.push(ItemDrop::new(it.kind, pending, it.prefix, cx, cy, vx, vy, phase));
             }
         }
     }

@@ -546,22 +546,7 @@ pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
     // convention, `world_sim/items.rs`'s pickup chime).
     if app.mouse_item.count > 0 {
         let it = app.mouse_item;
-        let max_stack = crate::registry::max_stack(it.kind);
-        let mut pending = it.count;
-        while pending > 0 {
-            let Some(slot) =
-                crate::item::slot_for_pickup(&mut app.inventory, it.kind, it.prefix)
-            else {
-                break;
-            };
-            let room = max_stack.saturating_sub(app.inventory[slot].count);
-            if room == 0 {
-                break;
-            }
-            let take = pending.min(room);
-            app.inventory[slot].count += take;
-            pending -= take;
-        }
+        let pending = app.fill_pickup(it.kind, it.prefix, it.count);
         if it.count > pending {
             app.audio.play_pickup_sound(
                 crate::registry::is_coin(it.kind),

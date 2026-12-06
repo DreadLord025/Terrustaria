@@ -998,7 +998,16 @@ pub fn draw(
             for m in 0..crate::inv::MISC {
                 let y = misc_row_y(base_y, m);
                 if l == 0 {
-                    slot::draw_slot(
+                    let dim_fade = player.map_or(1.0, |p| {
+                        slot::get_dim_item_fade(
+                            MISC_CONTEXT[m],
+                            m as i32,
+                            mouse_item,
+                            p,
+                            &equip.armor,
+                        )
+                    });
+                    slot::draw_slot_dimmed(
                         r,
                         lookups,
                         &equip.misc_equips[m],
@@ -1014,6 +1023,7 @@ pub fn draw(
                         m as i32,
                         mouse_air,
                         mouse_is_dye,
+                        dim_fade,
                     );
                     if hit.hovered.is_none() && hit_test(mouse, x, y, INVENTORY_SCALE, cell) {
                         hit.hovered = Some(HoverRef::MiscEquip(m));

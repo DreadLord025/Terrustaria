@@ -477,6 +477,10 @@ pub(crate) fn draw_tiles(
     zoom: f32,
     screen: Vec2,
     params: &LightParams,
+    // `Main.essScale` (`ItemSlot.GetItemWorldLight`/`GetItemLight` pulse arms,
+    // `ItemSlot.cs:3782-3799`): read by the world-drop draw (G1-5), NOT part
+    // of the light cache key (it changes every frame).
+    ess_scale: f32,
     light: &mut LightMap,
     scratch: &mut DrawScratch,
     style: &LightStyle,
@@ -2790,7 +2794,16 @@ pub(crate) fn draw_tiles(
         // W4-g15 lane 5 — the mana-crystal pulse reads `Main.mouseTextColor`
         // (`Main.cs:38724-38725`); it rides `params` (the same value the
         // torch/lava light pulses read, already in the G6 `light_params`).
-        stats.items += it.draw(r, lookups, light, style, anim_time, params.mouse_text_color);
+        stats.items += it.draw(
+            r,
+            lookups,
+            light,
+            style,
+            anim_time,
+            params.mouse_text_color,
+            ess_scale,
+            params.disco,
+        );
     }
     // `Main.DrawLiquid(bg: false, ...)` runs after entities: the foreground water
     // layer tints everything that stands in it. S1-G-13 consumers: the

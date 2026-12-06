@@ -15,7 +15,6 @@
 
 use crate::app::App;
 use crate::assets::Lookups;
-use crate::item::ItemSlot;
 use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
 use tr_core::TILE_PX;
@@ -854,22 +853,8 @@ pub fn end_drag(app: &mut App) -> bool {
 // ---- The actions (the semantics are frozen: they predate this work) ----
 
 fn give_item(app: &mut App, item: u16, count: u32) -> bool {
-    let idx = match crate::item::slot_for_pickup(&mut app.inventory, item, 0) {
-        Some(i) => i,
-        None => return false,
-    };
-    let sl = &mut app.inventory[idx];
-    if sl.kind == item && sl.count > 0 {
-        sl.count += count;
-    } else {
-        *sl = ItemSlot {
-            kind: item,
-            name: crate::itemdata::ITEMS[item as usize].name,
-            count,
-            prefix: 0,
-        };
-    }
-    true
+    // G1-7: the full grid/coin/ammo fill; a full carry grid refuses the grant.
+    app.fill_pickup(item, 0, count) == 0
 }
 
 fn spawn_npc(app: &mut App, kind: NpcKind) {
