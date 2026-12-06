@@ -3676,3 +3676,11 @@ crates/tr-app/src/projectile_frost_shots.rs|d3_1_the_ornament_death_burst_spawns
 crates/tr-app/src/projectile.rs|fn ai001_cultist_fireball|W5-P1B-P0 - the Cultist 467/468 homing AI_001 hook (:54175-54318)
 crates/tr-app/src/projectile.rs|fn ai001_slime_shot|W5-P1B-P0 - the 605/920/921/926 AI_001 fade/frame/latch hook (:55052-55108)
 crates/tr-app/src/projectile/data.rs|CULTIST_BOSS_FIRE_BALL: u16|W5-P1B-P0 - rows for 467/468/605/920/921/926 (Projectile.cs:5362-5381/:6521-6528/:8727-8780)
+crates/tr-app/src/world_sim/player.rs|p.can_use_item_past_no_items(&app.world, false)|F7-2 - QuickGrapple's noItems/flag3 gate (Player.cs:6325-6333): a Cursed/noItems player cannot fire a quick-grapple unless a dismounts-on-item-use mount widens flag3
+crates/tr-app/src/grapple.rs|on_track: bool|F7-3 - DoQueenSlimeHookTeleport's probe uses Player.TileCollision's height-10 on-track box (Player.cs:23593-23601) and the call site lands the style-10 teleport_style
+crates/tr-app/src/render/tiles.rs|if tile.kind == 314 { l } else { raw_l }|F7-4 - the minecart-track (314) back-rope connector tints GetFinalLight (TileDrawing.cs:3788->3792); platforms keep the raw tileLight (:3781)
+crates/tr-app/src/app/frame/draw.rs|pl.mounted_center()|F7-5 - the hook-chain owner anchor is Player.MountedCenter (Main.cs:27936/:29204), not the box centre + gfxOffY
+crates/tr-app/src/projectile.rs|let wet_velocity = self.vel;|F7-6 - the rope coil's wet tick integrates the pre-AI wetVelocity capture (Projectile.cs:16765/:20439-20446)
+crates/tr-app/src/player_dust.rs|fn dash_num18(height: f32) -> f32 {|F8-6 - the dash trails' num18 = height/42 is INT division (Player.cs:21257)
+crates/tr-app/src/player_dust.rs|fn int_half(v: f32) -> f32 {|F8-7 - the wing/fast-run anchors use integer width/height halves (Player.cs:20252/:27047/:27247)
+crates/tr-app/src/projectile.rs|fn ai_cultist_lightning_orb(|F8-1 - the 465 orb arm + trail_465 wake, the 466 arc arm + trail_466, the 537 laser arm + trail_537 and the 907/335 star arms + trail_907

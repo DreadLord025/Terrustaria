@@ -1122,7 +1122,20 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // dismount (`QuickGrapple` returns at the head). The mount dismount
         // (`:6334-6337`) sits INSIDE this gate — a CCed/tongued/dead player
         // keeps the mount (the C# never reaches `TryDismount`).
-        if hook_edge && !p.dead && !p.cced() && !p.tongued {
+        //
+        // F7-2 — `:6325-6333`: after the item pick but BEFORE the dismount,
+        // `flag3 = mount.Active && DismountOnItemUse && CanDismount && noItems
+        // && !cursed`; `if (noItems && !flag3) return;`. `ignoreCursed` is
+        // false here, so `can_use_item_past_no_items` (the shared
+        // `ItemCheck_TryStartUse` gate, `:52140-52148`) is the exact test.
+        // A Cursed/noItems player can no longer quick-grapple; a
+        // dismounts-on-item-use mount keeps the escape.
+        if hook_edge
+            && !p.dead
+            && !p.cced()
+            && !p.tongued
+            && p.can_use_item_past_no_items(&app.world, false)
+        {
             // `Player.QuickGrapple` (`Player.cs:6334-6337`): a mount not in the
             // CanUseHooks set dismounts before the hook fires — the set is
             // {54, 57-60} (`mount::can_use_hooks`).
@@ -5317,6 +5330,63 @@ mod tests {
         assert!(
             !app.player.as_ref().unwrap().mount.is_active(),
             "the mount dismounted"
+        );
+    }
+
+    /// F7-2 — `Player.QuickGrapple`'s noItems gate (`Player.cs:6325-6333`):
+    /// `flag3` is false for a Cursed-lock player, so the hook never fires; a
+    /// dismounts-on-item-use mount (CanDismount) widens `flag3` and keeps the
+    /// fire. The port previously skipped the gate entirely.
+    #[test]
+    fn f7_2_the_quick_grapple_refuses_the_cursed_no_items_player() {
+        // A clean player fires (the control).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 84,
+            name: "Grappling Hook",
+            count: 1,
+            prefix: 0,
+        };
+        app.keys.insert(KeyCode::KeyG);
+        update_player(&mut app, 1.0 / 60.0);
+        let (flight, attached) = app.projectiles.hook_counts(app.local_id as u8);
+        assert_eq!(flight + attached, 1, "the clean player fires");
+
+        // Cursed + noItems: the `:6330-6333` return fires nothing.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 84,
+            name: "Grappling Hook",
+            count: 1,
+            prefix: 0,
+        };
+        {
+            let p = app.player.as_mut().unwrap();
+            p.no_items = true;
+            p.cursed = true;
+        }
+        app.keys.insert(KeyCode::KeyG);
+        update_player(&mut app, 1.0 / 60.0);
+        let (flight, attached) = app.projectiles.hook_counts(app.local_id as u8);
+        assert_eq!(flight + attached, 0, "Cursed + noItems refuses the fire");
+
+        // The dismounts-on-item-use mount's flag3 escape (`:6326-6328`).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        {
+            let p = app.player.as_mut().unwrap();
+            p.set_mount(54, false);
+            p.mount.set_test_dismount_on_item_use(Some(true));
+            p.no_items = true;
+        }
+        assert!(
+            app.player
+                .as_ref()
+                .unwrap()
+                .can_use_item_past_no_items(&app.world, false),
+            "the dismountable mount widens flag3"
         );
     }
 

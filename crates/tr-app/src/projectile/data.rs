@@ -551,6 +551,28 @@ pub const VORTEX_RITUAL_BOLT: u16 = 580;
 /// `TrailingMode[466] = 1` history ring + the stationary trail dust
 /// (`:17108-17116`, W4-d53 batch 3 — the 580 twin's body verbatim).
 pub const CULTIST_LIGHTNING_ORB_ARC: u16 = 466;
+/// `ProjectileID.CultistBossLightningOrb` (465) — the Lunatic Cultist's
+/// floating orb (`Projectile.cs:5382-5391`: 80x80, aiStyle 88, hostile,
+/// alpha 255, ignoreWater, tileCollide false; the stock penetrate 1 /
+/// timeLeft 3600). The NPC 439 ritual's `NewProjectile` (`NPC.cs:65051`).
+/// F8-1: the aiStyle-88 465 arm + its wake emitter (`:31939-32044`).
+pub const CULTIST_BOSS_LIGHTNING_ORB: u16 = 465;
+/// `ProjectileID.StardustSoldierLaser` (537) — the Stardust Pillar's soldier
+/// beam (`Projectile.cs:6120-6130`: 22x22, aiStyle 84, hostile, penetrate -1,
+/// alpha 255, timeLeft 240, tileCollide false). The soldier's 411 arm spawns
+/// it with `ai[1] = whoAmI` (`NPC.cs:59574-59575`). F8-1: the aiStyle-84 537
+/// arm + its tip emitter (`:31400-31404`, `:31538-31551`, `:31682-31707`).
+pub const STARDUST_SOLDIER_LASER: u16 = 537;
+/// `ProjectileID.OrnamentStar` (907) — the Christmas Tree Sword's thrown
+/// star (`Projectile.cs:8617-8625`: 22x22, aiStyle 30, friendly, penetrate 2,
+/// melee). F8-1: the aiStyle-30 907 arm + its scan emitter
+/// (`:26682-26721`).
+pub const ORNAMENT_STAR: u16 = 907;
+/// `ProjectileID.OrnamentStarShrapnel` (335) — the 907 star's coloured shard
+/// (`Projectile.cs:4278-4286`: 22x22, aiStyle 30, friendly, penetrate 1,
+/// melee). The 907 arm spawns it every 10 ticks (`:26707-26711`); F8-1 wires
+/// the shard's own aiStyle-30 branch (`:26722-26774`).
+pub const ORNAMENT_STAR_SHARD: u16 = 335;
 pub const TOWER_DAMAGE_BOLT: u16 = 629;
 pub const VORTEX_DART: u16 = 581;
 pub const PHANTASMAL_EYE: u16 = 452;
@@ -4667,6 +4689,25 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 14.0, 14.0, 88, -1, 600, 4, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
             ),
+            // F8-1 — `Projectile.cs:5382-5391` (465): 80x80, aiStyle 88,
+            // alpha 255, tileCollide false; the stock penetrate 1 / timeLeft
+            // 3600 stand (hostile/ignoreWater are not ProjData fields).
+            CULTIST_BOSS_LIGHTNING_ORB => (
+                80.0, 80.0, 88, 1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // F8-1 — `Projectile.cs:6120-6130` (537): 22x22, aiStyle 84,
+            // penetrate -1, alpha 255, timeLeft 240, tileCollide false.
+            STARDUST_SOLDIER_LASER => (
+                22.0, 22.0, 84, -1, 240, 0, false, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // F8-1 — `Projectile.cs:8617-8625` (907): 22x22, aiStyle 30,
+            // penetrate 2, melee; stock tileCollide true / timeLeft 3600.
+            ORNAMENT_STAR => (22.0, 22.0, 30, 2, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // F8-1 — `Projectile.cs:4278-4286` (335): 22x22, aiStyle 30,
+            // penetrate 1, melee; stock tileCollide true / timeLeft 3600.
+            ORNAMENT_STAR_SHARD => (22.0, 22.0, 30, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             PHANTASMAL_EYE => (14.0, 14.0, 82, -1, 600, 0, true, false, false, RESET_STATE),
             PHANTASMAL_SPHERE => (40.0, 40.0, 83, -1, 600, 0, false, false, false, RESET_STATE),
             PHANTASMAL_DEATHRAY => (36.0, 36.0, 84, -1, 600, 0, false, false, false, RESET_STATE),
@@ -9048,6 +9089,11 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         102 => 2,
         206 => 5,
         254 => 5,
+        // F8-1 — `Main.cs:8544`/`:8567`: the 465 orb and the 335 shard sheets
+        // are 4-frame; their arms advance `frame` on 4-tick boundaries
+        // (`Projectile.cs:31999-32006`).
+        CULTIST_BOSS_LIGHTNING_ORB => 4,
+        ORNAMENT_STAR_SHARD => 4,
         // W4-c11 — `Main.cs:8532`: the Martian Turret bolt's 4-frame sheet.
         435 => 4,
         436 => 4,

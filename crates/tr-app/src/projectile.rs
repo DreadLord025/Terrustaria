@@ -13364,8 +13364,10 @@ impl Projectile {
 
     /// The M4-PROJ-4c yoyo path: the string segments from the owner's hand
     /// to the projectile (`Main.DrawProjDirect`, `Main.cs:27941-28046`) then
-    /// the sprite quad. `owner_hand` is the player's centre + `gfxOffY` the
-    /// C# anchors the walk on (`:27943-27945`).
+    /// the sprite quad. `owner_hand` is `Player.MountedCenter` (F7-5); the
+    /// yoyo arm's C# `pos.Y += player.gfxOffY` (`:27943-27945`) rides the
+    /// separate `owner_gfx_off_y` so the hook chain (which reads
+    /// `mountedCenter` alone, `:29204`) stays unshifted.
     fn draw_yoyo(
         &self,
         r: &mut SpriteRenderer,
@@ -13375,6 +13377,7 @@ impl Projectile {
         zoom: f32,
         screen: Vec2,
         owner_hand: Option<(f32, f32)>,
+        owner_gfx_off_y: f32,
         string_color: i32,
         disco: [f32; 3],
     ) {
@@ -13396,6 +13399,8 @@ impl Projectile {
                 let atlas = (1u32.max(line.width), 1u32.max(line.height));
                 let (cx, cy) = (self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
                 let sag = 0.0; // the speed curvature rides the follow-up row
+                // `:27943-27945` — the yoyo string's `pos.Y += gfxOffY`.
+                let hand = (hand.0, hand.1 + owner_gfx_off_y);
                 for seg in crate::yoyo_string::string_segments(hand, (cx, cy), sag) {
                     let uv = assets::uv_rect(
                         &line,
@@ -13478,7 +13483,7 @@ impl Projectile {
         global_time: f32,
     ) {
         self.draw_with_hand(
-            r, lookups, light, camera, zoom, screen, None, global_time, 0.0, 0.0, 0, [0.0; 3],
+            r, lookups, light, camera, zoom, screen, None, 0.0, global_time, 0.0, 0.0, 0, [0.0; 3],
         );
     }
 
@@ -13500,6 +13505,7 @@ impl Projectile {
         zoom: f32,
         screen: Vec2,
         owner_hand: Option<(f32, f32)>,
+        owner_gfx_off_y: f32,
         global_time: f32,
         wind: f32,
         visual_time: f64,
@@ -13508,7 +13514,8 @@ impl Projectile {
     ) {
         if crate::yoyo_string::is_yoyo_sprite(self.kind) {
             self.draw_yoyo(
-                r, lookups, light, camera, zoom, screen, owner_hand, string_color, disco,
+                r, lookups, light, camera, zoom, screen, owner_hand, owner_gfx_off_y, string_color,
+                disco,
             );
             return;
         }
@@ -18563,6 +18570,14 @@ impl Projectile {
     /// `direction` spin reads the velocity-sign stand-in (the module-doc
     /// convention — `AutomaticallyChangesDirection` is true for 35).
     fn ai_rope_coil(&mut self, world: &mut World, local_owner: u8) {
+        // `Projectile.cs:16765` captures `wetVelocity = base.velocity` BEFORE
+        // the AI; `UpdatePosition` (`:20439-20446`) integrates that capture
+        // while wet and `base.velocity` while dry. aiStyle 35 is NOT on the
+        // `:20435` skip list and has `tileCollide = false`, so the `:17476`
+        // drag block never runs and the wet tick integrates the pre-AI
+        // velocity. F7-6 — the four free-move exits use this capture while
+        // wet instead of the just-accelerated velocity.
+        let wet_velocity = self.vel;
         // `:27191-27200` — the counter + the 30-tick fall.
         self.ai[0] += 1.0;
         if self.ai[0] > 30.0 {
@@ -18578,7 +18593,7 @@ impl Projectile {
         // `:27202-27205` — the owner gate: a foreign coil flies on, the
         // placement never runs (the integrate below still moves it).
         if self.owner != local_owner {
-            let v = self.vel;
+            let v = if self.wet { wet_velocity } else { self.vel };
             self.pos += v;
             return;
         }
@@ -18610,7 +18625,7 @@ impl Projectile {
         }
         if !hit {
             // `:27223-27226` — no contact: the free integrate only.
-            let v = self.vel;
+            let v = if self.wet { wet_velocity } else { self.vel };
             self.pos += v;
             return;
         }
@@ -18631,7 +18646,7 @@ impl Projectile {
         // an existing rope column first.
         let mut budget = 10;
         if world.tile(tx, ty).is_none() {
-            let v = self.vel;
+            let v = if self.wet { wet_velocity } else { self.vel };
             self.pos += v;
             return;
         }
@@ -18669,7 +18684,7 @@ impl Projectile {
         }
         // `:27290` — the placement kills the coil.
         self.kill();
-        let v = self.vel;
+        let v = if self.wet { wet_velocity } else { self.vel };
         self.pos += v;
     }
 
@@ -19298,6 +19313,375 @@ impl Projectile {
             self.wants_sound = Some((2, 121, self.pos.x, self.pos.y, 0.0, 1.0));
             self.local_ai[1] = 1.0;
         }
+    }
+
+    /// F8-1 — `AI()`'s aiStyle-88 `type == 465` arm (`Projectile.cs:31939-
+    /// 32044`): the Lunatic Cultist's floating orb. The first-tick Item121
+    /// latch is [`Self::cultist_lightning_latch`] (`:31941-31945`); this arm
+    /// runs the alpha ramp (`:31946-31963`), the 30-tick 466 arc volley
+    /// (`:31965-31997`, single-player: at most one arc), the 4-tick frame
+    /// clock (`:31999-32006`) and the `alpha < 150 && ai[0] < 180` wake
+    /// emitter [`crate::proj_trail_dust::trail_465`] (`:32011-32044`).
+    ///
+    /// The arc spawn is RETURNED to the dispatch (`Projectile.NewProjectile`
+    /// needs the pool); `Lighting.AddLight` (`:31998`) rides the render-light
+    /// lane and is skipped like the deathray's tail.
+    fn ai_cultist_lightning_orb(
+        &mut self,
+        world: &World,
+        player: Option<&crate::player::Player>,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) -> Option<(Vec2, f32, f32)> {
+        self.cultist_lightning_latch();
+        // `:31946-31963` — the alpha ramp; the death at >255 returns first.
+        if self.ai[0] < 180.0 {
+            self.alpha -= 5;
+            if self.alpha < 0 {
+                self.alpha = 0;
+            }
+        } else {
+            self.alpha += 5;
+            if self.alpha > 255 {
+                self.alpha = 255;
+                self.kill();
+                return None;
+            }
+        }
+        // `:31964` — the counter bump precedes the volley spawn check.
+        self.ai[0] += 1.0;
+        // `:31965-31997` — every 30th tick while young: one 466 arc at the
+        // live player. `float ai = Main.rand.Next(100)` is drawn BEFORE the
+        // two `RotatedByRandom` NextDouble draws (`Utils.cs:1697-1700`).
+        let mut shot = None;
+        if (self.ai[0] % 30.0) == 0.0 && self.ai[0] < 180.0 {
+            if let Some(pl) = player {
+                let (cx, cy) = self.center();
+                let (pcx, pcy) = pl.center();
+                if (pcx - cx).hypot(pcy - cy) < 2000.0
+                    && crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0)
+                {
+                    let ai1 = rng.next_max(100) as f32;
+                    let raw = Vec2::new(pcx - cx, pcy - cy);
+                    let ai0 = raw.y.atan2(raw.x);
+                    let max_rad = 0.7853981852531433f64;
+                    let rot = (rng.next_double() * max_rad - rng.next_double() * max_rad) as f32;
+                    let (sr, cr) = rot.sin_cos();
+                    let rotated = Vec2::new(raw.x * cr - raw.y * sr, raw.x * sr + raw.y * cr);
+                    let vel = rotated.normalize_or_zero() * 7.0;
+                    shot = Some((vel, ai0, ai1));
+                }
+            }
+        }
+        // `:31999-32006` — the 4-tick frame clock over `projFrames[465]`.
+        self.frame_counter += 1;
+        if self.frame_counter >= 4 {
+            self.frame_counter = 0;
+            self.frame += 1;
+            if self.frame >= proj_frames(CULTIST_BOSS_LIGHTNING_ORB) as i32 {
+                self.frame = 0;
+            }
+        }
+        // `:32007-32010` — the wake gate.
+        if self.alpha >= 150 || !(self.ai[0] < 180.0) {
+            return shot;
+        }
+        let center = Vec2::from(self.center());
+        crate::proj_trail_dust::trail_465(
+            center,
+            self.vel,
+            self.w as i32,
+            self.scale,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
+        shot
+    }
+
+    /// F8-1 — `AI()`'s aiStyle-88 `type == 466` arm (`Projectile.cs:32046-
+    /// 32143`): the orb's lightning arc. The stationary half (`velocity ==
+    /// Zero`) is the oldPos-movement kill + the [`crate::proj_trail_dust::
+    /// trail_466`] sparkle; the flying half re-rolls a deterministic
+    /// `UnifiedRandom(ai[1])` direction every `extraUpdates * 2` ticks and
+    /// steers the arc by `spinningpoint.X * (extraUpdates+1) * 2 * speed`.
+    fn ai_cultist_lightning_arc(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        self.frame_counter += 1;
+        if self.vel == Vec2::ZERO {
+            // `:32052-32068` — the stopped-arc kill once the ring froze.
+            if self.frame_counter >= self.extra_updates as i32 * 2 {
+                self.frame_counter = 0;
+                let len = self.trail_len.min(self.old_pos.len());
+                let mut frozen = true;
+                for k in 1..len {
+                    if self.old_pos[k] != self.old_pos[0] {
+                        frozen = false;
+                        break;
+                    }
+                }
+                if frozen {
+                    self.kill();
+                    return;
+                }
+            }
+            // `:32069-32087` — the stationary sparkle (the trail_466 emitter).
+            let center = Vec2::from(self.center());
+            crate::proj_trail_dust::trail_466(
+                center,
+                self.vel,
+                self.w as i32,
+                self.rot,
+                self.extra_updates as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+            return;
+        }
+        // `:32091-32094` — the moving half runs every extraUpdates*2 ticks.
+        if self.frame_counter < self.extra_updates as i32 * 2 {
+            return;
+        }
+        self.frame_counter = 0;
+        let speed = self.vel.length();
+        // `:32097` — `new UnifiedRandom((int)ai[1])` (a private stream).
+        let mut unified = tr_core::UnifiedRandom::new(self.ai[1] as i32);
+        let mut tries = 0;
+        let mut spin = Vec2::new(0.0, -1.0);
+        loop {
+            let num732 = unified.next();
+            self.ai[1] = num732 as f32;
+            // `:32104-32108` — the `% 100` direction, the upper half folded.
+            let ang = (num732 % 100) as f32 / 100.0 * (std::f32::consts::PI * 2.0);
+            let mut v = Vec2::new(ang.cos(), ang.sin());
+            if v.y > 0.0 {
+                v.y *= -1.0;
+            }
+            let ex = (self.extra_updates as f32 + 1.0) * 2.0;
+            let mut bad = v.y > -0.02;
+            if v.x * ex * speed + self.local_ai[0] > 40.0 {
+                bad = true;
+            }
+            if v.x * ex * speed + self.local_ai[0] < -40.0 {
+                bad = true;
+            }
+            if bad {
+                if tries >= 100 {
+                    self.vel = Vec2::ZERO;
+                    self.local_ai[1] = 1.0;
+                    break;
+                }
+                tries += 1;
+                continue;
+            }
+            spin = v;
+            break;
+        }
+        // `:32135-32140` — the accepted direction steers the arc.
+        if self.vel != Vec2::ZERO {
+            let ex = (self.extra_updates as f32 + 1.0) * 2.0;
+            self.local_ai[0] += spin.x * ex * speed;
+            let ang = self.ai[0] + std::f32::consts::FRAC_PI_2;
+            let (sr, cr) = ang.sin_cos();
+            let rotated = Vec2::new(spin.x * cr - spin.y * sr, spin.x * sr + spin.y * cr);
+            self.vel = rotated * speed;
+            self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
+        }
+    }
+
+    /// F8-1 — `AI()`'s aiStyle-84 `type == 537` arm (`Projectile.cs:31400-
+    /// 31404`, `:31538-31551`, `:31682-31707`): the Stardust Soldier's
+    /// laser. The beam hangs at the firing soldier's muzzle (offset
+    /// `(direction*6, -4)` plus the NPC's `gfxOffY`), ramps its scale over
+    /// 90 ticks (`0.8` ceiling), smooths the `LaserScan` length at the 0.5
+    /// lerp and emits [`crate::proj_trail_dust::trail_537`].
+    ///
+    /// The host is [`Projectile::host_by_kind`] (the port's `Main.npc[ai[1]]`
+    /// stand-in: the nearest living Stardust Soldier); `Lighting` is the
+    /// render-light lane.
+    fn ai_stardust_soldier_laser(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        let Some(host) = self
+            .host_by_kind(npcs, NpcKind::StardustSoldier)
+            .map(|i| &npcs[i])
+        else {
+            // `:31422-31428` — no host: the style-84 else-chain kills.
+            self.kill();
+            return;
+        };
+        // `:31402-31404` — `Center + (direction*6, -4) - Size/2 - (0, gfxOffY)`.
+        let (hcx, hcy) = host.center();
+        self.pos = Vec2::new(
+            hcx + host.facing as f32 * 6.0 - self.w * 0.5,
+            hcy - 4.0 - self.h * 0.5 - host.gfx_off_y,
+        );
+        // `:31538-31551` — the 90-tick life + the 0.8-ceiling sin scale.
+        self.local_ai[0] += 1.0;
+        if self.local_ai[0] >= 90.0 {
+            self.kill();
+            return;
+        }
+        self.scale = (self.local_ai[0] * std::f32::consts::PI / 90.0).sin() * 10.0 * 0.8;
+        if self.scale > 0.8 {
+            self.scale = 0.8;
+        }
+        // `:31553-31559` — the unit heading + rotation (no 455 ai[0] add).
+        let heading = self.vel.to_angle();
+        self.rot = heading - std::f32::consts::FRAC_PI_2;
+        self.vel = Vec2::new(heading.cos(), heading.sin());
+        // `:31587-31618` — the 2-sample LaserScan proxy (the port's 32-px
+        // tile ray; width 0), smoothed at the 0.5 lerp.
+        let (ccx, ccy) = self.center();
+        let range = 2400.0f32;
+        let mut hit = range;
+        let mut steps = 0;
+        while (steps as f32) * 32.0 < range {
+            let sx = ccx + self.vel.x * steps as f32;
+            let sy = ccy + self.vel.y * steps as f32;
+            if world
+                .tile((sx / TILE_PX) as i32, (sy / TILE_PX) as i32)
+                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+            {
+                hit = steps as f32 * 32.0;
+                break;
+            }
+            steps += 1;
+        }
+        self.local_ai[1] += (hit - self.local_ai[1]) * 0.5;
+        // `:31682-31707` — the age-scaled tip emitter.
+        let center = Vec2::new(ccx, ccy);
+        crate::proj_trail_dust::trail_537(
+            center,
+            self.vel,
+            self.w as i32,
+            self.local_ai[0],
+            self.local_ai[1],
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
+    }
+
+    /// F8-1 — `AI()`'s aiStyle-30 `type == 907` arm (`Projectile.cs:26682-
+    /// 26721`): the Christmas Tree Sword's star. The scan emitter
+    /// [`crate::proj_trail_dust::trail_907`] runs first (`:26686-26691`),
+    /// then the 50-tick damping (`0.9` velocity/rotation) / spin (`+0.2`)
+    /// split, the 10-tick 335 shard spawn (`:26707-26711`) and the 100-tick
+    /// kill. The shard spawn is returned to the dispatch.
+    fn ai_ornament_star(
+        &mut self,
+        world: &World,
+        slot_index: usize,
+        local_owner: u8,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) -> Option<(Vec2, f32)> {
+        // `:26684-26691` — the scan emitter.
+        crate::proj_trail_dust::trail_907(
+            self.pos,
+            self.w as i32,
+            self.h as i32,
+            self.vel,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
+        let num236 = 50.0;
+        if self.ai[0] > num236 {
+            self.vel *= 0.9;
+            self.rot *= 0.9;
+        } else {
+            self.rot += 0.2;
+            if self.rot > std::f32::consts::PI * 2.0 {
+                self.rot -= std::f32::consts::PI * 2.0;
+            }
+        }
+        let num239 = self.ai[0];
+        self.ai[0] += 1.0;
+        // `:26707-26712` — the 10-tick shard, local-owner only.
+        let mut shard = None;
+        if self.owner == local_owner && self.ai[0] < num236 && (self.ai[0] % 10.0) == 0.0 {
+            let num235 = 100.0;
+            // `Utils.RotatedBy` (`Utils.cs:1678-1695`), the angle:
+            // π/2 * (ai[0]%20 != 0 ? 1 : -1) * (whoAmI%2 != 0 ? 1 : -1)
+            //     + rand.Next(-5,5) * Lerp(0.2, 0.03, ai[0]/num235).
+            let sign20 = if (self.ai[0] % 20.0) != 0.0 { 1.0 } else { -1.0 };
+            let sign_who = if (slot_index % 2) != 0 { 1.0 } else { -1.0 };
+            let t = self.ai[0] / num235;
+            let lerp = 0.2 + (0.03 - 0.2) * t;
+            let radians = std::f32::consts::FRAC_PI_2 * sign20 * sign_who
+                + rng.next_range(-5, 5) as f32 * lerp;
+            let (sr, cr) = radians.sin_cos();
+            let v = Vec2::new(self.vel.x * cr - self.vel.y * sr, self.vel.x * sr + self.vel.y * cr)
+                .normalize_or_zero();
+            let scale = ((num236 - self.ai[0]) / num236
+                * (7.0 + (-2.0 + rng.next_max(2) as f32 * 2.0)))
+                .max(2.5);
+            let dir = v * scale;
+            let ai1 = rng.next_max(4) as f32;
+            shard = Some((dir, ai1));
+        }
+        // `:26713-26716` — the crossing netUpdate.
+        if num239 <= num236 && self.ai[0] > num236 {
+            self.net_update = true;
+        }
+        // `:26717-26720` — the 100-tick kill.
+        if self.ai[0] > 100.0 {
+            self.kill();
+        }
+        shard
+    }
+
+    /// F8-1 — `AI()`'s aiStyle-30 `type == 335` arm (`Projectile.cs:26722-
+    /// 26774`): the star's coloured shard. Pre-50 (`ai[0] < 0`) it falls
+    /// under 0.25 gravity (14 cap); past it the velocity damps ×0.95 and the
+    /// frame's colour dust draws under the shrinking `Next(max(4, 8-|v|))`
+    /// gate (the per-frame colour is `ai[1]`). A sub-0.25 shard stops and
+    /// counts down from 50; `rotation = sin(localAI[0]/10)`.
+    ///
+    /// The type-43 colour dust (the role `main.rand.NextDouble()` gate) has no
+    /// `trail_*` emitter in the F8-1 lane and is cited-skipped here.
+    fn ai_ornament_shard(&mut self, rng: &mut dyn DropRng) {
+        let num241 = self.ai[1] as i32;
+        self.frame = num241;
+        if self.ai[0] < 0.0 {
+            self.vel.y += 0.25;
+            if self.vel.y > 14.0 {
+                self.vel.y = 14.0;
+            }
+        } else {
+            let _ = rng.next_range(0, (8 - self.vel.length() as i32).max(4));
+            self.vel *= 0.95;
+        }
+        if self.ai[0] >= 0.0 && self.vel.length() < 0.25 {
+            if self.vel != Vec2::ZERO {
+                self.vel = Vec2::ZERO;
+                // `Main.netMode != 1` folds to true (single-player).
+                self.ai[0] = 50.0;
+                self.net_update = true;
+            }
+            self.ai[0] -= 1.0;
+        }
+        self.local_ai[0] += 1.0;
+        self.rot = (self.local_ai[0] / 10.0).sin();
     }
 
     /// `Main.DrawProjDirect`'s `proj.glowMask != -1` overlay (W4-g35): the
@@ -37281,10 +37665,15 @@ impl ProjectilePool {
                                                 Vec2::new(p.x, p.y),
                                                 Vec2::new(crate::player::WIDTH as f32, p.height),
                                                 Vec2::new(center.0, center.1),
+                                                p.on_track,
                                             );
-                                            // `Player.Teleport(vector, 10)` — the
-                                            // style-10 instant move.
-                                            p.teleport(target.x, target.y);
+                                            // `Player.Teleport(vector, 10)`
+                                            // (`Player.cs:22753`) — the full
+                                            // style-10 teleport: no hook
+                                            // removal (`:37420-37423`), the
+                                            // style-10 dust effect pair and
+                                            // the move core. F7-3.
+                                            p.teleport_style(target.x, target.y, 10);
                                         }
                                     }
                                 }
@@ -37444,8 +37833,49 @@ impl ProjectilePool {
                         // snowflake 343 (aiStyle 57 `:28867-28905`). Each
                         // rides the shared `kill_step` after the AI.
                         30 => {
-                            if self.slots[i].kind == MUSHROOM_SPORE {
-                                crate::projectile_ai_spear::ai_spore(&mut self.slots[i]);
+                            match self.slots[i].kind {
+                                MUSHROOM_SPORE => {
+                                    crate::projectile_ai_spear::ai_spore(&mut self.slots[i]);
+                                }
+                                // F8-1 — the Christmas Tree Sword star (907) and
+                                // its shard (335), `Projectile.cs:26682-26774`.
+                                // Both keep the shared `kill_step` integrate
+                                // (tileCollide true, the HandleMovement default
+                                // kill-on-contact).
+                                ORNAMENT_STAR => {
+                                    let shard = self.slots[i].ai_ornament_star(
+                                        &*world,
+                                        i,
+                                        local_owner,
+                                        rng,
+                                        dust,
+                                        dust_ctx,
+                                    );
+                                    if let Some((vel, ai1)) = shard {
+                                        let (cx, cy) = self.slots[i].center();
+                                        let owner = self.slots[i].owner;
+                                        let damage = self.slots[i].damage;
+                                        let kb = self.slots[i].knock_back * 0.25;
+                                        // `NewProjectile` centres the 22x22
+                                        // box (`Projectile.cs:10876-10877`).
+                                        self.spawn_with_data_ai_owned(
+                                            ORNAMENT_STAR_SHARD,
+                                            owner,
+                                            cx - 11.0,
+                                            cy - 11.0,
+                                            vel.x,
+                                            vel.y,
+                                            damage,
+                                            kb,
+                                            0.0,
+                                            ai1,
+                                        );
+                                    }
+                                }
+                                ORNAMENT_STAR_SHARD => {
+                                    self.slots[i].ai_ornament_shard(rng);
+                                }
+                                _ => {}
                             }
                             self.slots[i].kill_step(world);
                         }
@@ -38869,6 +39299,19 @@ impl ProjectilePool {
                                 // (`:31413`); the old `pos += vel` added a
                                 // one-pixel heading offset.
                             }
+                            // F8-1 — the Stardust Soldier's laser (537),
+                            // `Projectile.cs:31400-31404`/`:31538-31551`/
+                            // `:31682-31707`: the host-muzzle anchor, the
+                            // 90-tick scale ramp, the LaserScan lerp and the
+                            // trail_537 tip.
+                            STARDUST_SOLDIER_LASER => self.slots[i]
+                                .ai_stardust_soldier_laser(
+                                    &*world,
+                                    &npcs[..],
+                                    rng,
+                                    dust,
+                                    dust_ctx,
+                                ),
                             _ => self.slots[i].ai_phasmal_deathray_dust(
                                 &*world,
                                 &npcs[..],
@@ -39070,18 +39513,76 @@ impl ProjectilePool {
                             }
                         }
                         88 => {
-                            // `AI()`'s aiStyle-88 block (`Projectile.cs:32145-32258`):
-                            // the Vortex ritual bolt (580) — wrap latch, the
-                            // frameCounter wand gate, the stationary kill, the
-                            // wand step and the 1-in-4 fork. The C#
-                            // `UpdatePosition` (`:20445`) then integrates the
-                            // velocity every sub-step (the bolt is NOT on the
-                            // skip list); the 580's own tile answer is the
-                            // stop/zero arm (`:18308-18316`), so the movement
-                            // rides `vortex_bolt_step`, not `kill_step`.
-                            self.slots[i].ai_vortex_bolt_wired(world, rng, dust, dust_ctx);
-                            if self.slots[i].active {
-                                self.slots[i].vortex_bolt_step(world);
+                            // F8-1 — `AI()`'s aiStyle-88 block now branches by
+                            // kind: the Lunatic Cultist's orb (465,
+                            // `Projectile.cs:31939-32044`) and its arc (466,
+                            // `:32046-32143`) ahead of the Vortex ritual bolt
+                            // (580, `:32145-32258`).
+                            if self.slots[i].kind == CULTIST_BOSS_LIGHTNING_ORB {
+                                let shot = self.slots[i].ai_cultist_lightning_orb(
+                                    &*world,
+                                    player.as_deref(),
+                                    rng,
+                                    dust,
+                                    dust_ctx,
+                                );
+                                if let Some((vel, ai0, ai1)) = shot {
+                                    let (cx, cy) = self.slots[i].center();
+                                    let owner = self.slots[i].owner;
+                                    let damage = self.slots[i].damage;
+                                    // `NewProjectile` centres the 14x14 box.
+                                    if let Some(slot) = self.spawn_with_data_ai_owned(
+                                        CULTIST_LIGHTNING_ORB_ARC,
+                                        owner,
+                                        cx - 7.0,
+                                        cy - 7.0,
+                                        vel.x,
+                                        vel.y,
+                                        damage,
+                                        0.0,
+                                        ai0,
+                                        ai1,
+                                    ) {
+                                        // `Projectile.SetDefaults` marks the
+                                        // arc hostile (`Projectile.cs:5392-5403`).
+                                        self.slots[slot].friendly = false;
+                                        self.slots[slot].hostile = true;
+                                    }
+                                }
+                                // `UpdatePosition` (`:20445`): aiStyle 88 is
+                                // not on the skip list; the orb's velocity is
+                                // zero, so this is a no-op move.
+                                if self.slots[i].active {
+                                    let v = self.slots[i].vel;
+                                    self.slots[i].pos += v;
+                                }
+                            } else if self.slots[i].kind == CULTIST_LIGHTNING_ORB_ARC {
+                                self.slots[i].ai_cultist_lightning_arc(
+                                    &*world,
+                                    rng,
+                                    dust,
+                                    dust_ctx,
+                                );
+                                if self.slots[i].active {
+                                    // `UpdatePosition`'s aiStyle-88 integrate;
+                                    // the arc's tileCollide default answers the
+                                    // kill-on-contact (`:19849-19855`).
+                                    self.slots[i].kill_step(world);
+                                }
+                            } else {
+                                // `AI()`'s aiStyle-88 block (`Projectile.cs:32145-32258`):
+                                // the Vortex ritual bolt (580) — wrap latch, the
+                                // frameCounter wand gate, the stationary kill, the
+                                // wand step and the 1-in-4 fork. The C#
+                                // `UpdatePosition` (`:20445`) then integrates the
+                                // velocity every sub-step (the bolt is NOT on the
+                                // skip list); the 580's own tile answer is the
+                                // stop/zero arm (`:18308-18316`), so the movement
+                                // rides `vortex_bolt_step`, not `kill_step`.
+                                self.slots[i].ai_vortex_bolt_wired(world, rng, dust, dust_ctx);
+                                if self.slots[i].active {
+                                    self.slots[i].vortex_bolt_step(world);
+                                }
                             }
                         }
                         108 => {
@@ -46157,6 +46658,41 @@ mod tests {
     use super::*;
     use super::magic_ai_tests::step_player;
     use tr_core::tile::{FLAG_ACTIVE, Tile};
+
+    /// F8-1 — the three remaining trailer orphans (`trail_465`/`trail_537`/
+    /// `trail_907`) now have `proj_data` rows and live aiStyle arms that call
+    /// the emitters. The arm-body slice stops at the next `///` doc line.
+    #[test]
+    fn f8_1_the_orphan_trails_are_wired() {
+        let src = include_str!("projectile.rs");
+        for (arm, trail) in [
+            ("ai_cultist_lightning_orb(", "trail_465("),
+            ("ai_stardust_soldier_laser(", "trail_537("),
+            ("ai_ornament_star(", "trail_907("),
+        ] {
+            let at = src.find(arm).unwrap_or_else(|| panic!("{arm} missing"));
+            let tail = &src[at..];
+            let end = tail.find("\n    /// ").unwrap_or(tail.len());
+            assert!(tail[..end].contains(trail), "{trail} not called by {arm}");
+        }
+        assert_eq!(
+            proj_data(CULTIST_BOSS_LIGHTNING_ORB).map(|d| d.ai_style),
+            Some(88)
+        );
+        assert_eq!(
+            proj_data(STARDUST_SOLDIER_LASER).map(|d| d.ai_style),
+            Some(84)
+        );
+        assert_eq!(proj_data(ORNAMENT_STAR).map(|d| d.ai_style), Some(30));
+        assert_eq!(
+            proj_data(ORNAMENT_STAR_SHARD).map(|d| d.ai_style),
+            Some(30)
+        );
+        assert_eq!(proj_frames(CULTIST_BOSS_LIGHTNING_ORB), 4);
+        assert!(src.contains("ORNAMENT_STAR =>"));
+        assert!(src.contains("STARDUST_SOLDIER_LASER =>"));
+        assert!(src.contains("CULTIST_LIGHTNING_ORB_ARC =>"));
+    }
 
     /// S1-D-4c вЂ” the dispatch coverage pin (census В§3b/В§3c): every aiStyle
     /// with a `proj_data` row has EXACTLY ONE live arm in the pool's
@@ -58933,14 +59469,17 @@ mod magic_data_tests {
         // the full AI_075 laser is the follow-up, the row is the spawn/hold
         // seam), so all three left the list. The unported-kind spawn must
         // still reach the caller as `None`, never an inert slot.
-        // ... the hostile laser 537. The flame jet 187 left the list with
+        // ... the hostile laser 537 left the list with F8-1 (its aiStyle-84
+        // arm + trail_537 landed). The flame jet 187 left the list with
         // W4-d4 (`Projectile.cs:2741-2751`, aiStyle 38); the Meowmere star
         // 502 joined the table too (`:5732-5742`, aiStyle 8).
         for kind in [
-            439u16, 595, 600, 611, 735, 927, 537,
+            439u16, 595, 600, 611, 735, 927,
         ] {
             assert!(proj_data(kind).is_none(), "kind {kind} must stay rowless");
         }
+        // F8-1: the 537 laser row is live (aiStyle 84).
+        assert_eq!(proj_data(537).unwrap().ai_style, 84);
         // `Projectile.cs:2741-2751` — the flame jet's row rides aiStyle 38;
         // `:5732-5742` — the Meowmere star's rides aiStyle 8.
         assert_eq!(proj_data(187).unwrap().ai_style, 38);

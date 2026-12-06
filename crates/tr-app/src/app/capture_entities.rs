@@ -201,17 +201,20 @@ pub(crate) fn draw_capture_entity_tail(
     renderer.begin_world_batch();
     renderer.fx.clear();
     renderer.ui.clear();
-    let hand = ents.player.map(|pl| {
-        let (cx, cy) = pl.center();
-        (cx, cy + pl.gfx_off_y)
-    });
+    // F7-5 — the projectile hand anchor is `Player.MountedCenter`
+    // (`Main.cs:27936`/`:29204`), not the box centre + gfxOffY. The yoyo
+    // string's `gfxOffY` half rides the separate argument.
+    let (hand, hand_gfx) = match ents.player {
+        Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),
+        None => (None, 0.0),
+    };
     let string_color = ents
         .player
         .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
         .unwrap_or(0);
     for p in ents.projectiles.slots().iter().filter(|p| p.active) {
         p.draw_with_hand(
-            renderer, cw.lookups, cw.light, camera, 1.0, screen, hand,
+            renderer, cw.lookups, cw.light, camera, 1.0, screen, hand, hand_gfx,
             cw.anim_time % 3600.0,
             0.0,
             (cw.anim_time as f64 * 60.0) % 216000.0,

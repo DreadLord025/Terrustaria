@@ -95052,3 +95052,24 @@ in the frame driver and the audit itself calls it arguably intentional.
   the 75-lantern glow's `Next(12)` body) stay the content slice — they are
   behaviour/stat arms, not the init/drop gate.
 
+## The F6–F8 residual wave (w5-f78)
+
+- **F8-1 (465/466/537/907/335):** the aiStyle-88 Lunatic Cultist orb (465)
+  + its lightning arc (466), the aiStyle-84 Stardust Soldier laser (537) and
+  the aiStyle-30 Christmas Tree star (907) + its shard (335) now carry
+  `proj_data` rows and live arms; each calls its emitter (`trail_465`,
+  `trail_466`, `trail_537`, `trail_907`). Port folds: `Lighting.AddLight`
+  is the render-light lane (skipped as in the deathray); the 465 volley's
+  five-player scan collapses to the one session player; the 537 host is
+  `host_by_kind(StardustSoldier)` because the shared `wants_hostile_shot`
+  seam carries no `ai[1]` (the C# passes `whoAmI` at `NPC.cs:59574`); the
+  335 shard's type-43 colour dust has no `trail_*` emitter in this lane and
+  is cited-skipped (its velocity/frame/rotation machine is ported). The 466
+  moving half keeps the C# private `UnifiedRandom(ai[1])` stream.
+- **F7-5:** the projectile hand anchor is now `Player.MountedCenter`; the
+  yoyo string's `gfxOffY` add (`Main.cs:27943-27945`) rides a separate
+  `draw_with_hand` argument so the hook chain's `MountedCenter` read is
+  unshifted.
+- **F7-6:** `wet_velocity` is a no-op for `tileCollide = false` (its own
+  documented refine), so the rope-coil arm captures the pre-AI velocity
+  locally and integrates it on wet ticks, matching `:16765`/`:20439-20446`.

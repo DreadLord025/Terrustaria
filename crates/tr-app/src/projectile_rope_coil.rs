@@ -278,6 +278,11 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // precedent). `hostile` stays false (`:764`) — neither damage pass
     // claims a coil.
     p.friendly = false;
+    // `Projectile.cs:16765`/`:20439-20446` — `wetVelocity` is the PRE-AI
+    // velocity capture; the free-move (`tileCollide = false`) wet tick
+    // integrates that capture, the dry tick `base.velocity`. The four exits
+    // below take it while wet (F7-6).
+    let wet_velocity = p.vel;
     // :27191-27200 — the age counter, then the 30-tick gravity gate.
     p.ai[0] += 1.0;
     if p.ai[0] > 30.0 {
@@ -293,7 +298,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // free-move stands in for HandleMovement on this early return too
     // (the C# returns from AI only; HandleMovement still runs, :17015).
     if p.owner != local_owner {
-        p.pos += p.vel;
+        p.pos += if p.wet { wet_velocity } else { p.vel };
         return kills;
     }
     // :27206-27222 — the collision probe; a bottom-sloped tile at the
@@ -322,7 +327,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     }
     if !contacted {
         // :27223-27226 — the free move (HandleMovement, tileCollide false).
-        p.pos += p.vel;
+        p.pos += if p.wet { wet_velocity } else { p.vel };
         return kills;
     }
     // :27227-27242 — the rope kind, the placement column, the adjusted move.
@@ -339,7 +344,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // abort too (the final-phase fix — d4's arm carried it, the port's
     // first landing missed it; the 26e-f final union doc, delta 5).
     if world.tile(tx, ty).is_none() {
-        p.pos += p.vel;
+        p.pos += if p.wet { wet_velocity } else { p.vel };
         return kills;
     }
     // :27248-27250 — skip down through the existing rope column.
@@ -392,7 +397,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // `!active` return (`:17027`), so the placement tick moves the dead
     // slot too — on top of the collision-adjusted step above, faithful
     // (the ai_trap_spear precedent; the 26e-f final union doc, delta 8).
-    p.pos += p.vel;
+    p.pos += if p.wet { wet_velocity } else { p.vel };
     kills
 }
 
@@ -725,6 +730,37 @@ mod tests {
         q.direction = -1;
         coil_step(&mut q, &mut w, 0);
         assert!((q.rot - (-0.14)).abs() < 1e-6, "(3+4)*-1*0.02");
+    }
+
+    // F7-6 — `Projectile.cs:16765`/`:20439-20446`: `wetVelocity` captures
+    // the PRE-AI velocity; a wet free-move tick integrates that capture, not
+    // the just-accelerated `base.velocity`. Dry ticks keep the post-AI move.
+    #[test]
+    fn f7_6_the_wet_coil_integrates_the_pre_ai_velocity_capture() {
+        let mut w = world();
+        let mut p = proj(171);
+        p.pos = Vec2::new(300.0, 300.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        p.ai[0] = 30.0;
+        p.wet = true;
+        let before = p.pos;
+        coil_step(&mut p, &mut w, 0);
+        assert_eq!(p.ai[0], 31.0);
+        assert!((p.vel.x - 9.85).abs() < 1e-6 && (p.vel.y - 0.2).abs() < 1e-6);
+        assert_eq!(
+            p.pos,
+            before + Vec2::new(10.0, 0.0),
+            "wet integrates the pre-AI capture, not (9.85, 0.2)"
+        );
+
+        // The dry twin takes the post-AI velocity.
+        let mut q = proj(171);
+        q.pos = Vec2::new(300.0, 300.0);
+        q.vel = Vec2::new(10.0, 0.0);
+        q.ai[0] = 30.0;
+        let before = q.pos;
+        coil_step(&mut q, &mut w, 0);
+        assert_eq!(q.pos, before + Vec2::new(9.85, 0.2));
     }
 
     // :27202-27205 — a non-owner coil flies but never places.

@@ -2065,13 +2065,20 @@ pub(crate) fn draw_tiles(
                 // track sprites). Both run after `DrawSingleTile`'s `!flag`
                 // return (`:1014-1017`) and the switch's early-return arms —
                 // the dark-cell merge, `skip_draw`, unframed and echo-hidden
-                // `continue`s above are those gates. The tint is the RAW
-                // `drawData.tileLight` (`:3781`, `raw_l` — never the
-                // actuation-ghosted `l`); the sheet/paint come from the rope
-                // tile at the column's top end (`:3776-3780`).
+                // `continue`s above are those gates. The sheet/paint come from
+                // the rope tile at the column's top end (`:3776-3780`).
+                //
+                // F7-4 — the TINT differs by site. `DrawTile_MinecartTrack`
+                // REPLACES `drawData.tileLight` with `GetFinalLight` BEFORE
+                // the back-rope call (`:3788` → `:3792`), so the minecart
+                // track (314) connector draws the final (actuation-ghosted)
+                // light `l`; the platform/planter gate (`:1511-1514`) runs
+                // BEFORE any GetFinalLight, so those keep the raw light
+                // (`:3781`'s `drawData.tileLight`).
                 if crate::render::ropes::wants_back_rope(tile.kind) {
+                    let back_l = if tile.kind == 314 { l } else { raw_l };
                     stats.quads += crate::render::ropes::draw_back_rope(
-                        r, world, lookups, atlas, raw_l, style, anim_time, tx, ty, dd.flip,
+                        r, world, lookups, atlas, back_l, style, anim_time, tx, ty, dd.flip,
                     );
                 }
                 // `TileDrawing.DrawGrass` (`TileDrawing.cs:8326-8375`): the
@@ -4496,11 +4503,17 @@ mod tests {
             cell_sprite > 0,
             "the back rope must draw before the cell's own sprite"
         );
-        // The hook call passes the RAW light, not the actuation-ghosted `l`.
-        let call = &body[hook..hook + 400];
+        // The hook call: the minecart track (314) takes the GetFinalLight
+        // (actuation-ghosted) `l` (`TileDrawing.cs:3788` → `:3792`); the
+        // platform/planter gate keeps the RAW `raw_l` (`:3781`).
+        let call = &body[hook..hook + 500];
         assert!(
-            call.contains("raw_l, style"),
-            "the tint is drawData.tileLight (TileDrawing.cs:3781), not finalColor"
+            call.contains("if tile.kind == 314 { l } else { raw_l }"),
+            "the 314 connector must use GetFinalLight, the platforms raw tileLight"
+        );
+        assert!(
+            call.contains("back_l, style"),
+            "the chosen light is what draw_back_rope receives"
         );
         // Exactly one dispatch site — the gate covers both C# call sites
         // (380/platforms :1511 and the track :3792) via wants_back_rope.
