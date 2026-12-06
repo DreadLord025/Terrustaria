@@ -12546,12 +12546,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.spawn_no_cycle = false; // the latch is consumed by one call
         spawned = spawn;
     }
-    if let Some(mut n) = spawned {
-        // I1-3 - `NewNPC`'s stock `timeLeft = (int)(activeTime * 1.25)`
-        // (`NPC.cs:80772`, 937) for every natural spawn. Without it the
-        // spawner's `Npc::new` default (-1) let wild NPCs live forever, so
-        // `CheckActive`'s inactivity window never ran.
-        n.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
+    if let Some(n) = spawned {
+        // I1-3/I5-7 - the spawner's `SpawnAnNPC` -> `NewNPC` terminal stamps
+        // `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:5244-5255`,
+        // `:80772`, 937) at its return (`spawner::spawn_npc_at`), so the
+        // natural spawn arrives with `despawn_timer = 937` and
+        // `CheckActive`'s inactivity window runs. The stamp lives at the
+        // spawner now (the C# `NewNPC` boundary) instead of this caller.
         app.npcs.push(n);
     }
     app.npc_timer = 1.0 / 60.0;
@@ -34582,5 +34583,28 @@ mod i_tail_tests {
             .iter()
             .any(|n| n.kind == NpcKind::CultistArcherWhite));
         assert!(app.npcs.iter().any(|n| n.kind == NpcKind::Zombie));
+    }
+
+    /// I5-7 - the natural spawner stamps `NewNPC`'s 937 window; off-screen
+    /// the `CheckActive` tick drains it and the retain drops the NPC, while
+    /// a raw `Npc::new` internal part (`-1`) never ticks.
+    #[test]
+    fn i5_7_the_natural_spawn_window_drains_to_the_cull() {
+        let far = [(0.0f32, 0.0f32, 20.0f32, 42.0f32)];
+        let mut n = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
+        n.stamp_new_npc_window();
+        for _ in 0..(Npc::NEW_NPC_TIME_LEFT - 1) {
+            n.tick_despawn(Some(&far), false, false);
+        }
+        assert_eq!(n.despawn_timer, 1, "the last tick is still live");
+        n.tick_despawn(Some(&far), false, false);
+        assert!(n.despawn_expired(), "the 937th decrement culls");
+        // The internal-part sentinel is untouched by `CheckActive`.
+        let mut internal = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
+        for _ in 0..2000 {
+            internal.tick_despawn(Some(&far), false, false);
+        }
+        assert_eq!(internal.despawn_timer, -1, "the -1 sentinel never ticks");
+        assert!(!internal.despawn_expired());
     }
 }

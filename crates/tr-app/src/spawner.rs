@@ -1800,6 +1800,31 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
     None
 }
 
+/// `NPC.SpawnAnNPC`'s terminal `this.SpawnNPC(x, y, type)` (`NPC.cs:1282`,
+/// the `:5255` wrapper): every successful selection arm returns a `NewNPC`
+/// product, which leaves with `timeLeft = (int)(activeTime * 1.25)` = 937
+/// (`NPC.cs:80772`, `activeTime = 750` `:95186`). Stamping here — at the
+/// natural spawner's return — matches `NewNPC` and keeps the C# order.
+///
+/// Bosses (`SpawnBoss`, `:80661-80714`) and the AI's internal parts never
+/// reach this path: the boss caller multiplies the window by 20 via
+/// `stamp_boss_spawn`, and internal parts keep the raw `Npc::new` `-1`
+/// sentinel (`DoesntDespawnToInactivity`, `:77788-77892`). I5-7.
+fn spawn_npc_at(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    sky_mob: bool,
+    no_worms: bool,
+    spawn_friendly: bool,
+) -> Option<Npc> {
+    spawn_npc_at_raw(ctx, rng, x, y, sky_mob, no_worms, spawn_friendly).map(|mut n| {
+        n.stamp_new_npc_window();
+        n
+    })
+}
+
 /// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-4870`) for the
 /// port's enemy set. The roll ORDER is vanilla — every conditional roll the
 /// source makes consumes the stream exactly where it does, including the
@@ -1837,7 +1862,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
 ///   and the Harpy default (`:1419-1422`) is terminal — the kind lands
 ///   with d34's npc-kinds lane, until then a sky candidate spawns nothing
 ///   and NEVER falls through to the ground ladders (W4-g44).
-fn spawn_npc_at(
+fn spawn_npc_at_raw(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
     x: i32,
@@ -5554,6 +5579,31 @@ mod tests {
             }
         }
         assert!(saw_slime, "day selection never produced a slime");
+    }
+
+    /// I5-7 - `SpawnAnNPC`'s terminal `SpawnNPC` -> `NewNPC`
+    /// (`NPC.cs:1282`, `:5255`, `:80772`): every natural spawn leaves the
+    /// `(int)(activeTime * 1.25)` = 937 window, so `CheckActive`'s inactivity
+    /// window runs. The old `Npc::new` `-1` default let wild NPCs live
+    /// forever.
+    #[test]
+    fn i5_7_the_natural_spawner_stamps_the_new_npc_window() {
+        let w = ground_tall();
+        let mut rng = UnifiedRandom::new(42);
+        let mut spawned = 0;
+        for _ in 0..4000 {
+            let c = ctx_at(&w, false);
+            if let Some(n) = try_spawn_an_npc(&c, &mut rng) {
+                assert_eq!(
+                    n.despawn_timer,
+                    Npc::NEW_NPC_TIME_LEFT,
+                    "{:?} leaves the NewNPC window",
+                    n.kind
+                );
+                spawned += 1;
+            }
+        }
+        assert!(spawned > 0, "no spawn in 4000 night attempts");
     }
 
     /// I7-6 - `NPC.CheckNotSpawningOnScreen` (`NPC.cs:5444`) spends
