@@ -393,37 +393,15 @@ def parse_call_args(argstr):
 
 
 THIS_SKIP_FIELDS = {
-    # field: reason (value not represented in ItemDef)
-    "color": "Color not provisioned",
-    "stringColor": "fishing-line colour not provisioned",
-    "expertOnly": "expert-only flag not provisioned",
-    "isAShopItem": "shop flag not provisioned",
-    "sentry": "sentry flag not provisioned",
-    "cartTrack": "cart-track flag not provisioned",
-    "DD2Summon": "DD2 flag not provisioned",
-    "noWet": "no-wet flag not provisioned",
-    "noMelee": "contact-damage flag not provisioned",
-    "noUseGraphic": "use-graphic flag not provisioned",
-    "flame": "flame flag not provisioned",
-    "voiceSlot": "voice slot not provisioned",
-
-    "bonusTagDamage": "critter-tag damage not provisioned",
-    "armorPenetration": "armor penetration not provisioned",
-    "manaIncrease": "mana increase not provisioned",
-    "alpha": "draw alpha not provisioned",
-    "handOnSlot": "equip slot not provisioned",
-    "handOffSlot": "equip slot not provisioned",
-    "backSlot": "equip slot not provisioned",
-    "frontSlot": "equip slot not provisioned",
-    "shoeSlot": "equip slot not provisioned",
-    "waistSlot": "equip slot not provisioned",
-    "wingSlot": "equip slot not provisioned",
-    "shieldSlot": "equip slot not provisioned",
-    "neckSlot": "equip slot not provisioned",
-    "faceSlot": "equip slot not provisioned",
-    "balloonSlot": "equip slot not provisioned",
-    "beardSlot": "equip slot not provisioned",
-    "buy": "shop flag not provisioned",
+    # field: reason (value not represented in ItemDef).
+    #
+    # Only the XNA `Color` struct is still unprovisioned: its writes are
+    # `new Color(...)` / `Main.player[..].shirtColor`, which the scalar
+    # expression evaluator cannot represent. Every scalar field written by
+    # the parsed ranges is now a real `ItemDef` column (G3-1..G3-4, G3-10).
+    # `check_assignable` below makes the parser *fail loudly* on any
+    # `this.F =` write that is neither provisioned nor listed here (G3-5).
+    "color": "Microsoft.Xna.Framework.Color not provisioned",
 }
 
 SKIP_CALLS = {
@@ -536,18 +514,21 @@ def parse_stmt_at(lines, i, src):
                 field, rhs = m.group(1), m.group(2)
                 if field in THIS_SKIP_FIELDS:
                     return ("skip", line, "assign " + field, THIS_SKIP_FIELDS[field]), i + 1
+                check_assignable(field, src_name, line)
                 return ("assign", line, field, rhs), i + 1
             m = COMPOUND_RE.match(body)
             if m:
                 field, op, rhs = m.group(1), m.group(2), m.group(3)
                 if field in THIS_SKIP_FIELDS:
                     return ("skip", line, "compound " + field, THIS_SKIP_FIELDS[field]), i + 1
+                check_assignable(field, src_name, line)
                 return ("compound", line, field, op, rhs), i + 1
             m = INCDEC_RE.match(body)
             if m:
                 field, op = m.group(1), m.group(2)
                 if field in THIS_SKIP_FIELDS:
                     return ("skip", line, "incdec " + field, THIS_SKIP_FIELDS[field]), i + 1
+                check_assignable(field, src_name, line)
                 return ("compound", line, field, "+=" if op == "++" else "-=", "1"), i + 1
             m = CALL_RE.match(body)
             if m:
@@ -994,6 +975,7 @@ class Ctx:
         self.deprecated_hit = False
         self.material_written = False  # the case body assigned `material` itself
         self.write_log = []            # fields written, in order (variant check)
+        self.seed_overrides = []       # (id, field, factor, line) from infectedSeed
 
     def env(self, type_value):
         return {"ids": self.ids, "prices": self.prices, "row": self.row,
@@ -1249,9 +1231,19 @@ def _cond_deprecated(ctx, type_value, body, src, line):
 
 
 def _cond_infected(ctx, type_value, body, src, line):
-    # Deviation: `if (Main.infectedSeed)` (Item.cs:2180) — a world-seed conditional
-    # outside ItemVariants; the base value is kept and the site is recorded.
-    ctx.deviation_sites.append((ctx.row["type"], line, "Main.infectedSeed conditional"))
+    # `if (Main.infectedSeed) { this.shootSpeed *= 2.2f; }` (Item.cs:2180-2183).
+    # The table is world-independent, so the factor is emitted as a runtime
+    # seed override (`INFECTED_SEED_SHOOT_SPEED`) instead of baked into the
+    # base row — this retires the old G3-7 DEVIATION. Only the multiplicative
+    # form the source writes is accepted; anything else fails loudly.
+    for s in body:
+        if s[0] != "compound" or s[3] != "*=":
+            fail(src, s[1], "Main.infectedSeed body is not a `*=` compound")
+        _, l2, field, _op, rhs = s
+        mult = eval_expr(rhs, ctx.env(type_value), src, l2)
+        if field != "shootSpeed":
+            fail(src, l2, "Main.infectedSeed override on unsupported field " + field)
+        ctx.seed_overrides.append((ctx.row["type"], field, float(mult), l2))
 
 
 SPECIAL_CONDS = {
@@ -1397,7 +1389,7 @@ def h_DefaultToQuestFish(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToGolfBall(ctx, type_value, args, named, src, line, env):
-    """Item.cs:35444-35460 (noUseGraphic/noMelee not provisioned)."""
+    """Item.cs:35444-35460."""
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     _set_sound(ctx, "Item1")
     ctx.row["useStyle"] = 1
@@ -1406,6 +1398,8 @@ def h_DefaultToGolfBall(ctx, type_value, args, named, src, line, env):
     ctx.row["height"] = 20
     ctx.row["useAnimation"] = 15
     ctx.row["useTime"] = 15
+    ctx.row["noUseGraphic"] = True   # :35454
+    ctx.row["noMelee"] = True        # :35455
     ctx.row["value"] = 0
     ctx.row["accessory"] = True
     h_SetShopValues(ctx, type_value, ["ItemRarityColor.Green2", "Item.buyPrice(0, 1)"],
@@ -1433,7 +1427,7 @@ def h_DefaultToMonolith(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToBomb(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47770-47783 (noUseGraphic/noMelee not provisioned)."""
+    """Item.cs:47770-47783."""
     ctx.row["useStyle"] = 1
     ctx.row["shootSpeed"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
@@ -1443,10 +1437,12 @@ def h_DefaultToBomb(ctx, type_value, args, named, src, line, env):
     ctx.row["consumable"] = True
     ctx.row["useAnimation"] = 40
     ctx.row["useTime"] = 40
+    ctx.row["noUseGraphic"] = True   # :47781
+    ctx.row["noMelee"] = True        # :47782
 
 
 def h_DefaultToVoiceOverrideAccessory(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47785-47797 (voiceSlot not provisioned; UseSound = null)."""
+    """Item.cs:47785-47797 (UseSound = null)."""
     _set_sound(ctx, None)
     ctx.row["useStyle"] = 4
     ctx.row["useTurn"] = False
@@ -1456,6 +1452,7 @@ def h_DefaultToVoiceOverrideAccessory(ctx, type_value, args, named, src, line, e
     ctx.row["height"] = 24
     ctx.row["accessory"] = True
     ctx.row["vanity"] = True
+    ctx.row["voiceSlot"] = eval_expr(args[0], env, src, line)   # :47796
 
 
 def h_DefaultToSolution(ctx, type_value, args, named, src, line, env):
@@ -1470,7 +1467,7 @@ def h_DefaultToSolution(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToWhip(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47810-47826 (noMelee/noUseGraphic not provisioned)."""
+    """Item.cs:47810-47826."""
     anim = _arg(args, named, "animationTotalTime", 4, 30, env, src, line)
     ctx.row["autoReuse"] = False
     ctx.row["useStyle"] = 1
@@ -1480,26 +1477,29 @@ def h_DefaultToWhip(ctx, type_value, args, named, src, line, env):
     ctx.row["height"] = 18
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     _set_sound(ctx, "Item152")
+    ctx.row["noMelee"] = True        # :47820
     ctx.row["summon"] = True
+    ctx.row["noUseGraphic"] = True   # :47822
     ctx.row["damage"] = eval_expr(args[1], env, src, line)
     ctx.row["knockBack"] = eval_expr(args[2], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[3], env, src, line)
 
 
 def h_DefaultToKite(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47828-47838 (noUseGraphic not provisioned)."""
+    """Item.cs:47828-47838."""
     ctx.row["width"] = 20
     ctx.row["height"] = 28
     h_DefaultToThrownWeapon(ctx, type_value, [args[0], "15", "8f"], {}, src, line, env)
     ctx.row["consumable"] = False
     ctx.row["ranged"] = False
+    ctx.row["noUseGraphic"] = True   # :47835
     h_SetShopValues(ctx, type_value, ["ItemRarityColor.Blue1", "Item.buyPrice(0, 2)"], {},
                     src, line, env)
     ctx.row["createTile"] = 723
 
 
 def h_DefaultToVanitypet(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47936-47949 (noMelee not provisioned)."""
+    """Item.cs:47936-47949."""
     ctx.row["damage"] = 0
     _set_sound(ctx, "Item2")
     ctx.row["useStyle"] = 1
@@ -1508,6 +1508,7 @@ def h_DefaultToVanitypet(ctx, type_value, args, named, src, line, env):
     ctx.row["useAnimation"] = 20
     ctx.row["useTime"] = 20
     ctx.row["rare"] = 3
+    ctx.row["noMelee"] = True        # :47946
     ctx.row["value"] = price_value("sell", [0, 2], src, line)
     ctx.row["buffType"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
@@ -1541,7 +1542,7 @@ def h_DefaultToSeaShell(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToCapturedCritter(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48000-48013 (noUseGraphic not provisioned)."""
+    """Item.cs:48000-48013."""
     ctx.row["useStyle"] = 1
     ctx.row["autoReuse"] = True
     ctx.row["useTurn"] = True
@@ -1550,6 +1551,7 @@ def h_DefaultToCapturedCritter(ctx, type_value, args, named, src, line, env):
     ctx.row["consumable"] = True
     ctx.row["width"] = 12
     ctx.row["height"] = 12
+    ctx.row["noUseGraphic"] = True   # :48010
     ctx.row["makeNPC"] = eval_expr(args[0], env, src, line)
     ctx.row["createTile"] = 724
 
@@ -1565,7 +1567,7 @@ def h_DefaultToStaff(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToSpear(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48024-48038 (noMelee/noUseGraphic not provisioned)."""
+    """Item.cs:48024-48038."""
     anim = eval_expr(args[2], env, src, line)
     ctx.row["useStyle"] = 5
     ctx.row["useAnimation"] = 31
@@ -1575,6 +1577,8 @@ def h_DefaultToSpear(ctx, type_value, args, named, src, line, env):
     ctx.row["height"] = 32
     _set_sound(ctx, "Item1")
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
+    ctx.row["noMelee"] = True        # :48034
+    ctx.row["noUseGraphic"] = True   # :48035
     ctx.row["melee"] = True
     ctx.row["useAnimation"] = anim
     ctx.row["useTime"] = anim
@@ -1619,7 +1623,7 @@ def h_DefaultToBow(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToMagicWeapon(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48430-48440 (noMelee not provisioned)."""
+    """Item.cs:48430-48440."""
     auto = bool(_arg(args, named, "hasAutoReuse", 3, False, env, src, line))
     ctx.row["autoReuse"] = auto
     ctx.row["useStyle"] = 5
@@ -1627,11 +1631,12 @@ def h_DefaultToMagicWeapon(ctx, type_value, args, named, src, line, env):
     ctx.row["useTime"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[2], env, src, line)
+    ctx.row["noMelee"] = True        # :48438
     ctx.row["magic"] = True
 
 
 def h_DefaultToRangedWeapon(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48442-48453 (noMelee not provisioned)."""
+    """Item.cs:48442-48453."""
     auto = bool(_arg(args, named, "hasAutoReuse", 4, False, env, src, line))
     ctx.row["autoReuse"] = auto
     ctx.row["useStyle"] = 5
@@ -1640,11 +1645,12 @@ def h_DefaultToRangedWeapon(ctx, type_value, args, named, src, line, env):
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     ctx.row["useAmmo"] = eval_expr(args[1], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[3], env, src, line)
+    ctx.row["noMelee"] = True        # :48451
     ctx.row["ranged"] = True
 
 
 def h_DefaultToThrownWeapon(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48455-48466 (noMelee not provisioned)."""
+    """Item.cs:48455-48466."""
     auto = bool(_arg(args, named, "hasAutoReuse", 3, False, env, src, line))
     ctx.row["autoReuse"] = auto
     ctx.row["useStyle"] = 1
@@ -1652,12 +1658,17 @@ def h_DefaultToThrownWeapon(ctx, type_value, args, named, src, line, env):
     ctx.row["useTime"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[2], env, src, line)
+    ctx.row["noMelee"] = True        # :48463
     ctx.row["ranged"] = True
     ctx.row["consumable"] = True
 
 
 def h_DefaultToTorch(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48468-48484 (flame/noWet not provisioned)."""
+    """Item.cs:48468-48484."""
+    allow_water = bool(_arg(args, named, "allowWaterPlacement", 1, False,
+                            env, src, line))
+    ctx.row["flame"] = True          # :48470
+    ctx.row["noWet"] = not allow_water  # :48471 `noWet = !allowWaterPlacement`
     ctx.row["holdStyle"] = 1
     ctx.row["autoReuse"] = True
     ctx.row["consumable"] = True
@@ -1708,6 +1719,7 @@ def h_DefaultToGolfClub(ctx, type_value, args, named, src, line, env):
     ctx.row["shoot"] = 722
     ctx.row["useAnimation"] = 12
     ctx.row["useTime"] = 12
+    ctx.row["noMelee"] = True        # :48526
 
 
 def h_DefaultToLawnMower(ctx, type_value, args, named, src, line, env):
@@ -1844,6 +1856,39 @@ def stock_row():
         "tileWand": -1,
         "notAmmo": False,
         "chlorophyteExtractinatorConsumable": False,
+        # G3 — the provisioned behaviour / equipment columns. Each value is the
+        # C# instance-field default or the `ResetStats` stock line cited here
+        # (Item.cs:48944-49048; `stringColor` is never reset, so its C# field
+        # default 0 stands). sbyte-backed slots are stored as i16.
+        "noMelee": False,          # :48990
+        "noUseGraphic": False,     # :48991
+        "noWet": False,            # :48985
+        "shootsEveryUse": False,   # :49048
+        "flame": False,            # :48973
+        "sentry": False,           # :48950
+        "DD2Summon": False,        # :48952
+        "cartTrack": False,        # :48983
+        "expertOnly": False,       # :48957
+        "isAShopItem": False,      # :48956
+        "buy": False,              # :49032
+        "alpha": 0,                # :48994
+        "voiceSlot": 0,            # :49045 (sbyte)
+        "bonusTagDamage": 0,       # :48970
+        "armorPenetration": 0,     # :48971
+        "manaIncrease": 0,         # :48989
+        "stringColor": 0,          # C# int field default
+        "handOnSlot": -1,          # :49033 (sbyte)
+        "handOffSlot": -1,         # :49034 (sbyte)
+        "backSlot": -1,            # :49035 (sbyte)
+        "frontSlot": -1,           # :49036 (sbyte)
+        "shoeSlot": -1,            # :49037 (sbyte)
+        "waistSlot": -1,           # :49038 (sbyte)
+        "wingSlot": -1,            # :49039 (sbyte)
+        "shieldSlot": -1,          # :49040 (sbyte)
+        "neckSlot": -1,            # :49041 (sbyte)
+        "faceSlot": -1,            # :49042 (sbyte)
+        "balloonSlot": -1,         # :49043 (sbyte)
+        "beardSlot": -1,           # :49044 (sbyte)
     }
 
 
@@ -1939,6 +1984,8 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
     all_variants = []
     deviations = []
     material_written = []
+    redirects = []       # (mould id 1803-1807, key id 1533-1537), G3-8
+    seed_overrides = []  # (id, field, factor, line) from Main.infectedSeed, G3-7
     epilogue = parsed["epilogue"]
     for item_id in range(ITEM_COUNT):
         ctx = Ctx(ids, prices, tables)
@@ -1957,6 +2004,7 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
             if ctx.redirect_to >= len(rows):
                 fail("Item.cs", 48919, "redirect target %d not built yet" % ctx.redirect_to)
             ctx.row = dict(rows[ctx.redirect_to])
+            redirects.append((item_id, ctx.redirect_to))
         if ctx.deprecated_hit:
             ctx.row = dict(rows[0])
         # no field recorded in a Variant branch may be written again later for
@@ -1976,9 +2024,10 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
         all_variants.extend(ctx.variant_rows)
         deviations.extend(ctx.deviation_sites)
         material_written.append(ctx.material_written)
+        seed_overrides.extend(ctx.seed_overrides)
     if not tables["deprecated"].isdisjoint(range(1803, 1808)):
         fail("Item.cs", 48922, "a redirected id is deprecated")
-    return rows, all_variants, deviations, material_written
+    return rows, all_variants, deviations, material_written, redirects, seed_overrides
 
 
 # ---------------------------------------------------------------------------
@@ -2387,7 +2436,56 @@ RUST_FIELDS = [
     ("tile_wand", "tileWand", "i32"),
     ("not_ammo", "notAmmo", "bool"),
     ("extractinator_consumable", "chlorophyteExtractinatorConsumable", "bool"),
+    # G3 — the `SetDefaults` behaviour / equipment columns the table used to
+    # drop (audit G3-1..G3-4, G3-10). The C# field / `ResetStats` stock lines
+    # are quoted in `stock_row`; the writes come from the routed case bodies
+    # and the `DefaultTo*` ports.
+    ("no_melee", "noMelee", "bool"),
+    ("no_use_graphic", "noUseGraphic", "bool"),
+    ("no_wet", "noWet", "bool"),
+    ("shoots_every_use", "shootsEveryUse", "bool"),
+    ("flame", "flame", "bool"),
+    ("sentry", "sentry", "bool"),
+    ("dd2_summon", "DD2Summon", "bool"),
+    ("cart_track", "cartTrack", "bool"),
+    ("expert_only", "expertOnly", "bool"),
+    ("is_a_shop_item", "isAShopItem", "bool"),
+    ("buy", "buy", "bool"),
+    ("alpha", "alpha", "i32"),
+    ("voice_slot", "voiceSlot", "i16"),
+    ("bonus_tag_damage", "bonusTagDamage", "i32"),
+    ("armor_penetration", "armorPenetration", "i32"),
+    ("mana_increase", "manaIncrease", "i32"),
+    ("string_color", "stringColor", "i32"),
+    ("hand_on_slot", "handOnSlot", "i16"),
+    ("hand_off_slot", "handOffSlot", "i16"),
+    ("back_slot", "backSlot", "i16"),
+    ("front_slot", "frontSlot", "i16"),
+    ("shoe_slot", "shoeSlot", "i16"),
+    ("waist_slot", "waistSlot", "i16"),
+    ("wing_slot", "wingSlot", "i16"),
+    ("shield_slot", "shieldSlot", "i16"),
+    ("neck_slot", "neckSlot", "i16"),
+    ("face_slot", "faceSlot", "i16"),
+    ("balloon_slot", "balloonSlot", "i16"),
+    ("beard_slot", "beardSlot", "i16"),
 ]
+
+# Every C# field name the table knows how to place in an `ItemDef` row. A
+# `this.F = ...` write that is neither provisioned nor skip-listed is a bug in
+# this generator (G3-5: the module doc promised a loud failure, but the parser
+# used to accept the write and drop it silently at emit).
+_RUST_ASSIGNABLE = {key for _rust, key, _kind in RUST_FIELDS if key}
+
+
+def check_assignable(field, src, line):
+    """Refuse a `this.FIELD` write that has no `ItemDef` home (G3-5)."""
+    if field == "type" or field in THIS_SKIP_FIELDS or field in _RUST_ASSIGNABLE:
+        return
+    fail(src, line,
+         "field this.%s is written but neither provisioned in ItemDef nor "
+         "skip-listed in THIS_SKIP_FIELDS" % field)
+
 
 TYPE_RANGES = {
     "u8": (0, 255), "u16": (0, 65535), "u32": (0, 2**32 - 1),
@@ -2465,6 +2563,7 @@ def rust_str(s):
 STRUCT_TEMPLATE = """/// One item's effective defaults — what `Item.SetDefaults(type)` leaves on a
 /// fresh `Item` (`Item.cs:48663-48926`: the `ResetStats` stock (`:48944-49051`),
 /// the case body, then the dispatcher epilogue `:48713-48925`).
+#[allow(dead_code)] // the data table is intentionally wider than today's readers
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDef {
     pub id: u16,
@@ -2632,6 +2731,82 @@ pub struct ItemDef {
     /// false — `ResetStats` `:49008`): the extractinator-only consumable
     /// the plain "Consumable" row excludes (`Main.cs:20932`).
     pub extractinator_consumable: bool,
+
+    // --- G3: the provisioned behaviour / equipment columns -----------------
+    /// `Item.noMelee` (`Item.cs:265`, stock false — `ResetStats` `:48990`):
+    /// the contact-hit / melee-dust gate (`Player.cs:43648`, `:44918`).
+    pub no_melee: bool,
+    /// `Item.noUseGraphic` (`Item.cs:263`, stock false — `ResetStats` `:48991`):
+    /// the held-item draw suppression (`PlayerDrawLayers.cs:3089`).
+    pub no_use_graphic: bool,
+    /// `Item.noWet` (`Item.cs:277`, stock false — `ResetStats` `:48985`):
+    /// the torch pose/draw gate while the player is wet (`Player.cs:36455`).
+    pub no_wet: bool,
+    /// `Item.shootsEveryUse` (`Item.cs:293`, stock false — `ResetStats`
+    /// `:49048`): fire the projectile on the first animation frame
+    /// (`Player.cs:43560-43563`).
+    pub shoots_every_use: bool,
+    /// `Item.flame` (`Item.cs:109`, stock false — `ResetStats` `:48973`):
+    /// the torch light / flame draw flag.
+    pub flame: bool,
+    /// `Item.sentry` (`Item.cs:315`, stock false — `ResetStats` `:48950`):
+    /// the sentry-slot classification.
+    pub sentry: bool,
+    /// `Item.DD2Summon` (`Item.cs:297`, stock false — `ResetStats` `:48952`):
+    /// the DD2 summon (minion-slot) flag.
+    pub dd2_summon: bool,
+    /// `Item.cartTrack` (`Item.cs:285`, stock false — `ResetStats` `:48983`):
+    /// the minecart-track placement flag.
+    pub cart_track: bool,
+    /// `Item.expertOnly` (`Item.cs:129`, stock false — `ResetStats` `:48957`):
+    /// the expert-exclusive shop gate.
+    pub expert_only: bool,
+    /// `Item.isAShopItem` (`Item.cs:133`, stock false — `ResetStats` `:48956`):
+    /// the shop-stock flag.
+    pub is_a_shop_item: bool,
+    /// `Item.buy` (`Item.cs:269`, stock false — `ResetStats` `:49032`):
+    /// the "can be bought" shop flag.
+    pub buy: bool,
+    /// `Item.alpha` (`Item.cs:193`, stock 0 — `ResetStats` `:48994`): the
+    /// held/world draw alpha (0 = opaque).
+    pub alpha: i32,
+    /// `Item.voiceSlot` (`Item.cs:235`, stock 0 — `ResetStats` `:49045`): the
+    /// voice-override accessory slot.
+    pub voice_slot: i16,
+    /// `Item.bonusTagDamage` (`Item.cs:303`, stock 0 — `ResetStats` `:48970`):
+    /// the critter-tag bonus damage.
+    pub bonus_tag_damage: i32,
+    /// `Item.armorPenetration` (`Item.cs:301`, stock 0 — `ResetStats` `:48971`).
+    pub armor_penetration: i32,
+    /// `Item.manaIncrease` (`Item.cs:257`, stock 0 — `ResetStats` `:48989`).
+    pub mana_increase: i32,
+    /// `Item.stringColor` (`Item.cs:237`, int field default 0 — not reset by
+    /// `ResetStats`): the fishing-line colour.
+    pub string_color: i32,
+    /// `Item.handOnSlot` (`Item.cs:211`, stock −1 — `ResetStats` `:49033`).
+    pub hand_on_slot: i16,
+    /// `Item.handOffSlot` (`Item.cs:213`, stock −1 — `ResetStats` `:49034`).
+    pub hand_off_slot: i16,
+    /// `Item.backSlot` (`Item.cs:215`, stock −1 — `ResetStats` `:49035`).
+    pub back_slot: i16,
+    /// `Item.frontSlot` (`Item.cs:217`, stock −1 — `ResetStats` `:49036`).
+    pub front_slot: i16,
+    /// `Item.shoeSlot` (`Item.cs:219`, stock −1 — `ResetStats` `:49037`).
+    pub shoe_slot: i16,
+    /// `Item.waistSlot` (`Item.cs:221`, stock −1 — `ResetStats` `:49038`).
+    pub waist_slot: i16,
+    /// `Item.wingSlot` (`Item.cs:223`, stock −1 — `ResetStats` `:49039`).
+    pub wing_slot: i16,
+    /// `Item.shieldSlot` (`Item.cs:225`, stock −1 — `ResetStats` `:49040`).
+    pub shield_slot: i16,
+    /// `Item.neckSlot` (`Item.cs:227`, stock −1 — `ResetStats` `:49041`).
+    pub neck_slot: i16,
+    /// `Item.faceSlot` (`Item.cs:229`, stock −1 — `ResetStats` `:49042`).
+    pub face_slot: i16,
+    /// `Item.balloonSlot` (`Item.cs:231`, stock −1 — `ResetStats` `:49043`).
+    pub balloon_slot: i16,
+    /// `Item.beardSlot` (`Item.cs:233`, stock −1 — `ResetStats` `:49044`).
+    pub beard_slot: i16,
 }"""
 
 
@@ -2809,6 +2984,65 @@ def emit_on_created(on_created):
             "/// crafting id A yields the defaults of id B.\n"
             "pub static ON_CREATED: &[(u16, u16)] = &[%s];"
             % ", ".join("(%d, %d)" % p for p in on_created))
+
+
+def emit_redirects(redirects):
+    """G3-8: the 1803-1807 key-mould `this.type` re-points."""
+    lines = []
+    lines.append("/// The 1803-1807 key-mould redirect (`Item.cs:48917-48920`):")
+    lines.append("/// `SetDefaults(1533 + type - 1803)` calls `ResetStats(newType)`,")
+    lines.append("/// so the C# item's `type` becomes the key id (1533-1537), not the")
+    lines.append("/// mould id. `ITEMS[id]`'s row is keyed by the array position, so the")
+    lines.append("/// emitted `ItemDef.id` stays the mould id; this table is the")
+    lines.append("/// `canonical_type` mapping consumers key on.")
+    lines.append("#[allow(dead_code)] // consumer seam, applied by the G4/D3 save paths")
+    lines.append("pub static REDIRECTS: &[(u16, u16)] = &[%s];"
+                 % ", ".join("(%d, %d)" % p for p in redirects))
+    lines.append("")
+    lines.append("/// The C# `this.type` after `SetDefaults(id)` — `REDIRECTS`-aware.")
+    lines.append("#[allow(dead_code)]")
+    lines.append("pub fn canonical_type(id: u16) -> u16 {")
+    lines.append("    for &(from, to) in REDIRECTS {")
+    lines.append("        if from == id {")
+    lines.append("            return to;")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    id")
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def emit_seed_overrides(seed_overrides):
+    """G3-7: `Main.infectedSeed` multiplicative `shootSpeed` overrides."""
+    by_id = {}
+    for (item_id, field, factor, line_no) in seed_overrides:
+        if field != "shootSpeed":
+            fail("Item.cs", line_no, "unsupported seed override field " + field)
+        by_id[item_id] = factor
+    pairs = ", ".join("(%d, %s)" % (i, rust_float(m))
+                      for i, m in sorted(by_id.items()))
+    lines = []
+    lines.append("/// `Main.infectedSeed`-conditional `shootSpeed` multipliers")
+    lines.append("/// (`Item.cs:2180-2183`: `this.shootSpeed *= 2.2f` for the")
+    lines.append("/// Purification Powder, id 66). The table is world-independent; the")
+    lines.append("/// F3 `Player.ItemCheck` shoot seam applies the factor at runtime.")
+    lines.append("#[allow(dead_code)] // consumer seam, applied by the F3 shoot gate")
+    lines.append("pub static INFECTED_SEED_SHOOT_SPEED: &[(u16, f32)] = &[%s];" % pairs)
+    lines.append("")
+    lines.append("/// `Item.shootSpeed` after the infected-seed gate (`Item.cs:2180-2183`).")
+    lines.append("#[allow(dead_code)]")
+    lines.append("pub fn shoot_speed_for_seed(def: &ItemDef, infected_seed: bool) -> f32 {")
+    lines.append("    let mut v = def.shoot_speed;")
+    lines.append("    if infected_seed {")
+    lines.append("        for &(id, mult) in INFECTED_SEED_SHOOT_SPEED {")
+    lines.append("            if id == def.id {")
+    lines.append("                v *= mult;")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    v")
+    lines.append("}")
+    return "\n".join(lines)
 
 
 # DW-1.2 spot sample — (id, [(rust field, expected, citation)]). The expected
@@ -3057,12 +3291,41 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        assert_eq!(NAMES[6195], \"OldStyleParkourBookInactive\");")
     lines.append("        assert_eq!(ITEMS[2].name, \"Dirt Block\");")
     lines.append("    }")
+    lines.append("")
+    lines.append("    // G3 — the provisioned behaviour/equipment columns, the")
+    lines.append("    // infected-seed table and the key-mould redirect.")
+    lines.append("    #[test]")
+    lines.append("    fn test_G3_item_flags_and_seed_tables() {")
+    lines.append("        // Iron Shortsword, case 6 — Item.cs:1467-1470")
+    lines.append("        assert!(ITEMS[6].no_melee && ITEMS[6].no_use_graphic);")
+    lines.append("        // Torch, DefaultToTorch — Item.cs:1489-1490 / :48470-48471")
+    lines.append("        assert!(ITEMS[8].flame && ITEMS[8].no_wet);")
+    lines.append("        // The three drills that inherit case 2774 (G3-9)")
+    lines.append("        assert!(ITEMS[2779].no_melee && ITEMS[2779].no_use_graphic);")
+    lines.append("        assert!(ITEMS[2784].no_use_graphic);")
+    lines.append("        assert!(ITEMS[3464].no_use_graphic);")
+    lines.append("        // The nine shootsEveryUse swords (G3-4)")
+    lines.append("        for id in [190u16, 273, 368, 674, 675, 757, 1226, 1826, 5382] {")
+    lines.append("            assert!(ITEMS[id as usize].shoots_every_use, \"id {id}\");")
+    lines.append("        }")
+    lines.append("        // Equip slot: Architect Gizmo Pack backSlot 8 (Item.cs:27683)")
+    lines.append("        assert_eq!(ITEMS[3061].back_slot, 8);")
+    lines.append("        assert_eq!(ITEMS[112].wing_slot, -1);")
+    lines.append("        // Key-mould redirect (G3-8): Item.cs:48917-48920")
+    lines.append("        assert_eq!(canonical_type(1803), 1533);")
+    lines.append("        assert_eq!(canonical_type(1807), 1537);")
+    lines.append("        assert_eq!(canonical_type(1), 1);")
+    lines.append("        // Infected-seed shoot speed (G3-7): Item.cs:2180-2183")
+    lines.append("        assert_eq!(shoot_speed_for_seed(&ITEMS[66], false), 4.0);")
+    lines.append("        assert!((shoot_speed_for_seed(&ITEMS[66], true) - 8.8).abs() < 1e-3);")
+    lines.append("    }")
     lines.append("}")
     return "\n".join(lines)
 
 
 def emit(rows, names, net_defaults, on_created, registrations, variant_rows,
-         food_ids, deprecated_ids, bait_rare3, multi_flags):
+         food_ids, deprecated_ids, bait_rare3, multi_flags, redirects,
+         seed_overrides):
     parts = []
     parts.append("// @generated by tools/GenItemData from the decompiled Terraria sources.")
     parts.append("// Do not edit by hand.")
@@ -3092,6 +3355,10 @@ def emit(rows, names, net_defaults, on_created, registrations, variant_rows,
     parts.append("")
     parts.append(emit_on_created(on_created))
     parts.append("")
+    parts.append(emit_redirects(redirects))
+    parts.append("")
+    parts.append(emit_seed_overrides(seed_overrides))
+    parts.append("")
     parts.append(emit_variant_tables(registrations, variant_rows))
     parts.append("")
     parts.append(emit_test_module(SPOT_CHECKS, food_ids, deprecated_ids,
@@ -3111,35 +3378,55 @@ def run_pipeline(out_path):
         OUT = saved
 
 
-def check(out_path):
-    """Regenerate to a scratch path and compare with the committed file.
-
-    ``--check`` (S1-F-17): the freezer for the 6 196-row table. A fresh run must
-    reproduce the committed `itemdata.rs` byte-for-byte, so the table cannot
-    drift from the decompiled `Item.cs` without the check failing. Prints the
-    first differing line for a readable failure instead of a mystery diff.
-    Exits 1 on drift (0 = up to date), exactly like `tools/gen_recipes.py --check`.
-    """
-    with tempfile.TemporaryDirectory(prefix="genitemdata-check-") as tmp:
-        fresh = Path(tmp) / "itemdata.rs"
-        run_pipeline(fresh)
-        want = fresh.read_text(encoding="utf-8")
-    current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
-    if current == want:
-        print("check ok (%d rows, %d bytes)" % (ITEM_COUNT, len(want)))
-        return 0
+def _first_diff(current, want):
+    """First differing line of two generated files, for a readable failure."""
     want_lines = want.splitlines()
     cur_lines = current.splitlines()
     for i in range(max(len(want_lines), len(cur_lines))):
         a = cur_lines[i] if i < len(cur_lines) else "<missing>"
         b = want_lines[i] if i < len(want_lines) else "<missing>"
         if a != b:
-            print("%s is out of date - rerun tools/GenItemData/gen.py" % OUT)
-            print("first difference at line %d:" % (i + 1))
-            print("  committed: %s" % a[:160])
-            print("  generated: %s" % b[:160])
-            break
-    return 1
+            return i + 1, a, b
+    return None
+
+
+def check(out_path):
+    """Regenerate to a scratch path and compare with the committed files.
+
+    ``--check`` (S1-F-17): the freezer for the 6 196-row table *and* the
+    SoundID style table it writes (G3-6 — `ItemDef.use_sound` is an index into
+    `soundid.rs`, so a `SoundID.cs` reorder that shifts every index must fail
+    the check too). A fresh run must reproduce both committed files
+    byte-for-byte. Exits 1 on drift (0 = up to date), exactly like
+    `tools/gen_recipes.py --check`.
+    """
+    with tempfile.TemporaryDirectory(prefix="genitemdata-check-") as tmp:
+        fresh = Path(tmp) / "itemdata.rs"
+        run_pipeline(fresh)
+        want = fresh.read_text(encoding="utf-8")
+        want_sound = (Path(tmp) / "soundid.rs").read_text(encoding="utf-8")
+    current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
+    diff = _first_diff(current, want)
+    if diff is not None:
+        i, a, b = diff
+        print("%s is out of date - rerun tools/GenItemData/gen.py" % OUT)
+        print("first difference at line %d:" % i)
+        print("  committed: %s" % a[:160])
+        print("  generated: %s" % b[:160])
+        return 1
+    current_sound = (SOUNDID_OUT.read_text(encoding="utf-8")
+                     if SOUNDID_OUT.exists() else "")
+    diff = _first_diff(current_sound, want_sound)
+    if diff is not None:
+        i, a, b = diff
+        print("%s is out of date - rerun tools/GenItemData/gen.py" % SOUNDID_OUT)
+        print("first difference at line %d:" % i)
+        print("  committed: %s" % a[:160])
+        print("  generated: %s" % b[:160])
+        return 1
+    print("check ok (%d rows, %d bytes; soundid %d styles)"
+          % (ITEM_COUNT, len(want), len(want_sound.splitlines())))
+    return 0
 
 
 def main():
@@ -3243,7 +3530,7 @@ def _main_inner():
         fail("ItemID.cs", 1, "expected %d in-range const names, got %d"
              % (ITEM_COUNT, len(by_value)))
     names = [by_value[i] for i in range(ITEM_COUNT)]
-    rows, all_variants, deviations, material_written = build_rows(
+    rows, all_variants, deviations, material_written, redirects, seed_overrides = build_rows(
         parsed, tables, ids, prices, is_food, names)
     material_set = compute_material(rows, itemid_text, ids)
     for i in range(ITEM_COUNT):
@@ -3277,7 +3564,7 @@ def _main_inner():
     text = emit(rows, names, parse_net_defaults(item_lines),
                 parse_on_created(item_lines), registrations, all_variants,
                 is_food, [d for d in deprecated if 0 <= d < ITEM_COUNT],
-                bait_rare3, multi_flags)
+                bait_rare3, multi_flags, redirects, seed_overrides)
     _last_variants = all_variants
     OUT.write_text(text, encoding="utf-8")
     # The SoundID table rides the same pipeline (S1-E-21 wave A): written next
