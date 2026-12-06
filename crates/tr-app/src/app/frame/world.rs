@@ -791,14 +791,6 @@ impl App {
                     // (`Main.cs:17218`): the style-change flash decay, ahead
                     // of the `Rain.MakeRain` slot (`:17220`).
                     self.update_bg_flash_values();
-                    self.phase("rain");
-                    // E3-12: `Main.cs:17220-17223` runs `Rain.MakeRain` BEFORE
-                    // the dayRate `UpdateWeather` loop (`:17228-17231`), whose
-                    // wind walk moves `windSpeedCurrent` (`:58830-58850`). The
-                    // rain tick therefore spawns against the PRE-tick wind; the
-                    // drop velocity is baked at spawn (`Rain.cs:91-99`), so the
-                    // shared-tick move stays a per-frame order swap only.
-                    self.update_rain(dt, screen);
                     self.phase("weather");
                     // F-06a: only the pre-gate weather half (MakeRain /
                     // updateCloudLayer / UpdateWeather / clouds / stars). The

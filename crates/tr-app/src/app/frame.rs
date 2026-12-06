@@ -2324,6 +2324,9 @@ mod tests {
         assert_eq!(
             calls,
             vec![
+                // The keyboard/chat head ticks run before the click cluster.
+                "chat.input_tick",
+                "update_chat_interaction",
                 "in_world_click_cluster",
                 // F-09: the gfx budgets are pre-gate, before the entity step.
                 "gfx_quality_apply",
