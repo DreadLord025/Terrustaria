@@ -25173,20 +25173,20 @@ pub(crate) fn use_celestial_sigil(app: &mut App) -> bool {
     }
     // W4-e10 — `Player.cs:44030`: `PlaySound(15, (int)position.X,
     // (int)position.Y, 0)` — case 15 slot 0, after the ApplyItemTime
-    // decision, before StartImpendingDoom (`:44032`).
+    // decision, before StartImpendingDoom (`:44034`).
     let (plx, ply) = app
         .player
         .as_ref()
         .map(|p| (p.x, p.y))
         .unwrap_or((0.0, 0.0));
     app.audio.play_roar(0, plx, ply);
-    app.world.moon_lord_countdown = crate::world_sim::lunar::SIGIL_COUNTDOWN;
-    app.world.max_moon_lord_countdown = crate::world_sim::lunar::SIGIL_COUNTDOWN;
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        "The air is growing colder...",
-        crate::chat::COLOR_COMMAND,
-    );
+    // `WorldGen.StartImpendingDoom(720)` (`Player.cs:44034`,
+    // `WorldGen.cs:86750-86761`): arm the countdown, broadcast `Lang.misc[52]`
+    // ("Impending doom approaches...") in `ChatColors.World`, and
+    // `GetRidOfCultists` (`:86763-86776`) — the helper the net path uses too
+    // (`netglue.rs:1459`). The old inline copy sent the wrong string in
+    // `COLOR_COMMAND` and never cleared the cultists (LOC-2).
+    crate::world_sim::lunar::start_impending_doom(app, crate::world_sim::lunar::SIGIL_COUNTDOWN);
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
@@ -26201,6 +26201,66 @@ mod loot_summon_tests {
         app.world.moon_phase = 3;
         assert!(use_blood_moon_starter(&mut app));
         assert_eq!(app.world.moon_phase, 3, "only Empty bumps");
+    }
+
+    /// LOC-2 — the Celestial Sigil use now routes through
+    /// `lunar::start_impending_doom` (`Player.cs:44028-44034`,
+    /// `WorldGen.cs:86750-86776`): the broadcast is `Lang.misc[52]` in
+    /// `ChatColors.World` and `GetRidOfCultists` deactivates the ritual
+    /// cultists. The old inline copy sent `"The air is growing colder..."`
+    /// in `COLOR_COMMAND` and left the cultists alive. Written, NOT run
+    /// (code-only mode).
+    #[test]
+    fn loc_2_celestial_sigil_uses_misc_52_and_clears_cultists() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 64.0;
+        player.y = 64.0;
+        app.player = Some(player);
+        app.world.downed_golem = true;
+        app.world.hard_mode = true;
+        app.world.invasion_type = 0;
+        app.world.dd2_event_ongoing = false;
+        app.world.moon_lord_countdown = 0;
+        app.world.lunar_apocalypse_is_up = false;
+        app.inventory[app.selected].kind = 3601;
+        app.inventory[app.selected].count = 1;
+        // The ritual cultists (`WorldGen.cs:86767`); `anyone_near_cultists`
+        // only tests the AncientCultist, so these do not gate the use.
+        for (kind, x) in [
+            (NpcKind::CultistTablet, 1000.0),
+            (NpcKind::CultistDevote, 1100.0),
+            (NpcKind::CultistArcherBlue, 1200.0),
+        ] {
+            app.npcs.push(Npc::new(kind, x, 100.0, 1, 0.0));
+        }
+        let before = app.audio.played_count();
+
+        assert!(use_celestial_sigil(&mut app), "the sigil use succeeds");
+
+        assert_eq!(app.audio.played_count(), before + 1, "the sigil's roar");
+        let last = app.chat.messages.last().expect("a broadcast");
+        assert_eq!(last.text, crate::lang::misc(52), "Lang.misc[52]");
+        assert_eq!(last.color, crate::chat::COLOR_WORLD, "ChatColors.World");
+        assert_eq!(
+            app.world.moon_lord_countdown,
+            crate::world_sim::lunar::SIGIL_COUNTDOWN
+        );
+        assert_eq!(
+            app.world.max_moon_lord_countdown,
+            crate::world_sim::lunar::SIGIL_COUNTDOWN
+        );
+        assert!(!app.world.lunar_apocalypse_is_up);
+        assert!(
+            app.npcs.iter().all(|n| !matches!(
+                n.kind,
+                NpcKind::CultistTablet
+                    | NpcKind::CultistDevote
+                    | NpcKind::CultistArcherBlue
+            )),
+            "GetRidOfCultists deactivates the ritual cultists"
+        );
+        assert_eq!(app.inventory[app.selected].count, 0, "the stack pays one");
     }
 
     #[test]

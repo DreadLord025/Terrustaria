@@ -53,6 +53,122 @@ fn enumerate_item_icon_ids(images_dir: &Path) -> Vec<u16> {
     ids
 }
 
+/// `ItemID.Sets.TextureCopyLoad` (`ItemID.cs:1314`), transcribed verbatim in
+/// source order: each `(id, source)` pair means `TextureAssets.Item[id] =
+/// TextureAssets.Item[source]` (`AssetInitializer.cs:117-120`) — the alias id
+/// borrows the source item's sprite instead of loading its own
+/// `Images/Item_<id>` file. The `-1` in the C# set is the "load the file"
+/// sentinel and is represented here by a missing pair. `3705`/`3706` name
+/// `3665`, which itself aliases `48`; [`resolve_texture_copy_load`] walks the
+/// chain to the file-backed id exactly like the C# ascending fill does.
+const TEXTURE_COPY_LOAD: &[(u16, u16)] = &[
+    (3665, 48),
+    (3666, 306),
+    (3667, 328),
+    (3668, 625),
+    (3669, 626),
+    (3670, 627),
+    (3671, 680),
+    (3672, 681),
+    (3673, 831),
+    (3674, 838),
+    (3675, 914),
+    (3676, 952),
+    (3677, 1142),
+    (3678, 1298),
+    (3679, 1528),
+    (3680, 1529),
+    (3681, 1530),
+    (3682, 1531),
+    (3683, 1532),
+    (3684, 2230),
+    (3685, 2249),
+    (3686, 2250),
+    (3687, 2526),
+    (3688, 2544),
+    (3689, 2559),
+    (3690, 2574),
+    (3691, 2612),
+    (3692, 2613),
+    (3693, 2614),
+    (3694, 2615),
+    (3695, 2616),
+    (3696, 2617),
+    (3697, 2618),
+    (3698, 2619),
+    (3699, 2620),
+    (3700, 2748),
+    (3701, 2814),
+    (3703, 3125),
+    (3702, 3180),
+    (3704, 3181),
+    (3705, 3665),
+    (3706, 3665),
+    (4713, 4712),
+    (5167, 5156),
+    (5188, 5177),
+    (5209, 5198),
+    (5567, 5556),
+    (5620, 5609),
+    (5708, 5697),
+    (5731, 5720),
+    (5754, 5745),
+    (5776, 5763),
+    (5797, 5784),
+    (5818, 5805),
+    (5839, 5826),
+    (5857, 5846),
+    (5878, 5865),
+    (5897, 5886),
+    (5918, 5905),
+    (5952, 5939),
+    (5974, 5962),
+    (5995, 5982),
+    (6018, 6005),
+    (6041, 6028),
+    (6064, 6051),
+    (6087, 6074),
+    (6131, 6118),
+];
+
+/// The `TextureCopyLoad` source for an aliased item id, or `None` when the id
+/// loads its own `Images/Item_<id>` file (the C# `-1` case).
+fn texture_copy_load_source(id: u16) -> Option<u16> {
+    TEXTURE_COPY_LOAD
+        .iter()
+        .find(|&&(copy, _)| copy == id)
+        .map(|&(_, source)| source)
+}
+
+/// Walks `TextureCopyLoad` aliases to the id whose file actually exists.
+/// `3705`/`3706` -> `3665` -> `48` (`ItemID.cs:1314`); the C# fills the
+/// texture array in ascending id order, so by the time an alias is assigned its
+/// source is already the file-backed sprite, not another alias.
+fn resolve_texture_copy_load(id: u16) -> u16 {
+    let mut resolved = id;
+    // Bounded by the table length so a malformed cycle cannot loop forever.
+    for _ in 0..TEXTURE_COPY_LOAD.len() {
+        match texture_copy_load_source(resolved) {
+            Some(next) => resolved = next,
+            None => break,
+        }
+    }
+    resolved
+}
+
+/// Applies `TextureCopyLoad` to the file-backed `Item_<id>` rect map: every
+/// alias id receives its resolved source's rect (`AssetInitializer.cs:117-120`).
+/// An alias file that happens to exist is overridden — the C# `if/else` never
+/// loads the alias's own file when `TextureCopyLoad[i] != -1`.
+fn apply_texture_copy_load(icons: &mut HashMap<u16, tr_render::SheetRect>) {
+    for &(id, _) in TEXTURE_COPY_LOAD {
+        let resolved = resolve_texture_copy_load(id);
+        if let Some(rect) = icons.get(&resolved).copied() {
+            icons.insert(id, rect);
+        }
+    }
+}
+
 /// The `Images/Buff_<id>.xnb` icon ids (`enumerate_item_icon_ids`'s shape).
 fn enumerate_buff_icon_ids(images_dir: &Path) -> Vec<u16> {
     let Ok(entries) = std::fs::read_dir(images_dir) else {
@@ -2767,7 +2883,15 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // ids keep the atlas layout reproducible: `Atlas::build`'s stable skyline
     // sort breaks size ties by input order. C5: decoded on Rayon's pool,
     // `par_iter().collect()` keeps iterator order.
-    let item_ids = enumerate_item_icon_ids(dir);
+    //
+    // The `TextureCopyLoad` aliases (`ItemID.cs:1314`) are excluded here — the
+    // C# `if/else` copies the source texture and never loads the alias's own
+    // file (`AssetInitializer.cs:117-125`), even where one exists on disk; the
+    // alias rects are added by `apply_texture_copy_load` in `Lookups::build`.
+    let item_ids: Vec<u16> = enumerate_item_icon_ids(dir)
+        .into_iter()
+        .filter(|&id| texture_copy_load_source(id).is_none())
+        .collect();
     let item_images: Vec<(u16, Result<AtlasImage>)> = item_ids
         .par_iter()
         .map(|&id| (id, load_png(dir, &format!("Item_{id}"), SheetLayout::Raw)))
@@ -4678,17 +4802,23 @@ impl Lookups {
             }),
             // Every `Item_<id>` sheet that made it into the atlas, keyed by the
             // parsed id (`AssetInitializer.cs:124` names them
-            // `Images/Item_<i>`). An id without a texture file never registers,
-            // so the draw code's coin/wall/tile fallbacks (`item.rs`) stay
-            // reachable; the map content is iteration-order independent, so
-            // building it from the sheets HashMap keeps runs reproducible.
-            item_icons: atlas
-                .sheets
-                .iter()
-                .filter_map(|(name, rect)| {
-                    Some((name.strip_prefix("Item_")?.parse::<u16>().ok()?, *rect))
-                })
-                .collect(),
+            // `Images/Item_<i>`), plus the `TextureCopyLoad` aliases resolved
+            // to their source rect (`AssetInitializer.cs:117-120`). An id
+            // without a texture file stays absent unless it aliases one, so the
+            // draw code's coin/wall/tile fallbacks (`item.rs`) stay reachable;
+            // the map content is iteration-order independent, so building it
+            // from the sheets HashMap keeps runs reproducible.
+            item_icons: {
+                let mut icons: HashMap<u16, tr_render::SheetRect> = atlas
+                    .sheets
+                    .iter()
+                    .filter_map(|(name, rect)| {
+                        Some((name.strip_prefix("Item_")?.parse::<u16>().ok()?, *rect))
+                    })
+                    .collect();
+                apply_texture_copy_load(&mut icons);
+                icons
+            },
             buff_icons: atlas
                 .sheets
                 .iter()
@@ -6746,6 +6876,35 @@ mod tests {
         );
     }
 
+    /// The `TextureCopyLoad` table itself (`ItemID.cs:1314`): every alias walks
+    /// to a file-backed id, the known chain resolves, and the pair count matches
+    /// the C# set. Pure — no retail content needed.
+    #[test]
+    fn texture_copy_load_table_resolves_to_file_backed_ids() {
+        assert_eq!(
+            TEXTURE_COPY_LOAD.len(),
+            67,
+            "ItemID.cs:1314 declares 67 copy-load aliases"
+        );
+        for &(id, source) in TEXTURE_COPY_LOAD {
+            let resolved = resolve_texture_copy_load(id);
+            assert_eq!(
+                resolved,
+                resolve_texture_copy_load(source),
+                "alias {id} resolves through its source {source}"
+            );
+            assert!(
+                texture_copy_load_source(resolved).is_none(),
+                "alias {id} terminates on a file-backed id, not a cycle"
+            );
+        }
+        // The `3705`/`3706` -> `3665` -> `48` chain the ascending C# fill uses.
+        assert_eq!(resolve_texture_copy_load(3705), 48);
+        assert_eq!(resolve_texture_copy_load(3706), 48);
+        assert_eq!(resolve_texture_copy_load(3665), 48);
+        assert_eq!(resolve_texture_copy_load(48), 48);
+    }
+
     #[test]
     fn test_DW_4_1_item_icons_cover_enumerated_content_files() {
         require_retail_content!();
@@ -6756,17 +6915,31 @@ mod tests {
             .collect();
         assert!(!enumerated.is_empty(), "content carries Item_*.xnb files");
         let registered: BTreeSet<u16> = lookups.item_icons.keys().copied().collect();
+        // Every file-backed id registers, and every `TextureCopyLoad` alias
+        // registers through its resolved source — together those are the whole
+        // key set (`AssetInitializer.cs:113-126`). The five aliases that also
+        // ship a file (4713/5167/5188/5209/5708) are counted once.
+        let aliases: BTreeSet<u16> = TEXTURE_COPY_LOAD.iter().map(|&(id, _)| id).collect();
+        let expected: BTreeSet<u16> = enumerated.union(&aliases).copied().collect();
         assert_eq!(
             registered.len(),
-            enumerated.len(),
-            "one icon per present Item_ file (atlas {}x{})",
+            expected.len(),
+            "one icon per file plus every copy-load alias (atlas {}x{})",
             atlas.width,
             atlas.height
         );
         assert_eq!(
-            registered, enumerated,
-            "item_icons == the enumerated file set"
+            registered, expected,
+            "item_icons == Item_ files ∪ TextureCopyLoad aliases"
         );
+        for &(id, _) in TEXTURE_COPY_LOAD {
+            let resolved = resolve_texture_copy_load(id);
+            assert_eq!(
+                lookups.item_icon(id),
+                lookups.item_icon(resolved),
+                "alias {id} copies its source ({resolved})"
+            );
+        }
     }
 
     /// M4-PROJ-6b: the projectile sprites — every kind `proj_data` carries
@@ -6815,13 +6988,34 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_4_3_fileless_id_stays_out_of_item_icons() {
+    fn test_DW_4_3_copy_load_alias_resolves_to_source() {
         require_retail_content!();
         let (_, lookups) = content_lookups();
         // 3665 opens the C# `TextureCopyLoad` block (`ItemID.cs:1314`) and has
-        // no `Item_3665.xnb` in content — the dirty boundary. It must miss so
-        // the draw code's fallback chain stays the path for it.
-        assert!(lookups.item_icon(3665).is_none());
+        // no `Item_3665.xnb` in content; the port now copies its source (48)
+        // like `AssetInitializer.cs:117-120`, so the icon registers.
+        assert_eq!(
+            lookups.item_icon(3665),
+            lookups.item_icon(48),
+            "3665 borrows Item_48's sprite"
+        );
+        assert!(
+            lookups.item_icon(3665).is_some(),
+            "a fileless copy-load id draws its source"
+        );
+        // A file that exists on disk but is still a copy-load alias draws the
+        // source, not itself — the C# `if/else` never loads the alias's file.
+        assert_eq!(
+            lookups.item_icon(4713),
+            lookups.item_icon(4712),
+            "4713 copies 4712 despite Item_4713.xnb existing"
+        );
+        // The transitive chain: 3705 -> 3665 -> 48.
+        assert_eq!(
+            lookups.item_icon(3705),
+            lookups.item_icon(48),
+            "3705 resolves through 3665 to 48"
+        );
         assert!(
             lookups.item_icon(2).is_some(),
             "dirt block (textured) registers"
@@ -6829,6 +7023,13 @@ mod tests {
         // The former allow-list ids survive the swap.
         for id in [71, 74, 89, 593] {
             assert!(lookups.item_icon(id).is_some(), "Item_{id} registered");
+        }
+        // All 67 copy-load ids now resolve.
+        for &(id, _) in TEXTURE_COPY_LOAD {
+            assert!(
+                lookups.item_icon(id).is_some(),
+                "copy-load id {id} registers"
+            );
         }
         assert!(
             lookups
