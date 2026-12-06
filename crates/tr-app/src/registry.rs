@@ -407,6 +407,15 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // `WorldGen.cs:65756`); the Acorn 27 places 20, so the `by_tile`
         // fallback would wrongly return it.
         20 => None,
+        // C3-O2: `case 225` (`WorldGen.cs:65469-65492`) is CONDITIONAL — a
+        // 1/3 `Main.rand.Next(3)` arm leaves the cell full of honey and drops
+        // NOTHING, otherwise it drops the Hive item 1124 (plus the 210/211
+        // bee spawns). This frame-only, RNG-free accessor cannot answer it,
+        // so it refuses: the break's per-cell arm
+        // (`world_sim::editing::hive_break_roll`) resolves it on the active
+        // break RNG stream. Without this row the `by_tile` fallback leaks the
+        // Hive Wand 1129 (the item that PLACES 225).
+        225 => None,
         // The grass blocks drop the MUD/dirt block, NOT the seed item that
         // places them (`KillTile_GetItemDrops`, W4-g42 tail D2): the mushroom
         // grass 70 → Mud 176 (`case 70`, `:64702-64704`); the jungle grasses
@@ -846,6 +855,20 @@ mod tests {
         }
         assert_eq!(tile_drop(82, 0), None, "by_tile(82) must not yield 307");
         assert_eq!(by_tile(82), Some(307), "the fallback itself is intact");
+    }
+
+    // C3-O2: the Hive block 225's break is CONDITIONAL (the 1/3 honey arm
+    // drops nothing, otherwise the Hive 1124), so this RNG-free accessor
+    // refuses — the break's per-cell `hive_break_roll` resolves it. The
+    // `by_tile` fallback is the Hive Wand 1129 (the item that PLACES 225).
+    #[test]
+    fn c3_o2_hive_does_not_leak_the_hive_wand() {
+        assert_eq!(by_tile(225), Some(1129), "the fallback itself is the placing item");
+        assert_eq!(
+            tile_drop(225, 0),
+            None,
+            "225 resolves through the RNG break arm, never 1129"
+        );
     }
 
     // W4-c29 doc-sweep lane 40: the gem/moss per-cell break-drop slice
