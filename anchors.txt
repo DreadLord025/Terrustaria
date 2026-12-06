@@ -3741,3 +3741,5 @@ crates/tr-app/src/projectile_trail_dust.rs|fn falling_star_sparkle|PP1 - the fal
 crates/tr-app/src/dust_draw.rs|fn light_bytes|PP2 - the generic DrawDust light applies Lighting.GetColor GLOBAL_BRIGHTNESS (Lighting.cs:224) like main_dust::light_color_bytes
 crates/tr-app/src/main_dust_b.rs|fn spawn_bone_arm_dust|PP4 - Skeletron hand / Prime limb bone-arm tip puffs wired from the render/tiles NPC pass (Main.cs:22740-22745 / :22816-22821); the dead TeleportEffect 10/11/13 duplicates removed
 crates/tr-app/src/sand.rs|dust_uv(680, d.frame_y, 8, 8)|PP5 - the type-268 sand draw uses the C# 8x8 cell, the +4 light sample and the shared DrawDust cull/else-kill
+crates/tr-app/src/map.rs|let mut x0 = ax;|W5-LIGHT-WINDOW - ExportToMiniMap exports the caller's visible rect (LightingEngine.cs:252 collapses to it because _activeProcessedArea is already +28), not a second 28-tile inset
+crates/tr-core/src/lighting/mod.rs|water_decay: [f32; 3]|W5-LIGHT-WINDOW - LightDecayThroughWater persists across frames; UpdateLightDecay's no-default switch keeps the previous vector for unlisted water styles (LightingEngine.cs:147-182)

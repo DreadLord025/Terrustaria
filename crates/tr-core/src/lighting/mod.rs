@@ -22,7 +22,7 @@ use crate::tile_light::{self, FastRandom};
 use crate::world::World;
 use rayon::prelude::*;
 
-use blur::{mask_of, Mask};
+use blur::{mask_of, Mask, DEFAULT_WATER_DECAY};
 use params::LightKey;
 pub use params::{LightMode, LightParams, LightStyle, GLOBAL_BRIGHTNESS};
 
@@ -86,7 +86,10 @@ pub struct LightMap {
     /// half-open `[x, x + w)` / `[y, y + h)` C# Rectangle the engine exports
     /// (`LightingEngine.cs:252-269`). `x0/y0/w/h` above are the padded
     /// computation rect; consumers that mirror the engine's `area` (the map
-    /// export) read this pair.
+    /// export) read this pair AS-IS. `ExportToMiniMap`'s `+28 / -56` is
+    /// applied to `_activeProcessedArea` (the already 28-inflated scan rect
+    /// from `ProcessScan`, `:117`), so it collapses to this rect — the map
+    /// consumer must NOT inset it a second time.
     pub visible_x0: i32,
     pub visible_y0: i32,
     pub visible_w: i32,
@@ -109,6 +112,12 @@ pub struct LightMap {
     /// once per `Blur()` (after its two passes) and sampled per water cell via
     /// `WithModifier(index).Next(98,100)`.
     blur_rng: FastRandom,
+    /// `LightMap.LightDecayThroughWater` (`LightMap.cs:49-53`): persists
+    /// across frames. `UpdateLightDecay` only assigns it for the styles its
+    /// switch lists (`LightingEngine.cs:147-182`, no `default`), so an
+    /// unlisted style keeps this vector instead of resetting to
+    /// [`DEFAULT_WATER_DECAY`].
+    pub(super) water_decay: [f32; 3],
 }
 
 impl Default for LightMap {
@@ -141,6 +150,8 @@ impl LightMap {
             // construction; S1-A-6 pins the `WithModifier(i).Next(98,100)`
             // water jitter. Deterministic seed keeps the stream stable.
             blur_rng: FastRandom::new(0),
+            // `LightMap()` constructor (`LightMap.cs:49-53`).
+            water_decay: DEFAULT_WATER_DECAY,
         }
     }
 

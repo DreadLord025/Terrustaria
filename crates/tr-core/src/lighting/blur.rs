@@ -15,6 +15,13 @@ use crate::world::World;
 /// `LightingEngine`); the Rust blur must not shrink it by map size (S1-G-10).
 const NON_VISIBLE_PADDING: i32 = 18;
 
+/// `LightMap()`'s constructor value (`LightMap.cs:49-53`):
+/// `LightDecayThroughWater = (0.88, 0.96, 1.015) * 0.91`. Kept in the map
+/// across computations because `UpdateLightDecay`'s switch has no `default`
+/// (`LightingEngine.cs:147-182`): an unlisted `Main.waterStyle` keeps the
+/// previous vector, it does not reset to this one.
+pub(super) const DEFAULT_WATER_DECAY: [f32; 3] = [0.88 * 0.91, 0.96 * 0.91, 1.015 * 0.91];
+
 /// Light carried through a tile; matches `LightMaskMode`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mask {
@@ -40,11 +47,11 @@ pub(super) struct Decay {
 }
 
 impl Decay {
-    /// `LightingEngine.cs:141-206`.
-    pub(super) fn from_params(p: &LightParams) -> Self {
-        // `LightMap()`'s own defaults (`LightMap.cs:49-53`) — the C# switch
-        // only overrides the listed styles, so 11 (honey), 14 (shimmer) and
-        // anything else keep the default water attenuation.
+    /// `LightingEngine.cs:141-206`. `prev_water` is the map's stored
+    /// `LightDecayThroughWater`: the switch has NO `default`, so an unlisted
+    /// `Main.waterStyle` keeps the previous frame's vector instead of
+    /// resetting to the constructor default.
+    pub(super) fn from_params(p: &LightParams, prev_water: [f32; 3]) -> Self {
         let mut air = 0.91f32;
         let mut solid = 0.56f32;
         // `:183-203`: each buff multiplies BOTH air and solid.
@@ -67,11 +74,16 @@ impl Decay {
         // `:204-205`: the ramped scene fade is applied last.
         air *= p.air_light_decay;
         solid *= p.solid_light_decay;
-        let (wr, wg, wb) = water_decay_rgb(p.water_style);
+        // `:147-182`: only the listed styles assign; everything else keeps
+        // the map's current vector (the no-`default` switch).
+        let water = match water_decay_rgb(p.water_style) {
+            Some((wr, wg, wb)) => [wr * 0.91, wg * 0.91, wb * 0.91],
+            None => prev_water,
+        };
         Self {
             air,
             solid,
-            water: [wr * 0.91, wg * 0.91, wb * 0.91],
+            water,
             // `LightingEngine.cs:146`: fixed, independent of the buffs/scene.
             honey: [0.75 * 0.91, 0.7 * 0.91, 0.6 * 0.91],
             // `LightMap.LightDecayThroughCrackedBrick` (`LightMap.cs:51`).
@@ -92,21 +104,22 @@ impl Decay {
 }
 
 /// `LightingEngine.cs:147-182`: the `Main.waterStyle` water attenuation table.
-/// `LightMap()` starts with `(0.88, 0.96, 1.015)` and the switch overrides the
-/// listed styles; the same fallback applies here.
-fn water_decay_rgb(style: u8) -> (f32, f32, f32) {
+/// `LightMap()` starts with `(0.88, 0.96, 1.015)` but the switch has no
+/// `default`, so unlisted styles (11 honey, 14 shimmer, unknown) return `None`
+/// and the caller keeps the map's previous vector.
+fn water_decay_rgb(style: u8) -> Option<(f32, f32, f32)> {
     match style {
-        0 | 1 | 7 | 8 => (0.88, 0.96, 1.015),
-        2 => (0.94, 0.85, 1.01),
-        3 => (0.84, 0.95, 1.015),
-        4 => (0.9, 0.86, 1.01),
-        5 => (0.84, 0.99, 1.01),
-        6 => (0.83, 0.93, 0.98),
-        9 => (1.0, 0.88, 0.84),
-        10 => (0.83, 1.0, 1.0),
-        12 => (0.95, 0.98, 0.85),
-        13 => (0.9, 1.0, 1.02),
-        _ => (0.88, 0.96, 1.015),
+        0 | 1 | 7 | 8 => Some((0.88, 0.96, 1.015)),
+        2 => Some((0.94, 0.85, 1.01)),
+        3 => Some((0.84, 0.95, 1.015)),
+        4 => Some((0.9, 0.86, 1.01)),
+        5 => Some((0.84, 0.99, 1.01)),
+        6 => Some((0.83, 0.93, 0.98)),
+        9 => Some((1.0, 0.88, 0.84)),
+        10 => Some((0.83, 1.0, 1.0)),
+        12 => Some((0.95, 0.98, 0.85)),
+        13 => Some((0.9, 1.0, 1.02)),
+        _ => None,
     }
 }
 
@@ -115,7 +128,9 @@ fn water_decay_rgb(style: u8) -> (f32, f32, f32) {
 /// from the current seed (S1-A-6), so the base seed must stay fixed across both
 /// passes and advance only after them.
 pub(super) fn blur(map: &mut LightMap, params: &LightParams, parallel: bool) {
-    let decay = Decay::from_params(params);
+    let decay = Decay::from_params(params, map.water_decay);
+    // Persist `LightDecayThroughWater` on the map, `LightMap.cs:49-53`.
+    map.water_decay = decay.water;
     blur_pass(map, &decay, parallel);
     blur_pass(map, &decay, parallel);
     map.blur_rng.next_seed_in_place();
@@ -127,12 +142,13 @@ fn blur_pass(map: &mut LightMap, decay: &Decay, parallel: bool) {
     // tiny test maps simply yield a non-positive span and no sweep (S1-G-10).
     let (w, h, pad) = (map.w, map.h, NON_VISIBLE_PADDING);
     let wu = w as usize;
+    let hu = h as usize;
     let rng = &map.blur_rng;
 
     for x in 0..w {
         // top -> bottom, then bottom -> top (stopping at the padding).
-        blur_line_v(&mut map.colors, &map.mask, wu, x, 0, 1, h - pad, rng, decay);
-        blur_line_v(&mut map.colors, &map.mask, wu, x, h - 1, -1, h - pad, rng, decay);
+        blur_line_v(&mut map.colors, &map.mask, wu, hu, x, 0, 1, h - pad, rng, decay);
+        blur_line_v(&mut map.colors, &map.mask, wu, hu, x, h - 1, -1, h - pad, rng, decay);
     }
     let count = w - pad;
     if parallel {
@@ -142,8 +158,8 @@ fn blur_pass(map: &mut LightMap, decay: &Decay, parallel: bool) {
             .enumerate()
             .for_each(|(ly, (colors, mask))| {
                 let base = ly * wu;
-                blur_line_h(colors, mask, base, 0, 1, count, rng, decay);
-                blur_line_h(colors, mask, base, w - 1, -1, count, rng, decay);
+                blur_line_h(colors, mask, base, ly as usize, hu, 0, 1, count, rng, decay);
+                blur_line_h(colors, mask, base, ly as usize, hu, w - 1, -1, count, rng, decay);
             });
     } else {
         for (ly, (colors, mask)) in map
@@ -153,13 +169,16 @@ fn blur_pass(map: &mut LightMap, decay: &Decay, parallel: bool) {
             .enumerate()
         {
             let base = ly * wu;
-            blur_line_h(colors, mask, base, 0, 1, count, rng, decay);
-            blur_line_h(colors, mask, base, w - 1, -1, count, rng, decay);
+            blur_line_h(colors, mask, base, ly as usize, hu, 0, 1, count, rng, decay);
+            blur_line_h(colors, mask, base, ly as usize, hu, w - 1, -1, count, rng, decay);
         }
     }
 }
 
 /// `LightMap.cs:219`: water cells jitter by `_random.WithModifier((ulong)i).Next(98, 100) / 100f` (S1-A-6).
+/// `i` is the C# linear index, `x * Height + y` (`LightMap.IndexOf`,
+/// `LightMap.cs:252-255`) — callers must pass the column-major index, not the
+/// Rust row-major storage slot.
 #[inline]
 pub(super) fn water_jitter(rng: &FastRandom, i: usize) -> f32 {
     rng.with_modifier_u64(i as u64).next_range(98, 100) as f32 / 100.0
@@ -214,7 +233,7 @@ mod tests {
         ] {
             let mut p = LightParams::default();
             p.water_style = style;
-            let d = Decay::from_params(&p);
+            let d = Decay::from_params(&p, DEFAULT_WATER_DECAY);
             let got = d.for_mask(Mask::Water);
             for c in 0..3 {
                 assert!(
@@ -237,7 +256,7 @@ mod tests {
         p.headcovered = true;
         p.air_light_decay = 0.5;
         p.solid_light_decay = 0.25;
-        let d = Decay::from_params(&p);
+        let d = Decay::from_params(&p, DEFAULT_WATER_DECAY);
         let air_want = 0.91 * 1.03 * 0.95 * 0.85 * 0.85 * 0.5;
         let solid_want = 0.56 * 1.03 * 0.95 * 0.85 * 0.85 * 0.25;
         assert!((d.for_mask(Mask::Air)[0] - air_want).abs() < 1e-6);
@@ -248,6 +267,38 @@ mod tests {
         assert!((honey[1] - 0.7 * 0.91).abs() < 1e-6);
         assert!((honey[2] - 0.6 * 0.91).abs() < 1e-6);
     }
+
+    #[test]
+    fn update_light_decay_keeps_previous_water_for_unlisted_styles() {
+        // `LightingEngine.cs:147-182`: the `Main.waterStyle` switch has no
+        // `default`, so style 11 (honey) / 14 (shimmer) / unknown leave
+        // `LightDecayThroughWater` at the map's previous value. The port used
+        // to reset it to the constructor default every computation.
+        let mut p = LightParams::default();
+        p.water_style = 2; // listed: (0.94, 0.85, 1.01) * 0.91
+        let first = Decay::from_params(&p, DEFAULT_WATER_DECAY);
+        let want_listed = [0.94 * 0.91, 0.85 * 0.91, 1.01 * 0.91];
+        assert_eq!(first.for_mask(Mask::Water), want_listed);
+
+        // Unlisted styles keep what the map stored.
+        for style in [11u8, 14, 200] {
+            p.water_style = style;
+            let next = Decay::from_params(&p, first.for_mask(Mask::Water));
+            assert_eq!(
+                next.for_mask(Mask::Water),
+                want_listed,
+                "style {style} must not overwrite the previous water decay"
+            );
+        }
+
+        // A listed style still overwrites it.
+        p.water_style = 3;
+        let third = Decay::from_params(&p, first.for_mask(Mask::Water));
+        assert_eq!(
+            third.for_mask(Mask::Water),
+            [0.84 * 0.91, 0.95 * 0.91, 1.015 * 0.91]
+        );
+    }
 }
 
 /// One vertical sweep through column `x`, carrying the brightest light seen so far
@@ -256,6 +307,7 @@ fn blur_line_v(
     colors: &mut [[f32; 3]],
     mask: &[Mask],
     w: usize,
+    map_h: usize,
     x: i32,
     y0: i32,
     dy: i32,
@@ -268,10 +320,14 @@ fn blur_line_v(
     for k in 0..count.max(0) {
         let y = y0 + dy * k;
         let i = y as usize * w + x as usize;
+        // `LightMap.IndexOf(x, y) = x * Height + y` (`LightMap.cs:252-255`):
+        // the jitter is keyed by the C# COLUMN-MAJOR index, while `i` above is
+        // our row-major storage.
+        let cs_i = x as usize * map_h + y as usize;
         let m = mask[i];
         let decay = decay.for_mask(m);
         let jitter = if m == Mask::Water {
-            water_jitter(rng, i)
+            water_jitter(rng, cs_i)
         } else {
             1.0
         };
@@ -306,6 +362,8 @@ fn blur_line_h(
     colors: &mut [[f32; 3]],
     mask: &[Mask],
     base: usize,
+    row: usize,
+    map_h: usize,
     x0: i32,
     dx: i32,
     count: i32,
@@ -317,10 +375,12 @@ fn blur_line_h(
     for k in 0..count.max(0) {
         let lx = (x0 + dx * k).max(0) as usize;
         let i = base + lx;
+        // Column-major `IndexOf(x, y)` as in [`blur_line_v`].
+        let cs_i = lx * map_h + row;
         let m = mask[lx];
         let decay = decay.for_mask(m);
         let jitter = if m == Mask::Water {
-            water_jitter(rng, i)
+            water_jitter(rng, cs_i)
         } else {
             1.0
         };
