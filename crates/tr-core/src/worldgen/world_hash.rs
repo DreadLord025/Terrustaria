@@ -1072,7 +1072,7 @@ mod tests {
     // runs with the actual seed; the Gems → GravitatingSand order swap
     // (A6-6) also moves the sand. Re-measured on the merged tree:
     // 3055080160 -> 1570385628 (overall 3613081019 -> 1570385628).
-    const SEED42_512: u32 = 4050308930;
+    const SEED42_512: u32 = 4252023261;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1757,7 +1757,7 @@ mod tests {
     // GravitatingSand order swap moves the sand — see the SEED42_512 note
     // above. Re-measured on the merged tree: 2622780948 -> 3467974830
     // (overall 263777136 -> 3467974830).
-    const DEFAULT_WORLD: u32 = 3149357656;
+    const DEFAULT_WORLD: u32 = 1697155197;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -1930,6 +1930,11 @@ mod tests {
     // inverted beach anchors grow no living tree; the chest-stock probe is
     // `None` on the `generate` path). Old -> gate-measured:
     // SEED42_512 4050308930 -> (measure), DEFAULT_WORLD 3149357656 -> (measure).
+    // integration gate (2026-12-06): the merged output also moves with the C#
+    // living-tree anchor site scan (50×50 cloud/spider-wall veto at
+    // `WorldGen.cs:15566-15596`) and the cave-house `Down(200)` solid-origin
+    // search (`HouseUtils.cs:92`); measured here (a == b):
+    // SEED42_512 = 4252023261, DEFAULT_WORLD = 1697155197.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

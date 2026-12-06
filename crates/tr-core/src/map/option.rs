@@ -1193,9 +1193,15 @@ mod tests {
         let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
         assert_eq!(ty, color_table().dirt_position);
 
-        // A snow tile at one of the scan's sample points (i-36 + 40, j-36)
-        // yields the hard 255 edge.
-        map[world.index(9, 594)] = MapTile::create(147, 255, 0);
+        // A snow tile at one of the scan's sample points yields the hard 255
+        // edge. `MapHelper.cs:2046-2048` walks `k = i-36 ..= i+30` and
+        // `l = j-36 ..= j+30` in steps of 10: for (5, 600) the near-edge
+        // column samples are k = 9, 19, 29 and l = 594 is the last row
+        // sample. The map stores the PACKED type (`MapHelper.snowTypes` =
+        // `tileLookup[147..200]`), not the raw tile id 147, so seed the
+        // packed snow code.
+        map[world.index(9, 594)] =
+            MapTile::create(color_table().snow_types[0], 255, 0);
         let mut light = 0;
         let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
         assert_eq!(ty, color_table().dirt_position + 255);
@@ -1218,11 +1224,17 @@ mod tests {
         assert_eq!(liquid.ty, color_table().liquid_position);
         assert_eq!(liquid.color(), 0, "the liquid branch leaves newColor 0");
 
-        // WallID 21 is in the C# zero-colour list.
+        // Every wall in the C# zero-colour list (21/88/89/90/91/92/93/168/241)
+        // has NO map-colour row: `array4[21]` is never assigned, so
+        // `GetWallType` leaves baseType 0 and `CreateMapTile` falls through
+        // to the background type (`MapHelper.cs:1916-1921`). The zero-colour
+        // switch still clears newColor (`:2004-2016`).
         world.tile_mut(5, 5).unwrap().liquid = 0;
         world.tile_mut(5, 5).unwrap().wall = 21;
         let glass = create_map_tile(&world, &map, 5, 5, 255, 0);
-        assert_eq!(glass.ty, color_table().wall_lookup[21] as u16);
+        let mut bg_light = 255;
+        let bg = get_background_type(&world, &map, 5, 5, &mut bg_light, None);
+        assert_eq!(glass.ty, bg, "Glass has no map colour: background fallback");
         assert_eq!(glass.color(), 0, "zero-colour walls ignore wall paint");
     }
 

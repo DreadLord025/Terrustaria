@@ -337,6 +337,7 @@ pub fn rarity(net_id: i32) -> i32 {
         473 | 474 | 475 | 476 => 5,
         // bestiary-roster — the missing per-NPC `rarity` rows for the 96
         // added database entries (`NPC.SetDefaults`, `FillNpcRarities`).
+        291 => 1,                                   // SkeletonSniper (`NPC.cs:12795`)
         172 => 4,                                   // RuneWizard
         195 | 196 | 205 | 534 | 536 | 687 => 2,     // LostGirl/Nymph/Moth/TorturedSoul/Bride/MysticFrog
         539 => 3,                                   // SquirrelGold

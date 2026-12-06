@@ -235,6 +235,40 @@ pub(crate) fn plant_living_trees(
             if nearby_living(world, x, y, 10) {
                 continue;
             }
+            // `WorldGen.cs:15566-15596`: the anchor site's 50×50 scan. It runs
+            // BEFORE `GrowLivingTree` and rejects the site when an active cell
+            // is spider-wall/jungle-mud (41/43/44/481/482/483) or — unless
+            // `extraLivingTrees` — a cloud-family tile (189/196/460/717/718/
+            // 719). The port was folding only the cloud half into
+            // `grow_living_tree`'s ABOVE-anchor clearance scan, which never
+            // sees the island body BELOW a sky anchor — so a giant living tree
+            // could grow out of a floating lake (the seed-55 floor carve).
+            let cloud_ok_site = world
+                .micro_seeds
+                .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
+            let mut site_ok = true;
+            'site: for k in (x - 50)..(x + 50) {
+                for l in (y - 50)..(y + 50) {
+                    if let Some(t) = world.tile(k, l) {
+                        if !t.active() {
+                            continue;
+                        }
+                        if matches!(t.kind, 41 | 43 | 44 | 481 | 482 | 483) {
+                            site_ok = false;
+                            break 'site;
+                        }
+                        if !cloud_ok_site
+                            && matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719)
+                        {
+                            site_ok = false;
+                            break 'site;
+                        }
+                    }
+                }
+            }
+            if !site_ok {
+                continue;
+            }
             // `WorldGen.cs:15611`: `flag = GrowLivingTree(num6, j)` in the
             // anchor-attempt loop — a rejected site retries the next candidate.
             if !grow_living_tree(world, rng, x, y, false, stock.as_deref_mut()) {

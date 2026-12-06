@@ -82735,11 +82735,13 @@ mod w4_d78_hostile_death_blast_tests_extra {
     /// The EVP damage maths (`:14831-14844`): DamageVar ±15% then the
     /// difficulty scale then ×2, BEFORE `Hurt`'s defense reduction. With
     /// the scripted roll 0 (variance ×1.0), damage 30 → 30 × 1 × 2 = 60;
-    /// defense 10 cuts 5 → 55. Expert doubles the scale: 30 × 2 × 2 = 120
-    /// → 115 past defense.
+    /// classic defense 10 cuts `defense * 0.5` = 5 → 55. Expert doubles the
+    /// scale: 30 × 2 × 2 = 120, and `Main.CalculateDamagePlayersTake`
+    /// (`Main.cs:66174-66176`) cuts `defense * 0.75` = 7.5 → 112.5, which
+    /// `Hurt`'s endurance step truncates to 112 → 288 lost.
     #[test]
     fn w4_d78_b2_the_evp_damage_scales_by_difficulty_then_doubles() {
-        for (expert, expected) in [(false, 400 - 55), (true, 400 - 115)] {
+        for (expert, expected) in [(false, 400 - 55), (true, 400 - 112)] {
             let w = World::new("t".into(), 64, 64);
             let mut pool = ProjectilePool::new();
             let mut player = crate::player::Player::spawn(&w);

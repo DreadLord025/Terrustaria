@@ -342,13 +342,24 @@ pub(crate) fn pass_cave_houses(
         if blocked {
             continue;
         }
-        // The ground must be the dirt/stone at the spot.
-        if !world
+        // `HouseUtils.cs:92` (CreateRooms): `Searches.Down(200)` then
+        // `Conditions.IsSolid`. A SOLID origin makes `result == origin`, which
+        // yields no room; otherwise the first `Main.tileSolid` cell below the
+        // origin is the room's ground anchor (any solid kind — ice/jungle
+        // grass/mud included, the Ice/Jungle house variants' grounds).
+        if world
             .tile(x, y)
-            .is_some_and(|t| t.active() && matches!(t.kind, 0 | 1))
+            .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
         {
             continue;
         }
+        let Some(y) = (y + 1..=(y + 200)).find(|&gy| {
+            world
+                .tile(x, gy)
+                .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
+        }) else {
+            continue;
+        };
         // The frame: the wood box — `WoodHouseBuilder.cs:12`, `TileType = 30`
         // (`TileID.WoodBlock`; the old 27 was the Sunflower tile).
         for px in (x - hw)..=(x + hw) {
@@ -3152,11 +3163,18 @@ mod tests {
     /// the bigger arm's +70 floor shift.
     fn cave_world(width: i32, height: i32) -> World {
         let mut w = World::new("mb".into(), width, height);
+        // `HouseUtils.CreateRooms` (`:92`) puts the origin through
+        // `Searches.Down(200)` and rejects a SOLID origin (`result ==
+        // origin`), so the test world needs cave air for the random origins
+        // to land in: 40-row air bands alternate with solid stone from the
+        // surface down.
         for x in 0..width {
             for y in 100..height {
-                let i = w.index(x, y);
-                w.tiles[i].kind = 1;
-                w.tiles[i].flags |= FLAG_ACTIVE;
+                if (y / 40) % 2 == 1 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
             }
         }
         w.world_surface = 130.0;

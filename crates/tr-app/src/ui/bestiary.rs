@@ -5885,20 +5885,30 @@ mod tests {
     /// Sphere (25) has no `npc_BurningSphere` flavor row, so its Underworld
     /// tag supplies `biome_TheUnderworld`; the Chaos Ball (30) rides the
     /// Goblins invasion. Entries WITH a per-NPC row (the Guide 22, the
-    /// Meteor Head 23) carry no fallback. WRITTEN, NOT RUN.
+    /// Meteor Head 23) carry no fallback. The table is the C# spawn-tag
+    /// scan and is independent of `database.Entries` — the Burning Sphere is
+    /// Hide=true and has no 546-row, but its tag row still resolves.
     #[test]
     fn the_biome_flavor_fallback_fills_the_missing_rows() {
         use crate::bestiary_tags::flavor_fallback_key;
-        assert_eq!(flavor_fallback_key(24), Some("Bestiary_BiomeText.biome_TheUnderworld"));
+        assert_eq!(flavor_fallback_key(25), Some("Bestiary_BiomeText.biome_TheUnderworld"));
         assert_eq!(flavor_fallback_key(30), Some("Bestiary_BiomeText.biome_Goblins"));
         assert_eq!(flavor_fallback_key(22), None);
         assert_eq!(flavor_fallback_key(23), None);
         // The fallback shows from tier 2 like the per-NPC row
-        // (`FlavorTextBestiaryInfoElement.cs:20-23`) — and the Fire Imp's
-        // entry resolves it through flavor_text.
-        let entry = crate::bestiary::ENTRIES.iter().find(|e| e.net_id == 24).unwrap();
-        assert!(flavor_text(entry, UnlockState::CanShowPortraitOnly).is_none());
-        let got = flavor_text(entry, UnlockState::CanShowStats).expect("the biome fallback");
+        // (`FlavorTextBestiaryInfoElement.cs:20-23`). The Burning Sphere
+        // (25) is hidden from the vanilla database, so build its entry
+        // shape here instead of looking it up in `ENTRIES`.
+        let entry = crate::bestiary::BestiaryEntryDef {
+            credit_id: "BurningSphere",
+            net_id: 25,
+            kind: crate::npc::NpcKind::BurningSphere,
+            variant: None,
+            quick_unlock: false,
+            name: "Burning Sphere",
+        };
+        assert!(flavor_text(&entry, UnlockState::CanShowPortraitOnly).is_none());
+        let got = flavor_text(&entry, UnlockState::CanShowStats).expect("the biome fallback");
         assert_eq!(got, crate::lang::text("Bestiary_BiomeText.biome_TheUnderworld"));
         // The highest-DisplayTextPriority scan: the Spazmatism (128) carries
         // only the NightTime tag row, so its fallback is biome_NightTime.
@@ -6180,14 +6190,14 @@ fn stat_row(
     }
 
     /// W4-d38 crossnote — the portrait-slot gap close (research/108 §5's
-    /// d38 half): the wave's 35 entries each resolve their OWN sheet slot
-    /// (appended in ENTRIES order), and the portrait rides the sheet's row
-    /// height over the verbatim `Main.npcFrameCount` value — the real-dims
-    /// strips (`tools/_d38_dims.json`, the `d38_sheet_tests` STRIPS table).
-    /// The 286 row is the INTEGER division 170/3 = 56 (the 2 px tail
-    /// dropped, `NPC.SetFrameSize` `NPC.cs:90780-90800`); the 328 row the
-    /// whole single-frame sheet. Before the close these 35 entries
-    /// None-skipped `draw_portrait`'s `entry_sheet` gate (an empty card).
+    /// d38 half): the wave's visible entries each resolve their OWN sheet
+    /// slot (appended in ENTRIES order), and the portrait rides the sheet's
+    /// row height over the verbatim `Main.npcFrameCount` value — the
+    /// real-dims strips (`tools/_d38_dims.json`, the `d38_sheet_tests`
+    /// STRIPS table). The 286 row is the INTEGER division 170/3 = 56 (the
+    /// 2 px tail dropped, `NPC.SetFrameSize` `NPC.cs:90780-90800`).
+    /// The Pumpking Blade (328) is Hide=true and has no database row, so it
+    /// has no portrait either — its row is culled with the hidden kinds.
     #[test]
     fn w4_d38_crossnote_the_portrait_slots_ride_the_real_strips() {
         // (net id, sheet w, sheet h, npcFrameCount) — the real .xnb dims.
@@ -6201,11 +6211,11 @@ fn stat_row(
             (300, 20, 96, 6), (301, 44, 270, 5), (302, 40, 56, 2),
             (303, 48, 280, 7), (304, 48, 80, 2), (316, 40, 224, 4),
             (317, 48, 64, 2), (318, 40, 64, 2), (322, 32, 896, 16),
-            (323, 42, 840, 15), (324, 36, 896, 16), (328, 106, 86, 1),
+            (323, 42, 840, 15), (324, 36, 896, 16),
             (333, 38, 76, 2), (334, 38, 76, 2), (335, 38, 76, 2),
             (336, 38, 76, 2), (337, 48, 280, 7),
         ];
-        assert_eq!(strips.len(), 35);
+        assert_eq!(strips.len(), 34);
         let mut lk = full_bestiary_lookups();
         // The real dims per slot (the stand-in table above is uniform).
         for &(net, w, h, _rows) in strips {

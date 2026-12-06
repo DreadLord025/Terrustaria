@@ -1953,7 +1953,13 @@ pub fn solid_tile_no_attach(world: &World, x: i32, y: i32) -> bool {
 
 fn after_edit(world: &mut World, x: i32, y: i32) {
     world.recompute_column_surface(x);
-    framing::reframe_area(world, x, y, 2, true);
+    // `SquareTileFrame` (`WorldGen.cs:80185-80196`) is the TILE walk only;
+    // `Framing.WallFrame` belongs to the separate `SquareWallFrame`
+    // (`:80198-80209`). A tile edit therefore must not re-autotile the wall
+    // behind the cell (the vine/seaweed/support arms keep the mini-cave
+    // wall frame; `edit/wall.rs` calls `reframe_area` for its own wall
+    // writes).
+    framing::reframe_tiles_area(world, x, y, 2, true);
 }
 
 // Gate merge (i31 ⨉ i42): the i42 torch-flatten copies of

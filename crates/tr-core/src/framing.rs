@@ -1672,6 +1672,28 @@ pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
 /// default to `resetFrame: false`). The square stays a radius-clamped superset
 /// of the C# 3×3 ring (the documented deviation in `docs/ANALYSIS.md`).
 pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
+    reframe_area_inner(world, cx, cy, radius, reset, true);
+}
+
+/// The `WorldGen.SquareTileFrame`-only half (`:80185-80196`): it walks
+/// `WorldGen.TileFrame` nine times and NEVER calls `Framing.WallFrame`
+/// (that is the separate `SquareWallFrame`, `:80198-80209`). The wall behind
+/// an edited tile therefore keeps its id, paint and `wallFrame*`. Use this
+/// where the C# path is a bare `SquareTileFrame` (tile edits, growth arms);
+/// [`reframe_area`] stays the combined tile+wall helper the wall-edit
+/// callers (`edit/wall.rs`) use for `SquareWallFrame`.
+pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) {
+    reframe_area_inner(world, cx, cy, radius, reset, false);
+}
+
+fn reframe_area_inner(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    reset: bool,
+    with_walls: bool,
+) {
     let r = radius.clamp(1, 4);
     let important = world.frame_important.clone();
     let mut tiles = Vec::new();
@@ -1703,23 +1725,29 @@ pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: boo
             if active && td::SET_TORCHES.has(kind) {
                 torches.push((x, y));
             }
-            // `Framing.cs:328-342`: the head runs for EVERY tile (the wall
-            // clamp and the wall-less paint/coating reset), before any roll.
-            let has_wall = wall_frame_head(world, x, y);
-            if has_wall {
-                let wall = world.tiles[idx].wall;
-                let variant = if centre && reset {
-                    wall_reset_roll(&mut world.frame_rng, wall)
-                } else {
-                    world.wall_frame_number(idx) as usize
-                };
-                if let Some(((col, row), effective)) = wall_frame_of_variant(world, x, y, variant) {
-                    // The large-frame lookups re-store their value even on the
-                    // resetFrame=false path (`Framing.cs:378-388` runs before the
-                    // reset branch); for normal walls this writes the stored
-                    // value back unchanged.
-                    world.set_wall_frame_number(idx, effective as u8);
-                    walls.push((x, y, (col, row)));
+            if with_walls {
+                // `Framing.cs:328-342`: the head runs for EVERY tile (the wall
+                // clamp and the wall-less paint/coating reset), before any
+                // roll. This is `SquareWallFrame`'s half — a bare
+                // `SquareTileFrame` (the tile-only entry) never runs it.
+                let has_wall = wall_frame_head(world, x, y);
+                if has_wall {
+                    let wall = world.tiles[idx].wall;
+                    let variant = if centre && reset {
+                        wall_reset_roll(&mut world.frame_rng, wall)
+                    } else {
+                        world.wall_frame_number(idx) as usize
+                    };
+                    if let Some(((col, row), effective)) =
+                        wall_frame_of_variant(world, x, y, variant)
+                    {
+                        // The large-frame lookups re-store their value even on
+                        // the resetFrame=false path (`Framing.cs:378-388` runs
+                        // before the reset branch); for normal walls this
+                        // writes the stored value back unchanged.
+                        world.set_wall_frame_number(idx, effective as u8);
+                        walls.push((x, y, (col, row)));
+                    }
                 }
             }
         }

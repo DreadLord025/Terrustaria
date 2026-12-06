@@ -1306,34 +1306,13 @@ fn stock_chest(
             }
         }
     }
-    // The wooden-chest family tails (`:37384-37470`, the
-    // `itemIndex > 0 && chestTileType == 21` block — every band): the two
-    // style rows and the flag13 water pair. The Containers2-tile 467 block
-    // (`:37471-37532`) carries NONE of them — it repeats only the flag4 /
-    // flag2 / flag12 rows, which land ungated in `stock_band` — so these
-    // three arms gate on the anchor kind. The style rows landed once
-    // (2026-11-09, `600dafdb`) and were dropped by a later merge's
-    // resolution; restored with the citations intact.
-    // `:37453-37455` — the styles 23-27 pottery row at 1/2 (the sweep's
-    // `chest_style` off the anchor's `frame_x / 18`).
-    if chest_kind == 21 && (23..=27).contains(&chest_style) && next(rng, 2) == 0 {
-        rows.push(Row::plain(5234));
-    }
-    // `:37529-37531` — the skyware style-13 pottery row: a SECOND 1/2 roll
-    // on its own (the vanilla keeps the two style rows separate).
-    if chest_kind == 21 && chest_style == 13 && next(rng, 2) == 0 {
-        rows.push(Row::plain(5234));
-    }
-    if chest_kind == 21 && chest_style == 16 {
-        // `flag13` `:36159-36162` / `:37457-37469` — the style-16 water
-        // chest's 1/5 raincoat, else the 3-7 potions (A7-15: the C# keys
-        // on `chestStyle == 16`, not a water tile/wall probe).
-        if next(rng, 5) == 0 {
-            rows.push(Row::plain(2767));
-        } else {
-            rows.push(Row::stacked(2766, ranged(rng, 3, 8) as u32));
-        }
-    }
+    // The `:37384-37470` / `:37471-37532` tails (the style rows and the
+    // flag13 tablet pair) live in `stock_band` — it is the single port of
+    // both kinds' blocks and already gates the 21-only arms on `chest_kind`
+    // (`:37453-37455` styles 23-27, `:37457-37469` style 16). A7-20's
+    // second copy here re-rolled the same rows (two tablets, and a
+    // `kind 21/style 13` pottery arm the C# never has — that row is
+    // `:37528-37531` in the 467 block); removed.
     rows
 }
 
@@ -1797,7 +1776,12 @@ mod tests {
         let mut w = rig();
         put_chest(&mut w, 40, 199); // the anchor: the floor row is 200
         let mut stock = ChestStock::new(0x5EED, false);
-        let rows = &stock_anchor(&mut stock, &w, 40, 199, 0, 21, 0);
+        // This 300-tall rig puts `y > height - 205` above the real
+        // underworld line, so the `stock_anchor` hell guess would be
+        // spurious; drive the surface site explicitly (the production
+        // `stock_placed_chest` reads a full-size world's floor row).
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let rows = &stock_chest_at(&mut stock, &w, 40, 199, false, 0, 21, 0, &mut rng);
         assert!(
             rows.len() >= 2,
             "the surface band carries at least the weapon row"
@@ -2748,15 +2732,15 @@ mod tests {
     #[test]
     fn the_ice_chest_stocks_the_flag2_table() {
         let mut w = rig();
-        for (dx, dy) in [(-2i32, 0i32), (-2, -1), (-2, -2)] {
-            let i = w.index(100 + dx, 199 + dy);
-            w.tiles[i] = tr_core::tile::Tile {
-                kind: 147,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
-        }
-        put_chest(&mut w, 100, 198);
+        // The C# flag2 probe is the exact FLOOR cell `Main.tile[i, k]`
+        // (`:36064`), and the chest occupies `(i-1, num7-2)` (`:36206`).
+        let i = w.index(100, 198);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 147,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        put_chest(&mut w, 99, 196);
         let mut stock = ChestStock::new(42, false);
         let mut rng = tr_core::UnifiedRandom::new(42);
         let rows = stock_chest_at(&mut stock, &w, 100, 198, false, 0, 21, 0, &mut rng);
@@ -2974,7 +2958,9 @@ mod tests {
                 };
             }
         }
-        put_chest(&mut w, 100, 197);
+        // The chest rides `(i-1, num7-2)`, so the floor cell `(100, 197)`
+        // keeps its ice tile for the `:36064` probe.
+        put_chest(&mut w, 99, 195);
         let mut stock = ChestStock::new(42, false);
         let mut rng = tr_core::UnifiedRandom::new(42);
         let rows = stock_chest_at(&mut stock, &w, 100, 197, false, 0, 21, 0, &mut rng);

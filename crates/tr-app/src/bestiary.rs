@@ -1439,11 +1439,14 @@ mod tests {
             K::BirdRed, K::Squirrel, K::Mouse, K::Raven, K::SlimeMasked,
             K::BunnySlimed, K::HoppinJack, K::Ghost, K::DemonEyeOwl,
             K::DemonEyeSpaceship, K::SkeletonTopHat, K::SkeletonAstonaut,
-            K::SkeletonAlien, K::PumpkingBlade, K::SlimeRibbonWhite,
+            K::SkeletonAlien, K::SlimeRibbonWhite,
             K::SlimeRibbonYellow, K::SlimeRibbonGreen, K::SlimeRibbonRed,
             K::BunnyXmas,
         ];
-        assert_eq!(d38.len(), 35);
+        // 34 visible rows: PumpkingBlade (328) is Hide=true and the vanilla
+        // `database.Entries` has no row for it (checked below); a hidden kind
+        // has no unlock ladder.
+        assert_eq!(d38.len(), 34);
         for kind in d38 {
             let e = entry_for_npc(kind, SlimeVariant::Blue);
             // protocol == vanilla (research/293 §9, the 108 corridor).

@@ -10526,6 +10526,13 @@ impl Npc {
             NpcKind::Vulture => 4,            // :9560
             NpcKind::Demon => 8,              // :9574
             NpcKind::BlueJellyfish => 4,      // :9589
+            NpcKind::PinkJellyfish => 6,      // :9603
+            NpcKind::WallCreeper => 10,       // :11065
+            NpcKind::WallCreeperWall => 10,   // :11080
+            NpcKind::UndeadViking => 10,      // :11094
+            NpcKind::FaceMonster => 10,       // :11298
+            NpcKind::SpikedJungleSlime => 8,  // :11617
+            NpcKind::SkeletonSniper => 28,    // :12789
             NpcKind::Crab => 10,              // :9646
             NpcKind::DungeonGuardian => 9999, // :9658
             // W4-d38 b7 — SetDefaults defense rows.

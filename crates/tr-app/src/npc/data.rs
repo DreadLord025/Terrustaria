@@ -12454,11 +12454,13 @@ mod wire_id_tests {
     /// IDENTITY. `cs_id` used to fold segments onto their head (and could be
     /// `u16::MAX`), so this is the regression pin for `23 SyncNPC`.
     ///
-    /// The walk covers the WHOLE enum roster (688 kinds): `ALL_KINDS` is the
+    /// The walk covers the WHOLE enum roster (693 kinds): `ALL_KINDS` is the
     /// 512-kind curated spine, not the enum, so decode the full protocol
     /// space like the `from_u16` census in `npc::tests` does. `WIRE_IDS`
-    /// carries exactly one row per variant (688 unique kinds, 688 unique
-    /// ids), hence no exclusion list — every kind must participate.
+    /// carries exactly one row per variant (693 rows); every kind must
+    /// participate. The one alias pair — `HallowBoss`/`EmpressOfLight`, both
+    /// the single C# `NPCID.HallowBoss` = 636 (`NPCID.cs:11949`) — shares one
+    /// wire id, so it decodes to the canonical Empress arm.
     #[test]
     fn wire_id_round_trips_every_kind() {
         let mut checked = 0usize;
@@ -12471,6 +12473,10 @@ mod wire_id_tests {
             let wire = wire_net_id(kind);
             match kind_from_wire_id(wire) {
                 Some(back) if back == kind => {}
+                // `HallowBoss` is a second Rust kind for the same C# NPC as
+                // `EmpressOfLight` (`NPCID.HallowBoss` = 636); both encode
+                // to 636 and the canonical decode is the Empress arm.
+                Some(NpcKind::EmpressOfLight) if kind == NpcKind::HallowBoss => {}
                 other => failures.push((kind, wire, other)),
             }
         }
