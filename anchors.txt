@@ -3756,3 +3756,4 @@ crates/tr-app/src/ui/ingame_options.rs|let offset_y = (left_pitch() * (1 + i) as
 crates/tr-app/src/ui/manage_controls.rs|fn draw_simple_button|W5-UI-FLOW2 - glyph/profile rows draw as UIKeybindingSimpleListItem (DrawSettings2Panel + ItemStack, UIKeybindingSimpleListItem.cs:21-39)
 crates/tr-app/src/menu/mod.rs|measured * 0.5 * (s + s * s)|W5-UI-FLOW2 - legacy centered menu rows keep the C# right-edge s-squared quirk and strict edges (Main.cs:51785)
 crates/tr-app/src/ui/framework.rs|in_rect_i32(point, self.rect)|W5-UI-FLOW2 - UIElement.ContainsPoint uses the truncated Rectangle.Contains of the C# (UIElement.cs:354-357)
+crates/tr-app/src/render/foliage.rs|if t.fullbright_block()|w5-render-p2 - tree tops/branches/palms draw Color.White on a fullbright marker and ash (634) pushes GlowMask[316]/[317] (TileDrawing.cs:8144-8153, 8192-8201, 8240-8249, 8293-8296)
