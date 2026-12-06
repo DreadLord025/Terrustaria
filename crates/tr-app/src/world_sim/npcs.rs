@@ -12348,6 +12348,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     downed_boss1: app.world.downed_eoc,
                     zone_water_candle: app.scene_metrics.zone_water_candle,
                     zone_peace_candle: app.scene_metrics.zone_peace_candle,
+                    // I8-17: `Player.ZoneShadowCandle` (`NPC.cs:399`) — the
+                    // per-attempt reset clears `noWorms`/`townNPCs`
+                    // (`:419-424`). `SceneMetrics` already scans the placed
+                    // candle tiles into `zone_shadow_candle` (`scene.rs:1001`).
+                    zone_shadow_candle: app.scene_metrics.zone_shadow_candle,
                     // `Player.UpdateBuffs`' Invisibility (10) / Battle (13)
                     // arms (`Player.cs:9991`/`:10003` → `NPC.GetSpawnRate`'s
                     // `player.invis`/`player.enemySpawns`, `NPC.cs:702-740`):

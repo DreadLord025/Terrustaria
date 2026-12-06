@@ -602,6 +602,31 @@ mod tests {
         assert!(!spawn_allowed_dye_trader(&[], &[slot(1, 1)]));
     }
 
+    /// I8-5 second half — `NPC.cs:7138-7153`: the equipped loops (the
+    /// `GetEffectiveDye(0..10)` and `miscDyes(0..5)` halves the caller hands
+    /// over as one slice) read ONLY `stack > 0 && dye > 0` — no id band.
+    /// The last misc slot opens the gate; an empty-but-dyed slot does not;
+    /// a band item with `dye == 0` in an equipped slot does not.
+    #[test]
+    fn the_dye_trader_gate_reads_the_misc_dye_tail() {
+        // `GetEffectiveDye(0..10)` then `miscDyes(0..5)`: only miscDyes[4]
+        // carries a real dye (Red Dye 1007, `dye = 1`).
+        let mut equipped = vec![slot(0, 0); 10];
+        equipped.extend([slot(0, 0); 4]);
+        equipped.push(slot(1007, 1));
+        assert!(
+            spawn_allowed_dye_trader(&[], &equipped),
+            "NPC.cs:7146-7152 — a miscDye with dye > 0 opens the gate"
+        );
+        // `item2.stack > 0` is required (`:7149`).
+        assert!(!spawn_allowed_dye_trader(&[], &[slot(1007, 0)]));
+        // The equipped half has no literal-band term: Sky Blue Flower 1109 is
+        // in `1107..=1120` but `dye == 0`, so it stays closed (`:7141/:7149`).
+        assert!(!spawn_allowed_dye_trader(&[], &[slot(1109, 1)]));
+        // The same band item DOES open the inventory loop (`:7133`).
+        assert!(spawn_allowed_dye_trader(&[slot(1109, 1)], &[]));
+    }
+
     /// I8-6 — the six seller arrival arms the ladder was missing
     /// (`Main.cs:65852-65876` / the ladder twins `:66002-66058`).
     #[test]

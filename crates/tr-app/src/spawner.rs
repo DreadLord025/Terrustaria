@@ -74,6 +74,12 @@ pub struct SpawnFlags {
     pub zone_hallow_deep: bool,
     pub zone_water_candle: bool,
     pub zone_peace_candle: bool,
+    /// `Player.ZoneShadowCandle` (`NPC.cs:399`): standing near a placed Shadow
+    /// Candle. `SetSpawnFlags` clears `noWorms`, `noGroundWorms` and `townNPCs`
+    /// under it (`:419-424`) — I8-17. The port has no `noGroundWorms` field
+    /// (its `:1052` consumer, `SetSpawnFlagsForChosenTile`, is unported), so
+    /// the reset lands on the two carry-outs the spawner does read.
+    pub zone_shadow_candle: bool,
     /// `Player.ZoneGraveyard` — the town block's graveyard ladders read it
     /// (`NPC.cs:860/:883/:905`). No scene source yet (the graveyard scan is
     /// the M2-BUFF family's) — constants-off; the arms stay reachable from
@@ -152,6 +158,7 @@ impl Default for SpawnFlags {
             zone_hallow_deep: false,
             zone_water_candle: false,
             zone_peace_candle: false,
+            zone_shadow_candle: false,
             zone_graveyard: false,
             invis: false,
             calmed: false,
@@ -863,6 +870,11 @@ pub(crate) fn spawn_king_slime_on_player(
 /// ×0.85 and grow the cap ×1.15.
 pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate {
     let f = &ctx.flags;
+    // `NPC.cs:399`/`:419-424` — `SetSpawnFlags` writes `townNPCs =
+    // player.townNPCs` (`:409`), then a nearby Shadow Candle clears it to 0.
+    // Every town-block arm below reads the RESET value, so the effective
+    // count is resolved once here (I8-17).
+    let town_npcs = if f.zone_shadow_candle { 0 } else { ctx.town_npcs };
     let mut rate = SpawnRate {
         spawn_rate: DEFAULT_SPAWN_RATE,
         max_spawns: DEFAULT_MAX_SPAWNS,
@@ -876,11 +888,14 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             // top-left (`player_pos`). I8-17 review P2.
             let ptx = (ctx.player_center.0 / TILE_PX).floor() as i32;
             let pty = (ctx.player_center.1 / TILE_PX).floor() as i32;
-            ctx.world.in_bounds(ptx, pty)
+            let wall_house = ctx.world.in_bounds(ptx, pty)
                 && ctx
                     .world
                     .tile(ptx, pty)
-                    .is_some_and(|t| tr_core::edit::wall_house(t.wall))
+                    .is_some_and(|t| tr_core::edit::wall_house(t.wall));
+            // `NPC.cs:419-424` — the Shadow Candle clears `noWorms` (and
+            // `noGroundWorms`, unmodelled here) after the wall-house write.
+            wall_house && !f.zone_shadow_candle
         },
         spawn_friendly: false,
     };
@@ -951,7 +966,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         rate.max_spawns = (rate.max_spawns as f32 * 3.0) as i32;
     } else if f.zone_jungle {
         // The town-pressure tiers (`:604-621`).
-        match ctx.town_npcs {
+        match town_npcs {
             0 => {
                 rate.spawn_rate = (rate.spawn_rate as f64 * 0.4) as i32;
                 rate.max_spawns = (rate.max_spawns as f32 * 1.5) as i32;
@@ -1107,7 +1122,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     {
         // `player.Center.Y / 16f > (float)Main.UnderworldLayer` (`:801`).
         if ctx.player_center.1 / 16.0 > UNDERWORLD_LAYER(ctx.world.height) as f32 {
-            if ctx.town_npcs == 1 {
+            if town_npcs == 1 {
                 // The skyblock guard (`:805`) is constants-off.
                 if rng.next_max(2) == 0 {
                     rate.no_worms = true; // `:809`
@@ -1120,7 +1135,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
                     rate.spawn_rate = (rate.spawn_rate as f32 as f64 * 1.25) as i32;
                     // `:818`
                 }
-            } else if ctx.town_npcs == 2 {
+            } else if town_npcs == 2 {
                 if rng.next_max(4) != 0 {
                     rate.no_worms = true; // `:826`
                 }
@@ -1132,7 +1147,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
                     rate.spawn_rate = (rate.spawn_rate as f32 as f64 * 1.5) as i32;
                     // `:835`
                 }
-            } else if ctx.town_npcs >= 3 {
+            } else if town_npcs >= 3 {
                 if rng.next_max(10) != 0 {
                     rate.no_worms = true; // `:842`
                 }
@@ -1144,7 +1159,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
                     rate.spawn_rate = (rate.spawn_rate as f32 * 2.0) as i32; // `:851` — `(float)spawnRate * 2f`
                 }
             }
-        } else if ctx.town_npcs == 1 {
+        } else if town_npcs == 1 {
             rate.no_worms = true; // `:857` (unconditional)
                                   // The skyblock guard (`:858`) is constants-off.
             if f.zone_graveyard && (!f.zone_peace_candle || rng.next_max(3) == 0) {
@@ -1163,7 +1178,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             } else {
                 rate.spawn_rate = (rate.spawn_rate as f32 * 2.0) as i32; // `:876`
             }
-        } else if ctx.town_npcs == 2 {
+        } else if town_npcs == 2 {
             rate.no_worms = true; // `:882`
             if f.zone_graveyard && (!f.zone_peace_candle || rng.next_max(3) == 0) {
                 // `:883`
@@ -1181,7 +1196,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             } else {
                 rate.spawn_rate = (rate.spawn_rate as f32 * 3.0) as i32; // `:899`
             }
-        } else if ctx.town_npcs >= 3 {
+        } else if town_npcs >= 3 {
             rate.no_worms = true; // `:904`
             if f.zone_graveyard && (!f.zone_peace_candle || rng.next_max(3) == 0) {
                 // `:905`
@@ -3964,6 +3979,44 @@ mod tests {
         fairy.flags.near_fairy = true;
         let r = get_spawn_rate(&fairy, &mut UnifiedRandom::new(1));
         assert_eq!((r.spawn_rate, r.max_spawns), (720, 4), "600×1.2, 5×0.8");
+    }
+
+    /// I8-17 — `NPC.cs:399`/`:419-424`: a nearby Shadow Candle clears the
+    /// `:410` wall-house `noWorms` write AND sets the effective `townNPCs` to
+    /// 0 before every town-block arm reads it. With the candle both the
+    /// surface `town ≥ 3` latch and the count-driven cap are skipped.
+    #[test]
+    fn the_shadow_candle_clears_no_worms_and_the_town_count() {
+        let mut w = ground();
+        // `player.Center / 16` = (0, 25); wall 1 is in `Main.wallHouse`
+        // (`tr-core/src/edit/wall.rs:399`).
+        let wall_i = w.index(0, 25);
+        w.tiles[wall_i].wall = 1;
+        // Baseline: the house-wall write latches `noWorms` (`:410`) and the
+        // surface town ≥ 3 arm (`:902-920`) sets friendly + the ×0.6 cap.
+        let mut base = ctx(&w, 25.0 * 16.0, true);
+        base.town_npcs = 3;
+        let r = get_spawn_rate(&base, &mut UnifiedRandom::new(1));
+        assert!(r.no_worms, "the wall-house write latches noWorms");
+        assert!(r.spawn_friendly, "the town ≥ 3 arm sets friendly");
+        assert_eq!((r.spawn_rate, r.max_spawns), (600, 3));
+        // A Shadow Candle sees the SAME player: noWorms cleared (`:421`) and
+        // townNPCs = 0 (`:423`), so the town block leaves the plain defaults.
+        let mut candle = ctx(&w, 25.0 * 16.0, true);
+        candle.town_npcs = 3;
+        candle.flags.zone_shadow_candle = true;
+        let r = get_spawn_rate(&candle, &mut UnifiedRandom::new(1));
+        assert!(!r.no_worms, "the candle clears the wall-house noWorms (`:421`)");
+        assert!(!r.spawn_friendly, "townNPCs = 0 skips the town arms (`:423`)");
+        assert_eq!((r.spawn_rate, r.max_spawns), (600, 5), "plain surface defaults");
+        // Control: a candle with no house wall is inert (and the fixture below
+        // proves the wall was the only `noWorms` source).
+        let w2 = ground();
+        let mut plain = ctx(&w2, 25.0 * 16.0, true);
+        plain.flags.zone_shadow_candle = true;
+        let r = get_spawn_rate(&plain, &mut UnifiedRandom::new(1));
+        assert!(!r.no_worms && !r.spawn_friendly);
+        assert_eq!((r.spawn_rate, r.max_spawns), (600, 5));
     }
 
     /// I8-15 — `NPC.cs:1024-1047`: a Dungeon-zone spawn needs a dungeon
