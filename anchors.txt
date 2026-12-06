@@ -3307,3 +3307,7 @@ crates/tr-app/src/world_sim/editing.rs|pub(crate) fn hive_break_roll|C3-O2 - the
 crates/tr-app/src/npc.rs|fn ai_070_bubble|I3-2 - the Detonating Bubble integrates its position every tick (noGravity+noTileCollide raw tail, NPC.cs:90494-90503)
 crates/tr-app/src/npc.rs|fn ai_055_creeper_family|I3-4 - the Creeper integrates its position every tick (noGravity+noTileCollide raw tail, NPC.cs:90494-90503)
 crates/tr-app/src/npc.rs|fn update_rng_style83_solo|aiStyle-83 solo arm restored after the dd56e879f merge-loss (83 => + update_rng_style83_solo + drain_style83_out)
+
+crates/tr-app/src/npc/data.rs|pub fn is_town_npc_flag|I9-15b - the C# townNPC boolean (is_town_npc_like minus Skeleton Merchant 453) now drives the EoC nightly census (Main.cs:65274), the party-hat gate (NPC.cs:66629) and CanNPCParty (BirthdayParty.cs:62); the housing-only is_town_npc is no longer a stand-in
+crates/tr-app/src/world_events.rs|pub(crate) fn can_npc_party|I9-1 - BirthdayParty.CanNPCParty (BirthdayParty.cs:60-71): townNPC && aiStyle != 0 && type != 37/453/441 && !IsTownPet; the old is_town_npc_like arm let the town pets and the Skeleton Merchant (453) party
+crates/tr-app/src/world_sim/clock.rs|fn start_night_prelude|I9-17b - UpdateTime_StartNight freeCake clear + BirthdayParty/LanternNight CheckNight pair run BEFORE the natural EoC/mech/blood rolls (Main.cs:65222-65226 precede :65251+), matching the C# order on the one UpdateTime stream; the duplicate Game.BirthdayParty broadcast (I9-2) collapsed to one

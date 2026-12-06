@@ -2678,11 +2678,15 @@ impl NpcKind {
         }
     }
 
-    /// `NPC.townNPC` — the types `SetDefaults` marks as town NPCs
-    /// (`NPC.cs:8979-11943`, the `this.townNPC = true` arms: 17/18/19/20/22/
-    /// 38/54/107/227/228 here, and 37/368/441/… with no ported kind). The
-    /// world-file section filters on it (`SaveNPCs:1717`, `FixAgainstExploits:
-    /// 1881`), and `town::quick_find_home`'s evaluation is the same set.
+    /// The port's HOUSING town set — the kinds with a ported housing entry
+    /// (`SetDefaults`' `townNPC = true` arms 17/18/19/20/22/38/54/107/227/228
+    /// plus the Tavernkeep 550) and the town pets. The world-file section
+    /// filters on it (`SaveNPCs:1717`, `FixAgainstExploits:1881`), and
+    /// `town::quick_find_home` evaluates the same housed set. This is NOT the
+    /// full C# `NPC.townNPC` boolean: the moving sellers (368/369/353/441/588/
+    /// 633/663/207/208/108/124), 37, 229 and 209/160/178/142 are
+    /// `townNPC = true` in `SetDefaults` but carry no housing entry here — use
+    /// [`Self::is_town_npc_flag`] when the C# flag itself is meant.
     pub fn is_town_npc(self) -> bool {
         matches!(
             self,
@@ -2712,10 +2716,24 @@ impl NpcKind {
         || self.is_town_pet()
     }
 
+    /// The C# `NPC.townNPC` boolean itself (`NPC.cs:90479`'s field) — the
+    /// flag the party, party-hat and nightly-census gates read
+    /// (`BirthdayParty.cs:62`, `NPC.cs:66629`, `Main.cs:65274`):
+    /// [`Self::is_town_npc_like`] MINUS the Skeleton Merchant (453), whose
+    /// `isLikeATownNPC` row (`NPC.cs:6856-6864`) does NOT set `townNPC`
+    /// (`:14399-14412`). Every town pet holds the flag (`townNPC = true`),
+    /// so they count here; only the party caller excludes them separately
+    /// (`IsTownPet`, `BirthdayParty.cs:66-69`).
+    /// [`Self::is_town_npc`] is the narrower HOUSING set and must not stand
+    /// in: it drops the moving sellers, 37 and 441, which the C# flag counts.
+    pub fn is_town_npc_flag(self) -> bool {
+        self.is_town_npc_like() && self != NpcKind::SkeletonMerchant
+    }
+
     /// `NPC.isLikeATownNPC` (`NPC.cs:6856-6864`: `townNPC || type == 453` —
-    /// the Skeleton Merchant, which the port does not ship): the vanilla
-    /// `townNPC` flag for every town kind the port carries — the housing set
-    /// of [`NpcKind::is_town_npc`] plus the eleven sellers that have no
+    /// the Skeleton Merchant, shipped here as `NpcKind::SkeletonMerchant`): the
+    /// vanilla `townNPC` flag for every town kind the port carries — the housing
+    /// set of [`NpcKind::is_town_npc`] plus the eleven sellers that have no
     /// ported housing entry yet (TravellingMerchant 368, Angler 369, Stylist
     /// 353, TaxCollector 441, Golfer 588, Zoologist 633, Princess 663,
     /// DyeTrader 207, PartyGirl 208, Wizard 108, Mechanic 124 — all
