@@ -8223,10 +8223,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 // (the two b3-dedup witnesses pin the field census +
                 // the one-row delta).
                 {
-                    let flags = crate::npc_ai_town::TownEnvFlags::from_world(
+                    let mut flags = crate::npc_ai_town::TownEnvFlags::from_world(
                         world,
                         session_player.buffs.expert_mode,
                     );
+                    // I8-9/I8-10 — the App-owned inputs the `&World`
+                    // builder cannot see (`Main.IsItStorming`,
+                    // `BirthdayParty.PartyIsUp`).
+                    flags.party_up = crate::world_events::party_is_up(&app.world_events);
+                    flags.storming = app.wind.storming;
                     for n in npcs.iter_mut() {
                         // The C# gate: the block lives inside the
                         // aiStyle-7 arm and is isLikeATownNPC-gated
@@ -8269,6 +8274,30 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     }
                 }
                 }
+                // I6-9 — the critter danger scan (`NPC.cs:53461-53569`).
+                // The per-NPC `&mut self` step cannot see its siblings, so
+                // the nearer-hostile side is stamped before the slot loop
+                // (the Plantera hook-anchor pre-pass convention). The scan
+                // is RNG-free and reads the pre-AI positions.
+                {
+                    let mut dirs: Vec<(usize, i8)> = Vec::new();
+                    for (ci, c) in npcs.iter().enumerate() {
+                        if c.hp > 0 && crate::npc_ai_critter::is_critter_kind(c.kind) {
+                            dirs.push((
+                                ci,
+                                crate::npc_ai_critter::danger_scan(
+                                    npcs,
+                                    ci,
+                                    world,
+                                    &*session_player,
+                                ),
+                            ));
+                        }
+                    }
+                    for (ci, dir) in dirs {
+                        npcs[ci].critter_danger = dir;
+                    }
+                }
                 for i in 0..npcs.len() {
                     // The NPC's slot index (the C#'s `NPC.whoAmI`) — the
                     // spawn requests that carry an owner reference (the
@@ -8282,6 +8311,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // town arm later re-stamps it with the same value
                         // (`prepare_town_live_inputs`).
                         n.town_talk_npc = app.talk_npc.map_or(-1, |v| v as i32);
+                        // I8-9/I8-10 — the App-owned town-env scalars
+                        // (`BirthdayParty.PartyIsUp`, `Main.IsItStorming`)
+                        // stamped at the slot turn (the `town_talk_npc`
+                        // convention); the `&World` arm cannot reach them.
+                        n.town_party_up = crate::world_events::party_is_up(&app.world_events);
+                        n.town_storming = app.wind.storming;
                         // W4-g11 union-exec (research/116 §2) —
                         // `NPC.UpdateNPC_TeleportVisuals` (`NPC.cs:90322`,
                         // body `:92194-92241`): the per-tick teleport fade
@@ -9873,34 +9908,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             .filter(|n| n.hp > 0 && n.kind.is_town_resident())
             .count() as i32;
         // W4-f43b: the census-tail flags (`Main.cs:65795-65799` flag8 +
-        // `:65852-65956` the pet/slime/Santa/Princess arms). The season read
-        // is `Main.checkXMas` (`Main.cs:13118-13139`) over the local date —
-        // the C# reads `DateTime.Now` at the check; the port injects the
-        // same wall-clock date ONCE PER CHECK (the Party Girl's `party_roll`
-        // boundary above predicts the check tick, so no per-tick clock read
-        // enters the sim). The gate only feeds Santa 142, who has no ported
-        // kind yet. `forceXMasForever` is the endlessChristmas micro seed
-        // (`WorldGen.cs:572-578`, the loot flags' precedent).
-        let x_mas = if app.town_arrival.check_for_spawns + 1 >= 7200 {
-            let (day, month) = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| {
-                    let (_, m, day) =
-                        crate::ui::world_select::civil_from_days((d.as_secs() / 86_400) as i64);
-                    (day, m)
-                })
-                .unwrap_or((1, 1));
-            crate::town_arrival_pets::check_xmas(
-                day,
-                month,
-                false, // forceXMasForToday — unowned
-                app.world
-                    .micro_seeds
-                    .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
-            )
-        } else {
-            false
-        };
+        // `:65852-65956` the pet/slime/Santa/Princess arms). I5-9 — the
+        // season read is `Main.xMas`, the flag `Main.checkXMas`
+        // (`Main.cs:13118-13139`) resolves at load/dawn
+        // (`Main.cs:65390`) from the LOCAL date + `forceXMasForToday` +
+        // the endlessChristmas micro seed. The port resolves that once in
+        // `World::update_seasons`/`app::enter_world` (`tr-core/world.rs:1702-
+        // 1735`, `app/mod.rs:4346-4355`) and the spawner already reads it
+        // (`spawner.rs`); re-sampling `SystemTime` here was a second,
+        // UTC-gated source (and skipped the rate divisor).
+        let x_mas = app.world.xmas;
         let tail = crate::town_arrival_pets::tail_flags_from_world(
             &app.world,
             app.world_events.genuine_party,
@@ -10032,6 +10049,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         if npc.has_carrier() {
             continue;
         }
+        // I5-8 — `NPC.cs:78137`: every normal death (the carrier/`realLife`
+        // segments returned at `:78042`) sets the global `noSpawnCycle`
+        // latch. `SpawnNPC` burns exactly one attempt on it
+        // (`:80171-80175`); the death/despawn paths are its only writers
+        // besides the shimmer statue (`npc.rs`). The C# sets it
+        // unconditionally at the body level, before the town-luck block.
+        app.spawn_no_cycle = true;
         // `NPC.checkDead`'s DD2 crystal arms (`NPC.cs:79240-79278`,
         // `DoDeathEvents`'s 552-578 rows) ride `do_death_events_switch` in
         // the NPCLoot pass, AFTER `NPCLoot_DropItems` — the C#'s

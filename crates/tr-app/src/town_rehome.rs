@@ -118,7 +118,14 @@ fn spawn_town_npc_relocate(
     // fires the progression event (it needs `&mut App`).
     npcs[mover].home = Some((bx, by));
     npcs[mover].homeless_despawn = false;
-    rooms.set_room(net_id, bx, by);
+    // I8-21 — `WorldGen.cs:5453-5463` writes only `homeTileX/Y`,
+    // `homeless`, `homelessDespawn`, the event-8 notification and
+    // `prioritizedTownNPCType = 0`; it does NOT call
+    // `TownManager.SetRoom`. In single player `SendData` is a no-op
+    // (`NetMessage.cs:83-86`), so the `UpdateHomeTileState` msg 60 never
+    // loops back; `SetRoom` is reached only from `moveRoom` (a manual
+    // banner move) or world load. Registering the relocated room here
+    // added `.wld` house rows vanilla never has (and fed `HasRoomQuick`).
     state.prioritized = None;
     Some(mover)
 }

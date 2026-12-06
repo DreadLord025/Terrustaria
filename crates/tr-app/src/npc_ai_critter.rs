@@ -26,13 +26,26 @@
 //! hop is `velocity.Y = -6f` (`:54091`), boosted ×1.2 while rising for the
 //! TownCritter (`:54191-54194`, the Mouse excluded by `!flag8`).
 //!
+//! I6-9: the danger scan (`flag16`/`flag17`, `:53461-53569`) IS wired —
+//! the sim's slot pre-pass stamps [`crate::npc::Npc::critter_danger`] with
+//! the nearer hostile side (the per-NPC `&mut self` step cannot see its
+//! siblings), and [`critter_ai`] runs the `flag17`-and-not-talking arm
+//! (`:53552-53618`): a scan hit sets the 120+Next(120) walk state and faces
+//! AWAY from the nearer threat; a walking critter re-faces the same way.
+//! `PrettySafe` is -1 for every ported critter, so the `:53577` override
+//! never fires.
+//!
 //! Deliberate stand-ins (recorded in ANALYSIS): the housing/teleport-home,
 //! door-bash, talk and sit states are the town system (not the critters'
 //! wander); the `GetWalkPrediction` ledge probe folds to the port's
-//! ahead-column tile scan (the `update_guide` convention); the danger scan
-//! (`flag16`/`flag17`, the hostile-NPC proximity) is constants-off (the
-//! critters wander undisturbed until the threat system lands); `wet` reads
-//! the carried Entity flag.
+//! ahead-column tile scan (the `update_guide` convention); the C#
+//! `flag17` obstacle tail (`:54103-54156`, which turns a blocked step/hop
+//! into a stop-and-turn rather than the plain hop) rides the existing
+//! simplified obstacle path — the walk ladder's rare-base fold; the
+//! `CritterThatCanTurnOnPlayers` transform (`:53392-53413`, the Squirrel's
+//! 1/3000 `RollOnlyBadLuckExtreme` + the dynamic `aiStyle = 3`) is not
+//! modelled (the port's AI style is kind-static); `wet` reads the carried
+//! Entity flag.
 
 use crate::npc::{Npc, NpcKind, GRAVITY, MAX_FALL};
 use crate::player::Player;
@@ -58,11 +71,140 @@ fn row(kind: NpcKind) -> (f32, f32, bool) {
     }
 }
 
+/// The kinds this module's `row` table covers (`NPCID.Sets.TownCritter`
+/// members the port ships with the AI_007 wander arm).
+pub(crate) fn is_critter_kind(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::Squirrel
+            | NpcKind::Mouse
+            | NpcKind::GoldMouse
+            | NpcKind::GoldBunny
+            | NpcKind::BunnySlimed
+            | NpcKind::BunnyXmas
+            | NpcKind::GoldFrog
+    )
+}
+
+/// I6-9 — `AI_007_TownEntities`'s danger scan (`NPC.cs:53461-53569`),
+/// folded to a pre-pass because the per-NPC update cannot see its
+/// siblings. Returns the nearer hostile side (`-1` left / `+1` right /
+/// `0` none) — the C# `num14`, which the flee arm negates.
+///
+/// `DangerDetectRange` (`NPCID.Sets.DangerDetectRange`, `NPCID.cs:10466`)
+/// is -1 for every ported critter → the factory default 200; `flag5`
+/// (a player talks to the NPC) is always false for critters, so the
+/// `num11 = 250` attack-type boost never applies. `CritterThatCanTurnOn
+/// Players` is the Squirrel (299) among the port's kinds; type 690 is
+/// unported. The `stinky` NPC term folds false (no ported stinky NPC);
+/// the stinky-player fallback (`:53530-53551`) is included.
+pub(crate) fn danger_scan(pool: &[Npc], me: usize, world: &World, player: &Player) -> i8 {
+    const DANGER: f32 = 200.0;
+    let c = &pool[me];
+    let (cx, cy) = c.center();
+    let mut num12 = -1.0f32; // nearest threat to the LEFT (`:53474`)
+    let mut num13 = -1.0f32; // nearest threat to the RIGHT (`:53475`)
+    let mut flag17 = false;
+    for (j, o) in pool.iter().enumerate() {
+        if j == me || o.hp <= 0 {
+            continue;
+        }
+        // `:53483` — `CritterThatCanTurnOnPlayers[type]` (the Squirrel)
+        // and type 690 never count as threats.
+        if o.kind == NpcKind::Squirrel {
+            continue;
+        }
+        // `(friendly || damage <= 0) && !stinky`; the port has no stinky
+        // NPC, so the `!stinky` exception is vacuous.
+        let damage = o.damage_override.unwrap_or(o.kind.contact_damage());
+        if o.friendly || damage <= 0 {
+            continue;
+        }
+        let (ox, oy) = o.center();
+        let dx = ox - cx;
+        let dy = oy - cy;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist >= DANGER {
+            continue;
+        }
+        if !o.kind.no_tile_collide()
+            && !crate::projectile::can_hit(world, cx, cy, 0.0, 0.0, ox, oy, 0.0, 0.0)
+        {
+            continue;
+        }
+        flag17 = true;
+        if dx < 0.0 && (num12 == -1.0 || dx > num12) {
+            num12 = dx;
+        }
+        if dx > 0.0 && (num13 == -1.0 || dx < num13) {
+            num13 = dx;
+        }
+    }
+    // `:53530-53551` — no NPC threat: a stinky player within range counts.
+    if !flag17 {
+        let (px, py) = player.center();
+        let dx = px - cx;
+        let dy = py - cy;
+        if !player.dead
+            && player.buffs.buff_type.contains(&120)
+            && (dx * dx + dy * dy).sqrt() < DANGER
+        {
+            flag17 = true;
+            if dx < 0.0 && (num12 == -1.0 || dx > num12) {
+                num12 = dx;
+            }
+            if dx > 0.0 && (num13 == -1.0 || dx < num13) {
+                num13 = dx;
+            }
+        }
+    }
+    if !flag17 {
+        return 0;
+    }
+    // `:53554` — `num14`: the nearer threat's side (only-left → -1,
+    // only-right → +1, both → the closer one).
+    if num12 == -1.0 {
+        1
+    } else if num13 != -1.0 {
+        if num13 < -num12 {
+            1
+        } else {
+            -1
+        }
+    } else {
+        -1
+    }
+}
+
 /// One fixed step of the critter wander/hop core. The caller's `rng` is the
 /// `UpdateNPCs` stream; the idle/walk durations draw from it (module docs).
 pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut UnifiedRandom) {
     let (cap, accel, hop_boost) = row(npc.kind);
     let (w, h) = npc.size();
+    // I6-9 — `:53552-53618`: `flag17 && !flag5`. A scan hit escalates a
+    // non-walking critter to the 120+Next(120) walk (unless the ledge
+    // probe says it would fall, the `:53583` `avoidFalling` gate) facing
+    // AWAY from the nearer threat; a walking one re-faces the same way.
+    // `PrettySafe` is -1 for every ported critter, so `:53577` never
+    // cancels `flag17`.
+    if npc.critter_danger != 0 {
+        let away = -(npc.critter_danger as i32);
+        if npc.ai[0] != 1.0 {
+            if !ledge_ahead(world, npc, w, h) {
+                npc.ai[0] = 1.0;
+                npc.ai[1] = 120.0 + rng.next_max(120) as f32;
+                npc.ai[2] = 0.0;
+                npc.local_ai[3] = 0.0;
+                npc.facing = away;
+                npc.sprite_dir = away;
+                npc.net_update = true;
+            }
+        } else if npc.facing != away {
+            npc.facing = away;
+            npc.sprite_dir = away;
+            npc.net_update = true;
+        }
+    }
     if npc.ai[0] == 0.0 {
         // `:53632-53635` - the idle localAI[3] countdown (W4-c9 merge).
         if npc.local_ai[3] > 0.0 {
@@ -290,6 +432,34 @@ mod tests {
         }
         w.compute_column_surface();
         w
+    }
+
+    /// I6-9 — the danger scan's nearer-side pick (`NPC.cs:53513-53554`):
+    /// only-left → -1, only-right → +1, no threat → 0; a friendly town
+    /// NPC and a damage-0 critter are not threats.
+    #[test]
+    fn i6_9_the_danger_scan_picks_the_nearer_side() {
+        let w = ground();
+        let player = Player::spawn(&w);
+        let mut squirrel = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 30.0 * TILE_PX, 1, 0.0);
+        squirrel.hp = squirrel.max_hp;
+        let (cx, cy) = squirrel.center();
+        let mut right = Npc::new(NpcKind::Zombie, cx + 50.0, cy, 1, 0.0);
+        right.hp = right.max_hp;
+        let mut left = Npc::new(NpcKind::Zombie, cx - 40.0, cy, 1, 0.0);
+        left.hp = left.max_hp;
+        let none = Npc::new(NpcKind::Guide, cx + 20.0, cy, 1, 0.0);
+        // Slot 0 is the critter itself.
+        let pool = [squirrel.clone(), right.clone()];
+        assert_eq!(danger_scan(&pool, 0, &w, &player), 1, "threat on the right");
+        let pool = [squirrel.clone(), left.clone()];
+        assert_eq!(danger_scan(&pool, 0, &w, &player), -1, "threat on the left");
+        let pool = [squirrel.clone(), none];
+        assert_eq!(danger_scan(&pool, 0, &w, &player), 0, "a town NPC is no threat");
+        // The Squirrel itself is `CritterThatCanTurnOnPlayers`, never a threat.
+        let other = Npc::new(NpcKind::Squirrel, cx + 30.0, cy, 1, 0.0);
+        let pool = [squirrel, other];
+        assert_eq!(danger_scan(&pool, 0, &w, &player), 0, "squirrels ignore squirrels");
     }
 
     /// The per-type walk rows (cap, accel, hop boost).

@@ -653,6 +653,19 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
                 .next_max(max_value)
                 == 0
             {
+                // I8-19 — the C# homeless block (`Main.cs:65043-65062`)
+                // runs BEFORE `UpdateTime_SpawnTownNPCs` (`:65153`), so
+                // `SpawnHomelessNPC` gates on the PRE-check
+                // `prioritizedTownNPCType`. The port's `npcs` phase runs
+                // the check first; swap in the snapshot from
+                // `update_time_spawn_town_npcs` for this call, then put
+                // the check's value back (the C# order is behaviourally
+                // equivalent: homeless sees the old slot, the check keeps
+                // its new one).
+                let check_value = app.town_arrival.prioritized;
+                if app.town_arrival.check_ran {
+                    app.town_arrival.prioritized = app.town_arrival.priority_before_check;
+                }
                 homeless_events += crate::town_spawn::spawn_homeless_npc(
                     world,
                     &mut app.npcs,
@@ -663,6 +676,9 @@ pub(crate) fn update_world_tick(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdateTime),
                     &mut app.chat,
                 );
+                if app.town_arrival.check_ran {
+                    app.town_arrival.prioritized = check_value;
+                }
             }
         }
     });

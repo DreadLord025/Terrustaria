@@ -776,11 +776,12 @@ pub struct TownEnvFlags {
 impl TownEnvFlags {
     /// The App town-tick feeder's world-flag half (the b3 phase-1
     /// `ai_007_town_family` env shape, scalar fields only): the live
-    /// `World` flags, the unported statics folded false (the style31
-    /// CLASSIC_SOLO convention — storming/party/skyblock/xMas), the
-    /// live `Main.dungeonX/Y` (`World.dungeon_x/y`, the Old Man's home,
-    /// `NPC.cs:53351`), the host net path and the Classic damage
-    /// multiplier. `expert_mode` is the session player's
+    /// `World` flags, `Main.xMas`/`Main.masterMode`/`downedEmpress` from
+    /// the world, the App-owned `storming`/`party_up` folded false (the
+    /// live feeder and the per-NPC `town_storming`/`town_party_up` stamps
+    /// override them), the live `Main.dungeonX/Y` (`World.dungeon_x/y`,
+    /// the Old Man's home, `NPC.cs:53351`), the host net path and the
+    /// Classic damage multiplier. `expert_mode` is the session player's
     /// buff mirror (`Main.expertMode`'s standing-in, the b3 feeder's
     /// `player.buffs.expert_mode` read).
     ///
@@ -802,19 +803,30 @@ impl TownEnvFlags {
             raining: world.raining,
             eclipse: world.eclipse,
             slime_rain: world.slime_rain,
+            // `Main.IsItStorming`: the wind/storm flag lives on the App
+            // (`app.wind.storming`), outside this `&World` builder — the
+            // live feeder overrides it (`world_sim/npcs.rs`), and the b3
+            // inline env reads the sim-stamped `Npc::town_storming`.
             storming: false,
             net_mode: 0,
             expert_mode,
-            master_mode: false,
+            // `Main.masterMode` (`Main.cs:2698`): `Main.Difficulty >=
+            // Master`. The port's world difficulty is `World::game_mode`
+            // (0 Classic / 1 Expert / 2 Master / 3 Journey).
+            master_mode: world.game_mode == 2,
             dungeon_x: world.dungeon_x,
             dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
+            // `BirthdayParty.PartyIsUp`: the event state lives on the App
+            // (`world_events`), outside this `&World` builder — the live
+            // feeder overrides it; b3 reads `Npc::town_party_up`.
             party_up: false,
             skyblock_low_tiles: false,
             infected_seed: world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
             only_shimmer_ocean: false,
-            x_mas: false,
+            // `Main.xMas` (`Main.cs:609`): the resolved season flag.
+            x_mas: world.xmas,
             town_damage_multiplier: 1.0,
             downed_slime_king: world.downed_slime_king,
             downed_boss1: world.downed_eoc,
@@ -828,7 +840,9 @@ impl TownEnvFlags {
             downed_mech2: world.downed_mech_boss2,
             downed_mech3: world.downed_mech_boss3,
             downed_plant: world.downed_plant_boss,
-            downed_empress: false, // no ported flag yet (the b3 fold)
+            // I6-6/I8-11 — `World.downedEmpressOfLight` (`NPC.cs:53108-
+            // 53113`: `num3 *= 0.985`, `num2 += 0.15`, `defense += 8`).
+            downed_empress: world.downed_empress_of_light,
             downed_fishron: world.downed_fishron,
             downed_golem: world.downed_golem,
             downed_cultist: world.downed_ancient_cultist,

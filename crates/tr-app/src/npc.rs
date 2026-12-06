@@ -5003,10 +5003,25 @@ pub struct Npc {
     /// `Main.player[].talkNPC` (`NPC.cs:53319`): the session player's
     /// talk target, read by the arm's "a player is talking to me" latch.
     pub town_talk_npc: i32,
+    /// `BirthdayParty.PartyIsUp` pre-stamped by the sim's UpdateTime
+    /// pre-pass (`NPC.cs:55289`). The flag lives on the App
+    /// (`world_events`), outside `Npc::update`'s `&World` borrow; false
+    /// outside the sim (the solo tests' no-party default).
+    pub town_party_up: bool,
+    /// `Main.IsItStorming` pre-stamped by the sim (`NPC.cs:52995`): the
+    /// storm state lives on `app.wind`, outside `Npc::update`'s `&World`
+    /// borrow. False outside the sim.
+    pub town_storming: bool,
     /// The aiStyle-7 arm's request outputs (I8-3): set by the arm, drained
     /// by `world_sim/npcs.rs` after the tick (shots, strikes, partner
     /// writes, home/saved-state writes, door ops, stink/waterfowl/shimmers).
     pub town_out: Option<crate::npc_ai_town::TownOutputs>,
+    /// I6-9 — the critter danger scan (`NPC.cs:53461-53569`): the nearer
+    /// hostile side (`-1` left / `+1` right, `0` = no threat) pre-stamped
+    /// by the sim, because the per-NPC `&mut self` step cannot see its
+    /// siblings. `npc_ai_critter::critter_ai` turns it into the flee
+    /// state/direction exactly like the C# `flag17` arm.
+    pub critter_danger: i8,
     /// `NPC.nextDialogue` (`NPC.cs:6539`): the pending conditional dialogue
     /// вЂ” the port's registry carries one row (`FreeCakeDialogue`,
     /// `ConditionalDialogue.cs:51-67`), so `true` = the cake is pending.
@@ -7140,7 +7155,10 @@ impl Npc {
             town_views: Vec::new(),
             town_blocked: Vec::new(),
             town_talk_npc: -1,
+            town_party_up: false,
+            town_storming: false,
             town_out: None,
+            critter_danger: 0,
             next_dialogue: false,
             taken_damage_multiplier: kind.taken_damage_multiplier(),
             wants_cursed_flame: None,
@@ -7430,10 +7448,12 @@ impl Npc {
             raining: world.raining,
             eclipse: world.eclipse,
             slime_rain: world.slime_rain,
-            storming: false, // `Main.IsItStorming` unported
-            net_mode: 0,     // the host path (the port's fold)
+            // `Main.IsItStorming` pre-stamped by the sim (`town_storming`).
+            storming: self.town_storming,
+            net_mode: 0, // the host path (the port's fold)
             expert_mode: player.buffs.expert_mode,
-            master_mode: false, // single-difficulty (the style31 fold)
+            // `Main.masterMode` (`Main.cs:2698`): `World::game_mode == 2`.
+            master_mode: world.game_mode == 2,
             players: &players,
             npcs: &[], // the solo seam вЂ” the town lane threads the live list
             // `Main.dungeonX/Y` (`Main.cs:1115-1117`) — carried for shape;
@@ -7442,11 +7462,13 @@ impl Npc {
             dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
-            party_up: false,
+            // `BirthdayParty.PartyIsUp` pre-stamped by the sim.
+            party_up: self.town_party_up,
             skyblock_low_tiles: false,
             infected_seed: world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
             only_shimmer_ocean: false,
-            x_mas: false,
+            // `Main.xMas` (`Main.cs:609`): the resolved season flag.
+            x_mas: world.xmas,
             town_damage_multiplier: 1.0, // Classic
             downed_slime_king: world.downed_slime_king,
             downed_boss1: world.downed_eoc,
@@ -7460,7 +7482,8 @@ impl Npc {
             downed_mech2: world.downed_mech_boss2,
             downed_mech3: world.downed_mech_boss3,
             downed_plant: world.downed_plant_boss,
-            downed_empress: false,
+            // I6-6/I8-11 — `World.downedEmpressOfLight` (`NPC.cs:53108-53113`).
+            downed_empress: world.downed_empress_of_light,
             downed_fishron: world.downed_fishron,
             downed_golem: world.downed_golem,
             downed_cultist: world.downed_ancient_cultist,
@@ -29078,10 +29101,20 @@ impl Npc {
     /// via `rotation`, `GetBossHeadRotation` `:7613-7616`).
     fn update_plantera(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         // The sim's pre-pass writes the hook centroid (`NPC.cs:31743-31762`,
-        // `npc_ai_plantera_anchor::hook_anchor`); no hook live = the own
-        // centre stand-in (the pre-spawn tick only — the drain spawns the
-        // three hooks on the boss's first tick, S1-D-3-wire-plantera-minions).
-        let anchor = self.plantera_hook_anchor.unwrap_or_else(|| self.center());
+        // `npc_ai_plantera_anchor::hook_centroid`). No hook live means the
+        // C# divides by a zero count → `(NaN, NaN)` (`:31761-31762`) and
+        // the leash comparisons all read false (the velocity freeze, I6-7).
+        // The FIRST tick is the exception: the C# spawns the three hooks at
+        // the boss centre *before* the centroid loop (`:31736-31742`), so
+        // its average is the boss centre; the port's pre-pass runs before
+        // that spawn, so the first tick anchors at the boss centre too.
+        let anchor = self.plantera_hook_anchor.unwrap_or_else(|| {
+            if self.local_ai[0] == 0.0 {
+                self.center()
+            } else {
+                (f32::NAN, f32::NAN)
+            }
+        });
         crate::npc_ai_plantera::step(self, world, player, rng, anchor);
         // The stand-in's world-bottom despawn tail is kept (the C# arm
         // has no such kill — the generic despawn pass owns it; recorded
@@ -32145,11 +32178,12 @@ impl Npc {
             raining: world.raining,
             eclipse: world.eclipse,
             slime_rain: world.slime_rain,
-            // `Main.IsItStorming` — the wind/storm scan is unported.
-            storming: false,
+            // `Main.IsItStorming` pre-stamped by the sim (`town_storming`).
+            storming: self.town_storming,
             net_mode: 0, // the host path (the port's fold)
             expert_mode: player.buffs.expert_mode,
-            master_mode: false, // single-difficulty (the style31 fold)
+            // `Main.masterMode` (`Main.cs:2698`): `World::game_mode == 2`.
+            master_mode: world.game_mode == 2,
             players: &players,
             // The live `Main.npc[]` slot views (`who_am_i` excluded).
             npcs: &views,
@@ -32161,11 +32195,13 @@ impl Npc {
             dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
             combat_book_two: world.combat_book_volume_two_was_used,
-            party_up: false,        // BirthdayParty unported
+            // `BirthdayParty.PartyIsUp` pre-stamped by the sim.
+            party_up: self.town_party_up,
             skyblock_low_tiles: false,
             infected_seed: world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
             only_shimmer_ocean: false,
-            x_mas: false, // the seasonal clock unported (Santa has no kind)
+            // `Main.xMas` (`Main.cs:609`): the resolved season flag.
+            x_mas: world.xmas,
             town_damage_multiplier: 1.0, // Classic
             downed_slime_king: world.downed_slime_king,
             downed_boss1: world.downed_eoc,
@@ -32179,7 +32215,8 @@ impl Npc {
             downed_mech2: world.downed_mech_boss2,
             downed_mech3: world.downed_mech_boss3,
             downed_plant: world.downed_plant_boss,
-            downed_empress: false, // no ported flag yet
+            // I6-6/I8-11 — `World.downedEmpressOfLight` (`NPC.cs:53108-53113`).
+            downed_empress: world.downed_empress_of_light,
             downed_fishron: world.downed_fishron,
             downed_golem: world.downed_golem,
             downed_cultist: world.downed_ancient_cultist,
