@@ -119,11 +119,11 @@ fn page_highlight_index(tab: i32) -> usize {
 /// `screenWidth - 80 / -128 / -176`, `y = yPos`, scale `0.9`. Returns the hovered
 /// tab number (1/2/3) or `None`.
 ///
-/// Deviation from the C# original: the `Main.mouseItem.stack < 1 (|| dye > 0)`
-/// guards (`Main.cs:42793,42805,42817`) need the cursor stack, which is not part of
-/// this signature, so the hit test is purely geometric. `Main.CaptureModeDisabled`
-/// (`Main.cs:42821-42825`, which reddens tab 3) is likewise not modelled — tab 3 is
-/// drawn white. `mouse` is an added trailing parameter (UI coordinates).
+/// The `Main.mouseItem.stack < 1 (|| dye > 0)` guards (`Main.cs:42793,42805,42817`)
+/// gate both the hover highlight and the tab, exactly like [`page_tab_hit`].
+/// `Main.CaptureModeDisabled` (`Main.cs:42821-42825`, which reddens tab 3) is
+/// not modelled — tab 3 is drawn white. `mouse` is an added trailing parameter
+/// (UI coordinates). K10-27.
 pub fn draw_page_icons(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -131,8 +131,11 @@ pub fn draw_page_icons(
     equip_page: i32,
     y_pos: f32,
     mouse: Vec2,
+    mouse_item: (u16, u32),
+    has_dye: bool,
 ) -> Option<i32> {
     let mut hovered = None;
+    let (_, count) = mouse_item;
     for (i, &tab) in PAGE_TABS.iter().enumerate() {
         let x = page_tab_x(screen.x, i);
         let Some(rect) = lookups.page_icons[page_icon_index(tab, equip_page)] else {
@@ -140,10 +143,17 @@ pub fn draw_page_icons(
         };
         // `Collision.CheckAABBvAABBCollision(vector, value.Size(), mouse, Vec2.One)`
         // (`Main.cs:42793`): the *native* (unscaled) tab rectangle at (x, yPos).
-        let hit = mouse.x >= x
+        let geom = mouse.x >= x
             && mouse.x < x + rect.width as f32
             && mouse.y >= y_pos
             && mouse.y < y_pos + rect.height as f32;
+        // The same per-tab `Main.mouseItem` gate the click table applies
+        // (`:42793`/`:42805`/`:42817`): a populated cursor draws no highlight.
+        let gate = match tab {
+            2 => count == 0 || has_dye,
+            _ => count == 0,
+        };
+        let hit = geom && gate;
         if hit {
             hovered = Some(tab);
         }
@@ -269,19 +279,24 @@ fn defense_shield_pos(x: f32, y: f32, back_height: f32) -> Vec2 {
 }
 
 /// `Main.DrawDefenseCounter` (`Main.cs:42108`): the `Extra_58` shield
-/// `Frame(3, 2, 0)`, centred on its origin at `scale`, with the defence number
+/// `Frame(3, 2, num)` centred on its origin at `scale`, the difficulty tint
+/// (`Frame(3, 2, num, 1)` overlay, `:42126-42155`), and the defence number
 /// centred over it.
 ///
-/// The difficulty tint and the `Frame(3, 2, num, 1)` overlay (`Main.cs:42126-42154`)
-/// and the `"<n> Defense"` tooltip + `statDefense * difficulty` damage-reduction line
-/// (`Main.cs:42160-42180`) are out of scope: the tooltip goes through the tooltip
-/// layer, and `Main`'s expert/master/legendary state is not plumbed in here.
+/// `difficulty` is `Main.Difficulty` (`:2702-2727`: 0.5 Journey, 1 Classic,
+/// 2 Expert, 3 Master, 4 Legendary). The `"<n> Defense"` tooltip and the
+/// `statDefense * difficulty` damage-reduction line (`:42160-42180`) go
+/// through the tooltip layer, out of scope here. K10-31.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_defense_counter(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     x: f32,
     y: f32,
     defense: i32,
+    difficulty: f32,
+    disco: [u8; 3],
+    global_time: f32,
     scale: f32,
 ) {
     // `TextureAssets.InventoryBack.Height()` (`Main.cs:42110`); the sheet is 56 px.
@@ -291,8 +306,48 @@ pub fn draw_defense_counter(
         .map(|s| s.height as f32)
         .unwrap_or(56.0);
     let pos = defense_shield_pos(x, y, back_h);
+    // `:42112-42147`: num 1 at Expert, 2 at Master+, plus the pulse tint.
+    let mut num = 0;
+    let mut color = [0.0f32; 4];
+    if difficulty >= 2.0 {
+        num = 1;
+        color = [
+            disco[0] as f32 / 255.0,
+            disco[1] as f32 / 255.0,
+            disco[2] as f32 / 255.0,
+            1.0,
+        ];
+    }
+    if difficulty >= 3.0 {
+        num = 2;
+        let pulse =
+            ((global_time % 6.0) / 6.0 * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+        color = [1.0, pulse * 120.0 / 255.0, 0.0, 1.0]; // `:42136`
+    }
+    if difficulty >= 4.0 {
+        num = 2;
+        // `Color.Lerp(legendaryModeColor, legendaryModeColor * 0.8f, sin)`.
+        let lime = [50.0 / 255.0, 205.0 / 255.0, 50.0 / 255.0, 1.0];
+        let t = ((global_time % 6.0) / 6.0 * std::f32::consts::TAU).sin();
+        color = [
+            lime[0] + (lime[0] * 0.8 - lime[0]) * t,
+            lime[1] + (lime[1] * 0.8 - lime[1]) * t,
+            lime[2] + (lime[2] * 0.8 - lime[2]) * t,
+            1.0,
+        ];
+    }
+    if num == 0 || defense == 0 {
+        color = [0.0; 4]; // `:42143-42146`
+    }
+    // `color *= Utils.Remap(Clamp(sin(GlobalTimeWrappedHourly % 3 / 3 * 2π), 0, 1), 0, 1, 0.4, 1)`
+    // (`:42147`).
+    let phase = ((global_time % 3.0) / 3.0 * std::f32::consts::TAU).sin().clamp(0.0, 1.0);
+    let fade = 0.4 + (1.0 - 0.4) * phase;
+    for c in &mut color {
+        *c *= fade;
+    }
     if let Some(rect) = lookups.ui_defense_shield.as_ref() {
-        let f = frame(rect, lookups.atlas_size, 3, 2, 0, 0);
+        let f = frame(rect, lookups.atlas_size, 3, 2, num, 0);
         // Origin `rectangle.Size() / 2f`, scale `Main.inventoryScale` (`Main.cs:42150-42151`).
         r.push_ui_sprite(
             [pos.x - f.w * 0.5 * scale, pos.y - f.h * 0.5 * scale],
@@ -300,6 +355,17 @@ pub fn draw_defense_counter(
             f.uv,
             WHITE,
         );
+        // `:42152-42155`: the tinted second pass while the colour is not
+        // `Color.Transparent`.
+        if color[3] > 0.0 && color[0] + color[1] + color[2] > 0.0 {
+            let f = frame(rect, lookups.atlas_size, 3, 2, num, 1);
+            r.push_ui_sprite(
+                [pos.x - f.w * 0.5 * scale, pos.y - f.h * 0.5 * scale],
+                [f.w * scale, f.h * scale],
+                f.uv,
+                color,
+            );
+        }
     }
     // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333`): the text
     // is centred via `position - MeasureString * 0.5 * scale + (0, 2) * scale`
@@ -457,15 +523,15 @@ fn pvp_hover(x: f32, y: f32, num2: i32, num3: i32) -> bool {
 
 /// The C#'s per-cell team hit `r.Contains(Main.MouseScreen.ToPoint())`
 /// (`Main.cs:42724`): the rect is `(num2 + i%2*20, num3 + i/2*20)` sized
-/// `(width - 2, height)` — `rectangle2.Width - 2` is assigned to `r.Width`
-/// after the first iteration's hover test but the `Contains` on the NEXT
-/// iteration already reads the narrowed width (`:42770-42772`), so the port
-/// tests against `w - 2` from the start; `Rectangle.Contains` is half-open on
-/// the far edges (right/bottom exclusive).
+/// `(width, height)` for `i == 0`; `rectangle2.Width - 2` is assigned to
+/// `r.Width` at the END of each iteration (`:42775`), so only the FOLLOWING
+/// iterations read the narrowed width. `Rectangle.Contains` is half-open on
+/// the far edges (right/bottom exclusive). K10-23.
 fn team_hover(mouse: Vec2, num2: i32, num3: i32, i: i32, w: i32, h: i32) -> bool {
     let x = (num2 + i % 2 * 20) as f32;
     let y = (num3 + i / 2 * 20) as f32;
-    mouse.x >= x && mouse.x < x + (w - 2) as f32 && mouse.y >= y && mouse.y < y + h as f32
+    let cell_w = if i == 0 { w } else { w - 2 };
+    mouse.x >= x && mouse.x < x + cell_w as f32 && mouse.y >= y && mouse.y < y + h as f32
 }
 
 /// The hit-tested ids for the click dispatch: `PvpToggle` when the PVP icon's
@@ -958,12 +1024,17 @@ pub fn draw_map_style_icons(
 }
 
 /// The fullscreen map's close button (`Main.DrawMap`, `Main.cs:56016-56035`):
-/// `num85 = 10`, `num86 = screenHeight - 40` (`showFrameRate` is false in the
-/// port — the F10 toggle, `Main.cs:18492-18514`, is not ported, so the `-15`
-/// shift never fires). The hover box is the inclusive `[10, 42] x [y, y+30]`
-/// (`:56024`), the same 32x30 [`MAP_ICON_HIT`] the inventory row uses.
-pub fn fullmap_close_button_pos(screen: Vec2) -> [f32; 2] {
-    [10.0, screen.y - 40.0]
+/// `num85 = 10`, `num86 = screenHeight - 40`, then `-= 15` while
+/// `Main.showFrameRate` (`:56018-56021`). The source runs this block AFTER
+/// `PlayerInput.SetZoom_UI()` under `Main.UIScaleMatrix` (`:56012-56013`), so
+/// `screen` is the LOGICAL (`physical / Main.UIScale`) screen and the returned
+/// position is logical. K10-6r / K10-28.
+pub fn fullmap_close_button_pos(screen: Vec2, show_frame_rate: bool) -> [f32; 2] {
+    let mut y = screen.y - 40.0;
+    if show_frame_rate {
+        y -= 15.0;
+    }
+    [10.0, y]
 }
 
 /// `Main.cs:56024-56035`: the hover flips the sheet to `MapIcon[4]` (`Map_4`,
@@ -977,13 +1048,16 @@ pub fn fullmap_close_button_appearance(hovered: bool) -> ([f32; 4], usize) {
 }
 
 /// The close button's draw half (`Main.cs:56035`): the whole `MapIcon[n]`
-/// sheet at scale 1, origin zero. The C# gate `!UIWorldGenDebug.IsActive`
-/// (`:56014`) has no port counterpart (the worldgen debug UI is not ported),
-/// so the button always draws while the fullscreen map is up.
+/// sheet at scale 1, origin zero. The C# batch is `Main.UIScaleMatrix`
+/// (`:56012`), so a logical position/size must be scaled back into the
+/// physical target (`screen` is logical, `ui_scale` = `Main.UIScale`). The
+/// `!UIWorldGenDebug.IsActive` gate (`:56014`) has no port counterpart.
 pub fn draw_fullmap_close_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     screen: Vec2,
+    ui_scale: f32,
+    show_frame_rate: bool,
     hovered: bool,
 ) {
     let (tint, sheet) = fullmap_close_button_appearance(hovered);
@@ -993,9 +1067,10 @@ pub fn draw_fullmap_close_button(
     let Some(uv) = lookups.hud_uv(Some(rect)) else {
         return;
     };
+    let pos = fullmap_close_button_pos(screen, show_frame_rate);
     r.push_ui_sprite(
-        fullmap_close_button_pos(screen),
-        [rect.width as f32, rect.height as f32],
+        [pos[0] * ui_scale, pos[1] * ui_scale],
+        [rect.width as f32 * ui_scale, rect.height as f32 * ui_scale],
         uv,
         tint,
     );
@@ -1005,15 +1080,16 @@ pub fn draw_fullmap_close_button(
 mod tests {
     use super::*;
 
-    /// W4-e18 residual census (written, not run - code-only): the fullscreen
-    /// close button's geometry (`Main.cs:56016-56024`). `num85 = 10`,
-    /// `num86 = screenHeight - 40` (the `showFrameRate` `-15` shift never
-    /// fires — F10 is not ported); the hover box is the inclusive 32x30.
+    /// W4-e18 residual census (+ K10-6r/K10-28): the fullscreen close button's
+    /// geometry (`Main.cs:56016-56024`). `num85 = 10`,
+    /// `num86 = screenHeight - 40`; `showFrameRate` subtracts another 15.
+    /// The hover box is the inclusive 32x30.
     #[test]
     fn w4_e18_fullmap_close_button_pos_and_hover_box() {
         let screen = Vec2::new(1600.0, 900.0);
-        assert_eq!(fullmap_close_button_pos(screen), [10.0, 860.0]);
-        let [x, y] = fullmap_close_button_pos(screen);
+        assert_eq!(fullmap_close_button_pos(screen, false), [10.0, 860.0]);
+        assert_eq!(fullmap_close_button_pos(screen, true), [10.0, 845.0]);
+        let [x, y] = fullmap_close_button_pos(screen, false);
         // The four corners are inside (inclusive, `:56024`).
         for p in [
             Vec2::new(x, y),
@@ -1307,14 +1383,19 @@ mod tests {
 
     #[test]
     fn team_hover_uses_the_narrowed_cell() {
-        // `:42770-42772` gives each cell `rectangle2.Width - 2`; `Rectangle.Contains`
-        // is half-open, so the last excluded column is `x + w - 2`.
+        // `:42770-42775`: cell 0 is the full `rectangle2` width; the
+        // `r.Width = rectangle2.Width - 2` assignment at the end of the
+        // iteration narrows every LATER cell. K10-23.
         assert!(team_hover(Vec2::new(1373.0, 239.0), 1373, 239, 0, 20, 20));
         assert!(team_hover(Vec2::new(1390.0, 258.0), 1373, 239, 0, 20, 20));
-        assert!(!team_hover(Vec2::new(1391.0, 250.0), 1373, 239, 0, 20, 20));
+        // Cell 0 keeps the last column (x + w - 1).
+        assert!(team_hover(Vec2::new(1392.0, 250.0), 1373, 239, 0, 20, 20));
+        assert!(!team_hover(Vec2::new(1393.0, 250.0), 1373, 239, 0, 20, 20));
         assert!(!team_hover(Vec2::new(1380.0, 259.0), 1373, 239, 0, 20, 20));
-        // Cell 1 starts one step of 20 px to the right.
+        // Cell 1 starts one step of 20 px to the right and is narrowed to 18.
         assert!(team_hover(Vec2::new(1393.0, 239.0), 1373, 239, 1, 20, 20));
+        assert!(team_hover(Vec2::new(1410.0, 239.0), 1373, 239, 1, 20, 20));
+        assert!(!team_hover(Vec2::new(1411.0, 239.0), 1373, 239, 1, 20, 20));
     }
 
     #[test]

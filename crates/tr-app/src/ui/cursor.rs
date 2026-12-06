@@ -121,13 +121,73 @@ impl CursorState {
     }
 }
 
+/// `Main.hslToRgb` (`Main.cs:47890-47917` / `hue2rgb` `:47919-47936`). K10-29.
+pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
+    let hue2rgb = |mut c: f64, t1: f64, t2: f64| -> f64 {
+        if c < 0.0 {
+            c += 1.0;
+        }
+        if c > 1.0 {
+            c -= 1.0;
+        }
+        if c < 1.0 / 6.0 {
+            return t1 + (t2 - t1) * 6.0 * c;
+        }
+        if c < 0.5 {
+            return t2;
+        }
+        if c < 2.0 / 3.0 {
+            return t1 + (t2 - t1) * (2.0 / 3.0 - c) * 6.0;
+        }
+        t1
+    };
+    let (r, g, b) = if saturation == 0.0 {
+        let v = (luminosity as f64 * 255.0).round() as u8;
+        (v, v, v)
+    } else {
+        let h = hue as f64;
+        let s = saturation as f64;
+        let l = luminosity as f64;
+        let t2 = if l < 0.5 {
+            l * (1.0 + s)
+        } else {
+            l + s - l * s
+        };
+        let t1 = 2.0 * l - t2;
+        let r = hue2rgb(h + 1.0 / 3.0, t1, t2);
+        let g = hue2rgb(h, t1, t2);
+        let b = hue2rgb(h - 1.0 / 3.0, t1, t2);
+        (
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b * 255.0).round() as u8,
+        )
+    };
+    [
+        r as f32 / 255.0,
+        g as f32 / 255.0,
+        b as f32 / 255.0,
+        1.0,
+    ]
+}
+
 /// `Main.DrawCursor` non-gamepad branch (`Main.cs:48046-48048`): a shadow at
 /// `mouse + (1, 1)` scaled by `cursorScale * 1.1` with `rgb * 0.2` / `alpha * 0.5`,
 /// then the cursor itself at `cursorScale` in `cursorColor`.
 ///
+/// `rainbow` is `Main.LocalPlayer.hasRainbowCursor` (item 5075, `Player.cs:
+/// 36993-36996`); it replaces the cursor colour with
+/// `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)` (`Main.cs:47993-47997`).
 /// `lookups.cursor[0]` is `Cursor_0`; `[1]` (`Cursor_1`, smart select) is unused
 /// this phase.
-pub fn draw(r: &mut SpriteRenderer, lookups: &assets::Lookups, state: &CursorState, mouse: Vec2) {
+pub fn draw(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &CursorState,
+    mouse: Vec2,
+    rainbow: bool,
+    global_time: f32,
+) {
     let rect = match lookups.cursor[0] {
         Some(rect) => rect,
         None => return,
@@ -138,7 +198,11 @@ pub fn draw(r: &mut SpriteRenderer, lookups: &assets::Lookups, state: &CursorSta
     };
     let size = [rect.width as f32, rect.height as f32];
     let scale = state.scale();
-    let color = state.color();
+    let color = if rainbow {
+        hsl_to_rgb((global_time * 0.25) % 1.0, 1.0, 0.5)
+    } else {
+        state.color()
+    };
     // `Main.cs:48047`
     r.push_ui_sprite(
         [mouse.x + 1.0, mouse.y + 1.0],

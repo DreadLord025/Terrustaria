@@ -2635,7 +2635,10 @@ impl App {
         // while the interface is live. Read the same logical height the
         // draw passes to `draw_hud`, or the equip pages/icons and their hit
         // tests disagree at UIScale != 1 (review e1 P1-b).
-        crate::ui::minimap::main_m_h(minimap_live, self.hud_screen_size().1)
+        // `RecommendedEquipmentAreaPushUp` is 610 while a Demon Heart /
+        // master-mode accessory row can show (`Main.cs:2967-2977`). K10-22.
+        let extra_row = crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0;
+        crate::ui::minimap::main_m_h(minimap_live, self.hud_screen_size().1, extra_row)
     }
 
     /// `Main.UIScale` for the in-world HUD/interface space (`PlayerInput.
@@ -8113,6 +8116,10 @@ fn build_atlas_inner(
     };
     let static_len = static_sheets.len();
     images.extend(static_sheets);
+    // K9-13: each directory pack's own `icon.png` (the C# `CreateIcon`'s
+    // `Texture2D.FromStream`). User data, so it is not part of the
+    // world-independent `static_sheets` cache; the atlas packs it once per boot.
+    images.extend(crate::resource_pack::icon_images());
     let cached_fonts = fonts_cache.take();
     let fonts_reused = cached_fonts.is_some();
     let (tables, font_atlas) = match cached_fonts {

@@ -10,8 +10,9 @@
 //! - `SocialAPI.Workshop == null` (no Steam): the workshop-folder pass
 //!   (`CreatePacksFromWorkshopFolders`, `:156-180`) and the saved-entry
 //!   workshop fallback (`:94-99`) never run, so `Branding` is always `None`.
-//! - The icon (`CreateIcon`, `:103-111`) is not decoded here; the screens
-//!   draw the atlas fallback icon (`Images/UI/DefaultResourcePackIcon`).
+//! - The icon (`CreateIcon`, `:103-111`) is decoded on demand for the atlas
+//!   (see [`icon_images`]); a pack without `icon.png` falls back to
+//!   `Images/UI/DefaultResourcePackIcon`, exactly like the C#'s `:105-107`.
 
 use std::path::{Path, PathBuf};
 
@@ -86,6 +87,51 @@ impl ResourcePack {
             is_compressed: false,
         })
     }
+}
+
+/// `ResourcePack.CreateIcon` (`IO/ResourcePack.cs:103-111`): the atlas sheet
+/// name for a pack's own `icon.png` (the screen draws it at 64x64 inside the
+/// 72x72 border, `UIResourcePack.cs:109-114`). K9-13.
+pub(crate) fn pack_icon_sheet_name(file_name: &str) -> String {
+    format!("ResourcePackIcon/{file_name}")
+}
+
+/// The decoded `icon.png` images of every directory pack, ready to pack into
+/// the UI atlas (`CreateIcon`'s `Texture2D.FromStream`, `IO/ResourcePack.cs:
+/// 103-111`). A pack without the file keeps the fallback (`:105-107`). K9-13.
+pub(crate) fn icon_images() -> Vec<tr_render::AtlasImage> {
+    let Some(dir) = resource_packs_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let icon = path.join("icon.png");
+        if !icon.is_file() {
+            continue;
+        }
+        let Ok(img) = image::open(&icon) else {
+            continue;
+        };
+        let rgba = img.to_rgba8();
+        let Some(folder) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        out.push(tr_render::AtlasImage {
+            name: pack_icon_sheet_name(&folder),
+            width: rgba.width(),
+            height: rgba.height(),
+            rgba: rgba.into_raw(),
+            layout: tr_render::SheetLayout::Raw,
+        });
+    }
+    out
 }
 
 /// `ResourcePackList` (`IO/ResourcePackList.cs:12-197`) — the flat

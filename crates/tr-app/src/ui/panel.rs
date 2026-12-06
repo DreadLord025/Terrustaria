@@ -218,9 +218,12 @@ pub fn scrollbar_rects_at(
         view = 1.0;
         max_view = 1.0;
     }
-    let ix = bar[0];
-    let iy = bar[1] + 5.0;
-    let ih = bar[3] - 10.0;
+    let ix = rect[0].trunc();
+    // `GetInnerDimensions` (`UIScrollbar.cs:87`, `:68-69`): PaddingTop/Bottom 5
+    // removed from the FLOAT dimensions; only the final X/Y/Height casts to int
+    // (`:93`), so the ratio maths below keeps the fraction. K10-24.
+    let iy = rect[1] + 5.0;
+    let ih = rect[3] - 10.0;
     // `Rectangle((int)inner.X, (int)(inner.Y + inner.Height * (viewPos/maxView)) - 3,
     // 20, (int)(inner.Height * (viewSize/maxView)) + 7)` (`:93`).
     let hy = (iy + ih * (pos / max_view)).trunc() - 3.0;
@@ -252,8 +255,8 @@ pub fn scrollbar_drag_value(
     drag_y_offset: f32,
     mouse_y: f32,
 ) -> f32 {
-    let iy = rect[1].trunc() + 5.0;
-    let ih = rect[3].trunc() - 10.0;
+    let iy = rect[1] + 5.0;
+    let ih = rect[3] - 10.0;
     let value = (mouse_y - iy - drag_y_offset) / ih * max_view;
     value.clamp(0.0, (max_view - view).max(0.0))
 }
@@ -269,8 +272,8 @@ pub fn scrollbar_jump_value(
     handle_h: f32,
     mouse_y: f32,
 ) -> f32 {
-    let iy = rect[1].trunc() + 5.0;
-    let ih = rect[3].trunc() - 10.0;
+    let iy = rect[1] + 5.0;
+    let ih = rect[3] - 10.0;
     let value = (mouse_y - iy - ((handle_h as i32) >> 1) as f32) / ih * max_view;
     value.clamp(0.0, (max_view - view).max(0.0))
 }

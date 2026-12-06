@@ -119,6 +119,11 @@ thread_local! {
     static SELECTED: Cell<Option<BossBar>> = const { Cell::new(None) };
 }
 
+/// `Main.HealthBarDrawSettings` (`Main.cs:501`, initialised to 1 at `:66668`):
+/// `0` skips the big boss bar in layer 15 (`:45804`). No ported UI writes it,
+/// so it stays 1; modelled so the call site matches the source gate. K10-10.
+pub const HEALTH_BAR_DRAW_SETTINGS: u8 = 1;
+
 /// Parks this frame's selection for `draw_fancy_bar` (the `draw.rs` caller).
 pub fn set_selected(bar: Option<BossBar>) {
     SELECTED.with(|selected| selected.set(bar));

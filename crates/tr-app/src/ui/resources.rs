@@ -103,9 +103,9 @@ pub fn draw(
     fancy_ui: bool,
 ) {
     let Some(p) = player else { return };
-    // `Player.ghost` gates the breath/lava meters only (`Main.cs:43440`/
-    // `:43476`); the hearts/mana draw for the ghost too (the C# resource set
-    // has no dead/ghost early-return — `ClassicPlayerResourcesDisplaySet`).
+    // `ClassicPlayerResourcesDisplaySet.DrawLife`/`DrawMana` both early-return
+    // on `localPlayer.ghost` (`:39-42`, `:131-133`); the breath/lava meters
+    // keep their own per-meter ghost gates (`Main.cs:43440`/`:43476`). K10-16.
     draw_life(r, lookups, screen, p, pulse);
     draw_breath(
         r, lookups, screen, p, camera, zoom, inventory_open, options_open, fancy_ui,
@@ -129,6 +129,11 @@ fn draw_life(
     p: &Player,
     pulse: UiPulse,
 ) {
+    // `if (localPlayer.ghost) return;` (`ClassicPlayerResourcesDisplaySet.cs:39-42`).
+    // K10-16.
+    if p.ghost {
+        return;
+    }
     let Some(heart_rect) = lookups.ui_heart.as_ref() else {
         return;
     };
@@ -367,6 +372,11 @@ fn draw_mana(
     p: &Player,
     pulse: UiPulse,
 ) {
+    // `if (localPlayer.ghost || localPlayer.statManaMax2 <= 0) return;`
+    // (`ClassicPlayerResourcesDisplaySet.cs:131-133`). K10-16.
+    if p.ghost {
+        return;
+    }
     let (mana, mana_max) = player_mana(p);
     if mana_max <= 0 {
         return;

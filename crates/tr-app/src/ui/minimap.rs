@@ -329,29 +329,21 @@ pub fn apply_key_zoom(zoom_in: bool, zoom_out: bool, scale: &mut f32) {
     }
 }
 
-/// `Main.RecommendedEquipmentAreaPushUp` (`Main.cs:2967-2977`): `600` without
-/// the Demon Heart / master-mode accessory rows (the port has neither, and
-/// `PushEquipmentAreaUp` stays off).
-const RECOMMENDED_EQUIPMENT_AREA_PUSH_UP: f32 = 600.0;
-
-/// `Main.DrawInterface_16_MapOrMinimap` (`Main.cs:45771-45798`): `0`, or `256`
-/// while the minimap HUD is live, clamped so `mH + 600 <= screen_h`
-/// (`RecommendedEquipmentAreaPushUp`, `Main.cs:2967-2977`).
-///
-/// The `false` branch merges the source's `!mapEnabled` early return (taken
-/// before the clamp, `:45774-45776`) with the style-gated `mH = 0` fall-through;
-/// clamping a zero `mH` only moves below a 600 px screen, which the port's
-/// reference resolutions never reach.
-pub fn main_m_h(minimap_live: bool, screen_h: f32) -> f32 {
+/// `Main.RecommendedEquipmentAreaPushUp` (`Main.cs:2967-2977`): `610` when the
+/// Demon Heart / master-mode accessory row can show (the port's
+/// `ExtraAccessoryShow`), else `600`; `PushEquipmentAreaUp` stays off
+/// (`+30` unmodelled). K10-22.
+pub fn main_m_h(minimap_live: bool, screen_h: f32, extra_row: bool) -> f32 {
     if !minimap_live {
         return 0.0; // `Main.mH = 0` (`Main.cs:45772`)
     }
     let m_h = 256.0; // `Main.mH = 256` (`Main.cs:45780`)
+    let push_up = if extra_row { 610.0 } else { 600.0 };
     // `if (Main.mH + this.RecommendedEquipmentAreaPushUp > Main.screenHeight)
     //      Main.mH = Main.screenHeight - this.RecommendedEquipmentAreaPushUp;`
     // (`Main.cs:45795-45798`).
-    if m_h + RECOMMENDED_EQUIPMENT_AREA_PUSH_UP > screen_h {
-        return screen_h - RECOMMENDED_EQUIPMENT_AREA_PUSH_UP;
+    if m_h + push_up > screen_h {
+        return screen_h - push_up;
     }
     m_h
 }
@@ -764,10 +756,13 @@ mod tests {
     #[test]
     fn main_m_h_truth_table() {
         // 856 <= 900: no clamp (`Main.cs:45795-45798`).
-        assert_eq!(main_m_h(true, 900.0), 256.0);
-        assert_eq!(main_m_h(false, 900.0), 0.0);
+        assert_eq!(main_m_h(true, 900.0, false), 256.0);
+        assert_eq!(main_m_h(false, 900.0, false), 0.0);
         // 256 + 600 > 800: `Main.mH = 800 - 600`.
-        assert_eq!(main_m_h(true, 800.0), 200.0);
+        assert_eq!(main_m_h(true, 800.0, false), 200.0);
+        // K10-22: the Demon Heart / master-mode row pushes up 610.
+        assert_eq!(main_m_h(true, 900.0, true), 256.0);
+        assert_eq!(main_m_h(true, 800.0, true), 190.0);
     }
 
     #[test]

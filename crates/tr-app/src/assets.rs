@@ -4751,9 +4751,11 @@ pub struct Lookups {
     /// (`UIResourcePackSelectionMenu.cs:136-137`, `:187-188`).
     pub texture_pack_buttons: Option<tr_render::SheetRect>,
     /// `UI/DefaultResourcePackIcon` — the atlas fallback icon
-    /// (`ResourcePack.CreateIcon`, `IO/ResourcePack.cs:103-111`; the port
-    /// never decodes a pack's own icon — resource_pack.rs's deviation).
+    /// (`ResourcePack.CreateIcon`, `IO/ResourcePack.cs:103-111`).
     pub default_pack_icon: Option<tr_render::SheetRect>,
+    /// Each directory pack's decoded `icon.png` (`ResourcePackIcon/<folder>`,
+    /// packed by `resource_pack::icon_images`). K9-13.
+    pub pack_icons: std::collections::HashMap<String, tr_render::SheetRect>,
     /// `UI/CharCreation/HairStyle_Hair` 30x30 (`UICharacterCreation.cs:760`).
     pub cc_hair_style: Option<tr_render::SheetRect>,
     /// `UI/CharCreation/HairStyle_Arrow` 30x30 (`UICharacterCreation.cs:762`).
@@ -5282,6 +5284,14 @@ impl Lookups {
             .map(|n| atlas.sheet(n).copied()),
             texture_pack_buttons: atlas.sheet("UI/TexturePackButtons").copied(),
             default_pack_icon: atlas.sheet("UI/DefaultResourcePackIcon").copied(),
+            pack_icons: atlas
+                .sheets
+                .iter()
+                .filter_map(|(name, rect)| {
+                    name.strip_prefix("ResourcePackIcon/")
+                        .map(|folder| (folder.to_string(), *rect))
+                })
+                .collect(),
             cc_hair_style: atlas.sheet("UI/CharCreation/HairStyle_Hair").copied(),
             cc_hair_arrow: atlas.sheet("UI/CharCreation/HairStyle_Arrow").copied(),
             cc_colors: [
