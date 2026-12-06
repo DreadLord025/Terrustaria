@@ -89,11 +89,28 @@ fn is_critter_entry(entry: &BestiaryEntryDef) -> bool {
 /// `BestiaryEntry.Enemy` adds an `NPCStatsReportInfoElement` (`BestiaryEntry.cs:
 /// 24-31`); the `TownNPC` and `Critter` factories never do (`:59-103`). The
 /// `ByStat` sorts push the null-card entries after the ones that have a card
-/// (`SortingSteps.cs:149-166`) — K6-12. The Torch God 664's `HideStats`
-/// (`BestiaryDatabaseNPCsPopulator.cs:643-675`) masks only its display; the
-/// sort reads the real values. 664 is not in `ENTRIES` today (no ported kind).
+/// (`SortingSteps.cs:149-166`) - K6-12. The Torch God 664's `HideStats`
+/// (`BestiaryDatabaseNPCsPopulator.cs:643-675` -> `NPCStatsReportInfoElement.cs:
+/// 124-128`) masks only its display; the sort still reads the real values,
+/// and 664 IS in [`ENTRIES`] (the Torch God kind is ported).
 pub fn entry_has_stats(entry: &BestiaryEntryDef) -> bool {
     !entry.kind.is_town_npc_like() && !is_critter_entry(entry)
+}
+
+/// `ModifyEntriesThatNeedIt`'s two `NPCKillCounterInfoElement` removals
+/// (`BestiaryDatabaseNPCsPopulator.cs:643-645`): Torch God 664 and the
+/// Bound Town Slime / Mystic Frog 687 never show a kill-count row, even
+/// after a kill.
+pub fn hides_kill_counter(net_id: i32) -> bool {
+    matches!(net_id, 664 | 687)
+}
+
+/// `HideStats` on the Torch God's `NPCStatsReportInfoElement`
+/// (`BestiaryDatabaseNPCsPopulator.cs:669-675` ->
+/// `NPCStatsReportInfoElement.cs:124-128`): even at tier 4 the four values
+/// and the coin row read `"???"`.
+pub fn hides_stats(net_id: i32) -> bool {
+    net_id == 664
 }
 
 /// W4-c8 sweep — `CritterUICollectionInfoProvider.GetEntryUICollectionInfo`
@@ -1630,13 +1647,22 @@ mod tests {
         // set itself: every sorting id has exactly one entry and vice versa.
         let sorting = crate::bestiary_sorting_ids::SORTING_IDS;
         let stars = crate::bestiary_roster::VANILLA_STARS;
+        let credits = crate::bestiary_roster::VANILLA_CREDITS;
         assert_eq!(ENTRIES.len(), 546, "the vanilla database.Entries size");
         assert_eq!(sorting.len(), ENTRIES.len());
         assert_eq!(stars.len(), ENTRIES.len());
+        assert_eq!(credits.len(), ENTRIES.len());
         for (i, e) in ENTRIES.iter().enumerate() {
             let (net, sid) = sorting[i];
             assert_eq!(e.net_id, net, "C# roster order");
             assert_eq!(crate::bestiary_filter::sorting_id(e.net_id), sid);
+            // F1 — `ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[net]`
+            // (`ContentSamples.cs:846-873` + `ModifyNPCIds` `:963-1081`).
+            // The old generator kept the prior row's credit verbatim, so 26
+            // nets (incl. Scarecrow 306-314 -> 305) diverged.
+            let (cnet, credit) = credits[i];
+            assert_eq!(cnet, net, "credit table order");
+            assert_eq!(e.credit_id, credit, "{} credit id", e.net_id);
             let (snet, star) = stars[i];
             assert_eq!(snet, net, "star table order");
             assert_eq!(
@@ -1646,6 +1672,30 @@ mod tests {
                 e.credit_id
             );
         }
+    }
+
+    /// W5-bestiary-credit F1 — the `ModifyNPCIds` folds the old generator
+    /// dropped: the nine scarecrow variants share `Scarecrow1`
+    /// (`ContentSamples.cs:1072-1080`), and the aliased rows carry the
+    /// C# credit string, not their own NPCID const name.
+    #[test]
+    fn w5_bestiary_credits_follow_the_content_samples_map() {
+        for net in 306..=314 {
+            let entry = ENTRIES.iter().find(|e| e.net_id == net).unwrap();
+            assert_eq!(entry.credit_id, "Scarecrow1", "net {net} credit");
+        }
+        assert_eq!(
+            ENTRIES.iter().find(|e| e.net_id == 151).unwrap().credit_id,
+            "Lavabat"
+        );
+        assert_eq!(
+            ENTRIES.iter().find(|e| e.net_id == 491).unwrap().credit_id,
+            "PirateShip"
+        );
+        assert_eq!(
+            ENTRIES.iter().find(|e| e.net_id == 517).unwrap().credit_id,
+            "LunarTowerSolar"
+        );
     }
 
     /// W4-c37: the star formula (`ContentSamples.cs:1245-1306`) — the

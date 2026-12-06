@@ -16,7 +16,9 @@ numbers those exact entries (minus the Hide rows) from 1; the generated
 order, with:
 
   * `credit_id` — `ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[net]`
-    (NPCID.Search.GetName + the ModifyNPCIds remaps);
+    (NPCID.Search.GetName + the ModifyNPCIds remaps), recomputed for EVERY
+    row from `parse_credits` — the previous rows' strings are not trusted
+    (F1: the 26 remaps, incl. the Scarecrow 306-314 fold onto 305);
   * `kind`/`variant` — the port's kind: kept rows keep their current mapping,
     the 96 missing rows map NPCID const name -> `NpcKind::<name>` (the
     `Slime` variant rows -1/-10 ride `SlimeVariant::Slimeling`/`Jungle`);
@@ -245,7 +247,14 @@ def main():
 
     rows = []
     for net in sorting:
-        row = current.get(net) or new_row(net)
+        # F1 — the C# credit map is authoritative for every row. Existing
+        # rows are kept for their port-side kind/variant mapping, but the
+        # credit id is always recomputed: the old generator inherited a row's
+        # stale string verbatim, so the 26 `ModifyNPCIds` remaps (and the
+        # Scarecrow 306-314 -> 305 fold) never reached the table.
+        row = dict(current.get(net) or new_row(net))
+        row["credit_id"] = credits.get(net, consts[net])
+        assert row["credit_id"] == credits.get(row["net_id"], consts[row["net_id"]])
         rows.append(row)
 
     star_rows = []
@@ -289,6 +298,15 @@ def main():
         w(f"    ({net}, {stars}),")
     w("];")
     w("")
+    w("/// `ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[netId]` over the same")
+    w("/// 546 rows (`ModifyNPCIds` remaps applied), in roster order. The W4-c37")
+    w("/// census test pins every `ENTRIES[i].credit_id` to this table.")
+    w("#[allow(dead_code)] // the W4-c37 census test is the only reader")
+    w("pub const VANILLA_CREDITS: &[(i32, &str)] = &[")
+    for row in rows:
+        w(f'    ({row["net_id"]}, "{row["credit_id"]}"),')
+    w("];")
+    w("")
     rendered = "\n".join(out) + "\n"
 
     # --- rewrite bestiary.rs: ENTRIES -> pub use -------------------------------
@@ -321,13 +339,22 @@ def main():
         // set itself: every sorting id has exactly one entry and vice versa.
         let sorting = crate::bestiary_sorting_ids::SORTING_IDS;
         let stars = crate::bestiary_roster::VANILLA_STARS;
+        let credits = crate::bestiary_roster::VANILLA_CREDITS;
         assert_eq!(ENTRIES.len(), 546, "the vanilla database.Entries size");
         assert_eq!(sorting.len(), ENTRIES.len());
         assert_eq!(stars.len(), ENTRIES.len());
+        assert_eq!(credits.len(), ENTRIES.len());
         for (i, e) in ENTRIES.iter().enumerate() {
             let (net, sid) = sorting[i];
             assert_eq!(e.net_id, net, "C# roster order");
             assert_eq!(crate::bestiary_filter::sorting_id(e.net_id), sid);
+            // F1 — `ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[net]`
+            // (`ContentSamples.cs:846-873` + `ModifyNPCIds` `:963-1081`).
+            // The old generator kept the prior row's credit verbatim, so 26
+            // nets (incl. Scarecrow 306-314 -> 305) diverged.
+            let (cnet, credit) = credits[i];
+            assert_eq!(cnet, net, "credit table order");
+            assert_eq!(e.credit_id, credit, "{} credit id", e.net_id);
             let (snet, star) = stars[i];
             assert_eq!(snet, net, "star table order");
             assert_eq!(
