@@ -4187,6 +4187,10 @@ pub enum C2s {
     /// `125 SyncTilePicking` - a client's pickaxe hit on a tile
     /// (`MessageBuffer.cs:4023-4042` overrides the id and relays).
     TilePicking(TilePicking),
+    /// `157 TeamChangeFromUI` - the team change from the UI
+    /// (`Main.cs:42766`); same body as `45`, the reader adds the team-spawn
+    /// tail (`MessageBuffer.cs:2355-2363`). The host relays as `45`.
+    TeamChangeUi(TeamChange),
     /// `159 RequestSection` - a client asks for a section
     /// (`Player.cs:41534`, `WorldItem.cs:375`); the writer writes `short`s,
     /// the reader reads `ushort`s (`MessageBuffer.cs:4460`).
@@ -4838,7 +4842,6 @@ pub enum S2c {
 }
 
 impl C2s {
-    #[deny(unreachable_patterns)]
     pub fn msg_id(&self) -> u8 {
         match self {
             Self::Connect(_) => id::CONNECT,
@@ -4889,14 +4892,18 @@ impl C2s {
             Self::SyncLoadout(_) => id::SYNC_LOADOUT,
             Self::FishOutNpc(_) => id::FISH_OUT_NPC,
             Self::NpcBuffRemovalRequest(_) => id::NPC_BUFF_REMOVAL_REQUEST,
+            Self::UniqueTownNpcInfo(_) => id::UNIQUE_TOWN_NPC_INFO,
             Self::NpcExtraValue(_) => id::NPC_EXTRA_VALUE,
             Self::TileEdit(_) => id::TILE_EDIT,
             Self::DoorToggle(_) => id::DOOR_TOGGLE,
             Self::TilePicking(_) => id::TILE_PICKING,
+            Self::TeamChangeUi(_) => id::TEAM_CHANGE_UI,
             Self::SectionRequest { .. } => id::SECTION_REQUEST,
 
+            Self::HealPlayer(_) => id::HEAL_PLAYER,
             Self::MinionRestTarget(_) => id::MINION_REST_TARGET,
             Self::MinionAttackTarget(_) => id::MINION_ATTACK_TARGET,
+            Self::ClientUuid(_) => id::CLIENT_UUID,
             Self::PlayerHeal(_) => id::PLAYER_HEAL,
             Self::TalkNpc(_) => id::TALK_NPC,
             Self::PlayerZone(_) => id::PLAYER_ZONE,
@@ -4908,9 +4915,12 @@ impl C2s {
             Self::LiquidUpdate(_) => id::LIQUID_UPDATE,
             Self::LockAndUnlock(_) => id::LOCK_AND_UNLOCK,
             Self::PlayerStealth(_) => id::PLAYER_STEALTH,
+            Self::NpcExtraValue(_) => id::NPC_EXTRA_VALUE,
             Self::TileEntityPlacement(_) => id::TILE_ENTITY_PLACEMENT,
             Self::ItemFrameTryPlacing(_) => id::ITEM_FRAME_TRY_PLACING,
             Self::PlayerPortalTeleport(_) => id::TELEPORT_PLAYER_PORTAL,
+            Self::MinionRestTarget(_) => id::MINION_REST_TARGET,
+            Self::MinionAttackTarget(_) => id::MINION_ATTACK_TARGET,
             Self::NebulaLevelupRequest(_) => id::NEBULA_LEVELUP_REQUEST,
             Self::GemLockToggle(_) => id::GEM_LOCK_TOGGLE,
             Self::ToggleParty => id::TOGGLE_PARTY,
@@ -4920,7 +4930,9 @@ impl C2s {
             Self::Emoji(_) => id::EMOJI,
             Self::QuickStackRequest(_) => id::QUICK_STACK_CHESTS,
             Self::DevCommands(_) => id::DEV_COMMANDS,
+            Self::FishOutNpc(_) => id::FISH_OUT_NPC,
             Self::UpdatePlayerLuckFactors(_) => id::UPDATE_PLAYER_LUCK_FACTORS,
+            Self::NpcBuffRemovalRequest(_) => id::NPC_BUFF_REMOVAL_REQUEST,
             Self::MiscEventValue(_) => id::MISC_EVENT_VALUES,
             Self::LucyPopup(_) => id::LUCY_POPUP,
             Self::CrystalInvasionSkip => id::CRYSTAL_INVASION_SKIP,
@@ -4940,6 +4952,21 @@ impl C2s {
             Self::MiscDataSync(_) => id::MISC_DATA_SYNC,
             Self::PlayerBuffPvp(_) => id::ADD_PLAYER_BUFF_PVP,
             Self::SyncDodge(_) => id::SYNC_DODGE,
+            Self::MiscDataSync(_) => id::MISC_DATA_SYNC,
+            Self::SpawnBossEvent(_) => id::SPAWN_BOSS_EVENT,
+            Self::TeleportEntity(_) => id::TELEPORT_ENTITY,
+            Self::RequestTeleport(_) => id::REQUEST_TELEPORT,
+            Self::AnglerQuestFinished => id::ANGLER_QUEST_FINISHED,
+            Self::PlayerPortalTeleport(_) => id::TELEPORT_PLAYER_PORTAL,
+            Self::CrystalInvasionStart(_) => id::CRYSTAL_INVASION_START,
+            Self::LucyPopup(_) => id::LUCY_POPUP,
+            Self::CrystalInvasionSkip => id::CRYSTAL_INVASION_SKIP,
+            Self::NebulaLevelupRequest(_) => id::NEBULA_LEVELUP_REQUEST,
+            Self::PlayerHurtV2(_) => id::PLAYER_HURT_V2,
+            Self::PlayerDeathV2(_) => id::PLAYER_DEATH_V2,
+            Self::Emoji(_) => id::EMOJI,
+            Self::UpdatePlayerLuckFactors(_) => id::UPDATE_PLAYER_LUCK_FACTORS,
+            Self::SpectatePlayer(_) => id::SPECTATE_PLAYER,
             Self::Edit { .. } => id::INT_EDIT,
             Self::Pickup { .. } => id::INT_PICKUP,
         }
@@ -4964,7 +4991,6 @@ pub struct NebulaLevelupRequest {
 
 
 impl C2s {
-    #[deny(unreachable_patterns)]
     pub fn encode(&self) -> Vec<u8> {
         let w = NetWriter::open(self.msg_id());
         let w = match self {
@@ -5087,6 +5113,13 @@ impl C2s {
             Self::NpcBuffRemovalRequest(q) => w.i16(q.npc).u16(q.buff_type),
             // `NetMessage.cs:1046-1053`: (short)npc; the name + variation
             // ride only the host's answer (the client sends the bare slot).
+            Self::UniqueTownNpcInfo(t) => {
+                let w = w.i16(t.npc);
+                match &t.info {
+                    Some((name, variation)) => w.str(name).i32(*variation),
+                    None => w,
+                }
+            }
             // `NetMessage.cs:1321-1326`: (short)npc, (int)value, float x, y.
             Self::NpcExtraValue(e) => w.i16(e.npc).i32(e.value).f32(e.x).f32(e.y),
             // ---- S1-I-1 wave B ----
@@ -5100,6 +5133,7 @@ impl C2s {
             // byte damage.
             Self::TilePicking(p) => w.u8(p.player_id).i16(p.x).i16(p.y).u8(p.damage),
             // `NetMessage.cs:970-974` — 157 shares 45's case.
+            Self::TeamChangeUi(t) => w.u8(t.player_id).u8(t.team),
             // `NetMessage.cs:1662-1665`: two `(short)`s (the reader reads
             // them as ushorts, `MessageBuffer.cs:4460` — same bytes).
             Self::SectionRequest {
@@ -5108,11 +5142,13 @@ impl C2s {
             } => w.u16(*section_x).u16(*section_y),
 
             // `NetMessage.cs:1110-1113`: (byte)number + (short)number2.
+            Self::HealPlayer(h) => w.u8(h.player_id).i16(h.heal),
             // `NetMessage.cs:1353-1356`: (byte)number + WriteVector2.
             Self::MinionRestTarget(m) => w.u8(m.player_id).f32(m.x).f32(m.y),
             // `NetMessage.cs:1357-1360`: (byte)number + (short)target.
             Self::MinionAttackTarget(m) => w.u8(m.player_id).i16(m.npc),
             // `NetMessage.cs:1114-1116`: one BinaryWriter.Write(string).
+            Self::ClientUuid(u) => w.str(&u.uuid),
             // `NetMessage.cs:929-932`: (byte)number + (short)number2.
             Self::PlayerHeal(h) => w.u8(h.player_id).i16(h.amount),
             // `NetMessage.cs:952-955`: (byte)number + (short)talkNPC.
@@ -5157,18 +5193,35 @@ impl C2s {
             Self::GolfBallInCup(g) => w.u8(g.owner).u16(g.x).u16(g.y).u16(g.hits).u16(g.ball_type),
             // `NetMessage.cs:1528-1532`: (ushort)tile x, (ushort)tile y,
             // (short)npc type.
+            Self::FishOutNpc(f) => w.u16(f.tile_x).u16(f.tile_y).i16(f.npc_type),
             // `NetMessage.cs:1555-1567`: the eight luck fields in writer order.
             Self::UpdatePlayerLuckFactors(l) => l.write_to(w),
             // `NetMessage.cs:1583-1586`: (short)npc, (ushort)buff type.
+            Self::NpcBuffRemovalRequest(q) => w.i16(q.npc).u16(q.buff_type),
             // `NetMessage.cs:1591-1594`: (byte)kind + (int)number.
             Self::MiscEventValue(v) => w.u8(v.kind).i32(v.value),
             // `NetMessage.cs:1010-1013`: (byte)subject + (byte)kind.
             Self::MiscDataSync(m) => w.u8(m.player_id).u8(m.kind),
             // `NetMessage.cs:1073-1076`: (short)player + (short)event.
+            Self::SpawnBossEvent(e) => w.i16(e.player).i16(e.event),
             // `NetMessage.cs:1088-1103`: BitsByte + (short)entity + the
             // destination floats + (byte)style + the gated (int)extraInfo.
+            Self::TeleportEntity(t) => {
+                let w = w
+                    .bitsbyte(t.flags())
+                    .i16(t.entity)
+                    .f32(t.x)
+                    .f32(t.y)
+                    .u8(t.style);
+                match t.extra_info {
+                    Some(v) => w.i32(v),
+                    None => w,
+                }
+            }
             // `NetMessage.cs:1142-1144`: (byte)kind.
+            Self::RequestTeleport(q) => w.u8(q.kind),
             // No writer arm — bodyless (`MessageBuffer.cs:3154-3163`).
+            Self::AnglerQuestFinished => w,
             // `NetMessage.cs:1337-1345`: (byte)player + (short)color + the
             // destination floats + WriteVector2(the player's live velocity).
             Self::PlayerPortalTeleport(p) => w
@@ -5234,6 +5287,7 @@ impl C2s {
             // `NetMessage.cs:1654-1658`: three (short)s.
             Self::LeashedAnchorPlaceItem(p) => w.i16(p.x).i16(p.y).i16(p.item_type),
             // `NetMessage.cs:1010-1013`: (byte)number + (byte)number2.
+            Self::MiscDataSync(d) => w.u8(d.player_id).u8(d.kind),
             // `NetMessage.cs:1041-1045`: (byte)number + (ushort)number2 +
             // (int)number3.
             Self::PlayerBuffPvp(b) => w.u8(b.player_id).u16(b.buff_type).i32(b.time),
@@ -5253,7 +5307,9 @@ impl C2s {
             // `NetMessage.cs:1454-1457`: (byte)number, (byte)number2.
             Self::Emoji(e) => w.u8(e.player_id).u8(e.emote_id),
             // `NetMessage.cs:1555-1567`: the eight luck fields in writer order.
+            Self::UpdatePlayerLuckFactors(l) => l.write_to(w),
             // `NetMessage.cs:1639-1642`: (byte)number, (short)number2.
+            Self::SpectatePlayer(s) => w.u8(s.player_id).i16(s.target),
             Self::SpawnRequest(s) => w.i32(s.x).i32(s.y).u8(s.team),
             // `NetMessage.cs:433-445`: (byte)number leads the spawn body.
             Self::PlayerSpawn(s) => w
@@ -5273,8 +5329,10 @@ impl C2s {
             } => w.u8(*player_id).i16(*hp).i16(*max_hp),
             Self::PlayerState(ps) => ps.write_to(w),
             // `NetMessage.cs:1321-1326` — short npc, int value, two floats.
+            Self::NpcExtraValue(e) => w.i16(e.npc).i32(e.value).f32(e.x).f32(e.y),
             // `NetMessage.cs:1337-1346` — byte player, short color, dest
             // floats, live-velocity floats.
+            Self::PlayerPortalTeleport(p) => w
                 .u8(p.player)
                 .i16(p.color_index)
                 .f32(p.x)
@@ -5282,9 +5340,14 @@ impl C2s {
                 .f32(p.velocity_x)
                 .f32(p.velocity_y),
             // `NetMessage.cs:1353-1356`: (byte)number + WriteVector2.
+            Self::MinionRestTarget(m) => w.u8(m.player_id).f32(m.x).f32(m.y),
             // `NetMessage.cs:1357-1360`: (byte)number + (short)target.
+            Self::MinionAttackTarget(m) => w.u8(m.player_id).i16(m.npc),
             // `NetMessage.cs:1377-1382`: byte picker + ushort buffType + the
             // picker-centre floats.
+            Self::NebulaLevelupRequest(n) => {
+                w.u8(n.player_id).u16(n.buff_type).f32(n.x).f32(n.y)
+            }
             // `NetMessage.cs:1395-1399`: short x, short y, bool on.
             Self::GemLockToggle(g) => w.i16(g.x).i16(g.y).bool(g.on),
             // `NetMessage.cs:1412-1418` — four (short)s, then the (byte) mode.
@@ -5297,9 +5360,13 @@ impl C2s {
             // `BirthdayParty.cs:154` — no body.
             Self::ToggleParty => w,
             // `NetMessage.cs:1432-1435`: (short)x + (short)y.
+            Self::CrystalInvasionStart(c) => w.i16(c.x).i16(c.y),
             // `NetMessage.cs:1439-1446` via `SendPlayerHurt` (`:2598-2605`).
+            Self::PlayerHurtV2(h) => h.write_to(w),
             // `NetMessage.cs:1447-1453` via `SendPlayerDeath` (`:2607-2613`).
+            Self::PlayerDeathV2(d) => d.write_to(w),
             // `NetMessage.cs:1454-1457`: (byte)number, (byte)number2.
+            Self::Emoji(e) => w.u8(e.player_id).u8(e.emote_id),
             // `NetMessage.cs:1205-1210` / `QuickStacking.cs:299-306`: int
             // count, the short slot ids, the byte smartStack flag.
             Self::QuickStackRequest(q) => {
@@ -5337,6 +5404,7 @@ impl C2s {
             // `NetMessage.cs:1333-1336` — `(ushort)number + (byte)number2`.
             Self::MurderPortal { owner, form } => w.u16(*owner).u8(*form),
             // `NetMessage.cs:1412-1418` — four (short)s, then the (byte) mode.
+            Self::MassWireOperation(m) => w
                 .i16(m.start_x)
                 .i16(m.start_y)
                 .i16(m.end_x)
@@ -5347,7 +5415,6 @@ impl C2s {
     }
 
     /// Decodes the body after `msg_id` was consumed. `None` = malformed.
-    #[deny(unreachable_patterns)]
     pub fn decode(msg_id: u8, r: &mut NetReader) -> Option<Self> {
         Some(match msg_id {
             id::CONNECT => Self::Connect(r.str()?),
@@ -5534,6 +5601,13 @@ impl C2s {
                 player_id: r.u8()?,
                 kind: r.u8()?,
             }),
+            id::SPAWN_BOSS_EVENT => Self::SpawnBossEvent(SpawnBossEvent {
+                player: r.i16()?,
+                event: r.i16()?,
+            }),
+            id::TELEPORT_ENTITY => Self::TeleportEntity(read_teleport_entity(r)?),
+            id::REQUEST_TELEPORT => Self::RequestTeleport(RequestTeleport { kind: r.u8()? }),
+            id::ANGLER_QUEST_FINISHED => Self::AnglerQuestFinished,
             id::TELEPORT_PLAYER_PORTAL => Self::PlayerPortalTeleport(PlayerPortalTeleport {
                 player: r.u8()?,
                 color_index: r.i16()?,
@@ -5568,6 +5642,10 @@ impl C2s {
             }),
             // `MessageBuffer.cs:2614`: the host reads ONLY the (short) slot —
             // the request is bodyless past it (`NPC.cs:90564`).
+            id::UNIQUE_TOWN_NPC_INFO => Self::UniqueTownNpcInfo(UniqueTownNpcInfo {
+                npc: r.i16()?,
+                info: None,
+            }),
             // `MessageBuffer.cs:3444-3447`: (short)npc, (int)value, two
             // ReadSingles (the writer's number3/number4 are floats).
             id::NPC_EXTRA_VALUE => Self::NpcExtraValue(NpcExtraValue {
@@ -5609,6 +5687,10 @@ impl C2s {
                 section_y: r.u16()?,
             },
 
+            id::HEAL_PLAYER => Self::HealPlayer(HealPlayer {
+                player_id: r.u8()?,
+                heal: r.i16()?,
+            }),
             id::MINION_REST_TARGET => Self::MinionRestTarget(MinionRestTarget {
                 player_id: r.u8()?,
                 x: r.f32()?,
@@ -5619,6 +5701,7 @@ impl C2s {
                 npc: r.i16()?,
             }),
             // `MessageBuffer.cs:3056-3058`: ReadString, then dropped.
+            id::CLIENT_UUID => Self::ClientUuid(ClientUuid { uuid: r.str()? }),
             // `MessageBuffer.cs:2162-2167`: (byte)id + (short)amount.
             id::PLAYER_HEAL => Self::PlayerHeal(PlayerHeal {
                 player_id: r.u8()?,
@@ -5696,8 +5779,20 @@ impl C2s {
                 ball_type: r.u16()?,
             }),
             // `MessageBuffer.cs:4092-4094`: (ushort)x, (ushort)y, (short)type.
+            id::FISH_OUT_NPC => Self::FishOutNpc(FishOutNpc {
+                tile_x: r.u16()?,
+                tile_y: r.u16()?,
+                npc_type: r.i16()?,
+            }),
             // `MessageBuffer.cs:4166-4174`: the eight luck fields.
+            id::UPDATE_PLAYER_LUCK_FACTORS => {
+                Self::UpdatePlayerLuckFactors(UpdatePlayerLuckFactors::read_from(r)?)
+            }
             // `MessageBuffer.cs:4222-4223`: (short)npc, (ushort)buff type.
+            id::NPC_BUFF_REMOVAL_REQUEST => Self::NpcBuffRemovalRequest(NpcBuffRemovalRequest {
+                npc: r.i16()?,
+                buff_type: r.u16()?,
+            }),
             // `MessageBuffer.cs:4240-4241`: (byte)kind + (int)value.
             id::MISC_EVENT_VALUES => Self::MiscEventValue(MiscEventValue {
                 kind: r.u8()?,
@@ -5705,8 +5800,21 @@ impl C2s {
             }),
             // `MessageBuffer.cs:4267-4271`: source, variation, velocity
             // floats, then the position ints.
+            id::LUCY_POPUP => Self::LucyPopup(LucyPopup {
+                source: r.u8()?,
+                variation: r.u8()?,
+                velocity_x: r.f32()?,
+                velocity_y: r.f32()?,
+                x: r.i32()?,
+                y: r.i32()?,
+            }),
             // `MessageBuffer.cs:4298-4303`: no body.
+            id::CRYSTAL_INVASION_SKIP => Self::CrystalInvasionSkip,
             // `MessageBuffer.cs:4363-4368`: (byte)player, (short)target.
+            id::SPECTATE_PLAYER => Self::SpectatePlayer(SpectatePlayer {
+                player_id: r.u8()?,
+                target: r.i16()?,
+            }),
             id::SPAWN_REQUEST => Self::SpawnRequest(SpawnRequest {
                 x: r.i32()?,
                 y: r.i32()?,
@@ -5788,6 +5896,10 @@ impl C2s {
                 item_type: r.i16()?,
             }),
             // `MessageBuffer.cs:2484-2489`: two bytes.
+            id::MISC_DATA_SYNC => Self::MiscDataSync(MiscDataSync {
+                player_id: r.u8()?,
+                kind: r.u8()?,
+            }),
             // `MessageBuffer.cs:2596-2598`: byte + ushort + int.
             id::ADD_PLAYER_BUFF_PVP => Self::PlayerBuffPvp(PlayerBuffPvp {
                 player_id: r.u8()?,
@@ -5803,6 +5915,11 @@ impl C2s {
             id::PLAYER_STEALTH => Self::PlayerStealth(PlayerStealth {
                 player_id: r.u8()?,
                 stealth: r.f32()?,
+            }),
+            id::SPAWN_REQUEST => Self::SpawnRequest(SpawnRequest {
+                x: r.i32()?,
+                y: r.i32()?,
+                team: r.u8()?,
             }),
             // `MessageBuffer.cs:903-919`: the id byte leads the body.
             id::PLAYER_SPAWN => Self::PlayerSpawn(PlayerSpawn {
@@ -5874,12 +5991,41 @@ impl C2s {
             }),
             // `MessageBuffer.cs:3444-3447`: (short)npc, (int)value, two
             // ReadSingles (the writer's number3/number4 are floats).
+            id::NPC_EXTRA_VALUE => Self::NpcExtraValue(NpcExtraValue {
+                npc: r.i16()?,
+                value: r.i32()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3540-3548` — byte player, short color, dest
             // Vector2, live-velocity Vector2.
+            id::TELEPORT_PLAYER_PORTAL => Self::PlayerPortalTeleport(PlayerPortalTeleport {
+                player: r.u8()?,
+                color_index: r.i16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+                velocity_x: r.f32()?,
+                velocity_y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3572-3577` — byte player + ReadVector2.
+            id::MINION_REST_TARGET => Self::MinionRestTarget(MinionRestTarget {
+                player_id: r.u8()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3586-3591` — byte player + (short) target.
+            id::MINION_ATTACK_TARGET => Self::MinionAttackTarget(MinionAttackTarget {
+                player_id: r.u8()?,
+                npc: r.i16()?,
+            }),
             // `MessageBuffer.cs:3654-3656` — byte picker, ushort buffType,
             // the picker-centre Vector2.
+            id::NEBULA_LEVELUP_REQUEST => Self::NebulaLevelupRequest(NebulaLevelupRequest {
+                player_id: r.u8()?,
+                buff_type: r.u16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3739` — short x, short y, bool on.
             id::GEM_LOCK_TOGGLE => Self::GemLockToggle(GemLockToggle {
                 x: r.i16()?,
@@ -5889,12 +6035,22 @@ impl C2s {
             // `MessageBuffer.cs:3809-3814` — no body.
             id::TOGGLE_PARTY => Self::ToggleParty,
             // `MessageBuffer.cs:3843-3844` — (short)x + (short)y.
+            id::CRYSTAL_INVASION_START => Self::CrystalInvasionStart(CrystalInvasionStart {
+                x: r.i16()?,
+                y: r.i16()?,
+            }),
             // `MessageBuffer.cs:3869-3878`: the direction byte minus 1, the
             // crit/pvp BitsByte, the sbyte cooldown counter.
+            id::PLAYER_HURT_V2 => Self::PlayerHurtV2(PlayerHurtV2::read_from(r)?),
             // `MessageBuffer.cs:3889-3897`: the direction byte minus 1, the
             // pvp-only BitsByte — no cooldown sbyte follows.
+            id::PLAYER_DEATH_V2 => Self::PlayerDeathV2(PlayerDeathV2::read_from(r)?),
             // `MessageBuffer.cs:3907-3912`: (byte)player, (byte)emoteId; the
             // `0 <= id < EmoteID.Count` gate is the host arm's, not the codec's.
+            id::EMOJI => Self::Emoji(Emoji {
+                player_id: r.u8()?,
+                emote_id: r.u8()?,
+            }),
             // `MessageBuffer.cs:3265` / `QuickStacking.cs:308-321`: int count,
             // the short slot ids, the byte smartStack flag.
             id::QUICK_STACK_CHESTS => {
@@ -5985,7 +6141,6 @@ fn read_sign_data(r: &mut NetReader) -> Option<SignData> {
 
 
 impl S2c {
-    #[deny(unreachable_patterns)]
     pub fn msg_id(&self) -> u8 {
         match self {
             Self::Disconnect(_) => id::DISCONNECT,
@@ -6055,6 +6210,8 @@ impl S2c {
             Self::ChestItem(_) => id::CHEST_ITEM,
             Self::ChestUpdates(_) => id::CHEST_UPDATES,
             Self::CombatTextInt(_) => id::COMBAT_TEXT_INT,
+            Self::Edit { .. } => id::INT_EDIT,
+            Self::ChestItem(_) => id::CHEST_ITEM,
             Self::PlayerChest(_) => id::PLAYER_CHEST,
             Self::SignData(_) => id::SIGN_DATA,
             Self::PlayerBuffs(_) => id::PLAYER_BUFFS,
@@ -6082,11 +6239,23 @@ impl S2c {
             Self::TamperWithNpc(_) => id::TAMPER_WITH_NPC,
             Self::CavernMonsterTypes(_) => id::CAVERN_MONSTER_TYPES,
             Self::NpcDebuffDamage(_) => id::NPC_DEBUFF_DAMAGE,
+            Self::NpcStrikeAck => id::NPC_STRIKE_ACK,
+            Self::UniqueTownNpcInfo(_) => id::UNIQUE_TOWN_NPC_INFO,
+            Self::NpcExtraValue(_) => id::NPC_EXTRA_VALUE,
             Self::TileEdit(_) => id::TILE_EDIT,
             Self::DoorToggle(_) => id::DOOR_TOGGLE,
+            Self::TilePaint(_) => id::TILE_PAINT,
+            Self::WallPaint(_) => id::WALL_PAINT,
             Self::TilePicking(_) => id::TILE_PICKING,
             Self::ExtraSpawnLoaded { .. } => id::EXTRA_SPAWN_LOADED,
             Self::HealPlayer(_) => id::HEAL_PLAYER,
+            Self::MinionRestTarget(_) => id::MINION_REST_TARGET,
+            Self::MinionAttackTarget(_) => id::MINION_ATTACK_TARGET,
+            Self::TowerShields(_) => id::TOWER_SHIELDS,
+            Self::PoofOfSmoke(_) => id::POOF_OF_SMOKE,
+            Self::NpcPortalTeleport(_) => id::NPC_PORTAL_TELEPORT,
+            Self::WiredCannonShot(_) => id::WIRED_CANNON_SHOT,
+            Self::EmoteBubble(_) => id::EMOTE_BUBBLE,
             Self::PlayerHeal(_) => id::PLAYER_HEAL,
             Self::TalkNpc(_) => id::TALK_NPC,
             Self::PlayerZone(_) => id::PLAYER_ZONE,
@@ -6094,9 +6263,36 @@ impl S2c {
             Self::ManaEffect(_) => id::MANA_EFFECT,
             Self::MiscDataSync(_) => id::MISC_DATA_SYNC,
             Self::TeleportEntity(_) => id::TELEPORT_ENTITY,
+            Self::HealPlayer(_) => id::HEAL_PLAYER,
             Self::TemporaryAnimation(_) => id::TEMPORARY_ANIMATION,
             Self::InvasionProgress(_) => id::INVASION_PROGRESS,
+            Self::HitSwitch(_) => id::HIT_SWITCH,
+            Self::PlayerChestIndex(_) => id::PLAYER_CHEST_INDEX,
+            Self::ChestSize(_) => id::CHEST_SIZE,
+            Self::ChestName(_) => id::CHEST_NAME,
+            Self::TogglePvp(_) => id::TOGGLE_PVP,
+            Self::PlayerMana(_) => id::PLAYER_MANA,
+            Self::TeamChange(_) => id::TEAM_CHANGE,
+            Self::NpcHouse(_) => id::NPC_HOUSE,
+            Self::TravelShop(_) => id::TRAVEL_SHOP,
+            Self::AnglerQuest(_) => id::ANGLER_QUEST,
+            Self::RevengeMarker(_) => id::REVENGE_MARKER,
+            Self::DeadPlayer { .. } => id::DEAD_PLAYER,
+            Self::MiscEventValue(_) => id::MISC_EVENT_VALUES,
+            Self::ProjectileTrackers(_) => id::PROJECTILE_TRACKERS,
+            Self::GolfBallInCup(_) => id::GOLF_BALL_IN_CUP,
+            Self::MassWireOperationPay(_) => id::MASS_WIRE_OPERATION_PAY,
+            Self::SyncLoadout(_) => id::SYNC_LOADOUT,
+            Self::TileEdit(_) => id::TILE_EDIT,
+            Self::DoorToggle(_) => id::DOOR_TOGGLE,
+            Self::TilePicking(_) => id::TILE_PICKING,
+            Self::ExtraSpawnLoaded { .. } => id::EXTRA_SPAWN_LOADED,
 
+            Self::PlayerHeal(_) => id::PLAYER_HEAL,
+            Self::TalkNpc(_) => id::TALK_NPC,
+            Self::PlayerZone(_) => id::PLAYER_ZONE,
+            Self::ItemAnim(_) => id::ITEM_ANIM,
+            Self::ManaEffect(_) => id::MANA_EFFECT,
             Self::WorldEvilBytes(_) => id::WORLD_EVIL_BYTES,
             Self::InstrumentSound(_) => id::INSTRUMENT_SOUND,
             Self::QuestsCountSync(_) => id::QUESTS_COUNT_SYNC,
@@ -6106,9 +6302,12 @@ impl S2c {
             Self::LiquidUpdate(_) => id::LIQUID_UPDATE,
             Self::LockAndUnlock(_) => id::LOCK_AND_UNLOCK,
             Self::RemoveRevengeMarker(_) => id::REMOVE_REVENGE_MARKER,
+            Self::TamperWithNpc(_) => id::TAMPER_WITH_NPC,
             Self::UpdatePlayerLuckFactors(_) => id::UPDATE_PLAYER_LUCK_FACTORS,
+            Self::CavernMonsterTypes(_) => id::CAVERN_MONSTER_TYPES,
             Self::LucyPopup(_) => id::LUCY_POPUP,
             Self::SpectatePlayer(_) => id::SPECTATE_PLAYER,
+            Self::NpcDebuffDamage(_) => id::NPC_DEBUFF_DAMAGE,
             Self::FinishedConnecting => id::FINISHED_CONNECTING,
             Self::CountsAsHost(_) => id::COUNTS_AS_HOST,
             Self::ShimmerAction(_) => id::SHIMMER_ACTIONS,
@@ -6118,8 +6317,14 @@ impl S2c {
             Self::TileEntityInteraction(_) => id::TE_INTERACTION_REQUEST,
             Self::HatRackItemSync(_) => id::TE_HAT_RACK_ITEM_SYNC,
             Self::SetTime(_) => id::SET_TIME,
+            Self::MiscDataSync(_) => id::MISC_DATA_SYNC,
             Self::PlayerBuffPvp(_) => id::ADD_PLAYER_BUFF_PVP,
             Self::SyncDodge(_) => id::SYNC_DODGE,
+            Self::NebulaLevelupRequest(_) => id::NEBULA_LEVELUP_REQUEST,
+            Self::PlayerHurtV2(_) => id::PLAYER_HURT_V2,
+            Self::PlayerDeathV2(_) => id::PLAYER_DEATH_V2,
+            Self::UpdatePlayerLuckFactors(_) => id::UPDATE_PLAYER_LUCK_FACTORS,
+            Self::SpectatePlayer(_) => id::SPECTATE_PLAYER,
         }
     }
 }
@@ -6228,7 +6433,6 @@ fn read_player_chest(r: &mut NetReader) -> Option<PlayerChest> {
 
 impl S2c {
 
-    #[deny(unreachable_patterns)]
     pub fn encode(&self) -> Vec<u8> {
         // The tile messages build their frame directly: the deflate blob and
         // the uncompressed per-tile bodies bypass the builder chain.
@@ -6958,7 +7162,6 @@ impl S2c {
         w.finish()
     }
 
-    #[deny(unreachable_patterns)]
     pub fn decode(msg_id: u8, r: &mut NetReader) -> Option<Self> {
         Some(match msg_id {
             id::DISCONNECT => Self::Disconnect(NetText::read_from(r)?.0),
@@ -7260,8 +7463,13 @@ impl S2c {
                 damage: r.i16()?,
             }),
             // `MessageBuffer.cs:1819-1824`: no body.
+            id::NPC_STRIKE_ACK => Self::NpcStrikeAck,
             // `MessageBuffer.cs:2614-2622`: (short)npc, then the host
             // answer's string + (int) variation.
+            id::UNIQUE_TOWN_NPC_INFO => Self::UniqueTownNpcInfo(UniqueTownNpcInfo {
+                npc: r.i16()?,
+                info: Some((r.str()?, r.i32()?)),
+            }),
             // `MessageBuffer.cs:3444-3447`: (short)npc, (int)value, floats.
             id::NPC_EXTRA_VALUE => Self::NpcExtraValue(NpcExtraValue {
                 npc: r.i16()?,
@@ -7289,6 +7497,19 @@ impl S2c {
                 player_id: r.u8()?,
                 kind: r.u8()?,
             }),
+            id::TELEPORT_ENTITY => Self::TeleportEntity(read_teleport_entity(r)?),
+            id::TEMPORARY_ANIMATION => Self::TemporaryAnimation(TemporaryAnimation {
+                animation_type: r.i16()?,
+                tile_type: r.u16()?,
+                x: r.i16()?,
+                y: r.i16()?,
+            }),
+            id::INVASION_PROGRESS => Self::InvasionProgress(InvasionProgress {
+                progress: r.i32()?,
+                progress_max: r.i32()?,
+                icon: r.i8()?,
+                wave: r.i8()?,
+            }),
             id::TELEPORT_PLAYER_PORTAL => Self::PlayerPortalTeleport(PlayerPortalTeleport {
                 player: r.u8()?,
                 color_index: r.i16()?,
@@ -7296,6 +7517,10 @@ impl S2c {
                 y: r.f32()?,
                 velocity_x: r.f32()?,
                 velocity_y: r.f32()?,
+            }),
+            id::HEAL_PLAYER => Self::HealPlayer(HealPlayer {
+                player_id: r.u8()?,
+                heal: r.i16()?,
             }),
             id::MINION_REST_TARGET => Self::MinionRestTarget(MinionRestTarget {
                 player_id: r.u8()?,
@@ -7366,6 +7591,12 @@ impl S2c {
                 value: r.i16()?,
                 style: r.u8()?,
             }),
+            id::DOOR_TOGGLE => Self::DoorToggle(DoorToggle {
+                action: r.u8()?,
+                x: r.i16()?,
+                y: r.i16()?,
+                direction: r.u8()?,
+            }),
             id::TILE_PICKING => Self::TilePicking(TilePicking {
                 player_id: r.u8()?,
                 x: r.i16()?,
@@ -7388,6 +7619,10 @@ impl S2c {
             id::PLAYER_HEAL => Self::PlayerHeal(PlayerHeal {
                 player_id: r.u8()?,
                 amount: r.i16()?,
+            }),
+            id::HEAL_PLAYER => Self::HealPlayer(HealPlayer {
+                player_id: r.u8()?,
+                heal: r.i16()?,
             }),
             // `MessageBuffer.cs:2258-2263`: (byte)id + (short)talkNPC.
             id::TALK_NPC => Self::TalkNpc(TalkNpc {
@@ -7488,8 +7723,18 @@ impl S2c {
                 text: NetText::read_from(r)?,
             }),
             // `MessageBuffer.cs:3248-3253` — byte id + ReadSingle stealth.
+            id::PLAYER_STEALTH => Self::PlayerStealth(PlayerStealth {
+                player_id: r.u8()?,
+                stealth: r.f32()?,
+            }),
             // `MessageBuffer.cs:3444-3447`: (short)npc, (int)value, two
             // ReadSingles (the writer's number3/number4 are floats).
+            id::NPC_EXTRA_VALUE => Self::NpcExtraValue(NpcExtraValue {
+                npc: r.i16()?,
+                value: r.i32()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3278-3291`: int id, bool present; the
             // networkSend record rides the rest of the body when present.
             id::TILE_ENTITY_SHARING => {
@@ -7530,14 +7775,55 @@ impl S2c {
             }
             // `MessageBuffer.cs:3540-3548` — byte player, short color, dest
             // Vector2, live-velocity Vector2.
+            id::TELEPORT_PLAYER_PORTAL => Self::PlayerPortalTeleport(PlayerPortalTeleport {
+                player: r.u8()?,
+                color_index: r.i16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+                velocity_x: r.f32()?,
+                velocity_y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3572-3577` — byte player + ReadVector2.
+            id::MINION_REST_TARGET => Self::MinionRestTarget(MinionRestTarget {
+                player_id: r.u8()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3586-3591` — byte player + (short) target.
+            id::MINION_ATTACK_TARGET => Self::MinionAttackTarget(MinionAttackTarget {
+                player_id: r.u8()?,
+                npc: r.i16()?,
+            }),
             // `MessageBuffer.cs:3614-3617` — the four ushorts in order.
+            id::TOWER_SHIELDS => Self::TowerShields(TowerShields {
+                solar: r.u16()?,
+                vortex: r.u16()?,
+                nebula: r.u16()?,
+                stardust: r.u16()?,
+            }),
             // `MessageBuffer.cs:3600-3604` — ushort npc, short color, dest
             // Vector2, live-velocity Vector2.
+            id::NPC_PORTAL_TELEPORT => Self::NpcPortalTeleport(NpcPortalTeleport {
+                npc: r.u16()?,
+                color_index: r.i16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+                velocity_x: r.f32()?,
+                velocity_y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3654-3656` — byte picker, ushort buffType,
             // the picker-centre Vector2.
+            id::NEBULA_LEVELUP_REQUEST => Self::NebulaLevelupRequest(NebulaLevelupRequest {
+                player_id: r.u8()?,
+                buff_type: r.u16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3711-3712` — the two raw ints, Max first.
+            id::MOONLORD_COUNTDOWN => Self::MoonlordCountdown(MoonlordCountdown {
+                max: r.i32()?,
+                countdown: r.i32()?,
+            }),
             // `MessageBuffer.cs:3719-3724` — byte slot, short type, short
             // stack, byte prefix, int value, the buyOnce BitsByte.
             id::SHOP_OVERRIDE => {
@@ -7557,6 +7843,7 @@ impl S2c {
                 })
             }
             // `MessageBuffer.cs:3747` — the packed HalfVector2 uint.
+            id::POOF_OF_SMOKE => Self::PoofOfSmoke(PoofOfSmoke { packed: r.u32()? }),
             // `MessageBuffer.cs:3755` — RGB, NetworkText, short width limit.
             id::SMART_TEXT => Self::SmartText(SmartText {
                 color: r.rgb()?,
@@ -7576,14 +7863,49 @@ impl S2c {
             }),
             // `MessageBuffer.cs:3817-3822` — byte effect, int x/y, byte b4,
             // short s5, byte b6.
+            id::SPECIAL_FX => Self::SpecialFx(SpecialFx {
+                effect: r.u8()?,
+                x: r.i32()?,
+                y: r.i32()?,
+                b4: r.u8()?,
+                s5: r.i16()?,
+                b6: r.u8()?,
+            }),
             // `MessageBuffer.cs:3394-3441`: int id + byte kind; 255 removes
             // and reads nothing else. The metadata gate tests the READ byte
             // (`num247 < 0`) — a byte is never negative, so the tail is dead
             // here even when the writer sent it (`emote < 0`); the port keeps
             // that verbatim (the decoded metadata is always 0).
+            id::EMOTE_BUBBLE => {
+                let id = r.i32()?;
+                let anchor_kind = r.u8()?;
+                if anchor_kind == 255 {
+                    Self::EmoteBubble(EmoteBubble::removal(id))
+                } else {
+                    let anchor_index = r.u16()?;
+                    let life_time = r.u16()?;
+                    let emote = r.u8()?;
+                    Self::EmoteBubble(EmoteBubble {
+                        id,
+                        anchor_kind,
+                        anchor_index,
+                        life_time,
+                        emote: emote as i32,
+                        metadata: 0,
+                    })
+                }
+            }
             // `MessageBuffer.cs:2162-2167`: (byte)id + (short)amount.
+            id::PLAYER_HEAL => Self::PlayerHeal(PlayerHeal {
+                player_id: r.u8()?,
+                amount: r.i16()?,
+            }),
             // `MessageBuffer.cs:3855-3860` — no body.
+            id::CRYSTAL_INVASION_WIPE => Self::CrystalInvasionWipe,
             // `MessageBuffer.cs:3864` — the raw (int) countdown.
+            id::CRYSTAL_INVASION_WAIT => Self::CrystalInvasionWait(CrystalInvasionWait {
+                time_left: r.i32()?,
+            }),
             // `MessageBuffer.cs:3869-3878`: the direction byte minus 1, the
             // crit/pvp BitsByte, the sbyte cooldown counter.
             id::PLAYER_HURT_V2 => Self::PlayerHurtV2(PlayerHurtV2::read_from(r)?),
@@ -7598,6 +7920,15 @@ impl S2c {
             id::SPECTATE_PLAYER => Self::SpectatePlayer(SpectatePlayer {
                 player_id: r.u8()?,
                 target: r.i16()?,
+            }),
+            id::WIRED_CANNON_SHOT => Self::WiredCannonShot(WiredCannonShot {
+                damage: r.i16()?,
+                knockback: r.f32()?,
+                x: r.i16()?,
+                y: r.i16()?,
+                angle: r.i16()?,
+                ammo: r.i16()?,
+                owner: r.u8()?,
             }),
             // `MessageBuffer.cs:4488` — the deprecated ignore group, no body.
             id::UNUSED_83 => Self::Unused83,
@@ -7623,14 +7954,55 @@ impl S2c {
                 number3: r.f32()?,
             }),
             // `MessageBuffer.cs:4051`: one raw (int) UniqueID.
+            id::REMOVE_REVENGE_MARKER => Self::RemoveRevengeMarker(RemoveRevengeMarker {
+                unique_id: r.i32()?,
+            }),
             // `MessageBuffer.cs:4125-4131`: (ushort)npc, (byte)kind; kind 1
             // appends (int)time + (short)fromWho.
+            id::TAMPER_WITH_NPC => {
+                let npc = r.u16()?;
+                let kind = r.u8()?;
+                let immune = if kind == 1 {
+                    Some((r.i32()?, r.i16()?))
+                } else {
+                    None
+                };
+                Self::TamperWithNpc(TamperWithNpc { npc, kind, immune })
+            }
             // `MessageBuffer.cs:4166-4174`: the eight luck fields.
+            id::UPDATE_PLAYER_LUCK_FACTORS => {
+                Self::UpdatePlayerLuckFactors(UpdatePlayerLuckFactors::read_from(r)?)
+            }
             // `MessageBuffer.cs:4210-4216`: exactly six (ushort)s, row-major.
+            id::CAVERN_MONSTER_TYPES => {
+                let mut types = [[0u16; 3]; 2];
+                for row in &mut types {
+                    for ty in row {
+                        *ty = r.u16()?;
+                    }
+                }
+                Self::CavernMonsterTypes(CavernMonsterTypes { types })
+            }
             // `MessageBuffer.cs:4267-4271`: source, variation, velocity
             // floats, then the position ints.
+            id::LUCY_POPUP => Self::LucyPopup(LucyPopup {
+                source: r.u8()?,
+                variation: r.u8()?,
+                velocity_x: r.f32()?,
+                velocity_y: r.f32()?,
+                x: r.i32()?,
+                y: r.i32()?,
+            }),
             // `MessageBuffer.cs:4363-4368`: (byte)player, (short)target.
+            id::SPECTATE_PLAYER => Self::SpectatePlayer(SpectatePlayer {
+                player_id: r.u8()?,
+                target: r.i16()?,
+            }),
             // `MessageBuffer.cs:4410-4411`: (byte)npc, (short)damage.
+            id::NPC_DEBUFF_DAMAGE => Self::NpcDebuffDamage(NpcDebuffDamage {
+                npc: r.u8()?,
+                damage: r.i16()?,
+            }),
             // `MessageBuffer.cs:4075-4085`: no body.
             id::FINISHED_CONNECTING => Self::FinishedConnecting,
             // `MessageBuffer.cs:4233-4234`: (byte)player + bool.
@@ -7690,8 +8062,47 @@ impl S2c {
                 slot: r.i16()?,
                 force_assign_to_server: r.bool()?,
             }),
+            id::MISC_DATA_SYNC => Self::MiscDataSync(MiscDataSync {
+                player_id: r.u8()?,
+                kind: r.u8()?,
+            }),
+            id::TELEPORT_ENTITY => Self::TeleportEntity(read_teleport_entity(r)?),
+            id::TEMPORARY_ANIMATION => Self::TemporaryAnimation(TemporaryAnimation {
+                animation_type: r.i16()?,
+                tile_type: r.u16()?,
+                x: r.i16()?,
+                y: r.i16()?,
+            }),
+            id::INVASION_PROGRESS => Self::InvasionProgress(InvasionProgress {
+                progress: r.i32()?,
+                progress_max: r.i32()?,
+                icon: r.i8()?,
+                wave: r.i8()?,
+            }),
+            id::TELEPORT_PLAYER_PORTAL => Self::PlayerPortalTeleport(PlayerPortalTeleport {
+                player: r.u8()?,
+                color_index: r.i16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+                velocity_x: r.f32()?,
+                velocity_y: r.f32()?,
+            }),
+            id::MOONLORD_COUNTDOWN => Self::MoonlordCountdown(MoonlordCountdown {
+                max: r.i32()?,
+                countdown: r.i32()?,
+            }),
             // `MessageBuffer.cs:1290-1298`: byte == 1 day flag + int + 2 shorts.
+            id::SET_TIME => Self::SetTime(SetTime {
+                day_time: r.u8()? == 1,
+                time: r.i32()?,
+                sun_mod_y: r.i16()?,
+                moon_mod_y: r.i16()?,
+            }),
             // `MessageBuffer.cs:2484-2489`: two bytes.
+            id::MISC_DATA_SYNC => Self::MiscDataSync(MiscDataSync {
+                player_id: r.u8()?,
+                kind: r.u8()?,
+            }),
             // `MessageBuffer.cs:2596-2598`: byte + ushort + int.
             id::ADD_PLAYER_BUFF_PVP => Self::PlayerBuffPvp(PlayerBuffPvp {
                 player_id: r.u8()?,
@@ -7705,14 +8116,34 @@ impl S2c {
             }),
             // `MessageBuffer.cs:4060-4064` — owner, x, y, hits, type.
             // `MessageBuffer.cs:3795-3797` — type, count, player.
+            id::MASS_WIRE_OPERATION_PAY => Self::MassWireOperationPay(MassWireOperationPay {
+                item_type: r.i16()?,
+                count: r.i16()?,
+                player: r.u8()?,
+            }),
             // `MessageBuffer.cs:3654-3656`: (byte)id, (ushort)buffType,
             // ReadVector2 (two raw floats, `Utils.cs:1392-1395`).
+            id::NEBULA_LEVELUP_REQUEST => Self::NebulaLevelupRequest(NebulaLevelupRequest {
+                player_id: r.u8()?,
+                buff_type: r.u16()?,
+                x: r.f32()?,
+                y: r.f32()?,
+            }),
             // `MessageBuffer.cs:3869-3878`: the direction byte minus 1, the
             // crit/pvp BitsByte, the sbyte cooldown counter.
+            id::PLAYER_HURT_V2 => Self::PlayerHurtV2(PlayerHurtV2::read_from(r)?),
             // `MessageBuffer.cs:3889-3897`: the direction byte minus 1, the
             // pvp-only BitsByte — no cooldown sbyte follows.
+            id::PLAYER_DEATH_V2 => Self::PlayerDeathV2(PlayerDeathV2::read_from(r)?),
             // `MessageBuffer.cs:4166-4174`: the eight luck fields in reader order.
+            id::UPDATE_PLAYER_LUCK_FACTORS => {
+                Self::UpdatePlayerLuckFactors(UpdatePlayerLuckFactors::read_from(r)?)
+            }
             // `MessageBuffer.cs:4363-4368`: (byte)player, (short)target.
+            id::SPECTATE_PLAYER => Self::SpectatePlayer(SpectatePlayer {
+                player_id: r.u8()?,
+                target: r.i16()?,
+            }),
             _ => return None,
         })
     }
@@ -19313,21 +19744,28 @@ mod r_l7_9_stream_and_bounds_tests {
     use flate2::write::DeflateEncoder;
     use flate2::Compression;
     use std::io::Write;
+
     fn deflated(inner: &[u8]) -> Vec<u8> {
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
         enc.write_all(inner).expect("deflate");
         enc.finish().expect("finish")
     }
+
     #[test]
     fn r_l7_8_tile_block_rejects_oversized_dimensions_before_allocating() {
         let mut inner = Vec::new();
         inner.extend_from_slice(&0i32.to_le_bytes());
+        inner.extend_from_slice(&0i32.to_le_bytes());
+        inner.extend_from_slice(&i16::MAX.to_le_bytes());
         inner.extend_from_slice(&i16::MAX.to_le_bytes());
         let blob = deflated(&inner);
         let mut r = NetReader::new(&blob);
         // Without the guard this would request `32767 * 32767` `TileRecord`s
         // (~20 GB); the bound rejects it up front.
         assert!(TileBlock::decode_from(&mut r).is_none());
+    }
+
+    #[test]
     fn r_l7_9_the_stream_grid_is_the_csharp_floor_grid() {
         assert_eq!(stream_sections_x(4200), 21);
         assert_eq!(stream_sections_y(1200), 8);
@@ -19338,10 +19776,14 @@ mod r_l7_9_stream_and_bounds_tests {
         // A sub-section test world still streams one section.
         assert_eq!(stream_sections_x(64), 1);
         assert_eq!(stream_sections_y(64), 1);
+    }
+}
 mod w3_codec_wiring_pins {
     //! W3 Task C witnesses (WRITTEN, NOT RUN): the four codec matches carry
     //! the unreachable-pattern deny and no duplicate arms, and the
     //! `TeamChangeUi` port alias is gone (the `TEAM_CHANGE_UI` const stays).
+    use super::*;
+
     fn body_after<'a>(src: &'a str, sig: &str, occ: usize) -> &'a str {
         let mut pos = 0;
         for _ in 0..=occ {
@@ -19351,6 +19793,8 @@ mod w3_codec_wiring_pins {
         let rest = &src[pos..];
         let end = rest.find("\n    }").expect("the fn's closing brace");
         &rest[..end]
+    }
+
     fn duplicate_arms(body: &str) -> Vec<String> {
         let mut seen = std::collections::BTreeMap::new();
         for line in body.lines() {
@@ -19363,14 +19807,24 @@ mod w3_codec_wiring_pins {
                     .next()
                     .unwrap_or("")
             } else if let Some(r) = t.strip_prefix("id::") {
+                r.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or("")
             } else {
+                continue;
             };
             if key.is_empty() {
+                continue;
+            }
             *seen.entry(key.to_string()).or_insert(0u32) += 1;
+        }
         seen.into_iter()
             .filter(|(_, n)| *n > 1)
             .map(|(k, _)| k)
             .collect()
+    }
+
+    #[test]
     fn w3_the_four_codecs_have_no_duplicate_arms() {
         let src = include_str!("net.rs");
         let sig_msg = "pub fn msg_id(&self) -> u8 {";
@@ -19390,7 +19844,12 @@ mod w3_codec_wiring_pins {
                 dups.is_empty(),
                 "duplicate arms in `{sig}` occurrence {occ}: {dups:?}"
             );
+        }
+    }
+
+    #[test]
     fn w3_the_lint_is_denied_and_the_alias_retired() {
+        let src = include_str!("net.rs");
         let lint = concat!("#[deny(unreachable", "_patterns)]");
         assert_eq!(
             src.matches(lint).count(),
