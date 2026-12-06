@@ -371,6 +371,15 @@ pub fn icon_name_list(flags: &WorldIconFlags) -> Vec<String> {
     list
 }
 
+/// `GetIcons().Count >= 2 && !ZenithWorld` (`UIWorldListItem.cs:83`): the
+/// `IconMixedSeed` overlay exists. The hit-test uses this to add the 22x18
+/// overlay as its own element, so its double-click does not reach `PlayGame`
+/// (`:69` — the handler compares `listeningElement == evt.Target`).
+pub fn mixed_seed_overlay(entry: &save_list::WorldEntry) -> bool {
+    let flags = WorldIconFlags::from_entry(entry);
+    !flags.zenith && icon_name_list(&flags).len() >= 2
+}
+
 /// The zenith glitch animation's state (`AWorldListItem.cs:15-19`) — the
 /// `IconEverythingAnimated` 7x16 sheet's frame walk (`GetIconElement`,
 /// `:173-179`). The three `Main.rand` rolls are **injected** (`roll_next`):
@@ -483,17 +492,33 @@ pub struct CardLayout {
     /// The difficulty panel: `num + 6, inner.Y + 29`, `num2 = 100` px
     /// (`:509-511`).
     pub difficulty_panel: [f32; 4],
-    /// The size panel: `vector.X += num2 + 5f` (`:515`), `num3 = 150` px
-    /// (English; the `+40f` arm at `:517-520` is the non-English culture)
-    /// (`:515-521`).
+    /// The size panel: `vector.X += num2 + 5f` (`:515`), `num3 = 150` px —
+    /// 190 px for every non-English culture (`:516-520`, the translated
+    /// "World Size: …" label is longer). [`card_layout`] is the English arm;
+    /// [`card_layout_for`] takes the culture flag.
     pub size_panel: [f32; 4],
     /// The created panel: the rest of the inner width —
     /// `num4 = inner right - vector.X` (`:526-527`).
     pub created_panel: [f32; 4],
 }
 
-/// Row `index`'s card geometry. See [`CardLayout`] for the field-by-field cites.
+/// Row `index`'s card geometry at the C# default (English) culture widths.
+/// The runtime draw calls [`card_layout_for`] with the active culture; the
+/// hit-test does not use these three info rects, so it keeps this arm.
 pub fn card_layout(row_rect: [f32; 4], index: usize, has_been_played: bool) -> CardLayout {
+    card_layout_for(row_rect, index, has_been_played, false)
+}
+
+/// Row `index`'s card geometry. `non_english` is
+/// `!GameCulture.FromCultureName(English).IsActive` (`UIWorldListItem.cs:517`):
+/// it widens only the size panel (`num3 += 40`) and shifts the created panel's
+/// left edge by the same 40 px. See [`CardLayout`] for the field-by-field cites.
+pub fn card_layout_for(
+    row_rect: [f32; 4],
+    index: usize,
+    has_been_played: bool,
+    non_english: bool,
+) -> CardLayout {
     let shift = index as f32 * CARD_PITCH; // 96 px card + 5 px ListPadding
     let card = [row_rect[0], row_rect[1] + shift, row_rect[2], CARD_H]; // `:226-227`
     let inner = uistate::inner(card, CARD_PADDING); // `SetPadding(6)` (`:228`)
@@ -559,14 +584,19 @@ pub fn card_layout(row_rect: [f32; 4], index: usize, has_been_played: bool) -> C
         // `new Vector2(num + 6f, innerDimensions.Y + 29f)`, `num2 = 100f`
         // (`:509-510`).
         difficulty_panel: [icon_right + 6.0, iy + 29.0, 100.0, 27.0],
-        // `vector.X += num2 + 5f`, `num3 = 150f` (English; RU would be +40,
-        // `:517-520`).
-        size_panel: [icon_right + 6.0 + 105.0, iy + 29.0, 150.0, 27.0],
+        // `vector.X += num2 + 5f`, then `num3 = 150f` (+40 for every
+        // non-English culture, `:516-520`).
+        size_panel: [
+            icon_right + 6.0 + 105.0,
+            iy + 29.0,
+            if non_english { 190.0 } else { 150.0 },
+            27.0,
+        ],
         // `vector.X += num3 + 5f`, `num4 = inner right - vector.X` (`:525-526`).
         created_panel: [
-            icon_right + 6.0 + 105.0 + 155.0,
+            icon_right + 6.0 + 105.0 + if non_english { 195.0 } else { 155.0 },
             iy + 29.0,
-            ix + iw - (icon_right + 6.0 + 105.0 + 155.0),
+            ix + iw - (icon_right + 6.0 + 105.0 + if non_english { 195.0 } else { 155.0 }),
             27.0,
         ],
     }
@@ -714,11 +744,13 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// The `.trwld`'s filesystem **creation** time in whole Unix seconds — the
-/// port's `WorldFileData.CreationTime` stand-in (`WorldFileData.cs:21`; the
-/// metadata ctor sets `File.GetCreationTime` at `:366`, and
-/// `FromInvalidWorld` at `:370`). K5-8: the old read used `modified()`, so the
-/// "Created:" panel changed on every save/rename; the creation stamp does not.
+/// The filesystem **creation** time in whole Unix seconds — the fallback for
+/// `WorldFileData.CreationTime` when the v23 header has no stored date
+/// (`WorldFileData.cs:21`; the metadata ctor sets `File.GetCreationTime` at
+/// `:366`, and `FromInvalidWorld` at `:370`). K5-8: the old read used
+/// `modified()`, so the "Created:" panel changed on every save/rename; the
+/// creation stamp does not. A v23+ `.trwld` uses its header value first
+/// (`WorldFile.cs:1250`); this is the loader's own `:305-310` arm.
 /// `None` without a file (a fake entry) or an unreadable clock. The date is
 /// still rendered in UTC (the shared `civil_from_days` stand-in documented in
 /// `season.rs`); vanilla's `DateTime` is local.
@@ -739,11 +771,52 @@ pub fn creation_time(path: Option<&std::path::Path>) -> Option<u64> {
 /// unpadded, the full month name). No time -> an empty panel text (the panel
 /// itself still draws).
 pub fn format_created(unix_secs: u64) -> String {
+    format_created_for(unix_secs, tr_core::localization::GameCulture::English)
+}
+
+/// `UIWorldListItem.cs:528`'s two date arms: the English `"d MMMM yyyy"`
+/// string or, for every other culture, `CreationTime.ToShortDateString()`.
+pub fn format_created_for(
+    unix_secs: u64,
+    culture: tr_core::localization::GameCulture,
+) -> String {
     // `86400` secs/day; the civil-from-days conversion (Hinnant) maps the day
     // number to `(year, month, day)` without a date library.
     let days = (unix_secs / 86_400) as i64;
     let (year, month, day) = civil_from_days(days);
-    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+    if culture == tr_core::localization::GameCulture::English {
+        return format!("{day} {} {year}", MONTHS[(month - 1) as usize]);
+    }
+    short_date(year, month, day, culture)
+}
+
+/// `DateTime.ToShortDateString()` under each shipped culture's
+/// `ShortDatePattern` (the C# reads `CultureInfo.CurrentCulture`, which
+/// `Language.ActiveCulture` sets). English is handled by [`format_created_for`]
+/// before this is reached; it is listed for completeness.
+fn short_date(
+    year: i64,
+    month: u32,
+    day: u32,
+    culture: tr_core::localization::GameCulture,
+) -> String {
+    use tr_core::localization::GameCulture as C;
+    match culture {
+        // en-US, the one arm the card never uses.
+        C::English => format!("{month}/{day}/{year}"),
+        // dd.MM.yyyy
+        C::German | C::Russian | C::Polish => format!("{day:02}.{month:02}.{year}"),
+        // yyyy/M/d (the CJK short patterns keep the unpadded fields).
+        C::Chinese | C::ChineseTraditional => format!("{year}/{month}/{day}"),
+        // yyyy/MM/dd
+        C::Japanese => format!("{year}/{month:02}/{day:02}"),
+        // yyyy-MM-dd
+        C::Korean => format!("{year}-{month:02}-{day:02}"),
+        // dd/MM/yyyy
+        C::Italian | C::French | C::Spanish | C::Portuguese => {
+            format!("{day:02}/{month:02}/{year}")
+        }
+    }
 }
 
 /// Days since 1970-01-01 -> `(year, month, day)` (Howard Hinnant's
@@ -814,18 +887,31 @@ pub enum CardAction {
 pub fn card_hit(
     l: &Layout,
     favorites: &[bool],
+    mixed: &[bool],
     mouse: Vec2,
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
-    let table = elements(l, favorites);
+    let table = elements(l, favorites, mixed);
     let Some(id) = super::framework::get_element_at(&table, mouse) else {
         return (None, None);
     };
+    // The header has no subscribed handler (`:62-67`); its append position
+    // makes it topmost over the list's top strip, so the click is dead.
+    if id == select_hit::HEADER {
+        return (None, None);
+    }
     if id == select_hit::NEW {
         return (None, Some(CardAction::New)); // `NewWorldClick` (`:110-116`)
     }
     if id == select_hit::BACK {
         return (None, Some(CardAction::Back)); // `GoBackClick` (`:118-122`)
+    }
+    // The mixed-seed overlay is a child of the icon, not the card panel:
+    // `OnLeftDoubleClick`'s `PlayGame` never fires on it (`:69`), and the
+    // single click bubbles to the card as a plain selection.
+    let overlay_base = select_hit::mixed_overlay(0, favorites.len());
+    if id >= overlay_base {
+        return (Some((id - overlay_base) as usize), None);
     }
     // The child→parent bubble (`UIElement.cs:444-447`): a click on one of the
     // card's buttons is raised on the button and then on its `UIWorldListItem`
@@ -858,8 +944,9 @@ pub fn card_hit(
 /// same rect (`OverflowHidden`, `:222-237`), so a row scrolled fully past the
 /// list's bottom edge is neither painted nor clickable, while a row straddling
 /// the edge is half-painted and still hit above it.
-fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
-    let mut out = Vec::with_capacity(favorites.len() * select_hit::PARTS as usize + 2);
+fn elements(l: &Layout, favorites: &[bool], mixed: &[bool]) -> Vec<super::framework::Element> {
+    let mut out =
+        Vec::with_capacity(favorites.len() * (select_hit::PARTS as usize + 1) + 3);
     // The rows ride on the translated inner list (`UIList.cs:181`); the
     // viewport stays the `UIList`'s own rect (`UIList.cs:59`).
     let rows = l.inner_list();
@@ -871,6 +958,18 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
         // so a click on one bubbles to the card (`UIElement.cs:444-447`).
         let body = select_hit::card_part(i, select_hit::PART_BODY);
         out.push(super::framework::Element::row(c.card, body, l.list));
+        // `IconMixedSeed` is a child of the world icon, appended before the
+        // buttons (`UIWorldListItem.cs:83-93`). It captures its 22x18 rect and
+        // bubbles to the card without being the panel the double-click
+        // handler listens on (row 13 of `reviews/deep_ui_world.md`).
+        if mixed.get(i).copied().unwrap_or(false) {
+            out.push(super::framework::Element::row_child(
+                overlay_rects(c.icon, false)[1],
+                select_hit::mixed_overlay(i, favorites.len()),
+                body,
+                l.list,
+            ));
+        }
         out.push(super::framework::Element::row_child(
             c.play,
             select_hit::card_part(i, select_hit::PART_PLAY),
@@ -896,19 +995,28 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
             l.list,
         ));
     }
+    // The header is appended after the container (the list/cards) and before
+    // Back/New (`UIWorldSelect.cs:62-67`), so it wins the ~3.6 px overlap over
+    // the first card's top; the reverse walk below reproduces that order.
+    out.push(super::framework::Element::hit(l.header, select_hit::HEADER));
     out.push(super::framework::Element::hit(l.back, select_hit::BACK));
     out.push(super::framework::Element::hit(l.new, select_hit::NEW));
     out
 }
 
 /// The element under the pointer - `UIElement.GetElementAt` (`:324-352`).
-pub fn hit_element(l: &Layout, favorites: &[bool], mouse: Vec2) -> Option<u32> {
-    super::framework::get_element_at(&elements(l, favorites), mouse)
+pub fn hit_element(
+    l: &Layout,
+    favorites: &[bool],
+    mixed: &[bool],
+    mouse: Vec2,
+) -> Option<u32> {
+    super::framework::get_element_at(&elements(l, favorites, mixed), mouse)
 }
 
 /// The flat form of [`card_hit`]: just the action, if any.
-pub fn hit(l: &Layout, favorites: &[bool], mouse: Vec2) -> Option<CardAction> {
-    card_hit(l, favorites, mouse, false).1
+pub fn hit(l: &Layout, favorites: &[bool], mixed: &[bool], mouse: Vec2) -> Option<CardAction> {
+    card_hit(l, favorites, mixed, mouse, false).1
 }
 
 // --- Draw ------------------------------------------------------------------------
@@ -929,10 +1037,11 @@ fn draw_card(
     index: usize,
     entry: &save_list::WorldEntry,
     active_difficulty: u8,
+    non_english: bool,
     mouse: Vec2,
     anim_time: f32,
 ) {
-    let c = card_layout(l.inner_list(), index, entry.has_been_played);
+    let c = card_layout_for(l.inner_list(), index, entry.has_been_played, non_english);
     // K5-9/K5-10 — the v22 header flags the card's difficulty/icon read.
     let flags = WorldIconFlags::from_entry(entry);
     let hovered = in_rect(mouse, c.card); // `MouseOver`/`MouseOut` (`:475-485`)
@@ -996,9 +1105,9 @@ fn draw_card(
         [1.0; 4],
         &size_text,
     );
-    // Created panel (`:525-530`): `"Created: {CreationTime, d MMMM yyyy}"`,
-    // White — the file creation stamp (K5-8), UTC date (documented); a
-    // disk-less entry draws an empty panel text.
+    // Created panel (`:525-530`): `"Created: {CreationTime, …}"`, White — the
+    // v23 header's stored CreationTime, or the fs fallback for a pre-v23 file
+    // (K5-8); UTC date (documented); a disk-less entry draws an empty panel.
     draw_inner_panel(
         r,
         lookups,
@@ -1006,8 +1115,10 @@ fn draw_card(
         c.created_panel[1],
         c.created_panel[2],
     );
-    let created =
-        crate::lang::text_args("UI.WorldCreatedFormat", &[created_text(entry.path.as_deref())]);
+    let created = crate::lang::text_args(
+        "UI.WorldCreatedFormat",
+        &[created_text(entry, non_english)],
+    );
     let created_w = hud_text_width(r, lookups, &created, 1.0);
     border_string(
         r,
@@ -1164,10 +1275,31 @@ fn draw_card(
     }
 }
 
-/// `UIWorldListItem.cs:460-464` through [`creation_time`]: the panel text —
-/// `"Created: "` + the `d MMMM yyyy` date, or an empty string without a file.
-fn created_text(path: Option<&std::path::Path>) -> String {
-    match creation_time(path) {
+/// `WorldFileData.CreationTime`'s `DateTime.ToBinary` ticks -> whole Unix
+/// seconds. `0` is the header's "absent" sentinel (a pre-v23 file); the card
+/// then falls back to [`creation_time`], exactly the C# loader's
+/// `File.GetCreationTime` arm (`WorldFile.cs:301-310`).
+fn header_created_secs(binary: i64) -> Option<u64> {
+    if binary == 0 {
+        return None;
+    }
+    let ticks = tr_core::clock::from_binary_ticks(binary);
+    let secs = ticks.checked_sub(tr_core::clock::TICKS_AT_UNIX_EPOCH)? / 10_000_000;
+    (secs >= 0).then_some(secs as u64)
+}
+
+/// `UIWorldListItem.cs:528`: the created panel's text. The v23 header's
+/// `CreationTime` wins (the authoritative stored value, `WorldFile.cs:1250`);
+/// a pre-v23 or invalid entry falls back to the filesystem stamp (the C#
+/// loader's own pre-141 arm, `:305-310`). `non_english` selects
+/// `ToShortDateString()` over `"d MMMM yyyy"` (`:528`).
+fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> String {
+    let secs = header_created_secs(entry.creation_time)
+        .or_else(|| creation_time(entry.path.as_deref()));
+    match secs {
+        Some(secs) if non_english => {
+            format_created_for(secs, crate::lang::active_culture())
+        }
         Some(secs) => format_created(secs),
         None => String::new(),
     }
@@ -1193,6 +1325,11 @@ pub fn draw(
     anim_time: f32,
 ) {
     let l = resolved_layout(screen, header_w, worlds.len()).with_scroll(scroll, worlds.len());
+    // `!GameCulture.FromCultureName(GameCulture.CultureName.English).IsActive`
+    // (`UIWorldListItem.cs:517`/`:528`): the +40 px size panel and the
+    // `ToShortDateString()` created date.
+    let non_english =
+        crate::lang::active_culture() != tr_core::localization::GameCulture::English;
     // `_containerPanel`: bg `(33, 43, 79) * 0.8` (`:49`), border the `UIPanel`
     // default black (`UIPanel.cs:18`).
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(CONTAINER_PANEL_BG));
@@ -1204,7 +1341,17 @@ pub fn draw(
     // scissor clips it.
     r.push_clip(l.list);
     for (i, entry) in worlds.iter().enumerate() {
-        draw_card(r, lookups, &l, i, entry, active_difficulty, mouse, anim_time);
+        draw_card(
+            r,
+            lookups,
+            &l,
+            i,
+            entry,
+            active_difficulty,
+            non_english,
+            mouse,
+            anim_time,
+        );
     }
     r.pop_clip();
     // The scrollbar draws only while attached (a `Recalculate`-appended panel
@@ -1425,6 +1572,7 @@ mod tests {
     // Test-only pins: the attach branch's two knobs (the draw routes through
     // `resolved_layout`, which folds them in).
     use super::super::char_select::{attach_scrollbar, detached_list_width};
+    use super::select_hit;
 
     // Expected values hand-derived from the C# (`UIWorldSelect.cs:38-186`,
     // `UIWorldListItem.cs:59-532`, `AWorldListItem.cs:43-200`,
@@ -1514,9 +1662,9 @@ mod tests {
         let l = resolved_layout(Vec2::new(1600.0, 900.0), 100.0, 7);
         let favorites = [false; 7];
         let c0 = card_layout(l.list, 0, false);
-        assert_eq!(card_hit(&l, &favorites, center(c0.card), false), (Some(0), None));
+        assert_eq!(card_hit(&l, &favorites, &[], center(c0.card), false), (Some(0), None));
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.card), true),
+            card_hit(&l, &favorites, &[], center(c0.card), true),
             (Some(0), Some(CardAction::DoubleClickPlay(0)))
         );
     }
@@ -1528,11 +1676,11 @@ mod tests {
         let l = resolved_layout(Vec2::new(1600.0, 900.0), 100.0, 7);
         let favorites = [false; 7];
         assert_eq!(
-            card_hit(&l, &favorites, center(l.new), true),
+            card_hit(&l, &favorites, &[], center(l.new), true),
             (None, Some(CardAction::New))
         );
         assert_eq!(
-            card_hit(&l, &favorites, center(l.back), true),
+            card_hit(&l, &favorites, &[], center(l.back), true),
             (None, Some(CardAction::Back))
         );
     }
@@ -2038,39 +2186,39 @@ mod tests {
         let c1 = card_layout(l.list, 1, false);
         let favorites = [false, true];
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.play), false),
+            card_hit(&l, &favorites, &[], center(c0.play), false),
             (Some(0), Some(CardAction::Play(0)))
         );
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.favorite), false),
+            card_hit(&l, &favorites, &[], center(c0.favorite), false),
             (Some(0), Some(CardAction::ToggleFavorite(0)))
         );
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.rename), false),
+            card_hit(&l, &favorites, &[], center(c0.rename), false),
             (Some(0), Some(CardAction::Rename(0)))
         );
         // Card 0 is not favourited -> the delete click routes to the confirm.
         assert_eq!(
-            card_hit(&l, &favorites, center(c0.delete), false),
+            card_hit(&l, &favorites, &[], center(c0.delete), false),
             (Some(0), Some(CardAction::Delete(0)))
         );
         // Card 1 IS favourited -> `DeleteBlocked`, not `Delete` (Review Focus
         // 4: `:151-154` never subscribes the handler).
         assert_eq!(
-            card_hit(&l, &favorites, center(c1.delete), false),
+            card_hit(&l, &favorites, &[], center(c1.delete), false),
             (Some(1), Some(CardAction::DeleteBlocked))
         );
         // A card body away from every button: hovered, but no action.
         let body = Vec2::new(c0.name_pos[0] + 30.0, c0.card[1] + 8.0);
-        assert_eq!(card_hit(&l, &favorites, body, false), (Some(0), None));
+        assert_eq!(card_hit(&l, &favorites, &[], body, false), (Some(0), None));
         // The fat buttons.
-        assert_eq!(card_hit(&l, &favorites, center(l.back), false), (None, Some(CardAction::Back)));
-        assert_eq!(card_hit(&l, &favorites, center(l.new), false), (None, Some(CardAction::New)));
+        assert_eq!(card_hit(&l, &favorites, &[], center(l.back), false), (None, Some(CardAction::Back)));
+        assert_eq!(card_hit(&l, &favorites, &[], center(l.new), false), (None, Some(CardAction::New)));
         // Off-screen: nothing.
-        assert_eq!(card_hit(&l, &favorites, Vec2::new(10.0, 10.0), false), (None, None));
+        assert_eq!(card_hit(&l, &favorites, &[], Vec2::new(10.0, 10.0), false), (None, None));
         // The flat form.
-        assert_eq!(hit(&l, &favorites, center(c0.play)), Some(CardAction::Play(0)));
-        assert_eq!(hit(&l, &favorites, Vec2::new(10.0, 10.0)), None);
+        assert_eq!(hit(&l, &favorites, &[], center(c0.play)), Some(CardAction::Play(0)));
+        assert_eq!(hit(&l, &favorites, &[], Vec2::new(10.0, 10.0)), None);
     }
 
     #[test]
@@ -2090,12 +2238,12 @@ mod tests {
         let p = Vec2::new(550.0, 815.0);
         assert!(in_rect(p, c5.rename));
         assert!(in_rect(p, l.back));
-        assert_eq!(card_hit(&l, &favorites, p, false), (None, Some(CardAction::Back)));
+        assert_eq!(card_hit(&l, &favorites, &[], p, false), (None, Some(CardAction::Back)));
         // Card 5's delete button and New share (1070, 815) — New wins.
         let p = Vec2::new(1070.0, 815.0);
         assert!(in_rect(p, c5.delete));
         assert!(in_rect(p, l.new));
-        assert_eq!(card_hit(&l, &favorites, p, false), (None, Some(CardAction::New)));
+        assert_eq!(card_hit(&l, &favorites, &[], p, false), (None, Some(CardAction::New)));
         // Just above the fat buttons but past the list's bottom edge (778):
         // card 5's rect still covers y 800, yet the C# cannot reach it —
         // `GetElementAt` filters every child by `ContainsPoint` on the way down
@@ -2103,9 +2251,9 @@ mod tests {
         // own rect, so the list is skipped and the point falls through to
         // nothing. The draw agrees: `OverflowHidden` clips card 5 at 778
         // (`:222-237`).
-        assert_eq!(card_hit(&l, &favorites, Vec2::new(550.0, 800.0), false), (None, None));
+        assert_eq!(card_hit(&l, &favorites, &[], Vec2::new(550.0, 800.0), false), (None, None));
         // One pixel above the edge the same card is hit.
-        assert_eq!(card_hit(&l, &favorites, Vec2::new(550.0, 777.0), false), (Some(5), None));
+        assert_eq!(card_hit(&l, &favorites, &[], Vec2::new(550.0, 777.0), false), (Some(5), None));
     }
 
     #[test]
@@ -2119,11 +2267,11 @@ mod tests {
         assert_eq!(l.list[1] + l.list[3], 778.0);
         assert_eq!(card_layout(l.list, 6, false).card[1], 838.0, "the phantom row's top");
         assert!(!in_rect(Vec2::new(550.0, 860.0), l.back), "below Back too");
-        assert_eq!(card_hit(&l, &[false; 7], Vec2::new(550.0, 860.0), false), (None, None));
+        assert_eq!(card_hit(&l, &[false; 7], &[], Vec2::new(550.0, 860.0), false), (None, None));
         // Card 5 straddles the bottom (top 737 < 778) and stays hit — the
         // same rows the draw still paints.
         let favorites = [false; 6];
-        assert_eq!(card_hit(&l, &favorites, Vec2::new(550.0, 777.0), false), (Some(5), None));
+        assert_eq!(card_hit(&l, &favorites, &[], Vec2::new(550.0, 777.0), false), (Some(5), None));
     }
 
     #[test]
@@ -2136,16 +2284,103 @@ mod tests {
         assert_eq!(format_created(951_782_400), "29 February 2000");
         assert_eq!(format_created(1_793_404_800), "31 October 2026");
         // No time -> an empty panel text (the panel itself still draws).
-        assert_eq!(created_text(None), "");
+        assert_eq!(created_text(&save_list::WorldEntry::default(), false), "");
         // The draw-facing form reads the file's creation stamp (K5-8) — a
         // fresh file's date today, so pin the `d MMMM yyyy` shape (3 tokens).
         let dir = crate::test_world_helpers::test_scratch("worldsel-created");
         let file = dir.join("any.trwld");
         std::fs::write(&file, b"x").unwrap();
         assert!(creation_time(Some(&file)).is_some(), "the creation stamp reads");
-        let text = created_text(Some(&file));
+        let entry = save_list::WorldEntry {
+            path: Some(file.clone()),
+            ..save_list::WorldEntry::default()
+        };
+        let text = created_text(&entry, false);
         assert_eq!(text.split_whitespace().count(), 3, "{text}");
+        // The v23 header's CreationTime wins over the filesystem stamp
+        // (`WorldFile.cs:1250`): 2026-11-18T00:00:00Z.
+        let header_entry = save_list::WorldEntry {
+            creation_time: 0x48DF_4506_E391_C000u64 as i64,
+            path: Some(file),
+            ..save_list::WorldEntry::default()
+        };
+        assert_eq!(created_text(&header_entry, false), "18 November 2026");
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    #[test]
+    fn w5_non_english_created_text_uses_the_short_date() {
+        // `UIWorldListItem.cs:528`'s non-English arm: `ToShortDateString()`
+        // instead of `"d MMMM yyyy"`. 2026-12-06 under each shipped culture.
+        use tr_core::localization::GameCulture as C;
+        let secs = 1_796_515_200; // 2026-12-06T00:00:00Z
+        assert_eq!(format_created(secs), "6 December 2026");
+        assert_eq!(format_created_for(secs, C::German), "06.12.2026");
+        assert_eq!(format_created_for(secs, C::Russian), "06.12.2026");
+        assert_eq!(format_created_for(secs, C::French), "06/12/2026");
+        assert_eq!(format_created_for(secs, C::Spanish), "06/12/2026");
+        assert_eq!(format_created_for(secs, C::Portuguese), "06/12/2026");
+        assert_eq!(format_created_for(secs, C::Italian), "06/12/2026");
+        assert_eq!(format_created_for(secs, C::Polish), "06.12.2026");
+        assert_eq!(format_created_for(secs, C::Chinese), "2026/12/6");
+        assert_eq!(format_created_for(secs, C::ChineseTraditional), "2026/12/6");
+        assert_eq!(format_created_for(secs, C::Japanese), "2026/12/06");
+        assert_eq!(format_created_for(secs, C::Korean), "2026-12-06");
+    }
+
+    #[test]
+    fn w5_the_non_english_size_panel_is_40_px_wider() {
+        // `UIWorldListItem.cs:516-520`: `num3 = 150f; if (!English) num3 += 40f;`
+        // and the created panel starts `num3 + 5` later.
+        let en = card_layout([487.0, 232.0, 626.0, 96.0], 0, true);
+        let de = card_layout_for([487.0, 232.0, 626.0, 96.0], 0, true, true);
+        assert_eq!(en.size_panel, [668.0, 267.0, 150.0, 27.0]);
+        assert_eq!(en.created_panel, [823.0, 267.0, 284.0, 27.0]);
+        assert_eq!(de.size_panel, [668.0, 267.0, 190.0, 27.0]);
+        assert_eq!(de.created_panel, [863.0, 267.0, 244.0, 27.0]);
+        // The first three panels are unaffected.
+        assert_eq!(de.difficulty_panel, en.difficulty_panel);
+        assert_eq!(de.card, en.card);
+        assert_eq!(de.delete, en.delete);
+    }
+
+    #[test]
+    fn w5_the_header_swallows_the_strip_over_the_first_card() {
+        // `UIWorldSelect.cs:62-67` appends the header after the container;
+        // its 55.6 px box ends at y 235.6 and the list starts at 232, so the
+        // ~3.6 px overlap is dead in vanilla (no handler is subscribed).
+        let l = resolved_layout(SCREEN, 100.0, 3);
+        let p = Vec2::new(800.0, 234.0);
+        assert!(in_rect(p, l.header));
+        assert!(in_rect(p, card_layout(l.list, 0, false).card));
+        assert_eq!(card_hit(&l, &[false; 3], &[], p, true), (None, None));
+        assert_eq!(hit_element(&l, &[false; 3], &[], p), Some(select_hit::HEADER));
+        // One pixel below the header the card answers again.
+        let p = Vec2::new(800.0, 236.0);
+        assert_eq!(card_hit(&l, &[false; 3], &[], p, false), (Some(0), None));
+    }
+
+    #[test]
+    fn w5_the_mixed_seed_overlay_is_not_a_double_click_surface() {
+        // `UIWorldListItem.cs:83-93`: the 22x18 overlay is a child of the
+        // icon, so its double-click bubbles to the card but `PlayGame`'s
+        // `listeningElement == evt.Target` guard fails.
+        let l = resolved_layout(SCREEN, 100.0, 1);
+        let c = card_layout(l.list, 0, false);
+        let p = {
+            let r = overlay_rects(c.icon, false)[1];
+            Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)
+        };
+        assert_eq!(
+            card_hit(&l, &[false], &[true], p, true),
+            (Some(0), None),
+            "the overlay swallows the double-click"
+        );
+        // Without the overlay the same point is the card body.
+        assert_eq!(
+            card_hit(&l, &[false], &[false], p, true),
+            (Some(0), Some(CardAction::DoubleClickPlay(0)))
+        );
     }
 
     #[test]
@@ -2204,7 +2439,7 @@ mod tests {
             [1220.0, 1007.0, 22.0, 22.0]
         );
         assert_eq!(
-            card_hit(&l, &favorites, Vec2::new(1231.0, 1018.0), false),
+            card_hit(&l, &favorites, &[], Vec2::new(1231.0, 1018.0), false),
             (None, Some(CardAction::New))
         );
         let l = l.with_scroll(82.0, 8);
@@ -2213,7 +2448,7 @@ mod tests {
             [1220.0, 925.0, 22.0, 22.0]
         );
         assert_eq!(
-            card_hit(&l, &favorites, Vec2::new(1231.0, 936.0), false),
+            card_hit(&l, &favorites, &[], Vec2::new(1231.0, 936.0), false),
             (Some(7), Some(CardAction::Delete(7)))
         );
     }

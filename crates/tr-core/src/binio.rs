@@ -160,6 +160,16 @@ pub struct TrwldHeader {
     /// v22: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`); pre-v22
     /// false.
     pub defeated_moon_lord: bool,
+    /// v23: `WorldFileData.CreationTime` as `DateTime.ToBinary` ticks (the
+    /// `WorldFile.cs:1250` value), duplicated into the fixed prefix so the
+    /// listing can render the "Created:" panel without reading the tile body.
+    /// `0` when the header predates v23 (the loader's `File.GetCreationTime`
+    /// fallback, `WorldFile.cs:301-310`).
+    pub creation_time: i64,
+    /// v23: `WorldFileData.LastPlayed` as `DateTime.ToBinary` ticks (the
+    /// `WorldFile.cs:1251` / `:313` value). `0` pre-v23 (the loader's
+    /// `File.GetLastWriteTimeUtc` fallback, `:315-317`).
+    pub last_played: i64,
     /// The prefix parses and passes the plausibility guard.
     pub valid: bool,
 }
@@ -233,6 +243,24 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
             _ => return TrwldHeader { name, width, game_mode, valid: false, ..Default::default() },
         }
     }
+    // v23: the listing dates in the fixed prefix (the C# loader's
+    // `CreationTime`/`LastPlayed` reads, `WorldFile.cs:301-313`). A pre-v23
+    // header keeps the 0 sentinels and the listing falls back to the
+    // filesystem stamps (`:305-317`).
+    let (mut creation_time, mut last_played) = (0i64, 0i64);
+    if version >= 23 {
+        match (r.u64(), r.u64()) {
+            (Some(c), Some(p)) => {
+                creation_time = c as i64;
+                last_played = p as i64;
+            }
+            // A truncated identity block fails the header like every other
+            // prefix miss (the listing falls back to `FromInvalidWorld`).
+            _ => {
+                return TrwldHeader { name, width, game_mode, valid: false, ..Default::default() }
+            }
+        }
+    }
     TrwldHeader {
         name,
         width,
@@ -241,6 +269,8 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
         hard_mode,
         crimson,
         defeated_moon_lord,
+        creation_time,
+        last_played,
         valid: true,
     }
 }
@@ -520,6 +550,11 @@ mod tests {
             buf.extend_from_slice(&0u16.to_le_bytes());
             buf.extend_from_slice(&[0, 0, 0]);
         }
+        // v23's CreationTime/LastPlayed ToBinary longs (the listing dates).
+        if version >= 23 {
+            buf.extend_from_slice(&0u64.to_le_bytes());
+            buf.extend_from_slice(&0u64.to_le_bytes());
+        }
         buf
     }
 
@@ -573,6 +608,33 @@ mod tests {
         assert_eq!(h.seeds, 0);
         assert!(!h.hard_mode && !h.crimson && !h.defeated_moon_lord);
         assert!(h.valid);
+    }
+
+    #[test]
+    fn trwld_header_reads_the_v23_listing_dates() {
+        // v23 duplicates CreationTime/LastPlayed into the fixed prefix (the
+        // `WorldFile.cs:301-313` reads) so the listing needs no tile body.
+        let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
+        let played = created + 10_000_000; // +1 s of ticks
+        let mut data = trwld_header_bytes(23, "Dated", 6400, 1800);
+        let n = data.len();
+        data[n - 16..n - 8].copy_from_slice(&(created as u64).to_le_bytes());
+        data[n - 8..].copy_from_slice(&(played as u64).to_le_bytes());
+        let h = read_trwld_header(&data, 23);
+        assert_eq!(h.name.as_deref(), Some("Dated"));
+        assert_eq!(h.creation_time, created);
+        assert_eq!(h.last_played, played);
+        assert!(h.valid);
+        // A pre-v23 header reports the 0 sentinels (the fs fallback).
+        let old = trwld_header_bytes(22, "Old", 6400, 1800);
+        let h = read_trwld_header(&old, 23);
+        assert_eq!(h.creation_time, 0);
+        assert_eq!(h.last_played, 0);
+        assert!(h.valid);
+        // A v23 header truncated inside the date block is invalid.
+        let mut short = trwld_header_bytes(23, "Short", 6400, 1800);
+        short.truncate(short.len() - 4);
+        assert!(!read_trwld_header(&short, 23).valid);
     }
 
     #[test]

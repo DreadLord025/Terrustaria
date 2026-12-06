@@ -109,6 +109,14 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// listing only reads the fixed header prefix; the C# `.wld` writes them in
 /// `SaveWorldFlags` before the tiles, so a pre-v22 `.trwld` lists the
 /// defaults (all-false seeds, Classic evil, no hardmode/completion).
+/// v23 appends the two world dates the Select World card renders — the
+/// `WorldFileData.CreationTime` and `LastPlayed` `DateTime.ToBinary` longs
+/// (`WorldFile.cs:1250-1251`, load reads `:301-313`) — to the fixed prefix.
+/// They already ride the v18 identity block, but that block sits after the
+/// tile body; the listing only reads the 8 KiB prefix, so it could not see
+/// them and fell back to the filesystem stamps. The C# loader's own fallback
+/// is exactly `File.GetCreationTime` / `File.GetLastWriteTimeUtc`
+/// (`:305-317`), which the listing keeps for pre-v23 files.
 ///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
@@ -119,7 +127,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` —
 /// no writer or loader site in `WorldFile.cs`) reset on load by design, so
 /// the port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -312,9 +320,10 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v22) and rewrites it as an
-/// older `version` — removes the v22 listing flags (5 bytes, sitting right
-/// after the `GameMode` i32 at `24 + name_len + 8 + 4`) and the appended
+/// `.trwld` buffer written by the current writer (v23) and rewrites it as an
+/// older `version` — removes the v23 listing dates (16 bytes, right after the
+/// v22 flags), the v22 listing flags (5 bytes, sitting right after the
+/// `GameMode` i32 at `24 + name_len + 8 + 4`) and the appended
 /// 13-byte seller-flags tail when the target is below 22, removes the v19
 /// `GameMode` i32 when the target is below 19, then patches the version field.
 /// The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
@@ -323,6 +332,12 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
     let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+    // v23's CreationTime/LastPlayed pair sits right after the v22 listing
+    // flags. Peel it first so the v22/v19 drains below see their old offsets.
+    if current >= 23 && version < 23 {
+        let at = 24 + name_len + 8 + 4 + 5;
+        bytes.drain(at..at + 16);
+    }
     // v22's seed bitmask + hardmode/evil/Moon-Lord sit right after GameMode.
     if current >= 22 && version < 22 {
         let at = 24 + name_len + 8 + 4; // magic+version+seed(8)+nameLen(4)+name+size(8)+gameMode(4)
@@ -465,6 +480,13 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
         u8::from(world.crimson),
         u8::from(world.downed_moon_lord),
     ])?;
+    // v23: the listing dates (`WorldFileData.CreationTime`/`LastPlayed`,
+    // `WorldFile.cs:1250-1251`). The v18 identity block after the tiles still
+    // carries the same values; this fixed-prefix copy is what lets the Select
+    // World listing render "Created:" and sort by recency without reading the
+    // body (a pre-v23 file uses the C# fs fallbacks, `:305-317`).
+    w.write_all(&world.creation_time.to_le_bytes())?;
+    w.write_all(&world.last_played.to_le_bytes())?;
     w.write_all(&world.spawn_x.to_le_bytes())?;
     w.write_all(&world.spawn_y.to_le_bytes())?;
     w.write_all(&world.world_surface.to_le_bytes())?;
@@ -1067,6 +1089,12 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         world.hard_mode = r.u8()? != 0;
         world.crimson = r.u8()? != 0;
         world.downed_moon_lord = r.u8()? != 0;
+    }
+    // v23: the fixed-prefix listing dates; the v18 identity block below
+    // re-reads the same values (a pre-v23 file keeps the v18 copy there).
+    if version >= 23 {
+        world.creation_time = r.u64()? as i64;
+        world.last_played = r.u64()? as i64;
     }
     world.spawn_x = r.i32()?;
     world.spawn_y = r.i32()?;
@@ -3383,6 +3411,38 @@ mod tests {
         let (back, _) = parse(&buf).unwrap();
         assert_eq!(back.game_mode, 0, "a v18 file loads Classic (K5-1)");
         assert_eq!(back.name, "Diff", "the rest of the header still parses");
+    }
+
+    /// W5 worldselect: v23 duplicates `CreationTime`/`LastPlayed` into the
+    /// fixed prefix (`WorldFile.cs:1250-1251`), so the world-select listing
+    /// reads them from the 8 KiB header without the tile body. A pre-v23
+    /// payload keeps the 0 sentinels (the C# fs fallback, `:305-317`).
+    #[test]
+    fn w5_the_v23_prefix_carries_the_listing_dates() {
+        let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
+        let played = created + 10_000_000; // +1 s of ticks
+        let mut w = World::new("Dated".into(), 32, 32);
+        w.creation_time = created;
+        w.last_played = played;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let h = crate::binio::read_trwld_header(&buf, VERSION);
+        assert!(h.valid);
+        assert_eq!(h.creation_time, created);
+        assert_eq!(h.last_played, played);
+        // The full parse still reads the v18 identity block at its old offset.
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(back.creation_time, created);
+        assert_eq!(back.last_played, played);
+        // Downgrading below v23 restores the pre-v23 prefix shape.
+        let mut old = buf.clone();
+        downgrade(&mut old, 22);
+        let h = crate::binio::read_trwld_header(&old, VERSION);
+        assert!(h.valid);
+        assert_eq!((h.creation_time, h.last_played), (0, 0));
+        let (back, _) = parse(&old).unwrap();
+        assert_eq!(back.creation_time, created, "the v18 copy still parses");
+        assert_eq!(back.last_played, played);
     }
 
     /// f2 L1-6 — the `.trwld` v20 per-world Journey powers. The side section

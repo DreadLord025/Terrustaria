@@ -146,6 +146,18 @@ pub struct WorldEntry {
     pub crimson: bool,
     /// v22 header: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`).
     pub defeated_moon_lord: bool,
+    /// `WorldFileData.CreationTime` as `DateTime.ToBinary` ticks — the v23
+    /// fixed-prefix copy (`WorldFile.cs:1250`); `0` for a pre-v23 file, whose
+    /// card falls back to the filesystem creation stamp (`:305-310`, the
+    /// `created_text` helper). The "Created:" panel renders this value, not
+    /// the file's metadata (row 1 of `reviews/deep_ui_world.md`).
+    pub creation_time: i64,
+    /// `WorldFileData.LastPlayed` as `DateTime.ToBinary` ticks — the v23
+    /// header copy (`WorldFile.cs:1251`/`:313`); `0` for a pre-v23 file,
+    /// where `world_entry` substitutes `File.GetLastWriteTimeUtc`
+    /// (`:315-317`, `clock::file_mtime_binary`) so the recency sort still
+    /// matches the C# fallback.
+    pub last_played: i64,
     /// `UIWorldSelect.NewlyGeneratedWorld` (`UIWorldSelect.cs:168-175`) — the
     /// just-created world this session (in-memory, cleared on leaving the
     /// world select, `:150`). Not persisted.
@@ -221,6 +233,8 @@ pub fn list_worlds(
             hard_mode: false,
             crimson: false,
             defeated_moon_lord: false,
+            creation_time: 0,
+            last_played: 0,
             newly_generated: false,
             path: None,
         });
@@ -238,6 +252,17 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         .map(OsStr::to_string_lossy)
         .map(|s| s.into_owned())
         .unwrap_or_default();
+    // `WorldFile.cs:311-321`: v23+ reads `LastPlayed` from the header; an older
+    // (but valid) file uses `File.GetLastWriteTimeUtc`, exactly the C#'s
+    // pre-284 fallback. An invalid entry is `FromInvalidWorld`, whose
+    // `LastPlayed` stays `default` (0) — `:315-322`'s cloud/default arm.
+    let last_played = if header.last_played != 0 {
+        header.last_played
+    } else if header.valid {
+        tr_core::clock::file_mtime_binary(path).unwrap_or(0)
+    } else {
+        0
+    };
     WorldEntry {
         // A parsed name wins; otherwise the stem, like `FromInvalidWorld`'s
         // `GetFileName(path, includeExtension: false)` (`WorldFileData.cs:360`).
@@ -263,6 +288,8 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         hard_mode: header.hard_mode,
         crimson: header.crimson,
         defeated_moon_lord: header.defeated_moon_lord,
+        creation_time: header.creation_time,
+        last_played,
         newly_generated: false,
         path: Some(path.to_path_buf()),
     }
@@ -512,8 +539,10 @@ pub fn sort_players(players: &mut [PlayerEntry]) {
 /// .ThenByDescending(IsNewlyGenerated).ThenByDescending(x.IsFavorite)
 /// .ThenByDescending(HasWorldBeenPlayedByActivePlayer)
 /// .ThenByDescending(x.LastPlayed).ThenBy(x.Name).ThenBy(x.GetFileName())`.
-/// K5-10: the newly-generated key is live (`UIWorldSelect.cs:168-175`); the
-/// port still has no play times — the list order stands in for `LastPlayed`.
+/// K5-10: the newly-generated key is live (`UIWorldSelect.cs:168-175`).
+/// `LastPlayed` is live since the v23 header prefix carries the dates
+/// (`WorldFile.cs:1251`; a pre-v23 entry gets the C# `LastWriteTimeUtc`
+/// fallback from `world_entry`), so the chain matches the source exactly.
 /// The filename tie-break compares the path's file name (`FileData.GetFileName`,
 /// `FileData.cs:32-34`); `None` (a fake entry) sorts first, keeping the
 /// prepend order on ties.
@@ -524,6 +553,7 @@ pub fn sort_worlds(worlds: &mut [WorldEntry], active_is_creative: bool) {
             .then_with(|| b.newly_generated.cmp(&a.newly_generated))
             .then_with(|| b.is_favorite.cmp(&a.is_favorite))
             .then_with(|| b.has_been_played.cmp(&a.has_been_played))
+            .then_with(|| b.last_played.cmp(&a.last_played))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| file_name(&a.path).cmp(&file_name(&b.path)))
     });
@@ -701,6 +731,61 @@ mod tests {
         assert_eq!(beta.name, "Beta", "the stem stands in for the name");
         assert_eq!(beta.size_id, 3, "FromInvalidWorld's 1x1 size is Unknown");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn list_worlds_reads_the_v23_creation_and_last_played_dates() {
+        // W5 worldselect: the v23 fixed prefix duplicates the `WorldFileData`
+        // dates (`WorldFile.cs:1250-1251`), so the card's "Created:" text and
+        // the `LastPlayed` sort key come from the header, not the filesystem.
+        let dir = temp_dir("tr-savelist-dates");
+        let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
+        let played = created + 10_000_000; // +1 s of ticks
+        let mut world = World::new("Dated".into(), 64, 48);
+        world.creation_time = created;
+        world.last_played = played;
+        tr_core::save::save(
+            &dir.join("dated.trwld"),
+            &world,
+            &tr_core::save::WorldSide::default(),
+        )
+        .unwrap();
+        let worlds = list_worlds(&dir, 0, None);
+        let card = worlds.iter().find(|w| w.name == "Dated").expect("card");
+        assert!(card.valid);
+        assert_eq!(card.creation_time, created);
+        assert_eq!(card.last_played, played);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn w5_sort_worlds_orders_by_last_played_descending() {
+        // `UIWorldSelect.cs:158`: `.ThenByDescending(x => x.LastPlayed)`
+        // sits after the played key and before the name. Same name + same
+        // played flags exercises only the recency key.
+        let mut worlds = vec![
+            WorldEntry {
+                name: "Same".into(),
+                valid: true,
+                last_played: 10,
+                ..WorldEntry::default()
+            },
+            WorldEntry {
+                name: "Same".into(),
+                valid: true,
+                last_played: 30,
+                ..WorldEntry::default()
+            },
+            WorldEntry {
+                name: "Same".into(),
+                valid: true,
+                last_played: 20,
+                ..WorldEntry::default()
+            },
+        ];
+        sort_worlds(&mut worlds, false);
+        let stamps: Vec<i64> = worlds.iter().map(|w| w.last_played).collect();
+        assert_eq!(stamps, vec![30, 20, 10], "newest world first");
     }
 
     #[test]

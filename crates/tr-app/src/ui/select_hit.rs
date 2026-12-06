@@ -13,6 +13,12 @@
 pub const NEW: u32 = 1;
 /// The `Back` fat button (`:66-74`), appended just before New.
 pub const BACK: u32 = 2;
+/// The world screen's `UI.SelectWorld` header panel (`UIWorldSelect.cs:62-67`).
+/// It is appended after the list container and before Back/New, so the reverse
+/// walk lets it swallow a click in its rect (the ~3.6 px strip over the first
+/// card's top). It has no handler, so the click is dead. `UICharacterSelect`
+/// has the same panel but no world card reaches under it.
+pub const HEADER: u32 = 0;
 /// The first card id; card `i`'s body and its four buttons occupy
 /// `CARD_BASE + i*PARTS .. CARD_BASE + i*PARTS + PARTS`.
 pub const CARD_BASE: u32 = 3;
@@ -33,4 +39,14 @@ pub const PART_DELETE: u32 = 4;
 /// (the sort re-lists on a favourite toggle, and the ids follow the rows).
 pub const fn card_part(card: usize, part: u32) -> u32 {
     CARD_BASE + card as u32 * PARTS + part
+}
+
+/// The mixed-seed overlay's id for card `i` in a list of `cards` rows. The
+/// overlay is a child of the card icon (`UIWorldListItem.cs:83-93`), not a
+/// `UIWorldListItem` part, so its ids sit in a block after every card's
+/// `PARTS` range. A click on it bubbles to the card but is not the card panel
+/// itself, so `PlayGame`'s `listeningElement == evt.Target` double-click guard
+/// fails there (row 13 of `reviews/deep_ui_world.md`).
+pub const fn mixed_overlay(card: usize, cards: usize) -> u32 {
+    CARD_BASE + cards as u32 * PARTS + card as u32
 }
