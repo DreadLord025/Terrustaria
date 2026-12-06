@@ -139,6 +139,11 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             npc_spawn_period: app.town_spawn.npc_spawn_period,
             requests: &mut app.town_spawn_requests,
         };
+        // C1-2's growth-side queue: the SlowlyDies-in-water and oasis-530
+        // kills are `WorldGen.KillTile` default drops — collect their records
+        // and resolve them after the pass, on the same `UpdateWorldGen` stream
+        // the C# kill draws under.
+        let mut growth_kills: Vec<tr_core::edit::TileKill> = Vec::new();
         // The shell-pile arm's weather inputs: the live rain intensity and
         // the wind speed (`Main.maxRaining`/`Main.windSpeedCurrent`).
         tr_core::growth::update_world_ts(
@@ -152,6 +157,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             app.wind.speed_current,
             rng,
             Some(&mut walker),
+            Some(&mut growth_kills),
         );
         // `:71536-71540`: rate 0 returns BEFORE every loop — the port's
         // hardUpdateWorld surrogate picks ride the same gate (the C# calls
@@ -206,6 +212,10 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             app.local_id as u8,
             rng,
         );
+        // The growth tick's `KillTile` loot (`WorldGen.UpdateWorld`'s inline
+        // drops): resolve after the `&mut World` borrow releases, on the same
+        // `UpdateWorldGen` stream.
+        crate::world_sim::editing::resolve_growth_edit_kills(app, growth_kills);
     });
     app.growth_step.cap_backlog();
     // The relocation NO_HOBO notifications after the mutable pass (the borrow
@@ -637,6 +647,7 @@ mod tests {
                 twin.wind.speed_current,
                 &mut stream,
                 Some(&mut walker),
+                None,
             );
         }
         let sx = stream.next_range(10, twin.world.width - 10);

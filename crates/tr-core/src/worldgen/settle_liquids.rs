@@ -52,7 +52,7 @@
 //! worldgen has no loot side channel — the `square_tile_frame_gen`
 //! precedent), recorded in 12g.
 
-use crate::liquid::LiquidSystem;
+use crate::liquid::{GenDungeonContext, LiquidSystem};
 use crate::tile::{LiquidKind, Tile};
 use crate::world::World;
 
@@ -91,298 +91,40 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
         }
     }
 
-    // The per-pass instance — the C# statics' stand-in (module doc).
+    // The per-pass instance — the C# statics' stand-in (module doc). The C3-4
+    // dedupe: this driver now rides the union `LiquidSystem` engine end to
+    // end. `set_gen_settle_context` arms the STRICT `generatingWorld` flag,
+    // the remix band and the Terrain step's water/lava lines, so the union
+    // `SettleWaterAt` keeps BOTH generation re-types (the water-below-line
+    // -> lava and the dungeon wall -> water) the old local copy carried.
     let mut sys = LiquidSystem::new(world);
-    sys.set_generating(remix);
+    sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
+    sys.set_gen_shimmer_position(gv.shimmer_position);
+    // `GenVars.dungeonGenVars` on a classic world has one entry — the
+    // potential outer bounds the local copy used to test inline.
+    sys.set_gen_dungeon_context(Some(dungeon_context(world)));
 
     // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:16156`).
     sys.world_gen_tiles_ignore_water(true);
-    // `Liquid.QuickWater(3)` (`:16157`).
-    quick_water(world, gv, &mut sys, remix);
-    // `WorldGen.WaterCheck()` (`:16158`).
-    let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    sys.water_check(world, &mut _gen_rng);
+    // `Liquid.QuickWater(3)` (`:16157`) — the union engine's bottom-up sweep
+    // (the `ShimmerRemoveWater` arms are `generatingWorld`-gated inside and
+    // now read the armed context).
+    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+    sys.quick_water(world, &mut gen_rng, 3, -1);
+    // `WorldGen.LiquidInteractionsCleanup` (`:144-147`) — inside `QuickWater`,
+    // after the post-sweep shimmer arm; it stays driver-local (the union
+    // quick_water documents it as the gen driver's).
+    liquid_interactions_cleanup(world);
 
-    // --- the settle loop (`:16159-16204`) ----------------------------------
-    // 10 outer rounds; each round budgets `num3 * 5` `UpdateLiquid` calls
-    // (`num3` = the active+buffer count at the round head, re-raised whenever
-    // the live count exceeds it) and runs until `numLiquid == 0` or the
-    // budget breaks. `WaterCheck` re-registers between the rounds.
-    sys.set_quick_settle(true);
-    let mut num = 0;
-    let num2 = 10;
-    while num < num2 {
-        let mut num3 = sys.num_liquid_total() as i64;
-        num += 1;
-        let mut num5 = num3 * 5;
-        while sys.active_len() > 0 {
-            num5 -= 1;
-            if num5 < 0 {
-                // The `extraLiquid` round bump (`:16173-16176`) is the
-                // special-seed arm — classic breaks straight out.
-                break;
-            }
-            let live = sys.num_liquid_total() as i64;
-            if live > num3 {
-                num3 = live;
-            }
-            // The progress fractions (`:16179-16203`) drive the loading bar
-            // only — no tile effect, no draw.
-            let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-            sys.update(world, &mut _gen_rng);
-        }
-        let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-        sys.water_check(world, &mut _gen_rng);
-    }
+    // --- the settle loop (`WorldGen.cs:16158-16206`) -----------------------
+    // The union engine owns `WaterCheck` re-registration, `quickSettle` up,
+    // the 10 rounds with the `num3 * 5` budget, `ClearPendingLiquid` and the
+    // `quickSettle` down at the tail.
+    sys.gen_settle_loop(world, &mut gen_rng);
 
-    // --- the tail (`:16205-16208`) -----------------------------------------
-    sys.clear_pending_liquid();
-    sys.set_quick_settle(false);
     sys.world_gen_tiles_ignore_water(false);
     // `Main.tileSolid[484] = false` — the load-order poke the port's static
     // tables do not model (module doc / desert.rs precedent).
-}
-
-/// `Liquid.QuickWater(3)` (`Liquid.cs:104-148`): the bottom-up drop-and-fan
-/// pre-settle. `verbose = 3` drives the progress display only (`:126`);
-/// `minY`/`maxY` default to 3 / `maxTilesY - 3`. The generation arms call
-/// `ShimmerRemoveWater` before and after the sweep; the `noTraps` boulder
-/// arms are the special-seed lane's. The `LiquidInteractionsCleanup` tail
-/// (`:144-147`) runs for a generating non-skyblock world.
-pub(crate) fn quick_water(world: &mut World, gv: &GenVars, sys: &mut LiquidSystem, remix: bool) {
-    shimmer_remove_water(world, gv);
-    // `Main.tileSolid[379] = true` (`:114`) + `tilesIgnoreWater(true)` (`:115`).
-    sys.set_bubble_solid(true);
-    sys.tiles_ignore_water(true);
-    let min_y = 3;
-    let max_y = world.height - 3;
-    for num in (min_y..=max_y).rev() {
-        for i in 4..world.width - 4 {
-            if world.tile(i, num).is_some_and(|t| t.liquid != 0) {
-                settle_water_at(world, gv, sys, i, num, remix);
-            }
-        }
-    }
-    sys.tiles_ignore_water(false);
-    shimmer_remove_water(world, gv);
-    liquid_interactions_cleanup(world);
-}
-
-/// `WorldGen.ShimmerRemoveWater` (`WorldGen.cs:34823-34851`): inside the
-/// 150-radius circle around `GenVars.shimmerPosition`, every non-shimmer
-/// liquid is zeroed and every tombstone 162 deactivated. The position is
-/// d102's Shimmer-pass product — `None` (the C# `Vector2D.Zero` reset) makes
-/// the circle sit off-world, a no-op (module doc).
-pub(crate) fn shimmer_remove_water(world: &mut World, gv: &GenVars) {
-    let Some((sx, sy)) = gv.shimmer_position else {
-        return;
-    };
-    let num = 150;
-    for i in (sy - num)..=(sy + num / 2) {
-        for j in (sx - num)..=(sx + num) {
-            if j < 0 || i < 0 || j >= world.width || i >= world.height {
-                continue;
-            }
-            let dx = (j - sx).abs() as f64;
-            let dy = (i - sy).abs() as f64;
-            if (dx * dx + dy * dy).sqrt() < num as f64 {
-                let idx = world.index(j, i);
-                if world.tiles[idx].liquid_kind() != LiquidKind::Shimmer {
-                    world.tiles[idx].liquid = 0;
-                }
-                if world.tiles[idx].kind == 162 {
-                    world.tiles[idx].flags &= !crate::tile::FLAG_ACTIVE;
-                }
-            }
-        }
-    }
-}
-
-/// `Liquid.SettleWaterAt` (`Liquid.cs:150-289`): lift the origin cell's
-/// liquid, drop it through open air, fan it sideways into same-type
-/// partially-full cells, and land the remainder. The generation retype
-/// (`:178-192`) turns falling water to lava below the water line (the remix
-/// band variant) and back to water inside the dungeon walls.
-fn settle_water_at(
-    world: &mut World,
-    gv: &GenVars,
-    sys: &mut LiquidSystem,
-    ox: i32,
-    oy: i32,
-    remix: bool,
-) {
-    sys.tiles_ignore_water(true);
-    let origin = world.tile(ox, oy).copied().unwrap_or_default();
-    if origin.liquid == 0 || (origin.active() && origin.kind == 379) {
-        return;
-    }
-    let mut num = ox;
-    let mut num2 = oy;
-    let tile_at_xy_has_lava = origin.liquid_kind() == LiquidKind::Lava;
-    let flag = origin.liquid_kind() == LiquidKind::Honey;
-    let flag2 = origin.liquid_kind() == LiquidKind::Shimmer;
-    let mut num3 = origin.liquid as i32;
-    let mut b = kind_code(origin.liquid_kind());
-    let cell_idx = world.index(ox, oy);
-    world.tiles[cell_idx].liquid = 0;
-    let mut flag3 = true;
-    loop {
-        // --- the drop (`:169-177`) ----------------------------------------
-        let mut tile2 = at(world, num, num2 + 1);
-        let mut flag4 = false;
-        while num2 < world.height - 5
-            && tile2.liquid == 0
-            && !sys.tile_is_solid(&tile2)
-        {
-            num2 += 1;
-            flag4 = true;
-            flag3 = false;
-            tile2 = at(world, num, num2 + 1);
-        }
-        // --- the generation retype (`:178-192`) ---------------------------
-        if flag4 && !flag && !flag2 {
-            if remix {
-                b = if num2 > gv.lava_line
-                    && ((num2 as f64) < world.rock_layer - 80.0
-                        || num2 > world.height - 350)
-                    && !ocean_depths(num, num2, world.width, ocean_level(world))
-                {
-                    1
-                } else {
-                    0
-                };
-            } else if num2 > gv.water_line {
-                b = 1;
-            }
-            if in_any_potential_dungeon_bounds(world, num, num2)
-                && super::dungeon_features::is_dungeon_wall(origin.wall)
-            {
-                // W4-f25 g46 union fix (research/70 step 6): the C# `tile`
-                // reference binds at the ORIGIN (`Liquid.cs:152`) and the
-                // `:188` wall read is `tile.wall` — the ORIGIN cell's wall,
-                // not the landing cell's (the pre-fix copy read
-                // `world.tiles[index(num, num2)].wall`, a real deviation).
-                // The bounds test DOES read the landing (num, num2) — both
-                // arguments are the fan's current cell in the C#. This
-                // moves the gen output where origin/landing walls differ;
-                // the world-hash RE-DERIVE obligation covers it.
-                b = 0;
-            }
-        }
-        // --- the sideways fan (`:193-272`) --------------------------------
-        let mut num4 = -1i32;
-        let mut num5 = 0i32;
-        let mut num6 = -1i32;
-        let mut num7 = 0i32;
-        let mut flag5 = false;
-        let mut flag6 = false;
-        let mut flag7 = false;
-        loop {
-            let cx = num + num5 * num4;
-            if at(world, cx, num2).liquid == 0 {
-                num6 = num4;
-                num7 = num5;
-            }
-            if num4 == -1 && cx < 5 {
-                flag6 = true;
-            } else if num4 == 1 && cx > world.width - 5 {
-                flag5 = true;
-            }
-            tile2 = at(world, cx, num2 + 1);
-            if tile2.liquid != 0
-                && tile2.liquid != u8::MAX
-                && kind_code(tile2.liquid_kind()) == b
-            {
-                let mut num8 = 255 - tile2.liquid as i32;
-                if num8 > num3 {
-                    num8 = num3;
-                }
-                let j = world.index(cx, num2 + 1);
-                world.tiles[j].liquid += num8 as u8;
-                num3 -= num8;
-                if num3 == 0 {
-                    break;
-                }
-            }
-            if num2 < world.height - 5 && tile2.liquid == 0 && !sys.tile_is_solid(&tile2) {
-                flag7 = true;
-                break;
-            }
-            let tile3 = at(world, num + (num5 + 1) * num4, num2);
-            if (tile3.liquid != 0 && (!flag3 || num4 != 1)) || sys.tile_is_solid(&tile3) {
-                if num4 == 1 {
-                    flag5 = true;
-                } else {
-                    flag6 = true;
-                }
-            }
-            if flag6 && flag5 {
-                break;
-            }
-            if flag5 {
-                num4 = -1;
-                num5 += 1;
-            } else if flag6 {
-                if num4 == 1 {
-                    num5 += 1;
-                }
-                num4 = 1;
-            } else {
-                if num4 == 1 {
-                    num5 += 1;
-                }
-                num4 = -num4;
-            }
-        }
-        num += num7 * num6;
-        if num3 == 0 || !flag7 {
-            break;
-        }
-        num2 += 1;
-    }
-    // --- the landing (`:280-288`) ------------------------------------------
-    // The fan's 5-tile edge flags keep (num, num2) in-world by construction
-    // (the C# `Main.tile[,]` indexer never wraps); the guard is the port's
-    // bounds-safe stand-in for a degenerate sub-margin canvas.
-    if num >= 0 && num2 >= 0 && num < world.width && num2 < world.height {
-        let idx = world.index(num, num2);
-        world.tiles[idx].liquid = num3 as u8;
-        set_kind_code(&mut world.tiles[idx], b);
-        if world.tiles[idx].liquid > 0 {
-            attempt_to_move(world, sys, num, num2, tile_at_xy_has_lava, 1);
-            attempt_to_move(world, sys, num, num2, flag, 2);
-            attempt_to_move(world, sys, num, num2, flag2, 3);
-        }
-    }
-    sys.tiles_ignore_water(false);
-}
-
-/// The `AttemptToMoveLava`/`Honey`/`Shimmer` family (`Liquid.cs:291-433`):
-/// the three bodies are identical bar the kind flag and the check call —
-/// the first side/up/down neighbour holding a liquid whose kind-flag differs
-/// from the origin's runs the reaction check at the origin (when the origin
-/// held the kind) or at that neighbour.
-fn attempt_to_move(
-    world: &mut World,
-    sys: &mut LiquidSystem,
-    x: i32,
-    y: i32,
-    origin_had_kind: bool,
-    kind: u8,
-) {
-    for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
-        let t = at(world, nx, ny);
-        if t.liquid > 0 && (kind_code(t.liquid_kind()) == kind) != origin_had_kind {
-            if origin_had_kind {
-                let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-                sys.liquid_reaction_check(world, &mut _gen_rng, x, y, kind);
-            } else {
-                let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-                sys.liquid_reaction_check(world, &mut _gen_rng, nx, ny, kind);
-            }
-            return;
-        }
-    }
 }
 
 /// `WorldGen.LiquidInteractionsCleanup` (`WorldGen.cs:23672-23799`): every
@@ -467,49 +209,53 @@ pub(crate) fn liquid_interactions_cleanup(world: &mut World) {
     }
 }
 
-/// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2089-
-/// 2108`) over the port's single-dungeon world: the outer potential bounds
-/// `CreatePotentialDungeonBounds` computes (`:2067-2087`, the
-/// `DungeonCrawler.cs:109` call — 0.1 middle / 0.05 edges, the surface+10 /
-/// underworld−10 rows), the dungeon side fixed Right (M5-BIOME). The
-/// `DungeonBounds` setters clamp to 10..max−10 and `CalculateHitbox` bumps a
-/// degenerate extent (`DungeonBounds.cs:53-98`/`:310-322`).
-fn in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32) -> bool {
+/// `DungeonUtils.CreatePotentialDungeonBounds` (`DungeonUtils.cs:2067-2087`,
+/// the `DungeonCrawler.cs:109` call) over the port's single-dungeon world:
+/// 0.1 middle / 0.05 edge widths, the surface+10 / underworld−10 rows, the
+/// dungeon side fixed Right (M5-BIOME). The `DungeonBounds` setters clamp to
+/// `10..max−10` (`DungeonBounds.cs:53-98`) and `CalculateHitbox` bumps a
+/// degenerate extent (`:310-322`). Returns the half-open
+/// `(left, top, right, bottom)` the union `GenDungeonContext` consumes.
+fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
     let (w, h) = (world.width, world.height);
     let percent_on_top = (world.world_surface + 10.0) / h as f64;
     // `Main.UnderworldLayer` = maxTilesY − 200 (`Main.cs:2790`).
     let percent_on_bottom = (h - 200 - 10) as f64 / h as f64;
     let num = 0.1 / 2.0;
+    // The `DungeonBounds` setter clamp (`:53-98`): `Clamp(value, 10, max-10)`
+    // with the axis maximum (x uses maxTilesX, y uses maxTilesY).
+    let clamp_x = |v: i32| v.clamp(10, w - 10);
+    let clamp_y = |v: i32| v.clamp(10, h - 10);
     // leftDungeon = false (the port's dungeon sits Right).
-    let left = clamp_bound((w as f64 * (0.5 + num)) as i32, w);
-    let right = clamp_bound(w - (w as f64 * 0.05) as i32, w);
-    let top = clamp_bound((h as f64 * percent_on_top) as i32, h);
-    let bottom = clamp_bound((h as f64 * percent_on_bottom) as i32, h);
+    let left = clamp_x((w as f64 * (0.5 + num)) as i32);
+    let right = clamp_x(w - (w as f64 * 0.05) as i32);
+    let top = clamp_y((h as f64 * percent_on_top) as i32);
+    let bottom = clamp_y((h as f64 * percent_on_bottom) as i32);
     // CalculateHitbox's degenerate-extent bump.
     let right = if right <= left { left + 1 } else { right };
     let bottom = if bottom <= top { top + 1 } else { bottom };
-    x >= left && x < right && y >= top && y < bottom
+    (left, top, right, bottom)
 }
 
-/// The `DungeonBounds.Left/Right/Top/Bottom` setter clamp
-/// (`DungeonBounds.cs:53-98`): `MathHelper.Clamp(value, 10, max - 10)`.
-fn clamp_bound(v: i32, max: i32) -> i32 {
-    v.clamp(10, max - 10)
+/// The `GenVars.dungeonGenVars` carry: one outer potential-bounds entry per
+/// dungeon (a classic world has exactly one). No style-wall extensions on a
+/// classic world (`extra_dungeon_walls` empty).
+fn dungeon_context(world: &World) -> GenDungeonContext {
+    let (left, top, right, bottom) = potential_dungeon_bounds(world);
+    GenDungeonContext {
+        outer_bounds: vec![(left, top, right, bottom)],
+        extra_dungeon_walls: Vec::new(),
+    }
 }
 
-/// `WorldGen.oceanLevel` (`WorldGen.cs:4447`) — the retype arm's read.
-fn ocean_level(world: &World) -> f64 {
-    (world.world_surface + world.rock_layer) / 2.0 + 40.0
-}
-
-/// The C# `Main.tile[x, y]` indexer never returns null in-world; the fan's
-/// ±walk stays inside the 5-tile margins, so an out-of-world read degrades
-/// to the default (empty, non-solid) tile — the port's bounds-safe stand-in.
+/// The C# `Main.tile[x, y]` indexer never returns null in-world; an
+/// out-of-world read degrades to the default (empty, non-solid) tile.
 #[inline]
 fn at(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
+/// `Tile.liquidType()`'s 0..=3 code (the cleanup's neighbour comparison).
 #[inline]
 fn kind_code(k: LiquidKind) -> u8 {
     match k {

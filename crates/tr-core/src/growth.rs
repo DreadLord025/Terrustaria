@@ -643,7 +643,10 @@ pub(crate) fn grow_more_vines(world: &World, x: i32, y: i32) -> bool {
     let mut num5 = 0;
     for i in (x - lo_x)..=(x + lo_x) {
         for j in (y - lo_y)..=(y + hi_y) {
-            if world.tile(i, j).is_some_and(|t| t.active() && IS_VINE.contains(&t.kind)) {
+            // C# `TileID.Sets.IsVine[Main.tile[i, j].type]` (`:45605`) — the
+            // TYPE membership only; the active bit is not read (inactive
+            // vine-type cells still count toward the density budget).
+            if world.tile(i, j).is_some_and(|t| IS_VINE.contains(&t.kind)) {
                 num5 += 1;
                 if j > y && can_hit_line(world, x, y, i, j) {
                     let weight = if world.tile(i, j).is_some_and(|t| t.kind == 528) {
@@ -666,11 +669,18 @@ pub(crate) fn grow_more_vines(world: &World, x: i32, y: i32) -> bool {
 pub(crate) static VINE_ARM_CALLS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// `UpdateWorld_UndergroundTile`'s vine arms (`:73310-73470`): the jungle,
+/// `UpdateWorld_UndergroundTile`'s vine arms (`:73311-73499`): the jungle,
 /// mushroom, corrupt, crimson and ash families grow their vine one row below
 /// at the vanilla odds (the 1/5 jungle arm, the 70/7 odds for the rest,
 /// 7 when the tile is already the vine kind), behind the free-below gate, the
 /// 10-row look-up through the family grass and `GrowMoreVines`' density.
+///
+/// C2-4 — the C# gates are AND-chains, so the draw order is part of the
+/// behaviour: the 60/62 arm evaluates `Next(5)` and `GrowMoreVines` BEFORE
+/// the free-below read, while every other family evaluates `GrowMoreVines`
+/// first and the 70/7 odds only after the free-below gate. The free-below
+/// gate is `!active() && !anyLava()` — water does not block the vine and is
+/// kept on the write. The write copies paint/coating and re-frames.
 pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     // C2-2 witness: count the arm invocations per pick (test-only seam).
     #[cfg(test)]
@@ -682,37 +692,44 @@ pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut Unified
     if !active || bottom_slope {
         return;
     }
-    // The free-below gate: the cell below the source must be inactive and dry
-    // (the C#'s `!active() && !anyLava()` `:73313`).
-    let below_clear = world
-        .tile(i, j + 1)
-        .is_some_and(|t| !t.active() && t.liquid == 0);
-    if !below_clear {
-        return;
-    }
-    // `(grass, vine, odds, gate)` per family (`:73311-73499`).
-    let (grass, vine, odds, gated) = match kind {
-        60 | 62 => (60, 62, 5, true),
-        633 | 638 => (633, 638, 70, false),
-        70 | 528 => (70, 528, 70, false),
-        661 | 636 => (661, 636, 70, false),
-        662 | 205 => (662, 205, 70, false),
+    // `(grass, vine, gated)` per family (`:73311-73499`); `gated` marks the
+    // 60/62 arm whose `Next(5)` sits in the `&&` chain BEFORE GrowMoreVines.
+    let (grass, vine, gated) = match kind {
+        60 | 62 => (60, 62, true),
+        633 | 638 => (633, 638, false),
+        70 | 528 => (70, 528, false),
+        661 | 636 => (661, 636, false),
+        662 | 205 => (662, 205, false),
         _ => return,
     };
-    let odds = if kind == vine {
-        if gated {
-            odds
-        } else {
-            7
+    if gated {
+        // `:73311`: `(type==60||type==62) && genRand.Next(5)==0 && GrowMoreVines`
+        if rng.next_max(5) != 0 {
+            return;
         }
-    } else {
-        odds
-    };
-    if rng.next_max(odds) != 0 {
+        if !grow_more_vines(world, i, j) {
+            return;
+        }
+    } else if !grow_more_vines(world, i, j) {
+        // `:73343`/`:73383`/...: `(family) && GrowMoreVines` first.
         return;
     }
-    if !grow_more_vines(world, i, j) {
+    // `!tile[i, j+1].active() && !tile[i, j+1].anyLava()` (`:73313` etc.):
+    // lava only. Water does NOT block the vine (the C# keeps it untouched).
+    let below_ok = world.tile(i, j + 1).is_some_and(|t| {
+        !t.active()
+            && !(t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Lava)
+    });
+    if !below_ok {
         return;
+    }
+    if !gated {
+        // `:73352`/`:73392`/...: the per-family odds sit INSIDE the gate;
+        // 7 when the source is already the vine kind (638/528/636/205).
+        let odds = if kind == vine { 7 } else { 70 };
+        if rng.next_max(odds) != 0 {
+            return;
+        }
     }
     // The 10-row look-up: the family grass below (a bottom slope aborts).
     let mut flag = false;
@@ -732,10 +749,29 @@ pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut Unified
     if !flag {
         return;
     }
+    // `CopyPaintAndCoating(source)` copies the paint bits + the extras byte,
+    // NOT the source's slope (the port's packed `meta` carries slope in the
+    // low three bits; `set_paint` preserves the new tile's own).
+    let (src_paint, src_extras) = {
+        let si = world.index(i, j);
+        (world.tiles[si].paint(), world.extras_at(si))
+    };
     if let Some(t) = world.tile_mut(i, j + 1) {
         t.kind = vine;
-        t.flags = FLAG_ACTIVE;
-        t.liquid = 0;
+        t.flags |= FLAG_ACTIVE;
+    }
+    let di = world.index(i, j + 1);
+    if gated {
+        // `:73334-73335`: `SquareTileFrame` BEFORE `CopyPaintAndCoating`.
+        crate::edit::square_tile_frame_default(world, i, j + 1, rng);
+        world.tiles[di].set_paint(src_paint);
+        world.set_extras_at(di, src_extras);
+    } else {
+        // `:73373-73374` (and the 70/528, 661/636, 662/205 twins):
+        // `CopyPaintAndCoating` BEFORE `SquareTileFrame`.
+        world.tiles[di].set_paint(src_paint);
+        world.set_extras_at(di, src_extras);
+        crate::edit::square_tile_frame_default(world, i, j + 1, rng);
     }
     // W4-g83 contract §2: the port-only `frame_important[vine] = true` write
     // is DROPPED at wiring — no C# `Main.tileFrameImportant` write exists for
@@ -920,7 +956,9 @@ pub fn update_world_overground_tile(
     wind_speed: f32,
     rng: &mut UnifiedRandom,
 ) {
-    update_world_overground_tile_ts(world, x, y, day_time, raining, max_raining, wind_speed, rng, None)
+    update_world_overground_tile_ts(
+        world, x, y, day_time, raining, max_raining, wind_speed, rng, None, None,
+    )
 }
 
 /// [`update_world_overground_tile`] with the `TrySpawningTownNPC` walker seam
@@ -938,6 +976,11 @@ pub fn update_world_overground_tile_ts(
     wind_speed: f32,
     rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
+    // The growth-kill loot seam (C1-2's root): every growth-path `KillTile`
+    // returns a `TileKill`; the caller-owned queue lets the app resolve its
+    // drops on the `UpdateWorldGen` stream. `None` keeps the pure world walk
+    // (every tr-core test passes `None`).
+    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
 ) {
     // The clamped window (`:72032-72051`, fdedf9776:710-721): the C# clamps
     // the +/-1 box to the 10-tile margin BEFORE any arm.
@@ -1039,8 +1082,14 @@ pub fn update_world_overground_tile_ts(
         // `:72182-72214`: the liquid arm.
         if active_now {
             if crate::tiledata::SET_SLOWLY_DIES_IN_WATER.has(kind_now) {
-                // `:72186-72193`: the water-death kill.
-                let _ = crate::edit::kill_tile(world, x, y, false, rng);
+                // `:72186-72193`: the water-death `WorldGen.KillTile(i, j)`
+                // (default `noItem = false`) — the record must reach the
+                // caller's queue or the drop is lost (the C1-2 loot seam).
+                if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+                    if let Some(q) = kills.as_deref_mut() {
+                        q.push(kill);
+                    }
+                }
             } else if kind_now == 60 {
                 // `:72194-72197`: `UpdateWorld_GrassGrowth(underground: false)`.
                 overworld::overworld_jungle_growth(
@@ -1152,8 +1201,14 @@ pub fn update_world_overground_tile_ts(
             }
         } else if kind_now == 530 {
             // `:72289-72298`: the oasis plant kills itself on a failed check.
+            // C# `WorldGen.KillTile(i, j)` (default `noItem = false`) — the
+            // record rides the caller's queue (the C1-2 loot seam).
             if !oasis_plant_water_check(world, x, y, true) {
-                let _ = crate::edit::kill_tile_legacy(world, x, y, false);
+                if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+                    if let Some(q) = kills.as_deref_mut() {
+                        q.push(kill);
+                    }
+                }
             }
         } else if matches!(kind_now, 147 | 161 | 163 | 164 | 200) {
             // `:72300-72335`: the tight ice/snow plants.
@@ -1353,7 +1408,7 @@ pub fn update_world(
 ) -> u32 {
     update_world_ts(
         world, day_rate, raining, freeze_time, allowed_to_spread, day_time,
-        max_raining, wind_speed, rng, None,
+        max_raining, wind_speed, rng, None, None,
     )
 }
 
@@ -1372,6 +1427,7 @@ pub fn update_world_ts(
     wind_speed: f32,
     rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
+    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
 ) -> u32 {
     let rate = world_update_rate(day_rate, freeze_time);
     if rate == 0 {
@@ -1415,6 +1471,7 @@ pub fn update_world_ts(
             wind_speed,
             rng,
             ts.as_deref_mut(),
+            kills.as_deref_mut(),
         );
         picks += 1;
     }
@@ -2938,6 +2995,141 @@ pub(super) mod tests {
         );
     }
 
+    /// C2-4(a)/(b) (`WorldGen.cs:73311-73313`): the free-below gate is
+    /// `!active() && !anyLava()`. Water below does NOT refuse the vine and is
+    /// KEPT on the write (the old port required `liquid == 0` and zeroed it).
+    #[test]
+    fn c2_4_the_vine_arm_permits_water_below_and_keeps_it() {
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 100, 200, 60, 0);
+        let si = base.index(100, 200);
+        base.tiles[si].set_paint(7);
+        let bi = base.index(100, 201);
+        base.tiles[bi].liquid = 200;
+        let mut grew = false;
+        for seed in 0..20_000u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_vine_arm(&mut w, 100, 200, &mut rng);
+            let below = w.tile(100, 201).copied().unwrap();
+            if below.active() && below.kind == 62 {
+                assert_eq!(below.liquid, 200, "the water is kept (C# writes type/active only)");
+                assert_eq!(below.paint(), 7, "CopyPaintAndCoating from the source cell");
+                grew = true;
+                break;
+            }
+        }
+        assert!(grew, "the 60 -> 62 arm grew into the water");
+    }
+
+    /// C2-4(a) (`WorldGen.cs:73311`): the 60/62 arm's `Next(5)` is evaluated
+    /// BEFORE the free-below gate, so a blocked-below pick has already spent
+    /// the odds draw. The old port checked `below` first and spent nothing.
+    #[test]
+    fn c2_4_the_60_arm_spends_the_odds_before_the_below_gate() {
+        let mut w = world();
+        put(&mut w, 100, 200, 60, 0);
+        put(&mut w, 100, 201, 1, 0); // a solid below blocks the write
+        let mut chosen = None;
+        for seed in 0..20_000u64 {
+            let mut probe = UnifiedRandom::new(seed as i32);
+            if probe.next_max(5) == 0 {
+                chosen = Some((seed, probe.next()));
+                break;
+            }
+        }
+        let (seed, expected_next) = chosen.expect("a seed with Next(5) == 0 exists");
+        let mut rng = UnifiedRandom::new(seed as i32);
+        grow_vine_arm(&mut w, 100, 200, &mut rng);
+        // Exactly the `Next(5)` was spent; the next value is the one the probe
+        // sees after its own `Next(5)`.
+        assert_eq!(rng.next(), expected_next, "the odds draw precedes the below gate");
+        assert!(
+            w.tile(100, 201).is_some_and(|t| t.kind == 1),
+            "the blocked cell is untouched"
+        );
+    }
+
+    /// C2-4(d) (`WorldGen.cs:45605`): `GrowMoreVines` counts
+    /// `TileID.Sets.IsVine[type]` — the active bit is not consulted.
+    #[test]
+    fn c2_4_grow_more_vines_counts_inactive_vine_types() {
+        let mut w = world();
+        // A 60 source (budget 60) and 61 INACTIVE vine-type cells in its box.
+        put(&mut w, 2000, 200, 60, 0);
+        let mut placed = 0;
+        for x in 1996..=2004 {
+            for y in 194..=210 {
+                if placed == 61 {
+                    break;
+                }
+                if (x, y) == (2000, 200) {
+                    continue;
+                }
+                let idx = w.index(x, y);
+                w.tiles[idx] = crate::tile::Tile {
+                    kind: 62,
+                    ..Default::default()
+                };
+                placed += 1;
+            }
+        }
+        assert_eq!(placed, 61);
+        assert!(
+            !grow_more_vines(&w, 2000, 200),
+            "61 inactive vine cells exceed the 60 budget"
+        );
+    }
+
+    /// The underground 147 twin (`WorldGen.cs:73662-73696`): the five tight
+    /// ice/snow plant kinds place `PlaceTight(i, j+1)` at `Next(10)`.
+    #[test]
+    fn c2_5_the_underground_147_twin_places_the_tight_plant() {
+        let mut base = world();
+        base.world_surface = 100.0;
+        put(&mut base, 500, 200, 147, 0);
+        let mut tight = false;
+        for seed in 0..20_000u64 {
+            let mut w = base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            update_world_underground_tile(&mut w, 500, 200, 3, true, true, false, &mut rng);
+            if w.tile(500, 201)
+                .is_some_and(|t| t.active() && t.kind == 165)
+            {
+                tight = true;
+                break;
+            }
+        }
+        assert!(tight, "the underground 147 arm placed a tight stalactite");
+    }
+
+    /// C1-2's growth half (`WorldGen.cs:72188`/`:72293`): the SlowlyDies and
+    /// oasis-530 `KillTile` calls return loot records the caller must resolve.
+    #[test]
+    fn c1_2_the_growth_kills_queue_their_loot() {
+        // SlowlyDies: a kind-3 grass submerged deeper than 32 units.
+        let mut w = world();
+        put(&mut w, 100, 200, 3, 0);
+        let i = w.index(100, 200);
+        w.tiles[i].liquid = 33;
+        let mut kills = Vec::new();
+        let mut rng = UnifiedRandom::new(3);
+        update_world_overground_tile_ts(
+            &mut w, 100, 200, true, false, 0.0, 0.0, &mut rng, None, Some(&mut kills),
+        );
+        assert!(!kills.is_empty(), "the SlowlyDies kill queued its record");
+
+        // The oasis 530 fails its boosted water check on a dry cell.
+        let mut w = world();
+        put(&mut w, 500, 200, 530, 0);
+        let mut kills = Vec::new();
+        let mut rng = UnifiedRandom::new(3);
+        update_world_overground_tile_ts(
+            &mut w, 500, 200, true, false, 0.0, 0.0, &mut rng, None, Some(&mut kills),
+        );
+        assert!(!kills.is_empty(), "the 530 kill queued its record");
+    }
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile` (`WorldGen.cs:73214-73614`): the
@@ -3173,6 +3365,34 @@ fn underground_nactive_arms(
     // 69 is disjoint from every earlier arm's kind set and the fn self-gates
     // on `kind == 69`. Same caller stream (UpdateWorldGen).
     crate::vine_growth::grow_underground_jungle_thorn(world, i, j, rng);
+    // The tight ice/snow plants (`:73662-73696`) — the UNDERGROUND twin of
+    // the overground 147 arm (`:72300-72335`). C# quote:
+    // `else if (type == 147 || 161 || 163 || 164 || 200) { if (Main.rand.Next(10)
+    // == 0 && !tile[i,j+1].active() && !tile[i,j+2].active()) { count 165 over
+    // i-3..i+3 × j..j+3; if (num29 < 2) { PlaceTight(i, j+1); SquareTileFrame(i, j+1); } } }`.
+    // The C# `else if` chain means no earlier family kind reaches it (the
+    // kinds are disjoint from every preceding arm); a flat guard is exact.
+    if matches!(kind, 147 | 161 | 163 | 164 | 200)
+        && rng.next_max(10) == 0
+        && !world.tile(i, j + 1).is_some_and(|t| t.active())
+        && !world.tile(i, j + 2).is_some_and(|t| t.active())
+    {
+        let mut num15 = 0;
+        for x in (i - 3)..(i + 4) {
+            for row in [j, j + 1, j + 2, j + 3] {
+                if world
+                    .tile(x, row)
+                    .is_some_and(|t| t.active() && t.kind == 165)
+                {
+                    num15 += 1;
+                }
+            }
+        }
+        if num15 < 2 {
+            crate::worldgen::place_tight(world, rng, i, j + 1, false);
+            crate::edit::square_tile_frame_default(world, i, j + 1, rng);
+        }
+    }
     // The underground sapling arms (`:73756-73780`): the 20/590/595/615
     // saplings at `Next(5)`, `AttemptToGrowTreeFromSapling(underground:
     // true)` — the gem sapling 590's runtime growth the port lacked

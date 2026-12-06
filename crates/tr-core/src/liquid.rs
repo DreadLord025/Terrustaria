@@ -2097,8 +2097,14 @@ impl LiquidSystem {
                     break;
                 }
                 let next = world.tile(x + (step + 1) * dir, y).copied().unwrap_or_default();
+                // `tile3.nactive() && Main.tileSolid[...] && !solidTop[...]`
+                // (`Liquid.cs:236`): `nactive` = active AND not actuated —
+                // a deactivated solid does not stop the fan.
                 if (next.liquid != 0 && (!first_drop || dir != 1))
-                    || (next.active() && self.kind_solid(next.kind) && !td::TILE_SOLID_TOP.has(next.kind))
+                    || (next.active()
+                        && !next.inactive()
+                        && self.kind_solid(next.kind)
+                        && !td::TILE_SOLID_TOP.has(next.kind))
                 {
                     if dir == 1 {
                         hit_right = true;
