@@ -3421,7 +3421,15 @@ fn step_gem_caves(
         return;
     }
     let mut rng = streams.pass_rng();
-    spider_gem_moss::pass_gem_caves(world, &mut rng, world.rock_layer, world.world_surface);
+    spider_gem_moss::pass_gem_caves(
+        world,
+        &mut rng,
+        world.rock_layer,
+        world.world_surface,
+        opts.flags.contains(crate::seeds::SeedFlags::REMIX),
+        opts.flags
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
+    );
 }
 
 /// `Moss` (`WorldGen.cs:17472`) — the neon-moss biomes, the moss caves and
@@ -4390,13 +4398,15 @@ fn step_living_trees(
     _pass_config: &ConfigSection,
 ) {
     let map = gv.map();
+    let mut rng = streams.pass_rng();
     living_trees::plant_living_trees(
         world,
-        &mut streams.pass_rng(),
+        &mut rng,
         &map.heights,
         map.left_beach_end,
         map.right_beach_start,
         (map.desert_start, map.desert_end),
+        streams.chest_stock.as_deref_mut(),
     );
 }
 

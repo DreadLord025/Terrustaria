@@ -18,8 +18,6 @@
 //! their fixed names/variation indices verbatim.
 //!
 //! Deviations (ANALYSIS "Starter NPCs (W4-d105)"):
-//! - `Main.vampireSeed` has no port flag (the vampire seed is not in
-//!   `SeedFlags`), so the `:19836-19843` arm never fires.
 //! - The `BirthdayParty.CelebratingNPCs` list (`:19728+`) is runtime party
 //!   state, not world state — the anniversary spawns land, the party does
 //!   not start at generation.
@@ -133,6 +131,7 @@ pub(crate) fn pass_starter_npcs(
     let flags = opts.flags;
     let micro = opts.micro_flags;
     let infected = micro.contains(MicroSeedFlags::WORLD_IS_INFECTED);
+    let vampire = micro.contains(MicroSeedFlags::VAMPIRISM);
     let remix = flags.contains(SeedFlags::REMIX);
     let bees = flags.contains(SeedFlags::NOT_THE_BEES);
     let starve = flags.contains(SeedFlags::DONT_STARVE);
@@ -315,6 +314,23 @@ pub(crate) fn pass_starter_npcs(
                 direction: 1,
                 given_name_key: "",
                 variation: 1,
+                name_roll,
+            },
+        );
+    } else if vampire {
+        // `:19836-19843` — the Beastiary Girl (633) at the spawn point.
+        let name_roll = name_draw(rng);
+        push(
+            world,
+            StarterNpc {
+                kind: 633,
+                x: (spawn_x * 16) as f32,
+                y: (spawn_y * 16) as f32,
+                home_x: spawn_x,
+                home_y: spawn_y,
+                direction: 1,
+                given_name_key: "",
+                variation: -1,
                 name_roll,
             },
         );

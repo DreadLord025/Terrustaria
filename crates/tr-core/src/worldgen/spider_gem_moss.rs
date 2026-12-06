@@ -1642,7 +1642,9 @@ pub(crate) fn pass_gem_caves(
     world: &mut World,
     rng: &mut Rng,
     rock_layer: f64,
-    _world_surface: f64,
+    world_surface: f64,
+    remix: bool,
+    tenth_anniversary: bool,
 ) -> u32 {
     let mut placed = 0u32;
     // Sub-vanilla valve: `Next(rockLayer + 30, maxTilesY - 230)` throws on
@@ -1651,11 +1653,25 @@ pub(crate) fn pass_gem_caves(
     if world.height - 230 <= rock_layer as i32 + 30 {
         return 0;
     }
-    let attempts = (world.width as f64 * 0.003) as i32;
+    // Remix redraws y in `surface+30..rock-30`; skip a collapsed band before
+    // any draw (the C# `Next` would throw).
+    if remix && rock_layer as i32 - 30 <= world_surface as i32 + 30 {
+        return 0;
+    }
+    let mut attempts = (world.width as f64 * 0.003) as i32;
+    // `:17436-17439`: tenth-anniversary ×1.5.
+    if tenth_anniversary {
+        attempts = (world.width as f64 * 0.003 * 1.5) as i32;
+    }
     for _ in 0..attempts {
         let mut tries = 0i32;
         let mut x = rng.range(200, world.width - 200);
         let mut y = rng.range(rock_layer as i32 + 30, world.height - 230);
+        // `:17440-17443`: remix redraws y in the surface..rock band (an
+        // extra draw on the initial row and on every retry).
+        if remix {
+            y = rng.range(world_surface as i32 + 30, rock_layer as i32 - 30);
+        }
         let mut c = count_tiles(world, x, y, false, 300);
         while (c.tiles >= 300
             || c.tiles < 50
@@ -1667,6 +1683,9 @@ pub(crate) fn pass_gem_caves(
             tries += 1;
             x = rng.range(200, world.width - 200);
             y = rng.range(rock_layer as i32 + 30, world.height - 230);
+            if remix {
+                y = rng.range(world_surface as i32 + 30, rock_layer as i32 - 30);
+            }
             c = count_tiles(world, x, y, false, 300);
         }
         if tries < 1000 {
@@ -2378,7 +2397,7 @@ mod tests {
         let mut rng = Rng(0x5A5A);
         let rock = w.rock_layer;
         let surface = w.world_surface;
-        let placed = pass_gem_caves(&mut w, &mut rng, rock, surface);
+        let placed = pass_gem_caves(&mut w, &mut rng, rock, surface, false, false);
         // The pocket is tiny for the `50..300` gate, so a 0 count is a
         // legitimate outcome; the walls must not appear without a cave.
         let gem_walls = w

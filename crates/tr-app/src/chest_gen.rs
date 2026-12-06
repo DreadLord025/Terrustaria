@@ -34,10 +34,10 @@
 //! Out of scope here (documented in the ROADMAP row): the seed-flavour rows
 //! (vampire/errorWorld/rainbow/tenthAnniversary, `SecretSeed`/`Main`
 //! statics the port does not generate), the remix/tenth-anniversary/FTW
-//! variants of the ported arms. The residual ORDER deviation: the family
-//! mains (desert/ice/hell) roll AFTER the band rows in the port (the C#
-//! assigns them before the band dispatch) — the draw sequence within each
-//! group is verbatim, the interleave is the documented S1-A-4 stand-in.
+//! variants of the ported arms. A7-20: the family mains
+//! (desert/ice/hell/style-15) are now picked and prefixed BEFORE the band
+//! rows, exactly as the C# assigns `num10` before the band dispatch; the
+//! visible slot-0 insertion still happens after the band rows.
 
 use crate::chest::WorldChest;
 use crate::item::{EMPTY_SLOT, ItemSlot};
@@ -374,10 +374,9 @@ fn stock_band(
     let mut out: Vec<Row> = Vec::with_capacity(16);
     // Row 0: the special slot/weapon (`flag*` extras follow the main item).
     // W4-c33 census: every band's weapon roll sits in the C#'s `num10 == 0`
-    // ELSE branch (`:36275`/`:36580`/`:36879`/`:37191`) — ANY caller-preset
-    // main (the water/jungle/sky/pyramid/web sites) skips it. The family-
-    // rolled mains (desert/ice/hell) keep the port's documented band-first
-    // order (the residual deviation, ADDENDUM 120 §8).
+    // ELSE branch (`:36275`/`:36580`/`:36879`/`:37191`) — ANY `num10 > 0`
+    // main (the preset sites AND the pre-rolled desert/ice/hell family,
+    // A7-20) skips it.
     match band {
         Band::Surface => {
             // `:36222` flag23 arm: the special item or the surface weapon.
@@ -1052,11 +1051,12 @@ fn gold_bar(tiers: &tr_core::ores::SavedOreTiers) -> u16 {
 }
 
 /// One anchored chest's stock decided by its surroundings: the depth band
-/// rows first (the port's documented band-first interleave), then the
-/// fixed special slot (`GetDungeonLootAndChestStyle`'s dungeon cycle, the
-/// `GetNextJungleChestItem` cycle, `Pyramid`'s Pharaoh roll, the
-/// `flag3`/`flag2`/`flag8`/`IslandHouse` main tables, the 939 override),
-/// then the family extras. Every slot-0 main prefixes.
+/// rows first, then the fixed special slot (`GetDungeonLootAndChestStyle`'s
+/// dungeon cycle, the `GetNextJungleChestItem` cycle, `Pyramid`'s Pharaoh
+/// roll, the `IslandHouse` main table, the 939 override). A7-20: the family
+/// main (desert/ice/hell/style-15) is drawn and prefixed before the band
+/// rows, then inserted at slot 0 after them. Then the family extras. Every
+/// slot-0 main prefixes.
 fn stock_chest(
     ev: &tr_core::worldgen::chest_stock::ChestSiteEvent,
     dungeon: &mut DungeonCycle,
@@ -1119,14 +1119,33 @@ fn stock_chest(
     // let a preset-main chest inside a dungeon/ice/desert probe roll the
     // weapon ladder AND overwrite its main with a family roll).
     let preset_main = ev.main_item != 0;
-    // The family arms below SET `num10` before the band in the C# (A7-20's
-    // documented band-first stand-in). Predict that outcome (no RNG) so the
-    // band takes the `num10 > 0` arm: no phantom weapon row, and the
+    // The family arms SET `num10` before the band in the C#. A7-20: pick
+    // that main (and its prefix) before `stock_band`, and pass `has_main`
+    // so the band takes the `num10 > 0` arm: no phantom weapon row, and the
     // living-tree/flag5/flag12 extras fire (A7-5).
     let family_main = ev.main_item == 0
         && !(ctx.dungeon && chest_style != 0)
         && (ctx.desert || ctx.ice || (ev.hell && band != Band::Surface) || chest_style == 15);
     let has_main = preset_main || family_main;
+    // A7-20: the C# resolves the family main (`num10` for desert/ice/hell/
+    // style-15) BEFORE the band loot rows (`:36023-36125` vs `:36218`);
+    // pick it and roll its prefix here so both the main choice and the
+    // prefix consume the stream in the C# order. The row is inserted after
+    // the band so the visible slot-0 order is unchanged.
+    let mut family_row: Option<Row> = None;
+    if !preset_main && family_main {
+        let mut row = if ctx.desert {
+            Row::plain(desert_chest_main(rng, deep_desert_chest(ev.height, y)))
+        } else if ctx.ice {
+            Row::plain(ice_chest_main(rng))
+        } else if ev.hell {
+            Row::plain(next_hell_chest(hell_chest, hell_counter))
+        } else {
+            Row::plain(UNDERWATER_ITEM)
+        };
+        roll_prefix_on(rng, &mut row);
+        family_row = Some(row);
+    }
     let mut rows = stock_band(
         band,
         &ctx,
@@ -1196,39 +1215,10 @@ fn stock_chest(
         let mut row = Row::plain(ev.main_item);
         roll_prefix_on(rng, &mut row);
         rows.insert(0, row);
-    } else if ctx.desert {
-        // `flag3`'s underground-desert arm (`:36023-36047`): the shallow
-        // four or the deep three by `flag20`'s hive-depth test. The main
-        // prefixes like every `num10 > 0` slot-0 write.
-        let deep = deep_desert_chest(ev.height, y);
-        let mut row = Row::plain(desert_chest_main(rng, deep));
-        roll_prefix_on(rng, &mut row);
-        rows.insert(0, row);
-    } else if ctx.ice {
-        // `flag2`'s main arm (`:36064-36088`): the seven-item table with the
-        // 1/20 Extractinator override, then the natural prefix (the C#
-        // slot-0 write prefixes on every arm, `:36232`/`:36513`).
-        // W4-c33d keep-one: HEAD's `ctx.sky && main != 0` arm dropped —
-        // the generic `ev.main_item != 0` arm above already inserts the
-        // sky-house cycle's main WITH the prefix, and the CreativeWings
-        // 4978 1/40 rider rides `stock_band`'s flag12 gate (`:36526`).
-        let mut row = Row::plain(ice_chest_main(rng));
-        roll_prefix_on(rng, &mut row);
-        rows.insert(0, row);
-    } else if ev.hell {
-        // `flag8`'s main arm (`:36115-36118`): the world-shuffled
-        // `GenVars.hellChestItem` table, the `GenVars.hellChest` counter
-        // advancing after the place (`:36210-36217`), then the prefix.
-        let mut row = Row::plain(next_hell_chest(hell_chest, hell_counter));
-        roll_prefix_on(rng, &mut row);
-        rows.insert(0, row);
-    } else if chest_style == 15 {
-        // The 939 override (`:36197-36200`): `(num10 == 939 || (kind 21 &&
-        // num9 == 15) || (kind 467 && num9 == 2)) && num10 == 0` — the
-        // spider-cave web chests' style-15 arm (W4-c33 census: the old
-        // ctx.water gate invented a water-probe family the C# lacks).
-        let mut row = Row::plain(UNDERWATER_ITEM);
-        roll_prefix_on(rng, &mut row);
+    } else if let Some(row) = family_row.take() {
+        // A7-20: the desert/ice/hell/style-15 family main, already rolled
+        // and prefixed before the band rows (above). Its slot-0 write lands
+        // here so the visible row order is unchanged.
         rows.insert(0, row);
     }
     // The fixed rows' family extras (`AddBuriedChest`'s two `num10 > 0`
@@ -1237,9 +1227,8 @@ fn stock_chest(
     // anniversary's flag11 rows park with M5-SEED-1. W4-c33d: BOTH arms
     // sit inside the C#'s `num10 > 0` blocks — a natural style-0 chest
     // (the flag/flag6 surface arm, the scatter's deep chests) rolls NO
-    // family extras; the `preset_main` gate makes that exact (the
-    // family-rolled mains — desert/ice/hell — keep the port's documented
-    // band-first order, ADDENDUM 120 §8).
+    // family extras; the `has_main` gate makes that exact (the pre-rolled
+    // desert/ice/hell family counts too, A7-20).
     if band == Band::Surface {
         if has_main && ctx.living_tree {
             // `flag6` `:36245-36266`.
@@ -1274,12 +1263,12 @@ fn stock_chest(
         // W4-c33d: the C# block is `num10 > 0` — the family dispatch
         // (`:36023-36125`) SETS num10 for the desert/ice/hell families
         // before the band runs, so their extras fire even with no caller
-        // main; the port rolls those mains after the band (the documented
-        // band-first order, ADDENDUM 120 §8), so the family probes below
-        // stand in for the num10 gate. A family-less natural chest enters
-        // no inner arm (the probes are the gate); a preset-main chest
-        // (water/sky/pyramid) enters exactly the arms whose probes read
-        // true, as the C# admits it through `num10 > 0`.
+        // main. A7-20: the family main is now drawn before the band, so the
+        // family probes below stand in for the num10 gate exactly. A
+        // family-less natural chest enters no inner arm (the probes are the
+        // gate); a preset-main chest (water/sky/pyramid) enters exactly the
+        // arms whose probes read true, as the C# admits it through
+        // `num10 > 0`.
         if ctx.ice {
             // `flag2` `:36809-36813`.
             if next(rng, 5) == 0 {
@@ -1335,8 +1324,10 @@ fn stock_chest(
     if chest_kind == 21 && chest_style == 13 && next(rng, 2) == 0 {
         rows.push(Row::plain(5234));
     }
-    if chest_kind == 21 && ctx.water {
-        // `flag13` `:37457-47469` — the 1/5 raincoat, else the 3-7 potions.
+    if chest_kind == 21 && chest_style == 16 {
+        // `flag13` `:36159-36162` / `:37457-37469` — the style-16 water
+        // chest's 1/5 raincoat, else the 3-7 potions (A7-15: the C# keys
+        // on `chestStyle == 16`, not a water tile/wall probe).
         if next(rng, 5) == 0 {
             rows.push(Row::plain(2767));
         } else {

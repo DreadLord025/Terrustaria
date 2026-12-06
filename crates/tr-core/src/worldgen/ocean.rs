@@ -2040,9 +2040,21 @@ fn roll_random_sea_shell_style(rng: &mut Rng) -> i32 {
     result
 }
 
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70153-70165`): the
+/// platform's column index (`frameX / 18`) must be one of `0..=7`, `12..=16`
+/// or `25..=26`.
+#[inline]
+fn platform_proper_top_frame(frame_x: i16) -> bool {
+    let n = frame_x as i32 / 18;
+    if (0..=7).contains(&n) || (12..=16).contains(&n) {
+        return true;
+    }
+    n >= 25 && n <= 26
+}
+
 /// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70180`): out of
-/// world is solid, active + (solid or solidTop), not top-slope/platform,
-/// not half brick, not wired-inactive.
+/// world is solid, active + (solid or solidTop), not top-slope unless it is a
+/// platform with a proper top frame, not half brick, not wired-inactive.
 #[inline]
 fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
@@ -2052,7 +2064,8 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     t.active()
         && ((t.kind as usize) < td::TILE_COUNT
             && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind)))
-        && !t.top_slope()
+        && (!t.top_slope()
+            || (td::SET_PLATFORMS.has(t.kind) && platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
 }
 
