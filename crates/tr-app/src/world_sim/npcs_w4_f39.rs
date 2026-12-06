@@ -205,13 +205,20 @@ fn w4_f39_end_to_end_rain_then_150_kills_then_the_king_appears() {
     assert_eq!(king.target, 0, "SpawnBoss targets the player");
     assert_eq!(king.despawn_timer, 937 * 20, "timeLeft *= 20");
     assert!(king.boss, "SetDefaults case 50's boss flag");
-    // The announcement broadcast (`NPC.cs:80703`).
+    // King Slime announces through `NPC.NewNPC`'s type-50 arm
+    // (`NPC.cs:80787-80790`); the `SpawnBoss` switch then lists 50 as silent
+    // (`:80705`), so exactly ONE localized line is emitted — not the old
+    // English literal (LOC-3).
+    let want = crate::lang::text_args(
+        "Announcement.HasAwoken",
+        &[crate::lang::npc_name(NpcKind::KingSlime.net_id())],
+    );
     assert!(
         app.chat
             .messages
             .iter()
-            .any(|l| l.text.contains("has awoken")),
-        "the HasAwoken broadcast"
+            .any(|l| l.text == want && l.color == crate::chat::COLOR_BOSS_OR_EVENT),
+        "the NewNPC type-50 announcement"
     );
 }
 

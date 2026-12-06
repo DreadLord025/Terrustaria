@@ -5734,6 +5734,8 @@ pub(crate) mod front_flow_tests {
             static_sheets: None,
             fonts_cache: None,
             font_atlas: None,
+            requested_tile_sheets: Default::default(),
+            requested_wall_sheets: Default::default(),
             world,
             lookups: assets::Lookups::default(),
             cloud_field,

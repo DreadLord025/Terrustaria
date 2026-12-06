@@ -4921,9 +4921,9 @@ mod tests {
 
     #[test]
     fn every_bestiary_sheet_slot_opens_its_page_without_panicking() {
-        // §15: the 174-entry loop over `BESTIARY_NPC_SHEET_IDS` — one open
+        // §15: the 441-entry loop over `BESTIARY_NPC_SHEET_IDS` — one open
         // page per row of the runtime table. The Solar Selenian arm used to
-        // read `bestiary_npc_sheets[174]`, one past the 174-entry table
+        // read `bestiary_npc_sheets[174]`, one past the then-174-entry table
         // (`assets.rs`'s `[u16; 174]`), and panicked the page; every arm now
         // derives its sheet from the entry's own vanilla `net_id` through
         // `Lookups::bestiary_sheet_index` (the helper at `assets.rs:1512`).
@@ -5998,7 +5998,7 @@ mod tests {
     }
 }
 
-/// A `Lookups` with the full 174-slot `bestiary_npc_sheets` table
+/// A `Lookups` with the full 441-slot `bestiary_npc_sheets` table
 /// (`Lookups::default()` leaves it empty) — the exact runtime length, so
 /// an index past the table's end panics the way the Solar Selenian arm's
 /// `[174]` did (`BUG_REPORT.md` §15). The sheet sizes are a stand-in for

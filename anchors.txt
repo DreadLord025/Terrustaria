@@ -3418,3 +3418,8 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/assets.rs|l8-assets L8-2|l8-assets L8-2 - the bestiary portrait vec derives from BESTIARY_NPC_SHEET_IDS (no 563/441 drift, the index-293 NPC_599/484 mismatch gone)
+crates/tr-app/src/assets.rs|l8-assets L8-5|l8-assets L8-5 - the 13 Old One's Army / NPC_118 portrait strips ride STATIC_SHEET_NAMES so the cards pack
+crates/tr-app/src/app/mod.rs|fn ensure_world_sheets|l8-assets L8-3 - the safe-point lazy Tiles_*/Wall_* repack (TileDrawing.cs:531-533, WallDrawing.cs:118)
+crates/tr-app/src/spawner.rs|fn boss_awoken_text|l8-assets LOC-3 - Announcement.HasAwoken switch (125 -> misc[48], silent 50/82/126/316/398/551/662, ChatColors.BossOrEvent) plus the NewNPC type-50 arm
+crates/tr-app/src/chat.rs|crate::lang::mp(9)|l8-assets LOC-4 - /roll builds its line from Lang.mp[9] (RollCommand.cs:14)
