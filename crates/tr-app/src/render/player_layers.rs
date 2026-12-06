@@ -6018,7 +6018,11 @@ mod tests {
         u.swing = 0.5;
         u.item_type = 5114;
         let (loc, _) = use_item_placement(&u, 1.0, 20.0, 30.0);
-        assert!((loc[0] - (110.0 + (10.0 - 9.0 - 4.0 - 10.0))).abs() < 1e-6);
+        // `Player.cs:51083`: X = position.X + width*0.5 + (frame.W/2 - 9 -
+        // rot*14*dir - 4 - num15)*dir. `pos_x` (= player.x = position.X = 110)
+        // plus the 20-wide body's `width*0.5` (10) plus the item offset.
+        assert!((loc[0] - (110.0 + 10.0 + (10.0 - 9.0 - 4.0 - 10.0))).abs() < 1e-6);
+        // `Player.cs:51084`: Y = position.Y + frame.H/2 + 4 + mountOffset + num16.
         assert!((loc[1] - (210.0 + 15.0 + 4.0 - 2.0)).abs() < 1e-6);
     }
 
