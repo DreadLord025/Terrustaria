@@ -680,6 +680,11 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         for s in &mut world.forest_bg_styles[1..] {
             *s = r.u8()?; // setBG(10..12) treeBG2..4
         }
+    } else {
+        // `WorldFile.cs:2307-2312`: a pre-196 file carries no treeBG2..4 bytes;
+        // the C# copies treeBG1 into all three slots (D5-10).
+        let tree_bg1 = world.forest_bg_styles[0];
+        world.forest_bg_styles[1..].fill(tree_bg1);
     }
     if version >= 204 {
         world.combat_book_was_used = r.bool()?; // combatBookWasUsed
@@ -693,11 +698,11 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.lantern_night_next_night_is_genuine = r.bool()?; // _tempLanternNightNextNightIsGenuine
     }
     // WorldFile.cs:2240-2243 — `TreeTops.Load`: below 211 nothing is read. The C# reads
-    // `min(count, 13)` entries; skipping the full count keeps the byte cursor
-    // where a C#-written file (count == 13) ends it.
+    // `min(count, 13)` entries (`TreeTopsInfo.cs:63-67`), so a foreign/large
+    // count must not over-skip into the next flags field (D5-5).
     if version >= 211 {
         let tops = r.i32()?;
-        r.skip((tops.max(0) as usize) * 4)?;
+        r.skip((tops.clamp(0, TREE_TOP_VARIATIONS) as usize) * 4)?;
     }
     // WorldFile.cs:2244-2278 — forced seasons, ore tiers, pets, post-1.4 bosses, the
     // unlocked spawns and the combat books.

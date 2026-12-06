@@ -897,13 +897,42 @@ impl App {
     /// `MapHelper.LoadMap`: load the explored map at world load. The wiped-map
     /// symptom (the map resetting on every restart) came from never calling this.
     pub(crate) fn load_map(&mut self) {
-        if !is_native_trwld(&self.world_path) || !self.settings.map_enabled {
+        if !self.settings.map_enabled {
             return;
         }
-        let path = persist::map_path(&self.world_path);
         let Some(m) = self.map.as_mut() else { return };
+        // The port sidecar beside the world file stays first (the port's own
+        // convention; both `.trwld` and `.wld` may carry one).
+        let path = persist::map_path(&self.world_path);
         if m.load(&self.world, &path) {
             log::info!("map: loaded {}", path.display());
+            return;
+        }
+        // D4-A2: `WorldMap.Load` / `TryGetMapPath` (`WorldMap.cs:184-242`)
+        // reads a vanilla `.map` for the active world/player. Its folder is the
+        // `.plr` stem; the numeric/GUID name and the `<WorldId>.map` fallback
+        // are `map_file_name` / `vanilla_map_paths`. The primary candidate wins:
+        // the C# only falls back when it is ABSENT (`TryGetMapPath` checks
+        // `FileUtilities.Exists`), so an existing corrupt file is `.bad`-copied
+        // by `Map::load` instead of being silently replaced by the fallback.
+        let Some(player) = self.play_player.as_deref() else { return };
+        let candidates = tr_core::map::vanilla_map_paths(
+            player,
+            self.world.world_id,
+            self.world.generator_version,
+            &self.world.unique_id,
+        );
+        let Some(primary) = candidates.first() else { return };
+        let map_path = if primary.exists() {
+            primary
+        } else {
+            match candidates.get(1) {
+                Some(fallback) => fallback,
+                None => return,
+            }
+        };
+        if m.load(&self.world, map_path) {
+            log::info!("map: loaded {}", map_path.display());
         }
     }
 }
@@ -1543,6 +1572,46 @@ mod tests {
             "netMode dropped (:6716)"
         );
         assert!(app.menu.is_some(), "the main menu reopens (:6682)");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// D4-A2 - `WorldMap.Load`/`TryGetMapPath` (`WorldMap.cs:184-242`): the
+    /// port now attempts the vanilla per-player `.map`, not only its own
+    /// world-adjacent sidecar for `.trwld` worlds.
+    #[test]
+    fn d4_a2_load_map_reads_the_vanilla_per_player_sidecar() {
+        use tr_core::map::{color_table, MapTile};
+        let dir = scratch("d4-a2-vanilla");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.map_enabled = true;
+        // A retail-named world (not `.trwld`): the old `is_native_trwld` gate
+        // returned before ever attempting the vanilla `.map` (D4-A2).
+        app.world_path = dir.join("Imported.wld");
+        app.world.world_id = 4242;
+        app.world.generator_version = 0;
+        let player = dir.join("Alice.plr");
+        app.play_player = Some(player.clone());
+        let (w, h) = (app.world.width as usize, app.world.height as usize);
+        let t = color_table();
+        let mut tiles = vec![MapTile::default(); w * h];
+        tiles[0] = MapTile::create(t.tile_position + 1, 255, 0);
+        let vanilla = tr_core::map::vanilla_map_paths(&player, 4242, 0, &app.world.unique_id)
+            .into_iter()
+            .next()
+            .expect("a vanilla path candidate");
+        std::fs::create_dir_all(vanilla.parent().unwrap()).unwrap();
+        crate::map::save_map_file(&app.world, &tiles, &vanilla).unwrap();
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        if let Some(m) = app.map.as_mut() {
+            m.clear_map = false;
+            m.load_map = false;
+        }
+        app.load_map();
+        let loaded = app.map.as_ref().expect("the map stays owned");
+        assert!(
+            loaded.clear_map && loaded.load_map,
+            "the per-player `.map` loaded and staged its upload, not the empty sidecar"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

@@ -7,10 +7,15 @@
 //! layout primitive; the deflate wrapping and file IO live in `tr-app`, which is
 //! the only crate that depends on `flate2`.
 //!
-//! Not ported: `Main.ActivePlayerFileData.MapFileName` / cloud save paths,
-//! `Main.statusText` progress text, `WorldMap.ClearEdges`, and the persistent
-//! `MapFileMetadata` revision counter — a fresh metadata is written, so the
-//! revision is always `1` and the output is deterministic.
+//! Not ported: the cloud save paths, `Main.statusText` progress text, the
+//! persistent `MapFileMetadata` revision counter (a fresh metadata is written,
+//! so the revision is always `1` and the output is deterministic), and the
+//! in-place upgrade of pre-326/compressed maps. The read-side
+//! `WorldFileData.MapFileName` lookup IS provided here (`map_file_name` /
+//! `vanilla_map_paths`), but today's `.wld`/`.trwld` live sidecar is still the
+//! per-world `<name>.map` next to the world file (`tr-app/src/persist.rs`).
+
+use std::path::{Path, PathBuf};
 
 use crate::binio::{Reader, Writer};
 use crate::mapdata::{TILE_COUNT, WALL_COUNT};
@@ -21,6 +26,64 @@ use super::MapTile;
 
 /// `MapHelper` map format version for 1.4.5 (`MapHelper.cs:3050`).
 pub const MAP_FORMAT_VERSION: u32 = 326;
+
+/// `WorldFileData.UseGuidAsMapName` (`WorldFileData.cs:95`): worlds whose
+/// `WorldGeneratorVersion` is at least this name their `.map` after the
+/// `UniqueId` instead of the numeric `WorldId`.
+pub const GUID_MAP_NAME_MIN_VERSION: u64 = 777_389_080_577;
+
+/// `Guid.ToString()` for the 16 raw `Guid.ToByteArray()` bytes the world
+/// header stores (`WorldFile.cs:228` / `:1964` read them with
+/// `new Guid(ReadBytes(16))`; `:1226` writes `ToByteArray()`).
+///
+/// .NET renders the first three fields big-endian while the stored bytes are
+/// little-endian, so they are byte-swapped here; the trailing 8-byte node is
+/// emitted verbatim (`WorldFileData.cs:101-106` feeds this through
+/// `MapFileName`).
+pub fn guid_string(bytes: &[u8; 16]) -> String {
+    let data1 = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let data2 = u16::from_le_bytes([bytes[4], bytes[5]]);
+    let data3 = u16::from_le_bytes([bytes[6], bytes[7]]);
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        data1, data2, data3,
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
+}
+
+/// `WorldFileData.MapFileName` (`WorldFileData.cs:97-106`): `UniqueId` for
+/// worlds at/after [`GUID_MAP_NAME_MIN_VERSION`], else the numeric `WorldId`.
+pub fn map_file_name(world_id: i32, generator_version: u64, unique_id: &[u8; 16]) -> String {
+    if generator_version >= GUID_MAP_NAME_MIN_VERSION {
+        guid_string(unique_id)
+    } else {
+        world_id.to_string()
+    }
+}
+
+/// `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`) as path candidates, in
+/// priority order. The per-player folder is the `.plr` path minus its
+/// extension (`playerFileData.Path.Substring(0, Length - 4)`); the GUID-name
+/// worlds fall back to the older `<WorldId>.map` name when the GUID file is
+/// absent. The caller decides existence (the C# `FileUtilities.Exists`
+/// checks), so `tr-core` stays IO-free.
+pub fn vanilla_map_paths(
+    player_path: &Path,
+    world_id: i32,
+    generator_version: u64,
+    unique_id: &[u8; 16],
+) -> Vec<PathBuf> {
+    let folder = player_path.with_extension("");
+    let mut paths = Vec::with_capacity(2);
+    if generator_version >= GUID_MAP_NAME_MIN_VERSION {
+        paths.push(folder.join(format!("{}.map", guid_string(unique_id))));
+        // `TryGetMapPath`'s second attempt (only used when the first is absent).
+        paths.push(folder.join(format!("{world_id}.map")));
+    } else {
+        paths.push(folder.join(format!("{world_id}.map")));
+    }
+    paths
+}
 
 /// `FileMetadata.MAGIC_NUMBER` (`FileMetadata.cs:8`).
 const FILE_METADATA_MAGIC: u64 = 0x0063_6967_6F6C_6572;
@@ -664,6 +727,41 @@ mod tests {
         put(&mut map, width, 13, 0, MapTile::create(t.liquid_position, 200, 0));
         put(&mut map, width, 14, 0, MapTile::create(t.liquid_position + 3, 200, 0));
         map
+    }
+
+    /// `WorldFileData.cs:95-106` + `WorldFile.cs:228`: the bytes are a
+    /// `Guid.ToByteArray()` and the name is `Guid.ToString()`, so the first
+    /// three fields render big-endian while the node renders verbatim (D4-A2).
+    #[test]
+    fn guid_map_name_matches_dotnet_guid_to_string() {
+        let bytes = [
+            0x78, 0x56, 0x34, 0x12, 0xbc, 0x9a, 0xf0, 0xde, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+            0x77, 0x88,
+        ];
+        assert_eq!(guid_string(&bytes), "12345678-9abc-def0-1122-334455667788");
+        assert_eq!(
+            map_file_name(0, GUID_MAP_NAME_MIN_VERSION, &bytes),
+            "12345678-9abc-def0-1122-334455667788"
+        );
+    }
+
+    /// `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`): the map lives in the
+    /// per-player folder named after the `.plr` stem, `<MapFileName>.map`, with
+    /// the `<WorldId>.map` fallback only for the GUID-named worlds (D4-A2).
+    #[test]
+    fn vanilla_map_paths_follow_the_csharp_name_rules() {
+        let player = Path::new("Players/Alice.plr");
+        let old = vanilla_map_paths(player, 1234, 0, &[0u8; 16]);
+        assert_eq!(old, vec![PathBuf::from("Players/Alice/1234.map")]);
+
+        let new = vanilla_map_paths(player, 42, GUID_MAP_NAME_MIN_VERSION, &[0u8; 16]);
+        assert_eq!(
+            new,
+            vec![
+                PathBuf::from("Players/Alice/00000000-0000-0000-0000-000000000000.map"),
+                PathBuf::from("Players/Alice/42.map"),
+            ]
+        );
     }
 
     #[test]

@@ -26,10 +26,10 @@
 //! before invoking `wld::to_bytes`/`wld::save` — a world whose bestiary was
 //! loaded from a `.wld` must not save an empty section.
 //!
-//! The file is untrusted input: a negative sub-list count is refused rather
-//! than read as the C# `for` loop's zero iterations, and a count larger than
-//! the remaining bytes is answered by the short read. No sub-list
-//! pre-allocates from its hostile length — the port holds no
+//! The file is untrusted input: a negative sub-list count reads as the C#
+//! `for` loop's zero iterations (`NPCKillsTracker.Load:72-81`, D5-11), and a
+//! count larger than the remaining bytes is answered by the short read. No
+//! sub-list pre-allocates from its hostile length - the port holds no
 //! `NPCID.Count`-sized array for these trackers (the C# side is an unbounded
 //! `Dictionary`/`HashSet`), so every record is pushed and the `Reader`'s
 //! EOF is the only bound.
@@ -62,10 +62,10 @@ pub fn implemented() -> bool {
 /// C#'s dictionary folds them at `_killCountsByNpcId[key] = value`, which is
 /// [`WorldBestiary`]'s load half, not the codec's).
 fn read_kills(r: &mut Reader) -> Option<Vec<(String, i32)>> {
-    let count = r.i32()?;
-    if count < 0 {
-        return None; // the C# `for` would read it as no records; the port refuses
-    }
+    // `NPCKillsTracker.Load:72-81`: the C# `for (i = 0; i < num; i++)` runs
+    // zero iterations for a negative count and continues to the next sub-list
+    // (D5-11); it is not a corrupt-section signal.
+    let count = r.i32()?.max(0);
     let mut kills = Vec::new();
     for _ in 0..count {
         let id = r.cs_string_lossy()?;
@@ -78,10 +78,9 @@ fn read_kills(r: &mut Reader) -> Option<Vec<(String, i32)>> {
 /// `NPCWasNearPlayerTracker.Load:76-84` / `NPCWasChatWithTracker.Load:66-74`:
 /// the count, then one credit id per entry (`HashSet.Add` deduplicates).
 fn read_credit_ids(r: &mut Reader) -> Option<Vec<String>> {
-    let count = r.i32()?;
-    if count < 0 {
-        return None; // as `read_kills`
-    }
+    // As `read_kills`: a negative count is zero records, not a hard failure
+    // (`NPCWasNearPlayerTracker.Load:76-84` / `NPCWasChatWithTracker.Load:66-74`, D5-11).
+    let count = r.i32()?.max(0);
     let mut ids = Vec::new();
     for _ in 0..count {
         ids.push(r.cs_string_lossy()?);
@@ -485,16 +484,23 @@ mod tests {
     // --- the defensive arms -----------------------------------------------
 
     #[test]
-    fn a_negative_sub_list_count_is_refused() {
+    fn a_negative_sub_list_count_reads_as_zero_records() {
         // The C# `for (int i = 0; i < num; i++)` reads a negative count as no
-        // records; the port refuses instead of silently accepting it.
+        // records and continues to the next sub-list (D5-11); the port used to
+        // refuse the whole section instead.
         let mut bytes = (-1i32).to_le_bytes().to_vec();
-        bytes.extend([0u8; 8]);
-        assert!(read_at(&bytes).0.is_none());
+        bytes.extend(i32_bytes(0)); // sights
+        bytes.extend(i32_bytes(0)); // chats
+        let (records, pos) = read_at(&bytes);
+        let records = records.expect("a negative count still loads the section");
+        assert!(records.kills.is_empty());
+        assert_eq!(pos, bytes.len());
         // …and the same for the sights and chats lists.
         let mut bytes = i32_bytes(0);
         bytes.extend((-3i32).to_le_bytes());
-        assert!(read_at(&bytes).0.is_none());
+        bytes.extend(i32_bytes(0));
+        let records = read_at(&bytes).0.expect("a negative sights count still loads");
+        assert!(records.sights.is_empty());
     }
 
     #[test]

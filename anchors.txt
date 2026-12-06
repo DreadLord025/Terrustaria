@@ -3266,3 +3266,10 @@ crates/tr-app/src/render/sky.rs|let mountains_block = background_enabled && shou
 crates/tr-app/src/render/bg.rs|pub(crate) fn draw_bg_layer_shifted|j-sky-p1 J5-10 - cloudBGX wind drift and the *atmo storm-bank alpha
 crates/tr-app/src/app/capture_render.rs|tr_core::sky_color::set_back_color(&back_inputs)|j-sky-p1 J5-12 - capture background tint uses the full SetBackColor chain, not the stale color_of_the_skies duplicate
 crates/tr-app/src/map.rs|pub fn map_bg_index|E4 map bg - DrawMapFullscreenBackground (Main.cs:56342-56444) fully wired to SceneMetrics/Player.Zone*: snow/desert from the scan counts (E6-5 tile 148 included), dungeon 4, glowshroom 19/20, corrupt/crimson/hallow with snow/desert variants, jungle, blood-moon 25 with color*=2f, graveyard 26, rock/sky flags; the is_snow_biome/is_desert_biome camera probes are deleted
+crates/tr-app/src/player_file.rs|fn decrypt_player_ciphertext|D3-9 - the .plr disk decrypt rejects a non-block-aligned ciphertext (CryptoStream parity) instead of silently dropping whole blocks
+crates/tr-core/src/map/file.rs|pub fn vanilla_map_paths|D4-A2 - the vanilla per-player .map path: .plr stem folder + MapFileName (WorldId, or UniqueId at 777389080577) with the WorldId fallback
+crates/tr-app/src/app/saveglue.rs|let Some(player) = self.play_player.as_deref()|D4-A2 - load_map attempts the vanilla per-player sidecar for any world, not only .trwld
+crates/tr-app/src/app/mod.rs|self.load_map();|D4-A2 - swap_world restores the explored map on menu entry (WorldGen.cs:6813-6816)
+crates/tr-core/src/wld/sections/flags.rs|clamp(0, TREE_TOP_VARIATIONS)|D5-5 - TreeTops.Load reads min(count, 13), never over-skips into the next flags field
+crates/tr-core/src/wld/sections/flags.rs|forest_bg_styles[1..].fill|D5-10 - a pre-196 .wld derives treeBG2..4 from treeBG1 (WorldFile.cs:2307-2312)
+crates/tr-core/src/wld/sections/bestiary.rs|i32()?.max(0)|D5-11 - a negative bestiary sub-list count reads as zero records, like the C# for loop
