@@ -88,7 +88,7 @@ use crate::bow_launch::rotated_by;
 use crate::projectile::{
     AXE_FAIRY_PET, DD2_APPRENTICE_STORM, DD2_PET_DRAGON, DD2_PET_GATO, DD2_PET_GHOST,
     MONK_STAFF_T2, MONK_STAFF_T2_GHAST, MONK_STAFF_T3_ALT, MONK_STAFF_T3_ALT_SHOT, Projectile,
-    UPBEAT_STAR, proj_data, proj_frames, safe_normalize_or, solid_collision, solid_tile,
+    UPBEAT_STAR, proj_frames, safe_normalize_or, solid_collision, solid_tile,
 };
 
 /// The owner state the 142/144/148 arms read off `Main.player[owner]`
@@ -1065,11 +1065,14 @@ pub(crate) fn ai_star_spawner(
     // `:53126-53127` — the FallingStar 12 spawn at position (NOT centre
     // — the C# passes base.position.X/Y; the dispatch recentres on the
     // row's half-box, so the request pre-adds it) and the kill.
-    let d = proj_data(crate::projectile::NATURAL_FALLING_STAR);
+    // `:53126` passes `base.position.X/Y`; `NewProjectile` treats those as a
+    // CENTRE (`:10876-10877`), so the dispatch's later half-box subtraction
+    // (`projectile.rs` aiStyle-148 drain) yields a child centre at
+    // `base.position` -- no pre-added half here.
     tick.shots.push(Dd2Shot {
         kind: crate::projectile::NATURAL_FALLING_STAR,
-        x: p.pos.x + d.map_or(0.0, |d| d.w) * 0.5,
-        y: p.pos.y + d.map_or(0.0, |d| d.h) * 0.5,
+        x: p.pos.x,
+        y: p.pos.y,
         vx: p.vel.x,
         vy: p.vel.y,
         damage: 1000,
@@ -1868,9 +1871,12 @@ mod tests {
         // The steer: centre X 1608 > the inactive target 10 → negative.
         assert!((s.vx - -(4.0 * 0.35)).abs() < 1e-4, ":53116-53123");
         assert_eq!(s.vy, 6.0);
-        // The request pre-adds the half-box (the dispatch recentres).
-        assert_eq!(s.x, 1600.0 + 9.0);
-        assert_eq!(s.y, 400.0 + 9.0);
+        // `:53126` passes `base.position` (the top-left); `NewProjectile`
+        // recentres (`:10876-10877`), which the dispatch mirrors by
+        // subtracting the child's half-box. The raw request therefore stays
+        // at the spawner's top-left.
+        assert_eq!(s.x, 1600.0);
+        assert_eq!(s.y, 400.0);
         // A local-player target to the RIGHT flips the sign positive.
         let mut p2 = proj(FALLING_STAR_SPAWNER);
         p2.ai[0] = 180.0;

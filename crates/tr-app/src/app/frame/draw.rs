@@ -3110,6 +3110,18 @@ impl App {
                             let (cx, cy) = pl.center();
                             (cx, cy + pl.gfx_off_y)
                         });
+                        // `Main.cs:28039` -- the yoyo string's colour rides the
+                        // owner's `player.stringColor`; the equipped string
+                        // accessory supplies it.
+                        let string_color = render_player
+                            .as_ref()
+                            .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
+                            .unwrap_or(0);
+                        let disco = [
+                            self.disco[0] as f32 / 255.0,
+                            self.disco[1] as f32 / 255.0,
+                            self.disco[2] as f32 / 255.0,
+                        ];
                         // `Main.GlobalTimeWrappedHourly` (`anim_time % 3600`, the
                         // same wrapped value the world pass keys on) — the Rainbow
                         // Rod's trail hue scrolls by it (`RainbowRodDrawer.cs:25`).
@@ -3128,6 +3140,8 @@ impl App {
                             anim_time % 3600.0,
                             wind.speed_current,
                             (anim_time as f64 * 60.0) % 216000.0,
+                            string_color,
+                            disco,
                         );
                     }
                     // The re-tag above: move this pass's UI-range quads into

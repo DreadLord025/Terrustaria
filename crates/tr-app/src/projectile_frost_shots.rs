@@ -53,8 +53,8 @@
 use tr_core::World;
 
 use crate::projectile::{
-    Projectile, FROST_SHARD, FROST_WAVE, MISSILE, ORNAMENT_HOSTILE, PINE_NEEDLE_HOSTILE,
-    PRESENT, SPIKE,
+    Projectile, FROST_SHARD, FROST_WAVE, MISSILE, ORNAMENT_HOSTILE, ORNAMENT_SHRAPNEL,
+    PINE_NEEDLE_HOSTILE, PRESENT, SPIKE,
 };
 
 /// The seven Frost-boss shot kinds this module claims. The dispatch gate
@@ -92,7 +92,7 @@ pub(crate) fn frost_shot_step(p: &mut Projectile, world: &World) {
         max_dust_to_draw: 6000,
     };
     let mut rng = tr_core::UnifiedRandom::new(0);
-    frost_shot_step_dust(p, world, &mut rng, &mut dust, &ctx);
+    frost_shot_step_dust(p, world, &mut rng, &mut dust, &ctx, 0);
 }
 
 /// W4-g63 — the full step with the caller's stream + the live dust pool:
@@ -104,13 +104,14 @@ pub(crate) fn frost_shot_step_dust(
     rng: &mut dyn tr_core::loot::DropRng,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    local_owner: u8,
 ) {
     match p.kind {
         PINE_NEEDLE_HOSTILE => needle(p, world),
         FROST_WAVE => wave(p, world),
         FROST_SHARD => shard(p, world),
         MISSILE => missile(p, world, rng, dust, dust_ctx),
-        ORNAMENT_HOSTILE => ornament(p, world),
+        ORNAMENT_HOSTILE => ornament(p, world, rng, local_owner),
         SPIKE => spike(p, world),
         PRESENT => present(p, world),
         _ => unreachable!("the dispatch gates on FROST_SHOT_KINDS"),
@@ -339,11 +340,46 @@ fn spear_core(p: &mut Projectile, world: &World) {
 /// **346 Ornament** — `Projectile.cs:24867-24897` (the per-type hook) +
 /// the aiStyle-14 generic arm. `frame = (int)ai[1]`; the light and the
 /// `timeLeft == 1` death burst are deferred (module docs).
-fn ornament(p: &mut Projectile, world: &World) {
+fn ornament(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    local_owner: u8,
+) {
     // `:24869-24873` — the `localAI[0]` latch (`SoundID.Item1` skipped).
     latch_local0(p);
     // `:24874` — `frame = (int)ai[1]` (the lob's `ai1 = Next(2)`).
     p.frame = p.ai[1] as i32;
+    // `:24883-24896` -- the `timeLeft == 1` death burst: five 347 shrapnel
+    // spawns at `base.Center`, each with four `Main.rand` draws in the C#
+    // order (angle pair, then the X/Y speed jitter). The live kind spawned
+    // from `base.Center`; the drain subtracts the 347 half-box.
+    if p.owner == local_owner && p.time_left == 1 {
+        let cx = p.pos.x + p.w * 0.5;
+        let cy = p.pos.y + p.h * 0.5;
+        for _ in 0..5 {
+            let r0 = rng.next_range(-20, 21) as f32;
+            let r1 = rng.next_range(-20, 0) as f32;
+            let scale = 10.0 / (r0 * r0 + r1 * r1).sqrt();
+            let vx0 = r0 * scale;
+            let vy0 = r1 * scale;
+            let jx = 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
+            let jy = 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
+            p.wants_dart_spawns.push((
+                ORNAMENT_SHRAPNEL,
+                cx - 3.0,
+                cy - 3.0,
+                vx0 * jx,
+                vy0 * jy,
+                40,
+                0.0,
+                0.0,
+                p.ai[1],
+                0,
+                0.0,
+            ));
+        }
+    }
     // `:24875-24882` — the light (skipped, no light layer).
     // `:24883-24896` — the death burst (deferred, module docs).
     spear_core(p, world);
@@ -587,5 +623,56 @@ mod tests {
         for k in [0u16, 81, 180, 325, 347, 353, 448] {
             assert!(!handles(k), "{k}");
         }
+    }
+
+    /// D3-1 -- the 346 ornament's `timeLeft == 1` death burst now spawns the
+    /// five 347 shrapnel with the four-draw-per-fragment order
+    /// (`Projectile.cs:24883-24896`).
+    #[test]
+    fn d3_1_the_ornament_death_burst_spawns_five_shrapnel() {
+        struct Rec {
+            ranges: Vec<(i32, i32)>,
+        }
+        impl tr_core::loot::DropRng for Rec {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let w = world();
+        let mut p = proj(ORNAMENT_HOSTILE, 1.0, -1.0);
+        p.owner = 0;
+        p.time_left = 1;
+        p.ai[1] = 1.0;
+        let mut rng = Rec { ranges: Vec::new() };
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * TILE_PX,
+                w.height as f32 * TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        };
+        frost_shot_step_dust(&mut p, &w, &mut rng, &mut dust, &ctx, 0);
+        assert_eq!(p.wants_dart_spawns.len(), 5, ":24885");
+        for s in &p.wants_dart_spawns {
+            assert_eq!(s.0, ORNAMENT_SHRAPNEL, ":24894");
+            assert_eq!(s.5, 40, "Damage: 40");
+            assert_eq!(s.8, 1.0, "ai1 = this.ai[1]");
+            assert_eq!(s.9, 0, "no timeLeft delta");
+        }
+        // 5 x (Next(-20,21), Next(-20,0), Next(-30,31), Next(-30,31)).
+        assert_eq!(rng.ranges.len(), 20);
+        assert_eq!(rng.ranges[0], (-20, 21));
+        assert_eq!(rng.ranges[1], (-20, 0));
+        assert_eq!(rng.ranges[2], (-30, 31));
+        assert_eq!(rng.ranges[3], (-30, 31));
     }
 }
