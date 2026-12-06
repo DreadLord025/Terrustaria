@@ -827,6 +827,17 @@ pub use super::cards::inner_panel_rects;
 
 use super::cards::{button_sheet, draw_card_button, draw_inner_panel, fat_button_style, header_style};
 
+/// The preview inputs the card derives from the entry's `.plr` appearance: the
+/// female composite-row flag (`Player.Male` inverted, `Player.cs:3405-3409`)
+/// and the hairstyle (`TextureAssets.PlayerHair[hair]`). Pure so K4-3's
+/// variant mapping is unit-testable without a live `SpriteRenderer`.
+fn preview_variant_inputs(appearance: &save_list::Appearance) -> (bool, i32) {
+    (
+        !crate::ui::char_creation::is_male(appearance.skin_variant),
+        appearance.hair,
+    )
+}
+
 /// One card, in the source's z-order (`UIElement.cs:199-230`): the card's own
 /// `DrawSelf` first (the `UIPanel` slice, then the name/divider/info-panel
 /// extras of `:317-380`), then the appended children — the preview and the
@@ -834,7 +845,6 @@ use super::cards::{button_sheet, draw_card_button, draw_inner_panel, fat_button_
 fn draw_card(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    player_assets: &crate::render::entities::PlayerAssets,
     l: &Layout,
     index: usize,
     entry: &save_list::PlayerEntry,
@@ -938,9 +948,20 @@ fn draw_card(
         c.preview[0] + c.preview[2] * 0.5 - 10.0,
         c.preview[1] + c.preview[3] * 0.5 - 21.0,
     ];
+    // `UICharacterListItem.cs:66` builds the inner `UICharacter` from
+    // `data.Player`, so the card reads the entry's own `skinVariant`/`hair`
+    // (`Player.cs:3405-3409`) through the per-variant
+    // `TextureAssets.Players[variant, part]` chain — the shared `Player_0_*`
+    // set was always the male starter (K4-3).
+    let (female, hair) = preview_variant_inputs(&entry.appearance);
+    let assets = crate::ui::char_creation::variant_player_assets(
+        r,
+        entry.appearance.skin_variant,
+        hair,
+    );
     crate::render::entities::draw_player_preview(
         r,
-        player_assets,
+        &assets,
         anchor,
         1.0,
         // `MouseOver` sets the inner `UICharacter` animated (`:294-300`);
@@ -952,13 +973,12 @@ fn draw_card(
             0
         },
         &entry.appearance.preview_colors(),
-        // The card's shared `PlayerAssets` is the `Player_0_*` (variant 0,
-        // male) set; a female row shift needs per-variant sheets, still the
-        // documented preview deviation. The composite cells/layer order are
-        // otherwise the same as the creation screen.
-        false,
-        // `Player.hair` selects `TextureAssets.PlayerHair[hair]`.
-        entry.appearance.hair,
+        // `Player.Male` (`Player.cs:3405-3409`) shifts the composite
+        // torso/shoulder cells two rows down (`PlayerDrawSet.cs:2037-2042`).
+        female,
+        // `Player.hair` selects `TextureAssets.PlayerHair[hair]`; the variant
+        // assets above already resolved it.
+        hair,
     );
     // The buttons (`:71-121`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.
@@ -1046,7 +1066,9 @@ fn draw_card(
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    player_assets: &crate::render::entities::PlayerAssets,
+    // Retained for the `FrontScreenBehaviours::draw` call shape; each card now
+    // resolves the entry's own variant sheets itself (K4-3).
+    _player_assets: &crate::render::entities::PlayerAssets,
     screen: Vec2,
     header_w: f32,
     players: &[save_list::PlayerEntry],
@@ -1068,7 +1090,7 @@ pub fn draw(
     // zero-padding `UIList` is the same rect.
     r.push_clip(l.list);
     for (i, entry) in players.iter().enumerate() {
-        draw_card(r, lookups, player_assets, &l, i, entry, mouse, time);
+        draw_card(r, lookups, &l, i, entry, mouse, time);
     }
     r.pop_clip();
     // The scrollbar draws only while attached (a `Recalculate`-appended panel
@@ -1836,5 +1858,46 @@ mod tests {
         assert_eq!(playtime_text(86_400 + 7_200 + 180 + 4), "26:03:04");
         // 10 days -> 240 hours, no wrap.
         assert_eq!(playtime_text(864_000), "240:00:00");
+    }
+
+    #[test]
+    fn k4_3_the_card_preview_follows_the_entries_skin_variant() {
+        // K4-3: the card used to draw the shared `Player_0_*` male starter
+        // (`female = false`, variant ignored). The fix feeds the entry's own
+        // `Player.Male` and hair to `char_creation::variant_player_assets`.
+        let male = save_list::Appearance {
+            hair: 7,
+            skin_variant: 0,
+            ..Default::default()
+        };
+        assert_eq!(preview_variant_inputs(&male), (false, 7));
+
+        let female = save_list::Appearance {
+            hair: 7,
+            skin_variant: 4,
+            ..Default::default()
+        };
+        assert_eq!(preview_variant_inputs(&female), (true, 7));
+
+        // `PlayerVariantID.Sets.Male` (`ID/PlayerVariantID.cs:20`): these six
+        // are the female rows the card must flip.
+        for v in [4, 5, 6, 7, 9, 11] {
+            let a = save_list::Appearance {
+                skin_variant: v,
+                ..Default::default()
+            };
+            assert!(preview_variant_inputs(&a).0, "variant {v} is female");
+        }
+
+        // The female starter's torso sheet resolves to `Player_4_3`, not the
+        // shared `Player_0_3` (`Player.cs:3409` + `UICharacter.cs:118`).
+        assert_eq!(
+            format!(
+                "Player_{}_{}",
+                crate::ui::char_creation::player_texture_source(4, 3),
+                3
+            ),
+            "Player_4_3"
+        );
     }
 }

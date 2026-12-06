@@ -406,19 +406,24 @@ fn player_part_sheet(r: &SpriteRenderer, variant: i32, part: u8) -> Option<BgTex
     )
 }
 
-/// The [`PlayerAssets`] fields `render::entities::draw_player_preview` reads,
-/// resolved for one skin variant + hairstyle. Every other field stays `None`
-/// (the world draw's armor/accessory seams are not used by the creation
-/// preview).
-fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32) -> PlayerAssets {
+/// The [`PlayerAssets`] fields `render::entities::draw_player_preview` and the
+/// creation screen's twin draw read, resolved for one skin variant + hairstyle.
+/// Every other field stays `None` (the world draw's armor/accessory seams are
+/// not used by the previews). `pub(crate)` so the character-select card
+/// (`ui/char_select.rs`) can draw an entry's own variant instead of the shared
+/// `Player_0_*` set (K4-3).
+pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32) -> PlayerAssets {
     PlayerAssets {
         head: player_part_sheet(r, variant, 0),       // `PlayerTextureID.Head`
         eye_whites: player_part_sheet(r, variant, 1), // `PlayerTextureID.EyeWhites`
         eyes: player_part_sheet(r, variant, 2),       // `PlayerTextureID.Eyes`
         torso: player_part_sheet(r, variant, 3),      // `PlayerTextureID.TorsoSkin`
+        // `PlayerTextureID.Undershirt`: the composite torso's part 4, drawn by
+        // `draw_player_preview`'s chest sandwich. (The creation twin resolves
+        // the same sheet separately for its 9-slice flip.)
+        torso_undershirt: player_part_sheet(r, variant, 4),
         // Part 5 is `PlayerTextureID.Hands`, the under-skin layer drawn behind
-        // both arm stacks (`PlayerDrawLayers.cs:1297,1350`). The `Undershirt`
-        // torso piece is part 4, resolved separately in the composite draw.
+        // both arm stacks (`PlayerDrawLayers.cs:1297,1350`).
         undershirt: player_part_sheet(r, variant, 5),
         shirt: player_part_sheet(r, variant, 6), // `PlayerTextureID.Shirt`
         arm: player_part_sheet(r, variant, 7),   // `PlayerTextureID.ArmSkin`
@@ -3186,11 +3191,12 @@ pub fn hover_element_scrolled(
             }
         }
         MiddleMenu::Hairstyles => {
-            // The list clips (`GetClippingRectangle`, `:254`): a button
-            // outside the view never draws, so its DrawSelf latch never
-            // fires — the hit-test clips the same way.
-            let view = uistate::inner(l.hair_list, HAIR_LIST_PADDING);
-            if in_rect(mouse, view) {
+            // `UIElement.GetElementAt` gates the descent on the list's
+            // `_dimensions` (`:324-356`; `UIList.cs:54-61`) — the outer rect,
+            // the same gate the click path uses (`:3303`, K4-2). The inner
+            // padding rect is the DRAW scissor (`GetClippingRectangle`, `:254`)
+            // and must not bound the hover latch.
+            if in_rect(mouse, l.hair_list) {
                 for (i, _) in HAIRSTYLES.iter().enumerate() {
                     if in_rect(mouse, hair_button_scrolled(l, hair_scroll, i)) {
                         return Some(20 + i as u32); // `UIHairStyleButton.cs:47`

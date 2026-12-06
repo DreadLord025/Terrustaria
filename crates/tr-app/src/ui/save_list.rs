@@ -51,7 +51,10 @@ pub struct PlayerEntry {
     /// `PlayerFile`'s seven RGB triplets read at `player_file.rs:238-242`
     /// (`Player.cs:55279-55285`'s order — hair, skin, eye, shirt, undershirt,
     /// pants, shoe) plus the hair style and skin variant; the card preview
-    /// decodes only the base sheets, so only the colours reach the draw.
+    /// resolves `TextureAssets.Players[skin_variant, part]` and
+    /// `TextureAssets.PlayerHair[hair]` per entry (`Player.cs:3405-3409`,
+    /// `UICharacterListItem.cs:66`), so the variant, hairstyle and colours all
+    /// reach the draw (K4-3).
     pub appearance: Appearance,
 }
 
