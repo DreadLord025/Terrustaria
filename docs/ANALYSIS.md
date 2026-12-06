@@ -94778,21 +94778,48 @@ The F6 port (`f6-player-draw: F6-1/2/3/4/21/24`) implements wings, the
 anchor and the `GetColorClamped`/`GetColor` tint split. The deliberate
 approximations still standing:
 
-- **Mount drawType 1/3.** `Mount.Draw` has four passes; the port loads only
-  the back (0) and front (2) strips, so `backTextureExtra`/`frontTextureExtra`
-  (`Mount.cs:5514-5533`) never draw (Wolf 52's `Extra_254`, for example).
-- **Mount item placement.** `ApplyItemPositionOffsetFromMount`
-  (`Player.cs:51385+`, mount 54) and the `AdjustmentsForWolfMount`
-  `ItemLocation`/`weaponDrawOrder` block (`PlayerDrawSet.cs:1819-1875`) are not
-  ported. After F6-3 the body `origin` carries `+heightBoost`; consumers that
-  rebuild `Position` from `origin + 10` (held item, some effect anchors) sit
-  `PlayerOffset` px low on a mount. C# uses
-  `itemLocation.Y = position.Y + 24 + (heightBoost − PlayerOffset)`
-  (`Player.cs:42604/50414`, `:3253-3259`).
-- **`hideHair` from face accessories.** `GetHairSettings` also hides hair for
-  `ArmorIDs.Face.Sets.PreventHairDraw` and a non-zero `faceHead`
-  (`Player.cs:16905-16912`); the port has no face equipment, so only the head
-  remap drives it.
+- **Mount drawType 1/3 — RESOLVED (f6-mounts-p2).** `mount_strip` now owns all
+  four `Mount.Draw` passes: 0 back, 1 `backTextureExtra`, 2 front, 3
+  `frontTextureExtra` (`Mount.cs:5509-5535`); the assets load from the rows'
+  own sheet names (`entities.rs::make_player_assets`). The per-type frame
+  selection is ported (`mount_frame_index`, `:5562-5716`): Scutlix 9 / Santank
+  46 / Bee 5 / Golf 17 / Molecart 39 read `_frameExtra`, the Wolf 52 and
+  Velociraptor 54 `drawType 3` follow the body/useStyle/holdStyle bands
+  (`:5613-5685`), Rudolph's `drawType 3` is `Color.White` (`:5726-5729`) and
+  its `drawType 2` idle early-return still fires alone (`:5520-5523`). The
+  extra strips ride the vanilla passes: 1 after 0, 3 before the head/arms —
+  except mount 54, whose 3 waits for `28_ArmOverItem` (`:3500-3502`).
+- **Mount item placement — RESOLVED (f6-mounts-p2).** `ItemLocation` is built
+  from the pre-`VisualPositionOffset` `Position` (`PlayerDrawSet.cs:368`), so
+  `held_item_layers` subtracts the 52/54 horizontal visual shift and then
+  applies `AdjustmentsForWolfMount`'s `ItemLocation` block
+  (`PlayerDrawSet.cs:1819-1875`; the `vector2` reset + the useStyle/holdStyle
+  `+=` table) and `ApplyItemPositionOffsetFromMount` (`Player.cs:51385-51541`,
+  mount 54 only; the yoyo/kite sets at `ItemID.cs:1352/411`). The
+  `weaponDrawOrder` overrides are ported (`weapon_draw_order_for`): 52/55/56/61
+  -> `BehindBackArm`, 54 -> `OverFrontArm` only during a useStyle-8 throw
+  (`PlayerDrawSet.cs:1881-1888`). The `mountOffset` in the C#
+  `itemLocation.Y = position.Y + 24 + HeightOffsetHitboxCenter` is
+  `heightBoost − PlayerOffset` (`Player.cs:3253-3259/42604/50414`); the port's
+  `origin + 10` already carries that term (F6-3), so the net anchor matches.
+  Residual: the C# wolf arm also fires for a non-useStyle-5
+  `SelectedDrawnProjectile` (the port's stand-in is useStyle 5), and the
+  4952/golf item overrides remain F6-13.
+- **Scutlix eye glow.** `Mount.cs:5732-5740` returns from `drawType 3` when
+  `_abilityCharge == 0` and otherwise tints `Color.White * (charge/
+  abilityChargeMax)` with `A = 0`; `mount_strip` draws the `Mount_ScutlixEyeGlow`
+  strip unconditionally with the mount tint. Cosmetic only: `MountDraw` has no
+  ability-charge input, and the glow is additive-mask art the port's shared
+  sprite pipeline does not model yet.
+- **`hideHair` from face accessories — RESOLVED (f6-mounts-p2).**
+  `GetHairSettings`' two face arms are ported (`Player.cs:16905-16912`):
+  `ArmorIDs.Face.Sets.PreventHairDraw` = {2,3,4,19} (`ArmorIDs.cs:2354`) and
+  any non-zero `faceHead` under `head != 0`. `Player.face`/`faceHead` derive
+  per frame from the eighteen `Item.faceSlot` assignments
+  (`id_tables::ITEM_FACE_SLOT`, `Player.cs:3765..:44234`) through
+  `UpdateVisibleAccessory`'s face-head split (`:36931-36949`), scanned in the
+  same functional/vanity order as the neck slot. The face ACCESSORY DRAW layers
+  remain F6-23; this lane only feeds the hair gate.
 - **`bodyRotation`.** Wings and back hair pass `rotation: 0`; C# uses
   `drawPlayer.bodyRotation` (`PlayerDrawLayers.cs:676/959/198`). Sleeping
   `fullRotation` rotates the whole assembled set afterwards
@@ -94804,8 +94831,11 @@ approximations still standing:
   `shadowPos` trail, 43 RNG-jittered copy (drawn twice at one anchor), 51
   `GetLunaGlowColor` (needs `miscCounter`, port uses a fixed 0.9 remap), 38
   `ArkhalisColor` and 47 chicken-bones glow tint approximated.
-- **Wing dye.** `apply_dye` leaves wings at 0; C# sets `shader = cWings`
-  (`PlayerDrawLayers.cs:672...`). `Player` has no `cWings` field yet.
+- **Wing dye — RESOLVED (f6-mounts-p2).** `Player.c_wings` mirrors
+  `UpdateItemDye`'s wingSlot arm (`Player.cs:9721-9724`, exempt from the
+  `:9622-9631` hidden-slot early return) from the worn accessory's dye slot,
+  and `apply_dye` stamps it on the [`Wings`] strips
+  (`PlayerDrawLayers.cs:672/677`), matching `shader = cWings`.
 - **`gravDir`.** Fixed to 1 (Gravitation Flips unported); only the Luna wing
   y-offset reads it.
 
