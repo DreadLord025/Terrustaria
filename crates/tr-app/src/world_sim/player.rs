@@ -4053,11 +4053,11 @@ mod tests {
         let binds = crate::input_map::default_binds();
         app.keys.clear();
         app.keys.insert(KeyCode::KeyW);
-        let input = player_input(&app, &binds, false, false, false);
+        let input = player_input(&app, &binds, false, false, false, false);
         assert!(input.up, "W is controlUp");
         assert!(!input.jump, "W must not feed controlJump");
         app.keys.insert(KeyCode::Space);
-        let input = player_input(&app, &binds, false, false, false);
+        let input = player_input(&app, &binds, false, false, false, false);
         assert!(input.jump, "Space is controlJump");
     }
 
@@ -7165,7 +7165,7 @@ mod tests {
         assert_eq!(p2.buffs.find_buff_index(27), None, "no 27 re-grant");
         assert_eq!(p2.buffs.find_buff_index(101), None, "no 101 re-grant");
         assert_eq!(rng2, before2, "the alias path spends no draw");
-
+    }
 
 /// W4-d80 — the vampire sun-scorch sizzle (research/64 sites 22-24): the
 /// counter ramp, the lerp volume, the ensure/follow dance through the
@@ -7438,6 +7438,5 @@ mod w4_d80_vampire_sizzle_tests {
     }
 
 }
-// balance-close (union shared delimiter)
-}
+
 }
