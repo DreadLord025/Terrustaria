@@ -705,7 +705,7 @@ impl App {
                 };
                 if let BannerMessage::ClaimRequest { banner, amount } = msg {
                     let (granted, refused) =
-                        self.banners.handle_banner_claim_request(banner, amount);
+                        self.banners.handle_banner_claim_request(banner as i32, amount);
                     if granted > 0 {
                         // `:306-309` — the claimable broadcast, then the
                         // granted response to the requester.
@@ -713,7 +713,7 @@ impl App {
                             module: module_id::BANNERS,
                             body: BannerMessage::ClaimCount {
                                 banner,
-                                count: self.banners.claimable(banner),
+                                count: self.banners.claimable(banner as i32),
                             }
                             .encode(),
                         });
@@ -847,11 +847,11 @@ impl App {
                     } => self.banners.load_full_state(&kill_counts, &claimable),
                     // `:86`.
                     BannerMessage::KillCount { banner, count } => {
-                        self.banners.set_kill_count(banner, count)
+                        self.banners.set_kill_count(banner as i32, count)
                     }
                     // `:94-107` — the new-banner edge pair.
                     BannerMessage::ClaimCount { banner, count } => {
-                        self.banners.set_claim_count(banner, count)
+                        self.banners.set_claim_count(banner as i32, count)
                     }
                     // `:117` — the granted/refused delivery.
                     BannerMessage::ClaimResponse {
@@ -860,7 +860,7 @@ impl App {
                         granted,
                     } => {
                         crate::banners::handle_banner_claim_response(
-                            self, banner, amount, granted,
+                            self, banner as i32, amount, granted,
                         );
                     }
                     // A client never receives a ClaimRequest (`:109-111` has

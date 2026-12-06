@@ -20107,7 +20107,7 @@ mod r_l7_net_flags_tests {
     use crate::app::netmodules::{CraftingRequest, LeashedMessage, ModuleBody, UnbreakableWall};
     use crate::app::netmodules::module_id;
 
-    fn app() -> App {
+    fn new_app() -> App {
         super::handshake_tests::apps().0
     }
 
@@ -20117,7 +20117,7 @@ mod r_l7_net_flags_tests {
     #[test]
     fn r_l7_1_world_info_maps_every_flag_bit_and_seed() {
         use tr_core::seeds::{MicroSeedFlags, SeedFlags};
-        let mut app = app();
+        let mut app = new_app();
         app.world_events.free_cake = true;
         {
             let w = &mut app.world;
@@ -20202,7 +20202,7 @@ mod r_l7_net_flags_tests {
             assert!(f[10].get(b), "f10.b{b} skyblock / holiday / lightning");
         }
         // The reader/repush half.
-        let mut other = app();
+        let mut other = new_app();
         other.apply_world_info_repush(&info);
         let w = &other.world;
         assert!(w.downed_clown && w.crimson);
@@ -20262,7 +20262,7 @@ mod r_l7_net_flags_tests {
     /// back on the client.
     #[test]
     fn r_l7_2_tree_tops_derive_and_install() {
-        let mut app = app();
+        let mut app = new_app();
         app.world.tree_style = [1, 2, 3, 4];
         app.world.corrupt_bg_style = 5;
         app.world.jungle_bg_style = 6;
@@ -20275,7 +20275,7 @@ mod r_l7_net_flags_tests {
         app.world.underworld_bg_style = 13;
         let info = app.world_info();
         assert_eq!(info.tree_tops, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-        let mut client = app();
+        let mut client = new_app();
         client.apply_world_info_repush(&info);
         assert_eq!(client.world.tree_tops, info.tree_tops);
     }
@@ -20284,7 +20284,7 @@ mod r_l7_net_flags_tests {
     /// fresh empty chest (`Chest.CreateWorldChest`), it does not keep items.
     #[test]
     fn r_l7_7_chest_trailer_replaces_with_a_fresh_chest() {
-        let mut app = app();
+        let mut app = new_app();
         let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
         app.world_chests.clear();
         app.world_chests.push(crate::chest::WorldChest {
@@ -20327,11 +20327,11 @@ mod r_l7_net_flags_tests {
     /// kill/claim updates apply to `App.banners`.
     #[test]
     fn r_l7_5_banner_full_state_and_updates_apply() {
-        let mut host = app();
+        let mut host = new_app();
         host.banners.set_kill_count(5, 42);
         host.banners.set_claim_count(5, 2);
         let body = host.banner_full_state().encode();
-        let mut client = app();
+        let mut client = new_app();
         client.client_module(module_id::BANNERS, &body);
         assert_eq!(client.banners.kills(5), 42);
         assert_eq!(client.banners.claimable(5), 2);
@@ -20348,7 +20348,7 @@ mod r_l7_net_flags_tests {
     /// chests, and refuses an over-demand.
     #[test]
     fn r_l7_5_crafting_request_verifies_and_consumes() {
-        let mut app = app();
+        let mut app = new_app();
         let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
         app.world_chests.clear();
         app.world_chests.push(crate::chest::WorldChest {
@@ -20386,7 +20386,7 @@ mod r_l7_net_flags_tests {
     /// R-L7-5 — modules 13/14 land in `App.net_stores`.
     #[test]
     fn r_l7_5_leashed_and_unbreakable_apply() {
-        let mut client = app();
+        let mut client = new_app();
         let body = LeashedMessage::FullSync {
             slot: 4,
             kind: 2,

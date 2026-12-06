@@ -4190,7 +4190,7 @@ pub enum C2s {
     /// `157 TeamChangeFromUI` - the team change from the UI
     /// (`Main.cs:42766`); same body as `45`, the reader adds the team-spawn
     /// tail (`MessageBuffer.cs:2355-2363`). The host relays as `45`.
-    TeamChangeUi(TeamChange),
+
     /// `159 RequestSection` - a client asks for a section
     /// (`Player.cs:41534`, `WorldItem.cs:375`); the writer writes `short`s,
     /// the reader reads `ushort`s (`MessageBuffer.cs:4460`).
@@ -4897,7 +4897,7 @@ impl C2s {
             Self::TileEdit(_) => id::TILE_EDIT,
             Self::DoorToggle(_) => id::DOOR_TOGGLE,
             Self::TilePicking(_) => id::TILE_PICKING,
-            Self::TeamChangeUi(_) => id::TEAM_CHANGE_UI,
+
             Self::SectionRequest { .. } => id::SECTION_REQUEST,
 
             Self::HealPlayer(_) => id::HEAL_PLAYER,
@@ -5133,7 +5133,7 @@ impl C2s {
             // byte damage.
             Self::TilePicking(p) => w.u8(p.player_id).i16(p.x).i16(p.y).u8(p.damage),
             // `NetMessage.cs:970-974` — 157 shares 45's case.
-            Self::TeamChangeUi(t) => w.u8(t.player_id).u8(t.team),
+
             // `NetMessage.cs:1662-1665`: two `(short)`s (the reader reads
             // them as ushorts, `MessageBuffer.cs:4460` — same bytes).
             Self::SectionRequest {

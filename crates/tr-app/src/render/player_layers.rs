@@ -5882,18 +5882,18 @@ mod tests {
             head_armor: 38,
             ..state()
         };
-        let parts = parts(&body_layers(&hidden, &a));
-        assert!(!parts.contains(&PlayerPart::Head));
-        assert!(!parts.contains(&PlayerPart::EyeWhites));
-        assert!(!parts.contains(&PlayerPart::Eyes));
+        let got = parts(&body_layers(&hidden, &a));
+        assert!(!got.contains(&PlayerPart::Head));
+        assert!(!got.contains(&PlayerPart::EyeWhites));
+        assert!(!got.contains(&PlayerPart::Eyes));
         let shown = PlayerCompositeState {
             head_armor: 39,
             ..state()
         };
-        let parts = parts(&body_layers(&shown, &a));
-        assert!(parts.contains(&PlayerPart::Head));
-        assert!(parts.contains(&PlayerPart::EyeWhites));
-        assert!(parts.contains(&PlayerPart::Eyes));
+        let got = parts(&body_layers(&shown, &a));
+        assert!(got.contains(&PlayerPart::Head));
+        assert!(got.contains(&PlayerPart::EyeWhites));
+        assert!(got.contains(&PlayerPart::Eyes));
     }
 
     /// F6-12 — `PlayerDrawSet.cs:1917-1950` + `PlayerDrawLayers.cs:1278/

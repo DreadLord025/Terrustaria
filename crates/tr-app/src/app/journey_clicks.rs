@@ -630,7 +630,7 @@ impl App {
             }
             self.journey.search.clear();
             self.journey.search_writing = true;
-            ui::crafting::set_search_focused(false);
+            crate::ui::crafting::set_search_focused(false);
             return true;
         }
         // The filter tabs (`singleFilterButtonClick`,
