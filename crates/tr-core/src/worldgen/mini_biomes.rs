@@ -8,11 +8,17 @@
 //! W4-c29, the faithful port).
 //!
 //! Source map (line numbers into `decompiled/Terraria/GameContent/Biomes/`):
-//! - `CaveHouseBiome.Place` (`:34-92`): the 25-tile wire/chest exclusion,
-//!   the `HouseUtils.CreateBuilder` room — the port carves the wood-framed
-//!   room with the platform, the chest and the torches in the underground
-//!   dirt/stone band (the C#'s `HouseBuilder` variant walls = the
-//!   shape-level approximation)
+//! - `UndergroundHousesAndBuriedChests` (`WorldGen.cs:16971-17129`): the
+//!   four `WorldGenRange` counts (`CaveHouseCount` 35-40 ×WorldArea,
+//!   `UnderworldChestCount` 10-15 ×WorldWidth, `CaveChestCount` 35-40
+//!   ×WorldArea, `AdditionalDesertHouseCount` 2 ×WorldArea), the
+//!   cave-chest / underworld-chest / cave-house / desert-house loops, and
+//!   the `num5 = 10000` retry budget (`mini_biomes.rs::pass_cave_houses`)
+//! - `CaveHouseBiome.Place` (`:34-63`): the `InWorld`/25-tile chest
+//!   exclusion, the `HouseUtils.CreateBuilder` room — the port carves the
+//!   wood-framed room with the platform, the chest and the torches in the
+//!   underground dirt/stone band (the C#'s `HouseBuilder` variant walls =
+//!   the shape-level approximation)
 //! - `CampsiteBiome.Place` (`:9-55`): the disc `Next(6, 10)` radius, the
 //!   solid-count gate, the tile 196 + `Next(4)` (the tent) replacing the
 //!   sand family {53, 396, 397, 404}
@@ -260,11 +266,13 @@ fn bigger_abandoned_houses(world: &World) -> bool {
         .contains(crate::seeds::MicroSeedFlags::BIGGER_ABANDONED_HOUSES)
 }
 
-/// `CaveHouseBiome` (`:34-92`): the underground cabin — the wood frame, the
-/// carved interior with the background walls, the wood platform, the chest
-/// and the torches. The chest-chance variants (the ice/jungle/granite/
-/// marble/mushroom/desert) resolve to the plain gold chest (the port's
-/// chests hold no inventories yet).
+/// `CaveHouseBiome.Place` (`CaveHouseBiome.cs:34-63`) — the per-origin half
+/// of the underground houses: the `InWorld`/25-tile gates and the wood frame.
+/// [`pass_cave_houses`] owns the pass head (the four config counts, the y
+/// bands and the retry budgets). Returns the C# bool.
+///
+/// The chest-chance variants (the ice/jungle/granite/marble/mushroom/desert)
+/// resolve to the plain gold chest (the port's chests hold no inventories yet).
 ///
 /// M5-SEED-2 bigger houses (`WorldGen.cs:17070-17081`, `HouseUtils.cs:88-91`,
 /// `:47-84`, `HouseBuilder.cs:637`): under `GenerateBiggerAbandonedHouses`
@@ -284,134 +292,381 @@ fn bigger_abandoned_houses(world: &World) -> bool {
 /// The port carves one room per site, so the wider/deeper bounds map onto the
 /// `hw`/`hh` rolls and the depth clamp onto the y band; a classic world takes
 /// exactly the vanilla rolls.
-pub(crate) fn pass_cave_houses(
+fn place_cave_house(
     world: &mut World,
-    rock_layer: f64,
+    x: i32,
+    y: i32,
+    bigger: bool,
     rng: &mut super::Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
-) -> u32 {
-    let count = 8 + rng.range(0, 5) as i32;
-    let mut placed = 0u32;
-    let bigger = bigger_abandoned_houses(world);
-    let y_lo = world.world_surface as i32 + 40;
-    let y_hi = (rock_layer as i32 + 260).min(world.height - 120);
-    // `WorldGen.cs:17070-17081`: the big-house origin is pushed at least
-    // `GetMaxPossibleRoomsInABigAbandonedHouse() * 10` = 70 tiles deeper —
-    // the model's `y_lo` is the C#'s `worldSurfaceHigh + 20` band floor.
-    let y_lo = if bigger { y_lo + 70 } else { y_lo };
-    if y_hi <= y_lo {
-        return placed;
+) -> bool {
+    // `CaveHouseBiome.cs:36-39`: `InWorld(origin.X, origin.Y, 30)`.
+    if x < 30 || x >= world.width - 30 || y < 30 || y >= world.height - 30 {
+        return false;
     }
-    for _ in 0..count {
-        let x = rng.range(60, world.width - 60);
-        // The spawn exclusion.
-        if (x - world.width / 2).abs() < 120 {
-            continue;
-        }
-        let y = rng.range(y_lo, y_hi);
-        // The wider/deeper room bounds (`HouseUtils.cs:158-163`): the big
-        // house's room is `Next(15, 31)` × `Next(8, 13)` against the vanilla
-        // `Clamp(…, 15, 30)` × `Clamp(…, 8, 12)`, so the port's rolls grow by
-        // one tile on each side. Classic worlds keep `range(5, 9)` /
-        // `range(3, 5)` exactly.
-        let (hw, hh) = if bigger {
-            (rng.range(5, 10), rng.range(3, 6))
-        } else {
-            (rng.range(5, 9), rng.range(3, 5))
-        };
-        // `:38-52`: the 25-tile exclusion — the chests and the wires nearby
-        // reject the spot. The chest probe is `TileID.Sets.BasicChest`
-        // {21, 467} (`CaveHouseBiome.cs:49`, `TileID.cs:570`) — the former
-        // 21-only read missed a Containers2 chest (W4-a2 / P0-3 audit; no
-        // placement pass writes 467 today, so the world output is unchanged).
-        let mut blocked = false;
-        for dx in -25..=25i32 {
-            for dy in -25..=25i32 {
-                if world
-                    .tile(x + dx, y + dy)
-                    .is_some_and(|t| t.active() && (t.kind == 21 || t.kind == 467))
-                {
-                    blocked = true;
-                    break;
-                }
-            }
-            if blocked {
-                break;
+    // `CaveHouseBiome.cs:40-54`: the 25-tile exclusion. The port's `Tile`
+    // carries no wire colours (they live on the app side), so only the
+    // `TileID.Sets.BasicChest` {21, 467} half is testable here.
+    for dx in -25..=25i32 {
+        for dy in -25..=25i32 {
+            if world
+                .tile(x + dx, y + dy)
+                .is_some_and(|t| t.active() && (t.kind == 21 || t.kind == 467))
+            {
+                return false;
             }
         }
-        if blocked {
-            continue;
-        }
-        // `HouseUtils.cs:92` (CreateRooms): `Searches.Down(200)` then
-        // `Conditions.IsSolid`. A SOLID origin makes `result == origin`, which
-        // yields no room; otherwise the first `Main.tileSolid` cell below the
-        // origin is the room's ground anchor (any solid kind — ice/jungle
-        // grass/mud included, the Ice/Jungle house variants' grounds).
-        if world
-            .tile(x, y)
+    }
+    // The wider/deeper room bounds (`HouseUtils.cs:158-163`): the big
+    // house's room is `Next(15, 31)` × `Next(8, 13)` against the vanilla
+    // `Clamp(…, 15, 30)` × `Clamp(…, 8, 12)`, so the port's rolls grow by
+    // one tile on each side. Classic worlds keep `range(5, 9)` /
+    // `range(3, 5)` exactly.
+    let (hw, hh) = if bigger {
+        (rng.range(5, 10), rng.range(3, 6))
+    } else {
+        (rng.range(5, 9), rng.range(3, 5))
+    };
+    // `HouseUtils.cs:92` (CreateRooms): `Searches.Down(200)` then
+    // `Conditions.IsSolid`. A SOLID origin makes `result == origin`, which
+    // yields no room; otherwise the first `Main.tileSolid` cell below the
+    // origin is the room's ground anchor (any solid kind — ice/jungle
+    // grass/mud included, the Ice/Jungle house variants' grounds).
+    if world
+        .tile(x, y)
+        .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
+    {
+        return false;
+    }
+    let Some(y) = (y + 1..=(y + 200)).find(|&gy| {
+        world
+            .tile(x, gy)
             .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-        {
-            continue;
+    }) else {
+        return false;
+    };
+    // The frame: the wood box — `WoodHouseBuilder.cs:12`, `TileType = 30`
+    // (`TileID.WoodBlock`; the old 27 was the Sunflower tile).
+    for px in (x - hw)..=(x + hw) {
+        for py in (y - hh)..=(y + hh) {
+            put(world, px, py, 30);
         }
-        let Some(y) = (y + 1..=(y + 200)).find(|&gy| {
-            world
-                .tile(x, gy)
-                .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-        }) else {
-            continue;
+    }
+    // The interior: carved with the planked walls — `WoodHouseBuilder.cs:13`,
+    // `WallType = 27` (`WallID.Planked`; BUG-25: this was the pink dungeon
+    // wall 9, `WallID.PinkDungeonUnsafe`, leaking foreign dungeon walls
+    // into every world).
+    for px in (x - hw + 1)..=(x + hw - 1) {
+        for py in (y - hh + 1)..=(y + hh - 1) {
+            clear(world, px, py, 27);
+        }
+    }
+    // The floor: the wood platform row (the tile 19 — the platform).
+    for px in (x - hw + 1)..=(x + hw - 1) {
+        let py = y + hh / 2;
+        put(world, px, py, 19);
+    }
+    // The torches on the interior walls.
+    for tx in [x - hw + 2, x + hw - 2] {
+        let ty = y - hh + 2;
+        let i = world.index(tx, ty);
+        if !world.tiles[i].active() {
+            world.tiles[i] = Tile {
+                kind: 4,
+                ..Default::default()
+            };
+            world.tiles[i].flags |= FLAG_ACTIVE;
+        }
+    }
+    // The chest on the floor — `HouseBuilder.PlaceChests`
+    // (`HouseBuilder.cs:666-692`): the wood builder's `chestStyle = 0`
+    // and `chestTileType = 21` (`WoodHouseBuilder.cs`'s defaults), the
+    // main item 0. S1-A-4: the stock rides inline.
+    let style = super::structures::resolved_chest_style(0, 0, y + hh / 2 - 1, world.world_surface);
+    if place_chest(world, x - 1, y + hh / 2 - 1, style) {
+        super::chest_stock::stock_placed_chest(
+            world,
+            stock.as_deref_mut(),
+            rng,
+            x - 1,
+            y + hh / 2 - 1,
+            style,
+            21,
+            0,
+            false,
+        );
+    }
+    true
+}
+
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — the `beachDistance`
+/// 380 slice (the `buried_chest.rs` copy).
+fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
+    if y as f64 > ocean_level {
+        return false;
+    }
+    x < 380 || x > world.width - 380
+}
+
+/// The `:17008`+`:17011` / `:17065`+`:17068` y draw: the CLASSIC band is drawn
+/// first (unconditionally), then a remix world redraws over its own band.
+/// The `hi <= lo` guard stands in for the C# `Next(min, max)` throw on a
+/// degenerate/fixture world.
+fn draw_cave_y(
+    rng: &mut super::Rng,
+    classic_lo: i32,
+    classic_hi: i32,
+    remix_lo: i32,
+    remix_hi: i32,
+    remix: bool,
+) -> i32 {
+    let mut y = if classic_hi > classic_lo {
+        rng.range(classic_lo, classic_hi)
+    } else {
+        classic_lo
+    };
+    if remix {
+        y = if remix_hi > remix_lo {
+            rng.range(remix_lo, remix_hi)
+        } else {
+            remix_lo
         };
-        // The frame: the wood box — `WoodHouseBuilder.cs:12`, `TileType = 30`
-        // (`TileID.WoodBlock`; the old 27 was the Sunflower tile).
-        for px in (x - hw)..=(x + hw) {
-            for py in (y - hh)..=(y + hh) {
-                put(world, px, py, 30);
-            }
-        }
-        // The interior: carved with the planked walls — `WoodHouseBuilder.cs:13`,
-        // `WallType = 27` (`WallID.Planked`; BUG-25: this was the pink dungeon
-        // wall 9, `WallID.PinkDungeonUnsafe`, leaking foreign dungeon walls
-        // into every world).
-        for px in (x - hw + 1)..=(x + hw - 1) {
-            for py in (y - hh + 1)..=(y + hh - 1) {
-                clear(world, px, py, 27);
-            }
-        }
-        // The floor: the wood platform row (the tile 19 — the platform).
-        for px in (x - hw + 1)..=(x + hw - 1) {
-            let py = y + hh / 2;
-            put(world, px, py, 19);
-        }
-        // The torches on the interior walls.
-        for tx in [x - hw + 2, x + hw - 2] {
-            let ty = y - hh + 2;
-            let i = world.index(tx, ty);
-            if !world.tiles[i].active() {
-                world.tiles[i] = Tile {
-                    kind: 4,
-                    ..Default::default()
-                };
-                world.tiles[i].flags |= FLAG_ACTIVE;
-            }
-        }
-        // The chest on the floor — `HouseBuilder.PlaceChests`
-        // (`HouseBuilder.cs:666-692`): the wood builder's `chestStyle = 0`
-        // and `chestTileType = 21` (`WoodHouseBuilder.cs`'s defaults), the
-        // main item 0. S1-A-4: the stock rides inline.
-        let style = super::structures::resolved_chest_style(0, 0, y + hh / 2 - 1, world.world_surface);
-        if place_chest(world, x - 1, y + hh / 2 - 1, style) {
+    }
+    y
+}
+
+/// One `AddBuriedChest(x, y, 0, false, -1, false, 0)` call plus its stocking
+/// (`:17024`/`:17050`; the `buried_chest.rs` core + the `chest_stock` seam).
+/// Returns whether the chest was placed.
+#[allow(clippy::too_many_arguments)]
+fn place_buried_chest_at(
+    world: &mut World,
+    gv: &mut super::pipeline::GenVars,
+    x: i32,
+    y: i32,
+    world_surface: f64,
+    rock_layer: f64,
+    flags: super::buried_chest::ChestSeedFlags,
+    rng: &mut super::Rng,
+    stock: &mut Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) -> bool {
+    let p = super::buried_chest::add_buried_chest(
+        world,
+        x,
+        y,
+        0,
+        false,
+        -1,
+        false,
+        0,
+        world_surface,
+        rock_layer,
+        flags,
+        gv.desert_hive_high,
+        gv.desert_hive_low,
+        &mut gv.hell_chest,
+        gv.hell_chest_item.len(),
+        rng,
+    );
+    match p {
+        Some(p) => {
             super::chest_stock::stock_placed_chest(
                 world,
                 stock.as_deref_mut(),
                 rng,
-                x - 1,
-                y + hh / 2 - 1,
-                style,
-                21,
+                p.x,
+                p.y,
+                p.style,
+                p.kind,
                 0,
                 false,
             );
+            true
         }
-        placed += 1;
+        None => false,
+    }
+}
+
+/// The `UndergroundHousesAndBuriedChests` pass (`WorldGen.cs:16971-17129`):
+/// the four `WorldGenRange` config counts (drawn by the step adapter in the
+/// `:16986-16989` order) and then, each with its own `num5 = 10000` retry
+/// budget, the cave-chest (`num2`), underworld-chest (`random2`), cave-house
+/// (`random`) and desert-house (`num3`) loops.
+///
+/// The counts are `CaveHouseCount` 35-40 ×WorldArea, `CaveChestCount` 35-40
+/// ×WorldArea, `UnderworldChestCount` 10-15 ×WorldWidth and
+/// `AdditionalDesertHouseCount` 2 ×WorldArea (`Configuration.json:126-148`).
+/// The cave-chest and house y bands are `[worldSurfaceHigh + 20, maxTilesY −
+/// 230)` (`[worldSurface, maxTilesY − 400)` under remix); the underworld
+/// band is `[UnderworldLayer, maxTilesY − 50)`.
+///
+/// Not ported: the `dualDungeons` + `InAnyPotentialDungeonBounds` vetoes (no
+/// dual-dungeon bounds model at this stage — the `ocean.rs:620` precedent)
+/// and `skyblock`'s `denySomeGeneration`/`num = 100` arm (the step adapter's
+/// gate).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pass_cave_houses(
+    world: &mut World,
+    gv: &mut super::pipeline::GenVars,
+    cave_house_count: i32,
+    cave_chest_count: i32,
+    underworld_chest_count: i32,
+    additional_desert_house_count: i32,
+    flags: super::buried_chest::ChestSeedFlags,
+    rng: &mut super::Rng,
+    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) -> u32 {
+    let layers = *gv.layers();
+    let world_surface = layers.world_surface;
+    let rock_layer = layers.rock_layer;
+    let surface_high = layers.surface_high;
+    let height = world.height;
+    let remix = flags.remix;
+    let bigger = bigger_abandoned_houses(world);
+    let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
+    // The two classic bands and the remix override share the shapes of
+    // `:17008`/`:17011` (cave chest) and `:17065`/`:17068` (house).
+    let cave_chest_lo = ((surface_high + 20.0 + rock_layer) / 2.0) as i32;
+    let cave_chest_hi = height - 230;
+    let house_lo = (surface_high + 20.0) as i32;
+    let house_hi = height - 230;
+    let remix_lo = world_surface as i32;
+    let remix_hi = height - 400;
+    let uw_lo = height - 200;
+    let uw_hi = height - 50;
+    let mut placed = 0u32;
+
+    // `:17000-17029`: the cave chests (`num2 = CaveChestCount`).
+    let mut budget = 10000;
+    let mut i = 0;
+    while i < cave_chest_count && budget > 0 {
+        // `:17007-17012`: x first, then the classic y and (remix) the redraw.
+        let x = rng.range(20, world.width - 20);
+        let y = draw_cave_y(
+            rng,
+            cave_chest_lo,
+            cave_chest_hi,
+            remix_lo,
+            remix_hi,
+            remix,
+        );
+        let wall = world.tile(x, y).map_or(0, |t| t.wall);
+        if crate::scene::is_dungeon_wall(wall)
+            || wall == 87
+            || ocean_depths(world, x, y, ocean_level)
+        {
+            budget -= 1;
+            continue;
+        }
+        if place_buried_chest_at(
+            world,
+            gv,
+            x,
+            y,
+            world_surface,
+            rock_layer,
+            flags,
+            rng,
+            &mut stock,
+        ) {
+            placed += 1;
+            i += 1;
+        } else {
+            budget -= 1;
+        }
+    }
+
+    // `:17031-17055`: the underworld chests (`random2 = UnderworldChestCount`).
+    let mut budget = 10000;
+    let mut j = 0;
+    while j < underworld_chest_count && budget > 0 {
+        let x = rng.range(20, world.width - 20);
+        let y = if uw_hi > uw_lo {
+            rng.range(uw_lo, uw_hi)
+        } else {
+            uw_lo
+        };
+        let wall = world.tile(x, y).map_or(0, |t| t.wall);
+        if crate::scene::is_dungeon_wall(wall) {
+            budget -= 1;
+            continue;
+        }
+        if place_buried_chest_at(
+            world,
+            gv,
+            x,
+            y,
+            world_surface,
+            rock_layer,
+            flags,
+            rng,
+            &mut stock,
+        ) {
+            placed += 1;
+            j += 1;
+        } else {
+            budget -= 1;
+        }
+    }
+
+    // `:17057-17096`: the cave houses (`random = CaveHouseCount`), x from
+    // `Next(80, width − 80)`.
+    let mut budget = 10000;
+    let mut k = 0;
+    while k < cave_house_count && budget > 0 {
+        let x = rng.range(80, world.width - 80);
+        let mut y = draw_cave_y(rng, house_lo, house_hi, remix_lo, remix_hi, remix);
+        // `:17070-17081`: the bigger-house origin clamp, 70 tiles below the
+        // band floor. The `min > max` arm mirrors `MathHelper.Clamp`.
+        if bigger {
+            let (lo, hi) = if remix {
+                (remix_lo, remix_hi)
+            } else {
+                (house_lo, house_hi)
+            };
+            let min = lo + 70;
+            y = if min < hi { y.clamp(min, hi) } else { min };
+        }
+        if ocean_depths(world, x, y, ocean_level) {
+            budget -= 1;
+            continue;
+        }
+        if place_cave_house(world, x, y, bigger, rng, stock.as_deref_mut()) {
+            placed += 1;
+            k += 1;
+        } else {
+            budget -= 1;
+        }
+    }
+
+    // `:17097-17123`: the additional desert houses (`num3 =
+    // AdditionalDesertHouseCount`), a `RandomRectanglePoint` over the hive
+    // rect whose top is lifted to `worldSurface + 26` (a local copy in C#).
+    if let Some(hive) = gv.desert_hive {
+        if hive.w > 0 && hive.h > 0 {
+            let mut rect = hive;
+            if (rect.y as f64) < world_surface + 26.0 {
+                let shift = (world_surface as i32 + 26) - rect.y;
+                rect.y += shift;
+                rect.h -= shift;
+            }
+            let mut budget = 10000;
+            let mut l = 0;
+            while l < additional_desert_house_count && budget > 0 {
+                if rect.w <= 0 || rect.h <= 0 {
+                    break;
+                }
+                // `RandomRectanglePoint` (`WorldGen.cs:27096-27099`): x then y.
+                let x = rng.range(rect.x, rect.x + rect.w);
+                let y = rng.range(rect.y, rect.y + rect.h);
+                if place_cave_house(world, x, y, bigger, rng, stock.as_deref_mut()) {
+                    placed += 1;
+                    l += 1;
+                } else {
+                    budget -= 1;
+                }
+            }
+        }
     }
     placed
 }
@@ -3182,6 +3437,38 @@ mod tests {
         w
     }
 
+    /// The `GenVars` anchors the pass reads (the terrain `Layers`).
+    fn cave_gv() -> crate::worldgen::pipeline::GenVars {
+        let mut gv = crate::worldgen::pipeline::GenVars::default();
+        gv.set_layers_for_test(crate::worldgen::terrain::Layers {
+            avg_surface: 130.0,
+            world_surface: 130.0,
+            rock_layer: 400.0,
+            hell_top: 860,
+            surface_low: 120.0,
+            surface_high: 150.0,
+            rock_low: 400.0,
+            rock_high: 440.0,
+        });
+        gv
+    }
+
+    /// Run only the cave-house loop (the chest/underworld/desert counts 0) —
+    /// the pass-head draws are the adapter's job.
+    fn run_house_pass(world: &mut World, seed: u64, houses: i32) -> u32 {
+        pass_cave_houses(
+            world,
+            &mut cave_gv(),
+            houses,
+            0,
+            0,
+            0,
+            super::super::buried_chest::ChestSeedFlags::default(),
+            &mut Rng(seed),
+            None,
+        )
+    }
+
     /// The wood-frame tiles (`WoodHouseBuilder.cs:12` — `TileType` 30, the
     /// `WoodBlock`) a placed house leaves behind.
     fn frame_tiles(world: &World) -> usize {
@@ -3216,12 +3503,12 @@ mod tests {
         let mut bigger_total = 0usize;
         for seed in 1..=6u64 {
             let mut classic = cave_world(width, 900);
-            pass_cave_houses(&mut classic, 400.0, &mut Rng(seed), None);
+            run_house_pass(&mut classic, seed, 40);
             classic_total += frame_tiles(&classic);
 
             let mut bigger = cave_world(width, 900);
             bigger.micro_seeds |= MicroSeedFlags::BIGGER_ABANDONED_HOUSES;
-            pass_cave_houses(&mut bigger, 400.0, &mut Rng(seed), None);
+            run_house_pass(&mut bigger, seed, 40);
             bigger_total += frame_tiles(&bigger);
         }
         assert!(
@@ -3239,17 +3526,49 @@ mod tests {
         // gate rather than a second implementation).
         let a = {
             let mut w = cave_world(900, 900);
-            pass_cave_houses(&mut w, 400.0, &mut Rng(99), None);
+            run_house_pass(&mut w, 99, 40);
             frame_tiles(&w)
         };
         let b = {
             let mut w = cave_world(900, 900);
             w.micro_seeds = MicroSeedFlags::none();
-            pass_cave_houses(&mut w, 400.0, &mut Rng(99), None);
+            run_house_pass(&mut w, 99, 40);
             frame_tiles(&w)
         };
         assert_eq!(a, b);
         assert!(a > 0, "the classic pass places houses");
+    }
+
+    /// `:17008`+`:17011` / `:17065`+`:17068`: the classic y draw is
+    /// unconditional; a remix world spends a SECOND draw over its band.
+    #[test]
+    fn the_cave_y_draws_the_classic_band_before_the_remix_redraw() {
+        let mut classic = Rng(7);
+        let mut remix = Rng(7);
+        let mut mirror = Rng(7);
+        let _ = draw_cave_y(&mut classic, 200, 600, 100, 500, false);
+        let _ = draw_cave_y(&mut remix, 200, 600, 100, 500, true);
+        let _ = mirror.range(200, 600);
+        let _ = mirror.range(100, 500);
+        assert_eq!(remix.0, mirror.0, "classic y then the remix y");
+        assert_ne!(classic.0, remix.0, "the remix arm spends one extra draw");
+    }
+
+    /// `Configuration.json:126-148`: the four `Buried Chests` counts.
+    #[test]
+    fn the_buried_chests_config_counts_match_the_csharp() {
+        use crate::worldgen::config::{ScalingMode, WorldGenConfig};
+        let cfg = WorldGenConfig::parse().pass("Buried Chests");
+        let ch = cfg.get_range("CaveHouseCount").expect("CaveHouseCount");
+        assert_eq!((ch.min, ch.max, ch.scale), (35, 40, ScalingMode::WorldArea));
+        let cc = cfg.get_range("CaveChestCount").expect("CaveChestCount");
+        assert_eq!((cc.min, cc.max, cc.scale), (35, 40, ScalingMode::WorldArea));
+        let uc = cfg.get_range("UnderworldChestCount").expect("UnderworldChestCount");
+        assert_eq!((uc.min, uc.max, uc.scale), (10, 15, ScalingMode::WorldWidth));
+        let dh = cfg
+            .get_range("AdditionalDesertHouseCount")
+            .expect("AdditionalDesertHouseCount");
+        assert_eq!((dh.min, dh.max, dh.scale), (2, 2, ScalingMode::WorldArea));
     }
 
     #[test]

@@ -93,6 +93,7 @@ pub(crate) fn tunnels(
         let mut array2 = [0i32; 10];
         let mut j = 0i32;
         let mut flag;
+        let mut overflow = false;
         loop {
             flag = false;
             for k in 0..10 {
@@ -104,9 +105,11 @@ pub(crate) fn tunnels(
                 }
                 if j >= height {
                     // Vanilla's array padding never runs out; a solid-to-
-                    // bottom test world can. Stop the scan without writing a
-                    // bogus anchor (the tile read would be out of bounds).
-                    return (tunnel_x, placed);
+                    // bottom test world can (the C# `Main.tile[num2, j]` would
+                    // throw). Skip THIS tunnel slot — the rest of the pass
+                    // keeps its draws/placements instead of aborting whole.
+                    overflow = true;
+                    break;
                 }
                 if world.tile(num2, j).is_some_and(|t| t.kind == 53) {
                     flag = true;
@@ -115,9 +118,12 @@ pub(crate) fn tunnels(
                 array2[k] = j - rng.range(11, 16);
                 num2 += rng.range(5, 11);
             }
-            if !flag {
+            if overflow || !flag {
                 break;
             }
+        }
+        if overflow {
+            continue;
         }
         tunnel_x.push(array[5]);
         placed += 1;
@@ -311,6 +317,19 @@ fn remix_band_table(
     table
 }
 
+/// One band's blob count (`:13399-13573`): `(int)((double)(maxTilesX *
+/// maxTilesY) * density)` — the C# multiplies the int area first. The remix
+/// branch's FIRST copper band alone is float arithmetic
+/// (`(int)((float)(maxTilesX * maxTilesY) * 6E-05f)`, `:13191`); for a large
+/// world (> 2^24 area) the f32 product rounds differently from the f64 one.
+fn band_blob_count(width: i32, height: i32, density: f64, remix: bool, band: usize) -> i32 {
+    if remix && band == 0 {
+        (((width * height) as f32) * (density as f32)) as i32
+    } else {
+        (((width * height) as f64) * density) as i32
+    }
+}
+
 /// The drunk per-blob tier re-roll pairs (`WorldGen.cs:13401-13573`, the
 /// normal branch; the remix branch's identical arms at `:13194-13366`): each
 /// of the eleven ore bands precedes its `TileRunner` call with
@@ -428,9 +447,7 @@ pub(crate) fn ores_and_shinies(
                 }
             }
         }
-        // `(int)((double)(maxTilesX * maxTilesY) * density)` (`:13399` and
-        // friends): the C# multiplies the int area first.
-        let count = (area * density) as i32;
+        let count = band_blob_count(width, height, density, remix, i);
         for _ in 0..count {
             // The drunk tier re-roll precedes the placement draws (`:13401`
             // and friends) — eleven bands carry it, the evil band does not.
@@ -806,8 +823,18 @@ fn open_column(
 /// `GenVars.worldSurfaceHigh` — `None` when the column is open all the way,
 /// and the C# skips the runner (and its draws) for that column.
 fn first_active(world: &World, x: i32, scan_to: f64) -> Option<i32> {
-    let top = (scan_to as i32).min(world.height);
-    (0..top).find(|&j| world.tile(x, j).is_some_and(|t| t.active()))
+    // `:12184` `for (int j = 0; (double)j < GenVars.worldSurfaceHigh; j++)`:
+    // the comparison is on the DOUBLE, so a fractional `worldSurfaceHigh`
+    // includes the row `floor(worldSurfaceHigh)` — `0..(int)scan_to` dropped
+    // it on the deepest column.
+    let mut j = 0;
+    while (j as f64) < scan_to && j < world.height {
+        if world.tile(x, j).is_some_and(|t| t.active()) {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1362,6 +1389,64 @@ mod worldgen_caves {
             assert!((0..w).contains(&x), "anchor {x} inside the world");
         }
         assert_eq!(n as usize, tx.len());
+    }
+
+    /// `:12184`: the `(double)j < worldSurfaceHigh` scan includes the row
+    /// `floor(worldSurfaceHigh)` when the anchor is fractional; the old
+    /// `0..(int)scan_to` dropped it on the deepest column.
+    #[test]
+    fn a_caves_p3_first_active_uses_the_double_bound() {
+        let (w, h) = (200, 400);
+        let mut world = World::new("c".into(), w, h);
+        let i = world.index(100, 260);
+        world.tiles[i].kind = TILE_STONE;
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        assert_eq!(first_active(&world, 100, 260.5), Some(260));
+        assert_eq!(first_active(&world, 100, 261.0), Some(260));
+        // The exact-integer bound still excludes row 260 (`j < 260.0`).
+        assert_eq!(first_active(&world, 100, 260.0), None);
+        assert_eq!(first_active(&world, 100, 259.9), None);
+    }
+
+    /// `:13191`: the remix branch's band-0 count is the f32 product; every
+    /// other band is the f64 one.
+    #[test]
+    fn a_caves_p3_the_remix_band_zero_count_is_float() {
+        // The vanilla small world: 302 either way.
+        assert_eq!(band_blob_count(4200, 1200, 6e-5, true, 0), 302);
+        assert_eq!(band_blob_count(4200, 1200, 6e-5, false, 0), 302);
+        // Band 1 is always the f64 form.
+        assert_eq!(band_blob_count(4200, 1200, 8e-5, true, 1), 403);
+        // An area above 2^24 loses a unit to the f32 cast (2^24 + 1 →
+        // 2^24); the f64 arm keeps it.
+        assert_eq!(band_blob_count(16_777_217, 1, 1.0, true, 0), 16_777_216);
+        assert_eq!(band_blob_count(16_777_217, 1, 1.0, false, 0), 16_777_217);
+    }
+
+    /// A synthetic open-to-the-floor column skips its tunnel SLOT but the
+    /// pass keeps going: every slot still spends its `Next(450, width-450)`
+    /// column draw (the old code returned from the whole pass on the first).
+    #[test]
+    fn a_caves_p3_the_open_bottom_skips_one_slot_not_the_pass() {
+        let (w, h) = (4200, 400);
+        let mut world = World::new("c".into(), w, h); // all air
+        let layers = layers_for(60, h);
+        let mut rng = Rng(0xF00D);
+        let mut mirror = Rng(0xF00D);
+        let slots = (w as f64 * 0.0015) as i32;
+        let mid_lo = w as f64 * 0.4;
+        let mid_hi = w as f64 * 0.6;
+        for _ in 0..slots {
+            loop {
+                let x = mirror.range(450, w - 450);
+                if !((x as f64) > mid_lo && (x as f64) < mid_hi) {
+                    break;
+                }
+            }
+        }
+        let (tx, n) = tunnels(&mut world, &mut rng, &layers);
+        assert_eq!((n, tx.len()), (0, 0), "the open column places nothing");
+        assert_eq!(rng.0, mirror.0, "all {slots} slots drew their column");
     }
 
     /// A2-1 gate: `noSurface` / `surfaceIsDesert` skip the Tunnels pass before

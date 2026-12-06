@@ -3418,3 +3418,8 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-core/src/ores.rs|fn blob_count|WG-ORES-1 - the altar-smash blob count divides by the smash generation altarCount/3+1 (WorldGen.cs:48934/48937) and runs ceil(num3) blobs (:49043)
+crates/tr-core/src/ores.rs|fn smash_y|WG-ORES-1 - the remix altar smash draws the classic y unconditionally then redraws the inverted band (WorldGen.cs:49055/49067)
+crates/tr-core/src/worldgen/mini_biomes.rs|UndergroundHousesAndBuriedChests|WG-HOUSES-1 - the four config counts, the cave-chest/underworld-chest/cave-house/desert-house loops and the 10000 retry budgets (WorldGen.cs:16971-17129)
+crates/tr-core/src/worldgen/caves.rs|fn band_blob_count|WG-CAVES-1 - the remix band-0 blob count is the f32 product (WorldGen.cs:13191)
+crates/tr-core/src/worldgen/caves.rs|(j as f64) < scan_to|WG-CAVES-1 - first_active compares the double worldSurfaceHigh (WorldGen.cs:12184)

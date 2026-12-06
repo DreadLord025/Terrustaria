@@ -3872,14 +3872,61 @@ fn step_cave_houses(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `:16973`: the `!Skyblock.denySomeGeneration` gate (the `num = 100`
+    // skyblock budget never runs in the port).
+    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+        return;
+    }
+    // `:16986-16989`: the four `WorldGenRange` counts, in this order:
+    // CaveHouse (35-40 ×WorldArea), UnderworldChest (10-15 ×WorldWidth),
+    // CaveChest (35-40 ×WorldArea), AdditionalDesertHouse (2 ×WorldArea).
+    // The display-name view (`step.name` = "cave houses") is empty, so the
+    // step reads the vanilla "Buried Chests" section (the Thin Ice precedent).
+    let pass_config = super::config::WorldGenConfig::parse().pass("Buried Chests");
+    let mut rng = streams.pass_rng();
+    let cave_house_count = pass_config
+        .get_range("CaveHouseCount")
+        .map(|r| r.get_random(&mut rng, world.width, world.height))
+        .unwrap_or(0);
+    let underworld_chest_count = pass_config
+        .get_range("UnderworldChestCount")
+        .map(|r| r.get_random(&mut rng, world.width, world.height))
+        .unwrap_or(0);
+    let cave_chest_count = pass_config
+        .get_range("CaveChestCount")
+        .map(|r| r.get_random(&mut rng, world.width, world.height))
+        .unwrap_or(0);
+    let additional_desert_house_count = pass_config
+        .get_range("AdditionalDesertHouseCount")
+        .map(|r| r.get_random(&mut rng, world.width, world.height))
+        .unwrap_or(0);
+    let flags = buried_chest::ChestSeedFlags {
+        remix: opts.flags.contains(crate::seeds::SeedFlags::REMIX),
+        get_good: opts.flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY),
+        drunk: opts.flags.contains(crate::seeds::SeedFlags::DRUNK),
+        anniversary: opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        not_the_bees: opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
+        dont_starve: opts.flags.contains(crate::seeds::SeedFlags::DONT_STARVE),
+        no_traps: opts.flags.contains(crate::seeds::SeedFlags::NO_TRAPS),
+        error_world: opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD),
+        crimson: opts.crimson,
+        crimson_left: gv.crimson_left,
+    };
     mini_biomes::pass_cave_houses(
         world,
-        gv.layers().rock_layer,
-        &mut streams.pass_rng(),
+        gv,
+        cave_house_count,
+        cave_chest_count,
+        underworld_chest_count,
+        additional_desert_house_count,
+        flags,
+        &mut rng,
         streams.chest_stock.as_deref_mut(),
     );
 }
