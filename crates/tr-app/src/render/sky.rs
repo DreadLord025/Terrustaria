@@ -597,24 +597,41 @@ pub(crate) fn draw_underworld_background(
     world: &World,
     sky: &SkyAssets,
     global_time: f32,
+    // `WorldGen.BackgroundsCache.GetFlashPower(12)` — the underworld's style-change
+    // flash (`DrawSurfaceBG_DrawChangeOverlay(12)`, `Main.cs:52680`).
+    flash_power: f32,
     background_enabled: bool,
 ) {
     if !background_enabled {
         return; // `Main.cs:64050`
     }
     // `Main.cs:52669`: `screenOffset = screenPosition + (screenWidth>>1,
-    // screenHeight>>1)`; `screenPosition` is the unzoomed view top-left.
-    let screen_pos = [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5];
+    // screenHeight>>1)` in the BACKGROUND pass' space (screen / bgZoom).
+    // `Main.screenPosition` in the background pass: `focus - screen/(2*bgZoom)`
+    // (`Main.cs:62032`, `SpriteViewMatrix.Rebuild`), NOT the raw framebuffer
+    // half — the F2 zoom-space residue (J5).
+    let screen_pos = [
+        camera.x - screen.x * 0.5 / zoom,
+        camera.y - screen.y * 0.5 / zoom,
+    ];
     // `Main.cs:52667`: the stack runs only when the view bottom reaches
     // `(maxTilesY - 220) * 16`.
-    if !super::underworld_bg::underworld_pass_visible(screen_pos[1], screen.y, world.height) {
+    if !super::underworld_bg::underworld_pass_visible(
+        screen_pos[1],
+        screen.y / zoom,
+        world.height,
+    ) {
         return;
     }
     // `Main.cs:52670`: `(GameZoomTarget - 1) * 0.5 * 200`.
     let push_up = super::underworld_bg::underworld_push_up(game_zoom);
+    // `Main.cs:52669`: `screenOffset = screenPosition + (screenWidth>>1,
+    // screenHeight>>1)` with the BACKGROUND pass' `screenWidth = screen/bgZoom`
+    // (`PlayerInput.SetZoom_Background`), so the two terms cancel to `focus`
+    // (`screen_pos` above is already the zoom-corrected top-left).
     let screen_offset = [
-        screen_pos[0] + (screen.x as i32 >> 1) as f32,
-        screen_pos[1] + (screen.y as i32 >> 1) as f32,
+        screen_pos[0] + ((screen.x / zoom) as i32 >> 1) as f32,
+        screen_pos[1] + ((screen.y / zoom) as i32 >> 1) as f32,
     ];
     // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
     let underworld_layer = world.height - 200;
@@ -632,7 +649,9 @@ pub(crate) fn draw_underworld_background(
             tex.h as i32,
             screen_offset,
             screen_pos,
-            [screen.x, screen.y],
+            // `Main.screenWidth/Height` in the background pass are the
+            // zoom-scaled `screen / bgZoom` (`SetZoom_Background`).
+            [screen.x / zoom, screen.y / zoom],
             push_up,
             global_time,
             underworld_layer,
@@ -647,10 +666,9 @@ pub(crate) fn draw_underworld_background(
             black_uv,
         );
     }
-    // The C# `SkyManager.ResetDepthTracker`/`DrawToDepth` boundaries and the
-    // `DrawSurfaceBG_DrawChangeOverlay(12)` flash draw nothing here: the surface
-    // pass already flushed every sky entity, and the port has no area-12 flash
-    // cache (documented deviation).
+    // `Main.cs:52680`: the underworld's style-change overlay is area 12, drawn
+    // after the full far→near stack (J5-7).
+    draw_change_overlay(r, camera, zoom, screen, flash_power);
 }
 
 /// `[lo, hi)` draw from the splitmix stream — the shape of `Random.Next(lo, hi)`.
@@ -1275,7 +1293,7 @@ fn draw_hallow_holy_pair(
     let num14 = if world.hallow_bg_style == 3 { 1100.0 } else { 900.0 };
     let num15 = magic * 1400.0 + num14 + sc_adj + mountain_hack;
     let num16 = (2100.0 * num12 * 1.05) as i32;
-    let screen_left = camera.x - screen.x * 0.5;
+    let screen_left = camera.x - screen.x * 0.5 / zoom;
     let num17 = (0.0
         - ieee_remainder(screen_left * num11, num16 as f32)
         - (num16 / 2) as f32) as i32 as f32;
@@ -1359,6 +1377,8 @@ pub(crate) fn draw_sky(
     bg_alpha_front: &[f32; 16],
     bg_alpha_far: &[f32; 16],
     light: &LightMap,
+    // `Lighting.NotRetro` (`Lighting.cs:63-73`) — the rock/magma 9-/4-slice gate (J5-11).
+    not_retro: bool,
     // `Main.hellBlackBoxBottom` (`Main.cs:2463`), threaded to `DrawBackground` —
     // the underworld black box consumes the previous frame's hell floor line.
     hell_black_box_bottom: &mut f32,
@@ -1470,7 +1490,7 @@ pub(crate) fn draw_sky(
     // *unzoomed* view top-left, so the surface background is laid out in that
     // space (`DrawSurfaceBG` uses `screenPosition` directly).
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
-    let view_top = camera.y - screen.y * 0.5;
+    let view_top = camera.y - screen.y * 0.5 / zoom;
     let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
     // `Main.cs:62045-62051`: the gradient + horizon run only while the view is
     // at/above the surface (`screenPosition.Y < worldSurface*16 + 16`) and not
@@ -1954,6 +1974,7 @@ pub(crate) fn draw_sky(
         world,
         sky,
         global_time,
+        flash_power[12],
         background_enabled,
     );
     // `Main.DrawBackground_SurfaceTransitionBackground`,
@@ -1972,6 +1993,7 @@ pub(crate) fn draw_sky(
             world,
             sky,
             light,
+            not_retro,
             cave_parallax,
             anim_time,
             hell_black_box_bottom,
@@ -1981,6 +2003,7 @@ pub(crate) fn draw_sky(
             metrics,
             ug_back,
             shimmer_alpha,
+            background_enabled,
         );
     }
 }
@@ -2082,7 +2105,7 @@ pub(crate) fn draw_surface_bg(
     allow_sky_movement: bool,
 ) {
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
-    let view_top = camera.y - screen.y * 0.5;
+    let view_top = camera.y - screen.y * 0.5 / zoom;
     let origin = camera - screen * 0.5 / zoom;
     // `Main.bgAlphaFrontLayer`/`bgAlphaFarBackLayer`: each biome layer is drawn with
     // `ColorOfSurfaceBackgroundsBase * alpha`, so two biomes blend while the style

@@ -100,6 +100,11 @@ pub(crate) fn scan_scene_full(
     let mut metrics = SceneMetrics::new();
     metrics.center = center;
     metrics.tile_center = tile_center;
+    // `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537`):
+    // `npcsFoundForCheckActive[668]` is any ACTIVE Deerclops in the list.
+    metrics.deerclops_near = npcs
+        .iter()
+        .any(|n| n.hp > 0 && matches!(n.kind, NpcKind::Deerclops));
     // The skyblock low-tiles flag the snow/desert thresholds read
     // (`SceneMetrics.cs:154-176` via `WorldGen.Skyblock.lowTiles`;
     // g67 `f8c4b659` fold, research/134 R5).
@@ -724,6 +729,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         storm: &*sandstorm,
         wind_speed_current: wind.speed_current,
         cloud_alpha: rain.visual_alpha(),
+        remix: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        shimmer_alpha: scene_state.shimmer_alpha,
+        deerclops_smoothed: scene_state.deerclops_blizzard_smoothed,
         dt,
         skip_transitions: skip,
         view_center: [camera.x, camera.y],

@@ -75,6 +75,18 @@ pub(crate) struct CaptureWorld<'a> {
     pub lava_opacity: f32,
     /// `Main.cloudAlpha` (`rain.visual_alpha()`) — the case-83 herb gate.
     pub rain_cloud_alpha: f32,
+    /// `Main.SmoothedMushroomLightInfluence` — the `SetBackColor` /
+    /// `modify_horizon_light` term the capture used to feed as 0.
+    pub mushroom_influence: f32,
+    /// `WorldGen.BackgroundsCache.GetFlashPower(0..12)` — the live style-change
+    /// flashes (`DrawSurfaceBG_DrawChangeOverlay`), not zeroed by `DrawCapture`.
+    pub flash_power: [f32; 13],
+    /// `Main.BackgroundEnabled` — `DrawCapture` calls `DrawBackground`, which
+    /// respects the settings' "Backgrounds" toggle (`Main.cs:52806`).
+    pub background_enabled: bool,
+    /// `Main.shimmerAlpha` — `DrawCapture` does not reset it; the cave
+    /// backdrop's flat arms dim by `1 - alpha` (`Main.cs:53322-25`).
+    pub shimmer_alpha: f32,
     /// `Main.critterCage` (`Main.cs:1445`) — the tile pass clears/sets it.
     pub critter_cage: &'a mut bool,
     /// `Main.chest[]` (`Main.cs:66994`).
@@ -530,7 +542,7 @@ fn render_capture_layer(
                         cw.world.time,
                         atmo,
                         cw.rain_cloud_alpha,
-                        0.0,
+                        cw.mushroom_influence,
                         cw.world.eclipse,
                     );
                 }
@@ -569,7 +581,7 @@ fn render_capture_layer(
                     None,
                     cw.event_skies,
                     cw.forest_hills,
-                    [0.0; 13],
+                    cw.flash_power,
                     None,
                     0.0,
                     &*cw.light,
@@ -592,16 +604,16 @@ fn render_capture_layer(
                     &*cw.lookups,
                     &amb_ctx,
                     &mut amb_last,
-                    // J5-13 inputs: capture renders at zoom 1; the horizon
-                    // visibilities need a clock, and the capture has no
-                    // `Main.time` — dawn (`time = 0`, `day = true`) makes the
-                    // sunrise/sunset strengths 0, so no horizon sheet draws.
-                    1.0,
-                    0.0,
-                    true,
-                    0.0,
-                    0.0,
-                    false,
+                    // J5-13/J5 capture: the C# `DrawCapture` reads the LIVE
+                    // `Main.GameZoomTarget`/`Main.time`/`Main.dayTime`/
+                    // `Main.cloudAlpha`/`SmoothedMushroomLightInfluence`/
+                    // `Main.eclipse` — it does not zero them.
+                    cw.game_zoom,
+                    cw.world.time,
+                    cw.world.day_time,
+                    cw.rain_cloud_alpha,
+                    cw.mushroom_influence,
+                    cw.world.eclipse,
                     cw.graveyard_visual_intensity,
                     cw.wind.speed_current,
                     cw.world.day_rate(),
@@ -624,6 +636,7 @@ fn render_capture_layer(
                     cw.world,
                     cw.sky,
                     cw.anim_time % 3600.0,
+                    cw.flash_power[12],
                     true,
                 );
                 // `DrawBackground()` (`Main.cs:56924`): the underground
@@ -635,8 +648,9 @@ fn render_capture_layer(
                 // unwired shimmer ramp at 0.0 (draw.rs feeds 0.0 too).
                 crate::render::bg::draw_background(
                     renderer, layer_cam, 1.0, layer_screen, cw.world,
-                    cw.sky, cw.light, 0.0, cw.anim_time, &mut hell_bottom,
-                    crate::env::show_invisible(), &capture_metrics, cw.ug_back, 0.0,
+                    cw.sky, cw.light, true, 0.0, cw.anim_time, &mut hell_bottom,
+                    crate::env::show_invisible(), &capture_metrics, cw.ug_back,
+                    cw.shimmer_alpha, cw.background_enabled,
                 );
                 renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, cw.anim_time, None);
                 renderer.restore_back(parked);

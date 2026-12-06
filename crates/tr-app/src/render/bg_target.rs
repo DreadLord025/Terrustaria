@@ -309,10 +309,23 @@ pub(crate) fn push_underworld_layer(
     // Main.cs:52786-52794: i = num11-2 ..= num11+4+num12; each tile draws at
     // `position` scaled by num3, then position.X += num10 (the scaled width).
     let size = [plan.src[2] as f32 * plan.scale, plan.src[3] as f32 * plan.scale];
+    // The plan lives in the BACKGROUND pass' screen space (`Main.screenWidth /
+    // bgZoom`, `Main.cs:52669-52796`); `push_screen` consumes framebuffer
+    // pixels, so the plan is scaled by the bg zoom on the way out. At bgZoom 1
+    // this is a no-op, at >1 it removes the hell-stack's zoom-space residue.
     let mut x = plan.position[0];
     let y = plan.position[1];
     for _ in plan.first_index - 2..=plan.last_index {
-        push_screen(r, camera, zoom, screen, [x, y], size, uv, [1.0, 1.0, 1.0, 1.0]);
+        push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [x * zoom, y * zoom],
+            [size[0] * zoom, size[1] * zoom],
+            uv,
+            [1.0, 1.0, 1.0, 1.0],
+        );
         // Main.cs:52789-52793: layer 0 paints the (11,3,7) black fill under each
         // tile, from the tile's scaled bottom to the screen bottom (clamped >= 0).
         if let Some(fill) = plan.black_fill {
@@ -325,8 +338,8 @@ pub(crate) fn push_underworld_layer(
                     camera,
                     zoom,
                     screen,
-                    [x, fy],
-                    [fill[2] as f32, fh],
+                    [x * zoom, fy * zoom],
+                    [fill[2] as f32 * zoom, fh * zoom],
                     black_tile_uv,
                     [11.0 / 255.0, 3.0 / 255.0, 7.0 / 255.0, 1.0],
                 );

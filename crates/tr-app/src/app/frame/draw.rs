@@ -2368,6 +2368,7 @@ impl App {
                         bg_alpha_front,
                         bg_alpha_far,
                         light,
+                        not_retro,
                         hell_black_box_bottom,
                         // `Main.shimmerAlpha` (W4-e19 aether arm): the live
                         // SceneState ramp — 1 skips the underground backdrop
@@ -3225,8 +3226,13 @@ impl App {
                             screen,
                             self.atmo,
                             rain.visual_alpha(),
+                            self.mushroom_light_influence,
                             should_draw_surface_bg,
-                            true,
+                            // `HorizonHelper.cs:31-38`: `SunVisibilityEnabled`
+                            // needs `Main.ForegroundSunlightEffects` (and a
+                            // render target; the port's single pass is always
+                            // up to date) and `Lighting.NotRetro` (J6-12).
+                            settings.foreground_sunlight && not_retro,
                         );
                     }
                     // `Main.cs:62322-62324`: `ScreenDarkness.DrawFront`,
@@ -3256,6 +3262,7 @@ impl App {
                         screen,
                         player_rect,
                         scene_state.screen_obstruction,
+                        world_zoom,
                     );
                     // `Main.cs:62340-62396`: the combat-text pass closes `DoDraw`,
                     // under the interface. Then `DrawInterface_14_EntityHealthBars`
@@ -5838,6 +5845,12 @@ impl App {
                                 wiring: &self.wiring,
                                 party_is_up: crate::world_events::party_is_up(&self.world_events),
                                 show_invisible_blocks: crate::env::show_invisible(),
+                                not_retro: !matches!(
+                                    self.light_mode,
+                                    tr_core::lighting::LightMode::Retro
+                                        | tr_core::lighting::LightMode::Trippy
+                                ),
+                                background_enabled: settings.background,
                                 // `LiquidRenderer` frames, `Main.cloudAlpha`,
                                 // `Main.critterCage`, `Main.chest[]` and the
                                 // cage animator (`draw_tiles`' g68/f14/d58

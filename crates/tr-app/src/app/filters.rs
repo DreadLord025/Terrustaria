@@ -97,6 +97,15 @@ pub(crate) struct SceneVisualInputs<'a> {
     pub(crate) wind_speed_current: f32,
     /// `Main.cloudAlpha` — the Blizzard block's `num8` (`SceneState.cs:169`).
     pub(crate) cloud_alpha: f32,
+    /// `Main.remixWorld` (`SceneState.cs:170`, `BloodMoonScreenShaderData.cs:16`):
+    /// the remix cloudAlpha=0.4 override and the blood-moon depth formula.
+    pub(crate) remix: bool,
+    /// `Main.shimmerAlpha` (`BloodMoonScreenShaderData.cs:20-23`): the blood-moon
+    /// opacity is multiplied by `1 - shimmerAlpha`.
+    pub(crate) shimmer_alpha: f32,
+    /// `SceneState._deerclopsBlizzardSmoothedEffect` (`SceneState.cs:174`): the
+    /// Deerclops-near blizzard fade.
+    pub(crate) deerclops_smoothed: f32,
     /// Frame elapsed — the board's 1/s fades and the storm texture scroll.
     pub(crate) dt: f32,
     /// The `SceneState.skipTransitions` value captured before
@@ -491,13 +500,17 @@ impl FilterDriver {
         let mut params = FilterParams::NEUTRAL;
         // `uTime = GlobalTimeWrappedHourly` (`:146`).
         params.time = inputs.global_time;
-        // `uScreenResolution = UnscaledScreenSize` (`:96`) and
-        // `uScreenPosition = UnscaledScreenPosition - offScreenRange` (`:148`);
-        // the gameplay draw zeroes `offScreenRange` (`Main.cs:56687`) and the
-        // zoom-matrix delta it also subtracts has no counterpart here.
+        // `uScreenResolution = UnscaledScreenSize` (`ScreenShaderData.cs:96`):
+        // `screen / RenderZoom`, where `RenderZoom = ForcedMinimumZoom *
+        // Clamp(GameZoomTarget, 1, 2)` (`Main.cs:61998-61999`). `inputs.zoom`
+        // is already the clamped GameZoomTarget; the port was missing the
+        // big-window `ForcedMinimumZoom` factor (J6-7), which stretched every
+        // image-space pass on viewports above 1920×1200.
+        let render_zoom =
+            super::App::forced_minimum_zoom((inputs.screen[0], inputs.screen[1])) * inputs.zoom;
         params.screen_resolution = [
-            inputs.screen[0] / inputs.zoom,
-            inputs.screen[1] / inputs.zoom,
+            inputs.screen[0] / render_zoom,
+            inputs.screen[1] / render_zoom,
         ];
         params.screen_position = [
             inputs.view_center[0] - params.screen_resolution[0] * 0.5,
@@ -518,7 +531,14 @@ impl FilterDriver {
         match id {
             FilterId::BloodMoon => {
                 let depth = inputs.view_center[1] / 16.0;
-                fade(id) * blood_moon_opacity(depth, inputs.world_surface, inputs.rock_layer)
+                fade(id)
+                    * blood_moon_opacity(
+                        depth,
+                        inputs.world_surface,
+                        inputs.rock_layer,
+                        inputs.remix,
+                        inputs.shimmer_alpha,
+                    )
             }
             FilterId::Sandstorm | FilterId::SandstormOverlay => {
                 let severity = inputs.storm.severity;
@@ -527,7 +547,14 @@ impl FilterDriver {
                 (fg * fade(FilterId::Sandstorm)).max(bg * fade(FilterId::SandstormOverlay))
             }
             FilterId::Blizzard | FilterId::BlizzardOverlay => {
-                let (_, fg, bg) = blizzard_foreground_params(inputs.cloud_alpha, weather, 0.0);
+                // `SceneState.cs:169-178`: remix pins cloudAlpha to 0.4 and the
+                // Deerclops fade scales both terms.
+                let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
+                let (_, fg, bg) = blizzard_foreground_params(
+                    cloud_alpha,
+                    weather,
+                    inputs.deerclops_smoothed,
+                );
                 (fg * fade(FilterId::Blizzard)).max(bg * fade(FilterId::BlizzardOverlay))
             }
             _ => fade(id),
@@ -598,8 +625,13 @@ impl FilterDriver {
                 params.pass_index = tr_render::PassId::BLOOD_MOON.0;
                 params.color = [2.0, -0.8, -0.6, 0.0];
                 let depth = inputs.view_center[1] / 16.0;
-                params.opacity *=
-                    blood_moon_opacity(depth, inputs.world_surface, inputs.rock_layer);
+                params.opacity *= blood_moon_opacity(
+                    depth,
+                    inputs.world_surface,
+                    inputs.rock_layer,
+                    inputs.remix,
+                    inputs.shimmer_alpha,
+                );
             }
             FilterId::Sandstorm | FilterId::SandstormOverlay => {
                 // Initializer colors (`ScreenEffectInitializer.cs:30-33`).
@@ -637,8 +669,12 @@ impl FilterDriver {
                 params.secondary_color = [0.7, 0.7, 1.0, 0.0];
                 params.image_scale = [3.0, 0.75];
                 let weather = state.outside_weather_effect_intensity;
-                let (fg_intensity, fg_shader, bg_shader) =
-                    blizzard_foreground_params(inputs.cloud_alpha, weather, 0.0);
+                let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
+                let (fg_intensity, fg_shader, bg_shader) = blizzard_foreground_params(
+                    cloud_alpha,
+                    weather,
+                    inputs.deerclops_smoothed,
+                );
                 let fg = fg_shader * self.board.opacity(FilterId::Blizzard);
                 let bg = bg_shader * self.board.opacity(FilterId::BlizzardOverlay);
                 if fg >= bg {
@@ -676,6 +712,9 @@ mod tests {
             storm,
             wind_speed_current: 0.0,
             cloud_alpha: 0.0,
+            remix: false,
+            shimmer_alpha: 0.0,
+            deerclops_smoothed: 0.0,
             dt: 1.0 / 60.0,
             skip_transitions: false,
             view_center: [1600.0, 400.0],
