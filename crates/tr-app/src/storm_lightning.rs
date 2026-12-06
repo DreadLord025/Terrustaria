@@ -369,7 +369,7 @@ fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -> bo
 /// `Vector2D` (double) throughout: the unit vector, the perpendicular
 /// offset and the four `ToTileCoordinates` truncations all run in f64.
 /// `plot` returns false to abort (the C# `TileActionAttempt` convention).
-fn plot_tile_line(
+pub(crate) fn plot_tile_line(
     start: (f64, f64),
     end: (f64, f64),
     width: f64,
