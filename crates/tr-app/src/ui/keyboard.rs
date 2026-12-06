@@ -224,6 +224,13 @@ pub struct KeyboardState {
     /// per drawn frame while `ShowInputTicker` holds (`:99-108`), NOT the
     /// global App frame (K8-22).
     pub frame_count: u32,
+    /// `Main.backSpaceRate`/`backSpaceCount` (`Main.cs:1841-1843`): the
+    /// per-text-field held-Backspace machine `GetInputText` steps
+    /// (`:20089-20107`). K8-21.
+    pub repeat: BackspaceRepeat,
+    /// `Main.inputText.IsKeyDown(Back)` from the previous pass — the
+    /// `held_old` half of the repeat machine (`:20089`).
+    pub backspace_held: bool,
 }
 
 impl KeyboardState {
@@ -239,7 +246,37 @@ impl KeyboardState {
             shift_latched: seeded,
             max_length: request.max_length,
             frame_count: 0,
+            repeat: BackspaceRepeat::default(),
+            backspace_held: false,
         }
+    }
+
+    /// `Main.GetInputText` (`Main.cs:20010-20115`) over the live keyboard
+    /// text — the physical-keyboard edit pass `UIVirtualKeyboard` runs every
+    /// frame (`:750-788`). Maps `KeyboardState` onto the field-less
+    /// [`TextField`] binding, returns the edited string and the copy/cut
+    /// payload the caller writes to the OS clipboard. K8-21.
+    pub fn get_input_text(
+        &mut self,
+        keys: &InputKeys,
+        clipboard: &str,
+        allow_multi_line: bool,
+    ) -> (InputTextResult, Option<String>) {
+        let mut field = TextField::new(&self.text, self.max_length);
+        let (mut result, copy_out) =
+            get_input_text(&mut field, keys, &mut self.repeat, clipboard, allow_multi_line);
+        // `SetText` caps by `text.Length`, i.e. UTF-16 code units (K8-23):
+        // the field binding counts chars, so re-apply the keyboard's cap.
+        self.text = trim_user_string_utf16(&field.text, self.max_length);
+        self.backspace_held = keys.backspace;
+        result.text = self.text.clone();
+        (result, copy_out)
+    }
+
+    /// `SetText(TrimUserString(...))` (`UITextBox.cs:44-49`) — the caller's
+    /// edited string landing without the `Write` append.
+    pub fn set_text(&mut self, text: &str) {
+        self.text = trim_user_string_utf16(text, self.max_length);
     }
 
     /// `UITextBox.Backspace` (`UITextBox.cs:76-81`) through the backspace
@@ -2305,5 +2342,122 @@ mod tests {
             click_at(&state, &l, true, centre(key_rect(l.grid_origin, 6, 4, 2)), Context::Sign, true),
             Click::Restore
         );
+    }
+
+    // -- K8-21: KeyboardState's GetInputText wiring -------------------------
+
+    fn keyboard_state(text: &str, max_length: usize) -> KeyboardState {
+        KeyboardState::new(&Request {
+            label: String::new(),
+            initial: text.into(),
+            allow_empty: true,
+            max_length,
+            context: Context::Text,
+        })
+    }
+
+    /// `Main.GetInputText` (`Main.cs:20031-20047`) over the live keyboard
+    /// text: Ctrl+V pastes the sanitized clipboard, Ctrl+C/X return the copy
+    /// payload (X also clears), Ctrl+Z clears.
+    #[test]
+    fn keyboard_state_get_input_text_ctrl_arms() {
+        let mut state = keyboard_state("ab", 20);
+        let keys = InputKeys {
+            control: true,
+            v_pressed: true,
+            ..Default::default()
+        };
+        let (result, copy) = state.get_input_text(&keys, "X\nY", false);
+        assert_eq!(result.text, "abXY", "the single-line paste drops '\\n'");
+        assert_eq!(copy, None);
+        let keys = InputKeys {
+            control: true,
+            c_pressed: true,
+            ..Default::default()
+        };
+        let (_, copy) = state.get_input_text(&keys, "", false);
+        assert_eq!(copy.as_deref(), Some("abXY"));
+        assert_eq!(state.text, "abXY", "copy leaves the text");
+        let keys = InputKeys {
+            control: true,
+            x_pressed: true,
+            ..Default::default()
+        };
+        let (_, copy) = state.get_input_text(&keys, "", false);
+        assert_eq!(copy.as_deref(), Some("abXY"));
+        assert!(state.text.is_empty(), "cut clears");
+        state.set_text("keep");
+        let keys = InputKeys {
+            control: true,
+            z_pressed: true,
+            ..Default::default()
+        };
+        state.get_input_text(&keys, "", false);
+        assert!(state.text.is_empty(), "Ctrl+Z clears");
+    }
+
+    /// `:20051-20062`: Shift+Insert pastes, Shift+Delete copies+clears; the
+    /// multi-line flag keeps '\n' (`PasteTextIn`, `:20117-20121`).
+    #[test]
+    fn keyboard_state_get_input_text_shift_arms_and_typed_queue() {
+        let mut state = keyboard_state("", 20);
+        let keys = InputKeys {
+            shift: true,
+            insert_pressed: true,
+            ..Default::default()
+        };
+        state.get_input_text(&keys, "a\nb", true);
+        assert_eq!(state.text, "a\nb", "the sign path keeps newlines");
+        let keys = InputKeys {
+            shift: true,
+            delete_pressed: true,
+            ..Default::default()
+        };
+        let (_, copy) = state.get_input_text(&keys, "", false);
+        assert_eq!(copy.as_deref(), Some("a\nb"));
+        assert!(state.text.is_empty());
+        // The typed queue (`:20067-20083`): printable codes append.
+        let keys = InputKeys {
+            typed: vec!['h' as u32, 'i' as u32],
+            ..Default::default()
+        };
+        state.get_input_text(&keys, "", false);
+        assert_eq!(state.text, "hi");
+        // UTF-16 cap (`UITextBox.SetText`, K8-23).
+        let mut state = keyboard_state("", 1);
+        let keys = InputKeys {
+            typed: vec!['\u{1F600}' as u32],
+            ..Default::default()
+        };
+        state.get_input_text(&keys, "", false);
+        // `TrimUserString` backs off the dangling surrogate pair (K8-23).
+        assert!(state.text.is_empty());
+    }
+
+    /// `Main.cs:20089-20107`: the held-Backspace machine seeds 15, then fires
+    /// every `round(rate)` updates while the key stays held.
+    #[test]
+    fn keyboard_state_backspace_repeat_machine() {
+        let mut state = keyboard_state("abcdef", 20);
+        let keys = InputKeys {
+            backspace: true,
+            ..Default::default()
+        };
+        state.get_input_text(&keys, "", false);
+        assert_eq!(state.text, "abcde", "the press edge trims once");
+        let held = InputKeys {
+            backspace: true,
+            backspace_old: true,
+            ..Default::default()
+        };
+        for _ in 0..15 {
+            state.get_input_text(&held, "", false);
+        }
+        assert_eq!(state.text, "abcde", "15 held frames only seed");
+        state.get_input_text(&held, "", false);
+        assert_eq!(state.text, "abcd", "the 16th held frame fires");
+        let released = InputKeys::default();
+        state.get_input_text(&released, "", false);
+        assert_eq!(state.text, "abcd");
     }
 }
