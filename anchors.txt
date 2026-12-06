@@ -3418,3 +3418,12 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/projectile_ai_boulder.rs|W5-PROJ-DEEP POULDER_BOUNCE_BAND|W5-PROJ-DEEP - 1048 Poulder restitution bands 0.1/0.2/0.45 (Projectile.cs:19199-19208)
+crates/tr-app/src/projectile_ai_201_210.rs|W5-PROJ-DEEP storm spark scale draw|W5-PROJ-DEEP - aiStyle 203 spark loop second NextFloat scale draw (Projectile.cs:39844)
+crates/tr-app/src/projectile_ai_91_100.rs|W5-PROJ-DEEP medusa UpdatePosition|W5-PROJ-DEEP - aiStyle 100 UpdatePosition +velocity after the Center pin (Projectile.cs:19858,44628)
+crates/tr-app/src/projectile_ai_91_100.rs|W5-PROJ-DEEP COUNTERWEIGHT_GHOST_KB|W5-PROJ-DEEP - aiStyle 99 magicString twin knockBack int truncation (Projectile.cs:67641)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP STORM_BOLT_DEATH_HOOK|W5-PROJ-DEEP - the 203 Kill() bolt damage hook is called (Projectile.cs:70771-70854)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP BOXED_MULTIPOINT_HITBOX|W5-PROJ-DEEP - damage_pve_boxed walks the MultiPointHitbox (Projectile.cs:16127-16135)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP TOWER_ORB_HOST_FALLBACK|W5-PROJ-DEEP - 539/573 release without a host, not ai_nebula_eye (Projectile.cs:33287-33291)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP WRENCH_LATCH_TICK|W5-PROJ-DEEP - aiStyle 109 latch not written on the 0->1 transition tick (Projectile.cs:34032-34050)
+crates/tr-app/src/projectile.rs|W5-PROJ-DEEP DEATH_DRAWS|W5-PROJ-DEEP - 1084/1105/1115 Kill() dust draws dispatched (Projectile.cs:70956,70855,75500)

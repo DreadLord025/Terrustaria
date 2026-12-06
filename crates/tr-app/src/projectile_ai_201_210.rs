@@ -747,7 +747,12 @@ pub(crate) fn ai_storm_lightning(
     // + the NextVector2Circular(3,2) pair.
     for _ in 0..2 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= 0.2 {
-            let _ = rng.next_float(); // the velocity scale
+            let _ = rng.next_float(); // the velocity scale (`:39841`)
+            // `:39844` — the body's OWN `NextFloat` scale draw
+            // (`scale = 0.4f + NextFloat() * 0.5f`); the first pass omitted it.
+            let _ = rng.next_float(); // the scale (`:39844`)
+            // W5-PROJ-DEEP storm spark scale draw: the missing `NextFloat`
+            // above; C# `:39837-39854` spends FOUR draws here.
             let _ = next_vector2_circular(rng, 3.0, 2.0);
         }
     }
@@ -1342,7 +1347,10 @@ pub(crate) fn ai_digtoise(
         p.vel.y = 16.0;
     }
     p.time_left = 2;
-    // `:38483-38487` — the dead / no-building owner kill.
+    // `:38483-38487` — the dead / no-building owner kill. `Player.noBuilding`
+    // is a DD2-event field (`Player.cs:25966-25969`) the port does not track
+    // (DD2Event is unported; see editing.rs's noBuilding note) — it is
+    // vacuously false today, so only the `dead` arm is observable.
     let pl = match player {
         Some(pl) => pl,
         None => {
@@ -1885,6 +1893,29 @@ fn is_tile_a_leafy_tree_top(t: &tr_core::tile::Tile) -> bool {
 /// `NewDustDirect`). Draw-free; the census keeps the arm for the seam.
 pub(crate) fn digtoise_kill_draws(_p: &Projectile, _rng: &mut dyn DropRng) {
     // `:70751-70756` — 50× NewDustDirect (no explicit Main.rand draws).
+}
+
+/// `Kill()`'s Torch God helper dust arm (`Projectile.cs:70956-70979`): the
+/// 40-dust ring, each rolling one `Next(3)` noGravity pick. No other explicit
+/// draws; the dust bodies skip. W5-PROJ-DEEP death-draws.
+pub(crate) fn torch_god_helper_kill_draws(rng: &mut dyn DropRng) {
+    for _ in 0..40 {
+        let _ = rng.next_range(0, 3);
+    }
+}
+
+/// `Kill()`'s Glacier Fang dust arm (`Projectile.cs:75500-75514`): the
+/// `10 + (int)(20*Remap(ai0,0,60,0,1))` dust ring, each rolling one
+/// `NextFloat` velocity blend. W5-PROJ-DEEP death-draws.
+pub(crate) fn glacier_fang_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
+    if p.kind != 1115 {
+        return;
+    }
+    let num = remap(p.ai[0], 0.0, 60.0, 0.0, 1.0);
+    let count = 10 + (20.0 * num) as i32;
+    for _ in 0..count {
+        let _ = rng.next_float();
+    }
 }
 
 /// `Kill()`'s RC-car explosion arm (`Projectile.cs:70855-70901`) — the 1105

@@ -1328,7 +1328,10 @@ pub(crate) fn ai_counterweight(
             vx: p.vel.x,
             vy: p.vel.y,
             damage: (p.damage as f64 * 0.75) as i32,
-            knock_back: (p.knock_back as f64 * 0.75) as f32,
+            // `:67641` — `(int)((double)knockBack * 0.75)`: the C# passes an
+            // INT (truncated) into NewProjectile's float knockBack, so the
+            // fractional part is dropped (W5-PROJ-DEEP COUNTERWEIGHT_GHOST_KB).
+            knock_back: ((p.knock_back as f64 * 0.75) as i32) as f32,
         });
     }
     // `:67644-67648` — the ghost state: invisible, harmless.
@@ -1860,6 +1863,12 @@ pub(crate) fn ai_medusa_head(
         // The Center setter: position = value − width/2 (INT division).
         p.pos = anchor
             - Vec2::new((p.w as i32 / 2) as f32, (p.h as i32 / 2) as f32);
+        // W5-PROJ-DEEP medusa UpdatePosition: `HandleMovement`'s tail
+        // `UpdatePosition` (`:19858`, `:20433-20446`) adds `base.velocity`
+        // AFTER the AI's `Center` pin. The `- base.velocity` in the anchor
+        // above is the C# compensation for this add; aiStyle 100 is NOT on
+        // the `UpdatePosition` skip list, so the +velocity is required.
+        p.pos += p.vel;
     }
     // `:44629-44631` — the player writes ride the tick (the pool queues
     // them through GolfEffect::PlayerWrites).
@@ -2985,7 +2994,7 @@ mod tests {
         assert_eq!((g.x, g.y), (1800.0, 800.0), "the Centre anchor");
         assert_eq!((g.vx, g.vy), (4.0, -2.0), "the parent's velocity");
         assert_eq!(g.damage, 15, "(int)(20*0.75)");
-        assert_eq!(g.knock_back, 4.5, "(int)(6*0.75) as f32");
+        assert_eq!(g.knock_back, 4.0, "(int)(6*0.75) as f32");
         // Without the grant the −1 state stays (the return seek runs).
         let mut s2 = vec![proj(556)];
         s2[0].ai[0] = -1.0;
@@ -3266,8 +3275,9 @@ mod tests {
         assert!(tick.held);
         let (cx, cy) = pl.center(); // (1610, 821)
         // center + (−2,−4) − vel(1,0) = (cx−3, cy−4); Floor is exact on
-        // the integers; the box anchors at −9.
-        assert_eq!(p.pos, Vec2::new(cx - 3.0 - 9.0, cy - 4.0 - 9.0));
+        // the integers; the box anchors at −9. `UpdatePosition` then adds
+        // vel(1,0) back (`:19858`), so the final position is (cx−2, cy−4).
+        assert_eq!(p.pos, Vec2::new(cx - 2.0 - 9.0, cy - 4.0 - 9.0));
         assert_eq!(p.rot, 0.0, "the gravDir=1 rotation");
         assert_eq!(p.sprite_direction, p.direction);
     }
