@@ -378,6 +378,31 @@ pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
     spans
 }
 
+/// `Main.GetInputText`'s Backspace trim (`Main.cs:20108-20112`): parse the
+/// live line as `ChatManager.ParseMessage` does and, when the last snippet
+/// carries `TextSnippet.DeleteWhole` (the item `[i:…]` / glyph `[g:…]` tags —
+/// `ItemTagHandler.cs:26`, `GlyphTagHandler.cs:24-58`), drop that whole
+/// `TextOriginal`; otherwise trim one character
+/// (`Utils.TrimLastCharacter`). The C# applies this on the press edge and on
+/// every repeat fire. L3-20.
+pub fn delete_last_token(text: &mut String) {
+    if text.is_empty() {
+        return;
+    }
+    let spans = parse_message(text, [255, 255, 255]);
+    let whole = spans
+        .last()
+        .filter(|span| span.delete_whole)
+        .map(|span| span.text_original.chars().count());
+    match whole {
+        Some(n) if n > 0 && n <= text.chars().count() => {
+            let keep = text.chars().count() - n;
+            *text = text.chars().take(keep).collect();
+        }
+        _ => *text = crate::ui::keyboard::trim_last_character(text),
+    }
+}
+
 /// One `ChatMessageContainer` — the parsed snippet spans, their flat text,
 /// and the wrapped rows (`Utils.WordwrapStringSmart(..., 10)`, whose
 /// `LayoutSnippets` walk is `ChatManager.cs:130-177`).
@@ -740,7 +765,7 @@ impl ChatMonitor {
             // countdown can fire.
             if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
                 if !self.text.is_empty() {
-                    self.text.pop();
+                    delete_last_token(&mut self.text);
                     // `Main.cs:18347-18350`: any change plays 12.
                     self.pending_cues.push(12);
                 }
@@ -761,7 +786,7 @@ impl ChatMonitor {
         self.backspace_repeat.step(true, false);
         let changed = !self.text.is_empty();
         if changed {
-            self.text.pop();
+            delete_last_token(&mut self.text);
         }
         self.backspace_held = true;
         self.backspace_held_old = true;
@@ -1787,6 +1812,27 @@ mod tests {
         chat.new_text("[g:30]", COLOR_DEATH);
         assert_eq!(chat.messages[0].spans[0].text, "30");
         assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Text);
+    }
+
+    /// `Main.GetInputText`'s whole-tag backspace (`Main.cs:20108-20112`): an
+    /// ending `[i:…]`/`[g:…]` tag drops as a unit, a plain tail trims one
+    /// character (L3-20).
+    #[test]
+    fn the_chat_backspace_drops_whole_item_and_glyph_tags() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut text = String::from("hello [i:2]");
+        delete_last_token(&mut text);
+        assert_eq!(text, "hello ");
+        let mut text = String::from("x[g:0]");
+        delete_last_token(&mut text);
+        assert_eq!(text, "x");
+        let mut text = String::from("abc");
+        delete_last_token(&mut text);
+        assert_eq!(text, "ab");
+        let mut empty = String::new();
+        delete_last_token(&mut empty);
+        assert_eq!(empty, "");
     }
 
     /// `ChatManager.ParseMessage` (`:84-116`): an unregistered tag keeps its

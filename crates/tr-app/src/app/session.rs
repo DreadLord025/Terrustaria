@@ -245,10 +245,12 @@ impl App {
     /// (`:427-432` -> `WorldFileData.Rename` -> `WorldGen.RenameWorld`,
     /// `IO/WorldFileData.cs:444-453`, `WorldGen.cs:6721-6753`): the trimmed
     /// name lands in the world file's header (`save_list::rename_world` —
-    /// the load-rename-save chain's port, the file keeps its stem). The
-    /// in-memory card mirrors the write; the caller's `menuMode = 6` reopen
-    /// re-lists from the rewritten header. A failed write keeps the old name
-    /// and notices (the C#'s `loadFailed` arm re-lists without writing,
+    /// the header splice + load→`SaveWorld` round-trip, the file keeps its
+    /// stem). `RenameWorldCallBack` also stamps
+    /// `UIWorldSelect.NewlyGeneratedWorld = Main.ActiveWorldFileData`
+    /// (`:6751`), so the renamed world carries the "new" badge when the
+    /// caller's `menuMode = 6` reopen re-lists. A failed write keeps the old
+    /// name and notices (the C#'s `loadFailed` arm re-lists without writing,
     /// `WorldGen.cs:6735-6743`).
     pub(crate) fn rename_world_entry(&mut self, index: Option<usize>, new_name: &str) {
         let Some(i) = index else {
@@ -265,6 +267,9 @@ impl App {
                     Some("renaming failed: the world file could not be rewritten".into());
                 return;
             }
+            // `UIWorldSelect.NewlyGeneratedWorld = Main.ActiveWorldFileData`
+            // (`WorldGen.cs:6751`, the `RenameWorldCallBack` stamp).
+            self.newly_generated_world = Some(path);
         }
         if let Some(entry) = self.worlds.get_mut(i) {
             entry.name = new_name.to_string();

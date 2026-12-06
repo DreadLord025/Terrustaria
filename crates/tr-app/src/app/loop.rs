@@ -106,6 +106,13 @@ fn backbuffer_width(width: i32) -> u32 {
     (width.clamp(MIN_SCREEN_W, MAX_SCREEN_W) as u32) & !1
 }
 
+/// `Main.SetDisplayMode`'s height derivation (`Main.cs:66370-66373`,
+/// `:66716-66718`): the same clamp + even mask as [`backbuffer_width`] — the
+/// C# masks both axes (`height &= 0x7FFFFFFE`) before the min floor.
+fn backbuffer_height(height: i32) -> u32 {
+    (height.clamp(MIN_SCREEN_H, MAX_SCREEN_H) as u32) & !1
+}
+
 /// The swapchain extent for the live window: fullscreen renders the chosen
 /// internal resolution and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
@@ -1208,6 +1215,11 @@ impl ApplicationHandler for App {
                             && self.ingame_options.controls.listening.is_some()
                         {
                             self.ingame_options.controls.bind_key("Mouse2");
+                            // `PlayerInput.CheckRebindingProcessKeyboard`
+                            // (`PlayerInput.cs:1645`/`:1663`): the mouse keys
+                            // are appended to the keyboard scan (`:1500`) and
+                            // play the accepted-bind tick 12. L3-10.
+                            self.audio.play_menu("Menu_Tick");
                             return;
                         }
                         self.place_down = pressed;
@@ -1515,11 +1527,12 @@ impl App {
         // (`Main.SetResolution`, `Main.cs:66388-66392`), which survives the
         // `App::new` reset a world swap performs — unlike the menu-local
         // `DisplayState` snapshot.
-        // `Main.SetDisplayMode` (`Main.cs:66370-66373`): the width is masked
-        // even (`width &= ~1`) after the max clamp and the min floor. L3-17.
+        // `Main.SetDisplayMode` (`Main.cs:66370-66373`): BOTH axes are masked
+        // even (`width &= 0x7FFFFFFE`, `height &= 0x7FFFFFFE`) around the max
+        // clamp and the min floor. L3-17.
         let internal = (
             backbuffer_width(self.settings.display_width),
-            self.settings.display_height.clamp(MIN_SCREEN_H, MAX_SCREEN_H) as u32,
+            backbuffer_height(self.settings.display_height),
         );
         let target = surface_size_for(exclusive_fullscreen, internal, size);
         let Some(gpu) = self.gpu.as_mut() else {
@@ -2497,14 +2510,25 @@ impl App {
             // (the vanilla's menu/map close order runs before `ToggleInv`),
             // so only a *different* key takes this arm.
             _ if self.is_bound(crate::input_map::Action::Inventory, code) => {
-                self.inventory_open = !self.inventory_open;
-                // W4-e10 — the rebound `cInv` key rides the same ToggleInv
-                // arms: open 10 (`Player.cs:5087`), close 11 (`:5056`).
-                self.audio.play(if self.inventory_open {
-                    "Menu_Open"
+                if self.crafting_open && self.inventory_open {
+                    // `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
+                    // (`Player.cs:5025-5028`): the rebound `cInv` key runs the
+                    // same close — `NewCraftingUI.Close()` hides the modern
+                    // panel AND drops `Main.playerInventory`, playing 11
+                    // (`NewCraftingUI.cs:860-875`). L3-14.
+                    self.crafting_open = false;
+                    self.inventory_open = false;
+                    self.audio.play("Menu_Close");
                 } else {
-                    "Menu_Close"
-                });
+                    self.inventory_open = !self.inventory_open;
+                    // W4-e10 — the rebound `cInv` key rides the same ToggleInv
+                    // arms: open 10 (`Player.cs:5087`), close 11 (`:5056`).
+                    self.audio.play(if self.inventory_open {
+                        "Menu_Open"
+                    } else {
+                        "Menu_Close"
+                    });
+                }
             }
             _ => {}
         }
@@ -3001,6 +3025,22 @@ mod tests {
         assert!(app.inventory_open, "the closed inventory still opens");
     }
 
+    /// L3-14 remainder — the rebound `cInv` key runs the same
+    /// `NewCraftingUI.Visible` close (`Player.cs:5025-5028`).
+    #[test]
+    fn l3_14_the_rebound_inventory_key_closes_the_modern_crafting_panel() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.keybinds[crate::input_map::Action::Inventory.index()] = "I".into();
+        app.apply_settings();
+        app.inventory_open = true;
+        app.crafting_open = true;
+        let before = app.audio.played_count();
+        app.world_key(KeyCode::KeyI);
+        assert!(!app.crafting_open, "the panel latch clears");
+        assert!(!app.inventory_open, "`Close()` drops playerInventory");
+        assert_eq!(app.audio.played_count(), before + 1, "one sound 11");
+    }
+
     /// L3-12 — one menu tick per sounding hover-enter edge; the card body
     /// stays silent.
     #[test]
@@ -3018,13 +3058,16 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "card bodies are silent");
     }
 
-    /// L3-17 — `Main.SetDisplayMode` forces an even backbuffer width and the
-    /// 800 px floor (`Main.cs:66370-66373`, `:66715-66718`).
+    /// L3-17 — `Main.SetDisplayMode` forces an even backbuffer width AND
+    /// height and the 800×600 floor (`Main.cs:66370-66373`, `:66715-66718`).
     #[test]
-    fn l3_17_the_backbuffer_width_is_even_and_clamped() {
+    fn l3_17_the_backbuffer_width_and_height_are_even_and_clamped() {
         assert_eq!(backbuffer_width(1601), 1600);
         assert_eq!(backbuffer_width(799), 800);
         assert_eq!(backbuffer_width(5000), 4096);
+        assert_eq!(backbuffer_height(901), 900);
+        assert_eq!(backbuffer_height(599), 600);
+        assert_eq!(backbuffer_height(5000), 4096);
     }
 
     /// L3-8/L3-11 source witnesses: the middle-button pan is gone and the F-key
