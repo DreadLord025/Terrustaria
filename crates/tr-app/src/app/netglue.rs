@@ -4541,12 +4541,16 @@ impl App {
         };
         let idx = self.world.index(x, y);
         let extras = self.world.extras_at(idx);
-        let frame_important = self
-            .world
-            .frame_important
-            .get(t.kind as usize)
-            .copied()
-            .unwrap_or(false);
+        // The C# writer reads the global `Main.tileFrameImportant[]` table
+        // (`NetMessage.cs:2078`); the per-world mirror can lag a direct tile
+        // write, so OR it with the boot table the codec decodes from.
+        let frame_important = tr_core::tileobject::frame_important(t.kind)
+            || self
+                .world
+                .frame_important
+                .get(t.kind as usize)
+                .copied()
+                .unwrap_or(false);
         net::TileRecord {
             active: t.active(),
             kind: t.kind,
@@ -12427,7 +12431,10 @@ mod handshake_tests {
             frame_important: true,
             frame_x: 17,
             frame_y: -3,
-            ..rec(6, 0)
+            // Kind 18 is frame-important in the global table, so the decoder
+            // derives the same flag and consumes the two frame shorts
+            // (`NetMessage.cs:2078`/`2305`).
+            ..rec(18, 0)
         });
         let block = TileBlock {
             x: 12,
@@ -12556,7 +12563,9 @@ mod handshake_tests {
             client.send(&C2s::NetModule {
                 module: crate::app::netmodules::module_id::TEXT,
                 body: crate::app::netmodules::ChatMessage {
-                    command: String::new(),
+                    // A vanilla client's plain line carries `"Say"`
+                    // (`ChatMessage.cs:16-21`).
+                    command: "Say".into(),
                     text: "hello from the client".into(),
                 }
                 .encode(),
@@ -12588,6 +12597,10 @@ mod handshake_tests {
     /// and no stage stream moves (the C# chat path runs outside every swap).
     #[test]
     fn test_dw_5_1_chat_commands_draw_the_global_stand_in() {
+        // `Lang.mp[9]` must resolve, not return its key; the lang manager is
+        // a process-wide lazy table, so initialise it here to keep the test
+        // order-independent.
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let (mut host_app, mut client_app) = in_world_pair();
         host_app.player_name = "host".into();
         client_app.player_name = "client".into();
@@ -12601,8 +12614,11 @@ mod handshake_tests {
             client.send(&C2s::NetModule {
                 module: crate::app::netmodules::module_id::TEXT,
                 body: crate::app::netmodules::ChatMessage {
-                    command: String::new(),
-                    text: "/roll".into(),
+                    // `ChatMessage.Serialize` carries the `[ChatCommand]`
+                    // name; `/roll` -> `"Roll"` (`ChatCommandProcessor.cs:
+                    // 82-97`).
+                    command: "Roll".into(),
+                    text: String::new(),
                 }
                 .encode(),
             });

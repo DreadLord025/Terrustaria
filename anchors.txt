@@ -3706,3 +3706,9 @@ crates/tr-app/src/npc/data.rs|pub(crate) fn contact_damage|w5-npc-stats - Guide 
 crates/tr-app/src/npc_buffs.rs|fn debuff_immune_ids|w5-npc-stats - regenerated SpecificallyImmuneTo table per NPCID.cs:6075+, 95 duplicate dead arms removed
 crates/tr-app/src/npc_buffs.rs|fn immune_to_all_buffs_that_are_not_whips|w5-npc-stats - the 37 ImmuneToAllBuffsThatAreNotWhips rows applied in ApplyToNPC order
 crates/tr-app/src/party_hat.rs|fn hat_offset_y|w5-npc-stats - Santa/Truffle/Cyborg HatOffsetY, Steampunker/Truffle framing groups, num6/num7 offsets
+crates/tr-app/src/net.rs|tr_core::tileobject::frame_important(rec.kind)|w6-net-audio - 10/20 frame_important decoded from the global table, not a flag bit (NetMessage.cs:2078/2305)
+crates/tr-app/src/net.rs|self.active && self.paint != 0|w6-net-audio - 10/20 paint and wall-paint gated like NetMessage.cs:2089-2106
+crates/tr-app/src/net.rs|DecompressTileBlock_Inner|w6-net-audio - the 10 chest/sign/tile-entity trailer is on the wire
+crates/tr-app/src/chat.rs|pub fn outgoing_command|w6-net-audio - the client sends the ChatCommand id (Say/Party/Roll/...)
+crates/tr-app/src/app/netmodules.rs|"Say" | "" =>|w6-net-audio - the host dispatches chat by command id, bare text + author
+crates/tr-app/src/app/netmodules.rs|[n:{name}]|w6-net-audio - the client prepends the author name tag (ChatHelper.cs:88)

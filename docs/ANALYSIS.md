@@ -19386,19 +19386,20 @@ RUN (code-only mode — no compiler invoked).
 
 The `10`/`20` codecs and the section flow are 1:1 ports; the deviations:
 
-- **`frame_important` rides the wire.** The C# reads its global
-  `Main.tileFrameImportant[]` table on both sides of `10`/`20`; the port's
-  table is per-world (`World::frame_important`) and the reader thread has no
-  world, so the flag rides in a previously-unused bit (`10`'s `b4` bit 0,
-  `20`'s third flag byte bit 4). Two-client only.
-- **`wall_frame` is the one added byte** in `10`'s payload (after the wall
-  low byte): the C# covers it through `CopyFrom` inside a run, the port needs
-  it on the wire so a section's walls render identically.
-- **The chest/sign/tile-entity tail of `CompressTileBlock` is not ported**
-  (`NetMessage.cs:2208-2230`): the port's chests are world chests synced by
-  the item stream and its signs/tile-entities have no sync path yet вЂ” the
-  section stream covers tiles, walls, liquids, the four wire colours, paint
-  and the invisible/fullbright quad.
+- **`frame_important` is derived, not sent.** Both directions read the same
+  global `Main.tileFrameImportant[]` table through `tr_core::tileobject::
+  frame_important(kind)` (`NetMessage.cs:2078`/`2305`, `MessageBuffer.cs:
+  1397`); the wire carries no flag bit, exactly as the C#. (The port's
+  `World::frame_important` mirror feeds the encoder, but the decode is the
+  global table, so a vanilla 1.4.5.8 host's stream parses.)
+- **`wall_frame` is local-only.** The C# has no wall-frame byte on the wire
+  (it relies on `CopyFrom` inside a run); the port's `TileRecord.wall_frame`
+  is not encoded, and the decoder leaves it 0 (matching the C# reader, which
+  never restores it from a section).
+- **The chest/sign/tile-entity tail of `CompressTileBlock` is ported**
+  (`NetMessage.cs:2208-2230`): the port writes and reads the chest names,
+  the sign texts and the save-form tile entities after the record run,
+  mirroring `DecompressTileBlock_Inner`'s tail.
 - **The deflate stream is wire-compatible, not byte-identical**: the port
   uses flate2's raw deflate (a .NET `DeflateStream` peer decodes it), while
   byte-for-byte equality would need .NET's encoder internals.
@@ -37897,6 +37898,20 @@ always 1), no `[c/...]` snippet parsing, no `_startChatLine` scroll offset
 (`Offset`/`ResetOffset`, `RemadeChatMonitor.cs:131-179`), and no snippet
 hover/click handling (`:98-107`). The open chat shows the newest 10 lines,
 not a scrollable 500-line view.
+
+Normal-rarity `[i:…]` tint (net-audio F5): `ItemRarity.GetColor`
+(`ItemRarity.cs:27-35`) falls back to `new Color(Main.mouseTextColor, …)`,
+the 175..255 breathing grey; the port's `item_rarity_color` keeps White
+because the parse runs at append time and the color pulse lives on the draw
+side (`chat.rs`). A `[i:…]` with rarity 0 is therefore white, not pulsing.
+
+Chat wire ids (net-audio F2/F3): the client now sends the `[ChatCommand]`
+name (`ChatMessage.Serialize`, `ChatMessage.cs:29-37`: `"Say"` for a plain
+line, `"Party"` for `/p`), and the host dispatches on it
+(`ChatCommandProcessor.cs:99-111`). The Say/Party relay carries the BARE
+text and the author id; the receiver prepends `[n:<name>] `
+(`ChatHelper.cs:84-88`) and the local author's overhead. Remote authors'
+overhead has no per-peer store yet, so only the local player's is armed.
 
 ## The player motion smear (fix/player-motion-blur)
 

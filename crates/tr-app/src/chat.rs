@@ -39,6 +39,64 @@ pub fn chat_color(difficulty: u8) -> [u8; 3] {
     }
 }
 
+/// `ChatCommandProcessor.CreateOutgoingMessage` (`ChatCommandProcessor.cs:
+/// 82-97`) without the in-place execution: the canonical `[ChatCommand]`
+/// name (`ChatCommandId.Serialize`, `ChatCommandId.cs:27-30`) and the
+/// remainder the client puts on the wire (`ChatMessage.Serialize`,
+/// `ChatMessage.cs:29-37`). A plain line, and an unknown command, keep the
+/// full text under `"Say"` (the default command, `:96`).
+pub fn outgoing_command(raw: &str) -> (&'static str, String) {
+    let Some(command) = raw.strip_prefix('/') else {
+        return ("Say", raw.to_string());
+    };
+    // `Utils.ParseCommandPrefix` (`Utils.cs:2820-2837`): end-of-string or
+    // exactly one space.
+    let (name, rest) = match command.split_once(' ') {
+        Some((n, r)) => (n, r),
+        None => (command, ""),
+    };
+    let id = match name.to_ascii_lowercase().as_str() {
+        "p" => "Party",
+        "roll" => "Roll",
+        "rps" => "RPS",
+        "me" => "Emote",
+        "e" | "emoji" => "Emoji",
+        "help" => "Help",
+        "playing" | "players" => "Playing",
+        "death" => "Death",
+        "pvpdeath" => "PVPDeath",
+        "alldeath" => "AllDeath",
+        "allpvpdeath" => "AllPVPDeath",
+        "bossdamage" => "BossDamage",
+        // `:96` — an unmatched prefix returns the `new ChatMessage(text)`
+        // default, i.e. Say with the whole line (slash included).
+        _ => return ("Say", raw.to_string()),
+    };
+    (id, rest.to_string())
+}
+
+/// The typed prefix for a canonical `[ChatCommand]` name — the inverse of
+/// [`outgoing_command`]. The host replays the commands it does not dispatch
+/// itself (Roll/Emote/Death/…) through the port's command monitor, so it
+/// needs the same `/p`-style prefix the player typed. `None` for `Say` and
+/// `Party`, which the host handles directly.
+pub fn command_prefix(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "Roll" => "roll",
+        "RPS" => "rps",
+        "Emote" => "me",
+        "Emoji" => "e",
+        "Help" => "help",
+        "Playing" => "playing",
+        "Death" => "death",
+        "PVPDeath" => "pvpdeath",
+        "AllDeath" => "alldeath",
+        "AllPVPDeath" => "allpvpdeath",
+        "BossDamage" => "bossdamage",
+        _ => return None,
+    })
+}
+
 /// `RemadeChatMonitor.cs:13` — the log keeps 500 lines.
 const MESSAGE_CAP: usize = 500;
 
@@ -1128,6 +1186,29 @@ mod tests {
             chat.pending_overhead,
             Some(("hello world".to_string(), [255, 255, 255]))
         );
+    }
+
+    /// net-audio F2: `ChatCommandProcessor.CreateOutgoingMessage`
+    /// (`ChatCommandProcessor.cs:82-97`) maps the typed prefix to the
+    /// canonical `[ChatCommand]` name the wire carries
+    /// (`ChatMessage.Serialize`). An unmatched prefix is Say with the whole
+    /// line (`:96`).
+    #[test]
+    fn outgoing_command_uses_the_csharp_ids() {
+        assert_eq!(outgoing_command("hello"), ("Say", "hello".to_string()));
+        assert_eq!(outgoing_command("/p hi there"), ("Party", "hi there".to_string()));
+        assert_eq!(outgoing_command("/P hi"), ("Party", "hi".to_string()));
+        assert_eq!(outgoing_command("/roll"), ("Roll", String::new()));
+        assert_eq!(outgoing_command("/me waves"), ("Emote", "waves".to_string()));
+        assert_eq!(outgoing_command("/e 5"), ("Emoji", "5".to_string()));
+        assert_eq!(outgoing_command("/players"), ("Playing", String::new()));
+        // No `Say` prefix exists (Say is the default), so `/say hi` is an
+        // unknown command -> Say with the whole line.
+        assert_eq!(outgoing_command("/say hi"), ("Say", "/say hi".to_string()));
+        // The inverse the host uses to replay the remaining commands.
+        assert_eq!(command_prefix("Roll"), Some("roll"));
+        assert_eq!(command_prefix("Say"), None);
+        assert_eq!(command_prefix("Party"), None);
     }
 
     /// A non-Say command never arms the overhead (`BroadcastChatMessage`

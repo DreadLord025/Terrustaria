@@ -1651,7 +1651,14 @@ impl App {
                     let debug_handled = self.try_debug_command(&text);
                     if !debug_handled {
                         if is_client {
-                            self.send_chat_message("", &text);
+                            // `ChatCommandProcessor.CreateOutgoingMessage`
+                            // (`ChatCommandProcessor.cs:82-97`): the client
+                            // parses the command prefix and puts the
+                            // canonical id + remainder on the wire; the host
+                            // runs the command (`DeserializeAsServer`,
+                            // `NetTextModule.cs:39-44`).
+                            let (command, payload) = crate::chat::outgoing_command(&text);
+                            self.send_chat_message(command, &payload);
                         } else {
                             let name = self.player_name.clone();
                             // The chat commands draw the bare `Main.rand`
@@ -1675,33 +1682,86 @@ impl App {
                             }
                         }
                     }
-                    // The host relays the lines its own submit produced
-                    // (slot 0 is the host's author). The borrow dance: the
-                    // server handle borrows `self.net`, so the lines are
-                    // collected first.
+                    // The host relays its own submit. The C# server's
+                    // `ProcessIncomingMessage` sends the Say text BARE with
+                    // the author id (`SayChatCommand.cs:11` ->
+                    // `ChatHelper.BroadcastChatMessageAs`), and the
+                    // generated command lines with the default author 255.
+                    // The borrow dance: the server handle borrows
+                    // `self.net`, so everything else is read first.
                     if !is_client && !debug_handled {
-                        let produced = self
-                            .chat
-                            .messages
-                            .iter()
-                            .take(self.chat.messages.len().saturating_sub(before))
-                            .map(|l| (l.original.clone(), l.color))
-                            .collect::<Vec<_>>();
-                        if !produced.is_empty() {
-                            if let crate::app::NetRole::Host(server) = &self.net {
-                                use crate::app::netmodules::{
-                                    module_id, ModuleBody, ServerMessage,
-                                };
-                                for (text, color) in produced {
+                        if let crate::app::NetRole::Host(server) = &self.net {
+                            use crate::app::netmodules::{
+                                module_id, ModuleBody, ServerMessage,
+                            };
+                            let (command, payload) = crate::chat::outgoing_command(&text);
+                            match command {
+                                "Say" => {
+                                    let color = crate::chat::chat_color(
+                                        self.player.as_ref().map_or(0, |p| p.difficulty),
+                                    );
                                     let sm = ServerMessage {
+                                        // slot 0 = the host.
                                         author: 0,
-                                        text,
+                                        text: payload,
                                         color: crate::net::Rgb(color[0], color[1], color[2]),
                                     };
                                     server.broadcast(&crate::net::S2c::NetModule {
                                         module: module_id::TEXT,
                                         body: sm.encode(),
                                     });
+                                }
+                                "Party" => {
+                                    let team =
+                                        self.player.as_ref().map_or(0, |p| p.team as u8);
+                                    if team != 0 && !payload.is_empty() {
+                                        let color =
+                                            crate::app::net_apply::team_color(team as i32);
+                                        let rgb =
+                                            crate::net::Rgb(color[0], color[1], color[2]);
+                                        let targets: Vec<u32> = self
+                                            .remote_players
+                                            .iter()
+                                            .filter(|(_, p)| p.team as u8 == team)
+                                            .map(|(id, _)| *id)
+                                            .collect();
+                                        for target in targets {
+                                            let sm = ServerMessage {
+                                                author: 0,
+                                                text: payload.clone(),
+                                                color: rgb,
+                                            };
+                                            server.send(
+                                                target,
+                                                &crate::net::S2c::NetModule {
+                                                    module: module_id::TEXT,
+                                                    body: sm.encode(),
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    let produced = self
+                                        .chat
+                                        .messages
+                                        .iter()
+                                        .take(self.chat.messages.len().saturating_sub(before))
+                                        .map(|l| (l.text.clone(), l.color))
+                                        .collect::<Vec<_>>();
+                                    for (text, color) in produced {
+                                        let sm = ServerMessage {
+                                            author: 255,
+                                            text,
+                                            color: crate::net::Rgb(
+                                                color[0], color[1], color[2],
+                                            ),
+                                        };
+                                        server.broadcast(&crate::net::S2c::NetModule {
+                                            module: module_id::TEXT,
+                                            body: sm.encode(),
+                                        });
+                                    }
                                 }
                             }
                         }
