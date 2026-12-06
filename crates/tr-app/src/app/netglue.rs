@@ -12248,12 +12248,16 @@ mod handshake_tests {
     #[test]
     fn the_join_streams_the_spawn_sections() {
         // The markers ride in the join box: the 5x3 box around section (0,0)
-        // clips to 3x2 for this world, so sections (0,0)..(2,1).
+        // clips to 3x2 for this world, so sections (0,0)..(2,1). The world is
+        // 1000x600 = a 5x4 section grid (200x150 sections) so it is divisible
+        // like every vanilla size (`Main.maxSectionsX = maxTilesX / 200`,
+        // `Main.cs:66792-66793`); a 900-wide world floors to 4 and leaves an
+        // unstreamed trailing strip (R-L7-9).
         let (mut host_app, mut client_app) = connect_pair("", "");
-        host_app.world = tr_core::World::new("flow".into(), 900, 600);
+        host_app.world = tr_core::World::new("flow".into(), 1000, 600);
         host_app.world.spawn_x = 100;
         host_app.world.spawn_y = 100;
-        host_app.world.column_surface = vec![host_app.world.height; 900];
+        host_app.world.column_surface = vec![host_app.world.height; 1000];
         mark(&mut host_app.world, 10, 12, 7);
         mark(&mut host_app.world, 210, 20, 8);
         mark(&mut host_app.world, 450, 260, 9);
@@ -12280,10 +12284,12 @@ mod handshake_tests {
     #[test]
     fn a_moved_peer_streams_the_sections_it_approaches() {
         let (mut host_app, mut client_app) = connect_pair("", "");
-        host_app.world = tr_core::World::new("flow".into(), 900, 600);
+        // 5x4 section grid (divisible like vanilla; R-L7-9 floor grid): the
+        // far section is (4,3), outside the 3x2 join box.
+        host_app.world = tr_core::World::new("flow".into(), 1000, 600);
         host_app.world.spawn_x = 100;
         host_app.world.spawn_y = 100;
-        host_app.world.column_surface = vec![host_app.world.height; 900];
+        host_app.world.column_surface = vec![host_app.world.height; 1000];
         // A marker in the far section (850,550) the join box did not cover.
         mark(&mut host_app.world, 850, 550, 9);
         drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
@@ -20351,17 +20357,19 @@ mod r_l7_net_flags_tests {
         let mut app = new_app();
         let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
         app.world_chests.clear();
+        // Only ONE slot carries item 22 (x5): the over-demand of 99 must still
+        // be unsatisfiable. (Filling every slot made the 99 request satisfiable
+        // and masked the refusal.)
+        let mut slots = vec![crate::item::EMPTY_SLOT; max];
+        slots[0] = crate::item::ItemSlot {
+            kind: 22,
+            count: 5,
+            ..crate::item::EMPTY_SLOT
+        };
         app.world_chests.push(crate::chest::WorldChest {
             tile: (3, 3),
             max_items: max,
-            slots: vec![
-                crate::item::ItemSlot {
-                    kind: 22,
-                    count: 5,
-                    ..crate::item::EMPTY_SLOT
-                };
-                max
-            ],
+            slots,
             ..Default::default()
         });
         let req = CraftingRequest {
