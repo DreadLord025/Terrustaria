@@ -3418,3 +3418,14 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/gore_lights.rs|special_ai_checked(gore.gore_type) == 7|J8-5 - the SpecialAI-7 lightning-bunny sparks emit their own (255-alpha)/255*scale light from the framed-cell centre (Gore.cs:256-258)
+crates/tr-app/src/render/liquids.rs|else if d.liquid_type == 1|J9-4 - lava opacity follows player.lavaOpacity (LiquidRenderer.cs:651-653), and the behind-mask case 1 reads it too (TileDrawing.cs:4086-4088)
+crates/tr-app/src/render/liquids.rs|11 => opacity = (opacity * 1.7).max(1.0)|J9-5 - the underground honey behind-mask is pulled to >=1 (TileDrawing.cs:4089-4091), not 0.5
+crates/tr-app/src/render/liquids.rs|if flag_water {|J9-6 - the behind-mask water cross-fade draws the first other liquidAlpha>0 water style, then scales by liquidAlpha[num10] (TileDrawing.cs:4126-4149)
+crates/tr-app/src/render/liquids.rs|SetShimmerVertexColors|J9-7 - shimmer behind-mask tint uses the self-luminous base palette (TileDrawing.cs:4145-4148)
+crates/tr-app/src/render/liquids.rs|tile.kind == 379 && tile.liquid > 0|J9-8/J9-9 - 379 neighbours contribute no liquid, a 379 cell with liquid is skipped, and the 546 full-cell arm claims the cell (TileDrawing.cs:3872-3898)
+crates/tr-app/src/render/liquids.rs|corners[0] = [0.0, 0.0, 0.0]|J9-10 - the half-brick top-vertex zero only (TileDrawing.cs:4121-4125); the invented above.liquid>0 opacity rule is gone
+crates/tr-app/src/render/liquids.rs|src_y = 4;|J9-11 - the non-partial behind rect is always (0,4,16,16); slope masks come from the UV function (TileDrawing.cs:4025-4026,4499-4504)
+crates/tr-app/src/render/tile_outlines.rs|tr_core::lighting::GLOBAL_BRIGHTNESS|J9-12 - the smart-cursor box/outline cell bytes multiply GlobalBrightness 1.2 before the *255 trunc (Lighting.cs:216-242)
+crates/tr-app/src/render/wires.rs|+ 5).clamp(0, world.height - 1)|J9-13 - the wire sensor walk uses GetScreenDrawArea's lastTileY +5 / lastTileX +2 (TileDrawing.cs:6554-6557)
+crates/tr-app/src/app/frame/draw.rs|p.owner == local_owner|J9-16 - the Wire Kite placement ghost draws only for the owning player (Main.cs:31622-31625)

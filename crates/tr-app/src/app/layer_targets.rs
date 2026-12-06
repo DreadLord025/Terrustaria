@@ -460,6 +460,7 @@ fn render_one_layer(
                 renderer, frame.world, frame.lookups, frame.atlas, frame.light,
                 frame.style, frame.anim_time, frame.liquid_frames, &draws, pass,
                 water_style, frame.liquid_alpha,
+                frame.player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0),
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,

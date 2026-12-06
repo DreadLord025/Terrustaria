@@ -302,6 +302,12 @@ impl App {
                 self.liquid_clock.frame_state as i32,
                 self.liquid_clock.waterfall_frame_state as i32,
             ),
+            // The live player's `lavaOpacity` (`LiquidRenderer.cs:651-653`).
+            lava_opacity: self
+                .player
+                .as_ref()
+                .map(|p| p.frame_state.lava_opacity)
+                .unwrap_or(1.0),
             rain_cloud_alpha: self.rain.visual_alpha(),
             critter_cage: &mut self.critter_cage,
             chests: &self.world_chests,
