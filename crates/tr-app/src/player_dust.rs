@@ -33,6 +33,23 @@ use crate::player::{DashDust, DoubleJumpDust, ExtraJump, FastRunArm, FastRunDust
 use glam::Vec2;
 use tr_core::particles::Color;
 
+/// F8-6 — `Player.cs:21257`'s `float num18 = base.height / 42;` is INT
+/// division (both operands are `int`) widened to float. Float division shifts
+/// the box/offset maths for non-standard (mount) heights (34 → C# 0 vs float
+/// 0.81).
+#[inline]
+fn dash_num18(height: f32) -> f32 {
+    (height as i32 / 42) as f32
+}
+
+/// F8-7 — the C# `(float)(base.width / 2)` / `(float)(base.height / 2)`
+/// halves are INTEGER halves (`Player.cs:20252`, `:27047`, `:27247`); a
+/// float half drifts 0.5 px on odd (mount) sizes.
+#[inline]
+fn int_half(v: f32) -> f32 {
+    (v as i32 / 2) as f32
+}
+
 /// One `Dust.NewDust` on the `UpdatePlayers` stream, returning the slot index
 /// (the sentinel included — the C# writes `Main.dust[6000]` on a refusal).
 pub(crate) fn nd(
@@ -306,7 +323,9 @@ fn mount_dash_adjust(app: &mut App, b: &DashDust, idx: usize, i: i32) {
 /// box height, grounded at the feet with half. Post: `velocity *= 0.1`,
 /// `scale *= 1 + Next(20)*0.01`, then the mount delegate.
 fn dash_trail_tabi(app: &mut App, b: &DashDust) {
-    let num18 = b.height / 42.0;
+    // `:21257` — `float num18 = base.height / 42;` is INT division (both
+    // operands are ints) widened to float. F8-6.
+    let num18 = dash_num18(b.height);
     let num19 = 4.0 * num18;
     let num20 = (16.0 * num18) as i32;
     for l in 0..2 {
@@ -329,7 +348,8 @@ fn dash_trail_tabi(app: &mut App, b: &DashDust) {
 /// `noGravity`, and a `Next(2) == 0` fadeIn 0.5. The type-6 tweak chain
 /// (`Dust.cs:214-220`) rides inside `new_dust`.
 fn dash_trail_solar(app: &mut App, b: &DashDust) {
-    let num18 = b.height / 42.0;
+    // `:21257` — INT `height / 42` (F8-6).
+    let num18 = dash_num18(b.height);
     let num25 = 4.0 * num18;
     let num26 = (8.0 * num18) as i32;
     for n in 0..4 {
@@ -362,7 +382,8 @@ fn dash_trail_solar(app: &mut App, b: &DashDust) {
 /// scale 1. Post: `velocity *= 0.2`, the scale roll, `fadeIn = 0.5 +
 /// Next(20)*0.01`, `noGravity`.
 fn dash_trail_vortex(app: &mut App, b: &DashDust) {
-    let num18 = b.height / 42.0;
+    // `:21257` — INT `height / 42` (F8-6).
+    let num18 = dash_num18(b.height);
     let num32 = 4.0 * num18;
     let num33 = (16.0 * num18) as i32;
     for num34 in 0..2 {
@@ -636,7 +657,12 @@ fn fast_run_desert(app: &mut App, b: &FastRunDust) {
 /// `noLight`, velocity ×0.001 then `velocity.Y -= 0.003`.
 fn fast_run_cold(app: &mut App, b: &FastRunDust) {
     for j in 0..2 {
-        let px = if j != 0 { b.x + b.width / 2.0 } else { b.x };
+        // `:20252` — `(float)(base.width / 2)`: an INTEGER half (F8-7).
+        let px = if j != 0 {
+            b.x + int_half(b.width)
+        } else {
+            b.x
+        };
         let idx = nd(
             app,
             Vec2::new(px, b.y + b.height + b.gfx_off_y),
@@ -790,7 +816,7 @@ fn dj_sandstorm(app: &mut App, b: &DoubleJumpDust) {
     let num4 = (b.jump as f32 / 75.0 + 1.0) / 2.0;
     // `:21915`: `(float)(num3 / 2)` — INTEGER half (the wall-corner class;
     // gravDir 1 so num3 = height). KEEP-E1's int form (W4-f3 seal).
-    let pos = Vec2::new(b.x, b.y + (b.height as i32 / 2) as f32);
+    let pos = Vec2::new(b.x, b.y + int_half(b.height));
     for _ in 0..3 {
         let idx = nd(
             app,
@@ -1217,7 +1243,7 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
             // int-division class as the wall-puff corner, g66 248f0ff4d). f3's
             // float half drifted 0.5 px on odd widths; e1's make_floor_dust
             // already uses the int form. KEEP-E1's form (W4-f3 seal).
-            d.velocity.x = (d.position.x - (b.x + (b.width as i32 / 2) as f32)) * 0.2;
+            d.velocity.x = (d.position.x - (b.x + int_half(b.width))) * 0.2;
             if d.velocity.y > 0.0 {
                 d.velocity.y *= -1.0;
             }
@@ -1281,7 +1307,7 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
         // (the TOP of the hitbox), not the shared helper's mid-body line;
         // the C# X is `(float)(base.width / 2)` (INTEGER half).
         let off = if b.facing == 1 { -30.0 } else { 6.0 };
-        let pos = Vec2::new(b.x + (b.width as i32 / 2) as f32 + off, b.y);
+        let pos = Vec2::new(b.x + int_half(b.width) + off, b.y);
         let idx = nd(app, pos, 18, b.height as i32, 58, 0.0, 0.0, 255, Color::default(), 1.2);
         app.dust.slot_mut(idx).velocity *= 0.3;
     }
@@ -1383,7 +1409,12 @@ fn glide_puff(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32,
 #[allow(clippy::too_many_arguments)]
 fn glide_spawn(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32, w: i32, h: i32, ty: i32, alpha: i32, scale: f32, color: Color) -> usize {
     let off = if b.facing == 1 { off_r } else { off_l };
-    let pos = Vec2::new(b.x + b.width * 0.5 + off as f32, b.y + b.height * 0.5 + dy);
+    // `:27047`/`:27247` — `(float)(base.width / 2)` and
+    // `(float)(base.height / 2)`: INTEGER halves (F8-7).
+    let pos = Vec2::new(
+        b.x + int_half(b.width) + off as f32,
+        b.y + int_half(b.height) + dy,
+    );
     nd(app, pos, w, h, ty, 0.0, 0.0, alpha, color, scale)
 }
 
@@ -1393,7 +1424,8 @@ fn glide_spawn(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32
 #[allow(clippy::too_many_arguments)]
 fn glide_217(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, ty: i32, w: i32, h: i32, alpha: i32, scale: f32) {
     let off = if b.facing == 1 { off_r } else { off_l };
-    let pos = Vec2::new(b.x + b.width * 0.5 + off as f32, b.y);
+    // `:27047`/`:27247` — `(float)(base.width / 2)` INTEGER half (F8-7).
+    let pos = Vec2::new(b.x + int_half(b.width) + off as f32, b.y);
     let idx = nd(app, pos, w, h, ty, 0.0, 0.0, alpha, Color::default(), scale);
     let d = app.dust.slot_mut(idx);
     d.no_gravity = true;
@@ -1434,7 +1466,7 @@ fn splash_shimmer(app: &mut App, b: &SplashDust, scale: f32) {
     // `:27785`: `(float)(base.height / 2)` — INTEGER half (the wall-corner
     // int-division class). f3's float half drifted 0.5 px on odd heights;
     // e1's liquid_splash already uses the int form. KEEP-E1 (W4-f3 seal).
-    let pos = Vec2::new(b.x - 6.0, b.y + (b.height as i32 / 2) as f32);
+    let pos = Vec2::new(b.x - 6.0, b.y + int_half(b.height));
     for _ in 0..50 {
         let idx = nd(app, pos, b.width as i32 + 12, 24, 308, 0.0, 0.0, 0, Color::default(), 1.0);
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -1459,7 +1491,7 @@ fn splash_shimmer(app: &mut App, b: &SplashDust, scale: f32) {
 fn splash_simple(app: &mut App, b: &SplashDust, ty: i32, count: i32, dy: f32, y_sub: f32, scale: f32, alpha100: bool) {
     // `:27812`/`:27825`/`:27839` et al.: `(float)(base.height / 2)` — INTEGER
     // half (the wall-corner class). KEEP-E1's int form (W4-f3 seal).
-    let pos = Vec2::new(b.x - 6.0, b.y + (b.height as i32 / 2) as f32 + dy);
+    let pos = Vec2::new(b.x - 6.0, b.y + int_half(b.height) + dy);
     for _ in 0..count {
         let idx = nd(app, pos, b.width as i32 + 12, 24, ty, 0.0, 0.0, 0, Color::default(), 1.0);
         let d = app.dust.slot_mut(idx);
@@ -1845,8 +1877,8 @@ mod tests {
             let slots = live(&app);
             assert_eq!(slots.len(), 2);
             let mut rng = UnifiedRandom::new(0x5EED);
-            let num19 = 4.0 * (b.height / 42.0);
-            let num20 = (16.0 * (b.height / 42.0)) as i32;
+            let num19 = 4.0 * dash_num18(b.height);
+            let num20 = (16.0 * dash_num18(b.height)) as i32;
             let (py, h) = if vy != 0.0 {
                 (b.y + b.height / 2.0 - num19 * 2.0, num20)
             } else {
@@ -1870,6 +1902,21 @@ mod tests {
         }
     }
 
+    /// F8-6/F8-7 — the two C# INT divisions the port's dust anchors ride:
+    /// `float num18 = base.height / 42;` (`:21257`) and
+    /// `(float)(base.width / 2)` (`:20252`/`:27047`/`:27247`). The old float
+    /// forms drift for mount-sized boxes (34 px → 0.81 vs the C# 0).
+    #[test]
+    fn f8_6_f8_7_the_dust_anchors_use_integer_division() {
+        assert_eq!(dash_num18(42.0), 1.0);
+        assert_eq!(dash_num18(34.0), 0.0, "C# 34/42 == 0");
+        assert_eq!(dash_num18(84.0), 2.0);
+        assert_eq!(dash_num18(41.0), 0.0);
+        assert_eq!(int_half(20.0), 10.0);
+        assert_eq!(int_half(21.0), 10.0, "C# 21/2 == 10");
+        assert_eq!(int_half(43.0), 21.0);
+    }
+
     /// `:21286-21302` — the Solar trail: 4 type-6 puffs (the tweak draw rides
     /// `new_dust`), the scale roll, `noGravity`, the `Next(2)` fadeIn gate.
     #[test]
@@ -1880,7 +1927,7 @@ mod tests {
         let slots = live(&app);
         assert_eq!(slots.len(), 4);
         let mut rng = UnifiedRandom::new(0x5EED);
-        let num25 = 4.0 * (b.height / 42.0);
+        let num25 = 4.0 * dash_num18(b.height);
         for d in &slots {
             assert_eq!(d.dust_type, 6);
             let px = b.x + rng.next_max(16) as f32 + 4.0;
@@ -1913,8 +1960,8 @@ mod tests {
         let slots = live(&app);
         assert_eq!(slots.len(), 2);
         let mut rng = UnifiedRandom::new(0x5EED);
-        let num32 = 4.0 * (b.height / 42.0);
-        let num33 = (16.0 * (b.height / 42.0)) as i32;
+        let num32 = 4.0 * dash_num18(b.height);
+        let num33 = (16.0 * dash_num18(b.height)) as i32;
         for d in &slots {
             let ty = [68, 69, 70][rng.next_max(3) as usize];
             assert_eq!(d.dust_type, ty);
@@ -2666,7 +2713,7 @@ mod tests {
             scale += rng.next_max(3) as f32 * 0.1;
             // `:24026` reads `dust.position.X` BEFORE the trailing
             // `position.X -= num5` (`:24037`), i.e. the spawn X.
-            vel.x = (spawn_x - (b.x + (b.width as i32 / 2) as f32)) * 0.2;
+            vel.x = (spawn_x - (b.x + int_half(b.width))) * 0.2;
             if vel.y > 0.0 {
                 vel.y *= -1.0;
             }
@@ -2847,7 +2894,7 @@ mod tests {
         let _ = rng.next_max(6);
         // x = (int)(width/2) - 30 (facing 1), y = position.Y; then the
         // NewDust default block adds Next(w-4)+4 / Next(h-4)+4.
-        let ex = b.x + (b.width as i32 / 2) as f32 - 30.0
+        let ex = b.x + int_half(b.width) - 30.0
             + rng.next_max(18 - 4) as f32
             + 4.0;
         let ey = b.y + rng.next_max(42 - 4) as f32 + 4.0;

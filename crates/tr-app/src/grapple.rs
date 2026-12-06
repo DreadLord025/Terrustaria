@@ -238,16 +238,21 @@ pub(crate) fn blacklisted_tiles(world: &World, attached: &[(i32, i32)]) -> Vec<(
 /// Slime's hook (935) drags the player to the hook in 150 tile-collision steps
 /// of 12 px each, then the style-10 teleport lands.
 ///
-/// The C#'s `TileCollision(velocity, position, fallThrough: true,
-/// ignorePlats: true)` returns the new position; the port's collision returns
+/// The C#'s `TileCollision` (`Player.cs:23593-23601`) uses
+/// `height - 10` while `onTrack` and the player's `gravDir`; the port keeps
+/// `gravDir = 1` (no gravity potion), so only the track reduction is threaded
+/// here. The collision returns the new position; the port's collision returns
 /// the resolved velocity, so the position advances by it.
 pub(crate) fn queen_slime_hook_teleport(
     world: &World,
     position: Vec2,
     size: Vec2,
     target: Vec2,
+    on_track: bool,
 ) -> Vec2 {
     let mut vector = position;
+    // `:23595-23599` — `int num = height; if (this.onTrack) num -= 10;`.
+    let collision_height = if on_track { size.y - 10.0 } else { size.y };
     for _ in 0..150 {
         // `(vector + Size / 2).DirectionTo(target).SafeNormalize(Vector2.Zero) * 12f`
         let step = (target - (vector + size * 0.5)).normalize_or(Vec2::ZERO) * 12.0;
@@ -256,7 +261,7 @@ pub(crate) fn queen_slime_hook_teleport(
             [vector.x, vector.y],
             [step.x, step.y],
             size.x,
-            size.y,
+            collision_height,
             true, // `fallThrough`
             true, // `ignorePlats`
         );
@@ -736,7 +741,7 @@ mod tests {
         let start = Vec2::new(20.0 * 16.0, 18.0 * 16.0);
         let target = Vec2::new(24.0 * 16.0, 18.0 * 16.0);
         let size = Vec2::new(20.0, 42.0);
-        let end = queen_slime_hook_teleport(&w, start, size, target);
+        let end = queen_slime_hook_teleport(&w, start, size, target, false);
         // The direction runs from the player's CENTRE to the hook, and every
         // step is a full 12 px — the C#'s 150 steps therefore land within one
         // step of the hook (the walk oscillates around it).

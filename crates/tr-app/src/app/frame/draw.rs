@@ -3103,13 +3103,19 @@ impl App {
                             );
                             continue;
                         }
-                        // The yoyo family's string anchors on the player's
-                        // centre (`Main.cs:27943-27945`'s mountedCenter +
-                        // gfxOffY) — the frame's rendered player carries both.
-                        let hand = render_player.as_ref().map(|pl| {
-                            let (cx, cy) = pl.center();
-                            (cx, cy + pl.gfx_off_y)
-                        });
+                        // F7-5 — `Main.cs:27936`/`:29204`: the hook chain
+                        // (aiStyle 7) anchors on `player.MountedCenter`, NOT
+                        // the box centre + `gfxOffY`. On mounts 54/57-60 the
+                        // difference is the mount's `player_offset_hitbox`
+                        // that `mounted_center()` folds in. (The yoyo arm's
+                        // C# `gfxOffY` add, `:27944`, is the same anchor's
+                        // separate draw half; the shared hand stays
+                        // MountedCenter so the hook AI's own
+                        // `p.mounted_center()` read and the chain agree.)
+                        let (hand, hand_gfx) = match render_player.as_ref() {
+                            Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),
+                            None => (None, 0.0),
+                        };
                         // `Main.GlobalTimeWrappedHourly` (`anim_time % 3600`, the
                         // same wrapped value the world pass keys on) — the Rainbow
                         // Rod's trail hue scrolls by it (`RainbowRodDrawer.cs:25`).
@@ -3125,6 +3131,7 @@ impl App {
                             world_zoom,
                             screen,
                             hand,
+                            hand_gfx,
                             anim_time % 3600.0,
                             wind.speed_current,
                             (anim_time as f64 * 60.0) % 216000.0,

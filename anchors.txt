@@ -3418,3 +3418,11 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/world_sim/player.rs|p.can_use_item_past_no_items(&app.world, false)|F7-2 - QuickGrapple's noItems/flag3 gate (Player.cs:6325-6333): a Cursed/noItems player cannot fire a quick-grapple unless a dismounts-on-item-use mount widens flag3
+crates/tr-app/src/grapple.rs|on_track: bool|F7-3 - DoQueenSlimeHookTeleport's probe uses Player.TileCollision's height-10 on-track box (Player.cs:23593-23601) and the call site lands the style-10 teleport_style
+crates/tr-app/src/render/tiles.rs|if tile.kind == 314 { l } else { raw_l }|F7-4 - the minecart-track (314) back-rope connector tints GetFinalLight (TileDrawing.cs:3788->3792); platforms keep the raw tileLight (:3781)
+crates/tr-app/src/app/frame/draw.rs|pl.mounted_center()|F7-5 - the hook-chain owner anchor is Player.MountedCenter (Main.cs:27936/:29204), not the box centre + gfxOffY
+crates/tr-app/src/projectile.rs|let wet_velocity = self.vel;|F7-6 - the rope coil's wet tick integrates the pre-AI wetVelocity capture (Projectile.cs:16765/:20439-20446)
+crates/tr-app/src/player_dust.rs|fn dash_num18(height: f32) -> f32 {|F8-6 - the dash trails' num18 = height/42 is INT division (Player.cs:21257)
+crates/tr-app/src/player_dust.rs|fn int_half(v: f32) -> f32 {|F8-7 - the wing/fast-run anchors use integer width/height halves (Player.cs:20252/:27047/:27247)
+crates/tr-app/src/projectile.rs|fn ai_cultist_lightning_orb(|F8-1 - the 465 orb arm + trail_465 wake, the 466 arc arm + trail_466, the 537 laser arm + trail_537 and the 907/335 star arms + trail_907
