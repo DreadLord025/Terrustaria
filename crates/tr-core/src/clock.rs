@@ -59,6 +59,16 @@ pub fn file_mtime_binary(path: &Path) -> Option<i64> {
     Some(to_binary_utc(unix_to_ticks(since.as_secs(), since.subsec_nanos())))
 }
 
+/// `File.GetCreationTime(path).ToBinary()` — the pre-141 `.wld` fallback
+/// (`WorldFile.cs:713-723`). `GetCreationTime` returns a Local-kind DateTime;
+/// the port's Utc stand-in matches [`utc_now_binary`]'s documented deviation.
+/// `None` when the platform/filesystem does not expose a creation time.
+pub fn file_created_binary(path: &Path) -> Option<i64> {
+    let created = std::fs::metadata(path).ok()?.created().ok()?;
+    let since = created.duration_since(UNIX_EPOCH).ok()?;
+    Some(to_binary_utc(unix_to_ticks(since.as_secs(), since.subsec_nanos())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

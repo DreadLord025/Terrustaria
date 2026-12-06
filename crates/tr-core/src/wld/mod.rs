@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::binio::{Reader as BinReader, Writer};
+use crate::tiledata::{SET_SAVE_SLOPES, WALL_COUNT};
 use crate::tile::*;
 use crate::world::World;
 
@@ -56,11 +57,18 @@ pub const WORLD_GENERATOR_VERSION: u64 = 140_015_933_8497;
 pub fn stamp_created_identity(world: &mut World, rng: &mut crate::unified_random::UnifiedRandom) {
     world.creation_time = crate::clock::utc_now_binary(); // `:600` (Utc stand-in)
     world.generator_version = WORLD_GENERATOR_VERSION; // `:603`
+    world.unique_id = new_identity_guid(rng); // `:604`
+}
+
+/// The port's `Guid.NewGuid` stand-in (see [`stamp_created_identity`]): a
+/// v4-shaped GUID drawn from the supplied RNG. Also used for a pre-181
+/// `.wld`, whose `LoadHeader` synthesises a fresh GUID (`WorldFile.cs:1966-1969`).
+fn new_identity_guid(rng: &mut crate::unified_random::UnifiedRandom) -> [u8; 16] {
     let mut guid = [0u8; 16];
-    rng.next_bytes(&mut guid); // `:604` (the Guid.NewGuid stand-in)
+    rng.next_bytes(&mut guid);
     guid[7] = (guid[7] & 0x0F) | 0x40; // version 4
     guid[8] = (guid[8] & 0x3F) | 0x80; // RFC-4122 variant
-    world.unique_id = guid;
+    guid
 }
 
 /// A fresh clock-seeded `UnifiedRandom` — the `new UnifiedRandom()`
@@ -79,7 +87,8 @@ pub fn identity_rng() -> crate::unified_random::UnifiedRandom {
 
 pub fn load(path: &Path) -> Result<World> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse(&data).with_context(|| format!("parsing {}", path.display()))
+    let created = crate::clock::file_created_binary(path);
+    parse_with_created(&data, created).with_context(|| format!("parsing {}", path.display()))
 }
 
 /// A loaded `.wld` with every section the file carries beside its world —
@@ -100,7 +109,9 @@ pub struct LoadedWorld {
 /// for a retail `.wld` (the native `.trwld` carries these states elsewhere).
 pub fn load_with_sections(path: &Path) -> Result<LoadedWorld> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_with_sections(&data).with_context(|| format!("parsing {}", path.display()))
+    let created = crate::clock::file_created_binary(path);
+    parse_with_sections_created(&data, created)
+        .with_context(|| format!("parsing {}", path.display()))
 }
 
 /// The 20-byte `Re-Logic` file header (`IO/FileMetadata.cs:22-27`): magic +
@@ -114,10 +125,14 @@ pub struct FileMetadata {
 
 impl FileMetadata {
     fn world(revision: u32) -> Self {
+        Self::world_with_favorite(revision, false)
+    }
+
+    fn world_with_favorite(revision: u32, favorite: bool) -> Self {
         Self {
             ty: FILE_TYPE_WORLD,
             revision,
-            favorite: false,
+            favorite,
         }
     }
 
@@ -172,12 +187,21 @@ impl<'a> SectionTable<'a> {
         if version >= 135 {
             let at = r.0.pos();
             r.skip(FILE_METADATA_SIZE)?;
-            // Recorded, not validated: the metadata check belongs to section
-            // 0's reader (the file-format-header phase) — the split itself must
-            // not change which files load.
+            // `FileMetadata.Read` (`FileMetadata.cs:56-81`): the low 56 bits
+            // must be the Re-Logic magic and the top byte a known FileType.
+            // `LoadFileFormatHeader:1908-1917` turns a FormatException into a
+            // failed load, so a foreign/spliced header is a hard reject (D1-10).
             let raw = &data[at..at + FILE_METADATA_SIZE];
+            let word = u64::from_le_bytes(raw[0..8].try_into().unwrap());
+            if (word & 0x00FF_FFFF_FFFF_FFFF) != FILE_METADATA_MAGIC {
+                bail!("not a Re-Logic file format");
+            }
+            let ty = (word >> 56) as u8;
+            if ty != FILE_TYPE_WORLD {
+                bail!("expected world file type {FILE_TYPE_WORLD}, found {ty}");
+            }
             metadata = FileMetadata {
-                ty: (u64::from_le_bytes(raw[0..8].try_into().unwrap()) >> 56) as u8,
+                ty,
                 revision: u32::from_le_bytes(raw[8..12].try_into().unwrap()),
                 favorite: u64::from_le_bytes(raw[12..20].try_into().unwrap()) & 1 == 1,
             };
@@ -241,23 +265,31 @@ impl<'a> SectionTable<'a> {
 }
 
 pub fn parse(data: &[u8]) -> Result<World> {
-    let mut table = SectionTable::open(data)?;
-    parse_table(&mut table).map(|loaded| loaded.world)
+    parse_with_created(data, None).map(|loaded| loaded.world)
 }
 
 /// [`parse`] plus every section the file carries
 /// (`LoadWorld_Version2:1781-1850`): the world first, then the section codecs
 /// over the same bytes — one file read, in the C#'s order.
 pub fn parse_with_sections(data: &[u8]) -> Result<LoadedWorld> {
+    parse_with_sections_created(data, None)
+}
+
+fn parse_with_created(data: &[u8], created: Option<i64>) -> Result<LoadedWorld> {
     let mut table = SectionTable::open(data)?;
-    parse_table(&mut table)
+    parse_table(&mut table, created)
+}
+
+fn parse_with_sections_created(data: &[u8], created: Option<i64>) -> Result<LoadedWorld> {
+    let mut table = SectionTable::open(data)?;
+    parse_table(&mut table, created)
 }
 
 /// The shared body of [`parse`]/[`parse_with_sections`]: the world sections
 /// (header, tiles), the pointer sanity walk, then the load side of the
 /// section table. `importance` moves out of the table last, so it stays
 /// available to the pointer checks.
-fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
+fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<LoadedWorld> {
     let data = table.data;
     let version = table.version;
 
@@ -299,6 +331,11 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
         for b in &mut unique_id {
             *b = r.u8()?;
         }
+    } else {
+        // `LoadHeader:1962-1969`: a pre-181 file has no stored GUID; the C#
+        // synthesises `Guid.NewGuid()` (D1-12). Two old worlds otherwise
+        // share the all-zero id.
+        unique_id = new_identity_guid(&mut identity_rng());
     }
     let world_id = r.i32()?;
     let _left = r.i32()?;
@@ -313,6 +350,13 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
 
     let mut world = World::new(name, width, height);
     world.seed = seed;
+    // `LoadWorld:713-723`: a pre-141 file carries no CreationTime in its
+    // header — the loader stamps the file's OS creation time (the port's Utc
+    // stand-in); with no path (in-memory parse) the C# cloud arm's
+    // `DateTime.Now` stand-in applies (D1-13).
+    if version < 141 {
+        world.creation_time = created.unwrap_or_else(crate::clock::utc_now_binary);
+    }
     // D1-2: the seed text rides the header verbatim, so a text seed survives a
     // `.wld` re-save (`WorldFile.cs:1224` writes it back unchanged). The text
     // is authoritative even when empty: pre-179 headers load `SetSeedToEmpty`
@@ -347,7 +391,7 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
     skip_sections(&r, &table)?;
 
     // --- the eight sections past the tiles (`LoadWorld_Version2:1781-1850`) --
-    let sections = load_sections(table)?;
+    let sections = load_sections_checked(table, &world.name, world.world_id)?;
 
     world.frame_important = std::mem::take(&mut table.importance);
     // `WorldFile.LoadWorld_LastMinuteFixes` (`WorldFile.cs:1854-1860`): a
@@ -362,6 +406,10 @@ fn parse_table(table: &mut SectionTable<'_>) -> Result<LoadedWorld> {
     // tiles. `spawnTileY` keeps the file's value (`LoadWorldFlags:2069`); the
     // old `compute_spawn_y` override was a deviation, removed with S1-J-3b.
     check_saved_ore_tiers(&mut world);
+    // `WorldFile.cs:731-732`: the old-tile-entity conversion, then the
+    // transient-tile cleanup (D1-18/D1-17), in the C# order.
+    convert_old_tile_entities(&mut world);
+    clear_temp_tiles(&mut world);
     Ok(LoadedWorld {
         world,
         sections,
@@ -427,6 +475,202 @@ fn check_saved_ore_tiers(world: &mut World) {
     t.gold = if counts[6] > counts[7] { 8 } else { 169 };
 }
 
+/// `WorldFile.ConvertOldTileEntities` (`WorldFile.cs:1068-1148`): pre-1.4
+/// mannequin (128/269) and weapon-rack (334) tiles become the modern 470/471
+/// framed tiles, and their inspectable tile entities are re-created — a
+/// legacy `.wld` would otherwise keep the old tile ids with no entity
+/// (D1-18). The output is the C#'s, except that the mannequin's armour
+/// transfer needs `Item.headType/bodyType/legType` tables the core crate does
+/// not carry; the doll is placed empty (the tiles and entity still convert).
+fn convert_old_tile_entities(world: &mut World) {
+    use crate::tile_entities::{TeData, TeItem, TeKind};
+    let mut mannequins = Vec::new();
+    let mut racks = Vec::new();
+    for x in 0..world.width {
+        for y in 0..world.height {
+            let idx = world.index(x, y);
+            let t = world.tiles[idx];
+            if (t.kind == 128 || t.kind == 269)
+                && t.frame_y == 0
+                && (t.frame_x % 100 == 0 || t.frame_x % 100 == 36)
+            {
+                mannequins.push((x, y));
+            }
+            if t.kind == 334 && t.frame_y == 0 && t.frame_x % 54 == 0 {
+                racks.push((x, y));
+            }
+            if t.kind == 49 && (t.frame_x == -1 || t.frame_y == -1) {
+                world.tiles[idx].frame_x = 0;
+                world.tiles[idx].frame_y = 0;
+            }
+        }
+    }
+    let in_world = |world: &World, x: i32, y: i32| {
+        x >= 5 && y >= 5 && x < world.width - 5 && y < world.height - 5
+    };
+    for (x, y) in mannequins {
+        if !in_world(world, x, y) {
+            continue;
+        }
+        for k in 0..2 {
+            for l in 0..3 {
+                let idx = world.index(x + k, y + l);
+                let mut t = world.tiles[idx];
+                t.frame_x %= 100;
+                if t.kind == 269 {
+                    t.frame_x += 72;
+                }
+                t.kind = 470;
+                world.tiles[idx] = t;
+            }
+        }
+        world
+            .tile_entities
+            .place_unchecked(TeKind::DisplayDoll, x as i16, y as i16);
+    }
+    for (x, y) in racks {
+        if !in_world(world, x, y) {
+            continue;
+        }
+        let flag = world.tiles[world.index(x, y)].frame_x >= 54;
+        let row = world.index(x, y + 1);
+        let right = world.index(x + 1, y + 1);
+        let f0 = world.tiles[row].frame_x;
+        let f1 = world.tiles[right].frame_x;
+        let has_item = f0 >= 5000;
+        let item_type = (f0 % 5000) - 100;
+        let prefix = f1 - if f1 >= 25000 { 25000 } else { 10000 };
+        for m in 0..3 {
+            for n in 0..3 {
+                let idx = world.index(x + m, y + n);
+                let mut t = world.tiles[idx];
+                t.kind = 471;
+                t.frame_x = (if flag { 54 } else { 0 }) + (m as i16) * 18;
+                t.frame_y = (n as i16) * 18;
+                world.tiles[idx] = t;
+            }
+        }
+        world
+            .tile_entities
+            .place_unchecked(TeKind::WeaponsRack, x as i16, y as i16);
+        if has_item && item_type > 0 && prefix >= 0 {
+            if let Some(e) = world.tile_entities.get_at_mut(x as i16, y as i16) {
+                e.data = TeData::Item(Some(TeItem {
+                    kind: item_type as u16,
+                    prefix: prefix as u8,
+                    stack: 1,
+                }));
+            }
+        }
+    }
+}
+
+/// `WorldFile.ClearTempTiles` (`WorldFile.cs:629-641`): the transient
+/// `MagicalIceBlock` (127) and `MysticSnakeRope` (504) tiles are killed after
+/// a load (D1-17) — `WorldGen.KillTile` leaves air here, which is what the
+/// next save writes.
+fn clear_temp_tiles(world: &mut World) {
+    for i in 0..world.tiles.len() {
+        let t = world.tiles[i];
+        if t.active() && (t.kind == 127 || t.kind == 504) {
+            world.tiles[i] = Tile::default();
+            world.extras.remove(&(i as u32));
+        }
+    }
+}
+
+/// `WorldGen.FixHearts` (`WorldGen.cs:52557-52570`): a pre-105 world saved
+/// heart crystals with `frameX/Y == 0` (the old renderer never framed them).
+/// Every such origin is re-checked against the 2x2 support beneath it; a
+/// heart whose base is gone is destroyed, a supported one gets its 0,0 frames.
+fn fix_hearts(world: &mut World) {
+    let width = world.width;
+    let height = world.height;
+    for x in 0..width {
+        for y in 0..height {
+            let t = world.tiles[world.index(x, y)];
+            if t.active() && t.kind == 12 && t.frame_x == 0 && t.frame_y == 0 {
+                fix_heart(world, x, y);
+            }
+        }
+    }
+}
+
+/// `WorldGen.FixHeart` (`WorldGen.cs:52592-52642`) — the per-heart repair.
+fn fix_heart(world: &mut World, x: i32, y: i32) {
+    // `Main.offLimitBorderTiles = 40` (`Main.cs:66581`).
+    const BORDER: i32 = 40;
+    if x < BORDER || x >= world.width - BORDER || y < BORDER || y >= world.height - BORDER {
+        destroy_heart(world, x, y);
+        return;
+    }
+    // The support row is two below the 2x2 heart origin. `FixHeart` indexes it
+    // without a world-edge check, but the border arm above keeps it in range.
+    let below = world.index(x, y + 2);
+    let below2 = world.index(x + 1, y + 2);
+    // `!Main.tileSolid[t] && Main.tileCut[t]` -> `KillTile` (the little
+    // plants growing over the heart's base).
+    for idx in [below, below2] {
+        let t = world.tiles[idx];
+        if t.active()
+            && !crate::tiledata::TILE_SOLID.has(t.kind)
+            && crate::tileobject::tile_cut(t.kind)
+        {
+            world.tiles[idx] = Tile::default();
+        }
+    }
+    let mut a = world.tiles[below];
+    let mut b = world.tiles[below2];
+    if !a.active() {
+        if !b.active() {
+            destroy_heart(world, x, y);
+            return;
+        }
+        if crate::tiledata::TILE_SOLID.has(b.kind) {
+            a.kind = b.kind;
+            a.flags |= FLAG_ACTIVE;
+        }
+    }
+    if !b.active() && crate::tiledata::TILE_SOLID.has(a.kind) {
+        b.kind = a.kind;
+        b.flags |= FLAG_ACTIVE;
+    }
+    // `tile.nactive()` is active && !inactive.
+    let nactive = |t: &Tile| t.active() && !t.inactive();
+    if !nactive(&a)
+        || !crate::tiledata::TILE_SOLID.has(a.kind)
+        || !nactive(&b)
+        || !crate::tiledata::TILE_SOLID.has(b.kind)
+    {
+        destroy_heart(world, x, y);
+        return;
+    }
+    // `blockType() != 0`: a slope or half-brick under the heart is flattened.
+    for t in [&mut a, &mut b] {
+        if t.slope() != 0 || t.half_brick() {
+            t.set_slope(0);
+            t.flags &= !FLAG_HALF_BRICK;
+        }
+    }
+    world.tiles[below] = a;
+    world.tiles[below2] = b;
+}
+
+/// `WorldGen.DestroyHeart` (`WorldGen.cs:52572-52590`): kills every active
+/// type-12 tile in the 2x2 heart block.
+fn destroy_heart(world: &mut World, x: i32, y: i32) {
+    for k in x..x + 2 {
+        for l in y..y + 2 {
+            if k < world.width && l < world.height {
+                let idx = world.index(k, l);
+                if world.tiles[idx].active() && world.tiles[idx].kind == 12 {
+                    world.tiles[idx] = Tile::default();
+                }
+            }
+        }
+    }
+}
+
 /// C#'s `Position != positions[i]` check (`LoadWorld_Version2:1767-1780`):
 /// the section just read must end exactly at its recorded end offset.
 fn expect_section_end(r: &Reader, pointers: &[usize], idx: usize) -> Result<()> {
@@ -465,12 +709,14 @@ fn skip_sections(r: &Reader, table: &SectionTable<'_>) -> Result<()> {
 /// corrupt.
 pub fn save(path: &Path, world: &World, data: &SectionData) -> Result<()> {
     // `FileMetadata.IncrementAndWrite` (`IO/FileMetadata.cs:29-33`): the
-    // previous file's revision + 1; a first save starts at 1.
-    let revision = std::fs::read(path)
+    // previous file's revision + 1; a first save starts at 1. `Write` (not
+    // `FromCurrentSettings`) also keeps the favourite bit (D1-11).
+    let previous = std::fs::read(path)
         .ok()
-        .and_then(|d| SectionTable::open(&d).ok().map(|t| t.metadata.revision))
-        .map_or(1, |r| r + 1);
-    let buf = to_bytes(world, data, revision)?;
+        .and_then(|d| SectionTable::open(&d).ok().map(|t| t.metadata));
+    let revision = previous.map_or(1, |m| m.revision + 1);
+    let favorite = previous.is_some_and(|m| m.favorite);
+    let buf = to_bytes_with_metadata(world, data, revision, favorite)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -503,12 +749,24 @@ fn refuse_unwritten(defs: &[sections::SaveDef], data: &SectionData) -> Result<()
 /// The in-memory half of [`save`]: assemble the prologue, walk the writer
 /// table, append the footer, backfill the pointer table.
 pub fn to_bytes(world: &World, data: &SectionData, revision: u32) -> Result<Vec<u8>> {
+    to_bytes_with_metadata(world, data, revision, false)
+}
+
+/// [`to_bytes`] with the favourite bit the previous file carried — the
+/// `save()` path preserves `Main.WorldFileMetadata.IsFavorite`
+/// (`FileMetadata.cs:22-33`, D1-11); the in-memory/wire callers keep false.
+pub fn to_bytes_with_metadata(
+    world: &World,
+    data: &SectionData,
+    revision: u32,
+    favorite: bool,
+) -> Result<Vec<u8>> {
     let version = FORMAT_VERSION;
 
     // --- prologue (`SaveFileFormatHeader:1170-1180`) ------------------------
     let mut prologue = Vec::with_capacity(70);
     prologue.extend_from_slice(&version.to_le_bytes());
-    prologue.extend_from_slice(&FileMetadata::world(revision).to_bytes());
+    prologue.extend_from_slice(&FileMetadata::world_with_favorite(revision, favorite).to_bytes());
     prologue.extend_from_slice(&(SECTION_COUNT as i16).to_le_bytes());
     prologue.extend_from_slice(&[0u8; 4 * SECTION_COUNT]); // backfilled below
 
@@ -551,6 +809,24 @@ pub fn to_bytes(world: &World, data: &SectionData, revision: u32) -> Result<Vec<
 /// (`LoadWorld_Version2:1781-1850`); the rest are skip-read. Ends with the
 /// footer triple (`LoadFooter:2990`).
 pub fn load_sections(table: &SectionTable<'_>) -> Result<SectionData> {
+    load_sections_impl(table, None)
+}
+
+/// [`load_sections`] with `LoadFooter`'s self-description check
+/// (`WorldFile.cs:2990-3004`): the footer name/id must equal the header's or
+/// the C# returns `BadFooter` (D1-14).
+fn load_sections_checked(
+    table: &SectionTable<'_>,
+    name: &str,
+    world_id: i32,
+) -> Result<SectionData> {
+    load_sections_impl(table, Some((name, world_id)))
+}
+
+fn load_sections_impl(
+    table: &SectionTable<'_>,
+    expected: Option<(&str, i32)>,
+) -> Result<SectionData> {
     let mut data = SectionData::default();
     let mut r = BinReader::new(table.data);
     let mut cursor = table.pointers.get(2).copied().unwrap_or(0);
@@ -589,10 +865,18 @@ pub fn load_sections(table: &SectionTable<'_>) -> Result<SectionData> {
     if !r.boolean().ok_or_else(|| eof(r.pos()))? {
         bail!("bad footer");
     }
-    // The name and id are C#'s self-description check; the port keeps no world
-    // id to compare against, so the triple is parsed for shape only.
-    let _name = r.cs_string_lossy().ok_or_else(|| eof(r.pos()))?;
-    let _id = r.i32().ok_or_else(|| eof(r.pos()))?;
+    // The name and id are C#'s self-description check (`LoadFooter:2990-3004`):
+    // a spliced/foreign footer returns `BadFooter` and the load fails (D1-14).
+    // The public shape-only entry keeps the old parse-for-shape behaviour.
+    let footer_name = r.cs_string_lossy().ok_or_else(|| eof(r.pos()))?;
+    let footer_id = r.i32().ok_or_else(|| eof(r.pos()))?;
+    if let Some((name, world_id)) = expected {
+        if footer_name != name || footer_id != world_id {
+            bail!(
+                "bad footer: expected ({name:?}, {world_id}), found ({footer_name:?}, {footer_id})"
+            );
+        }
+    }
     Ok(data)
 }
 
@@ -672,7 +956,9 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
                 };
                 tile.kind = kind as u16;
 
-                if importance.get(kind as usize).copied().unwrap_or(false) {
+                if importance.get(kind as usize).copied().ok_or_else(|| {
+                    anyhow!("tile {kind} outside the importance table at ({x}, {y})")
+                })? {
                     tile.frame_x = r.i16()?;
                     tile.frame_y = r.i16()?;
                     if tile.kind == 144 {
@@ -687,6 +973,11 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
 
             if b4 & 4 != 0 {
                 tile.wall = r.u8()? as u16;
+                // `WorldFile.cs:2585-2588`: a wall id at/above `WallID.Count`
+                // is clamped to 0 before the high byte may re-raise it.
+                if tile.wall as usize >= WALL_COUNT {
+                    tile.wall = 0;
+                }
                 if b2 & 0x10 != 0 {
                     // `WorldFile.cs:2589-2592`: `tile.wallColor(reader.ReadByte())`
                     // — the wall paint lives in the sparse `World.extras` byte
@@ -698,13 +989,17 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
             let liquid_kind = (b4 & 0x18) >> 3;
             if liquid_kind != 0 {
                 tile.liquid = r.u8()?;
-                match liquid_kind {
-                    1 => {}
-                    2 => tile.flags |= FLAG_LIQUID_LAVA,
-                    _ => tile.flags |= FLAG_LIQUID_HONEY,
-                }
+                // `WorldFile.cs:2594-2612`: shimmer is the FIRST arm — it
+                // suppresses lava/honey; only a non-shimmer `b5 > 1` picks the
+                // liquid kind (D1-5).
                 if b2 & 0x80 != 0 {
                     tile.flags |= FLAG_LIQUID_SHIMMER;
+                } else if liquid_kind > 1 {
+                    if liquid_kind == 2 {
+                        tile.flags |= FLAG_LIQUID_LAVA;
+                    } else {
+                        tile.flags |= FLAG_LIQUID_HONEY;
+                    }
                 }
             }
 
@@ -721,10 +1016,14 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
                     wires.green = true;
                 }
                 let slope = (b1 & 0x70) >> 4;
-                if slope == 1 {
-                    tile.flags |= FLAG_HALF_BRICK;
-                } else if slope > 1 {
-                    tile.set_slope(slope - 1);
+                // `WorldFile.cs:2629`: the slope/half-brick bits only apply to
+                // `TileID.Sets.SaveSlopes[tile.type]` (D1-6).
+                if slope != 0 && SET_SAVE_SLOPES.has(tile.kind) {
+                    if slope == 1 {
+                        tile.flags |= FLAG_HALF_BRICK;
+                    } else {
+                        tile.set_slope(slope - 1);
+                    }
                 }
             }
 
@@ -743,6 +1042,10 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
                 if b2 & 0x40 != 0 {
                     let hi = r.u8()? as u16;
                     tile.wall |= hi << 8;
+                    // `WorldFile.cs:2657-2661`: clamp again after the high byte.
+                    if tile.wall as usize >= WALL_COUNT {
+                        tile.wall = 0;
+                    }
                 }
             }
 
@@ -772,11 +1075,16 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
                 1 => r.u8()? as i32,
                 _ => r.i16()? as i32,
             };
-            if extra < 0 {
-                bail!("negative RLE run at ({x}, {y})");
+            // `WorldFile.cs:2708-2713`: `while (num3 > 0)` — a NEGATIVE count
+            // is zero extra copies (D1-8), not a parse failure.
+            let extra = extra.max(0);
+            // The C# indexes `Main.tile[i, j + num3]` without a bound (the
+            // load throws); silently clamping would hide a corrupt run (D1-9).
+            if y + extra >= height {
+                bail!("RLE run at ({x}, {y}) overflows the column (height {height})");
             }
 
-            let end = (y + extra).min(height - 1);
+            let end = y + extra;
             while y <= end {
                 let i = world.index(x, y);
                 world.tiles[i] = tile;
@@ -792,6 +1100,11 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
         }
     }
 
+    // `WorldFile.cs:2716-2720`: after the tile walk a pre-105 world runs
+    // `WorldGen.FixHearts` (D1-15).
+    if version < 105 {
+        fix_hearts(world);
+    }
     Ok(())
 }
 
@@ -870,6 +1183,17 @@ mod tests {
     fn cs_string(s: &str) -> Vec<u8> {
         let mut v = vec![s.len() as u8];
         v.extend_from_slice(s.as_bytes());
+        v
+    }
+
+    /// A valid 20-byte `FileMetadata` (`FileMetadata.cs:22-27`): the Re-Logic
+    /// magic, `FileType.World` (2), revision 1, favourite false. The synthetic
+    /// files now pass the D1-10 validation.
+    fn file_metadata() -> Vec<u8> {
+        let mut v = Vec::with_capacity(20);
+        v.extend_from_slice(&(FILE_METADATA_MAGIC | ((FILE_TYPE_WORLD as u64) << 56)).to_le_bytes());
+        v.extend_from_slice(&1u32.to_le_bytes());
+        v.extend_from_slice(&0u64.to_le_bytes());
         v
     }
 
@@ -1205,7 +1529,7 @@ mod tests {
         let mut file = Vec::new();
         file.extend_from_slice(&version.to_le_bytes());
         if version >= 135 {
-            file.extend_from_slice(&[0u8; 20]); // FileMetadata
+            file.extend(file_metadata()); // FileMetadata
         }
         file.extend_from_slice(&(present as i16).to_le_bytes());
         let ptr_at = file.len();
@@ -1247,7 +1571,7 @@ mod tests {
         let mut file = Vec::new();
         file.extend_from_slice(&version.to_le_bytes());
         if version >= 135 {
-            file.extend_from_slice(&[0u8; 20]);
+            file.extend(file_metadata());
         }
         file.extend_from_slice(&(present as i16).to_le_bytes());
         let ptr_at = file.len();
@@ -1362,9 +1686,9 @@ mod tests {
         // A 16-bit wall id and the invisible-block coat.
         assert_eq!(at(1, 4).wall, 308);
         assert!(world.invisible_block(1, 4));
-        // Honey + shimmer.
+        // Honey + shimmer: the C# shimmer arm SUPPRESSES honey (D1-5).
         assert_eq!(at(1, 5).liquid, 200);
-        assert_ne!(at(1, 5).flags & FLAG_LIQUID_HONEY, 0);
+        assert_eq!(at(1, 5).flags & FLAG_LIQUID_HONEY, 0);
         assert_ne!(at(1, 5).flags & FLAG_LIQUID_SHIMMER, 0);
         // The last RLE tile of a column also fills the run.
         assert_eq!(at(3, 3), air_tile());
@@ -1411,11 +1735,12 @@ mod tests {
         // A truncated file never panics: it bails on the short read.
         let data = fixture();
         assert!(parse(&data[..80]).is_err());
-        // A negative RLE run is rejected (16-bit run of -1).
+        // A negative RLE run is zero extra copies (D1-8): the C# loop is
+        // `while (num3 > 0)`, so the file loads with just the origin record.
         let mut data = fixture();
         let tiles_at = 70 + 2 + 20;
         data[tiles_at..tiles_at + 3].copy_from_slice(&[0x80, 0xFF, 0xFF]);
-        assert!(parse(&data).is_err());
+        assert!(parse(&data).is_ok(), "a negative run is valid (0 copies)");
     }
 
     // --- DW-1.1: the split changed no behavior ------------------------------
@@ -1863,6 +2188,7 @@ mod tests {
         world.downed_mech_boss1 = true;
         world.downed_mech_boss2 = true;
         world.downed_mech_boss3 = true;
+        world.downed_mech_boss_any = true;
         world.downed_plant_boss = true;
         world.downed_golem = true;
         world.downed_slime_king = true;
@@ -2603,7 +2929,7 @@ mod tests {
             world.downed_mech_boss1,
             world.downed_mech_boss2,
             world.downed_mech_boss3,
-            world.downed_mech_boss1 || world.downed_mech_boss2 || world.downed_mech_boss3,
+            world.downed_mech_boss_any, // the stored byte (`:1289`, D5-8)
             world.downed_plant_boss,
             world.downed_golem,
             world.downed_slime_king,
@@ -4355,7 +4681,7 @@ mod tests {
         let mut file = Vec::new();
         file.extend_from_slice(&version.to_le_bytes());
         if version >= 135 {
-            file.extend_from_slice(&[0u8; 20]);
+            file.extend(file_metadata());
         }
         file.extend_from_slice(&(present as i16).to_le_bytes());
         let ptr_at = file.len();

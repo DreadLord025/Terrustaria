@@ -361,7 +361,7 @@ fn player_file_stem(name: &str) -> String {
     for c in name.chars() {
         safe.push(if c == '.' || c == '*' {
             '_'
-        } else if INVALID.contains(&c) {
+        } else if INVALID.contains(&c) || (c as u32) < 0x20 {
             '-'
         } else if c == ' ' {
             '_'
@@ -528,7 +528,11 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     // v6 (re-assembled as v7): the classic secret-seed flags
     // (`WorldFile.SaveWorldFlags`'s nine `Main.*` booleans,
     // `WorldFile.cs:1238-1250`) as the port's own `serializedSeedsSum`
-    // bitmask (`WorldFileData.cs:157-197`).
+    // bitmask (`WorldFileData.cs:157-197`). D1-19: this is the SECOND write
+    // of the same u16 (the v22 fixed header above is the first). It is kept
+    // as a FROZEN LAYOUT: `read_flags_v6` has always consumed it here, and
+    // removing it would shift every v7..v22 tail. The duplicate 2 bytes are
+    // part of the on-disk contract, not a live value.
     w.write_all(&world.seeds.sum().to_le_bytes())?;
     // v7: the world flags block, then the wires, the tile entities and the
     // chests — the four port-native sections whose C# counterparts ride
@@ -819,6 +823,11 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     // Appended LAST so a pre-v22 (`<= 21`) file ends exactly at the Angler
     // trailer and the new tail is simply absent.
     write_flags_v22(w, world)?;
+    // The optional v23 tail (F1/T21-4): the remaining persistent
+    // `SaveWorldFlags` fields the port already models. It is APPEND-ONLY and
+    // presence-gated on read (no VERSION bump): an old v22 file ends at the
+    // v22 tail and is not asked for these bytes.
+    write_flags_v23(w, world)?;
     Ok(())
 }
 
@@ -859,6 +868,77 @@ fn write_flags_v22(w: &mut impl Write, world: &World) -> Result<()> {
     Ok(())
 }
 
+/// The minimum size of the optional v23 tail: every fixed field with the two
+/// variable arrays at count 0. A v22 file written before this tail has fewer
+/// bytes after its v22 block, so the reader skips it.
+const V23_MIN_LEN: usize = 3 + 16 + 12 + 9 + 5 + 10 + 13 + 7 + 3 + 1 + 1 + 8 + 4 + 52 + 1;
+
+/// The append-only v23 tail: the persistent `WorldFile.SaveWorldFlags`
+/// fields F1 lists that the port already models but the earlier `.trwld`
+/// versions never wrote. Shape: fixed fields in C# write order, the two
+/// dynamic lists (party celebrants, extra spawn points) as u32 count + records,
+/// then the 13 tree-top variations (T21-4) and `downedMechBossAny` (D5-8).
+fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
+    w.write_all(&[
+        u8::from(world.saved_mech),                  // `WorldFile.cs:1295`
+        u8::from(world.downed_clown),                // `:1297`
+        u8::from(world.after_party_of_doom),         // `:1305`
+    ])?;
+    for style in world.tree_style {
+        w.write_all(&style.to_le_bytes())?; // `:1254-1257` (treeStyle 0..3)
+    }
+    w.write_all(&world.cloud_bg_active.to_le_bytes())?; // `:1326`
+    w.write_all(&world.num_clouds.to_le_bytes())?; // `:1327`
+    w.write_all(&world.wind_speed_target.to_le_bytes())?; // `:1328`
+    w.write_all(&[
+        u8::from(world.saved_angler), // `:1334`
+    ])?;
+    w.write_all(&(world.angler_quest as i32).to_le_bytes())?; // `:1335`
+    w.write_all(&world.cultist_delay.to_le_bytes())?; // `:1340`
+    w.write_all(&[
+        u8::from(world.fast_forward_to_dawn), // `:1342`
+        u8::from(world.fast_forward_to_dusk), // `:1416`
+        u8::from(world.downed_martians),      // `:1344`
+        u8::from(world.downed_ancient_cultist), // `:1345`
+        u8::from(world.lunar_apocalypse_is_up), // `:1360`
+        u8::from(world.party_manual),         // `:1361`
+        u8::from(world.party_genuine),        // `:1362`
+    ])?;
+    w.write_all(&world.party_cooldown.to_le_bytes())?; // `:1363`
+    w.write_all(&(world.party_celebrants.len() as u32).to_le_bytes())?;
+    for id in &world.party_celebrants {
+        w.write_all(&id.to_le_bytes())?; // `:1364-1368`
+    }
+    w.write_all(&[
+        u8::from(world.sandstorm_happening), // `:1369`
+    ])?;
+    w.write_all(&world.sandstorm_time_left.to_le_bytes())?; // `:1370`
+    w.write_all(&world.sandstorm_severity.to_le_bytes())?; // `:1371`
+    w.write_all(&world.sandstorm_intended_severity.to_le_bytes())?; // `:1372`
+    w.write_all(&world.lantern_night_cooldown.to_le_bytes())?; // `:1381`
+    w.write_all(&[
+        u8::from(world.lantern_night_genuine), // `:1382`
+        u8::from(world.lantern_night_manual),  // `:1383`
+        u8::from(world.lantern_night_next_night_is_genuine), // `:1384`
+        u8::from(world.dd2_downed_t1),         // `DD2Event.Save`
+        u8::from(world.dd2_downed_t2),
+        u8::from(world.dd2_downed_t3),
+        u8::from(world.combat_book_was_used), // `:1380`
+        u8::from(world.downed_deerclops),     // `:1397`
+    ])?;
+    w.write_all(&world.meteor_shower_count.to_le_bytes())?; // `:1422`
+    w.write_all(&world.coin_rain.to_le_bytes())?; // `:1423`
+    w.write_all(&(world.extra_spawn_points.len() as u32).to_le_bytes())?;
+    for &(x, y) in &world.extra_spawn_points {
+        w.write_all(&x.to_le_bytes())?; // `ExtraSpawnPointManager.Write`
+        w.write_all(&y.to_le_bytes())?;
+    }
+    for v in world.tree_tops {
+        w.write_all(&(v as i32).to_le_bytes())?; // `TreeTopsInfo.Save`
+    }
+    w.write_all(&[u8::from(world.downed_mech_boss_any)])?; // `:1289` (D5-8)
+    Ok(())
+}
 /// The fixed size of the v6 flags block (16 + 16 bools, 14 i32s, 2 f64s, 1 f32) —
 /// a back-compat test truncates exactly this many bytes.
 const V6_FLAGS_LEN: usize = 16 + 16 + 14 * 4 + 2 * 8 + 4;
@@ -1351,6 +1431,12 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 22 {
         read_flags_v22(&mut r, &mut world)?;
     }
+    // The optional v23 tail (F1/T21-4): presence-gated, so an old v22 file
+    // (which ends at the vendor tail) is untouched. A file written by the
+    // current writer carries at least the fixed 145-byte tail.
+    if version >= 22 && r.remaining() >= V23_MIN_LEN {
+        read_flags_v23(&mut r, &mut world).ok_or_else(|| eof(r.pos()))?;
+    }
     world.revision = 0;
     Ok((world, side))
 }
@@ -1372,6 +1458,67 @@ fn read_flags_v22(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     world.unlocked_nurse_spawn = a[11] != 0;
     world.unlocked_princess = a[12] != 0;
     Ok(())
+}
+
+/// The v23 tail's inverse (see [`write_flags_v23`]). Returns `None` on any
+/// short read so the caller reports the exact cursor.
+fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Option<()> {
+    world.saved_mech = r.u8()? != 0;
+    world.downed_clown = r.u8()? != 0;
+    world.after_party_of_doom = r.u8()? != 0;
+    for style in &mut world.tree_style {
+        *style = r.i32()?;
+    }
+    world.cloud_bg_active = r.i32()?;
+    world.num_clouds = r.i32()?;
+    world.wind_speed_target = r.f32()?;
+    world.saved_angler = r.u8()? != 0;
+    world.angler_quest = r.i32()? as u8;
+    world.cultist_delay = r.i32()?;
+    world.fast_forward_to_dawn = r.u8()? != 0;
+    world.fast_forward_to_dusk = r.u8()? != 0;
+    world.downed_martians = r.u8()? != 0;
+    world.downed_ancient_cultist = r.u8()? != 0;
+    world.lunar_apocalypse_is_up = r.u8()? != 0;
+    world.party_manual = r.u8()? != 0;
+    world.party_genuine = r.u8()? != 0;
+    world.party_cooldown = r.i32()?;
+    let celebrants = r.u32()? as usize;
+    world.party_celebrants.clear();
+    if celebrants > 4096 {
+        return None;
+    }
+    for _ in 0..celebrants {
+        world.party_celebrants.push(r.i32()?);
+    }
+    world.sandstorm_happening = r.u8()? != 0;
+    world.sandstorm_time_left = r.i32()?;
+    world.sandstorm_severity = r.f32()?;
+    world.sandstorm_intended_severity = r.f32()?;
+    world.lantern_night_cooldown = r.i32()?;
+    world.lantern_night_genuine = r.u8()? != 0;
+    world.lantern_night_manual = r.u8()? != 0;
+    world.lantern_night_next_night_is_genuine = r.u8()? != 0;
+    world.dd2_downed_t1 = r.u8()? != 0;
+    world.dd2_downed_t2 = r.u8()? != 0;
+    world.dd2_downed_t3 = r.u8()? != 0;
+    world.combat_book_was_used = r.u8()? != 0;
+    world.downed_deerclops = r.u8()? != 0;
+    world.meteor_shower_count = r.i32()?;
+    world.coin_rain = r.i32()?;
+    let extra = r.u32()? as usize;
+    world.extra_spawn_points.clear();
+    if extra > 4096 {
+        return None;
+    }
+    for _ in 0..extra {
+        world.extra_spawn_points.push((r.i16()?, r.i16()?));
+    }
+    for v in &mut world.tree_tops {
+        *v = r.i32()? as u8;
+    }
+    world.downed_mech_boss_any = r.u8()? != 0;
+    Some(())
 }
 
 /// The v21 Angler reader — the name list half of the exact inverse of the v21
@@ -2017,6 +2164,12 @@ mod tests {
     /// count + the two SP bools — the writer always emits the section.
     const EMPTY_ANGLER_TRAILER: usize = 4 + 2;
 
+    /// The optional v23 tail's size for a world with no party celebrants and
+    /// no extra spawn points — exactly [`V23_MIN_LEN`]. The tests here write
+    /// `World::new`/`WorldSide::default()` worlds, so the variable lists are
+    /// empty.
+    const EMPTY_V23_TAIL: usize = V23_MIN_LEN;
+
     fn back_flags(buf: &[u8]) -> u16 {
         let end = buf.len()
             - EMPTY_V16_TAIL
@@ -2024,7 +2177,8 @@ mod tests {
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
-            - V22_FLAGS_LEN;
+            - V22_FLAGS_LEN
+            - EMPTY_V23_TAIL;
         u16::from_le_bytes([buf[end - 10], buf[end - 9]])
     }
 
@@ -2037,7 +2191,8 @@ mod tests {
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
-            - V22_FLAGS_LEN;
+            - V22_FLAGS_LEN
+            - EMPTY_V23_TAIL;
         u64::from_le_bytes(buf[end - 8..end].try_into().unwrap())
     }
 
@@ -3107,7 +3262,8 @@ mod tests {
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
-            - V22_FLAGS_LEN;
+            - V22_FLAGS_LEN
+            - EMPTY_V23_TAIL;
         assert_eq!(
             &buf[after_variants - 16 * 12..after_variants],
             w.variants.as_slice()
@@ -3155,6 +3311,7 @@ mod tests {
                     + EMPTY_CREATIVE_TRAILER
                     + EMPTY_ANGLER_TRAILER
                     + V22_FLAGS_LEN
+                    + EMPTY_V23_TAIL
                     + 5),
         ); // inside the dense variants block
         assert!(parse(&buf).is_err());

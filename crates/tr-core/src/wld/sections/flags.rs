@@ -221,8 +221,8 @@ pub fn write(w: &mut Writer, world: &World) {
                       // WorldFile.cs:1385: `WorldGen.TreeTops.Save` — the tree-top variation
                       // table has no port state; written at its C# length, all zero.
     w.i32(TREE_TOP_VARIATIONS);
-    for _ in 0..TREE_TOP_VARIATIONS {
-        w.i32(0); // _variations
+    for v in world.tree_tops {
+        w.i32(v as i32); // `TreeTopsInfo.Save` (`:47-54`) - D5-4
     }
     // WorldFile.cs:1386-1391: the forced seasonal events, the four
     // pre-hardmode ore tiers (`World.ore_tiers`, `:1388-1391`) and the pets
@@ -345,7 +345,7 @@ fn write_downed_flags(w: &mut Writer, world: &World) {
     w.boolean(world.downed_mech_boss1);
     w.boolean(world.downed_mech_boss2);
     w.boolean(world.downed_mech_boss3);
-    w.boolean(world.downed_mech_boss1 || world.downed_mech_boss2 || world.downed_mech_boss3); // downedMechBossAny — derived
+    w.boolean(world.downed_mech_boss_any); // downedMechBossAny (`:1289`) - stored (D5-8)
     w.boolean(world.downed_plant_boss);
     w.boolean(world.downed_golem);
     w.boolean(world.downed_slime_king);
@@ -419,7 +419,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     // back styles are owned now (the wired tail rolls them). The g70
     // treeStyle×forest_bg_styles conflation corrected per the f45 fix-hunk
     // pair (research/279 §3.3): treeStyle reads the merged `tree_style`.
-    world.moon_type = r.u8()?.min(8);
+    world.moon_type = r.u8()?; // `:2050` stores the raw byte (D5-14)
     for x in &mut world.tree_x {
         *x = r.i32()?; // treeX (`:2051-2053`)
     }
@@ -444,7 +444,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.time = r.f64()?;
     world.day_time = r.u8()? != 0;
     // `_tempMoonPhase` follows `_tempDayTime` (`WorldFile.cs:2074`).
-    world.moon_phase = (r.i32()? as u8) & 7;
+    world.moon_phase = r.i32()? as u8; // `:2074` stores the raw int (D5-14; u8 field)
     world.blood_moon = r.u8()? != 0;
     world.eclipse = r.u8()? != 0;
     world.dungeon_x = r.i32()?; // dungeonX (`Main.cs:1115`, W4-c31)
@@ -458,7 +458,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.downed_mech_boss1 = r.bool()?;
     world.downed_mech_boss2 = r.bool()?;
     world.downed_mech_boss3 = r.bool()?;
-    r.skip(1)?; // downedMechBossAny — derived, not stored
+    world.downed_mech_boss_any = r.bool()?; // downedMechBossAny (`:2088`, D5-8)
     world.downed_plant_boss = r.bool()?;
     world.downed_golem = r.bool()?;
     if version >= 118 {
@@ -701,8 +701,12 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     // `min(count, 13)` entries (`TreeTopsInfo.cs:63-67`), so a foreign/large
     // count must not over-skip into the next flags field (D5-5).
     if version >= 211 {
+        // `TreeTopsInfo.Load` (`:56-68`): the count then `min(count, 13)`
+        // i32 variations; a negative count reads none (D5-4/D5-5).
         let tops = r.i32()?;
-        r.skip((tops.clamp(0, TREE_TOP_VARIATIONS) as usize) * 4)?;
+        for i in 0..tops.clamp(0, TREE_TOP_VARIATIONS) as usize {
+            world.tree_tops[i] = r.i32()? as u8;
+        }
     }
     // WorldFile.cs:2244-2278 — forced seasons, ore tiers, pets, post-1.4 bosses, the
     // unlocked spawns and the combat books.

@@ -3418,3 +3418,13 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-core/src/wld/mod.rs|fn convert_old_tile_entities|D1-18 - the pre-1.4 mannequin/weapon-rack tile conversion
+crates/tr-core/src/wld/mod.rs|fn clear_temp_tiles|D1-17 - the transient 127/504 tile cleanup
+crates/tr-core/src/wld/mod.rs|fn fix_hearts|D1-15 - the pre-105 heart-crystal fix-up
+crates/tr-core/src/wld/mod.rs|fn load_sections_checked|D1-14 - the footer name/id validation
+crates/tr-core/src/wld/mod.rs|fn to_bytes_with_metadata|D1-11 - the world favourite bit round-trip
+crates/tr-app/src/player_file.rs|fn net_defaults_id|D3-8 - the legacy negative item-id mapping
+crates/tr-app/src/player_file.rs|fn read_player_name|D3-4 - the LaterVersion card name
+crates/tr-app/src/player_file.rs|pub revision: u32|D3-6 - the .plr metadata revision/favourite round-trip
+crates/tr-core/src/save.rs|fn write_flags_v23|F1/T21-4 - the .trwld persistent world-flags tail
+crates/tr-app/src/app/saveglue.rs|self.equip.misc_equips|F2 - the live equipment/bank/buff .plr write

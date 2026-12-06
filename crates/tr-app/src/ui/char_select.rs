@@ -627,9 +627,8 @@ pub fn load_status_name(status: i32) -> Option<&'static str> {
 /// `DrawSelf`'s name line (`UICharacterListItem.cs:324-330`): an Ok
 /// `loadStatus` draws the plain name in White; anything else prefixes
 /// `"(" + StatusID.Search.GetName(loadStatus) + ") "` (`:328`) and draws Gray.
-/// Returns `(text, is_gray)`; the draw already picks [`GRAY`] on `!playable`
-/// but carries no prefix yet (every entry is Ok today, save_list).
-#[allow(dead_code)] // no .plr loadStatus reader yet (every entry is Ok)
+/// Returns `(text, is_gray)`; the draw picks [`GRAY`] on `!playable` or a
+/// non-zero status (D3-4).
 pub fn card_name_text(name: &str, load_status: i32) -> (String, bool) {
     if load_status == 0 {
         (name.to_string(), false) // `:323-324`, Color.White
@@ -860,15 +859,15 @@ fn draw_card(
 
     // DrawSelf extras (`:317-380`).
     // The name: `DrawBorderString` at `(num + 6, dimensions.Y - 2)`; a non-Ok
-    // `loadStatus` draws Gray (`:325-329`) — the port's `playable` is that
-    // flag, and every entry today is Ok (no `.plr` reader yet, save_list), so
-    // the Gray arm carries no status prefix.
-    let (name_tint, name) = if entry.playable {
-        ([1.0; 4], entry.name.as_str())
+    // `loadStatus` draws Gray with a `"(Status) "` prefix
+    // (`UICharacterListItem.cs:324-330`, D3-4).
+    let (name, is_gray) = card_name_text(&entry.name, entry.load_status);
+    let name_tint = if is_gray || !entry.playable {
+        color::tint(GRAY)
     } else {
-        (color::tint(GRAY), entry.name.as_str())
+        [1.0; 4]
     };
-    border_string(r, lookups, c.name_pos[0], c.name_pos[1], name_tint, name);
+    border_string(r, lookups, c.name_pos[0], c.name_pos[1], name_tint, &name);
     // The `Divider` 8x4 stretched to the card's outer right (`:331`).
     if let Some(sheet) = lookups.ui_divider {
         push_whole(r, lookups, &sheet, c.divider, [1.0; 4]);
@@ -1530,6 +1529,7 @@ mod tests {
                 mana_max: 20,
                 is_favorite: false,
                 playable: true,
+                load_status: 0,
                 deletable: true,
                 path: None,
                 appearance: save_list::Appearance::default(),
@@ -1542,6 +1542,7 @@ mod tests {
                 mana_max: 20,
                 is_favorite: true,
                 playable: true,
+                load_status: 0,
                 deletable: true,
                 path: None,
                 appearance: save_list::Appearance::default(),
