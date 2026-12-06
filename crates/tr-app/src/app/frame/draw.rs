@@ -3386,6 +3386,35 @@ impl App {
                     // AFTER the F11 hide toggle in the layer list, so `hideUI`
                     // stands the minimap down too (W4-g21 batch 2).
                     let hide_ui = self.hide_ui;
+                    // `DrawInterface_15_InvasionProgressBars` (`Main.cs:44789-44793`):
+                    // invasion then the big boss bar, BEFORE the Map/Minimap layer
+                    // 16 and the HUD's layer 25/27/30. The layer-8 hide check
+                    // (`:44730-44788`) stops both when F11 hides the interface, and
+                    // the fullscreen map never reaches DrawInterface. K10-10/K10-11.
+                    if !hide_ui && !fullscreen_map {
+                        if let Some((hp, max_hp)) = boss {
+                            if ui::bars::HEALTH_BAR_DRAW_SETTINGS != 0 {
+                                ui::bars::draw_fancy_bar(
+                                    renderer,
+                                    lookups,
+                                    ui_screen,
+                                    hp,
+                                    max_hp,
+                                    settings.boss_bar_text,
+                                );
+                            }
+                        }
+                        ui::draw_invasion_progress(
+                            renderer,
+                            lookups,
+                            ui_screen,
+                            self.invasion_progress,
+                            self.invasion_progress_max,
+                            self.invasion_progress_icon,
+                            self.invasion_progress_wave,
+                            self.invasion_progress_alpha,
+                        );
+                    }
                     // The minimap branch draws **before** the HUD: the vanilla
                     // interface passes are ordered 16 (map/minimap,
                     // `Main.cs:44796`) < 25/27/30 (resources/inventory/hotbar,
@@ -4476,6 +4505,49 @@ impl App {
                                 sandstorm.happening,
                             );
                         }
+                        // `Main._framesWithRespawnSkipAvailable` (`Main.cs:
+                        // 45348-45376`): ticks inside `DrawDeathText` — up while
+                        // the skip is allowed, zeroed otherwise. K10-12.
+                        if player.as_ref().is_some_and(|p| p.hp <= 0 && !self.hide_ui) {
+                            if self.respawn_skip_available {
+                                self.respawn_skip_frames =
+                                    self.respawn_skip_frames.saturating_add(1);
+                            } else {
+                                self.respawn_skip_frames = 0;
+                            }
+                        }
+                        // Layer 35 (`Main.cs:44884-44892`), passed into the
+                        // HUD so it draws before the layer-36 cursor.
+                        let death = player
+                            .as_ref()
+                            .filter(|p| p.hp <= 0 && !self.hide_ui)
+                            .map(|p| ui::DeathScreen {
+                                death_text: self.death_text.as_str(),
+                                lost_coins: self.lost_coins,
+                                lost_coin_string: self.lost_coin_string.as_str(),
+                                respawn_timer: p.respawn_timer,
+                                skip_frames: self.respawn_skip_frames,
+                                immune_alpha: p.immune_alpha,
+                            });
+                        // `Main.Difficulty` (`Main.cs:2702-2727`): Journey 0.5,
+                        // Classic 1, Expert 2, Master 3, +1 for `getGoodWorld`
+                        // (FTW) — the legendary 4. K10-31.
+                        let difficulty = {
+                            let base = match world.game_mode {
+                                1 => 2.0,
+                                2 => 3.0,
+                                3 => 0.5,
+                                _ => 1.0,
+                            };
+                            if world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                            {
+                                base + 1.0
+                            } else {
+                                base
+                            }
+                        };
                         ui::draw_hud(
                             renderer,
                             *camera,
@@ -4495,6 +4567,7 @@ impl App {
                             // `BigProgressBarSystem.cs:231`/`:236`): the gate on the
                             // boss bar's numbers (`BigProgressBarHelper.cs:53-55`).
                             settings.boss_bar_text,
+                            difficulty,
                             self.inventory_open,
                             self.crafting_open,
                             tile_entity_anchor_in_use,
@@ -4873,6 +4946,8 @@ impl App {
                             // K10-6: the world-anchored HUD elements divide
                             // their zoom by this (see `draw_hud`'s `ui_scale`).
                             ui_scale,
+                            self.minimap_hover.is_some(),
+                            death,
                         );
                         // S1-W4-g81 residuals — `Main.ItemIconCacheVerification`
                         // (`Main.cs:45062` inside `DrawInterface_40`): the
@@ -4916,55 +4991,11 @@ impl App {
                             self.npc_chat_portrait_frame_counter =
                                 self.npc_chat_portrait_frame_counter.wrapping_add(1);
                         }
-                        // `Main.DrawDeathText`'s overlay (`Main.cs:45324-45341`):
-                        // the death broadcast + the softcore "Dropped coins"
-                        // line while the respawn timer runs.
-                        if let Some(p) = player.as_ref() {
-                            // Layer 35 (Death Text) sits after the layer-8
-                            // hide check — F11 hides it too.
-                            if p.hp <= 0 && !self.hide_ui {
-                                // `Main._framesWithRespawnSkipAvailable`
-                                // (`Main.cs:45348-45376`): the counter the C#
-                                // ticks inside `DrawDeathText` — up while the skip
-                                // is allowed, zeroed otherwise.
-                                if self.respawn_skip_available {
-                                    self.respawn_skip_frames =
-                                        self.respawn_skip_frames.saturating_add(1);
-                                } else {
-                                    self.respawn_skip_frames = 0;
-                                }
-                                ui::draw_death_screen(
-                                    renderer,
-                                    lookups,
-                                    ui_screen,
-                                    &self.death_text,
-                                    self.lost_coins,
-                                    &self.lost_coin_string,
-                                    p.respawn_timer,
-                                    self.respawn_skip_frames,
-                                    // `GetDeathAlpha(Color.Transparent)`
-                                    // (`Main.cs:45332`): the death fade rides
-                                    // `Player.immuneAlpha` (UpdateDead's +2/tick).
-                                    p.immune_alpha,
-                                );
-                            }
-                        }
-                        // `Main.DrawInvasionProgress` (`Main.cs:47696-47840`):
-                        // the bar draws while the fade alpha holds (the
-                        // display-timer decay rides the world tick). Layer 15
-                        // sits after the layer-8 hide check.
-                        if !self.hide_ui {
-                            ui::draw_invasion_progress(
-                                renderer,
-                                lookups,
-                                ui_screen,
-                                self.invasion_progress,
-                                self.invasion_progress_max,
-                                self.invasion_progress_icon,
-                                self.invasion_progress_wave,
-                                self.invasion_progress_alpha,
-                            );
-                        }
+                        // K10-12: the death text moved into `draw_hud` (layer
+                        // 35, before the layer-36 cursor); the respawn-skip
+                        // counter ticks just before the call.
+                        // K10-11: the invasion bar draws at layer 15, before the
+                        // minimap and the HUD (moved above, next to the boss bar).
                     } else if let Some(menu) = menu.as_mut() {
                         menu.draw(renderer, lookups, ui_screen, dt);
                         // W4-g23 — the chrome-pass cue drain: `DrawMenu`'s
@@ -5508,20 +5539,28 @@ impl App {
                                 // `MouseText` rides the batch the icon calls
                                 // run in; the button's `:56012` batch is the
                                 // UI one) — the bottom-left `Map_0`/`Map_4`
-                                // icon, hover resolved against the same box
-                                // `handle_fullmap_close` clicks.
-                                let close_pos =
-                                    ui::chrome::fullmap_close_button_pos(screen);
-                                let close_hovered = self.mouse_pos.x >= close_pos[0]
-                                    && self.mouse_pos.x
+                                // icon. K10-6r/K10-28: the block is
+                                // `SetZoom_UI`+`UIScaleMatrix`, i.e. logical.
+                                let close_scale =
+                                    settings.applied_ui_scale(screen.x, screen.y).max(1e-6);
+                                let close_screen = screen / close_scale;
+                                let close_mouse = self.mouse_pos / close_scale;
+                                let close_pos = ui::chrome::fullmap_close_button_pos(
+                                    close_screen,
+                                    self.show_frame_rate,
+                                );
+                                let close_hovered = close_mouse.x >= close_pos[0]
+                                    && close_mouse.x
                                         <= close_pos[0] + ui::chrome::MAP_ICON_HIT[0]
-                                    && self.mouse_pos.y >= close_pos[1]
-                                    && self.mouse_pos.y
+                                    && close_mouse.y >= close_pos[1]
+                                    && close_mouse.y
                                         <= close_pos[1] + ui::chrome::MAP_ICON_HIT[1];
                                 ui::chrome::draw_fullmap_close_button(
                                     renderer,
                                     lookups,
-                                    screen,
+                                    close_screen,
+                                    close_scale,
+                                    self.show_frame_rate,
                                     close_hovered,
                                 );
                                 // `Main.cs:56037-56040`: the vanilla cursor

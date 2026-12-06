@@ -3418,3 +3418,16 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/resource_pack.rs|fn icon_images()|K9-13 - ResourcePack.CreateIcon (IO/ResourcePack.cs:103-111): directory icon.png decoded into the UI atlas as ResourcePackIcon/<folder>; missing file keeps DefaultResourcePackIcon
+crates/tr-app/src/ui/resource_packs.rs|lookups.pack_icons|K9-13 - the pack selection card draws the pack own icon.png when decoded, else the atlas fallback (UIResourcePack.cs:109-114)
+crates/tr-app/src/ui/workshop_publish.rs|world_icon_sheet_name|K9-14 - the publish/import world rows cycle the seed/evil/hardmode icon sheet (AWorldListItem.GetIconElement:171-185) instead of the fixed IconCrimson
+crates/tr-app/src/ui/chrome.rs|pub fn fullmap_close_button_pos(screen: Vec2, show_frame_rate: bool)|K10-6r/K10-28 - the fullscreen close button is laid out and hit-tested in Main.UIScale logical space, with the -15 showFrameRate shift (Main.cs:56012-56035)
+crates/tr-app/src/ui/uistate.rs|resolve_with_max_h(parent, left, top, width, height, h_align, v_align, min_w, min_h, max_w, parent[3], padding)|K10-33 - resolve defaults MaxHeight to the parent height (StyleDimension.Fill, UIElement.cs:33-39/314-316)
+crates/tr-app/src/ui/mod.rs|let rainbow_cursor = equip|K10-29 - hasRainbowCursor (item 5075) recolours the cursor hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5) (Main.cs:47993-47997)
+crates/tr-app/src/ui/mod.rs|let label = if item.kind > 0|K10-30 - the hotbar name uses AffixName for a non-air slot and Lang.inter[37] for air (Main.cs:43590-43598)
+crates/tr-app/src/ui/chrome.rs|let mut num = 0;|K10-31 - the defence shield carries the Expert disco / Master pulse / Legendary lerp tint (Main.cs:42126-42155)
+crates/tr-app/src/ui/minimap.rs|pub fn main_m_h(minimap_live: bool, screen_h: f32, extra_row: bool)|K10-22 - RecommendedEquipmentAreaPushUp is 610 while a Demon Heart / master-mode accessory row shows, else 600 (Main.cs:2967-2977)
+crates/tr-app/src/ui/pointer.rs|if self.left.was_down && self.left.last_down.is_some()|K10-18 - MouseCaptured requires WasDown && LastDown != null (UserInterface.cs:113-124)
+crates/tr-app/src/ui/resources.rs|if p.ghost {|K10-16 - DrawLife/DrawMana early-return for a ghost player (ClassicPlayerResourcesDisplaySet.cs:39-42/131-133)
+crates/tr-app/src/ui/mod.rs|mouse_text_no_override|K10-20 - MinimapFrame.MouseTextNoOverride suppresses the later world-hover MouseText (Main.cs:20164-20180)
+crates/tr-app/src/app/clicks.rs|self.audio.play("Menu_Tick")|K10-21 - minimap button hover/release plays sound 12 (MinimapFrame.cs:165-175)

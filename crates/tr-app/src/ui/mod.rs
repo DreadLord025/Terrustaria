@@ -119,10 +119,17 @@ use crate::player::Player;
 /// `Main.cs:41446` comparison is inclusive on the right/bottom too
 /// (`inventory::hit_test`).
 pub(crate) fn in_rect(mouse: Vec2, rect: [f32; 4]) -> bool {
-    mouse.x >= rect[0]
-        && mouse.x < rect[0] + rect[2]
-        && mouse.y >= rect[1]
-        && mouse.y < rect[1] + rect[3]
+    // `UIElement.ContainsPoint` (`UIElement.cs:354-357`) tests
+    // `_dimensions.ToRectangle().Contains(point.ToPoint())`: BOTH the rect and
+    // the point truncate to ints first (`CalculatedStyle.cs:15-18`,
+    // `Utils.cs:1817-1820`). K10-26.
+    let x = rect[0].trunc();
+    let y = rect[1].trunc();
+    let w = rect[2].trunc();
+    let h = rect[3].trunc();
+    let px = mouse.x.trunc();
+    let py = mouse.y.trunc();
+    px >= x && px < x + w && py >= y && py < y + h
 }
 
 /// The strict four-side variant of [`in_rect`] — open on every edge — the HSL
@@ -762,6 +769,18 @@ fn draw_anchored_text(
     );
 }
 
+/// `Main.DrawInterface_35_YouDied`'s inputs, drawn inside `draw_hud` just
+/// before the layer-36 cursor (`Main.cs:44884-44892`). K10-12.
+#[derive(Clone, Copy)]
+pub struct DeathScreen<'a> {
+    pub death_text: &'a str,
+    pub lost_coins: u64,
+    pub lost_coin_string: &'a str,
+    pub respawn_timer: i32,
+    pub skip_frames: i32,
+    pub immune_alpha: i32,
+}
+
 pub fn draw_hud(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -782,7 +801,10 @@ pub fn draw_hud(
     // (`BigProgressBarSystem.cs:231`/`:236`), i.e. the port's `boss_bar_text`:
     // with it off the boss bar draws without its `current / max` numbers
     // (`BigProgressBarHelper.cs:53-55`).
-    boss_bar_text: bool,
+    _boss_bar_text: bool,
+    // `Main.Difficulty` (`Main.cs:2702-2727`): 0.5 Journey / 1 Classic /
+    // 2 Expert / 3 Master / 4 Legendary. K10-31.
+    difficulty: f32,
     inventory_open: bool,
     crafting_open: bool,
     // `Player.tileEntityAnchor.InUse` (`Player.cs:2912`) — part of the
@@ -1029,8 +1051,23 @@ pub fn draw_hud(
     // physical result: `(world-cam)*(zoom/S) + logical/2` scales by S to
     // `(world-cam)*zoom + physical/2`.
     ui_scale: f32,
+    // `Main._mouseTextCache.noOverride` (`Main.cs:20164-20180`) — set by
+    // `MinimapFrame.cs:162-164` while a minimap button is hovered: every later
+    // `MouseText` is suppressed. K10-20.
+    mouse_text_no_override: bool,
+    // Layer 35 death text: drawn after the chat/panels and BEFORE the final
+    // (layer-36) cursor (`Main.cs:44884-44892`). K10-12.
+    death: Option<DeathScreen<'_>>,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
+    // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:36993-36996`, item 5075
+    // in the equipment arrays): the cursor colour override (`Main.cs:47994-
+    // 47997`). K10-29.
+    let rainbow_cursor = equip
+        .armor
+        .iter()
+        .chain(equip.misc_equips.iter())
+        .any(|s| s.kind == 5075 && s.count > 0);
     // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
     // overheads draw under `UIScaleMatrix` before the combat text — the
     // port's local-player half (`ui::chat_overhead`, W4-d121).
@@ -1048,7 +1085,14 @@ pub fn draw_hud(
         // `Main.DrawPendingMouseText` (`:45021-45035`) runs after the layer-8
         // stop too: the cursor still draws while F11 hides the interface.
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw(r, lookups, cursor_state, mouse_pos);
+            cursor::draw(
+                r,
+                lookups,
+                cursor_state,
+                mouse_pos,
+                rainbow_cursor,
+                pulse.global_time,
+            );
         }
         return;
     }
@@ -1056,11 +1100,58 @@ pub fn draw_hud(
     // up (`Main.cs:46160-46173`), so the resource/inventory/hotbar layers after
     // it never draw.
     let options_window_open = ingame_options.is_some_and(|(_, o)| o.open);
+    // K10-13/K10-14: the emote/NPC/sign bubbles (layers 1_1/2/19) come
+    // BEFORE the layer-25 resources; the resources block now follows the sign
+    // bubble below.
+
+    // `EmoteBubble.DrawAll` + the `UIEmotesMenu` state (M6-EMOTE-1). The
+    // bubbles ride the world→UI transform (`GameViewMatrix.ZoomMatrix`,
+    // `Main.cs:46455-46459`), so the pass takes the player + camera/zoom,
+    // not a pre-baked screen position.
+    emotes::draw(
+        r,
+        lookups,
+        screen,
+        emotes_state,
+        player,
+        camera,
+        zoom,
+        mouse_pos,
+        pulse,
+        emote_local_id,
+        emote_remote_players,
+        npcs,
+        emote_projectiles,
+    );
+
+    // `DrawInterface_1_1_DrawEmoteBubblesInWorld`'s tail
+    // (`Main.cs:46460-46464`): the hovered town NPC's chat bubble rides
+    // the same world→UI transform as the emotes (`DrawNPCChatBubble`,
+    // `Main.cs:43135-43161`).
+    npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
+    // `DrawInterface_19_SignTileBubble` (`Main.cs:44804-44808`,
+    // `:45739-45760`): the placed-sign bubble rides the same world→UI
+    // transform, BEFORE the dialog (layer 19 < 23). W4-f22.
+    npc_chat::draw_sign_bubble(
+        r,
+        lookups,
+        player,
+        camera,
+        zoom,
+        screen,
+        sign_bubble_anchor,
+        pulse,
+    );
     // `DrawInterface_25_...` (`Main.cs:43181`): the classic life / mana / breath
-    // resources are the first interface layer, before the inventory (27) and the
-    // hotbar (30). The breath meter's anchor walk reads the inventory / options /
-    // fancy-UI state (`Main.DrawInterface_Resources_Breath`, `Main.cs:43422-43438`).
-    if !options_window_open {
+    // resources are the first interface layer AFTER the world-anchored bubbles
+    // (1_1/2/19), before the inventory (27) and the hotbar (30). The breath
+    // meter's anchor walk reads the inventory / options / fancy-UI state
+    // (`Main.DrawInterface_Resources_Breath`, `Main.cs:43422-43438`).
+    // `Main.cs:43186` gates the whole pass on
+    // `!ingameOptionsWindow && !playerInventory && !inFancyUI`; with the bestiary
+    // open the bars are drawn AFTER the fancy state instead (`:43184-43190`
+    // vs `IngameFancyUI.cs:204-223`). K10-9/K10-15.
+    if !options_window_open && !bestiary_open {
         resources::draw(
             r,
             lookups,
@@ -1076,7 +1167,9 @@ pub fn draw_hud(
             // bestiary (`IngameFancyUI.OpenUIState(Main.BestiaryUI)`).
             bestiary_open,
         );
-        if let Some(p) = player {
+        // `Main.cs:43186` also gates the buff row on `!playerInventory`
+        // (and `!CaptureManager.Active`, unmodelled). K10-9.
+        if let Some(p) = player.filter(|_| !inventory_open) {
             let hovered = resources::draw_buffs(
                 r,
                 lookups,
@@ -1119,54 +1212,6 @@ pub fn draw_hud(
             }
         }
     }
-
-    // `ItemSlot.Draw` / `Main.DrawInventory`: with the inventory open the hotbar is
-    // row 0 of a 10x5 grid of 56 px cells at (20,20) at `inventoryScale = 0.85`
-    // (context 0: grey `InventoryBack`, hotbar row `InventoryBack9`); closed, the ten
-    // slots animate between 0.75 and 1.0 (context 13: grey back at 200/255, the
-    // selected one yellow `InventoryBack14` at full white).
-    // `Main.DrawInterface`'s chat tail (`Main.cs:40928-40997`): the input
-    // strip + the log while open, the blinker advancing per drawn frame.
-    draw_chat(r, lookups, screen, chat_state);
-
-    // `EmoteBubble.DrawAll` + the `UIEmotesMenu` state (M6-EMOTE-1). The
-    // bubbles ride the world→UI transform (`GameViewMatrix.ZoomMatrix`,
-    // `Main.cs:46455-46459`), so the pass takes the player + camera/zoom,
-    // not a pre-baked screen position.
-    emotes::draw(
-        r,
-        lookups,
-        screen,
-        emotes_state,
-        player,
-        camera,
-        zoom,
-        mouse_pos,
-        pulse,
-        emote_local_id,
-        emote_remote_players,
-        npcs,
-        emote_projectiles,
-    );
-
-    // `DrawInterface_1_1_DrawEmoteBubblesInWorld`'s tail
-    // (`Main.cs:46460-46464`): the hovered town NPC's chat bubble rides
-    // the same world→UI transform as the emotes (`DrawNPCChatBubble`,
-    // `Main.cs:43135-43161`).
-    npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
-    // `DrawInterface_19_SignTileBubble` (`Main.cs:44804-44808`,
-    // `:45739-45760`): the placed-sign bubble rides the same world→UI
-    // transform, BEFORE the dialog (layer 19 < 23). W4-f22.
-    npc_chat::draw_sign_bubble(
-        r,
-        lookups,
-        player,
-        camera,
-        zoom,
-        screen,
-        sign_bubble_anchor,
-        pulse,
-    );
     // `DrawInterface_23_NPCSignsDialog` (`Main.cs:45713-45716`) →
     // `GUIChatDraw` (`:46709-46716`: `(npcChatText != "" || sign != -1) &&
     // !editChest`) → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
@@ -1262,6 +1307,21 @@ pub fn draw_hud(
     // the HUD behind it).
     if bestiary_open {
         bestiary::draw_screen(r, lookups, screen, kill_tracker, bestiary_ui, bestiary_selected, mouse_pos);
+        // `IngameFancyUI.cs:204-223`: after the state the source calls
+        // `Main.instance.GUIBarsDraw()` (`:211`), so the life/mana/breath bars
+        // paint OVER the bestiary page. K10-15.
+        resources::draw(
+            r,
+            lookups,
+            screen,
+            player,
+            camera,
+            zoom,
+            pulse,
+            inventory_open,
+            options_window_open,
+            bestiary_open,
+        );
         // The bestiary is a fancy-UI state: `DrawInterface_12_IngameFancyUI`
         // (`Main.cs:46148-46158`) returns false for it, stopping the layer loop
         // before layer 36's cursor. `IngameFancyUI.Draw` draws the cursor itself
@@ -1269,7 +1329,14 @@ pub fn draw_hud(
         // early return must not skip the cursor pass. K10-7: unless the caller
         // owns the later fancy-UI cursor pass.
         if !suppress_cursor {
-            cursor::draw(r, lookups, cursor_state, mouse_pos);
+            cursor::draw(
+                r,
+                lookups,
+                cursor_state,
+                mouse_pos,
+                rainbow_cursor,
+                pulse.global_time,
+            );
         }
         return;
     }
@@ -1291,10 +1358,6 @@ pub fn draw_hud(
     // The housing page's cell hover (`Main.cs:42059-42065`), which the tooltip
     // layer prints instead of an item name.
     let mut open_housing: Option<(usize, Option<usize>)> = None;
-    // `Main.hidePVPAndTeamIcons` — the housing page's columns run into the
-    // PVP/team icons (`Main.cs:42053-42056`); the C# clears it at the top of
-    // `DrawNPCHousesInUI` and reads it in `DrawPVPIcons`, which runs after.
-    let mut hide_pvp_icons = false;
     // The hovered loadout button's `UI.LoadoutN` mouse text
     // (`Main.DrawLoadoutButtons:41972`), printed instead of an item tooltip.
     let mut loadout_hover_text: Option<String> = None;
@@ -1344,6 +1407,10 @@ pub fn draw_hud(
                 chest_panel.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
             }
         }
+        // `Main.DrawPVPIcons` (`Main.cs:41003`) is the FIRST call inside
+        // `DrawInventory`: the icons and team grid paint UNDER the equipment
+        // columns and item grid. K10-17.
+        chrome::draw_pvp_icons(r, lookups, screen, equip_page, m_h, pvp, mouse_pos);
         let hit = inventory::draw(
             r,
             lookups,
@@ -1406,7 +1473,6 @@ pub fn draw_hud(
         }
         open_hover = hit.hovered;
         open_housing = hit.housing;
-        hide_pvp_icons = hit.hide_pvp_icons;
         if hit.loadout_hover >= 0 {
             loadout_hover_text = Some(loadout::hover_label(hit.loadout_hover as usize));
         }
@@ -1426,8 +1492,18 @@ pub fn draw_hud(
         }
         // `num20 = 174 + Main.mH` (`Main.cs:41146`).
         let num20 = 174.0 + m_h;
-        // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:41154`).
-        chrome::draw_page_icons(r, lookups, screen, equip_page, num20 - 32.0, mouse_pos);
+        // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:41154`). K10-27: the hover
+        // gate reads the carried stack like the click table.
+        chrome::draw_page_icons(
+            r,
+            lookups,
+            screen,
+            equip_page,
+            num20 - 32.0,
+            mouse_pos,
+            (mouse_item.kind, mouse_item.count),
+            mouse_item_is_dye,
+        );
         // `Main.DrawDefenseCounter(num39, num40)` (`Main.cs:41421-41424`): drawn
         // beside the last accessory row, only on the equipment pages.
         // `Player.statDefense` (accessory + buff systems, `Main.cs:42115`).
@@ -1435,7 +1511,17 @@ pub fn draw_hud(
             // `Main.cs:42115`: `int statDefense = Main.player[Main.myPlayer].
             // statDefense` — the accessory/buff-computed value, not a literal.
             let defense = player.map_or(0, |p| p.stat_defense);
-            chrome::draw_defense_counter(r, lookups, dx, dy, defense, 0.85);
+            chrome::draw_defense_counter(
+                r,
+                lookups,
+                dx,
+                dy,
+                defense,
+                difficulty,
+                pulse.disco,
+                pulse.global_time,
+                0.85,
+            );
         }
         // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`) is drawn
         // only inside `Main.InGuideCraftMenu && !NewCraftingUI.Visible`
@@ -1654,12 +1740,8 @@ pub fn draw_hud(
             };
             chest::draw(r, lookups, panel, pulse, mouse_pos);
         }
-        // `Main.DrawPVPIcons` (`Main.cs:41003`): the icons ride the open
-        // inventory's downward push (`Main.mH`) — the hardcoded 0.0 kept them
-        // glued to the top while the minimap HUD pushed the panel down.
-        if !hide_pvp_icons {
-            chrome::draw_pvp_icons(r, lookups, screen, equip_page, m_h, pvp, mouse_pos);
-        }
+        // K10-17: the PVP/team icons already drew above, before the inventory
+        // grid (C# `DrawPVPIcons` is the first call in `DrawInventory`).
         // `Main.DrawHotbarLockIcon(num, num2, pushSideToolsUp)` (`Main.cs:41046`):
         // `num = num2 = 0` in `DrawInventory` (`:41004-41005`), the push-up gate
         // `totalDrawnIcons >= 10` (`:41042-41043`). W4-g21 batch 5 host 71.
@@ -1869,17 +1951,26 @@ pub fn draw_hud(
                 x += advance;
             }
             // Selected item name, centred on x=236 at y=0 like the original
-            // (`GUIHotbarDrawInner`, `Main.cs:43593-43595`): `FontAssets.MouseText`
-            // at scale 1, tinted `Color(Main.mouseTextColor x4)` — no shadow pass.
+            // (`GUIHotbarDrawInner`, `Main.cs:43590-43598`): `text` defaults to
+            // `Lang.inter[37]` ("Items"); a non-air item replaces it with its
+            // `AffixName()` (`Item.cs:338` — `Name` is non-empty for id > 0).
+            // Drawn unconditionally (no `count > 0` gate). K10-30.
             let item = &inventory[selected.min(HOTBAR - 1)];
-            if item.count > 0 {
-                // `Lang.GetItemNameValue` via the `ItemName.<const>` key.
-                let label = crate::lang::item_name(item.kind);
-                let tw = text::hud_text_width(r, lookups, &label, 1.0);
-                let t = pulse.text;
-                text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
-            }
+            let label = if item.kind > 0 {
+                crate::lang::prefixed_item_name(item.kind, item.prefix)
+            } else {
+                crate::lang::inter(37)
+            };
+            let tw = text::hud_text_width(r, lookups, &label, 1.0);
+            let t = pulse.text;
+            text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
         }
+    }
+    // `Main.DrawInterface`'s chat tail (`Main.cs:40928-40997`): layer 34, after
+    // the inventory (27) and hotbar (30), so the open panels paint under it;
+    // layer 11 (options) returns false before it. K10-13.
+    if !options_window_open {
+        draw_chat(r, lookups, screen, chat_state);
     }
     // `IngameOptions.Draw` (`:103-1441`) is layer 11 (`Main.cs:46160-46173`):
     // while the window is up that layer returns `false`, so the interface layers
@@ -1925,7 +2016,14 @@ pub fn draw_hud(
     // cursor block at the HUD tail (after 38/40) is moved here.
     if !suppress_cursor {
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw(r, lookups, cursor_state, mouse_pos);
+            cursor::draw(
+                r,
+                lookups,
+                cursor_state,
+                mouse_pos,
+                rainbow_cursor,
+                pulse.global_time,
+            );
         }
     }
 
@@ -1996,13 +2094,9 @@ pub fn draw_hud(
         );
     }
 
-    // Boss bar: `BigProgressBarHelper.DrawFancyBar` (`BigProgressBarHelper.cs:25-57`,
-    // the 4-arg overload via `CommonBossBigProgressBar`) — the 456x22 bar at the
-    // bottom centre (`ui/bars.rs`). `boss_bar_text` is the `ShowText` gate on
-    // the numbers (`:53-55`).
-    if let Some((hp, max_hp)) = boss {
-        bars::draw_fancy_bar(r, lookups, screen, hp, max_hp, boss_bar_text);
-    }
+    // Boss bar: moved to `DrawInterface_15` in `app/frame/draw.rs` (before the
+    // minimap layer). The `boss` parameter stays for the caller's layer-15 pass.
+    let _ = boss;
 
     // `Main.DrawPendingMouseText()` → `Main.MouseText` (`Main.cs:20162`, `20322`):
     // the hovered slot's item tooltip, drawn over the interface just before the
@@ -2320,7 +2414,10 @@ pub fn draw_hud(
         || pvp_hover_text.is_some()
         || housing_hover_text.is_some()
         || mouse_item.count > 0
-        || mouse_npc.carried();
+        || mouse_npc.carried()
+        // `MinimapFrame.MouseTextNoOverride("")` (`:162-164`) blocks every
+        // later `MouseText`, including this world-hover pass. K10-20.
+        || mouse_text_no_override;
     if !earlier_text && !bestiary_open && !emotes_state.menu_open {
         let mouse_world =
             world_hover::mouse_world_point(mouse_pos, camera, zoom, screen);
@@ -2398,6 +2495,21 @@ pub fn draw_hud(
             tooltip::draw_mouse_text(r, lookups, mouse_pos, icon_text, screen, pulse);
         }
     }
+    // `Main.DrawInterface_35_YouDied` (`Main.cs:44884-44892`): the death text
+    // sits after the chat (34) and before the cursor (36). K10-12.
+    if let Some(d) = death {
+        draw_death_screen(
+            r,
+            lookups,
+            screen,
+            d.death_text,
+            d.lost_coins,
+            d.lost_coin_string,
+            d.respawn_timer,
+            d.skip_frames,
+            d.immune_alpha,
+        );
+    }
     // `Main.DrawPendingMouseText` (`Main.cs:45021-45035`): after the pending
     // mouse text (`MouseTextInner`) the tail re-runs `DrawInterface_36_Cursor`,
     // so the cursor rides over tooltips and the boss bar (layer 15 < 36). K10-2
@@ -2407,7 +2519,14 @@ pub fn draw_hud(
     // one is skipped rather than left under a translucent overlay.
     if !suppress_cursor {
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw(r, lookups, cursor_state, mouse_pos);
+            cursor::draw(
+                r,
+                lookups,
+                cursor_state,
+                mouse_pos,
+                rainbow_cursor,
+                pulse.global_time,
+            );
         }
     }
 }

@@ -1145,6 +1145,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.anim_time,
                 );
             }
             FrontScreen::WorkshopImportWorlds(state) => {
@@ -1156,6 +1157,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.anim_time,
                 );
             }
             FrontScreen::WorkshopHub(state) => {

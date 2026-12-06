@@ -371,7 +371,25 @@ pub fn icon_name_list(flags: &WorldIconFlags) -> Vec<String> {
     list
 }
 
-/// The zenith glitch animation's state (`AWorldListItem.cs:15-19`) — the
+/// `GetIconElement` (`AWorldListItem.cs:171-185`): the atlas sheet name the
+/// cycling icon shows at `anim_time` (45 updates' worth of 60 Hz frames per
+/// step, the `UICyclingImage` clock). Zenith prepends `GetIcon`'s first icon
+/// (the animated sheet itself is not packed). K9-14.
+pub fn world_icon_sheet_name(flags: &WorldIconFlags, anim_time: f32) -> String {
+    let cycle = icon_name_list(flags);
+    let icons: Vec<String> = if flags.zenith {
+        let mut v = vec![first_icon_name(flags)];
+        v.extend(cycle.iter().cloned());
+        v
+    } else {
+        cycle
+    };
+    let frames = (anim_time.max(0.0) * 60.0) as usize;
+    let idx = if icons.is_empty() { 0 } else { (frames / 45) % icons.len() };
+    atlas_icon_name(&icons[idx]).to_string()
+}
+
+/// The zenith glitch animation's state (`AWorldListItem.cs:15-19`) - the
 /// `IconEverythingAnimated` 7x16 sheet's frame walk (`GetIconElement`,
 /// `:173-179`). The three `Main.rand` rolls are **injected** (`roll_next`):
 /// the element runs on `Main.rand` inside the UI update pass, an RNG stream
@@ -1019,22 +1037,10 @@ fn draw_card(
     );
 
     // Children, in append order (`:70/:102/:111/:144/:158/:160/:165/:174`).
-    // The 60x58 world icon (`AWorldListItem.cs:181-184`): K5-10 cycles the
-    // `GetIcons()` list (`UICyclingImage`, 45 updates/frame) — the first icon
-    // for a Zenith world (the animated sheet is not packed) then the seed
-    // variants, so the multi-seed worlds visibly alternate.
-    let cycle = icon_name_list(&flags);
-    let icons: Vec<String> = if flags.zenith {
-        let mut v = vec![first_icon_name(&flags)];
-        v.extend(cycle.iter().cloned());
-        v
-    } else {
-        cycle.clone()
-    };
-    let frames = (anim_time.max(0.0) * 60.0) as usize;
-    let idx = if icons.is_empty() { 0 } else { (frames / 45) % icons.len() };
-    let icon_name = atlas_icon_name(&icons[idx]);
-    if let Some(sheet) = lookups.world_icons.get(icon_name) {
+    // The 60x58 world icon (`AWorldListItem.cs:181-184`): `GetIconElement`'s
+    // cycling icon at the frame clock. K5-10/K9-14.
+    let icon_name = world_icon_sheet_name(&flags, anim_time);
+    if let Some(sheet) = lookups.world_icons.get(&icon_name) {
         push_whole(r, lookups, sheet, c.icon, [1.0; 4]);
     } else if let Some(sheet) = lookups.ui_world_icon {
         // A missing variant (a stripped content pack) keeps the old plain icon.
