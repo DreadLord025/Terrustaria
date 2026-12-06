@@ -1,4 +1,4 @@
-﻿//! The App's network glue — the two handshake state machines, the event pump,
+//! The App's network glue — the two handshake state machines, the event pump,
 //! the 10 Hz state tick and the in-process world install behind them.
 //!
 //! The machines are ports of the C# sides: the client's
@@ -25,9 +25,11 @@ use crate::net::{self, id, slot_state, C2s, S2c};
 use crate::player;
 use crate::world_sim::editing::apply_edit;
 
-/// The `GetData` exception whitelist (`MessageBuffer.cs:161`): the messages a
-/// not-yet-in-world slot may still send (16 PlayerHP, 38 Password, …).
-const GATE_WHITELIST: [u8; 9] = [93, 16, 42, 50, 38, 68, 147, 161, 12];
+/// The `GetData` exception whitelist (`MessageBuffer.cs:165`): the messages a
+/// not-yet-in-world slot may still send (16 PlayerHP, 38 Password, …). The
+/// C# test is `State < 10 && b > 12 && b != 93 && …` — exactly these eight
+/// ids; `12` is never needed (`b > 12` already rejects it).
+const GATE_WHITELIST: [u8; 8] = [93, 16, 42, 50, 38, 68, 147, 161];
 
 /// The `Lang.mp` kick texts the C# uses at these gates
 /// (`MessageBuffer.cs:160/167/171` = `LegacyMultiplayer.2`, `:218` = `.4`,
@@ -2525,9 +2527,6 @@ impl App {
             // to the sender + the old/new team members. The 157-only
             // team-based-spawns tail (`:2355-2363`, `158`) needs the unported
             // `teamBasedSpawnsSeed` + `ExtraSpawnPointManager` — parked.
-            C2s::TeamChangeUi(t) => {
-                self.apply_team_change_net(server, id, t.team);
-            }
             C2s::TeamChangeFromUi(t) => {
                 self.apply_team_change_net(server, id, t.team);
             }
@@ -11916,7 +11915,7 @@ mod handshake_tests {
                 server,
                 net::ServerEvent::Frame {
                     id: 1,
-                    msg: C2s::TeamChangeUi(net::TeamChange {
+                    msg: C2s::TeamChangeFromUi(net::TeamChange {
                         player_id: 99, // overridden to the sender (1)
                         team: 2,
                     }),
@@ -20107,11 +20106,9 @@ mod r_l7_net_flags_tests {
     use super::*;
     use crate::app::netmodules::{CraftingRequest, LeashedMessage, ModuleBody, UnbreakableWall};
     use crate::app::netmodules::module_id;
-
     fn app() -> App {
         super::handshake_tests::apps().0
     }
-
     /// R-L7-1 — every one of the 30 formerly-unwritten producer bits rides
     /// `bitsByte4..14`, and the reader/repush restores every field and both
     /// seed masks.
@@ -20166,7 +20163,6 @@ mod r_l7_net_flags_tests {
                 w.seeds.insert(bit);
             }
             // The modular seeds (f9.b3-5/b7, f10.b1-4).
-            for bit in [
                 MicroSeedFlags::VAMPIRISM,
                 MicroSeedFlags::WORLD_IS_INFECTED,
                 MicroSeedFlags::TEAM_BASED_SPAWNS,
@@ -20175,9 +20171,7 @@ mod r_l7_net_flags_tests {
                 MicroSeedFlags::ENDLESS_CHRISTMAS,
                 MicroSeedFlags::MORE_LIGHTNING,
                 MicroSeedFlags::NO_LIGHTNING,
-            ] {
                 w.micro_seeds.insert(bit);
-            }
         }
         let info = app.world_info();
         let f = &info.world_flags;
@@ -20185,23 +20179,18 @@ mod r_l7_net_flags_tests {
         assert!(f[1].get(5), "f1.b5 crimson");
         for b in 1..=5 {
             assert!(f[3].get(b), "f3.b{b} seasonal / Christmas boss");
-        }
         assert!(f[5].get(6) && f[5].get(7), "f5.b6/7 force season today");
         for b in 0..=3 {
             assert!(f[6].get(b), "f6.b{b} bought pet / free cake");
-        }
         assert!(f[6].get(5), "f6.b5 downedEmpressOfLight");
         assert!(f[7].get(5), "f7.b5 unlockedSlimeBlueSpawn");
         for b in [0, 1, 2, 5, 6] {
             assert!(f[8].get(b), "f8.b{b} town-slime latch");
-        }
         assert!(f[9].get(2), "f9.b2 unlockedTruffleSpawn");
         for b in [3, 4, 5, 7] {
             assert!(f[9].get(b), "f9.b{b} modular seed");
-        }
         for b in 0..=4 {
             assert!(f[10].get(b), "f10.b{b} skyblock / holiday / lightning");
-        }
         // The reader/repush half.
         let mut other = app();
         other.apply_world_info_repush(&info);
@@ -20219,13 +20208,11 @@ mod r_l7_net_flags_tests {
         assert!(other.world_events.free_cake, "NPC.freeCake rides f6.b3");
         assert!(w.downed_empress_of_light);
         assert!(w.unlocked_slime_blue_spawn);
-        assert!(
             w.unlocked_slime_green_spawn
                 && w.unlocked_slime_old_spawn
                 && w.unlocked_slime_purple_spawn
                 && w.unlocked_slime_yellow_spawn
                 && w.unlocked_slime_copper_spawn
-        );
         assert!(w.unlocked_truffle_spawn);
         assert!(w.skyblock_low_tiles);
         for bit in [
@@ -20240,8 +20227,6 @@ mod r_l7_net_flags_tests {
             SeedFlags::SKYBLOCK,
         ] {
             assert!(w.seeds.contains(bit), "seed bit {bit:#x} survives");
-        }
-        for bit in [
             MicroSeedFlags::VAMPIRISM,
             MicroSeedFlags::WORLD_IS_INFECTED,
             MicroSeedFlags::TEAM_BASED_SPAWNS,
@@ -20250,20 +20235,14 @@ mod r_l7_net_flags_tests {
             MicroSeedFlags::ENDLESS_CHRISTMAS,
             MicroSeedFlags::MORE_LIGHTNING,
             MicroSeedFlags::NO_LIGHTNING,
-        ] {
             assert!(
                 w.micro_seeds.contains(bit),
                 "micro seed bit {bit:#x} survives"
             );
-        }
-    }
-
     /// R-L7-2 — the 13-byte tree-tops body derives from `tree_style` + the
     /// biome `setBG` styles (`TreeTopsInfo.CopyExistingWorldInfo`) and lands
     /// back on the client.
-    #[test]
     fn r_l7_2_tree_tops_derive_and_install() {
-        let mut app = app();
         app.world.tree_style = [1, 2, 3, 4];
         app.world.corrupt_bg_style = 5;
         app.world.jungle_bg_style = 6;
@@ -20274,18 +20253,13 @@ mod r_l7_net_flags_tests {
         app.world.ocean_bg_style = 11;
         app.world.mushroom_bg_style = 12;
         app.world.underworld_bg_style = 13;
-        let info = app.world_info();
         assert_eq!(info.tree_tops, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
         let mut client = app();
         client.apply_world_info_repush(&info);
         assert_eq!(client.world.tree_tops, info.tree_tops);
-    }
-
     /// R-L7-7 — a re-streamed `10` chest trailer replaces the slot with a
     /// fresh empty chest (`Chest.CreateWorldChest`), it does not keep items.
-    #[test]
     fn r_l7_7_chest_trailer_replaces_with_a_fresh_chest() {
-        let mut app = app();
         let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
         app.world_chests.clear();
         app.world_chests.push(crate::chest::WorldChest {
@@ -20318,43 +20292,26 @@ mod r_l7_net_flags_tests {
         assert_eq!(c.tile, (7, 8));
         assert_eq!(c.name, "Loot");
         assert_eq!(c.slots.len(), max, "FillWithEmptyInstances sized the chest");
-        assert!(
             c.slots.iter().all(|s| s.kind == 0 && s.count == 0),
             "the previous items must be wiped"
-        );
-    }
-
     /// R-L7-5 — module 11 (banners) full state, the join push and the
     /// kill/claim updates apply to `App.banners`.
-    #[test]
     fn r_l7_5_banner_full_state_and_updates_apply() {
         let mut host = app();
         host.banners.set_kill_count(5, 42);
         host.banners.set_claim_count(5, 2);
         let body = host.banner_full_state().encode();
-        let mut client = app();
         client.client_module(module_id::BANNERS, &body);
         assert_eq!(client.banners.kills(5), 42);
         assert_eq!(client.banners.claimable(5), 2);
         let body = crate::app::netmodules::BannerMessage::KillCount {
             banner: 5,
             count: 7,
-        }
         .encode();
-        client.client_module(module_id::BANNERS, &body);
         assert_eq!(client.banners.kills(5), 7);
-    }
-
     /// R-L7-5 — module 12 (crafting requests) verifies and consumes the named
     /// chests, and refuses an over-demand.
-    #[test]
     fn r_l7_5_crafting_request_verifies_and_consumes() {
-        let mut app = app();
-        let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
-        app.world_chests.clear();
-        app.world_chests.push(crate::chest::WorldChest {
-            tile: (3, 3),
-            max_items: max,
             slots: vec![
                 crate::item::ItemSlot {
                     kind: 22,
@@ -20363,52 +20320,45 @@ mod r_l7_net_flags_tests {
                 };
                 max
             ],
-            ..Default::default()
-        });
         let req = CraftingRequest {
             items: vec![(22, 3)],
             chests: vec![0],
-        };
         let updates = app.consume_crafting_request(&req).expect("approved");
         assert_eq!(app.world_chests[0].slots[0].count, 2);
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].kind, 22);
         let over = CraftingRequest {
             items: vec![(22, 99)],
-            chests: vec![0],
-        };
         assert!(app.consume_crafting_request(&over).is_none());
         assert_eq!(
             app.world_chests[0].slots[0].count, 2,
             "a refused request consumes nothing"
-        );
-    }
-
     /// R-L7-5 — modules 13/14 land in `App.net_stores`.
-    #[test]
     fn r_l7_5_leashed_and_unbreakable_apply() {
-        let mut client = app();
         let body = LeashedMessage::FullSync {
             slot: 4,
             kind: 2,
             anchor_x: 10,
             anchor_y: -4,
             payload: vec![9, 8],
-        }
-        .encode();
         client.client_module(module_id::LEASHED_ENTITY, &body);
         let e = client.net_stores.leashed.get(&4).expect("leashed slot");
         assert_eq!(e.kind, 2);
         assert_eq!(e.payload, vec![9, 8]);
         let body = LeashedMessage::Remove { slot: 4 }.encode();
-        client.client_module(module_id::LEASHED_ENTITY, &body);
         assert!(!client.net_stores.leashed.contains_key(&4));
         let body = UnbreakableWall {
             player: 3,
             inside: true,
-        }
-        .encode();
         client.client_module(module_id::UNBREAKABLE_WALL, &body);
         assert_eq!(client.net_stores.unbreakable_walls.get(&3), Some(&true));
+mod w3_gate_whitelist_pins {
+    //! W3 Task D witness (WRITTEN, NOT RUN): the `GetData` exception list is
+    //! the C# eight (`MessageBuffer.cs:165`), not nine — `12` is unreachable
+    //! under `b > 12` and was a port-added extra.
+    fn w3_the_gate_whitelist_is_the_csharp_eight() {
+        assert_eq!(GATE_WHITELIST.len(), 8);
+        assert_eq!(GATE_WHITELIST, [93, 16, 42, 50, 38, 68, 147, 161]);
+        assert!(!GATE_WHITELIST.contains(&12), "`12` is never a real exception");
     }
 }

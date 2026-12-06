@@ -3380,3 +3380,30 @@ crates/tr-core/src/tile_entities.rs|fn write_cs_save|R-L7-3 - the 10-trailer Til
 crates/tr-app/src/audio.rs|fn play_net_legacy_sound|R-L7-4 - 132 PlayLegacySound resolves SoundID.SoundByIndex and plays the cue with the style/volume/pitch overrides
 crates/tr-app/src/app/netmodules.rs|fn banner_full_state|R-L7-5 - modules 11-14 semantics wired: banner FullState/Kill/Claim, crafting verify+consume, leashed + unbreakable stores
 crates/tr-app/src/net.rs|fn stream_sections_x|R-L7-9 - the streaming grid is the C# floor Main.maxSections (not the ceil covered grid), clamped to one section
+crates/tr-app/src/npc.rs|fn axis_style86|W3-A - aiStyle 86 (shadow-flame apparitions, NPC.cs:37221-37470) wired to the style axis + the kind marker
+crates/tr-app/src/npc.rs|fn axis_style87|W3-A - aiStyle 87 (Big Mimics, NPC.cs:37471-37826) wired to the style axis + the kind marker
+crates/tr-app/src/npc.rs|fn axis_style88|W3-A - aiStyle 88 (Mothron, NPC.cs:37827-38351) wired to the style axis + the egg-spawn seam
+crates/tr-app/src/npc.rs|fn axis_style89|W3-A - aiStyle 89 (Mothron Egg, NPC.cs:38352-38393) wired to the style axis + the Transform(479) request
+crates/tr-app/src/npc.rs|fn axis_style90|W3-A - aiStyle 90 (Mothron Spawn, NPC.cs:38394-38628) wired to the style axis + the EncourageDespawn seam
+crates/tr-app/src/npc.rs|fn axis_style91|W3-A - aiStyle 91 (Granite Flyer, NPC.cs:38629-38809) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style92|W3-A - aiStyle 92 (Target Dummy, NPC.cs:38810-38857) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style99|W3-A - aiStyle 99 (Solar Goop, NPC.cs:39927-39990) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style100|W3-A - aiStyle 100 (Ancient Light, NPC.cs:39991-40066) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style101|W3-A - aiStyle 101 (Ancient Doom, NPC.cs:40067-40146) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style102|W3-A - aiStyle 102 (Sand Elemental, NPC.cs:40147-40542) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style103|W3-A - aiStyle 103 (Sand Sharks, NPC.cs:40543-40723) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style104|W3-A - aiStyle 104 (DD2 attacker test, NPC.cs:40724-40727) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style111|W3-A - aiStyle 111 (DD2 Lightning Bug, NPC.cs:66188-66393) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style116|W3-A - aiStyle 116 (Water Striders, NPC.cs:47518-47578) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style117|W3-A - aiStyle 117 (Blood Nautilus, NPC.cs:47127-47472) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style118|W3-A - aiStyle 118 (Seahorses, NPC.cs:47071-47125) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style119|W3-A - aiStyle 119 (Dandelion, NPC.cs:46984-47069) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style121|W3-A - aiStyle 121 (Queen Slime, NPC.cs:45202-45812) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style122|W3-A - aiStyle 122 (Pirate Ghost, NPC.cs:44843-44882) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style125|W3-A - aiStyle 125 (Clumsy Slime Balloon, NPC.cs:43688-43819) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style126|W3-A - aiStyle 126 (Statue Mimic, NPC.cs:43439-43681) wired to the style axis
+crates/tr-app/src/npc.rs|fn axis_style127|W3-A - aiStyle 127 (Palworld Pals, NPC.cs:42929-43024) wired to the style axis
+crates/tr-app/src/npc.rs|pub fn apply_scale_stats|W3-B - the full npc_scaling::scale_stats port owns the spawn-time Expert/Master scaling (NPC.cs:18146-18739); the inline Classic-only copy is retired
+crates/tr-app/src/world_sim/npcs.rs|n.apply_scale_stats(world, scale_strength)|W3-B - the live spawn loop calls the full ScaleStats on Expert/Master worlds and the Journey override
+crates/tr-app/src/net.rs|Self::AnglerQuestFinished|W3-C - the duplicate codec arms are purged (msg_id/decode/encode) and #[deny(unreachable_patterns)] pins the four matches; the TeamChangeUi port alias is retired
+crates/tr-app/src/app/netglue.rs|const GATE_WHITELIST: [u8; 8]|W3-D - the GetData whitelist is the C# eight (MessageBuffer.cs:165); the unreachable 12 is removed

@@ -7850,12 +7850,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // The classic 1.0 strength is the identity (the curves sample 1.0 at
     // Classic), so the scale is skipped there — a non-Journey world stays
     // byte-identical (the determinism invariant).
-    if let Some(strength) = app.game_mode_difficulty_override {
+    // W3 arch-wiring (Task B): the full `NPC.ScaleStats` port
+    // (`npc_scaling::scale_stats`, `NPC.cs:18146-18739`) now owns the
+    // spawn-time scaling. The Journey slider override OR an Expert/Master
+    // world (`World.game_mode` 1/2) triggers it; a Classic world without an
+    // override stays untouched (the curves are the identity there — the
+    // determinism invariant). The retired inline copy skipped the
+    // expert/hardmode bump, the player-count pass and the tweaks' >= Expert
+    // arms.
+    let scale_strength = app.game_mode_difficulty_override;
+    let game_mode = app.world.game_mode;
+    if scale_strength.is_some() || game_mode != 0 {
+        let world = &app.world;
         for n in app.npcs.iter_mut() {
             if !n.difficulty_scaled {
-                if strength != 1.0 {
-                    n.scale_stats_by_difficulty(strength);
-                }
+                n.apply_scale_stats(world, scale_strength);
                 n.difficulty_scaled = true;
             }
         }
