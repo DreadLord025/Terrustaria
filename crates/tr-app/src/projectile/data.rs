@@ -2583,6 +2583,19 @@ pub struct ProjData {
     /// (`Main.cs:34855-34942`); −1 = none. W4-g35: the `SetDefaults` slice
     /// [`set_defaults_glow_mask`] rides the data-carrying spawn.
     pub glow_mask: i16,
+    /// `Projectile.usesOwnerMeleeHitCD` (`Projectile.cs:428`, reset `:716`):
+    /// the melee sword/claw projectiles gate every NPC hit on the owner's
+    /// `Player.CanHitNPCWithMeleeHit` (`Player.cs:44231-44234`), so the
+    /// item's swing-resolution hit and the spawned projectile cannot both
+    /// land in one swing. H1-3: set by the aiStyle-190/201 SetDefaults arms
+    /// (`Projectile.cs:9312/9368/9385/9402/9480/9872/10103/10113/10557`).
+    pub uses_owner_melee_hit_cd: bool,
+    /// `Projectile.stopsDealingDamageAfterPenetrateHits` (`Projectile.cs:406`,
+    /// reset `:711`): at `penetrate == 0` the slot dies
+    /// (`penetrate = -1; damage = 0`, `:14134-14138`) instead of lingering
+    /// harmless. H1-4: set by the 972/974/982/983/984/997/1043 rows
+    /// (`Projectile.cs:9250/9313/9369/9386/9403/9481/9873`).
+    pub stops_dealing_damage_after_penetrate_hits: bool,
 }
 
 /// The `(uses_local_immunity, local_hit_cooldown, uses_id_static_immunity,
@@ -7785,6 +7798,19 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         // The `SetDefaults` `glowMask` slice (W4-g35): the glow-sheet id the
         // draw pass overlays (`Main.cs:34855-34942`); −1 = none (`:780`).
         glow_mask: set_defaults_glow_mask(kind),
+        // H1-3/H1-4 — the two melee-sword SetDefaults flags (`:406`/`:428`,
+        // reset `:711`/`:716`). Per-kind constants: the port's fixed rows
+        // equal the C# `SetDefaults` arms (972/974/982/983/984/997/1043 for
+        // the stop-at-zero flag; 972/982/983/984/997/1043/1082/1083/1126 for
+        // the owner-melee-hit gate).
+        uses_owner_melee_hit_cd: matches!(
+            kind,
+            972 | 982 | 983 | 984 | 997 | 1043 | 1082 | 1083 | 1126
+        ),
+        stops_dealing_damage_after_penetrate_hits: matches!(
+            kind,
+            972 | 974 | 982 | 983 | 984 | 997 | 1043
+        ),
         // The summon identification (M4-PROJ-8 Phase 1): the
         // `minion`/`minionSlots` slice; every summon arm sets `netImportant`
         // and `ignoreWater` (but the Storm Tigers keep the stock false).

@@ -230,6 +230,12 @@ fn damage_kind_gate_refuses(p: &Projectile) -> bool {
     if matches!(p.kind, 1091 | 1122) && p.local_ai[0] <= 0.0 {
         return true;
     }
+    // H1-12 — `:12448` — the 188 FlamesTrap launch ramp: `localAI[0] < 5f`
+    // refuses the WHOLE `Damage()` at the gate (not inside the per-NPC walk),
+    // so the crit/tag/DamageVar draws never happen on the first five ticks.
+    if p.kind == FLAMES_TRAP && p.local_ai[0] < 5.0 {
+        return true;
+    }
     // `:12448` — the Empress telegraph: the lance 919 / sun dance 923
     // deal nothing while `localAI[0] <= 60` (the S1-D-4 damage-side slice,
     // closed here — `projectile_ai_empress`'s doc).
@@ -24791,11 +24797,11 @@ impl ProjectilePool {
         if self.slots[slot].kind == SOUL_DRAIN {
             npc.buffs.add_buff(151, 30);
         }
-        // `:11490-11493` — the Queen Spider's BabySpider (379) Venom on hit:
-        // `AddBuff(70, 60 * Main.rand.Next(2, 5))`. H6-6: route through the
-        // existing `projectile_ai_style63::spider_status_npc` machine rather
-        // than duplicating the draw here (the module was previously dead).
-        if self.slots[slot].kind == BABY_SPIDER {
+        // `:11490-11497` — the Queen Spider's BabySpider (379) AND the Spider
+        // Staff trio (390/391/392) Venom on hit: `AddBuff(70, 60 * Next(2,
+        // 5))`. H1-11: route through the existing
+        // `projectile_ai_style63::spider_status_npc` machine.
+        if matches!(self.slots[slot].kind, BABY_SPIDER | 390 | 391 | 392) {
             crate::projectile_ai_style63::spider_status_npc(npc, rng);
         }
         // W4-d12 F1 вЂ” `StatusNPC`'s explosion terms (`:11355-11366`): the
@@ -28620,6 +28626,259 @@ impl ProjectilePool {
         rect
     }
 
+    /// `Projectile.cs:15323-15334` — `CanCutTiles()`: the kind/aiStyle refusal
+    /// list. H1-1: the `Damage()` head calls `CutTiles()` only when this
+    /// holds (plus the friendly/owner/non-npcProj/non-minion/`!=1054` gate).
+    fn projectile_can_cut_tiles(p: &Projectile) -> bool {
+        if p.kind == 1041 && p.ai[0] < 0.0 {
+            return false;
+        }
+        let style = proj_data(p.kind).map_or(0, |d| d.ai_style);
+        let refused = matches!(style, 45 | 137 | 92 | 105 | 106)
+            || tr_core::golf_state::is_a_golf_ball(p.kind as i32)
+            || matches!(
+                p.kind,
+                463 | 69 | 70 | 621 | 10 | 11 | 379 | 407 | 476 | 623 | 833 | 834 | 835
+                    | 818 | 831 | 820 | 864 | 970 | 995 | 908 | 1020 | 1105 | 1040
+            )
+            || (625..=628).contains(&p.kind);
+        if refused {
+            return false;
+        }
+        p.kind != 1091
+    }
+
+    /// `DelegateMethods.CutTiles(x, y)` (`DelegateMethods.cs:867-894`): the
+    /// per-cell line cut — in-world, `Main.tileCut`, the (empty) ignore set,
+    /// then `WorldGen.CanCutTile` + `KillTile`.
+    fn cut_tile_cell(world: &mut World, tx: i32, ty: i32) {
+        if !world.in_bounds(tx, ty) {
+            return;
+        }
+        let Some(t) = world.tile(tx, ty) else {
+            return;
+        };
+        if !tr_core::tileobject::tile_cut(t.kind) {
+            return;
+        }
+        if tr_core::tileobject::can_cut_tile(world, tx, ty) {
+            let _ = tr_core::edit::kill_tile_legacy(world, tx, ty, false);
+        }
+    }
+
+    /// `Projectile.CutTilesAt` (`Projectile.cs:15270-15321`): the box walk
+    /// with the 1052 tree-trunk and 1047 231 refusals.
+    fn cut_tiles_at(world: &mut World, x: f32, y: f32, w: f32, h: f32, kind: u16, ai0: f32) {
+        let mut x0 = (x / 16.0) as i32;
+        let mut x1 = ((x + w) / 16.0) as i32 + 1;
+        let mut y0 = (y / 16.0) as i32;
+        let mut y1 = ((y + h) / 16.0) as i32 + 1;
+        if x0 < 0 {
+            x0 = 0;
+        }
+        if x1 > world.width {
+            x1 = world.width;
+        }
+        if y0 < 0 {
+            y0 = 0;
+        }
+        if y1 > world.height {
+            y1 = world.height;
+        }
+        for i in x0..x1 {
+            for j in y0..y1 {
+                let Some(t) = world.tile(i, j) else {
+                    continue;
+                };
+                if !t.active() {
+                    continue;
+                }
+                let mut flag = tr_core::tileobject::tile_cut(t.kind);
+                if kind == 1052 && ai0 == 0.0 {
+                    flag = flag || tr_core::tileobject::is_a_tree_trunk(t.kind) || t.kind == 323;
+                }
+                if kind == 1047 && t.kind == 231 {
+                    flag = false;
+                }
+                if flag && tr_core::tileobject::can_cut_tile(world, i, j) {
+                    let _ = tr_core::edit::kill_tile_legacy(world, i, j, false);
+                }
+            }
+        }
+    }
+
+    /// `Projectile.CutTiles` (`Projectile.cs:15194-15268`) — the `Damage()`
+    /// head's grass/vine/plant cut (H1-1). Runs once per simulated sub-step at
+    /// the C# `Damage()` position, gated `friendly && owner == myPlayer &&
+    /// !npcProj && !minion && type != 1054`. The port's local player id is 0.
+    fn damage_cut_tiles(
+        &self,
+        world: &mut World,
+        slot: usize,
+        owner: Option<(f32, f32)>,
+        player: Option<&crate::player::Player>,
+    ) {
+        let p = &self.slots[slot];
+        // `Damage()` only calls `CutTiles` inside `Damage_CanDealDamage()`
+        // (`:12497`), so the same refusal census + the 85/1106 smoke tail
+        // gate the cut.
+        if flames_faded(p) || damage_kind_gate_refuses(p) {
+            return;
+        }
+        if !Self::projectile_can_cut_tiles(p) {
+            return;
+        }
+        if !(p.friendly && !p.minion && p.kind != 1054) {
+            return;
+        }
+        let kind = p.kind;
+        let style = proj_data(kind).map_or(0, |d| d.ai_style);
+        let scale = p.scale;
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let mut flag = true;
+        let plot = |world: &mut World, start: Vec2, end: Vec2, width: f32| {
+            crate::storm_lightning::plot_tile_line(
+                (start.x as f64, start.y as f64),
+                (end.x as f64, end.y as f64),
+                width as f64,
+                &mut |x, y| {
+                    Self::cut_tile_cell(world, x, y);
+                    true
+                },
+            );
+        };
+        if matches!(kind, 461 | 632 | 642) {
+            plot(&mut *world, center, center + p.vel * p.local_ai[1], p.w * scale);
+        } else if tr_core::whip::is_whip(kind) {
+            flag = false;
+            if let Some(settings) = p.whip_settings {
+                let arm = owner.map_or(center, |(x, y)| Vec2::new(x, y));
+                let range_mult = player.map_or(1.0, |pl| pl.whip_range_multiplier);
+                let inputs = tr_core::whip::WhipCurveInputs {
+                    kind,
+                    ai0: p.ai[0],
+                    frame_offset: 0,
+                    ai1: p.ai[1],
+                    sprite_direction: p.sprite_direction,
+                    rotation: p.rot,
+                    arm_position: arm,
+                    held_use_animation: p.whip_use_animation,
+                    whip_range_multiplier: range_mult,
+                    velocity_len: p.vel.length(),
+                    get_actual_collision_points: true,
+                };
+                let pts = tr_core::whip::fill_whip_control_points(&inputs, &settings);
+                let off = Vec2::new(p.w * scale / 2.0, 0.0);
+                for pt in pts {
+                    plot(&mut *world, pt - off, pt + off, p.h * scale);
+                }
+            }
+        } else if kind == 756 {
+            plot(
+                &mut *world,
+                center,
+                center + safe_normalize_or(p.vel, Vec2::new(0.0, -1.0)) * 200.0 * scale,
+                22.0 * scale,
+            );
+        } else if kind == 927 {
+            plot(
+                &mut *world,
+                center,
+                center + safe_normalize_or(p.vel, Vec2::new(1.0, 0.0)) * 220.0 * scale,
+                80.0 * scale,
+            );
+        } else if matches!(
+            kind,
+            802 | 842 | 938 | 939 | 940 | 941 | 942 | 943 | 944 | 945 | 1127
+        ) {
+            let num = if kind == 1127 { 88.0 } else { 10.0 };
+            plot(
+                &mut *world,
+                center,
+                center + safe_normalize_or(p.vel, Vec2::new(0.0, -1.0)) * num,
+                10.0 * scale,
+            );
+        } else if kind == 611 {
+            plot(
+                &mut *world,
+                center,
+                center + p.vel + safe_normalize_or(p.vel, Vec2::ZERO) * 48.0,
+                p.w * scale,
+            );
+        } else if matches!(kind, 697 | 707) {
+            let num2 = if kind == 707 { 60.0 } else { 40.0 };
+            let sign = if p.vel.x > 0.0 {
+                1.0
+            } else if p.vel.x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            };
+            let f = p.rot - std::f32::consts::FRAC_PI_4 * sign;
+            let (s, c) = f.sin_cos();
+            let v = Vec2::new(c, s);
+            plot(&mut *world, center + v * -num2, center + v * num2, p.w * scale);
+        } else if style == 190 || style == 191 {
+            flag = false;
+            let a = p.rot - std::f32::consts::FRAC_PI_4;
+            let b = p.rot + std::f32::consts::FRAC_PI_4;
+            let va = Vec2::new(a.cos(), a.sin()) * 60.0 * scale;
+            let vb = Vec2::new(b.cos(), b.sin()) * 60.0 * scale;
+            plot(&mut *world, center + va, center + vb, 60.0 * scale);
+        }
+        if flag {
+            Self::cut_tiles_at(world, p.pos.x, p.pos.y, p.w, p.h, kind, p.ai[0]);
+        }
+    }
+
+    /// `Projectile.cs:14717-14758` — `Damage_TryUsingPowders`: the type-10
+    /// purification powder transforms the Demon Tax Collector (534 -> 441)
+    /// and the Bound Town Slime Yellow (687 -> 683) on rect overlap (H1-2).
+    /// The 11/463 evil-conversion half (`:14759-14770`) is out of scope (the
+    /// `AttemptToConvertNPCToEvil` helper is unported).
+    fn damage_try_using_powders(
+        &mut self,
+        world: &World,
+        slot: usize,
+        npcs: &mut [Npc],
+        player: Option<&crate::player::Player>,
+    ) {
+        if self.slots[slot].kind != 10 {
+            return;
+        }
+        let rect = self.damage_hitbox(slot);
+        let Some(pl) = player else {
+            // `Transform` re-picks a target with `Main.player[owner]`; without
+            // the player borrow the transform cannot run.
+            return;
+        };
+        for idx in 0..npcs.len() {
+            let (kind, hitbox) = {
+                let n = &npcs[idx];
+                if n.hp <= 0 {
+                    continue;
+                }
+                let (nw, nh) = n.size();
+                (
+                    n.kind,
+                    tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32),
+                )
+            };
+            if !rect.intersects(hitbox) {
+                continue;
+            }
+            match kind {
+                NpcKind::DemonTaxCollector => {
+                    npcs[idx].transform_to_kind(world, pl, NpcKind::TaxCollector);
+                }
+                NpcKind::BoundTownSlimeYellow => {
+                    npcs[idx].transform_to_kind(world, pl, NpcKind::TownSlimeYellow);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// `Damage_PVE` + `Damage_PVE_Inner` (`:12562-12700`) with the on-hit
     /// immunity application (`:14087-14119`). Single-hit slots bypass the
     /// per-owner gate (`flag3`, `:12620-12624`) and set no immunity
@@ -28636,6 +28895,20 @@ impl ProjectilePool {
         mut player: Option<&mut crate::player::Player>,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
+        // `Damage()`'s head (`Projectile.cs:12497`): `Damage_CanDealDamage()`
+        // wraps the whole PVE/PVP/EVP triple, so every walk refuses the same
+        // kinds. Carry it at the TOP so the 188 FlamesTrap launch ramp
+        // (`localAI[0] < 5`) refuses before any crit/tag/DamageVar draw
+        // (H1-12), matching the C# load-bearing order.
+        if flames_faded(&self.slots[slot]) || damage_kind_gate_refuses(&self.slots[slot]) {
+            return;
+        }
+        // `Projectile.cs:12504` — `Damage_TryUsingPowders(projRectangle)`:
+        // the purification powder (type 10) transforms the Demon Tax Collector
+        // 534 -> 441 and the Bound Town Slime Yellow 687 -> 683 on rect
+        // overlap. It runs before the `damage <= 0` PVE return (the 10 carries
+        // no damage; H1-2).
+        self.damage_try_using_powders(world, slot, npcs, player.as_deref());
         let is_whip = tr_core::whip::is_whip(self.slots[slot].kind);
         let (damage, owner_idx, uses_local, uses_id_static, max_penetrate, kb, center) = {
             let p = &self.slots[slot];
@@ -28666,18 +28939,15 @@ impl ProjectilePool {
             slot
         };
         // `Damage()`'s head (`Projectile.cs:12497`): `Damage_CanDealDamage()`
-        // wraps the whole PVE/PVP/EVP triple, so every walk refuses the same
-        // kinds. The boxed walk already carries the gate (`:27939`); this is
-        // the plain walk's copy (the smoke tail 85/1106 + the full census).
-        if flames_faded(&self.slots[slot]) || damage_kind_gate_refuses(&self.slots[slot]) {
-            return;
-        }
-        // `Damage_PVE_Inner`'s `ownedBySomeone` (`Projectile.cs:12557` →
-        // `:578-588`): `!npcProj && !trap`. The port has no `npcProj` field
-        // (the hostile shots ride `friendly = false`), so the gate is the
-        // owner slot + the trap flag. The per-hit crit block (`:12883`) and
-        // the luck-carrying `DamageVar` (`:12938`) both ride it.
+        // wraps the whole PVE/PVP/EVP triple. The gate runs at the TOP of this
+        // function now (H1-12: the 188 ramp must refuse before the draws); this
+        // spot keeps the `ownedBySomeone` comment.
         let owned_by_someone = owner_idx < 255 && !self.slots[slot].trap;
+        // `:12558` — `flag = (usesOwnerMeleeHitCD & ownedBySomeone) &&
+        // owner < 255`. H1-3: the melee sword/claw projectiles check the
+        // owner's per-NPC melee lock before every hit.
+        let uses_owner_melee_hit_cd =
+            proj_data(self.slots[slot].kind).is_some_and(|d| d.uses_owner_melee_hit_cd);
         // `Player.killGuide`/`killClothier` — the worn-doll flags the friendly
         // gate reads (`Player.cs:15124`/`:15128`).
         let (kill_guide, kill_clothier) = doll_flags(player.as_deref());
@@ -28724,9 +28994,15 @@ impl ProjectilePool {
         // (`:12499`) and hands it to `Damage_PVE` — the same rectangle every
         // NPC in this pass is tested against.
         let proj_rect = self.damage_hitbox(slot);
-        // Projectile.cs:12938 — DamageVar uses the owner's luck when the shot
-        // is owned; non-owned shots roll without luck.
-        let luck = player.as_deref().map(|p| p.luck_state.luck).unwrap_or(0.0);
+        // Projectile.cs:12938 — `DamageVar(num10)` for a non-owned shot,
+        // `DamageVar(num10, player.luck)` only for `ownedBySomeone` (H1-7):
+        // a player trap / hostile shot rolls without luck (and spends the
+        // same ONE `Next(-15,16)` at `luck == 0`, so the stream is unchanged).
+        let luck = if owned_by_someone {
+            player.as_deref().map(|p| p.luck_state.luck).unwrap_or(0.0)
+        } else {
+            0.0
+        };
         // `keepIterating`: the walk stops once a hit consumed the projectile.
         // The index walk: the strike reaches the carrier's life pool
         // (`NPC.realLife`, `NPC.cs:81374-81378`), so the NPC list is
@@ -28817,6 +29093,23 @@ impl ProjectilePool {
             let single_hit = max_penetrate == 1 && !uses_local && !uses_id_static;
             if !single_hit && n.immune[owner_idx] != 0 {
                 continue;
+            }
+            // `:12579-12582` — the owner-melee-hit gate (H1-3):
+            // `if (flag && !Main.player[owner].CanHitNPCWithMeleeHit(i))
+            // flag2 = false`. `flag` = `(usesOwnerMeleeHitCD & ownedBySomeone)
+            // && owner < 255` (`:12558`). The port keys the window on the
+            // stable `Npc.uid` (the melee path's map convention).
+            if uses_owner_melee_hit_cd && owned_by_someone && owner_idx < 255 {
+                let can = player.as_deref().is_some_and(|pl| {
+                    pl.melee_npc_hit_cooldown
+                        .get(&npcs[idx].uid)
+                        .copied()
+                        .unwrap_or(0)
+                        <= 0
+                });
+                if !can {
+                    continue;
+                }
             }
             // S1-P-i06 — the spear family's `ownerHitCheck` gate
             // (`Damage_PVE_Inner` `:12637`: `!targetNPC.noTileCollide &&
@@ -28934,6 +29227,53 @@ impl ProjectilePool {
                 damage = (p.damage as f32 * lance_mult) as i32;
                 kb *= owner_vel_len / 7.0;
             }
+            // H1-6 — `Damage_PVE_Inner`'s post-`num6` multipliers
+            // (`Projectile.cs:12853-12878`), in the C# order, BEFORE the crit
+            // block (`:12883`) and the tag math (`:12918`). The `(int)` cast
+            // after each step matches the C#'s per-multiplier truncation.
+            //   * Stardust Dragon (625-628): `1 + Clamp((scale-1)*100,0,50)*.23`
+            //   * Storm Tiger (833-835):     `1 + max(0, own[831]-1)*.4`
+            //   * White Tiger Pounce (818):  `1.5 + max(0, own[831]-1)*.4`
+            //   * Abigail (963):             `1 + max(0, own[970]-1)*(hard?1.3:.55)`
+            //   * 301 (Phaseblade):          `penetrate == 1000 -> *1.333`
+            {
+                let kind = p.kind;
+                if matches!(
+                    kind,
+                    STARDUST_DRAGON_HEAD
+                        | STARDUST_DRAGON_BODY_1
+                        | STARDUST_DRAGON_BODY_2
+                        | STARDUST_DRAGON_TAIL
+                ) {
+                    let c = ((p.scale - 1.0) * 100.0).clamp(0.0, 50.0);
+                    damage = (damage as f32 * (1.0 + c * 0.23)) as i32;
+                }
+                if matches!(kind, STORM_TIGER_1 | STORM_TIGER_2 | STORM_TIGER_3) {
+                    let own = player
+                        .as_deref()
+                        .map_or(0, |pl| pl.owned_projectile_counts[831]);
+                    let mult = 1.0 + (own - 1).max(0) as f32 * 0.4;
+                    damage = (damage as f32 * mult) as i32;
+                }
+                if kind == WHITE_TIGER_POUNCE {
+                    let own = player
+                        .as_deref()
+                        .map_or(0, |pl| pl.owned_projectile_counts[831]);
+                    let mult = 1.5 + (own - 1).max(0) as f32 * 0.4;
+                    damage = (damage as f32 * mult) as i32;
+                }
+                if kind == ABIGAIL {
+                    let own = player
+                        .as_deref()
+                        .map_or(0, |pl| pl.owned_projectile_counts[970]);
+                    let per = if world.hard_mode { 1.3 } else { 0.55 };
+                    let mult = 1.0 + (own - 1).max(0) as f32 * per;
+                    damage = (damage as f32 * mult) as i32;
+                }
+                if kind == 301 && p.penetrate == 1000 {
+                    damage = (damage as f32 * 1.333) as i32;
+                }
+            }
             let touches = if is_whip {
                 let (nw, nh) = n.size();
                 tr_core::whip::sweep_hits(
@@ -28978,6 +29318,61 @@ impl ProjectilePool {
                         [end.x, end.y],
                         30.0 * p.scale,
                     )
+                }
+            } else if matches!(p.kind, 121..=126 | 597) {
+                // `Projectile.cs:15359-15396` — `Colliding`'s gem-staff arm
+                // (H1-9): the FastThenSlow bolts sweep `oldPos[1..=5]` (each
+                // box at the entry's truncated position, +30 inflated under
+                // BiggerHitbox); the base test inflates +30 and then needs the
+                // `Collision.CanHit` line of sight.
+                let f = GemStaffFeatures::from_ai(p.ai[0]);
+                let (nw, nh) = n.size();
+                let target =
+                    tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+                let mut hit = false;
+                if f.fast_then_slow() {
+                    for i in 1..=5 {
+                        if i >= p.trail_len || p.old_pos[i] == Vec2::ZERO {
+                            break;
+                        }
+                        let mut r = proj_rect;
+                        r.x = p.old_pos[i].x as i32;
+                        r.y = p.old_pos[i].y as i32;
+                        if f.bigger_hitbox() {
+                            r.inflate(30, 30);
+                        }
+                        if r.intersects(target)
+                            && can_hit(
+                                world,
+                                r.x as f32,
+                                r.y as f32,
+                                r.w as f32,
+                                r.h as f32,
+                                n.x,
+                                n.y,
+                                nw,
+                                nh,
+                            )
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                if hit {
+                    true
+                } else {
+                    let mut r = proj_rect;
+                    if f.bigger_hitbox() {
+                        r.inflate(30, 30);
+                    }
+                    if r.intersects(target) {
+                        let (pcx, pcy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                        let (ncx, ncy) = n.center();
+                        can_hit(world, pcx, pcy, 0.0, 0.0, ncx, ncy, 0.0, 0.0)
+                    } else {
+                        false
+                    }
                 }
             } else {
                 // `Damage_PVE_Inner`'s `Colliding(projRectangle, npc.getRect())`
@@ -29030,11 +29425,9 @@ impl ProjectilePool {
             if self.slots[slot].kind == EYE_OF_CTHULHU_DASH {
                 hit_crit = false;
             }
-            // The C# gate wraps `Damage()` whole (`:12497`); the port carries
-            // it per-kind in both walks (the FLAMETHROWER_TRAP precedent).
-            if p.kind == FLAMES_TRAP && p.local_ai[0] < 5.0 {
-                continue;
-            }
+            // H1-12: the 188 `localAI[0] < 5` gate moved to
+            // `damage_kind_gate_refuses` (the `Damage_CanDealDamage` head), so
+            // the crit/tag/DamageVar draws never happen on the launch ramp.
             // Projectile.cs:12938 — pre-defense variance on the hit damage.
             dmg = tr_core::damage::damage_var(rng, dmg as f32, luck);
             // `:13568-13572` - the 261 BoulderOfEarth's slow roll: below
@@ -29727,6 +30120,13 @@ impl ProjectilePool {
             if self.slots[slot].kind == 1088 {
                 self.kill(slot);
             }
+            // H1-11 — `Projectile.cs:13963-13966`: the Spider Staff trio
+            // (390/391/392) latches `localAI[1] = 20` on every NPC hit — the
+            // "just bit" timer the aiStyle-26 spider machine decrements
+            // (`:61942-61946`, wired in the dispatch arm below).
+            if matches!(self.slots[slot].kind, 390 | 391 | 392) {
+                self.slots[slot].local_ai[1] = 20.0;
+            }
             // `Projectile.cs:13967-14119`: the immunity application, in the
             // C#'s if/else order. The id-static gate reads the CURRENT
             // `penetrate` (not maxPenetrate) with the single-hit override
@@ -30023,10 +30423,18 @@ impl ProjectilePool {
                     rng,
                 );
                 // S1-P-i28 — `KillOldestJavelin` (`Projectile.cs:13979-13990`,
-                // `:15074-15101`): the bone javelin caps the sticks on one NPC
-                // at 6 — the 6th stick kills the oldest (lowest timeLeft).
-                if self.slots[slot].kind == BONE_JAVELIN {
-                    self.kill_oldest_javelin(slot, idx as u16, BONE_JAVELIN, 6);
+                // `:15074-15101`): the aiStyle-113 stickers cap the sticks on
+                // one NPC at 6/8/10 for 598/636/614 (H1-5), killing the oldest
+                // (lowest timeLeft) once the cap fills.
+                match fk {
+                    BONE_JAVELIN => {
+                        self.kill_oldest_javelin(slot, idx as u16, BONE_JAVELIN, 6)
+                    }
+                    DAYBREAK => self.kill_oldest_javelin(slot, idx as u16, DAYBREAK, 8),
+                    STARDUST_CELL_MINION_SHOT => {
+                        self.kill_oldest_javelin(slot, idx as u16, STARDUST_CELL_MINION_SHOT, 10)
+                    }
+                    _ => {}
                 }
                 // `:13673` (`ownedBySomeone & flag8`) + `:13810` (`if (flag10)`):
                 // the whip per-type switch's gate. `flag8 = !immortal`
@@ -30171,6 +30579,15 @@ impl ProjectilePool {
                     }
                     p.penetrate -= 1;
                     if p.penetrate == 0 {
+                        // H1-4 — `:14134-14138`: `stopsDealingDamageAfterPenetrateHits`
+                        // turns the spent slot inert (`penetrate = -1;
+                        // damage = 0`) instead of leaving it harmless-alive.
+                        if proj_data(p.kind)
+                            .is_some_and(|d| d.stops_dealing_damage_after_penetrate_hits)
+                        {
+                            p.penetrate = -1;
+                            p.damage = 0;
+                        }
                         spent_pen = true;
                     }
                 }
@@ -30321,6 +30738,9 @@ impl ProjectilePool {
         // base-4 default is the player's; the death-burst callers pass no
         // player вЂ” the per-hit roll still rides the stream in the C# order).
         let owned_by_someone = owner < 255 && !self.slots[slot].trap;
+        // H1-7 — `:12938`: a non-owned boxed shot rolls without the owner's
+        // luck (`DamageVar(d)`, the same single `Next(-15,16)` at luck 0).
+        let luck = if owned_by_someone { luck } else { 0.0 };
         // W4-d18 — the 85/1106 smoke-tail refusal (`Damage_CanDealDamage`
         // `:12460-12467`) + the full-switch census (`:12448-12456`), the
         // boxed walk's copy.
@@ -30353,6 +30773,13 @@ impl ProjectilePool {
         for idx in 0..npcs.len() {
             let n = &npcs[idx];
             if n.hp <= 0 {
+                continue;
+            }
+            // H1-8 — `Damage_PVE`'s outer gate (`Projectile.cs:12583`):
+            // `!nPC.dontTakeDamage`. The boxed walk was missing it; the plain
+            // walk has it below. A shielded NPC (Moon Lord core / Brain
+            // creepers) refuses the resized death-burst damage too.
+            if n.dont_take_damage {
                 continue;
             }
             let p = &self.slots[slot];
@@ -30415,10 +30842,41 @@ impl ProjectilePool {
             // landing window). The boxed seam carries no player reference вЂ”
             // the gem count reads 0, so the multiplier is the base 1.5 (the
             // class-crits-read-0 convention, recorded).
-            let dmg = if self.slots[slot].kind == WHITE_TIGER_POUNCE {
-                (damage as f32 * 1.5) as i32
-            } else {
-                damage
+            // H1-6 — the five `num6` multipliers (`Projectile.cs:12853-12878`)
+            // in the boxed walk. Only 818 (the pounce's Kill re-Damage) and
+            // 301 ever reach here; the 831/970 counts come from the per-pass
+            // `tiger_gem_counts` snapshot (`set_tiger_gem_counts`), and the
+            // Abigail hard-mode branch defaults to classic (963 never reaches
+            // the boxed walk).
+            let dmg = {
+                let kind = self.slots[slot].kind;
+                let mut d = damage;
+                if matches!(
+                    kind,
+                    STARDUST_DRAGON_HEAD
+                        | STARDUST_DRAGON_BODY_1
+                        | STARDUST_DRAGON_BODY_2
+                        | STARDUST_DRAGON_TAIL
+                ) {
+                    let c = ((self.slots[slot].scale - 1.0) * 100.0).clamp(0.0, 50.0);
+                    d = (d as f32 * (1.0 + c * 0.23)) as i32;
+                }
+                if matches!(kind, STORM_TIGER_1 | STORM_TIGER_2 | STORM_TIGER_3) {
+                    let own = self.tiger_gem_counts.0;
+                    d = (d as f32 * (1.0 + (own - 1).max(0) as f32 * 0.4)) as i32;
+                }
+                if kind == WHITE_TIGER_POUNCE {
+                    let own = self.tiger_gem_counts.0;
+                    d = (d as f32 * (1.5 + (own - 1).max(0) as f32 * 0.4)) as i32;
+                }
+                if kind == ABIGAIL {
+                    let own = self.tiger_gem_counts.1;
+                    d = (d as f32 * (1.0 + (own - 1).max(0) as f32 * 0.55)) as i32;
+                }
+                if kind == 301 && self.slots[slot].penetrate == 1000 {
+                    d = (d as f32 * 1.333) as i32;
+                }
+                d
             };
             let dmg = tr_core::damage::damage_var(rng, dmg as f32, luck);
             let strike_dmg = tr_core::damage::strike_npc_damage(dmg, n.defense(), crit);
@@ -30514,6 +30972,14 @@ impl ProjectilePool {
                 if p.penetrate > 0 && p.kind != 317 && p.kind != BOUNCING_SHIELD {
                     p.penetrate -= 1;
                     if p.penetrate == 0 {
+                        // H1-4 — `:14134-14138`: the stop-at-zero branch, the
+                        // boxed walk's copy.
+                        if proj_data(p.kind)
+                            .is_some_and(|d| d.stops_dealing_damage_after_penetrate_hits)
+                        {
+                            p.penetrate = -1;
+                            p.damage = 0;
+                        }
                         break;
                     }
                 }
@@ -30765,15 +31231,12 @@ impl ProjectilePool {
             let c = player.center();
             self.ghost_heal_on_hit(slot, dmg, Vec2::new(c.0, c.1), Some(player));
         }
-        // `:14868-14899` + `:15054-15061` — the EVP tail has NO kill: a TRAP
-        // projectile (`this.trap`, e.g. the friendly+hostile geyser column
-        // 654) keeps its life and keeps hurting through the i-frames. Every
-        // NON-trap hostile hit takes the port's standing single-hit kill
-        // (the S1-C-7 convention, `Hurt` then the kill block).
-        if !self.slots[slot].trap {
-            self.slots[slot].active = false;
-            self.slots[slot].time_left = 0;
-        }
+        // `:14868-14899` + `:15054-15061` — `Damage_EVP` NEVER kills the shot:
+        // a hostile bullet lives through the player contact and can hit again
+        // once the i-frames end (only 681/435/436/437/682 touch state, the
+        // `evp_pen_tail` above). H1-10 removed the port's standing single-hit
+        // kill; the trap exception is thus automatic. The projectile's own
+        // lifetime/tile-collision arms retire it, as in the C#.
     }
 
 // ===== grafted methods for impl ProjectilePool =====
@@ -40472,6 +40935,17 @@ impl ProjectilePool {
                                     );
                                 }
                             }
+                            // H1-11 — `Projectile.cs:61942-61946`: the Spider
+                            // Staff trio (390-392) decrements the "just bit"
+                            // timer once per tick (`flag7 && localAI[1] > 0`).
+                            // The spiders' movement machine is unported, so the
+                            // freeze (`flag30`) is not reachable; the timer
+                            // state the hit set (`:13965`) is.
+                            if matches!(self.slots[i].kind, 390 | 391 | 392)
+                                && self.slots[i].local_ai[1] > 0.0
+                            {
+                                self.slots[i].local_ai[1] -= 1.0;
+                            }
                         }
                         // S1-D-3 W-9 fishron wiring — `AI()`'s
                         // `else if (this.aiStyle == 64)`
@@ -41690,12 +42164,24 @@ impl ProjectilePool {
                 // damage no NPC and spend none of the PVE crit/tag/DamageVar
                 // draws. `Damage_EVP` below still runs for EVERY owner
                 // (`:12511-12514`).
+                // `Projectile.cs:12500-12503` — `Damage()`'s CutTiles head
+                // (H1-1): the friendly player projectiles cut grass/vines in
+                // flight at the C# position (post-AI, pre-PVE). The slot may
+                // have died in its AI this sub-step (a gem-bolt Kill arm's
+                // boxed re-Damage also cuts in C#), so run it for every
+                // locally-owned slot regardless of `active`; the helper owns
+                // the `CanCutTiles`/friendly/minion/type gate.
+                if self.slots[i].owner == local_owner {
+                    self.damage_cut_tiles(world, i, owner, player.as_deref());
+                }
                 if self.slots[i].active && self.slots[i].owner == local_owner {
                     self.damage_pve(world, i, npcs, Some(flail_inputs), owner, player.as_deref_mut(), rng);
                 }
                 // The hostile shots' player contact (`Damage_PVP`'s
                 // single-player stand-in): the box overlap -> `Player.hurt`
-                // (the iframes gate inside), the shot dies on the hit.
+                // (the iframes gate inside). `Damage_EVP` never kills the shot
+                // (H1-10): the hostile bullet lives and can hit again after the
+                // i-frames end.
                 // The dungeon-debris trio is exempt: the C# stock
                 // `hostile = false` (`:764`) makes `Damage_EVP` refuse
                 // (`:14775`), and the port's `!friendly` proxy would
@@ -46045,7 +46531,7 @@ mod tests {
     #[test]
     fn the_hostile_shot_hurts_the_player_and_dies() {
         // The hostile contact pass: the box overlap -> `Player.hurt`
-        // (the iframes gate inside), the shot dies on the hit.
+        // (the iframes gate inside); `Damage_EVP` never kills the shot (H1-10).
         let w = ground();
         let mut player = crate::player::Player::spawn(&w);
         let (pcx, pcy) = player.center();
@@ -46071,7 +46557,10 @@ mod tests {
             true,
         );
         assert!(player.hp < player.max_hp, "the shot hurt");
-        assert!(!pool.slots().iter().any(|p| p.active), "the shot died");
+        assert!(
+            pool.slots().iter().any(|p| p.active),
+            "Damage_EVP does not kill the shot (H1-10)"
+        );
         // The friendly shuriken at the same spot never hurts the player.
         let mut player2 = crate::player::Player::spawn(&w);
         let (pcx2, pcy2) = player2.center();
@@ -46176,7 +46665,8 @@ mod tests {
         // The hostile contact kills the single-hit shot after `Hurt`
         // regardless of the dodge (`Projectile.cs:14862-14870`'s `Hurt`
         // arm; the kill block follows it) вЂ” the belt dodges, hp is
-        // untouched, the shot is still gone, and exactly the belt's
+        // untouched, the shot SURVIVES (`Damage_EVP` never kills, H1-10), and
+        // exactly the belt's
         // `Next(10)` was drawn.
         let w = ground();
         let mut player = belt_player(&w);
@@ -46196,7 +46686,7 @@ mod tests {
         let mut rng = DodgeScript::with_rolls(&[0, 0]);
         pool.damage_player(slot, Some(&mut player), &mut rng, 0);
         assert_eq!(player.hp, player.max_hp, "the belt dodged the shot");
-        assert!(!pool.slots()[slot].active, "the single-hit kill still fires");
+        assert!(pool.slots()[slot].active, "Damage_EVP never kills (H1-10)");
         assert_eq!(
             rng.draws,
             vec![(-15, 16), (0, 10)],
@@ -48170,7 +48660,7 @@ mod tests {
             assert_eq!(player.immune_time, 600, "the General window untouched");
         }
         // The contrast: a plain hostile kind keeps General (`:14779`) —
-        // the same live window swallows it (the shot still dies).
+        // the same live window swallows it (the shot survives; H1-10).
         let mut player = crate::player::Player::spawn(&w);
         player.hp = 10_000;
         player.max_hp = 10_000;
@@ -48192,7 +48682,7 @@ mod tests {
         pool.damage_player(0, Some(&mut player), &mut rng, 0);
         assert_eq!(player.hp, hp0, "the General shot is swallowed");
         assert_eq!(player.hurt_cooldowns, [0; 6], "no array write on General");
-        assert!(!pool.slots()[0].active, "the single-hit kill still fires");
+        assert!(pool.slots()[0].active, "Damage_EVP never kills (H1-10)");
     }
 
     /// W4-d115 — the projectile `TryDoingOnHitEffects` seam
@@ -48550,7 +49040,7 @@ mod tests {
         let hp0 = player.hp;
         pool.damage_player(slot, Some(&mut player), &mut rng, 0);
         assert!(player.hp < hp0, "the lance's line reaches 30 px out");
-        assert!(!pool.slots()[slot].active, "the hit kill");
+        assert!(pool.slots()[slot].active, "Damage_EVP never kills (H1-10)");
         // The 923 sun dance: a shot 400 px to the RIGHT of the player,
         // rotation pointing LEFT (π). The 510·scale segment at width 70
         // reaches (the world is 1024 px wide — a vertical beam would run
@@ -48652,7 +49142,7 @@ mod tests {
         );
         assert!(player.immune, "the General flag stays armed");
         // A second aurora inside the BossNoCheese window refuses (the
-        // counter gates it), but the slot still dies (the single-hit kill).
+        // counter gates it); the slot survives (Damage_EVP never kills).
         let slot2 = pool
             .spawn_hostile_ai_owned(
                 HALLOW_BOSS_DEATH_AURORA, 0,
@@ -48663,7 +49153,7 @@ mod tests {
         let hp1 = player.hp;
         pool.damage_player(slot2, Some(&mut player), &mut rng, 0);
         assert_eq!(player.hp, hp1, "the BossNoCheese window blocks the repeat");
-        assert!(!pool.slots()[slot2].active, "the single-hit kill still fires");
+        assert!(pool.slots()[slot2].active, "Damage_EVP never kills (H1-10)");
     }
 
     /// W4-d125 — the 919/923 telegraph invuln (`Damage_CanDealDamage`,
@@ -48698,7 +49188,7 @@ mod tests {
             pool.damage_player(slot, Some(&mut player), &mut rng, 0);
             assert_eq!(player.hp, hp0, "kind {kind}: the telegraph refuses");
             assert!(pool.slots()[slot].active, "kind {kind}: no kill on refusal");
-            // Past the window the hit lands (and the single-hit kill fires).
+            // Past the window the hit lands (the shot survives; H1-10).
             pool.slots[slot].local_ai[0] = 61.0;
             pool.damage_player(slot, Some(&mut player), &mut rng, 0);
             assert!(
@@ -48706,7 +49196,7 @@ mod tests {
                 "kind {kind}: past 60 the shot lands (hp {hp0} -> {})",
                 player.hp
             );
-            assert!(!pool.slots()[slot].active, "kind {kind}: the hit kill");
+            assert!(pool.slots()[slot].active, "kind {kind}: Damage_EVP never kills (H1-10)");
         }
     }
 
@@ -85048,5 +85538,219 @@ mod h_proj_tail2_ledger {
         pool.slots_mut()[far].pos = Vec2::new(200.0, 200.0);
         pool.crystal_leaf_on_hit(&mut player, 250.0, 220.0, false, Vec2::ZERO);
         assert_eq!(player.petal_timer, 0, "a non-chaseable victim refuses");
+    }
+
+    // ===== H1 damage-path (w5-h-damage) witnesses — WRITTEN NOT RUN =====
+
+    fn ground() -> World {
+        let mut w = world(64, 64);
+        for x in 0..64 {
+            for y in 30..64 {
+                put_solid(&mut w, x, y);
+            }
+        }
+        w.spawn_x = 20;
+        w.spawn_y = 20;
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn one_npc(world: &World) -> Npc {
+        Npc::spawn_slime(world, 20).unwrap_or_else(|| {
+            Npc::spawn_slime_sky(
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                crate::npc::SlimeVariant::Blue,
+            )
+        })
+    }
+
+    #[test]
+    fn h1_12_the_188_launch_ramp_refuses_at_the_gate() {
+        let mut p = Projectile {
+            active: true,
+            kind: FLAMES_TRAP,
+            damage: 10,
+            ..Default::default()
+        };
+        assert!(damage_kind_gate_refuses(&p), "tick 0 refuses (`:12448`)");
+        p.local_ai[0] = 4.0;
+        assert!(damage_kind_gate_refuses(&p), "tick 4 refuses");
+        p.local_ai[0] = 5.0;
+        assert!(!damage_kind_gate_refuses(&p), "tick 5 bites");
+    }
+
+    #[test]
+    fn h1_3_and_h1_4_the_melee_sword_setdefaults_flags() {
+        for kind in [NIGHTS_EDGE, 982u16, TRUE_EXCALIBUR, 984, HORSEMANS_BLADE, DEAD_CELLS_FLINT_SLASH, ANTLION_CLAW, STYLIST_SCISSORS, CHLOROPHYTE_CLAYMORE_BLADE] {
+            let d = proj_data(kind).expect("the sword row");
+            assert!(d.uses_owner_melee_hit_cd, "kind {kind}: `usesOwnerMeleeHitCD` (`:428`)");
+        }
+        for kind in [NIGHTS_EDGE, 982u16, TRUE_EXCALIBUR, 984, HORSEMANS_BLADE, DEAD_CELLS_FLINT_SLASH] {
+            let d = proj_data(kind).expect("the sword row");
+            assert!(
+                d.stops_dealing_damage_after_penetrate_hits,
+                "kind {kind}: `stopsDealingDamageAfterPenetrateHits` (`:406`)"
+            );
+        }
+        let arrow = proj_data(WOODEN_ARROW).expect("the arrow row");
+        assert!(!arrow.uses_owner_melee_hit_cd && !arrow.stops_dealing_damage_after_penetrate_hits);
+    }
+
+    #[test]
+    fn h1_1_can_cut_tiles_census() {
+        let on = |kind: u16| ProjectilePool::projectile_can_cut_tiles(&Projectile {
+            active: true,
+            kind,
+            ..Default::default()
+        });
+        assert!(on(WOODEN_ARROW), "an arrow cuts");
+        assert!(on(NIGHTS_EDGE), "a sword slash cuts");
+        assert!(!on(379), "the BabySpider is refused (`:15329`)");
+        assert!(!on(10), "the powder is refused (`:15329`)");
+        let mut invert = Projectile { active: true, kind: 1041, ai: [-1.0, 0.0, 0.0, 0.0], ..Default::default() };
+        assert!(!ProjectilePool::projectile_can_cut_tiles(&invert), "1041 ai[0]<0 (`:15325`)");
+        invert.ai[0] = 0.0;
+        assert!(ProjectilePool::projectile_can_cut_tiles(&invert), "1041 ai[0]=0 cuts");
+    }
+
+    #[test]
+    fn h1_2_the_powder_transforms_the_tax_collector() {
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        let mut npc = one_npc(&w);
+        npc.kind = NpcKind::DemonTaxCollector;
+        npc.x = 200.0;
+        npc.y = 200.0;
+        npc.hp = 100;
+        npc.max_hp = 100;
+        let mut pool = ProjectilePool::new();
+        let slot = 0usize;
+        pool.slots_mut()[slot] = Projectile {
+            active: true,
+            kind: 10,
+            damage: 0,
+            w: 64.0,
+            h: 64.0,
+            pos: Vec2::new(200.0, 200.0),
+            ..Default::default()
+        };
+        let mut rng = tr_core::tile_light::FastRandom::new(11);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            None,
+            Some(&mut player),
+            &mut rng,
+        );
+        assert_eq!(npc.kind, NpcKind::TaxCollector, "534 -> 441 (`:14728-14734`)");
+    }
+
+    #[test]
+    fn h1_5_the_daybreak_and_cell_javelin_caps_run() {
+        let mut pool = ProjectilePool::new();
+        let mut slots = Vec::new();
+        for i in 0..9u16 {
+            let s = pool
+                .spawn_with_data_ai(DAYBREAK, 300.0, 300.0, 0.0, 0.0, 40, 0.0, 0.0, 0.0)
+                .expect("the 636 row");
+            pool.slots_mut()[s].ai[0] = 1.0;
+            pool.slots_mut()[s].ai[1] = 5.0;
+            pool.slots_mut()[s].time_left = 50 + i as i32;
+            slots.push(s);
+        }
+        // The protected just-pinned slot is excluded; the remaining 8 fill the
+        // cap and the lowest timeLeft (slot index 1) dies.
+        pool.kill_oldest_javelin(slots[0], 5, DAYBREAK, 8);
+        assert!(!pool.slots()[slots[1]].active, "the oldest 636 stick dies (`:13982-13990`)");
+    }
+
+    #[test]
+    fn h1_11_the_spider_staff_applies_venom_and_latches() {
+        let w = ground();
+        let mut npc = one_npc(&w);
+        npc.x = 300.0;
+        npc.y = 300.0;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(390, 300.0, 300.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("the 390 row");
+        let mut rng = tr_core::tile_light::FastRandom::new(5);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            None,
+            None,
+            &mut rng,
+        );
+        assert!(npc.buffs.has_buff(70), "the 390 venom (`:11494-11497`)");
+        assert_eq!(pool.slots()[slot].local_ai[1], 20.0, "the just-bit latch (`:13965`)");
+    }
+
+    #[test]
+    fn h1_8_the_boxed_walk_refuses_dont_take_damage() {
+        let w = ground();
+        let mut npc = one_npc(&w);
+        npc.x = 300.0;
+        npc.y = 300.0;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        npc.dont_take_damage = true;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(WOODEN_ARROW, 300.0, 300.0, 0.0, 0.0, 40, 2.0, 0.0, 0.0)
+            .expect("the arrow row");
+        let mut rng = tr_core::tile_light::FastRandom::new(9);
+        pool.damage_pve_boxed(slot, std::slice::from_mut(&mut npc), (false, false), &mut rng, 0.0);
+        assert_eq!(npc.hp, 10_000, "the shielded NPC refuses the boxed burst (`:12583`)");
+    }
+
+    #[test]
+    fn h1_10_damage_evp_does_not_kill_the_shot() {
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        let (pcx, pcy) = player.center();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_hostile(100, Vec2::new(pcx - 5.0, pcy - 5.0), Vec2::new(2.0, 0.0), 25, 0.0)
+            .expect("the hostile row");
+        let mut rng = tr_core::tile_light::FastRandom::new(2);
+        pool.damage_player(slot, Some(&mut player), &mut rng, 0);
+        assert!(pool.slots()[slot].active, "Damage_EVP never kills (`:14868-14899`, H1-10)");
+    }
+
+    #[test]
+    fn h1_9_the_gem_staff_sweeps_the_old_position() {
+        let w = ground();
+        let mut npc = one_npc(&w);
+        npc.x = 300.0;
+        npc.y = 300.0;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(124, 500.0, 500.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("the gem-staff row");
+        pool.slots_mut()[slot].ai[0] = f32::from_bits(GemStaffFeatures::FAST_THEN_SLOW);
+        pool.slots_mut()[slot].old_pos[1] = Vec2::new(300.0, 300.0);
+        pool.slots_mut()[slot].trail_len = 10;
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            None,
+            None,
+            &mut rng,
+        );
+        assert!(npc.hp < 10_000, "the FastThenSlow sweep hits at oldPos[1] (`:15363-15384`)");
     }
 }

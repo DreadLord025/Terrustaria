@@ -326,6 +326,99 @@ fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -> bo
     tr_core::rain_line::is_safe_from_rain(world, start_x, start_y, wind)
 }
 
+/// `Utils.PlotTileLine` (`Utils.cs:2337-2350`): the Bresenham centre line
+/// with the half-width perpendicular offset band — the C# overload is
+/// `Vector2D` (double) throughout: the unit vector, the perpendicular
+/// offset and the four `ToTileCoordinates` truncations all run in f64.
+/// `plot` returns false to abort (the C# `TileActionAttempt` convention).
+pub(crate) fn plot_tile_line(
+    start: (f64, f64),
+    end: (f64, f64),
+    width: f64,
+    plot: &mut dyn FnMut(i32, i32) -> bool,
+) -> bool {
+    let half = width / 2.0;
+    let delta = (end.0 - start.0, end.1 - start.1);
+    let len = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
+    let unit = (delta.0 / len, delta.1 / len);
+    // The perpendicular offset (−unit.Y, unit.X) * half (`:2342`).
+    let perp = (-unit.1 * half, unit.0 * half);
+    // `Vector2D.ToTileCoordinates` (`Utils.cs:1812-1815`): `(int)v >> 4`.
+    let to_tile_d = |v: (f64, f64)| ((v.0 as i32) >> 4, (v.1 as i32) >> 4);
+    let p_min = to_tile_d((start.0 - perp.0, start.1 - perp.1));
+    let p_max = to_tile_d((start.0 + perp.0, start.1 + perp.1));
+    let p_start = to_tile_d(start);
+    let p_end = to_tile_d(end);
+    let min_off = (p_min.0 - p_start.0, p_min.1 - p_start.1);
+    let max_off = (p_max.0 - p_start.0, p_max.1 - p_start.1);
+    plot_line(p_start.0, p_start.1, p_end.0, p_end.1, true, &mut |x, y| {
+        plot_line(
+            x + min_off.0,
+            y + min_off.1,
+            x + max_off.0,
+            y + max_off.1,
+            false,
+            plot,
+        )
+    })
+}
+
+/// `Utils.PlotLine` (`Utils.cs:2238-2292`) — the Bresenham walk with the
+/// `jump: false` double-plot on the minor-axis step (the `npc_ai_town`
+/// shape). `plot` returns false to abort.
+fn plot_line(
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    jump: bool,
+    plot: &mut dyn FnMut(i32, i32) -> bool,
+) -> bool {
+    if x0 == x1 && y0 == y1 {
+        return plot(x0, y0);
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (x0, y0, x1, y1);
+    let flag = (y1 - y0).abs() > (x1 - x0).abs();
+    if flag {
+        std::mem::swap(&mut x0, &mut y0);
+        std::mem::swap(&mut x1, &mut y1);
+    }
+    let num = (x1 - x0).abs();
+    let num2 = (y1 - y0).abs();
+    let mut num3 = num / 2;
+    let mut num4 = y0;
+    let num5 = if x0 < x1 { 1 } else { -1 };
+    let num6 = if y0 < y1 { 1 } else { -1 };
+    let mut i = x0;
+    while i != x1 {
+        if flag {
+            if !plot(num4, i) {
+                return false;
+            }
+        } else if !plot(i, num4) {
+            return false;
+        }
+        num3 -= num2;
+        if num3 >= 0 {
+            i += num5;
+            continue;
+        }
+        num4 += num6;
+        if !jump {
+            if flag {
+                if !plot(num4, i) {
+                    return false;
+                }
+            } else if !plot(i, num4) {
+                return false;
+            }
+        }
+        num3 += num;
+        i += num5;
+    }
+    true
+}
+
 /// `WorldUtils.ClampToWorld` (`WorldBuilding/WorldUtils.cs:9-14`): clamp
 /// each EDGE to `[fluff, maxTiles - fluff]`, rebuild the rect — an edge
 /// already inside the band stays put (no translation).
