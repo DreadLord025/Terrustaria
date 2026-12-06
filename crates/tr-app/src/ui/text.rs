@@ -166,6 +166,23 @@ pub(crate) fn line_height(lookups: &assets::Lookups) -> f32 {
     }
 }
 
+/// One `ChatManager.LayoutSnippets` positioned run at the live pen: draw the
+/// text and return its advance. The chat row/snippet draw walks its spans
+/// with this (`ChatManager.cs:130-177`, `:223-236`).
+pub(crate) fn hud_text_run(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    text: &str,
+) -> f32 {
+    let width = hud_text_width(r, lookups, text, scale);
+    hud_text(r, lookups, x, y, scale, color, text);
+    width
+}
+
 pub(crate) fn hud_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str, scale: f32) -> f32 {
     match &lookups.ui_font {
         Some(f) => font_width(f, text, scale),

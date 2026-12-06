@@ -65,39 +65,331 @@ pub fn chat_line_width_limit(screen_width: f32, ui_scale: f32) -> i32 {
     (screen_width / ui_scale) as i32 - 320
 }
 
-/// `AchievementTagHandler`'s snippet text (`AchievementTagHandler.cs:18-34`):
-/// the stored line carries `[a:NAME]` (`GenerateTag`, `:37-40`) and the draw
-/// parses it into a snippet whose text is `achievement.FriendlyName.Value`
-/// (`Achievements/FOUND_GRAVEYARD_Name`), LightBlue. The port's lines are flat
-/// strings, so the tag is resolved to the localized friendly name at append —
-/// the same visible result without the clickable snippet.
-fn resolve_achievement_tags(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("[a:") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 3..];
-        let Some(end) = after.find(']') else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let name = &after[..end];
-        let key = crate::ui::achievements::name_key(name);
-        let friendly = crate::lang::text(&key);
-        // `ITagHandler.Parse`'s null arm (`AchievementTagHandler.cs:30-33`):
-        // an unknown achievement keeps the raw text.
-        out.push_str(if friendly == key { name } else { &friendly });
-        rest = &after[end + 1..];
+/// `Colors.Rarity*` (`ID/Colors.cs:96-104`) and the default mouse-text
+/// tint, used by `ItemTagHandler.ItemSnippet`'s `ItemRarity.GetColor`
+/// (`ItemRarity.cs:27-35`, K8-17).
+const COLOR_RARITY_AMBER: [u8; 3] = [255, 175, 0];
+const COLOR_RARITY_TRASH: [u8; 3] = [130, 130, 130];
+const COLOR_RARITY_BLUE: [u8; 3] = [150, 150, 255];
+const COLOR_RARITY_GREEN: [u8; 3] = [150, 255, 150];
+const COLOR_RARITY_ORANGE: [u8; 3] = [255, 200, 150];
+const COLOR_RARITY_RED: [u8; 3] = [255, 150, 150];
+const COLOR_RARITY_PINK: [u8; 3] = [255, 150, 255];
+const COLOR_RARITY_PURPLE: [u8; 3] = [210, 160, 255];
+const COLOR_RARITY_LIME: [u8; 3] = [150, 255, 10];
+const COLOR_RARITY_YELLOW: [u8; 3] = [255, 255, 10];
+const COLOR_RARITY_CYAN: [u8; 3] = [5, 200, 255];
+/// `Color.LightBlue` (`AchievementTagHandler.cs:15`): the achievement
+/// snippet's fixed tint, `(173, 216, 230)`.
+pub const COLOR_ACHIEVEMENT: [u8; 3] = [173, 216, 230];
+
+/// `ItemRarity.GetColor` (`ItemRarity.cs:27-35`): the rarity palette with
+/// the C# `new Color(mouseTextColor,...)` fallback. The port has no mouse
+/// pulse here, so the fallback is White (the pre-wave value).
+fn item_rarity_color(rarity: i32) -> [u8; 3] {
+    match rarity {
+        -11 => COLOR_RARITY_AMBER,
+        -1 => COLOR_RARITY_TRASH,
+        1 => COLOR_RARITY_BLUE,
+        2 => COLOR_RARITY_GREEN,
+        3 => COLOR_RARITY_ORANGE,
+        4 => COLOR_RARITY_RED,
+        5 => COLOR_RARITY_PINK,
+        6 => COLOR_RARITY_PURPLE,
+        7 => COLOR_RARITY_LIME,
+        8 => COLOR_RARITY_YELLOW,
+        9 => COLOR_RARITY_CYAN,
+        _ => [255, 255, 255],
     }
-    out.push_str(rest);
-    out
 }
 
-/// One `ChatMessageContainer` — the parsed text, its flat color (the
-/// port's lines carry no `[c:...]` snippet markup yet) and the wrapped rows
-/// (`Utils.WordwrapStringSmart(..., Main.ChatLineWidthLimit, 10)`).
+/// One parsed `TextSnippet` (`Terraria/UI/Chat/TextSnippet.cs`). The C# draw
+/// walks `List<TextSnippet>` and paints `Color` per snippet; the port keeps
+/// the same spans so `[c/HEX:…]`, `[a:…]`, `[i:…]`, `[n:…]` and `[g:…]`
+/// stop leaking their markup into the log (K8-16/K8-17).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatSnippetKind {
+    /// A plain `TextSnippet` (`ChatManager.cs:108`, `:113`).
+    Text,
+    /// `AchievementTagHandler.AchievementSnippet` (`:15`) — clickable in C#
+    /// (`OnClick`, `:20-27`); the port keeps the tint and text.
+    Achievement,
+    /// `ItemTagHandler.ItemSnippet` (`ItemTagHandler.cs:12-56`).
+    Item,
+    /// `GlyphTagHandler.GlyphSnippet` (`GlyphTagHandler.cs:53-105`).
+    Glyph(u8),
+}
+
+/// A drawable snippet: the text the C# `TextSnippet.Text` carries, its
+/// visible `Color`, and the source tag (`TextOriginal`) for the whole-tag
+/// backspace rule (`Main.cs:20110-20111`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatSpan {
+    pub text: String,
+    pub color: [u8; 3],
+    pub kind: ChatSnippetKind,
+    /// `TextSnippet.DeleteWhole`: an item/glyph tag trims as a unit.
+    pub delete_whole: bool,
+    /// `TextSnippet.TextOriginal` — the raw `[tag:…]`.
+    pub text_original: String,
+}
+
+impl ChatSpan {
+    fn plain(text: impl Into<String>, color: [u8; 3]) -> Self {
+        let text = text.into();
+        Self {
+            text_original: text.clone(),
+            text,
+            color,
+            kind: ChatSnippetKind::Text,
+            delete_whole: false,
+        }
+    }
+}
+
+/// One `[tag/options:text]` match (`ChatManager.Regexes.Format`,
+/// `ChatManager.cs:25`): the tag name, the optional `/options` group, the
+/// captured text and the index of the closing `]`.
+struct ChatTagMatch {
+    tag: String,
+    options: String,
+    text: String,
+    /// The `[` index.
+    start: usize,
+    /// The closing `]` index.
+    end: usize,
+}
+
+/// The `ChatManager.Regexes.Format` scan:
+/// `(?<!\\)\[(?<tag>[a-zA-Z]{1,10})(\/(?<options>[^:]+))?:(?<text>.+?)(?<!\\)\]`
+/// with `Singleline` (`ChatManager.cs:25`). Returns the first leftmost match
+/// at/after `from`.
+fn find_tag(chars: &[char], from: usize) -> Option<ChatTagMatch> {
+    let mut i = from;
+    while i < chars.len() {
+        if chars[i] != '[' || (i > 0 && chars[i - 1] == '\\') {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        let tag_start = j;
+        while j < chars.len() && chars[j].is_ascii_alphabetic() && j - tag_start < 10 {
+            j += 1;
+        }
+        if j == tag_start {
+            i += 1;
+            continue;
+        }
+        let tag: String = chars[tag_start..j].iter().collect();
+        let mut options = String::new();
+        let mut k = j;
+        if k < chars.len() && chars[k] == '/' {
+            let opt_start = k + 1;
+            k = opt_start;
+            while k < chars.len() && chars[k] != ':' {
+                k += 1;
+            }
+            // `[^:]+` needs at least one character.
+            if k == opt_start || k >= chars.len() {
+                i += 1;
+                continue;
+            }
+            options = chars[opt_start..k].iter().collect();
+        }
+        if k >= chars.len() || chars[k] != ':' {
+            i += 1;
+            continue;
+        }
+        let text_start = k + 1;
+        // `(?<text>.+?)` needs at least one character and ends at the first
+        // unescaped `]`.
+        let mut m = text_start + 1;
+        while m < chars.len() {
+            if chars[m] == ']' && chars[m - 1] != '\\' {
+                let text: String = chars[text_start..m].iter().collect();
+                return Some(ChatTagMatch {
+                    tag,
+                    options,
+                    // `ChatManager.cs:98`: `text2.Replace("\\]", "]")`.
+                    text: text.replace("\\]", "]"),
+                    start: i,
+                    end: m,
+                });
+            }
+            m += 1;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `int.TryParse(options, NumberStyles.AllowHexSpecifier, InvariantCulture)`
+/// (`ColorTagHandler.cs:12-20`): a bare hex integer, no `0x`, no sign.
+fn parse_hex_rgb(options: &str) -> Option<[u8; 3]> {
+    if options.is_empty() || !options.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(options, 16).ok()?;
+    Some([
+        ((value >> 16) & 0xFF) as u8,
+        ((value >> 8) & 0xFF) as u8,
+        (value & 0xFF) as u8,
+    ])
+}
+
+/// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:58-108`).
+fn item_span(text: &str, options: &str, original: &str) -> ChatSpan {
+    let id = match text.parse::<u16>() {
+        Ok(id) => id,
+        Err(_) => return ChatSpan::plain(text, [255, 255, 255]),
+    };
+    let Some(def) = crate::itemdata::ITEMS.get(id as usize).filter(|_| id > 0) else {
+        // `if (item.type <= 0) return new TextSnippet(text);` (`:63-66`).
+        return ChatSpan::plain(text, [255, 255, 255]);
+    };
+    let mut stack = 1u32;
+    let mut prefix = 0u16;
+    for part in options.split(',') {
+        if part.is_empty() {
+            continue;
+        }
+        let (kind, value) = part.split_at(1);
+        match kind {
+            "s" | "x" => {
+                if let Ok(v) = value.parse::<i64>() {
+                    // `Utils.Clamp(result3, 1, item.maxStack)` (`:85-88`).
+                    stack = v.clamp(1, def.max_stack.max(1) as i64) as u32;
+                }
+            }
+            "p" => {
+                if let Ok(v) = value.parse::<i64>() {
+                    // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:95-98`);
+                    // the C# accepts Count itself, so the setter's byte cast
+                    // clamps back to the last valid prefix.
+                    prefix = v.clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
+                }
+            }
+            _ => {}
+        }
+    }
+    // `ItemSnippet` ctor (`:18-30`): `[AffixName]`, `(stack)` when > 1.
+    let name = crate::lang::prefixed_item_name(id, prefix);
+    let text = if stack > 1 {
+        format!("[{name} ({stack})]")
+    } else {
+        format!("[{name}]")
+    };
+    ChatSpan {
+        text,
+        color: item_rarity_color(def.rare),
+        kind: ChatSnippetKind::Item,
+        delete_whole: true,
+        text_original: original.to_string(),
+    }
+}
+
+/// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:115-127`) / the gx/gp/gn
+/// variants (`:20-50`): a numeric glyph index below 26, else the raw text.
+/// The port has no `TextureAssets.TextGlyph` sheet, so the span is empty
+/// with the C# `size = 26 * scale` layout reserve.
+fn glyph_span(text: &str, original: &str) -> ChatSpan {
+    if let Ok(v) = text.parse::<u8>() {
+        if v < 26 {
+            return ChatSpan {
+                text: String::new(),
+                color: [255, 255, 255],
+                kind: ChatSnippetKind::Glyph(v),
+                delete_whole: true,
+                text_original: original.to_string(),
+            };
+        }
+    }
+    ChatSpan::plain(text, [255, 255, 255])
+}
+
+/// `ChatManager.ParseMessage` (`ChatManager.cs:84-116`): walk the markup and
+/// emit `TextSnippet`-equivalent spans. The handlers registered by
+/// `ChatInitializer.Load` (`:11-18`) are `c/color`, `i/item`, `n/name`,
+/// `a/achievement`, `g/glyph` (+ `gx`/`gp`/`gn`).
+pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
+    // `text = text.Replace("\r", "")` (`:86`).
+    let text: String = text.chars().filter(|&c| c != '\r').collect();
+    let chars: Vec<char> = text.chars().collect();
+    let mut spans = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(m) = find_tag(&chars, cursor) {
+        // `if (item.Index > num)` (`ChatManager.cs:92-95`): the plain run
+        // before the tag keeps the base colour.
+        if m.start > cursor {
+            let plain: String = chars[cursor..m.start].iter().collect();
+            spans.push(ChatSpan::plain(plain, base_color));
+        }
+        let original: String = chars[m.start..=m.end].iter().collect();
+        let span = match m.tag.to_ascii_lowercase().as_str() {
+            "c" | "color" => {
+                // `ColorTagHandler.Parse` (`:9-19`): a failed hex parse keeps
+                // the default White `TextSnippet(text)`.
+                let mut span = ChatSpan::plain(m.text.clone(), [255, 255, 255]);
+                span.color = parse_hex_rgb(&m.options).unwrap_or([255, 255, 255]);
+                span.text_original = original.clone();
+                span
+            }
+            "n" | "name" => {
+                // `NameTagHandler.Parse` (`:7-11`).
+                let name = m.text.replace("\\[", "[").replace("\\]", "]");
+                let mut span = ChatSpan::plain(format!("<{name}>"), base_color);
+                span.text_original = original.clone();
+                span
+            }
+            "a" | "achievement" => {
+                // `AchievementTagHandler.Parse` (`:28-35`): known ->
+                // `FriendlyName.Value` LightBlue; unknown -> `TextSnippet(text)`
+                // (the default White, NOT the base colour).
+                let key = crate::ui::achievements::name_key(&m.text);
+                let friendly = crate::lang::text(&key);
+                if friendly == key {
+                    let mut span = ChatSpan::plain(m.text.clone(), [255, 255, 255]);
+                    span.text_original = original.clone();
+                    span
+                } else {
+                    ChatSpan {
+                        text: friendly,
+                        color: COLOR_ACHIEVEMENT,
+                        kind: ChatSnippetKind::Achievement,
+                        delete_whole: false,
+                        text_original: original.clone(),
+                    }
+                }
+            }
+            "i" | "item" => item_span(&m.text, &m.options, &original),
+            "g" | "glyph" | "gx" | "gp" | "gn" => glyph_span(&m.text, &original),
+            // `ChatManager.cs:106-109`: an unregistered tag keeps the text,
+            // in the message's base colour.
+            _ => ChatSpan::plain(m.text.clone(), base_color),
+        };
+        spans.push(span);
+        // `num = item.Index + item.Length` (`:96`).
+        cursor = m.end + 1;
+    }
+    if cursor < chars.len() {
+        let plain: String = chars[cursor..].iter().collect();
+        spans.push(ChatSpan::plain(plain, base_color));
+    }
+    spans
+}
+
+/// One `ChatMessageContainer` — the parsed snippet spans, their flat text,
+/// and the wrapped rows (`Utils.WordwrapStringSmart(..., 10)`, whose
+/// `LayoutSnippets` walk is `ChatManager.cs:130-177`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatLine {
+    /// `ChatMessageContainer.OriginalText` (`ChatMessageContainer.cs:7`):
+    /// the raw line including `[n:]`/`[i:]`/`[c:]` markup. The host relays
+    /// this to clients (`ChatHelper.SendChatMessageFromClient`'s text
+    /// module), so the receiver re-parses the same snippets.
+    pub original: String,
+    /// The visible text (markup resolved). Kept for the headless tests and
+    /// the draw fallback.
     pub text: String,
     pub color: [u8; 3],
     /// `ChatMessageContainer._timeLeft` (`ChatMessageContainer.cs:19`):
@@ -105,12 +397,16 @@ pub struct ChatLine {
     /// insertion and decremented once per game update by
     /// [`ChatMonitor::update`].
     pub time_left: u32,
-    /// `ChatMessageContainer._parsedText` (`ChatMessageContainer.cs:13`):
-    /// the wrapped rows the draw walks (`:83`). Empty until
-    /// [`ChatMonitor::prepare_wrap`] runs — the C# `_prepared` latch keeps
-    /// `Refresh` lazy (`:62-77`), so an unprepared container draws its one
-    /// flat row in the port.
+    /// `ChatMessageContainer._parsedText` (`ChatMessageContainer.cs:13`)'s
+    /// per-container `ChatManager.ParseMessage` result: the colour-coded
+    /// snippets `[c/HEX:]`, `[a:]`, `[i:]`, `[n:]` and `[g:]` become.
+    pub spans: Vec<ChatSpan>,
+    /// The wrapped rows as flat text (the pre-snippet tests and the net
+    /// relay read these). Empty until [`ChatMonitor::prepare_wrap`] runs —
+    /// the C# `_prepared` latch keeps `Refresh` lazy (`:62-77`).
     lines: Vec<String>,
+    /// The wrapped rows as spans — what the draw walks (`:83`).
+    span_lines: Vec<Vec<ChatSpan>>,
     /// `ChatMessageContainer._widthLimitInPixels` (`:17`): the width the
     /// rows were wrapped at; `i32::MIN` = still unprepared.
     wrap_width: i32,
@@ -144,6 +440,18 @@ impl ChatLine {
             .map(String::as_str)
             .unwrap_or(&self.text)
     }
+
+    /// The span form of [`Self::line_text`] — `GetSnippetWithInversedIndex`
+    /// returns `TextSnippet[]` (`ChatMessageContainer.cs:54-58`); the
+    /// unprepared container falls back to the unwrapped span list.
+    fn line_spans(&self, row: usize) -> &[ChatSpan] {
+        self.span_lines
+            .len()
+            .checked_sub(1 + row)
+            .and_then(|i| self.span_lines.get(i))
+            .map(Vec::as_slice)
+            .unwrap_or(&self.spans)
+    }
 }
 
 /// One drawn line of [`ChatMonitor::visible_lines`] — `RemadeChatMonitor.DrawChat`'s
@@ -152,6 +460,85 @@ impl ChatLine {
 pub struct ChatRow {
     pub text: String,
     pub color: [u8; 3],
+    /// The colour-coded snippets this row draws (`ChatManager.cs:239-244`).
+    pub spans: Vec<ChatSpan>,
+}
+
+/// `ChatManager.LayoutSnippets` (`ChatManager.cs:130-177`) reduced to the
+/// chat path: plain snippets (and the port's item-name text spans) flow
+/// through `CreateWrappedText` at the live pen X, glyph snippets are atomic
+/// `UniqueDraw` boxes (`GlyphTagHandler.cs:95-104`, 26 px), and
+/// `Utils.WordwrapStringSmart` (`Utils.cs:840-858`) groups the positioned
+/// snippets into at most `max_lines` rows.
+fn layout_snippets(
+    font: Option<&crate::assets::UiFont>,
+    spans: &[ChatSpan],
+    max_width: f32,
+    max_lines: usize,
+    culture: tr_core::localization::GameCulture,
+) -> Vec<Vec<ChatSpan>> {
+    let mut rows: Vec<Vec<ChatSpan>> = vec![Vec::new()];
+    let mut x = 0.0f32;
+    for span in spans {
+        // `ItemTagHandler`'s `UniqueDraw` is a 24 px icon box; the port has
+        // no chat item slot draw here and renders the `[AffixName]` text
+        // instead, so it flows through `CreateWrappedText` at its measured
+        // width. The glyph span is drawn as nothing, so it keeps the C#
+        // `size = 26 * scale` box (`GlyphTagHandler.cs:95-104`).
+        let atomic = match &span.kind {
+            ChatSnippetKind::Glyph(_) => Some(26.0f32),
+            _ => None,
+        };
+        if let Some(size) = atomic {
+            if max_width > 0.0 && x + size > max_width {
+                if rows.len() == max_lines {
+                    return rows;
+                }
+                rows.push(Vec::new());
+                x = 0.0;
+            }
+            rows.last_mut().unwrap().push(span.clone());
+            x += size;
+            continue;
+        }
+        let mut rest = span.text.clone();
+        loop {
+            // `CreateWrappedText(..., maxWidth, pos.X, ...)`: the first line
+            // is narrowed by the live pen offset; later lines use the full
+            // width (the loop re-enters at x = 0).
+            let limit = if x > 0.0 { max_width - x } else { max_width };
+            let wrapped =
+                crate::ui::text_wrap::create_wrapped_text(font, &rest, limit, culture);
+            if let Some((head, tail)) = wrapped.split_once('\n') {
+                if !head.is_empty() {
+                    let mut piece = span.clone();
+                    piece.text = head.to_string();
+                    rows.last_mut().unwrap().push(piece);
+                    x += crate::ui::text_wrap::measure_string(font, head).0;
+                }
+                if tail.is_empty() {
+                    // A trailing '\n' closes the working line; the C# walk
+                    // does not add an extra empty row (`:151-171`).
+                    break;
+                }
+                if rows.len() == max_lines {
+                    return rows;
+                }
+                rows.push(Vec::new());
+                x = 0.0;
+                rest = tail.to_string();
+            } else {
+                if !wrapped.is_empty() {
+                    let mut piece = span.clone();
+                    piece.text = wrapped.clone();
+                    rows.last_mut().unwrap().push(piece);
+                    x += crate::ui::text_wrap::measure_string(font, &wrapped).0;
+                }
+                break;
+            }
+        }
+    }
+    rows
 }
 
 /// The chat state: the monitor log plus the open-input pair
@@ -188,6 +575,20 @@ pub struct ChatMonitor {
     /// records the cue, the frame loop plays it). The C# plays inline at
     /// the append; the port's drain preserves the per-line count and order.
     pending_cues: Vec<u32>,
+    /// `Main.cs:18322-18330` — the chat scroll polls the **key state** once
+    /// per game update: Up wins over Down (`else if`), and `Offset(0)` runs
+    /// on every tick. The event loop writes the held flags; [`Self::update`]
+    /// performs the poll (K8-13b).
+    pub scroll_up_held: bool,
+    pub scroll_down_held: bool,
+    /// `Main.GetInputText`'s held-Backspace repeat machine (`Main.cs:
+    /// 20089-20107`): the rate/count pair stepped once per update, plus the
+    /// held/held-old pair the caller sets from the live key state. Wiring
+    /// this into the chat input closes the clipboard/Ctrl half of K8-6 and
+    /// the repeat half of K8-21.
+    pub backspace_repeat: crate::ui::keyboard::BackspaceRepeat,
+    pub backspace_held: bool,
+    pub backspace_held_old: bool,
 }
 
 impl ChatMonitor {
@@ -197,14 +598,24 @@ impl ChatMonitor {
     /// timer — the new line belongs to the always-visible corner set
     /// immediately.
     pub fn new_text(&mut self, text: impl Into<String>, color: [u8; 3]) {
-        let text = resolve_achievement_tags(&text.into());
+        // `ChatMessageContainer.SetContents` stores the original text + base
+        // colour; the `ChatManager.ParseMessage` walk happens in `Refresh`
+        // (`:62-77`). The port parses at append (the colour pair is fixed),
+        // keeps the raw line for the host relay and the flat visible text for
+        // the headless tests/draw fallback.
+        let raw = text.into();
+        let spans = parse_message(&raw, color);
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
         self.messages.insert(
             0,
             ChatLine {
+                original: raw,
                 text,
                 color,
                 time_left: MESSAGE_SHOW_TIME,
+                spans,
                 lines: Vec::new(),
+                span_lines: Vec::new(),
                 wrap_width: i32::MIN,
             },
         );
@@ -243,11 +654,11 @@ impl ChatMonitor {
     /// the whole log: wraps every container whose `_widthLimitInPixels`
     /// differs from the live `Main.ChatLineWidthLimit` into at most
     /// [`MAX_CHAT_LINES`] rows via `Utils.WordwrapStringSmart(..., limit, 10)`
-    /// (`:70`). The port's lines are flat text (no `[c:...]` markup yet), so
-    /// `CreateWrappedText` is the faithful flat analogue. `RemadeChatMonitor.Update`
-    /// invalidates on a limit change (`:117-124`); the per-container
-    /// `wrap_width` comparison folds that in. `font = None` is the bitmap
-    /// fallback (`text_wrap`'s 8 px/char stand-in).
+    /// (`:70`), whose body is `ChatManager.LayoutSnippets`
+    /// (`Utils.cs:840-858`). `RemadeChatMonitor.Update` invalidates on a
+    /// limit change (`:117-124`); the per-container `wrap_width` comparison
+    /// folds that in. `font = None` is the bitmap fallback (`text_wrap`'s
+    /// 8 px/char stand-in).
     pub fn prepare_wrap(
         &mut self,
         font: Option<&crate::assets::UiFont>,
@@ -256,13 +667,13 @@ impl ChatMonitor {
         let culture = crate::lang::active_culture();
         for line in &mut self.messages {
             if line.wrap_width != width_limit {
-                line.lines = crate::ui::text_wrap::wordwrap_string(
-                    font,
-                    &line.text,
-                    width_limit as f32,
-                    MAX_CHAT_LINES,
-                    culture,
-                );
+                line.span_lines =
+                    layout_snippets(font, &line.spans, width_limit as f32, MAX_CHAT_LINES, culture);
+                line.lines = line
+                    .span_lines
+                    .iter()
+                    .map(|row| row.iter().map(|s| s.text.as_str()).collect())
+                    .collect();
                 line.wrap_width = width_limit;
             }
         }
@@ -314,12 +725,47 @@ impl ChatMonitor {
                 self.blink_timer = 0;
                 self.blink_on = !self.blink_on;
             }
+            // `Main.cs:18321-18330`: the scroll polls the key state once per
+            // update — Up's `if` wins over Down's `else if`, and `Offset(0)`
+            // is a no-op. The event loop mirrors the held keys into the two
+            // flags (K8-13b: no OS-repeat dependence).
+            if self.scroll_up_held {
+                self.offset(1);
+            } else if self.scroll_down_held {
+                self.offset(-1);
+            }
+            // `Main.cs:20089-20107`: the held-Backspace repeat machine. The
+            // press edge is consumed by `backspace_press` (the event loop),
+            // which also sets `backspace_held_old`; here only the held&old
+            // countdown can fire.
+            if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
+                if !self.text.is_empty() {
+                    self.text.pop();
+                    // `Main.cs:18347-18350`: any change plays 12.
+                    self.pending_cues.push(12);
+                }
+            }
+            self.backspace_held_old = self.backspace_held;
         }
         for line in &mut self.messages {
             if line.time_left > 0 {
                 line.time_left -= 1;
             }
         }
+    }
+
+    /// The press edge of `Main.GetInputText`'s Backspace arm
+    /// (`Main.cs:20108`): the edge trims once, the machine seeds 7/15, and
+    /// the next update's `backspace_held_old` makes the counter tick.
+    pub fn backspace_press(&mut self) -> bool {
+        self.backspace_repeat.step(true, false);
+        let changed = !self.text.is_empty();
+        if changed {
+            self.text.pop();
+        }
+        self.backspace_held = true;
+        self.backspace_held_old = true;
+        changed
     }
 
     /// `RemadeChatMonitor.Offset` (`RemadeChatMonitor.cs:131-135`) +
@@ -387,6 +833,7 @@ impl ChatMonitor {
                 rows.push(ChatRow {
                     text: message.line_text(row_in_container).to_string(),
                     color: message.color,
+                    spans: message.line_spans(row_in_container).to_vec(),
                 });
                 row_in_container += 1;
                 shown += 1;
@@ -1251,5 +1698,182 @@ mod tests {
         assert_eq!(chat.start_line, total - SHOW_COUNT);
         chat.offset(-1000);
         assert_eq!(chat.start_line, 0);
+    }
+
+    // -- K8-16/K8-17: the ChatManager snippet system -----------------------
+
+    /// `ColorTagHandler.Parse` (`ColorTagHandler.cs:9-19`): `[c/HEX:text]`
+    /// paints `text` with the RGB bytes from the hex options, and an
+    /// unparsable option keeps the default White `TextSnippet(text)`.
+    #[test]
+    fn the_color_tag_paints_its_span_and_rejects_bad_hex() {
+        let mut chat = ChatMonitor::default();
+        chat.new_text("[c/FFAF00:warning]", COLOR_WORLD);
+        assert_eq!(chat.messages[0].text, "warning");
+        assert_eq!(chat.messages[0].spans.len(), 1);
+        assert_eq!(chat.messages[0].spans[0].text, "warning");
+        assert_eq!(chat.messages[0].spans[0].color, [255, 175, 0]);
+        // `new TextSnippet(text)` default = White, not the base colour.
+        chat.new_text("[c/NOTHEX:oops]", COLOR_WORLD);
+        assert_eq!(chat.messages[0].spans[0].text, "oops");
+        assert_eq!(chat.messages[0].spans[0].color, [255, 255, 255]);
+    }
+
+    /// `NameTagHandler.Parse` (`NameTagHandler.cs:7-11`): the tag renders as
+    /// `<text>` in the base colour and unescapes the bracket pair.
+    #[test]
+    fn the_name_tag_wraps_in_angle_brackets() {
+        let mut chat = ChatMonitor::default();
+        chat.new_text("[n:Belsin] hello", COLOR_DEATH);
+        assert_eq!(chat.messages[0].text, "<Belsin> hello");
+        assert_eq!(chat.messages[0].spans[0].text, "<Belsin>");
+        assert_eq!(chat.messages[0].spans[0].color, COLOR_DEATH);
+        chat.new_text("[n:a\\[b\\]] x", COLOR_DEATH);
+        assert_eq!(chat.messages[0].text, "<a[b]> x");
+    }
+
+    /// `AchievementTagHandler.Parse` (`:15`, `:28-35`): a known achievement
+    /// is a LightBlue snippet, an unknown one is the default-White text.
+    #[test]
+    fn the_achievement_tag_uses_the_light_blue_snippet() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.new_text("[a:FOUND_GRAVEYARD]", COLOR_DEATH);
+        let name = crate::lang::text(&crate::ui::achievements::name_key("FOUND_GRAVEYARD"));
+        assert_eq!(chat.messages[0].text, name);
+        assert_eq!(chat.messages[0].spans[0].text, name);
+        assert_eq!(chat.messages[0].spans[0].color, COLOR_ACHIEVEMENT);
+        assert_eq!(
+            chat.messages[0].spans[0].kind,
+            ChatSnippetKind::Achievement
+        );
+        chat.new_text("[a:NOT_A_ROW]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].spans[0].text, "NOT_A_ROW");
+        assert_eq!(chat.messages[0].spans[0].color, [255, 255, 255]);
+    }
+
+    /// `ItemTagHandler.Parse` (`ItemTagHandler.cs:58-108`): the tag becomes
+    /// the `[AffixName]` item name with the rarity tint, the `/s` option the
+    /// stack suffix; an unknown id is the default-White text.
+    #[test]
+    fn the_item_tag_renders_the_item_name_and_stack() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.new_text("[i:2]", COLOR_DEATH);
+        // Item 2 = Dirt Block, rarity 0 -> the fallback White.
+        assert_eq!(chat.messages[0].text, "[Dirt Block]");
+        assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Item);
+        assert!(chat.messages[0].spans[0].delete_whole);
+        chat.new_text("[i:2/s5]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].text, "[Dirt Block (5)]");
+        // `item.type <= 0` (`:63-66`) keeps the raw text in White.
+        chat.new_text("[i:99999]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].spans[0].text, "99999");
+        assert_eq!(chat.messages[0].spans[0].color, [255, 255, 255]);
+    }
+
+    /// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:115-127`): an index below
+    /// 26 is a `GlyphSnippet` (the port has no glyph sheet, so the visible
+    /// text is empty and the layout reserves 26 px); a bad index stays text.
+    #[test]
+    fn the_glyph_tag_becomes_a_glyph_snippet_only_below_26() {
+        let mut chat = ChatMonitor::default();
+        chat.new_text("[g:0]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Glyph(0));
+        assert!(chat.messages[0].spans[0].text.is_empty());
+        assert!(chat.messages[0].spans[0].delete_whole);
+        chat.new_text("[g:30]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].spans[0].text, "30");
+        assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Text);
+    }
+
+    /// `ChatManager.ParseMessage` (`:84-116`): an unregistered tag keeps its
+    /// text in the base colour, and the escaped `\]` inside a match unescapes
+    /// (`:98`).
+    #[test]
+    fn unknown_tags_keep_the_base_color_and_escaped_brackets_unescape() {
+        let mut chat = ChatMonitor::default();
+        chat.new_text("[zzz:text]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].spans[0].text, "text");
+        assert_eq!(chat.messages[0].spans[0].color, COLOR_DEATH);
+        chat.new_text("[c/00FF00:a \\] b]", COLOR_DEATH);
+        assert_eq!(chat.messages[0].text, "a ] b");
+        assert_eq!(chat.messages[0].spans[0].color, [0, 255, 0]);
+    }
+
+    /// The snippet-aware `LayoutSnippets` keeps each span's colour on every
+    /// wrapped row (K8-17); a plain line still wraps exactly like
+    /// `WordwrapStringSmart`.
+    #[test]
+    fn wrapped_spans_keep_their_colors() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("[c/FF0000:aaaa bbbb cccc]", COLOR_DEATH);
+        chat.prepare_wrap(None, 80);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        let rows: Vec<_> = chat.visible_lines(true).collect();
+        assert_eq!(rows.len(), 2);
+        for row in &rows {
+            assert_eq!(row.spans.len(), 1);
+            assert_eq!(row.spans[0].color, [255, 0, 0]);
+        }
+        assert_eq!(rows[0].text, "cccc");
+        assert_eq!(rows[1].text, "aaaa bbbb ");
+    }
+
+    /// `Main.cs:18322-18330`: the scroll is a **per-update** poll of the held
+    /// keys, Up winning over Down; the OS repeat path never advances it
+    /// (K8-13b).
+    #[test]
+    fn the_chat_scroll_polls_held_arrows_every_update() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        for i in 0..20 {
+            chat.new_text(format!("line {i}"), COLOR_DEATH);
+        }
+        chat.scroll_up_held = true;
+        chat.update();
+        assert_eq!(chat.start_line, 1);
+        chat.update();
+        assert_eq!(chat.start_line, 2);
+        // Up's `if` wins over Down's `else if`.
+        chat.scroll_down_held = true;
+        chat.update();
+        assert_eq!(chat.start_line, 3);
+        chat.scroll_up_held = false;
+        chat.update();
+        assert_eq!(chat.start_line, 2);
+        // Closed: `DoUpdate_HandleChat` returns before the poll (`:18314`).
+        chat.open = false;
+        chat.update();
+        assert_eq!(chat.start_line, 2);
+    }
+
+    /// `Main.GetInputText`'s Backspace machine (`Main.cs:20089-20107`):
+    /// the press edge trims once, then the held counter fires every
+    /// `round(rate)` updates (the first fire after 16 held updates).
+    #[test]
+    fn the_chat_backspace_repeat_is_polled_per_update() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.text = "abcdef".into();
+        assert!(chat.backspace_press());
+        assert_eq!(chat.text, "abcde");
+        // 15 held updates only count the 15-frame seed down.
+        for _ in 0..15 {
+            chat.update();
+        }
+        assert_eq!(chat.text, "abcde", "no repeat yet");
+        // The 16th fires one repeat at `round(6.25) = 6`.
+        chat.update();
+        assert_eq!(chat.text, "abcd");
+        // The change cue is queued for the frame drain (`:18347-18350`).
+        assert_eq!(chat.take_pending_cues(), vec![12]);
+        // Releasing resets 7/15 and never trims (`:20103-20108`).
+        chat.backspace_held = false;
+        chat.update();
+        assert_eq!(chat.text, "abcd");
     }
 }

@@ -3053,27 +3053,49 @@ pub fn draw_chat(
     }
     chat.prepare_wrap(lookups.ui_font.as_ref(), width_limit);
     for (i, line) in chat.visible_lines(chat.open).enumerate() {
-        let c = [
-            line.color[0] as f32 / 255.0,
-            line.color[1] as f32 / 255.0,
-            line.color[2] as f32 / 255.0,
-            1.0,
-        ];
         let anchor = chat_row_anchor(screen.y, i);
-        // `DrawColorCodedStringWithShadow`: four ±2 black passes, then the
-        // stored colour (K8-14).
-        for [dx, dy] in CHAT_SHADOW {
-            text::hud_text(
-                r,
-                lookups,
-                anchor.x + dx,
-                anchor.y + dy,
-                1.0,
-                [0.0, 0.0, 0.0, 1.0],
-                &line.text,
-            );
+        // `RemadeChatMonitor.DrawChat` (`:83`) feeds each row's
+        // `GetSnippetWithInversedIndex` array to
+        // `ChatManager.DrawColorCodedStringWithShadow` (`:239-244`): the
+        // four ±2 shadow passes over the whole positioned row, then each
+        // snippet in its own `GetVisibleColor` (the parsed `[c/HEX:]`,
+        // `[a:]`, `[i:]`, `[n:]`/`[g:]` tints, K8-16/17).
+        let mut spans = line.spans.as_slice();
+        let fallback;
+        if spans.is_empty() {
+            fallback = [crate::chat::ChatSpan {
+                text: line.text.clone(),
+                color: line.color,
+                kind: crate::chat::ChatSnippetKind::Text,
+                delete_whole: false,
+                text_original: line.text.clone(),
+            }];
+            spans = fallback.as_slice();
         }
-        text::hud_text(r, lookups, anchor.x, anchor.y, 1.0, c, &line.text);
+        for [dx, dy] in CHAT_SHADOW {
+            let mut x = anchor.x;
+            for span in spans {
+                x += text::hud_text_run(
+                    r,
+                    lookups,
+                    x + dx,
+                    anchor.y + dy,
+                    1.0,
+                    [0.0, 0.0, 0.0, 1.0],
+                    &span.text,
+                );
+            }
+        }
+        let mut x = anchor.x;
+        for span in spans {
+            let c = [
+                span.color[0] as f32 / 255.0,
+                span.color[1] as f32 / 255.0,
+                span.color[2] as f32 / 255.0,
+                1.0,
+            ];
+            x += text::hud_text_run(r, lookups, x, anchor.y, 1.0, c, &span.text);
+        }
     }
     if !chat.open {
         return;

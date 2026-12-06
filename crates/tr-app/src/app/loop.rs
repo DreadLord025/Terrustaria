@@ -437,6 +437,11 @@ impl ApplicationHandler for App {
                 // `Resized` covers the normal path; this guard closes the
                 // `ScaleFactorChanged`/missed-event paths.
                 self.sync_surface_size();
+                // `UIVirtualKeyboard` runs `Main.GetInputText` every frame
+                // (`:750-788`); the held-Backspace repeat machine counts
+                // drawn frames here (K8-21). The pressed keys feed the same
+                // pass on the event path.
+                self.front_keyboard_tick();
                 self.frame();
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -480,6 +485,7 @@ impl ApplicationHandler for App {
                         }
                         self.keys.insert(code);
                         self.physical_keys.insert(code);
+                        self.sync_chat_held_keys(code, true);
                         // `PlayerInput.WritingText` clears the pressed-key list
                         // (`PlayerInput.cs:1495-1497`), so the chat input never
                         // feeds the movement triggers. Drop the key here for the
@@ -613,6 +619,15 @@ impl ApplicationHandler for App {
                             return;
                         }
                         if let Some(front) = self.front.clone() {
+                            // `UIVirtualKeyboard`'s physical input is
+                            // `Main.GetInputText` (`:750-788`): the
+                            // clipboard/Ctrl/Shift pass and the held-Backspace
+                            // machine are wired here (K8-21), then the screen
+                            // behaviour keeps Enter/Escape and the non-text
+                            // keys.
+                            if self.front_keyboard_input(&event) {
+                                return;
+                            }
                             // menuMode 888 takes no world keyboard routes
                             // (the screens are mouse-driven; the gamepad snap
                             // points are out of scope, §J.3) — the world
@@ -647,6 +662,7 @@ impl ApplicationHandler for App {
                     } else {
                         self.keys.remove(&code);
                         self.physical_keys.remove(&code);
+                        self.sync_chat_held_keys(code, false);
                         // The Alt+Enter latch re-arms on any key-up (the C#
                         // else-arm runs on every frame without the chord).
                         self.alt_enter_key(code, false);
@@ -1630,7 +1646,7 @@ impl App {
                             .messages
                             .iter()
                             .take(self.chat.messages.len().saturating_sub(before))
-                            .map(|l| (l.text.clone(), l.color))
+                            .map(|l| (l.original.clone(), l.color))
                             .collect::<Vec<_>>();
                         if !produced.is_empty() {
                             if let crate::app::NetRole::Host(server) = &self.net {
@@ -1663,35 +1679,22 @@ impl App {
                     self.chat.open = false;
                     self.chat.reset_offset();
                 }
-                // `Main.DoUpdate_HandleChat` (`Main.cs:18324-18334`).
-                KeyCode::ArrowUp => self.chat.offset(1),
-                KeyCode::ArrowDown => self.chat.offset(-1),
+                // `Main.cs:18321-18330` — the arrows are **polled** in
+                // `ChatMonitor::update` from the held flags; the event edge
+                // only mirrors the state (`sync_chat_held_keys`), never
+                // advances the offset (K8-13b).
+                KeyCode::ArrowUp | KeyCode::ArrowDown => {}
                 KeyCode::Backspace => {
-                    // The pre-edit line — the change tick
-                    // (`Main.cs:18336-18350`) reads it before
-                    // `GetInputText`'s trim/append.
-                    let before = self.chat.text.clone();
-                    self.chat.text.pop();
-                    // `:18347-18350` — `text != Main.chatText` plays the
-                    // MenuTick (sound 12).
-                    if self.chat.text != before {
+                    // `Main.GetInputText`'s press edge (`:20108`): one pop,
+                    // then the per-update repeat machine (K8-21).
+                    if self.chat.backspace_press() {
                         self.audio.play("Menu_Tick");
                     }
                 }
-                _ => {}
-            }
-            if let Some(text) = text {
-                // The same change tick for the append half
-                // (`GetInputText`, `Main.cs:18337`).
-                let before = self.chat.text.clone();
-                for ch in text.chars() {
-                    if !ch.is_control() {
-                        self.chat.text.push(ch);
-                    }
-                }
-                // `:18347-18350` — sound 12 on any change.
-                if self.chat.text != before {
-                    self.audio.play("Menu_Tick");
+                _ => {
+                    // `Main.GetInputText` (`:20010-20115`): the Ctrl/Shift
+                    // clipboard arms + the typed queue. K8-6/K8-21.
+                    self.chat_input_key(code, text, false);
                 }
             }
             return true;
@@ -1801,6 +1804,224 @@ impl App {
             || (self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text)
     }
 
+    /// Mirror the chat polled keys (`Up`/`Down`/`Back`) into [`ChatMonitor`]'s
+    /// held flags. `Main.DoUpdate_HandleChat` reads the XNA `keyState` once
+    /// per update (`Main.cs:18322-18330`) and `GetInputText` does the same
+    /// for Backspace (`:20089-20107`); the event loop is the state source,
+    /// not the action source (K8-13b/K8-21).
+    fn sync_chat_held_keys(&mut self, code: KeyCode, down: bool) {
+        match code {
+            KeyCode::ArrowUp => self.chat.scroll_up_held = down,
+            KeyCode::ArrowDown => self.chat.scroll_down_held = down,
+            KeyCode::Backspace => {
+                self.chat.backspace_held = down;
+                if !down {
+                    // The release arm of the repeat machine (`:20103-20107`)
+                    // runs on the next update; clear the old flag now so a
+                    // reopened chat never inherits a stale hold.
+                    self.chat.backspace_held_old = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// One `Main.GetInputText` pass over `Main.chatText` (`Main.cs:20010-
+    /// 20115`): the Ctrl arm (Z/X/C/V, `:20031-20047`), the Shift arm
+    /// (Delete/Insert, `:20051-20062`) and the typed queue (`:20067-20083`).
+    /// Backspace is excluded — `ChatMonitor::backspace_press`/`update` run
+    /// that machine per tick. The input width trim stays in `draw_chat`
+    /// (`:18338-18345`).
+    fn chat_input_key(&mut self, code: KeyCode, text: Option<&str>, repeat: bool) {
+        if matches!(code, KeyCode::Backspace) {
+            return;
+        }
+        let (control, shift, alt) = self.text_modifiers();
+        let edge = !repeat;
+        let mut typed = Vec::new();
+        // The typed queue lives in the non-`Ctrl && !Alt` arm
+        // (`Main.cs:20049-20084`): Ctrl+Alt and Alt also reach it.
+        if !control || alt {
+            if let Some(text) = text {
+                for ch in text.chars() {
+                    if !ch.is_control() {
+                        typed.push(ch as u32);
+                    }
+                }
+            }
+        }
+        let shortcut = (control
+            && !alt
+            && edge
+            && matches!(code, KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV))
+            || (shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete));
+        if typed.is_empty() && !shortcut {
+            return;
+        }
+        let keys = crate::ui::keyboard::InputKeys {
+            control,
+            alt,
+            shift,
+            backspace: false,
+            backspace_old: false,
+            z_pressed: control && !alt && edge && code == KeyCode::KeyZ,
+            x_pressed: control && !alt && edge && code == KeyCode::KeyX,
+            c_pressed: control && !alt && edge && code == KeyCode::KeyC,
+            v_pressed: control && !alt && edge && code == KeyCode::KeyV,
+            insert_pressed: edge && code == KeyCode::Insert,
+            delete_pressed: edge && code == KeyCode::Delete,
+            typed,
+        };
+        // Only a paste shortcut reads the OS clipboard.
+        let paste = (control && !alt && edge && code == KeyCode::KeyV)
+            || (shift && edge && code == KeyCode::Insert);
+        let clipboard = if paste {
+            crate::ui::clipboard::get_text().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut field = crate::ui::keyboard::TextField::new(&self.chat.text, usize::MAX);
+        let (result, copy) = crate::ui::keyboard::get_input_text(
+            &mut field,
+            &keys,
+            &mut self.chat.backspace_repeat,
+            &clipboard,
+            false,
+        );
+        if let Some(copy) = copy {
+            crate::ui::clipboard::set_text(&copy);
+        }
+        if result.text != self.chat.text {
+            self.chat.text = result.text;
+            // `Main.cs:18347-18350`: any change plays 12.
+            self.audio.play("Menu_Tick");
+        }
+    }
+
+    /// The current Ctrl/Shift/Alt held state — the `PressingControl`/
+    /// `PressingShift`/`PressingAlt` snapshot (`Main.cs:20029-20051`).
+    fn text_modifiers(&self) -> (bool, bool, bool) {
+        let held = |a: KeyCode, b: KeyCode| {
+            self.physical_keys.contains(&a) || self.physical_keys.contains(&b)
+        };
+        (
+            held(KeyCode::ControlLeft, KeyCode::ControlRight),
+            held(KeyCode::ShiftLeft, KeyCode::ShiftRight),
+            held(KeyCode::AltLeft, KeyCode::AltRight),
+        )
+    }
+
+    /// `UIVirtualKeyboard`'s physical edit pass (`UIVirtualKeyboard.cs:750-
+    /// 788`): `Main.GetInputText(this.Text, this._editingSign)` every frame.
+    /// Returns `true` when the event was consumed (text/clipboard/backspace);
+    /// Enter/Escape stay with the screen behaviour.
+    fn front_keyboard_input(&mut self, event: &winit::event::KeyEvent) -> bool {
+        if !matches!(&self.front, Some(crate::app::flow::FrontScreen::Keyboard(_))) {
+            return false;
+        }
+        if event.state != ElementState::Pressed {
+            return false;
+        }
+        let PhysicalKey::Code(code) = event.physical_key else {
+            return false;
+        };
+        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape) {
+            return false;
+        }
+        if code == KeyCode::Backspace {
+            // The per-frame poll below owns the machine (`:20089-20107`).
+            self.front_keyboard_tick();
+            return true;
+        }
+        let (control, shift, alt) = self.text_modifiers();
+        let edge = !event.repeat;
+        let mut typed = Vec::new();
+        // The typed queue lives in the non-`Ctrl && !Alt` arm
+        // (`Main.cs:20049-20084`): Ctrl+Alt and Alt also reach it.
+        if !control || alt {
+            if let Some(text) = event.text.as_ref() {
+                for ch in text.chars() {
+                    if !ch.is_control() {
+                        typed.push(ch as u32);
+                    }
+                }
+            }
+        }
+        let shortcut = (control
+            && !alt
+            && edge
+            && matches!(code, KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV))
+            || (shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete));
+        if typed.is_empty() && !shortcut {
+            return false;
+        }
+        let keys = crate::ui::keyboard::InputKeys {
+            control,
+            alt,
+            shift,
+            backspace: false,
+            backspace_old: false,
+            z_pressed: control && !alt && edge && code == KeyCode::KeyZ,
+            x_pressed: control && !alt && edge && code == KeyCode::KeyX,
+            c_pressed: control && !alt && edge && code == KeyCode::KeyC,
+            v_pressed: control && !alt && edge && code == KeyCode::KeyV,
+            insert_pressed: edge && code == KeyCode::Insert,
+            delete_pressed: edge && code == KeyCode::Delete,
+            typed,
+        };
+        let allow_multi_line = self.sign_editing();
+        // Only a paste shortcut reads the OS clipboard.
+        let paste = (control && !alt && edge && code == KeyCode::KeyV)
+            || (shift && edge && code == KeyCode::Insert);
+        let clipboard = if paste {
+            crate::ui::clipboard::get_text().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let back_held = self.physical_keys.contains(&KeyCode::Backspace);
+        let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() else {
+            return false;
+        };
+        let (_, copy) = session
+            .state
+            .get_input_text(&keys, &clipboard, allow_multi_line);
+        // This event is not a GetInputText frame: restore the held-Backspace
+        // pair so the per-frame tick owns the machine.
+        session.state.backspace_held = back_held;
+        if let Some(copy) = copy {
+            crate::ui::clipboard::set_text(&copy);
+        }
+        true
+    }
+
+    /// The per-drawn-frame Backspace poll `UIVirtualKeyboard` gets from
+    /// `GetInputText` (`:750-788`, the machine at `:20089-20107`). Only a
+    /// held Backspace touches the string; every other key arrives through
+    /// [`Self::front_keyboard_input`].
+    fn front_keyboard_tick(&mut self) {
+        let held = self.physical_keys.contains(&KeyCode::Backspace);
+        let old = match &self.front {
+            Some(crate::app::flow::FrontScreen::Keyboard(session)) => {
+                session.state.backspace_held
+            }
+            _ => return,
+        };
+        if !held && !old {
+            return;
+        }
+        let allow_multi_line = self.sign_editing();
+        let keys = crate::ui::keyboard::InputKeys {
+            backspace: held,
+            backspace_old: old,
+            ..Default::default()
+        };
+        if let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() {
+            session
+                .state
+                .get_input_text(&keys, "", allow_multi_line);
+        }
+    }
+
     /// Winit auto-repeat routing (K8/L3-3): a repeated `Pressed` is still the
     /// held key, so it never runs a one-shot action (`Escape`/`M`/`Tab`/digits/
     /// `C`/smart). It only feeds the surfaces the C# counts every update — the
@@ -1808,29 +2029,11 @@ impl App {
     /// and the chat scrollback (`Main.cs:18322-18330`, polled per update).
     fn handle_repeat(&mut self, code: KeyCode, text: Option<&str>) {
         if self.chat.open {
-            match code {
-                KeyCode::ArrowUp => self.chat.offset(1),
-                KeyCode::ArrowDown => self.chat.offset(-1),
-                KeyCode::Backspace => {
-                    let before = self.chat.text.clone();
-                    self.chat.text.pop();
-                    if self.chat.text != before {
-                        self.audio.play("Menu_Tick");
-                    }
-                }
-                _ => {}
-            }
-            if let Some(text) = text {
-                let before = self.chat.text.clone();
-                for ch in text.chars() {
-                    if !ch.is_control() {
-                        self.chat.text.push(ch);
-                    }
-                }
-                if self.chat.text != before {
-                    self.audio.play("Menu_Tick");
-                }
-            }
+            // Winit repeats feed the same `GetInputText` typed queue; the
+            // arrows and Backspace are per-update polls in
+            // `ChatMonitor::update`, so a repeat must not advance them
+            // (K8-13b/K8-21).
+            self.chat_input_key(code, text, true);
             return;
         }
         if self.journey.search_writing {
@@ -1870,16 +2073,15 @@ impl App {
         }
         if self.front.is_some() {
             // The front text box (`UIVirtualKeyboard`/`Main.GetInputText`)
-            // repeats characters and backspace; Enter/Escape stay press-edge.
+            // repeats characters; Enter/Escape stay press-edge and the
+            // Backspace machine is polled per frame (`front_keyboard_tick`),
+            // never from the OS repeat (K8-21).
             if let Some(text) = text {
                 for ch in text.chars() {
                     if !ch.is_control() {
                         self.keyboard_character(ch);
                     }
                 }
-            }
-            if code == KeyCode::Backspace {
-                self.keyboard_backspace();
             }
         }
     }
@@ -2837,10 +3039,17 @@ mod tests {
             app.chat.new_text(format!("line {i}"), crate::chat::COLOR_DEATH);
         }
         assert_eq!(app.chat.start_line, 0);
+        // K8-13b: the event only mirrors the held state; the update polls.
         assert!(app.chat_key(KeyCode::ArrowUp, None));
+        app.chat.scroll_up_held = true;
+        app.chat.update();
         assert_eq!(app.chat.start_line, 1);
         assert!(app.chat_key(KeyCode::ArrowDown, None));
+        app.chat.scroll_up_held = false;
+        app.chat.scroll_down_held = true;
+        app.chat.update();
         assert_eq!(app.chat.start_line, 0);
+        app.chat.scroll_down_held = false;
         assert!(app.chat.open, "the arrows do not close the input");
     }
 
@@ -2876,14 +3085,23 @@ mod tests {
         for i in 0..15 {
             app.chat.new_text(format!("line {i}"), crate::chat::COLOR_DEATH);
         }
-        app.handle_repeat(KeyCode::ArrowUp, None);
+        // K8-13b: the arrows are per-update polls, not OS repeats.
+        app.chat.scroll_up_held = true;
+        app.chat.update();
         assert_eq!(app.chat.start_line, 1, "held Up scrolls the log");
-        app.handle_repeat(KeyCode::ArrowDown, None);
+        app.chat.scroll_up_held = false;
+        app.chat.scroll_down_held = true;
+        app.chat.update();
         assert_eq!(app.chat.start_line, 0);
+        app.chat.scroll_down_held = false;
         let before = app.audio.played_count();
         app.handle_repeat(KeyCode::KeyA, Some("a"));
         assert_eq!(app.chat.text, "a", "held key repeats its character");
         assert_eq!(app.audio.played_count(), before + 1, "the change tick");
+        // A Backspace repeat is the per-update machine, not the OS repeat.
+        app.chat.text = "ab".into();
+        app.handle_repeat(KeyCode::Backspace, None);
+        assert_eq!(app.chat.text, "ab", "the repeat event does not trim");
         // A repeat is not a press edge: the action keys stay inert.
         app.chat.open = false;
         let inv = app.inventory_open;
@@ -2896,6 +3114,50 @@ mod tests {
             map_open,
             "M repeat does not toggle"
         );
+    }
+
+    /// K8-21 — the front keyboard's held-Backspace poll wires
+    /// `GetInputText`'s repeat machine (`Main.cs:20089-20107`) into the live
+    /// `UIVirtualKeyboard` session (`:750-788`).
+    #[test]
+    fn front_keyboard_tick_polls_the_backspace_machine() {
+        let request = crate::ui::keyboard::Request {
+            label: String::new(),
+            initial: "abc".into(),
+            allow_empty: true,
+            max_length: 20,
+            context: crate::ui::keyboard::Context::Text,
+        };
+        let state = crate::ui::keyboard::KeyboardState::new(&request);
+        let mut app = flow_app(
+            Some(crate::app::flow::FrontScreen::Keyboard(Box::new(
+                crate::app::flow::KeyboardSession {
+                    request,
+                    state,
+                    back: None,
+                    tail: crate::app::flow::KeyboardTail::Name,
+                    rename_index: None,
+                },
+            ))),
+            vec![],
+            vec![],
+        );
+        app.physical_keys.insert(KeyCode::Backspace);
+        app.front_keyboard_tick();
+        let text = |app: &crate::app::App| match &app.front {
+            Some(crate::app::flow::FrontScreen::Keyboard(s)) => s.state.text.clone(),
+            _ => panic!("keyboard front"),
+        };
+        assert_eq!(text(&app), "ab", "the press edge trims once");
+        for _ in 0..15 {
+            app.front_keyboard_tick();
+        }
+        assert_eq!(text(&app), "ab", "15 held frames only seed the counter");
+        app.front_keyboard_tick();
+        assert_eq!(text(&app), "a", "the 16th held frame fires");
+        app.physical_keys.remove(&KeyCode::Backspace);
+        app.front_keyboard_tick();
+        assert_eq!(text(&app), "a", "releasing never trims");
     }
 
     /// L3-1 — `DoUpdate_Enter_ToggleChat` requires `!LeftAlt && !RightAlt`
