@@ -574,6 +574,13 @@ pub const INFLUX_WAVER: u16 = 451;
 /// mist (`Projectile.cs:5351-5361`: 60x60, aiStyle 86, hostile,
 /// tileCollide false, penetrate −1, alpha 255, ignoreWater). W4-d9.
 pub const CULTIST_BOSS_ICE_MIST: u16 = 464;
+/// `ProjectileID.CultistBossFireBall` (467) -- the Lunatic Cultist's homing
+/// fireball (`Projectile.cs:5362-5371`: 40x40, aiStyle 1, hostile, alpha
+/// 255, ignoreWater, extraUpdates 1; the `AI_001` hook `:54175-54318`).
+pub const CULTIST_BOSS_FIRE_BALL: u16 = 467;
+/// `ProjectileID.CultistBossFireBallClone` (468) -- the clone's twin
+/// (`Projectile.cs:5372-5381`; the same `AI_001` hook at `:54319-...`).
+pub const CULTIST_BOSS_FIRE_BALL_CLONE: u16 = 468;
 /// `ProjectileID.ClingerStaff` (482) — the Clinger Staff's cursed-flame
 /// wall (`Projectile.cs:5572-5586`: 16x200, aiStyle 87, friendly,
 /// tileCollide false, penetrate −1, alpha 255, ignoreWater, timeLeft
@@ -4673,6 +4680,37 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 60x60, aiStyle 86, hostile, tileCollide false, penetrate −1,
             // alpha 255, ignoreWater. The stock timeLeft 3600 (`:787`) stands.
             CULTIST_BOSS_ICE_MIST => (60.0, 60.0, 86, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 1.0)),
+            // `Projectile.cs:5362-5381` -- the Cultist fireball (467) and its
+            // clone (468): 40x40, aiStyle 1, hostile, alpha 255, extraUpdates
+            // 1, ignoreWater; the stock penetrate 1 / tileCollide true /
+            // timeLeft 3600 stand. Without these rows the spawn is dropped
+            // (`proj_data(kind)?`), so the whole fireball phase was empty.
+            CULTIST_BOSS_FIRE_BALL | CULTIST_BOSS_FIRE_BALL_CLONE => (
+                40.0, 40.0, 1, 1, TIME_LEFT_DEFAULT, 1, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:6521-6528` -- SpikeSlimeSpike (605): 6x6,
+            // aiStyle 1, hostile, alpha 255, penetrate -1.
+            605 => (
+                6.0, 6.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:8727-8744` -- Queen Slime's 920 (penetrate 1) /
+            // 921 (penetrate 3): 6x6, aiStyle 1, alpha 255.
+            920 => (
+                6.0, 6.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            921 => (
+                6.0, 6.0, 1, 3, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:8771-8780` -- GelAttack (926): 12x12, aiStyle 1,
+            // hostile, alpha 255, penetrate 2, scale 1.
+            926 => (
+                12.0, 12.0, 1, 2, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             // W4-d9 — `Projectile.cs:5572-5586`: the ClingerStaff (482): 16x200,
             // aiStyle 87, friendly, tileCollide false, penetrate −1, alpha 255,
             // ignoreWater, timeLeft 18000, magic, idStatic-10.
@@ -7948,6 +7986,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     | 191 | 192 | 193 | 194 | 317 | 390 | 391 | 392 | 1094 | 1113
                     | 951 | 1022 | 1093 | 1112 | 1118
             ))
+            // `Projectile.cs:5369`/`:5379`: the Cultist's fireball + clone set
+            // `ignoreWater` (hostile, not minions, so the derived gate misses).
+            || matches!(kind, CULTIST_BOSS_FIRE_BALL | CULTIST_BOSS_FIRE_BALL_CLONE)
             // `Projectile.cs:874-884`: the Vilethorn pair sets `ignoreWater`.
             || matches!(kind, VILE_BASE | VILE_TIP)
             // H2-7/H2-8 — the CrystalLeaf 226 and the Rainbow pair set

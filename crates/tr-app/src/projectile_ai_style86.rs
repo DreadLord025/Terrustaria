@@ -7,7 +7,9 @@
 //!   (−10/tick to 130, +10/tick after), the 150-tick kill, the 30-tick child
 //!   464 spawn (the mist form, `ai0=0, ai1=0`) at the rotation's unit vector,
 //!   and the `PI/30` rotation step. The C# `return`s before any movement —
-//!   the spawner hangs stationary.
+//!   The spawner FLIES: the C# `return` leaves only `AI()`, and `Update`
+//!   still runs `HandleMovement` (the port's `kill_step`); it spawns with
+//!   speed 4 (NPC.cs:64913-64914).
 //! * else the six-spoke expanding mist (`:31867-31899`): the position
 //!   unwinds (`position -= velocity`), the alpha ramp (−40/tick to 40,
 //!   +3/tick after), the 45-tick kill, and the six spokes' dust at the
@@ -24,8 +26,10 @@
 //! Movement: the mist form's `position -= velocity` inside the AI cancels
 //! the dispatch's `kill_step` `position += velocity` (the C# `UpdatePosition`
 //! `:20445` adds it back — net zero, the mist hangs at its spawn point while
-//! the spokes expand). The spawner form returns before movement; the
-//! dispatch skips its `kill_step` (the C# `return` at `:31865`).
+//! the spokes expand). The spawner form returns from `AI()` before its own
+//! `position -= velocity`, but still takes the dispatch's `kill_step`
+//! `position += velocity` (the C# `Update` keeps running after the `:31865`
+//! `return`, `:16775` -> `:17015`/`:20445`), so it flies.
 //!
 //! RNG contract (the `UpdateProjectiles` stream): the mist's per-spoke dust
 //! draws two `RandomVector2(-8,8)` floats ×2 dusts ×6 spokes = 24 NextDouble
@@ -323,5 +327,36 @@ mod tests {
             .filter(|(i, p)| p.active && p.kind == CULTIST_BOSS_ICE_MIST && *i != slot)
             .collect();
         assert_eq!(children.len(), 1, "the spawner's child reached the pool");
+    }
+
+    /// P1-1 / P1-2 wiring witnesses. `damage_player` is private, so the
+    /// source scan (the `projectile_rope_coil` f7-1 precedent) pins where
+    /// the six-spoke hitbox is called and that the spawner keeps movement.
+    #[test]
+    fn p1_the_spoke_hitbox_and_spawner_movement_are_wired() {
+        let src = include_str!("projectile.rs");
+        let dp = src
+            .find("fn damage_player(")
+            .expect("the player-contact entry");
+        let end = src[dp..]
+            .find("\n    fn ")
+            .map(|o| dp + o)
+            .unwrap_or(src.len());
+        assert!(
+            src[dp..end].contains("ice_mist_colliding"),
+            "the 464 spoke hitbox belongs in damage_player (the 464 is hostile)"
+        );
+        let at = src
+            .find("projectile_ai_style86::ai_ice_mist(")
+            .expect("the aiStyle-86 dispatch");
+        let tail = &src[at..(at + 900).min(src.len())];
+        assert!(
+            tail.contains("kill_step"),
+            "the spawner form must still run the movement step"
+        );
+        assert!(
+            !tail.contains("if !spawner"),
+            "the old `if !spawner` movement gate must be gone"
+        );
     }
 }

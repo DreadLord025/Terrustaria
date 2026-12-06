@@ -205,12 +205,18 @@ pub(crate) fn draw_capture_entity_tail(
         let (cx, cy) = pl.center();
         (cx, cy + pl.gfx_off_y)
     });
+    let string_color = ents
+        .player
+        .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
+        .unwrap_or(0);
     for p in ents.projectiles.slots().iter().filter(|p| p.active) {
         p.draw_with_hand(
             renderer, cw.lookups, cw.light, camera, 1.0, screen, hand,
             cw.anim_time % 3600.0,
             0.0,
             (cw.anim_time as f64 * 60.0) % 216000.0,
+            string_color,
+            [0.0; 3],
         );
     }
     // The capture keeps the shimmer ramp at 0 (no aether pass in a chunk).

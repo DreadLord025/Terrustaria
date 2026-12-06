@@ -3667,3 +3667,12 @@ crates/tr-app/src/projectile.rs|W5-PROJ-DEEP BOXED_MULTIPOINT_HITBOX|W5-PROJ-DEE
 crates/tr-app/src/projectile.rs|W5-PROJ-DEEP TOWER_ORB_HOST_FALLBACK|W5-PROJ-DEEP - 539/573 release without a host, not ai_nebula_eye (Projectile.cs:33287-33291)
 crates/tr-app/src/projectile.rs|W5-PROJ-DEEP WRENCH_LATCH_TICK|W5-PROJ-DEEP - aiStyle 109 latch not written on the 0->1 transition tick (Projectile.cs:34032-34050)
 crates/tr-app/src/projectile.rs|W5-PROJ-DEEP DEATH_DRAWS|W5-PROJ-DEEP - 1084/1105/1115 Kill() dust draws dispatched (Projectile.cs:70956,70855,75500)
+crates/tr-app/src/projectile.rs|ice_mist_colliding|W5-P1B-1 - the 464 CultistBossIceMist six-spoke hitbox is wired into damage_player (Colliding Projectile.cs:16095-16108) with the base rect OR'd
+crates/tr-app/src/projectile.rs|if self.kind == DRIPPLER_FLAIL|W5-P1B-3 - only the Drippler flail (757) spawns the 928 extra ball (:43912/:43925)
+crates/tr-app/src/projectile.rs|player_string_color|W5-P1B-5 - the yoyo string colour reads the owner's stringColor (Main.cs:28039) via the equipped string items
+crates/tr-app/src/projectile.rs|the 20-deep rows for kinds the port already|W5-P1B-6 - TrailCacheLength 20 rows (ProjectileID.cs:522) for the ported bot kinds (466/580/636/640/686/711/715-718/721/729)
+crates/tr-app/src/projectile_ai_dd2.rs|the dispatch's later half-box subtraction|W5-P1B-7 - the 720 StarSpawner passes base.position (not a pre-added half), so the child centre is the spawner top-left (:53126)
+crates/tr-app/src/projectile_frost_shots.rs|d3_1_the_ornament_death_burst_spawns_five_shrapnel|W5-P1B-D3-1 - the 346 ornament death burst spawns five 347 shrapnel (:24883-24896)
+crates/tr-app/src/projectile.rs|fn ai001_cultist_fireball|W5-P1B-P0 - the Cultist 467/468 homing AI_001 hook (:54175-54318)
+crates/tr-app/src/projectile.rs|fn ai001_slime_shot|W5-P1B-P0 - the 605/920/921/926 AI_001 fade/frame/latch hook (:55052-55108)
+crates/tr-app/src/projectile/data.rs|CULTIST_BOSS_FIRE_BALL: u16|W5-P1B-P0 - rows for 467/468/605/920/921/926 (Projectile.cs:5362-5381/:6521-6528/:8727-8780)
