@@ -8868,7 +8868,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
     );
     boss.hp = boss.max_hp;
     boss.target = 0; // `SpawnOnPlayer`'s `target = plr` (`:80528` precedent).
-    crate::spawner::stamp_boss_spawn(&mut boss, &mut app.chat, "Plantera");
+    crate::spawner::stamp_boss_spawn(&mut boss, &mut app.chat, NpcKind::Plantera.net_id());
     app.npcs.push(boss);
 
 }
@@ -22250,6 +22250,10 @@ mod tests {
     /// (`NPC.cs:80477`).
     #[test]
     fn w4_g84_bulb_break_summons_plantera_once() {
+        // LOC-3 — the announcement now reads the language resource, so pin the
+        // English row (the producer-test convention) before the spawn.
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut w = object_world();
         set_jungle_plant(&mut w, 238);
         let mut app = break_app(w, 0x5EED);

@@ -1717,19 +1717,45 @@ pub fn spawn_on_player_tile(
     None
 }
 
+/// `NPC.SpawnBoss`'s announcement switch (`NPC.cs:80697-80713`). Returns the
+/// `(text, colour)` to broadcast, or `None` for the silent list. Type 125
+/// (Retinazer) uses `Lang.misc[48]`; 50/82/126/316/398/551/662 broadcast
+/// nothing; every other type gets `Announcement.HasAwoken` over
+/// `GetTypeNetName()` in `ChatColors.BossOrEvent`.
+pub fn boss_awoken_text(npc_type: i32) -> Option<(String, [u8; 3])> {
+    match npc_type {
+        125 => Some((
+            crate::lang::misc(48),
+            crate::chat::COLOR_BOSS_OR_EVENT,
+        )),
+        50 | 82 | 126 | 316 | 398 | 551 | 662 => None,
+        _ => Some((
+            crate::lang::text_args("Announcement.HasAwoken", &[crate::lang::npc_name(npc_type)]),
+            crate::chat::COLOR_BOSS_OR_EVENT,
+        )),
+    }
+}
+
 /// `NPC.SpawnBoss`'s post-spawn stamp (`NPC.cs:80661-80714`) for the port's
 /// single-player roster: `NewNPC` seeds `timeLeft = activeTime * 1.25` = 937
 /// (`:80772`, `activeTime = 750` `:95186`), `SpawnBoss` multiplies it ×20
-/// (`:80686`) → 18740, and the default arm broadcasts `Announcement.
-/// HasAwoken` in `ChatColors.BossOrEvent` (`:80702-80704`). The caller
-/// places the NPC by `Bottom = (X, Y)` (`NewNPC` `:80770`) and pushes it.
-pub fn stamp_boss_spawn(n: &mut Npc, chat: &mut crate::chat::ChatMonitor, name: &str) {
+/// (`:80686`) → 18740, then the announcement mirrors both C# sites: the
+/// `NewNPC` type-50 arm (`:80787-80790`) and the [`boss_awoken_text`]
+/// switch (`:80697-80713`, where 50 is silent). The caller places the NPC
+/// by `Bottom = (X, Y)` (`NewNPC` `:80770`) and pushes it.
+pub fn stamp_boss_spawn(n: &mut Npc, chat: &mut crate::chat::ChatMonitor, npc_type: i32) {
     n.despawn_timer = 937 * 20; // `:80772` × `:80686`.
-    crate::chat::broadcast_death_text(
-        chat,
-        &format!("{} has awoken!", name),
-        crate::chat::COLOR_BOSS_OR_EVENT,
-    );
+    // `NPC.NewNPC`'s type-50 arm (`:80787-80790`) announces the King BEFORE
+    // the `SpawnBoss` switch, which is why the switch lists 50 as silent
+    // (`:80705`). Together they produce exactly one localized line.
+    if npc_type == 50 {
+        let text =
+            crate::lang::text_args("Announcement.HasAwoken", &[crate::lang::npc_name(npc_type)]);
+        crate::chat::broadcast_death_text(chat, &text, crate::chat::COLOR_BOSS_OR_EVENT);
+    }
+    if let Some((text, color)) = boss_awoken_text(npc_type) {
+        crate::chat::broadcast_death_text(chat, &text, color);
+    }
 }
 
 pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<Npc> {
@@ -5763,18 +5789,61 @@ mod tests {
         }
     }
 
-    /// W4-g84: `stamp_boss_spawn` — the `NewNPC` 937 window × the
-    /// `SpawnBoss` ×20 (`NPC.cs:80772`/`:80686`) and the `HasAwoken`
-    /// broadcast in `ChatColors.BossOrEvent` (`:80702-80704`).
+    /// W4-g84 + l8-assets LOC-3: `stamp_boss_spawn` — the `NewNPC` 937 window
+    /// × the `SpawnBoss` ×20 (`NPC.cs:80772`/`:80686`) and the
+    /// `Announcement.HasAwoken` broadcast in `ChatColors.BossOrEvent`
+    /// (`:80702-80704`), with the C# 125 → `misc[48]` and silent list.
     #[test]
     fn w4_g84_stamp_boss_spawn_window_and_broadcast() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut n = Npc::new(NpcKind::Plantera, 0.0, 0.0, 1, 0.0);
         let mut chat = crate::chat::ChatMonitor::default();
-        stamp_boss_spawn(&mut n, &mut chat, "Plantera");
+        stamp_boss_spawn(&mut n, &mut chat, NpcKind::Plantera.net_id());
         assert_eq!(n.despawn_timer, 18740);
         assert_eq!(chat.messages.len(), 1);
-        assert!(chat.messages[0].text.contains("Plantera has awoken"));
+        let want = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(NpcKind::Plantera.net_id())],
+        );
+        assert_eq!(chat.messages[0].text, want);
         assert_eq!(chat.messages[0].color, crate::chat::COLOR_BOSS_OR_EVENT);
+        // The `NewNPC` type-50 arm announces King Slime once, even though
+        // the `SpawnBoss` switch below lists 50 as silent (`:80705`).
+        let mut king = Npc::new(NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        let mut king_chat = crate::chat::ChatMonitor::default();
+        stamp_boss_spawn(&mut king, &mut king_chat, NpcKind::KingSlime.net_id());
+        assert_eq!(king_chat.messages.len(), 1, "one NewNPC type-50 line");
+        assert_eq!(
+            king_chat.messages[0].color,
+            crate::chat::COLOR_BOSS_OR_EVENT
+        );
+    }
+
+    /// l8-assets LOC-3 — the `SpawnBoss` switch is the C# one: Retinazer 125
+    /// is `Lang.misc[48]`, the seven silent types broadcast nothing, and the
+    /// rest use `Announcement.HasAwoken` in `ChatColors.BossOrEvent`
+    /// (`NPC.cs:80697-80713`). King Slime is type 50, so THIS switch is
+    /// silent; its line comes from the `NewNPC` type-50 arm (`:80787-80790`).
+    #[test]
+    fn loc_3_the_has_awoken_switch_matches_the_csharp() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        for npc_type in [50, 82, 126, 316, 398, 551, 662] {
+            assert!(
+                boss_awoken_text(npc_type).is_none(),
+                "type {npc_type} must stay silent"
+            );
+        }
+        let (text, color) = boss_awoken_text(125).expect("Retinazer 125 uses misc[48]");
+        assert_eq!(text, crate::lang::misc(48));
+        assert_eq!(color, crate::chat::COLOR_BOSS_OR_EVENT);
+        let (text, color) = boss_awoken_text(262).expect("Plantera announces");
+        assert_eq!(
+            text,
+            crate::lang::text_args("Announcement.HasAwoken", &[crate::lang::npc_name(262)])
+        );
+        assert_eq!(color, crate::chat::COLOR_BOSS_OR_EVENT);
     }
 
     #[test]

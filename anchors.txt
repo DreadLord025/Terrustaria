@@ -3526,3 +3526,8 @@ crates/tr-app/src/render/liquids.rs|src_y = 4;|J9-11 - the non-partial behind re
 crates/tr-app/src/render/tile_outlines.rs|tr_core::lighting::GLOBAL_BRIGHTNESS|J9-12 - the smart-cursor box/outline cell bytes multiply GlobalBrightness 1.2 before the *255 trunc (Lighting.cs:216-242)
 crates/tr-app/src/render/wires.rs|+ 5).clamp(0, world.height - 1)|J9-13 - the wire sensor walk uses GetScreenDrawArea's lastTileY +5 / lastTileX +2 (TileDrawing.cs:6554-6557)
 crates/tr-app/src/app/frame/draw.rs|p.owner == local_owner|J9-16 - the Wire Kite placement ghost draws only for the owning player (Main.cs:31622-31625)
+crates/tr-app/src/assets.rs|l8-assets L8-2|l8-assets L8-2 - the bestiary portrait vec derives from BESTIARY_NPC_SHEET_IDS (no 563/441 drift, the index-293 NPC_599/484 mismatch gone)
+crates/tr-app/src/assets.rs|l8-assets L8-5|l8-assets L8-5 - the 13 Old One's Army / NPC_118 portrait strips ride STATIC_SHEET_NAMES so the cards pack
+crates/tr-app/src/app/mod.rs|fn ensure_world_sheets|l8-assets L8-3 - the safe-point lazy Tiles_*/Wall_* repack (TileDrawing.cs:531-533, WallDrawing.cs:118)
+crates/tr-app/src/spawner.rs|fn boss_awoken_text|l8-assets LOC-3 - Announcement.HasAwoken switch (125 -> misc[48], silent 50/82/126/316/398/551/662, ChatColors.BossOrEvent) plus the NewNPC type-50 arm
+crates/tr-app/src/chat.rs|crate::lang::mp(9)|l8-assets LOC-4 - /roll builds its line from Lang.mp[9] (RollCommand.cs:14)

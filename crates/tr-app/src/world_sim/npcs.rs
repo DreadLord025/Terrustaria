@@ -898,7 +898,7 @@ const MP_ALLOWED_ENEMIES: [i32; 17] = [
 /// 500×50 off-screen candidate fidelity is the M4-BOSS polish follow-up); the
 /// 245 altar scan / 370 bobber scan / 398 Moon Lord and the `SpawnBoss`
 /// mecha-mayhem + `timeLeft *= 20` tails are unported; the `Announcement.
-/// HasAwoken` broadcast rides the port's literal stand-in.
+/// HasAwoken` broadcast is the real switch (`spawner::boss_awoken_text`).
 pub(crate) fn spawn_on_player(app: &mut App, plr: u8, npc_type: i32) {
     spawn_on_player_with_announcement(app, plr, npc_type, true);
 }
@@ -956,28 +956,26 @@ fn spawn_on_player_with_announcement(
     boss.target = plr as i32;
     boss.net_update = true;
     app.npcs.push(boss);
-    // `NPC.SpawnBoss`' announcement switch (`NPC.cs:80697-80713`): 125 uses
-    // `Lang.misc[48]`, the 126/50/82/316/398/551/662 rows stay silent, every
-    // other type gets `Announcement.HasAwoken`.
+    // `NPC.SpawnBoss`' announcement switch (`NPC.cs:80697-80713`) — one
+    // shared helper with `stamp_boss_spawn`: 125 uses `Lang.misc[48]`, the
+    // 126/50/82/316/398/551/662 rows stay silent, every other type gets
+    // `Announcement.HasAwoken`.
     if announce {
-        match npc_type {
-            125 => {
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    &crate::lang::misc(48),
-                    crate::chat::COLOR_BOSS_OR_EVENT,
-                );
-            }
-            50 | 82 | 126 | 316 | 398 | 551 | 662 => {}
-            _ => {
-                let name = crate::lang::npc_name(npc_type);
-                let text = crate::lang::text_args("Announcement.HasAwoken", &[name]);
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    &text,
-                    crate::chat::COLOR_BOSS_OR_EVENT,
-                );
-            }
+        // `NPC.NewNPC`'s type-50 arm (`NPC.cs:80787-80790`) announces the
+        // King before `SpawnBoss`; the shared switch then treats 50 as
+        // silent, so `SpawnOnPlayer(50)` still produces one line.
+        if npc_type == 50 {
+            let text = crate::lang::text_args(
+                "Announcement.HasAwoken",
+                &[crate::lang::npc_name(npc_type)],
+            );
+            crate::chat::broadcast_death_text(
+                &mut app.chat,
+                &text,
+                crate::chat::COLOR_BOSS_OR_EVENT,
+            );
+        } else if let Some((text, color)) = crate::spawner::boss_awoken_text(npc_type) {
+            crate::chat::broadcast_death_text(&mut app.chat, &text, color);
         }
     }
 }
@@ -4232,8 +4230,8 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
         return false;
     };
     // `NPC.SpawnBoss` (`:80660-80712`): the spawn + the ×20 timeLeft +
-    // the HasAwoken broadcast (the literal stands in for the
-    // localization key, the `spawn_wof_at` convention).
+    // the HasAwoken broadcast (`Announcement.HasAwoken` in
+    // `ChatColors.BossOrEvent`, `:80702-80704`).
     let mut boss = Npc::new(
         NpcKind::QueenBee,
         x as f32 * TILE_PX + 8.0,
@@ -4243,11 +4241,9 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
     );
     boss.hp = boss.max_hp;
     app.npcs.push(boss);
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        "Queen Bee has awoken!",
-        crate::chat::COLOR_COMMAND,
-    );
+    if let Some((text, color)) = crate::spawner::boss_awoken_text(NpcKind::QueenBee.net_id()) {
+        crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+    }
     true
 }
 
@@ -4333,12 +4329,10 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
     boss.hp = boss.max_hp;
     app.npcs.push(boss);
     // `ChatHelper.BroadcastChatMessage("Announcement.HasAwoken", ...)`
-    // (`:80378`) — the literal stands in for the localization key.
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        "The Wall of Flesh has awoken!",
-        crate::chat::COLOR_COMMAND,
-    );
+    // (`:80378`), the same switch `NPC.SpawnBoss` uses.
+    if let Some((text, color)) = crate::spawner::boss_awoken_text(NpcKind::WallOfFlesh.net_id()) {
+        crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+    }
     true
 }
 
@@ -13885,10 +13879,14 @@ pub(crate) fn advance_slime_rain(app: &mut App, npc: &Npc) {
                 center,
                 rng,
             ) {
-                // `NPC.NewNPC`'s type-50 arm (`NPC.cs:80787-80790` /
-                // `SpawnBoss` `:80702-80704`): the HasAwoken announcement
-                // (the same stamp the other boss spawns use).
-                crate::spawner::stamp_boss_spawn(&mut k, &mut app.chat, "King Slime");
+                // `NPC.SpawnBoss`'s stamp: the `NewNPC` type-50 arm
+                // (`NPC.cs:80787-80790`) emits the one localized HasAwoken
+                // line; the switch then treats 50 as silent (`:80705`).
+                crate::spawner::stamp_boss_spawn(
+                    &mut k,
+                    &mut app.chat,
+                    NpcKind::KingSlime.net_id(),
+                );
                 app.npcs.push(k);
             }
         }
@@ -14366,11 +14364,11 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                 boss.target = app.local_id as i32;
                 boss.despawn_timer = ((750.0 * 1.25) as i32) * 20;
                 app.npcs.push(boss);
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    "Empress of Light has awoken!",
-                    crate::chat::COLOR_BOSS_OR_EVENT,
-                );
+                if let Some((text, color)) =
+                    crate::spawner::boss_awoken_text(NpcKind::EmpressOfLight.net_id())
+                {
+                    crate::chat::broadcast_death_text(&mut app.chat, &text, color);
+                }
             }
         }
         // The Golem head's detach (`NPC.cs:84957`'s `HitEffect` arm, the

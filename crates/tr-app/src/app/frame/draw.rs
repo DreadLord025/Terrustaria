@@ -258,6 +258,12 @@ impl App {
         screen: Vec2,
         m_h: f32,
     ) -> Option<(tr_render::sprite::RenderStats, TileDrawStats)> {
+            // l8-assets L8-3 — the previous frame's draw recorded any tile/wall
+            // type that was placed after the atlas build. Repack the world half
+            // now, before the renderer is borrowed (the C# loads the image
+            // inline at first draw: `TileDrawing.cs:531-533`,
+            // `WallDrawing.cs:118`).
+            self.ensure_world_sheets();
             // `Main.UpdateMenu`'s clock/background rerolls + `Main.DrawMenu`'s
             // surface-bottom camera anchor (`Main.cs:19873-19993`,
             // `:48230-48248`): the title world advances on the fast menu clock

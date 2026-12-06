@@ -158,6 +158,11 @@ pub(crate) struct App {
     /// `SpriteRenderer::new`); `None` without the retail fonts.
     pub(crate) font_atlas: Option<tr_render::FontAtlas>,
     pub(crate) lookups: assets::Lookups,
+    /// l8-assets L8-3 — tile/wall types already tried by the lazy repack.
+    /// Without this a sheet whose file is absent would rebuild the world
+    /// half every frame (the draw re-records the miss). One try per id.
+    pub(crate) requested_tile_sheets: std::collections::BTreeSet<u16>,
+    pub(crate) requested_wall_sheets: std::collections::BTreeSet<u16>,
     /// The live cloud field (W4-g69): `Main.cloud[200]` + the `numClouds`
     /// statics (`crate::cloud::CloudField`), ticked by the world tick and
     /// drawn by `render/sky.rs`'s three `DrawClouds_*` passes.
@@ -7031,6 +7036,8 @@ impl App {
             popup_texts: crate::popup_text::Pool::default(),
             static_sheets: None,
             fonts_cache: None,
+            requested_tile_sheets: Default::default(),
+            requested_wall_sheets: Default::default(),
             light: LightMap::new(),
             scratch: DrawScratch::default(),
             tile_stats: TileDrawStats::default(),
@@ -7955,6 +7962,86 @@ fn apply_tr_toggles(world: &mut World, ops: &[crate::env::TrToggle]) {
     }
     if !ops.is_empty() {
         world.revision = world.revision.wrapping_add(1);
+    }
+}
+
+impl App {
+    /// l8-assets L8-3 — the safe-point half of the C# lazy tile/wall load.
+    /// `TileDrawing.cs:531-533` (`if (!TextureAssets.Tile[type].IsLoaded)
+    /// Main.instance.LoadTiles(type);`) and `WallDrawing.cs:118` load the one
+    /// image inline at first draw. The port packs every world tile/wall into
+    /// one atlas at load, so a type placed after that build has no sheet:
+    /// the draw pass records it in [`assets::Lookups::missing_tiles`] /
+    /// `missing_walls`, and this runs before the next frame's draw. It
+    /// re-scans `assets::usage` (which now includes the placed cells),
+    /// repacks the world half, re-uploads the atlas and rebuilds `Lookups`.
+    /// One type is tried once (`requested_*`) so an absent file cannot
+    /// repack every frame; the new type appears a frame later than in C#.
+    pub(crate) fn ensure_world_sheets(&mut self) {
+        let mut needed = false;
+        for &kind in &self.lookups.missing_tiles {
+            needed |= self.requested_tile_sheets.insert(kind);
+        }
+        for &wall in &self.lookups.missing_walls {
+            needed |= self.requested_wall_sheets.insert(wall);
+        }
+        if !needed {
+            // Drop the repeated misses so the draw's set stays small.
+            self.lookups.missing_tiles.clear();
+            self.lookups.missing_walls.clear();
+            return;
+        }
+        // Headless tests / captures have no renderer texture to replace.
+        if self.gpu.is_none() {
+            return;
+        }
+        let Some(content) = assets::content_dir() else {
+            return;
+        };
+        let mut static_cache = self.static_sheets.take();
+        let mut fonts_cache = self.fonts_cache.take();
+        let built = build_atlas_reusing_static(
+            &mut self.world,
+            &content.join("Images"),
+            &mut static_cache,
+            &mut fonts_cache,
+        );
+        // The decoded halves are world-independent: carry them back even on
+        // failure, exactly like `swap_world`.
+        self.static_sheets = static_cache;
+        self.fonts_cache = fonts_cache;
+        let Ok((atlas, new_font_atlas, lookups, atlas_stats)) = built else {
+            log::warn!("l8-assets: the lazy world-sheet repack failed");
+            return;
+        };
+        let font_atlas = new_font_atlas.or_else(|| self.font_atlas.take());
+        // A repack moves every sheet's UV, so rebuild the three
+        // atlas-derived tables exactly as `App::new` does. (CloudField reads
+        // `lookups` live and carries no UVs of its own.)
+        self.sky = make_sky_assets(&atlas, &self.world);
+        self.player_assets = make_player_assets(&atlas);
+        self.npc_assets = make_npc_assets(&atlas);
+        if let Some(gpu) = self.gpu.as_ref() {
+            let mut renderer = SpriteRenderer::new(gpu, &atlas, 8, font_atlas.as_ref());
+            renderer.set_dye_params(
+                gpu,
+                &crate::dye::dye_params()
+                    .iter()
+                    .map(|p| tr_render::sprite::DyeParam {
+                        mode: p.mode,
+                        _pad: p._pad,
+                        color: p.color,
+                        secondary: p.secondary,
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            self.renderer = Some(renderer);
+        }
+        self.font_atlas = font_atlas;
+        self.atlas = Some(atlas);
+        self.lookups = lookups;
+        self.atlas_stats = atlas_stats;
+        log::info!("l8-assets: repacked the world half for a lazily drawn tile/wall");
     }
 }
 

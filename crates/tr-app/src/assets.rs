@@ -2819,6 +2819,25 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // W4-d11 DOC-SWEEP — the BloodSquid's own sheet
         // (`render/entities.rs`'s SMALL_KIND_SHEETS 619 row).
         "NPC_619",
+        // l8-assets L8-5 — the Old One's Army tier-2/3 family and lane
+        // portal portrait strips (plus the Truffle's NPC_118). They are
+        // bestiary-table rows (`BESTIARY_NPC_SHEET_IDS`) but were never in
+        // the static pack list, so `atlas.sheet` answered `None` and the
+        // portrait drew blank. The C# `AssetInitializer.cs:127-130` loads
+        // `Images/NPC_<id>` for the bestiary's `TextureAssets.Npc[id]`.
+        "NPC_118",
+        "NPC_549",
+        "NPC_556",
+        "NPC_557",
+        "NPC_559",
+        "NPC_560",
+        "NPC_562",
+        "NPC_563",
+        "NPC_567",
+        "NPC_571",
+        "NPC_573",
+        "NPC_575",
+        "NPC_577",
 ];
 
 
@@ -4090,6 +4109,14 @@ pub struct Lookups {
     /// Dense per-type tables: one slot per `TileID`, `None` if the sheet is absent.
     pub tiles: Vec<Option<TypeTex>>,
     pub walls: Vec<Option<WallTex>>,
+    /// l8-assets L8-3 — tile/wall ids whose first draw found no packed sheet.
+    /// The draw pass records them; [`crate::app::App::ensure_world_sheets`]
+    /// re-scans the world's usage and repacks the world half before the next
+    /// frame. This is the port's stand-in for the C# `LoadTiles(type)` /
+    /// `LoadWall(wall)` request that happens inline at first draw
+    /// (`TileDrawing.cs:531-533`, `WallDrawing.cs:118`).
+    pub missing_tiles: std::collections::BTreeSet<u16>,
+    pub missing_walls: std::collections::BTreeSet<u16>,
     /// `Tree_Tops_*` / `Tree_Branches_*` per foliage style.
     pub foliage: Vec<Option<FoliageTex>>,
     /// `Cloud_0`..`Cloud_41`.
@@ -4539,13 +4566,11 @@ pub struct Lookups {
     pub ui_bestiary_stat_platinum: Option<tr_render::SheetRect>,
     pub ui_bestiary_stat_gold: Option<tr_render::SheetRect>,
     pub ui_bestiary_stat_silver: Option<tr_render::SheetRect>,
-    /// The twenty-two NPC portrait sheets — the `NpcAssets` set restated
-    /// for the UI draws: `[slime, demon eye, wandering eye, zombie, king
-    /// slime, guide, skeleton, undead miner, cave bat, jungle bat, hellbat,
-    /// voodoo demon, eater of souls, hornet, meteor head, goblin sorcerer,
-    /// tim, dark caster, fire imp, chaos ball, burning sphere, water
-    /// sphere, goldfish, piranha, shark, the Devourer's three, the Giant
-    /// Worm's three, the Eater of Worlds' three]`.
+    /// The bestiary NPC portrait sheets, parallel to
+    /// [`BESTIARY_NPC_SHEET_IDS`] slot for slot: entry `i` is the packed
+    /// `NPC_<BESTIARY_NPC_SHEET_IDS[i]>` strip, or `None` when that id's file
+    /// was not packed. Derived from the table at build time so the two can
+    /// never drift (l8-assets L8-2).
     pub bestiary_npc_sheets: Vec<Option<tr_render::SheetRect>>,
     /// `UI/SearchCancel`: the search-bar cancel button (`UIWrappedSearchBar.cs:145`).
     pub ui_search_cancel: Option<tr_render::SheetRect>,
@@ -4845,6 +4870,8 @@ impl Lookups {
                     })
             }),
             frame_cache: HashMap::new(),
+            missing_tiles: std::collections::BTreeSet::new(),
+            missing_walls: std::collections::BTreeSet::new(),
             rain: atlas.sheet("Rain").copied(),
             dust: atlas.sheet("Dust").copied(),
             shuriken: atlas.sheet("Projectile_3").copied(),
@@ -5116,710 +5143,17 @@ impl Lookups {
             ui_bestiary_stat_platinum: atlas.sheet("UI/Bestiary/Stat_Platinum").copied(),
             ui_bestiary_stat_gold: atlas.sheet("UI/Bestiary/Stat_Gold").copied(),
             ui_bestiary_stat_silver: atlas.sheet("UI/Bestiary/Stat_Silver").copied(),
-            bestiary_npc_sheets: vec![
-                atlas.sheet("NPC_1").copied(),
-                atlas.sheet("NPC_2").copied(),
-                atlas.sheet("NPC_133").copied(),
-                atlas.sheet("NPC_3").copied(),
-                atlas.sheet("NPC_50").copied(),
-                atlas.sheet("NPC_22").copied(),
-                atlas.sheet("NPC_21").copied(),
-                atlas.sheet("NPC_44").copied(),
-                atlas.sheet("NPC_49").copied(),
-                atlas.sheet("NPC_51").copied(),
-                atlas.sheet("NPC_60").copied(),
-                atlas.sheet("NPC_66").copied(),
-                atlas.sheet("NPC_6").copied(),
-                atlas.sheet("NPC_42").copied(),
-                atlas.sheet("NPC_23").copied(),
-                atlas.sheet("NPC_29").copied(),
-                atlas.sheet("NPC_45").copied(),
-                atlas.sheet("NPC_32").copied(),
-                atlas.sheet("NPC_24").copied(),
-                atlas.sheet("NPC_30").copied(),
-                atlas.sheet("NPC_25").copied(),
-                atlas.sheet("NPC_33").copied(),
-                atlas.sheet("NPC_55").copied(),
-                atlas.sheet("NPC_58").copied(),
-                atlas.sheet("NPC_65").copied(),
-                atlas.sheet("NPC_7").copied(),
-                atlas.sheet("NPC_17").copied(),
-                atlas.sheet("NPC_8").copied(),
-                atlas.sheet("NPC_9").copied(),
-                atlas.sheet("NPC_10").copied(),
-                atlas.sheet("NPC_11").copied(),
-                atlas.sheet("NPC_12").copied(),
-                atlas.sheet("NPC_13").copied(),
-                atlas.sheet("NPC_14").copied(),
-                atlas.sheet("NPC_15").copied(),
-                atlas.sheet("NPC_20").copied(),
-                atlas.sheet("NPC_18").copied(),
-                atlas.sheet("NPC_19").copied(),
-                atlas.sheet("NPC_38").copied(),
-                atlas.sheet("NPC_227").copied(),
-                atlas.sheet("NPC_228").copied(),
-                atlas.sheet("NPC_54").copied(),
-                atlas.sheet("NPC_4").copied(),
-                atlas.sheet("NPC_222").copied(),
-                atlas.sheet("NPC_35").copied(),
-                atlas.sheet("NPC_5").copied(),
-                atlas.sheet("NPC_113").copied(),
-                atlas.sheet("NPC_115").copied(),
-                atlas.sheet("NPC_143").copied(),
-                atlas.sheet("NPC_144").copied(),
-                atlas.sheet("NPC_145").copied(),
-                atlas.sheet("NPC_383").copied(),
-                atlas.sheet("NPC_520").copied(),
-                atlas.sheet("NPC_212").copied(),
-                atlas.sheet("NPC_216").copied(),
-                atlas.sheet("NPC_117").copied(),
-                atlas.sheet("NPC_118").copied(),
-                atlas.sheet("NPC_134").copied(),
-                atlas.sheet("NPC_127").copied(),
-                atlas.sheet("NPC_125").copied(),
-                atlas.sheet("NPC_126").copied(),
-                atlas.sheet("NPC_262").copied(),
-                atlas.sheet("NPC_266").copied(),
-                atlas.sheet("NPC_267").copied(),
-                atlas.sheet("NPC_26").copied(),
-                atlas.sheet("NPC_27").copied(),
-                atlas.sheet("NPC_28").copied(),
-                atlas.sheet("NPC_111").copied(),
-                atlas.sheet("NPC_471").copied(),
-                atlas.sheet("NPC_105").copied(),
-                atlas.sheet("NPC_107").copied(),
-                atlas.sheet("NPC_245").copied(),
-                atlas.sheet("NPC_246").copied(),
-                atlas.sheet("NPC_247").copied(),
-                atlas.sheet("NPC_249").copied(),
-                atlas.sheet("NPC_668").copied(),
-                atlas.sheet("NPC_36").copied(),
-                atlas.sheet("NPC_114").copied(),
-                atlas.sheet("NPC_128").copied(),
-                atlas.sheet("NPC_129").copied(),
-                atlas.sheet("NPC_130").copied(),
-                atlas.sheet("NPC_131").copied(),
-                atlas.sheet("NPC_399").copied(),
-                atlas.sheet("NPC_388").copied(),
-                atlas.sheet("NPC_381").copied(),
-                atlas.sheet("NPC_382").copied(),
-                atlas.sheet("NPC_390").copied(),
-                atlas.sheet("NPC_391").copied(),
-                atlas.sheet("NPC_392").copied(),
-                atlas.sheet("NPC_393").copied(),
-                atlas.sheet("NPC_394").copied(),
-                atlas.sheet("NPC_395").copied(),
-                atlas.sheet("NPC_491").copied(),
-                atlas.sheet("NPC_492").copied(),
-                atlas.sheet("NPC_552").copied(),
-                atlas.sheet("NPC_553").copied(),
-                atlas.sheet("NPC_554").copied(),
-                atlas.sheet("NPC_555").copied(),
-                atlas.sheet("NPC_556").copied(),
-                atlas.sheet("NPC_557").copied(),
-                atlas.sheet("NPC_561").copied(),
-                atlas.sheet("NPC_562").copied(),
-                atlas.sheet("NPC_563").copied(),
-                atlas.sheet("NPC_566").copied(),
-                atlas.sheet("NPC_567").copied(),
-                atlas.sheet("NPC_564").copied(),
-                atlas.sheet("NPC_551").copied(),
-                atlas.sheet("NPC_568").copied(),
-                atlas.sheet("NPC_550").copied(),
-                atlas.sheet("NPC_548").copied(),
-                atlas.sheet("NPC_422").copied(),
-                atlas.sheet("NPC_493").copied(),
-                atlas.sheet("NPC_507").copied(),
-                atlas.sheet("NPC_517").copied(),
-                atlas.sheet("NPC_406").copied(),
-                atlas.sheet("NPC_407").copied(),
-                atlas.sheet("NPC_423").copied(),
-                atlas.sheet("NPC_425").copied(),
-                atlas.sheet("NPC_429").copied(),
-                atlas.sheet("NPC_426").copied(),
-                atlas.sheet("NPC_427").copied(),
-                atlas.sheet("NPC_420").copied(),
-                atlas.sheet("NPC_421").copied(),
-                atlas.sheet("NPC_409").copied(),
-                atlas.sheet("NPC_410").copied(),
-                atlas.sheet("NPC_411").copied(),
-                atlas.sheet("NPC_415").copied(),
-                atlas.sheet("NPC_416").copied(),
-                atlas.sheet("NPC_417").copied(),
-                atlas.sheet("NPC_418").copied(),
-                atlas.sheet("NPC_412").copied(),
-                atlas.sheet("NPC_413").copied(),
-                atlas.sheet("NPC_414").copied(),
-                atlas.sheet("NPC_402").copied(),
-                atlas.sheet("NPC_518").copied(),
-                atlas.sheet("NPC_419").copied(),
-                atlas.sheet("NPC_424").copied(),
-                atlas.sheet("NPC_428").copied(),
-                atlas.sheet("NPC_405").copied(),
-                atlas.sheet("NPC_396").copied(),
-                atlas.sheet("NPC_397").copied(),
-                atlas.sheet("NPC_398").copied(),
-                atlas.sheet("NPC_400").copied(),
-                atlas.sheet("NPC_401").copied(),
-                atlas.sheet("NPC_368").copied(),
-                atlas.sheet("NPC_369").copied(),
-                atlas.sheet("NPC_376").copied(),
-                atlas.sheet("NPC_108").copied(),
-                atlas.sheet("NPC_106").copied(),
-                atlas.sheet("NPC_124").copied(),
-                atlas.sheet("NPC_123").copied(),
-                atlas.sheet("NPC_353").copied(),
-                atlas.sheet("NPC_354").copied(),
-                atlas.sheet("NPC_441").copied(),
-                atlas.sheet("NPC_588").copied(),
-                atlas.sheet("NPC_589").copied(),
-                atlas.sheet("NPC_633").copied(),
-                atlas.sheet("NPC_663").copied(),
-                atlas.sheet("NPC_207").copied(),
-                atlas.sheet("NPC_208").copied(),
-                // The Old One's Army's lane gate (M4-EVENT-18).
-                atlas.sheet("NPC_549").copied(),
-                atlas.sheet("NPC_558").copied(),
-                atlas.sheet("NPC_559").copied(),
-                atlas.sheet("NPC_560").copied(),
-                atlas.sheet("NPC_565").copied(),
-                atlas.sheet("NPC_569").copied(),
-                atlas.sheet("NPC_570").copied(),
-                atlas.sheet("NPC_571").copied(),
-                atlas.sheet("NPC_572").copied(),
-                atlas.sheet("NPC_573").copied(),
-                atlas.sheet("NPC_574").copied(),
-                atlas.sheet("NPC_575").copied(),
-                atlas.sheet("NPC_576").copied(),
-                atlas.sheet("NPC_577").copied(),
-                // The Desert Djinn (S1-E-5) — the 16-frame NPC_533 strip.
-                atlas.sheet("NPC_533").copied(),
-                // The Queen Bee's volley minions (S1-D-3 W-3) — the
-                // 4-row NPC_210/NPC_211 strips.
-                atlas.sheet("NPC_210").copied(),
-                atlas.sheet("NPC_211").copied(),
-                // The Tesla Turret (S1-F-13d) — the 2-frame NPC_387 strip.
-                atlas.sheet("NPC_387").copied(),
-                // The small-kinds wiring wave (S1-D-3-wire-smallkinds) —
-                // the three new strips (72/250/288; 384 packed above).
-                atlas.sheet("NPC_72").copied(),
-                atlas.sheet("NPC_250").copied(),
-                atlas.sheet("NPC_288").copied(),
-                // W4-d34 kinds 1-70 coverage wave (phase 1).
-                atlas.sheet("NPC_31").copied(),
-                atlas.sheet("NPC_34").copied(),
-                atlas.sheet("NPC_37").copied(),
-                atlas.sheet("NPC_43").copied(),
-                atlas.sheet("NPC_46").copied(),
-                // W4-d34 kinds 1-70 coverage wave (phase 2).
-                atlas.sheet("NPC_39").copied(),
-                atlas.sheet("NPC_40").copied(),
-                atlas.sheet("NPC_41").copied(),
-                atlas.sheet("NPC_47").copied(),
-                atlas.sheet("NPC_48").copied(),
-                // W4-d34 kinds 1-70 coverage wave (phase 3).
-                atlas.sheet("NPC_56").copied(),
-                atlas.sheet("NPC_57").copied(),
-                atlas.sheet("NPC_61").copied(),
-                atlas.sheet("NPC_62").copied(),
-                atlas.sheet("NPC_63").copied(),
-                // W4-d34 kinds 1-70 coverage wave (phase 4; merge-side:
-                // 64/69/70 dropped with the g8-owned dups — 367 §1).
-                atlas.sheet("NPC_67").copied(),
-                atlas.sheet("NPC_68").copied(),
-                // W4-d38 crossnote — the wave's 35 strips, parallel to the
-                // BESTIARY_NPC_SHEET_IDS append above (ENTRIES order).
-                atlas.sheet("NPC_333").copied(),
-                atlas.sheet("NPC_334").copied(),
-                atlas.sheet("NPC_335").copied(),
-                atlas.sheet("NPC_336").copied(),
-                atlas.sheet("NPC_337").copied(),
-                atlas.sheet("NPC_318").copied(),
-                atlas.sheet("NPC_322").copied(),
-                atlas.sheet("NPC_323").copied(),
-                atlas.sheet("NPC_324").copied(),
-                atlas.sheet("NPC_328").copied(),
-                atlas.sheet("NPC_302").copied(),
-                atlas.sheet("NPC_303").copied(),
-                atlas.sheet("NPC_304").copied(),
-                atlas.sheet("NPC_316").copied(),
-                atlas.sheet("NPC_317").copied(),
-                atlas.sheet("NPC_297").copied(),
-                atlas.sheet("NPC_298").copied(),
-                atlas.sheet("NPC_299").copied(),
-                atlas.sheet("NPC_300").copied(),
-                atlas.sheet("NPC_301").copied(),
-                atlas.sheet("NPC_292").copied(),
-                atlas.sheet("NPC_293").copied(),
-                atlas.sheet("NPC_294").copied(),
-                atlas.sheet("NPC_295").copied(),
-                atlas.sheet("NPC_296").copied(),
-                atlas.sheet("NPC_286").copied(),
-                atlas.sheet("NPC_287").copied(),
-                atlas.sheet("NPC_289").copied(),
-                atlas.sheet("NPC_290").copied(),
-                atlas.sheet("NPC_291").copied(),
-                atlas.sheet("NPC_281").copied(),
-                atlas.sheet("NPC_282").copied(),
-                atlas.sheet("NPC_283").copied(),
-                atlas.sheet("NPC_284").copied(),
-                atlas.sheet("NPC_285").copied(),
-                // W4-d37 — the NPCID 211-280 band's 43 own bestiary strips
-                // (the BESTIARY_NPC_SHEET_IDS order; the three Hide=true
-                // folds 230/236/239 have no own slot).
-                atlas.sheet("NPC_217").copied(),
-                atlas.sheet("NPC_218").copied(),
-                atlas.sheet("NPC_219").copied(),
-                atlas.sheet("NPC_220").copied(),
-                atlas.sheet("NPC_221").copied(),
-                atlas.sheet("NPC_224").copied(),
-                atlas.sheet("NPC_226").copied(),
-                atlas.sheet("NPC_229").copied(),
-                atlas.sheet("NPC_231").copied(),
-                atlas.sheet("NPC_232").copied(),
-                atlas.sheet("NPC_233").copied(),
-                atlas.sheet("NPC_234").copied(),
-                atlas.sheet("NPC_235").copied(),
-                atlas.sheet("NPC_237").copied(),
-                atlas.sheet("NPC_238").copied(),
-                atlas.sheet("NPC_240").copied(),
-                atlas.sheet("NPC_241").copied(),
-                atlas.sheet("NPC_242").copied(),
-                atlas.sheet("NPC_243").copied(),
-                atlas.sheet("NPC_244").copied(),
-                atlas.sheet("NPC_251").copied(),
-                atlas.sheet("NPC_252").copied(),
-                atlas.sheet("NPC_253").copied(),
-                atlas.sheet("NPC_254").copied(),
-                atlas.sheet("NPC_255").copied(),
-                atlas.sheet("NPC_256").copied(),
-                atlas.sheet("NPC_257").copied(),
-                atlas.sheet("NPC_258").copied(),
-                atlas.sheet("NPC_259").copied(),
-                atlas.sheet("NPC_260").copied(),
-                atlas.sheet("NPC_268").copied(),
-                atlas.sheet("NPC_269").copied(),
-                atlas.sheet("NPC_270").copied(),
-                atlas.sheet("NPC_271").copied(),
-                atlas.sheet("NPC_272").copied(),
-                atlas.sheet("NPC_273").copied(),
-                atlas.sheet("NPC_274").copied(),
-                atlas.sheet("NPC_275").copied(),
-                atlas.sheet("NPC_276").copied(),
-                atlas.sheet("NPC_277").copied(),
-                atlas.sheet("NPC_278").copied(),
-                atlas.sheet("NPC_279").copied(),
-                atlas.sheet("NPC_280").copied(),
-                // W4-d40 sheets phase — the 22 packed own-entry kinds'
-                // strips, in BESTIARY_NPC_SHEET_IDS' appended order (the
-                // Hide-fold kinds fold onto the heads' rows above; the 16
-                // deferred own-entry kinds' sheets are not packed, so their
-                // portrait rests the SetDefaults box via entry_sheet None).
-                atlas.sheet("NPC_437").copied(),
-                atlas.sheet("NPC_438").copied(),
-atlas.sheet("NPC_442").copied(),
-                atlas.sheet("NPC_443").copied(),
-                atlas.sheet("NPC_444").copied(),
-                atlas.sheet("NPC_445").copied(),
-                atlas.sheet("NPC_446").copied(),
-                atlas.sheet("NPC_447").copied(),
-                atlas.sheet("NPC_448").copied(),
-                atlas.sheet("NPC_454").copied(),
-                atlas.sheet("NPC_462").copied(),
-                atlas.sheet("NPC_463").copied(),
-                atlas.sheet("NPC_464").copied(),
-                // (merge-side: NPC_465 dropped with d40's CrimsonGoldfish
-                // dup port — the parallel-vec slot dropped above.)
-                atlas.sheet("NPC_469").copied(),
-                atlas.sheet("NPC_470").copied(),
-                atlas.sheet("NPC_472").copied(),
-                atlas.sheet("NPC_482").copied(),
-                // W4-d33 — the dragonfly family's TWO visible bestiary
-                // cards: the Red 599 + Gold 601 strips. The five Hide=true
-                // colours fold onto 599 (no grid card of their own — the
-                // c8 TruffleWormDigger precedent). Appended last so the
-                // earlier slots keep their indexes.
-                atlas.sheet("NPC_599").copied(),
-                atlas.sheet("NPC_601").copied(),
-                // W4-d33 wiring — the three fairy critters' OWN visible
-                // cards (the 583/584/585 strips). The windy balloon 594
-                // draws its CustomTexturePath portrait instead (no
-                // sheet slot — the 7/10/13 custom rows' precedent).
-                // Appended last so the earlier slots keep their indexes.
-                atlas.sheet("NPC_583").copied(),
-                atlas.sheet("NPC_584").copied(),
-                atlas.sheet("NPC_585").copied(),
-                atlas.sheet("NPC_484").copied(),
-                atlas.sheet("NPC_485").copied(),
-                atlas.sheet("NPC_486").copied(),
-                atlas.sheet("NPC_487").copied(),
-                                // E8 merge: the c10 12-critter vec tail dropped (d40/c8's rows above).
-                // W4-d35 sheets phase — the 16 visible packed kinds' strips,
-                // in BESTIARY_NPC_SHEET_IDS' appended order (the Hide kinds
-                // 96/97/99/100/112 fold onto the heads' rows above).
-                atlas.sheet("NPC_73").copied(),
-                atlas.sheet("NPC_74").copied(),
-                atlas.sheet("NPC_75").copied(),
-                atlas.sheet("NPC_77").copied(),
-                atlas.sheet("NPC_78").copied(),
-                atlas.sheet("NPC_82").copied(),
-                atlas.sheet("NPC_83").copied(),
-                atlas.sheet("NPC_93").copied(),
-                atlas.sheet("NPC_94").copied(),
-                atlas.sheet("NPC_95").copied(),
-                atlas.sheet("NPC_98").copied(),
-                atlas.sheet("NPC_101").copied(),
-                atlas.sheet("NPC_102").copied(),
-                atlas.sheet("NPC_116").copied(),
-                atlas.sheet("NPC_121").copied(),
-                atlas.sheet("NPC_137").copied(),
-                // W4-c3 - the WaterBoltMimic strip, parallel to
-                // BESTIARY_NPC_SHEET_IDS (the 34/289 dups dropped per E8).
-                atlas.sheet("NPC_694").copied(),
-                // W4-c8 - the 3 new crawler strips, parallel to
-                // BESTIARY_NPC_SHEET_IDS (the 448/484-487 dups dropped).
-                atlas.sheet("NPC_357").copied(),
-                atlas.sheet("NPC_374").copied(),
-                atlas.sheet("NPC_606").copied(),
-                // The snail family (W4-c9) - the 3 new strips, parallel
-                // to BESTIARY_NPC_SHEET_IDS (the 677 + 5 gold dups dropped).
-                atlas.sheet("NPC_359").copied(),
-                atlas.sheet("NPC_360").copied(),
-                atlas.sheet("NPC_655").copied(),
-// W4-c10 — the waterfowl family's eight 15-row strips.
-                atlas.sheet("NPC_362").copied(),
-                atlas.sheet("NPC_363").copied(),
-                atlas.sheet("NPC_364").copied(),
-                atlas.sheet("NPC_365").copied(),
-                atlas.sheet("NPC_602").copied(),
-                atlas.sheet("NPC_603").copied(),
-                atlas.sheet("NPC_608").copied(),
-                atlas.sheet("NPC_609").copied(),
-                // W4-d23 — the man-eater / spit-flare / flyer-14
-                // portrait strips, parallel to BESTIARY_NPC_SHEET_IDS.
-                atlas.sheet("NPC_175").copied(),
-                atlas.sheet("NPC_112").copied(),
-                atlas.sheet("NPC_666").copied(),
-                atlas.sheet("NPC_516").copied(),
-                atlas.sheet("NPC_150").copied(),
-                atlas.sheet("NPC_151").copied(),
-                atlas.sheet("NPC_152").copied(),
-                atlas.sheet("NPC_156").copied(),
-                atlas.sheet("NPC_158").copied(),
-                atlas.sheet("NPC_159").copied(),
-                atlas.sheet("NPC_634").copied(),
-                atlas.sheet("NPC_660").copied(),
-                        // W4-d125 sheets phase — the Empress's 2-row NPC_636 strip
-                // + the Lacewing's 3-row NPC_661 strip.
-                atlas.sheet("NPC_636").copied(),
-                atlas.sheet("NPC_661").copied(),
-                // W4-g5 — the two casters' bestiary sheets (3-frame strips).
-                atlas.sheet("NPC_172").copied(),
-                atlas.sheet("NPC_693").copied(),
-                // W4-g8 lane 1 batch 1 — the d22-d33 machines' kinds' strips
-                // (the BESTIARY_NPC_SHEET_IDS tail, same order).
-                atlas.sheet("NPC_61").copied(),
-                atlas.sheet("NPC_63").copied(),
-                atlas.sheet("NPC_64").copied(),
-                atlas.sheet("NPC_69").copied(),
-                atlas.sheet("NPC_70").copied(),
-                atlas.sheet("NPC_75").copied(),
-                atlas.sheet("NPC_82").copied(),
-                atlas.sheet("NPC_83").copied(),
-                atlas.sheet("NPC_84").copied(),
-                atlas.sheet("NPC_85").copied(),
-                // W4-g8 lane 1 batch 2 — the d22-d33 machines' kinds' strips
-                // (the BESTIARY_NPC_SHEET_IDS tail, same order).
-                atlas.sheet("NPC_103").copied(),
-                atlas.sheet("NPC_122").copied(),
-                atlas.sheet("NPC_164").copied(),
-                atlas.sheet("NPC_165").copied(),
-                atlas.sheet("NPC_169").copied(),
-                atlas.sheet("NPC_174").copied(),
-                atlas.sheet("NPC_177").copied(),
-                atlas.sheet("NPC_179").copied(),
-                atlas.sheet("NPC_182").copied(),
-                atlas.sheet("NPC_195").copied(),
-                atlas.sheet("NPC_196").copied(),
-                // W4-g8 lane 1 batch 3 — the CursedSkull + the bat/flyer
-                // family's strips (the BESTIARY_NPC_SHEET_IDS tail).
-                atlas.sheet("NPC_34").copied(),
-                // W4-c10 roster tail — the twelve critters' strips
-                // (2/5/7/3/13/2/6/2/2/4/4/4 rows, `Main.cs:67082`).
-                atlas.sheet("NPC_357").copied(),
-                atlas.sheet("NPC_442").copied(),
-                atlas.sheet("NPC_443").copied(),
-                atlas.sheet("NPC_444").copied(),
-                atlas.sheet("NPC_445").copied(),
-                atlas.sheet("NPC_446").copied(),
-                atlas.sheet("NPC_447").copied(),
-                atlas.sheet("NPC_448").copied(),
-                atlas.sheet("NPC_484").copied(),
-                atlas.sheet("NPC_485").copied(),
-                atlas.sheet("NPC_486").copied(),
-                atlas.sheet("NPC_487").copied(),
-                // The man-eater family (W4-d23) — the six new strips
-                // (43/56/101/175/259/260).
-                atlas.sheet("NPC_43").copied(),
-                atlas.sheet("NPC_56").copied(),
-                atlas.sheet("NPC_101").copied(),
-                atlas.sheet("NPC_175").copied(),
-                atlas.sheet("NPC_259").copied(),
-                atlas.sheet("NPC_260").copied(),
-                // The aiStyle-9 spit/flare family (W4-d23) — the three new
-                // strips (112/666/516).
-                atlas.sheet("NPC_112").copied(),
-                atlas.sheet("NPC_666").copied(),
-                atlas.sheet("NPC_516").copied(),
-                // The aiStyle-14 flyer family (W4-d23) — the fourteen
-                // new strips (48/62/93/121/137/150/151/152/156/158/159/
-                // 226/634/660).
-                atlas.sheet("NPC_48").copied(),
-                atlas.sheet("NPC_62").copied(),
-                atlas.sheet("NPC_93").copied(),
-                atlas.sheet("NPC_121").copied(),
-                atlas.sheet("NPC_137").copied(),
-                atlas.sheet("NPC_150").copied(),
-                atlas.sheet("NPC_151").copied(),
-                atlas.sheet("NPC_152").copied(),
-                atlas.sheet("NPC_158").copied(),
-                atlas.sheet("NPC_226").copied(),
-                // W4-g8 lane 1 batch 4 — the last three kinds' strips (the
-                // BESTIARY_NPC_SHEET_IDS tail).
-                atlas.sheet("NPC_221").copied(),
-                atlas.sheet("NPC_48").copied(),
-                atlas.sheet("NPC_156").copied(),
-                // W4-g8 machine round 3 — the Vampire 159's strip.
-                atlas.sheet("NPC_159").copied(),
-                // W4-d33 — the dragonfly family's TWO visible bestiary
-                // cards: the Red 599 + Gold 601 strips. The five Hide=true
-                // colours fold onto 599 (no grid card of their own — the
-                // c8 TruffleWormDigger precedent). Appended last so the
-                // earlier slots keep their indexes.
-                atlas.sheet("NPC_599").copied(),
-                atlas.sheet("NPC_601").copied(),
-                // W4-d33 wiring — the three fairy critters' OWN visible
-                // cards (the 583/584/585 strips). The windy balloon 594
-                // draws its CustomTexturePath portrait instead (no
-                // sheet slot — the 7/10/13 custom rows' precedent).
-                // Appended last so the earlier slots keep their indexes.
-                atlas.sheet("NPC_583").copied(),
-                atlas.sheet("NPC_584").copied(),
-                atlas.sheet("NPC_585").copied(),
-                // W4-e21 — the bunny statue's pair: the 7-row NPC_46/NPC_540
-                // strips (the bestiary portraits' own sheets).
-                atlas.sheet("NPC_46").copied(),
-                atlas.sheet("NPC_540").copied(),
-                // W4-f42 — the sandstorm debris + desert family (the
-                // BESTIARY_NPC_SHEET_IDS tail).
-                atlas.sheet("NPC_546").copied(),
-                atlas.sheet("NPC_61").copied(),
-                atlas.sheet("NPC_69").copied(),
-                atlas.sheet("NPC_78").copied(),
-                atlas.sheet("NPC_79").copied(),
-                atlas.sheet("NPC_630").copied(),
-                atlas.sheet("NPC_80").copied(),
-                atlas.sheet("NPC_580").copied(),
-                atlas.sheet("NPC_581").copied(),
-                // W4-d9 wiring (the d40 dragon rows): the Phantasm Dragon
-                // head's 3-row strip + the 521 squidhead's 4-row strip
-                // (the BESTIARY_NPC_SHEET_IDS tail).
-                atlas.sheet("NPC_454").copied(),
-                atlas.sheet("NPC_521").copied(),
-                // W4-d39 (research/125) — the four new strips, in
-                // BESTIARY_NPC_SHEET_IDS' appended order.
-                atlas.sheet("NPC_356").copied(),
-                atlas.sheet("NPC_366").copied(),
-                atlas.sheet("NPC_367").copied(),
-                atlas.sheet("NPC_377").copied(),
-                atlas.sheet("NPC_378").copied(),
-                atlas.sheet("NPC_379").copied(),
-                // W4-e26 — the luck critter strips (361/604/605; the
-                // Duck's NPC_362 dropped to c10, E8 keep-one), appended
-                // last so the earlier slots keep their indexes.
-                atlas.sheet("NPC_361").copied(),
-                atlas.sheet("NPC_604").copied(),
-                atlas.sheet("NPC_605").copied(),
-                // W4-g10 lane 3 — the town pets' strips, in
-                // BESTIARY_NPC_SHEET_IDS' appended order.
-                atlas.sheet("NPC_637").copied(),
-                atlas.sheet("NPC_638").copied(),
-                atlas.sheet("NPC_656").copied(),
-                atlas.sheet("NPC_670").copied(),
-                atlas.sheet("NPC_631").copied(),
-                atlas.sheet("NPC_632").copied(),
-                atlas.sheet("NPC_634").copied(),
-                // fix15 H34 follow-up — the slot `BESTIARY_NPC_SHEET_IDS`
-                // appends 439 at (the earliest free tail position, before
-                // the unused duplicate tail), so the cultist card samples
-                // its own 46x1024 strip.
-                atlas.sheet("NPC_439").copied(),
-                atlas.sheet("NPC_635").copied(),
-                atlas.sheet("NPC_636").copied(),
-                atlas.sheet("NPC_637").copied(),
-                atlas.sheet("NPC_638").copied(),
-                atlas.sheet("NPC_639").copied(),
-                atlas.sheet("NPC_640").copied(),
-                atlas.sheet("NPC_641").copied(),
-                atlas.sheet("NPC_642").copied(),
-                atlas.sheet("NPC_643").copied(),
-                atlas.sheet("NPC_644").copied(),
-                atlas.sheet("NPC_645").copied(),
-                atlas.sheet("NPC_646").copied(),
-                atlas.sheet("NPC_647").copied(),
-                atlas.sheet("NPC_648").copied(),
-                atlas.sheet("NPC_649").copied(),
-                atlas.sheet("NPC_650").copied(),
-                atlas.sheet("NPC_651").copied(),
-                atlas.sheet("NPC_652").copied(),
-                atlas.sheet("NPC_653").copied(),
-                atlas.sheet("NPC_654").copied(),
-                atlas.sheet("NPC_655").copied(),
-                atlas.sheet("NPC_656").copied(),
-                atlas.sheet("NPC_657").copied(),
-                atlas.sheet("NPC_658").copied(),
-                atlas.sheet("NPC_659").copied(),
-                atlas.sheet("NPC_660").copied(),
-                atlas.sheet("NPC_661").copied(),
-                atlas.sheet("NPC_662").copied(),
-                atlas.sheet("NPC_664").copied(),
-                atlas.sheet("NPC_665").copied(),
-                atlas.sheet("NPC_666").copied(),
-                atlas.sheet("NPC_667").copied(),
-                atlas.sheet("NPC_669").copied(),
-                atlas.sheet("NPC_670").copied(),
-                atlas.sheet("NPC_671").copied(),
-                atlas.sheet("NPC_672").copied(),
-                atlas.sheet("NPC_673").copied(),
-                atlas.sheet("NPC_674").copied(),
-                atlas.sheet("NPC_675").copied(),
-                atlas.sheet("NPC_676").copied(),
-                atlas.sheet("NPC_677").copied(),
-                atlas.sheet("NPC_678").copied(),
-                atlas.sheet("NPC_679").copied(),
-                atlas.sheet("NPC_680").copied(),
-                atlas.sheet("NPC_681").copied(),
-                atlas.sheet("NPC_682").copied(),
-                atlas.sheet("NPC_683").copied(),
-                // W4-g10 lane 3 batch 2 — the copper slime.
-                atlas.sheet("NPC_684").copied(),
-                // Doc-sweep lane 36 — the ShimmerSlime's strip.
-                atlas.sheet("NPC_676").copied(),
-                atlas.sheet("NPC_156").copied(),
-                atlas.sheet("NPC_158").copied(),
-                atlas.sheet("NPC_159").copied(),
-                atlas.sheet("NPC_226").copied(),
-                atlas.sheet("NPC_634").copied(),
-                atlas.sheet("NPC_660").copied(),
-                // W4-f18 first-20 port — batch 1's critters' strips, in
-                // BESTIARY_NPC_SHEET_IDS' appended order.
-                atlas.sheet("NPC_355").copied(),
-                atlas.sheet("NPC_356").copied(),
-                atlas.sheet("NPC_357").copied(),
-                atlas.sheet("NPC_358").copied(),
-                atlas.sheet("NPC_359").copied(),
-                // W4-f18 batch 2 — the entry-bearing critters' strips, in
-                // BESTIARY_NPC_SHEET_IDS' appended order (363 folds to 362).
-                atlas.sheet("NPC_360").copied(),
-                atlas.sheet("NPC_361").copied(),
-                atlas.sheet("NPC_362").copied(),
-                atlas.sheet("NPC_364").copied(),
-                // W4-f18 batch 3 — the entry-bearing critters' strips, in
-                // BESTIARY_NPC_SHEET_IDS' appended order (365→364, 375→374).
-                atlas.sheet("NPC_366").copied(),
-                atlas.sheet("NPC_367").copied(),
-                atlas.sheet("NPC_374").copied(),
-                // W4-f18 batch 4 — the entry-bearing kinds' strips, in
-                // BESTIARY_NPC_SHEET_IDS' appended order (380→379).
-                atlas.sheet("NPC_377").copied(),
-                atlas.sheet("NPC_378").copied(),
-                atlas.sheet("NPC_379").copied(),
-                atlas.sheet("NPC_430").copied(),
-                // The Shimmerfly (W4-c9's row, adopted by W4-g62) — the
-                // new strip (677 four rows).
-                atlas.sheet("NPC_677").copied(),
-                atlas.sheet("NPC_684").copied(),
-                atlas.sheet("NPC_685").copied(),
-                atlas.sheet("NPC_686").copied(),
-                atlas.sheet("NPC_687").copied(),
-                atlas.sheet("NPC_688").copied(),
-                // NPC_689 (the Owl Mimic) takes no bestiary grid slot —
-                // Hide=true, credit folds onto the Owl 611 (the
-                // BESTIARY_NPC_SHEET_IDS note); the sheet stays packed
-                // for the world draw.
-                atlas.sheet("NPC_690").copied(),
-                atlas.sheet("NPC_691").copied(),
-                atlas.sheet("NPC_692").copied(),
-                atlas.sheet("NPC_693").copied(),
-                atlas.sheet("NPC_694").copied(),
-                atlas.sheet("NPC_695").copied(),
-                atlas.sheet("NPC_696").copied(),
-                // W4-d36 census batch 0 — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (141/148/149/153/154).
-                atlas.sheet("NPC_141").copied(),
-                atlas.sheet("NPC_148").copied(),
-                atlas.sheet("NPC_149").copied(),
-                atlas.sheet("NPC_153").copied(),
-                atlas.sheet("NPC_154").copied(),
-                // W4-d36 E4 — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (the Wolf after 154).
-                atlas.sheet("NPC_155").copied(),
-                // W4-d36 E4b — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (Frankenstein after 155).
-                atlas.sheet("NPC_162").copied(),
-                // W4-d36 hover batch - the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (173/176/205).
-                atlas.sheet("NPC_173").copied(),
-                atlas.sheet("NPC_176").copied(),
-                atlas.sheet("NPC_205").copied(),
-                // W4-d36 E4 batch 2 — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (238/166/167; the Black
-                // Recluse's portrait samples the 238 fold credit's art,
-                // the wall crawler — `ContentSamples.cs:1036`).
-                atlas.sheet("NPC_238").copied(),
-                atlas.sheet("NPC_166").copied(),
-                atlas.sheet("NPC_167").copied(),
-                // W4-d36 E4 batch 3 — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (168/170/171/180/181).
-                atlas.sheet("NPC_168").copied(),
-                atlas.sheet("NPC_170").copied(),
-                atlas.sheet("NPC_171").copied(),
-                atlas.sheet("NPC_180").copied(),
-                atlas.sheet("NPC_181").copied(),
-                // W4-d36 E4 batch 4 — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (185/197/198; the Lihzahrd
-                // entry's portrait samples the 198 strip, the visible
-                // form — `ContentSamples.cs:1052`).
-                atlas.sheet("NPC_185").copied(),
-                atlas.sheet("NPC_197").copied(),
-                atlas.sheet("NPC_198").copied(),
-                // W4-d36 E4 batch 5 — the parallel vec keeps the
-                // BESTIARY_NPC_SHEET_IDS order (201/202/203/204/206; own
-                // entries, no folds).
-                atlas.sheet("NPC_201").copied(),
-                atlas.sheet("NPC_202").copied(),
-                atlas.sheet("NPC_203").copied(),
-                atlas.sheet("NPC_204").copied(),
-                atlas.sheet("NPC_206").copied(),
-                // W4-e21 — the Party Bunny's own 7-row NPC_540 strip (NPC_46
-                // is d34's sheet above).
-                atlas.sheet("NPC_540").copied(),
-                // Doc-sweep lane 36 — the ShimmerSlime's strip.
-                atlas.sheet("NPC_676").copied(),
-                // W4-d11 DOC-SWEEP — the BloodSquid's 6-frame NPC_619 strip.
-                atlas.sheet("NPC_619").copied(),
-                // W4-f42 — the sandstorm debris + desert family (the
-                // BESTIARY_NPC_SHEET_IDS tail).
-                atlas.sheet("NPC_546").copied(),
-                atlas.sheet("NPC_61").copied(),
-                atlas.sheet("NPC_69").copied(),
-                atlas.sheet("NPC_78").copied(),
-                atlas.sheet("NPC_79").copied(),
-                atlas.sheet("NPC_630").copied(),
-                atlas.sheet("NPC_80").copied(),
-                atlas.sheet("NPC_580").copied(),
-                atlas.sheet("NPC_581").copied(),
-            ],
+            // l8-assets L8-2 - the portrait vec derives from the table, in order.
+            // The old hand-appended 563-entry literal drifted from the 441-slot
+            // order at index 293 (`NPC_599` vs 484), so every row after it sampled
+            // a foreign sheet. Deriving the vec from `BESTIARY_NPC_SHEET_IDS` makes
+            // that impossible; a table id with no packed sheet stays `None` (the
+            // known portrait backlog), like the C# `DoNotLoad` image before its
+            // lazy request (`TileDrawing.cs:531`, `WallDrawing.cs:118`).
+            bestiary_npc_sheets: BESTIARY_NPC_SHEET_IDS
+                .iter()
+                .map(|&id| atlas.sheet(&format!("NPC_{id}")).copied())
+                .collect(),
 
 
             ui_search_icon: atlas.sheet("UI/Bestiary/Button_Search_2").copied(),
@@ -6920,6 +6254,67 @@ mod tests {
             lookups.plain_tex(0).is_some(),
             "Tiles_0 feeds the tile fallback"
         );
+    }
+
+    /// l8-assets L8-2 — the portrait vec and the slot table are one source.
+    /// The old hand-appended literal drifted from `BESTIARY_NPC_SHEET_IDS` at
+    /// slot 293 (`NPC_599` vs 484), so every later row drew a foreign sheet.
+    /// Build a trial atlas carrying every table id's `NPC_<id>` and assert the
+    /// vec follows the table slot for slot (this test fails on the old drift).
+    #[test]
+    fn l8_2_the_bestiary_sheet_vec_follows_the_table() {
+        let images: Vec<tr_render::AtlasImage> = BESTIARY_NPC_SHEET_IDS
+            .iter()
+            .map(|&id| raw_image(&format!("NPC_{id}"), 40, 56))
+            .collect();
+        let atlas = tr_render::Atlas::build(images, 8192);
+        let lookups = Lookups::build(
+            &atlas,
+            std::iter::empty(),
+            std::iter::empty(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            lookups.bestiary_npc_sheets.len(),
+            BESTIARY_NPC_SHEET_IDS.len(),
+            "the vec must carry exactly one slot per table id"
+        );
+        for (slot, &id) in BESTIARY_NPC_SHEET_IDS.iter().enumerate() {
+            let want = atlas
+                .sheet(&format!("NPC_{id}"))
+                .unwrap_or_else(|| panic!("NPC_{id} missing from the trial atlas"));
+            assert_eq!(
+                lookups.bestiary_npc_sheets[slot].as_ref(),
+                Some(want),
+                "slot {slot} must be the table's NPC_{id}"
+            );
+            assert_eq!(
+                lookups.bestiary_sheet_index(id),
+                Some(slot),
+                "net {id} must resolve back to its table slot"
+            );
+        }
+    }
+
+    /// l8-assets L8-5 — every bestiary portrait strip the table names must
+    /// also be in the static pack list; otherwise `atlas.sheet` returns
+    /// `None` and the card draws no portrait. The 13 unpacked rows were the
+    /// Old One's Army tier-2/3 set plus NPC_118.
+    #[test]
+    fn l8_5_the_unpacked_bestiary_strips_are_named_by_the_static_set() {
+        for id in [
+            118u16, 549, 556, 557, 559, 560, 562, 563, 567, 571, 573, 575, 577,
+        ] {
+            let name = format!("NPC_{id}");
+            assert!(
+                STATIC_SHEET_NAMES.contains(&name.as_str()),
+                "{name} is a bestiary table row but never packed"
+            );
+        }
     }
 
     /// The world-swap fast path splits the sheet list in two (`world ++ static`)

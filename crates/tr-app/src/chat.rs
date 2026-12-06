@@ -938,13 +938,15 @@ impl ChatMonitor {
                 self.new_text(crate::lang::text("LegacyMultiplayer.10"), COLOR_SERVER_MESSAGE);
             }
             "roll" => {
-                // `RollCommand.ProcessIncomingMessage` (`:14-18`):
-                // `*{name} rolls a {1..100}` in the ServerMessage color —
-                // `Lang.mp[9]` = "rolls a" (`Legacy.json:839`).
-                // `Main.rand.Next(1, 101)` (`RollCommand.cs:14`) — the bare
-                // `Main.rand` stream the caller feeds (`global`).
+                // `RollCommand.ProcessIncomingMessage` (`RollCommand.cs:14`):
+                // `*{0} {1} {2}` with `Lang.mp[9]` ("rolls a", `Legacy.json:839`)
+                // in the ServerMessage color. `Main.rand.Next(1, 101)` — the
+                // bare `Main.rand` stream the caller feeds (`global`).
                 let num = rng.next_range(1, 101);
-                self.new_text(format!("*{player_name} rolls a {num}"), COLOR_SERVER_MESSAGE);
+                self.new_text(
+                    format!("*{player_name} {} {num}", crate::lang::mp(9)),
+                    COLOR_SERVER_MESSAGE,
+                );
             }
             "rps" => {
                 // `RockPaperScissorsCommand.ProcessOutgoingMessage` (`:10-30`):
@@ -1144,7 +1146,12 @@ mod tests {
     fn the_commands_route_and_the_unknown_falls_back_to_say() {
         let mut chat = ChatMonitor::default();
         chat.send("/roll", "Belsin", &mut tr_core::UnifiedRandom::new(7), &mut crate::emotes::EmoteSystem::default());
-        assert!(chat.messages[0].text.starts_with("*Belsin rolls a "));
+        assert!(
+            chat.messages[0]
+                .text
+                .starts_with(&format!("*Belsin {} ", crate::lang::mp(9))),
+            "`/roll` uses Lang.mp[9] (`RollCommand.cs:14`)"
+        );
         let num: u32 = chat.messages[0].text.rsplit(' ').next().unwrap().parse().unwrap();
         assert!((1..=100).contains(&num));
         assert_eq!(chat.messages[0].color, COLOR_SERVER_MESSAGE);

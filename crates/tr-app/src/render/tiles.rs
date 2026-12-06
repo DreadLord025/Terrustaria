@@ -247,6 +247,18 @@ pub(crate) fn resolve_tile_frame(
     if frame_x < 0 || frame_y < 0 {
         return None;
     }
+    // l8-assets L8-3: the type was placed after the atlas build, so its
+    // `Tiles_<kind>` sheet is not packed. Record it and let the next frame's
+    // safe-point repack add it (`TileDrawing.cs:531-533`).
+    if lookups
+        .tiles
+        .get(kind as usize)
+        .and_then(|t| t.as_ref())
+        .is_none()
+    {
+        lookups.missing_tiles.insert(kind);
+        return None;
+    }
     if is_tree {
         // Tree trunks are 20x20 sprites on a 22 px grid.
         return atlas.and_then(|a| {
@@ -2928,6 +2940,18 @@ pub(crate) fn draw_wall_layer_with_sight(
             if !wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible) {
                 continue;
             }
+            // l8-assets L8-3: a wall type placed after the atlas build has no
+            // packed `Wall_<wall>` sheet; request it for the safe-point repack
+            // (`WallDrawing.cs:118`).
+            if lookups
+                .walls
+                .get(tile.wall as usize)
+                .and_then(|w| w.as_ref())
+                .is_none()
+            {
+                lookups.missing_walls.insert(tile.wall);
+                continue;
+            }
             let Some(wf) = lookups.wall_tex(tile.wall, tile.wall_col(), tile.wall_row()) else {
                 continue;
             };
@@ -3065,6 +3089,17 @@ fn tile_hides_wall(
     let Some(atlas) = atlas else {
         return false;
     };
+    // l8-assets L8-3: the wall pass also probes this tile's sheet; a type
+    // placed after the atlas build must still request its repack.
+    if lookups
+        .tiles
+        .get(kind as usize)
+        .and_then(|t| t.as_ref())
+        .is_none()
+    {
+        lookups.missing_tiles.insert(kind);
+        return false;
+    }
     match lookups.frame_tex(atlas, kind, frame_x, frame_y) {
         Some(f) => f.opaque,
         None => lookups.plain_tex(kind).is_some_and(|f| f.opaque),
@@ -3774,6 +3809,26 @@ fn draw_tile_flames(
 mod tests {
     use super::*;
     use tr_core::wind::Wind;
+
+    /// l8-assets L8-3 — a tile type whose sheet was not packed at build time
+    /// records itself for the next world-half repack instead of silently
+    /// vanishing. The C# loads the one image inline at first draw
+    /// (`TileDrawing.cs:531-533`, `WallDrawing.cs:118`); the port's single
+    /// atlas needs a safe-point repack, which `App::ensure_world_sheets`
+    /// performs before the next frame.
+    #[test]
+    fn l8_3_a_missing_tile_sheet_is_recorded_for_the_next_repack() {
+        let mut lookups = assets::Lookups::default();
+        let dd = tr_core::drawdata::TileDrawData::default();
+        assert!(
+            resolve_tile_frame(&mut lookups, None, false, 0, 321, 0, 0, &dd).is_none(),
+            "no packed sheet means no frame"
+        );
+        assert!(
+            lookups.missing_tiles.contains(&321),
+            "the draw must request the missing type"
+        );
+    }
 
     /// BUG-27 witness — the `DrawGrass` plant family is frame-important in
     /// C#, so its stored frame is always row 0 on a one-row sheet. A save
