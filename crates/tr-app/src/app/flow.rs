@@ -5883,6 +5883,7 @@ pub(crate) mod front_flow_tests {
             mana_max: 20,
             is_favorite: false,
             playable: true,
+            load_status: 0,
             deletable,
             path: None,
             appearance: ui::save_list::Appearance::default(),

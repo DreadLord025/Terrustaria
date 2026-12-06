@@ -36,6 +36,10 @@ pub struct PlayerEntry {
     /// `loadStatus == Ok` (`StatusID.cs:16`, `WorldFileData.cs:75`); a
     /// sidecar-less session entry is playable.
     pub playable: bool,
+    /// `Player.loadStatus` (`StatusID.cs:25-31`, `Player.cs:55088-55094`):
+    /// 0 = Ok, 1 = LaterVersion. A non-zero status draws the gray card with the
+    /// `"(Status) "` name prefix (`UICharacterListItem.cs:324-330`, D3-4).
+    pub load_status: i32,
     /// False for the implicit session entry and the fakes (nothing on disk to
     /// erase, `Main.ErasePlayer` `Main.cs:4772-4791` needs a file).
     pub deletable: bool,
@@ -316,6 +320,7 @@ pub fn list_players(
             mana_max: 20,  // `Player.cs:56075`
             is_favorite: false,
             playable: true,
+            load_status: 0,
             deletable: true,
             path: None,
             // `new Player()`'s colour initializers (`Player.cs:2554-2566`).
@@ -336,8 +341,31 @@ pub fn list_players(
             paths.sort();
             for path in paths.into_iter().take(MAX_LOAD) {
                     // `GetFileData`'s null-on-failure skip (`Player.cs:55862-55881`).
-                let Ok(file) = crate::player_file::read_player_file(&path) else {
-                    continue;
+                let file = match crate::player_file::read_player_file(&path) {
+                    Ok(file) => file,
+                    // `LoadPlayer:55088-55094`: a later-version file still
+                    // yields the name; the C# lists it as a gray
+                    // `LaterVersion` card (D3-4).
+                    Err(crate::player_file::PlayerFileError::LaterVersion(_)) => {
+                        let Some(name) = crate::player_file::read_player_name(&path) else {
+                            continue;
+                        };
+                        disk.push(PlayerEntry {
+                            name,
+                            difficulty: 0,
+                            life_max: 100, // the Player ctor (`Player.cs:1924`)
+                            mana_max: 20,  // `Player.cs:56075`
+                            is_favorite: crate::player_file::is_favorite_marker(&path),
+                            playable: false,
+                            load_status: 1, // StatusID.LaterVersion
+                            deletable: true,
+                            path: Some(path),
+                            appearance: Appearance::default(),
+                            inv_favorites: 0,
+                        });
+                        continue;
+                    }
+                    Err(_) => continue,
                 };
                 // `FileData`'s ctor pulls the state from `LocalFavoriteData`
                 // (`FileData.cs:35`), not from the file's dead metadata flag;
@@ -350,6 +378,7 @@ pub fn list_players(
                     mana_max: file.mana_max,
                     is_favorite,
                     playable: true,
+                    load_status: 0, // StatusID.Ok
                     deletable: true,
                     path: Some(path),
                     appearance: Appearance {
@@ -572,6 +601,7 @@ mod tests {
             mana_max: 20,
             is_favorite: favorite,
             playable: true,
+            load_status: 0,
             deletable: true,
             path: None,
             appearance: Appearance::default(),
@@ -888,6 +918,7 @@ mod tests {
             mana_max: 20,
             is_favorite: false,
             playable: true,
+            load_status: 0,
             deletable: false,
             path: None,
             appearance: Appearance::default(),
@@ -981,6 +1012,7 @@ mod tests {
             mana_max: 20,
             is_favorite: false,
             playable: true,
+            load_status: 0,
             deletable: false,
             path: None,
             appearance: Appearance::default(),

@@ -190,7 +190,11 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
 /// bare `i16 0`; a negative stack is clamped to 1 first, and any positive
 /// stack is followed by `(type, prefix)`.
 fn write_slot(w: &mut Writer, slot: &WldChestSlot) {
-    if slot.kind == 0 {
+    // `SaveChests:1657-1662`: an air slot OR any
+    // `ItemsThatShouldNotBeInInventory[type]` writes the bare `i16 0`.
+    if slot.kind == 0
+        || crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&(slot.kind as u16))
+    {
         w.i16(0);
         return;
     }

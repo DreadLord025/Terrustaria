@@ -112,6 +112,7 @@ impl App {
             mana_max: 20,
             is_favorite: false,
             playable: true,
+            load_status: 0,
             deletable: false,
             path: None,
             // The session character's appearance: the creation draft's

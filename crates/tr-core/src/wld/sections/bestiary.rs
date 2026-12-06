@@ -126,11 +126,10 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
 }
 
 /// The state-facing save half: `BestiaryUnlocksTracker.Save`'s input. The
-/// kills ride `KillTracker::pairs` (clamped at load, see
-/// `tr_core::bestiary::KillTracker`) and the two sets ride
-/// [`WorldBestiary::sight_ids`]/[`WorldBestiary::chat_ids`], so the file's
-/// order is the tracker's deterministic order (the C# collection order is
-/// unspecified — see [`WorldBestiary`]).
+/// kills ride `KillTracker::pairs` (the raw loaded value, see D5-12) and the
+/// two sets ride [`WorldBestiary::sight_ids`]/[`WorldBestiary::chat_ids`], so
+/// the file's order is the tracker's deterministic order (the C# collection
+/// order is unspecified - see [`WorldBestiary`]).
 pub fn to_wld(tracker: &WorldBestiary) -> WldBestiary {
     WldBestiary {
         kills: tracker
@@ -462,12 +461,11 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_6_2_a_hostile_kill_count_is_clamped_by_the_tracker() {
+    fn test_DW_6_2_a_hostile_kill_count_keeps_the_raw_value_on_load() {
         // `NPCKillsTracker.Load` does *not* clamp (`dict[key] = value`
-        // directly); the port's load half routes through
-        // `SetKillCountDirectly`, which does (`:44-53`'s `Utils.Clamp`). The
-        // deviation is one-sided by design: the wire keeps the raw value, the
-        // in-memory tracker cannot.
+        // directly); D5-12 makes the port's load half stop routing through
+        // `SetKillCountDirectly`, so the file's raw value survives and a
+        // re-save writes it back. Runtime kills still clamp in the setter.
         let records = WldBestiary {
             kills: vec![("BlueSlime".into(), -7)],
             ..Default::default()
@@ -478,7 +476,11 @@ mod tests {
             "the wire keeps it"
         );
         let tracker = from_wld(&records);
-        assert_eq!(tracker.kills.get_kill_count("BlueSlime"), 0);
+        assert_eq!(
+            tracker.kills.get_kill_count("BlueSlime"),
+            -7,
+            "Load keeps the file's raw value (D5-12)"
+        );
     }
 
     // --- the defensive arms -----------------------------------------------

@@ -614,6 +614,21 @@ pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
     }
 }
 
+/// `Player.LoadPlayer:55088-55094`: a later-version file still yields the
+/// character's NAME for the card (the C# reads it before returning
+/// `LaterVersion`). The port's reader refuses the body, so the listing reads
+/// the name here without trusting the rest (D3-4).
+pub fn read_player_name(path: &Path) -> Option<String> {
+    let raw = std::fs::read(path).ok()?;
+    let plain = decrypt_player_ciphertext(&raw).ok()?;
+    let mut r = Reader::new(&plain);
+    let version = r.i32()?;
+    if version >= 135 {
+        r.skip(20)?; // FileMetadata
+    }
+    r.cs_string()
+}
+
 /// `Player.LoadPlayer` (`Player.cs:55058`): decrypt, then walk the version +
 /// `FileMetadata` + the full `Deserialize` section set. The disk-level core of
 /// [`read_player_file`] (no `.bak` restore тАФ that wrapper owns it).
@@ -694,15 +709,18 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
     let mut r = Reader::new(plain);
     let version = r.i32().ok_or(PlayerFileError::Truncated("version"))?;
     if version < 135 {
-        // `LoadPlayer:55080-55087` synthesizes metadata for pre-135 files, but
-        // their `Deserialize` body is the legacy string-item layout
-        // (`:55506-55569`) the port does not model; refuse rather than misread.
-        // A file that still delivers the legacy head (name/difficulty/hair,
-        // `:55137-55158`) is a VALID vanilla shape — [`PlayerFileError::Unsupported`]
-        // keeps `read_player_file` from promoting the `.bak` over it (D3-5).
-        // Anything else is damage, so the restore arm may run.
+        // `LoadPlayer:55080-55087`: a pre-135 file has NO FileMetadata (the
+        // C# synthesises `FromCurrentSettings`). Releases 38..134 use the
+        // numeric item layout `read_player_fields` now walks with its own
+        // gates (D3-5); below 38 the body is the legacy string-item layout
+        // (`:55506-55569`) which the port still does not model. A file that
+        // still delivers the legacy head is a VALID vanilla shape, so it
+        // claims `Unsupported` (no `.bak` promotion) rather than `Truncated`.
+        if version >= 38 {
+            return read_player_fields(&mut r, version, 0, false, 3);
+        }
         return Err(if looks_like_legacy_player(plain) {
-            PlayerFileError::Unsupported("pre-135")
+            PlayerFileError::Unsupported("pre-38 legacy string items")
         } else {
             PlayerFileError::Truncated("pre-135")
         });
@@ -725,7 +743,7 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
     }
     let revision = r.u32().ok_or(PlayerFileError::Truncated("revision"))?;
     let favorite_bits = r.u64().ok_or(PlayerFileError::Truncated("fav"))?;
-    let is_favorite = favorite_bits == 1;
+    let is_favorite = favorite_bits & 1 == 1;
     match read_player_fields(&mut r, version, revision, is_favorite, 3) {
         Ok(f) => Ok(f),
         // The port's own pre-S1-J-5 subset files are stamped 279 but are
@@ -880,9 +898,39 @@ fn read_bank_item(r: &mut Reader, what: &'static str) -> Result<(i32, i32, u8), 
 /// the air item (`CanHavePrefixes` false, `Item.cs:515-518`) тАФ including a
 /// type-0 slot carrying a nonzero prefix byte. So: an aired id keeps the
 /// file's stack but airs the prefix; a live id rides verbatim.
+/// `Item.netDefaults(int)`'s negative-id switch (`Item.cs:1211-1367`): the
+/// legacy ids -1..-48 name the same items the modern ids do. The port used to
+/// carry the negative id verbatim; a re-save now writes the real type, as the
+/// C# does (D3-8).
+fn net_defaults_id(id: i32) -> Option<i32> {
+    match id {
+        -18..=-1 => Some(3522 + id), // -1 -> 3521, -18 -> 3504
+        -24..=-19 => Some(3783 + id), // -19 -> 3764, -24 -> 3769
+        -48..=-25 => Some(3528 + id), // -25 -> 3503, -48 -> 3480
+        _ => None,
+    }
+}
+
+/// The C# `Prefix(byte)` gate applied to a loaded prefix: a non-prefixable
+/// item carries 0 (`Item.cs:515-518`). A positive byte on a prefixable item
+/// rides; the C# would re-ROLL an out-of-table prefix, but the port has no
+/// load-time item RNG, so the deterministic part (the `CanHavePrefixes`
+/// gate) is what lands (D3-8).
+fn checked_prefix(kind: i32, prefix: u8) -> u8 {
+    if prefix == 0 || !(1..ITEM_ID_COUNT).contains(&kind) {
+        return prefix;
+    }
+    if !crate::prefix::can_have_prefixes(kind as u16) {
+        return 0;
+    }
+    prefix
+}
+
 fn air_checked_triple(id: i32, stack: i32, prefix: u8) -> (i32, i32, u8) {
-    if (1..ITEM_ID_COUNT).contains(&id) || (-48..0).contains(&id) {
-        (id, stack, prefix)
+    if (1..ITEM_ID_COUNT).contains(&id) {
+        (id, stack, checked_prefix(id, prefix))
+    } else if let Some(real) = net_defaults_id(id) {
+        (real, stack, checked_prefix(real, prefix))
     } else {
         (0, stack, 0)
     }
@@ -892,8 +940,10 @@ fn air_checked_triple(id: i32, stack: i32, prefix: u8) -> (i32, i32, u8) {
 /// model): armor/dye/misc air id+prefix together; the favorited bool is read
 /// unconditionally by the caller and rides (`Player.cs:55315`/`:55337`).
 fn air_checked_pair(id: i32, prefix: u8) -> (i32, u8) {
-    if (1..ITEM_ID_COUNT).contains(&id) || (-48..0).contains(&id) {
-        (id, prefix)
+    if (1..ITEM_ID_COUNT).contains(&id) {
+        (id, checked_prefix(id, prefix))
+    } else if let Some(real) = net_defaults_id(id) {
+        (real, checked_prefix(real, prefix))
     } else {
         (0, 0)
     }
@@ -924,7 +974,19 @@ fn read_player_fields(
     // port-only depth (or an older release gate) never reaches.
     let mut tail = PlayerTail::default();
     let name = r.cs_string().ok_or(PlayerFileError::Truncated("name"))?;
-    let difficulty = r.u8().ok_or(PlayerFileError::Truncated("difficulty"))?; // gate 17
+    // `Deserialize:55139-55149`: difficulty is a byte at release >= 17, a
+    // bool (true -> 2) at 10..16, and absent below 10 (D3-5).
+    let difficulty = if version >= 17 {
+        r.u8().ok_or(PlayerFileError::Truncated("difficulty"))?
+    } else if version >= 10 {
+        if r.boolean().ok_or(PlayerFileError::Truncated("difficulty"))? {
+            2
+        } else {
+            0
+        }
+    } else {
+        0
+    };
     // playTime ticks (`:55150-55157`, gate 138) тАФ W4-f44 ph3 rides them.
     // The gate can vary inside the accepted [135, 326] range: a genuine
     // 135..137 file carries NO playtime i64 (`SetPlayTime(TimeSpan.Zero)`),
@@ -936,22 +998,44 @@ fn read_player_fields(
     if hair >= 228 {
         hair = 0; // `:55159-55162`
     }
-    // hairDye (`:55163-55166`, gate 82).
-    tail.hair_dye = r.u8().ok_or(PlayerFileError::Truncated("hairDye"))?;
+    // hairDye (`:55163-55166`, gate 82); a pre-82 file has none.
+    if version >= 82 {
+        tail.hair_dye = r.u8().ok_or(PlayerFileError::Truncated("hairDye"))?;
+    }
     if version >= 283 {
         tail.team = r.u8().ok_or(PlayerFileError::Truncated("team"))?; // `:55167-55170`
     }
-    // hideVisibleAccessory: two BitsBytes (`:55171-55183`, gate 124) тАФ
-    // W4-f44 ph2 captures the ten bits (`Serialize:54758-54769`'s order).
-    let hide1 = r.u8().ok_or(PlayerFileError::Truncated("hide1"))?;
-    let hide2 = r.u8().ok_or(PlayerFileError::Truncated("hide2"))?;
+    // hideVisibleAccessory: two BitsBytes (`:55171-55183`, gate 124), one
+    // BitsByte at 83..123, absent below 83 (D3-5).
     let mut hide_visible_accessory = [false; 10];
-    for (i, slot) in hide_visible_accessory.iter_mut().enumerate() {
-        *slot = if i < 8 { hide1 & (1 << i) != 0 } else { hide2 & (1 << (i - 8)) != 0 };
+    if version >= 124 {
+        let hide1 = r.u8().ok_or(PlayerFileError::Truncated("hide1"))?;
+        let hide2 = r.u8().ok_or(PlayerFileError::Truncated("hide2"))?;
+        for (i, slot) in hide_visible_accessory.iter_mut().enumerate() {
+            *slot = if i < 8 { hide1 & (1 << i) != 0 } else { hide2 & (1 << (i - 8)) != 0 };
+        }
+    } else if version >= 83 {
+        let hide1 = r.u8().ok_or(PlayerFileError::Truncated("hide1"))?;
+        for (i, slot) in hide_visible_accessory[..8].iter_mut().enumerate() {
+            *slot = hide1 & (1 << i) != 0;
+        }
     }
-    // hideMisc (`:55192-55195`, gate 119) тАФ the byte the old subset omitted.
-    let hide_misc = r.u8().ok_or(PlayerFileError::Truncated("hideMisc"))?;
-    let mut skin_variant = r.u8().ok_or(PlayerFileError::Truncated("skin"))?; // gate 107
+    // hideMisc (`:55192-55195`, gate 119).
+    let hide_misc = if version >= 119 {
+        r.u8().ok_or(PlayerFileError::Truncated("hideMisc"))?
+    } else {
+        0
+    };
+    // skinVariant: a byte at >= 107; below it `Male` is a bool and the
+    // variant stays the ctor 0 (`:55196-55218`, D3-5).
+    let mut skin_variant = if version >= 107 {
+        r.u8().ok_or(PlayerFileError::Truncated("skin"))?
+    } else {
+        if version >= 18 {
+            r.boolean().ok_or(PlayerFileError::Truncated("male"))?;
+        }
+        0
+    };
     if version < 161 && skin_variant == 7 {
         skin_variant = 9; // `:55215-55218`
     }
@@ -964,7 +1048,11 @@ fn read_player_fields(
     mana = mana.min(400); // `:55231-55234`
     // The unlock/seed bools (`:55235-55262`) тАФ the verify-sweep rides them
     // (they used to be consumed-and-dropped / written fresh).
-    tail.extra_accessory = r.boolean().ok_or(PlayerFileError::Truncated("extra"))?; // gate 125
+    tail.extra_accessory = if version >= 125 {
+        r.boolean().ok_or(PlayerFileError::Truncated("extra"))?
+    } else {
+        false
+    }; // gate 125
     // The unlock/seed bools (`:55235-55262`). The six one-use flags are
     // DIFFERENT C# fields from the array view below, so the walk reads the
     // block exactly once and mirrors it onto both struct views.
@@ -1013,7 +1101,11 @@ fn read_player_fields(
     if version >= 182 {
         tail.downed_dd2_any_difficulty = r.boolean().ok_or(PlayerFileError::Truncated("dd2"))?;
     }
-    tail.tax_money = r.i32().ok_or(PlayerFileError::Truncated("tax"))?; // gate 128
+    tail.tax_money = if version >= 128 {
+        r.i32().ok_or(PlayerFileError::Truncated("tax"))?
+    } else {
+        0
+    };
     if version >= 254 {
         tail.deaths_pve = r.i32().ok_or(PlayerFileError::Truncated("pve"))?;
         tail.deaths_pvp = r.i32().ok_or(PlayerFileError::Truncated("pvp"))?;
@@ -1024,61 +1116,75 @@ fn read_player_fields(
             *b = r.u8().ok_or(PlayerFileError::Truncated("color"))?;
         }
     }
-    // The armor: 20 slots x (id, prefix[, favorited >= 322]) (`:55306-55318`).
-    // W4-f44 ph2: captured verbatim тАФ an out-of-range type airs through
-    // `SetDefaults` (`Item.cs:48671-48674`); `Prefix` then no-ops on the air
-    // item (`CanHavePrefixes` false, `Item.cs:515-518`) so the prefix airs
-    // too, but favorited is set unconditionally (`:55315`) and rides.
+    // The armor: 20 slots x (id, prefix[, favorited >= 322]) (`:55306-55318`);
+    // a 38..123 file reads 11 slots (16 from 81) into the C#'s offset map
+    // with no favourited byte (`:55288-55304`, D3-5).
     let mut armor = [(0i32, 0u8, false); 20];
-    for slot in armor.iter_mut() {
-        let id = r.i32().ok_or(PlayerFileError::Truncated("armor"))?;
-        let prefix = r.u8().ok_or(PlayerFileError::Truncated("armorPrefix"))?;
-        let mut fav = false;
-        if version >= 322 {
-            fav = r.boolean().ok_or(PlayerFileError::Truncated("armorFav"))?;
+    if version >= 124 {
+        for slot in armor.iter_mut() {
+            let id = r.i32().ok_or(PlayerFileError::Truncated("armor"))?;
+            let prefix = r.u8().ok_or(PlayerFileError::Truncated("armorPrefix"))?;
+            let mut fav = false;
+            if version >= 322 {
+                fav = r.boolean().ok_or(PlayerFileError::Truncated("armorFav"))?;
+            }
+            let (id, prefix) = air_checked_pair(id, prefix);
+            *slot = (id, prefix, fav);
         }
-        // The legacy negative ids -1..-48 map to real items (`Item
-        // .netDefaults`, `Item.cs:1213-1360`); the port keeps the id verbatim
-        // so a re-save round-trips the bytes (a legacy file's mapping needs
-        // the item-defaults tables the card model does not carry). Anything
-        // outside those bands airs like `SetDefaults` does.
-        let (id, prefix) = air_checked_pair(id, prefix);
-        *slot = (id, prefix, fav);
+    } else {
+        let count = if version >= 81 { 16 } else { 11 };
+        for l in 0..count {
+            let slot = if l >= 8 { l + 2 } else { l };
+            let id = r.i32().ok_or(PlayerFileError::Truncated("armor"))?;
+            let prefix = r.u8().ok_or(PlayerFileError::Truncated("armorPrefix"))?;
+            let (id, prefix) = air_checked_pair(id, prefix);
+            armor[slot] = (id, prefix, false);
+        }
     }
-    // The dye: 10 slots x (id, prefix[, favorited >= 322]) (`:55319-55340`).
+    // The dye: 10 slots x (id, prefix[, favorited >= 322]) (`:55319-55340`),
+    // only from release 124.
     let mut dye = [(0i32, 0u8, false); 10];
-    for slot in dye.iter_mut() {
-        let id = r.i32().ok_or(PlayerFileError::Truncated("dye"))?;
-        let prefix = r.u8().ok_or(PlayerFileError::Truncated("dyePrefix"))?;
-        let mut fav = false;
-        if version >= 322 {
-            fav = r.boolean().ok_or(PlayerFileError::Truncated("dyeFav"))?;
+    if version >= 124 {
+        for slot in dye.iter_mut() {
+            let id = r.i32().ok_or(PlayerFileError::Truncated("dye"))?;
+            let prefix = r.u8().ok_or(PlayerFileError::Truncated("dyePrefix"))?;
+            let mut fav = false;
+            if version >= 322 {
+                fav = r.boolean().ok_or(PlayerFileError::Truncated("dyeFav"))?;
+            }
+            let (id, prefix) = air_checked_pair(id, prefix);
+            *slot = (id, prefix, fav);
         }
-        let (id, prefix) = air_checked_pair(id, prefix);
-        *slot = (id, prefix, fav);
     }
-    // The inventory: 58 slots (`:55341-55367`); a type at/above ItemID.Count
-    // reads the empty-slot triple and drops it.
+    // The inventory: 58 slots (`:55341-55367`); a 38..57 file reads 48
+    // (`:55368-55385`), then moves 40..48 to 50..58 (`:55570-55577`, D3-5).
     let mut inventory = [(0i32, 0i32, 0u8); 58];
     let mut inv_favorites: u64 = 0;
-    for (i, slot) in inventory.iter_mut().enumerate() {
+    let inv_count = if version >= 58 { 58 } else { 48 };
+    for i in 0..inv_count {
         let id = r.i32().ok_or(PlayerFileError::Truncated("invId"))?;
-        if id >= ITEM_ID_COUNT {
-            r.i32().ok_or(PlayerFileError::Truncated("invSkip"))?;
-            r.u8().ok_or(PlayerFileError::Truncated("invSkipPrefix"))?;
-            r.boolean().ok_or(PlayerFileError::Truncated("invSkipFav"))?; // gate 114
-            continue;
-        }
         let stack = r.i32().ok_or(PlayerFileError::Truncated("invStack"))?;
         let prefix = r.u8().ok_or(PlayerFileError::Truncated("invPrefix"))?;
-        if r.boolean().ok_or(PlayerFileError::Truncated("invFav"))? {
-            // gate 114
-            inv_favorites |= 1 << i;
+        if version >= 114 {
+            let fav = r.boolean().ok_or(PlayerFileError::Truncated("invFav"))?;
+            if id < ITEM_ID_COUNT && fav {
+                inv_favorites |= 1 << i;
+            }
         }
-        // The air policy (`Item.netDefaults`/`Prefix`, the verify-sweep
-        // audit): a negative below -48 or a type-0 slot airs the prefix;
-        // the stack rides (`Player.cs:55358-55360`).
-        *slot = air_checked_triple(id, stack, prefix);
+        if id >= ITEM_ID_COUNT {
+            // `netDefaults(0)` airs the item; the file's stack/prefix are
+            // consumed but never land (`:55346-55354`).
+            continue;
+        }
+        inventory[i] = air_checked_triple(id, stack, prefix);
+    }
+    if version < 58 {
+        // `:55570-55577`: the old armour loop put slots 40..48 in the
+        // inventory array; the C# moves them to 50..58 and airs the source.
+        for i in 40..48 {
+            inventory[i + 10] = inventory[i];
+            inventory[i] = (0, 0, 0);
+        }
     }
     // --- the post-inventory tail the old subset never reached -------------
     // miscEquips + miscDyes: 5 x (equip id/prefix, dye id/prefix)
@@ -1088,25 +1194,27 @@ fn read_player_fields(
     // audit; >= 136 reads all five, `:55420-55447`). W4-f44 ph2 captures
     // the interleaved pairs verbatim (`Serialize:54831-54837`'s order).
     let mut misc = [(0i32, 0u8, 0i32, 0u8); 5];
-    for (i, slot) in misc.iter_mut().enumerate() {
-        if version < 136 && i == 1 {
-            continue; // `:55393` тАФ no bytes for slot 1 below 136
+    if version >= 117 {
+        for (i, slot) in misc.iter_mut().enumerate() {
+            if version < 136 && i == 1 {
+                continue; // `:55393` — no bytes for slot 1 below 136
+            }
+            let eq_id = r.i32().ok_or(PlayerFileError::Truncated("miscEquip"))?;
+            let eq_prefix = r.u8().ok_or(PlayerFileError::Truncated("miscEquipPrefix"))?;
+            let dye_id = r.i32().ok_or(PlayerFileError::Truncated("miscDye"))?;
+            let dye_prefix = r.u8().ok_or(PlayerFileError::Truncated("miscDyePrefix"))?;
+            let (eq_id, eq_prefix) = air_checked_pair(eq_id, eq_prefix);
+            let (dye_id, dye_prefix) = air_checked_pair(dye_id, dye_prefix);
+            *slot = (eq_id, eq_prefix, dye_id, dye_prefix);
         }
-        let eq_id = r.i32().ok_or(PlayerFileError::Truncated("miscEquip"))?;
-        let eq_prefix = r.u8().ok_or(PlayerFileError::Truncated("miscEquipPrefix"))?;
-        let dye_id = r.i32().ok_or(PlayerFileError::Truncated("miscDye"))?;
-        let dye_prefix = r.u8().ok_or(PlayerFileError::Truncated("miscDyePrefix"))?;
-        let (eq_id, eq_prefix) = air_checked_pair(eq_id, eq_prefix);
-        let (dye_id, dye_prefix) = air_checked_pair(dye_id, dye_prefix);
-        *slot = (eq_id, eq_prefix, dye_id, dye_prefix);
     }
-    // bank + bank2: 40 slots x (id, stack, prefix) each (`:55449-55462`,
-    // gate 58; the < 58 arm reads 20 тАФ outside the accepted [135, 326]
-    // range, cited). W4-f44 ph3: the slots ride verbatim.
-    for slot in tail.bank.iter_mut() {
+    // bank + bank2: 40 slots x (id, stack, prefix) each (`:55449-55462`);
+    // a pre-58 file reads 20 (`:55464-55477`, D3-5).
+    let bank_count = if version >= 58 { 40 } else { 20 };
+    for slot in tail.bank.iter_mut().take(bank_count) {
         *slot = read_bank_item(r, "bank")?;
     }
-    for slot in tail.bank2.iter_mut() {
+    for slot in tail.bank2.iter_mut().take(bank_count) {
         *slot = read_bank_item(r, "bank2")?;
     }
     if version >= 182 {
@@ -1913,6 +2021,16 @@ fn read_legacy_port_subset(
 pub struct PlayerFileWrite {
     pub name: String,
     pub difficulty: u8,
+    /// `PlayerFileData.Metadata.Revision` (`Player.cs:54739` +
+    /// `FileMetadata.Write` / `:29-33`). The C# writer does NOT increment on a
+    /// normal save (`Write`, not `IncrementAndWrite`), so the read file's
+    /// value is carried back verbatim (D3-6). A fresh character starts at 0.
+    pub revision: u32,
+    /// `PlayerFileData.Metadata.IsFavorite` (`FileMetadata.cs:26`): the dead
+    /// `.plr` bit the C# `Write` still preserves. The live star is the
+    /// `<stem>.trfav` sidecar; carrying the header bit round-trips foreign
+    /// files (D3-6).
+    pub is_favorite: bool,
     /// `PlayerFileData.GetPlayTime().Ticks` (`:54754`) тАФ the play time the
     /// caller carries (0 = a fresh character, `TimeSpan.Zero`).
     pub play_time_ticks: i64,
@@ -2076,6 +2194,8 @@ impl Default for PlayerFileWrite {
         PlayerFileWrite {
             name: String::new(),
             difficulty: 0,
+            revision: 0,
+            is_favorite: false,
             play_time_ticks: 0,
             hair_dye: 0,
             team: 0,
@@ -2166,14 +2286,14 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     w.i32(RELEASE); // `InternalSavePlayerFile:54738` writes the literal 326.
                     // `FileMetadata.Write` (`FileMetadata.cs:22-27`).
     w.u64(FILE_METADATA_MAGIC | (FILE_TYPE_PLAYER << 56));
-    w.u32(0); // the revision (`FromCurrentSettings:40` = 0; `Write`, not Increment)
+    w.u32(file.revision); // D3-6: `Write`, not `IncrementAndWrite` (`Player.cs:54739`)
               // `FileMetadata.Write`'s favourites flags (`FileMetadata.cs:26`): the bit
               // is dead in the vanilla too тАФ `IsFavorite` is only ever set `false`
               // (`FileMetadata.cs:41`) and the live state sits in `favorites.json`
               // (`IO/FavoritesFile.cs:27-36`). The port's carrier is the `<stem>.trfav`
               // sidecar beside this file ([`favorite_marker_path`]), which this writer
               // never opens тАФ so re-saving a character cannot clear its star.
-    w.u64(0); // the favorites (see the sidecar above)
+    w.u64(file.is_favorite as u64); // D3-6: the header's favourite bit rides back
 
     // --- Player.Serialize (`Player.cs:54752-54893`) ------------------------
     w.cs_string(&file.name); // `:54752`
@@ -2417,8 +2537,9 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     // `:54914-54918` the super-cart BitsByte: bit0 unlockedSuperCart
     // (`Player.cs:2052`, default false), bit1 enabledSuperCart
     // (`Player.cs:2054`, default **true**) тЖТ a fresh save is 0b10 = 2.
-    // W4-f44 ph3: the caller's byte rides verbatim.
-    w.u8(file.super_cart);
+    // `:54914-54918`: the C# builds a FRESH BitsByte with bits 0/1 only, so
+    // any foreign high bits are dropped (D3-10).
+    w.u8(file.super_cart & 0b11);
     // `:54919` CurrentLoadoutIndex (`Player.cs:3207`, default 0) тАФ the load
     // clamp is 0..Loadouts.Length-1 (`:55722`); the writer clamps the same.
     w.i32(file.current_loadout.clamp(0, 2));
@@ -2976,7 +3097,7 @@ mod tests {
         for byte in [0u8, 1, 2, 3, 0xFF] {
             let written = PlayerFileWrite { super_cart: byte, ..sample() };
             let file = read_player_bytes(&cbc_decrypt(&write_player_bytes(&written))).unwrap();
-            assert_eq!(file.super_cart, byte);
+            assert_eq!(file.super_cart, byte & 0b11, "the writer keeps bits 0/1 (D3-10)");
         }
         // The fresh default is 2 (enabled true, unlocked false).
         let fresh = read_player_bytes(&cbc_decrypt(&write_player_bytes(&sample()))).unwrap();
@@ -3306,7 +3427,7 @@ mod tests {
         bank[0] = (757, 1, 81); // a prefixed sword
         bank[39] = (2, 999, 0); // dirt at the last slot
         let mut bank2 = [(0i32, 0i32, 0u8); 40];
-        bank2[7] = (-15, 3, 0); // a legacy id rides verbatim
+        bank2[7] = (-15, 3, 0); // a legacy id maps to 3507 on load
         let mut bank3 = [(0i32, 0i32, 0u8); 40];
         bank3[12] = (3507, 1, 57);
         let written = PlayerFileWrite { bank, bank2, bank3, ..sample() };
@@ -3324,7 +3445,7 @@ mod tests {
         assert_eq!(r.take(10).unwrap(), &[0; 10]);
         let file = read_player_bytes(&cbc_decrypt(&write_player_bytes(&written))).unwrap();
         assert_eq!(file.bank, bank);
-        assert_eq!(file.bank2, bank2);
+        assert_eq!(file.bank2[7], (3507, 3, 0), "the legacy -15 maps to 3507 (D3-8)");
         assert_eq!(file.bank3, bank3);
         // An over-count id airs id+prefix, the stack rides (`SetDefaults`
         // `Item.cs:48670-48688` then `Prefix` no-ops on air `:515-518`); the
@@ -4361,7 +4482,7 @@ mod tests {
     fn over_count_equip_items_air_without_desyncing() {
         let mut file = sample();
         file.armor[0] = (ITEM_ID_COUNT, 81, true); // id+prefix air, fav rides
-        file.armor[1] = (-48, 0, false); // the legacy band rides verbatim
+        file.armor[1] = (-48, 0, false); // legacy -48 maps to 3480 (D3-8)
         file.armor[2] = (-49, 5, false); // below the band тЖТ air
         file.dye[0] = (ITEM_ID_COUNT + 7, 0, false);
         file.misc[0] = (ITEM_ID_COUNT, 9, 1121, 0); // equip airs, dye rides
@@ -4369,7 +4490,7 @@ mod tests {
         file.research = vec![("Torch".into(), 100)];
         let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
         assert_eq!(read.armor[0], (0, 0, true), "air id+prefix, favorited rides");
-        assert_eq!(read.armor[1], (-48, 0, false));
+        assert_eq!(read.armor[1], (3480, 0, false));
         assert_eq!(read.armor[2], (0, 0, false));
         assert_eq!(read.dye[0], (0, 0, false));
         assert_eq!(read.misc[0], (0, 0, 1121, 0), "the misc arm drops the aired prefix");
@@ -5078,10 +5199,10 @@ mod tests {
     fn d3_3_a_pre_135_file_does_not_promote_the_bak() {
         let dir = crate::test_world_helpers::test_scratch("plr-pre135-bak");
         let path = dir.join("Ancient.plr");
-        // The pre-135 shape has NO `FileMetadata` block: release, then the
+        // The pre-38 shape has NO `FileMetadata` block: release, then the
         // `Deserialize` head (name, difficulty, hair — `Player.cs:55137-55158`).
         let mut w = Writer::new();
-        w.i32(134);
+        w.i32(37);
         w.cs_string("Ancient");
         w.u8(0); // difficulty
         w.i32(1); // hair
@@ -5094,7 +5215,7 @@ mod tests {
         std::fs::write(backup_path(&path), &bak_bytes).unwrap();
         assert!(matches!(
             read_player_file(&path),
-            Err(PlayerFileError::Unsupported("pre-135"))
+            Err(PlayerFileError::Unsupported("pre-38 legacy string items"))
         ));
         assert_eq!(
             std::fs::read(&path).unwrap(),

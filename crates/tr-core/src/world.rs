@@ -370,6 +370,11 @@ pub struct World {
     pub downed_mech_boss1: bool,
     pub downed_mech_boss3: bool,
     pub downed_mech_boss2: bool,
+    /// `NPC.downedMechBossAny` (`WorldFile.cs:1289` write / `:2088` read):
+    /// the C# keeps this as its own saved byte (it is normally the OR of the
+    /// three, but a hand-edited file can differ). The port writes the stored
+    /// value and the runtime predicate ORs it (D5-8).
+    pub downed_mech_boss_any: bool,
     pub downed_plant_boss: bool,
     /// The Goblin Army invasion (`Main.invasionType = 1`).
     pub invasion_goblins: bool,
@@ -1197,6 +1202,7 @@ impl World {
             downed_mech_boss1: false,
             downed_mech_boss3: false,
             downed_mech_boss2: false,
+            downed_mech_boss_any: false,
             downed_plant_boss: false,
             invasion_goblins: false,
             invasion_size: 0,
@@ -2042,7 +2048,10 @@ impl World {
 
     /// `NPC.downedMechBossAny` — any of the three mech bosses down.
     pub fn downed_mech_boss_any(&self) -> bool {
-        self.downed_mech_boss1 || self.downed_mech_boss2 || self.downed_mech_boss3
+        self.downed_mech_boss_any
+            || self.downed_mech_boss1
+            || self.downed_mech_boss2
+            || self.downed_mech_boss3
     }
 
     /// `DD2Event.DownedInvasionAnyDifficulty` (`DD2Event.cs:89-99`):

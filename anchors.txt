@@ -3772,3 +3772,13 @@ crates/tr-core/src/save.rs|fn write_flags_v23|T21-3/T21-4 - .trwld v23 appends t
 crates/tr-core/src/wld/sections/flags.rs|for &variation in &world.tree_tops|D5-4 - .wld flags write/read the 13 TreeTopsInfo _variations through World.tree_tops instead of always-zero/skip
 crates/tr-core/src/wld/sections/flags.rs|world.manifest_json|D5-6 - .wld flags preserve the WorldGen.Manifest JSON string through World.manifest_json instead of writing an empty string
 crates/tr-app/src/cloud.rs|fn load_from_world|D5-15 - world load syncs CloudField numClouds and re-rolls cloudBGActive (WorldFile.cs:2142-2147) instead of keeping the ctor stale 0/200
+crates/tr-core/src/wld/mod.rs|fn convert_old_tile_entities|D1-18 - the pre-1.4 mannequin/weapon-rack tile conversion
+crates/tr-core/src/wld/mod.rs|fn clear_temp_tiles|D1-17 - the transient 127/504 tile cleanup
+crates/tr-core/src/wld/mod.rs|fn fix_hearts|D1-15 - the pre-105 heart-crystal fix-up
+crates/tr-core/src/wld/mod.rs|fn load_sections_checked|D1-14 - the footer name/id validation
+crates/tr-core/src/wld/mod.rs|fn to_bytes_with_metadata|D1-11 - the world favourite bit round-trip
+crates/tr-app/src/player_file.rs|fn net_defaults_id|D3-8 - the legacy negative item-id mapping
+crates/tr-app/src/player_file.rs|fn read_player_name|D3-4 - the LaterVersion card name
+crates/tr-app/src/player_file.rs|pub revision: u32|D3-6 - the .plr metadata revision/favourite round-trip
+crates/tr-core/src/save.rs|fn write_flags_v23|F1/T21-4 - the .trwld persistent world-flags tail
+crates/tr-app/src/app/saveglue.rs|self.equip.misc_equips|F2 - the live equipment/bank/buff .plr write

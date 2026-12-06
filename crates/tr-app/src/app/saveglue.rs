@@ -103,17 +103,14 @@ fn last_played_offset(
 }
 
 /// The v23 world-tail length for `world` (`save.rs::write_flags_v23`): the
-/// fixed fields, the celebrant list, the manifest string and the u32 footer.
+/// consolidated fixed fields, the two dynamic lists, the manifest string and
+/// the u32 total-length footer (fixed 155 bytes when the lists/manifest are
+/// empty).
 #[cfg(test)]
 fn v23_section_bytes(world: &tr_core::World) -> usize {
-    4 + 4 + 4 + 4         // cloudBGActive, numClouds, wind, cultist
-        + 2 + 4 + 4       // party bools, cooldown, celebrant count
-        + world.party_celebrants.len() * 4
-        + 4 + 3           // lantern cooldown + three bools
-        + 13 * 4          // TreeTops variations
-        + 2               // forceHalloween/XMas
-        + 4 + world.manifest_json.len()
-        + 4 // the total-length footer
+    155 + world.party_celebrants.len() * 4
+        + world.extra_spawn_points.len() * 4
+        + world.manifest_json.len()
 }
 
 /// The exact v21 Angler section length the `.trwld` writer emits for a world's
@@ -595,6 +592,8 @@ impl App {
                 // name/difficulty/research/powers halves are refreshed below.
                 name: f.name,
                 difficulty: f.difficulty,
+                revision: f.revision,
+                is_favorite: f.is_favorite,
                 play_time_ticks: f.play_time_ticks,
                 hair_dye: f.hair_dye,
                 team: f.team,
@@ -704,6 +703,82 @@ impl App {
         // `Item.favorited`'s bitfield (`Player.cs:54820-54824`): the live
         // `favorite_slots` (grid + coins + ammo numbering) is the source.
         file.inv_favorites = self.favorite_bits();
+        // F2: the equip/bank/buff/loadout halves are LIVE state, not the stale
+        // values the read file carried. The C# `SavePlayer` serializes the
+        // `Player` object (armor/dye/misc, the four banks, `buffType/Time`,
+        // the loadout sets, `CurrentLoadoutIndex`) — a play session that
+        // equipped an accessory or filled a bank must write that state.
+        if let Some(p) = self.player.as_ref() {
+            let arm = |i: usize| {
+                let s = self.equip.armor[i];
+                (s.kind as i32, s.prefix as u8, self.equip_share_flags & (1 << i) != 0)
+            };
+            file.armor = std::array::from_fn(arm);
+            let dye = |i: usize| {
+                let s = self.equip.dye[i];
+                (
+                    s.kind as i32,
+                    s.prefix as u8,
+                    self.equip_share_flags & (1 << (20 + i)) != 0,
+                )
+            };
+            file.dye = std::array::from_fn(dye);
+            file.misc = std::array::from_fn(|i| {
+                let eq = self.equip.misc_equips[i];
+                let d = self.equip.misc_dyes[i];
+                (eq.kind as i32, eq.prefix as u8, d.kind as i32, d.prefix as u8)
+            });
+            // The compacted live buff pairs (`Serialize:54864-54876`).
+            file.buffs = p
+                .buffs
+                .buff_type
+                .iter()
+                .zip(p.buffs.buff_time.iter())
+                .filter(|(t, time)| **t > 0 && **time > 0)
+                .map(|(&t, &time)| (t, time))
+                .collect();
+            file.current_loadout = p.current_loadout_index as i32;
+            file.loadouts = std::array::from_fn(|i| {
+                let l = &p.loadouts[i];
+                crate::player_file::LoadoutData {
+                    armor: std::array::from_fn(|j| {
+                        let s = l.armor[j];
+                        (s.kind as i32, s.count as i32, s.prefix as u8, l.is_shared(j))
+                    }),
+                    dye: std::array::from_fn(|j| {
+                        let s = l.dye[j];
+                        (
+                            s.kind as i32,
+                            s.count as i32,
+                            s.prefix as u8,
+                            l.is_shared(20 + j),
+                        )
+                    }),
+                    hide: l.hide,
+                }
+            });
+            let bank = |src: &[crate::item::ItemSlot; crate::bank::BANK_SLOTS]| {
+                std::array::from_fn(|i| {
+                    let s = src[i];
+                    (s.kind as i32, s.count as i32, s.prefix as u8)
+                })
+            };
+            file.bank = bank(&p.banks[0]);
+            file.bank2 = bank(&p.banks[1]);
+            file.bank3 = bank(&p.banks[2]);
+            // The Void Bag's favourited bits are the `.trplayer` sidecar's;
+            // keep the file's row flags, replace the item payload with live.
+            let fav4 = file.bank4;
+            file.bank4 = std::array::from_fn(|i| {
+                let s = p.banks[3][i];
+                (
+                    s.kind as i32,
+                    s.count as i32,
+                    s.prefix as u8,
+                    fav4[i].3,
+                )
+            });
+        }
         if let Err(e) = crate::player_file::write_player_file(&path, &file) {
             log::warn!("player save failed: {e}");
         }

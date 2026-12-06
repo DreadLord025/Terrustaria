@@ -104,10 +104,13 @@ impl KillTracker {
         self.counts.iter().map(|(k, v)| (k.as_str(), *v))
     }
 
-    /// `Load` (`:72-81`): the saved pairs overwrite, the rest keep.
+    /// `Load` (`:72-81`): the saved pairs overwrite, the rest keep. The C#
+    /// `Load` assigns `_killCountsByNpcId[key] = value` directly (no
+    /// `SetKillCountDirectly` clamp), so a file's raw i32 rides into the live
+    /// map and a re-save writes it back unchanged (D5-12).
     pub fn load_pairs(&mut self, pairs: impl Iterator<Item = (String, i32)>) {
         for (id, count) in pairs {
-            self.set_kill_count_directly(&id, count);
+            self.counts.insert(id, count);
         }
     }
 }

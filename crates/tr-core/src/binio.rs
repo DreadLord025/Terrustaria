@@ -31,6 +31,11 @@ impl<'a> Reader<'a> {
         self.pos
     }
 
+    /// Bytes left after the cursor — the `.trwld` optional-tail gate.
+    pub fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.pos)
+    }
+
     /// Borrows the next `n` bytes.
     pub fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let end = self.pos.checked_add(n)?;
